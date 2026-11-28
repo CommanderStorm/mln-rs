@@ -3,13 +3,15 @@
 use std::fmt;
 use std::sync::Arc;
 
-use glam::DVec2;
+use geometry::Point;
+use glam::{DVec2, DVec3, Vec2};
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::geo::LatLng;
+use mln_style::geo::{LatLng, WrapMode};
 use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 
-use crate::camera::{Elevation, TileCoordinate};
+use crate::camera::{Elevation, TileCoordinate, TileProjector, VerticalPerspectiveProjection, View};
+use crate::geo::ScreenCoordinate;
 use crate::render::terrain::cover::{TerrainCover, dem_contents, place_in, world_copy};
 use crate::tile::dem::{self, DemCoords, DemUnpack};
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
@@ -291,12 +293,110 @@ impl<'a> TileGround<'a> {
     /// ([`Elevation::surface_at`]); 0 where none drew, as on flat ground. A
     /// point past the tile's edges reads the ground there.
     #[must_use]
-    pub fn height(&self, point: glam::Vec2) -> f32 {
+    pub fn height(&self, point: Vec2) -> f32 {
         let tiles = f64::from(1u32 << self.tile.canonical.z);
         let extent = f64::from(mln_style::constants::EXTENT);
         let tile = DVec2::new(f64::from(self.tile.canonical.x), f64::from(self.tile.canonical.y));
         let world = (tile + point.as_dvec2() / extent) / tiles + DVec2::new(f64::from(self.tile.wrap), 0.0);
         self.ground.surface_at(world).unwrap_or(0.0) as f32
+    }
+
+    /// How much of what stands at `point`, in `EXTENT` units of the tile,
+    /// `elevation` meters up, the ground in front of it leaves in `view`, as
+    /// the shaders' `ground_visibility` fades it: 1 where it doesn't show,
+    /// where no ground nearer the camera shows at its screen point, or where
+    /// that point is outside the view, down to 0 where the nearest ground
+    /// there is in front of it by GL JS's ramp of depth. The line of sight is
+    /// sampled every 4 pixels across the ground, at most 512 times, and the
+    /// ground it first passes under found by bisection.
+    #[must_use]
+    pub fn visibility(&self, view: &View, point: Point<f64>, elevation: f64) -> f64 {
+        let tile = self.tile;
+        let projector = TileProjector::new(view, &tile);
+        let drawn = projector.project_as_drawn(&point, elevation);
+        let size = view.size();
+        let (width, view_height) = (f64::from(size.width), f64::from(size.height));
+        // Where the point draws on the screen, from its top left; clip
+        // space's y goes up.
+        let screen =
+            ScreenCoordinate::new((drawn.point.x + 1.0) * width * 0.5, (1.0 - drawn.point.y) * view_height * 0.5);
+        if drawn.occluded
+            || drawn.signed_distance_from_camera <= 0.0
+            || !(0.0..=width).contains(&screen.x)
+            || !(0.0..=view_height).contains(&screen.y)
+        {
+            return 1.0;
+        }
+
+        // The line of sight, as a line from the point to the eye, or to where
+        // the near plane cuts it, through Mercator's tile units and meters, or
+        // through the globe's unit-sphere space; and its point at `t`, from 0
+        // at the point to 1, as a point of the tile and a height.
+        let extent = f64::from(mln_style::constants::EXTENT);
+        let tiles = f64::from(1u32 << tile.canonical.z);
+        let to_tile = |x: f64, y: f64| {
+            [
+                ((x - f64::from(tile.wrap)) * tiles - f64::from(tile.canonical.x)) * extent,
+                (y * tiles - f64::from(tile.canonical.y)) * extent,
+            ]
+        };
+        let point_x = (f64::from(tile.canonical.x) + point.x / extent) / tiles + f64::from(tile.wrap);
+        let globe = view.is_globe();
+        let (start, end) = if globe {
+            let surface = VerticalPerspectiveProjection::tile_coordinates_to_sphere(&point, &tile);
+            (
+                surface * (1.0 + elevation / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS),
+                view.globe_camera_position(),
+            )
+        } else {
+            let Some((near, _)) = view.line_of_sight(&ScreenCoordinate::new(screen.x, view_height - screen.y)) else {
+                return 1.0;
+            };
+            let [x, y] = to_tile(near.x, near.y);
+            (DVec3::new(point.x, point.y, elevation), DVec3::new(x, y, near.z))
+        };
+        let at = |t: f64| {
+            let q = start.lerp(end, t);
+            if !globe {
+                return ([q.x, q.y], q.z);
+            }
+            let (radius, n) = (q.length(), q.normalize());
+            let location =
+                LatLng::saturating(n.y.asin().to_degrees(), n.x.atan2(n.z).to_degrees(), WrapMode::Unwrapped);
+            let p = TileCoordinate::from_lat_lng(0.0, &location).p;
+            // In the world copy of the point.
+            let x = p.x + (point_x - p.x).round();
+            (to_tile(x, p.y), (radius - 1.0) * VerticalPerspectiveProjection::GLOBE_RADIUS_METERS)
+        };
+        let under = |t: f64| {
+            let (point, ray) = at(t);
+            f64::from(self.height(Vec2::new(point[0] as f32, point[1] as f32))) > ray
+        };
+
+        // The tile units that a logical pixel spans at the point.
+        let pixels_to_tile_units = extent
+            / (mln_style::constants::TILE_SIZE * 2f64.powf(view.zoom() - f64::from(tile.canonical.z)))
+            * projector.map_aligned_scale_at(&point);
+        let (eye, _) = at(1.0);
+        let across = (eye[0] - point.x).hypot(eye[1] - point.y) / pixels_to_tile_units;
+        let steps = (across / 4.0).ceil().clamp(1.0, 512.0) as u32;
+        let Some(step) = (1..=steps).find(|&i| under(1.0 - f64::from(i) / f64::from(steps))) else {
+            return 1.0;
+        };
+        let (mut above, mut below) =
+            (1.0 - f64::from(step - 1) / f64::from(steps), 1.0 - f64::from(step) / f64::from(steps));
+        for _ in 0..24 {
+            let mid = f64::midpoint(above, below);
+            if under(mid) { below = mid } else { above = mid }
+        }
+        let (ground, ray) = at(below);
+        let ground = projector.project_as_drawn(&Point::new(ground[0], ground[1]), ray);
+
+        // GL JS's `depthOpacity`, with its ramp's scale.
+        let depth_factor = view_height / 25.0;
+        let d = depth_factor * (1.0 / drawn.signed_distance_from_camera - 1.0 / ground.signed_distance_from_camera)
+            + 0.0001;
+        1.0 - (-500.0 * d).clamp(0.0, 1.0)
     }
 }
 

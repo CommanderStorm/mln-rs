@@ -1,3 +1,4 @@
+use geometry::Point;
 use glam::Vec2;
 use mln_engine::draw::ground::FrameGround;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
@@ -15,7 +16,7 @@ use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 use mln_style::types::TranslateAnchorType;
 
 use crate::LocationPuck;
-use crate::anchor::{anchors, ground_visibility, to_screen};
+use crate::anchor::{anchors, to_screen};
 use crate::parts::{Ground, parts};
 use crate::program::PUCK;
 
@@ -121,7 +122,10 @@ impl Layer for LocationPuckLayer {
         };
         let hit = anchors(view, position, height).iter().any(|anchor| {
             let ground = Ground::new(paint, view, anchor);
-            let shows = || query.ground(anchor.tile).is_none() || ground_visibility(view, anchor, height) >= 0.5;
+            let shows = || {
+                let at = Point::new(anchor.point[0], anchor.point[1]);
+                query.ground(anchor.tile).is_none_or(|ground| ground.visibility(view, at, anchor.height) >= 0.5)
+            };
             let meets = parts(paint).filter(|part| part.hit).any(|part| {
                 let [center, x, y] = ground.square(&part);
                 let outline: Vec<[f64; 2]> = part
