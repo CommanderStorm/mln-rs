@@ -616,8 +616,8 @@ fn terrain_planes_are_gl_js_planes() {
 /// Without terrain the far plane is GL JS's too, with the ground at sea
 /// level: from a camera less than 100 m up it reaches the plane 100 m below
 /// the camera, and from higher up, sea level. The numbers come from GL JS's
-/// function run on the same cameras, with the WGS84 radius for the pixels
-/// per meter.
+/// [`calculateNearFarZ`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_math.ts#L191-L230)
+/// run on the same cameras, with the WGS84 radius for the pixels per meter.
 #[test]
 fn flat_far_planes_are_gl_js_planes() {
     // Each view's size, latitude, zoom and pitch, and GL JS's far plane.

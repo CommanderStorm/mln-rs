@@ -667,8 +667,9 @@ impl View {
     }
 
     /// The distance from the camera to the far plane of the projection
-    /// matrix, in pixels at the zoom, as GL JS's `calculateNearFarZ` places
-    /// it: where the top of the view or the horizon, whichever is nearer,
+    /// matrix, in pixels at the zoom, as GL JS's
+    /// [`calculateNearFarZ`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_math.ts#L191-L230)
+    /// places it: where the top of the view or the horizon, whichever is nearer,
     /// meets the plane of the lowest of the center, the ground and 100 m
     /// below the camera. The ground is sea level, or the terrain's lowest
     /// ground while terrain draws. The frustum offset shortens it.
