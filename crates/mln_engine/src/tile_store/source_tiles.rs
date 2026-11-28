@@ -26,6 +26,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::tile_layout::LayoutParams;
 use crate::log_target;
 use crate::map::MapMode;
+use crate::query::feature_index::map_aligned_padding_scale;
 use crate::source::erased::UpdateParts;
 use crate::source::{Cover, MapSettings};
 use crate::tile::tile_range::TileRange;
@@ -1295,7 +1296,8 @@ impl SourceTiles {
             let query_padding =
                 f64::from(max_pitch_scale_factor * contents.query_padding(layers) * constants::EXTENT as f32)
                     / constants::TILE_SIZE_D
-                    / f64::from(scale);
+                    / f64::from(scale)
+                    * map_aligned_padding_scale(view, id);
 
             if globe && canonical_tile != Some(id.canonical) {
                 canonical_tile = Some(id.canonical);

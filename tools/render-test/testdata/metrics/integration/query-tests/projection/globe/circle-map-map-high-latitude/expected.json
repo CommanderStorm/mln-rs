@@ -1,0 +1,17 @@
+[
+  {
+    "type": "Feature",
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        0.0,
+        59.99898612060443
+      ]
+    },
+    "properties": {
+      "name": "circle"
+    },
+    "source": "geojson",
+    "state": {}
+  }
+]

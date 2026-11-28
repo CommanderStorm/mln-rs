@@ -324,8 +324,15 @@ impl Layer for RenderCircleLayer {
                 } else {
                     project_point(region, Point::new(f64::from(point.x), f64::from(point.y)), 0.0)
                 };
-                let adjusted_size =
-                    region.pitch_scaled_size(transformed_size, *point, elevation, pitch_scale, pitch_alignment);
+                // On the globe, a circle aligned with the map draws the same
+                // size everywhere, which spans more tile units away from the
+                // equator.
+                let size = if align_with_map {
+                    transformed_size * projector.map_aligned_scale_at(&drawn) as f32
+                } else {
+                    transformed_size
+                };
+                let adjusted_size = region.pitch_scaled_size(size, *point, elevation, pitch_scale, pitch_alignment);
 
                 if mln_engine::geo::intersection_tests::polygon_intersects_buffered_point(
                     transformed_query_geometry,

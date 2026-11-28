@@ -284,6 +284,11 @@ impl Layer for NgonLayer {
             } else {
                 region.viewport_point(f64_point(tile_point(point)), 0.0)
             };
+            // On the globe, a polygon aligned with the map draws the same
+            // size everywhere, which spans more tile units away from the
+            // equator.
+            let size =
+                if align_with_map { size * projector.map_aligned_scale_at(&f64_point(drawn)) as f32 } else { size };
             let size = region.pitch_scaled_size(size, point, elevation, scale, alignment);
             if polygons_intersect(query, &shape.outline(center, size, !align_with_map)) {
                 return true;

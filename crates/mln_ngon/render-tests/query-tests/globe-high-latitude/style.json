@@ -1,0 +1,44 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 512,
+      "height": 512,
+      "queryGeometry": [268, 84]
+    }
+  },
+  "center": [0, 0],
+  "zoom": 1.5,
+  "projection": { "type": "globe" },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0, 60.0]
+            },
+            "id": 1
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "ngon",
+      "type": "org.maplibre.ngon",
+      "source": "points",
+      "paint": {
+        "ngon-radius": 20,
+        "ngon-corners": 32,
+        "ngon-pitch-alignment": "map"
+      }
+    }
+  ]
+}

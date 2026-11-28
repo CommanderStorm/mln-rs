@@ -32,7 +32,7 @@ use crate::placement::Overlap;
 use crate::query::RenderedQueryOptions;
 use crate::source::source_state::SourceFeatureState;
 use crate::tile::feature::{Feature, feature_id_to_string};
-use crate::tile::{OverscaledTileID, TileData};
+use crate::tile::{OverscaledTileID, TileData, UnwrappedTileID};
 
 /// The render layers a query looks at, by id.
 pub(crate) type QueryLayers<'a> = HashMap<String, &'a dyn RenderLayer>;
@@ -160,6 +160,19 @@ impl QueryRegion<'_> {
     pub fn shows(&self, drawn: Point<f64>, elevation: f64) -> bool {
         !(self.view.is_globe() && self.projector.project_as_drawn(&drawn, elevation).occluded)
     }
+}
+
+/// How many times its padding a query reaches past its geometry in `tile`
+/// for the features aligned with the map: on the globe, which draws them
+/// the same size everywhere, they span more of the tile's units away from
+/// the equator, the most at the tile's edge nearest a pole
+/// ([`Projection::map_aligned_scale_at`](crate::camera::Projection::map_aligned_scale_at));
+/// 1 on Mercator.
+pub(crate) fn map_aligned_padding_scale(view: &View, tile: &UnwrappedTileID) -> f64 {
+    [0.0, f64::from(constants::EXTENT)]
+        .map(|y| view.projection().map_aligned_scale_at(view, &Point::new(0.0, y), tile))
+        .into_iter()
+        .fold(1.0, f64::max)
 }
 
 /// The screen points, from the top left of `view`, that a query of
@@ -444,7 +457,9 @@ impl FeatureIndex {
             return Ok(());
         };
 
-        let additional_padding = (region.padding * region.pixels_to_tile_units).min(constants::EXTENT as f32) as i16;
+        let globe_scale = map_aligned_padding_scale(region.view, region.projector.tile_id()) as f32;
+        let additional_padding =
+            (region.padding * region.pixels_to_tile_units * globe_scale).min(constants::EXTENT as f32) as i16;
         let whole_tile = || {
             let extent = constants::EXTENT as i16;
             (GeometryCoordinate::new(0, 0), GeometryCoordinate::new(extent, extent))
