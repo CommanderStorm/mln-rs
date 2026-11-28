@@ -74,9 +74,10 @@ PYEOF
         fi
         rustup target add aarch64-apple-ios
         # The tests as dylibs that export only their main, which the test host
-        # loads into the app's process and calls (tools/ios-test-host), and
-        # without the debug map, whose object files stay on this machine.
-        CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="-C link-arg=-dynamiclib -C link-arg=-Wl,-exported_symbol,_main -C strip=debuginfo" \
+        # loads into the app's process and calls (tools/ios-test-host/linker),
+        # and without the debug map, whose object files stay on this machine.
+        CARGO_TARGET_AARCH64_APPLE_IOS_LINKER=$PWD/tools/ios-test-host/linker \
+            CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="-C strip=debuginfo" \
             cargo nextest list --list-type binaries-only --message-format json \
             --target aarch64-apple-ios "${packages[@]}" > "$work/binaries.json"
         cargo metadata --no-deps --format-version 1 --locked > "$work/metadata.json"
@@ -106,10 +107,10 @@ for binary in json.loads((work / "binaries.json").read_text())["rust-binaries"].
     if binary["build-platform"] != "target":
         continue
     path = pathlib.Path(binary["binary-path"])
-    # MH_DYLIB, unless RUSTFLAGS overrode the target's rustflags.
+    # MH_DYLIB, as tools/ios-test-host/linker links it.
     with path.open("rb") as file:
         if file.read(16)[12:] != (6).to_bytes(4, "little"):
-            sys.exit(f"{path} isn't a dylib: is RUSTFLAGS set?")
+            sys.exit(f"{path} isn't a dylib")
     shutil.copy(path, app / "Frameworks" / f"{path.name}.dylib")
     package = packages[binary["package-id"]]
     binaries.append({

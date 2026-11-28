@@ -1,0 +1,12 @@
+#!/bin/sh
+# Cargo's linker for the tests built for iOS devices: it links each test as a
+# dylib that exports only its main, which the test host loads and calls
+# (README.md). A link with -dynamiclib makes a library, such as a dependency's
+# cdylib, which has its own exports and no main: it goes through unchanged. A
+# wrapper rather than rustflags, which reach every link.
+for arg; do
+    if [ "$arg" = -dynamiclib ]; then
+        exec cc "$@"
+    fi
+done
+exec cc "$@" -dynamiclib -Wl,-exported_symbol,_main

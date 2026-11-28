@@ -16,6 +16,8 @@ The test harness runs all of the binary's tests in the app's process, as
 `CARGO_MANIFEST_DIR` names the test's package in the copy of the workspace,
 where the test runs, and `MLN_TEST_OUTPUT` is in the app's data container.
 
+- `linker` links the tests as those dylibs, as Cargo's linker for
+  `aarch64-apple-ios`.
 - `build.sh` builds the app's executable and `Info.plist` into an app bundle,
   with Xcode.
 - `devicectl device process launch --console` launches the app with the tests'
