@@ -282,3 +282,23 @@ fn raised_box_below_the_bottom_edge_is_kept_and_raising_does_not_keep_one_past_t
     // Ground above the camera is behind it.
     assert!(!visible(strip(0, camera_height * 1.5, camera_height * 2.0)));
 }
+
+#[test]
+fn a_camera_looking_straight_down_at_the_globe_sees_up_to_its_horizon() {
+    // A camera `height` from the unit sphere's center along `up`, looking
+    // straight down: its horizon circle lies on the plane `1 / height` from
+    // the center, `height - 1 / height` from the camera. The view direction
+    // and the horizon's normal differ only in rounding.
+    for step in 0..=180 {
+        let angle = f64::from(step) * PI / 360.0;
+        for height in [1.01, 1.2, 1.5, 2.0, 4.0] {
+            let up = DVec3::new(0.0, angle.cos(), angle.sin());
+            let horizon = (up * 3.0).extend(-3.0 / height);
+            let view = DVec3::new(0.0, -(PI / 2.0 - angle).sin(), -(PI / 2.0 - angle).cos()).normalize();
+            let near = view.extend(height);
+            let distance = ideal_near_far_plane_distance(horizon, near);
+            let expected = height - 1.0 / height;
+            assert!((distance - expected).abs() < 1e-9, "{angle} {height}: {distance} != {expected}");
+        }
+    }
+}

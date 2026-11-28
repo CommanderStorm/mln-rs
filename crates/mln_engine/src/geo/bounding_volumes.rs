@@ -36,22 +36,21 @@ fn plane_through(p0: DVec3, p1: DVec3, p2: DVec3) -> DVec4 {
 }
 
 /// The distance from the near plane to the point of the horizon circle
-/// farthest along the view direction, if the camera is not looking straight
-/// down.
-fn ideal_near_far_plane_distance(horizon_plane: DVec4, near_plane: DVec4) -> Option<f64> {
+/// farthest along the view direction.
+fn ideal_near_far_plane_distance(horizon_plane: DVec4, near_plane: DVec4) -> f64 {
     let view = near_plane.xyz();
     let horizon_length = horizon_plane.xyz().length();
     let horizon_normal = horizon_plane.xyz() / horizon_length;
     let horizon_distance = horizon_plane.w / horizon_length;
-    let projected_view = view - horizon_normal * view.dot(horizon_normal);
-    let projected_length = projected_view.length();
-    if projected_length <= 0.0 {
-        return None;
-    }
     let circle_radius = (1.0 - horizon_distance * horizon_distance).sqrt();
     let circle_center = horizon_normal * -horizon_distance;
-    let farthest = circle_center + projected_view * (circle_radius / projected_length);
-    Some(view.dot(farthest) + near_plane.w)
+    // The farthest point is `circle_radius` from the center along the view's
+    // projection onto the circle's plane, `projected` long, which puts it
+    // `circle_radius * projected` farther along the view. The projection
+    // isn't normalized: looking straight down, it is rounding noise, whose
+    // direction would put the point anywhere on the circle.
+    let projected = (view - horizon_normal * view.dot(horizon_normal)).length();
+    view.dot(circle_center) + circle_radius * projected + near_plane.w
 }
 
 /// Moves the far corners in along the frustum's edges until the far plane
@@ -80,11 +79,9 @@ fn adjust_far_plane_by_horizon_plane(corners: &mut [DVec3; 8], near_plane_indice
     }
     let [a, b, c] = near_plane_indices;
     let near_plane = plane_through(corners[a], corners[b], corners[c]);
-    if let Some(ideal) = ideal_near_far_plane_distance(horizon_plane, near_plane) {
-        // The rays make the same angle with the near plane at all four
-        // corners.
-        max_distance = f64::min(max_distance, ideal / ray_directions[0].dot(near_plane.xyz()));
-    }
+    // The rays make the same angle with the near plane at all four corners.
+    let ideal = ideal_near_far_plane_distance(horizon_plane, near_plane);
+    max_distance = f64::min(max_distance, ideal / ray_directions[0].dot(near_plane.xyz()));
     for i in 0..4 {
         corners[i + FAR_OFFSET] = corners[i + NEAR_OFFSET] + ray_directions[i] * f64::min(max_distance, ray_lengths[i]);
     }
