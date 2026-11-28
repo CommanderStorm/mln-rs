@@ -22,12 +22,9 @@ if [[ "$(printf '%s\n' "$minimum_emulator_version" "$emulator_revision" | sort -
     android --sdk="$sdk_root" sdk install --canary emulator <<< "y" >&2
 fi
 
-# SwiftShader draws the GLES and Vulkan targets in software, which is what a
-# runner without a GPU has. The emulator's renderer makes JIT code executable
-# in memory that its bundled tcmalloc takes with sbrk, which SELinux refuses
-# as execheap on Fedora; memory that tcmalloc maps instead needs only execmem.
-serial=$(TCMALLOC_SKIP_SBRK=true devices-cli get android --api "$api" --abi "$abi" -- \
-    -gpu swiftshader -memory 4096 -camera-back none -camera-front none)
+# The same request as runner.sh's, so the tests reuse this emulator: devices-cli
+# keeps one per request, emulator flags included.
+serial=$(devices-cli get android --api "$api" --abi "$abi")
 
 # A call to a device that is still settling can block indefinitely, and an adb
 # server that has just started knows no device until its first scan.
