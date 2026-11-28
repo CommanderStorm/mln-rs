@@ -10,6 +10,7 @@ use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::types::IconOverlapType;
 
 use super::collision_feature::{CollisionBox, CollisionFeature};
+use super::context::PlacementContext;
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools};
 use crate::layers::symbol::projection::{
     LabelPlaneProjector, LineLabel, LinePlacer, PlacedGlyph, SymbolHeights, TileDistance, tile_skew_vectors,
@@ -59,12 +60,16 @@ fn overlap(overlap: IconOverlapType, allow_overlap: bool) -> Overlap {
 /// behind the camera, whose ratio is below 0.5.
 const PERSPECTIVE_RATIO_CUTOFF: f32 = 0.6;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PlacedFeatureResult {
     pub(crate) placed: bool,
     pub(crate) offscreen: bool,
     /// Behind the planet's horizon: hidden even when overlap is allowed.
     pub(crate) occluded: bool,
+    /// Where the symbol stands, as the shaders test whether the ground
+    /// hides it: the point of its tile it draws at (translated), and its
+    /// height in meters ([`Item::stands_at`]).
+    pub(crate) stands_at: Option<(Point<f64>, f64)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -238,6 +243,7 @@ pub(crate) fn place_feature(
     // stand at its anchor's height, as the shaders draw the symbol.
     let elevation = part.heights.at(box_.anchor, run.symbol.height_offset);
     let projected_point = project_and_get_perspective_ratio(index, part.tile_projector, anchor, elevation);
+    let stands_at = Some((Point::new(f64::from(anchor.x), f64::from(anchor.y)), f64::from(elevation)));
     let mut occluded = projected_point.occluded;
     let collision_boundaries = if part.pitch_with_map || part.rotate_with_map {
         let tile_to_viewport = part.pixel_ratio * projected_point.perspective_ratio;
@@ -259,9 +265,9 @@ pub(crate) fn place_feature(
         || !index.is_inside_grid(&collision_bounds)
         || index.collides(&projected_collision_box, part.overlap_mode, part.collision_group)
     {
-        return PlacedFeatureResult { placed: false, offscreen: false, occluded };
+        return PlacedFeatureResult { placed: false, offscreen: false, occluded, stands_at };
     }
-    PlacedFeatureResult { placed: true, offscreen: index.is_offscreen(&collision_bounds), occluded: false }
+    PlacedFeatureResult { placed: true, offscreen: index.is_offscreen(&collision_bounds), occluded: false, stands_at }
 }
 
 /// Places a line label's collision circles along its line.
@@ -278,11 +284,15 @@ fn place_line_feature(
     let elevation = part.heights.at(tile_unit_anchor_point, 0.0);
     let anchor = project_and_get_perspective_ratio(index, part.tile_projector, tile_unit_anchor_point, elevation);
     if anchor.occluded {
-        return PlacedFeatureResult { placed: false, offscreen: false, occluded: true };
+        return PlacedFeatureResult { placed: false, offscreen: false, occluded: true, stands_at: None };
     }
     if anchor.perspective_ratio < PERSPECTIVE_RATIO_CUTOFF {
         return PlacedFeatureResult::default();
     }
+    // The shaders test the ground in front of the label's anchor, where it
+    // draws.
+    let drawn = tile_unit_anchor_point + part.translation;
+    let stands_at = Some((Point::new(f64::from(drawn.x), f64::from(drawn.y)), f64::from(elevation)));
 
     let font_size = if part.pitch_with_map {
         run.font_size
@@ -318,7 +328,7 @@ fn place_line_feature(
     }) else {
         // The label doesn't fit on its line.
         projected_boxes.resize(boxes.len(), None);
-        return PlacedFeatureResult { placed: false, offscreen: true, occluded: false };
+        return PlacedFeatureResult { placed: false, offscreen: true, occluded: false, stands_at };
     };
     let used = |circle: &CollisionBox| {
         -first <= circle.signed_distance_from_anchor && circle.signed_distance_from_anchor <= last
@@ -367,25 +377,27 @@ fn place_line_feature(
         }
     }
 
-    PlacedFeatureResult { placed: in_grid, offscreen: entirely_offscreen, occluded: false }
+    PlacedFeatureResult { placed: in_grid, offscreen: entirely_offscreen, occluded: false, stands_at }
 }
 
 /// Inserts `feature`'s `projected_boxes`, placed with `overlap`, in
 /// `index`'s grid of the shapes later shapes collide with, or, where
 /// `ignore_placement`, in that of those they don't; queries find them by
-/// the bucket's instance id.
+/// the instance id of `ctx`'s bucket, and skip them where the ground in
+/// front of `stands_at` hides them.
 pub(crate) fn insert_feature(
     index: &mut CollisionIndex,
     feature: &CollisionFeature,
     projected_boxes: &[Option<Shape>],
     overlap: Overlap,
     ignore_placement: bool,
-    bucket_instance_id: u32,
-    group: CollisionGroup,
+    ctx: &PlacementContext<'_>,
+    stands_at: Option<(Point<f64>, f64)>,
 ) {
     debug_assert!(feature.along_line || projected_boxes.len() <= 1);
-    let item = Item { feature: &feature.indexed_feature, record: bucket_instance_id, overlap, ignore_placement };
-    index.insert(projected_boxes, &item, group);
+    let record = ctx.bucket.bucket_instance_id;
+    let item = Item { feature: &feature.indexed_feature, record, overlap, ignore_placement, stands_at };
+    index.insert(projected_boxes, &item, ctx.collision_group);
 }
 
 /// Projects `point`, `elevation` meters above sea level, to the

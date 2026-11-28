@@ -189,6 +189,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
             bucket_instance_id: 0,
             collision_group_id: 0,
             overlap_mode: Overlap::Always,
+            stands_at: None,
         },
         along_line: true,
     };

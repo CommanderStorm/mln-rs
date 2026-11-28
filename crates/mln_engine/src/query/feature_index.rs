@@ -272,6 +272,11 @@ pub struct IndexedSubfeature {
     /// index sets it, so the worker codec doesn't carry it.
     #[wire(skip)]
     pub overlap_mode: Overlap,
+    /// Where a collision index's shape of the feature stands, if it hides
+    /// behind the ground ([`Item::stands_at`](crate::placement::Item::stands_at)).
+    /// Only a collision index sets it.
+    #[wire(skip)]
+    pub stands_at: Option<(Point<f64>, f64)>,
 }
 
 /// A box of a feature index: one ring of a feature.

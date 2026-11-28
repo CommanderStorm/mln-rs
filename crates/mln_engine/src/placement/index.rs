@@ -108,6 +108,11 @@ pub struct Item<'a> {
     /// Whether the shape stays out of the way of the shapes placed after
     /// it: they don't collide with it, and queries still find it.
     pub ignore_placement: bool,
+    /// Where the shape's symbol stands, if it hides behind the ground as
+    /// the shaders draw it: the point of its tile it draws at, in tile units
+    /// (translated), and its height, in meters. Queries don't find a shape
+    /// that the ground in front of that point hides.
+    pub stands_at: Option<(Point<f64>, f64)>,
 }
 
 /// What queries of a placement read of a bucket whose shapes it placed.
@@ -257,6 +262,7 @@ impl CollisionIndex {
                 bucket_instance_id: item.record,
                 collision_group_id: group.id(),
                 overlap_mode: item.overlap,
+                stands_at: item.stands_at,
                 ..item.feature.clone()
             };
             grid.insert(feature, *shape);
@@ -283,8 +289,12 @@ impl CollisionIndex {
     }
 
     /// The features whose shapes `query_geometry`, in viewport pixels,
-    /// touches, by their record.
-    pub(crate) fn query_rendered(&self, query_geometry: &ScreenLineString) -> HashMap<u32, Vec<IndexedSubfeature>> {
+    /// touches and `shows` takes, by their record.
+    pub(crate) fn query_rendered(
+        &self,
+        query_geometry: &ScreenLineString,
+        shows: impl Fn(&IndexedSubfeature) -> bool,
+    ) -> HashMap<u32, Vec<IndexedSubfeature>> {
         let mut result: HashMap<u32, Vec<IndexedSubfeature>> = HashMap::default();
         if query_geometry.is_empty() || (self.collision_grid.is_empty() && self.ignored_grid.is_empty()) {
             return result;
@@ -313,7 +323,7 @@ impl CollisionIndex {
                 continue;
             }
 
-            if !polygon_intersects_box(&grid_query, &shape.bounds()) {
+            if !polygon_intersects_box(&grid_query, &shape.bounds()) || !shows(feature) {
                 continue;
             }
 
@@ -362,6 +372,7 @@ mod tests {
             bucket_instance_id: 0,
             collision_group_id: 0,
             overlap_mode: Overlap::Never,
+            stands_at: None,
         }
     }
 
@@ -374,7 +385,7 @@ mod tests {
     fn insert(index: &mut CollisionIndex, overlap: Overlap, group: CollisionGroup) {
         let projected = [Some(Shape::Box(Aabb::new(Vec2::splat(100.0), Vec2::splat(200.0))))];
         let feature = feature();
-        let item = Item { feature: &feature, record: 1, overlap, ignore_placement: false };
+        let item = Item { feature: &feature, record: 1, overlap, ignore_placement: false, stands_at: None };
         index.insert(&projected, &item, group);
     }
 

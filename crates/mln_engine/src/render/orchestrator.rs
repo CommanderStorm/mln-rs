@@ -1411,10 +1411,14 @@ impl RenderOrchestrator {
         self.query_rendered_features_in(geometry, options, &layers)
     }
 
+    /// Adds the symbols of `layers` whose placed shapes `geometry` touches
+    /// to `results_by_layer`, but not those that the ground in front of them
+    /// hides, over `ground` where the map has terrain.
     fn query_rendered_symbols(
         &self,
         results_by_layer: &mut crate::query::feature_index::QueryResults,
         geometry: &[crate::geo::ScreenCoordinate],
+        ground: Option<&crate::render::terrain::TerrainElevation>,
         layers: &crate::query::feature_index::QueryLayers<'_>,
         options: &crate::query::RenderedQueryOptions,
     ) -> Result<(), Error> {
@@ -1428,7 +1432,17 @@ impl RenderOrchestrator {
             return Ok(());
         }
         let index = self.placements.index();
-        let mut rendered_symbols = index.query_rendered(&geometry.to_vec());
+        let shows = |feature: &crate::query::IndexedSubfeature| {
+            let (Some(ground), Some((point, height))) = (ground, feature.stands_at) else {
+                return true;
+            };
+            let Ok(data) = index.query_data(feature.bucket_instance_id) else {
+                return true;
+            };
+            let ground = crate::render::terrain::TileGround::new(ground, data.tile_id.to_unwrapped());
+            ground.visibility(&self.view, point, height) >= 0.5
+        };
+        let mut rendered_symbols = index.query_rendered(&geometry.to_vec(), shows);
         let mut bucket_query_data = Vec::with_capacity(rendered_symbols.len());
         for bucket_instance_id in rendered_symbols.keys() {
             bucket_query_data.push(index.query_data(*bucket_instance_id).map_err(Error::native)?);
@@ -1573,7 +1587,7 @@ impl RenderOrchestrator {
             }
         }
 
-        self.query_rendered_symbols(&mut results_by_layer, geometry, &filtered_layers, options)?;
+        self.query_rendered_symbols(&mut results_by_layer, geometry, elevation, &filtered_layers, options)?;
         self.query_frame_hits(&mut results_by_layer, geometry, elevation, &filtered_layers, options);
 
         let mut result = Vec::new();

@@ -314,6 +314,23 @@ fn an_icon_hides_behind_a_ridge() {
     assert!(lime(&front) > 16, "the icon in front of the ridge: {} px", lime(&front));
 }
 
+/// A rendered query finds an icon north of a ridge where it draws over
+/// flat ground, and not with the ridge in front, where it hides; one south
+/// of it, in front, it finds either way.
+#[test]
+fn a_rendered_query_finds_no_icon_behind_a_ridge() {
+    for (points, hides) in [([[0.0, 0.016]], true), ([[0.0, -0.002]], false)] {
+        let (image, flat) = still(&style(true, "mercator", RIDGE_CAMERA, &points, ICONS), |_, _| 0.0);
+        let (_, Some((x, y))) = lime_center(&image) else {
+            panic!("the icon at {points:?} shows over flat ground");
+        };
+        assert_eq!(1, found(&flat, "icons", x, y), "the icon at {points:?} over flat ground, at {x}, {y}");
+        let (_, map) = still(&style(true, "mercator", RIDGE_CAMERA, &points, ICONS), ridge);
+        let expected = usize::from(!hides);
+        assert_eq!(expected, found(&map, "icons", x, y), "the icon at {points:?} with the ridge, at {x}, {y}");
+    }
+}
+
 /// The lime pixels of `image`, and their center, `None` for none.
 fn lime_center(image: &PremultipliedImage) -> (usize, Option<(f64, f64)>) {
     let lime: Vec<(usize, usize)> = (0..SIDE as usize * SIDE as usize)

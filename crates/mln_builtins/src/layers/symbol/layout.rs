@@ -943,6 +943,7 @@ impl SymbolLayout {
                 bucket_instance_id: 0,
                 collision_group_id: 0,
                 overlap_mode: Overlap::Never,
+                stands_at: None,
             },
             key: &key,
             feature_index,

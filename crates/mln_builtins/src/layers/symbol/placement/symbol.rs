@@ -103,8 +103,10 @@ impl Placer<'_> {
             place_icon &= place_text;
         }
 
-        let bucket_instance_id = ctx.bucket.bucket_instance_id;
-        let group = ctx.collision_group;
+        // Screen-space symbols draw over the view, where the ground hides
+        // none.
+        let screen_space = *layout.symbol_screen_space.uniform();
+        let stands_at = |result: PlacedFeatureResult| result.stands_at.filter(|_| !screen_space);
         if place_text && let Some(text) = &symbol.text {
             collision::insert_feature(
                 self.index,
@@ -112,8 +114,8 @@ impl Placer<'_> {
                 &self.run.text_boxes,
                 ctx.text_overlap_mode,
                 *layout.text_ignore_placement.uniform(),
-                bucket_instance_id,
-                group,
+                ctx,
+                stands_at(text_result),
             );
         }
         if place_icon && let Some(icon) = &symbol.icon {
@@ -123,8 +125,8 @@ impl Placer<'_> {
                 &self.run.icon_boxes,
                 ctx.icon_overlap_mode,
                 *layout.icon_ignore_placement.uniform(),
-                bucket_instance_id,
-                group,
+                ctx,
+                stands_at(icon_result),
             );
         }
 
