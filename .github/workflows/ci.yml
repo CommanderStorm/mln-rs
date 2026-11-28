@@ -344,6 +344,17 @@ jobs:
           path: ~/.local/state/devices-cli/logs
           if-no-files-found: ignore
 
+      # OpenHarmony's tests write their output on the emulator.
+      - name: Pull the render test results from the emulator
+        if: failure() && matrix.target == 'ohos'
+        env:
+          TEST_TARGET: ${{ matrix.test_target }}
+        run: |
+          device=$(mise exec -- devices-cli get ohos)
+          mkdir -p "target/$TEST_TARGET/tmp"
+          mise exec -- hdc -t "$device" file recv \
+            /data/local/tmp/mln-test-output/render_tests "target/$TEST_TARGET/tmp"
+
       - name: Upload the render test results
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
