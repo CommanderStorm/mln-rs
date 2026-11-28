@@ -32,9 +32,10 @@ use crate::generated::types::{
     MLN_BOUND_OPTION_BOUNDS, MLN_BOUND_OPTION_MAX_PITCH, MLN_BOUND_OPTION_MAX_ZOOM, MLN_BOUND_OPTION_MIN_PITCH,
     MLN_BOUND_OPTION_MIN_ZOOM, MLN_BOUND_OPTION_UNBOUNDED, MLN_CAMERA_DELTA_ANCHOR, MLN_CAMERA_DELTA_BEARING,
     MLN_CAMERA_DELTA_OFFSET, MLN_CAMERA_DELTA_PITCH, MLN_CAMERA_DELTA_SCALE, MLN_CAMERA_FIT_OPTION_BEARING,
-    MLN_CAMERA_FIT_OPTION_PADDING, MLN_CAMERA_FIT_OPTION_PITCH, MLN_CAMERA_OPTION_ANCHOR, MLN_CAMERA_OPTION_BEARING,
-    MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_CENTER_ALTITUDE, MLN_CAMERA_OPTION_FOV, MLN_CAMERA_OPTION_PADDING,
-    MLN_CAMERA_OPTION_PITCH, MLN_CAMERA_OPTION_ROLL, MLN_CAMERA_OPTION_ZOOM, MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED,
+    MLN_CAMERA_FIT_OPTION_MARGIN, MLN_CAMERA_FIT_OPTION_MAX_ZOOM, MLN_CAMERA_FIT_OPTION_PADDING,
+    MLN_CAMERA_FIT_OPTION_PITCH, MLN_CAMERA_OPTION_ANCHOR, MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_CENTER,
+    MLN_CAMERA_OPTION_CENTER_ALTITUDE, MLN_CAMERA_OPTION_FOV, MLN_CAMERA_OPTION_PADDING, MLN_CAMERA_OPTION_PITCH,
+    MLN_CAMERA_OPTION_ROLL, MLN_CAMERA_OPTION_ZOOM, MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED,
     MLN_CAMERA_TRANSITION_OUTCOME_CLOSED, MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED,
     MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, MLN_CAMERA_UPDATE_MODE_EASE, MLN_CAMERA_UPDATE_MODE_FLY,
     MLN_CAMERA_UPDATE_MODE_JUMP, MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_CONSTRAIN_MODE_NONE, MLN_CONSTRAIN_MODE_SCREEN,
@@ -680,20 +681,29 @@ pub(crate) unsafe extern "C" fn mln_map_lat_lng_bounds_for_camera(
 fn fit_fields(fit: &mln_camera_fit_options) -> Result<CameraFitOptions, Error> {
     let fields = Fields::new(
         fit.fields,
-        MLN_CAMERA_FIT_OPTION_PADDING | MLN_CAMERA_FIT_OPTION_BEARING | MLN_CAMERA_FIT_OPTION_PITCH,
+        MLN_CAMERA_FIT_OPTION_MARGIN
+            | MLN_CAMERA_FIT_OPTION_PADDING
+            | MLN_CAMERA_FIT_OPTION_BEARING
+            | MLN_CAMERA_FIT_OPTION_PITCH
+            | MLN_CAMERA_FIT_OPTION_MAX_ZOOM,
         "mln_camera_fit_options.fields",
     )?;
+    let margin = fields
+        .get(MLN_CAMERA_FIT_OPTION_MARGIN, fit.margin)
+        .map(|margin| geo::edge_insets(margin, "margin"))
+        .transpose()?
+        .unwrap_or_default();
     let padding = fields
         .get(MLN_CAMERA_FIT_OPTION_PADDING, fit.padding)
         .map(|padding| geo::edge_insets(padding, "padding"))
-        .transpose()?
-        .unwrap_or_default();
+        .transpose()?;
     let bearing = fields.get(MLN_CAMERA_FIT_OPTION_BEARING, fit.bearing);
     let pitch = fields.get(MLN_CAMERA_FIT_OPTION_PITCH, fit.pitch);
-    if !bearing.is_none_or(f64::is_finite) || !pitch.is_none_or(f64::is_finite) {
-        return Err(Error::invalid_argument("camera fit bearing and pitch must be finite"));
+    let max_zoom = fields.get(MLN_CAMERA_FIT_OPTION_MAX_ZOOM, fit.max_zoom);
+    if ![bearing, pitch, max_zoom].into_iter().all(|value| value.is_none_or(f64::is_finite)) {
+        return Err(Error::invalid_argument("camera fit bearing, pitch and max_zoom must be finite"));
     }
-    Ok(CameraFitOptions { padding, bearing, pitch })
+    Ok(CameraFitOptions { margin, padding, bearing, pitch, max_zoom })
 }
 
 /// A caller's fit options, which may be null for the defaults.

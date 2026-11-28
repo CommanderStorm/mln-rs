@@ -9,7 +9,7 @@ use std::time::Duration;
 use mln_engine::camera::{
     AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, NorthOrientation, TransitionEnd, TransitionOutcome,
 };
-use mln_engine::geo::EdgeInsets;
+use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_engine::tile_store::TileLodMode;
 use mln_runtime::{
     CameraFitArea, CameraFitOptions, CameraFitUpdate, ErrorKind, EventMask, TileOptions, ViewportOptions,
@@ -81,8 +81,12 @@ fn a_fit_moves_the_camera_where_the_query_fits() {
     assert!((moved.zoom - camera.zoom.unwrap()).abs() < 1e-9);
     assert!((moved.bearing - 5.0).abs() < 1e-9);
 
-    let crowded =
-        CameraFitOptions { padding: EdgeInsets { left: 128.0, right: 128.0, ..EdgeInsets::default() }, ..fit };
+    // The padding and the margin together leave no room.
+    let crowded = CameraFitOptions {
+        padding: Some(EdgeInsets { left: 128.0, ..EdgeInsets::default() }),
+        margin: EdgeInsets { right: 128.0, ..EdgeInsets::default() },
+        ..fit
+    };
     let refused = CameraFitUpdate { fit: crowded, animation: animation(Duration::from_secs(1)), ..Default::default() };
     let (on_end, ended) = end_channel();
     let error = wait_err(map.fit_camera_then(area, refused, on_end));
@@ -95,6 +99,68 @@ fn a_fit_moves_the_camera_where_the_query_fits() {
     let empty =
         CameraFitArea::Geometry(geo_types::Geometry::GeometryCollection(geo_types::GeometryCollection(Vec::new())));
     assert_eq!(ErrorKind::InvalidArgument, wait_err(map.camera_for(empty, fit)).kind);
+    wait(map.release());
+    wait(runtime.release());
+}
+
+/// A fit keeps the padding that a running animation heads for, and leaves
+/// the animations of the fields it keeps running. An anchored animation's
+/// padding goes with its center, which the fit takes, so the fit carries the
+/// padding on to its end itself.
+#[test]
+fn a_fit_keeps_the_padding_that_an_animation_ends_at() {
+    let runtime = runtime();
+    let map = map(&runtime);
+    let sheet = EdgeInsets { top: 100.0, ..EdgeInsets::default() };
+    let area = CameraFitArea::Coordinates(vec![LatLng::new(37.0, -120.0).unwrap(), LatLng::new(38.0, -119.0).unwrap()]);
+    let fit = CameraFitOptions { margin: EdgeInsets { top: 10.0, ..EdgeInsets::default() }, ..Default::default() };
+    let sliding = CameraOptions { padding: Some(sheet), ..Default::default() };
+    let turning = CameraOptions { bearing: Some(90.0), pitch: Some(30.0), ..Default::default() };
+    let anchored = CameraOptions {
+        padding: Some(sheet),
+        zoom: Some(4.0),
+        anchor: Some(ScreenCoordinate::new(10.0, 10.0)),
+        ..Default::default()
+    };
+    // A flight couples only its center and zoom, so its padding keeps going.
+    let flying = CameraOptions {
+        center: Some(LatLng::new(10.0, 10.0).unwrap()),
+        zoom: Some(3.0),
+        padding: Some(sheet),
+        ..Default::default()
+    };
+    for (camera, expected, outcome) in [
+        (sliding, sheet, None),
+        (flying, sheet, None),
+        (turning, EdgeInsets::default(), None),
+        (anchored, sheet, Some(TransitionOutcome::Replaced)),
+    ] {
+        let what = format!("{camera:?}");
+        let (on_end, ended) = end_channel();
+        let update = CameraUpdate {
+            mode: if camera.center.is_some() { CameraUpdateMode::Fly } else { CameraUpdateMode::Ease },
+            camera,
+            animation: animation(Duration::from_secs(60)),
+            ..CameraUpdate::default()
+        };
+        drop(map.update_camera_then(update, on_end).unwrap());
+        assert_eq!(wait(map.camera_for(area.clone(), fit)).padding, Some(expected), "{what}");
+
+        wait(map.fit_camera(area.clone(), CameraFitUpdate { fit, ..CameraFitUpdate::default() }));
+        assert_eq!(ended.try_recv().ok().map(|end| end.outcome), outcome, "{what}");
+        if outcome.is_some() {
+            // The fit jumped, so the padding is already at the end.
+            assert_eq!(wait(map.camera()).camera.padding, sheet, "{what}");
+        }
+        wait(map.cancel_camera_transitions());
+        if outcome.is_none() {
+            assert_eq!(ended.try_recv().unwrap().outcome, TransitionOutcome::Cancelled, "{what}");
+        }
+        wait(map.update_camera(CameraUpdate {
+            camera: CameraOptions { padding: Some(EdgeInsets::default()), ..Default::default() },
+            ..CameraUpdate::default()
+        }));
+    }
     wait(map.release());
     wait(runtime.release());
 }

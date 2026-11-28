@@ -54,9 +54,11 @@ typedef uint32_t mln_animation_option_fields;
 typedef enum MLN_BINDING(
   "kind=bitmask"
 ) mln_camera_fit_option_field : uint32_t {
-  MLN_CAMERA_FIT_OPTION_PADDING = 1U << 0U,
-  MLN_CAMERA_FIT_OPTION_BEARING = 1U << 1U,
-  MLN_CAMERA_FIT_OPTION_PITCH = 1U << 2U,
+  MLN_CAMERA_FIT_OPTION_MARGIN = 1U << 0U,
+  MLN_CAMERA_FIT_OPTION_PADDING = 1U << 1U,
+  MLN_CAMERA_FIT_OPTION_BEARING = 1U << 2U,
+  MLN_CAMERA_FIT_OPTION_PITCH = 1U << 3U,
+  MLN_CAMERA_FIT_OPTION_MAX_ZOOM = 1U << 4U,
 } mln_camera_fit_option_field;
 
 /** A set of mln_camera_fit_option_field bits. */
@@ -548,28 +550,47 @@ typedef struct mln_camera_update {
   mln_animation_options animation;
 } mln_camera_update;
 
-/** Options for finding the camera that fits an area. */
+/**
+ * Options for finding the camera that fits an area.
+ *
+ * The area fits inside the view inset by the camera's padding and by
+ * `margin`. Together, the left and right insets must add up to less than the
+ * map's width, and the top and bottom to less than its height.
+ */
 typedef struct mln_camera_fit_options {
   uint32_t size;
   mln_camera_fit_option_fields fields;
   /**
-   * Space to leave between the area and each edge of the map. The left and
-   * right insets must add up to less than the map's width, and the top and
-   * bottom to less than its height.
+   * Space to leave between the area and each edge of the padded view, 0 by
+   * default. An uneven margin moves the area off the camera's center.
+   */
+  mln_edge_insets margin
+    MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_MARGIN");
+  /**
+   * The camera's padding. Without it, the camera keeps the padding that the
+   * map's camera animations head for, or else the map's padding.
    */
   mln_edge_insets padding
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_PADDING");
-  /** The rotation from north, in degrees. */
+  /** The rotation from north, in degrees. Without it, the map's. */
   double bearing MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_BEARING");
-  /** The tilt toward the horizon, in degrees. */
+  /** The tilt toward the horizon, in degrees. Without it, the map's. */
   double pitch MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_PITCH");
+  /**
+   * The highest zoom that the fit may choose, as for an area too small to
+   * fill the view. Without it, the map's maximum zoom.
+   */
+  double max_zoom MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_MAX_ZOOM");
 } mln_camera_fit_options;
 
 /**
  * A camera change that fits an area, for mln_map_fit_camera_to_lat_lng_bounds()
  * and the other fit commands.
  *
- * A jump uses only the end handler of `animation`, as in mln_camera_update.
+ * Animations of the padding, bearing, and pitch that `fit` doesn't set keep
+ * running, unless the change's center stops them, as
+ * MLN_CAMERA_TRANSITION_OUTCOME_REPLACED describes. A jump uses only the end
+ * handler of `animation`, as in mln_camera_update.
  */
 typedef struct mln_camera_fit_update {
   uint32_t size;

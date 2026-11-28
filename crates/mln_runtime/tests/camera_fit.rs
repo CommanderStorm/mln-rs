@@ -166,7 +166,7 @@ fn padding_zooms_a_fit_out() {
 
     let camera = wait(map.camera_for(CameraFitArea::Bounds(bounds), fit(Some(35.0), Some(20.0))));
     let padding = EdgeInsets::new(10.0, 20.0, 30.0, 40.0);
-    let options = CameraFitOptions { padding, ..fit(Some(35.0), Some(20.0)) };
+    let options = CameraFitOptions { padding: Some(padding), ..fit(Some(35.0), Some(20.0)) };
     let padded = wait(map.camera_for(CameraFitArea::Bounds(bounds), options));
     assert!(bounds.contains(&padded.center.unwrap()));
     assert_double_eq(padded.center.unwrap().latitude(), camera.center.unwrap().latitude());

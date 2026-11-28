@@ -3,7 +3,7 @@
 
 use geo_types::Geometry;
 use mln_engine::camera::{
-    AnimationOptions, CameraOptions, CameraUpdateMode, ConstrainMode, NorthOrientation, ViewportMode,
+    AnimationOptions, CameraFitOptions, CameraOptions, CameraUpdateMode, ConstrainMode, NorthOrientation, ViewportMode,
 };
 use mln_engine::geo::EdgeInsets;
 use mln_engine::tile_store::TileLodMode;
@@ -20,19 +20,6 @@ pub enum CameraFitArea {
     /// A geometry with at least one coordinate, whose points are longitude
     /// `x` and latitude `y`.
     Geometry(Geometry<f64>),
-}
-
-/// How a camera fits an area.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct CameraFitOptions {
-    /// The space to leave between the area and each edge of the map. The
-    /// left and right insets add up to less than the map's width, and the top
-    /// and bottom to less than its height.
-    pub padding: EdgeInsets,
-    /// The rotation from north, in degrees. `None` keeps the map's.
-    pub bearing: Option<f64>,
-    /// The tilt toward the horizon, in degrees. `None` keeps the map's.
-    pub pitch: Option<f64>,
 }
 
 /// Moves the camera to fit an area: [`CameraUpdate`](mln_engine::camera::CameraUpdate)'s
@@ -74,32 +61,36 @@ pub struct TileOptions {
 
 /// The camera that fits `area` in `map`'s view. Fails with
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for an empty area,
-/// and for padding that leaves no room for it, for which the core would keep
-/// the zoom.
+/// and for padding and margin that leave no room for it, for which the core
+/// would keep the zoom.
 pub(crate) fn camera_for(
     map: &mln_engine::map::Map,
     area: &CameraFitArea,
     options: &CameraFitOptions,
 ) -> Result<CameraOptions, Error> {
     let size = map.transform_state().view().size();
-    let padding = options.padding;
-    if padding.left + padding.right >= f64::from(size.width) || padding.top + padding.bottom >= f64::from(size.height) {
-        return Err(Error::invalid_argument("camera fit padding must be less than the map's width and height"));
+    let padding = options.padding.unwrap_or_else(|| map.end_padding());
+    let margin = options.margin;
+    if padding.left + margin.left + padding.right + margin.right >= f64::from(size.width)
+        || padding.top + margin.top + padding.bottom + margin.bottom >= f64::from(size.height)
+    {
+        return Err(Error::invalid_argument(
+            "camera fit padding and margin must be less than the map's width and height",
+        ));
     }
-    let CameraFitOptions { padding, bearing, pitch } = *options;
     match area {
-        CameraFitArea::Bounds(bounds) => map.camera_for_lat_lng_bounds(bounds, &padding, bearing, pitch),
+        CameraFitArea::Bounds(bounds) => map.camera_for_lat_lng_bounds(bounds, options),
         CameraFitArea::Coordinates(coordinates) if coordinates.is_empty() => {
             Err(Error::invalid_argument("coordinates must not be empty"))
         }
-        CameraFitArea::Coordinates(coordinates) => map.camera_for_lat_lngs(coordinates, &padding, bearing, pitch),
+        CameraFitArea::Coordinates(coordinates) => map.camera_for_lat_lngs(coordinates, options),
         CameraFitArea::Geometry(geometry) => {
             let mut empty = true;
             for_each_point(geometry, &mut |_| empty = false);
             if empty {
                 return Err(Error::invalid_argument("geometry must contain at least one coordinate"));
             }
-            map.camera_for_geometry(geometry, &padding, bearing, pitch)
+            map.camera_for_geometry(geometry, options)
         }
     }
 }

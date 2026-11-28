@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use mln_engine::camera::{
-    BoundOptions, Camera, CameraCommandId, CameraDelta, CameraOptions, CameraUpdate, Elevation, FrameClock,
-    FreeCameraOptions, LogicalExtent, MapProjection, MapView, ProjectionMode, TransitionEnd, TransitionOutcome,
+    BoundOptions, Camera, CameraCommandId, CameraDelta, CameraFitOptions, CameraOptions, CameraUpdate, Elevation,
+    FrameClock, FreeCameraOptions, LogicalExtent, MapProjection, MapView, ProjectionMode, TransitionEnd,
+    TransitionOutcome,
 };
 use mln_engine::exec::event_queue::Waker;
 use mln_engine::exec::pool::Pool;
@@ -23,7 +24,7 @@ use mln_style::time::Instant;
 use mln_style::{Edit, StyleLoadError};
 use parking_lot::Mutex;
 
-use crate::camera::{self, CameraFitArea, CameraFitOptions, CameraFitUpdate, TileOptions, ViewportOptions};
+use crate::camera::{self, CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions};
 use crate::completion::{Completion, Resolver};
 use crate::event::{EventMask, EventSource, RuntimeEvent, RuntimeEventKind};
 use crate::feature_state::{FeatureState, FeatureStateSelector};
@@ -102,10 +103,21 @@ pub struct Applied {
 fn fit(
     map: &mut mln_engine::map::Map,
     area: &CameraFitArea,
-    update: CameraFitUpdate,
+    update: &CameraFitUpdate,
 ) -> Result<CameraCommandId, Error> {
-    let CameraFitUpdate { mode, fit, animation } = update;
-    let camera = camera::camera_for(map, area, &fit)?;
+    let CameraFitUpdate { mode, fit, animation } = *update;
+    let mut camera = camera::camera_for(map, area, &fit)?;
+    // A fit leaves running changes of the fields it keeps alone, but carries
+    // on a change of the padding that its center stops.
+    if fit.padding.is_none() && !map.center_stops_padding() {
+        camera.padding = None;
+    }
+    if fit.bearing.is_none() {
+        camera.bearing = None;
+    }
+    if fit.pitch.is_none() {
+        camera.pitch = None;
+    }
     Ok(map.update_camera(&CameraUpdate { mode, camera, animation, ..CameraUpdate::default() }))
 }
 
@@ -1393,11 +1405,11 @@ impl Map {
     }
 
     /// The camera that fits `area` in the map's view, after the commands
-    /// sent before. It keeps the map's bearing and pitch unless `options`
-    /// sets them, and its zoom stays within the map's zoom limits.
+    /// sent before, as [`mln_engine::map::Map::camera_for_lat_lngs`] fits
+    /// it. Its zoom stays within the map's zoom limits.
     ///
     /// Completes with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for
-    /// an empty area, and for padding that leaves no room for it.
+    /// an empty area, and for padding and margin that leave no room for it.
     pub fn camera_for(
         &self,
         area: CameraFitArea,
@@ -1413,7 +1425,7 @@ impl Map {
     /// Completes as `camera_for` fails, and then leaves the camera where it
     /// is and ends the animation as cancelled.
     pub fn fit_camera(&self, area: CameraFitArea, update: CameraFitUpdate) -> Result<Completion<Applied>, Error> {
-        self.camera_command(move |map| fit(map, &area, update))
+        self.camera_command(move |map| fit(map, &area, &update))
     }
 
     /// Fits the camera as [`fit_camera`](Self::fit_camera) does, and calls
@@ -1425,7 +1437,7 @@ impl Map {
         update: CameraFitUpdate,
         on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
-        self.camera_command_then(move |map| fit(map, &area, update), on_end)
+        self.camera_command_then(move |map| fit(map, &area, &update), on_end)
     }
 
     /// Stops every camera animation.

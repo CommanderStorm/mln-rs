@@ -928,9 +928,11 @@ pub const MLN_ANIMATION_OPTION_MAX_DURATION: mln_animation_option_field = 32;
 pub type mln_animation_option_field = u32;
 /// A set of mln_animation_option_field bits.
 pub type mln_animation_option_fields = u32;
-pub const MLN_CAMERA_FIT_OPTION_PADDING: mln_camera_fit_option_field = 1;
-pub const MLN_CAMERA_FIT_OPTION_BEARING: mln_camera_fit_option_field = 2;
-pub const MLN_CAMERA_FIT_OPTION_PITCH: mln_camera_fit_option_field = 4;
+pub const MLN_CAMERA_FIT_OPTION_MARGIN: mln_camera_fit_option_field = 1;
+pub const MLN_CAMERA_FIT_OPTION_PADDING: mln_camera_fit_option_field = 2;
+pub const MLN_CAMERA_FIT_OPTION_BEARING: mln_camera_fit_option_field = 4;
+pub const MLN_CAMERA_FIT_OPTION_PITCH: mln_camera_fit_option_field = 8;
+pub const MLN_CAMERA_FIT_OPTION_MAX_ZOOM: mln_camera_fit_option_field = 16;
 /// The fields that mln_camera_fit_options sets.
 pub type mln_camera_fit_option_field = u32;
 /// A set of mln_camera_fit_option_field bits.
@@ -1299,25 +1301,37 @@ pub struct mln_camera_update {
     pub camera: mln_camera_options,
     pub animation: mln_animation_options,
 }
-/// Options for finding the camera that fits an area.
+/** Options for finding the camera that fits an area.
+
+ The area fits inside the view inset by the camera's padding and by
+ `margin`. Together, the left and right insets must add up to less than the
+ map's width, and the top and bottom to less than its height.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_camera_fit_options {
     pub size: u32,
     pub fields: mln_camera_fit_option_fields,
-    /** Space to leave between the area and each edge of the map. The left and
- right insets must add up to less than the map's width, and the top and
- bottom to less than its height.*/
+    /** Space to leave between the area and each edge of the padded view, 0 by
+ default. An uneven margin moves the area off the camera's center.*/
+    pub margin: mln_edge_insets,
+    /** The camera's padding. Without it, the camera keeps the padding that the
+ map's camera animations head for, or else the map's padding.*/
     pub padding: mln_edge_insets,
-    /// The rotation from north, in degrees.
+    /// The rotation from north, in degrees. Without it, the map's.
     pub bearing: f64,
-    /// The tilt toward the horizon, in degrees.
+    /// The tilt toward the horizon, in degrees. Without it, the map's.
     pub pitch: f64,
+    /** The highest zoom that the fit may choose, as for an area too small to
+ fill the view. Without it, the map's maximum zoom.*/
+    pub max_zoom: f64,
 }
 /** A camera change that fits an area, for mln_map_fit_camera_to_lat_lng_bounds()
  and the other fit commands.
 
- A jump uses only the end handler of `animation`, as in mln_camera_update.*/
+ Animations of the padding, bearing, and pitch that `fit` doesn't set keep
+ running, unless the change's center stops them, as
+ MLN_CAMERA_TRANSITION_OUTCOME_REPLACED describes. A jump uses only the end
+ handler of `animation`, as in mln_camera_update.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_camera_fit_update {

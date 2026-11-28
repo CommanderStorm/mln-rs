@@ -18,8 +18,8 @@ use crate::camera::{
     AnimationOptions, CameraOptions, CameraVelocity, Elevation, TransformState, TransitionEnd, TransitionOutcome,
     VerticalPerspectiveProjection,
 };
-use crate::geo::ScreenCoordinate;
 use crate::geo::projection::Projection;
+use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource};
 
@@ -527,6 +527,27 @@ impl Transform {
     #[must_use]
     pub(crate) fn in_transition(&self) -> bool {
         !self.transitions.is_empty()
+    }
+
+    /// The padding that the camera's running commands head for, or the
+    /// current padding.
+    #[must_use]
+    pub(crate) fn end_padding(&self) -> EdgeInsets {
+        self.transitions
+            .iter()
+            .find(|transition| transition.fields & PADDING != 0)
+            .and_then(|transition| (transition.frame)(&self.state, 1.0).padding)
+            .unwrap_or_else(|| self.state.view().padding())
+    }
+
+    /// Whether a command that sets the center stops the running change of
+    /// the padding, as an anchored command's center and padding go together.
+    #[must_use]
+    pub(crate) fn center_stops_padding(&self) -> bool {
+        self.transitions.iter().any(|transition| {
+            let coupled = transition.coupled_fields & transition.fields;
+            coupled & (CENTER | PADDING) == CENTER | PADDING
+        })
     }
 
     /// Moves the camera to where its commands are at `now`, and ends the

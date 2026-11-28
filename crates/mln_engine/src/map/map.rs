@@ -21,8 +21,8 @@ use mln_style::{Edit, Source, Style};
 
 use crate::camera::transform::{CameraCommandId, CommandEnd, FrameClock, TerrainGround, Transform, TransformEvent};
 use crate::camera::{
-    BoundOptions, CameraDelta, CameraError, CameraLimits, CameraOptions, CameraUpdate, Elevation, ProjectionMode,
-    TransformState, VerticalPerspectiveProjection, Viewport,
+    BoundOptions, CameraDelta, CameraError, CameraFitOptions, CameraLimits, CameraOptions, CameraUpdate, Elevation,
+    ProjectionMode, TransformState, VerticalPerspectiveProjection, Viewport,
 };
 use crate::exec::event_queue::{EventQueue, Waker};
 use crate::exec::pool::Pool;
@@ -1218,52 +1218,63 @@ impl Map {
 
     // gtests-core: cameraForLatLngBounds, cameraForLatLngs,
     // latLngBoundsForCameraUnwrapped (test/map/map.test.cpp).
-    /// The camera that fits `bounds` in the view, inset by `padding`, at
-    /// `bearing` and `pitch` (the current ones for `None`). Fails with
-    /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a center that has no
-    /// `LatLng` (padding that pushes it to infinity).
+    /// The camera that fits `bounds` in the view, as
+    /// [`camera_for_lat_lngs`](Self::camera_for_lat_lngs) fits its corners.
     pub fn camera_for_lat_lng_bounds(
         &self,
         bounds: &LatLngBounds,
-        padding: &EdgeInsets,
-        bearing: Option<f64>,
-        pitch: Option<f64>,
+        options: &CameraFitOptions,
     ) -> Result<CameraOptions, Error> {
         self.camera_for_lat_lngs(
             &[bounds.northwest(), bounds.southwest(), bounds.southeast(), bounds.northeast()],
-            padding,
-            bearing,
-            pitch,
+            options,
         )
     }
 
-    /// The camera that fits every point of `lat_lngs` in the view, inset by
-    /// `padding`, at `bearing` and `pitch` (the current ones for `None`).
-    /// Fails as [`camera_for_lat_lng_bounds`](Self::camera_for_lat_lng_bounds)
-    /// does.
+    /// The padding that the camera's running changes head for, which a fit
+    /// keeps unless it sets its own.
+    #[must_use]
+    pub fn end_padding(&self) -> EdgeInsets {
+        self.transform.end_padding()
+    }
+
+    /// Whether a camera change that sets the center stops the running change
+    /// of the padding, as an anchored change's center and padding go
+    /// together.
+    #[must_use]
+    pub fn center_stops_padding(&self) -> bool {
+        self.transform.center_stops_padding()
+    }
+
+    /// The camera that fits every point of `lat_lngs` inside the view inset
+    /// by the fitted camera's padding and `options.margin`. The camera has
+    /// every field that decides what it shows: center, zoom, padding,
+    /// bearing and pitch. Fails with
+    /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a center that has no
+    /// `LatLng` (insets that push it to infinity).
     ///
     /// On the flat map the points stand at sea level, and the center keeps
     /// its altitude. Over terrain, where the center will stand isn't known
     /// until the ground there draws, so the points fit as if they stood as
-    /// high as the center: the camera shows them inside the padding at that
+    /// high as the center: the camera shows them inside the insets at that
     /// height, whatever altitude it comes to. Points on higher ground can
-    /// show past the padding, and those on lower ground inside it.
-    pub fn camera_for_lat_lngs(
-        &self,
-        lat_lngs: &[LatLng],
-        padding: &EdgeInsets,
-        bearing: Option<f64>,
-        pitch: Option<f64>,
-    ) -> Result<CameraOptions, Error> {
-        let transform = self.fitting_transform(&CameraOptions { bearing, pitch, ..Default::default() });
-        if bearing.is_none() && pitch.is_none() {
-            return camera_for_lat_lngs(lat_lngs, &transform, padding);
+    /// show past the insets, and those on lower ground inside them.
+    pub fn camera_for_lat_lngs(&self, lat_lngs: &[LatLng], options: &CameraFitOptions) -> Result<CameraOptions, Error> {
+        if lat_lngs.is_empty() {
+            return Ok(CameraOptions::default());
         }
-
+        let padding = options.padding.unwrap_or_else(|| self.end_padding());
+        let transform = self.fitting_transform(&CameraOptions {
+            bearing: options.bearing,
+            pitch: options.pitch,
+            ..Default::default()
+        });
+        let max_zoom = options.max_zoom.unwrap_or(f64::INFINITY);
         Ok(CameraOptions {
+            padding: Some(padding),
             bearing: Some(mln_style::math::rad2deg(-transform.view().angle())),
             pitch: Some(mln_style::math::rad2deg(transform.view().pitch())),
-            ..camera_for_lat_lngs(lat_lngs, &transform, padding)?
+            ..camera_for_lat_lngs(lat_lngs, &transform, &padding, &options.margin, max_zoom)?
         })
     }
 
@@ -1275,14 +1286,12 @@ impl Map {
     pub fn camera_for_geometry(
         &self,
         geometry: &Geometry<f64>,
-        padding: &EdgeInsets,
-        bearing: Option<f64>,
-        pitch: Option<f64>,
+        options: &CameraFitOptions,
     ) -> Result<CameraOptions, Error> {
         let mut points = Vec::new();
         for_each_point(geometry, &mut |point| points.push(*point));
         let lat_lngs = points.iter().map(|point| LatLng::new(point.y, point.x)).collect::<Result<Vec<_>, _>>()?;
-        self.camera_for_lat_lngs(&lat_lngs, padding, bearing, pitch)
+        self.camera_for_lat_lngs(&lat_lngs, options)
     }
 
     /// The bounds of the area the map shows from `camera`, with the corners
@@ -1701,18 +1710,33 @@ fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
 
 // gtests-core: the free function `cameraForLatLngs(latLngs, transform,
 // padding)` of map.cpp (Map::cameraForLatLngs and MapProjection use it).
+/// The center and zoom that fit `lat_lngs`, as `transform` shows them,
+/// inside the view inset by `padding` and `margin`, for a camera with
+/// `padding`, at a zoom no higher than `max_zoom` or the transform's limit.
 pub(crate) fn camera_for_lat_lngs(
     lat_lngs: &[LatLng],
     transform: &Transform,
     padding: &EdgeInsets,
+    margin: &EdgeInsets,
+    max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     if lat_lngs.is_empty() {
         return Ok(CameraOptions::default());
     }
     if transform.state().view().is_globe() {
-        camera_for_lat_lngs_on_globe(lat_lngs, transform, padding)
+        camera_for_lat_lngs_on_globe(lat_lngs, transform, padding, margin, max_zoom)
     } else {
-        camera_for_lat_lngs_on_screen(lat_lngs, transform, padding)
+        camera_for_lat_lngs_on_screen(lat_lngs, transform, padding, margin, max_zoom)
+    }
+}
+
+/// `padding` and `margin` added together.
+fn total_insets(padding: &EdgeInsets, margin: &EdgeInsets) -> EdgeInsets {
+    EdgeInsets {
+        top: padding.top + margin.top,
+        left: padding.left + margin.left,
+        bottom: padding.bottom + margin.bottom,
+        right: padding.right + margin.right,
     }
 }
 
@@ -1721,8 +1745,11 @@ fn camera_for_lat_lngs_on_screen(
     lat_lngs: &[LatLng],
     transform: &Transform,
     padding: &EdgeInsets,
+    margin: &EdgeInsets,
+    max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let size = transform.state().view().size();
+    let insets = total_insets(padding, margin);
     // Calculate the bounds of the possibly rotated shape with respect to the viewport.
     let mut ne_pixel = ScreenCoordinate::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut sw_pixel = ScreenCoordinate::new(f64::INFINITY, f64::INFINITY);
@@ -1742,15 +1769,16 @@ fn camera_for_lat_lngs_on_screen(
     if width > 0.0 || height > 0.0 {
         let mut scale_x = f64::from(size.width) / width;
         let mut scale_y = f64::from(size.height) / height;
-        scale_x -= (padding.left() + padding.right()) / width;
-        scale_y -= (padding.top() + padding.bottom()) / height;
+        scale_x -= (insets.left() + insets.right()) / width;
+        scale_y -= (insets.top() + insets.bottom()) / height;
         min_scale = mln_style::math::fmin(scale_x, scale_y);
     }
 
-    let mut zoom = transform.view().zoom();
+    let current_zoom = transform.view().zoom();
+    let mut zoom = current_zoom;
     if min_scale > 0.0 {
         zoom = mln_style::math::clamp_f64(
-            zoom + min_scale.log2(),
+            f64::min(zoom + min_scale.log2(), max_zoom),
             transform.state().min_zoom(),
             transform.state().limits().max_zoom,
         );
@@ -1762,13 +1790,16 @@ fn camera_for_lat_lngs_on_screen(
         );
     }
 
-    // Calculate the center point of a virtual bounds that is extended in all directions by padding.
-    let center_pixel =
-        ScreenCoordinate::new(f64::midpoint(ne_pixel.x, sw_pixel.x), f64::midpoint(ne_pixel.y, sw_pixel.y));
+    // The camera centers inside its padding, so an uneven margin moves the
+    // area's center off the camera's by half the difference, at the new zoom.
+    let offset_scale = crate::camera::zoom_scale(current_zoom - zoom);
+    let center_pixel = ScreenCoordinate::new(
+        f64::midpoint(ne_pixel.x, sw_pixel.x) - (margin.left - margin.right) / 2.0 * offset_scale,
+        f64::midpoint(ne_pixel.y, sw_pixel.y) - (margin.top - margin.bottom) / 2.0 * offset_scale,
+    );
 
     Ok(CameraOptions {
         center: Some(transform.screen_coordinate_to_lat_lng(&center_pixel, WrapMode::Wrapped)?),
-        padding: Some(*padding),
         zoom: Some(zoom),
         ..Default::default()
     })
@@ -1825,11 +1856,13 @@ fn camera_for_lat_lngs_on_globe(
     lat_lngs: &[LatLng],
     transform: &Transform,
     padding: &EdgeInsets,
+    margin: &EdgeInsets,
+    max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let mut flat = Transform::from_state(transform.state().clone());
     flat.set_projection_definition(&ProjectionDefinition::new(ProjectionType::Mercator));
     flat.jump_to(&CameraOptions { pitch: Some(0.0), roll: Some(0.0), ..Default::default() });
-    let fit = camera_for_lat_lngs_on_screen(lat_lngs, &flat, padding)?;
+    let fit = camera_for_lat_lngs_on_screen(lat_lngs, &flat, padding, margin, max_zoom)?;
     let (Some(fit_center), Some(fit_zoom)) = (fit.center, fit.zoom) else {
         return Ok(fit);
     };
@@ -1849,10 +1882,12 @@ fn camera_for_lat_lngs_on_globe(
     let size = state.view().size();
     let width = f64::from(size.width);
     let height = f64::from(size.height);
-    let left = padding.left() / width * 2.0 - 1.0;
-    let right = (width - padding.right()) / width * 2.0 - 1.0;
-    let top = padding.top() / height * -2.0 + 1.0;
-    let bottom = (height - padding.bottom()) / height * -2.0 + 1.0;
+    // The samples must land inside the padding and the margin.
+    let insets = total_insets(padding, margin);
+    let left = insets.left() / width * 2.0 - 1.0;
+    let right = (width - insets.right()) / width * 2.0 - 1.0;
+    let top = insets.top() / height * -2.0 + 1.0;
+    let bottom = (height - insets.bottom()) / height * -2.0 + 1.0;
 
     let mut bounds = LatLngBounds::empty();
     for lat_lng in lat_lngs {
@@ -1897,7 +1932,11 @@ fn camera_for_lat_lngs_on_globe(
         return Ok(fit);
     }
     Ok(CameraOptions {
-        zoom: Some(f64::min(globe.view().zoom() + crate::camera::scale_zoom(smallest), state.limits().max_zoom)),
+        zoom: Some(mln_style::math::clamp_f64(
+            f64::min(globe.view().zoom() + crate::camera::scale_zoom(smallest), max_zoom),
+            state.min_zoom(),
+            state.limits().max_zoom,
+        )),
         ..fit
     })
 }

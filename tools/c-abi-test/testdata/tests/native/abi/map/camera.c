@@ -188,6 +188,16 @@ static void fit_negative_padding(void* descriptor) {
   fit->fields = MLN_CAMERA_FIT_OPTION_PADDING;
   fit->padding.left = -1.0;
 }
+static void fit_negative_margin(void* descriptor) {
+  mln_camera_fit_options* fit = &((mln_camera_fit_update*)descriptor)->fit;
+  fit->fields = MLN_CAMERA_FIT_OPTION_MARGIN;
+  fit->margin.bottom = -1.0;
+}
+static void fit_nan_max_zoom(void* descriptor) {
+  mln_camera_fit_options* fit = &((mln_camera_fit_update*)descriptor)->fit;
+  fit->fields = MLN_CAMERA_FIT_OPTION_MAX_ZOOM;
+  fit->max_zoom = NAN;
+}
 static void fit_nan_pitch(void* descriptor) {
   mln_camera_fit_options* fit = &((mln_camera_fit_update*)descriptor)->fit;
   fit->fields = MLN_CAMERA_FIT_OPTION_PITCH;
@@ -210,7 +220,11 @@ static const mln_test_validation_case fit_update_cases[] = {
    "unknown bits"},
   {"negative padding", fit_negative_padding, MLN_STATUS_INVALID_ARGUMENT,
    "greater than or equal to 0"},
+  {"negative margin", fit_negative_margin, MLN_STATUS_INVALID_ARGUMENT,
+   "greater than or equal to 0"},
   {"NaN pitch", fit_nan_pitch, MLN_STATUS_INVALID_ARGUMENT, "must be finite"},
+  {"NaN max zoom", fit_nan_max_zoom, MLN_STATUS_INVALID_ARGUMENT,
+   "must be finite"},
   {"zero velocity", fit_animation_zero_velocity, MLN_STATUS_INVALID_ARGUMENT,
    "positive and finite"},
 };
@@ -890,6 +904,113 @@ static void a_fit_command_moves_the_camera_where_the_query_fits(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+// Asserts that the map shows the fit region inside the view inset by `frame`,
+// touching at least one of its edges.
+static void assert_region_framed(
+  mln_map map, mln_edge_insets frame, uint32_t side, const char* label
+) {
+  mln_map_projection projection = mln_test_map_create_projection(map);
+  const mln_lat_lng corners[] = {
+    fit_region.southwest,
+    {.latitude = fit_region.southwest.latitude,
+     .longitude = fit_region.northeast.longitude},
+    fit_region.northeast,
+    {.latitude = fit_region.northeast.latitude,
+     .longitude = fit_region.southwest.longitude},
+  };
+  const double left = frame.left;
+  const double top = frame.top;
+  const double right = side - frame.right;
+  const double bottom = side - frame.bottom;
+  bool touching = false;
+  for (size_t index = 0; index < 4; index += 1) {
+    mln_screen_point point = {0};
+    MLN_TEST_OK(mln_map_projection_pixel_for_lat_lng(
+      projection, corners[index], &point, NULL
+    ));
+    TEST_ASSERT_TRUE_MESSAGE(point.x >= left - 1e-6, label);
+    TEST_ASSERT_TRUE_MESSAGE(point.x <= right + 1e-6, label);
+    TEST_ASSERT_TRUE_MESSAGE(point.y >= top - 1e-6, label);
+    TEST_ASSERT_TRUE_MESSAGE(point.y <= bottom + 1e-6, label);
+    touching = touching || fabs(point.x - left) < 1e-6 ||
+               fabs(point.x - right) < 1e-6 || fabs(point.y - top) < 1e-6 ||
+               fabs(point.y - bottom) < 1e-6;
+  }
+  TEST_ASSERT_TRUE_MESSAGE(touching, label);
+  mln_map_projection_release(projection);
+}
+
+// A fit keeps the map's padding, such as a bottom sheet's, and fits the area
+// inside it and the margin. The query reports the padding with the rest of
+// the view it computed.
+static void a_fit_keeps_the_maps_padding_and_adds_the_margin(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = create_square_map(runtime, 512);
+  const mln_edge_insets sheet = {.top = 200};
+  mln_camera_options start = {.size = sizeof(mln_camera_options)};
+  start.fields = MLN_CAMERA_OPTION_PADDING;
+  start.padding = sheet;
+  jump(map, start);
+
+  mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
+  update.fit.size = sizeof(mln_camera_fit_options);
+  update.fit.fields = MLN_CAMERA_FIT_OPTION_MARGIN;
+  update.fit.margin =
+    (mln_edge_insets){.top = 20, .left = 20, .bottom = 20, .right = 20};
+  const mln_edge_insets frame = {
+    .top = 220, .left = 20, .bottom = 20, .right = 20
+  };
+  for (size_t index = 0; index < 3; index += 1) {
+    const char* label = fit_area_labels[index];
+    const mln_camera_options fit =
+      query_fit(map, fit_areas[index], &update.fit);
+    const mln_camera_option_fields view_fields =
+      MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
+      MLN_CAMERA_OPTION_PADDING | MLN_CAMERA_OPTION_BEARING |
+      MLN_CAMERA_OPTION_PITCH;
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(
+      view_fields, fit.fields & view_fields, label
+    );
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(
+      &sheet, &fit.padding, sizeof(sheet), label
+    );
+
+    MLN_TEST_AWAIT_OK(
+      submit_fit_command(map, fit_areas[index], &update, &completion.descriptor)
+    );
+    const mln_camera camera = query_camera(map).camera;
+    assert_camera_matches_fit(&camera, &fit, label);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(
+      &sheet, &camera.padding, sizeof(sheet), label
+    );
+    assert_region_framed(map, frame, 512, label);
+  }
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
+// One coordinate has no extent to fill the view with, so its fit stops at
+// the maximum zoom.
+static void a_fit_of_one_coordinate_stops_at_the_maximum_zoom(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = create_square_map(runtime, 512);
+  const mln_lat_lng point = {.latitude = 37.0, .longitude = -120.0};
+  mln_camera_fit_options fit = {.size = sizeof(mln_camera_fit_options)};
+  fit.fields = MLN_CAMERA_FIT_OPTION_MAX_ZOOM;
+  fit.max_zoom = 15.0;
+  mln_test_completion query =
+    mln_test_completion_default(sizeof(mln_camera_options));
+  MLN_TEST_OK(
+    mln_map_camera_for_lat_lngs(map, &point, 1, &fit, &query.descriptor, NULL)
+  );
+  const mln_camera_options camera = finish_camera_query(&query);
+  TEST_ASSERT_EQUAL_DOUBLE(15.0, camera.zoom);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-9, 37.0, camera.center.latitude);
+  TEST_ASSERT_DOUBLE_WITHIN(1e-9, -120.0, camera.center.longitude);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 // The command resolves its camera when the map runs it, so it fits the size
 // that a resize sent just before it leaves.
 static void a_fit_command_fits_the_map_that_earlier_commands_leave(void) {
@@ -927,18 +1048,26 @@ static void a_fit_command_fits_the_map_that_earlier_commands_leave(void) {
 typedef struct padding_row {
   const char* label;
   mln_edge_insets padding;
+  mln_edge_insets margin;
   mln_status expected;
 } padding_row;
 
 static const padding_row padding_rows[] = {
   {"left and right fill the width",
    {.top = 0, .left = 256, .bottom = 0, .right = 256},
+   {0},
    MLN_STATUS_INVALID_ARGUMENT},
   {"top and bottom pass the height",
    {.top = 400, .left = 0, .bottom = 200, .right = 0},
+   {0},
+   MLN_STATUS_INVALID_ARGUMENT},
+  {"padding and margin together fill the width",
+   {.top = 0, .left = 256, .bottom = 0, .right = 0},
+   {.top = 0, .left = 0, .bottom = 0, .right = 256},
    MLN_STATUS_INVALID_ARGUMENT},
   {"just under the width and height",
    {.top = 255.5, .left = 255.5, .bottom = 255.5, .right = 255.5},
+   {0},
    MLN_STATUS_OK},
 };
 
@@ -950,8 +1079,10 @@ static void fits_reject_padding_that_leaves_no_room(void) {
     const padding_row* row = &padding_rows[row_index];
     mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
     update.fit.size = sizeof(mln_camera_fit_options);
-    update.fit.fields = MLN_CAMERA_FIT_OPTION_PADDING;
+    update.fit.fields =
+      MLN_CAMERA_FIT_OPTION_PADDING | MLN_CAMERA_FIT_OPTION_MARGIN;
     update.fit.padding = row->padding;
+    update.fit.margin = row->margin;
     for (size_t index = 0; index < 3; index += 1) {
       char label[96];
       snprintf(
@@ -1340,6 +1471,8 @@ MLN_TEST_GROUP {
   RUN_TEST(an_immediate_anchored_pan_keeps_the_dragged_coordinate);
   RUN_TEST(camera_fits_round_trip_through_the_visible_bounds);
   RUN_TEST(a_fit_command_moves_the_camera_where_the_query_fits);
+  RUN_TEST(a_fit_keeps_the_maps_padding_and_adds_the_margin);
+  RUN_TEST(a_fit_of_one_coordinate_stops_at_the_maximum_zoom);
   RUN_TEST(a_fit_command_fits_the_map_that_earlier_commands_leave);
   RUN_TEST(fits_reject_padding_that_leaves_no_room);
   RUN_TEST(visible_bounds_unwrap_across_the_antimeridian);

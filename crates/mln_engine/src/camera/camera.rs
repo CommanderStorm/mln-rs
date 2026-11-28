@@ -43,6 +43,23 @@ pub struct CameraOptions {
     pub fov: Option<f64>,
 }
 
+/// How a camera fits an area in the map's view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraFitOptions {
+    /// The space to leave between the area and each edge of the padded view.
+    pub margin: EdgeInsets,
+    /// The fitted camera's padding. `None` keeps the padding that the map's
+    /// running camera changes head for, or else the map's padding.
+    pub padding: Option<EdgeInsets>,
+    /// The rotation from north, in degrees. `None` keeps the map's.
+    pub bearing: Option<f64>,
+    /// The tilt toward the horizon, in degrees. `None` keeps the map's.
+    pub pitch: Option<f64>,
+    /// The highest zoom the fit may choose. The map's zoom limits apply
+    /// either way.
+    pub max_zoom: Option<f64>,
+}
+
 /// Various options for describing a transition between viewpoints with
 /// animation. All fields are optional; the default values depend on how
 /// this struct is used.

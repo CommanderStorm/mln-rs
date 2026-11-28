@@ -19,8 +19,8 @@ mod projection_mode;
 
 pub use bound_options::BoundOptions;
 pub use camera::{
-    AnimationOptions, CameraDelta, CameraError, CameraOptions, CameraUpdate, CameraUpdateMode, CameraVelocity,
-    GesturePhase, TransitionEnd, TransitionOutcome,
+    AnimationOptions, CameraDelta, CameraError, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode,
+    CameraVelocity, GesturePhase, TransitionEnd, TransitionOutcome,
 };
 pub use camera_limits::{CameraLimits, MAX_FIELD_OF_VIEW, MIN_FIELD_OF_VIEW};
 pub use camera_momentum::{

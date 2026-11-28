@@ -9,7 +9,7 @@ use glam::DVec2;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 
 use super::ground::{STYLE, assert_near, flat, ground_event, pitchable, report, world};
-use crate::camera::{CameraOptions, Elevation, MapProjection, View};
+use crate::camera::{CameraFitOptions, CameraOptions, Elevation, MapProjection, View};
 use crate::exec::queue::Queue;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::Map;
@@ -462,6 +462,11 @@ fn bounds() -> LatLngBounds {
     LatLngBounds::hull(LatLng::new(20.02, 10.03).unwrap(), LatLng::new(20.12, 10.13).unwrap())
 }
 
+/// Fit options that give the camera `padding` and fit the area inside it.
+fn padded(padding: &EdgeInsets, bearing: Option<f64>, pitch: Option<f64>) -> CameraFitOptions {
+    CameraFitOptions { padding: Some(*padding), bearing, pitch, ..CameraFitOptions::default() }
+}
+
 /// Over terrain, a fit doesn't depend on the altitude the camera stands at:
 /// from a camera on ground 2000 m high, it is the fit from one at sea level,
 /// at any bearing and pitch. Once a camera that looks straight down moves
@@ -480,8 +485,8 @@ fn a_fit_over_terrain_shows_the_locations_as_high_as_the_center_inside_the_paddi
         let mut map = map_over(STYLE, Some(&high), true, pitched(from), &run_loop);
         assert_eq!(2000.0, map.transform_state().view().center_altitude());
         let at_sea_level = map_over(STYLE, Some(&flat(Some(0.0), 0.0)), true, pitched(from), &run_loop);
-        let fit = map.camera_for_lat_lng_bounds(&bounds(), &padding, bearing, pitch).unwrap();
-        let expected = at_sea_level.camera_for_lat_lng_bounds(&bounds(), &padding, bearing, pitch).unwrap();
+        let fit = map.camera_for_lat_lng_bounds(&bounds(), &padded(&padding, bearing, pitch)).unwrap();
+        let expected = at_sea_level.camera_for_lat_lng_bounds(&bounds(), &padded(&padding, bearing, pitch)).unwrap();
         assert_same_place(expected.center.unwrap(), fit.center.unwrap(), 1e-9, &what);
         assert_near(expected.zoom.unwrap(), fit.zoom.unwrap(), 1e-9, &what);
 
@@ -513,7 +518,7 @@ fn a_fit_over_terrain_shows_the_locations_as_high_as_the_center_inside_the_paddi
     let map = map_over(STYLE, Some(&high), true, CameraOptions::default(), &run_loop);
     let camera = map.transform_state().camera_options(None);
     let shown = map.lat_lng_bounds_for_camera(&camera).unwrap();
-    let fit = map.camera_for_lat_lng_bounds(&shown, &EdgeInsets::default(), None, None).unwrap();
+    let fit = map.camera_for_lat_lng_bounds(&shown, &padded(&EdgeInsets::default(), None, None)).unwrap();
     assert_same_place(camera.center.unwrap(), fit.center.unwrap(), 1e-9, "the shown bounds' fit");
     assert_near(camera.zoom.unwrap(), fit.zoom.unwrap(), 1e-9, "the shown bounds' fit");
 }
