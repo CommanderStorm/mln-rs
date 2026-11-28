@@ -306,9 +306,11 @@ impl<'a> TileGround<'a> {
     /// the shaders' `ground_visibility` fades it: 1 where it doesn't show,
     /// where no ground nearer the camera shows at its screen point, or where
     /// that point is outside the view, down to 0 where the nearest ground
-    /// there is in front of it by GL JS's ramp of depth. The line of sight is
-    /// sampled every 4 pixels across the ground, at most 512 times, and the
-    /// ground it first passes under found by bisection.
+    /// there is in front of it by GL JS's ramp of depth; where that leaves
+    /// less than 0.95, averaged with the same test of the screen point 0.01
+    /// clip units above. The line of sight is sampled every 4 pixels across
+    /// the ground, at most 512 times, and the ground it first passes under
+    /// found by bisection.
     #[must_use]
     pub fn visibility(&self, view: &View, point: Point<f64>, elevation: f64) -> f64 {
         let tile = self.tile;
@@ -392,11 +394,31 @@ impl<'a> TileGround<'a> {
         let (ground, ray) = at(below);
         let ground = projector.project_as_drawn(&Point::new(ground[0], ground[1]), ray);
 
-        // GL JS's `depthOpacity`, with its ramp's scale.
-        let depth_factor = view_height / 25.0;
-        let d = depth_factor * (1.0 / drawn.signed_distance_from_camera - 1.0 / ground.signed_distance_from_camera)
-            + 0.0001;
-        1.0 - (-500.0 * d).clamp(0.0, 1.0)
+        // GL JS's `depthOpacity` against the ground `distance` from the
+        // camera, with its ramp's scale.
+        let depth_opacity = |distance: f64| {
+            let d = view_height / 25.0 * (1.0 / drawn.signed_distance_from_camera - 1.0 / distance) + 0.0001;
+            1.0 - (-500.0 * d).clamp(0.0, 1.0)
+        };
+        let visibility = depth_opacity(ground.signed_distance_from_camera);
+        if visibility > 0.95 {
+            return 1.0;
+        }
+        // Partly hidden, averaged with the screen point 0.01 clip units
+        // above, where the line of sight meets the nearest ground the frame
+        // drew; 1 where that point is outside the view or meets none.
+        let above = ScreenCoordinate::new(screen.x, view_height - screen.y + 0.005 * view_height);
+        let hit = if above.y <= view_height { view.ground_under(&above, self.ground) } else { None };
+        let above = match hit {
+            Some(hit) => {
+                // On the globe, in the world copy of the point.
+                let x = if globe { hit.world.x + (point_x - hit.world.x).round() } else { hit.world.x };
+                let [x, y] = to_tile(x, hit.world.y);
+                depth_opacity(projector.project_as_drawn(&Point::new(x, y), hit.height).signed_distance_from_camera)
+            }
+            None => 1.0,
+        };
+        f64::midpoint(visibility, above)
     }
 }
 

@@ -1,0 +1,52 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 192,
+      "queryGeometry": [135, 10]
+    }
+  },
+  "center": [2.8125, 1.4114],
+  "zoom": 6.5,
+  "pitch": 60,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": ["local://tiles/hill.terrain.png"],
+      "maxzoom": 6,
+      "tileSize": 256
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Point",
+              "coordinates": [2.9125, 3.5114]
+            },
+            "id": 1
+          }
+        ]
+      }
+    }
+  },
+  "terrain": {
+    "source": "dem",
+    "exaggeration": 1
+  },
+  "layers": [
+    {
+      "id": "ngon",
+      "type": "org.maplibre.ngon",
+      "source": "points",
+      "paint": {
+        "ngon-radius": 12
+      }
+    }
+  ]
+}

@@ -153,12 +153,17 @@ impl QueryRegion<'_> {
     }
 
     /// Whether what stands at `drawn`, where its layer draws it in tile
-    /// units (translated), `elevation` meters up, shows: in front of the
-    /// globe's horizon, through the projection as blended, as the shaders
-    /// hide it.
+    /// units (translated), `elevation` meters up, and hides behind the
+    /// ground, shows as the shaders draw it: in front of the globe's
+    /// horizon, through the projection as blended, and over terrain where
+    /// the ground in front of it fades it less than halfway
+    /// ([`TileGround::visibility`](crate::render::terrain::TileGround::visibility)).
     #[must_use]
     pub fn shows(&self, drawn: Point<f64>, elevation: f64) -> bool {
-        !(self.view.is_globe() && self.projector.project_as_drawn(&drawn, elevation).occluded)
+        if self.view.is_globe() && self.projector.project_as_drawn(&drawn, elevation).occluded {
+            return false;
+        }
+        self.ground.is_none_or(|ground| ground.visibility(self.view, drawn, elevation) >= 0.5)
     }
 }
 

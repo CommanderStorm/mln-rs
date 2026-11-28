@@ -646,7 +646,9 @@ pub trait Layer: Sized + 'static {
     /// Whether a query hits the feature `feature` with `geometry`, with
     /// `feature_state`: whether it intersects `region` of its tile as the
     /// layer of `values` draws it at the view's zoom; false unless a layer
-    /// type overrides it.
+    /// type overrides it. A type whose features stand at points and hide
+    /// behind the ground ([`OnTerrain::Stands`]) hits only those that show,
+    /// which [`QueryRegion::shows`] tells.
     fn hit(
         &self,
         _values: &LayerValues<Self::Style>,

@@ -260,6 +260,8 @@ impl Layer for NgonLayer {
 
         // The shader hides a polygon whose center the horizon covers where
         // it draws it: translated, and through the projection as blended.
+        // That test traces the ground, so it runs only for a point whose
+        // outline meets the query.
         let drawn_translation = RenderTile::tile_unit_translation(projector.tile_id(), translate, anchor, view);
         let scale = *paint.ngon_pitch_scale.uniform();
         // Anything but `map` draws aligned with the viewport.
@@ -267,9 +269,6 @@ impl Layer for NgonLayer {
         for &point in geometry.iter().flatten() {
             let elevation = region.ground_height(point);
             let drawn = tile_point(point) + Vec2::from(drawn_translation);
-            if !region.shows(f64_point(drawn), elevation) {
-                continue;
-            }
             let plane: Vec<Vec2>;
             let query = if align_with_map && ground.is_some() {
                 plane = region.plane_geometry(elevation, translate, anchor).into_iter().map(tile_point).collect();
@@ -290,7 +289,9 @@ impl Layer for NgonLayer {
             let size =
                 if align_with_map { size * projector.map_aligned_scale_at(&f64_point(drawn)) as f32 } else { size };
             let size = region.pitch_scaled_size(size, point, elevation, scale, alignment);
-            if polygons_intersect(query, &shape.outline(center, size, !align_with_map)) {
+            if polygons_intersect(query, &shape.outline(center, size, !align_with_map))
+                && region.shows(f64_point(drawn), elevation)
+            {
                 return true;
             }
         }

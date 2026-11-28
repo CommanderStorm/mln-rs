@@ -297,6 +297,8 @@ impl Layer for RenderCircleLayer {
         // The shader hides a circle whose center the horizon covers where it
         // draws it: translated, and through the projection as blended. The
         // query finds none there either.
+        // That test traces the ground, so it runs only for a point whose
+        // outline meets the query.
         let drawn_translation = RenderTile::tile_unit_translation(projector.tile_id(), translate, anchor, view);
         let pitch_scale = *evaluated.circle_pitch_scale.uniform();
         let pitch_alignment = *evaluated.circle_pitch_alignment.uniform();
@@ -307,9 +309,6 @@ impl Layer for RenderCircleLayer {
                     f64::from(f32::from(point.x) + drawn_translation[0]),
                     f64::from(f32::from(point.y) + drawn_translation[1]),
                 );
-                if !region.shows(drawn, elevation) {
-                    continue;
-                }
                 let plane;
                 let transformed_query_geometry = if align_with_map && ground.is_some() {
                     plane = region.plane_geometry(elevation, translate, anchor);
@@ -338,7 +337,8 @@ impl Layer for RenderCircleLayer {
                     transformed_query_geometry,
                     &transformed_point,
                     adjusted_size,
-                ) {
+                ) && region.shows(drawn, elevation)
+                {
                     return true;
                 }
             }

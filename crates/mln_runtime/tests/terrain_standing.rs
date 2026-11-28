@@ -206,6 +206,39 @@ fn a_circle_hides_behind_a_ridge_in_a_nearer_tile() {
     assert_eq!(0, lime(&hidden), "the circle behind the ridge");
 }
 
+/// A rendered query finds a circle north of a ridge where it draws over
+/// flat ground, and not with the ridge in front, where it hides; one south
+/// of it, in front, it finds either way.
+#[test]
+fn a_rendered_query_finds_no_circle_behind_a_ridge() {
+    for (points, hides) in [([[0.0, 0.016]], true), ([[0.0, -0.002]], false)] {
+        let (image, flat) = still(&style(true, "mercator", RIDGE_CAMERA, &points, CIRCLES), |_, _| 0.0);
+        let (_, Some((x, y))) = lime_center(&image) else {
+            panic!("the circle at {points:?} shows over flat ground");
+        };
+        assert_eq!(1, found(&flat, "circles", x, y), "the circle at {points:?} over flat ground, at {x}, {y}");
+        let (_, map) = still(&style(true, "mercator", RIDGE_CAMERA, &points, CIRCLES), ridge);
+        let expected = usize::from(!hides);
+        assert_eq!(expected, found(&map, "circles", x, y), "the circle at {points:?} with the ridge, at {x}, {y}");
+    }
+}
+
+/// A rendered query finds a circle just behind the ridge's crest, which
+/// the ground in front hides at its center but not just above it, so that
+/// it draws at half its opacity.
+#[test]
+fn a_rendered_query_finds_a_circle_half_hidden_behind_a_ridge() {
+    let points = [[0.0, 0.083]];
+    let (image, _) = still(&style(true, "mercator", RIDGE_CAMERA, &points, CIRCLES), |_, _| 0.0);
+    let (_, Some((x, y))) = lime_center(&image) else {
+        panic!("the circle shows over flat ground");
+    };
+    let (image, map) = still(&style(true, "mercator", RIDGE_CAMERA, &points, CIRCLES), ridge);
+    let [r, g, _, _] = image.data.as_chunks::<4>().0[y as usize * SIDE as usize + x as usize];
+    assert!(g > 192 && (64..192).contains(&r), "the circle draws at half its opacity: {r}, {g}");
+    assert_eq!(1, found(&map, "circles", x, y), "the circle at {x}, {y}");
+}
+
 /// A heatmap's kernel north of a ridge shows over it, as GL JS's does: a
 /// heatmap's density adds up on the screen, which the ground doesn't hide.
 #[test]
