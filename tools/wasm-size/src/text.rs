@@ -16,7 +16,13 @@ const BAR_WIDTH: usize = 16;
 
 pub(crate) fn report(title: &str, sizes: &Sizes, top: usize, style: Style) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "{}: {} without its name section", paint(title, Tone::Bold, style), kib(sizes.total));
+    let _ = writeln!(
+        out,
+        "{}: {} without its name section, {} with brotli",
+        paint(title, Tone::Bold, style),
+        kib(sizes.total),
+        kib(sizes.brotli)
+    );
 
     let groups = largest(&sizes.groups());
     let max = groups.first().map_or(1, |(_, bytes)| *bytes);
@@ -53,6 +59,15 @@ pub(crate) fn compare(title: &str, base: &Sizes, sizes: &Sizes, top: usize, styl
         delta.painted,
         percent.painted,
         kib(base.total)
+    );
+    let (delta, percent) = change(base.brotli, sizes.brotli, kib, style);
+    let _ = writeln!(
+        out,
+        "with brotli: {}, {} ({}) from {}",
+        kib(sizes.brotli),
+        delta.painted,
+        percent.painted,
+        kib(base.brotli)
     );
 
     let rows: Vec<Row> = changes(&base.groups(), &sizes.groups())
@@ -277,6 +292,7 @@ mod tests {
         let sizes = Sizes::parse(&module([10, 4], true)).unwrap();
         let report = report("m.wasm", &sizes, 2, PLAIN);
         assert!(report.contains("0.0 KiB") && report.contains("mln_util\n"), "{report}");
+        assert!(report.lines().next().unwrap().ends_with("KiB with brotli"), "{report}");
         assert!(report.lines().any(|line| line.split_whitespace().eq(["12", "B", "mln_util::f"])), "{report}");
         assert!(report.contains("more\n"), "the rows past --top add up: {report}");
     }
@@ -289,6 +305,7 @@ mod tests {
         let row = ["12", "B", "32", "B", "+20", "B", "+166.7%", "mln_util::f"];
         assert!(report.lines().any(|line| line.split_whitespace().eq(row)), "{report}");
         assert!(!report.contains("drop_glue"), "unchanged functions are left out: {report}");
+        assert!(report.lines().nth(1).unwrap().starts_with("with brotli: "), "{report}");
         let same = compare("m.wasm", &base, &base, 5, PLAIN);
         assert!(same.contains("no change"), "{same}");
         assert!(paint("x", Tone::Grow, Style { width: None, color: true }).starts_with("\x1b[31m"));

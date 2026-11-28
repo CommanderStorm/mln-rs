@@ -14,6 +14,7 @@ name = "wasm-size"
 path = "src/main.rs"
 
 [dependencies]
+brotli.workspace = true
 serde_json.workspace = true
 wasmparser.workspace = true
 

@@ -11,7 +11,9 @@
 //! isn't the standard library, so `core::ptr::drop_in_place::<mln_map::Map>`
 //! counts toward `mln_map`. Code that was inlined counts toward its caller,
 //! and data segments, which hold every crate's constants, count as one item.
-//! The name section, which the shipped module doesn't have, is left out.
+//! The name section, which the shipped module doesn't have, is left out, and
+//! the module's total is also given compressed with brotli, as a server sends
+//! it; compression doesn't split by crate.
 
 mod text;
 mod treemap;
@@ -85,6 +87,9 @@ fn run() -> Result<String, String> {
 struct Sizes {
     /// The module's size, without its name section.
     total: u64,
+    /// The size of that module compressed with brotli at its best quality
+    /// and largest window, the `brotli` command's defaults.
+    brotli: u64,
     /// Each function name, the data segments and each other section.
     /// Functions of the same name, closures among them, add up.
     items: BTreeMap<String, Item>,
@@ -114,7 +119,8 @@ impl Sizes {
         let mut imported_functions = 0;
         let mut bodies = Vec::new();
         let mut names = BTreeMap::new();
-        let mut sizes = Sizes { total: bytes.len() as u64, ..Sizes::default() };
+        let shipped = without_names(bytes)?;
+        let mut sizes = Sizes { total: shipped.len() as u64, brotli: brotli_len(&shipped)?, ..Sizes::default() };
         for payload in Parser::new(0).parse_all(bytes) {
             match payload.map_err(|e| e.to_string())? {
                 Payload::ImportSection(imports) => {
@@ -134,7 +140,6 @@ impl Sizes {
                     }
                 }
                 Payload::CustomSection(section) if section.name() == "name" => {
-                    sizes.total -= len(section.range());
                     let reader = BinaryReader::new(section.data(), section.data_offset());
                     for subsection in NameSectionReader::new(reader) {
                         if let Name::Function(map) = subsection.map_err(|e| e.to_string())? {
@@ -195,6 +200,31 @@ impl Sizes {
 
 fn len(range: Range<u64>) -> u64 {
     range.end - range.start
+}
+
+/// The module without its name section, as it ships.
+fn without_names(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let error = |e: wasmparser::BinaryReaderError| e.to_string();
+    let mut reader = BinaryReader::new(bytes, 0);
+    let mut out = reader.read_bytes(8).map_err(error)?.to_vec();
+    while !reader.eof() {
+        let start = reader.original_position() as usize;
+        let id = reader.read_u8().map_err(error)?;
+        let size = reader.read_var_u32().map_err(error)?;
+        let payload = reader.read_bytes(size as usize).map_err(error)?;
+        let names = id == 0 && BinaryReader::new(payload, 0).read_string().is_ok_and(|name| name == "name");
+        if !names {
+            out.extend_from_slice(&bytes[start..reader.original_position() as usize]);
+        }
+    }
+    Ok(out)
+}
+
+fn brotli_len(bytes: &[u8]) -> Result<u64, String> {
+    let params = brotli::enc::BrotliEncoderParams { quality: 11, lgwin: 24, ..Default::default() };
+    let mut out = Vec::new();
+    brotli::BrotliCompress(&mut &bytes[..], &mut out, &params).map_err(|e| format!("brotli: {e}"))?;
+    Ok(out.len() as u64)
 }
 
 /// The name without the crates' disambiguators, and the crate it counts
@@ -337,6 +367,10 @@ pub(crate) mod tests {
         assert_eq!((groups["mln_util"], groups["mln_map"], groups["(data segments)"]), (12, 6, 5));
         assert_eq!(groups.values().sum::<u64>(), sizes.total, "the groups add up to the module");
         assert!(sizes.total < bytes.len() as u64, "the name section is left out");
+        let shipped = without_names(&bytes).unwrap();
+        assert_eq!(shipped.len() as u64, sizes.total);
+        assert_eq!(shipped, module([10, 4], false), "only the name section is left out");
+        assert!(sizes.brotli > 0);
     }
 
     #[test]

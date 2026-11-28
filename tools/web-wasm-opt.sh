@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# Sourced by the browser build's tasks, so that the module `web:size` measures
-# is optimized as the one `web:build --profile release` ships.
+# Sourced by the browser builds' tasks, so that the modules `web:size` measures
+# are optimized as the ones `c-web:build --profile release` and `web:build
+# --profile release` ship.
 #
 # `web_wasm_opt <module> [flag]...` shrinks the module in place with wasm-opt
 # -Oz, which inlines a function with one caller only when it is small. Its

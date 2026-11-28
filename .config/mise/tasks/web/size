@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 #MISE description="Report the browser build's size by crate and function, or compare it with another commit's"
-#USAGE flag "--module <module>" default="mln_web" help="The module: mln_web, mln_web_webgl (its webgl feature) or mln_web_shaper"
+#USAGE flag "--module <module>" default="maplibre_native_c" help="The module: maplibre_native_c or maplibre_native_c_gl (the C library's browser package for WebGPU or WebGL2), mln_web_shaper, or mln_web or mln_web_webgl (the browser demo)"
 #USAGE flag "--top <n>" default="20" help="Rows per table"
 #USAGE flag "--open" help="Also open a zoomable treemap of it in the browser"
 #USAGE arg "[base]" help="A Git ref to compare with, uncommitted changes against it"
-# The module is built as `web:build --profile release` builds it, but keeps
-# its function names (wasm-opt -g), which tools/wasm-size reads. The base is
+# The module is built as `c-web:build --profile release` or `web:build
+# --profile release` builds it, but keeps its function names (wasm-opt -g),
+# which tools/wasm-size reads. The C library's package is the default because
+# it exports the whole C API, so all of it is linked, as for a host that ships
+# it; the demo links only the parts it calls. The base is
 # checked out in a worktree under target/web-size, which the next comparison
 # reuses, and is built with this checkout's wasm-bindgen and wasm-opt: a base
 # whose wasm-bindgen crate differs from the CLI's version fails to bind.
@@ -14,6 +17,11 @@ source tools/web-wasm-opt.sh
 web_wasm_opt_require
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
 case "$usage_module" in
+    maplibre_native_c | maplibre_native_c_gl)
+        backend=$([[ "$usage_module" == maplibre_native_c ]] && echo webgpu || echo gl)
+        package=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features "mln-rs-c/$backend")
+        crate=maplibre_native_c
+        ;;
     mln_web) package=(-p mln-rs-web) crate=mln_web ;;
     mln_web_webgl) package=(-p mln-rs-web --no-default-features --features webgl) crate=mln_web ;;
     mln_web_shaper) package=(-p mln-rs-web-shaper) crate=mln_web_shaper ;;

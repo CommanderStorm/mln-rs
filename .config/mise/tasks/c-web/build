@@ -9,18 +9,19 @@
 # tile workers' script and the package's entry (index.js), which loads the
 # bindings and points the library at the other two files.
 set -euo pipefail
+source tools/web-wasm-opt.sh
 profile="$usage_profile"
 backend="$usage_backend"
 if [[ "$profile" == release ]]; then
     export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
+    web_wasm_opt_require
 fi
 target="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$([[ "$profile" == dev ]] && echo debug || echo "$profile")"
 pkg="${CARGO_TARGET_DIR:-target}/c-web/$backend"
 bind() {
     wasm-bindgen --target web --out-dir "$pkg" "$target/$1.wasm"
     if [[ "$profile" == release ]]; then
-        wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
-            --strip-debug --strip-producers --strip-target-features "$pkg/$1_bg.wasm" -o "$pkg/$1_bg.wasm"
+        web_wasm_opt "$pkg/$1_bg.wasm" --strip-debug
     fi
 }
 rm -rf "$pkg"

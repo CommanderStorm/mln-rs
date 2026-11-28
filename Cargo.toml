@@ -226,6 +226,8 @@ tempfile = "3.27.0"
 slotmap = { version = "1.1.1" }
 # Derives the libraries' `Display` and `std::error::Error` impls.
 thiserror = "2.0.21"
+# tools/wasm-size: the browser build's size as a server sends it.
+brotli = { version = "9.1.3" }
 # tools/wasm-size: the browser build's function sizes and names.
 wasmparser = { version = "0.263.0", default-features = false, features = [
   "std",

@@ -105,13 +105,16 @@ page (main thread, no wasm)
 
 ## Size
 
-`mise run web:size` reports how much of the release module each crate and
-function takes, and `mise run web:size main` how that changed from another
-commit. `--open` also opens a zoomable treemap of crate, module and function in
-the browser, colored by change in a comparison. The task builds the module as
-`web:build --profile release` does, keeping the function names that
-tools/wasm-size reads, and leaves out the name section, which the shipped module
-doesn't have. `--module` picks mln_web_webgl or mln_web_shaper instead.
+`mise run web:size` reports how much of the C library's browser package
+(`mise run c-web:build`) each crate and function takes, and the module's total
+with brotli, and `mise run web:size main` how that changed from another commit.
+The package exports the whole C API, so all of it is linked, as for a host that
+ships it. `--open` also opens a zoomable treemap of crate, module and function
+in the browser, colored by change in a comparison. The task builds the module as
+the release build does, keeping the function names that tools/wasm-size reads,
+and leaves out the name section, which the shipped module doesn't have.
+`--module` picks the package's WebGL2 build, the shaper, or this demo's modules
+instead.
 
 ## Check
 
