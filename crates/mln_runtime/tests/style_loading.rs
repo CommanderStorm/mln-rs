@@ -373,12 +373,13 @@ fn universal_style_getter() {
 
 /// Switching styles drops the glyphs of the font stacks the new style no
 /// longer uses, so switching back requests them again, and keeps the glyphs
-/// of those it still uses.
+/// of those it still uses. The glyphs stay out of the ambient cache, so each
+/// load of them asks the provider before the still is drawn.
 #[test]
 fn style_switch_evicts_the_glyphs_of_unused_font_stacks() {
     let map = StillMap::still();
     let requests = serve(&map.runtime, |resource| match resource.kind {
-        Kind::Glyphs => file_response("test/fixtures/resources/glyphs.pbf"),
+        Kind::Glyphs => Response { no_store: true, ..file_response("test/fixtures/resources/glyphs.pbf") },
         _ => not_found(),
     });
     let style = |fonts: &[&str]| {
@@ -407,9 +408,10 @@ fn style_switch_evicts_the_glyphs_of_unused_font_stacks() {
     map.load_json(&style(&["Kept", "Dropped"]));
     map.render();
     assert_eq!(requests.count(Kind::Glyphs), 2, "{:?}", requests.all());
+    requests.clear();
     map.load_json(&style(&["Kept"]));
     map.render();
-    requests.clear();
+    assert_eq!(requests.count(Kind::Glyphs), 0, "{:?}", requests.all());
 
     map.load_json(&style(&["Kept", "Dropped"]));
     map.render();
