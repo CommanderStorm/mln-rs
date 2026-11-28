@@ -87,14 +87,18 @@ impl ProjectionData {
     }
 }
 
-/// Radians per pixel on the sphere for a tile.
-/// `latitude_scale` is the cosine of the center latitude on the globe and 1
-/// on Mercator.
+/// The radians of the sphere that a pixel of what is aligned with the map
+/// spans on the globe in `view`, for the draws of `tile_id`, which extrude
+/// it there from its center: the same everywhere on the globe, at the
+/// center's scale ([`Projection::map_aligned_scale`]).
+///
+/// [`Projection::map_aligned_scale`]: crate::camera::Projection::map_aligned_scale
 #[must_use]
-pub fn globe_extrude_scale(tile_id: &UnwrappedTileID, zoom: f32, latitude_scale: f64) -> f32 {
-    (f64::from(tile_id.pixels_to_tile_units(1.0, zoom)) / (f64::from(EXTENT) * (1u64 << tile_id.canonical.z) as f64)
+pub fn globe_extrude_scale(view: &View, tile_id: &UnwrappedTileID) -> f32 {
+    (f64::from(tile_id.pixels_to_tile_units(1.0, view.zoom() as f32))
+        / (f64::from(EXTENT) * (1u64 << tile_id.canonical.z) as f64)
         * M2PI
-        * latitude_scale) as f32
+        * view.projection().map_aligned_scale(view)) as f32
 }
 
 /// Makes a 3D layer's OpenGL matrix clip and write depth as Metal, Vulkan,

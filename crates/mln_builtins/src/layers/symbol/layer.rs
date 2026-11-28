@@ -559,7 +559,7 @@ impl RenderSymbolLayer {
             halo_blur_t,
             is_along_line: i32::from(along_line),
             is_variable_anchor: i32::from(has_variable_placement),
-            pitched_scale: state.projection().circle_radius_correction(state) as f32,
+            pitched_scale: state.projection().map_aligned_scale(state) as f32,
             translation: tile_translation,
             gamma_scale,
             is_halo: i32::from(data.is_halo),

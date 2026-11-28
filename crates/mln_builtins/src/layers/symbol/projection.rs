@@ -732,7 +732,7 @@ pub(crate) fn reproject_line_labels(
         let perspective_ratio = (0.5 + 0.5 * distance_ratio).clamp(0.0, 4.0);
         let font_size = evaluate_size_for_feature(&sizes, symbol) * perspective_ratio;
         let font_size = if alignment.pitch_with_map {
-            font_size * tile_projector.pitched_text_correction(&tile_anchor) as f32
+            font_size * tile_projector.map_aligned_scale_at(&tile_anchor) as f32
         } else {
             font_size
         };

@@ -82,7 +82,7 @@ pub(crate) fn anchors(view: &View, at: LatLng, height: impl Fn(UnwrappedTileID, 
                 point,
                 height,
                 pixels_to_tile_units: pixels_to_tile_units
-                    * projector.pitched_text_correction(&Point::new(point[0], point[1])),
+                    * projector.map_aligned_scale_at(&Point::new(point[0], point[1])),
                 tile_units_per_meter,
                 distance,
             })

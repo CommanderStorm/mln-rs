@@ -241,13 +241,12 @@ impl RenderHeatmapLayer {
         let zoom = frame.view.zoom() as f32;
         let tile_id = tile_id.to_unwrapped();
         let projection = tile_projection(&tile_id, frame, TileTransform::NONE);
-        let latitude_scale = frame.view.projection().circle_radius_correction(frame.view);
         let drawable = HeatmapDrawableUBO {
             matrix: projection.fallback_matrix.as_mat4().to_cols_array(),
             extrude_scale: tile_id.pixels_to_tile_units(1.0, zoom),
             weight_t: binders.heatmap_weight.interpolation_factor(zoom),
             radius_t: binders.heatmap_radius.interpolation_factor(zoom),
-            globe_extrude_scale: globe_extrude_scale(&tile_id, zoom, latitude_scale),
+            globe_extrude_scale: globe_extrude_scale(frame.view, &tile_id),
         };
         (drawable, projection.ubo())
     }

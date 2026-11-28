@@ -10,6 +10,8 @@ use std::sync::{Arc, OnceLock};
 
 use geo_index::rtree::sort::HilbertSort;
 use geo_index::rtree::{RTree, RTreeBuilder, RTreeIndex};
+use geometry::Point;
+use glam::Vec2;
 use mln_style::collections::VecMap;
 use mln_style::constants;
 use mln_style::error::Error;
@@ -18,11 +20,12 @@ use mln_style::feature::{
     FeatureState, GeometryCollection, GeometryCoordinate, GeometryCoordinates, GeometryTileFeature,
     convert_geometry_to_tile,
 };
+use mln_style::geo::WrapMode;
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::tile_id::CanonicalTileID;
-use mln_style::types::TranslateAnchorType;
+use mln_style::types::{AlignmentType, CirclePitchScaleType, TranslateAnchorType};
 
-use crate::camera::{TileProjector, VerticalPerspectiveProjection, View};
+use crate::camera::{TileCoordinate, TileProjector, VerticalPerspectiveProjection, View};
 use crate::geo::ScreenCoordinate;
 use crate::layer::render_layer::RenderLayer;
 use crate::placement::Overlap;
@@ -78,6 +81,85 @@ pub struct QueryRegion<'a> {
     /// How far around the geometry the layers' features may reach, in
     /// pixels.
     pub(crate) padding: f32,
+}
+
+/// What the hit tests of layers whose features stand at points share
+/// ([`Layer::hit`](crate::layer::Layer::hit)), as circles do.
+impl QueryRegion<'_> {
+    /// The height of the ground under `point` of the tile, in meters; 0
+    /// without ground.
+    #[must_use]
+    pub fn ground_height(&self, point: GeometryCoordinate) -> f64 {
+        self.ground.map_or(0.0, |ground| f64::from(ground.height(Vec2::new(f32::from(point.x), f32::from(point.y)))))
+    }
+
+    /// Where the query's lines of sight meet the plane `elevation` meters
+    /// up, in tile units, moved back by a layer's `translate` along the axes
+    /// of `anchor` ([`translate_query_geometry`]): the query of what lies in
+    /// that plane, aligned with the map.
+    #[must_use]
+    pub fn plane_geometry(
+        &self,
+        elevation: f64,
+        translate: [f32; 2],
+        anchor: TranslateAnchorType,
+    ) -> GeometryCoordinates {
+        let height = f64::from(self.view.size().height);
+        let plane: GeometryCoordinates = self
+            .screen
+            .iter()
+            .filter_map(|p| {
+                let up = ScreenCoordinate::new(p.x, height - p.y);
+                let location = self.view.screen_coordinate_to_lat_lng_at(&up, elevation, WrapMode::Unwrapped).ok()?;
+                let world = TileCoordinate::from_lat_lng(0.0, &location).p;
+                Some(TileCoordinate::to_geometry_coordinate(self.projector.tile_id(), &world))
+            })
+            .collect();
+        let bearing = self.view.angle() as f32;
+        translate_query_geometry(&plane, translate, anchor, bearing, self.pixels_to_tile_units).unwrap_or(plane)
+    }
+
+    /// Where `point`, in tile units, `elevation` meters up, shows in the
+    /// view, in pixels from its bottom left.
+    #[must_use]
+    pub fn viewport_point(&self, point: Point<f64>, elevation: f64) -> Vec2 {
+        let clip = self.projector.project(&point, elevation).point;
+        let size = self.view.size();
+        Vec2::new((clip.x as f32 + 1.0) * size.width as f32 * 0.5, (clip.y as f32 + 1.0) * size.height as f32 * 0.5)
+    }
+
+    /// `size`, of what stands at `point`, `elevation` meters up, scaled by
+    /// how far that is from the camera as `pitch_scale` says for
+    /// `pitch_alignment`: aligned with the map, a size kept in the
+    /// viewport's pixels grows with the distance in the map's plane; aligned
+    /// with the viewport, a size kept in the map's pixels shrinks with it.
+    #[must_use]
+    pub fn pitch_scaled_size(
+        &self,
+        size: f32,
+        point: GeometryCoordinate,
+        elevation: f64,
+        pitch_scale: CirclePitchScaleType,
+        pitch_alignment: AlignmentType,
+    ) -> f32 {
+        let point = Point::new(f64::from(point.x), f64::from(point.y));
+        let distance = self.projector.project(&point, elevation).signed_distance_from_camera;
+        let camera_distance = self.view.camera_to_center_distance();
+        match (pitch_scale, pitch_alignment) {
+            (CirclePitchScaleType::Viewport, AlignmentType::Map) => size * (distance / camera_distance) as f32,
+            (CirclePitchScaleType::Map, AlignmentType::Viewport) => size * (camera_distance / distance) as f32,
+            _ => size,
+        }
+    }
+
+    /// Whether what stands at `drawn`, where its layer draws it in tile
+    /// units (translated), `elevation` meters up, shows: in front of the
+    /// globe's horizon, through the projection as blended, as the shaders
+    /// hide it.
+    #[must_use]
+    pub fn shows(&self, drawn: Point<f64>, elevation: f64) -> bool {
+        !(self.view.is_globe() && self.projector.project_as_drawn(&drawn, elevation).occluded)
+    }
 }
 
 /// The screen points, from the top left of `view`, that a query of

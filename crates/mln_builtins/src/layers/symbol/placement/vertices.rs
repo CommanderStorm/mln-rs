@@ -284,7 +284,7 @@ impl Shown<'_> {
             let shift = offset.render_shift(size);
             if pitch_with_map {
                 // Pitched text shifts in tile units before it projects.
-                let correction = tile_projector.pitched_text_correction(&Point::new(
+                let correction = tile_projector.map_aligned_scale_at(&Point::new(
                     f64::from(tile_anchor.x + translation.x),
                     f64::from(tile_anchor.y + translation.y),
                 )) as f32;

@@ -1102,8 +1102,8 @@ impl VerticalPerspectiveProjection {
         }
     }
 
-    /// [`Projection::circle_radius_correction`](crate::camera::Projection::circle_radius_correction) on the globe.
-    pub(crate) fn circle_radius_correction(view: &View) -> f64 {
+    /// [`Projection::map_aligned_scale`](crate::camera::Projection::map_aligned_scale) on the globe.
+    pub(crate) fn map_aligned_scale(view: &View) -> f64 {
         interpolate(
             &1.0,
             &Self::planet_scale(view.center(WrapMode::Unwrapped).latitude()),
@@ -1120,8 +1120,8 @@ impl VerticalPerspectiveProjection {
         )
     }
 
-    /// [`Projection::pitched_text_correction`](crate::camera::Projection::pitched_text_correction) on the globe.
-    pub(crate) fn pitched_text_correction(view: &View, tile_anchor: &Point<f64>, tile_id: &UnwrappedTileID) -> f64 {
+    /// [`Projection::map_aligned_scale_at`](crate::camera::Projection::map_aligned_scale_at) on the globe.
+    pub(crate) fn map_aligned_scale_at(view: &View, tile_anchor: &Point<f64>, tile_id: &UnwrappedTileID) -> f64 {
         let scale = 1.0 / (1u64 << tile_id.canonical.z) as f64;
         let mercator_y = tile_anchor.y / f64::from(EXTENT) * scale + f64::from(tile_id.canonical.y) * scale;
         let latitude = 2.0 * (PI - (mercator_y * PI * 2.0)).exp().atan() - PI * 0.5;

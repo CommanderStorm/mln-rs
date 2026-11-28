@@ -286,7 +286,7 @@ fn place_line_feature(
 
     let font_size = if part.pitch_with_map {
         run.font_size
-            * part.tile_projector.pitched_text_correction(&Point::new(
+            * part.tile_projector.map_aligned_scale_at(&Point::new(
                 f64::from(tile_unit_anchor_point.x),
                 f64::from(tile_unit_anchor_point.y),
             )) as f32
@@ -505,7 +505,7 @@ fn project_collision_box(
         // Offsets are in tile units for pitched boxes.
         base_point = anchor;
         distance_multiplier = (1.0 / f64::from(scale)
-            * tile_projector.pitched_text_correction(&Point::new(f64::from(anchor.x), f64::from(anchor.y))))
+            * tile_projector.map_aligned_scale_at(&Point::new(f64::from(anchor.x), f64::from(anchor.y))))
             as f32;
         // The shader scales the label by the perspective ratio; variable
         // anchors already account for it.

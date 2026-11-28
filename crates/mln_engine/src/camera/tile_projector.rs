@@ -38,13 +38,21 @@ impl<'a> TileProjector<'a> {
 
     #[must_use]
     #[cfg(test)]
-    pub(crate) fn circle_radius_correction(&self) -> f64 {
-        self.view.projection().circle_radius_correction(self.view)
+    pub(crate) fn map_aligned_scale(&self) -> f64 {
+        self.view.projection().map_aligned_scale(self.view)
     }
 
+    /// The tile units that a pixel of what is aligned with the map spans at
+    /// `tile_anchor`, a point of the tile, over the tile's
+    /// `pixels_to_tile_units`: on the globe, which draws it at the center's
+    /// scale everywhere ([`Projection::map_aligned_scale`]), that scale over
+    /// the cosine of the point's latitude; 1 on Mercator; blended through
+    /// the projection transition.
+    ///
+    /// [`Projection::map_aligned_scale`]: crate::camera::Projection::map_aligned_scale
     #[must_use]
-    pub fn pitched_text_correction(&self, tile_anchor: &Point<f64>) -> f64 {
-        self.view.projection().pitched_text_correction(self.view, tile_anchor, &self.tile_id)
+    pub fn map_aligned_scale_at(&self, tile_anchor: &Point<f64>) -> f64 {
+        self.view.projection().map_aligned_scale_at(self.view, tile_anchor, &self.tile_id)
     }
 
     #[must_use]

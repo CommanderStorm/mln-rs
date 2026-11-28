@@ -137,14 +137,16 @@ impl Projection {
         }
     }
 
-    /// Scale that keeps map-aligned circles and pitched text the size they
-    /// have on Mercator at the map center, blended with Mercator's 1 through
-    /// the projection transition as GL JS blends it.
+    /// How much smaller the globe draws what is sized in pixels and aligned
+    /// with the map than Mercator draws it at the equator: the cosine of the
+    /// center's latitude, so that it keeps the size it has on Mercator at the
+    /// center, which the globe keeps everywhere; blended with Mercator's 1
+    /// through the projection transition as GL JS blends it.
     #[must_use]
-    pub fn circle_radius_correction(self, view: &View) -> f64 {
+    pub fn map_aligned_scale(self, view: &View) -> f64 {
         match self {
             Projection::Mercator => 1.0,
-            Projection::VerticalPerspective => VerticalPerspectiveProjection::circle_radius_correction(view),
+            Projection::VerticalPerspective => VerticalPerspectiveProjection::map_aligned_scale(view),
         }
     }
 
@@ -158,14 +160,17 @@ impl Projection {
         }
     }
 
-    /// `circle_radius_correction` extended to a point away from the center,
-    /// by its latitude, blended the same way.
+    /// The tile units that a pixel of what is aligned with the map spans at
+    /// `point` of `tile_id`, over the tile's `pixels_to_tile_units`: on the
+    /// globe, [`map_aligned_scale`](Self::map_aligned_scale) over the cosine
+    /// of the point's latitude, as Mercator's tile units shrink toward the
+    /// poles; 1 on Mercator; blended the same way.
     #[must_use]
-    pub(crate) fn pitched_text_correction(self, view: &View, point: &Point<f64>, tile_id: &UnwrappedTileID) -> f64 {
+    pub(crate) fn map_aligned_scale_at(self, view: &View, point: &Point<f64>, tile_id: &UnwrappedTileID) -> f64 {
         match self {
             Projection::Mercator => 1.0,
             Projection::VerticalPerspective => {
-                VerticalPerspectiveProjection::pitched_text_correction(view, point, tile_id)
+                VerticalPerspectiveProjection::map_aligned_scale_at(view, point, tile_id)
             }
         }
     }

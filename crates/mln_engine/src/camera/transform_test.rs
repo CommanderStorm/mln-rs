@@ -2661,8 +2661,8 @@ fn mercator_matches_the_tile_matrix() {
     assert_double_eq(pos[3], projected.signed_distance_from_camera);
     assert!(!projected.occluded);
     assert!(!projector.project(&Point::new(0.0, 0.0), 0.0).occluded);
-    assert_double_eq(1.0, projector.circle_radius_correction());
-    assert_double_eq(1.0, projector.pitched_text_correction(&Point::new(100.0, 100.0)));
+    assert_double_eq(1.0, projector.map_aligned_scale());
+    assert_double_eq(1.0, projector.map_aligned_scale_at(&Point::new(100.0, 100.0)));
     assert_double_eq(1.0, state.view().projection().pixel_scale(state.view()));
 }
 
@@ -2681,12 +2681,12 @@ fn globe_occludes_the_far_side_and_corrects_for_latitude() {
     assert!(projector.project(&Point::new(0.0, f64::from(EXTENT)), 0.0).occluded);
 
     let cos40 = deg2rad(40.0).cos();
-    assert_near(cos40, projector.circle_radius_correction(), 1e-12);
+    assert_near(cos40, projector.map_aligned_scale(), 1e-12);
     assert_near(1.0 / cos40, state.view().projection().pixel_scale(state.view()), 1e-12);
     // Tile y of latitude 60 in tile 1/0/0.
     let tile_y = Projection::project(&ll(60.0, 0.0), 2.0).y / TILE_SIZE_D * f64::from(EXTENT);
-    assert_near(cos40 / deg2rad(60.0).cos(), projector.pitched_text_correction(&Point::new(100.0, tile_y)), 1e-6);
-    assert_near(cos40, projector.pitched_text_correction(&Point::new(100.0, f64::from(EXTENT))), 1e-6);
+    assert_near(cos40 / deg2rad(60.0).cos(), projector.map_aligned_scale_at(&Point::new(100.0, tile_y)), 1e-6);
+    assert_near(cos40, projector.map_aligned_scale_at(&Point::new(100.0, f64::from(EXTENT))), 1e-6);
 }
 
 // A query on the globe is padded with GL JS's Mercator pitch factor, taken at
@@ -2731,17 +2731,13 @@ fn globe_size_corrections_blend_through_the_transition() {
         });
         let state = transform.state();
         let projection = state.view().projection();
-        assert_near(c.circle, projection.circle_radius_correction(state.view()), 1e-9);
+        assert_near(c.circle, projection.map_aligned_scale(state.view()), 1e-9);
         assert_near(c.pixel, projection.pixel_scale(state.view()), 1e-9);
         // An anchor a quarter of the way down the zoom 0 tile, at 66.5 degrees
         // north.
         assert_near(
             c.pitched,
-            projection.pitched_text_correction(
-                state.view(),
-                &Point::new(4096.0, 2048.0),
-                &UnwrappedTileID::new(0, 0, 0),
-            ),
+            projection.map_aligned_scale_at(state.view(), &Point::new(4096.0, 2048.0), &UnwrappedTileID::new(0, 0, 0)),
             1e-9,
         );
     }
