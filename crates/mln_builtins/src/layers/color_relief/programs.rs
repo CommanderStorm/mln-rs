@@ -1,11 +1,12 @@
 //! The color reliefs' program.
 
-use mln_engine::shaders::programs::{IMAGE, POS, TEXTURE_POS};
+use mln_engine::draw::POS;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{ColorReliefDrawableUBO, ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
 use super::{glsl, glsl_es, msl, wgsl};
+use crate::shaders::{IMAGE, TEXTURE_POS};
 
 pub static COLOR_RELIEF: Program = Program {
     name: "ColorReliefShader",

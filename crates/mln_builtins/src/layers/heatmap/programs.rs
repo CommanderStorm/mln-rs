@@ -1,13 +1,14 @@
 //! The heatmaps' programs.
 
+use mln_engine::draw::POS;
 use mln_engine::draw::ground::GROUND_HEIGHT;
-use mln_engine::shaders::programs::{IMAGE, POS};
 use mln_gfx::gfx_types::AttributeDataType::Float2;
 use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
 use super::{glsl, glsl_es, msl, wgsl};
+use crate::shaders::IMAGE;
 
 pub static HEATMAP: Program = Program {
     name: "HeatmapShader",

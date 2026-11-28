@@ -27,6 +27,7 @@ use mln_style::range::Range;
 use mln_style::types::{HillshadeIlluminationAnchorType, TranslateAnchorType};
 
 use crate::RegistryBuilder;
+use crate::draw::POS;
 use crate::draw::draws::{Depth, Draw, Draws, LayerFrame};
 use crate::draw::indexes::DrawIndexes;
 use crate::draw::objects::{DrawGeometry, Mesh, MeshDesc, Textures, raw_vertices};
@@ -45,7 +46,6 @@ use crate::layer::tile_input::{Features, NoTiles, TileData};
 use crate::render::static_data::RenderStaticData;
 use crate::render::terrain::SurfaceLight;
 use crate::render::tile::FrameTile;
-use crate::shaders::programs::POS;
 use crate::source::{DemTiles, RasterTiles};
 use crate::text::glyph::GlyphID;
 use crate::tile::OverscaledTileID;

@@ -1,16 +1,11 @@
-//! The engine's programs, and the attributes and textures that many
-//! programs read.
+//! The engine's programs.
 
-use mln_gfx::gfx_types::AttributeDataType::Short2;
-use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Stages};
+use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{AtmospherePropsUBO, LayerCompositeUBO, SkyPropsUBO};
 use super::{glsl, glsl_es, msl, wgsl};
-
-pub const POS: Attribute = Attribute::new("pos", Short2);
-
-pub const IMAGE: ProgramTexture = ProgramTexture::new("image", Stages::Fragment);
+use crate::draw::POS;
 
 pub static CLIPPING_MASK: Program = Program {
     name: "ClippingMaskProgram",
@@ -27,9 +22,6 @@ pub static CLIPPING_MASK: Program = Program {
         .glsl(&glsl::CLIPPING_MASK)
         .glsl_es(&glsl_es::CLIPPING_MASK),
 };
-
-/// Where a vertex samples the program's textures, in their texels.
-pub const TEXTURE_POS: Attribute = Attribute::new("texture_pos", Short2);
 
 pub static GLOBE_DEPTH: Program = Program {
     name: "GlobeDepthShader",

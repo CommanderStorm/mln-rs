@@ -1,6 +1,6 @@
 //! The passes' program and the block it reads.
 
-use mln_engine::shaders::programs::POS;
+use mln_engine::draw::POS;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 

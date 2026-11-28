@@ -269,11 +269,6 @@ pub struct IndexedSubfeature {
     pub overlap_mode: Overlap,
 }
 
-/// A shared order of feature indices that queries sort a bucket's features
-/// by, for a bucket whose features sort by their position; `None` for the
-/// order they were indexed in.
-pub type FeatureSortOrder = Option<Arc<Vec<usize>>>;
-
 /// A box of a feature index: one ring of a feature.
 #[derive(Clone, Debug, PartialEq)]
 struct Entry {
@@ -504,7 +499,7 @@ impl FeatureIndex {
         &self,
         symbol_features: &[IndexedSubfeature],
         selection: &FeatureSelection<'_>,
-        feature_sort_order: &FeatureSortOrder,
+        feature_sort_order: Option<&Arc<Vec<usize>>>,
     ) -> Result<QueryResults, Error> {
         let mut result = QueryResults::default();
         if self.tile_data.is_none() {

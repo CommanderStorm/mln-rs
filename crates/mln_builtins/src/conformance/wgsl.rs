@@ -1,6 +1,6 @@
 //! The WGSL of the programs that only the conformance cases draw with.
 
-use mln_engine::draw::ground::wgsl::TERRAIN_PRELUDE;
+use mln_engine::shaders::terrain::wgsl::TERRAIN_PRELUDE;
 use mln_gfx::shaders::source::WgslSource;
 
 /// Port-only, for the backend conformance cases: quads at clip positions,

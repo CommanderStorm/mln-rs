@@ -1,6 +1,6 @@
 //! The fills' programs.
 
-use mln_engine::shaders::programs::{IMAGE, POS};
+use mln_engine::draw::POS;
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, UShort4};
 use mln_gfx::shaders::program::{
     Attribute, Program, ProgramBuffer, Projection, Property, Stages, Variants, VertexWord,
@@ -12,6 +12,7 @@ use super::ubo::{
     FillPatternTilePropsUBO, FillTilePropsUnionUBO,
 };
 use super::{glsl, glsl_es, msl, wgsl};
+use crate::shaders::IMAGE;
 
 /// The fills' buffers: the draws of a layer's fill programs write one buffer
 /// of draws and one of tiles. The tiles' buffer takes the uniform block's

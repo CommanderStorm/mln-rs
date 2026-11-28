@@ -3,11 +3,11 @@
 // source layer when it builds the bucket.
 
 use geometry::Point;
+use mln_engine::MapMode;
 use mln_engine::draw::DrawRange;
 use mln_engine::draw::ground::point_center;
 use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, GeometryVec, Layout, LayoutCx, Upload, Wire};
-use mln_engine::map::MapMode;
 use mln_style::color::Color;
 use mln_style::constants::EXTENT;
 use mln_style::error::Error;

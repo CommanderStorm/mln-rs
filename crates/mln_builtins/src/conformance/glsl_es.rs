@@ -1,7 +1,7 @@
 //! The GLSL ES, for OpenGL, of the programs that only the conformance cases
 //! draw with.
 
-use mln_engine::draw::ground::glsl_es::{TERRAIN_NAMES, ground_height, terrain_props};
+use mln_engine::shaders::terrain::glsl_es::{TERRAIN_NAMES, ground_height, terrain_props};
 use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource};
 
 /// The DEM, which GL ES samples at `highp`, and the names of the terrain's

@@ -1,12 +1,13 @@
 //! The hillshades' programs.
 
-use mln_engine::shaders::programs::{IMAGE, POS, TEXTURE_POS};
+use mln_engine::draw::POS;
 use mln_engine::shaders::terrain::ubo::{HillshadeEvaluatedPropsUBO, HillshadeTilePropsUBO};
 use mln_gfx::shaders::program::{Program, ProgramBuffer, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{HillshadeDrawableUBO, HillshadePrepareDrawableUBO, HillshadePrepareTilePropsUBO};
 use super::{glsl, glsl_es, msl, wgsl};
+use crate::shaders::{IMAGE, TEXTURE_POS};
 
 pub static HILLSHADE: Program = Program {
     name: "HillshadeShader",

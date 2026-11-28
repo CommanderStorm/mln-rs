@@ -1,6 +1,6 @@
 //! The backgrounds' programs.
 
-use mln_engine::shaders::programs::{IMAGE, POS};
+use mln_engine::draw::POS;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
@@ -9,6 +9,7 @@ use super::ubo::{
     BackgroundPropsUBO,
 };
 use super::{glsl, glsl_es, msl, wgsl};
+use crate::shaders::IMAGE;
 
 /// The background's buffers: a background and a background pattern draw
 /// write one buffer of draws.

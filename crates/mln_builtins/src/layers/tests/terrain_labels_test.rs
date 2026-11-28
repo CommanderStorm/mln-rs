@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use glam::Vec2;
+use mln_engine::MapMode;
 use mln_engine::camera::{TileProjector, TransformState};
-use mln_engine::map::MapMode;
 use mln_engine::placement::{CollisionGroup, CollisionIndex, Overlap, Shape};
 use mln_engine::query::IndexedSubfeature;
 use mln_engine::tile::OverscaledTileID;

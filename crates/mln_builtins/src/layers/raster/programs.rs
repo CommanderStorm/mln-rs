@@ -1,11 +1,12 @@
 //! The rasters' program.
 
-use mln_engine::shaders::programs::{POS, TEXTURE_POS};
+use mln_engine::draw::POS;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
 use super::{glsl, glsl_es, msl, wgsl};
+use crate::shaders::TEXTURE_POS;
 
 pub static RASTER: Program = Program {
     name: "RasterShader",

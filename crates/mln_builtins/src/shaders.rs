@@ -3,10 +3,17 @@
 //! ([`every_program`]).
 
 use mln_engine::shaders::projection_variants as variants;
+use mln_gfx::gfx_types::AttributeDataType::Short2;
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::{Attribute, Program, ProgramTexture, Stages};
 
 use crate::layers::{background, circle, color_relief, fill, fill_extrusion, heatmap, hillshade, line, raster, symbol};
+
+/// Where a vertex samples the program's textures, in their texels.
+pub(crate) const TEXTURE_POS: Attribute = Attribute::new("texture_pos", Short2);
+
+/// The image a program's fragment stage samples.
+pub(crate) const IMAGE: ProgramTexture = ProgramTexture::new("image", Stages::Fragment);
 
 /// The programs the built-in layer types draw with, and, with the
 /// `gpu-conformance` feature, those the conformance cases draw with.

@@ -1456,8 +1456,11 @@ impl RenderOrchestrator {
                 tile_id: &query_data.tile_id,
                 feature_state: self.tile_store.source(query_data.source).map(|source| &source.info.feature_state),
             };
-            let bucket_symbols =
-                feature_index.lookup_symbol_features(&symbol_features, &selection, &query_data.feature_sort_order)?;
+            let bucket_symbols = feature_index.lookup_symbol_features(
+                &symbol_features,
+                &selection,
+                query_data.feature_sort_order.as_ref(),
+            )?;
 
             for (layer_id, features) in bucket_symbols {
                 results_by_layer.entry(layer_id).or_default().extend(features);

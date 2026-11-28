@@ -1,6 +1,7 @@
 use mln_style::size::Size;
 
 use crate::camera::{ConstrainMode, NorthOrientation, ViewportMode};
+pub use crate::map_mode::MapMode;
 
 /// What a map does with a style image once no layer uses it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,18 +66,6 @@ impl Default for MapOptions {
             terrain: TerrainOptions::default(),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, mln_wire::Wire)]
-#[repr(u32)]
-pub enum MapMode {
-    /// continually updating map
-    #[default]
-    Continuous,
-    /// a once-off still image of an arbitrary viewport
-    Static,
-    /// a once-off still image of a single tile
-    Tile,
 }
 
 /// How far the skirts that hang from the edges of terrain tiles reach down.

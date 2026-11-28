@@ -3,8 +3,8 @@
 // builds the bucket.
 
 use geometry::Point;
+use mln_engine::MapMode;
 use mln_engine::layer::{BuildCx, Layout, LayoutCx};
-use mln_engine::map::MapMode;
 use mln_style::StyleValue as _;
 use mln_style::constants::EXTENT;
 use mln_style::error::Error;

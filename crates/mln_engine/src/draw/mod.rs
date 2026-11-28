@@ -58,6 +58,9 @@ pub(crate) mod vertex;
 pub(crate) mod vertex_attribute;
 pub(crate) mod vertices;
 
+use mln_gfx::gfx_types::AttributeDataType;
+use mln_gfx::shaders::program::Attribute;
+
 /// Binds again in `mesh` the vertices of its bucket's paint values that
 /// `refresh` makes, where `changes` says feature state rewrote them: a
 /// layer's [`prepare`](crate::layer::Layer::prepare) calls it with what its
@@ -74,6 +77,10 @@ pub fn refresh_paint_attributes(
         mesh.set_paint(res, &paint);
     }
 }
+
+/// The attribute `pos`, a vertex's position: two 16-bit integers, in tile
+/// units for a vertex of a tile.
+pub const POS: Attribute = Attribute::new("pos", AttributeDataType::Short2);
 
 pub use crate::draw::after_gpu::{AfterGpu, GpuEnd};
 pub use crate::draw::draws::{Depth, Draw, Draws, Group, LayerFrame, LendAt, Lent};
@@ -106,51 +113,40 @@ pub mod globe {
 /// texture [`GROUND_DEPTH`](crate::draw::ground::GROUND_DEPTH), which the engine binds to the depth of the
 /// frame's ground.
 pub mod ground {
-    pub use crate::render::terrain::programs::{GROUND_DEM, GROUND_DEPTH, GROUND_HEIGHT, TERRAIN_SURFACE};
+    pub use crate::render::terrain::programs::{GROUND_DEPTH, GROUND_HEIGHT};
     pub use crate::render::terrain::{
         FrameGround, GroundHeights, StandingDraw, TerrainElevation, TileGround, height_binding, point_center,
     };
 
-    /// The GLSL snippets of the ground: `ground_height!()`, which a program
-    /// that stands on terrain reads the ground's height with,
-    /// `ground_visibility!()`, which a program that hides behind the ground
-    /// declares, `hillshade_shading!()`, the hillshade's shading of its
-    /// slopes, which the terrain's surface shades a lit hillshade's drapes
-    /// with, and `terrain_fog!()` and `terrain_props!()`, the terrain
-    /// surface's vertex prelude, for a program that reads the surface as the
-    /// terrain's programs do.
+    /// The GLSL snippets of the ground: `ground_visibility!()`, which a
+    /// program that hides behind the ground declares, and
+    /// `hillshade_shading!()`, the hillshade's shading of its slopes, which
+    /// the terrain's surface shades a lit hillshade's drapes with.
     pub mod glsl {
         pub use crate::{
-            terrain_glsl_ground_height as ground_height, terrain_glsl_ground_visibility as ground_visibility,
-            terrain_glsl_hillshade_shading as hillshade_shading, terrain_glsl_terrain_fog as terrain_fog,
-            terrain_glsl_terrain_props as terrain_props,
+            terrain_glsl_ground_visibility as ground_visibility, terrain_glsl_hillshade_shading as hillshade_shading,
         };
     }
 
-    /// [`glsl`]'s snippets in GLSL ES, but the fog, which is in its
-    /// `terrain_props!()`, and the names of the terrain's blocks.
+    /// [`glsl`]'s snippets in GLSL ES.
     pub mod glsl_es {
-        pub use crate::render::terrain::glsl_es::TERRAIN_NAMES;
         pub use crate::{
-            terrain_glsl_es_ground_height as ground_height, terrain_glsl_es_ground_visibility as ground_visibility,
-            terrain_glsl_es_hillshade_shading as hillshade_shading, terrain_glsl_es_terrain_props as terrain_props,
+            terrain_glsl_es_ground_visibility as ground_visibility,
+            terrain_glsl_es_hillshade_shading as hillshade_shading,
         };
     }
 
-    /// [`glsl`]'s snippets in MSL, but the surface's prelude.
+    /// [`glsl`]'s snippets in MSL.
     pub mod msl {
         pub use crate::{
-            terrain_msl_ground_height as ground_height, terrain_msl_ground_visibility as ground_visibility,
-            terrain_msl_hillshade_shading as hillshade_shading,
+            terrain_msl_ground_visibility as ground_visibility, terrain_msl_hillshade_shading as hillshade_shading,
         };
     }
 
-    /// [`glsl`]'s snippets in WGSL, with the surface's prelude as one text.
+    /// [`glsl`]'s snippets in WGSL.
     pub mod wgsl {
-        pub use crate::render::terrain::wgsl::TERRAIN_PRELUDE;
         pub use crate::{
-            terrain_wgsl_ground_height as ground_height, terrain_wgsl_ground_visibility as ground_visibility,
-            terrain_wgsl_hillshade_shading as hillshade_shading,
+            terrain_wgsl_ground_visibility as ground_visibility, terrain_wgsl_hillshade_shading as hillshade_shading,
         };
     }
 }

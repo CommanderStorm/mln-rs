@@ -1,6 +1,5 @@
 //! The lines' programs.
 
-use mln_engine::shaders::programs::IMAGE;
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, UByte4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
@@ -11,6 +10,7 @@ use super::ubo::{
     LinePatternTilePropsUBO, LineSDFDrawableUBO, LineSDFTilePropsUBO, LineTilePropsUnionUBO,
 };
 use super::{glsl, glsl_es, msl, wgsl};
+use crate::shaders::IMAGE;
 
 /// A vertex's position, doubled, with its round and up flags in the low
 /// bits.

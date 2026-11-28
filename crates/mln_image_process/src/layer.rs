@@ -1,10 +1,10 @@
 //! The render half: the passes of an image-process layer's frame.
 
 use mln_engine::draw::{
-    Depth, Draw, DrawRange, Draws, Mesh, MeshDesc, Target, Texture, Textures, Uniforms, VertexAttribute, VertexBinding,
+    Depth, Draw, DrawRange, Draws, Mesh, MeshDesc, POS, Target, Texture, Textures, Uniforms, VertexAttribute,
+    VertexBinding,
 };
 use mln_engine::layer::{FrameTile, Layer, LayerValues, NoTiles, PrepareCx};
-use mln_engine::shaders::programs::POS;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::types::TextureChannelDataType;
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode, Rgba, Size};

@@ -1,6 +1,6 @@
 //! The MSL of the programs that only the conformance cases draw with.
 
-use mln_engine::draw::ground::msl::ground_height;
+use mln_engine::shaders::terrain::msl::ground_height;
 use mln_gfx::shaders::source::MslSource;
 
 /// Port-only, for the backend conformance cases: quads at clip positions,

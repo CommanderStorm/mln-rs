@@ -1,7 +1,7 @@
 //! The GLSL, for Vulkan and D3D12, of the programs that only the conformance
 //! cases draw with.
 
-use mln_engine::draw::ground::glsl::{ground_height, terrain_fog, terrain_props};
+use mln_engine::shaders::terrain::glsl::{ground_height, terrain_fog, terrain_props};
 use mln_gfx::shaders::source::GlslSource;
 
 /// Port-only, for the backend conformance cases: quads at clip positions,

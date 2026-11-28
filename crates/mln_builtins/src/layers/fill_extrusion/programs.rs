@@ -1,7 +1,7 @@
 //! The fill extrusions' programs.
 
+use mln_engine::draw::POS;
 use mln_engine::draw::ground::GROUND_HEIGHT;
-use mln_engine::shaders::programs::{IMAGE, POS};
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, UShort2, UShort4};
 use mln_gfx::shaders::program::{
     Attribute, Program, ProgramBuffer, Projection, Property, Stages, Variants, VertexWord,
@@ -10,6 +10,7 @@ use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use super::{glsl, glsl_es, msl, wgsl};
+use crate::shaders::IMAGE;
 
 /// The fill extrusions' buffers. The uniform block is at slot 1, which
 /// leaves slot 0 for the pattern's tiles. The patterns' fragment stages read

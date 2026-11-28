@@ -17,6 +17,7 @@ pub mod layer;
 // tests, which compile them. Not API.
 #[doc(hidden)]
 pub mod map;
+mod map_mode;
 #[cfg(feature = "sqlite")]
 pub mod offline;
 pub mod placement;
@@ -34,6 +35,7 @@ pub mod tile;
 pub mod tile_store;
 pub mod worker;
 
+pub use map_mode::MapMode;
 pub use registry::{Registry, RegistryBuilder};
 pub use render::events::{
     FontStack, GlyphRange, RenderMode, RendererEvent, RendererEvents, RenderingStats, TileOperation,

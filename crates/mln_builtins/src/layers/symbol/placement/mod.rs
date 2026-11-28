@@ -25,11 +25,11 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use glam::DMat4;
+use mln_engine::MapMode;
 use mln_engine::camera::{ProjectionData, View};
 use mln_engine::draw::RenderTile;
 use mln_engine::draw::ground::TerrainElevation;
 use mln_engine::layer::{BucketChanges, EvaluatedLayer, FrameTile};
-use mln_engine::map::MapMode;
 use mln_engine::placement::{
     BucketKey, CollectCx, CollisionGroup, CollisionIndex, CommitCx, LaidBuckets, PlaceCx, Placed, PlacedSymbolData,
     Placement, PlacingLayer, PrepareCx, Prepared, RetainedQueryData, Shape, UpdateCx,

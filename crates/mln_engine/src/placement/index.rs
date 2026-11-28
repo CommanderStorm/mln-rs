@@ -15,7 +15,7 @@ use crate::camera::View;
 use crate::geo::ScreenLineString;
 use crate::geo::intersection_tests::polygon_intersects_polygon;
 use crate::map::MapMode;
-use crate::query::feature_index::{FeatureIndex, FeatureSortOrder, IndexedSubfeature};
+use crate::query::feature_index::{FeatureIndex, IndexedSubfeature};
 use crate::tile::OverscaledTileID;
 use crate::worker::job::SourceKey;
 
@@ -120,7 +120,7 @@ pub struct RetainedQueryData {
     pub source: SourceKey,
     /// The order of the bucket's features as the bucket last sorted them,
     /// for a bucket whose features sort by their position.
-    pub feature_sort_order: FeatureSortOrder,
+    pub feature_sort_order: Option<Arc<Vec<usize>>>,
 }
 
 /// The shapes a placement places, in viewport pixels plus
@@ -271,7 +271,7 @@ impl CollisionIndex {
 
     /// Has queries return the features of the bucket of `record` in
     /// `order`, if the index keeps its query data.
-    pub fn set_query_order(&mut self, record: u32, order: &FeatureSortOrder) {
+    pub fn set_query_order(&mut self, record: u32, order: &Option<Arc<Vec<usize>>>) {
         if let Some(retained) = self.retained_query_data.get_mut(&record) {
             retained.feature_sort_order.clone_from(order);
         }

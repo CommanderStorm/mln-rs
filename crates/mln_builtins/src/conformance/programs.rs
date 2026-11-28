@@ -1,6 +1,6 @@
 //! The programs that only the conformance cases draw with.
 
-use mln_engine::draw::ground::{GROUND_DEM, TERRAIN_SURFACE};
+use mln_engine::shaders::terrain::programs::{GROUND_DEM, TERRAIN_SURFACE};
 use mln_gfx::gfx_types::AttributeDataType::{Float4, Short4};
 use mln_gfx::shaders::program::{Attribute, Program, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;

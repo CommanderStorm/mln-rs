@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use geometry::Point;
 use glam::Vec2;
+use mln_engine::MapMode;
 use mln_engine::image::ImageType;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
-use mln_engine::map::MapMode;
 use mln_engine::placement::Overlap;
 use mln_engine::query::IndexedSubfeature;
 use mln_engine::text::atlas::ImagePositions;

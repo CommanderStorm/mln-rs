@@ -1,7 +1,7 @@
 //! The polygons' program and the blocks it reads.
 
+use mln_engine::draw::POS;
 use mln_engine::draw::ground::{GROUND_DEPTH, GROUND_HEIGHT};
-use mln_engine::shaders::programs::POS;
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4};
 use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
 use mln_gfx::shaders::source::Sources;
