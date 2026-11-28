@@ -10,7 +10,7 @@ use mln_engine::layer::binders::{
     CrossFadedPaintPropertyBinder, LayerBinders, PaintBinders, PaintPropertyBinder, PatternLayerMap,
 };
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, GeometryVec, Upload};
-use mln_engine::tile::geometry_tile_data::{is_boundary_edge, is_entirely_outside, limit_holes, round_polygon_corners};
+use mln_engine::tile::geometry_tile_data::limit_holes;
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
 use mln_style::constants::EXTENT;
@@ -23,6 +23,7 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LightAnchorType;
 
+use super::rings::{is_boundary_edge, is_entirely_outside, round_polygon_corners};
 use crate::layers::fill_extrusion::layer::instanced_walls;
 use crate::layers::pattern_layout::PatternLayoutSpec;
 use crate::layers::segments::{Indexed, MAX_SEGMENT_VERTICES, SegmentBase};

@@ -10,6 +10,7 @@ mod glsl_es;
 #[rustfmt::skip]
 mod msl;
 pub mod programs;
+mod rings;
 pub mod ubo;
 mod wgsl;
 
