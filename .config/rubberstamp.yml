@@ -18,21 +18,13 @@ ci:
   threshold: 0.6
   context: >-
     `lint` and `commits` always run without waiting on the plan; `lint` covers
-    formatting, linters, cross-target clippy, docs, MSRV, C ABI codegen checks,
-    and `tools/ci/` tests. Changes limited to documentation, formatting, or
-    those checks need no units.
+    formatting, linters, Linux x64, `wasm32`, and `i686` clippy, docs, MSRV, C
+    ABI codegen checks, and `tools/ci/` tests. Changes limited to documentation,
+    formatting, or those checks need no units.
 
-    `linux-x64` is the general check for shared Rust code, rendering, and the C
-    library. Another unit matters only when a change reaches what it alone
-    builds or runs: ARM64 Linux or lavapipe packaging for `linux-arm64`, Metal
-    or Apple platform code for `macos`, Apple mobile/spatial targets or iOS
-    simulator runs for `ios`, Android platform code or emulator runs for
-    `android`, Direct3D 12, WGL, or Windows platform code for `windows-x64`,
-    FreeBSD cross-compilation or platform code for `freebsd`, OpenHarmony or
-    HarmonyOS platform code for `ohos`, the test packages for AWS Device Farm's
-    phones for `android-device-farm` and `ios-device-farm`, browser builds or
-    rendered web output for `web`, benchmarks for `bench`, or Cargo manifests
-    and file additions/deletions/renames for `package`.
+    `linux-x64` is the default check for shared Rust code, rendering, and the C
+    library. Other platform units matter only when a change reaches code,
+    targets, packaging, or CI setup that `linux-x64` does not exercise.
 
     Changing a job's definition in `.github/workflows/ci.yml`,
     `tools/ci/jobs.json`, or `.github/actions/setup-ci-deps/` puts the units
@@ -44,19 +36,16 @@ ci:
     linux-x64:
       covers: >-
         Linux x64 workspace and render tests on WebGPU (lavapipe), backend-only
-        tests on Vulkan (with validation) and OpenGL ES (EGL/llvmpipe), and the
-        native C ABI suite, and the C library linked against glibc 2.17. This is
-        the general correctness check for shared Rust crates, rendering, and the
-        C library. Docs-only, browser-only, or macOS/Windows-only changes do not
-        need it.
+        tests on Vulkan (with validation) and OpenGL ES (EGL/llvmpipe), the
+        native C ABI suite, and the C library linked against glibc 2.17. General
+        correctness check for shared Rust crates, rendering, and the C library.
     linux-arm64:
       covers: >-
         Linux ARM64 workspace and render tests on WebGPU (lavapipe),
         backend-only tests on Vulkan (with validation) and OpenGL ES
         (EGL/llvmpipe), the native C ABI suite, and the C library linked against
         glibc 2.17. Catches ARM64 architecture, alignment/SIMD/char-signedness,
-        and ARM64 Linux packaging or CI issues. Routine architecture-independent
-        changes that `linux-x64` already covers do not need it.
+        and ARM64 Linux packaging or CI issues.
       rules:
         - if:
             files:
@@ -67,8 +56,7 @@ ci:
         macOS ARM64 clippy, workspace and render tests on Metal (with API
         validation), and backend-only tests on WebGPU (wgpu on Metal). Catches
         Metal backend, Apple platform, shared GPU/shader abstraction, and macOS
-        CI issues. Platform-independent or Linux-only changes that `linux-x64`
-        already covers do not need it.
+        CI issues.
       rules:
         - if:
             files:
@@ -79,13 +67,10 @@ ci:
           then: apply
     android:
       covers: >-
-        Android cross-target clippy for all four Android ABIs, and the workspace
-        and render tests on Vulkan (SwiftShader) on an x86_64 Android emulator.
+        Android cross-target clippy for all four Android ABIs, and workspace and
+        render tests on Vulkan (SwiftShader) on an x86_64 Android emulator.
         Catches Android platform code, NDK/JNI/AHardwareBuffer integration,
-        Vulkan backend portability, and Android CI setup issues. `main` also
-        runs the tests on AWS Device Farm's phones, which pull requests don't.
-        Platform-independent changes that `linux-x64` already covers do not need
-        it.
+        Vulkan backend portability, and Android CI setup issues.
       rules:
         - if:
             files:
@@ -95,11 +80,9 @@ ci:
           then: apply
     android-device-farm:
       covers: >-
-        Builds the Android tests into the test package for AWS Device Farm's
-        phones (`mise run device-farm:package android`), as `main` does before
-        the phones run them; pull requests don't run the phones. Catches
-        breakage in the package's build and contents. Only changes to the
-        packaging, the Android test host, or the phones' configuration need it.
+        Builds the Android tests into the test package for AWS Device Farm
+        phones (`mise run device-farm:package android`). Catches breakage in the
+        package's build, Android test host, or phone configuration.
       rules:
         - if:
             files:
@@ -114,10 +97,7 @@ ci:
         Apple mobile/spatial clippy across iOS, iOS Simulator, Mac Catalyst,
         visionOS, and visionOS Simulator, and workspace and render tests on the
         iOS simulator with Metal API validation. Catches Apple mobile/spatial
-        compilation, Metal backend, and `target-apple` CI issues. `main` also
-        runs the tests on AWS Device Farm's iPhone, which pull requests don't.
-        Platform-independent or Linux-only changes that `linux-x64` already
-        covers do not need it.
+        compilation, Metal backend, and `target-apple` CI issues.
       rules:
         - if:
             files:
@@ -129,11 +109,9 @@ ci:
           then: apply
     ios-device-farm:
       covers: >-
-        Builds the iOS tests into the test package and app for AWS Device Farm's
-        iPhone (`mise run device-farm:package ios`), as `main` does before the
-        iPhone runs them; pull requests don't run the iPhone. Catches breakage
-        in the package's build and contents. Only changes to the packaging, the
-        iOS test host, or the phones' configuration need it.
+        Builds the iOS tests into the test package and app for AWS Device Farm
+        iPhones (`mise run device-farm:package ios`). Catches breakage in the
+        package's build, iOS test host, or phone configuration.
       rules:
         - if:
             files:
@@ -149,8 +127,6 @@ ci:
         DXC), and backend-only tests on WebGPU, Vulkan (Lavapipe with
         validation), and OpenGL (WGL/llvmpipe). Catches Direct3D 12, WGL,
         Windows platform, shared GPU/shader abstraction, and Windows CI issues.
-        Platform-independent or Linux/macOS-only changes that `linux-x64`
-        already covers do not need it.
       rules:
         - if:
             files:
@@ -164,8 +140,7 @@ ci:
         FreeBSD x64 cross-target clippy and workspace and render tests on Vulkan
         (with validation) in a FreeBSD virtual machine. Catches FreeBSD
         platform, Unix/BSD portability, Zig cross-linking, and FreeBSD CI
-        issues. Routine platform-independent changes that `linux-x64` already
-        covers do not need it.
+        issues.
       rules:
         - if:
             files:
@@ -178,8 +153,7 @@ ci:
         OpenHarmony cross-target clippy (aarch64, armv7, x86_64) and workspace
         and render tests on the x86_64 OpenHarmony emulator with the OpenGL ES
         backend. Catches OpenHarmony/HarmonyOS platform, native window/VSync,
-        OpenGL ES/EGL, and `target-ohos` CI issues. Platform-independent changes
-        that `linux-x64` already covers do not need it.
+        OpenGL ES/EGL, and `target-ohos` CI issues.
       rules:
         - if:
             files:
@@ -191,8 +165,7 @@ ci:
         against native renders, the C library's browser packages, TypeScript
         typechecking, and web unit tests. Catches wasm32, browser rendering,
         JS/TS integration, and shared map or renderer changes visible in the
-        browser. Native-only backends, native C ABI tests, desktop-only code, or
-        docs-only changes do not need it.
+        browser.
       rules:
         - if:
             files:
