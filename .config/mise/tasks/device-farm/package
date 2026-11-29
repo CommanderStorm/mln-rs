@@ -23,7 +23,7 @@ rm -f "$out/tests.zip" "$out/app.ipa"
 # which git ignores.
 workspace_files() {
     git ls-files -z --cached --others --exclude-standard
-    find tools/render-test/testdata/style-spec \( -type f -o -type l \) -print0
+    find tools/render-test/testdata/style-spec tools/expression-test/testdata/style-spec \( -type f -o -type l \) -print0
 }
 
 packages=()

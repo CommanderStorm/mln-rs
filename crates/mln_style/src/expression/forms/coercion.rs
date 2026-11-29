@@ -77,7 +77,7 @@ fn to_color(color_value: &Value) -> EvalResult<Color> {
             [Value::Number(r), Value::Number(g), Value::Number(b)] => rgba(*r, *g, *b, 1.0),
             [Value::Number(r), Value::Number(g), Value::Number(b), Value::Number(a)] => rgba(*r, *g, *b, *a),
             _ => Err(EvaluationError::new(format!(
-                "Invalid rbga value {}: expected an array containing either three or four numeric values.",
+                "Invalid rgba value {}: expected an array containing either three or four numeric values.",
                 stringify(color_value)
             ))),
         },

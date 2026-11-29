@@ -61,11 +61,6 @@ fn kind(v: &Value) -> usize {
     }
 }
 
-/// The number at the start of `s`, after leading whitespace, if there is one.
-fn number_prefix(s: &str) -> Option<f64> {
-    mln_style::string::float_prefix(s).parse().ok()
-}
-
 #[must_use]
 pub(crate) fn deep_equal(a: &Value, b: &Value) -> bool {
     let anum = numeric_value(a);
@@ -100,21 +95,7 @@ pub(crate) fn deep_equal(a: &Value, b: &Value) -> bool {
         return true;
     }
 
-    if a == b {
-        return true;
-    }
-
-    if let (Value::String(str_a), Value::String(str_b)) = (a, b) {
-        if str_a == str_b {
-            return true;
-        }
-
-        if let (Some(num_a), Some(num_b)) = (number_prefix(str_a), number_prefix(str_b)) {
-            return strip_precision(&Value::Double(num_a)) == strip_precision(&Value::Double(num_b));
-        }
-    }
-
-    false
+    a == b
 }
 
 /// How far a color channel in [0, 1] may be from the fixture's. The fixtures

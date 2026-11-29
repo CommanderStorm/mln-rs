@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use mln_style::expression::value::type_of;
 use mln_style::expression::{
-    EvaluationContext, EvaluationResult, Expr, Value as ExpressionValue, with_geojson_feature,
+    EvaluationContext, EvaluationResult, Expr, GlobalStateMap, Value as ExpressionValue, with_geojson_feature,
 };
 use mln_style::feature::{Value, ValueObject};
 
@@ -26,20 +26,19 @@ pub struct TestRunOutput {
     pub typed_mismatches: Vec<String>,
 }
 
+/// The tests of a run, by how they ended.
 #[derive(Default)]
 pub struct TestStats {
     pub passed: Vec<TestRunOutput>,
     pub failed: Vec<TestRunOutput>,
+    /// Tests that didn't parse or panicked.
     pub errored: Vec<TestRunOutput>,
-    pub ignore_passed: Vec<TestRunOutput>,
-    pub ignore_failed: Vec<TestRunOutput>,
-    pub(crate) ids: Vec<String>,
 }
 
 impl TestStats {
     #[must_use]
     pub fn test_count(&self) -> usize {
-        self.passed.len() + self.failed.len() + self.errored.len() + self.ignore_passed.len() + self.ignore_failed.len()
+        self.passed.len() + self.failed.len() + self.errored.len()
     }
 }
 
@@ -114,15 +113,19 @@ fn typed_agrees(expression: &Expr, value: &EvaluationResult, typed: &EvaluationR
 /// and the inputs whose typed evaluation disagrees in `typed_mismatches`.
 fn evaluate_expression(
     data_inputs: &[crate::parser::Input],
+    global_state: &GlobalStateMap,
     expression: &Expr,
     result: &mut TestResult,
     typed_mismatches: &mut Vec<String>,
 ) {
     let mut outputs = Vec::new();
     for (i, input) in data_inputs.iter().enumerate() {
-        let context = EvaluationContext::with_color_ramp(input.zoom, None, input.heatmap_density)
+        let mut context = EvaluationContext::with_color_ramp(input.zoom, None, input.heatmap_density)
             .with_available_images(Some(&input.available_images))
-            .with_canonical_tile_id(input.canonical.as_ref());
+            .with_canonical_tile_id(input.canonical.as_ref())
+            .with_feature_state(input.feature_state.as_ref())
+            .with_global_state(Some(global_state));
+        context.elevation = input.elevation;
         let (evaluation_result, typed) = with_geojson_feature(&input.feature, context, |cx| {
             (expression.evaluate(cx), expression.evaluate_typed(cx))
         });
@@ -154,14 +157,20 @@ pub(crate) fn run_expression_test(data: &mut TestData, id: &str) -> TestRunOutpu
 
     // Evaluate expression
     if let Some(parsed) = &parsed_expression {
-        evaluate_expression(&data.inputs, parsed, &mut data.result, &mut output.typed_mismatches);
+        evaluate_expression(&data.inputs, &data.global_state, parsed, &mut data.result, &mut output.typed_mismatches);
         output.serialized = to_json(data.result.serialized.as_ref().unwrap_or(&Value::Null));
 
         // round trip
         let document = to_document(data.result.serialized.as_ref().expect("serialized"));
         let recompiled_expression = parse_expression(&document, data.spec.as_ref(), &mut data.recompiled);
         if let Some(recompiled) = &recompiled_expression {
-            evaluate_expression(&data.inputs, recompiled, &mut data.recompiled, &mut output.typed_mismatches);
+            evaluate_expression(
+                &data.inputs,
+                &data.global_state,
+                recompiled,
+                &mut data.recompiled,
+                &mut output.typed_mismatches,
+            );
             rewrite_roundtripped_type(
                 &data.expected.compiled.serialized_type,
                 &mut data.recompiled.compiled.serialized_type,
@@ -182,8 +191,11 @@ pub(crate) fn run_expression_test(data: &mut TestData, id: &str) -> TestRunOutpu
     let mut round_trip_diff = Some(Vec::new());
 
     if data.expected.compiled.success {
-        serialization_ok =
-            compile_ok && deep_equal_opt(data.result.serialized.as_ref(), data.expected.serialized.as_ref());
+        // The style spec's tests don't expect a serialization; mln-rs's own
+        // may.
+        serialization_ok = compile_ok
+            && (data.expected.serialized.is_none()
+                || deep_equal_opt(data.result.serialized.as_ref(), data.expected.serialized.as_ref()));
         recompile_ok = compile_ok && data.recompiled.compiled == data.expected.compiled;
         round_trip_diff = differing_inputs(data.recompiled.outputs.as_ref(), data.expected.outputs.as_ref(), is_color);
         round_trip_ok = recompile_ok && round_trip_diff.as_ref().is_some_and(Vec::is_empty);

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use mln_style::collections::VecSet;
 use mln_style::conversion::Convertible;
@@ -10,6 +10,8 @@ use mln_style::tile_id::CanonicalTileID;
 pub(crate) struct Input {
     pub(crate) zoom: Option<f64>,
     pub(crate) heatmap_density: Option<f64>,
+    pub(crate) elevation: Option<f32>,
+    pub(crate) feature_state: Option<ValueObject>,
     pub(crate) canonical: Option<CanonicalTileID>,
     pub(crate) available_images: VecSet<String>,
     pub(crate) feature: Feature<f64>,
@@ -43,19 +45,14 @@ pub(crate) struct PropertySpec {
 
 pub(crate) struct TestData {
     pub(crate) inputs: Vec<Input>,
+    /// The test's `globalState`, which every input evaluates with.
+    pub(crate) global_state: ValueObject,
     pub(crate) expected: TestResult,
     pub(crate) result: TestResult,
     pub(crate) recompiled: TestResult,
     pub(crate) spec: Option<PropertySpec>,
     pub(crate) document: serde_json::Value,
 }
-
-pub(crate) struct Ignore {
-    pub(crate) id: String,
-    pub(crate) reason: String,
-}
-
-pub(crate) type Ignores = Vec<Ignore>;
 
 fn read_json(path: &Path) -> Result<serde_json::Value, String> {
     let text = std::fs::read_to_string(path).map_err(|_| format!("Unable to open file {}", path.display()))?;
@@ -81,14 +78,23 @@ pub(crate) fn json_to_value(jsvalue: &serde_json::Value) -> Option<Value> {
 
 fn string_to_type(t: &str) -> Type {
     match t {
+        "null" => Type::Null,
         "string" | "number-format" => Type::String,
         "number" => Type::Number,
-        "boolean" => Type::Boolean,
+        // A layer filter is a boolean.
+        "boolean" | "filter" => Type::Boolean,
         "object" => Type::Object,
         "color" => Type::Color,
         "value" => Type::Value,
         "formatted" => Type::Formatted,
         "resolvedImage" => Type::Image,
+        "padding" => Type::Padding,
+        "projectionDefinition" => Type::ProjectionDefinition,
+        "variableAnchorOffsetCollection" => Type::VariableAnchorOffsetCollection,
+        // The style spec's own array types, which mln-rs's expressions type
+        // as arrays.
+        "colorArray" => Type::array(Type::Color),
+        "numberArray" => Type::array(Type::Number),
         _ => {
             // Should not reach.
             debug_assert!(false, "unknown type {t}");
@@ -146,15 +152,34 @@ fn parse_compiled(compiled: &serde_json::Value, data: &mut TestData) {
 fn parse_expected(expected: &serde_json::Value, data: &mut TestData) {
     parse_compiled(&expected["compiled"], data);
 
-    // set outputs
     if let Some(outputs) = expected.get("outputs") {
-        data.expected.outputs = json_to_value(outputs);
+        data.expected.outputs = json_to_value(outputs).map(without_key_paths);
     }
 
     // set serialized
     if let Some(serialized) = expected.get("serialized") {
         data.expected.serialized = json_to_value(serialized);
     }
+}
+
+/// `outputs` with the key path that GL JS's harness puts before each
+/// evaluation error's message, such as `layers[0].paint.some-property[1]: `,
+/// taken off: mln-rs's evaluation errors don't know where the expression is.
+fn without_key_paths(outputs: Value) -> Value {
+    let Value::Array(outputs) = outputs else { return outputs };
+    let strip = |output: Value| match output {
+        Value::Object(mut object) => {
+            if let Some(Value::String(error)) = object.get_mut("error")
+                && error.starts_with("layers[0].")
+                && let Some((_, message)) = error.split_once(": ")
+            {
+                *error = message.to_owned();
+            }
+            Value::Object(object)
+        }
+        output => output,
+    };
+    Value::Array(outputs.into_iter().map(strip).collect())
 }
 
 fn parse_property_spec(property_spec: &serde_json::Value, data: &mut TestData) {
@@ -207,8 +232,8 @@ fn parse_inputs(inputs_value: &serde_json::Value, data: &mut TestData) -> Result
         let evaluation_context = &input[0];
         let zoom = evaluation_context.get("zoom").map(|z| z.as_f64().expect("number"));
 
-        // Parse heatmap density
         let heatmap_density = evaluation_context.get("heatmapDensity").map(|h| h.as_f64().expect("number"));
+        let elevation = evaluation_context.get("elevation").map(|e| e.as_f64().expect("number") as f32);
 
         // Parse canonicalID
         let canonical = evaluation_context.get("canonicalID").map(|c| {
@@ -249,69 +274,34 @@ fn parse_inputs(inputs_value: &serde_json::Value, data: &mut TestData) -> Result
             feature.id = convert_identifier(id);
         }
 
-        data.inputs.push(Input { zoom, heatmap_density, canonical, available_images, feature });
+        let feature_state = match feature_object.get("featureState").and_then(json_to_value) {
+            Some(Value::Object(state)) => Some(state),
+            _ => None,
+        };
+
+        data.inputs.push(Input {
+            zoom,
+            heatmap_density,
+            elevation,
+            feature_state,
+            canonical,
+            available_images,
+            feature,
+        });
     }
     Ok(())
 }
 
-/// The corpus root and the test directories.
-#[must_use]
-pub(crate) fn collect_test_paths(root_path: &Path, test_names: &[String], filter: Option<&str>) -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-        for entry in entries {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.file_name().is_some_and(|f| f == "test.json") {
-                out.push(path);
-            }
-        }
-    }
-
-    let mut paths: Vec<PathBuf> = test_names.iter().map(|n| root_path.join(n)).collect();
-    if paths.is_empty() {
-        paths.push(root_path.to_owned());
-    }
-
-    let mut test_paths = Vec::new();
-    for path in paths {
-        if !path.exists() {
-            eprintln!("Provided test folder '{}' does not exist.", path.display());
-            continue;
-        }
-        walk(&path, &mut test_paths);
-    }
-    if let Some(filter) = filter {
-        test_paths.retain(|p| p.to_string_lossy().contains(filter));
-    }
-    test_paths
-}
-
-#[must_use]
-pub(crate) fn parse_expression_ignores(ignores_path: &Path) -> Ignores {
-    let Ok(document) = read_json(ignores_path) else {
-        return Vec::new();
-    };
-    let mut ignores = Vec::new();
-    for (id, reason) in document.as_object().into_iter().flatten() {
-        // Keep only expression-test ignores
-        if !id.starts_with("expression-tests") {
-            continue;
-        }
-        ignores.push(Ignore { id: id.clone(), reason: reason.as_str().unwrap_or_default().to_owned() });
-    }
-    ignores
-}
-
+/// The test of the `test.json` at `path`: its expression, inputs and
+/// expectations.
 pub(crate) fn parse_test_data(path: &Path) -> Result<TestData, String> {
     let document = read_json(path).map_err(|e| format!("Cannot parse test '{}': {e}", path.display()))?;
     let mut data = TestData {
         inputs: Vec::new(),
+        global_state: match document.get("globalState").and_then(json_to_value) {
+            Some(Value::Object(state)) => state,
+            _ => ValueObject::new(),
+        },
         expected: TestResult::default(),
         result: TestResult::default(),
         recompiled: TestResult::default(),
@@ -401,9 +391,8 @@ fn formatted_to_value(formatted: &mln_style::expression::Formatted) -> Value {
         });
         object.insert("textColor".to_owned(), optional(color));
         object.insert("image".to_owned(), optional(section.image.as_ref().map(mln_style::expression::Image::to_value)));
-        if let Some(vertical_align) = section.vertical_align {
-            object.insert("verticalAlign".to_owned(), Value::String(vertical_align.as_str().to_owned()));
-        }
+        let vertical_align = section.vertical_align.map(|align| Value::String(align.as_str().to_owned()));
+        object.insert("verticalAlign".to_owned(), optional(vertical_align));
         Value::Object(object)
     });
     let mut result = ValueObject::new();
@@ -423,11 +412,38 @@ pub(crate) fn expression_value_to_value(expr_value: &mln_style::expression::Valu
             Value::Double(f64::from(c.a)),
         ]),
         mln_style::expression::Value::Formatted(formatted) => formatted_to_value(formatted),
+        // GL JS's ProjectionDefinition and VariableAnchorOffsetCollection
+        // objects; a single projection is its name.
+        mln_style::expression::Value::ProjectionDefinition(projection) => match projection.serialize() {
+            Value::Array(parts) if parts.len() == 3 => {
+                let mut object = ValueObject::new();
+                for (key, part) in ["from", "to", "transition"].into_iter().zip(parts) {
+                    object.insert(key.to_owned(), part);
+                }
+                Value::Object(object)
+            }
+            serialized => serialized,
+        },
+        mln_style::expression::Value::VariableAnchorOffsetCollection(collection) => {
+            let mut object = ValueObject::new();
+            object.insert("values".to_owned(), collection.serialize());
+            Value::Object(object)
+        }
         mln_style::expression::Value::Array(values) => Value::Array(values.iter().map(to_feature_value).collect()),
         mln_style::expression::Value::Object(value_map) => {
             Value::Object(value_map.iter().map(|(k, v)| (k.clone(), to_feature_value(v))).collect())
         }
         v => to_feature_value(v),
+    }
+}
+
+/// The errors of a parse that failed, as the tests expect them.
+fn collect_errors(ctx: &ParsingContext, result: &mut TestResult) {
+    for parsing_error in ctx.errors() {
+        let mut error_map = ValueObject::new();
+        error_map.insert("key".to_owned(), Value::String(parsing_error.key));
+        error_map.insert("error".to_owned(), Value::String(parsing_error.message));
+        result.compiled.errors.push(Value::Object(error_map));
     }
 }
 
@@ -444,7 +460,11 @@ pub(crate) fn parse_expression(
     };
     let convertible = Convertible::from(value);
     let parsed;
-    if value.is_object()
+    if spec.is_some_and(|spec| spec.type_ == "filter") {
+        // A layer filter: an expression that may use zoom outside a curve.
+        parsed = ctx.parse_expression(&convertible, None);
+        collect_errors(&ctx, result);
+    } else if value.is_object()
         && let Some(expected) = &expected
     {
         let mut error = mln_style::conversion::Error::default();
@@ -452,14 +472,7 @@ pub(crate) fn parse_expression(
         // TODO: should the error message be checked for function conversion?
     } else {
         parsed = ctx.parse_layer_property_expression(&convertible);
-        if parsed.is_none() {
-            for parsing_error in ctx.errors() {
-                let mut error_map = ValueObject::new();
-                error_map.insert("key".to_owned(), Value::String(parsing_error.key));
-                error_map.insert("error".to_owned(), Value::String(parsing_error.message));
-                result.compiled.errors.push(Value::Object(error_map));
-            }
-        }
+        collect_errors(&ctx, result);
     }
 
     result.expression = json_to_value(value);

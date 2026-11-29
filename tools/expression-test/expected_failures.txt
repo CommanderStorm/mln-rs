@@ -1,8 +1,160 @@
-# Known expression corpus failures (metrics/integration/expression-tests). The
-# corpus_test (`cargo test -p mln-rs-expression-test`) fails only on failures
-# not listed here. A line names a whole test, or one input of it as
-# `test#index`, the 0-based index into the test's `inputs`.
+# Expression tests that mln-rs fails. The corpus test (`cargo test -p
+# mln-rs-expression-test`) fails on a test that fails but isn't listed here,
+# and on a listed one that passes. A line names a whole test, or one input of
+# it as `test#index`, the 0-based index into the test's `inputs`. A line that
+# ends in `[icu4x]` applies only where ICU4X formats numbers (not on Apple's
+# platforms, Android or the web).
+
+# Input geometry is kept as 16-bit tile coordinates, which overflow where it lies outside the test's canonicalID tile.
+distance/basic
+distance/from-line/to-line-parallel
+distance/from-line/to-line-perpendicular
+distance/from-line/to-point-nearby-horizontally
+distance/from-line/to-point-nearby-vertically
+distance/from-line/to-point-on-line
+distance/from-line/to-point-on-line-middle
+distance/from-line/to-points
+distance/from-line/to-polygon-contained
+distance/from-line/to-polygon-hole
+distance/from-line/to-polygon-nearby
+distance/from-point/to-line-nearby
+distance/from-point/to-line-through-point-horizontal
+distance/from-point/to-line-through-point-vertical
+distance/from-point/to-point-different-location
+distance/from-point/to-point-same-location
+distance/from-point/to-polygon-contained
+distance/from-point/to-polygon-hole
+distance/from-point/to-polygon-nearby
+distance/from-polygon-with-hole/to-line-in-hole
+distance/from-polygon-with-hole/to-line-in-polygon
+distance/from-polygon-with-hole/to-point-in-hole
+distance/from-polygon-with-hole/to-point-in-polygon
+distance/from-polygon-with-hole/to-polygon-contained
+distance/from-simple-polygon/to-line-intersect
+distance/from-simple-polygon/to-line-outside
+distance/from-simple-polygon/to-point-inside
+distance/from-simple-polygon/to-point-on-edge
+distance/from-simple-polygon/to-point-outside
+distance/from-simple-polygon/to-points-outside
+distance/from-simple-polygon/to-points-outside-and-inside
+distance/from-simple-polygon/to-polygon-contained
+distance/from-simple-polygon/to-polygon-hole
+distance/from-simple-polygon/to-polygon-inside
+distance/from-simple-polygon/to-polygon-outside
+distance/multi-line
+distance/multi-point
+distance/multi-polygon
+
+# within and distance with a FeatureCollection use only its first feature (#593).
+within/line-within-collection-of-multipolygons
+within/line-within-collection-of-polygons
+within/point-within-collection-of-multipolygons
+within/point-within-collection-of-polygons
+
+# Error messages worded differently from GL JS's.
+array/invalid-length/expression
+array/invalid-length/negative
+array/invalid-length/non-integer
+array/invalid-length/string
+distance/expression-geometry
+distance/feature-without-geometry
+distance/invalid-geometry
+distance/missing-coordinates
+distance/missing-geometry
+distance/null-argument
+distance/null-coordinates
+distance/null-feature
+distance/null-features
+distance/null-geometry
+distance/number-argument
+distance/object-coordinates
+distance/prototype-geometry-type
+distance/undefined-geometry
+global-state/invalid-property-arg
+global-state/missing-property-arg
+global-state/unexpected-second-arg
+interpolate/unstringifiable-type
+length/missing-arg
+length/unexpected-second-arg
+number-format/null-options
+pitch/property-unsupported
+within/expression-geojson
+within/feature-without-geometry
+within/invalid-geojson
+within/missing-coordinates
+within/null-argument
+within/null-coordinates
+within/null-feature
+within/null-features
+within/null-geometry
+within/number-argument
+within/object-coordinates
+within/prototype-geometry-type
+within/undefined-geometry
+
+# mln-rs's layer filters don't take pitch or bearing.
+filter/bearing
+filter/pitch
+filter/pitch-with-global-state
+
+# Expressions of colorArray and numberArray properties (#593).
+interpolate-hcl/linear-color-array
+interpolate-lab/linear-color-array
+interpolate-oklab/linear-color-array
+interpolate-oklch/linear-color-array
+interpolate/linear-color-array
+interpolate/linear-number-array
+
+# step doesn't take projection definitions.
+step/projection/step-array
+
+# GL JS's in takes a null needle, which mln-rs's doesn't; ["in", "", ""] is true instead of false (#593).
+in/assert-array
+in/basic-array
+in/empty-string
+in/invalid-needle
+in/invalid-needle-literal-array
+
+# index-of on an array treats a negative start index as 0 (#593).
+index-of/with-negative-from-index
+
+# ["exponential", base, ...] with extra arguments is rejected (#593).
+interpolate/exponential-2-args
+
+# The style spec's tests expect GL JS's search collation; mln-rs uses sort collation (#593), and accent equality depends on the platform's locale data.
+collator/accent-equals-de
+collator/variable-gt
+collator/variable-lteq
+
+# An image expression's output for an invalid image name differs from GL JS's.
+image/invalid-image-name/boolean
+image/invalid-image-name/non-string-expression
+image/invalid-image-name/null
+image/invalid-image-name/number
+
+# An error's key in a nested semiliteral differs from GL JS's.
+semiliteral/invalid-child
+
+# Legacy functions' edge cases that MapLibre Native fails too (mapbox/mapbox-gl-native#12747).
+legacy/categorical/array
+legacy/categorical/boolean
+legacy/categorical/color
+legacy/categorical/number
+legacy/categorical/string
+legacy/identity/color_array
+legacy/identity/enum-default
+legacy/identity/number_array
+legacy/identity/padding
+legacy/interval/composite
+legacy/interval/composite-default
+legacy/interval/tokens-zoom
+
+# GL JS's right-to-left text plugin behavior.
+is-supported-script/default
+
+# resolved-locale depends on the platform's locale data.
+resolved-locale/basic
 
 # icu_experimental has no names for celsius and kilobyte, so ICU4X fails them.
-number-format/unit#1
-number-format/unit#2
+number-format/unit#1 [icu4x]
+number-format/unit#2 [icu4x]
