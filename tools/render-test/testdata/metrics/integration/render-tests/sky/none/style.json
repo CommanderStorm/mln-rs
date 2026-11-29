@@ -1,0 +1,23 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 500,
+      "height": 500,
+      "maxPitch": 85
+    }
+  },
+  "center": [-60, 0],
+  "zoom": 5,
+  "pitch": 75,
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "blue"
+      }
+    }
+  ]
+}

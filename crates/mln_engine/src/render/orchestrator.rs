@@ -907,11 +907,14 @@ impl RenderOrchestrator {
                 {
                     // On the globe the background is a sphere mesh, not the
                     // backdrop, over terrain it drapes, and routed it draws
-                    // into a shared target, so it stays a layer.
+                    // into a shared target, so it stays a layer. Past the
+                    // horizon the frame stays clear, so it covers only the
+                    // ground there.
                     if self.background_layer_as_color
                         && !self.routing.routes(index)
                         && frame.sky.is_none()
                         && !update_parameters.view.is_globe()
+                        && !update_parameters.view.shows_horizon()
                         && !frame.terrain
                         && layers.first().is_some_and(|first| Arc::ptr_eq(style, first.style()))
                         && let Some(solid_background) = layer.base().evaluation.solid

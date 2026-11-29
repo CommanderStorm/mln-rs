@@ -51,6 +51,7 @@ fn meridian(state: &TransformState) -> Vec<(f64, f64)> {
 #[test]
 fn the_map_ends_at_the_horizon() {
     let state = pitched(85.0);
+    assert!(state.view().shows_horizon());
     let horizon_row = 256.0 - state.view().mercator_horizon();
     let ground = meridian(&state);
     assert!(ground.iter().filter(|(row, _)| *row > horizon_row).all(|(_, depth)| *depth < 1.0));
@@ -97,6 +98,7 @@ fn padding_moves_the_map_s_end_with_the_sky_s_horizon() {
 fn the_map_fills_the_view_at_lower_pitch() {
     let state = pitched(60.0);
     assert!(state.view().mercator_horizon() > 256.0);
+    assert!(!state.view().shows_horizon());
     let ground = meridian(&state);
     assert!(ground.iter().filter(|(row, _)| *row >= 0.0).all(|(_, depth)| *depth < 1.0));
     assert!(ground.iter().any(|(row, _)| *row < 0.0));

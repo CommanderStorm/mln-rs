@@ -697,6 +697,13 @@ impl View {
         (limited_pitch.sin() * top_half_distance + lowest_plane) * 1.01
     }
 
+    /// Whether a flat map ends inside the view: its edge farthest up the map
+    /// reaches past the horizon, where the sky starts.
+    #[must_use]
+    pub(crate) fn shows_horizon(&self) -> bool {
+        self.fov_center_to_horizon() < self.tan_fov_above_center().atan()
+    }
+
     /// The tangent of the angle from the center of the view, with the
     /// padding, to its edge farthest up the map, in units where 1 is a pixel
     /// at the center of the map: to the top edge of an upright view, and to
