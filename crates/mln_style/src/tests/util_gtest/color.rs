@@ -280,12 +280,30 @@ fn hcl() {
     );
 }
 
-// gtest: ColorInterpolate.RgbIsTheExistingInterpolation
+// The style spec's RGB interpolation blends the straight channels.
 #[test]
-fn rgb_is_the_existing_interpolation() {
+fn rgb_blends_straight_channels() {
     let red = Color::parse("rgba(255,0,0,0.5)").unwrap();
     let mixed = Color::interpolate(&red, &Color::blue(), 0.5, ColorSpace::Rgb);
-    expect_color(mixed, 0.25, 0.0, 0.5, 0.75);
+    expect_color(mixed, 0.375, 0.0, 0.375, 0.75);
+}
+
+// A transparent color's straight channels still blend.
+#[test]
+fn rgb_blends_a_transparent_colors_channels() {
+    let red = Color::parse("rgba(255,0,0,0)").unwrap();
+    expect_color(Color::interpolate(&red, &Color::blue(), 0.5, ColorSpace::Rgb), 0.25, 0.0, 0.25, 0.5);
+    let transparent = Color::interpolate(&red, &Color::parse("rgba(0,0,255,0)").unwrap(), 0.5, ColorSpace::Rgb);
+    assert_eq!(transparent.to_array(), [127.5, 0.0, 127.5, 0.0]);
+}
+
+// A tile worker in another wasm instance gets a transparent color's straight
+// channels with the expression it's in.
+#[test]
+fn a_transparent_colors_channels_cross_the_wire() {
+    let red = Color::parse("rgba(255,0,0,0)").unwrap();
+    let crossed: Color = mln_wire::from_slice(&mln_wire::to_vec(&red).unwrap()).unwrap();
+    assert_eq!(crossed, red);
 }
 
 // gtest: Color.ToArrayKeepsAlpha
@@ -429,7 +447,7 @@ fn display_p3_caps_a_huge_component() {
     ] {
         let (huge, capped) = (Color::parse(huge).unwrap(), Color::parse(capped).unwrap());
         assert_eq!(huge, capped);
-        assert!(huge.unclipped.unwrap().iter().all(|c| c.is_finite()));
+        assert!(huge.straight.unwrap().iter().all(|c| c.is_finite()));
     }
     expect_color(Color::parse("color(display-p3 1e200 0 0)").unwrap(), 1.0, 0.0, 0.0, 1.0);
 }

@@ -3,18 +3,19 @@
 // `stringify` un-premultiply back to 0..255 channels (with alpha rounded to
 // two decimals). A color outside sRGB is clipped to it channel by channel, and
 // keeps its unclipped red, green and blue for interpolation, as the style
-// spec's Color does.
+// spec's Color does; so does a transparent color, whose premultiplied channels
+// are all 0.
 
 use std::f32::consts::{PI, TAU};
 
 use crate::feature::Value;
-use crate::interpolate::interpolate as util_interpolate;
+use crate::interpolate::Interpolate;
 use crate::string::to_string_double;
 
 mod css;
 
-/// The space a color interpolation runs in: RGB blends the premultiplied
-/// channels, LAB and HCL the straight color, OKLCH the premultiplied lightness
+/// The space a color interpolation runs in: RGB, LAB and HCL blend the
+/// straight color, OKLCH the premultiplied lightness
 /// and chroma, and OKLAB the premultiplied lightness, a and b.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
 pub enum ColorSpace {
@@ -32,11 +33,11 @@ pub struct Color {
     pub g: f32,
     pub b: f32,
     pub a: f32,
-    /// A color outside sRGB: its straight red, green and blue before `r`, `g`
-    /// and `b` clipped them to 0..1, which interpolation reads (the style
-    /// spec's `unclippedRgb`). `None` inside sRGB.
-    #[wire(skip)]
-    pub unclipped: Option<[f32; 3]>,
+    /// The straight red, green and blue, which interpolation reads, when `r`,
+    /// `g` and `b` can't give them back: a color outside sRGB's before they
+    /// were clipped to 0..1 (the style spec's `unclippedRgb`), and a
+    /// transparent color's. `None` otherwise.
+    pub straight: Option<[f32; 3]>,
 }
 
 // Below these chromas a hue is missing: GL JS's for HCL, which rounds the
@@ -314,17 +315,12 @@ fn interpolate_oklab(from: &Color, to: &Color, t: f32) -> Color {
     Color::from_straight(rgb, f64::from(alpha))
 }
 
-/// RGB interpolation, which blends the premultiplied channels, of a color
-/// outside sRGB: its unclipped channels blend.
-fn interpolate_unclipped_rgb(from: &Color, to: &Color, t: f64) -> Color {
-    let [r1, g1, b1, alpha1] = from.straight_rgba().map(f64::from);
-    let [r2, g2, b2, alpha2] = to.straight_rgba().map(f64::from);
-    let alpha = alpha1 * (1.0 - t) + alpha2 * t;
-    if alpha == 0.0 {
-        return Color::new(0.0, 0.0, 0.0, 0.0);
-    }
-    let blend = |c1: f64, c2: f64| (c1 * alpha1 * (1.0 - t) + c2 * alpha2 * t) / alpha;
-    Color::from_straight([blend(r1, r2), blend(g1, g2), blend(b1, b2)], alpha)
+/// The style spec's RGB interpolation: red, green, blue and alpha, straight.
+fn interpolate_rgb(from: &Color, to: &Color, t: f64) -> Color {
+    let from = from.straight_rgba().map(f64::from);
+    let to = to.straight_rgba().map(f64::from);
+    let [r, g, b, alpha] = from.interpolate(&to, t);
+    Color::from_straight([r, g, b], alpha)
 }
 
 impl Color {
@@ -334,32 +330,32 @@ impl Color {
         debug_assert!((0.0..=1.0).contains(&g));
         debug_assert!((0.0..=1.0).contains(&b));
         debug_assert!((0.0..=1.0).contains(&a));
-        Color { r, g, b, a, unclipped: None }
+        Color { r, g, b, a, straight: None }
     }
 
     /// Internal constructor without range asserts (interpolation can
     /// transiently leave 0..1 in the same way the C++ aggregate init does).
     #[must_use]
     pub const fn new_unchecked(r: f32, g: f32, b: f32, a: f32) -> Self {
-        Color { r, g, b, a, unclipped: None }
+        Color { r, g, b, a, straight: None }
     }
 
     /// A straight color, its channels clipped to 0..1 and premultiplied, and
-    /// kept unclipped when any is outside: the style spec's `new Color(r, g,
-    /// b, alpha, false)`.
+    /// kept unclipped when any is outside or it's transparent: the style
+    /// spec's `new Color(r, g, b, alpha, false)`.
     fn from_straight(rgb: [f64; 3], alpha: f64) -> Color {
         let a = alpha as f32;
         let [r, g, b] = rgb.map(|c| c.clamp(0.0, 1.0) as f32);
         let mut color = Color::new(r * a, g * a, b * a, a);
-        if rgb.iter().any(|c| !(0.0..=1.0).contains(c)) {
-            color.unclipped = Some(rgb.map(|c| c as f32));
+        if a == 0.0 || rgb.iter().any(|c| !(0.0..=1.0).contains(c)) {
+            color.straight = Some(rgb.map(|c| c as f32));
         }
         color
     }
 
     /// The straight color, unclipped (the style spec's `unclippedRgb`).
     fn straight_rgba(&self) -> [f32; 4] {
-        match self.unclipped {
+        match self.straight {
             Some([r, g, b]) => [r, g, b, self.a],
             None if self.a == 0.0 => [0.0; 4],
             None => [self.r / self.a, self.g / self.a, self.b / self.a, self.a],
@@ -408,10 +404,7 @@ impl Color {
     #[must_use]
     pub fn interpolate(from: &Color, to: &Color, t: f64, space: ColorSpace) -> Color {
         match space {
-            ColorSpace::Rgb if from.unclipped.is_some() || to.unclipped.is_some() => {
-                interpolate_unclipped_rgb(from, to, t)
-            }
-            ColorSpace::Rgb => util_interpolate(from, to, t),
+            ColorSpace::Rgb => interpolate_rgb(from, to, t),
             ColorSpace::Lab => interpolate_lab(from, to, t),
             ColorSpace::Hcl => interpolate_hcl(from, to, t as f32),
             ColorSpace::Oklch => interpolate_oklch(from, to, t as f32),
@@ -419,11 +412,12 @@ impl Color {
         }
     }
 
-    /// Un-premultiplied `[r*255, g*255, b*255, a]`.
+    /// Un-premultiplied `[r*255, g*255, b*255, a]`, clipped to sRGB.
     #[must_use]
     pub fn to_array(&self) -> [f64; 4] {
         if self.a == 0.0 {
-            [0.0, 0.0, 0.0, 0.0]
+            let [r, g, b] = self.straight.unwrap_or_default().map(|c| f64::from(c.clamp(0.0, 1.0)) * 255.0);
+            [r, g, b, 0.0]
         } else {
             [
                 // r * 255 / a: float arithmetic, promoted afterwards.

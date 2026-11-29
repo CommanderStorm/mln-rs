@@ -5,7 +5,7 @@
 
 use geometry::Point;
 
-use crate::color::Color;
+use crate::color::{Color, ColorSpace};
 use crate::constants::{DEGREES_MAX, LONGITUDE_MAX};
 use crate::geo::{LatLng, WrapMode};
 use crate::padding::Padding;
@@ -66,25 +66,10 @@ impl<const N: usize> Interpolate for [f64; N] {
     }
 }
 
-/// Channel-wise lerp of the *premultiplied* channels
-/// (this is what `ColorSpace::RGB` means).
+/// Interpolates in RGB: the straight channels blend.
 impl Interpolate for Color {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
-        Color::new(
-            self.r.interpolate(&to.r, t),
-            self.g.interpolate(&to.g, t),
-            self.b.interpolate(&to.b, t),
-            self.a.interpolate(&to.a, t),
-        )
-    }
-
-    fn interpolate_f32(&self, to: &Self, t: f32) -> Self {
-        Color::new(
-            self.r.interpolate_f32(&to.r, t),
-            self.g.interpolate_f32(&to.g, t),
-            self.b.interpolate_f32(&to.b, t),
-            self.a.interpolate_f32(&to.a, t),
-        )
+        Color::interpolate(self, to, t, ColorSpace::Rgb)
     }
 }
 
