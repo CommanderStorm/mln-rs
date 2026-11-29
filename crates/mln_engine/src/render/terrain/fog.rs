@@ -45,6 +45,7 @@ fn linear(color: &Color, opacity: f32) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
     use mln_style::geo::LatLng;
     use mln_style::property::evaluated::Evaluated;
     use mln_style::size::Size;
@@ -84,7 +85,7 @@ mod tests {
     fn the_fog_fades_in_from_60_to_70_degrees_of_pitch() {
         for (pitch, expected) in [(59.0, 0.0), (60.0, 0.0), (65.0, 0.5), (70.0, 1.0), (85.0, 1.0)] {
             let fog = terrain_fog(Some(&sky()), pitched(pitch).view());
-            assert!((opacity(&fog) - expected).abs() < 1e-6, "{} at {pitch}°", opacity(&fog));
+            assert_abs_diff_eq!(opacity(&fog), expected, epsilon = 1e-6);
         }
         assert_eq!(TerrainFog::NONE, terrain_fog(Some(&sky()), pitched(30.0).view()));
     }
@@ -98,7 +99,7 @@ mod tests {
     fn the_fog_fades_out_as_the_view_turns_to_the_globe() {
         let mut state = pitched(85.0);
         state.set_projection_definition(&ProjectionDefinition::between_names("mercator", "vertical-perspective", 0.25));
-        assert!((opacity(&terrain_fog(Some(&sky()), state.view())) - 0.75).abs() < 1e-6);
+        assert_abs_diff_eq!(opacity(&terrain_fog(Some(&sky()), state.view())), 0.75, epsilon = 1e-6);
         state.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
         assert_eq!(TerrainFog::NONE, terrain_fog(Some(&sky()), state.view()));
     }

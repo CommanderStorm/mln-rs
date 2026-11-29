@@ -101,5 +101,8 @@ libc.workspace = true
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys.workspace = true
 
+[dev-dependencies]
+approx.workspace = true
+
 [lints]
 workspace = true

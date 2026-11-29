@@ -1,6 +1,8 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use approx::assert_ulps_eq;
+
 use super::util::parse_json;
 use crate::collections::VecSet;
 use crate::conversion::{Convertible, Error};
@@ -30,12 +32,6 @@ fn evaluate(property: &mut Transitioning<PropertyValue<f32>>, delta: Duration) -
         PropertyEvaluationParameters::with_zoom_history(zoom_history, Some(start() + delta), Duration::ZERO);
 
     *property.evaluate(Evaluated::plain, &parameters, 0.0_f32).uniform()
-}
-
-/// gtest `ASSERT_FLOAT_EQ`: within 4 ULPs.
-fn assert_float_eq(expected: f32, actual: f32) {
-    let diff = (i64::from(expected.to_bits()) - i64::from(actual.to_bits())).abs();
-    assert!(diff <= 4, "expected {expected}, got {actual}");
 }
 
 // gtest: TransitioningPropertyValue.EvaluateDefaultValue
@@ -72,9 +68,9 @@ fn evaluate_transitioned_constant_without_delay() {
 
     let mut t1 = Transitioning::with_prior(PropertyValue::Constant(1.0_f32), t0, &transition, Some(start()));
 
-    assert_float_eq(0.0, evaluate(&mut t1, Duration::from_millis(0)));
-    assert_float_eq(0.823_099, evaluate(&mut t1, Duration::from_millis(500)));
-    assert_float_eq(1.0, evaluate(&mut t1, Duration::from_millis(1500)));
+    assert_ulps_eq!(0.0, evaluate(&mut t1, Duration::from_millis(0)));
+    assert_ulps_eq!(0.823_099, evaluate(&mut t1, Duration::from_millis(500)));
+    assert_ulps_eq!(1.0, evaluate(&mut t1, Duration::from_millis(1500)));
 }
 
 // gtest: TransitioningPropertyValue.EvaluateTransitionedConstantWithDelay
@@ -95,11 +91,11 @@ fn evaluate_transitioned_constant_with_delay() {
 
     let mut t1 = Transitioning::with_prior(PropertyValue::Constant(1.0_f32), t0, &transition, Some(start()));
 
-    assert_float_eq(0.0, evaluate(&mut t1, Duration::from_millis(0)));
-    assert_float_eq(0.0, evaluate(&mut t1, Duration::from_millis(500)));
-    assert_float_eq(0.0, evaluate(&mut t1, Duration::from_millis(612)));
-    assert_float_eq(0.823_099, evaluate(&mut t1, Duration::from_millis(1500)));
-    assert_float_eq(1.0, evaluate(&mut t1, Duration::from_millis(2500)));
+    assert_ulps_eq!(0.0, evaluate(&mut t1, Duration::from_millis(0)));
+    assert_ulps_eq!(0.0, evaluate(&mut t1, Duration::from_millis(500)));
+    assert_ulps_eq!(0.0, evaluate(&mut t1, Duration::from_millis(612)));
+    assert_ulps_eq!(0.823_099, evaluate(&mut t1, Duration::from_millis(1500)));
+    assert_ulps_eq!(1.0, evaluate(&mut t1, Duration::from_millis(2500)));
 }
 
 fn evaluate_data_expression(property: &mut Transitioning<PropertyValue<f32>>, delta: Duration) -> Evaluated<f32> {
@@ -149,7 +145,7 @@ fn transition_completes_and_drops_prior() {
     let t0 = Transitioning::new(PropertyValue::Constant(0.0_f32));
     let mut t1 = Transitioning::with_prior(PropertyValue::Constant(1.0_f32), t0, &transition, Some(start()));
     assert!(t1.has_transition());
-    assert_float_eq(0.823_099, evaluate(&mut t1, Duration::from_millis(500)));
+    assert_ulps_eq!(0.823_099, evaluate(&mut t1, Duration::from_millis(500)));
     assert!(t1.has_transition());
     assert_eq!(1.0, evaluate(&mut t1, Duration::from_millis(1000)));
     assert!(!t1.has_transition());
@@ -255,14 +251,14 @@ fn width_transitionable() -> Transitionable<PropertyValue<f32>> {
 fn global_state_change_transitions_from_prior_state() {
     let width = width_transitionable();
     let mut property = width.transition(&untransitioned(), Transitioning::default());
-    assert_float_eq(0.0, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(0)));
+    assert_ulps_eq!(0.0, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(0)));
 
     property =
         width.transition(&global_state_change(width_state(0.0), "width", Duration::from_millis(0), true), property);
 
-    assert_float_eq(0.0, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(0)));
-    assert_float_eq(0.823_099, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(500)));
-    assert_float_eq(1.0, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(1500)));
+    assert_ulps_eq!(0.0, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(0)));
+    assert_ulps_eq!(0.823_099, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(500)));
+    assert_ulps_eq!(1.0, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(1500)));
 }
 
 // gtest: TransitioningPropertyValue.GlobalStateChangeContinuesRunningTransition
@@ -272,14 +268,14 @@ fn global_state_change_continues_running_transition() {
     let mut property = width.transition(&untransitioned(), Transitioning::default());
     property =
         width.transition(&global_state_change(width_state(0.0), "width", Duration::from_millis(0), true), property);
-    assert_float_eq(0.823_099, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(500)));
+    assert_ulps_eq!(0.823_099, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(500)));
 
     // Changing the state back halfway starts from the value shown, not from the state now read.
     property =
         width.transition(&global_state_change(width_state(1.0), "width", Duration::from_millis(500), true), property);
 
-    assert_float_eq(0.823_099, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(500)));
-    assert_float_eq(0.0, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(2500)));
+    assert_ulps_eq!(0.823_099, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(500)));
+    assert_ulps_eq!(0.0, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(2500)));
 }
 
 // gtest: TransitioningPropertyValue.GlobalStateChangeWithLayerChangeTransitionsFromPriorState
@@ -289,14 +285,14 @@ fn global_state_change_with_layer_change_transitions_from_prior_state() {
     let mut property = width.transition(&untransitioned(), Transitioning::default());
     property =
         width.transition(&global_state_change(width_state(0.0), "width", Duration::from_millis(0), true), property);
-    assert_float_eq(0.823_099, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(500)));
+    assert_ulps_eq!(0.823_099, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(500)));
 
     // A layer change in the same frame as the state change restarts the transition from the value shown.
     property =
         width.transition(&global_state_change(width_state(1.0), "width", Duration::from_millis(500), false), property);
 
-    assert_float_eq(0.823_099, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(500)));
-    assert_float_eq(0.0, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(2500)));
+    assert_ulps_eq!(0.823_099, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(500)));
+    assert_ulps_eq!(0.0, evaluate_with_state(&mut property, width_state(0.0), Duration::from_millis(2500)));
 }
 
 // gtest: TransitioningPropertyValue.GlobalStateChangeSnapsPatternImage
@@ -332,7 +328,7 @@ fn global_state_change_of_unread_key_keeps_value() {
         width.transition(&global_state_change(width_state(0.0), "color", Duration::from_millis(0), true), property);
 
     assert!(!property.has_transition());
-    assert_float_eq(1.0, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(0)));
+    assert_ulps_eq!(1.0, evaluate_with_state(&mut property, width_state(1.0), Duration::from_millis(0)));
 }
 
 // gtest: TransitioningPropertyValue.GlobalStateChangeTransitionsLightProperty
@@ -349,7 +345,7 @@ fn global_state_change_transitions_light_property() {
     assert!(transitioning.light_intensity.has_transition());
     assert!(!transitioning.light_color.has_transition());
     let intensity = &mut transitioning.light_intensity;
-    assert_float_eq(0.0, evaluate_with_state(intensity, width_state(1.0), Duration::from_millis(0)));
-    assert_float_eq(0.823_099, evaluate_with_state(intensity, width_state(1.0), Duration::from_millis(500)));
-    assert_float_eq(1.0, evaluate_with_state(intensity, width_state(1.0), Duration::from_millis(1500)));
+    assert_ulps_eq!(0.0, evaluate_with_state(intensity, width_state(1.0), Duration::from_millis(0)));
+    assert_ulps_eq!(0.823_099, evaluate_with_state(intensity, width_state(1.0), Duration::from_millis(500)));
+    assert_ulps_eq!(1.0, evaluate_with_state(intensity, width_state(1.0), Duration::from_millis(1500)));
 }

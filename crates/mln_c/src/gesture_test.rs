@@ -1,3 +1,4 @@
+use approx::assert_abs_diff_eq;
 use mln_runtime::Completion;
 
 use super::*;
@@ -148,7 +149,7 @@ fn a_discrete_delta_asks_for_ticks_until_it_idles() {
         assert!(time < 2000.0, "the delta idles");
     }
     let camera = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera;
-    assert!((camera.zoom - 1.0).abs() < 1e-6, "{}", camera.zoom);
+    assert_abs_diff_eq!(camera.zoom, 1.0, epsilon = 1e-6);
     mln_gesture_recognizer_release(recognizer);
     release_map(map);
     release(runtime);
@@ -286,7 +287,7 @@ fn taps_zoom_as_the_options_and_modes_say_and_a_held_press_is_a_long_press() {
             time += 100.0;
         }
         time = frames(recognizer, time).1 + 1000.0;
-        assert!((zoom(map) - expected).abs() < 1e-6, "{} != {expected}", zoom(map));
+        assert_abs_diff_eq!(zoom(map), expected, epsilon = 1e-6);
     }
 
     // A press held still: frames time it, and its lift makes no tap.

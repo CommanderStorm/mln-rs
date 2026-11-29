@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use mln_style::Edit;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::{Error, ErrorKind};
@@ -100,7 +101,8 @@ fn a_camera_command_after_a_style_load_wins_over_the_style_camera() {
     let camera = CameraOptions::from(map.snapshot().view.camera);
     assert_eq!(camera.zoom, Some(5.0));
     let center = camera.center.expect("center");
-    assert!((center.latitude() - 20.0).abs() < 1e-9 && (center.longitude() - 10.0).abs() < 1e-9, "{center:?}");
+    assert_abs_diff_eq!(center.latitude(), 20.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(center.longitude(), 10.0, epsilon = 1e-9);
 }
 
 /// A style that draws the globe below zoom 3 and Mercator above.
@@ -138,7 +140,7 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
     run_loop.run_once(&mut ());
     map.process_events();
     assert!(map.style_document_loaded());
-    assert!((lowest_jump(&mut map) + 0.5).abs() < 1e-9);
+    assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
     let globe_below_3 = (**map.style().get_projection()).clone();
 
     // A style's JSON that replaces it.
@@ -147,7 +149,7 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
 
     // An edit.
     map.edit_style(|style| style.apply(Edit::SetProjection(globe_below_3))).unwrap();
-    assert!((lowest_jump(&mut map) + 0.5).abs() < 1e-9);
+    assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
 
     // A JSON edit.
     map.edit_style(|style| style.set_root_property_json("projection", r#"{"type":"mercator"}"#)).unwrap();

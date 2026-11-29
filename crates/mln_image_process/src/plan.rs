@@ -163,6 +163,8 @@ fn taps(block: &mut ImageProcessUBO, sigma: f32, step: [f32; 2]) {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
     use crate::members::Combine;
 
@@ -205,7 +207,7 @@ mod tests {
         assert_eq!(passes[1].block.texel[2], 1.0);
         let block = &passes[1].block;
         let taps: f32 = (0..3).map(|tap| block.taps[tap / 2][2 * (tap % 2) + 1]).sum();
-        assert!((block.blur[3] + 2.0 * taps - 1.0).abs() < 1e-5, "a blur's weights add up to 1");
+        assert_abs_diff_eq!(block.blur[3] + 2.0 * taps, 1.0, epsilon = 1e-5);
     }
 
     #[test]

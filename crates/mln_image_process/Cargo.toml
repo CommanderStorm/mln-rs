@@ -24,6 +24,7 @@ mln_gfx.workspace = true
 mln_style.workspace = true
 
 [dev-dependencies]
+approx.workspace = true
 log.workspace = true
 mln_builtins.workspace = true
 mln_runtime.workspace = true

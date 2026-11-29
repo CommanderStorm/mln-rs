@@ -950,6 +950,8 @@ fn write_samples(path: &Path, samples: &Samples) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
     use crate::scenario::{Kind, Metric};
 
@@ -1056,7 +1058,7 @@ mod tests {
             write_samples(&dir.path().join(format!("{commit}.json")), &samples).unwrap();
         }
         let noise = layout_noise(dir.path(), "micro/test/case", &environment);
-        assert!((noise["instructions"] - 0.03).abs() < 1e-9);
+        assert_abs_diff_eq!(noise["instructions"], 0.03, epsilon = 1e-9);
         assert!(!noise.contains_key("allocations"));
     }
 

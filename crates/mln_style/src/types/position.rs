@@ -83,6 +83,8 @@ impl Interpolate for Position {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     #[test]
@@ -91,6 +93,6 @@ mod tests {
         let p = Position::new([1.15, 210.0, 30.0]);
         assert_eq!(p.get_spherical(), [1.15, 210.0, 30.0]);
         let c = p.get_cartesian();
-        assert!((c[2] - 1.15 * (30.0_f32.to_radians()).cos()).abs() < 1e-6);
+        assert_abs_diff_eq!(c[2], 1.15 * (30.0_f32.to_radians()).cos(), epsilon = 1e-6);
     }
 }

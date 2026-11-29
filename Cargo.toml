@@ -181,6 +181,9 @@ foldhash = { version = "0.2.0" }
 parking_lot = { version = "0.12.5" }
 png = { version = "0.18.1" }
 pollster = { version = "1.0.1" }
+# The tests' float assertions: absolute, relative and ULP tolerances, also of
+# glam's vectors (its `approx-05` feature). geo-types already depends on it.
+approx = { version = "0.5.1" }
 # The property tests that decode malformed tiles (mln_engine).
 proptest = { version = "1.12.0" }
 # The windows of window targets (mln_gfx::Window), as winit and others hand them out.

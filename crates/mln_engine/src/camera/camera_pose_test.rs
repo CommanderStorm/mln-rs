@@ -1,5 +1,6 @@
 use std::f64::consts::SQRT_2;
 
+use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use glam::dvec3;
 use mln_style::constants::LATITUDE_MAX;
 
@@ -10,39 +11,6 @@ const ABS_DOUBLE_ERROR: f64 = 1e-7;
 
 fn ll(lat: f64, lon: f64) -> LatLng {
     LatLng::new(lat, lon).unwrap()
-}
-
-/// gtest's `FloatingPoint<double>::AlmostEquals`: at most 4 ULPs apart,
-/// NaN never equal.
-fn almost_equals_f64(a: f64, b: f64) -> bool {
-    fn biased(x: f64) -> u64 {
-        const SIGN: u64 = 1 << 63;
-        let bits = x.to_bits();
-        if bits & SIGN != 0 { (!bits).wrapping_add(1) } else { bits | SIGN }
-    }
-    if a.is_nan() || b.is_nan() {
-        return false;
-    }
-    let (a, b) = (biased(a), biased(b));
-    a.abs_diff(b) <= 4
-}
-
-/// `ASSERT_DOUBLE_EQ(val1, val2)`.
-#[track_caller]
-fn assert_double_eq(val1: f64, val2: f64) {
-    assert!(almost_equals_f64(val1, val2), "ASSERT_DOUBLE_EQ: {val1:?} vs {val2:?}");
-}
-
-/// `ASSERT_NEAR(val1, val2, abs_error)`.
-#[track_caller]
-fn assert_near(val1: f64, val2: f64, abs_error: f64) {
-    let diff = (val1 - val2).abs();
-    assert!(diff <= abs_error, "ASSERT_NEAR: |{val1:?} - {val2:?}| = {diff:?} > {abs_error:?}");
-}
-
-#[track_caller]
-fn assert_vec3_near_1e7(arg: DVec3, vec: DVec3) {
-    assert!(arg.abs_diff_eq(vec, ABS_DOUBLE_ERROR), "{arg:?} vs {vec:?}");
 }
 
 fn rotated_frame(q: DQuat) -> (DVec3, DVec3, DVec3) {
@@ -56,25 +24,29 @@ fn set_location() {
 
     options.set_location(&LatLngAltitude { location: ll(0.0, 0.0), altitude: EARTH_RADIUS_M * PI });
     assert!(options.position.is_some());
-    assert_vec3_near_1e7(options.position.unwrap(), dvec3(0.5, 0.5, 0.5));
+    assert_abs_diff_eq!(options.position.unwrap(), dvec3(0.5, 0.5, 0.5), epsilon = ABS_DOUBLE_ERROR);
 
     options.set_location(&LatLngAltitude { location: ll(25.0, -180.0), altitude: 1000.0 });
     assert!(options.position.is_some());
-    assert_vec3_near_1e7(options.position.unwrap(), dvec3(0.0, 0.428_240_962_5, 0.000_027_532_812_465));
+    assert_abs_diff_eq!(
+        options.position.unwrap(),
+        dvec3(0.0, 0.428_240_962_5, 0.000_027_532_812_465),
+        epsilon = ABS_DOUBLE_ERROR
+    );
 
     options.set_location(&LatLngAltitude {
         location: ll(LATITUDE_MAX, 0.0),
         altitude: EARTH_RADIUS_M * PI * mln_style::math::deg2rad(LATITUDE_MAX).cos(),
     });
     assert!(options.position.is_some());
-    assert_vec3_near_1e7(options.position.unwrap(), dvec3(0.5, 0.0, 0.5));
+    assert_abs_diff_eq!(options.position.unwrap(), dvec3(0.5, 0.0, 0.5), epsilon = ABS_DOUBLE_ERROR);
 
     options.set_location(&LatLngAltitude {
         location: ll(-LATITUDE_MAX, 0.0),
         altitude: EARTH_RADIUS_M * PI * mln_style::math::deg2rad(-LATITUDE_MAX).cos(),
     });
     assert!(options.position.is_some());
-    assert_vec3_near_1e7(options.position.unwrap(), dvec3(0.5, 1.0, 0.5));
+    assert_abs_diff_eq!(options.position.unwrap(), dvec3(0.5, 1.0, 0.5), epsilon = ABS_DOUBLE_ERROR);
 }
 
 // gtest: FreeCameraOptions.SetLocationNegativeAltitude
@@ -83,7 +55,7 @@ fn set_location_negative_altitude() {
     let mut options = FreeCameraOptions::default();
     options.set_location(&LatLngAltitude { location: ll(0.0, 0.0), altitude: -100.0 });
     assert!(options.position.is_some());
-    assert_double_eq(options.position.unwrap().z, -100.0 / M2PI / EARTH_RADIUS_M);
+    assert_ulps_eq!(options.position.unwrap().z, -100.0 / M2PI / EARTH_RADIUS_M);
 }
 
 // gtest: FreeCameraOptions.SetLocationUnwrappedLocation
@@ -93,7 +65,7 @@ fn set_location_unwrapped_location() {
 
     options.set_location(&LatLngAltitude { location: ll(0.0, -540.0), altitude: 0.0 });
     assert!(options.position.is_some());
-    assert_vec3_near_1e7(options.position.unwrap(), dvec3(-1.0, 0.5, 0.0));
+    assert_abs_diff_eq!(options.position.unwrap(), dvec3(-1.0, 0.5, 0.0), epsilon = ABS_DOUBLE_ERROR);
 }
 
 // gtest: FreeCameraOptions.GetLocation
@@ -102,23 +74,23 @@ fn location() {
     let mut options = FreeCameraOptions { position: Some(dvec3(0.5, 0.5, 0.5)), ..FreeCameraOptions::default() };
     assert!(options.location().is_some());
     let lat_lng_altitude = options.location().unwrap();
-    assert_double_eq(lat_lng_altitude.location.latitude(), 0.0);
-    assert_double_eq(lat_lng_altitude.location.longitude(), 0.0);
-    assert_double_eq(lat_lng_altitude.altitude, 20_037_508.342_789_244);
+    assert_ulps_eq!(lat_lng_altitude.location.latitude(), 0.0);
+    assert_ulps_eq!(lat_lng_altitude.location.longitude(), 0.0);
+    assert_ulps_eq!(lat_lng_altitude.altitude, 20_037_508.342_789_244);
 
     options.position = Some(dvec3(0.0, 0.428_240_962_5, 0.000_027_532_812_465));
     assert!(options.location().is_some());
     let lat_lng_altitude = options.location().unwrap();
-    assert_near(lat_lng_altitude.location.latitude(), 25.0, 1e-7);
-    assert_near(lat_lng_altitude.location.longitude(), -180.0, 1e-7);
-    assert_near(lat_lng_altitude.altitude, 1000.0, 1e-7);
+    assert_abs_diff_eq!(lat_lng_altitude.location.latitude(), 25.0, epsilon = 1e-7);
+    assert_abs_diff_eq!(lat_lng_altitude.location.longitude(), -180.0, epsilon = 1e-7);
+    assert_abs_diff_eq!(lat_lng_altitude.altitude, 1000.0, epsilon = 1e-7);
 
     options.position = Some(dvec3(0.5, 0.0, 0.5));
     assert!(options.location().is_some());
     let lat_lng_altitude = options.location().unwrap();
-    assert_near(lat_lng_altitude.location.latitude(), LATITUDE_MAX, 1e-7);
-    assert_near(lat_lng_altitude.location.longitude(), 0.0, 1e-7);
-    assert_near(lat_lng_altitude.altitude, 1_728_570.489_074, 1e-6);
+    assert_abs_diff_eq!(lat_lng_altitude.location.latitude(), LATITUDE_MAX, epsilon = 1e-7);
+    assert_abs_diff_eq!(lat_lng_altitude.location.longitude(), 0.0, epsilon = 1e-7);
+    assert_abs_diff_eq!(lat_lng_altitude.altitude, 1_728_570.489_074, epsilon = 1e-6);
 }
 
 // gtest: FreeCameraOptions.GetLocationInvalidPosition
@@ -142,7 +114,7 @@ fn get_location_negative_altitude() {
     let lat_lng_altitude = options.location();
     assert!(lat_lng_altitude.is_some());
 
-    assert_double_eq(lat_lng_altitude.unwrap().altitude, -0.5 * EARTH_RADIUS_M * PI);
+    assert_ulps_eq!(lat_lng_altitude.unwrap().altitude, -0.5 * EARTH_RADIUS_M * PI);
 }
 
 // gtest: FreeCameraOptions.GetLocationUnwrappedPosition
@@ -152,9 +124,9 @@ fn get_location_unwrapped_position() {
     let lat_lng_altitude = options.location();
     assert!(lat_lng_altitude.is_some());
     let lat_lng_altitude = lat_lng_altitude.unwrap();
-    assert_double_eq(lat_lng_altitude.location.longitude(), 270.0);
-    assert_double_eq(lat_lng_altitude.location.latitude(), 0.0);
-    assert_double_eq(lat_lng_altitude.altitude, 0.0);
+    assert_ulps_eq!(lat_lng_altitude.location.longitude(), 270.0);
+    assert_ulps_eq!(lat_lng_altitude.location.latitude(), 0.0);
+    assert_ulps_eq!(lat_lng_altitude.altitude, 0.0);
 }
 
 // gtest: FreeCameraOptions.LookAtPoint
@@ -169,9 +141,9 @@ fn look_at_point() {
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
 
-    assert_vec3_near_1e7(right, dvec3(1.0, 0.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(0.0, -cos_pi4, cos_pi4));
-    assert_vec3_near_1e7(forward, dvec3(0.0, -cos_pi4, -cos_pi4));
+    assert_abs_diff_eq!(right, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, -cos_pi4, cos_pi4), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, -cos_pi4, -cos_pi4), epsilon = ABS_DOUBLE_ERROR);
 
     // Look directly to east
     options.position = Some(dvec3(0.5, 0.5, 0.0));
@@ -179,9 +151,9 @@ fn look_at_point() {
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
 
-    assert_vec3_near_1e7(right, dvec3(0.0, 1.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(0.0, 0.0, 1.0));
-    assert_vec3_near_1e7(forward, dvec3(1.0, 0.0, 0.0));
+    assert_abs_diff_eq!(right, dvec3(0.0, 1.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, 0.0, 1.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
 
     // Pitch: 0, bearing: 0
     options.set_location(&LatLngAltitude { location: ll(60.1699, 24.9384), altitude: 100.0 });
@@ -189,9 +161,9 @@ fn look_at_point() {
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
 
-    assert_vec3_near_1e7(right, dvec3(1.0, 0.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(0.0, -1.0, 0.0));
-    assert_vec3_near_1e7(forward, dvec3(0.0, 0.0, -1.0));
+    assert_abs_diff_eq!(right, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, -1.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, 0.0, -1.0), epsilon = ABS_DOUBLE_ERROR);
 
     // Pitch: 0, bearing: 45
     options.set_location(&LatLngAltitude { location: ll(60.1699, 24.9384), altitude: 100.0 });
@@ -199,9 +171,9 @@ fn look_at_point() {
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
 
-    assert_vec3_near_1e7(right, dvec3(cos_pi4, -cos_pi4, 0.0));
-    assert_vec3_near_1e7(up, dvec3(-cos_pi4, -cos_pi4, 0.0));
-    assert_vec3_near_1e7(forward, dvec3(0.0, 0.0, -1.0));
+    assert_abs_diff_eq!(right, dvec3(cos_pi4, -cos_pi4, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(-cos_pi4, -cos_pi4, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, 0.0, -1.0), epsilon = ABS_DOUBLE_ERROR);
 
     // Looking south, up vector almost same as forward vector
     options.set_location(&LatLngAltitude { location: ll(37.7749, 122.4194), altitude: 0.0 });
@@ -209,9 +181,9 @@ fn look_at_point() {
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
 
-    assert_vec3_near_1e7(right, dvec3(-1.0, 0.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(0.0, 0.0, 1.0));
-    assert_vec3_near_1e7(forward, dvec3(0.0, 1.0, 0.0));
+    assert_abs_diff_eq!(right, dvec3(-1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, 0.0, 1.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, 1.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
 
     // Orientation with roll-component
     options.set_location(&LatLngAltitude { location: ll(-33.8688, 151.2093), altitude: 0.0 });
@@ -219,9 +191,13 @@ fn look_at_point() {
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
 
-    assert_vec3_near_1e7(right, dvec3(0.0, 0.971_456_864_419_582_9, 0.237_216_273_834_811_7));
-    assert_vec3_near_1e7(up, dvec3(0.0, -0.237_216_273_834_811_67, 0.971_456_864_419_583));
-    assert_vec3_near_1e7(forward, dvec3(1.0, 0.0, 0.0));
+    assert_abs_diff_eq!(
+        right,
+        dvec3(0.0, 0.971_456_864_419_582_9, 0.237_216_273_834_811_7),
+        epsilon = ABS_DOUBLE_ERROR
+    );
+    assert_abs_diff_eq!(up, dvec3(0.0, -0.237_216_273_834_811_67, 0.971_456_864_419_583), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
 
     // Up vector pointing downwards
     options.position = Some(dvec3(0.5, 0.5, 0.5));
@@ -229,9 +205,9 @@ fn look_at_point() {
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
 
-    assert_vec3_near_1e7(right, dvec3(1.0, 0.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(0.0, -cos_pi4, cos_pi4));
-    assert_vec3_near_1e7(forward, dvec3(0.0, -cos_pi4, -cos_pi4));
+    assert_abs_diff_eq!(right, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, -cos_pi4, cos_pi4), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, -cos_pi4, -cos_pi4), epsilon = ABS_DOUBLE_ERROR);
 }
 
 // gtest: FreeCameraOptions.LookAtPointInvalidInput
@@ -274,16 +250,16 @@ fn set_roll_pitch_bearing() {
     options.set_roll_pitch_bearing(0.0, 0.0, 0.0);
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
-    assert_vec3_near_1e7(right, dvec3(1.0, 0.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(0.0, -1.0, 0.0));
-    assert_vec3_near_1e7(forward, dvec3(0.0, 0.0, -1.0));
+    assert_abs_diff_eq!(right, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, -1.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, 0.0, -1.0), epsilon = ABS_DOUBLE_ERROR);
 
     options.set_roll_pitch_bearing(0.0, 0.0, 180.0);
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
-    assert_vec3_near_1e7(right, dvec3(-1.0, 0.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(0.0, 1.0, 0.0));
-    assert_vec3_near_1e7(forward, dvec3(0.0, 0.0, -1.0));
+    assert_abs_diff_eq!(right, dvec3(-1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, 1.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, 0.0, -1.0), epsilon = ABS_DOUBLE_ERROR);
 
     let cos60 = mln_style::math::deg2rad(60.0).cos();
     let sin60 = mln_style::math::deg2rad(60.0).sin();
@@ -291,41 +267,41 @@ fn set_roll_pitch_bearing() {
     options.set_roll_pitch_bearing(0.0, 60.0, 0.0);
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
-    assert_vec3_near_1e7(right, dvec3(1.0, 0.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(0.0, -cos60, sin60));
-    assert_vec3_near_1e7(forward, dvec3(0.0, -sin60, -cos60));
+    assert_abs_diff_eq!(right, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, -cos60, sin60), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, -sin60, -cos60), epsilon = ABS_DOUBLE_ERROR);
 
     options.set_roll_pitch_bearing(0.0, 60.0, -450.0);
     assert!(options.orientation.is_some());
     let (right, up, forward) = rotated_frame(options.orientation.unwrap());
-    assert_vec3_near_1e7(right, dvec3(0.0, 1.0, 0.0));
-    assert_vec3_near_1e7(up, dvec3(cos60, 0.0, sin60));
-    assert_vec3_near_1e7(forward, dvec3(sin60, 0.0, -cos60));
+    assert_abs_diff_eq!(right, dvec3(0.0, 1.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(cos60, 0.0, sin60), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(sin60, 0.0, -cos60), epsilon = ABS_DOUBLE_ERROR);
 }
 
 #[test]
 fn orientation_angles_round_trip() {
     let pose = CameraPose::from_angles(DVec3::ZERO, 0.0, 0.34, 0.22);
     let (roll, pitch, bearing) = pose.orientation_angles();
-    assert_near(bearing, 0.22, 1.0e-9);
-    assert_near(pitch, 0.34, 1.0e-9);
-    assert_near(roll, 0.0, 1.0e-9);
+    assert_abs_diff_eq!(bearing, 0.22, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(pitch, 0.34, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(roll, 0.0, epsilon = 1.0e-9);
 }
 
 #[test]
 fn orientation_angles_round_trip_with_roll() {
     let pose = CameraPose::from_angles(DVec3::ZERO, 0.45, 0.34, 0.22);
     let (roll, pitch, bearing) = pose.orientation_angles();
-    assert_near(bearing, 0.22, 1.0e-9);
-    assert_near(pitch, 0.34, 1.0e-9);
-    assert_near(roll, 0.45, 1.0e-9);
+    assert_abs_diff_eq!(bearing, 0.22, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(pitch, 0.34, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(roll, 0.45, epsilon = 1.0e-9);
 }
 
 #[test]
 fn looking_straight_down_turns_roll_into_bearing() {
     let pose = CameraPose::from_angles(DVec3::ZERO, 0.45, 0.0, 0.22);
     let (roll, pitch, bearing) = pose.orientation_angles();
-    assert_near(bearing, 0.22 - 0.45, 1.0e-9);
-    assert_near(pitch, 0.0, 1.0e-9);
-    assert_near(roll, 0.0, 1.0e-9);
+    assert_abs_diff_eq!(bearing, 0.22 - 0.45, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(pitch, 0.0, epsilon = 1.0e-9);
+    assert_abs_diff_eq!(roll, 0.0, epsilon = 1.0e-9);
 }

@@ -346,6 +346,8 @@ impl Shape {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     #[test]
@@ -358,7 +360,7 @@ mod tests {
         let square = Shape { corners: 4, radius: 10.0, stroke_width: 2.0, rotate: 0.0 };
         // The outer edge's apothem is the fill's plus the stroke's width.
         let apothem = square.outer_radius() * (PI / 4.0).cos();
-        assert!((apothem - (10.0 * (PI / 4.0).cos() + 2.0)).abs() < 1e-4);
+        assert_abs_diff_eq!(apothem, 10.0 * (PI / 4.0).cos() + 2.0, epsilon = 1e-4);
     }
 
     #[test]
@@ -366,13 +368,13 @@ mod tests {
         let center = Vec2::new(100.0, 100.0);
         let triangle = Shape { corners: 3, radius: 0.0, stroke_width: 0.0, rotate: 0.0 };
         let down = triangle.outline(center, 20.0, false);
-        assert!(down[0].abs_diff_eq(Vec2::new(100.0, 80.0), 1e-4));
+        assert_abs_diff_eq!(down[0], Vec2::new(100.0, 80.0), epsilon = 1e-4);
         assert!(down[1].x > 100.0 && down[1].y > 100.0);
         let up = triangle.outline(center, 20.0, true);
-        assert!(up[0].abs_diff_eq(Vec2::new(100.0, 120.0), 1e-4));
+        assert_abs_diff_eq!(up[0], Vec2::new(100.0, 120.0), epsilon = 1e-4);
         assert!(up[1].x > 100.0 && up[1].y < 100.0);
         let turned = Shape { rotate: PI / 2.0, ..triangle };
-        assert!(turned.outline(center, 20.0, false)[0].abs_diff_eq(Vec2::new(120.0, 100.0), 1e-4));
+        assert_abs_diff_eq!(turned.outline(center, 20.0, false)[0], Vec2::new(120.0, 100.0), epsilon = 1e-4);
     }
 
     #[test]

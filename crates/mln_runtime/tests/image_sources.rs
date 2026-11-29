@@ -1,12 +1,13 @@
 //! Image sources: where they draw, and those without an image yet.
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::CameraOptions;
 use mln_engine::storage::Kind;
 use mln_runtime::RuntimeEventKind;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
-use crate::support::still::{StillMap, assert_near, center_pixel, decode_image, file_response, ll, read_file, serve};
+use crate::support::still::{StillMap, center_pixel, decode_image, file_response, ll, read_file, serve};
 use crate::support::{EMPTY_STYLE, eventually, wait};
 
 fn add_raster_layer(map: &StillMap, id: &str, source: &str) {
@@ -43,7 +44,7 @@ fn globe_image_source_below_zoom_zero() {
     assert!(map.map.snapshot().unwrap().globe_rendering);
     map.jump(CameraOptions { center: Some(ll(80.0, 0.0)), zoom: Some(-1.5), ..Default::default() });
     let camera = CameraOptions::from(wait(map.map.camera()).camera);
-    assert_near(-1.5, camera.zoom.unwrap(), 1e-9);
+    assert_abs_diff_eq!(-1.5, camera.zoom.unwrap(), epsilon = 1e-9);
     assert_eq!(256, map.render().size.width);
 }
 

@@ -5,6 +5,7 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::BoundOptions;
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::storage::resource::TileData;
@@ -266,7 +267,7 @@ fn a_globe_camera_at_zoom_13_stands_on_a_plateau() {
         let start = ((y * SIDE + SIDE / 2) * 4) as usize;
         assert_eq!([0, 255, 0, 255], image.data[start..start + 4], "the ground at row {y}");
     }
-    assert!((altitude - PLATEAU).abs() < 1.0, "the center stands {altitude} m up");
+    assert_abs_diff_eq!(altitude, PLATEAU, epsilon = 1.0);
 }
 
 /// A map at zoom 14 pitched 55° over the ridge, on the globe if `globe`: a

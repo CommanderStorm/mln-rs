@@ -73,6 +73,8 @@ impl VelocityTracker {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     fn tracker(samples: &[(f64, f64)]) -> VelocityTracker {
@@ -87,7 +89,7 @@ mod tests {
     fn steady_motion_reads_its_speed() {
         // 2 px per 8 ms: 250 px/s.
         let samples: Vec<_> = (0..10).map(|i| (f64::from(i) * 8.0, f64::from(i) * 2.0)).collect();
-        assert!((tracker(&samples).velocity(samples.last().unwrap().0) - 250.0).abs() < 1e-6);
+        assert_abs_diff_eq!(tracker(&samples).velocity(samples.last().unwrap().0), 250.0, epsilon = 1e-6);
     }
 
     #[test]
@@ -100,7 +102,7 @@ mod tests {
                 (t, t * t / 100.0)
             })
             .collect();
-        assert!((tracker(&samples).velocity(80.0) - 800.0).abs() < 1e-6);
+        assert_abs_diff_eq!(tracker(&samples).velocity(80.0), 800.0, epsilon = 1e-6);
     }
 
     #[test]
@@ -108,7 +110,7 @@ mod tests {
         // 50 px in 16 ms, then 2 px more 8 ms later, released 1 ms after: a
         // least-squares quadratic reads about -2750 px/s here.
         let t = tracker(&[(0.0, 0.0), (16.0, 50.0), (24.0, 52.0)]);
-        assert!((t.velocity(25.0) - 52.0 / 0.025).abs() < 1e-6);
+        assert_abs_diff_eq!(t.velocity(25.0), 52.0 / 0.025, epsilon = 1e-6);
     }
 
     #[test]
@@ -117,16 +119,16 @@ mod tests {
         let mut samples: Vec<_> = (0..100).map(|i| (f64::from(i) * 10.0, f64::from(i) * 50.0)).collect();
         let base = samples.last().unwrap().1;
         samples.extend((1..=10).map(|i| (990.0 + f64::from(i) * 10.0, base + f64::from(i))));
-        assert!((tracker(&samples).velocity(samples.last().unwrap().0) - 100.0).abs() < 1e-6);
+        assert_abs_diff_eq!(tracker(&samples).velocity(samples.last().unwrap().0), 100.0, epsilon = 1e-6);
     }
 
     #[test]
     fn holding_still_has_no_velocity() {
         // 20 px per 8 ms: 2500 px/s.
         let samples: Vec<_> = (0..10).map(|i| (f64::from(i) * 8.0, f64::from(i) * 20.0)).collect();
-        assert!((tracker(&samples).velocity(72.0) - 2500.0).abs() < 1e-6);
+        assert_abs_diff_eq!(tracker(&samples).velocity(72.0), 2500.0, epsilon = 1e-6);
         // A short pause before the release slows it: 180 px in 102 ms.
-        assert!((tracker(&samples).velocity(102.0) - 180.0 / 0.102).abs() < 1e-6);
+        assert_abs_diff_eq!(tracker(&samples).velocity(102.0), 180.0 / 0.102, epsilon = 1e-6);
         // Released 50 ms after the last move: none.
         assert_eq!(tracker(&samples).velocity(122.0), 0.0);
     }
@@ -152,6 +154,6 @@ mod tests {
         let t = tracker(&samples);
         assert_eq!(t.samples.first(), Some(&(199.0, 199.0)));
         assert_eq!(t.samples.len(), 101);
-        assert!((t.velocity(299.0) - 1000.0).abs() < 1e-6);
+        assert_abs_diff_eq!(t.velocity(299.0), 1000.0, epsilon = 1e-6);
     }
 }

@@ -8,6 +8,8 @@
 
 use std::num::NonZeroU16;
 
+use approx::assert_abs_diff_eq;
+
 use crate::text::glyph::{Glyph, GlyphIDType};
 use crate::text::weight::{REGULAR_WEIGHT, at_weight};
 use crate::text::{GlyphAdjust, ShapedText, Shaper};
@@ -40,7 +42,7 @@ fn a_variable_font_draws_as_its_regular_instance() {
     // advances, like its outlines, are rounded to whole units.
     let advances = |adjusts: &[GlyphAdjust]| adjusts.iter().map(|adjust| adjust.advance).collect::<Vec<_>>();
     for ((variable, regular), thin) in advances(&variable.0).iter().zip(advances(&regular.0)).zip(advances(&thin.0)) {
-        assert!((variable - regular).abs() <= 1.0 / 64.0, "{variable} vs {regular}");
+        assert_abs_diff_eq!(*variable, regular, epsilon = 1.0 / 64.0);
         assert!(thin == regular || (thin - regular).abs() > 0.5, "{thin} vs {regular}");
     }
     assert_ne!(advances(&thin.0), advances(&regular.0));

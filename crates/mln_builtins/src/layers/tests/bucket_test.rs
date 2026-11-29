@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use approx::assert_abs_diff_eq;
 use geometry::Point;
 use mln_engine::draw::{DrawRange, Resources};
 use mln_engine::layer::binders::{LayerBinders, PaintBinders as _, PatternLayerMap};
@@ -321,11 +322,11 @@ fn fill_extrusion_bucket_skips_polygons_rounded_off_the_tile() {
 fn tile_units_per_meter_grows_with_zoom_and_latitude() {
     // A z16 tile at the equator spans about 611 m.
     let equator = tile_units_per_meter(&CanonicalTileID::new(16, 32768, 32768));
-    assert!((equator - 8192.0 / 611.5).abs() < 0.01, "{equator}");
-    assert!((tile_units_per_meter(&CanonicalTileID::new(17, 65536, 65536)) / equator - 2.0).abs() < 1e-3);
+    assert_abs_diff_eq!(equator, 8192.0 / 611.5, epsilon = 0.01);
+    assert_abs_diff_eq!(tile_units_per_meter(&CanonicalTileID::new(17, 65536, 65536)) / equator, 2.0, epsilon = 1e-3);
     // Near 60° N a meter is twice as many units.
     let north = tile_units_per_meter(&CanonicalTileID::new(16, 32768, 19031));
-    assert!((north / equator - 2.0).abs() < 0.01, "{north}");
+    assert_abs_diff_eq!(north / equator, 2.0, epsilon = 0.01);
 }
 
 /// A fill bucket whose "fill-color" is the given data-driven expression, with

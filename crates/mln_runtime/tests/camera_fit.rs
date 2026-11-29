@@ -1,12 +1,13 @@
 //! The cameras that fit bounds, coordinates and geometries in a map's view.
 
+use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use geo_types::{Geometry, GeometryCollection, LineString, MultiPoint, Point, Polygon};
 use mln_engine::camera::{BoundOptions, CameraOptions};
 use mln_engine::geo::EdgeInsets;
 use mln_runtime::{CameraFitArea, CameraFitOptions, ErrorKind, Map};
 use mln_style::geo::{LatLng, LatLngBounds};
 
-use crate::support::still::{assert_double_eq, assert_near, ll};
+use crate::support::still::ll;
 use crate::support::{map, runtime, wait, wait_err};
 
 /// A map whose camera is over New York at zoom 16, and bounds over India and
@@ -128,8 +129,8 @@ fn a_camera_fits_bounds_and_coordinates() {
             let limits = BoundOptions { min_pitch: Some(min_pitch), max_pitch: Some(max_pitch), ..Default::default() };
             wait(map.set_bounds(limits));
             let bounds = map.snapshot().unwrap().bounds;
-            assert_double_eq(bounds.min_pitch, min_pitch);
-            assert_double_eq(bounds.max_pitch, max_pitch);
+            assert_ulps_eq!(bounds.min_pitch, min_pitch);
+            assert_ulps_eq!(bounds.max_pitch, max_pitch);
         }
         let (area, bounds) = if case.bounds {
             let bounds = new_york(&map);
@@ -140,17 +141,17 @@ fn a_camera_fits_bounds_and_coordinates() {
 
         let camera = wait(map.camera_for(area, fit(case.bearing, case.pitch)));
         let center = camera.center.unwrap();
-        assert_near(camera.zoom.unwrap(), case.zoom, 1e-5);
-        assert_near(camera.bearing.unwrap_or(0.0), case.bearing.unwrap_or(0.0), 1e-5);
+        assert_abs_diff_eq!(camera.zoom.unwrap(), case.zoom, epsilon = 1e-5);
+        assert_abs_diff_eq!(camera.bearing.unwrap_or(0.0), case.bearing.unwrap_or(0.0), epsilon = 1e-5);
         if let Some(bounds) = bounds {
             assert!(bounds.contains(&center), "{name}: {center:?}");
         }
         if let Some((lat, lon)) = case.center {
-            assert_near(center.latitude(), lat, 1e-5);
-            assert_near(center.longitude(), lon, 1e-5);
+            assert_abs_diff_eq!(center.latitude(), lat, epsilon = 1e-5);
+            assert_abs_diff_eq!(center.longitude(), lon, epsilon = 1e-5);
         }
         if let Some(pitch) = case.fitted_pitch {
-            assert_double_eq(camera.pitch.unwrap(), pitch);
+            assert_ulps_eq!(camera.pitch.unwrap(), pitch);
         }
         wait(map.release());
     }
@@ -169,16 +170,16 @@ fn padding_zooms_a_fit_out() {
     let options = CameraFitOptions { padding: Some(padding), ..fit(Some(35.0), Some(20.0)) };
     let padded = wait(map.camera_for(CameraFitArea::Bounds(bounds), options));
     assert!(bounds.contains(&padded.center.unwrap()));
-    assert_double_eq(padded.center.unwrap().latitude(), camera.center.unwrap().latitude());
-    assert_double_eq(padded.center.unwrap().longitude(), camera.center.unwrap().longitude());
+    assert_ulps_eq!(padded.center.unwrap().latitude(), camera.center.unwrap().latitude());
+    assert_ulps_eq!(padded.center.unwrap().longitude(), camera.center.unwrap().longitude());
 
     let size = map.snapshot().unwrap().view.extent.size;
     let (width, height) = (f64::from(size.width), f64::from(size.height));
     let scale_change =
         ((width - padding.left() - padding.right()) / width).min((height - padding.top() - padding.bottom()) / height);
-    assert_double_eq(padded.zoom.unwrap(), camera.zoom.unwrap() + scale_change.log2());
-    assert_double_eq(padded.pitch.unwrap(), camera.pitch.unwrap());
-    assert_double_eq(padded.bearing.unwrap(), camera.bearing.unwrap());
+    assert_ulps_eq!(padded.zoom.unwrap(), camera.zoom.unwrap() + scale_change.log2());
+    assert_ulps_eq!(padded.pitch.unwrap(), camera.pitch.unwrap());
+    assert_ulps_eq!(padded.bearing.unwrap(), camera.bearing.unwrap());
 }
 
 /// A geometry fits as its points do, wherever they sit in it, and one with a
@@ -198,15 +199,15 @@ fn geometry_to_camera() {
     let options = fit(Some(23.0), Some(20.0));
     let expected = wait(map.camera_for(CameraFitArea::Coordinates(lat_lngs()), options));
     let fitted = wait(map.camera_for(CameraFitArea::Geometry(geometry), options));
-    assert_double_eq(fitted.zoom.unwrap(), expected.zoom.unwrap());
-    assert_double_eq(fitted.center.unwrap().latitude(), expected.center.unwrap().latitude());
-    assert_double_eq(fitted.center.unwrap().longitude(), expected.center.unwrap().longitude());
-    assert_double_eq(fitted.bearing.unwrap(), 23.0);
-    assert_double_eq(fitted.pitch.unwrap(), 20.0);
+    assert_ulps_eq!(fitted.zoom.unwrap(), expected.zoom.unwrap());
+    assert_ulps_eq!(fitted.center.unwrap().latitude(), expected.center.unwrap().latitude());
+    assert_ulps_eq!(fitted.center.unwrap().longitude(), expected.center.unwrap().longitude());
+    assert_ulps_eq!(fitted.bearing.unwrap(), 23.0);
+    assert_ulps_eq!(fitted.pitch.unwrap(), 20.0);
 
     let fitted = wait(map.camera_for(CameraFitArea::Geometry(Geometry::LineString(points)), fit(None, None)));
     let expected = wait(map.camera_for(CameraFitArea::Coordinates(lat_lngs()), fit(None, None)));
-    assert_double_eq(fitted.zoom.unwrap(), expected.zoom.unwrap());
+    assert_ulps_eq!(fitted.zoom.unwrap(), expected.zoom.unwrap());
 
     let beyond_the_pole = Geometry::MultiPoint(MultiPoint(vec![Point::new(0.0, 0.0), Point::new(0.0, 91.0)]));
     let error = wait_err(map.camera_for(CameraFitArea::Geometry(beyond_the_pole), fit(None, None)));

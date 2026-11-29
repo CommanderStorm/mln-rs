@@ -323,6 +323,7 @@ pub(crate) fn glyph_quads(
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_ulps_eq;
     use mln_engine::text::glyph::{Bounds, GlyphID, GlyphMetrics, PositionedGlyph, PositionedLine};
     use mln_style::bitmap::PremultipliedImage;
     use mln_style::image::Impl as ImageImpl;
@@ -330,17 +331,6 @@ mod tests {
     use mln_style::types::{IconTextFitType, SymbolAnchorType};
 
     use super::*;
-
-    /// gtest `EXPECT_FLOAT_EQ`: within 4 ULPs.
-    fn assert_float_eq(actual: f32, expected: f32) {
-        fn biased(f: f32) -> u32 {
-            let bits = f.to_bits();
-            if bits & 0x8000_0000 != 0 { !bits + 1 } else { bits | 0x8000_0000 }
-        }
-        let (a, b) = (biased(actual), biased(expected));
-        let distance = a.abs_diff(b);
-        assert!(distance <= 4, "expected {expected}, got {actual}");
-    }
 
     fn test_image_impl() -> ImageImpl {
         ImageImpl::new(
@@ -407,15 +397,15 @@ mod tests {
 
         // The 2x quad is 1 logical pixel smaller, and shifted by 0.5px to keep the
         // same center as the 1x quad.
-        assert_float_eq(quads1x[0].tl.x + 0.5, quads2x[0].tl.x);
-        assert_float_eq(quads1x[0].tl.y + 0.5, quads2x[0].tl.y);
-        assert_float_eq(quads1x[0].br.x - 0.5, quads2x[0].br.x);
-        assert_float_eq(quads1x[0].br.y - 0.5, quads2x[0].br.y);
+        assert_ulps_eq!(quads1x[0].tl.x + 0.5, quads2x[0].tl.x);
+        assert_ulps_eq!(quads1x[0].tl.y + 0.5, quads2x[0].tl.y);
+        assert_ulps_eq!(quads1x[0].br.x - 0.5, quads2x[0].br.x);
+        assert_ulps_eq!(quads1x[0].br.y - 0.5, quads2x[0].br.y);
 
-        assert_float_eq(quads1x[0].br.x - quads1x[0].tl.x, 32.0);
-        assert_float_eq(quads2x[0].br.x - quads2x[0].tl.x, 31.0);
-        assert_float_eq(quads1x[0].br.y - quads1x[0].tl.y, 32.0);
-        assert_float_eq(quads2x[0].br.y - quads2x[0].tl.y, 31.0);
+        assert_ulps_eq!(quads1x[0].br.x - quads1x[0].tl.x, 32.0);
+        assert_ulps_eq!(quads2x[0].br.x - quads2x[0].tl.x, 31.0);
+        assert_ulps_eq!(quads1x[0].br.y - quads1x[0].tl.y, 32.0);
+        assert_ulps_eq!(quads2x[0].br.y - quads2x[0].tl.y, 31.0);
     }
 
     // gtest: getIconQuads.normal
@@ -429,25 +419,25 @@ mod tests {
 
         assert_eq!(quads.len(), 1);
         let quad = &quads[0];
-        assert_float_eq(quad.tl.x, -14.0);
-        assert_float_eq(quad.tl.y, -10.0);
-        assert_float_eq(quad.tr.x, 1.0);
-        assert_float_eq(quad.tr.y, -10.0);
-        assert_float_eq(quad.bl.x, -14.0);
-        assert_float_eq(quad.bl.y, 1.0);
-        assert_float_eq(quad.br.x, 1.0);
-        assert_float_eq(quad.br.y, 1.0);
+        assert_ulps_eq!(quad.tl.x, -14.0);
+        assert_ulps_eq!(quad.tl.y, -10.0);
+        assert_ulps_eq!(quad.tr.x, 1.0);
+        assert_ulps_eq!(quad.tr.y, -10.0);
+        assert_ulps_eq!(quad.bl.x, -14.0);
+        assert_ulps_eq!(quad.bl.y, 1.0);
+        assert_ulps_eq!(quad.br.x, 1.0);
+        assert_ulps_eq!(quad.br.y, 1.0);
     }
 
     fn assert_quad(quad: &SymbolQuad, left: f32, top: f32, right: f32, bottom: f32) {
-        assert_float_eq(quad.tl.x, left);
-        assert_float_eq(quad.tl.y, top);
-        assert_float_eq(quad.tr.x, right);
-        assert_float_eq(quad.tr.y, top);
-        assert_float_eq(quad.bl.x, left);
-        assert_float_eq(quad.bl.y, bottom);
-        assert_float_eq(quad.br.x, right);
-        assert_float_eq(quad.br.y, bottom);
+        assert_ulps_eq!(quad.tl.x, left);
+        assert_ulps_eq!(quad.tl.y, top);
+        assert_ulps_eq!(quad.tr.x, right);
+        assert_ulps_eq!(quad.tr.y, top);
+        assert_ulps_eq!(quad.bl.x, left);
+        assert_ulps_eq!(quad.bl.y, bottom);
+        assert_ulps_eq!(quad.br.x, right);
+        assert_ulps_eq!(quad.br.y, bottom);
     }
 
     // gtest: getIconQuads.style
@@ -476,10 +466,10 @@ mod tests {
         {
             let shaped_icon = PositionedIcon::new(&image, [-9.5, -9.5], SymbolAnchorType::Center);
 
-            assert_float_eq(-18.5, shaped_icon.bounds.top);
-            assert_float_eq(-0.5, shaped_icon.bounds.right);
-            assert_float_eq(-0.5, shaped_icon.bounds.bottom);
-            assert_float_eq(-18.5, shaped_icon.bounds.left);
+            assert_ulps_eq!(-18.5, shaped_icon.bounds.top);
+            assert_ulps_eq!(-0.5, shaped_icon.bounds.right);
+            assert_ulps_eq!(-0.5, shaped_icon.bounds.bottom);
+            assert_ulps_eq!(-18.5, shaped_icon.bounds.left);
 
             let quads = icon_quads(&shaped_icon, 0.0, false);
 

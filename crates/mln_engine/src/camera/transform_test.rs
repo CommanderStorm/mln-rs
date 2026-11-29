@@ -11,6 +11,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use approx::{assert_abs_diff_eq, assert_relative_eq, assert_ulps_eq};
 use glam::{DMat4, DQuat, DVec3, DVec4, EulerRot, dvec3};
 use mln_style::constants::{EXTENT, LATITUDE_MAX, LONGITUDE_MAX, TILE_SIZE_D};
 use mln_style::geo::LatLngBounds;
@@ -47,57 +48,7 @@ fn insets(top: f64, left: f64, bottom: f64, right: f64) -> EdgeInsets {
     EdgeInsets::new(top, left, bottom, right)
 }
 
-/// gtest's `FloatingPoint<T>::AlmostEquals` distance: sign-and-magnitude
-/// bits mapped to biased integers.
-fn biased_f64(x: f64) -> u64 {
-    const SIGN: u64 = 1 << 63;
-    let bits = x.to_bits();
-    if bits & SIGN != 0 { (!bits).wrapping_add(1) } else { bits | SIGN }
-}
-
-fn biased_f32(x: f32) -> u32 {
-    const SIGN: u32 = 1 << 31;
-    let bits = x.to_bits();
-    if bits & SIGN != 0 { (!bits).wrapping_add(1) } else { bits | SIGN }
-}
-
-/// `actual` at C++'s screen point `expected`, within the 1e-7 of its
-/// distance from the origin that C++'s float field of view moves it.
-#[track_caller]
-fn assert_cpp_pixel(expected: f64, actual: f64) {
-    assert_near(expected, actual, expected.abs() * 1e-7 + 1e-9);
-}
-
-/// `EXPECT_DOUBLE_EQ`/`ASSERT_DOUBLE_EQ`: at most 4 ULPs apart, NaN never
-/// equal.
-#[track_caller]
-fn assert_double_eq(val1: f64, val2: f64) {
-    let equal = !val1.is_nan() && !val2.is_nan() && biased_f64(val1).abs_diff(biased_f64(val2)) <= 4;
-    assert!(equal, "DOUBLE_EQ: {val1:?} vs {val2:?}");
-}
-
-/// `EXPECT_FLOAT_EQ`: both values converted to float, at most 4 float ULPs
-/// apart.
-#[track_caller]
-fn assert_float_eq(val1: f64, val2: f64) {
-    let (a, b) = (val1 as f32, val2 as f32);
-    let equal = !a.is_nan() && !b.is_nan() && biased_f32(a).abs_diff(biased_f32(b)) <= 4;
-    assert!(equal, "FLOAT_EQ: {a:?} vs {b:?}");
-}
-
-/// `EXPECT_NEAR`/`ASSERT_NEAR`.
-#[track_caller]
-fn assert_near(val1: f64, val2: f64, abs_error: f64) {
-    let diff = (val1 - val2).abs();
-    assert!(diff <= abs_error, "NEAR: |{val1:?} - {val2:?}| = {diff:?} > {abs_error:?}");
-}
-
 const ABS_DOUBLE_ERROR: f64 = 1e-5;
-
-#[track_caller]
-fn assert_vec3_near_1e5(arg: DVec3, vec: DVec3) {
-    assert!(arg.abs_diff_eq(vec, ABS_DOUBLE_ERROR), "{arg:?} vs {vec:?}");
-}
 
 /// The C++ tests' setters of one limit each, which leave the limits as they
 /// were where C++ ignores the value.
@@ -255,31 +206,31 @@ fn invalid_zoom() {
     let mut transform = new_transform();
     transform.resize(Size::new(1, 1)).unwrap();
 
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(0.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(0.0, transform.view().zoom());
 
     transform.jump_to(&CameraOptions { zoom: Some(1.0), ..Default::default() });
 
-    assert_double_eq(1.0, transform.view().zoom());
+    assert_ulps_eq!(1.0, transform.view().zoom());
 
     let invalid = f64::NAN;
 
     transform.jump_to(&CameraOptions { zoom: Some(invalid), ..Default::default() });
 
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(1.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(1.0, transform.view().zoom());
 
     transform.jump_to(&CameraOptions { center: Some(LatLng::default()), zoom: Some(invalid), ..Default::default() });
 
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(1.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(1.0, transform.view().zoom());
 
     let max_zoom = transform.state().limits().max_zoom;
     transform.jump_to(&CameraOptions { zoom: Some(max_zoom + 0.1), ..Default::default() });
-    assert_double_eq(transform.view().zoom(), transform.state().limits().max_zoom);
+    assert_ulps_eq!(transform.view().zoom(), transform.state().limits().max_zoom);
 
     // Executing flyTo with an empty size causes frameZoom to be NaN.
     let max_zoom = transform.state().limits().max_zoom;
@@ -290,7 +241,7 @@ fn invalid_zoom() {
         false,
     );
     run_to_end(&mut transform, start);
-    assert_double_eq(transform.view().zoom(), transform.state().limits().max_zoom);
+    assert_ulps_eq!(transform.view().zoom(), transform.state().limits().max_zoom);
 
     // Executing flyTo with maximum zoom level to the same zoom level causes
     // frameZoom to be bigger than maximum zoom.
@@ -306,7 +257,7 @@ fn invalid_zoom() {
     assert!(!transform.in_transition());
 
     assert!(transform.state().is_valid());
-    assert_double_eq(transform.state().limits().max_zoom, transform.view().zoom());
+    assert_ulps_eq!(transform.state().limits().max_zoom, transform.view().zoom());
 }
 
 // gtest: Transform.InvalidBearing
@@ -315,23 +266,23 @@ fn invalid_bearing() {
     let mut transform = new_transform();
     transform.resize(Size::new(1, 1)).unwrap();
 
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(0.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(0.0, transform.view().zoom());
 
     transform.jump_to(&CameraOptions { zoom: Some(1.0), bearing: Some(2.0), ..Default::default() });
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(1.0, transform.view().zoom());
-    assert_double_eq(deg2rad(-2.0), transform.view().angle());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(1.0, transform.view().zoom());
+    assert_ulps_eq!(deg2rad(-2.0), transform.view().angle());
 
     let invalid = f64::NAN;
 
     transform.jump_to(&CameraOptions { bearing: Some(invalid), ..Default::default() });
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(1.0, transform.view().zoom());
-    assert_double_eq(deg2rad(-2.0), transform.view().angle());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(1.0, transform.view().zoom());
+    assert_ulps_eq!(deg2rad(-2.0), transform.view().angle());
 }
 
 // gtest: Transform.IntegerZoom
@@ -342,9 +293,9 @@ fn integer_zoom() {
 
     let mut check_integer_zoom = |zoom_int: u8, zoom: f64| {
         transform.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
-        assert_near(transform.view().zoom(), zoom, 1e-8);
+        assert_abs_diff_eq!(transform.view().zoom(), zoom, epsilon = 1e-8);
         assert_eq!(transform.state().view().integer_zoom(), zoom_int);
-        assert_near(transform.state().view().zoom_fraction(), zoom - f64::from(zoom_int), 1e-8);
+        assert_abs_diff_eq!(transform.state().view().zoom_fraction(), zoom - f64::from(zoom_int), epsilon = 1e-8);
     };
 
     for zoom_int in 0u8..20 {
@@ -375,33 +326,33 @@ fn perspective_projection() {
     // expected values are from maplibre-gl-js
 
     let loc = transform.view().center(WrapMode::Wrapped);
-    assert_double_eq(-77.0, loc.longitude());
-    assert_double_eq(38.0, loc.latitude());
+    assert_ulps_eq!(-77.0, loc.longitude());
+    assert_ulps_eq!(38.0, loc.latitude());
 
     let loc = transform.state().view().screen_coordinate_to_lat_lng(&sc(0.0, 1000.0), WrapMode::Unwrapped).unwrap();
-    assert_near(-77.591_989_611_991_48, loc.longitude(), 1e-6);
-    assert_near(38.746_613_263_020_18, loc.latitude(), 1e-6);
+    assert_abs_diff_eq!(-77.591_989_611_991_48, loc.longitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(38.746_613_263_020_18, loc.latitude(), epsilon = 1e-6);
 
     let loc = transform.state().view().screen_coordinate_to_lat_lng(&sc(1000.0, 0.0), WrapMode::Unwrapped).unwrap();
-    assert_near(-76.758_232_392_056_41, loc.longitude(), 1e-6);
-    assert_near(37.692_872_969_426_375, loc.latitude(), 1e-6);
+    assert_abs_diff_eq!(-76.758_232_392_056_41, loc.longitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(37.692_872_969_426_375, loc.latitude(), epsilon = 1e-6);
 
     let point =
         transform.state().view().lat_lng_to_screen_coordinate(&ll(38.746_613_263_020_18, -77.591_989_611_991_48));
-    assert_near(point.x, 0.0, 1e-5);
-    assert_near(point.y, 1000.0, 1e-4);
+    assert_abs_diff_eq!(point.x, 0.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(point.y, 1000.0, epsilon = 1e-4);
 
     let point =
         transform.state().view().lat_lng_to_screen_coordinate(&ll(37.692_872_969_426_375, -76.758_232_392_056_41));
-    assert_near(point.x, 1000.0, 1e-5);
-    assert_near(point.y, 0.0, 1e-4);
+    assert_abs_diff_eq!(point.x, 1000.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(point.y, 0.0, epsilon = 1e-4);
 
     let (point, p) = transform
         .state()
         .view()
         .lat_lng_to_screen_coordinate_with_clip(&ll(37.692_872_969_426_375, -76.758_232_392_056_41));
-    assert_near(point.x, 1000.0, 1e-5);
-    assert_near(point.y, 0.0, 1e-4);
+    assert_abs_diff_eq!(point.x, 1000.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(point.y, 0.0, epsilon = 1e-4);
     assert!(p[3] > 0.0);
 
     transform.jump_to(&CameraOptions {
@@ -434,22 +385,22 @@ fn unwrapped_lat_lng() {
     let state = transform.state();
 
     let from_get_lat_lng = state.view().center(WrapMode::Unwrapped);
-    assert_double_eq(from_get_lat_lng.latitude(), 38.0);
-    assert_double_eq(from_get_lat_lng.longitude(), -77.0);
+    assert_ulps_eq!(from_get_lat_lng.latitude(), 38.0);
+    assert_ulps_eq!(from_get_lat_lng.longitude(), -77.0);
 
     let from_screen_coordinate =
         state.view().screen_coordinate_to_lat_lng(&sc(500.0, 500.0), WrapMode::Unwrapped).unwrap();
-    assert_near(from_screen_coordinate.latitude(), 38.0, 1e-8);
-    assert_near(from_screen_coordinate.longitude(), -77.0, 1e-8);
+    assert_abs_diff_eq!(from_screen_coordinate.latitude(), 38.0, epsilon = 1e-8);
+    assert_abs_diff_eq!(from_screen_coordinate.longitude(), -77.0, epsilon = 1e-8);
 
     let mut wrapped_rightwards = state
         .view()
         .screen_coordinate_to_lat_lng(&state.view().lat_lng_to_screen_coordinate(&ll(38.0, 283.0)), WrapMode::Unwrapped)
         .unwrap();
-    assert_near(wrapped_rightwards.latitude(), 38.0, 1e-8);
-    assert_near(wrapped_rightwards.longitude(), 283.0, 1e-8);
+    assert_abs_diff_eq!(wrapped_rightwards.latitude(), 38.0, epsilon = 1e-8);
+    assert_abs_diff_eq!(wrapped_rightwards.longitude(), 283.0, epsilon = 1e-8);
     wrapped_rightwards.wrap();
-    assert_near(wrapped_rightwards.longitude(), -77.0, 1e-8);
+    assert_abs_diff_eq!(wrapped_rightwards.longitude(), -77.0, epsilon = 1e-8);
 
     let mut wrapped_leftwards = state
         .view()
@@ -458,10 +409,10 @@ fn unwrapped_lat_lng() {
             WrapMode::Unwrapped,
         )
         .unwrap();
-    assert_double_eq(wrapped_leftwards.latitude(), wrapped_rightwards.latitude());
-    assert_near(wrapped_leftwards.longitude(), -437.0, 1e-8);
+    assert_ulps_eq!(wrapped_leftwards.latitude(), wrapped_rightwards.latitude());
+    assert_abs_diff_eq!(wrapped_leftwards.longitude(), -437.0, epsilon = 1e-8);
     wrapped_leftwards.wrap();
-    assert_near(wrapped_leftwards.longitude(), -77.0, 1e-8);
+    assert_abs_diff_eq!(wrapped_leftwards.longitude(), -77.0, epsilon = 1e-8);
 }
 
 // The copy unwrapForShortestPath finds for a wrapped center, a point 180
@@ -474,15 +425,35 @@ fn lat_lng_near_center() {
     transform.resize(Size::new(512, 512)).unwrap();
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -10.0)), zoom: Some(4.0), ..Default::default() });
-    assert_near(-181.0, transform.state().view().lat_lng_near_center(&ll(0.0, 179.0)).longitude(), 1e-9);
-    assert_near(170.0, transform.state().view().lat_lng_near_center(&ll(0.0, 170.0)).longitude(), 1e-9);
+    assert_abs_diff_eq!(
+        -181.0,
+        transform.state().view().lat_lng_near_center(&ll(0.0, 179.0)).longitude(),
+        epsilon = 1e-9
+    );
+    assert_abs_diff_eq!(
+        170.0,
+        transform.state().view().lat_lng_near_center(&ll(0.0, 170.0)).longitude(),
+        epsilon = 1e-9
+    );
 
     transform.set_lat_lng_bounds(LatLngBounds::hull(ll(-10.0, 170.0), ll(10.0, 190.0))).unwrap();
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 181.0)), ..Default::default() });
-    assert_near(181.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), 1e-9);
-    assert_near(179.0, transform.state().view().lat_lng_near_center(&ll(0.0, 179.0)).longitude(), 1e-9);
-    assert_near(180.2, transform.state().view().lat_lng_near_center(&ll(0.0, -179.8)).longitude(), 1e-9);
-    assert_near(350.0, transform.state().view().lat_lng_near_center(&ll(0.0, -10.0)).longitude(), 1e-9);
+    assert_abs_diff_eq!(181.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(
+        179.0,
+        transform.state().view().lat_lng_near_center(&ll(0.0, 179.0)).longitude(),
+        epsilon = 1e-9
+    );
+    assert_abs_diff_eq!(
+        180.2,
+        transform.state().view().lat_lng_near_center(&ll(0.0, -179.8)).longitude(),
+        epsilon = 1e-9
+    );
+    assert_abs_diff_eq!(
+        350.0,
+        transform.state().view().lat_lng_near_center(&ll(0.0, -10.0)).longitude(),
+        epsilon = 1e-9
+    );
 }
 
 // gtest: Transform.ConstrainHeightOnly
@@ -496,12 +467,12 @@ fn constrain_height_only() {
         zoom: Some(MAX_ZOOM),
         ..Default::default()
     });
-    assert_near(-LATITUDE_MAX, transform.view().center(WrapMode::Wrapped).latitude(), 1e-7);
-    assert_near(-LONGITUDE_MAX, transform.view().center(WrapMode::Wrapped).longitude(), 1e-7);
+    assert_abs_diff_eq!(-LATITUDE_MAX, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-7);
+    assert_abs_diff_eq!(-LONGITUDE_MAX, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-7);
 
     transform.jump_to(&CameraOptions { center: Some(LatLngBounds::world().northeast()), ..Default::default() });
-    assert_near(LATITUDE_MAX, transform.view().center(WrapMode::Wrapped).latitude(), 1e-7);
-    assert_near(-LONGITUDE_MAX, transform.view().center(WrapMode::Wrapped).longitude(), 1e-7);
+    assert_abs_diff_eq!(LATITUDE_MAX, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-7);
+    assert_abs_diff_eq!(-LONGITUDE_MAX, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-7);
 }
 
 // gtest: Transform.ConstrainWidthAndHeight
@@ -515,12 +486,12 @@ fn constrain_width_and_height() {
         zoom: Some(MAX_ZOOM),
         ..Default::default()
     });
-    assert_near(-LATITUDE_MAX, transform.view().center(WrapMode::Wrapped).latitude(), 1e-7);
-    assert_near(-LONGITUDE_MAX, transform.view().center(WrapMode::Wrapped).longitude(), 1e-6);
+    assert_abs_diff_eq!(-LATITUDE_MAX, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-7);
+    assert_abs_diff_eq!(-LONGITUDE_MAX, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-6);
 
     transform.jump_to(&CameraOptions { center: Some(LatLngBounds::world().northeast()), ..Default::default() });
-    assert_near(LATITUDE_MAX, transform.view().center(WrapMode::Wrapped).latitude(), 1e-7);
-    assert_near(-LONGITUDE_MAX, transform.view().center(WrapMode::Wrapped).longitude(), 1e-6);
+    assert_abs_diff_eq!(LATITUDE_MAX, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-7);
+    assert_abs_diff_eq!(-LONGITUDE_MAX, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-6);
 }
 
 // gtest: Transform.Anchor
@@ -533,10 +504,10 @@ fn anchor() {
     let anchor_point = sc(150.0, 150.0);
 
     transform.jump_to(&CameraOptions { center: Some(lat_lng), zoom: Some(10.0), ..Default::default() });
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(10.0, transform.view().zoom());
-    assert_double_eq(0.0, transform.view().angle());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(10.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, transform.view().angle());
 
     let anchor_lat_lng =
         transform.state().view().screen_coordinate_to_lat_lng(&anchor_point, WrapMode::Unwrapped).unwrap();
@@ -544,47 +515,47 @@ fn anchor() {
     assert_ne!(lat_lng.longitude(), anchor_lat_lng.longitude());
 
     transform.jump_to(&CameraOptions { center: Some(lat_lng), zoom: Some(3.0), ..Default::default() });
-    assert_double_eq(3.0, transform.view().zoom());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(3.0, transform.view().zoom());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { zoom: Some(3.5), ..Default::default() });
-    assert_double_eq(3.5, transform.view().zoom());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(3.5, transform.view().zoom());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { zoom: Some(5.5), anchor: Some(anchor_point), ..Default::default() });
-    assert_double_eq(5.5, transform.view().zoom());
+    assert_ulps_eq!(5.5, transform.view().zoom());
     assert_ne!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
     assert_ne!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { center: Some(lat_lng), zoom: Some(3.0), ..Default::default() });
-    assert_double_eq(3.0, transform.view().zoom());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(3.0, transform.view().zoom());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { zoom: Some(5.0), ..Default::default() });
-    assert_double_eq(5.0, transform.view().zoom());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(5.0, transform.view().zoom());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { zoom: Some(7.0), anchor: Some(anchor_point), ..Default::default() });
-    assert_double_eq(7.0, transform.view().zoom());
+    assert_ulps_eq!(7.0, transform.view().zoom());
     assert_ne!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
     assert_ne!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { center: Some(lat_lng), zoom: Some(2.0), ..Default::default() });
-    assert_double_eq(2.0, transform.view().zoom());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(2.0, transform.view().zoom());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { zoom: Some(4.0), ..Default::default() });
-    assert_double_eq(4.0, transform.view().zoom());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(4.0, transform.view().zoom());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { zoom: Some(8.0), anchor: Some(anchor_point), ..Default::default() });
-    assert_double_eq(8.0, transform.view().zoom());
+    assert_ulps_eq!(8.0, transform.view().zoom());
     assert_ne!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
     assert_ne!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
@@ -594,21 +565,29 @@ fn anchor() {
         bearing: Some(-45.0),
         ..Default::default()
     });
-    assert_double_eq(PI / 4.0, transform.view().angle());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(PI / 4.0, transform.view().angle());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { bearing: Some(0.0), ..Default::default() });
-    assert_double_eq(0.0, transform.view().angle());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(0.0, transform.view().angle());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { bearing: Some(45.0), anchor: Some(anchor_point), ..Default::default() });
-    assert_double_eq(deg2rad(-45.0), transform.view().angle());
+    assert_ulps_eq!(deg2rad(-45.0), transform.view().angle());
 
     // Anchor coordinates are imprecise because we are converting from an integer pixel.
-    assert_near(anchor_lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude(), 0.5);
-    assert_near(anchor_lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude(), 0.5);
+    assert_abs_diff_eq!(
+        anchor_lat_lng.latitude(),
+        transform.view().center(WrapMode::Wrapped).latitude(),
+        epsilon = 0.5
+    );
+    assert_abs_diff_eq!(
+        anchor_lat_lng.longitude(),
+        transform.view().center(WrapMode::Wrapped).longitude(),
+        epsilon = 0.5
+    );
 
     transform.jump_to(&CameraOptions {
         center: Some(lat_lng),
@@ -616,21 +595,29 @@ fn anchor() {
         pitch: Some(10.0),
         ..Default::default()
     });
-    assert_double_eq(deg2rad(10.0), transform.view().pitch());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(deg2rad(10.0), transform.view().pitch());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { pitch: Some(15.0), ..Default::default() });
-    assert_double_eq(deg2rad(15.0), transform.view().pitch());
-    assert_double_eq(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(deg2rad(15.0), transform.view().pitch());
+    assert_ulps_eq!(lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
 
     transform.jump_to(&CameraOptions { pitch: Some(20.0), anchor: Some(anchor_point), ..Default::default() });
-    assert_double_eq(deg2rad(20.0), transform.view().pitch());
+    assert_ulps_eq!(deg2rad(20.0), transform.view().pitch());
 
     // Anchor coordinates are imprecise because we are converting from an integer pixel.
-    assert_near(anchor_lat_lng.latitude(), transform.view().center(WrapMode::Wrapped).latitude(), 0.5);
-    assert_near(anchor_lat_lng.longitude(), transform.view().center(WrapMode::Wrapped).longitude(), 0.5);
+    assert_abs_diff_eq!(
+        anchor_lat_lng.latitude(),
+        transform.view().center(WrapMode::Wrapped).latitude(),
+        epsilon = 0.5
+    );
+    assert_abs_diff_eq!(
+        anchor_lat_lng.longitude(),
+        transform.view().center(WrapMode::Wrapped).longitude(),
+        epsilon = 0.5
+    );
 }
 
 // gtest: Transform.Padding
@@ -639,16 +626,16 @@ fn padding() {
     let mut transform = new_transform();
     transform.resize(Size::new(1000, 1000)).unwrap();
 
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
     let non_padded_camera_options =
         CameraOptions { center: Some(ll(10.0, -100.0)), zoom: Some(10.0), ..Default::default() };
     transform.jump_to(&non_padded_camera_options);
 
     let true_center = transform.view().center(WrapMode::Wrapped);
-    assert_double_eq(10.0, true_center.latitude());
-    assert_double_eq(-100.0, true_center.longitude());
-    assert_double_eq(10.0, transform.view().zoom());
+    assert_ulps_eq!(10.0, true_center.latitude());
+    assert_ulps_eq!(-100.0, true_center.longitude());
+    assert_ulps_eq!(10.0, transform.view().zoom());
 
     let screen_center =
         transform.screen_coordinate_to_lat_lng(&sc(1000.0 / 2.0, 1000.0 / 2.0), WrapMode::Wrapped).unwrap();
@@ -661,21 +648,21 @@ fn padding() {
     let padded_options = CameraOptions { padding: Some(padding), ..Default::default() };
     transform.jump_to(&padded_options);
     let the_same_center = transform.view().center(WrapMode::Wrapped);
-    assert_double_eq(true_center.latitude(), the_same_center.latitude());
-    assert_double_eq(true_center.longitude(), the_same_center.longitude());
+    assert_ulps_eq!(true_center.latitude(), the_same_center.latitude());
+    assert_ulps_eq!(true_center.longitude(), the_same_center.longitude());
 
     // However, LatLng is now at the center of lower half - verify conversion
     // from screen coordinate to LatLng.
     let padded_lower_half_screen_center =
         transform.screen_coordinate_to_lat_lng(&sc(1000.0 / 2.0, 1000.0 * 0.75), WrapMode::Wrapped).unwrap();
-    assert_near(screen_center.latitude(), padded_lower_half_screen_center.latitude(), 1e-10);
-    assert_near(screen_center.longitude(), padded_lower_half_screen_center.longitude(), 1e-10);
+    assert_abs_diff_eq!(screen_center.latitude(), padded_lower_half_screen_center.latitude(), epsilon = 1e-10);
+    assert_abs_diff_eq!(screen_center.longitude(), padded_lower_half_screen_center.longitude(), epsilon = 1e-10);
 
     // LatLng previously in upper half center, should now be under screen center.
     let padded_screen_center =
         transform.screen_coordinate_to_lat_lng(&sc(1000.0 / 2.0, 1000.0 / 2.0), WrapMode::Wrapped).unwrap();
-    assert_near(upper_half_center.latitude(), padded_screen_center.latitude(), 1e-10);
-    assert_near(upper_half_center.longitude(), padded_screen_center.longitude(), 1e-10);
+    assert_abs_diff_eq!(upper_half_center.latitude(), padded_screen_center.latitude(), epsilon = 1e-10);
+    assert_abs_diff_eq!(upper_half_center.longitude(), padded_screen_center.longitude(), epsilon = 1e-10);
 }
 
 // gtest: Transform.MoveBy
@@ -687,9 +674,9 @@ fn move_by() {
     transform.jump_to(&CameraOptions { center: Some(LatLng::default()), zoom: Some(10.0), ..Default::default() });
 
     let mut true_center = transform.view().center(WrapMode::Wrapped);
-    assert_double_eq(0.0, true_center.latitude());
-    assert_double_eq(0.0, true_center.longitude());
-    assert_double_eq(10.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, true_center.latitude());
+    assert_ulps_eq!(0.0, true_center.longitude());
+    assert_ulps_eq!(10.0, transform.view().zoom());
 
     for x in 0u8..20 {
         let odd = x % 2 != 0;
@@ -709,13 +696,13 @@ fn move_by() {
             .unwrap();
 
         true_center = transform.view().center(WrapMode::Wrapped);
-        assert_near(coordinate.latitude(), true_center.latitude(), 1e-8);
-        assert_near(coordinate.longitude(), true_center.longitude(), 1e-8);
+        assert_abs_diff_eq!(coordinate.latitude(), true_center.latitude(), epsilon = 1e-8);
+        assert_abs_diff_eq!(coordinate.longitude(), true_center.longitude(), epsilon = 1e-8);
     }
 
     // We have ~1.1 precision loss for each coordinate for 20 rounds of moveBy.
-    assert_near(0.0, true_center.latitude(), 1.1);
-    assert_near(0.0, true_center.longitude(), 1.1);
+    assert_abs_diff_eq!(0.0, true_center.latitude(), epsilon = 1.1);
+    assert_abs_diff_eq!(0.0, true_center.longitude(), epsilon = 1.1);
 }
 
 // On a pitched map a large (fling-sized) pan offset must be reduced so it can
@@ -757,60 +744,60 @@ fn antimeridian() {
     // San Francisco
     let coordinate_san_francisco = ll(37.7833, -122.4167);
     let pixel_sf = transform.lat_lng_to_screen_coordinate(&coordinate_san_francisco);
-    assert_cpp_pixel(151.792_494_371_764_32, pixel_sf.x);
-    assert_cpp_pixel(383.767_207_825_276_6, pixel_sf.y);
+    assert_relative_eq!(151.792_494_371_764_32, pixel_sf.x, max_relative = 1e-7);
+    assert_relative_eq!(383.767_207_825_276_6, pixel_sf.y, max_relative = 1e-7);
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -181.0)), ..Default::default() });
 
     let pixel_sf_longest = transform.lat_lng_to_screen_coordinate(&coordinate_san_francisco);
-    assert_cpp_pixel(-357.363_066_164_128_16, pixel_sf_longest.x);
-    assert_double_eq(pixel_sf.y, pixel_sf_longest.y);
+    assert_relative_eq!(-357.363_066_164_128_16, pixel_sf_longest.x, max_relative = 1e-7);
+    assert_ulps_eq!(pixel_sf.y, pixel_sf_longest.y);
     let mut unwrapped_sf = coordinate_san_francisco.wrapped();
     unwrapped_sf.unwrap_for_shortest_path(&transform.view().center(WrapMode::Wrapped));
 
     let pixel_sf_shortest = transform.lat_lng_to_screen_coordinate(&unwrapped_sf);
-    assert_cpp_pixel(666.636_943_852_191_7, pixel_sf_shortest.x);
-    assert_double_eq(pixel_sf.y, pixel_sf_shortest.y);
+    assert_relative_eq!(666.636_943_852_191_7, pixel_sf_shortest.x, max_relative = 1e-7);
+    assert_ulps_eq!(pixel_sf.y, pixel_sf_shortest.y);
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 179.0)), ..Default::default() });
     let pixel_sf_shortest = transform.lat_lng_to_screen_coordinate(&coordinate_san_francisco);
-    assert_double_eq(pixel_sf_longest.x, pixel_sf_shortest.x);
-    assert_double_eq(pixel_sf_longest.y, pixel_sf_shortest.y);
+    assert_ulps_eq!(pixel_sf_longest.x, pixel_sf_shortest.x);
+    assert_ulps_eq!(pixel_sf_longest.y, pixel_sf_shortest.y);
 
     // Waikiri
     let coordinate_waikiri = ll(-16.9310, 179.9787);
     transform.jump_to(&CameraOptions { center: Some(coordinate_waikiri), zoom: Some(10.0), ..Default::default() });
     let pixel_waikiri = transform.lat_lng_to_screen_coordinate(&coordinate_waikiri);
-    assert_cpp_pixel(500.0, pixel_waikiri.x);
-    assert_cpp_pixel(500.0, pixel_waikiri.y);
+    assert_relative_eq!(500.0, pixel_waikiri.x, max_relative = 1e-7);
+    assert_relative_eq!(500.0, pixel_waikiri.y, max_relative = 1e-7);
 
     transform
         .jump_to(&CameraOptions { center: Some(ll(coordinate_waikiri.latitude(), 180.0213)), ..Default::default() });
     let pixel_waikiri_longest = transform.lat_lng_to_screen_coordinate(&coordinate_waikiri);
-    assert_cpp_pixel(524_725.964_381_082_3, pixel_waikiri_longest.x);
-    assert_double_eq(pixel_waikiri.y, pixel_waikiri_longest.y);
+    assert_relative_eq!(524_725.964_381_082_3, pixel_waikiri_longest.x, max_relative = 1e-7);
+    assert_ulps_eq!(pixel_waikiri.y, pixel_waikiri_longest.y);
 
     let mut unwrapped_waikiri = coordinate_waikiri.wrapped();
     unwrapped_waikiri.unwrap_for_shortest_path(&transform.view().center(WrapMode::Wrapped));
     let pixel_waikiri_shortest = transform.lat_lng_to_screen_coordinate(&unwrapped_waikiri);
-    assert_cpp_pixel(437.959_252_726_483_44, pixel_waikiri_shortest.x);
-    assert_double_eq(pixel_waikiri.y, pixel_waikiri_shortest.y);
+    assert_relative_eq!(437.959_252_726_483_44, pixel_waikiri_shortest.x, max_relative = 1e-7);
+    assert_ulps_eq!(pixel_waikiri.y, pixel_waikiri_shortest.y);
 
     let coordinate_from_pixel =
         transform.screen_coordinate_to_lat_lng(&pixel_waikiri_longest, WrapMode::Wrapped).unwrap();
-    assert_near(coordinate_waikiri.latitude(), coordinate_from_pixel.latitude(), 1e-4);
-    assert_near(coordinate_waikiri.longitude(), coordinate_from_pixel.longitude(), 1e-4);
+    assert_abs_diff_eq!(coordinate_waikiri.latitude(), coordinate_from_pixel.latitude(), epsilon = 1e-4);
+    assert_abs_diff_eq!(coordinate_waikiri.longitude(), coordinate_from_pixel.longitude(), epsilon = 1e-4);
 
     transform
         .jump_to(&CameraOptions { center: Some(ll(coordinate_waikiri.latitude(), 180.0213)), ..Default::default() });
     let pixel_waikiri_shortest = transform.lat_lng_to_screen_coordinate(&coordinate_waikiri);
-    assert_double_eq(pixel_waikiri_longest.x, pixel_waikiri_shortest.x);
-    assert_double_eq(pixel_waikiri_longest.y, pixel_waikiri_shortest.y);
+    assert_ulps_eq!(pixel_waikiri_longest.x, pixel_waikiri_shortest.x);
+    assert_ulps_eq!(pixel_waikiri_longest.y, pixel_waikiri_shortest.y);
 
     let coordinate_from_pixel =
         transform.screen_coordinate_to_lat_lng(&pixel_waikiri_shortest, WrapMode::Wrapped).unwrap();
-    assert_near(coordinate_waikiri.latitude(), coordinate_from_pixel.latitude(), 1e-4);
-    assert_near(coordinate_waikiri.longitude(), coordinate_from_pixel.longitude(), 1e-4);
+    assert_abs_diff_eq!(coordinate_waikiri.latitude(), coordinate_from_pixel.latitude(), epsilon = 1e-4);
+    assert_abs_diff_eq!(coordinate_waikiri.longitude(), coordinate_from_pixel.longitude(), epsilon = 1e-4);
 }
 
 // A zoom around a point across the antimeridian leaves the center wrapped, as GL JS's setLocationAtPoint does. Bounds
@@ -848,16 +835,16 @@ fn camera() {
     let lat_lng1 = ll(45.0, 135.0);
     let camera_options1 = CameraOptions { center: Some(lat_lng1), zoom: Some(20.0), ..Default::default() };
     transform.jump_to(&camera_options1);
-    assert_double_eq(lat_lng1.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng1.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(20.0, transform.view().zoom());
+    assert_ulps_eq!(lat_lng1.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng1.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(20.0, transform.view().zoom());
 
     let lat_lng2 = ll(-45.0, -135.0);
     let camera_options2 = CameraOptions { center: Some(lat_lng2), zoom: Some(10.0), ..Default::default() };
     transform.jump_to(&camera_options2);
-    assert_double_eq(lat_lng2.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(lat_lng2.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(10.0, transform.view().zoom());
+    assert_ulps_eq!(lat_lng2.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(lat_lng2.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(10.0, transform.view().zoom());
 
     let mut ease_options = AnimationOptions::new(Duration::from_secs(1));
     let ease_log = EndLog::install(&mut ease_options);
@@ -867,9 +854,9 @@ fn camera() {
             assert!(lat_lng1.longitude() <= transform.view().center(WrapMode::Wrapped).longitude());
         }
         if ease_log.take_finish(transform) {
-            assert_double_eq(lat_lng1.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-            assert_double_eq(lat_lng1.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
-            assert_double_eq(20.0, transform.view().zoom());
+            assert_ulps_eq!(lat_lng1.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+            assert_ulps_eq!(lat_lng1.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+            assert_ulps_eq!(20.0, transform.view().zoom());
         }
     };
 
@@ -896,9 +883,9 @@ fn camera() {
         if fly_log.take_finish(transform) {
             // XXX Fix precision loss in flyTo:
             // https://github.com/mapbox/mapbox-gl-native/issues/4298
-            assert_double_eq(lat_lng2.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-            assert_double_eq(lat_lng2.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
-            assert_near(10.0, transform.view().zoom(), 1e-5);
+            assert_ulps_eq!(lat_lng2.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+            assert_ulps_eq!(lat_lng2.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+            assert_abs_diff_eq!(10.0, transform.view().zoom(), epsilon = 1e-5);
         }
     };
 
@@ -928,8 +915,8 @@ fn camera() {
     transform.update_transitions(Some(start + Duration::from_millis(500)));
     transform.update_transitions(Some(start + Duration::from_millis(750)));
     transform.update_transitions(Some(start + Duration::from_secs(1)));
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).latitude(), 0.0);
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), 0.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 0.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 0.0);
 }
 
 // gtest: Transform.ProjectionMode
@@ -1013,12 +1000,12 @@ fn default_transform() {
 
     let center = sc(f64::from(max) / 2.0, f64::from(max) / 2.0);
     let lat_lng = transform.state().view().screen_coordinate_to_lat_lng(&center, WrapMode::Unwrapped).unwrap();
-    assert_near(lat_lng.latitude(), null_island.latitude(), 1e-8);
-    assert_near(lat_lng.longitude(), null_island.longitude(), 1e-8);
+    assert_abs_diff_eq!(lat_lng.latitude(), null_island.latitude(), epsilon = 1e-8);
+    assert_abs_diff_eq!(lat_lng.longitude(), null_island.longitude(), epsilon = 1e-8);
 
     let point = transform.state().view().lat_lng_to_screen_coordinate(&null_island);
-    assert_double_eq(point.x, center.x);
-    assert_double_eq(point.y, center.y);
+    assert_ulps_eq!(point.x, center.x);
+    assert_ulps_eq!(point.y, center.y);
 
     // Constrain to screen while resizing
     transform.resize(Size::new(1000, 500)).unwrap();
@@ -1038,9 +1025,9 @@ fn default_transform() {
 
     // The resize while constraining to screen should have stopped the transition and updated the state
     assert!(!transform.in_transition());
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 8.22103, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 46.6905, 1e-4);
-    assert_near(transform.state().view().scale(), 38.1529, 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 8.22103, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 46.6905, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.state().view().scale(), 38.1529, epsilon = 1e-4);
 }
 
 // gtest: Transform.LatLngBounds
@@ -1066,8 +1053,16 @@ fn lat_lng_bounds() {
     }
 
     transform.jump_to(&CameraOptions { center: Some(san_francisco), ..Default::default() });
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), san_francisco.latitude(), 1e-8);
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), san_francisco.longitude(), 1e-8);
+    assert_abs_diff_eq!(
+        transform.view().center(WrapMode::Wrapped).latitude(),
+        san_francisco.latitude(),
+        epsilon = 1e-8
+    );
+    assert_abs_diff_eq!(
+        transform.view().center(WrapMode::Wrapped).longitude(),
+        san_francisco.longitude(),
+        epsilon = 1e-8
+    );
 
     // Single location.
     transform.set_lat_lng_bounds(LatLngBounds::singleton(san_francisco)).unwrap();
@@ -1086,12 +1081,12 @@ fn lat_lng_bounds() {
 
     // Try crossing the antimeridian from the left.
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -200.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), -180.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -180.0);
 
     // Try crossing the antimeridian from the right.
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 200.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Unwrapped).longitude(), 180.0);
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), -180.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Unwrapped).longitude(), 180.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -180.0);
 
     //    -1   |   0   |  +1
     // ┌───┬───┰───┬───┰───┬───┐
@@ -1101,7 +1096,11 @@ fn lat_lng_bounds() {
     // └───┴───┸───┴───┸───┴───┘
     transform.set_lat_lng_bounds(LatLngBounds::hull(ll(-90.0, 0.0), ll(90.0, 180.0))).unwrap();
     transform.jump_to(&CameraOptions { center: Some(san_francisco), ..Default::default() });
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), san_francisco.latitude(), 1e-8);
+    assert_abs_diff_eq!(
+        transform.view().center(WrapMode::Wrapped).latitude(),
+        san_francisco.latitude(),
+        epsilon = 1e-8
+    );
     assert_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 0.0);
 
     //    -1   |   0   |  +1
@@ -1128,10 +1127,10 @@ fn lat_lng_bounds() {
     assert_eq!(transform.view().center(WrapMode::Wrapped).longitude(), inside.longitude());
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 140.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), 140.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 140.0);
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 160.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), 160.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 160.0);
 
     // Constrain latitude only.
     transform.jump_to(&CameraOptions { center: Some(ll(-45.0, inside.longitude())), ..Default::default() });
@@ -1145,21 +1144,21 @@ fn lat_lng_bounds() {
     // Crossing the antimeridian, outside bounds.
     transform.jump_to(&CameraOptions { center: Some(inside), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(inside.latitude(), 250.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), -120.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -120.0);
 
     // Constrain to the left edge.
     transform.jump_to(&CameraOptions { center: Some(ll(inside.latitude(), 119.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), 120.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 120.0);
 
     // Simulate swipe to the left.
     let mut ease_options = AnimationOptions::new(Duration::from_secs(1));
     let log = EndLog::install(&mut ease_options);
     let check_swipe = |transform: &Transform, longitude: f64| {
         if transform.in_transition() {
-            assert_near(transform.view().center(WrapMode::Wrapped).longitude(), longitude, 1e-4);
+            assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), longitude, epsilon = 1e-4);
         }
         if log.take_finish(transform) {
-            assert_near(transform.view().center(WrapMode::Wrapped).longitude(), longitude, 1e-4);
+            assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), longitude, epsilon = 1e-4);
         }
     };
     let start = start_clock(&mut transform);
@@ -1178,7 +1177,7 @@ fn lat_lng_bounds() {
 
     // Constrain to the right edge.
     transform.jump_to(&CameraOptions { center: Some(ll(inside.latitude(), 241.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), -120.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -120.0);
 
     // Simulate swipe to the right.
     let start = start_clock(&mut transform);
@@ -1204,14 +1203,14 @@ fn lat_lng_bounds() {
     let inside = ll(-45.0, -150.0);
     transform.set_lat_lng_bounds(LatLngBounds::hull(ll(-90.0, -240.0), ll(0.0, -120.0))).unwrap();
     transform.jump_to(&CameraOptions { center: Some(inside), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).latitude(), inside.latitude());
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).latitude(), inside.latitude());
     assert_eq!(transform.view().center(WrapMode::Wrapped).longitude(), inside.longitude());
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -140.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), -140.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -140.0);
 
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -160.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), -160.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -160.0);
 
     // Constrain latitude only.
     transform.jump_to(&CameraOptions { center: Some(ll(45.0, inside.longitude())), ..Default::default() });
@@ -1220,27 +1219,27 @@ fn lat_lng_bounds() {
 
     // Crossing the antimeridian, within bounds.
     transform.jump_to(&CameraOptions { center: Some(ll(inside.latitude(), -181.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).latitude(), inside.latitude());
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).latitude(), inside.latitude());
     assert_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 179.0);
 
     // Crossing the antimeridian, outside bounds.
     transform.jump_to(&CameraOptions { center: Some(inside), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(inside.latitude(), -250.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), 120.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 120.0);
 
     // Constrain to the left edge.
     transform.jump_to(&CameraOptions { center: Some(ll(inside.latitude(), -119.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), -120.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -120.0);
 
     transform.move_by(&sc(-500.0, 0.0), &AnimationOptions::default()).unwrap();
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), -120.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -120.0);
 
     // Constrain to the right edge.
     transform.jump_to(&CameraOptions { center: Some(ll(inside.latitude(), -241.0)), ..Default::default() });
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), 120.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 120.0);
 
     transform.move_by(&sc(500.0, 0.0), &AnimationOptions::default()).unwrap();
-    assert_double_eq(transform.view().center(WrapMode::Wrapped).longitude(), 120.0);
+    assert_ulps_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 120.0);
 }
 
 // Port-only: the floor screen bounds set is the zoom a request below it
@@ -1257,13 +1256,13 @@ fn min_zoom_for_screen_bounds() {
     for (size, floor) in [(Size::new(500, 500), 2.81378), (Size::new(500, 1000), 3.65750)] {
         transform.resize(size).unwrap();
         let min_zoom = transform.state().min_zoom_for_screen_bounds().unwrap();
-        assert_near(min_zoom, floor, 1e-4);
+        assert_abs_diff_eq!(min_zoom, floor, epsilon = 1e-4);
         for center in [ll(56.0, 11.0), ll(45.0, -5.0)] {
             transform.ease_to(
                 &CameraOptions { center: Some(center), zoom: Some(1.0), ..Default::default() },
                 &AnimationOptions::default(),
             );
-            assert_near(transform.view().zoom(), min_zoom, 1e-9);
+            assert_abs_diff_eq!(transform.view().zoom(), min_zoom, epsilon = 1e-9);
         }
     }
 }
@@ -1282,39 +1281,39 @@ fn constrain_screen_to_bounds() {
         &CameraOptions { center: Some(ll(56.0, 11.0)), zoom: Some(1.0), ..Default::default() },
         &AnimationOptions::default(),
     );
-    assert_near(transform.view().zoom(), 2.81378, 1e-4);
+    assert_abs_diff_eq!(transform.view().zoom(), 2.81378, epsilon = 1e-4);
 
     // Request impossible center left
     transform.ease_to(
         &CameraOptions { center: Some(ll(56.0, -65.0)), zoom: Some(4.0), ..Default::default() },
         &AnimationOptions::default(),
     );
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, epsilon = 1e-4);
 
     // Request impossible center top
     transform.ease_to(
         &CameraOptions { center: Some(ll(80.0, 11.0)), zoom: Some(4.0), ..Default::default() },
         &AnimationOptions::default(),
     );
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 11.0, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 65.88603, 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 11.0, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 65.88603, epsilon = 1e-4);
 
     // Request impossible center right
     transform.ease_to(
         &CameraOptions { center: Some(ll(56.0, 50.0)), zoom: Some(4.0), ..Default::default() },
         &AnimationOptions::default(),
     );
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 29.01367, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 29.01367, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, epsilon = 1e-4);
 
     // Request impossible center bottom
     transform.ease_to(
         &CameraOptions { center: Some(ll(30.0, 11.0)), zoom: Some(4.0), ..Default::default() },
         &AnimationOptions::default(),
     );
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 11.0, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 47.89217, 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 11.0, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 47.89217, epsilon = 1e-4);
 
     // Request impossible center with anchor
     transform.ease_to(
@@ -1326,16 +1325,16 @@ fn constrain_screen_to_bounds() {
         },
         &AnimationOptions::default(),
     );
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, epsilon = 1e-4);
 
     // Request impossible center (anchor)
     transform.ease_to(
         &CameraOptions { anchor: Some(sc(250.0, 250.0)), zoom: Some(4.0), ..Default::default() },
         &AnimationOptions::default(),
     );
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, epsilon = 1e-4);
 
     // Fly to impossible center
     transform.fly_to(
@@ -1343,9 +1342,9 @@ fn constrain_screen_to_bounds() {
         &AnimationOptions::default(),
         false,
     );
-    assert_near(transform.view().zoom(), 4.0, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, 1e-4);
+    assert_abs_diff_eq!(transform.view().zoom(), 4.0, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, epsilon = 1e-4);
 
     // Fly to impossible center and zoom
     transform.fly_to(
@@ -1353,9 +1352,9 @@ fn constrain_screen_to_bounds() {
         &AnimationOptions::default(),
         false,
     );
-    assert_near(transform.view().zoom(), 4.0, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, 1e-4);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, 1e-4);
+    assert_abs_diff_eq!(transform.view().zoom(), 4.0, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 0.98632, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 56.0, epsilon = 1e-4);
 }
 
 // gtest: Transform.InvalidPitch
@@ -1364,22 +1363,22 @@ fn invalid_pitch() {
     let mut transform = new_transform();
     transform.resize(Size::new(1, 1)).unwrap();
 
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(0.0, transform.view().zoom());
-    assert_double_eq(0.0, transform.view().pitch());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(0.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, transform.view().pitch());
 
     transform.jump_to(&CameraOptions { zoom: Some(1.0), pitch: Some(45.0), ..Default::default() });
-    assert_double_eq(1.0, transform.view().zoom());
-    assert_double_eq(deg2rad(45.0), transform.view().pitch());
+    assert_ulps_eq!(1.0, transform.view().zoom());
+    assert_ulps_eq!(deg2rad(45.0), transform.view().pitch());
 
     let invalid = f64::NAN;
 
     transform.jump_to(&CameraOptions { pitch: Some(invalid), ..Default::default() });
-    assert_double_eq(deg2rad(45.0), transform.view().pitch());
+    assert_ulps_eq!(deg2rad(45.0), transform.view().pitch());
 
     transform.jump_to(&CameraOptions { pitch: Some(60.0), ..Default::default() });
-    assert_double_eq(deg2rad(60.0), transform.view().pitch());
+    assert_ulps_eq!(deg2rad(60.0), transform.view().pitch());
 }
 
 // gtest: Transform.PaddingPreservesMinimumPitch
@@ -1404,23 +1403,23 @@ fn padding_preserves_minimum_pitch() {
                 padding: Some(insets(f64::from(size) * 28.0, 392.0, 0.0, 0.0)),
                 ..Default::default()
             });
-            assert_double_eq(deg2rad(min_pitch), transform.view().pitch());
+            assert_ulps_eq!(deg2rad(min_pitch), transform.view().pitch());
 
             transform.jump_to(&CameraOptions {
                 padding: Some(insets(f64::from(size) * 24.0, 392.0, 0.0, 0.0)),
                 ..Default::default()
             });
-            assert_double_eq(deg2rad(min_pitch), transform.view().pitch());
-            assert_double_eq(f64::from(size) * 24.0, transform.state().view().padding().top());
+            assert_ulps_eq!(deg2rad(min_pitch), transform.view().pitch());
+            assert_ulps_eq!(f64::from(size) * 24.0, transform.state().view().padding().top());
 
             transform.resize(Size::new(800, 600)).unwrap();
-            assert_double_eq(deg2rad(min_pitch), transform.view().pitch());
+            assert_ulps_eq!(deg2rad(min_pitch), transform.view().pitch());
             transform.jump_to(&CameraOptions {
                 padding: Some(EdgeInsets::default()),
                 pitch: Some(45.0),
                 ..Default::default()
             });
-            assert_double_eq(deg2rad(45.0), transform.view().pitch());
+            assert_ulps_eq!(deg2rad(45.0), transform.view().pitch());
         }
     }
 }
@@ -1431,49 +1430,49 @@ fn min_max_pitch() {
     let mut transform = new_transform();
     transform.resize(Size::new(1, 1)).unwrap();
 
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(0.0, transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(0.0, transform.view().zoom());
-    assert_double_eq(0.0, transform.view().pitch());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(0.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, transform.view().pitch());
 
     transform.jump_to(&CameraOptions { zoom: Some(1.0), pitch: Some(60.0), ..Default::default() });
-    assert_double_eq(1.0, transform.view().zoom());
-    assert_double_eq(transform.state().limits().max_pitch, transform.view().pitch());
-    assert_double_eq(deg2rad(60.0), transform.view().pitch());
+    assert_ulps_eq!(1.0, transform.view().zoom());
+    assert_ulps_eq!(transform.state().limits().max_pitch, transform.view().pitch());
+    assert_ulps_eq!(deg2rad(60.0), transform.view().pitch());
 
     transform.set_max_pitch(70.0);
     transform.jump_to(&CameraOptions { pitch: Some(70.0), ..Default::default() });
-    assert_double_eq(transform.state().limits().max_pitch, transform.view().pitch());
+    assert_ulps_eq!(transform.state().limits().max_pitch, transform.view().pitch());
 
     transform.set_max_pitch(45.0);
     transform.jump_to(&CameraOptions { pitch: Some(60.0), ..Default::default() });
-    assert_double_eq(transform.state().limits().max_pitch, transform.view().pitch());
-    assert_double_eq(deg2rad(45.0), transform.view().pitch());
+    assert_ulps_eq!(transform.state().limits().max_pitch, transform.view().pitch());
+    assert_ulps_eq!(deg2rad(45.0), transform.view().pitch());
 
     transform.jump_to(&CameraOptions { pitch: Some(0.0), ..Default::default() });
-    assert_double_eq(transform.state().limits().min_pitch, transform.view().pitch());
-    assert_double_eq(0.0, transform.view().pitch());
+    assert_ulps_eq!(transform.state().limits().min_pitch, transform.view().pitch());
+    assert_ulps_eq!(0.0, transform.view().pitch());
 
     transform.set_min_pitch(-10.0);
     transform.jump_to(&CameraOptions { pitch: Some(-10.0), ..Default::default() });
-    assert_double_eq(transform.state().limits().min_pitch, transform.view().pitch());
-    assert_double_eq(0.0, transform.view().pitch());
+    assert_ulps_eq!(transform.state().limits().min_pitch, transform.view().pitch());
+    assert_ulps_eq!(0.0, transform.view().pitch());
 
     transform.set_min_pitch(15.0);
     transform.jump_to(&CameraOptions { pitch: Some(0.0), ..Default::default() });
-    assert_double_eq(transform.state().limits().min_pitch, transform.view().pitch());
-    assert_double_eq(deg2rad(15.0), transform.view().pitch());
+    assert_ulps_eq!(transform.state().limits().min_pitch, transform.view().pitch());
+    assert_ulps_eq!(deg2rad(15.0), transform.view().pitch());
 
     transform.set_min_pitch(45.0);
-    assert_double_eq(deg2rad(45.0), transform.state().limits().min_pitch);
+    assert_ulps_eq!(deg2rad(45.0), transform.state().limits().min_pitch);
     transform.set_max_pitch(45.0);
-    assert_double_eq(deg2rad(45.0), transform.state().limits().max_pitch);
+    assert_ulps_eq!(deg2rad(45.0), transform.state().limits().max_pitch);
 
     transform.set_max_pitch(10.0);
-    assert_double_eq(deg2rad(45.0), transform.state().limits().max_pitch);
+    assert_ulps_eq!(deg2rad(45.0), transform.state().limits().max_pitch);
 
     transform.set_min_pitch(60.0);
-    assert_double_eq(deg2rad(45.0), transform.state().limits().min_pitch);
+    assert_ulps_eq!(deg2rad(45.0), transform.state().limits().min_pitch);
 }
 
 // gtest: Transform.FreeCameraOptionsInvalidSize
@@ -1489,12 +1488,12 @@ fn free_camera_options_invalid_size() {
     let updated_orientation = transform.view().free_camera_options().orientation.unwrap();
     let updated_position = transform.view().free_camera_options().position.unwrap();
 
-    assert_double_eq(0.0, updated_orientation.x);
-    assert_double_eq(0.0, updated_orientation.y);
-    assert_double_eq(0.0, updated_orientation.z);
-    assert_double_eq(1.0, updated_orientation.w);
+    assert_ulps_eq!(0.0, updated_orientation.x);
+    assert_ulps_eq!(0.0, updated_orientation.y);
+    assert_ulps_eq!(0.0, updated_orientation.z);
+    assert_ulps_eq!(1.0, updated_orientation.w);
 
-    assert_vec3_near_1e5(updated_position, dvec3(0.0, 0.0, 0.0));
+    assert_abs_diff_eq!(updated_position, dvec3(0.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
 }
 
 // gtest: Transform.FreeCameraOptionsNanInput
@@ -1513,7 +1512,11 @@ fn free_camera_options_nan_input() {
     options.position = Some(dvec3(0.3, 0.1, 0.2));
     options.orientation = Some(DQuat::from_xyzw(f64::NAN, 0.0, f64::NAN, 0.0));
     transform.set_free_camera_options(&options);
-    assert_vec3_near_1e5(transform.view().free_camera_options().position.unwrap(), dvec3(0.3, 0.1, 0.2));
+    assert_abs_diff_eq!(
+        transform.view().free_camera_options().position.unwrap(),
+        dvec3(0.3, 0.1, 0.2),
+        epsilon = ABS_DOUBLE_ERROR
+    );
     assert_eq!(DQuat::IDENTITY, transform.view().free_camera_options().orientation.unwrap());
 }
 
@@ -1525,12 +1528,12 @@ fn free_camera_options_invalid_z() {
     // Invalid z-value (<= 0.0 || > 1) should be clamped to respect both min&max zoom values
     let mut options = FreeCameraOptions { position: Some(dvec3(0.1, 0.1, 0.0)), ..FreeCameraOptions::default() };
     transform.set_free_camera_options(&options);
-    assert_double_eq(transform.state().limits().max_zoom, transform.state().view().zoom());
+    assert_ulps_eq!(transform.state().limits().max_zoom, transform.state().view().zoom());
     assert!(transform.view().free_camera_options().position.unwrap()[2] > 0.0);
 
     options.position = Some(dvec3(0.5, 0.2, 123.456));
     transform.set_free_camera_options(&options);
-    assert_double_eq(transform.state().min_zoom(), transform.state().view().zoom());
+    assert_ulps_eq!(transform.state().min_zoom(), transform.state().view().zoom());
     assert!(transform.view().free_camera_options().position.unwrap()[2] <= 1.0);
 }
 
@@ -1551,8 +1554,8 @@ fn camera_follows_jumps_below_a_fractional_minimum_zoom() {
         transform.jump_to(&CameraOptions { center: Some(ll(10.0, 20.0)), zoom: Some(0.0), ..Default::default() });
         assert!(transform.state().is_valid());
         let position = transform.view().free_camera_options().position.unwrap();
-        assert_near(200.0 / 360.0, position[0], 1e-12);
-        assert_near(mercator_y, position[1], 1e-12);
+        assert_abs_diff_eq!(200.0 / 360.0, position[0], epsilon = 1e-12);
+        assert_abs_diff_eq!(mercator_y, position[1], epsilon = 1e-12);
     }
 }
 
@@ -1567,16 +1570,24 @@ fn free_camera_options_high_pitch() {
         orientation: Some(DQuat::from_axis_angle(dvec3(1.0, 0.0, 0.0), deg2rad(-90.0))),
     };
     transform.set_free_camera_options(&options);
-    assert_double_eq(deg2rad(90.0), transform.state().view().pitch());
-    assert_double_eq(0.0, transform.state().view().angle());
-    assert_vec3_near_1e5(transform.view().free_camera_options().position.unwrap(), dvec3(0.1, 0.1, 0.1));
+    assert_ulps_eq!(deg2rad(90.0), transform.state().view().pitch());
+    assert_ulps_eq!(0.0, transform.state().view().angle());
+    assert_abs_diff_eq!(
+        transform.view().free_camera_options().position.unwrap(),
+        dvec3(0.1, 0.1, 0.1),
+        epsilon = ABS_DOUBLE_ERROR
+    );
 
     options.position = Some(dvec3(0.1, 0.1, 0.1));
     options.orientation = Some(DQuat::from_axis_angle(dvec3(1.0, 0.0, 0.0), deg2rad(-135.0)));
     transform.set_free_camera_options(&options);
-    assert_double_eq(deg2rad(135.0), transform.state().view().pitch());
-    assert_double_eq(0.0, transform.state().view().angle());
-    assert_vec3_near_1e5(transform.view().free_camera_options().position.unwrap(), dvec3(0.1, 0.1, 0.1));
+    assert_ulps_eq!(deg2rad(135.0), transform.state().view().pitch());
+    assert_ulps_eq!(0.0, transform.state().view().angle());
+    assert_abs_diff_eq!(
+        transform.view().free_camera_options().position.unwrap(),
+        dvec3(0.1, 0.1, 0.1),
+        epsilon = ABS_DOUBLE_ERROR
+    );
 }
 
 // gtest: Transform.FreeCameraOptionsInvalidOrientation
@@ -1596,10 +1607,10 @@ fn free_camera_options_invalid_orientation() {
     options.orientation = Some(DQuat::from_axis_angle(dvec3(0.0, 1.0, 0.0), PI / 2.0));
     transform.set_free_camera_options(&options);
     for i in 0..4 {
-        assert_near(
+        assert_abs_diff_eq!(
             euler(PI / 2.0, PI / 2.0, PI / 2.0).to_array()[i],
             transform.view().free_camera_options().orientation.unwrap().to_array()[i],
-            1.0e-12,
+            epsilon = 1.0e-12
         );
     }
 
@@ -1607,10 +1618,10 @@ fn free_camera_options_invalid_orientation() {
     options.orientation = Some(DQuat::from_axis_angle(dvec3(1.0, 0.0, 0.0), PI / 2.0 + PI / 4.0));
     transform.set_free_camera_options(&options);
     for i in 0..4 {
-        assert_near(
+        assert_abs_diff_eq!(
             options.orientation.unwrap().to_array()[i],
             transform.view().free_camera_options().orientation.unwrap().to_array()[i],
-            1.0e-12,
+            epsilon = 1.0e-12
         );
     }
 }
@@ -1622,32 +1633,32 @@ fn free_camera_options_set_orientation() {
     transform.resize(Size::new(100, 100)).unwrap();
     let mut options = FreeCameraOptions { orientation: Some(DQuat::IDENTITY), ..FreeCameraOptions::default() };
     transform.set_free_camera_options(&options);
-    assert_double_eq(0.0, transform.state().view().angle());
-    assert_double_eq(0.0, transform.state().view().pitch());
-    assert_double_eq(0.0, transform.state().view().x());
-    assert_double_eq(0.0, transform.state().view().y());
+    assert_ulps_eq!(0.0, transform.state().view().angle());
+    assert_ulps_eq!(0.0, transform.state().view().pitch());
+    assert_ulps_eq!(0.0, transform.state().view().x());
+    assert_ulps_eq!(0.0, transform.state().view().y());
 
     options.orientation = Some(DQuat::from_axis_angle(dvec3(1.0, 0.0, 0.0), deg2rad(-60.0)));
     transform.set_free_camera_options(&options);
-    assert_double_eq(0.0, transform.state().view().angle());
-    assert_double_eq(deg2rad(60.0), transform.state().view().pitch());
-    assert_double_eq(0.0, transform.state().view().x());
-    assert_double_eq(206.0, transform.state().view().y());
+    assert_ulps_eq!(0.0, transform.state().view().angle());
+    assert_ulps_eq!(deg2rad(60.0), transform.state().view().pitch());
+    assert_ulps_eq!(0.0, transform.state().view().x());
+    assert_ulps_eq!(206.0, transform.state().view().y());
 
     options.orientation = Some(DQuat::from_axis_angle(dvec3(0.0, 0.0, 1.0), deg2rad(56.0)));
     transform.set_free_camera_options(&options);
-    assert_double_eq(deg2rad(-56.0), transform.state().view().angle());
-    assert_double_eq(0.0, transform.state().view().pitch());
-    assert_double_eq(0.0, transform.state().view().roll());
-    assert_double_eq(0.0, transform.state().view().x());
-    assert_near(152.192_378, transform.state().view().y(), 1e-6);
+    assert_ulps_eq!(deg2rad(-56.0), transform.state().view().angle());
+    assert_ulps_eq!(0.0, transform.state().view().pitch());
+    assert_ulps_eq!(0.0, transform.state().view().roll());
+    assert_ulps_eq!(0.0, transform.state().view().x());
+    assert_abs_diff_eq!(152.192_378, transform.state().view().y(), epsilon = 1e-6);
 
     options.orientation = Some(euler(0.0, 0.0, deg2rad(-179.0)) * (euler(deg2rad(-30.0), 0.0, 0.0)));
     transform.set_free_camera_options(&options);
-    assert_double_eq(deg2rad(179.0), transform.state().view().angle());
-    assert_double_eq(deg2rad(30.0), transform.state().view().pitch());
-    assert_near(1.308_930, transform.state().view().x(), 1e-6);
-    assert_near(56.813_889, transform.state().view().y(), 1e-6);
+    assert_ulps_eq!(deg2rad(179.0), transform.state().view().angle());
+    assert_ulps_eq!(deg2rad(30.0), transform.state().view().pitch());
+    assert_abs_diff_eq!(1.308_930, transform.state().view().x(), epsilon = 1e-6);
+    assert_abs_diff_eq!(56.813_889, transform.state().view().y(), epsilon = 1e-6);
 
     options.orientation = Some(
         DQuat::from_axis_angle(dvec3(0.0, 0.0, 1.0), deg2rad(-33.0))
@@ -1655,9 +1666,9 @@ fn free_camera_options_set_orientation() {
             * (DQuat::from_axis_angle(dvec3(0.0, 0.0, 1.0), deg2rad(11.0))),
     );
     transform.set_free_camera_options(&options);
-    assert_double_eq(deg2rad(33.0), transform.state().view().angle());
-    assert_double_eq(deg2rad(22.0), transform.state().view().pitch());
-    assert_float_eq(deg2rad(11.0), transform.state().view().roll());
+    assert_ulps_eq!(deg2rad(33.0), transform.state().view().angle());
+    assert_ulps_eq!(deg2rad(22.0), transform.state().view().pitch());
+    assert_ulps_eq!(deg2rad(11.0), transform.state().view().roll());
 }
 
 // gtest: Transform.FreeCameraOptionsClampToBounds
@@ -1676,19 +1687,20 @@ fn free_camera_options_clamp_to_bounds() {
     transform.set_free_camera_options(&options);
 
     // Map center should be clamped to width/2 pixels away from map borders
-    assert_double_eq(206.0, transform.state().view().x());
-    assert_double_eq(206.0, transform.state().view().y());
-    assert_double_eq(0.0, transform.state().view().angle());
-    assert_double_eq(deg2rad(45.0), transform.state().view().pitch());
+    assert_ulps_eq!(206.0, transform.state().view().x());
+    assert_ulps_eq!(206.0, transform.state().view().y());
+    assert_ulps_eq!(0.0, transform.state().view().angle());
+    assert_ulps_eq!(deg2rad(45.0), transform.state().view().pitch());
 
     let (right, up, forward) = rotated_frame(transform.view().free_camera_options().orientation.unwrap());
-    assert_vec3_near_1e5(
+    assert_abs_diff_eq!(
         transform.view().free_camera_options().position.unwrap(),
         dvec3(0.097_656_2, 0.304_816, 0.20716),
+        epsilon = ABS_DOUBLE_ERROR
     );
-    assert_vec3_near_1e5(right, dvec3(1.0, 0.0, 0.0));
-    assert_vec3_near_1e5(up, dvec3(0.0, -0.707_107, 0.707_107));
-    assert_vec3_near_1e5(forward, dvec3(0.0, -0.707_107, -0.707_107));
+    assert_abs_diff_eq!(right, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, -0.707_107, 0.707_107), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, -0.707_107, -0.707_107), epsilon = ABS_DOUBLE_ERROR);
 }
 
 // gtest: Transform.FreeCameraOptionsInvalidState
@@ -1697,13 +1709,13 @@ fn free_camera_options_invalid_state() {
     let transform = new_transform();
 
     // Invalid size
-    assert_double_eq(0.0, transform.state().view().x());
-    assert_double_eq(0.0, transform.state().view().y());
-    assert_double_eq(0.0, transform.state().view().angle());
-    assert_double_eq(0.0, transform.state().view().pitch());
+    assert_ulps_eq!(0.0, transform.state().view().x());
+    assert_ulps_eq!(0.0, transform.state().view().y());
+    assert_ulps_eq!(0.0, transform.state().view().angle());
+    assert_ulps_eq!(0.0, transform.state().view().pitch());
 
     let options = transform.view().free_camera_options();
-    assert_vec3_near_1e5(options.position.unwrap(), dvec3(0.0, 0.0, 0.0));
+    assert_abs_diff_eq!(options.position.unwrap(), dvec3(0.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
 }
 
 // gtest: Transform.FreeCameraOptionsStateSynchronization
@@ -1714,15 +1726,20 @@ fn free_camera_options_state_synchronization() {
 
     transform.jump_to(&CameraOptions { pitch: Some(0.0), bearing: Some(0.0), ..Default::default() });
     let (right, up, forward) = rotated_frame(transform.view().free_camera_options().orientation.unwrap());
-    assert_vec3_near_1e5(transform.view().free_camera_options().position.unwrap(), dvec3(0.5, 0.5, 0.292_968_75));
-    assert_vec3_near_1e5(right, dvec3(1.0, 0.0, 0.0));
-    assert_vec3_near_1e5(up, dvec3(0.0, -1.0, 0.0));
-    assert_vec3_near_1e5(forward, dvec3(0.0, 0.0, -1.0));
+    assert_abs_diff_eq!(
+        transform.view().free_camera_options().position.unwrap(),
+        dvec3(0.5, 0.5, 0.292_968_75),
+        epsilon = ABS_DOUBLE_ERROR
+    );
+    assert_abs_diff_eq!(right, dvec3(1.0, 0.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(up, dvec3(0.0, -1.0, 0.0), epsilon = ABS_DOUBLE_ERROR);
+    assert_abs_diff_eq!(forward, dvec3(0.0, 0.0, -1.0), epsilon = ABS_DOUBLE_ERROR);
 
     transform.jump_to(&CameraOptions { center: Some(ll(60.1699, 24.9384)), ..Default::default() });
-    assert_vec3_near_1e5(
+    assert_abs_diff_eq!(
         transform.view().free_camera_options().position.unwrap(),
         dvec3(0.569_273, 0.289_453, 0.292_969),
+        epsilon = ABS_DOUBLE_ERROR
     );
 
     transform.jump_to(&CameraOptions {
@@ -1731,9 +1748,10 @@ fn free_camera_options_state_synchronization() {
         center: Some(ll(-20.0, 20.0)),
         ..Default::default()
     });
-    assert_vec3_near_1e5(
+    assert_abs_diff_eq!(
         transform.view().free_camera_options().position.unwrap(),
         dvec3(0.457_922, 0.57926, 0.275_301),
+        epsilon = ABS_DOUBLE_ERROR
     );
 }
 
@@ -1841,19 +1859,19 @@ fn projection_data_mercator_fields() {
 fn globe_projection_definition() {
     let mut transform = new_transform();
     assert!(!transform.state().view().is_globe());
-    assert_double_eq(0.0, transform.state().view().projection_transition());
+    assert_ulps_eq!(0.0, transform.state().view().projection_transition());
     transform.set_projection_definition(&ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5));
     assert!(transform.state().view().is_globe());
-    assert_double_eq(0.5, transform.state().view().projection_transition());
+    assert_ulps_eq!(0.5, transform.state().view().projection_transition());
     // The transition is how far the globe has gone, whichever way the
     // definition reads.
     transform.set_projection_definition(&ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.25));
-    assert_double_eq(0.75, transform.state().view().projection_transition());
+    assert_ulps_eq!(0.75, transform.state().view().projection_transition());
     transform.set_projection_definition(&ProjectionDefinition::between_names("mercator", "vertical-perspective", 0.25));
-    assert_double_eq(0.25, transform.state().view().projection_transition());
+    assert_ulps_eq!(0.25, transform.state().view().projection_transition());
     transform.set_projection_definition(&ProjectionDefinition::from_name("mercator"));
     assert!(!transform.state().view().is_globe());
-    assert_double_eq(0.0, transform.state().view().projection_transition());
+    assert_ulps_eq!(0.0, transform.state().view().projection_transition());
 }
 
 // A transition past either end, from a literal or an overshooting curve,
@@ -1864,19 +1882,19 @@ fn globe_projection_transition_past_either_end() {
     let mut transform = new_transform();
     transform.resize(Size::new(512, 512)).unwrap();
     transform.set_projection_definition(&ProjectionDefinition::between_names("mercator", "vertical-perspective", 1.5));
-    assert_double_eq(1.0, transform.state().view().projection_transition());
+    assert_ulps_eq!(1.0, transform.state().view().projection_transition());
     transform.jump_to(&CameraOptions { zoom: Some(1.0), ..Default::default() });
     for step in 1..=3 {
         transform
             .jump_to(&CameraOptions { center: Some(ll(0.0, 40.0 + 120.0 * f64::from(step))), ..Default::default() });
     }
-    assert_near(400.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+    assert_abs_diff_eq!(400.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
     // Past Mercator the globe leaves as it does at 0, so the center wraps back
     // into Mercator's world.
     transform.set_projection_definition(&ProjectionDefinition::between_names("vertical-perspective", "mercator", 1.5));
     assert!(!transform.state().view().is_globe());
-    assert_double_eq(0.0, transform.state().view().projection_transition());
-    assert_near(40.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+    assert_ulps_eq!(0.0, transform.state().view().projection_transition());
+    assert_abs_diff_eq!(40.0, transform.state().view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
 }
 
 // An animation that crosses into the globe ends where a jump to its camera
@@ -1919,7 +1937,7 @@ fn animation_into_the_globe_takes_the_globes_minimum_zoom() {
                     transform.set_projection_definition(&definition);
                 }
                 assert!(transform.state().view().is_globe());
-                assert_near(zoom, transform.view().zoom(), 1e-9);
+                assert_abs_diff_eq!(zoom, transform.view().zoom(), epsilon = 1e-9);
             }
         }
     }
@@ -1928,22 +1946,24 @@ fn animation_into_the_globe_takes_the_globes_minimum_zoom() {
 // gtest: VerticalPerspectiveProjection.TileCoordinatesToSphere
 #[test]
 fn tile_coordinates_to_sphere() {
-    let near = |a: &DVec3, b: &DVec3| a.abs_diff_eq(*b, 1e-9);
     let world = UnwrappedTileID::new(0, 0, 0);
     let half = f64::from(EXTENT) / 2.0;
     // (0°, 0°) is the +Z axis; the equator runs through ±X; latitude is Y.
-    assert!(near(
-        &DVec3::Z,
-        &VerticalPerspectiveProjection::tile_coordinates_to_sphere(&Point::new(half, half), &world)
-    ));
-    assert!(near(
-        &DVec3::X,
-        &VerticalPerspectiveProjection::tile_coordinates_to_sphere(&Point::new(half * 1.5, half), &world)
-    ));
-    assert!(near(
-        &DVec3::NEG_X,
-        &VerticalPerspectiveProjection::tile_coordinates_to_sphere(&Point::new(half * 0.5, half), &world)
-    ));
+    assert_abs_diff_eq!(
+        DVec3::Z,
+        VerticalPerspectiveProjection::tile_coordinates_to_sphere(&Point::new(half, half), &world),
+        epsilon = 1e-9
+    );
+    assert_abs_diff_eq!(
+        DVec3::X,
+        VerticalPerspectiveProjection::tile_coordinates_to_sphere(&Point::new(half * 1.5, half), &world),
+        epsilon = 1e-9
+    );
+    assert_abs_diff_eq!(
+        DVec3::NEG_X,
+        VerticalPerspectiveProjection::tile_coordinates_to_sphere(&Point::new(half * 0.5, half), &world),
+        epsilon = 1e-9
+    );
     let north = VerticalPerspectiveProjection::tile_coordinates_to_sphere(&Point::new(half, 0.0), &world);
     assert!(north[1] > 0.99);
     let south = VerticalPerspectiveProjection::tile_coordinates_to_sphere(&Point::new(half, f64::from(EXTENT)), &world);
@@ -2013,8 +2033,8 @@ fn center_projects_to_screen_center() {
     let center = VerticalPerspectiveProjection::surface_vector(&state.view().center(WrapMode::Unwrapped));
     let surface = center.extend(1.0);
     let clip = m * surface;
-    assert_near(0.0, clip[0] / clip[3], 1e-6);
-    assert_near(0.0, clip[1] / clip[3], 1e-6);
+    assert_abs_diff_eq!(0.0, clip[0] / clip[3], epsilon = 1e-6);
+    assert_abs_diff_eq!(0.0, clip[1] / clip[3], epsilon = 1e-6);
 
     let plane = VerticalPerspectiveProjection::clipping_plane(state.view(), radius);
     assert!(plane.dot(surface) > 0.0);
@@ -2037,21 +2057,21 @@ fn cached_view_state_follows_the_camera() {
         let actual = state.view().globe_view_projection_matrix().to_cols_array();
         for (i, &value) in expected.to_cols_array().iter().enumerate() {
             let _trace = ScopedTrace(format!("element {i}"));
-            assert_double_eq(value, actual[i]);
+            assert_ulps_eq!(value, actual[i]);
         }
         for (i, &value) in plane.to_array().iter().enumerate() {
             let _trace = ScopedTrace(format!("plane {i}"));
-            assert_double_eq(value, state.view().globe_clipping_plane()[i]);
+            assert_ulps_eq!(value, state.view().globe_clipping_plane()[i]);
         }
         for (i, &value) in camera.to_array().iter().enumerate() {
             let _trace = ScopedTrace(format!("camera {i}"));
-            assert_double_eq(value, state.view().globe_camera_position()[i]);
+            assert_ulps_eq!(value, state.view().globe_camera_position()[i]);
         }
         let round_trip =
             state.view().globe_view_projection_matrix() * state.view().inverse_globe_view_projection_matrix();
         for (i, value) in round_trip.to_cols_array().iter().enumerate() {
             let _trace = ScopedTrace(format!("inverse element {i}"));
-            assert_near(if i % 5 == 0 { 1.0 } else { 0.0 }, *value, 1e-9);
+            assert_abs_diff_eq!(if i % 5 == 0 { 1.0 } else { 0.0 }, *value, epsilon = 1e-9);
         }
     };
     check(transform.state());
@@ -2075,12 +2095,12 @@ fn unproject_round_trip() {
     for point in [sc(400.0, 300.0), sc(300.0, 200.0), sc(500.0, 420.0)] {
         let lat_lng = transform.screen_coordinate_to_lat_lng(&point, WrapMode::Wrapped).unwrap();
         let back = transform.lat_lng_to_screen_coordinate(&lat_lng);
-        assert_near(point.x, back.x, 1e-6);
-        assert_near(point.y, back.y, 1e-6);
+        assert_abs_diff_eq!(point.x, back.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(point.y, back.y, epsilon = 1e-6);
     }
     let center = transform.screen_coordinate_to_lat_lng(&sc(400.0, 300.0), WrapMode::Wrapped).unwrap();
-    assert_near(20.0, center.latitude(), 1e-9);
-    assert_near(-40.0, center.longitude(), 1e-9);
+    assert_abs_diff_eq!(20.0, center.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(-40.0, center.longitude(), epsilon = 1e-9);
 }
 
 // gtest: GlobeTransform.OffGlobePixelsSnapToTheHorizon
@@ -2099,7 +2119,7 @@ fn off_globe_pixels_snap_to_the_horizon() {
     let camera = transform.state().view().globe_camera_position();
     let horizon = (1.0 / hypot3(camera[0], camera[1], camera[2])).acos();
     let angle = (deg2rad(corner.latitude()).cos() * deg2rad(corner.longitude()).cos()).acos();
-    assert_near(horizon, angle, 1e-6);
+    assert_abs_diff_eq!(horizon, angle, epsilon = 1e-6);
 }
 
 // gtest: GlobeTransform.MoveByPutsTheDraggedPointAtTheCenter
@@ -2114,13 +2134,17 @@ fn move_by_puts_the_dragged_point_at_the_center() {
         let zoom_before = transform.view().zoom();
         let latitude_before = transform.view().center(WrapMode::Wrapped).latitude();
         transform.move_by(&offset, &AnimationOptions::default()).unwrap();
-        assert_near(expected.latitude(), transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-        assert_near(expected.longitude(), transform.view().center(WrapMode::Wrapped).longitude(), 1e-6);
+        assert_abs_diff_eq!(expected.latitude(), transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
+        assert_abs_diff_eq!(
+            expected.longitude(),
+            transform.view().center(WrapMode::Wrapped).longitude(),
+            epsilon = 1e-6
+        );
         // The planet keeps its apparent size: zoom follows the latitude.
-        assert_near(
+        assert_abs_diff_eq!(
             zoom_before + VerticalPerspectiveProjection::zoom_adjustment(latitude_before, expected.latitude()),
             transform.view().zoom(),
-            1e-6,
+            epsilon = 1e-6
         );
     }
 }
@@ -2135,8 +2159,8 @@ fn anchored_zoom_keeps_the_anchor_in_place() {
     transform.jump_to(&CameraOptions { zoom: Some(4.5), anchor: Some(anchor), ..Default::default() });
     assert_ne!(30.0, transform.view().center(WrapMode::Wrapped).latitude());
     let after = transform.lat_lng_to_screen_coordinate(&anchor_lat_lng);
-    assert_near(anchor.x, after.x, 0.5);
-    assert_near(anchor.y, after.y, 0.5);
+    assert_abs_diff_eq!(anchor.x, after.x, epsilon = 0.5);
+    assert_abs_diff_eq!(anchor.y, after.y, epsilon = 0.5);
 }
 
 // gtest: GlobeTransform.ZoomingOutAroundAnAnchorNearTheHorizonStaysContinuous
@@ -2188,7 +2212,7 @@ fn animated_zoom_around_a_point_near_the_limb_moves_like_a_jump() {
     for frame in 1..=10 {
         run_to(&mut animated, start, f64::from(frame) / 10.0);
     }
-    assert_near(2.0, animated.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(2.0, animated.view().zoom(), epsilon = 1e-9);
     let animated_move = animated.view().center(WrapMode::Wrapped).longitude();
     assert!(animated_move > 0.75 * jump_move, "{animated_move} {jump_move}");
     assert!(animated_move < 1.25 * jump_move, "{animated_move} {jump_move}");
@@ -2220,17 +2244,17 @@ fn animations_around_an_anchor_end_like_a_jump() {
         for frame in 1..=10 {
             run_to(&mut animated, start, f64::from(frame) / 10.0);
         }
-        assert_near(
+        assert_abs_diff_eq!(
             jumped.view().center(WrapMode::Wrapped).latitude(),
             animated.view().center(WrapMode::Wrapped).latitude(),
-            1e-6,
+            epsilon = 1e-6
         );
-        assert_near(
+        assert_abs_diff_eq!(
             jumped.view().center(WrapMode::Wrapped).longitude(),
             animated.view().center(WrapMode::Wrapped).longitude(),
-            1e-6,
+            epsilon = 1e-6
         );
-        assert_near(jumped.view().zoom(), animated.view().zoom(), 1e-6);
+        assert_abs_diff_eq!(jumped.view().zoom(), animated.view().zoom(), epsilon = 1e-6);
     }
 }
 
@@ -2241,15 +2265,23 @@ fn poles_are_reachable_and_zoom_follows_latitude() {
     set_up_globe(&mut transform, &ll(0.0, 0.0), 0.0, 0.0, 0.0);
     let radius_at_equator = globe_radius(transform.state());
     transform.jump_to(&CameraOptions { center: Some(ll(80.0, 0.0)), ..Default::default() });
-    assert_near(80.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
+    assert_abs_diff_eq!(80.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
     // Moving the center towards the pole lowers the zoom by log2(cos 80),
     // below the map's minimum zoom of 0, so the planet keeps its size on
     // screen.
-    assert_near(VerticalPerspectiveProjection::zoom_adjustment(0.0, 80.0), transform.view().zoom(), 1e-9);
-    assert_near(radius_at_equator, globe_radius(transform.state()), 1e-6);
+    assert_abs_diff_eq!(
+        VerticalPerspectiveProjection::zoom_adjustment(0.0, 80.0),
+        transform.view().zoom(),
+        epsilon = 1e-9
+    );
+    assert_abs_diff_eq!(radius_at_equator, globe_radius(transform.state()), epsilon = 1e-6);
     transform.jump_to(&CameraOptions { center: Some(ll(80.0, 0.0)), zoom: Some(3.0), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), ..Default::default() });
-    assert_near(3.0 + VerticalPerspectiveProjection::zoom_adjustment(80.0, 0.0), transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(
+        3.0 + VerticalPerspectiveProjection::zoom_adjustment(80.0, 0.0),
+        transform.view().zoom(),
+        epsilon = 1e-9
+    );
 
     // Past the Mercator range the center goes as far toward the pole as the
     // zoom it lands on allows, and the zoom follows the edge of the range:
@@ -2258,12 +2290,12 @@ fn poles_are_reachable_and_zoom_follows_latitude() {
     // 89.50632407943635.
     let radius_before = globe_radius(transform.state());
     transform.jump_to(&CameraOptions { center: Some(ll(89.0, 0.0)), ..Default::default() });
-    assert_near(89.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(1.990_708_980_535_593_3, transform.view().zoom(), 1e-6);
-    assert_near(radius_before, globe_radius(transform.state()), 1e-6);
+    assert_abs_diff_eq!(89.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(1.990_708_980_535_593_3, transform.view().zoom(), epsilon = 1e-6);
+    assert_abs_diff_eq!(radius_before, globe_radius(transform.state()), epsilon = 1e-6);
     transform.move_by(&sc(0.0, 300.0), &AnimationOptions::default()).unwrap();
-    assert_near(89.506_324_079_436_35, transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-    assert_near(radius_before, globe_radius(transform.state()), 1e-6);
+    assert_abs_diff_eq!(89.506_324_079_436_35, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(radius_before, globe_radius(transform.state()), epsilon = 1e-6);
 }
 
 // gtest: GlobeTransform.BoundsKeepTheCenterInside
@@ -2278,8 +2310,8 @@ fn bounds_keep_the_center_inside() {
         set_up_globe(&mut transform, &ll(56.0, 11.0), 4.0, 0.0, 0.0);
         transform.set_constrain_mode(mode);
         transform.set_lat_lng_bounds(bounds).unwrap();
-        assert_near(56.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-        assert_near(11.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
+        assert_abs_diff_eq!(56.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+        assert_abs_diff_eq!(11.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
         for outside in [ll(56.0, -65.0), ll(80.0, 11.0), ll(56.0, 50.0), ll(30.0, 11.0)] {
             transform.jump_to(&CameraOptions { center: Some(outside), zoom: Some(4.0), ..Default::default() });
             let center = transform.view().center(WrapMode::Wrapped);
@@ -2287,8 +2319,8 @@ fn bounds_keep_the_center_inside() {
         }
         // A center the whole screen fits around stays where it was asked for.
         transform.jump_to(&CameraOptions { center: Some(ll(55.0, 15.0)), zoom: Some(4.0), ..Default::default() });
-        assert_near(55.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-        assert_near(15.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
+        assert_abs_diff_eq!(55.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+        assert_abs_diff_eq!(15.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
         if mode == ConstrainMode::Screen {
             // The screen has to fit inside the bounds, so zooming out is
             // stopped short.
@@ -2304,27 +2336,27 @@ fn bounds_keep_the_center_inside() {
 fn min_zoom_follows_latitude() {
     let mut transform = new_transform();
     set_up_globe(&mut transform, &ll(0.0, 0.0), 2.0, 0.0, 0.0);
-    assert_double_eq(0.0, transform.state().min_zoom());
-    assert_double_eq(0.0, transform.state().min_zoom_at_latitude(0.0));
-    assert_near(-1.0, transform.state().min_zoom_at_latitude(60.0), 1e-12);
-    assert_near(deg2rad(80.0).cos().log2(), transform.state().min_zoom_at_latitude(80.0), 1e-12);
+    assert_ulps_eq!(0.0, transform.state().min_zoom());
+    assert_ulps_eq!(0.0, transform.state().min_zoom_at_latitude(0.0));
+    assert_abs_diff_eq!(-1.0, transform.state().min_zoom_at_latitude(60.0), epsilon = 1e-12);
+    assert_abs_diff_eq!(deg2rad(80.0).cos().log2(), transform.state().min_zoom_at_latitude(80.0), epsilon = 1e-12);
 
     // Zoom requests clamp to the floor at the requested center, not at the
     // equator's.
     transform.jump_to(&CameraOptions { center: Some(ll(80.0, 0.0)), zoom: Some(-5.0), ..Default::default() });
-    assert_near(transform.state().min_zoom_at_latitude(80.0), transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(transform.state().min_zoom_at_latitude(80.0), transform.view().zoom(), epsilon = 1e-9);
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(-1.0), ..Default::default() });
-    assert_double_eq(0.0, transform.view().zoom());
+    assert_ulps_eq!(0.0, transform.view().zoom());
     assert_eq!(0, transform.state().view().integer_zoom());
 
     // Integer zoom never wraps below zero.
     transform.jump_to(&CameraOptions { center: Some(ll(80.0, 0.0)), zoom: Some(-2.0), ..Default::default() });
-    assert_near(-2.0, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(-2.0, transform.view().zoom(), epsilon = 1e-9);
     assert_eq!(0, transform.state().view().integer_zoom());
 
     // Mercator keeps the plain minimum.
     transform.set_projection_definition(&ProjectionDefinition::from_name("mercator"));
-    assert_double_eq(transform.state().min_zoom(), transform.state().min_zoom_at_latitude(80.0));
+    assert_ulps_eq!(transform.state().min_zoom(), transform.state().min_zoom_at_latitude(80.0));
     transform.jump_to(&CameraOptions { center: Some(ll(80.0, 0.0)), zoom: Some(-2.0), ..Default::default() });
     assert!(transform.view().zoom() >= 0.0);
 }
@@ -2336,20 +2368,20 @@ fn camera_follows_the_globe_below_the_minimum_scale() {
     set_up_globe(&mut transform, &ll(80.0, 0.0), 8.0, 0.0, 0.0);
     transform.set_min_zoom(6.0);
     transform.jump_to(&CameraOptions { center: Some(ll(80.0, 90.0)), zoom: Some(0.0), ..Default::default() });
-    assert_near(transform.state().min_zoom_at_latitude(80.0), transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(transform.state().min_zoom_at_latitude(80.0), transform.view().zoom(), epsilon = 1e-9);
     assert!(transform.view().zoom() < 6.0);
     assert!(transform.state().is_valid());
     let position = transform.view().free_camera_options().position.unwrap();
-    assert_near(0.75, position[0], 1e-12);
-    assert_near(0.5 - (PI / 4.0 + deg2rad(80.0) / 2.0).tan().ln() / (2.0 * PI), position[1], 1e-12);
+    assert_abs_diff_eq!(0.75, position[0], epsilon = 1e-12);
+    assert_abs_diff_eq!(0.5 - (PI / 4.0 + deg2rad(80.0) / 2.0).tan().ln() / (2.0 * PI), position[1], epsilon = 1e-12);
 }
 
 // gtest: GlobeTransform.ZoomAdjustment
 #[test]
 fn zoom_adjustment() {
-    assert_double_eq(0.0, VerticalPerspectiveProjection::zoom_adjustment(20.0, 20.0));
-    assert_near(-1.0, VerticalPerspectiveProjection::zoom_adjustment(0.0, 60.0), 1e-12);
-    assert_near(1.0, VerticalPerspectiveProjection::zoom_adjustment(60.0, 0.0), 1e-12);
+    assert_ulps_eq!(0.0, VerticalPerspectiveProjection::zoom_adjustment(20.0, 20.0));
+    assert_abs_diff_eq!(-1.0, VerticalPerspectiveProjection::zoom_adjustment(0.0, 60.0), epsilon = 1e-12);
+    assert_abs_diff_eq!(1.0, VerticalPerspectiveProjection::zoom_adjustment(60.0, 0.0), epsilon = 1e-12);
     // Past the Mercator range the globe keeps its size at the edge of the
     // range.
     assert_eq!(0.0, VerticalPerspectiveProjection::zoom_adjustment(LATITUDE_MAX, 90.0));
@@ -2368,8 +2400,8 @@ fn ease_adjusts_the_zoom_to_the_new_latitude() {
     transform.ease_to(&CameraOptions { center: Some(ll(40.0, 0.0)), ..Default::default() }, &linear_second());
     run_to(&mut transform, start, 1.0);
     assert!(!transform.in_transition());
-    assert_near(40.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(0.615_499_999_622_363_8, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(40.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(0.615_499_999_622_363_8, transform.view().zoom(), epsilon = 1e-9);
 }
 
 // gtest: GlobeTransform.FlyAdjustsTheZoomToTheNewLatitude
@@ -2380,12 +2412,12 @@ fn fly_adjusts_the_zoom_to_the_new_latitude() {
     let start = start_clock(&mut transform);
     transform.fly_to(&CameraOptions { center: Some(ll(40.0, 0.0)), ..Default::default() }, &linear_second(), false);
     run_to(&mut transform, start, 0.5);
-    assert_near(20.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(0.874_931_581_462_772_6, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(20.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(0.874_931_581_462_772_6, transform.view().zoom(), epsilon = 1e-9);
     run_to(&mut transform, start, 1.0);
     assert!(!transform.in_transition());
-    assert_near(40.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(0.615_499_999_622_363_8, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(40.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(0.615_499_999_622_363_8, transform.view().zoom(), epsilon = 1e-9);
 }
 
 // gtest: GlobeTransform.EaseKeepsThePlanetSizeAcrossLatitudes
@@ -2397,14 +2429,14 @@ fn ease_keeps_the_planet_size_across_latitudes() {
     let start = start_clock(&mut transform);
     transform.ease_to(&CameraOptions { center: Some(ll(60.0, 0.0)), ..Default::default() }, &linear_second());
     run_to(&mut transform, start, 0.5);
-    assert_near(30.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(0.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-    assert_near(2.792_481_250_360_578, transform.view().zoom(), 1e-9);
-    assert_near(radius, globe_radius(transform.state()), 1e-6);
+    assert_abs_diff_eq!(30.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(0.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(2.792_481_250_360_578, transform.view().zoom(), epsilon = 1e-9);
+    assert_abs_diff_eq!(radius, globe_radius(transform.state()), epsilon = 1e-6);
     run_to(&mut transform, start, 1.0);
-    assert_near(60.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(2.0, transform.view().zoom(), 1e-9);
-    assert_near(radius, globe_radius(transform.state()), 1e-6);
+    assert_abs_diff_eq!(60.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(2.0, transform.view().zoom(), epsilon = 1e-9);
+    assert_abs_diff_eq!(radius, globe_radius(transform.state()), epsilon = 1e-6);
 }
 
 // gtest: GlobeTransform.EaseFollowsTheLongitudeSpeedCurve
@@ -2415,13 +2447,13 @@ fn ease_follows_the_longitude_speed_curve() {
     let start = start_clock(&mut transform);
     transform.ease_to(&CameraOptions { center: Some(ll(60.0, 60.0)), ..Default::default() }, &linear_second());
     run_to(&mut transform, start, 0.5);
-    assert_near(25.026_136_930_423_718, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-    assert_near(30.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(2.792_481_250_360_578, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(25.026_136_930_423_718, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(30.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(2.792_481_250_360_578, transform.view().zoom(), epsilon = 1e-9);
     run_to(&mut transform, start, 1.0);
-    assert_near(60.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-    assert_near(60.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(2.0, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(60.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(60.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(2.0, transform.view().zoom(), epsilon = 1e-9);
 }
 
 // gtest: GlobeTransform.EaseWithZoomSpeedsUpTheCenter
@@ -2435,11 +2467,11 @@ fn ease_with_zoom_speeds_up_the_center() {
         &linear_second(),
     );
     run_to(&mut transform, start, 0.5);
-    assert_near(42.426_406_871_192_85, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(4.061_975_143_542_488_5, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(42.426_406_871_192_85, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(4.061_975_143_542_488_5, transform.view().zoom(), epsilon = 1e-9);
     run_to(&mut transform, start, 1.0);
-    assert_near(60.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(5.0, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(60.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(5.0, transform.view().zoom(), epsilon = 1e-9);
 }
 
 // gtest: GlobeTransform.FlyFollowsTheGlobePath
@@ -2455,13 +2487,17 @@ fn fly_follows_the_globe_path() {
             false,
         );
         run_to(&mut transform, start, 0.5);
-        assert_near(25.026_136_930_425_196, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-        assert_near(30.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-8);
-        assert_near(1.817_620_920_971_708_5, transform.view().zoom(), 1e-9);
+        assert_abs_diff_eq!(
+            25.026_136_930_425_196,
+            transform.view().center(WrapMode::Wrapped).longitude(),
+            epsilon = 1e-9
+        );
+        assert_abs_diff_eq!(30.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-8);
+        assert_abs_diff_eq!(1.817_620_920_971_708_5, transform.view().zoom(), epsilon = 1e-9);
         run_to(&mut transform, start, 1.0);
-        assert_near(60.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-8);
-        assert_near(60.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-8);
-        assert_near(2.0, transform.view().zoom(), 1e-9);
+        assert_abs_diff_eq!(60.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-8);
+        assert_abs_diff_eq!(60.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-8);
+        assert_abs_diff_eq!(2.0, transform.view().zoom(), epsilon = 1e-9);
     }
     {
         let mut transform = new_transform();
@@ -2473,13 +2509,21 @@ fn fly_follows_the_globe_path() {
             false,
         );
         run_to(&mut transform, start, 0.5);
-        assert_near(54.663_652_625_664_554, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-        assert_near(56.470_588_235_293_114, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-        assert_near(2.404_575_237_295_786, transform.view().zoom(), 1e-9);
+        assert_abs_diff_eq!(
+            54.663_652_625_664_554,
+            transform.view().center(WrapMode::Wrapped).longitude(),
+            epsilon = 1e-9
+        );
+        assert_abs_diff_eq!(
+            56.470_588_235_293_114,
+            transform.view().center(WrapMode::Wrapped).latitude(),
+            epsilon = 1e-9
+        );
+        assert_abs_diff_eq!(2.404_575_237_295_786, transform.view().zoom(), epsilon = 1e-9);
         run_to(&mut transform, start, 1.0);
-        assert_near(60.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-8);
-        assert_near(60.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-8);
-        assert_near(6.0, transform.view().zoom(), 1e-9);
+        assert_abs_diff_eq!(60.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-8);
+        assert_abs_diff_eq!(60.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-8);
+        assert_abs_diff_eq!(6.0, transform.view().zoom(), epsilon = 1e-9);
     }
 }
 
@@ -2504,7 +2548,7 @@ fn fly_stays_above_the_minimum_zoom() {
     // GL JS bottoms out at 9.9999993 on the same frames.
     assert!(lowest >= 10.0 - 1e-5, "{lowest}");
     assert!(lowest <= 10.01, "{lowest}");
-    assert_near(20.0, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(20.0, transform.view().zoom(), epsilon = 1e-9);
 }
 
 // gtest: GlobeTransform.CameraForBoundsFitsTheGlobe
@@ -2531,7 +2575,7 @@ fn camera_for_bounds_fits_the_globe() {
         )
         .unwrap();
         assert!(flat_fit.zoom.is_some());
-        assert_near(2.469_485_283_301_220_4, flat_fit.zoom.unwrap(), 1e-7);
+        assert_abs_diff_eq!(2.469_485_283_301_220_4, flat_fit.zoom.unwrap(), epsilon = 1e-7);
     }
 
     let mut fit = crate::map::map::camera_for_lat_lngs(
@@ -2543,9 +2587,9 @@ fn camera_for_bounds_fits_the_globe() {
     )
     .unwrap();
     assert!(fit.center.is_some() && fit.zoom.is_some());
-    assert_near(-100.5, fit.center.unwrap().longitude(), 1e-9);
-    assert_near(34.717_077_774_070_77, fit.center.unwrap().latitude(), 1e-9);
-    assert_near(2.496_471_116_313_455, fit.zoom.unwrap(), 1e-7);
+    assert_abs_diff_eq!(-100.5, fit.center.unwrap().longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(34.717_077_774_070_77, fit.center.unwrap().latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(2.496_471_116_313_455, fit.zoom.unwrap(), epsilon = 1e-7);
 
     fit = crate::map::map::camera_for_lat_lngs(
         &corners,
@@ -2556,9 +2600,9 @@ fn camera_for_bounds_fits_the_globe() {
     )
     .unwrap();
     assert!(fit.center.is_some() && fit.zoom.is_some());
-    assert_near(-100.5, fit.center.unwrap().longitude(), 1e-9);
-    assert_near(34.717_077_774_070_77, fit.center.unwrap().latitude(), 1e-9);
-    assert_near(2.398_525_327_285_389, fit.zoom.unwrap(), 1e-7);
+    assert_abs_diff_eq!(-100.5, fit.center.unwrap().longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(34.717_077_774_070_77, fit.center.unwrap().latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(2.398_525_327_285_389, fit.zoom.unwrap(), epsilon = 1e-7);
 
     transform.jump_to(&CameraOptions { bearing: Some(45.0), ..Default::default() });
     fit = crate::map::map::camera_for_lat_lngs(
@@ -2570,14 +2614,14 @@ fn camera_for_bounds_fits_the_globe() {
     )
     .unwrap();
     assert!(fit.center.is_some() && fit.zoom.is_some());
-    assert_near(-100.5, fit.center.unwrap().longitude(), 1e-9);
-    assert_near(34.717_077_774_070_77, fit.center.unwrap().latitude(), 1e-9);
-    assert_near(2.449_918_948_890_396_7, fit.zoom.unwrap(), 1e-7);
+    assert_abs_diff_eq!(-100.5, fit.center.unwrap().longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(34.717_077_774_070_77, fit.center.unwrap().latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(2.449_918_948_890_396_7, fit.zoom.unwrap(), epsilon = 1e-7);
 
     // A cap below the minimum zoom gives the minimum, which the camera can take.
     let none = EdgeInsets::default();
     fit = crate::map::map::camera_for_lat_lngs(&corners, &transform, &none, &none, -1.0).unwrap();
-    assert_near(transform.state().min_zoom(), fit.zoom.unwrap(), 1e-9);
+    assert_abs_diff_eq!(transform.state().min_zoom(), fit.zoom.unwrap(), epsilon = 1e-9);
 }
 
 // Bounds fitted with uneven padding and margin fill the part of the view
@@ -2628,7 +2672,7 @@ fn camera_for_bounds_fits_the_padded_view() {
             let y = clip[1] / clip[3];
             nearest = [x - left, right - x, top - y, y - bottom].into_iter().fold(nearest, f64::min);
         }
-        assert_near(0.0, nearest, 1e-3);
+        assert_abs_diff_eq!(0.0, nearest, epsilon = 1e-3);
     }
 }
 
@@ -2654,16 +2698,16 @@ fn mercator_matches_the_tile_matrix() {
     let pos = state.view().projection_data(&tile_id).main_matrix * DVec4::new(corner.x, corner.y, 0.0, 1.0);
 
     let projected = projector.project(&corner, 0.0);
-    assert_near(pos[0] / pos[3], projected.point.x, 1e-9);
-    assert_near(pos[1] / pos[3], projected.point.y, 1e-9);
-    assert_near(0.0, projected.point.x, 1e-6);
-    assert_near(0.0, projected.point.y, 1e-6);
-    assert_double_eq(pos[3], projected.signed_distance_from_camera);
+    assert_abs_diff_eq!(pos[0] / pos[3], projected.point.x, epsilon = 1e-9);
+    assert_abs_diff_eq!(pos[1] / pos[3], projected.point.y, epsilon = 1e-9);
+    assert_abs_diff_eq!(0.0, projected.point.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(0.0, projected.point.y, epsilon = 1e-6);
+    assert_ulps_eq!(pos[3], projected.signed_distance_from_camera);
     assert!(!projected.occluded);
     assert!(!projector.project(&Point::new(0.0, 0.0), 0.0).occluded);
-    assert_double_eq(1.0, projector.map_aligned_scale());
-    assert_double_eq(1.0, projector.map_aligned_scale_at(&Point::new(100.0, 100.0)));
-    assert_double_eq(1.0, state.view().projection().pixel_scale(state.view()));
+    assert_ulps_eq!(1.0, projector.map_aligned_scale());
+    assert_ulps_eq!(1.0, projector.map_aligned_scale_at(&Point::new(100.0, 100.0)));
+    assert_ulps_eq!(1.0, state.view().projection().pixel_scale(state.view()));
 }
 
 // gtest: TileProjector.GlobeOccludesTheFarSideAndCorrectsForLatitude
@@ -2681,12 +2725,16 @@ fn globe_occludes_the_far_side_and_corrects_for_latitude() {
     assert!(projector.project(&Point::new(0.0, f64::from(EXTENT)), 0.0).occluded);
 
     let cos40 = deg2rad(40.0).cos();
-    assert_near(cos40, projector.map_aligned_scale(), 1e-12);
-    assert_near(1.0 / cos40, state.view().projection().pixel_scale(state.view()), 1e-12);
+    assert_abs_diff_eq!(cos40, projector.map_aligned_scale(), epsilon = 1e-12);
+    assert_abs_diff_eq!(1.0 / cos40, state.view().projection().pixel_scale(state.view()), epsilon = 1e-12);
     // Tile y of latitude 60 in tile 1/0/0.
     let tile_y = Projection::project(&ll(60.0, 0.0), 2.0).y / TILE_SIZE_D * f64::from(EXTENT);
-    assert_near(cos40 / deg2rad(60.0).cos(), projector.map_aligned_scale_at(&Point::new(100.0, tile_y)), 1e-6);
-    assert_near(cos40, projector.map_aligned_scale_at(&Point::new(100.0, f64::from(EXTENT))), 1e-6);
+    assert_abs_diff_eq!(
+        cos40 / deg2rad(60.0).cos(),
+        projector.map_aligned_scale_at(&Point::new(100.0, tile_y)),
+        epsilon = 1e-6
+    );
+    assert_abs_diff_eq!(cos40, projector.map_aligned_scale_at(&Point::new(100.0, f64::from(EXTENT))), epsilon = 1e-6);
 }
 
 // A query on the globe is padded with GL JS's Mercator pitch factor, taken at
@@ -2731,14 +2779,14 @@ fn globe_size_corrections_blend_through_the_transition() {
         });
         let state = transform.state();
         let projection = state.view().projection();
-        assert_near(c.circle, projection.map_aligned_scale(state.view()), 1e-9);
-        assert_near(c.pixel, projection.pixel_scale(state.view()), 1e-9);
+        assert_abs_diff_eq!(c.circle, projection.map_aligned_scale(state.view()), epsilon = 1e-9);
+        assert_abs_diff_eq!(c.pixel, projection.pixel_scale(state.view()), epsilon = 1e-9);
         // An anchor a quarter of the way down the zoom 0 tile, at 66.5 degrees
         // north.
-        assert_near(
+        assert_abs_diff_eq!(
             c.pitched,
             projection.map_aligned_scale_at(state.view(), &Point::new(4096.0, 2048.0), &UnwrappedTileID::new(0, 0, 0)),
-            1e-9,
+            epsilon = 1e-9
         );
     }
 }
@@ -2766,7 +2814,7 @@ fn globe_max_pitch_scale_factor() {
             pitch: Some(view.pitch),
             ..Default::default()
         });
-        assert_near(view.factor, transform.state().view().max_pitch_scale_factor(), 1e-4);
+        assert_abs_diff_eq!(view.factor, transform.state().view().max_pitch_scale_factor(), epsilon = 1e-4);
     }
 }
 
@@ -2800,17 +2848,17 @@ fn globe_center_longitude_stays_continuous() {
     let mut transform = new_transform();
     set_up_globe(&mut transform, &ll(0.0, 179.0), 1.0, 0.0, 0.0);
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -179.0)), ..Default::default() });
-    assert_near(181.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
-    assert_near(-179.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
+    assert_abs_diff_eq!(181.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(-179.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
     transform.move_by(&sc(-40.0, 0.0), &AnimationOptions::default()).unwrap();
     assert!(transform.view().center(WrapMode::Unwrapped).longitude() > 181.0);
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 179.0)), ..Default::default() });
-    assert_near(179.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+    assert_abs_diff_eq!(179.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
 
     // Mercator keeps its wrapped center.
     transform.set_projection_definition(&ProjectionDefinition::from_name("mercator"));
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -179.0)), ..Default::default() });
-    assert_near(-179.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+    assert_abs_diff_eq!(-179.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
 }
 
 // Leaving the globe applies Mercator's limits again: its lowest zoom for the
@@ -2824,12 +2872,12 @@ fn leaving_the_globe_constrains_the_camera() {
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(0.3), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 120.0)), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -150.0)), ..Default::default() });
-    assert_near(210.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
-    assert_near(0.3, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(210.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(0.3, transform.view().zoom(), epsilon = 1e-9);
 
     transform.set_projection_definition(&ProjectionDefinition::from_name("mercator"));
-    assert_near((800.0f64 / 512.0).log2(), transform.view().zoom(), 1e-9);
-    assert_near(-150.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+    assert_abs_diff_eq!((800.0f64 / 512.0).log2(), transform.view().zoom(), epsilon = 1e-9);
+    assert_abs_diff_eq!(-150.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
 }
 
 // Bounds across the antimeridian keep a globe center past 180 degrees, which
@@ -2842,7 +2890,7 @@ fn globe_bounds_across_the_antimeridian() {
     transform.set_lat_lng_bounds(LatLngBounds::hull(ll(-10.0, 120.0), ll(10.0, 240.0))).unwrap();
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 175.0)), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -175.0)), ..Default::default() });
-    assert_near(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+    assert_abs_diff_eq!(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
 
     // A drag east across the antimeridian.
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 179.0)), ..Default::default() });
@@ -2868,13 +2916,13 @@ fn camera_round_trips_inside_bounds_across_the_antimeridian() {
         transform.jump_to(&CameraOptions { center: Some(ll(0.0, 180.0)), zoom: Some(5.0), ..Default::default() });
         transform.set_lat_lng_bounds(LatLngBounds::hull(ll(-10.0, 170.0), ll(10.0, 190.0))).unwrap();
         transform.jump_to(&CameraOptions { center: Some(ll(0.0, 185.0)), ..Default::default() });
-        assert_near(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+        assert_abs_diff_eq!(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
         let camera = transform.camera_options(None);
         transform.jump_to(&camera);
-        assert_near(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+        assert_abs_diff_eq!(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
         if globe {
             transform.set_projection_definition(&ProjectionDefinition::from_name("mercator"));
-            assert_near(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+            assert_abs_diff_eq!(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
         }
     }
 }
@@ -2885,8 +2933,8 @@ fn globe_camera_center_is_wrapped() {
     let mut transform = new_transform();
     set_up_globe(&mut transform, &ll(0.0, 179.0), 1.0, 0.0, 0.0);
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -179.0)), ..Default::default() });
-    assert_near(181.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
-    assert_near(-179.0, transform.camera_options(None).center.unwrap().longitude(), 1e-9);
+    assert_abs_diff_eq!(181.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(-179.0, transform.camera_options(None).center.unwrap().longitude(), epsilon = 1e-9);
 }
 
 // The expected centers are GL JS's inertia (handlePanInertia) for the same
@@ -2931,12 +2979,20 @@ fn globe_fling_ends_at_gljs_inertia_center() {
         let start = start_clock(&mut transform);
         transform.move_by(&pan.offset, &linear_second()).unwrap();
         transform.update_transitions(Some(start + Duration::from_millis(1000)));
-        assert_near(pan.expected.latitude(), transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-        assert_near(pan.expected.longitude(), transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-        assert_near(
+        assert_abs_diff_eq!(
+            pan.expected.latitude(),
+            transform.view().center(WrapMode::Wrapped).latitude(),
+            epsilon = 1e-9
+        );
+        assert_abs_diff_eq!(
+            pan.expected.longitude(),
+            transform.view().center(WrapMode::Wrapped).longitude(),
+            epsilon = 1e-9
+        );
+        assert_abs_diff_eq!(
             pan.zoom + VerticalPerspectiveProjection::zoom_adjustment(pan.center.latitude(), pan.expected.latitude()),
             transform.view().zoom(),
-            1e-9,
+            epsilon = 1e-9
         );
     }
 }
@@ -2969,13 +3025,13 @@ fn globe_fling_toward_a_pole_stays_on_its_meridian() {
         let mut latitude = 60.0;
         for frame in 1..=20 {
             transform.update_transitions(Some(start + Duration::from_millis(50 * frame)));
-            assert_near(10.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
+            assert_abs_diff_eq!(10.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
             assert!(transform.view().center(WrapMode::Wrapped).latitude() >= latitude - 1e-9, "frame {frame}");
             latitude = transform.view().center(WrapMode::Wrapped).latitude();
             if frame % 10 == 0 {
                 let (expected_latitude, expected_zoom) = fling.halves[(frame / 10 - 1) as usize];
-                assert_near(expected_latitude, latitude, 1e-6);
-                assert_near(expected_zoom, transform.view().zoom(), 1e-6);
+                assert_abs_diff_eq!(expected_latitude, latitude, epsilon = 1e-6);
+                assert_abs_diff_eq!(expected_zoom, transform.view().zoom(), epsilon = 1e-6);
             }
         }
     }
@@ -2997,8 +3053,8 @@ fn globe_fling_stops_short_of_half_a_turn() {
         assert!(transform.view().center(WrapMode::Unwrapped).longitude() >= longitude - 1e-9, "frame {frame}");
         longitude = transform.view().center(WrapMode::Unwrapped).longitude();
     }
-    assert_near(179.5, longitude, 1e-9);
-    assert_near(0.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
+    assert_abs_diff_eq!(179.5, longitude, epsilon = 1e-9);
+    assert_abs_diff_eq!(0.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
 }
 
 // GL JS's drag (`versorSetLocationAtPoint` in globe_utils.ts at a6976b2d2) on a
@@ -3333,11 +3389,11 @@ fn drag_center_matches_gljs() {
             &sc(pan_delta.0, -pan_delta.1),
             0.0,
         );
-        assert_near(expected.0, center.latitude(), 1e-7);
-        assert_near(
+        assert_abs_diff_eq!(expected.0, center.latitude(), epsilon = 1e-7);
+        assert_abs_diff_eq!(
             0.0,
             VerticalPerspectiveProjection::difference_of_angles_degrees(expected.1, center.longitude()),
-            1e-4,
+            epsilon = 1e-4
         );
     }
 }
@@ -3357,16 +3413,16 @@ fn drag_around_the_pole_holds_its_latitude() {
     }
     // GL JS after the same 60 steps, run in doubles as in
     // DragCenterMatchesGLJS.
-    assert_near(84.853_246_506_926_23, transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-    assert_near(
+    assert_abs_diff_eq!(84.853_246_506_926_23, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(
         0.0,
         VerticalPerspectiveProjection::difference_of_angles_degrees(
             149.332_807_102_710_83,
             transform.view().center(WrapMode::Wrapped).longitude(),
         ),
-        1e-6,
+        epsilon = 1e-6
     );
-    assert_near(1.056_416_783_971_354_3, transform.view().zoom(), 1e-6);
+    assert_abs_diff_eq!(1.056_416_783_971_354_3, transform.view().zoom(), epsilon = 1e-6);
 }
 
 // Dragging north over the pole stops on it, as GL JS's drag does, the zoom
@@ -3384,8 +3440,8 @@ fn drag_over_the_pole_stops_on_it() {
         transform.move_by_with_anchor(&sc(0.0, 6.0), Some(sc(320.0, 300.0)), &AnimationOptions::default()).unwrap();
     }
     assert_eq!(90.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_near(-100.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-6);
-    assert_near(-0.987_205_044_226_623_8, transform.view().zoom(), 1e-6);
+    assert_abs_diff_eq!(-100.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(-0.987_205_044_226_623_8, transform.view().zoom(), epsilon = 1e-6);
 }
 
 // GL JS's drag without the fixed bearing
@@ -3620,16 +3676,16 @@ fn free_bearing_drag_matches_gljs() {
             &sc(pan_delta.0, -pan_delta.1),
             0.0,
         );
-        assert_near(expected.0, drag.center.latitude(), 1e-6);
-        assert_near(
+        assert_abs_diff_eq!(expected.0, drag.center.latitude(), epsilon = 1e-6);
+        assert_abs_diff_eq!(
             0.0,
             VerticalPerspectiveProjection::difference_of_angles_degrees(expected.1, drag.center.longitude()),
-            1e-6,
+            epsilon = 1e-6
         );
-        assert_near(
+        assert_abs_diff_eq!(
             0.0,
             VerticalPerspectiveProjection::difference_of_angles_degrees(expected_bearing, drag.bearing),
-            1e-6,
+            epsilon = 1e-6
         );
     }
 }
@@ -3656,8 +3712,8 @@ fn free_bearing_drag_keeps_the_location_under_the_cursor() {
         }
         if free_bearing {
             assert!(max_slip < 1e-6, "{max_slip}");
-            assert_near(80.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-6);
-            assert_near(180.0, mln_style::math::rad2deg(transform.view().angle()).abs(), 1e-6);
+            assert_abs_diff_eq!(80.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-6);
+            assert_abs_diff_eq!(180.0, mln_style::math::rad2deg(transform.view().angle()).abs(), epsilon = 1e-6);
         } else {
             assert!(max_slip > 4.0, "{max_slip}");
             assert_eq!(90.0, transform.view().center(WrapMode::Wrapped).latitude());
@@ -3715,9 +3771,9 @@ fn free_bearing_zoom_around_the_pole_keeps_the_views_orientation() {
         let beside_point = transform.lat_lng_to_screen_coordinate(&beside);
         let turn = mln_style::math::rad2deg((beside_point.y - point.y).atan2(beside_point.x - point.x));
         if free_bearing {
-            assert_near(anchor.x, point.x, 1e-6);
-            assert_near(anchor.y, point.y, 1e-6);
-            assert_near(0.0, turn, 0.5);
+            assert_abs_diff_eq!(anchor.x, point.x, epsilon = 1e-6);
+            assert_abs_diff_eq!(anchor.y, point.y, epsilon = 1e-6);
+            assert_abs_diff_eq!(0.0, turn, epsilon = 0.5);
         } else {
             assert!(turn.abs() > 10.0, "{turn}");
         }
@@ -3750,11 +3806,11 @@ fn free_bearing_fling_carries_on_over_the_pole() {
         }
         if free_bearing {
             assert!(transform.view().center(WrapMode::Wrapped).latitude() < 85.0);
-            assert_near(80.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-6);
-            assert_near(180.0, mln_style::math::rad2deg(transform.view().angle()).abs(), 1e-6);
+            assert_abs_diff_eq!(80.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-6);
+            assert_abs_diff_eq!(180.0, mln_style::math::rad2deg(transform.view().angle()).abs(), epsilon = 1e-6);
         } else {
             assert_eq!(90.0, transform.view().center(WrapMode::Wrapped).latitude());
-            assert_near(0.0, mln_style::math::rad2deg(transform.view().angle()), 1e-9);
+            assert_abs_diff_eq!(0.0, mln_style::math::rad2deg(transform.view().angle()), epsilon = 1e-9);
         }
     }
 }
@@ -3769,11 +3825,11 @@ fn center_reaches_the_pole_at_low_zoom() {
     set_up_globe_camera(&mut transform, &ll(60.2, 0.0), 8.0);
     transform.jump_to(&CameraOptions { center: Some(ll(90.0, 0.0)), zoom: Some(0.0), ..Default::default() });
     assert_eq!(90.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_near(0.0, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(0.0, transform.view().zoom(), epsilon = 1e-9);
 
     set_up_globe_camera(&mut transform, &ll(0.0, 0.0), 0.0);
     transform.jump_to(&CameraOptions { center: Some(ll(90.0, 0.0)), zoom: Some(2.0), ..Default::default() });
-    assert_near(88.577_509_403_650_21, transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
+    assert_abs_diff_eq!(88.577_509_403_650_21, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
 
     for (zoom, latitude) in [
         (1.0, 90.0),
@@ -3786,8 +3842,8 @@ fn center_reaches_the_pole_at_low_zoom() {
         let _trace = ScopedTrace(format!("zoom {}", std_to_string(zoom)));
         set_up_globe_camera(&mut transform, &ll(90.0, 0.0), 0.5);
         transform.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
-        assert_near(latitude, transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-        assert_near(zoom, transform.view().zoom(), 1e-9);
+        assert_abs_diff_eq!(latitude, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
+        assert_abs_diff_eq!(zoom, transform.view().zoom(), epsilon = 1e-9);
     }
 }
 
@@ -3836,8 +3892,8 @@ fn zoom_around_the_pole_keeps_the_centers_meridian() {
                 anchor: Some(sc(256.0, 256.0)),
                 ..Default::default()
             });
-            assert_near(longitude, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-            assert_near(latitude, transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
+            assert_abs_diff_eq!(longitude, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
+            assert_abs_diff_eq!(latitude, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
         }
     }
 
@@ -3845,9 +3901,13 @@ fn zoom_around_the_pole_keeps_the_centers_meridian() {
     set_up_globe_camera(&mut transform, &ll(88.0, 30.0), 1.5);
     let pole = transform.lat_lng_to_screen_coordinate(&ll(90.0, 0.0));
     transform.jump_to(&CameraOptions { zoom: Some(1.7), anchor: Some(pole), ..Default::default() });
-    assert_near(88.0, transform.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(30.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-    assert_near(149.153_336_599_914_16, transform.lat_lng_to_screen_coordinate(&ll(90.0, 0.0)).y, 1e-4);
+    assert_abs_diff_eq!(88.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(30.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(
+        149.153_336_599_914_16,
+        transform.lat_lng_to_screen_coordinate(&ll(90.0, 0.0)).y,
+        epsilon = 1e-4
+    );
 }
 
 // Without a zoom, GL JS's jump bounds a center past the Mercator range by the
@@ -3860,30 +3920,30 @@ fn jump_bounds_the_pole_by_the_zoom_it_lands_on() {
     let mut jump = new_transform();
     set_up_globe_camera(&mut jump, &ll(10.0, 0.0), 3.0);
     jump.jump_to(&CameraOptions { center: Some(ll(89.0, 30.0)), ..Default::default() });
-    assert_near(89.0, jump.view().center(WrapMode::Wrapped).latitude(), 1e-9);
-    assert_near(30.0, jump.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-    assert_near(landing_zoom, jump.view().zoom(), 1e-6);
+    assert_abs_diff_eq!(89.0, jump.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(30.0, jump.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(landing_zoom, jump.view().zoom(), epsilon = 1e-6);
 
     let mut ease = new_transform();
     set_up_globe_camera(&mut ease, &ll(10.0, 0.0), 3.0);
     let start = start_clock(&mut ease);
     ease.ease_to(&CameraOptions { center: Some(ll(89.0, 30.0)), ..Default::default() }, &linear_second());
     run_to(&mut ease, start, 0.5);
-    assert_near(47.994_753_684_245_89, ease.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-    assert_near(7.785_022_180_215_378, ease.view().center(WrapMode::Wrapped).longitude(), 1e-6);
-    assert_near(2.442_592_415_258_865, ease.view().zoom(), 1e-6);
+    assert_abs_diff_eq!(47.994_753_684_245_89, ease.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(7.785_022_180_215_378, ease.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(2.442_592_415_258_865, ease.view().zoom(), epsilon = 1e-6);
     run_to(&mut ease, start, 1.0);
-    assert_near(85.989_507_368_491_77, ease.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-    assert_near(30.0, ease.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-    assert_near(landing_zoom, ease.view().zoom(), 1e-6);
+    assert_abs_diff_eq!(85.989_507_368_491_77, ease.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(30.0, ease.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(landing_zoom, ease.view().zoom(), epsilon = 1e-6);
 
     let mut fly = new_transform();
     set_up_globe_camera(&mut fly, &ll(10.0, 0.0), 3.0);
     let start = start_clock(&mut fly);
     fly.fly_to(&CameraOptions { center: Some(ll(89.0, 30.0)), ..Default::default() }, &linear_second(), false);
     run_to(&mut fly, start, 1.0);
-    assert_near(85.989_507_368_491_32, fly.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-    assert_near(landing_zoom, fly.view().zoom(), 1e-6);
+    assert_abs_diff_eq!(85.989_507_368_491_32, fly.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(landing_zoom, fly.view().zoom(), epsilon = 1e-6);
 }
 
 // Eases onto, off, and at the pole follow GL JS's camera at 512 by 512,
@@ -3958,9 +4018,17 @@ fn eases_onto_and_off_the_pole() {
         for half in 1..=2 {
             run_to(&mut transform, start, f64::from(half) / 2.0);
             let expected = &ease.halves[(half - 1) as usize];
-            assert_near(expected.latitude, transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-            assert_near(expected.longitude, transform.view().center(WrapMode::Wrapped).longitude(), 1e-6);
-            assert_near(expected.zoom, transform.view().zoom(), 1e-6);
+            assert_abs_diff_eq!(
+                expected.latitude,
+                transform.view().center(WrapMode::Wrapped).latitude(),
+                epsilon = 1e-6
+            );
+            assert_abs_diff_eq!(
+                expected.longitude,
+                transform.view().center(WrapMode::Wrapped).longitude(),
+                epsilon = 1e-6
+            );
+            assert_abs_diff_eq!(expected.zoom, transform.view().zoom(), epsilon = 1e-6);
         }
     }
 }
@@ -3983,7 +4051,7 @@ fn flies_onto_the_pole() {
     );
     run_to(&mut transform, start, 1.0);
     assert_eq!(90.0, transform.view().center(WrapMode::Wrapped).latitude());
-    assert_near(0.0, transform.view().zoom(), 1e-9);
+    assert_abs_diff_eq!(0.0, transform.view().zoom(), epsilon = 1e-9);
 
     set_up_globe_camera(&mut transform, &ll(60.0, 20.0), 2.0);
     let start = start_clock(&mut transform);
@@ -3995,9 +4063,9 @@ fn flies_onto_the_pole() {
     for (k, latitude, zoom) in [(0.5, 77.690_906_278_984_27, 0.685_984_191_097_479_1), (1.0, 89.9, 0.0)] {
         let _trace = ScopedTrace(format!("k {}", std_to_string(k)));
         run_to(&mut transform, start, k);
-        assert_near(latitude, transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-        assert_near(20.0, transform.view().center(WrapMode::Wrapped).longitude(), 1e-9);
-        assert_near(zoom, transform.view().zoom(), 1e-6);
+        assert_abs_diff_eq!(latitude, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-6);
+        assert_abs_diff_eq!(20.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
+        assert_abs_diff_eq!(zoom, transform.view().zoom(), epsilon = 1e-6);
     }
 }
 
@@ -4037,9 +4105,17 @@ fn zoom_around_near_the_pole_matches_gljs() {
             anchor: Some(zoom.anchor),
             ..Default::default()
         });
-        assert_near(zoom.expected.latitude(), transform.view().center(WrapMode::Wrapped).latitude(), 1e-6);
-        assert_near(zoom.expected.longitude(), transform.view().center(WrapMode::Wrapped).longitude(), 1e-6);
-        assert_near(zoom.zoom + zoom.zoom_delta, transform.view().zoom(), 1e-9);
+        assert_abs_diff_eq!(
+            zoom.expected.latitude(),
+            transform.view().center(WrapMode::Wrapped).latitude(),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(
+            zoom.expected.longitude(),
+            transform.view().center(WrapMode::Wrapped).longitude(),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(zoom.zoom + zoom.zoom_delta, transform.view().zoom(), epsilon = 1e-9);
     }
 }
 
@@ -4059,10 +4135,10 @@ fn mercator_camera_center_is_on_the_transforms_world_copy() {
     transform.update_transitions(Some(start));
     assert!(transform.view().center(WrapMode::Unwrapped).longitude() < -180.0);
     let center = transform.camera_options(None).center.unwrap();
-    assert_near(transform.view().center(WrapMode::Unwrapped).longitude(), center.longitude(), 1e-9);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Unwrapped).longitude(), center.longitude(), epsilon = 1e-9);
     let point = transform.lat_lng_to_screen_coordinate(&center);
-    assert_near(400.0, point.x, 1e-6);
-    assert_near(300.0, point.y, 1e-6);
+    assert_abs_diff_eq!(400.0, point.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(300.0, point.y, epsilon = 1e-6);
 }
 
 // Port-only: from infinite padding, the insets interpolate to NaN
@@ -4169,7 +4245,7 @@ fn independent_camera_tracks() {
     let zoom_start = start_clock(&mut transform);
     transform.ease_to(&CameraOptions { zoom: Some(12.0), ..Default::default() }, &zoom);
     transform.update_transitions(Some(zoom_start + Duration::from_millis(500)));
-    assert_near(transform.view().zoom(), 9.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().zoom(), 9.0, epsilon = 1e-5);
 
     let mut center = AnimationOptions { easing: Some(LINEAR), ..AnimationOptions::new(Duration::from_secs(8)) };
     let center_finished = counting_end(&mut center);
@@ -4177,19 +4253,19 @@ fn independent_camera_tracks() {
     transform.ease_to(&CameraOptions { center: Some(ll(20.0, 30.0)), ..Default::default() }, &center);
     assert_eq!(zoom_finished.count(&transform), 0);
     transform.update_transitions(Some(zoom_start + Duration::from_secs(2)));
-    assert_near(transform.view().zoom(), 12.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().zoom(), 12.0, epsilon = 1e-5);
     assert!(transform.view().center(WrapMode::Wrapped).longitude() > 0.0);
     assert!(transform.view().center(WrapMode::Wrapped).longitude() < 30.0);
-    assert_near(transform.state().view().center_altitude(), 120.0, 1e-5);
+    assert_abs_diff_eq!(transform.state().view().center_altitude(), 120.0, epsilon = 1e-5);
     assert_eq!(zoom_finished.count(&transform), 1);
     assert_eq!(center_finished.count(&transform), 0);
     assert!(transform.is_panning());
     assert!(!transform.is_scaling());
     assert!(transform.in_transition());
     transform.update_transitions(Some(center_start + Duration::from_secs(8)));
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 20.0, 1e-5);
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 30.0, 1e-5);
-    assert_near(transform.view().zoom(), 12.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 20.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 30.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().zoom(), 12.0, epsilon = 1e-5);
     assert_eq!(center_finished.count(&transform), 1);
     assert!(!transform.in_transition());
 }
@@ -4216,14 +4292,14 @@ fn ease_with_an_easing_follows_it() {
             transform.update_transitions(Some(start + Duration::from_millis(u64::from(quarter) * 1000)));
             let point = Projection::project(&transform.view().center(WrapMode::Unwrapped), scale);
             let expected = easing.solve(t, 0.001);
-            assert_near((point.x - start_point.x) / (end_point.x - start_point.x), expected, 1e-5);
-            assert_near((point.y - start_point.y) / (end_point.y - start_point.y), expected, 1e-5);
-            assert_near(transform.view().zoom(), 15.5, 1e-9);
+            assert_abs_diff_eq!((point.x - start_point.x) / (end_point.x - start_point.x), expected, epsilon = 1e-5);
+            assert_abs_diff_eq!((point.y - start_point.y) / (end_point.y - start_point.y), expected, epsilon = 1e-5);
+            assert_abs_diff_eq!(transform.view().zoom(), 15.5, epsilon = 1e-9);
         }
         transform.update_transitions(Some(start + Duration::from_secs(4)));
         assert!(!transform.in_transition());
-        assert_near(transform.view().center(WrapMode::Wrapped).latitude(), to.latitude(), 1e-9);
-        assert_near(transform.view().center(WrapMode::Wrapped).longitude(), to.longitude(), 1e-9);
+        assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), to.latitude(), epsilon = 1e-9);
+        assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), to.longitude(), epsilon = 1e-9);
     }
 }
 
@@ -4238,18 +4314,18 @@ fn partial_replacement_keeps_command_and_timing() {
     let start = start_clock(&mut transform);
     transform.ease_to(&CameraOptions { zoom: Some(12.0), bearing: Some(80.0), ..Default::default() }, &animation);
     transform.update_transitions(Some(start + Duration::from_secs(1)));
-    assert_near(transform.view().zoom(), 9.0, 1e-5);
-    assert_near(bearing_degrees(&transform), 20.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().zoom(), 9.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 20.0, epsilon = 1e-5);
     transform.jump_to(&CameraOptions { zoom: Some(10.0), ..Default::default() });
     assert_eq!(finished.count(&transform), 0);
     assert!(transform.is_rotating());
     assert!(!transform.is_scaling());
     transform.update_transitions(Some(start + Duration::from_secs(2)));
-    assert_near(transform.view().zoom(), 10.0, 1e-5);
-    assert_near(bearing_degrees(&transform), 40.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 40.0, epsilon = 1e-5);
     transform.update_transitions(Some(start + Duration::from_secs(4)));
     assert_eq!(finished.count(&transform), 1);
-    assert_near(bearing_degrees(&transform), 80.0, 1e-5);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 80.0, epsilon = 1e-5);
     transform.cancel_transitions();
     assert_eq!(finished.count(&transform), 1);
 }
@@ -4269,15 +4345,15 @@ fn flight_and_anchor_couple_center_with_their_properties() {
         false,
     );
     transform.update_transitions(Some(start + Duration::from_secs(1)));
-    assert_near(mln_style::math::rad2deg(transform.view().roll()), 5.0, 1e-5);
+    assert_abs_diff_eq!(mln_style::math::rad2deg(transform.view().roll()), 5.0, epsilon = 1e-5);
     let center = transform.view().center(WrapMode::Wrapped);
     transform.jump_to(&CameraOptions { zoom: Some(10.0), ..Default::default() });
     assert_eq!(flight_finished.count(&transform), 0); // Roll remains after the coupled flight ends.
     transform.update_transitions(Some(start + Duration::from_secs(4)));
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), center.latitude(), 1e-5);
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), center.longitude(), 1e-5);
-    assert_near(transform.view().zoom(), 10.0, 1e-5);
-    assert_near(mln_style::math::rad2deg(transform.view().roll()), 20.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), center.latitude(), epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), center.longitude(), epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(mln_style::math::rad2deg(transform.view().roll()), 20.0, epsilon = 1e-5);
     assert_eq!(flight_finished.count(&transform), 1);
 
     let mut anchor_animation = AnimationOptions::new(Duration::from_secs(4));
@@ -4289,17 +4365,17 @@ fn flight_and_anchor_couple_center_with_their_properties() {
         .ease_to(&CameraOptions { zoom: Some(12.0), anchor: Some(anchor), ..Default::default() }, &anchor_animation);
     transform.update_transitions(Some(start + Duration::from_secs(1)));
     let pixel = transform.lat_lng_to_screen_coordinate(&fixed);
-    assert_near(pixel.x, anchor.x, 1e-5);
-    assert_near(pixel.y, anchor.y, 1e-5);
+    assert_abs_diff_eq!(pixel.x, anchor.x, epsilon = 1e-5);
+    assert_abs_diff_eq!(pixel.y, anchor.y, epsilon = 1e-5);
     transform.jump_to(&CameraOptions { bearing: Some(70.0), ..Default::default() });
     let rotated_pixel = transform.lat_lng_to_screen_coordinate(&fixed);
-    assert_near(rotated_pixel.x, anchor.x, 1e-5);
-    assert_near(rotated_pixel.y, anchor.y, 1e-5);
+    assert_abs_diff_eq!(rotated_pixel.x, anchor.x, epsilon = 1e-5);
+    assert_abs_diff_eq!(rotated_pixel.y, anchor.y, epsilon = 1e-5);
     assert_eq!(anchor_finished.count(&transform), 0);
     transform.jump_to(&CameraOptions { center: Some(ll(10.0, 15.0)), ..Default::default() });
     assert_eq!(anchor_finished.count(&transform), 1);
     assert!(!transform.in_transition());
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 10.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 10.0, epsilon = 1e-5);
 
     transform.ease_to(
         &CameraOptions { center: Some(ll(20.0, 30.0)), anchor: Some(anchor), ..Default::default() },
@@ -4328,11 +4404,11 @@ fn compose_padding_pitch_and_field_of_view() {
     let end = start + Duration::from_secs(4);
     transform.update_transitions(Some(end));
     assert_eq!(transform.state().view().padding(), insets(300.0, 20.0, 0.0, 0.0));
-    assert_near(mln_style::math::rad2deg(transform.view().fov()), 45.0, 1e-5);
+    assert_abs_diff_eq!(mln_style::math::rad2deg(transform.view().fov()), 45.0, epsilon = 1e-5);
     let max_pitch =
         transform.state().limits().max_pitch + deg2rad(45.0) / 2.0 - (1.3 * (deg2rad(45.0) / 2.0).tan()).atan();
     assert!(max_pitch < deg2rad(60.0));
-    assert_near(transform.view().pitch(), max_pitch, 1e-5);
+    assert_abs_diff_eq!(transform.view().pitch(), max_pitch, epsilon = 1e-5);
     assert!(!transform.in_transition());
 }
 
@@ -4377,10 +4453,10 @@ fn partial_camera_commands_finish_together_for_still_image() {
     // another command has replaced one of its properties.
     transform.update_transitions(None);
     assert_eq!(take_tagged(&mut transform, &tags), [1, 0, 2, 0]);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 20.0, 1e-5);
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), 30.0, 1e-5);
-    assert_near(transform.view().zoom(), 10.0, 1e-5);
-    assert_near(bearing_degrees(&transform), 60.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 20.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), 30.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-5);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 60.0, epsilon = 1e-5);
     assert!(!transform.in_transition());
     transform.cancel_transitions();
     let after_cancel = take_tagged(&mut transform, &tags);
@@ -4425,8 +4501,8 @@ fn cancel_transitions_by_id_leaves_others_running() {
     assert!(transform.in_transition());
 
     transform.update_transitions(Some(start + Duration::from_secs(4)));
-    assert_near(transform.view().zoom(), zoom_at_cancel, 1e-5);
-    assert_near(bearing_degrees(&transform), 80.0, 1e-5);
+    assert_abs_diff_eq!(transform.view().zoom(), zoom_at_cancel, epsilon = 1e-5);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 80.0, epsilon = 1e-5);
     assert_eq!(zoom_finished.count(&transform), 1);
     assert_eq!(bearing_finished.count(&transform), 1);
     assert!(!transform.in_transition());
@@ -4446,7 +4522,7 @@ fn fly_duration_range() {
         let animation = AnimationOptions { velocity: Some(velocity), ..animation };
         transform.fly_to(&camera, &animation, false);
         assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Completed));
-        assert_double_eq(transform.view().zoom(), 1.0);
+        assert_ulps_eq!(transform.view().zoom(), 1.0);
         assert!(!transform.in_transition());
     }
 
@@ -4463,7 +4539,7 @@ fn fly_duration_range() {
         ..AnimationOptions::default()
     };
     transform.fly_to(&camera, &animation, false);
-    assert_double_eq(transform.view().zoom(), 1.0);
+    assert_ulps_eq!(transform.view().zoom(), 1.0);
     assert!(!transform.in_transition());
 }
 
@@ -4506,9 +4582,9 @@ fn fly_past_max_duration_jumps() {
         transform.fly_to(&target, &AnimationOptions { transition_id: end.transition_id, ..animation }, false);
         assert!(!transform.in_transition());
         assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Completed));
-        assert_near(transform.view().zoom(), 10.0, 1e-9);
-        assert_near(transform.view().center(WrapMode::Wrapped).latitude(), 40.0, 1e-9);
-        assert_near(transform.view().center(WrapMode::Wrapped).longitude(), -74.0, 1e-9);
+        assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), 40.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), -74.0, epsilon = 1e-9);
     }
 
     // An ease that reuses the flight keeps its duration.
@@ -4626,17 +4702,17 @@ fn momentum_slows_each_part_by_friction() {
     // A speed v that decays at rate k has moved (v / k)(1 - e^(-kt)).
     let zoom_rate = friction_rate(Duration::from_millis(250));
     transform.update_transitions(Some(start + Duration::from_millis(500)));
-    assert_near(transform.view().zoom(), 8.0 + 1.0 / zoom_rate * -(-zoom_rate * 0.5).exp_m1(), 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 8.0 + 1.0 / zoom_rate * -(-zoom_rate * 0.5).exp_m1(), epsilon = 1e-9);
     assert!(ended.get(&transform).is_none());
 
     // Each part stops at its stop speed, so it moves (v - stop) / k.
     let rate = friction_rate(Duration::from_millis(140));
     transform.update_transitions(Some(start + Duration::from_secs(3)));
-    assert_near(transform.view().zoom(), 8.0 + (1.0 - 0.01) / zoom_rate, 1e-9);
-    assert_near(bearing_degrees(&transform), -(10.0 - 1.0) / rate, 1e-9);
-    assert_near(pitch_degrees(&transform), 10.0 + (5.0 - 1.0) / rate, 1e-9);
-    assert_near(transform.view().center(WrapMode::Wrapped).latitude(), center.latitude(), 1e-9);
-    assert_near(transform.view().center(WrapMode::Wrapped).longitude(), center.longitude(), 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 8.0 + (1.0 - 0.01) / zoom_rate, epsilon = 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), -(10.0 - 1.0) / rate, epsilon = 1e-9);
+    assert_abs_diff_eq!(pitch_degrees(&transform), 10.0 + (5.0 - 1.0) / rate, epsilon = 1e-9);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).latitude(), center.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(transform.view().center(WrapMode::Wrapped).longitude(), center.longitude(), epsilon = 1e-9);
     let ended = ended.get(&transform).expect("the momentum ended");
     assert_eq!(ended.outcome, TransitionOutcome::Completed);
     assert_eq!(ended.velocity.zoom, 0.0);
@@ -4658,14 +4734,14 @@ fn momentum_pans_its_distance_on_screen() {
     transform.update_transitions(Some(start + Duration::from_millis(100)));
     let moved = -(-rate * 0.1).exp_m1() / rate;
     let point = transform.lat_lng_to_screen_coordinate(&center);
-    assert_near(point.x, 500.0 + 1200.0 * moved, 1e-6);
-    assert_near(point.y, 500.0 - 500.0 * moved, 1e-6);
+    assert_abs_diff_eq!(point.x, 500.0 + 1200.0 * moved, epsilon = 1e-6);
+    assert_abs_diff_eq!(point.y, 500.0 - 500.0 * moved, epsilon = 1e-6);
 
     transform.update_transitions(Some(start + Duration::from_secs(3)));
     let distance = (1300.0 - 1.0) / rate;
     let point = transform.lat_lng_to_screen_coordinate(&center);
-    assert_near(point.x, 500.0 + distance * 1200.0 / 1300.0, 1e-6);
-    assert_near(point.y, 500.0 - distance * 500.0 / 1300.0, 1e-6);
+    assert_abs_diff_eq!(point.x, 500.0 + distance * 1200.0 / 1300.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(point.y, 500.0 - distance * 500.0 / 1300.0, epsilon = 1e-6);
     assert!(!transform.in_transition());
 }
 
@@ -4683,10 +4759,10 @@ fn momentum_pans_the_globe_as_a_drag_does() {
     assert!(!transform.in_transition());
     let end = transform.view().center(WrapMode::Wrapped);
     assert!(end.latitude() > start.latitude() + 1.0, "{}", end.latitude());
-    assert_near(
+    assert_abs_diff_eq!(
         3.0 + VerticalPerspectiveProjection::zoom_adjustment(start.latitude(), end.latitude()),
         transform.view().zoom(),
-        1e-9,
+        epsilon = 1e-9
     );
 }
 
@@ -4726,14 +4802,14 @@ fn momentum_follows_an_eased_glide() {
     let start = start_clock(&mut transform);
     transform.start_momentum(&momentum, &animation);
     transform.update_transitions(Some(start + Duration::from_millis(250)));
-    assert_near(transform.view().zoom(), 8.0 - 0.5, 1e-6);
+    assert_abs_diff_eq!(transform.view().zoom(), 8.0 - 0.5, epsilon = 1e-6);
     transform.cancel_transitions();
-    assert_near(ended.get(&transform).expect("the momentum ended").velocity.zoom, -2.0, 1e-6);
+    assert_abs_diff_eq!(ended.get(&transform).expect("the momentum ended").velocity.zoom, -2.0, epsilon = 1e-6);
 
     let start = start_clock(&mut transform);
     transform.start_momentum(&momentum, &AnimationOptions::default());
     transform.update_transitions(Some(start + Duration::from_secs(1)));
-    assert_near(transform.view().zoom(), 8.0 - 0.5 - 2.0, 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 8.0 - 0.5 - 2.0, epsilon = 1e-9);
     assert!(!transform.in_transition());
 }
 
@@ -4761,9 +4837,9 @@ fn momentum_keeps_its_anchor_in_place() {
     let point = transform.lat_lng_to_screen_coordinate(&ground);
     // Restoring the altitude after the correction moves the view by far
     // less than a pixel.
-    assert_near(point.x, anchor.x, 1e-4);
-    assert_near(point.y, anchor.y, 1e-4);
-    assert_near(transform.state().view().center_altitude(), 120.0, 1e-6);
+    assert_abs_diff_eq!(point.x, anchor.x, epsilon = 1e-4);
+    assert_abs_diff_eq!(point.y, anchor.y, epsilon = 1e-4);
+    assert_abs_diff_eq!(transform.state().view().center_altitude(), 120.0, epsilon = 1e-6);
 }
 
 // gtest: Transform.MomentumCapsItsDistance
@@ -4777,7 +4853,7 @@ fn momentum_caps_its_distance() {
     let start = start_clock(&mut transform);
     transform.start_momentum(&momentum, &AnimationOptions::default());
     transform.update_transitions(Some(start + Duration::from_secs(3)));
-    assert_near(transform.view().zoom(), 10.5, 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 10.5, epsilon = 1e-9);
     assert!(!transform.in_transition());
 }
 
@@ -4796,9 +4872,9 @@ fn momentum_reports_its_speed_when_cancelled() {
     let ended = ended.get(&transform).expect("the momentum ended");
     assert_eq!(ended.outcome, TransitionOutcome::Cancelled);
     // After one half-life, each part moves at half its release speed.
-    assert_near(ended.velocity.pan.x, 500.0, 1e-9);
+    assert_abs_diff_eq!(ended.velocity.pan.x, 500.0, epsilon = 1e-9);
     assert_eq!(ended.velocity.pan.y, 0.0);
-    assert_near(ended.velocity.zoom, 0.5, 1e-9);
+    assert_abs_diff_eq!(ended.velocity.zoom, 0.5, epsilon = 1e-9);
     assert!(!transform.in_transition());
 }
 
@@ -4822,7 +4898,7 @@ fn momentum_parts_give_way_to_commands() {
     assert!(!transform.is_scaling());
     let before = transform.view().center(WrapMode::Wrapped);
     transform.update_transitions(Some(start + Duration::from_millis(500)));
-    assert_near(transform.view().zoom(), 3.0, 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 3.0, epsilon = 1e-9);
     assert_ne!(transform.view().center(WrapMode::Wrapped).longitude(), before.longitude());
 
     transform.jump_to(&CameraOptions { center: Some(ll(10.0, 20.0)), ..Default::default() });
@@ -4847,11 +4923,11 @@ fn momentum_settles_on_targets() {
     let start = start_clock(&mut transform);
     transform.start_momentum(&momentum, &animation);
     transform.update_transitions(Some(start + Duration::from_secs(1)));
-    assert_near(bearing_degrees(&transform), 88.0, 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 88.0, epsilon = 1e-9);
     assert_eq!(finished.count(&transform), 0);
     assert!(transform.is_rotating());
     transform.update_transitions(Some(start + Duration::from_millis(1200)));
-    assert_near(bearing_degrees(&transform), 90.0, 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 90.0, epsilon = 1e-9);
     assert_eq!(finished.count(&transform), 1);
 
     // Without motion, instant snaps settle at once: the bearing around the
@@ -4871,9 +4947,9 @@ fn momentum_settles_on_targets() {
     });
     transform.start_momentum(&snap_only, &animation);
     assert_eq!(finished.count(&transform), 2);
-    assert_near(bearing_degrees(&transform), 0.0, 1e-9);
-    assert_near(transform.view().zoom(), 7.0, 1e-9);
-    assert_near(pitch_degrees(&transform), 30.0, 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 7.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(pitch_degrees(&transform), 30.0, epsilon = 1e-9);
     assert!(!transform.in_transition());
 
     // A spacing that doesn't divide the circle still finds the nearest
@@ -4882,7 +4958,7 @@ fn momentum_settles_on_targets() {
     uneven.bearing.snap = instant(270.0, 7.0);
     transform.jump_to(&CameraOptions { bearing: Some(-89.0), ..Default::default() });
     transform.start_momentum(&uneven, &animation);
-    assert_near(bearing_degrees(&transform), -90.0, 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), -90.0, epsilon = 1e-9);
 }
 
 // gtest: Transform.MomentumStopsAPartThatLimitsHold
@@ -4901,7 +4977,7 @@ fn momentum_stops_a_part_that_limits_hold() {
     transform.update_transitions(Some(start + Duration::from_millis(20)));
     assert!(!transform.in_transition());
     assert_eq!(ended.get(&transform).expect("the momentum ended").velocity.zoom, 0.0);
-    assert_near(transform.view().zoom(), 10.0, 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-9);
 }
 
 // From Orbis's orb-camera (momentum/tests.rs,
@@ -4920,7 +4996,7 @@ fn momentum_ignores_slow_releases_and_bad_decays() {
     let max = GlidePlan::plan(10_000.0, &pan).unwrap();
     assert_eq!(capped.distance, max.distance);
     assert_eq!(capped.duration, max.duration);
-    assert_near(max.distance, 9990.0 / friction_rate(Duration::from_millis(140)), 1e-9);
+    assert_abs_diff_eq!(max.distance, 9990.0 / friction_rate(Duration::from_millis(140)), epsilon = 1e-9);
     // A curve that starts flat would start the glide at rest.
     let flat = MomentumEasing { x1: 0.0, y1: 0.0, x2: 0.25, y2: 1.0 };
     let model = MomentumDecayModel::Curve {
@@ -4952,18 +5028,18 @@ fn the_android_fling_preset_follows_androids_spline() {
     // 24.0 dp over 228.8 ms, and a 4000 dp/s one 2157 dp over 1541 ms.
     for (speed, distance, ms) in [(1000.0, 194.314, 555.182), (300.0, 24.024, 228.800), (4000.0, 2156.95, 1540.68)] {
         let glide = GlidePlan::plan(speed, &fling).unwrap();
-        assert_near(glide.distance, distance, distance * 1e-4);
-        assert_near(glide.duration.as_secs_f64() * 1000.0, ms, ms * 1e-4);
+        assert_abs_diff_eq!(glide.distance, distance, epsilon = distance * 1e-4);
+        assert_abs_diff_eq!(glide.duration.as_secs_f64() * 1000.0, ms, epsilon = ms * 1e-4);
         assert_eq!(glide.easing, Some(MomentumEasing::ANDROID_FLING));
         // It starts at the release speed.
-        assert_near(glide.distance * glide.speed(Duration::ZERO), speed, speed * 1e-3);
+        assert_abs_diff_eq!(glide.distance * glide.speed(Duration::ZERO), speed, epsilon = speed * 1e-3);
     }
     assert!(GlidePlan::plan(40.0, &fling).is_none());
     // A release that would glide past the maximum distance glides it, at
     // the speed that does.
     let short = GlidePlan::plan(1000.0, &MomentumDecay { max_distance: 24.024, ..fling }).unwrap();
-    assert_near(short.distance, 24.024, 1e-9);
-    assert_near(short.duration.as_secs_f64() * 1000.0, 228.800, 0.01);
+    assert_abs_diff_eq!(short.distance, 24.024, epsilon = 1e-9);
+    assert_abs_diff_eq!(short.duration.as_secs_f64() * 1000.0, 228.800, epsilon = 0.01);
 }
 
 #[test]
@@ -4986,7 +5062,7 @@ fn the_pans_default_friction_limits_its_release() {
         transform.update_transitions(None);
         transform.view().center(WrapMode::Unwrapped).longitude() - start.longitude()
     };
-    assert_near(glide(20_000.0), glide(10_000.0), 1e-9);
+    assert_abs_diff_eq!(glide(20_000.0), glide(10_000.0), epsilon = 1e-9);
     assert!(glide(10_000.0).abs() > glide(5_000.0).abs());
 }
 
@@ -5002,12 +5078,12 @@ fn a_curve_pans_along_the_release() {
     transform.start_momentum(&momentum, &AnimationOptions::default());
     transform.update_transitions(Some(start + Duration::from_millis(500)));
     let point = transform.lat_lng_to_screen_coordinate(&center);
-    assert_near(point.x, 500.0 + 150.0, 1e-6);
-    assert_near(point.y, 500.0 - 200.0, 1e-6);
+    assert_abs_diff_eq!(point.x, 500.0 + 150.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(point.y, 500.0 - 200.0, epsilon = 1e-6);
     transform.update_transitions(Some(start + Duration::from_secs(1)));
     let point = transform.lat_lng_to_screen_coordinate(&center);
-    assert_near(point.x, 500.0 + 300.0, 1e-6);
-    assert_near(point.y, 500.0 - 400.0, 1e-6);
+    assert_abs_diff_eq!(point.x, 500.0 + 300.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(point.y, 500.0 - 400.0, epsilon = 1e-6);
     assert!(!transform.in_transition());
 }
 
@@ -5107,7 +5183,7 @@ fn a_command_that_fails_before_it_moves_is_cancelled() {
     let (animation, ended) = record_end();
     transform.ease_to(&CameraOptions { zoom: Some(f64::NAN), ..Default::default() }, &animation);
     assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Cancelled));
-    assert_near(transform.view().zoom(), 8.0, 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 8.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -5267,15 +5343,15 @@ fn only_the_parts_a_gesture_changed_settle() {
 
     // A pan changes none of them: nothing settles.
     let (zoom, bearing, pitch) = settled(CameraDelta { offset: Some(sc(10.0, 0.0)), ..CameraDelta::default() });
-    assert_near(zoom, 8.3, 1e-9);
-    assert_near(bearing, 3.0, 1e-9);
-    assert_near(pitch, 4.0, 1e-9);
+    assert_abs_diff_eq!(zoom, 8.3, epsilon = 1e-9);
+    assert_abs_diff_eq!(bearing, 3.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(pitch, 4.0, epsilon = 1e-9);
 
     // A turn settles the bearing alone.
     let (zoom, bearing, pitch) = settled(CameraDelta { bearing: Some(1.0), ..CameraDelta::default() });
-    assert_near(zoom, 8.3, 1e-9);
-    assert_near(bearing, 0.0, 1e-9);
-    assert_near(pitch, 4.0, 1e-9);
+    assert_abs_diff_eq!(zoom, 8.3, epsilon = 1e-9);
+    assert_abs_diff_eq!(bearing, 0.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(pitch, 4.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -5287,7 +5363,7 @@ fn an_animated_snap_settles_without_a_clock() {
     momentum.bearing.snap = Some(MomentumSnap::BEARING);
     transform.apply_camera_delta(&CameraDelta { momentum: Some(momentum), ..delta(GesturePhase::End) }).unwrap();
     transform.update_transitions(None);
-    assert_near(bearing_degrees(&transform), 0.0, 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-9);
     assert!(!transform.in_transition());
 }
 
@@ -5311,11 +5387,11 @@ fn a_delta_pans_and_zooms_around_its_anchor_and_ends_once() {
         })
         .unwrap();
     assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Completed));
-    assert_near(transform.view().zoom(), 9.0, 1e-9);
-    assert_near(bearing_degrees(&transform), 90.0, 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 9.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 90.0, epsilon = 1e-9);
     let under = transform.lat_lng_to_screen_coordinate(&ground);
-    assert_near(under.x, anchor.x, 1e-6);
-    assert_near(under.y, anchor.y, 1e-6);
+    assert_abs_diff_eq!(under.x, anchor.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(under.y, anchor.y, epsilon = 1e-6);
 
     // Animated, both commands end the delta's one command together.
     let (animation, ended) = record_end();
@@ -5342,10 +5418,10 @@ fn a_turn_around_an_anchor_keeps_the_ground_under_it() {
     transform
         .apply_camera_delta(&CameraDelta { bearing: Some(90.0), anchor: Some(anchor), ..CameraDelta::default() })
         .unwrap();
-    assert_near(bearing_degrees(&transform), 90.0, 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 90.0, epsilon = 1e-9);
     let under = transform.lat_lng_to_screen_coordinate(&ground);
-    assert_near(under.x, anchor.x, 1e-6);
-    assert_near(under.y, anchor.y, 1e-6);
+    assert_abs_diff_eq!(under.x, anchor.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(under.y, anchor.y, epsilon = 1e-6);
 }
 
 // Port-only: a drag through apply_camera_delta holds the point its anchor
@@ -5387,8 +5463,8 @@ fn a_drag_delta_holds_its_anchor() {
         transform
     };
     let (anchored, unanchored) = (drag(&mut flat(), Some(cursor)), drag(&mut flat(), None));
-    assert_near(anchored.latitude(), unanchored.latitude(), 1e-9);
-    assert_near(anchored.longitude(), unanchored.longitude(), 1e-9);
+    assert_abs_diff_eq!(anchored.latitude(), unanchored.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(anchored.longitude(), unanchored.longitude(), epsilon = 1e-9);
 }
 
 /// A 800 by 600 flat map at (30, 20), zoom 10, pitched 55 degrees and turned
@@ -5449,8 +5525,8 @@ fn drawn_at_sea_level_is_where_the_transform_draws_a_location() {
     let (transform, _) = pitched_flat_map(800.0);
     let location = flat_ground_under(&transform, sc(600.0, 520.0));
     let (drawn, expected) = (drawn_at(&transform, &location, 0.0), transform.lat_lng_to_screen_coordinate(&location));
-    assert_near(drawn.x, expected.x, 1e-6);
-    assert_near(drawn.y, expected.y, 1e-6);
+    assert_abs_diff_eq!(drawn.x, expected.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(drawn.y, expected.y, epsilon = 1e-6);
 }
 
 /// On a pitched flat map, a drag keeps the ground it grabbed under the
@@ -5654,8 +5730,8 @@ fn from_straight_above_at_sea_level_flat_gestures_move_as_before() {
     expected.set_lat_lng_zoom(&center, 10.0);
     let (actual, expected_center) =
         (transform.view().center(WrapMode::Unwrapped), expected.view().center(WrapMode::Unwrapped));
-    assert_near(expected_center.latitude(), actual.latitude(), 1e-9);
-    assert_near(expected_center.longitude(), actual.longitude(), 1e-9);
+    assert_abs_diff_eq!(expected_center.latitude(), actual.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(expected_center.longitude(), actual.longitude(), epsilon = 1e-9);
 
     let mut expected = transform.state().clone();
     let before = transform.camera_options(None);
@@ -5675,8 +5751,8 @@ fn from_straight_above_at_sea_level_flat_gestures_move_as_before() {
     let (expected, actual) = (expected.camera_options(None), transform.camera_options(None));
     assert_eq!((expected.zoom, expected.bearing), (actual.zoom, actual.bearing), "the pinch");
     let (expected, actual) = (expected.center.unwrap(), actual.center.unwrap());
-    assert_near(expected.latitude(), actual.latitude(), 1e-9);
-    assert_near(expected.longitude(), actual.longitude(), 1e-9);
+    assert_abs_diff_eq!(expected.latitude(), actual.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(expected.longitude(), actual.longitude(), epsilon = 1e-9);
 }
 
 /// A tilt around a point just below the horizon of a flat map, which
@@ -5858,7 +5934,7 @@ fn camera_deltas_are_validated_as_maplibre_native_ffi_validates_them() {
         Err(CameraError::AnimatedAnchoredOffset)
     );
     // A rejected delta changes nothing; an empty one ends at once.
-    assert_near(transform.view().zoom(), 8.0, 1e-9);
+    assert_abs_diff_eq!(transform.view().zoom(), 8.0, epsilon = 1e-9);
     let (animation, ended) = record_end();
     transform.apply_camera_delta(&CameraDelta { animation, ..CameraDelta::default() }).unwrap();
     assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Completed));
@@ -5894,7 +5970,7 @@ fn an_update_with_a_phase_reports_a_gesture_and_begin_cancels_animations() {
     });
     assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Cancelled));
     assert!(transform.is_gesture_in_progress());
-    assert_near(pitch_degrees(&transform), 10.0, 1e-9);
+    assert_abs_diff_eq!(pitch_degrees(&transform), 10.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -5914,7 +5990,7 @@ fn with_a_frame_time_commands_start_at_the_latest_frame() {
         },
     );
     transform.update_transitions(Some(frame + Duration::from_millis(16)));
-    assert_near(transform.view().zoom(), 8.1, 1e-4);
+    assert_abs_diff_eq!(transform.view().zoom(), 8.1, epsilon = 1e-4);
 
     // A momentum starts there too: from a frame an hour ahead, it still
     // glides one frame after that frame.
@@ -5933,9 +6009,9 @@ fn with_a_frame_time_commands_start_at_the_latest_frame() {
         &AnimationOptions::new(Duration::from_secs(1)),
     );
     transform.update_transitions(Some(before));
-    assert_near(bearing_degrees(&transform), 0.0, 1e-12);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 0.0, epsilon = 1e-12);
     transform.update_transitions(Some(Instant::now() + Duration::from_secs(1)));
-    assert_near(bearing_degrees(&transform), 10.0, 1e-9);
+    assert_abs_diff_eq!(bearing_degrees(&transform), 10.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -5990,7 +6066,7 @@ fn overshooting_mercator_ease_interpolates_center_and_zoom_past_target() {
     // At completion (t == 1.0) the animation lands on the exact destination.
     transform.update_transitions(Some(start + duration));
     assert!(!transform.in_transition());
-    assert_double_eq(destination.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
-    assert_double_eq(destination.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
-    assert_double_eq(target_zoom, transform.view().zoom());
+    assert_ulps_eq!(destination.latitude(), transform.view().center(WrapMode::Wrapped).latitude());
+    assert_ulps_eq!(destination.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
+    assert_ulps_eq!(target_zoom, transform.view().zoom());
 }

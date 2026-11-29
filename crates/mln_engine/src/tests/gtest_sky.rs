@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use approx::assert_ulps_eq;
 use mln_style::color::Color;
 use mln_style::conversion::{Convertible, Error};
 use mln_style::expression::Functions;
@@ -31,13 +32,6 @@ fn set(sky: &mut Sky, name: &str, value: &serde_json::Value) {
     assert!(error.is_none(), "{name}: {error:?}");
 }
 
-/// gtest `EXPECT_FLOAT_EQ`: within 4 ULPs.
-#[track_caller]
-fn assert_float_eq(expected: f32, actual: f32) {
-    let diff = (i64::from(expected.to_bits()) - i64::from(actual.to_bits())).abs();
-    assert!(diff <= 4, "expected {expected}, got {actual}");
-}
-
 // gtest: StyleConversion.SkyDefaults
 #[test]
 fn sky_defaults() {
@@ -49,10 +43,10 @@ fn sky_defaults() {
     assert_eq!(Color::new(136.0 / 255.0, 198.0 / 255.0, 252.0 / 255.0, 1.0), *evaluated.sky_color.uniform());
     assert_eq!(Color::white(), *evaluated.sky_horizon_color.uniform());
     assert_eq!(Color::white(), *evaluated.sky_fog_color.uniform());
-    assert_float_eq(0.5, *evaluated.sky_fog_ground_blend.uniform());
-    assert_float_eq(0.8, *evaluated.sky_horizon_fog_blend.uniform());
-    assert_float_eq(0.8, *evaluated.sky_horizon_blend.uniform());
-    assert_float_eq(0.8, *evaluated.sky_atmosphere_blend.uniform());
+    assert_ulps_eq!(0.5, *evaluated.sky_fog_ground_blend.uniform());
+    assert_ulps_eq!(0.8, *evaluated.sky_horizon_fog_blend.uniform());
+    assert_ulps_eq!(0.8, *evaluated.sky_horizon_blend.uniform());
+    assert_ulps_eq!(0.8, *evaluated.sky_atmosphere_blend.uniform());
 }
 
 // gtest: StyleConversion.SkySetAndGet
@@ -71,10 +65,10 @@ fn sky_set_and_get() {
     assert_eq!(Color::red(), *properties.sky_color.value.as_constant().unwrap());
     assert_eq!(Color::green(), *properties.sky_horizon_color.value.as_constant().unwrap());
     assert_eq!(Color::blue(), *properties.sky_fog_color.value.as_constant().unwrap());
-    assert_float_eq(0.1, *properties.sky_fog_ground_blend.value.as_constant().unwrap());
-    assert_float_eq(0.2, *properties.sky_horizon_fog_blend.value.as_constant().unwrap());
-    assert_float_eq(0.3, *properties.sky_horizon_blend.value.as_constant().unwrap());
-    assert_float_eq(0.4, *properties.sky_atmosphere_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.1, *properties.sky_fog_ground_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.2, *properties.sky_horizon_fog_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.3, *properties.sky_horizon_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.4, *properties.sky_atmosphere_blend.value.as_constant().unwrap());
     assert_eq!(Kind::Constant, sky.get_property("sky-color").get_kind());
     assert_eq!(Kind::Undefined, sky.get_property("unknown").get_kind());
 }
@@ -101,10 +95,10 @@ fn sky_constants_and_transitions() {
     let properties = &sky.properties;
     assert_eq!(Color::red(), *properties.sky_horizon_color.value.as_constant().unwrap());
     assert_eq!(Color::blue(), *properties.sky_fog_color.value.as_constant().unwrap());
-    assert_float_eq(0.1, *properties.sky_fog_ground_blend.value.as_constant().unwrap());
-    assert_float_eq(0.2, *properties.sky_horizon_fog_blend.value.as_constant().unwrap());
-    assert_float_eq(0.3, *properties.sky_horizon_blend.value.as_constant().unwrap());
-    assert_float_eq(0.4, *properties.sky_atmosphere_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.1, *properties.sky_fog_ground_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.2, *properties.sky_horizon_fog_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.3, *properties.sky_horizon_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.4, *properties.sky_atmosphere_blend.value.as_constant().unwrap());
     let transition = sky.get_property("sky-color-transition");
     assert_eq!(Kind::Transition, transition.get_kind());
     assert_eq!(
@@ -131,11 +125,11 @@ fn sky_constants_and_transitions() {
     let mut evaluation = PropertyEvaluationParameters::new(0.0);
     evaluation.now = Some(start);
     transitioning.evaluate(&evaluation);
-    assert_float_eq(0.4, *transitioning.evaluated().sky_atmosphere_blend.uniform());
+    assert_ulps_eq!(0.4, *transitioning.evaluated().sky_atmosphere_blend.uniform());
 
     evaluation.now = Some(start + Duration::from_millis(100));
     transitioning.evaluate(&evaluation);
-    assert_float_eq(0.9, *transitioning.evaluated().sky_atmosphere_blend.uniform());
+    assert_ulps_eq!(0.9, *transitioning.evaluated().sky_atmosphere_blend.uniform());
     assert!(!transitioning.has_transition());
 }
 
@@ -157,11 +151,11 @@ fn sky_zoom_expressions() {
 
     let mut render_sky = RenderSky::new(Arc::new(sky));
     render_sky.evaluate(&PropertyEvaluationParameters::new(5.0));
-    assert_float_eq(0.5, *render_sky.evaluated().sky_atmosphere_blend.uniform());
+    assert_ulps_eq!(0.5, *render_sky.evaluated().sky_atmosphere_blend.uniform());
     assert_eq!(Color::new(0.5, 0.5, 0.5, 1.0), *render_sky.evaluated().sky_color.uniform());
 
     render_sky.evaluate(&PropertyEvaluationParameters::new(10.0));
-    assert_float_eq(1.0, *render_sky.evaluated().sky_atmosphere_blend.uniform());
+    assert_ulps_eq!(1.0, *render_sky.evaluated().sky_atmosphere_blend.uniform());
     assert_eq!(Color::white(), *render_sky.evaluated().sky_color.uniform());
 }
 

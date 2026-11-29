@@ -5,6 +5,7 @@
 // stands on the ground, and the ground has the depth that the projection
 // gives it too. A backend that this build or machine lacks skips its cases.
 
+use approx::assert_abs_diff_eq;
 use glam::{DMat4, DVec4};
 use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_engine::geo::EdgeInsets;
@@ -167,18 +168,12 @@ fn check_depth(backend: &str, projection: &FrameProjection, terrain: Option<f64>
             let on_ground = ray_at(projection, x, y, floor);
             if on_roof[0] < wall - margin {
                 let expected = depth_of(projection, on_roof);
-                assert!(
-                    (depth - expected).abs() < 2e-4,
-                    "{backend}: the roof at ({x}, {y}) has depth {depth}, not {expected}"
-                );
+                assert_abs_diff_eq!(depth, expected, epsilon = 2e-4);
                 roof += 1;
             } else if on_roof[0] > wall + margin && on_ground[0] > wall + margin {
                 if terrain.is_some() {
                     let expected = depth_of(projection, on_ground);
-                    assert!(
-                        (depth - expected).abs() < 2e-4,
-                        "{backend}: the terrain at ({x}, {y}) has depth {depth}, not {expected}"
-                    );
+                    assert_abs_diff_eq!(depth, expected, epsilon = 2e-4);
                 } else {
                     assert!(
                         depth > projection.far_depth && depth < 1.0,

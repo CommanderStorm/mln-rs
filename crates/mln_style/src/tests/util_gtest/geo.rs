@@ -4,10 +4,11 @@
 // with the tile ids' fields. An unwrapped tile id (mln_engine's, above this
 // crate) is its wrap and canonical id here.
 
+use approx::assert_ulps_eq;
+
 use crate::constants::{LATITUDE_MAX, LONGITUDE_MAX};
 use crate::error::Error;
 use crate::geo::{LatLng, LatLngBounds, WrapMode};
-use crate::tests::util_gtest::assert_double_eq;
 use crate::tile_id::CanonicalTileID;
 
 fn ll(lat: f64, lon: f64) -> LatLng {
@@ -39,20 +40,20 @@ fn invalid_lat_lng() {
 #[test]
 fn world() {
     let result = LatLngBounds::world();
-    assert_double_eq(-90.0, result.south());
-    assert_double_eq(90.0, result.north());
-    assert_double_eq(-180.0, result.west());
-    assert_double_eq(180.0, result.east());
+    assert_ulps_eq!(-90.0, result.south());
+    assert_ulps_eq!(90.0, result.north());
+    assert_ulps_eq!(-180.0, result.west());
+    assert_ulps_eq!(180.0, result.east());
 }
 
 // gtest: LatLngBounds.Singleton
 #[test]
 fn singleton() {
     let result = LatLngBounds::singleton(ll(1.0, 2.0));
-    assert_double_eq(1.0, result.south());
-    assert_double_eq(1.0, result.north());
-    assert_double_eq(2.0, result.west());
-    assert_double_eq(2.0, result.east());
+    assert_ulps_eq!(1.0, result.south());
+    assert_ulps_eq!(1.0, result.north());
+    assert_ulps_eq!(2.0, result.west());
+    assert_ulps_eq!(2.0, result.east());
 }
 
 // gtest: LatLngBounds.Hull
@@ -61,28 +62,28 @@ fn hull() {
     let (s, w, n, e) = (1.0, 2.0, 3.0, 4.0);
 
     let swne = LatLngBounds::hull(ll(s, w), ll(n, e));
-    assert_double_eq(s, swne.south());
-    assert_double_eq(n, swne.north());
-    assert_double_eq(w, swne.west());
-    assert_double_eq(e, swne.east());
+    assert_ulps_eq!(s, swne.south());
+    assert_ulps_eq!(n, swne.north());
+    assert_ulps_eq!(w, swne.west());
+    assert_ulps_eq!(e, swne.east());
 
     let nesw = LatLngBounds::hull(ll(n, e), ll(s, w));
-    assert_double_eq(s, nesw.south());
-    assert_double_eq(n, nesw.north());
-    assert_double_eq(w, nesw.west());
-    assert_double_eq(e, nesw.east());
+    assert_ulps_eq!(s, nesw.south());
+    assert_ulps_eq!(n, nesw.north());
+    assert_ulps_eq!(w, nesw.west());
+    assert_ulps_eq!(e, nesw.east());
 
     let senw = LatLngBounds::hull(ll(s, e), ll(n, w));
-    assert_double_eq(s, senw.south());
-    assert_double_eq(n, senw.north());
-    assert_double_eq(w, senw.west());
-    assert_double_eq(e, senw.east());
+    assert_ulps_eq!(s, senw.south());
+    assert_ulps_eq!(n, senw.north());
+    assert_ulps_eq!(w, senw.west());
+    assert_ulps_eq!(e, senw.east());
 
     let nwse = LatLngBounds::hull(ll(n, w), ll(s, e));
-    assert_double_eq(s, nwse.south());
-    assert_double_eq(n, nwse.north());
-    assert_double_eq(w, nwse.west());
-    assert_double_eq(e, nwse.east());
+    assert_ulps_eq!(s, nwse.south());
+    assert_ulps_eq!(n, nwse.north());
+    assert_ulps_eq!(w, nwse.west());
+    assert_ulps_eq!(e, nwse.east());
 }
 
 // gtest: LatLngBounds.Empty
@@ -96,40 +97,40 @@ fn empty() {
 #[test]
 fn center() {
     let result = LatLngBounds::hull(ll(1.0, 2.0), ll(3.0, 4.0)).center();
-    assert_double_eq(2.0, result.latitude());
-    assert_double_eq(3.0, result.longitude());
+    assert_ulps_eq!(2.0, result.latitude());
+    assert_ulps_eq!(3.0, result.longitude());
 }
 
 // gtest: LatLngBounds.Southwest
 #[test]
 fn southwest() {
     let result = LatLngBounds::hull(ll(1.0, 2.0), ll(3.0, 4.0)).southwest();
-    assert_double_eq(1.0, result.latitude());
-    assert_double_eq(2.0, result.longitude());
+    assert_ulps_eq!(1.0, result.latitude());
+    assert_ulps_eq!(2.0, result.longitude());
 }
 
 // gtest: LatLngBounds.Northeast
 #[test]
 fn northeast() {
     let result = LatLngBounds::hull(ll(1.0, 2.0), ll(3.0, 4.0)).northeast();
-    assert_double_eq(3.0, result.latitude());
-    assert_double_eq(4.0, result.longitude());
+    assert_ulps_eq!(3.0, result.latitude());
+    assert_ulps_eq!(4.0, result.longitude());
 }
 
 // gtest: LatLngBounds.Southeast
 #[test]
 fn southeast() {
     let result = LatLngBounds::hull(ll(1.0, 2.0), ll(3.0, 4.0)).southeast();
-    assert_double_eq(1.0, result.latitude());
-    assert_double_eq(4.0, result.longitude());
+    assert_ulps_eq!(1.0, result.latitude());
+    assert_ulps_eq!(4.0, result.longitude());
 }
 
 // gtest: LatLngBounds.Northwest
 #[test]
 fn northwest() {
     let result = LatLngBounds::hull(ll(1.0, 2.0), ll(3.0, 4.0)).northwest();
-    assert_double_eq(3.0, result.latitude());
-    assert_double_eq(2.0, result.longitude());
+    assert_ulps_eq!(3.0, result.latitude());
+    assert_ulps_eq!(2.0, result.longitude());
 }
 
 // gtest: LatLng.FromTileID
@@ -137,22 +138,22 @@ fn northwest() {
 fn from_tile_id() {
     for i in 0..20 {
         let ll = from_canonical(CanonicalTileID::new(i, 0, 0));
-        assert_double_eq(-LONGITUDE_MAX, ll.longitude());
-        assert_double_eq(LATITUDE_MAX, ll.latitude());
+        assert_ulps_eq!(-LONGITUDE_MAX, ll.longitude());
+        assert_ulps_eq!(LATITUDE_MAX, ll.latitude());
     }
 
     {
         // UnwrappedTileID(0, 1, 0)
         let ll = from_unwrapped(1, CanonicalTileID::new(0, 0, 0));
-        assert_double_eq(LONGITUDE_MAX, ll.longitude());
-        assert_double_eq(LATITUDE_MAX, ll.latitude());
+        assert_ulps_eq!(LONGITUDE_MAX, ll.longitude());
+        assert_ulps_eq!(LATITUDE_MAX, ll.latitude());
     }
 
     {
         // UnwrappedTileID(0, -1, 0)
         let ll = from_unwrapped(-1, CanonicalTileID::new(0, 0, 0));
-        assert_double_eq(-540.0, ll.longitude());
-        assert_double_eq(LATITUDE_MAX, ll.latitude());
+        assert_ulps_eq!(-540.0, ll.longitude());
+        assert_ulps_eq!(LATITUDE_MAX, ll.latitude());
     }
 }
 
@@ -160,30 +161,30 @@ fn from_tile_id() {
 #[test]
 fn boundaries() {
     let mut coordinate = LatLng::default();
-    assert_double_eq(0.0, coordinate.latitude());
-    assert_double_eq(0.0, coordinate.longitude());
+    assert_ulps_eq!(0.0, coordinate.latitude());
+    assert_ulps_eq!(0.0, coordinate.longitude());
 
     coordinate = ll(0.0, -180.1);
-    assert_double_eq(-180.1, coordinate.longitude());
+    assert_ulps_eq!(-180.1, coordinate.longitude());
 
     coordinate.wrap();
-    assert_double_eq(179.9, coordinate.longitude()); // 1E-14
+    assert_ulps_eq!(179.9, coordinate.longitude()); // 1E-14
 
     coordinate = ll(0.0, 180.9);
     coordinate.wrap();
-    assert_double_eq(-179.1, coordinate.longitude());
+    assert_ulps_eq!(-179.1, coordinate.longitude());
 
     coordinate = ll(0.0, -360.5);
     coordinate.wrap();
-    assert_double_eq(-0.5, coordinate.longitude());
+    assert_ulps_eq!(-0.5, coordinate.longitude());
 
     coordinate = ll(0.0, 360.5);
     coordinate.wrap();
-    assert_double_eq(0.5, coordinate.longitude());
+    assert_ulps_eq!(0.5, coordinate.longitude());
 
     coordinate = ll(0.0, 360_000.5);
     coordinate.wrap();
-    assert_double_eq(0.5, coordinate.longitude());
+    assert_ulps_eq!(0.5, coordinate.longitude());
 }
 
 // gtest: LatLngBounds.FromTileID
@@ -191,34 +192,34 @@ fn boundaries() {
 fn lat_lng_bounds_from_tile_id() {
     {
         let bounds = bounds_from_canonical(CanonicalTileID::new(0, 0, 0));
-        assert_double_eq(-LONGITUDE_MAX, bounds.west());
-        assert_double_eq(-LATITUDE_MAX, bounds.south());
-        assert_double_eq(LONGITUDE_MAX, bounds.east());
-        assert_double_eq(LATITUDE_MAX, bounds.north());
+        assert_ulps_eq!(-LONGITUDE_MAX, bounds.west());
+        assert_ulps_eq!(-LATITUDE_MAX, bounds.south());
+        assert_ulps_eq!(LONGITUDE_MAX, bounds.east());
+        assert_ulps_eq!(LATITUDE_MAX, bounds.north());
     }
 
     {
         let bounds = bounds_from_canonical(CanonicalTileID::new(1, 0, 1));
-        assert_double_eq(-LONGITUDE_MAX, bounds.west());
-        assert_double_eq(-LATITUDE_MAX, bounds.south());
-        assert_double_eq(0.0, bounds.east());
-        assert_double_eq(0.0, bounds.north());
+        assert_ulps_eq!(-LONGITUDE_MAX, bounds.west());
+        assert_ulps_eq!(-LATITUDE_MAX, bounds.south());
+        assert_ulps_eq!(0.0, bounds.east());
+        assert_ulps_eq!(0.0, bounds.north());
     }
 
     {
         let bounds = bounds_from_canonical(CanonicalTileID::new(1, 1, 1));
-        assert_double_eq(0.0, bounds.west());
-        assert_double_eq(-LATITUDE_MAX, bounds.south());
-        assert_double_eq(LONGITUDE_MAX, bounds.east());
-        assert_double_eq(0.0, bounds.north());
+        assert_ulps_eq!(0.0, bounds.west());
+        assert_ulps_eq!(-LATITUDE_MAX, bounds.south());
+        assert_ulps_eq!(LONGITUDE_MAX, bounds.east());
+        assert_ulps_eq!(0.0, bounds.north());
     }
 
     {
         let bounds = bounds_from_canonical(CanonicalTileID::new(1, 0, 0));
-        assert_double_eq(-LONGITUDE_MAX, bounds.west());
-        assert_double_eq(0.0, bounds.south());
-        assert_double_eq(0.0, bounds.east());
-        assert_double_eq(LATITUDE_MAX, bounds.north());
+        assert_ulps_eq!(-LONGITUDE_MAX, bounds.west());
+        assert_ulps_eq!(0.0, bounds.south());
+        assert_ulps_eq!(0.0, bounds.east());
+        assert_ulps_eq!(LATITUDE_MAX, bounds.north());
     }
 }
 

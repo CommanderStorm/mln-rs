@@ -1,4 +1,5 @@
-use super::assert_near;
+use approx::{assert_abs_diff_eq, assert_ulps_eq};
+
 use super::util::parse_json;
 use crate::conversion::{Convertible, Error};
 use crate::expression::Functions;
@@ -8,21 +9,6 @@ use crate::property::table::Kind;
 use crate::property::value::StyleValue as _;
 use crate::subdivision_granularity::SubdivisionGranularitySetting;
 use crate::types::ProjectionDefinition;
-
-/// gtest's `FloatingPoint<T>::AlmostEquals` distance: sign-and-magnitude
-/// bits mapped to biased integers.
-fn biased_f64(x: f64) -> u64 {
-    const SIGN: u64 = 1 << 63;
-    let bits = x.to_bits();
-    if bits & SIGN != 0 { (!bits).wrapping_add(1) } else { bits | SIGN }
-}
-
-/// `EXPECT_DOUBLE_EQ`: at most 4 ULPs apart, NaN never equal.
-#[track_caller]
-fn assert_double_eq(val1: f64, val2: f64) {
-    let equal = !val1.is_nan() && !val2.is_nan() && biased_f64(val1).abs_diff(biased_f64(val2)) <= 4;
-    assert!(equal, "DOUBLE_EQ: {val1:?} vs {val2:?}");
-}
 
 fn definition(name: &str) -> ProjectionDefinition {
     ProjectionDefinition::from_name(name)
@@ -93,10 +79,10 @@ fn projection() {
         )
         .expect("projection");
         assert!(projection.get_type().is_expression());
-        assert_double_eq(0.25, projection.evaluate(0.0).transition_state());
-        assert_double_eq(0.25, projection.evaluate(2.5).transition_state());
-        assert_double_eq(0.25, projection.evaluate(5.0).transition_state());
-        assert_double_eq(0.25, projection.evaluate(10.0).transition_state());
+        assert_ulps_eq!(0.25, projection.evaluate(0.0).transition_state());
+        assert_ulps_eq!(0.25, projection.evaluate(2.5).transition_state());
+        assert_ulps_eq!(0.25, projection.evaluate(5.0).transition_state());
+        assert_ulps_eq!(0.25, projection.evaluate(10.0).transition_state());
     }
 
     {
@@ -110,10 +96,10 @@ fn projection() {
             &mut error,
         )
         .expect("projection");
-        assert_double_eq(0.75, projection.evaluate(0.0).transition_state());
-        assert_double_eq(0.625, projection.evaluate(2.5).transition_state());
-        assert_double_eq(0.5, projection.evaluate(5.0).transition_state());
-        assert_double_eq(0.25, projection.evaluate(10.0).transition_state());
+        assert_ulps_eq!(0.75, projection.evaluate(0.0).transition_state());
+        assert_ulps_eq!(0.625, projection.evaluate(2.5).transition_state());
+        assert_ulps_eq!(0.5, projection.evaluate(5.0).transition_state());
+        assert_ulps_eq!(0.25, projection.evaluate(10.0).transition_state());
     }
 
     {
@@ -122,8 +108,8 @@ fn projection() {
         let projection =
             parse_projection(r#"{"type":["interpolate",["linear"],["zoom"],0,"mercator",20,"globe"]}"#, &mut error)
                 .expect("projection");
-        assert_near(0.25, projection.evaluate(5.0).transition_state(), 1e-6);
-        assert_near(0.575 * 0.5, projection.evaluate(11.5).transition_state(), 1e-6);
+        assert_abs_diff_eq!(0.25, projection.evaluate(5.0).transition_state(), epsilon = 1e-6);
+        assert_abs_diff_eq!(0.575 * 0.5, projection.evaluate(11.5).transition_state(), epsilon = 1e-6);
         assert_eq!(definition("mercator"), projection.evaluate(15.0));
     }
 

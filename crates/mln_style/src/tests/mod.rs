@@ -34,10 +34,3 @@ mod style_parser;
 pub(crate) mod util;
 mod util_gtest;
 mod variable_anchor_offset_collection;
-
-/// gtest `EXPECT_NEAR(val1, val2, abs_error)` (in double).
-#[track_caller]
-fn assert_near(val1: f64, val2: f64, abs_error: f64) {
-    let diff = (val1 - val2).abs();
-    assert!(diff <= abs_error, "NEAR: |{val1:?} - {val2:?}| = {diff:?} > {abs_error:?}");
-}

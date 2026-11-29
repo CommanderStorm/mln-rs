@@ -6,6 +6,7 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::{
     AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, NorthOrientation, TransitionEnd, TransitionOutcome,
 };
@@ -73,13 +74,13 @@ fn a_fit_moves_the_camera_where_the_query_fits() {
     ));
     let fit = CameraFitOptions { bearing: Some(5.0), ..CameraFitOptions::default() };
     let camera = wait(map.camera_for(area.clone(), fit));
-    assert!((camera.center.unwrap().longitude() + 120.0).abs() < 1e-9);
+    assert_abs_diff_eq!(camera.center.unwrap().longitude(), -120.0, epsilon = 1e-9);
     assert_eq!(camera.bearing, Some(5.0));
 
     wait(map.fit_camera(area.clone(), CameraFitUpdate { fit, ..CameraFitUpdate::default() }));
     let moved = wait(map.camera()).camera;
-    assert!((moved.zoom - camera.zoom.unwrap()).abs() < 1e-9);
-    assert!((moved.bearing - 5.0).abs() < 1e-9);
+    assert_abs_diff_eq!(moved.zoom, camera.zoom.unwrap(), epsilon = 1e-9);
+    assert_abs_diff_eq!(moved.bearing, 5.0, epsilon = 1e-9);
 
     // The padding and the margin together leave no room.
     let crowded = CameraFitOptions {
@@ -173,8 +174,8 @@ fn the_visible_bounds_unwrap_across_the_antimeridian() {
     let camera =
         CameraOptions { center: Some(LatLng::new(0.0, 170.0).unwrap()), zoom: Some(1.0), ..Default::default() };
     let bounds = wait(map.lat_lng_bounds_for_camera(camera));
-    assert!((bounds.west() - 125.0).abs() < 1e-6, "{bounds:?}");
-    assert!((bounds.east() - 215.0).abs() < 1e-6, "{bounds:?}");
+    assert_abs_diff_eq!(bounds.west(), 125.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(bounds.east(), 215.0, epsilon = 1e-6);
     wait(map.release());
     wait(runtime.release());
 }

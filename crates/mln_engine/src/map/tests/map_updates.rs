@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use approx::assert_abs_diff_eq;
 use mln_style::error::ErrorKind;
 use mln_style::feature::{FeatureState, Value};
 use mln_style::size::Size;
@@ -41,10 +42,6 @@ fn count_wakes(map: &Map) -> (UpdateReader, Arc<AtomicU64>) {
     (reader, wakes)
 }
 
-fn assert_near(actual: f64, expected: f64) {
-    assert!((actual - expected).abs() < 1e-9, "{actual} is not {expected}");
-}
-
 #[test]
 fn a_command_group_holds_its_updates_until_the_outermost_group_ends() {
     let run_loop = Queue::<()>::new();
@@ -70,7 +67,7 @@ fn a_command_group_holds_its_updates_until_the_outermost_group_ends() {
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
     let update = reader.latest().expect("an update");
     assert_eq!(update.generation, before + 1);
-    assert_near(update.parameters.view.zoom(), 3.0);
+    assert_abs_diff_eq!(update.parameters.view.zoom(), 3.0, epsilon = 1e-9);
     assert_eq!(update.parameters.prefetch_zoom_delta, 1);
 
     let error = map.end_command_group().expect_err("no group is open");
@@ -285,7 +282,7 @@ fn an_update_reaches_a_reader_on_another_thread() {
     });
     map.jump_to(&CameraOptions { zoom: Some(4.0), ..Default::default() });
     let zoom = thread.join().expect("the reader thread").expect("an update");
-    assert_near(zoom, 4.0);
+    assert_abs_diff_eq!(zoom, 4.0, epsilon = 1e-9);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use std::f64::consts::PI;
 
+use approx::assert_abs_diff_eq;
 use glam::dcamera::rh::proj::opengl::perspective;
 use glam::{DMat4, DVec3, DVec4, dvec3};
 
@@ -195,7 +196,7 @@ fn pushing_the_far_plane_moves_the_far_corners_along_their_rays() {
     let pushed = frustum.with_far_plane_pushed(10.0, DVec3::ZERO);
 
     for (before, after) in frustum.points()[4..].iter().zip(&pushed.points()[4..]) {
-        assert!(after.abs_diff_eq(*before * 1.1, 1e-6), "{before:?} -> {after:?}");
+        assert_abs_diff_eq!(*after, *before * 1.1, epsilon = 1e-6);
     }
     assert_eq!(&frustum.points()[..4], &pushed.points()[..4]);
     // A point 5 past the old far plane is inside the new one.
@@ -298,7 +299,7 @@ fn a_camera_looking_straight_down_at_the_globe_sees_up_to_its_horizon() {
             let near = view.extend(height);
             let distance = ideal_near_far_plane_distance(horizon, near);
             let expected = height - 1.0 / height;
-            assert!((distance - expected).abs() < 1e-9, "{angle} {height}: {distance} != {expected}");
+            assert_abs_diff_eq!(distance, expected, epsilon = 1e-9);
         }
     }
 }

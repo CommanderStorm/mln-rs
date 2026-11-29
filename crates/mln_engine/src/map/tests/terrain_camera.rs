@@ -4,13 +4,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use glam::{DVec2, DVec3, DVec4};
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
 use mln_style::time::Instant;
 
-use super::ground::{STYLE, Slope, assert_near, flat, ground, ground_event, pitchable, report, world};
+use super::ground::{STYLE, Slope, flat, ground, ground_event, pitchable, report, world};
 use super::terrain_rest::picture_moved;
 use crate::camera::transform::{TerrainGround, Transform};
 use crate::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode, Elevation, View};
@@ -136,7 +137,7 @@ fn an_animation_end_moves_neither_the_eye_nor_the_picture() {
         // The eye would drop or climb tens of meters, if not hundreds, were
         // the altitude held to the end; a meter is a tenth of a pixel of the
         // ground here, at zoom 13.
-        assert_near(eye.z, rest_eye.z, 1.0, &format!("{mode:?}: the eye's altitude"));
+        assert_abs_diff_eq!(eye.z, rest_eye.z, epsilon = 1.0);
         // Within about a pixel: no jump the eye could see.
         for (pixel, rest) in pixels.iter().zip(rest_pixels) {
             assert!(pixel.distance(rest) < 1.0, "{mode:?}: the ground at {pixel} moved to {rest}");
@@ -189,10 +190,10 @@ fn a_clamped_command_lets_the_ground_decide_its_altitude() {
     let ground = slope();
     report(&mut map, ground_event(&ground));
     let at_destination = ground.at(destination()).unwrap();
-    assert_near(at_destination, self::ground(&map).0, 1e-6, "once it loads");
+    assert_abs_diff_eq!(at_destination, self::ground(&map).0, epsilon = 1e-6);
     map.jump_to(&CameraOptions { center: Some(start()), ..jump });
     map.jump_to(&jump);
-    assert_near(at_destination, self::ground(&map).0, 1e-6, "after a jump");
+    assert_abs_diff_eq!(at_destination, self::ground(&map).0, epsilon = 1e-6);
 
     command(
         &mut map,
@@ -203,7 +204,7 @@ fn a_clamped_command_lets_the_ground_decide_its_altitude() {
         let altitude = self::ground(map).0;
         assert!((1000.0 - 1e-6..=at_destination + 1e-6).contains(&altitude), "{altitude}");
     });
-    assert_near(1000.0, self::ground(&map).0, 1e-6, "after the ease");
+    assert_abs_diff_eq!(1000.0, self::ground(&map).0, epsilon = 1e-6);
 }
 
 /// With its center unclamped, an ease over terrain keeps the altitude it
@@ -339,8 +340,8 @@ fn a_clamp_turned_on_again_mid_ease_heads_for_the_ground_from_where_it_is() {
     assert!(after < before, "{after} m in one frame once clamped again, {before} m at the start");
     let camera = map.transform_state().camera_options(None);
     let center = camera.center.unwrap();
-    assert_near(destination().latitude(), center.latitude(), 1e-9, "latitude");
-    assert_near(destination().longitude(), center.longitude(), 1e-9, "longitude");
+    assert_abs_diff_eq!(destination().latitude(), center.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(destination().longitude(), center.longitude(), epsilon = 1e-9);
     assert_eq!(Some(13.0), camera.zoom);
     assert_eq!(ground.at(center.wrapped()).unwrap(), self::ground(&map).0, "at rest on the ground");
 }
@@ -403,19 +404,19 @@ fn a_flight_on_the_globe_eases_onto_the_ground() {
     let ground = slope();
     report(&mut map, ground_event(&ground));
     assert!(map.transform_state().view().is_globe());
-    assert_near(1000.0, self::ground(&map).0, 1e-6, "the altitude at the start");
+    assert_abs_diff_eq!(1000.0, self::ground(&map).0, epsilon = 1e-6);
     let camera = CameraOptions { center: Some(destination()), zoom: Some(13.0), ..Default::default() };
     command(&mut map, CameraUpdateMode::Fly, camera);
     let end = ground.at(destination()).unwrap();
     frames(&mut map, clock, Duration::from_millis(990), |_, _| {});
-    assert_near(end, self::ground(&map).0, 1.0, "just before the end");
+    assert_abs_diff_eq!(end, self::ground(&map).0, epsilon = 1.0);
     frames(&mut map, clock + Duration::from_millis(990), Duration::from_millis(10), |_, _| {});
 
     assert!(!map.snapshot().transition_in_progress);
     let camera = map.transform_state().camera_options(None);
     let center = camera.center.unwrap();
-    assert_near(destination().latitude(), center.latitude(), 1e-9, "latitude");
-    assert_near(destination().longitude(), center.longitude(), 1e-9, "longitude");
+    assert_abs_diff_eq!(destination().latitude(), center.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(destination().longitude(), center.longitude(), epsilon = 1e-9);
     assert_eq!(Some(13.0), camera.zoom);
     assert_eq!(ground.at(center.wrapped()).unwrap(), camera.center_altitude.unwrap());
 }
@@ -431,8 +432,8 @@ fn an_overshooting_ease_climbs_onto_the_ground_without_a_jump() {
     let ground: Arc<dyn Elevation> = Arc::new(Slope { x: world(&start()).x, height: 1000.0, rise });
     let (mut map, clock) = map_over(Some(&ground), &run_loop);
     let target = ground.at(destination()).unwrap();
-    assert_near(2000.0, target, 1e-6, "the ground at the destination");
-    assert_near(1000.0, self::ground(&map).0, 1e-6, "the ground at the start");
+    assert_abs_diff_eq!(2000.0, target, epsilon = 1e-6);
+    assert_abs_diff_eq!(1000.0, self::ground(&map).0, epsilon = 1e-6);
     map.update_camera(&CameraUpdate {
         mode: CameraUpdateMode::Ease,
         camera: CameraOptions { center: Some(destination()), ..Default::default() },
@@ -451,6 +452,6 @@ fn an_overshooting_ease_climbs_onto_the_ground_without_a_jump() {
         largest = largest.max(altitude - last);
         last = altitude;
     });
-    assert_near(target, self::ground(&map).0, 1e-6, "after the ease");
+    assert_abs_diff_eq!(target, self::ground(&map).0, epsilon = 1e-6);
     assert!(largest < 60.0, "{largest} m in one frame");
 }

@@ -545,6 +545,8 @@ pub(crate) unsafe extern "C" fn mln_lat_lng_for_projected_meters(
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::generated::types::{
@@ -642,7 +644,8 @@ mod tests {
     fn conversions_agree_singly_and_in_batches_and_invert() {
         let projection = create(&view());
         let center = pixel(projection, 0.0, 0.0);
-        assert!((center.x - 100.0).abs() < 1e-6 && (center.y - 50.0).abs() < 1e-6, "{center:?}");
+        assert_abs_diff_eq!(center.x, 100.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(center.y, 50.0, epsilon = 1e-6);
         let north_east = pixel(projection, 10.0, 20.0);
         assert!(north_east.x > center.x && north_east.y < center.y);
 
@@ -670,7 +673,8 @@ mod tests {
             assert_eq!(status, MLN_STATUS_OK);
         }
         assert_eq!((points[1].x, points[1].y), (north_east.x, north_east.y));
-        assert!((back[1].latitude - 10.0).abs() < 1e-9 && (back[1].longitude - 20.0).abs() < 1e-9);
+        assert_abs_diff_eq!(back[1].latitude, 10.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(back[1].longitude, 20.0, epsilon = 1e-9);
 
         // Empty batches take null arrays.
         // SAFETY: null arrays with a zero count.
@@ -711,9 +715,9 @@ mod tests {
                 mln_map_projection_lat_lng_for_pixel_unwrapped(projection, center, &raw mut unwrapped, NULL_DIAGNOSTIC);
             assert_eq!(status, MLN_STATUS_OK);
         }
-        assert!((wrapped.longitude.abs() - 180.0).abs() < 1e-6, "{wrapped:?}");
-        assert!((unwrapped.longitude - 540.0).abs() < 1e-6, "{unwrapped:?}");
-        assert!((camera(projection).unwrap().center.longitude - 540.0).abs() < 1e-6);
+        assert_abs_diff_eq!(wrapped.longitude.abs(), 180.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(unwrapped.longitude, 540.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(camera(projection).unwrap().center.longitude, 540.0, epsilon = 1e-6);
         mln_map_projection_release(projection);
     }
 
@@ -797,7 +801,8 @@ mod tests {
         // The globe curves away from the center, so a point off the center
         // lands nearer to it than on Mercator.
         let (flat, round) = (pixel(mercator, 0.0, 60.0), pixel(globe, 0.0, 60.0));
-        assert!(round.x < flat.x && (round.y - flat.y).abs() < 1e-6, "{flat:?} {round:?}");
+        assert!(round.x < flat.x, "{flat:?} {round:?}");
+        assert_abs_diff_eq!(round.y, flat.y, epsilon = 1e-6);
 
         // Halfway to the globe draws part of it, and a transition past either
         // end holds there.
@@ -843,8 +848,10 @@ mod tests {
             MLN_STATUS_OK
         );
         let moved = camera(projection).unwrap();
-        assert!((moved.zoom - 24.0).abs() < 1e-9 && (moved.pitch - 70.0).abs() < 1e-9, "{moved:?}");
-        assert!((moved.center.latitude - 20.0).abs() < 1e-7 && (moved.center.longitude - 40.0).abs() < 1e-7);
+        assert_abs_diff_eq!(moved.zoom, 24.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(moved.pitch, 70.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(moved.center.latitude, 20.0, epsilon = 1e-7);
+        assert_abs_diff_eq!(moved.center.longitude, 40.0, epsilon = 1e-7);
 
         let mut meters = -1.0;
         // SAFETY: a local output and a null diagnostic.
@@ -852,7 +859,7 @@ mod tests {
             let status =
                 mln_map_projection_meters_per_pixel_at_latitude(projection, 0.0, &raw mut meters, NULL_DIAGNOSTIC);
             assert_eq!(status, MLN_STATUS_OK);
-            assert!((meters - Projection::meters_per_pixel_at_latitude(0.0, 24.0)).abs() < 1e-12);
+            assert_abs_diff_eq!(meters, Projection::meters_per_pixel_at_latitude(0.0, 24.0), epsilon = 1e-12);
             let status =
                 mln_map_projection_meters_per_pixel_at_latitude(projection, f64::NAN, &raw mut meters, NULL_DIAGNOSTIC);
             assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
@@ -960,7 +967,8 @@ mod tests {
         assert_eq!(status, MLN_STATUS_OK);
         for (latitude, longitude) in [(0.0, 0.0), (10.0, 20.0), (-30.0, -100.0)] {
             let (expected, actual) = (pixel(from_view, latitude, longitude), pixel(from_map, latitude, longitude));
-            assert!((expected.x - actual.x).abs() < 1e-9 && (expected.y - actual.y).abs() < 1e-9, "{actual:?}");
+            assert_abs_diff_eq!(expected.x, actual.x, epsilon = 1e-9);
+            assert_abs_diff_eq!(expected.y, actual.y, epsilon = 1e-9);
         }
         let mut result = elevation_result();
         let origin = mln_lat_lng { latitude: 0.0, longitude: 0.0 };
@@ -1028,8 +1036,8 @@ mod tests {
             assert_eq!(mln_projected_meters_for_lat_lng(coordinate, &raw mut meters, NULL_DIAGNOSTIC), MLN_STATUS_OK);
             assert!(meters.northing > 0.0 && meters.easting < 0.0);
             assert_eq!(mln_lat_lng_for_projected_meters(meters, &raw mut back, NULL_DIAGNOSTIC), MLN_STATUS_OK);
-            assert!((back.latitude - coordinate.latitude).abs() < 1e-9);
-            assert!((back.longitude - coordinate.longitude).abs() < 1e-9);
+            assert_abs_diff_eq!(back.latitude, coordinate.latitude, epsilon = 1e-9);
+            assert_abs_diff_eq!(back.longitude, coordinate.longitude, epsilon = 1e-9);
 
             let north = mln_lat_lng { latitude: 90.5, longitude: 0.0 };
             let before = meters;

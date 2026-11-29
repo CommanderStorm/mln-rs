@@ -1,6 +1,7 @@
 // The gtest groups `TileCover`, `TileCoverStream` and `TileCount` are the
 // modules `tile_cover`, `tile_cover_stream` and `tile_count`.
 
+use approx::assert_abs_diff_eq;
 use geo_types::{Geometry, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon};
 use mln_style::constants;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
@@ -69,11 +70,6 @@ fn transform(width: u32, height: u32) -> Transform {
 
 fn params(transform: &Transform) -> TileCoverParameters {
     TileCoverParameters::new(transform.view().clone())
-}
-
-/// gtest's `ASSERT_NEAR(val1, val2, abs_error)`.
-fn assert_near(val1: f64, val2: f64, abs_error: f64) {
-    assert!((val1 - val2).abs() <= abs_error, "|{val1} - {val2}| > {abs_error}");
 }
 
 fn san_francisco() -> LatLngBounds {
@@ -1080,7 +1076,7 @@ mod tile_cover {
                 ..Default::default()
             });
         }
-        assert_near(740.0, transform.view().center(WrapMode::Unwrapped).longitude(), 1e-9);
+        assert_abs_diff_eq!(740.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
         let spun = tile_cover(&params(&transform), 6, Range::new(0, 14), None);
         assert_eq!(home.len(), spun.len());
         for i in 0..home.len() {

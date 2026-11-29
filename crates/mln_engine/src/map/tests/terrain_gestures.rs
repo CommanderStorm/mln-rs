@@ -7,12 +7,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use glam::{DVec2, DVec3};
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
 
-use super::ground::{Plateau, STYLE, Slope, assert_near, flat, ground_event, pitchable, report, world};
+use super::ground::{Plateau, STYLE, Slope, flat, ground_event, pitchable, report, world};
 use super::terrain_camera::{Hill, frames, map_over, meters, start};
 use crate::camera::transform::{TerrainGround, Transform, TransformEvent};
 use crate::camera::{
@@ -349,8 +350,8 @@ fn a_drag_over_a_hill_lifts_the_eye_over_it_and_lowers_past_it() {
         let grabbed = grab(&before, &*drawn_hill, pointer - offset);
         map.apply_camera_delta(&drag(phase(steps), offset, Some(pointer))).unwrap();
         let view = map.transform_state().view();
-        assert_near(60.0, view.pitch().to_degrees(), 1e-9, "the pitch");
-        assert_near(15.0, view.zoom(), 1e-9, "the zoom");
+        assert_abs_diff_eq!(60.0, view.pitch().to_degrees(), epsilon = 1e-9);
+        assert_abs_diff_eq!(15.0, view.zoom(), epsilon = 1e-9);
         let under = under_ground(view, &hill);
         assert!(under <= 1e-6, "step {steps}: the eye or the near plane is {under} m under the ground");
         let (altitude, eye) = (view.center_altitude(), view.eye_position());
@@ -593,7 +594,7 @@ fn a_command_that_takes_the_center_from_a_glide_ends_on_the_ground() {
         frames(&mut map, clock + Duration::from_millis(96), Duration::from_secs(1), |map, elapsed| {
             let k = DEFAULT_TRANSITION_EASE.solve(elapsed.as_secs_f64(), 0.001);
             let altitude = map.transform_state().view().center_altitude();
-            assert_near(from + (end - from) * k, altitude, 1e-6, &format!("turns {turns}: at {elapsed:?}"));
+            assert_abs_diff_eq!(from + (end - from) * k, altitude, epsilon = 1e-6);
         });
         let ended = map.transform_state().camera_options(None);
         assert_eq!(Some(end), ended.center_altitude, "turns {turns}: the command ends on the ground");

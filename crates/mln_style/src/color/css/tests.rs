@@ -3,6 +3,8 @@
 // values" mocks hslToRgb to see the parsed hue, saturation and lightness;
 // here it converts the expected ones with `hsl_to_srgb` instead.
 
+use approx::{assert_abs_diff_eq, assert_abs_diff_ne};
+
 use super::*;
 
 /// The tolerance of `toEqual`, which compares JS doubles that Rust's f64
@@ -19,17 +21,10 @@ fn rgba(text: &str) -> Option<[f64; 4]> {
     parse(text).map(|([r, g, b], alpha)| [r, g, b, alpha])
 }
 
-fn within(actual: [f64; 4], expected: [f64; 4], tolerance: f64) -> bool {
-    actual.iter().zip(expected).all(|(actual, expected)| (actual - expected).abs() <= tolerance)
-}
-
+/// `text` parses to `expected` within `tolerance`.
 #[track_caller]
 fn assert_rgba_within(text: &str, expected: [f64; 4], tolerance: f64) {
-    let actual = rgba(text);
-    assert!(
-        actual.is_some_and(|actual| within(actual, expected, tolerance)),
-        "{text}: expected {expected:?}, got {actual:?}"
-    );
+    assert_abs_diff_eq!(&rgba(text).unwrap()[..], &expected[..], epsilon = tolerance);
 }
 
 #[track_caller]
@@ -45,11 +40,7 @@ fn assert_rgba_close(text: &str, expected: [f64; 4]) {
 /// `text` and `other` both parse, to the same color within `tolerance`.
 #[track_caller]
 fn assert_same_within(text: &str, other: &str, tolerance: f64) {
-    let (actual, expected) = (rgba(text), rgba(other));
-    assert!(
-        actual.zip(expected).is_some_and(|(actual, expected)| within(actual, expected, tolerance)),
-        "{text}: expected {other} ({expected:?}), got {actual:?}"
-    );
+    assert_abs_diff_eq!(&rgba(text).unwrap()[..], &rgba(other).unwrap()[..], epsilon = tolerance);
 }
 
 #[track_caller]
@@ -320,14 +311,11 @@ fn hsl_functions_should_parse_valid_hsl_values_and_convert_to_rgb() {
     assert_rgba("hsl(0 100% 50%)", [1.0, 0.0, 0.0, 1.0]);
     assert_rgba("hsl(240 100% 50%)", [0.0, 0.0, 1.0, 1.0]);
     assert_rgba("hsl(240 100% 25%)", [0.0, 0.0, 0.5, 1.0]);
-    let text = "hsl(273 75% 60%)";
-    let actual = rgba(text);
-    assert!(
-        actual.is_some_and(|[r, g, b, alpha]| {
-            (r - 0.63).abs() <= CLOSE_TO && (g - 0.3).abs() <= CLOSE_TO && (b - 0.9).abs() <= EXACT && alpha == 1.0
-        }),
-        "{text}: expected [~0.63, ~0.3, 0.9, 1], got {actual:?}"
-    );
+    let [r, g, b, alpha] = rgba("hsl(273 75% 60%)").unwrap();
+    assert_abs_diff_eq!(r, 0.63, epsilon = CLOSE_TO);
+    assert_abs_diff_eq!(g, 0.3, epsilon = CLOSE_TO);
+    assert_abs_diff_eq!(b, 0.9, epsilon = EXACT);
+    assert_eq!(alpha, 1.0);
 
     assert_rgba("hsl(0 0% 0%)", [0.0, 0.0, 0.0, 1.0]);
     assert_rgba("hsl(0 0% 0% / 0)", [0.0, 0.0, 0.0, 0.0]);
@@ -538,10 +526,10 @@ fn oklab_function_should_parse_valid_oklab_values_and_convert_to_rgb() {
 #[test]
 fn oklab_function_should_read_a_and_b_as_signed_with_100_percent_as_0_4() {
     assert_same_within("oklab(0.6 -25% 10%)", "oklab(0.6 -0.1 0.04)", CLOSE);
-    let (text, other) = ("oklab(0.6 0.1 -0.1)", "oklab(0.6 0.1 0.1)");
-    assert!(
-        !rgba(text).zip(rgba(other)).is_some_and(|(actual, other)| within(actual, other, EXACT)),
-        "{text}: expected a color other than {other}'s"
+    assert_abs_diff_ne!(
+        &rgba("oklab(0.6 0.1 -0.1)").unwrap()[..],
+        &rgba("oklab(0.6 0.1 0.1)").unwrap()[..],
+        epsilon = EXACT
     );
 }
 

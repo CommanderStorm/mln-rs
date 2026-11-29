@@ -1,6 +1,7 @@
 // A runtime map as the camera that mln_engine::gestures' recognizer moves: its reads
 // come from the published snapshot, and its commands go out without waiting.
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{GestureCamera, GestureRecognizer, Input, Modes, PointerKind};
@@ -29,7 +30,8 @@ fn the_recognizer_reads_and_moves_a_runtime_map() {
     let (min, max) = GestureCamera::zoom_range(&map);
     assert!(min <= 4.0 && 4.0 <= max, "{min} {max}");
     let under = GestureCamera::lat_lng_for_pixel(&map, at(128.0, 128.0)).unwrap();
-    assert!((under.latitude() - 10.0).abs() < 1e-6 && (under.longitude() - 20.0).abs() < 1e-6, "{under:?}");
+    assert_abs_diff_eq!(under.latitude(), 10.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(under.longitude(), 20.0, epsilon = 1e-6);
 
     // A drag to the right moves the map's content right: the center goes west.
     let mut gestures = GestureRecognizer::new(map.clone());
@@ -44,7 +46,7 @@ fn the_recognizer_reads_and_moves_a_runtime_map() {
     gestures.handle(Input::PointerUp { id: 1, position: at(200.0, 128.0) }, 1000.0);
     let moved = wait(map.camera()).camera;
     assert!(moved.center.longitude() < 20.0, "{:?}", moved.center);
-    assert!((moved.zoom - 4.0).abs() < 1e-9);
+    assert_abs_diff_eq!(moved.zoom, 4.0, epsilon = 1e-9);
 
     wait(map.release());
     wait(runtime.release());
@@ -89,7 +91,7 @@ fn a_box_zoom_over_terrain_centers_on_the_boxed_ground() {
     wait(map.request_still_image());
     let boxed = wait(map.camera()).camera;
     assert!(near(boxed.center, ground, 1e-6), "{:?}, not {ground:?}", boxed.center);
-    assert!((boxed.zoom - (12.0 + 2.56f64.log2())).abs() < 1e-9, "{}", boxed.zoom);
+    assert_abs_diff_eq!(boxed.zoom, 12.0 + 2.56f64.log2(), epsilon = 1e-9);
 
     drop(session);
     wait(map.release());

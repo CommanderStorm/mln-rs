@@ -509,6 +509,8 @@ impl std::ops::Mul<f32> for Color {
 mod tests {
     // Ports (a subset of) test/util/color.test.cpp — extend when porting the
     // full file.
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     #[test]
@@ -521,27 +523,27 @@ mod tests {
     #[test]
     fn parse_premultiplies() {
         let c = Color::parse("rgba(255, 0, 0, 0.5)").unwrap();
-        assert!((c.r - 0.5).abs() < 1e-6);
+        assert_abs_diff_eq!(c.r, 0.5, epsilon = 1e-6);
         assert_eq!(c.g, 0.0);
         assert_eq!(c.b, 0.0);
-        assert!((c.a - 0.5).abs() < 1e-6);
+        assert_abs_diff_eq!(c.a, 0.5, epsilon = 1e-6);
     }
 
     #[test]
     fn roundtrip_array() {
         let c = Color::parse("rgba(255, 51, 0, 1)").unwrap();
         let a = c.to_array();
-        assert!((a[0] - 255.0).abs() < 1e-3);
-        assert!((a[1] - 51.0).abs() < 1e-3);
-        assert!((a[2] - 0.0).abs() < 1e-3);
+        assert_abs_diff_eq!(a[0], 255.0, epsilon = 1e-3);
+        assert_abs_diff_eq!(a[1], 51.0, epsilon = 1e-3);
+        assert_abs_diff_eq!(a[2], 0.0, epsilon = 1e-3);
         assert_eq!(a[3], 1.0);
     }
 
     #[test]
     fn interpolate_rgb_midpoint() {
         let c = Color::interpolate(&Color::black(), &Color::white(), 0.5, ColorSpace::Rgb);
-        assert!((c.r - 0.5).abs() < 1e-6);
-        assert!((c.a - 1.0).abs() < 1e-6);
+        assert_abs_diff_eq!(c.r, 0.5, epsilon = 1e-6);
+        assert_abs_diff_eq!(c.a, 1.0, epsilon = 1e-6);
     }
 
     fn serialized(c: &Color) -> [f64; 4] {

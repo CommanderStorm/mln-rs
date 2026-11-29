@@ -470,6 +470,8 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     #[test]
@@ -522,7 +524,8 @@ mod tests {
         let half = normals(&ring);
         assert_eq!(half[0], None);
         let (nx, ny) = half[1].unwrap();
-        assert!((nx - mid.0).abs() < 0.01 && (ny - mid.1).abs() < 0.01, "{half:?}");
+        assert_abs_diff_eq!(nx, mid.0, epsilon = 0.01);
+        assert_abs_diff_eq!(ny, mid.1, epsilon = 0.01);
         assert_eq!(half[2], None);
 
         // A wall at least twice as long as the next keeps its own normal.

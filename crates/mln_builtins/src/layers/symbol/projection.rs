@@ -754,6 +754,7 @@ pub(crate) fn reproject_line_labels(
 mod tests {
     use std::f32::consts::{FRAC_PI_2, TAU};
 
+    use approx::{assert_abs_diff_eq, assert_relative_eq};
     use geometry::Point;
     use glam::Vec2;
     use mln_engine::camera::transform::Transform;
@@ -796,13 +797,14 @@ mod tests {
 
     fn assert_glyph(glyph: Option<PlacedGlyph>, point: Vec2, angle: f32, tile_distance: TileDistance) {
         let glyph = glyph.expect("the glyph fits");
-        assert!(glyph.point.abs_diff_eq(point, 1e-3), "{} != {point}", glyph.point);
+        assert_abs_diff_eq!(glyph.point, point, epsilon = 1e-3);
         let turn = (glyph.angle - angle).rem_euclid(TAU);
         assert!(turn.min(TAU - turn) < 1e-5, "{} != {angle}", glyph.angle);
-        assert!((glyph.tile_distance.prev_tile_distance - tile_distance.prev_tile_distance).abs() < 1e-3);
-        assert!(
-            (glyph.tile_distance.last_segment_viewport_distance - tile_distance.last_segment_viewport_distance).abs()
-                < 1e-3
+        assert_abs_diff_eq!(glyph.tile_distance.prev_tile_distance, tile_distance.prev_tile_distance, epsilon = 1e-3);
+        assert_abs_diff_eq!(
+            glyph.tile_distance.last_segment_viewport_distance,
+            tile_distance.last_segment_viewport_distance,
+            epsilon = 1e-3
         );
     }
 
@@ -847,9 +849,7 @@ mod tests {
         assert_eq!(label.place_glyphs(true, true, true, &mut vertices), Ok(()));
         let xs: Vec<f32> = vertices.iter().step_by(4).map(|vertex| vertex.a1[0]).collect();
         assert_eq!(vertices.len(), 12);
-        for (x, expected) in xs.iter().zip([246.0, 256.0, 266.0]) {
-            assert!((x - expected).abs() < 1e-3, "{xs:?}");
-        }
+        assert_abs_diff_eq!(&xs[..], &[246.0, 256.0, 266.0][..], epsilon = 1e-3);
     }
 
     /// Tile 12/2000/1500, in a 512 px square view of its middle at zoom
@@ -922,7 +922,7 @@ mod tests {
         let projected = projector.project(&Point::new(f64::from(anchor.x), f64::from(anchor.y)), 0.0);
         let camera_to_anchor = projected.signed_distance_from_camera / view.camera_to_center_distance();
         let drawn = 24.0 * (0.5 + 0.5 / camera_to_anchor) as f32;
-        assert!((font_size - drawn).abs() < 1e-3 * drawn, "{font_size} px, drawn at {drawn} px");
+        assert_relative_eq!(font_size, drawn, max_relative = 1e-3);
         assert!(camera_to_anchor < 0.8, "{camera_to_anchor} of the camera's distance to the center");
     }
 }

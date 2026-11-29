@@ -1,5 +1,6 @@
 //! Simplification, clipping and cutting, without fixtures.
 
+use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use geo_types::{Coord, Geometry, LineString};
 use mln_style::feature::Value;
 
@@ -20,18 +21,11 @@ fn ring(points: &[(f64, f64)]) -> Ring {
     Ring { points: points.iter().map(|&(x, y)| p(x, y)).collect(), area: 0.0 }
 }
 
-/// Within 4 ULPs.
-fn assert_double_eq(a: f64, b: f64) {
-    let (ia, ib) = (a.to_bits() as i64, b.to_bits() as i64);
-    let to_biased = |i: i64| if i < 0 { i64::MIN - i } else { i };
-    assert!(a == b || (to_biased(ia) - to_biased(ib)).abs() <= 4, "{a} != {b}");
-}
-
 fn assert_points_eq(a: &[Vertex], b: &[Vertex]) {
     assert_eq!(a.len(), b.len(), "{a:?} != {b:?}");
     for (p, q) in a.iter().zip(b) {
-        assert_double_eq(p.x, q.x);
-        assert_double_eq(p.y, q.y);
+        assert_ulps_eq!(p.x, q.x);
+        assert_ulps_eq!(p.y, q.y);
     }
 }
 
@@ -99,8 +93,8 @@ fn simplify_points() {
 
     assert_eq!(result.len(), simplified.len());
     for (a, b) in result.iter().zip(&simplified) {
-        assert_double_eq(a.x, b.0);
-        assert_double_eq(a.y, b.1);
+        assert_ulps_eq!(a.x, b.0);
+        assert_ulps_eq!(a.y, b.1);
     }
 }
 
@@ -256,8 +250,8 @@ fn clip_vertex_on_tile_border() {
     let props = &tile[0].properties;
     let Value::Double(clip_start1) = props["mapbox_clip_start"] else { panic!() };
     let Value::Double(clip_end1) = props["mapbox_clip_end"] else { panic!() };
-    assert!((0.660_622 - clip_start1).abs() <= k_epsilon);
-    assert!((1.0 - clip_end1).abs() <= k_epsilon);
+    assert_abs_diff_eq!(0.660_622, clip_start1, epsilon = k_epsilon);
+    assert_abs_diff_eq!(1.0, clip_end1, epsilon = k_epsilon);
 }
 
 /// Twice the signed area of a ring, positive for clockwise with y down.

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use glam::DVec2;
 use mln_style::Edit;
 use mln_style::geo::{LatLng, WrapMode};
@@ -194,10 +195,6 @@ pub(super) fn world(location: &LatLng) -> DVec2 {
     DVec2::new(point.x, point.y)
 }
 
-pub(super) fn assert_near(expected: f64, actual: f64, tolerance: f64, what: &str) {
-    assert!((expected - actual).abs() <= tolerance, "{what}: {actual}, not {expected}");
-}
-
 /// Hands `event` to the map as its renderer would, and has the map handle it.
 pub(super) fn report(map: &mut Map, event: RendererEvent) {
     map.renderer_events().push(event);
@@ -276,12 +273,12 @@ fn a_camera_at_rest_stands_on_the_ground_and_a_moving_one_holds() {
     });
     report(&mut map, ground_event(&flat(Some(800.0), 700.0)));
     let (altitude, floor) = self::ground(&map);
-    assert!((altitude - 500.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 500.0, epsilon = 1e-6);
     assert_eq!(Some(700.0), floor);
 
     map.cancel_transitions();
     let (altitude, _) = self::ground(&map);
-    assert!((altitude - 800.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 800.0, epsilon = 1e-6);
 }
 
 /// The terrain moves a camera at rest without camera events, whatever moves
@@ -360,7 +357,7 @@ fn an_unclamped_center_keeps_its_altitude() {
     map.jump_to(&CameraOptions { center_altitude: Some(2000.0), ..Default::default() });
     report(&mut map, ground_event(&flat(Some(500.0), 300.0)));
     let (altitude, floor) = ground(&map);
-    assert!((altitude - 2000.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 2000.0, epsilon = 1e-6);
     assert_eq!(Some(300.0), floor);
 
     // Clamping it again stands it on the ground.
@@ -403,7 +400,7 @@ fn the_camera_returns_to_sea_level_once_terrain_stops() {
     map.set_center_clamped_to_ground(true);
     map.trigger_repaint();
     let (altitude, _) = ground(&map);
-    assert!((altitude - 100.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 100.0, epsilon = 1e-6);
 }
 
 /// A still map that waits for no still image publishes no update, but its
@@ -569,7 +566,7 @@ fn a_pitch_animation_eases_onto_ground_that_lands() {
 
     map.cancel_transitions();
     let (altitude, _) = ground(&map);
-    assert!((altitude - 800.0).abs() < 1e-6, "{altitude}");
+    assert_abs_diff_eq!(altitude, 800.0, epsilon = 1e-6);
 }
 
 /// A jump that would put the eye below sea level before the renderer drew
@@ -589,11 +586,11 @@ fn a_jump_below_sea_level_before_any_ground_looks_from_sea_level() {
         ..Default::default()
     });
     let camera = map.transform_state().camera_options(None);
-    assert_near(90.0, camera.pitch.unwrap(), 1e-9, "pitch");
-    assert_near(13.0 + (1.0 / 95f64.to_radians().sin()).log2(), camera.zoom.unwrap(), 1e-9, "zoom");
+    assert_abs_diff_eq!(90.0, camera.pitch.unwrap(), epsilon = 1e-9);
+    assert_abs_diff_eq!(13.0 + (1.0 / 95f64.to_radians().sin()).log2(), camera.zoom.unwrap(), epsilon = 1e-9);
     let moved = map.transform_state().view().center(WrapMode::Unwrapped);
-    assert_near(center.latitude(), moved.latitude(), 1e-9, "latitude");
-    assert_near(center.longitude(), moved.longitude(), 1e-9, "longitude");
+    assert_abs_diff_eq!(center.latitude(), moved.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(center.longitude(), moved.longitude(), epsilon = 1e-9);
     assert_eq!(0.0, camera.center_altitude.unwrap());
 }
 
@@ -637,10 +634,10 @@ fn a_jump_into_raised_ground_keeps_the_eye_above_it() {
     let camera = map.transform_state().camera_options(None);
     assert!(camera.pitch.unwrap() < 70.0 && camera.zoom.unwrap() < 14.0, "{camera:?}");
     let moved = view.center(WrapMode::Unwrapped);
-    assert_near(center.latitude(), moved.latitude(), 1e-9, "latitude");
-    assert_near(center.longitude(), moved.longitude(), 1e-9, "longitude");
+    assert_abs_diff_eq!(center.latitude(), moved.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(center.longitude(), moved.longitude(), epsilon = 1e-9);
     assert_eq!(500.0, camera.center_altitude.unwrap());
-    assert_near(30.0, camera.bearing.unwrap(), 1e-9, "bearing");
+    assert_abs_diff_eq!(30.0, camera.bearing.unwrap(), epsilon = 1e-9);
 }
 
 /// Without terrain, a jump keeps the pitch it was given, though the eye is
@@ -651,7 +648,7 @@ fn without_terrain_a_pitch_95_jump_stays_at_95() {
     let mut map = pitchable(r#"{"version": 8, "sources": {}, "layers": []}"#, &run_loop);
     map.jump_to(&CameraOptions { zoom: Some(13.0), pitch: Some(95.0), ..Default::default() });
     assert!(map.transform_state().view().eye_position().z < 0.0);
-    assert_near(95.0, map.transform_state().camera_options(None).pitch.unwrap(), 1e-9, "pitch");
+    assert_abs_diff_eq!(95.0, map.transform_state().camera_options(None).pitch.unwrap(), epsilon = 1e-9);
     assert_eq!(Some(13.0), map.transform_state().camera_options(None).zoom);
 }
 

@@ -6,6 +6,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
+use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use geo_types::{Coord, Geometry, LineString, MultiLineString, Point, Polygon};
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use serde_json::Value as Json;
@@ -28,19 +29,11 @@ fn to_double(v: &Value) -> f64 {
     }
 }
 
-fn double_eq(a: f64, b: f64) -> bool {
-    let to_biased = |f: f64| {
-        let i = f.to_bits() as i64;
-        if i < 0 { i64::MIN - i } else { i }
-    };
-    a == b || (!a.is_nan() && !b.is_nan() && (to_biased(a) - to_biased(b)).abs() <= 4)
-}
-
 fn compare_values(a: &Value, b: &Value) {
     if a == b {
         return;
     }
-    assert!(double_eq(to_double(a), to_double(b)), "{a:?} != {b:?}");
+    assert_ulps_eq!(to_double(a), to_double(b));
 }
 
 fn compare_maps(a: &PropertyMap, b: &PropertyMap) {
@@ -311,11 +304,11 @@ fn get_tile_projection() {
 
         let tolerance = 0.1 / (1.0 + f64::from(z));
 
-        assert!((-122.418_224_215_507_51 - to_web_mercator_lon(&line_string.0[0])).abs() <= tolerance);
-        assert!((37.778_525_145_991_72 - to_web_mercator_lat(&line_string.0[0])).abs() <= tolerance);
+        assert_abs_diff_eq!(-122.418_224_215_507_51, to_web_mercator_lon(&line_string.0[0]), epsilon = tolerance);
+        assert_abs_diff_eq!(37.778_525_145_991_72, to_web_mercator_lat(&line_string.0[0]), epsilon = tolerance);
 
-        assert!((-122.417_070_865_631_09 - to_web_mercator_lon(&line_string.0[1])).abs() <= tolerance);
-        assert!((37.780_424_620_898_664 - to_web_mercator_lat(&line_string.0[1])).abs() <= tolerance);
+        assert_abs_diff_eq!(-122.417_070_865_631_09, to_web_mercator_lon(&line_string.0[1]), epsilon = tolerance);
+        assert_abs_diff_eq!(37.780_424_620_898_664, to_web_mercator_lat(&line_string.0[1]), epsilon = tolerance);
     }
 }
 
@@ -430,10 +423,10 @@ fn cut_tile_metrics() {
     assert_eq!(tile_right.len(), 1);
 
     let left_props = &tile_left[0].properties;
-    assert!(double_eq(property_double(left_props, "mapbox_clip_start"), 0.0));
-    assert!((property_double(left_props, "mapbox_clip_end") - 0.42103).abs() <= k_epsilon);
+    assert_ulps_eq!(property_double(left_props, "mapbox_clip_start"), 0.0);
+    assert_abs_diff_eq!(property_double(left_props, "mapbox_clip_end"), 0.42103, epsilon = k_epsilon);
 
     let right_props = &tile_right[0].properties;
-    assert!((property_double(right_props, "mapbox_clip_start") - 0.40349).abs() <= k_epsilon);
-    assert!(double_eq(property_double(right_props, "mapbox_clip_end"), 1.0));
+    assert_abs_diff_eq!(property_double(right_props, "mapbox_clip_start"), 0.40349, epsilon = k_epsilon);
+    assert_ulps_eq!(property_double(right_props, "mapbox_clip_end"), 1.0);
 }

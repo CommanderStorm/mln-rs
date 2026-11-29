@@ -110,6 +110,8 @@ pub(crate) fn holm(p_values: &[f64]) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     #[test]
@@ -125,7 +127,7 @@ mod tests {
         // Every ordering is equally likely: 2 of the C(8, 4) = 70 are as
         // extreme as complete separation.
         let p = mann_whitney(&[1.0, 2.0, 3.0, 4.0], &[5.0, 6.0, 7.0, 8.0]);
-        assert!((p - 2.0 / 70.0).abs() < 1e-12, "{p}");
+        assert_abs_diff_eq!(p, 2.0 / 70.0, epsilon = 1e-12);
         let p = mann_whitney(&[1.0, 3.0, 5.0, 7.0], &[2.0, 4.0, 6.0, 8.0]);
         assert!(p > 0.5, "{p}");
     }
@@ -142,8 +144,8 @@ mod tests {
     #[test]
     fn holm_scales_by_rank() {
         let adjusted = holm(&[0.01, 0.04, 0.03]);
-        assert!((adjusted[0] - 0.03).abs() < 1e-12);
-        assert!((adjusted[2] - 0.06).abs() < 1e-12);
-        assert!((adjusted[1] - 0.06).abs() < 1e-12);
+        assert_abs_diff_eq!(adjusted[0], 0.03, epsilon = 1e-12);
+        assert_abs_diff_eq!(adjusted[2], 0.06, epsilon = 1e-12);
+        assert_abs_diff_eq!(adjusted[1], 0.06, epsilon = 1e-12);
     }
 }

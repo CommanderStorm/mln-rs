@@ -1128,6 +1128,8 @@ pub(crate) unsafe extern "C" fn mln_camera_for_tile(
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
     use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK};
 
@@ -1272,13 +1274,14 @@ mod tests {
     fn a_tile_camera_centers_the_tile_at_its_zoom() {
         let mut camera = options(0);
         assert_eq!(call((0, 0, 0), (512, 512), &mut camera), MLN_STATUS_OK);
-        assert!(camera.center.latitude.abs() < 1e-9 && camera.center.longitude.abs() < 1e-9);
-        assert!((camera.zoom - TILE_EDGE_MARGIN_ZOOM).abs() < 1e-12);
+        assert_abs_diff_eq!(camera.center.latitude, 0.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(camera.center.longitude, 0.0, epsilon = 1e-9);
+        assert_abs_diff_eq!(camera.zoom, TILE_EDGE_MARGIN_ZOOM, epsilon = 1e-12);
         assert_eq!(camera.padding.top, 0.0);
 
         assert_eq!(call((11, 1205, 1539), (256, 256), &mut camera), MLN_STATUS_OK);
-        assert!((camera.zoom - (10.0 + TILE_EDGE_MARGIN_ZOOM)).abs() < 1e-12);
-        assert!((camera.center.longitude - ((1205.5 / 2048.0) * 360.0 - 180.0)).abs() < 1e-9);
+        assert_abs_diff_eq!(camera.zoom, 10.0 + TILE_EDGE_MARGIN_ZOOM, epsilon = 1e-12);
+        assert_abs_diff_eq!(camera.center.longitude, (1205.5 / 2048.0) * 360.0 - 180.0, epsilon = 1e-9);
     }
 
     #[test]

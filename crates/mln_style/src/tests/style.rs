@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use approx::assert_ulps_eq;
+
 use super::util::{FixtureLog, new_layer, parse_json};
 use crate::bitmap::PremultipliedImage;
 use crate::color::Color;
@@ -488,12 +490,6 @@ fn visibility_expression_rejects_other_dependencies() {
     assert_eq!(VisibilityType::Visible, style.get_layer("background").unwrap().get_visibility());
 }
 
-/// gtest `EXPECT_FLOAT_EQ`: within 4 ULPs.
-fn assert_float_eq(expected: f32, actual: f32) {
-    let diff = (i64::from(expected.to_bits()) - i64::from(actual.to_bits())).abs();
-    assert!(diff <= 4, "expected {expected}, got {actual}");
-}
-
 // gtest: Style.SkyPresenceAndReplacement
 #[test]
 fn sky_presence_and_replacement() {
@@ -507,7 +503,7 @@ fn sky_presence_and_replacement() {
     style.load_json(r#"{"sky":{"sky-color":"blue","atmosphere-blend":0.4}}"#);
     let sky = style.get_sky().expect("sky");
     assert_eq!(Color::blue(), *sky.properties.sky_color.value.as_constant().unwrap());
-    assert_float_eq(0.4, *sky.properties.sky_atmosphere_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.4, *sky.properties.sky_atmosphere_blend.value.as_constant().unwrap());
 
     let mut replacement = Sky::new();
     assert!(

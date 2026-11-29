@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use approx::assert_abs_diff_eq;
 use mln_style::error::ErrorKind;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
@@ -41,10 +42,6 @@ fn insets(top: f64, left: f64, bottom: f64, right: f64) -> EdgeInsets {
     EdgeInsets::new(top, left, bottom, right)
 }
 
-fn assert_near(actual: f64, expected: f64) {
-    assert!((actual - expected).abs() < 1e-9, "{actual} is not {expected}");
-}
-
 #[test]
 fn snapshot_reports_every_member() {
     let run_loop = Queue::<()>::new();
@@ -64,7 +61,7 @@ fn snapshot_reports_every_member() {
     assert!(!snapshot.transition_in_progress);
     assert_eq!(snapshot.bounds.bounds, None);
     assert_eq!(snapshot.tile.prefetch_zoom_delta, 4);
-    assert_near(snapshot.tile.lod_pitch_threshold, 60.0);
+    assert_abs_diff_eq!(snapshot.tile.lod_pitch_threshold, 60.0, epsilon = 1e-9);
 
     let bounds = LatLngBounds::hull(ll(-10.0, -20.0), ll(30.0, 40.0));
     map.set_bounds(&BoundOptions {
@@ -123,7 +120,7 @@ fn snapshot_reports_every_member() {
     assert_eq!(tile.prefetch_zoom_delta, 2);
     assert_eq!(tile.lod_min_radius, 2.5);
     assert_eq!(tile.lod_scale, 1.5);
-    assert_near(tile.lod_pitch_threshold, 45.0);
+    assert_abs_diff_eq!(tile.lod_pitch_threshold, 45.0, epsilon = 1e-9);
     assert_eq!(tile.lod_zoom_shift, -0.5);
     assert_eq!(tile.lod_mode, TileLodMode::Distance);
 
@@ -141,14 +138,14 @@ fn snapshot_reports_every_member() {
 
     let view = snapshot.view;
     let camera = view.camera;
-    assert_near(camera.center.latitude(), 10.0);
-    assert_near(camera.center.longitude(), 20.0);
+    assert_abs_diff_eq!(camera.center.latitude(), 10.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.center.longitude(), 20.0, epsilon = 1e-9);
     assert_eq!(camera.padding, insets(10.0, 20.0, 30.0, 40.0));
-    assert_near(camera.zoom, 6.0);
-    assert_near(camera.bearing, 30.0);
-    assert_near(camera.pitch, 20.0);
-    assert_near(camera.roll, 5.0);
-    assert_near(camera.fov, 40.0);
+    assert_abs_diff_eq!(camera.zoom, 6.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.bearing, 30.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.pitch, 20.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.roll, 5.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(camera.fov, 40.0, epsilon = 1e-9);
     assert_eq!(CameraOptions::from(camera), CameraOptions::from(map.snapshot().view.camera));
     assert_eq!(view.extent.size, Size::new(512, 256));
     assert_eq!(view.extent.scale_factor, 2.0);
@@ -318,18 +315,19 @@ fn projection_from_a_view_matches_the_map() {
     for lat_lng in [ll(5.0, 185.0), ll(-10.0, 178.0), ll(12.0, -170.0)] {
         let expected = map.pixel_for_lat_lng(&lat_lng);
         let actual = projection.pixel_for_lat_lng(&lat_lng);
-        assert!((actual.x - expected.x).abs() < 1e-6 && (actual.y - expected.y).abs() < 1e-6, "{lat_lng:?}");
+        assert_abs_diff_eq!(actual.x, expected.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(actual.y, expected.y, epsilon = 1e-6);
     }
 
     let round_trip = view.to_view().unwrap().map_view(view.extent.scale_factor);
     assert_eq!(round_trip.extent, view.extent);
     assert_eq!(round_trip.viewport, view.viewport);
     assert_eq!(round_trip.projection_mode, view.projection_mode);
-    assert_near(round_trip.camera.center.latitude(), view.camera.center.latitude());
-    assert_near(round_trip.camera.center.longitude(), view.camera.center.longitude());
-    assert_near(round_trip.camera.zoom, view.camera.zoom);
-    assert_near(round_trip.camera.bearing, view.camera.bearing);
-    assert_near(round_trip.camera.pitch, view.camera.pitch);
+    assert_abs_diff_eq!(round_trip.camera.center.latitude(), view.camera.center.latitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(round_trip.camera.center.longitude(), view.camera.center.longitude(), epsilon = 1e-9);
+    assert_abs_diff_eq!(round_trip.camera.zoom, view.camera.zoom, epsilon = 1e-9);
+    assert_abs_diff_eq!(round_trip.camera.bearing, view.camera.bearing, epsilon = 1e-9);
+    assert_abs_diff_eq!(round_trip.camera.pitch, view.camera.pitch, epsilon = 1e-9);
     assert_eq!(round_trip.camera.padding, view.camera.padding);
 
     let center = ScreenCoordinate::new(220.0, 150.0);
@@ -393,7 +391,8 @@ fn projection_from_a_globe_view_matches_the_map() {
     for lat_lng in [ll(87.0, 40.0), ll(60.0, 100.0), far_side] {
         let expected = map.pixel_for_lat_lng(&lat_lng);
         let actual = projection.pixel_for_lat_lng(&lat_lng);
-        assert!((actual.x - expected.x).abs() < 1e-6 && (actual.y - expected.y).abs() < 1e-6, "{lat_lng:?}");
+        assert_abs_diff_eq!(actual.x, expected.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(actual.y, expected.y, epsilon = 1e-6);
         assert_eq!(projection.is_location_occluded(&lat_lng), map.is_location_occluded(&lat_lng), "{lat_lng:?}");
     }
 

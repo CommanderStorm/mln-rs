@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use mln_engine::TileOperation;
 use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_engine::map::{MapEvent, MapMode};
@@ -13,7 +14,7 @@ use mln_style::TransitionOptions;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
-use crate::support::still::{StillMap, StillOptions, assert_near, fixtures_root, ll, read_bytes, read_file, serve};
+use crate::support::still::{StillMap, StillOptions, fixtures_root, ll, read_bytes, read_file, serve};
 use crate::support::wait;
 
 /// The tiles of `source`, or of every source, that the map started to parse
@@ -107,7 +108,7 @@ fn the_globe_keeps_its_tiles_across_the_antimeridian() {
     // The map reports the center in the world copy that it wraps to.
     let center = map.map.snapshot().expect("a snapshot").view.camera.center;
     let turns = (center.longitude() - 181.0) / 360.0;
-    assert_near(turns, turns.round(), 1e-9);
+    assert_abs_diff_eq!(turns, turns.round(), epsilon = 1e-9);
     assert!(parsed.is_empty(), "{} tiles parsed again, the first {}", parsed.len(), parsed[0]);
 }
 

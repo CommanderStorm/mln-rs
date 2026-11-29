@@ -1093,6 +1093,8 @@ impl Distance {
 mod tests {
     use std::borrow::Cow;
 
+    use approx::assert_relative_eq;
+
     use super::*;
     use crate::expression::parse::create_expression_from_str;
     use crate::expression::value::Value;
@@ -1246,10 +1248,6 @@ mod tests {
         (0..count).map(|_| Point::new(x0 + next() * 0.02, 60.16 + next() * 0.01)).collect()
     }
 
-    fn assert_close(expected: f64, actual: f64) {
-        assert!((expected - actual).abs() <= 1e-6 * expected.max(1.0), "expected {expected}, got {actual}");
-    }
-
     #[test]
     fn invalid_distance_ranges_and_bounding_boxes_are_none() {
         let ruler = Ruler::new(60.16);
@@ -1324,22 +1322,38 @@ mod tests {
 
             let brute =
                 set1.iter().flat_map(|p| set2.iter().map(|q| ruler.distance(*p, *q))).fold(f64::INFINITY, f64::min);
-            assert_close(brute, points_to_points_distance(&set1, &set2, &ruler).unwrap());
+            assert_relative_eq!(brute, points_to_points_distance(&set1, &set2, &ruler).unwrap(), max_relative = 1e-6);
 
             if size2 >= 2 {
                 let brute = set1.iter().map(|p| point_to_line_distance(p, &set2, &ruler)).fold(f64::INFINITY, f64::min);
-                assert_close(brute, points_to_line_distance(&set1, &set2, &ruler, INFINITE_DISTANCE).unwrap());
+                assert_relative_eq!(
+                    brute,
+                    points_to_line_distance(&set1, &set2, &ruler, INFINITE_DISTANCE).unwrap(),
+                    max_relative = 1e-6
+                );
             }
             if size1 >= 2 && size2 >= 2 {
                 let brute =
                     line_to_line_range_distance(&set1, &(0, size1 - 1), &set2, &(0, size2 - 1), &ruler).unwrap();
-                assert_close(brute, line_to_line_distance(&set1, &set2, &ruler, INFINITE_DISTANCE).unwrap());
+                assert_relative_eq!(
+                    brute,
+                    line_to_line_distance(&set1, &set2, &ruler, INFINITE_DISTANCE).unwrap(),
+                    max_relative = 1e-6
+                );
                 let brute = line_to_polygon_range_distance(&set1, &(0, size1 - 1), &polygon, &ruler).unwrap();
-                assert_close(brute, line_to_polygon_distance(&set1, &polygon, &ruler, INFINITE_DISTANCE).unwrap());
+                assert_relative_eq!(
+                    brute,
+                    line_to_polygon_distance(&set1, &polygon, &ruler, INFINITE_DISTANCE).unwrap(),
+                    max_relative = 1e-6
+                );
             }
             let brute =
                 set1.iter().map(|p| point_to_polygon_distance(p, &polygon, &ruler)).fold(f64::INFINITY, f64::min);
-            assert_close(brute, points_to_polygon_distance(&set1, &polygon, &ruler, INFINITE_DISTANCE).unwrap());
+            assert_relative_eq!(
+                brute,
+                points_to_polygon_distance(&set1, &polygon, &ruler, INFINITE_DISTANCE).unwrap(),
+                max_relative = 1e-6
+            );
         }
     }
 

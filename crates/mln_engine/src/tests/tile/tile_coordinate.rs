@@ -1,3 +1,4 @@
+use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use geometry::Point;
 use mln_style::constants;
 use mln_style::geo::LatLng;
@@ -10,19 +11,6 @@ use crate::camera::transform::{Transform, TransformEvent};
 use crate::geo::ScreenCoordinate;
 use crate::map::{CameraChange, CameraChangeMode};
 use crate::tile::UnwrappedTileID;
-
-/// gtest's `ASSERT_DOUBLE_EQ`: equal within 4 ULPs.
-fn assert_double_eq(actual: f64, expected: f64) {
-    let ulps = |x: f64| -> i64 {
-        let bits = x.to_bits() as i64;
-        if bits < 0 { i64::MIN - bits } else { bits }
-    };
-    assert!(actual == expected || (ulps(actual) - ulps(expected)).abs() <= 4, "{actual} != {expected}");
-}
-
-fn assert_near(actual: f64, expected: f64, abs_error: f64) {
-    assert!((actual - expected).abs() <= abs_error, "|{actual} - {expected}| > {abs_error}");
-}
 
 // gtest: TileCoordinate.FromLatLng
 #[test]
@@ -66,20 +54,20 @@ fn from_lat_lng() {
             );
 
             let from_lat_lng = TileCoordinate::from_lat_lng(zoom, lat_lng);
-            assert_double_eq(from_lat_lng.z, zoom);
-            assert_double_eq(from_lat_lng.p.x, tile_point.x * max_tiles_per_axis);
-            assert_near(from_lat_lng.p.y, tile_point.y * max_tiles_per_axis, 1.0e-7);
+            assert_ulps_eq!(from_lat_lng.z, zoom);
+            assert_ulps_eq!(from_lat_lng.p.x, tile_point.x * max_tiles_per_axis);
+            assert_abs_diff_eq!(from_lat_lng.p.y, tile_point.y * max_tiles_per_axis, epsilon = 1.0e-7);
 
             let from_screen_coordinate =
                 TileCoordinate::from_screen_coordinate(transform.view(), zoom as u8, screen_coordinate);
-            assert_double_eq(from_screen_coordinate.z, from_lat_lng.z);
-            assert_near(from_screen_coordinate.p.x, from_lat_lng.p.x, 0.99);
-            assert_near(from_screen_coordinate.p.y, from_lat_lng.p.y, 0.99);
+            assert_ulps_eq!(from_screen_coordinate.z, from_lat_lng.z);
+            assert_abs_diff_eq!(from_screen_coordinate.p.x, from_lat_lng.p.x, epsilon = 0.99);
+            assert_abs_diff_eq!(from_screen_coordinate.p.y, from_lat_lng.p.y, epsilon = 0.99);
 
             let zoomed = base.zoom_to(zoom);
-            assert_double_eq(zoomed.z, zoom);
-            assert_double_eq(zoomed.p.x, from_lat_lng.p.x);
-            assert_double_eq(zoomed.p.y, from_lat_lng.p.y);
+            assert_ulps_eq!(zoomed.z, zoom);
+            assert_ulps_eq!(zoomed.p.x, from_lat_lng.p.x);
+            assert_ulps_eq!(zoomed.p.y, from_lat_lng.p.y);
         }
     }
     // The resize made the one immediate camera change.
@@ -132,8 +120,8 @@ fn to_geometry_coordinate() {
             let tile_point_y =
                 ((edge.y * f64::from(max_tiles_per_axis)) - f64::from(tile_y)) * f64::from(constants::EXTENT);
             let point = TileCoordinate::to_geometry_coordinate(&unwrapped, edge);
-            assert_double_eq(f64::from(point.x), tile_point_x);
-            assert_double_eq(f64::from(point.y), tile_point_y);
+            assert_ulps_eq!(f64::from(point.x), tile_point_x);
+            assert_ulps_eq!(f64::from(point.y), tile_point_y);
         }
     }
 }

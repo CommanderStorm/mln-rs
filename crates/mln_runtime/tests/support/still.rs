@@ -138,24 +138,6 @@ pub(crate) fn center_pixel(image: &PremultipliedImage) -> [u8; 4] {
     pixel(image, image.size.width / 2, image.size.height / 2)
 }
 
-/// Asserts that `actual` is within 4 ULPs of `expected`.
-#[track_caller]
-pub(crate) fn assert_double_eq(actual: f64, expected: f64) {
-    fn biased(x: f64) -> u64 {
-        const SIGN: u64 = 1 << 63;
-        let bits = x.to_bits();
-        if bits & SIGN != 0 { (!bits).wrapping_add(1) } else { bits | SIGN }
-    }
-    let ok = !actual.is_nan() && !expected.is_nan() && biased(actual).abs_diff(biased(expected)) <= 4;
-    assert!(ok, "expected {expected} (4 ULPs), got {actual}");
-}
-
-/// Asserts that `actual` is within `tolerance` of `expected`.
-#[track_caller]
-pub(crate) fn assert_near(actual: f64, expected: f64, tolerance: f64) {
-    assert!((actual - expected).abs() <= tolerance, "expected {expected} +- {tolerance}, got {actual}");
-}
-
 /// A latitude and longitude that are valid.
 pub(crate) fn ll(lat: f64, lon: f64) -> mln_style::geo::LatLng {
     mln_style::geo::LatLng::new(lat, lon).expect("a valid latitude and longitude")

@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
+use approx::assert_abs_diff_eq;
 use glam::DVec2;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 
-use super::ground::{STYLE, assert_near, flat, ground_event, pitchable, report, world};
+use super::ground::{STYLE, flat, ground_event, pitchable, report, world};
 use crate::camera::{CameraFitOptions, CameraOptions, Elevation, MapProjection, View};
 use crate::exec::queue::Queue;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -115,16 +116,19 @@ fn lower_half() -> impl Iterator<Item = ScreenCoordinate> {
     })
 }
 
-fn assert_same_pixel(expected: ScreenCoordinate, actual: ScreenCoordinate, tolerance: f64, what: &str) {
-    assert!(
-        (expected.x - actual.x).abs() <= tolerance && (expected.y - actual.y).abs() <= tolerance,
-        "{what}: {actual:?}, not {expected:?}"
-    );
+/// Asserts that two pixels are within `tolerance` of each other on each axis.
+fn assert_same_pixel(expected: ScreenCoordinate, actual: ScreenCoordinate, tolerance: f64) {
+    assert_abs_diff_eq!(DVec2::new(expected.x, expected.y), DVec2::new(actual.x, actual.y), epsilon = tolerance);
 }
 
-fn assert_same_place(expected: LatLng, actual: LatLng, tolerance: f64, what: &str) {
-    assert_near(expected.latitude(), actual.latitude(), tolerance, &format!("{what}: latitude"));
-    assert_near(expected.longitude(), actual.longitude(), tolerance, &format!("{what}: longitude"));
+/// Asserts that two places are within `tolerance` degrees of each other in
+/// latitude and in longitude.
+fn assert_same_place(expected: LatLng, actual: LatLng, tolerance: f64) {
+    assert_abs_diff_eq!(
+        DVec2::new(expected.latitude(), expected.longitude()),
+        DVec2::new(actual.latitude(), actual.longitude()),
+        epsilon = tolerance
+    );
 }
 
 /// A pixel converts to where its line of sight meets the ground the
@@ -144,7 +148,7 @@ fn a_pixel_meets_the_drawn_ground_and_its_location_stands_on_it() {
     for pixel in &pixels {
         let location = map.lat_lng_for_pixel(pixel, WrapMode::Unwrapped).unwrap();
         let height = ridge.surface_at(world(&location)).unwrap();
-        assert_same_pixel(*pixel, map.pixel_for_lat_lng(&location), 0.01, "the round trip");
+        assert_same_pixel(*pixel, map.pixel_for_lat_lng(&location), 0.01);
         if height > 100.0 {
             on_the_ridge += 1;
             let sea_level = flipped(view, &view.lat_lng_to_screen_coordinate(&location));
@@ -178,13 +182,13 @@ fn where_no_ground_was_drawn_the_plane_through_the_center_stands_in() {
             // Above the plane's horizon, at pitch 85, the line of sight meets
             // it nowhere.
             if pitch < 80.0 {
-                assert_same_pixel(pixel, map.pixel_for_lat_lng(&actual), 1e-6, "back on the plane");
+                assert_same_pixel(pixel, map.pixel_for_lat_lng(&actual), 1e-6);
                 let sea_level = on_plane(view, &pixel, 0.0);
                 assert!((sea_level.latitude() - actual.latitude()).abs() > 1e-3, "{pixel:?} meets sea level");
             }
         }
         let middle = ScreenCoordinate::new(256.0, 256.0);
-        assert_same_place(center(), map.lat_lng_for_pixel(&middle, WrapMode::Unwrapped).unwrap(), 1e-9, "the center");
+        assert_same_place(center(), map.lat_lng_for_pixel(&middle, WrapMode::Unwrapped).unwrap(), 1e-9);
         let nan = ScreenCoordinate::new(f64::NAN, 0.0);
         assert!(map.lat_lng_for_pixel(&nan, WrapMode::Wrapped).is_err());
     }
@@ -227,11 +231,11 @@ fn a_projection_converts_on_the_ground_it_is_given() {
         assert_eq!(expected, from_map.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap());
         assert_eq!(map.pixel_for_lat_lng(&expected), from_map.pixel_for_lat_lng(&expected));
         let on_ground = grounded.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
-        assert_same_place(expected, on_ground, 1e-9, "on the ground");
-        assert_same_pixel(pixel, grounded.pixel_for_lat_lng(&expected), 0.01, "the ground's round trip");
+        assert_same_place(expected, on_ground, 1e-9);
+        assert_same_pixel(pixel, grounded.pixel_for_lat_lng(&expected), 0.01);
 
         let sea_level = on_plane(state_view, &pixel, 0.0);
-        assert_same_place(sea_level, flat.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap(), 1e-9, "flat");
+        assert_same_place(sea_level, flat.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap(), 1e-9);
         on_the_ridge += usize::from((sea_level.latitude() - expected.latitude()).abs() > 1e-6);
     }
     assert!(on_the_ridge > 9, "{on_the_ridge} pixels meet the ridge");
@@ -257,8 +261,8 @@ fn a_projection_reads_the_height_of_its_ground() {
         )
         .unwrap()
     };
-    assert_near(Ridge::PEAK, from_map.elevation(&at(100.0)).unwrap(), 1e-6, "the peak");
-    assert_near(Ridge::PEAK / 2.0, from_map.elevation(&at(130.0)).unwrap(), 1e-6, "the slope");
+    assert_abs_diff_eq!(Ridge::PEAK, from_map.elevation(&at(100.0)).unwrap(), epsilon = 1e-6);
+    assert_abs_diff_eq!(Ridge::PEAK / 2.0, from_map.elevation(&at(130.0)).unwrap(), epsilon = 1e-6);
     assert_eq!(from_map.elevation(&at(-10.0)), None, "north of the drawn ground");
     assert_eq!(flat.elevation(&at(100.0)), None, "the flat map");
 }
@@ -314,10 +318,10 @@ fn a_projection_sees_as_far_as_its_map() {
         for pixel in rows() {
             let expected = map.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
             let actual = projection.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
-            assert_same_place(expected, actual, 1e-9, &format!("{pixel:?}"));
+            assert_same_place(expected, actual, 1e-9);
             if on_ground {
                 let view = map.transform_state().view();
-                assert_same_place(on_plane(view, &pixel, -1000.0), actual, 1e-9, &format!("{pixel:?} on the ground"));
+                assert_same_place(on_plane(view, &pixel, -1000.0), actual, 1e-9);
             }
         }
     };
@@ -353,11 +357,11 @@ fn a_projection_moves_around_an_anchor_on_its_ground() {
     projection.set_camera(&moved);
 
     let (expected, actual) = (map.transform_state().view().camera(), projection.camera());
-    assert_same_place(expected.center, actual.center, 1e-9, "the center");
-    assert_near(expected.zoom, actual.zoom, 1e-9, "the zoom");
-    assert_near(expected.bearing, actual.bearing, 1e-9, "the bearing");
-    assert_near(expected.center_altitude, actual.center_altitude, 1e-6, "the altitude");
-    assert_same_pixel(anchor, projection.pixel_for_lat_lng(&grabbed), 0.01, "the grabbed ground");
+    assert_same_place(expected.center, actual.center, 1e-9);
+    assert_abs_diff_eq!(expected.zoom, actual.zoom, epsilon = 1e-9);
+    assert_abs_diff_eq!(expected.bearing, actual.bearing, epsilon = 1e-9);
+    assert_abs_diff_eq!(expected.center_altitude, actual.center_altitude, epsilon = 1e-6);
+    assert_same_pixel(anchor, projection.pixel_for_lat_lng(&grabbed), 0.01);
 }
 
 /// Without terrain, the map and its projections convert on the flat map,
@@ -417,7 +421,7 @@ fn a_globe_view_converts_on_its_ground() {
         let moved =
             (on_ground.latitude() - at_sea_level.latitude()).hypot(on_ground.longitude() - at_sea_level.longitude());
         assert!(moved > 1e-4, "{pixel:?} meets the ground {moved} degrees from sea level");
-        assert_same_pixel(pixel, globe.pixel_for_lat_lng(&on_ground), 0.01, "back on the ground");
+        assert_same_pixel(pixel, globe.pixel_for_lat_lng(&on_ground), 0.01);
     }
 }
 
@@ -451,8 +455,8 @@ fn a_pixel_on_a_polar_cap_converts_on_sea_level() {
         }
         on_the_cap += 1;
         let location = globe.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).unwrap();
-        assert_same_place(sea_level, location, 1e-9, &format!("{pixel:?}"));
-        assert_same_pixel(pixel, globe.pixel_for_lat_lng(&location), 0.01, "back on the cap");
+        assert_same_place(sea_level, location, 1e-9);
+        assert_same_pixel(pixel, globe.pixel_for_lat_lng(&location), 0.01);
     }
     assert!(on_the_cap > 4, "{on_the_cap} pixels on the cap");
 }
@@ -487,8 +491,8 @@ fn a_fit_over_terrain_shows_the_locations_as_high_as_the_center_inside_the_paddi
         let at_sea_level = map_over(STYLE, Some(&flat(Some(0.0), 0.0)), true, pitched(from), &run_loop);
         let fit = map.camera_for_lat_lng_bounds(&bounds(), &padded(&padding, bearing, pitch)).unwrap();
         let expected = at_sea_level.camera_for_lat_lng_bounds(&bounds(), &padded(&padding, bearing, pitch)).unwrap();
-        assert_same_place(expected.center.unwrap(), fit.center.unwrap(), 1e-9, &what);
-        assert_near(expected.zoom.unwrap(), fit.zoom.unwrap(), 1e-9, &what);
+        assert_same_place(expected.center.unwrap(), fit.center.unwrap(), 1e-9);
+        assert_abs_diff_eq!(expected.zoom.unwrap(), fit.zoom.unwrap(), epsilon = 1e-9);
 
         map.jump_to(&fit);
         assert_eq!(2000.0, map.transform_state().view().center_altitude(), "{what}");
@@ -519,6 +523,6 @@ fn a_fit_over_terrain_shows_the_locations_as_high_as_the_center_inside_the_paddi
     let camera = map.transform_state().camera_options(None);
     let shown = map.lat_lng_bounds_for_camera(&camera).unwrap();
     let fit = map.camera_for_lat_lng_bounds(&shown, &padded(&EdgeInsets::default(), None, None)).unwrap();
-    assert_same_place(camera.center.unwrap(), fit.center.unwrap(), 1e-9, "the shown bounds' fit");
-    assert_near(camera.zoom.unwrap(), fit.zoom.unwrap(), 1e-9, "the shown bounds' fit");
+    assert_same_place(camera.center.unwrap(), fit.center.unwrap(), 1e-9);
+    assert_abs_diff_eq!(camera.zoom.unwrap(), fit.zoom.unwrap(), epsilon = 1e-9);
 }

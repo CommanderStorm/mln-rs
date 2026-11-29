@@ -1,3 +1,4 @@
+use approx::assert_abs_diff_eq;
 use geo_types::{Geometry, LineString, MultiLineString, MultiPoint, Point, Polygon};
 
 use super::util::{StubGeometryTileFeature, property_map};
@@ -153,10 +154,6 @@ fn zoom_interpolation() {
     );
 }
 
-fn assert_near(expected: f32, actual: f32, tolerance: f32) {
-    assert!((expected - actual).abs() <= tolerance, "expected {expected} ± {tolerance}, got {actual}");
-}
-
 // gtest: PropertyExpression.Issue8460
 #[test]
 fn issue8460() {
@@ -166,10 +163,26 @@ fn issue8460() {
         vec![(15.0, inner(0.0)), (15.2, inner(600.0))],
     ));
 
-    assert_near(0.0, fn1.evaluate(&EvaluationContext::with_zoom_feature(15.0, Some(&one_integer())), -1.0), 0.00);
-    assert_near(300.0, fn1.evaluate(&EvaluationContext::with_zoom_feature(15.1, Some(&one_integer())), -1.0), 0.01);
-    assert_near(600.0, fn1.evaluate(&EvaluationContext::with_zoom_feature(15.2, Some(&one_integer())), -1.0), 0.00);
-    assert_near(600.0, fn1.evaluate(&EvaluationContext::with_zoom_feature(16.0, Some(&one_integer())), -1.0), 0.00);
+    assert_abs_diff_eq!(
+        0.0,
+        fn1.evaluate(&EvaluationContext::with_zoom_feature(15.0, Some(&one_integer())), -1.0),
+        epsilon = 0.00
+    );
+    assert_abs_diff_eq!(
+        300.0,
+        fn1.evaluate(&EvaluationContext::with_zoom_feature(15.1, Some(&one_integer())), -1.0),
+        epsilon = 0.01
+    );
+    assert_abs_diff_eq!(
+        600.0,
+        fn1.evaluate(&EvaluationContext::with_zoom_feature(15.2, Some(&one_integer())), -1.0),
+        epsilon = 0.00
+    );
+    assert_abs_diff_eq!(
+        600.0,
+        fn1.evaluate(&EvaluationContext::with_zoom_feature(16.0, Some(&one_integer())), -1.0),
+        epsilon = 0.00
+    );
 
     let fn2 = PropertyExpression::<f32>::from_expr(interpolate(
         linear(),
@@ -177,12 +190,36 @@ fn issue8460() {
         vec![(15.0, inner(0.0)), (15.2, inner(300.0)), (18.0, inner(600.0))],
     ));
 
-    assert_near(0.0, fn2.evaluate(&EvaluationContext::with_zoom_feature(15.0, Some(&one_integer())), -1.0), 0.00);
-    assert_near(150.0, fn2.evaluate(&EvaluationContext::with_zoom_feature(15.1, Some(&one_integer())), -1.0), 0.01);
-    assert_near(300.0, fn2.evaluate(&EvaluationContext::with_zoom_feature(15.2, Some(&one_integer())), -1.0), 0.00);
-    assert_near(385.71, fn2.evaluate(&EvaluationContext::with_zoom_feature(16.0, Some(&one_integer())), -1.0), 0.01);
-    assert_near(600.0, fn2.evaluate(&EvaluationContext::with_zoom_feature(18.0, Some(&one_integer())), -1.0), 0.00);
-    assert_near(600.0, fn2.evaluate(&EvaluationContext::with_zoom_feature(19.0, Some(&one_integer())), -1.0), 0.00);
+    assert_abs_diff_eq!(
+        0.0,
+        fn2.evaluate(&EvaluationContext::with_zoom_feature(15.0, Some(&one_integer())), -1.0),
+        epsilon = 0.00
+    );
+    assert_abs_diff_eq!(
+        150.0,
+        fn2.evaluate(&EvaluationContext::with_zoom_feature(15.1, Some(&one_integer())), -1.0),
+        epsilon = 0.01
+    );
+    assert_abs_diff_eq!(
+        300.0,
+        fn2.evaluate(&EvaluationContext::with_zoom_feature(15.2, Some(&one_integer())), -1.0),
+        epsilon = 0.00
+    );
+    assert_abs_diff_eq!(
+        385.71,
+        fn2.evaluate(&EvaluationContext::with_zoom_feature(16.0, Some(&one_integer())), -1.0),
+        epsilon = 0.01
+    );
+    assert_abs_diff_eq!(
+        600.0,
+        fn2.evaluate(&EvaluationContext::with_zoom_feature(18.0, Some(&one_integer())), -1.0),
+        epsilon = 0.00
+    );
+    assert_abs_diff_eq!(
+        600.0,
+        fn2.evaluate(&EvaluationContext::with_zoom_feature(19.0, Some(&one_integer())), -1.0),
+        epsilon = 0.00
+    );
 }
 
 // gtest: PropertyExpression.ImageExpression
@@ -473,11 +510,6 @@ fn within_expression_anti_meridian() {
     }
 }
 
-/// `EXPECT_NEAR` on doubles.
-fn expect_near(expected: f64, actual: f64, tolerance: f64) {
-    assert!((expected - actual).abs() <= tolerance, "expected {expected} ± {tolerance}, got {actual}");
-}
-
 fn read_geometry_data(name: &str) -> String {
     super::util::read_file(&format!("test/fixtures/geometry_data/{name}"))
 }
@@ -549,7 +581,7 @@ fn distance_expression() {
         let prop_expr = distance_expr(point_geo_source);
         assert_eq!(Dependency::FEATURE, prop_expr.get_dependencies());
 
-        expect_near(491.307, eval(&prop_expr, &point_feature), 0.01);
+        assert_abs_diff_eq!(491.307, eval(&prop_expr, &point_feature), epsilon = 0.01);
     }
 
     // Evaluation test with Point to MultiPoint distance
@@ -562,7 +594,7 @@ fn distance_expression() {
                 (24.936_089_515_686_035, 60.169_033_745_694_826),
             ])),
         );
-        expect_near(158.541, eval(&prop_expr, &multi_point), 0.01);
+        assert_abs_diff_eq!(158.541, eval(&prop_expr, &multi_point), epsilon = 0.01);
     }
 
     // Evaluation test with Point to LineString distance
@@ -576,7 +608,7 @@ fn distance_expression() {
                 (24.941_110_610_961_914, 60.168_500_043_045_34),
             ])),
         );
-        expect_near(107.211, eval(&prop_expr, &line_feature), 0.01);
+        assert_abs_diff_eq!(107.211, eval(&prop_expr, &line_feature), epsilon = 0.01);
     }
 
     // Evaluation test with Point to MultiLineString distance
@@ -596,7 +628,7 @@ fn distance_expression() {
                 ]),
             ]),
         );
-        expect_near(59.845, eval(&prop_expr, &line_feature), 0.01);
+        assert_abs_diff_eq!(59.845, eval(&prop_expr, &line_feature), epsilon = 0.01);
     }
 
     // Evaluation test with MultiPoint to MultiPoint distance
@@ -604,7 +636,7 @@ fn distance_expression() {
         let multi_points1 = read_geometry_data("multi_point_1.geojson");
         let multi_points_feature = get_feature("multi_point_2.geojson", FeatureType::Point);
         let prop_expr = distance_expr(&multi_points1);
-        expect_near(283.60, eval(&prop_expr, &multi_points_feature), 0.1);
+        assert_abs_diff_eq!(283.60, eval(&prop_expr, &multi_points_feature), epsilon = 0.1);
     }
 
     // Evaluation test with MultiPoint to LineString distance
@@ -612,13 +644,13 @@ fn distance_expression() {
         let multi_points1 = read_geometry_data("multi_point_1.geojson");
         let multi_line_feature = get_feature("line_string_2.geojson", FeatureType::LineString);
         let prop_expr = distance_expr(&multi_points1);
-        expect_near(258.691, eval(&prop_expr, &multi_line_feature), 0.01);
+        assert_abs_diff_eq!(258.691, eval(&prop_expr, &multi_line_feature), epsilon = 0.01);
 
         // ----------------- switch feature and argument -----------------
         let multi_line2 = read_geometry_data("line_string_2.geojson");
         let multi_points_feature = get_feature("multi_point_1.geojson", FeatureType::Point);
         let prop_expr1 = distance_expr(&multi_line2);
-        expect_near(258.691, eval(&prop_expr1, &multi_points_feature), 0.01);
+        assert_abs_diff_eq!(258.691, eval(&prop_expr1, &multi_points_feature), epsilon = 0.01);
     }
 
     // Evaluation test with LineString to LineString distance
@@ -626,7 +658,7 @@ fn distance_expression() {
         let line_string1 = read_geometry_data("line_string_1.geojson");
         let line_feature = get_feature("line_string_2.geojson", FeatureType::LineString);
         let prop_expr = distance_expr(&line_string1);
-        expect_near(180.408, eval(&prop_expr, &line_feature), 0.01);
+        assert_abs_diff_eq!(180.408, eval(&prop_expr, &line_feature), epsilon = 0.01);
     }
 
     // Evaluation test with MultiPoints to MutltiLineString distance
@@ -634,7 +666,7 @@ fn distance_expression() {
         let multi_points = read_geometry_data("multi_point_2.geojson");
         let multi_line_feature = get_feature("multi_line_string_1.geojson", FeatureType::LineString);
         let prop_expr = distance_expr(&multi_points);
-        expect_near(937.632, eval(&prop_expr, &multi_line_feature), 0.01);
+        assert_abs_diff_eq!(937.632, eval(&prop_expr, &multi_line_feature), epsilon = 0.01);
     }
 
     // Evaluation test with LineString to MutltiLineString distance
@@ -642,7 +674,7 @@ fn distance_expression() {
         let line_string1 = read_geometry_data("line_string_1.geojson");
         let multi_line_feature = get_feature("multi_line_string_2.geojson", FeatureType::LineString);
         let prop_expr = distance_expr(&line_string1);
-        expect_near(17.511, eval(&prop_expr, &multi_line_feature), 0.01);
+        assert_abs_diff_eq!(17.511, eval(&prop_expr, &multi_line_feature), epsilon = 0.01);
     }
 
     // Evaluation test with MultiLineString to MutltiLineString distance
@@ -650,7 +682,7 @@ fn distance_expression() {
         let multi_line_string1 = read_geometry_data("multi_line_string_1.geojson");
         let multi_line_feature = get_feature("multi_line_string_2.geojson", FeatureType::LineString);
         let prop_expr = distance_expr(&multi_line_string1);
-        expect_near(384.109, eval(&prop_expr, &multi_line_feature), 0.01);
+        assert_abs_diff_eq!(384.109, eval(&prop_expr, &multi_line_feature), epsilon = 0.01);
     }
 
     // Evaluation test with MultiPoint to MultiPolygon distance
@@ -659,10 +691,10 @@ fn distance_expression() {
         let prop_expr = distance_expr(&multi_polygon);
 
         let multi_point_feature1 = get_feature("multi_point_3.geojson", FeatureType::Point);
-        expect_near(27.917, eval(&prop_expr, &multi_point_feature1), 0.01);
+        assert_abs_diff_eq!(27.917, eval(&prop_expr, &multi_point_feature1), epsilon = 0.01);
 
         let multi_point_feature2 = get_feature("multi_point_2.geojson", FeatureType::Point);
-        expect_near(0.0, eval(&prop_expr, &multi_point_feature2), 0.01);
+        assert_abs_diff_eq!(0.0, eval(&prop_expr, &multi_point_feature2), epsilon = 0.01);
     }
 
     // Evaluation test with MultiLine to MultiPolygon distance
@@ -671,10 +703,10 @@ fn distance_expression() {
         let prop_expr = distance_expr(&multi_polygon);
 
         let multi_line_feature1 = get_feature("multi_line_string_1.geojson", FeatureType::LineString);
-        expect_near(193.450, eval(&prop_expr, &multi_line_feature1), 0.01);
+        assert_abs_diff_eq!(193.450, eval(&prop_expr, &multi_line_feature1), epsilon = 0.01);
 
         let multi_line_feature2 = get_feature("multi_line_string_2.geojson", FeatureType::LineString);
-        expect_near(0.0, eval(&prop_expr, &multi_line_feature2), 0.01);
+        assert_abs_diff_eq!(0.0, eval(&prop_expr, &multi_line_feature2), epsilon = 0.01);
     }
 
     // Evaluation test with Polygon to MultiPolygon distance
@@ -692,7 +724,7 @@ fn distance_expression() {
                 (24.941_711_425_781_25, 60.167_774_193_529_04),
             ])]),
         );
-        expect_near(203.876, eval(&prop_expr, &polygon_feature), 0.01);
+        assert_abs_diff_eq!(203.876, eval(&prop_expr, &polygon_feature), epsilon = 0.01);
     }
 
     // Evaluation test with MultiPolygon to MultiPolygon distance
@@ -701,7 +733,7 @@ fn distance_expression() {
         let prop_expr = distance_expr(&multi_polygon);
 
         let multi_polygon_feature = get_feature("multi_polygon_2.geojson", FeatureType::Polygon);
-        expect_near(21.446, eval(&prop_expr, &multi_polygon_feature), 0.01);
+        assert_abs_diff_eq!(21.446, eval(&prop_expr, &multi_polygon_feature), epsilon = 0.01);
     }
 
     // Evaluation test with LineString/Polygon to Polygon distance with special cases
@@ -726,7 +758,7 @@ fn distance_expression() {
                 (24.941_797_256_469_727, 60.168_500_043_045_34),
             ])]),
         );
-        expect_near(0.0, eval(&prop_expr, &polygon_feature1), 0.01);
+        assert_abs_diff_eq!(0.0, eval(&prop_expr, &polygon_feature1), epsilon = 0.01);
 
         // polygon2's line is intersecting polygon, but no point is inside polygon
         let polygon_feature2 = feature(
@@ -739,7 +771,7 @@ fn distance_expression() {
                 (24.943_385_124_206_543, 60.166_066_249_059_554),
             ])]),
         );
-        expect_near(0.0, eval(&prop_expr, &polygon_feature2), 0.01);
+        assert_abs_diff_eq!(0.0, eval(&prop_expr, &polygon_feature2), epsilon = 0.01);
 
         // one of polygon3's point is inside polygon
         let polygon_feature3 = feature(
@@ -752,7 +784,7 @@ fn distance_expression() {
                 (24.947_977_066_040_04, 60.169_460_701_572_4),
             ])]),
         );
-        expect_near(0.0, eval(&prop_expr, &polygon_feature3), 0.01);
+        assert_abs_diff_eq!(0.0, eval(&prop_expr, &polygon_feature3), epsilon = 0.01);
 
         // lineString1 is within polygon
         let line_feature1 = feature(
@@ -762,7 +794,7 @@ fn distance_expression() {
                 (24.947_311_878_204_346, 60.168_019_703_248_3),
             ])),
         );
-        expect_near(0.0, eval(&prop_expr, &line_feature1), 0.01);
+        assert_abs_diff_eq!(0.0, eval(&prop_expr, &line_feature1), epsilon = 0.01);
 
         // lineString2 is intersecting the polygon but its points are outside the polygon
         let line_feature2 = feature(
@@ -772,6 +804,6 @@ fn distance_expression() {
                 (24.940_037_727_355_957, 60.165_425_746_994_84),
             ])),
         );
-        expect_near(0.0, eval(&prop_expr, &line_feature2), 0.01);
+        assert_abs_diff_eq!(0.0, eval(&prop_expr, &line_feature2), epsilon = 0.01);
     }
 }

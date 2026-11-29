@@ -191,6 +191,8 @@ impl SkyPass {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+    use glam::Vec3;
     use mln_style::geo::LatLng;
     use mln_style::property::evaluated::Evaluated;
     use mln_style::types::{Position, ProjectionDefinition};
@@ -214,12 +216,6 @@ mod tests {
         state
     }
 
-    fn assert_sun(expected: [f32; 3], sun: [f32; 4]) {
-        for (expected, actual) in expected.iter().zip(sun) {
-            assert!((expected - actual).abs() < 1e-5, "expected {expected:?}, got {sun:?}");
-        }
-    }
-
     // In the globe's frame +x points to 0°N 90°E, +y to the North Pole and
     // +z to 0°N 0°E.
 
@@ -230,7 +226,11 @@ mod tests {
     fn map_light_stays_over_one_place() {
         let light = light(LightAnchorType::Map, [1.5, 90.0, 90.0]);
         for state in [camera(0.0, 0.0, 0.0), camera(0.0, 160.0, 0.0), camera(30.0, 160.0, 0.6)] {
-            assert_sun([1.5, 0.0, 0.0], sun_position(&light, state.view(), 1.0));
+            assert_abs_diff_eq!(
+                Vec3::new(1.5, 0.0, 0.0),
+                Vec3::from_slice(&sun_position(&light, state.view(), 1.0)),
+                epsilon = 1e-5
+            );
         }
     }
 
@@ -242,8 +242,16 @@ mod tests {
     #[test]
     fn viewport_light_stays_on_screen() {
         let light = light(LightAnchorType::Viewport, [1.5, 90.0, 90.0]);
-        assert_sun([1.5, 0.0, 0.0], sun_position(&light, camera(0.0, 0.0, 0.0).view(), 1.0));
-        assert_sun([0.0, 0.0, -1.5], sun_position(&light, camera(0.0, 90.0, 0.0).view(), 1.0));
+        assert_abs_diff_eq!(
+            Vec3::new(1.5, 0.0, 0.0),
+            Vec3::from_slice(&sun_position(&light, camera(0.0, 0.0, 0.0).view(), 1.0)),
+            epsilon = 1e-5
+        );
+        assert_abs_diff_eq!(
+            Vec3::new(0.0, 0.0, -1.5),
+            Vec3::from_slice(&sun_position(&light, camera(0.0, 90.0, 0.0).view(), 1.0)),
+            epsilon = 1e-5
+        );
     }
 
     #[test]
@@ -278,6 +286,10 @@ mod tests {
         let light = light(LightAnchorType::Viewport, [1.5, 90.0, 90.0]);
         let mut state = camera(0.0, 0.0, 0.0);
         state.set_north_orientation(NorthOrientation::Downwards);
-        assert_sun([-1.5, 0.0, 0.0], sun_position(&light, state.view(), 1.0));
+        assert_abs_diff_eq!(
+            Vec3::new(-1.5, 0.0, 0.0),
+            Vec3::from_slice(&sun_position(&light, state.view(), 1.0)),
+            epsilon = 1e-5
+        );
     }
 }

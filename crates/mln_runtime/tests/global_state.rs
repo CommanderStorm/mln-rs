@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::CameraOptions;
 use mln_engine::map::MapMode;
 use mln_engine::storage::Response;
@@ -9,7 +10,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 
-use crate::support::still::{StillMap, StillOptions, assert_near, center_pixel, serve};
+use crate::support::still::{StillMap, StillOptions, center_pixel, serve};
 use crate::support::wait;
 
 fn continuous_map() -> StillMap {
@@ -135,7 +136,7 @@ fn a_color_ramp_shows_the_current_state_after_an_unrelated_change() {
         let expect_center = |expected: [u8; 3]| {
             let pixel = center_pixel(&map.render());
             for channel in 0..3 {
-                assert_near(f64::from(pixel[channel]), f64::from(expected[channel]), 2.0);
+                assert_abs_diff_eq!(f64::from(pixel[channel]), f64::from(expected[channel]), epsilon = 2.0);
             }
         };
         let set_ramp = |color: &str| wait(map.map.set_style_layer_property("ramp", &ramp_property, ramp(color)));

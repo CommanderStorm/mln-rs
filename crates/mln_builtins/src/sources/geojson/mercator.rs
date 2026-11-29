@@ -23,6 +23,8 @@ pub(crate) fn unproject(p: Coord) -> Coord {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     #[test]
@@ -36,6 +38,7 @@ mod tests {
     fn unprojects_what_it_projects() {
         let lng_lat = Coord { x: -73.98, y: 40.75 };
         let back = unproject(project(lng_lat));
-        assert!((back.x - lng_lat.x).abs() < 1e-9 && (back.y - lng_lat.y).abs() < 1e-9, "{back:?}");
+        assert_abs_diff_eq!(back.x, lng_lat.x, epsilon = 1e-9);
+        assert_abs_diff_eq!(back.y, lng_lat.y, epsilon = 1e-9);
     }
 }

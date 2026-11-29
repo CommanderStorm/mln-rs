@@ -7,6 +7,7 @@
 use std::ops::{Deref, DerefMut};
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
@@ -281,8 +282,8 @@ fn dragging_pans_and_glides_on() {
     assert!((40..=43).contains(&frames), "momentum runs for a while: {frames}");
     let after = rig.project(ground);
     let glide = (30.0 / 0.112 - 10.0) / (std::f64::consts::LN_2 / 0.14);
-    assert!((after.x - 500.0 - glide).abs() < 0.01, "and carries on in the same direction: {after:?}");
-    assert!((after.y - 300.0).abs() < 1e-6);
+    assert_abs_diff_eq!(after.x, 500.0 + glide, epsilon = 0.01);
+    assert_abs_diff_eq!(after.y, 300.0, epsilon = 1e-6);
     assert!(rig.input.take_events().is_empty(), "a drag isn't a click");
 }
 
@@ -313,7 +314,7 @@ fn taps_report_and_a_double_tap_zooms_in_around_it() {
     let double = [GestureEvent::Tap { id: 1, position }, GestureEvent::DoubleTap { id: 1, position }];
     assert_eq!(rig.input.take_events(), double);
     rig.settle();
-    assert!((rig.zoom() - 13.0).abs() < 1e-9, "{}", rig.zoom());
+    assert_abs_diff_eq!(rig.zoom(), 13.0, epsilon = 1e-9);
     let under = rig.project(ground);
     assert!(distance(under, position) < 1e-6, "{under:?}");
 
@@ -334,7 +335,7 @@ fn the_zoom_out_mode_turns_a_double_tap_out() {
         rig.now += 100.0;
     }
     rig.settle();
-    assert!((rig.zoom() - 11.0).abs() < 1e-9, "{}", rig.zoom());
+    assert_abs_diff_eq!(rig.zoom(), 11.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -395,10 +396,10 @@ fn pinching_zooms_and_twisting_rotates_around_the_fingers() {
         rig.frame();
     }
     // The first 0.1 levels of spread only arm the zoom, as in GL JS.
-    assert!((rig.zoom() - (zoom + 0.93)).abs() < 0.02, "{}", rig.zoom());
+    assert_abs_diff_eq!(rig.zoom(), zoom + 0.93, epsilon = 0.02);
     // Clockwise fingers turn the map clockwise: the bearing decreases, by
     // all but the 14 degrees (25 px of arc) that arm the rotation.
-    assert!((rig.bearing() + 76.5).abs() < 1.0, "{}", rig.bearing());
+    assert_abs_diff_eq!(rig.bearing(), -76.5, epsilon = 1.0);
     let under = rig.project(ground);
     assert!(distance(under, p(400.0, 300.0)) < 1.0, "{under:?}");
 }
@@ -414,8 +415,8 @@ fn platform_pinches_zoom_turn_and_glide() {
         rig.pinch(2f64.powf(0.05), -2.0, PinchPhase::Update);
     }
     // Half a level in, and 20 degrees counterclockwise: the bearing rises.
-    assert!((rig.zoom() - 12.5).abs() < 1e-9, "{}", rig.zoom());
-    assert!((rig.bearing() - 20.0).abs() < 1e-9, "{}", rig.bearing());
+    assert_abs_diff_eq!(rig.zoom(), 12.5, epsilon = 1e-9);
+    assert_abs_diff_eq!(rig.bearing(), 20.0, epsilon = 1e-9);
     let under = rig.project(ground);
     assert!(distance(under, p(200.0, 200.0)) < 1e-5, "{under:?}");
     rig.pinch(1.0, 0.0, PinchPhase::End);
@@ -441,14 +442,14 @@ fn a_cancelled_platform_pinch_doesnt_glide_and_a_touch_takes_over() {
     rig.pinch(1.0, 0.0, PinchPhase::Cancel);
     assert_eq!(rig.settle(), 0);
     assert!(!rig.input.camera.is_gesture_in_progress());
-    assert!((rig.zoom() - 12.5).abs() < 1e-9);
+    assert_abs_diff_eq!(rig.zoom(), 12.5, epsilon = 1e-9);
 
     rig.pinch(2.0, 0.0, PinchPhase::Begin);
-    assert!((rig.zoom() - 13.5).abs() < 1e-9, "a begin applies its own scale");
+    assert_abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9);
     rig.down(1, PointerKind::Touch, 300.0, 300.0);
     rig.pinch(2.0, 0.0, PinchPhase::Update);
     rig.pinch(1.0, 0.0, PinchPhase::End);
-    assert!((rig.zoom() - 13.5).abs() < 1e-9, "the touch has the map");
+    assert_abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9);
     rig.up(1, 300.0, 300.0);
     assert_eq!(rig.settle(), 0);
 }
@@ -465,9 +466,9 @@ fn a_platform_pinch_held_still_before_it_ends_doesnt_glide() {
     rig.pinch(1.0, 0.0, PinchPhase::End);
     let (zoom, bearing) = (rig.zoom(), rig.bearing());
     rig.settle();
-    assert!((rig.zoom() - zoom).abs() < 1e-9);
+    assert_abs_diff_eq!(rig.zoom(), zoom, epsilon = 1e-9);
     // Only the bearing snap could move it, and -10 degrees is past its 7.
-    assert!((rig.bearing() - bearing).abs() < 1e-9);
+    assert_abs_diff_eq!(rig.bearing(), bearing, epsilon = 1e-9);
 }
 
 #[test]
@@ -476,7 +477,7 @@ fn a_platform_pinch_stops_a_delta_ease() {
     rig.send(detents(p(400.0, 300.0), -1.0));
     rig.pinch(1.0, 0.0, PinchPhase::Begin);
     rig.settle();
-    assert!((rig.zoom() - 12.0).abs() < 1e-9, "{}", rig.zoom());
+    assert_abs_diff_eq!(rig.zoom(), 12.0, epsilon = 1e-9);
     rig.pinch(1.0, 0.0, PinchPhase::End);
 }
 
@@ -492,7 +493,7 @@ fn two_fingers_moving_up_together_tilt() {
         rig.to(2, 500.0, y);
     }
     assert!(rig.pitch() > 40.0, "{}", rig.pitch());
-    assert!((rig.zoom() - 12.0).abs() < 1e-9);
+    assert_abs_diff_eq!(rig.zoom(), 12.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -517,11 +518,11 @@ fn a_double_tap_zooms_in_and_a_two_finger_tap_out_unless_their_zoom_is_0() {
     let events = rig.input.take_events();
     assert!(events.contains(&GestureEvent::DoubleTap { id: 1, position: p(305.0, 302.0) }), "{events:?}");
     rig.settle();
-    assert!((rig.zoom() - 13.0).abs() < 1e-9, "{}", rig.zoom());
+    assert_abs_diff_eq!(rig.zoom(), 13.0, epsilon = 1e-9);
     tap_two(&mut rig);
     assert_eq!(rig.input.take_events(), [GestureEvent::TwoFingerTap { position: p(350.0, 300.0) }]);
     rig.settle();
-    assert!((rig.zoom() - 12.0).abs() < 1e-9, "{}", rig.zoom());
+    assert_abs_diff_eq!(rig.zoom(), 12.0, epsilon = 1e-9);
 
     // At 0 they report and leave the zoom to the host.
     let options = GestureOptions { double_tap_zoom: 0.0, two_finger_tap_zoom: 0.0, ..GestureOptions::default() };
@@ -548,7 +549,7 @@ fn tap_and_drag_zooms() {
     rig.now += 300.0;
     rig.up(1, 300.0, 428.0);
     rig.settle();
-    assert!((rig.zoom() - (zoom + 1.0)).abs() < 1e-9);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -571,7 +572,7 @@ fn a_discrete_delta_eases_around_its_position() {
         assert!(distance(under, at) < 1e-5, "{under:?}");
     }
     // 200 ms: at 13 frames of 16 ms it has arrived.
-    assert!((rig.zoom() - (zoom + 1.0 / 3.0)).abs() < 1e-9, "{}", rig.zoom() - zoom);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0 / 3.0, epsilon = 1e-9);
     assert!(steps.iter().all(|&step| step >= 0.0), "{steps:?}");
     assert!(steps[0] < 1.0 / 6.0, "it eases in: {steps:?}");
     // Deltas are one gesture until 200 ms after their last input and ease.
@@ -599,7 +600,7 @@ fn a_discrete_delta_mid_ease_adds_up_without_slowing() {
     let after = rig.zoom() - last;
     assert!(after >= speed - 1e-9, "{after} after {speed}");
     rig.settle();
-    assert!((rig.zoom() - (zoom + 2.0 / 3.0)).abs() < 1e-9, "{}", rig.zoom() - zoom);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 2.0 / 3.0, epsilon = 1e-9);
 }
 
 /// Spins the wheel at `at` faster than detents ease, 10 detents a frame for
@@ -625,8 +626,8 @@ fn notches_past_a_zoom_limit_dont_hold_the_zoom_there() {
         rig.input.camera.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
         let (limit, back) = spin_into_a_limit_and_back(&mut rig, at, direction);
         let (min, max) = rig.input.camera.zoom_range();
-        assert!((limit - if direction > 0.0 { min } else { max }).abs() < 1e-6, "{limit}");
-        assert!((back - (limit + direction / 3.0)).abs() < 1e-6, "{}", back - limit);
+        assert_abs_diff_eq!(limit, if direction > 0.0 { min } else { max }, epsilon = 1e-6);
+        assert_abs_diff_eq!(back, limit + direction / 3.0, epsilon = 1e-6);
     }
 }
 
@@ -641,9 +642,9 @@ fn notches_on_the_globe_zoom_out_to_the_floor_at_the_center_latitude() {
     });
     let (limit, back) = spin_into_a_limit_and_back(&mut rig, p(400.0, 300.0), 1.0);
     // The floor at 60° is a level below the plain minimum.
-    assert!((limit - rig.input.camera.state().min_zoom_at_latitude(60.0)).abs() < 1e-6, "{limit}");
+    assert_abs_diff_eq!(limit, rig.input.camera.state().min_zoom_at_latitude(60.0), epsilon = 1e-6);
     assert!(limit < rig.input.camera.state().min_zoom() - 0.5, "{limit}");
-    assert!((back - (limit + 1.0 / 3.0)).abs() < 1e-6, "{}", back - limit);
+    assert_abs_diff_eq!(back, limit + 1.0 / 3.0, epsilon = 1e-6);
 }
 
 #[test]
@@ -662,9 +663,9 @@ fn notches_zoom_out_to_the_floor_screen_bounds_set() {
     // The bounds fill the 800 px width at about 11.46, far above the plain
     // minimum.
     let floor = rig.input.camera.state().min_zoom_for_screen_bounds().unwrap();
-    assert!((limit - floor).abs() < 1e-6, "{limit} {floor}");
+    assert_abs_diff_eq!(limit, floor, epsilon = 1e-6);
     assert!(limit > rig.input.camera.state().min_zoom() + 10.0, "{limit}");
-    assert!((back - (limit + 1.0 / 3.0)).abs() < 1e-6, "{}", back - limit);
+    assert_abs_diff_eq!(back, limit + 1.0 / 3.0, epsilon = 1e-6);
 }
 
 #[test]
@@ -673,11 +674,11 @@ fn a_continuous_delta_moves_at_once_at_most_a_level_a_step() {
     let at = p(100.0, 100.0);
     let zoom = rig.zoom();
     rig.send(pixels(at, -30.0));
-    assert!((rig.zoom() - (zoom + 0.1)).abs() < 1e-9, "{}", rig.zoom() - zoom);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 0.1, epsilon = 1e-9);
     // One huge delta zooms at most a level.
     let zoom = rig.zoom();
     rig.send(pixels(at, -10_000.0));
-    assert!((rig.zoom() - (zoom + 1.0)).abs() < 1e-9, "{}", rig.zoom() - zoom);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -691,12 +692,12 @@ fn continuous_and_discrete_deltas_mix() {
         rig.now += 16.0;
         rig.send(pixels(p(400.0, 300.0), -2.0));
     }
-    assert!((rig.zoom() - (zoom + 20.0 / 300.0)).abs() < 1e-9, "{}", rig.zoom() - zoom);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 20.0 / 300.0, epsilon = 1e-9);
     let zoom = rig.zoom();
     rig.send(detents(p(400.0, 300.0), -1.0));
     assert_eq!(rig.zoom(), zoom, "eased");
     rig.settle();
-    assert!((rig.zoom() - (zoom + 1.0 / 3.0)).abs() < 1e-9, "{}", rig.zoom() - zoom);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0 / 3.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -727,8 +728,8 @@ fn discrete_deltas_pan_turn_and_tilt() {
     let mut rig = Rig::new();
     rig.send(key(p(0.0, 0.0), 15.0, 10.0));
     rig.settle();
-    assert!((rig.bearing() - 15.0).abs() < 1e-9, "{}", rig.bearing());
-    assert!((rig.pitch() - 10.0).abs() < 1e-9, "{}", rig.pitch());
+    assert_abs_diff_eq!(rig.bearing(), 15.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(rig.pitch(), 10.0, epsilon = 1e-9);
     let ground = rig.unproject(p(400.0, 300.0));
     rig.send(key(p(100.0, 0.0), 0.0, 0.0));
     rig.settle();
@@ -847,7 +848,7 @@ fn a_flick_that_catches_a_glide_carries_its_speed() {
     let mut rig = Rig::new();
     let alone = rig.fling(100.0, 10.0);
     // 10 px per 16 ms is 625 px/s.
-    assert!((alone - glide(625.0)).abs() < 0.01, "{alone}");
+    assert_abs_diff_eq!(alone, glide(625.0), epsilon = 0.01);
 
     // Caught 96 ms into its glide, which has slowed to 625 · 2^(−96/140)
     // px/s, a flick the same way adds that speed, as Compose does.
@@ -855,13 +856,13 @@ fn a_flick_that_catches_a_glide_carries_its_speed() {
     fling_and_glide(&mut rig, 100.0, 1.0, 6);
     let again = rig.fling(300.0, 10.0);
     let caught = 625.0 * (-0.096 / 0.14f64).exp2();
-    assert!((again - glide(625.0 + caught)).abs() < 0.01, "{again} vs {}", glide(625.0 + caught));
+    assert_abs_diff_eq!(again, glide(625.0 + caught), epsilon = 0.01);
 
     // A flick the other way adds nothing.
     let mut rig = Rig::new();
     fling_and_glide(&mut rig, 300.0, -1.0, 6);
     let back = rig.fling(100.0, 10.0);
-    assert!((back - alone).abs() < 0.01, "{back} vs {alone}");
+    assert_abs_diff_eq!(back, alone, epsilon = 0.01);
 
     // Repeated flicks compound up to the pan's 10 000 px/s cap at most.
     let mut rig = Rig::new();
@@ -876,13 +877,13 @@ fn a_flick_that_catches_a_glide_carries_its_speed() {
     fling_and_glide(&mut rig, 100.0, 1.0, 6);
     rig.input.camera.cancel_transitions_with_id(GestureOptions::default().transition_id);
     let after_cancel = rig.fling(300.0, 10.0);
-    assert!((after_cancel - alone).abs() < 0.01, "{after_cancel} vs {alone}");
+    assert_abs_diff_eq!(after_cancel, alone, epsilon = 0.01);
 
     // Off, each release glides at its own speed, as ffi's demo and GL JS do.
     let mut rig = Rig::with(&GestureOptions { carry_caught_glide: false, ..GestureOptions::default() });
     fling_and_glide(&mut rig, 100.0, 1.0, 6);
     let own = rig.fling(300.0, 10.0);
-    assert!((own - alone).abs() < 0.01, "{own} vs {alone}");
+    assert_abs_diff_eq!(own, alone, epsilon = 0.01);
 }
 
 #[test]
@@ -901,7 +902,7 @@ fn braking_before_the_release_still_glides_forward() {
     rig.up(1, 152.0, 300.0);
     rig.settle();
     let moved = rig.project(ground).x - 152.0;
-    assert!((moved - glide(52.0 / 0.025)).abs() < 0.01, "{moved}");
+    assert_abs_diff_eq!(moved, glide(52.0 / 0.025), epsilon = 0.01);
 }
 
 #[test]
@@ -920,7 +921,7 @@ fn a_short_flick_glides_at_its_average_speed() {
     rig.up(1, 160.0, 300.0);
     rig.settle();
     let moved = rig.project(ground).x - 160.0;
-    assert!((moved - glide(1000.0)).abs() < 0.01, "{moved}");
+    assert_abs_diff_eq!(moved, glide(1000.0), epsilon = 0.01);
 }
 
 #[test]
@@ -946,7 +947,7 @@ fn turning_near_north_settles_on_north() {
     rig.up(1, 0.0, 0.0);
     rig.up(2, 0.0, 0.0);
     let frames = rig.settle();
-    assert!(rig.bearing().abs() < 1e-9, "{}", rig.bearing());
+    assert_abs_diff_eq!(rig.bearing(), 0.0, epsilon = 1e-9);
     assert!((17..=20).contains(&frames), "300 ms: {frames}");
 
     // Beyond 7°, it stays.
@@ -975,7 +976,7 @@ fn a_box_zoom_drag_zooms_to_its_box() {
     assert_eq!(rig.input.box_zoom(), None);
     rig.settle();
     // 400 × 300 px in 800 × 600: one level in, on the box's middle.
-    assert!((rig.zoom() - (zoom + 1.0)).abs() < 1e-9);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
     let at = rig.project(middle);
     assert!(distance(at, p(400.0, 300.0)) < 1e-6, "{at:?}");
     assert!(rig.input.take_events().is_empty(), "a box isn't a tap");
@@ -986,7 +987,7 @@ fn a_box_zoom_drag_zooms_to_its_box() {
     rig.send(Input::PointerCancel { id: 1 });
     assert_eq!(rig.input.box_zoom(), None);
     rig.settle();
-    assert!((rig.zoom() - (zoom + 1.0)).abs() < 1e-9);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -1057,8 +1058,8 @@ fn zoom_and_pitch_settle_only_when_their_snaps_are_set() {
     options.zoom.snap = Some(MomentumSnap::ZOOM);
     options.pitch.snap = Some(MomentumSnap::PITCH);
     let (zoom, pitch) = pinch_and_tilt(&options);
-    assert!((zoom - zoom.round()).abs() < 1e-6, "{zoom}");
-    assert!(pitch.abs() < 1e-6, "{pitch}");
+    assert_abs_diff_eq!(zoom, zoom.round(), epsilon = 1e-6);
+    assert_abs_diff_eq!(pitch, 0.0, epsilon = 1e-6);
 }
 
 #[test]
@@ -1124,7 +1125,8 @@ fn lifting_a_finger_out_of_a_pinch_doesnt_fling_the_map() {
     let after = rig.project(ground);
     let moved = p(after.x - lifted.x, after.y - lifted.y);
     // The pan's 625 px/s glides right, and nothing down.
-    assert!((moved.x - glide(625.0)).abs() < 1.0 && moved.y.abs() < 1e-6, "{moved:?}");
+    assert_abs_diff_eq!(moved.x, glide(625.0), epsilon = 1.0);
+    assert_abs_diff_eq!(moved.y, 0.0, epsilon = 1e-6);
 }
 
 #[test]
@@ -1151,7 +1153,7 @@ fn a_delta_during_a_drag_leaves_the_drag_going() {
     assert!(rig.input.camera.is_gesture_in_progress());
     rig.settle();
     assert!(!rig.input.camera.is_gesture_in_progress());
-    assert!((rig.zoom() - (zoom + 1.0)).abs() < 1e-9, "{}", rig.zoom() - zoom);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
 }
 
 #[test]
@@ -1167,7 +1169,7 @@ fn a_command_through_the_recognizer_stops_its_eases() {
     };
     rig.input.step_to(&north);
     rig.settle();
-    assert!(rig.bearing().abs() < 1e-9, "{}", rig.bearing());
+    assert_abs_diff_eq!(rig.bearing(), 0.0, epsilon = 1e-9);
 }
 
 // Port-only: a mouse drag on the globe turns it around the cursor, as
@@ -1285,7 +1287,7 @@ fn a_drag_on_the_globe_holds_the_location_it_grabbed() {
             let mut rig = globe_rig(30.0, zoom, pitch);
             let drift = drag_drift(&mut rig, path);
             assert!(drift < 0.01, "{name} at zoom {zoom}, pitch {pitch}: {drift} px");
-            assert!(rig.bearing().abs() < 1e-9, "{name}: bearing {}", rig.bearing());
+            assert_abs_diff_eq!(rig.bearing(), 0.0, epsilon = 1e-9);
         }
     }
     let mut rig = globe_rig(60.0, 2.0, 0.0);
@@ -1293,8 +1295,9 @@ fn a_drag_on_the_globe_holds_the_location_it_grabbed() {
     assert!(drift < 0.01, "at latitude 60: {drift} px");
     // A drag that returns to its press returns the camera.
     let center = rig.input.camera.view().center(WrapMode::Unwrapped);
-    assert!((center.latitude() - 60.0).abs() < 1e-6 && (center.longitude() - 20.0).abs() < 1e-6, "{center:?}");
-    assert!((rig.zoom() - 2.0).abs() < 1e-6, "{}", rig.zoom());
+    assert_abs_diff_eq!(center.latitude(), 60.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(center.longitude(), 20.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(rig.zoom(), 2.0, epsilon = 1e-6);
 }
 
 // Port-only: where a drag on the globe can't hold its location (the pointer
@@ -1439,7 +1442,7 @@ fn a_delta_reports_zoom_notches() {
         rig.frame();
     }
     rig.settle();
-    assert!((rig.zoom() - 13.2).abs() < 1e-9, "{}", rig.zoom());
+    assert_abs_diff_eq!(rig.zoom(), 13.2, epsilon = 1e-9);
     assert_eq!(notch_events(&mut rig), [(Axis::Zoom, 13.0, 7)]);
 }
 
@@ -1533,7 +1536,7 @@ fn a_pan_can_glide_as_androids_fling() {
     // 500 px/s: Android's fling glides 0.35 × the speed × its duration.
     let past = rig.fling(100.0, 8.0);
     let seconds = 0.555_182 * 0.5f64.powf(0.736_267_6);
-    assert!((past - 0.35 * 500.0 * seconds).abs() < 1.0, "{past}");
+    assert_abs_diff_eq!(past, 0.35 * 500.0 * seconds, epsilon = 1.0);
 }
 
 #[test]

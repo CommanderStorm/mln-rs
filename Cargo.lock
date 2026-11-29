@@ -1500,6 +1500,9 @@ name = "glam"
 version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+dependencies = [
+ "approx",
+]
 
 [[package]]
 name = "glifo"
@@ -2546,6 +2549,7 @@ dependencies = [
 name = "mln-rs-bench"
 version = "0.0.19"
 dependencies = [
+ "approx",
  "libc",
  "log",
  "mln-rs-bench-workload",
@@ -2596,6 +2600,7 @@ dependencies = [
 name = "mln-rs-builtins"
 version = "0.0.19"
 dependencies = [
+ "approx",
  "bytemuck",
  "earcut",
  "etagere",
@@ -2624,6 +2629,7 @@ dependencies = [
 name = "mln-rs-c"
 version = "0.0.19"
 dependencies = [
+ "approx",
  "geo-types",
  "geojson",
  "glam",
@@ -2724,6 +2730,7 @@ name = "mln-rs-engine"
 version = "0.0.19"
 dependencies = [
  "ab_glyph_rasterizer",
+ "approx",
  "block2 0.6.2",
  "buffa",
  "bytemuck",
@@ -2862,6 +2869,7 @@ dependencies = [
 name = "mln-rs-image-process"
 version = "0.0.19"
 dependencies = [
+ "approx",
  "bytemuck",
  "log",
  "mln-rs-builtins",
@@ -2877,6 +2885,7 @@ dependencies = [
 name = "mln-rs-location-puck"
 version = "0.0.19"
 dependencies = [
+ "approx",
  "bytemuck",
  "geo-types",
  "glam",
@@ -2914,6 +2923,7 @@ dependencies = [
 name = "mln-rs-ngon"
 version = "0.0.19"
 dependencies = [
+ "approx",
  "bytemuck",
  "glam",
  "mln-rs-builtins",
@@ -2958,6 +2968,7 @@ dependencies = [
 name = "mln-rs-runtime"
 version = "0.0.19"
 dependencies = [
+ "approx",
  "geo-types",
  "geojson",
  "glam",
@@ -2998,6 +3009,7 @@ dependencies = [
 name = "mln-rs-style"
 version = "0.0.19"
 dependencies = [
+ "approx",
  "cheap-ruler",
  "fixed_decimal",
  "foldhash 0.2.0",

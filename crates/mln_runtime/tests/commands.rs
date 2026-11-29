@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_runtime::{ErrorKind, LogicalExtent, MapOptions, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::size::Size;
@@ -360,7 +361,7 @@ fn the_camera_query_sees_the_commands_before_it() {
     });
     let camera = wait(map.camera());
     assert_eq!(5.0, camera.camera.zoom);
-    assert!((camera.camera.bearing - 30.0).abs() < 1e-9, "{}", camera.camera.bearing);
+    assert_abs_diff_eq!(camera.camera.bearing, 30.0, epsilon = 1e-9);
     assert!(camera.generation >= wait(moved).generation);
 }
 

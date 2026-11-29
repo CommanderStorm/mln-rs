@@ -1,3 +1,4 @@
+use approx::assert_abs_diff_eq;
 use glam::DVec2;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
@@ -142,7 +143,7 @@ fn a_line_through_the_center_meets_the_ground_where_it_enters_it() {
         assert!(point.z > ground.surface_at(point.truncate()).unwrap() - 1e-3, "the line passes under the ground");
     }
     let end = start + 2.0 * along * to_hit;
-    assert!((end.z - hit.height).abs() < 1e-3, "the hit lies on the line: {end} against {hit:?}");
+    assert_abs_diff_eq!(end.z, hit.height, epsilon = 1e-3);
 }
 
 /// A ray above the horizon meets nothing, and nor does one over ground no

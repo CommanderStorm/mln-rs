@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use approx::assert_ulps_eq;
 use geometry::Point;
 use mln_engine::draw::globe::{NORTH_POLE_Y, SOUTH_POLE_Y};
 use mln_engine::layer::binders::LayerBinders;
@@ -31,15 +32,6 @@ fn square(x0: i16, y0: i16, x1: i16, y1: i16) -> GeometryCollection {
 fn signed_area(vertices: &[Point<i16>], triangle: [u32; 3]) -> f64 {
     let [a, b, c] = triangle.map(|i| vertices[i as usize]).map(|p| (f64::from(p.x), f64::from(p.y)));
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
-}
-
-/// gtest's `EXPECT_DOUBLE_EQ`: equal within 4 ULPs.
-fn assert_double_eq(expected: f64, actual: f64) {
-    let ulps = |x: f64| -> i64 {
-        let bits = x.to_bits() as i64;
-        if bits < 0 { i64::MIN - bits } else { bits }
-    };
-    assert!(expected == actual || (ulps(expected) - ulps(actual)).abs() <= 4, "{expected} != {actual}");
 }
 
 fn total_area(r: &SubdividedPolygon) -> f64 {
@@ -284,7 +276,7 @@ fn no_subdivision_keeps_triangles() {
     // Two triangles on one diagonal (earcut's pick), wound the same way as GL
     // JS's [2, 0, 3, 2, 1, 0].
     assert_eq!(2, result.triangles.len());
-    assert_double_eq(20000.0 * 20000.0, total_area(&result));
+    assert_ulps_eq!(20000.0 * 20000.0, total_area(&result));
     for &triangle in &result.triangles {
         assert!(signed_area(&result.vertices, triangle) < 0.0);
     }
@@ -300,7 +292,7 @@ fn splits_on_cell_boundaries_and_keeps_area() {
     // A 4x4 grid: 25 unique vertices, 32 triangles.
     assert_eq!(25, result.vertices.len());
     assert_eq!(32, result.triangles.len());
-    assert_double_eq(f64::from(EXTENT) * f64::from(EXTENT), total_area(&result));
+    assert_ulps_eq!(f64::from(EXTENT) * f64::from(EXTENT), total_area(&result));
     for &triangle in &result.triangles {
         assert!(signed_area(&result.vertices, triangle) < 0.0);
     }
@@ -320,9 +312,9 @@ fn strips_extend_each_edge_of_a_fill_that_ends_at_the_tile_border() {
     // the border, five outer vertices per side.
     assert_eq!(64, result.triangles.len());
     assert_eq!(20, vertices_outside_border(&result, TILE_BORDER_STRIP_WIDTH));
-    assert_double_eq(
+    assert_ulps_eq!(
         f64::from(EXTENT) * f64::from(EXTENT) + 4.0 * f64::from(EXTENT) * f64::from(TILE_BORDER_STRIP_WIDTH),
-        total_area(&result),
+        total_area(&result)
     );
     for &triangle in &result.triangles {
         assert!(signed_area(&result.vertices, triangle) < 0.0);

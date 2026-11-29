@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use glam::DVec4;
 use mln_gfx::ScissorRect;
 use mln_gfx::frame::FrameTarget;
@@ -63,8 +64,7 @@ fn clip(transform: &TransformParameters, tile: UnwrappedTileID, x: f64, y: f64) 
 
 #[track_caller]
 fn assert_clip(actual: DVec4, x: f64, y: f64) {
-    let expected = DVec4::new(x, y, 0.0, 1.0);
-    assert!((actual - expected).abs().max_element() < 1e-9, "{actual} is not {expected}");
+    assert_abs_diff_eq!(actual, DVec4::new(x, y, 0.0, 1.0), epsilon = 1e-9);
 }
 
 /// A drape draws its tile over the whole target, north up, whatever the

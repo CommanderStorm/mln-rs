@@ -1,9 +1,10 @@
 //! The limits on the camera, and the area that a camera shows.
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::{BoundOptions, CameraOptions};
 use mln_style::size::Size;
 
-use crate::support::still::{StillMap, StillOptions, assert_near, ll};
+use crate::support::still::{StillMap, StillOptions, ll};
 use crate::support::wait;
 
 const GLOBE_STYLE: &str = r#"{"version":8,"projection":{"type":"vertical-perspective"},"sources":{},"layers":[]}"#;
@@ -18,9 +19,9 @@ fn the_globes_bounds_keep_a_zoom_that_the_globe_allows() {
     let map = StillMap::still();
     map.load_json(GLOBE_STYLE);
     map.jump(CameraOptions { center: Some(ll(70.0, 0.0)), zoom: Some(-1.5), ..Default::default() });
-    assert_near(-1.5, zoom(&map), 1e-9);
+    assert_abs_diff_eq!(-1.5, zoom(&map), epsilon = 1e-9);
     wait(map.map.set_bounds(BoundOptions { min_zoom: Some(0.0), ..Default::default() }));
-    assert_near(-1.5, zoom(&map), 1e-9);
+    assert_abs_diff_eq!(-1.5, zoom(&map), epsilon = 1e-9);
 }
 
 /// The area that a globe's camera shows, near the poles too, and looking
@@ -133,10 +134,10 @@ fn the_globe_gives_the_bounds_of_a_camera() {
             ..Default::default()
         };
         let bounds = wait(map.map.lat_lng_bounds_for_camera(camera));
-        assert_near(west, bounds.west(), 1e-5);
-        assert_near(south, bounds.south(), 1e-5);
-        assert_near(east, bounds.east(), 1e-5);
-        assert_near(north, bounds.north(), 1e-5);
+        assert_abs_diff_eq!(west, bounds.west(), epsilon = 1e-5);
+        assert_abs_diff_eq!(south, bounds.south(), epsilon = 1e-5);
+        assert_abs_diff_eq!(east, bounds.east(), epsilon = 1e-5);
+        assert_abs_diff_eq!(north, bounds.north(), epsilon = 1e-5);
     }
 }
 
@@ -148,5 +149,5 @@ fn bounds_lift_the_zoom_to_a_minimum_above_the_old_maximum() {
     wait(map.map.set_bounds(BoundOptions { max_zoom: Some(8.0), ..Default::default() }));
     map.jump(CameraOptions { zoom: Some(6.0), ..Default::default() });
     wait(map.map.set_bounds(BoundOptions { min_zoom: Some(10.0), max_zoom: Some(16.0), ..Default::default() }));
-    assert_near(10.0, zoom(&map), 1e-9);
+    assert_abs_diff_eq!(10.0, zoom(&map), epsilon = 1e-9);
 }

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use approx::assert_ulps_eq;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_engine::map::{MapEvent, MapMode};
 use mln_engine::storage::chrono::Timestamp;
@@ -15,8 +16,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::support::still::{
-    StillMap, StillOptions, assert_double_eq, center_pixel, check_image, file_response, ll, not_found, read_file, recv,
-    serve, test_device,
+    StillMap, StillOptions, center_pixel, check_image, file_response, ll, not_found, read_file, recv, serve,
+    test_device,
 };
 use crate::support::{TempDir, TestRuntime, eventually, map, wait};
 
@@ -108,19 +109,19 @@ fn set_style_default_camera() {
 
     wait(map.set_style_json(read_file("test/fixtures/api/empty.json")));
     let loaded = camera(&map);
-    assert_double_eq(loaded.zoom.unwrap(), 0.0);
-    assert_double_eq(loaded.pitch.unwrap(), 0.0);
-    assert_double_eq(loaded.bearing.unwrap(), 0.0);
+    assert_ulps_eq!(loaded.zoom.unwrap(), 0.0);
+    assert_ulps_eq!(loaded.pitch.unwrap(), 0.0);
+    assert_ulps_eq!(loaded.bearing.unwrap(), 0.0);
     assert_eq!(loaded.center.unwrap(), LatLng::default());
 
     wait(map.set_style_json(read_file("test/fixtures/api/empty-zoomed.json")));
-    assert_double_eq(camera(&map).zoom.unwrap(), 0.0);
+    assert_ulps_eq!(camera(&map).zoom.unwrap(), 0.0);
 
     let zoom: f64 = wait(map.style_root_property("zoom")).expect("the style's zoom").parse().unwrap();
     let update =
         CameraUpdate { camera: CameraOptions { zoom: Some(zoom), ..Default::default() }, ..Default::default() };
     wait(map.update_camera(update));
-    assert_double_eq(camera(&map).zoom.unwrap(), 0.5);
+    assert_ulps_eq!(camera(&map).zoom.unwrap(), 0.5);
 }
 
 /// A map shows what the cache holds while the network doesn't answer, even

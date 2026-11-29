@@ -59,6 +59,7 @@ pub(crate) fn compute(
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
     use mln_style::geo::LatLng;
     use mln_style::size::Size;
     use mln_style::types::ProjectionDefinition;
@@ -114,17 +115,16 @@ mod tests {
             let mut expected = transform.view.lat_lng_to_screen_coordinate(&lat_lng);
             expected.y = f64::from(SIZE.height) - expected.y;
             let (x, y, _) = project(&projection.matrix, mercator(&lat_lng));
-            assert!(
-                (x - expected.x).abs() < 1e-6 && (y - expected.y).abs() < 1e-6,
-                "{lat_lng:?}: {x}, {y} {expected:?}"
-            );
+            assert_abs_diff_eq!(x, expected.x, epsilon = 1e-6);
+            assert_abs_diff_eq!(y, expected.y, epsilon = 1e-6);
         }
         // The padding moves the center, at its altitude, off the middle of the
         // view. The map scales meters at the camera's latitude, a little off
         // the center's.
         let [x, y, _] = mercator(&LatLng::new(40.7, -74.0).unwrap());
         let (x, y, _) = project(&projection.matrix, [x, y, 30.0]);
-        assert!((x - 180.0).abs() < 1e-2 && (y - 115.0).abs() < 1e-2, "{x}, {y}");
+        assert_abs_diff_eq!(x, 180.0, epsilon = 1e-2);
+        assert_abs_diff_eq!(y, 115.0, epsilon = 1e-2);
     }
 
     #[test]
@@ -151,9 +151,9 @@ mod tests {
             let (_, _, negative_z) = project(&negative_one_to_one.matrix, point);
             let written = far_depth * layer_z;
             assert!((0.0..far_depth).contains(&written), "{written}");
-            assert!((far_depth * (gl_z + 1.0) / 2.0 - written).abs() < 1e-9);
-            assert!((zero_to_one_z - written).abs() < 1e-9);
-            assert!((f64::midpoint(negative_z, 1.0) - written).abs() < 1e-9);
+            assert_abs_diff_eq!(far_depth * (gl_z + 1.0) / 2.0, written, epsilon = 1e-9);
+            assert_abs_diff_eq!(zero_to_one_z, written, epsilon = 1e-9);
+            assert_abs_diff_eq!(f64::midpoint(negative_z, 1.0), written, epsilon = 1e-9);
         }
         // Higher points are nearer the camera, which looks down on them.
         let depth = |z| project(&zero_to_one.matrix, [center[0], center[1], z]).2;

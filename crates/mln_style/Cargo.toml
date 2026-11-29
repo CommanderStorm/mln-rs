@@ -71,5 +71,8 @@ icu_plurals.workspace = true
 icu_provider.workspace = true
 writeable.workspace = true
 
+[dev-dependencies]
+approx.workspace = true
+
 [lints]
 workspace = true

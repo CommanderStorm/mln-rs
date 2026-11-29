@@ -1,4 +1,5 @@
-use super::{assert_double_eq, assert_float_eq, assert_near};
+use approx::{assert_abs_diff_eq, assert_ulps_eq};
+
 use crate::color::{Color, ColorSpace};
 
 fn test_cases() -> Vec<(&'static str, Option<Color>)> {
@@ -48,10 +49,10 @@ fn all_cases() {
             Some(expected) => {
                 // Valid case: Check the values
                 let result = result.unwrap_or_else(|| panic!("{input}: no value"));
-                assert_near(f64::from(result.r), f64::from(expected.r), abs_error);
-                assert_near(f64::from(result.g), f64::from(expected.g), abs_error);
-                assert_near(f64::from(result.b), f64::from(expected.b), abs_error);
-                assert_near(f64::from(result.a), f64::from(expected.a), abs_error);
+                assert_abs_diff_eq!(f64::from(result.r), f64::from(expected.r), epsilon = abs_error);
+                assert_abs_diff_eq!(f64::from(result.g), f64::from(expected.g), epsilon = abs_error);
+                assert_abs_diff_eq!(f64::from(result.b), f64::from(expected.b), epsilon = abs_error);
+                assert_abs_diff_eq!(f64::from(result.a), f64::from(expected.a), epsilon = abs_error);
             }
             None => {
                 // Invalid case: Ensure no value is returned
@@ -67,19 +68,16 @@ fn hsl_with_alpha_matches_hsla() {
     let hsl = Color::parse("hsl(114,55%,73%,0.8)").unwrap();
     let hsla = Color::parse("hsla(114,55%,73%,0.8)").unwrap();
 
-    assert_float_eq(hsl.r, hsla.r);
-    assert_float_eq(hsl.g, hsla.g);
-    assert_float_eq(hsl.b, hsla.b);
-    assert_float_eq(hsl.a, hsla.a);
+    assert_ulps_eq!(hsl.r, hsla.r);
+    assert_ulps_eq!(hsl.g, hsla.g);
+    assert_ulps_eq!(hsl.b, hsla.b);
+    assert_ulps_eq!(hsl.a, hsla.a);
 }
 
+/// `actual` is the premultiplied color `r, g, b, a`, within 1e-5.
 #[track_caller]
 fn expect_color(actual: Color, r: f32, g: f32, b: f32, a: f32) {
-    let abs_error = f64::from(1e-5f32);
-    assert_near(f64::from(r), f64::from(actual.r), abs_error);
-    assert_near(f64::from(g), f64::from(actual.g), abs_error);
-    assert_near(f64::from(b), f64::from(actual.b), abs_error);
-    assert_near(f64::from(a), f64::from(actual.a), abs_error);
+    assert_abs_diff_eq!(&[r, g, b, a][..], &[actual.r, actual.g, actual.b, actual.a][..], epsilon = 1e-5);
 }
 
 // Expected values come from colorjs.io, by the CSS Color 4 editors, premultiplied.
@@ -295,7 +293,7 @@ fn rgb_is_the_existing_interpolation() {
 fn to_array_keeps_alpha() {
     let color = Color::parse("#ff000080");
     assert!(color.is_some());
-    assert_double_eq(f64::from(128.0f32 / 255.0), color.unwrap().to_array()[3]);
+    assert_ulps_eq!(f64::from(128.0f32 / 255.0), color.unwrap().to_array()[3]);
 }
 
 // Expected strings come from GL JS's Color.toString (maplibre-gl-style-spec).

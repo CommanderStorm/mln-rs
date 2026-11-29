@@ -118,20 +118,22 @@ impl UnitBezier {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
 
     #[test]
     fn linear() {
         let b = UnitBezier::new(0.0, 0.0, 1.0, 1.0);
-        assert!((b.solve(0.5, 1e-6) - 0.5).abs() < 1e-6);
+        assert_abs_diff_eq!(b.solve(0.5, 1e-6), 0.5, epsilon = 1e-6);
     }
 
     #[test]
     fn ease() {
         // The style spec's default ease curve.
         let b = UnitBezier::new(0.25, 0.1, 0.25, 1.0);
-        assert!((b.solve(0.0, 1e-6)).abs() < 1e-6);
-        assert!((b.solve(1.0, 1e-6) - 1.0).abs() < 1e-6);
+        assert_abs_diff_eq!(b.solve(0.0, 1e-6), 0.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(b.solve(1.0, 1e-6), 1.0, epsilon = 1e-6);
         assert!(b.solve(0.5, 1e-6) > 0.5); // ease is above the diagonal at 0.5
     }
 }
