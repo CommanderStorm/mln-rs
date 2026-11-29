@@ -97,11 +97,6 @@
     "render-tests/fill-extrusion-base/property-function": "https://github.com/mapbox/mapbox-gl-js/pull/9202",
     "render-tests/extent/1024-symbol": "https://github.com/mapbox/mapbox-gl-js/pull/9202",
     "render-tests/projection/perspective": "https://github.com/mapbox/mapbox-gl-js/pull/9202",
-    "render-tests/feature-state/promote-id-fill":"https://github.com/mapbox/mapbox-gl-js/pull/9202",
-    "render-tests/feature-state/promote-id-symbol": "https://github.com/mapbox/mapbox-gl-js/pull/9202",
-    "render-tests/feature-state/promote-id-line": "https://github.com/mapbox/mapbox-gl-js/pull/9202",
-    "render-tests/feature-state/promote-id-circle": "https://github.com/mapbox/mapbox-gl-js/pull/9202",
-    "render-tests/feature-state/promote-id-fill-extrusion": "https://github.com/mapbox/mapbox-gl-js/pull/9202",
     "render-tests/line-pattern/with-dasharray":"https://github.com/mapbox/mapbox-gl-js/pull/9189",
     "render-tests/tile-mode/streets-v11": "ignored due to flaky metrics results"
 }

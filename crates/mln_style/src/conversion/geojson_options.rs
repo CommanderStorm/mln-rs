@@ -100,6 +100,24 @@ pub fn convert_geojson_options(
         }
     }
 
+    if let Some(generate_id_value) = value.object_member("generateId") {
+        if let Some(b) = generate_id_value.to_bool() {
+            options.generate_id = b;
+        } else {
+            error.message = "GeoJSON source generateId value must be a boolean".to_owned();
+            return None;
+        }
+    }
+
+    if let Some(promote_id_value) = value.object_member("promoteId") {
+        let Some(property) = convert_promote_id(&promote_id_value) else {
+            error.message =
+                "GeoJSON source promoteId value must be a property name, or an object of one source layer's".to_owned();
+            return None;
+        };
+        options.promote_id = Some(property);
+    }
+
     if let Some(synchronous_update_value) = value.object_member("synchronousUpdate") {
         if let Some(b) = synchronous_update_value.to_bool() {
             options.synchronous_update = b;
@@ -163,4 +181,22 @@ pub fn convert_geojson_options(
     }
 
     Some(options)
+}
+
+/// A GeoJSON source's `promoteId`: a property name, or an object that names
+/// one source layer's property. The source's one layer has no name the style
+/// can give, so the object's key isn't read.
+fn convert_promote_id(value: &Convertible<'_>) -> Option<String> {
+    if !value.is_object() {
+        return value.to_string();
+    }
+    let mut properties = Vec::new();
+    value.each_member(|_, property| {
+        properties.push(property.to_string());
+        None
+    });
+    match <[_; 1]>::try_from(properties) {
+        Ok([property]) => property,
+        Err(_) => None,
+    }
 }

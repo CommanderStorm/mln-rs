@@ -28,6 +28,10 @@ pub struct Options {
     pub extent: u16,
     /// The fewest points that make a cluster.
     pub min_points: usize,
+    /// Whether the points' ids are their indices, as a GeoJSON source's
+    /// `generateId` gives them: the clusters' feature ids then start past
+    /// the last point's, as supercluster's do. Their `cluster_id`s don't.
+    pub generate_id: bool,
 }
 
 /// The highest [`Options::max_zoom`]: a cluster ID holds the zoom of its
@@ -312,6 +316,12 @@ impl Clusters {
         Ok(())
     }
 
+    /// The feature id of cluster `id`.
+    fn feature_id(&self, id: ClusterId) -> Identifier {
+        let points = if self.options.generate_id { self.features.len() as u64 } else { 0 };
+        Identifier::Uint(u64::from(id.0) + points)
+    }
+
     /// A node as a tile's feature at `point`.
     fn tile_feature(&self, node: &Node, point: Point<i16>) -> Feature<i16, Arc<PropertyMap>> {
         let geometry = Some(Geometry::Point(point));
@@ -323,7 +333,7 @@ impl Clusters {
             Kind::Cluster { id, num_points } => Feature {
                 geometry,
                 properties: Arc::new(cluster_properties(id, num_points, node.properties.as_deref())),
-                id: Identifier::Uint(u64::from(id.0)),
+                id: self.feature_id(id),
             },
         }
     }
@@ -343,7 +353,7 @@ impl Clusters {
             Kind::Cluster { id, num_points } => Feature {
                 geometry: Some(Geometry::Point(Point(mercator::unproject(node.pos)))),
                 properties: cluster_properties(id, num_points, node.properties.as_deref()),
-                id: Identifier::Uint(u64::from(id.0)),
+                id: self.feature_id(id),
             },
         }
     }

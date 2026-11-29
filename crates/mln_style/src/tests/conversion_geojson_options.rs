@@ -105,3 +105,24 @@ fn cluster_property_reduces_its_key() {
         serde_json::json!(["+", ["number", ["accumulated"]], ["number", ["get", r#"a"b"#]]])
     );
 }
+
+/// `promoteId` names a property, or an object of one source layer's, whose
+/// key the source's one unnamed layer doesn't read.
+#[test]
+fn promote_id_names_a_property() {
+    for json in [r#"{"promoteId": "foo"}"#, r#"{"promoteId": {"any layer": "foo"}}"#] {
+        let mut error = Error::default();
+        let converted = convert_json(json, &mut error).unwrap_or_else(|| panic!("{json}: {}", error.message));
+        assert_eq!(Some("foo"), converted.promote_id.as_deref(), "{json}");
+    }
+    for json in [
+        r#"{"promoteId": 1}"#,
+        r#"{"promoteId": {}}"#,
+        r#"{"promoteId": {"a": "foo", "b": "bar"}}"#,
+        r#"{"promoteId": {"a": 1}}"#,
+    ] {
+        assert!(convert_json(json, &mut Error::default()).is_none(), "{json}");
+    }
+    assert!(convert_json(r#"{"generateId": true}"#, &mut Error::default()).unwrap().generate_id);
+    assert!(convert_json(r#"{"generateId": "yes"}"#, &mut Error::default()).is_none());
+}

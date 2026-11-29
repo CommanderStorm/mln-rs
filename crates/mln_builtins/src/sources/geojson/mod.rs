@@ -24,7 +24,7 @@ use mln_engine::storage::Data;
 use mln_engine::tile::TileData;
 use mln_style::error::Error;
 use mln_style::expression::{Expr, evaluate_accumulated, from_expression_value};
-use mln_style::feature::{Feature, PropertyMap, Value};
+use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
 use mln_style::sources::geojson::{ClusterProperties, GeoJSONOptions, GeoJsonSourceOptions};
@@ -222,6 +222,7 @@ fn create(features: Features, collection: bool, options: &Arc<GeoJSONOptions>) -
             extent: constants::EXTENT as u16,
             radius: scale * f64::from(options.cluster_radius),
             min_points: options.cluster_min_points,
+            generate_id: options.generate_id && options.promote_id.is_none(),
         };
         let expressions = ClusterExpressions(&options.cluster_properties);
         let aggregate: Option<&dyn cluster::Aggregate> =
@@ -275,9 +276,24 @@ pub trait GeoJSONData: Send + Sync {
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind).
 pub fn create_geojson_data(geojson: GeoJson, options: &Arc<GeoJSONOptions>) -> Result<Arc<dyn GeoJSONData>, Error> {
     let collection = matches!(geojson, GeoJson::FeatureCollection(_));
-    let features =
+    let mut features =
         mln_style::feature::geojson::features(geojson).map_err(|e| Error::invalid_argument(e.to_string()))?;
+    assign_ids(&mut features, options);
     create(features, collection, options)
+}
+
+/// Gives `features` the ids that `options` asks for: their index for
+/// `generateId`, the value of their `promoteId` property for that.
+fn assign_ids(features: &mut Features, options: &GeoJSONOptions) {
+    if let Some(property) = &options.promote_id {
+        for feature in features {
+            feature.id = Identifier::promoted(feature.properties.get(property));
+        }
+    } else if options.generate_id {
+        for (index, feature) in features.iter_mut().enumerate() {
+            feature.id = Identifier::Uint(index as u64);
+        }
+    }
 }
 
 /// The data of GeoJSON text `data`, built with `options`. Text that isn't

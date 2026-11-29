@@ -9,6 +9,7 @@ use mln_engine::RegistryBuilder;
 use mln_engine::source::{Described, Fetch, Load, SourceType};
 use mln_style::conversion::{Convertible, Error};
 use mln_style::expression::functions::RegisterError;
+use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use mln_style::source::{SourceData, convert_source};
 use mln_style::sources::geojson::{GeoJSONOptions, GeoJsonSourceType, geojson_source};
 use mln_style::sources::tileset::{TilesetSourceType, VectorKind, vector_source};
@@ -195,4 +196,77 @@ fn set_data_replaces_inline_geojson() {
     assert!(options.inline.is_none() && options.url.is_none());
     assert!(matches!(GeoJsonSource::load(SourceData::<GeoJsonSourceType>::recover(source).unwrap()), Load::Done));
     assert!(Arc::ptr_eq(&data, geojson_data(source).unwrap()));
+}
+
+/// The ids of the features of `geojson`'s tile 0/0/0, built with `options`.
+fn tile_ids(geojson: &str, options: GeoJSONOptions) -> Vec<Identifier> {
+    let data = create_geojson_data(geojson.parse().unwrap(), &Arc::new(options)).unwrap();
+    let mut ids: Vec<_> = data
+        .get_tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0))
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect();
+    ids.sort_by_key(|id| format!("{id:?}"));
+    ids
+}
+
+// `generateId` numbers the features in order, in place of their ids, and
+// `promoteId` gives them the values of its property instead.
+#[test]
+fn geojson_features_take_generated_or_promoted_ids() {
+    let point = |id: &str, foo: &str| {
+        format!(
+            r#"{{"type": "Feature", "id": {id}, "properties": {{"foo": {foo}}}, "geometry": {{"type": "Point", "coordinates": [0, 0]}}}}"#
+        )
+    };
+    let features = [point("7", r#""a""#), point(r#""x""#, "true"), point("9", "1.5"), point("10", "{}")];
+    let geojson = format!(r#"{{"type": "FeatureCollection", "features": [{}]}}"#, features.join(","));
+    let options = GeoJSONOptions::default;
+    assert_eq!(
+        [Identifier::Uint(0), Identifier::Uint(1), Identifier::Uint(2), Identifier::Uint(3)],
+        *tile_ids(&geojson, GeoJSONOptions { generate_id: true, ..options() })
+    );
+    let promote_id = Some("foo".to_owned());
+    for generate_id in [false, true] {
+        assert_eq!(
+            [Identifier::Double(1.5), Identifier::Null, Identifier::String("a".to_owned()), Identifier::Uint(1)],
+            *tile_ids(&geojson, GeoJSONOptions { generate_id, promote_id: promote_id.clone(), ..options() }),
+            "promoteId wins over generateId: {generate_id}"
+        );
+    }
+}
+
+// A clustered source's clusters don't take the ids that `generateId` gives
+// its points: here the cluster of points 0 and 1 at zoom 1 has the
+// `cluster_id` 2, the id of point 2. Points with promoted ids leave the
+// clusters their own.
+#[test]
+fn generated_ids_leave_clusters_ids_of_their_own() {
+    let point = |lng: f64| {
+        format!(
+            r#"{{"type": "Feature", "properties": {{}}, "geometry": {{"type": "Point", "coordinates": [{lng}, 10]}}}}"#
+        )
+    };
+    let geojson =
+        format!(r#"{{"type": "FeatureCollection", "features": [{}, {}, {}]}}"#, point(10.0), point(10.01), point(80.0));
+    let tile = |promote_id: Option<&str>| {
+        let options = GeoJSONOptions {
+            cluster: true,
+            cluster_max_zoom: 1,
+            generate_id: true,
+            promote_id: promote_id.map(str::to_owned),
+            ..GeoJSONOptions::default()
+        };
+        let data = create_geojson_data(geojson.parse().unwrap(), &Arc::new(options)).unwrap();
+        data.get_tile(&mln_style::tile_id::CanonicalTileID::new(1, 1, 0))
+    };
+    let cluster_id = |features: &[Feature<i16, Arc<PropertyMap>>]| {
+        let cluster = features.iter().find(|feature| feature.properties.contains_key("cluster")).expect("a cluster");
+        (cluster.properties.get("cluster_id").cloned(), cluster.id.clone())
+    };
+    let generated = tile(None);
+    assert_eq!((Some(Value::Uint(2)), Identifier::Uint(5)), cluster_id(&generated));
+    let point = generated.iter().find(|feature| !feature.properties.contains_key("cluster")).expect("a point");
+    assert_eq!(Identifier::Uint(2), point.id);
+    assert_eq!((Some(Value::Uint(2)), Identifier::Uint(2)), cluster_id(&tile(Some("name"))));
 }

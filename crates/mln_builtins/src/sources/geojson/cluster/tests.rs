@@ -9,7 +9,7 @@ use serde_json::Value as Json;
 use super::{Aggregate, Clusters, Error, MAX_ZOOM, Options, abbreviate};
 use crate::sources::geojson::TileFeatures;
 
-const DEFAULT: Options = Options { max_zoom: 16, radius: 40.0, extent: 512, min_points: 2 };
+const DEFAULT: Options = Options { max_zoom: 16, radius: 40.0, extent: 512, min_points: 2, generate_id: false };
 
 fn places() -> Vec<Feature<f64>> {
     let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())

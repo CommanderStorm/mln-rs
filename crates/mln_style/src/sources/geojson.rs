@@ -35,6 +35,15 @@ pub struct GeoJSONOptions {
     pub cluster_min_points: usize,
     pub cluster_properties: ClusterProperties,
 
+    // Feature ids
+    /// Whether each feature's id is its index in the data, in place of the
+    /// id it has.
+    pub generate_id: bool,
+    /// The property whose value is each feature's id, in place of the id it
+    /// has or [`generate_id`](Self::generate_id) gives it. A feature without
+    /// the property has no id.
+    pub promote_id: Option<String>,
+
     // Update options
     pub synchronous_update: bool,
 
@@ -57,6 +66,8 @@ impl Default for GeoJSONOptions {
             cluster_max_zoom: 17,
             cluster_min_points: 2,
             cluster_properties: ClusterProperties::new(),
+            generate_id: false,
+            promote_id: None,
             synchronous_update: false,
             attribution: None,
         }
@@ -77,6 +88,8 @@ impl std::fmt::Debug for GeoJSONOptions {
             .field("cluster_max_zoom", &self.cluster_max_zoom)
             .field("cluster_min_points", &self.cluster_min_points)
             .field("cluster_properties", &self.cluster_properties.keys().collect::<Vec<_>>())
+            .field("generate_id", &self.generate_id)
+            .field("promote_id", &self.promote_id)
             .field("synchronous_update", &self.synchronous_update)
             .field("attribution", &self.attribution)
             .finish()
