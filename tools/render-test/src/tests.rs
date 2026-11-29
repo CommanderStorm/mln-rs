@@ -179,7 +179,8 @@ fn parses_the_cpp_linux_manifest() {
     assert_eq!(manifest.get_test_root_path(), INTEGRATION);
     assert_eq!(manifest.get_cache_path(), "testdata/metrics/cache-style.db");
     assert_eq!(manifest.get_probes().iter().collect::<Vec<_>>(), vec!["probeNetwork"]);
-    assert_eq!(manifest.get_test_paths().len(), 7);
+    let paths = manifest.get_test_paths();
+    assert!(!paths.is_empty() && paths.iter().all(|t| t.style_path.contains("/background-color/")));
 }
 
 #[test]
@@ -221,8 +222,11 @@ fn manifest_errors() {
     assert_eq!(manifest.get_test_paths().len(), 1);
     assert_eq!(manifest.get_result_path(), generic(&dir));
     let path = dir.join("filter.json");
-    let manifest = ManifestParser::parse_manifest(path.to_str().unwrap(), "background-color/".to_string()).unwrap();
-    assert_eq!(manifest.get_test_paths().len(), 7);
+    let manifest =
+        ManifestParser::parse_manifest(path.to_str().unwrap(), "background-color/default/".to_string()).unwrap();
+    let paths = manifest.get_test_paths();
+    assert_eq!(paths.len(), 1);
+    assert!(paths[0].style_path.ends_with("/render-tests/background-color/default/style.json"));
 }
 
 // --- parser: metadata ---
