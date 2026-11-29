@@ -127,6 +127,10 @@ impl PositionedIcon {
     /// stretched to the text's size plus `padding` (top, right, bottom,
     /// left) in the dimensions `fit` names, and centered on the text in the
     /// others, then offset by `offset`. It ignores `icon-anchor`.
+    ///
+    /// The bounds are in units that `icon_size` scales, like `offset`, so
+    /// that the icon drawn at `icon_size` fits the text and its padding in
+    /// pixels.
     pub fn fit_to_text(
         &mut self,
         text: &Shaping,
@@ -134,14 +138,18 @@ impl PositionedIcon {
         padding: [f32; 4],
         offset: [f32; 2],
         font_scale: f32,
+        icon_size: f32,
     ) {
         debug_assert_ne!(fit, IconTextFitType::None);
         debug_assert!(!text.is_empty());
         let [width, height] = self.image.display_size();
-        let [top_padding, right_padding, bottom_padding, left_padding] = padding;
+        // An icon of no size isn't drawn.
+        let pixel_scale = if icon_size > 0.0 { icon_size.recip() } else { 1.0 };
+        let [top_padding, right_padding, bottom_padding, left_padding] = padding.map(|p| p * pixel_scale);
         let text_bounds = text.bounds;
+        let text_scale = font_scale * pixel_scale;
 
-        let (text_left, text_right) = (text_bounds.left * font_scale, text_bounds.right * font_scale);
+        let (text_left, text_right) = (text_bounds.left * text_scale, text_bounds.right * text_scale);
         if matches!(fit, IconTextFitType::Width | IconTextFitType::Both) {
             self.bounds.left = offset[0] + text_left - left_padding;
             self.bounds.right = offset[0] + text_right + right_padding;
@@ -150,7 +158,7 @@ impl PositionedIcon {
             self.bounds.right = self.bounds.left + width;
         }
 
-        let (text_top, text_bottom) = (text_bounds.top * font_scale, text_bounds.bottom * font_scale);
+        let (text_top, text_bottom) = (text_bounds.top * text_scale, text_bounds.bottom * text_scale);
         if matches!(fit, IconTextFitType::Height | IconTextFitType::Both) {
             self.bounds.top = offset[1] + text_top - top_padding;
             self.bounds.bottom = offset[1] + text_bottom + bottom_padding;

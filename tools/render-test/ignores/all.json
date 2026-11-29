@@ -41,8 +41,6 @@
   "placement/icon-padding/default": "skip - collisionDebug's collision boxes and circles, a debug overlay that mln-rs doesn't draw",
   "placement/icon-rotate/with-offset": "skip - collisionDebug's collision boxes and circles, a debug overlay that mln-rs doesn't draw",
   "placement/icon-size/property-function-sdf": "The style spec's sprite gives dot.sdf a content box, and mln-rs then doesn't draw the icon where GL JS and MapLibre Native do",
-  "placement/icon-size/stretchable-image": "icon-size on a stretchable image scales only its stretch zones (#593)",
-  "placement/icon-text-fit/both-icon-size": "icon-size on a stretchable image scales only its stretch zones (#593)",
   "placement/projection/globe/collision-icon-text-translate-map": "skip - collisionDebug's collision boxes and circles, a debug overlay that mln-rs doesn't draw",
   "placement/projection/globe/collision-text-line-equator": "skip - collisionDebug's collision boxes and circles, a debug overlay that mln-rs doesn't draw",
   "placement/projection/globe/collision-text-line-pole-to-pole": "skip - collisionDebug's collision boxes and circles, a debug overlay that mln-rs doesn't draw",

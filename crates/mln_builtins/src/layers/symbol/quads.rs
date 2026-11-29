@@ -17,8 +17,9 @@ pub(crate) struct SymbolQuad {
     pub(crate) br: Vec2,
     /// The quad's image in the atlas.
     pub(crate) tex: RectU16,
-    /// The offsets, in pixels, of a stretched icon's corners that don't
-    /// scale with its size.
+    /// The offsets, in pixels, of a stretched icon's corners that the
+    /// shader doesn't scale with its size: its fixed parts at the icon size
+    /// it was laid out at.
     pub(crate) pixel_offset_tl: Vec2,
     pub(crate) pixel_offset_br: Vec2,
     /// The glyph's offset along a line it follows.
@@ -132,19 +133,28 @@ impl<'a> StretchAxis<'a> {
     }
 }
 
-/// The quads of `shaped_icon`, rotated by `icon_rotate` degrees. An icon
-/// fitted to its text with stretchable parts is cut into a quad for each
-/// part, so that only the stretchable ones stretch.
+/// The quads of `shaped_icon`, laid out at `icon_size` and rotated by
+/// `icon_rotate` degrees. An icon fitted to its text with stretchable parts
+/// is cut into a quad for each part, so that only the stretchable ones
+/// stretch and the fixed ones scale with `icon_size`. Other icons scale as a
+/// whole.
 #[must_use]
-pub(crate) fn icon_quads(shaped_icon: &PositionedIcon, icon_rotate: f32, has_icon_text_fit: bool) -> SymbolQuads {
+pub(crate) fn icon_quads(
+    shaped_icon: &PositionedIcon,
+    icon_size: f32,
+    icon_rotate: f32,
+    has_icon_text_fit: bool,
+) -> SymbolQuads {
     let image = &shaped_icon.image;
-    let pixel_ratio = image.pixel_ratio;
+    // Image pixels to the pixels that the shader doesn't scale.
+    let fixed_scale = icon_size / image.pixel_ratio;
     let image_width = f32::from(image.padded_rect.w - 2 * BORDER);
     let image_height = f32::from(image.padded_rect.h - 2 * BORDER);
     let full_x = [(0.0, image_width)];
     let full_y = [(0.0, image_height)];
-    let stretch_x = if image.stretch_x.is_empty() { &full_x[..] } else { &image.stretch_x };
-    let stretch_y = if image.stretch_y.is_empty() { &full_y[..] } else { &image.stretch_y };
+    // An icon that isn't fitted to text stretches as a whole.
+    let stretch_x = if has_icon_text_fit && !image.stretch_x.is_empty() { &image.stretch_x[..] } else { &full_x[..] };
+    let stretch_y = if has_icon_text_fit && !image.stretch_y.is_empty() { &image.stretch_y[..] } else { &full_y[..] };
 
     let content = image.content.filter(|_| has_icon_text_fit);
     let bounds = if has_icon_text_fit { shaped_icon.text_fit_bounds() } else { shaped_icon.bounds };
@@ -155,7 +165,7 @@ pub(crate) fn icon_quads(shaped_icon: &PositionedIcon, icon_rotate: f32, has_ico
     let rotation = (icon_rotate != 0.0).then(|| Vec2::from_angle(deg2radf(icon_rotate)));
     let rotate = |p: Vec2| rotation.map_or(p, |rotation| rotation.rotate(p));
     let min_font_scale =
-        Vec2::new(x.fixed_content, y.fixed_content) / pixel_ratio / Vec2::new(x.icon_size, y.icon_size);
+        Vec2::new(x.fixed_content, y.fixed_content) * fixed_scale / Vec2::new(x.icon_size, y.icon_size);
     let image_origin = Vec2::new(f32::from(image.padded_rect.x + BORDER), f32::from(image.padded_rect.y + BORDER));
 
     let quad = |left: Cut, top: Cut, right: Cut, bottom: Cut| {
@@ -172,8 +182,8 @@ pub(crate) fn icon_quads(shaped_icon: &PositionedIcon, icon_rotate: f32, has_ico
                 w: (x2 - x1) as u16,
                 h: (y2 - y1) as u16,
             },
-            pixel_offset_tl: Vec2::new(x.px(left), y.px(top)) / pixel_ratio,
-            pixel_offset_br: Vec2::new(x.px(right), y.px(bottom)) / pixel_ratio,
+            pixel_offset_tl: Vec2::new(x.px(left), y.px(top)) * fixed_scale,
+            pixel_offset_br: Vec2::new(x.px(right), y.px(bottom)) * fixed_scale,
             glyph_offset: Vec2::ZERO,
             is_sdf: image.sdf,
             section_index: 0,
@@ -415,7 +425,7 @@ mod tests {
 
         let shaped_icon = PositionedIcon::new(&image, [-6.5, -4.5], SymbolAnchorType::Center);
 
-        let quads = icon_quads(&shaped_icon, 0.0, false);
+        let quads = icon_quads(&shaped_icon, 1.0, 0.0, false);
 
         assert_eq!(quads.len(), 1);
         let quad = &quads[0];
@@ -456,8 +466,8 @@ mod tests {
 
         let fit = |text_fit: IconTextFitType, padding: [f32; 4], font_scale: f32| {
             let mut shaped_icon = PositionedIcon::new(&image, [-9.5, -9.5], SymbolAnchorType::Center);
-            shaped_icon.fit_to_text(&shaped_text, text_fit, padding, [0.0, 0.0], font_scale);
-            let quads = icon_quads(&shaped_icon, 0.0, false);
+            shaped_icon.fit_to_text(&shaped_text, text_fit, padding, [0.0, 0.0], font_scale, 1.0);
+            let quads = icon_quads(&shaped_icon, 1.0, 0.0, false);
             assert_eq!(quads.len(), 1);
             quads[0].clone()
         };
@@ -471,7 +481,7 @@ mod tests {
             assert_ulps_eq!(-0.5, shaped_icon.bounds.bottom);
             assert_ulps_eq!(-18.5, shaped_icon.bounds.left);
 
-            let quads = icon_quads(&shaped_icon, 0.0, false);
+            let quads = icon_quads(&shaped_icon, 1.0, 0.0, false);
 
             assert_eq!(quads.len(), 1);
             assert_quad(&quads[0], -19.5, -19.5, 0.5, 0.5);
@@ -579,7 +589,7 @@ mod tests {
         let position = ImagePosition::new(rect(20, 30, 12, 12), &image);
         let shaped_icon = PositionedIcon::new(&position, [0.0, 0.0], SymbolAnchorType::Center);
 
-        let quads = icon_quads(&shaped_icon, 0.0, true);
+        let quads = icon_quads(&shaped_icon, 1.0, 0.0, true);
 
         // Three columns and rows: fixed, stretched and fixed, which together
         // cover the padded image.
@@ -592,6 +602,60 @@ mod tests {
         // to the content's start.
         assert_eq!(quads[0].tl, quads[0].br);
         assert_eq!(quads[0].pixel_offset_tl, Vec2::new(-3.0, -3.0));
+        assert_eq!(quads[0].pixel_offset_br, Vec2::ZERO);
+    }
+
+    fn stretchable_image(content: mln_style::image::ImageContent) -> StyleImage {
+        StyleImage::new(
+            "stretchable".to_owned(),
+            PremultipliedImage::new(Size { width: 10, height: 10 }),
+            1.0,
+            false,
+            vec![(2.0, 8.0)],
+            vec![(2.0, 8.0)],
+            Some(content),
+            None,
+            None,
+        )
+        .expect("valid image")
+    }
+
+    #[test]
+    fn icon_quads_scale_a_fitted_icons_fixed_parts_with_its_size() {
+        let content = mln_style::image::ImageContent { left: 1.0, top: 1.0, right: 9.0, bottom: 9.0 };
+        let position = ImagePosition::new(rect(20, 30, 12, 12), &stretchable_image(content));
+        let shaped_icon = PositionedIcon::new(&position, [0.0, 0.0], SymbolAnchorType::Center);
+
+        let at = |icon_size| icon_quads(&shaped_icon, icon_size, 0.0, true);
+        let (unscaled, scaled) = (at(1.0), at(2.0));
+
+        assert_eq!(scaled.len(), 9);
+        // The ems are the same; the shader scales them.
+        assert_eq!(scaled[0].tl, unscaled[0].tl);
+        // The corner, from the border to the stretch: a pixel of border and
+        // a fixed pixel before the content, and a fixed pixel within it.
+        assert_eq!(unscaled[0].pixel_offset_tl, Vec2::new(-2.0, -2.0));
+        assert_eq!(unscaled[0].pixel_offset_br, Vec2::new(1.0, 1.0));
+        assert_eq!(scaled[0].pixel_offset_tl, Vec2::new(-4.0, -4.0));
+        assert_eq!(scaled[0].pixel_offset_br, Vec2::new(2.0, 2.0));
+        // The content's 2 fixed pixels, doubled, over its 10 ems.
+        assert_ulps_eq!(unscaled[0].min_font_scale.x, 0.2);
+        assert_ulps_eq!(scaled[0].min_font_scale.x, 0.4);
+    }
+
+    #[test]
+    fn icon_quads_scale_an_unfitted_stretchable_icon_as_a_whole() {
+        let content = mln_style::image::ImageContent { left: 2.0, top: 2.0, right: 8.0, bottom: 8.0 };
+        let position = ImagePosition::new(rect(20, 30, 12, 12), &stretchable_image(content));
+        let shaped_icon = PositionedIcon::new(&position, [0.0, 0.0], SymbolAnchorType::Center);
+
+        let quads = icon_quads(&shaped_icon, 2.0, 0.0, false);
+
+        // The image and its border, in ems that the shader scales.
+        assert_eq!(quads.len(), 1);
+        assert_quad(&quads[0], -6.0, -6.0, 6.0, 6.0);
+        assert_eq!(quads[0].tex, rect(20, 30, 12, 12));
+        assert_eq!(quads[0].pixel_offset_tl, Vec2::ZERO);
         assert_eq!(quads[0].pixel_offset_br, Vec2::ZERO);
     }
 }

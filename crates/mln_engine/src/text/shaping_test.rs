@@ -743,6 +743,46 @@ fn shaped_glyphs_take_up_their_width_on_a_line() {
     assert_eq!(shaping.lines.len(), 2);
 }
 
+#[test]
+fn fit_to_text_divides_the_text_and_padding_by_the_icon_size() {
+    let image = ImagePosition::new(
+        RectU16 { x: 0, y: 0, w: 22, h: 22 },
+        &StyleImage::new(
+            "test".to_string(),
+            PremultipliedImage::new(Size::new(20, 20)),
+            1.0,
+            false,
+            vec![],
+            vec![],
+            None,
+            None,
+            None,
+        )
+        .unwrap(),
+    );
+    let text = Shaping {
+        lines: vec![PositionedLine {
+            glyphs: vec![PositionedGlyph { glyph: GlyphID::new(32), scale: 1.0, ..Default::default() }],
+            line_offset: 0.0,
+        }],
+        bounds: Bounds { left: -60.0, top: -10.0, right: 20.0, bottom: 30.0 },
+        ..Default::default()
+    };
+    let fit = |fit: IconTextFitType, icon_size: f32| {
+        let mut icon = PositionedIcon::new(&image, [0.0, 0.0], SymbolAnchorType::Center);
+        icon.fit_to_text(&text, fit, [5.0, 10.0, 5.0, 10.0], [4.0, 6.0], 0.5, icon_size);
+        icon.bounds
+    };
+
+    // The text at half size, -30..10 by -5..15, and its padding, halved,
+    // then offset in the units that the icon size scales.
+    assert_eq!(fit(IconTextFitType::Both, 2.0), Bounds { left: -16.0, top: 1.0, right: 14.0, bottom: 16.0 });
+    // The image keeps its size where it's centered on the text.
+    assert_eq!(fit(IconTextFitType::Width, 2.0), Bounds { left: -16.0, top: -1.5, right: 14.0, bottom: 18.5 });
+    // An icon of no size keeps the text's size.
+    assert_eq!(fit(IconTextFitType::Both, 0.0), fit(IconTextFitType::Both, 1.0));
+}
+
 fn setup_shaped_text(text_size: f32) -> Shaping {
     let glyph = PositionedGlyph { glyph: GlyphID::new(32), scale: 1.0, ..Default::default() };
     Shaping {
@@ -778,7 +818,7 @@ fn text_fit_bounds(
         .unwrap(),
     );
     let mut shaped_icon = PositionedIcon::new(&image, [0.0, 0.0], SymbolAnchorType::TopLeft);
-    shaped_icon.fit_to_text(shaped_text, IconTextFitType::Both, [0.0; 4], [0.0, 0.0], font_scale);
+    shaped_icon.fit_to_text(shaped_text, IconTextFitType::Both, [0.0; 4], [0.0, 0.0], font_scale, 1.0);
     shaped_icon.text_fit_bounds()
 }
 

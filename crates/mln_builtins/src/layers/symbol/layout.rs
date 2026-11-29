@@ -353,7 +353,9 @@ impl FeatureSymbols<'_> {
                 self.allow_vertical_placement,
             )
         };
-        let icon = |icon: &PositionedIcon| icon_quads(icon, self.values.icon_rotate, self.has_icon_text_fit);
+        let icon = |icon: &PositionedIcon| {
+            icon_quads(icon, self.shaped.icon_size, self.values.icon_rotate, self.has_icon_text_fit)
+        };
         let mut horizontal: [SymbolQuads; 3] = Default::default();
         if text.single_line {
             if let Some(shaping) = text.any_horizontal() {
@@ -904,6 +906,7 @@ impl SymbolLayout {
         let mut shaped = shaped;
         let has_icon_text_fit = values.icon_text_fit != IconTextFitType::None;
         let font_scale = shaped.text_size / GLYPH_SIZE;
+        let icon_size = shaped.icon_size;
         let mut vertical_icon = None;
         if let Some(icon) = shaped.icon.as_mut()
             && has_icon_text_fit
@@ -915,6 +918,7 @@ impl SymbolLayout {
                     values.icon_text_fit_padding,
                     values.icon_offset,
                     font_scale,
+                    icon_size,
                 );
             };
             if self.allow_vertical_placement && !shaped.text.vertical.is_empty() {
