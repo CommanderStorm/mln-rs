@@ -32,6 +32,7 @@ pub struct MapConfig {
     pub cross_source_collisions: bool,
     pub terrain_skirt_length: TerrainSkirtLength,
     pub max_pitch: Option<f64>,
+    pub max_zoom: Option<f64>,
     /// The directories that `local://` URLs load from, in order.
     pub assets: Vec<PathBuf>,
     /// The number of workers behind the worker codec that run the map's

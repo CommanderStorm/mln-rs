@@ -14,6 +14,10 @@ use mln_engine::storage::{FileSource, Resource, ResourceError, Responder, Respon
 /// `<scheme>://<host>[:<port>]/<path>`, is `<host>/<path>`: a suite keeps
 /// copies of the remote resources its tests load there. A query or
 /// fragment isn't part of the file's path.
+///
+/// A missing zoom 1 tile of the `sparse204` tileset answers 204 No Content,
+/// as on the style spec suite's test server, which the sparse tileset's
+/// tests expect.
 pub(crate) struct AssetFileSource {
     dirs: Arc<[PathBuf]>,
     pool: Pool,
@@ -67,6 +71,10 @@ fn response(dirs: &[PathBuf], resource: &Resource) -> Response {
     let result = match asset_path(dirs, &resource.url) {
         Some(file) => read(&file, resource.data_range)
             .map_err(|e| ResourceError::new(Reason::Other, format!("{}: {e}", file.display()))),
+        None if resource.url.contains("/sparse204/1-") => {
+            response.no_content = true;
+            return response;
+        }
         None => Err(ResourceError::new(Reason::NotFound, format!("No asset of the test has {}", resource.url))),
     };
     match result {
@@ -110,6 +118,15 @@ mod tests {
         assert_eq!(url_path("http://localhost:2901/nepal/13-1-2.mvt").unwrap(), "localhost/nepal/13-1-2.mvt");
         assert_eq!(url_path("./image/marker.png"), None);
         assert_eq!(url_path("local://"), None);
+    }
+
+    #[test]
+    fn a_missing_sparse_tile_has_no_content() {
+        let resource = Resource::image;
+        let sparse = response(&[], &resource("local://tiles/sparse204/1-0-0.png"));
+        assert!(sparse.no_content && sparse.error.is_none());
+        let missing = response(&[], &resource("local://tiles/sparse204/2-0-0.png"));
+        assert_eq!(missing.error.unwrap().reason, Reason::NotFound);
     }
 
     #[test]

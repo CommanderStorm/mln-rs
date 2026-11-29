@@ -223,6 +223,10 @@ fn options_parse_from_metadata() {
     let query = query.unwrap().query.unwrap();
     assert_eq!(query.layers.as_deref(), Some(&["a".to_owned()][..]));
     assert!(!options(serde_json::json!({"mapMode": "continuous"})).unwrap().renders_image());
+    let report = options(serde_json::json!({"width": 64, "pixelRatio": 2, "reportHeight": 16, "maxZoom": 3})).unwrap();
+    assert_eq!((report.report_size, report.max_zoom), (Some(Size::new(128, 16)), Some(3.0)));
+    let fractional = options(serde_json::json!({"width": 90, "pixelRatio": 1.3, "reportHeight": 1})).unwrap();
+    assert_eq!(fractional.report_size, Some(Size::new(117, 1)));
     assert!(options(serde_json::json!({"width": "wide"})).unwrap_err().starts_with("Invalid metadata.test"));
     assert!(options(serde_json::json!({"mapMode": "moving"})).is_err());
 }
@@ -239,7 +243,8 @@ fn operations_parse() {
         ["removeFeatureState", {"source": "a"}],
         ["setFeatureState", {"source": "a", "sourceLayer": "b", "id": 7}, {"hover": true}],
         ["setTerrain"],
-        ["setTileLodMode", "distance"]
+        ["setTileLodMode", "distance"],
+        ["setVerticalFieldOfView", 90]
     ]))
     .unwrap();
     assert_eq!(operations[0], Operation::Wait);
@@ -253,6 +258,7 @@ fn operations_parse() {
     let Operation::SetFeatureState { feature, .. } = &operations[6] else { panic!() };
     assert_eq!((feature.source_layer.as_deref(), feature.id.as_deref()), (Some("b"), Some("7")));
     assert_eq!(operations[7], Operation::SetTerrain(serde_json::Value::Null));
+    assert_eq!(operations[9], Operation::Camera(Camera { fov: Some(90.0), ..Camera::default() }));
 
     assert_eq!(parse(serde_json::json!([["frobnicate"]])).unwrap_err(), "Unsupported operation: frobnicate");
     assert!(parse(serde_json::json!([["sleep", 1e300]])).unwrap_err().starts_with("sleep takes"));

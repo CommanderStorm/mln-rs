@@ -236,6 +236,7 @@ impl RuntimeMap {
                 size: config.size,
                 pixel_ratio: config.pixel_ratio,
                 cross_source_collisions: config.cross_source_collisions,
+                fast_pfor_enabled: true,
                 terrain: mln_engine::map::TerrainOptions {
                     skirt_length: match config.terrain_skirt_length {
                         TerrainSkirtLength::Auto => mln_engine::map::TerrainSkirtLength::Auto,
@@ -272,11 +273,10 @@ impl RuntimeMap {
         let driven = Driven { work, woken, signal };
         watchdog::doing(Some("while attaching the map's render session"));
         driven.wait(Ok(attached)).map_err(|e| format!("a render session: {}", e.message))?;
-        if let Some(max_pitch) = config.max_pitch {
+        if config.max_pitch.is_some() || config.max_zoom.is_some() {
             watchdog::doing(Some("while setting the map's bounds"));
-            driven
-                .wait(map.set_bounds(BoundOptions { max_pitch: Some(max_pitch), ..Default::default() }))
-                .map_err(|e| e.message)?;
+            let bounds = BoundOptions { max_pitch: config.max_pitch, max_zoom: config.max_zoom, ..Default::default() };
+            driven.wait(map.set_bounds(bounds)).map_err(|e| e.message)?;
         }
         watchdog::doing(None);
         Ok(RuntimeMap {
@@ -369,6 +369,7 @@ fn engine_camera(camera: &Camera) -> mln_engine::camera::CameraOptions {
         bearing: camera.bearing,
         pitch: camera.pitch,
         roll: camera.roll,
+        fov: camera.fov,
         ..Default::default()
     }
 }
@@ -425,6 +426,7 @@ impl TestMap for RuntimeMap {
             bearing: Some(number("bearing")?),
             pitch: Some(number("pitch")?),
             roll: Some(number("roll")?),
+            fov: None,
         })
     }
 

@@ -166,6 +166,7 @@ impl Runner {
             cross_source_collisions: options.cross_source_collisions,
             terrain_skirt_length: options.terrain_skirt_length,
             max_pitch: options.max_pitch,
+            max_zoom: options.max_zoom,
             assets: test.assets.clone(),
             tile_worker_codec: self.tile_worker_codec,
         };
@@ -204,7 +205,9 @@ impl Runner {
         };
         if let Some(image) = &outcome.image {
             write("actual.png", &encode_png(image))?;
-            result.image_size = Some((options.size.width, options.size.height));
+            // In logical pixels, as the report shows it.
+            let logical = |physical: u32| ((physical as f32 / options.pixel_ratio).round() as u32).max(1);
+            result.image_size = Some((logical(image.size.width), logical(image.size.height)));
         }
         if let Some(actual) = outcome.features {
             write("actual.json", serde_json::to_string_pretty(&actual).expect("JSON serializes").as_bytes())?;
@@ -267,12 +270,30 @@ fn drive(map: &mut dyn TestMap, options: &TestOptions, style: &str) -> Result<Ou
     if !options.renders_image() {
         return Ok(Outcome { image: None, features: None });
     }
-    let image = map.render().map_err(|e| format!("Rendering failed: {e}"))?;
+    let image = report(map.render().map_err(|e| format!("Rendering failed: {e}"))?, options)?;
     let features = match &options.query {
         Some(query) => Some(features_json(&map.query(query).map_err(|e| e.to_string())?)),
         None => None,
     };
     Ok(Outcome { image: Some(image), features })
+}
+
+/// The part of `image` that the test expects: its bottom-left corner of
+/// `report_size`, as GL JS's harness reads the canvas's pixels, if the test
+/// gives one.
+fn report(image: PremultipliedImage, options: &TestOptions) -> Result<PremultipliedImage, String> {
+    let Some(size) = options.report_size else { return Ok(image) };
+    if size.width > image.size.width || size.height > image.size.height {
+        return Err(format!(
+            "The report, {}x{}, is larger than the render, {}x{}",
+            size.width, size.height, image.size.width, image.size.height
+        ));
+    }
+    let mut report = PremultipliedImage::new(size);
+    let from = Point::new(0, image.size.height.saturating_sub(size.height));
+    PremultipliedImage::copy(&image, &mut report, from, Point::new(0, 0), size)
+        .map_err(|e| format!("Failed to cut the report out of the render: {e:?}"))?;
+    Ok(report)
 }
 
 fn run_operations(map: &mut dyn TestMap, operations: &[Operation]) -> Result<(), String> {

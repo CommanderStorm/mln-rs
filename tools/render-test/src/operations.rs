@@ -17,6 +17,8 @@ pub struct Camera {
     pub bearing: Option<f64>,
     pub pitch: Option<f64>,
     pub roll: Option<f64>,
+    /// The vertical field of view, in degrees.
+    pub fov: Option<f64>,
 }
 
 /// The feature whose state an operation sets, reads or removes, or with
@@ -67,7 +69,7 @@ pub enum Operation {
     RemoveImage(String),
     SetStyle(StyleSource),
     /// `setCenter`, `setZoom`, `setBearing`, `setPitch`, `setRoll`,
-    /// `setCenterElevation`.
+    /// `setCenterElevation`, `setVerticalFieldOfView`.
     Camera(Camera),
     SetCenterClampedToGround(bool),
     SetFilter {
@@ -188,6 +190,7 @@ fn parse_operation(operation: &Json) -> Result<Operation, String> {
         "setPitch" => camera(Camera { pitch: Some(args.number(0)?), ..Camera::default() }),
         "setRoll" => camera(Camera { roll: Some(args.number(0)?), ..Camera::default() }),
         "setCenterElevation" => camera(Camera { center_altitude: Some(args.number(0)?), ..Camera::default() }),
+        "setVerticalFieldOfView" => camera(Camera { fov: Some(args.number(0)?), ..Camera::default() }),
         "setCenterClampedToGround" => Ok(Operation::SetCenterClampedToGround(args.boolean(0)?)),
         "setFilter" => Ok(Operation::SetFilter { layer: args.string(0)?, filter: args.value(1)?.clone() }),
         "setLayerZoomRange" => {

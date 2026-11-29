@@ -80,6 +80,10 @@ pub struct TestOptions {
     pub x_skew: f64,
     pub y_skew: f64,
     pub max_pitch: Option<f64>,
+    pub max_zoom: Option<f64>,
+    /// The part of the render the test expects, in physical pixels from its
+    /// bottom-left corner, if not all of it.
+    pub report_size: Option<Size>,
     /// The query of a query test, or `None` for a render test.
     pub query: Option<Query>,
     pub operations: Vec<Operation>,
@@ -102,7 +106,7 @@ impl TestOptions {
 struct RawOptions {
     width: Option<u32>,
     height: Option<u32>,
-    pixel_ratio: Option<f32>,
+    pixel_ratio: Option<f64>,
     allowed: Option<f64>,
     threshold: Option<f64>,
     map_mode: Option<MapMode>,
@@ -111,6 +115,9 @@ struct RawOptions {
     axonometric: Option<bool>,
     skew: Option<[f64; 2]>,
     max_pitch: Option<f64>,
+    max_zoom: Option<f64>,
+    report_width: Option<u32>,
+    report_height: Option<u32>,
     query_geometry: Option<QueryGeometry>,
     query_options: Option<RawQueryOptions>,
     #[serde(default)]
@@ -155,7 +162,7 @@ pub(crate) fn parse_options(style: &serde_json::Value) -> Result<TestOptions, St
     });
     Ok(TestOptions {
         size,
-        pixel_ratio: raw.pixel_ratio.unwrap_or(1.0),
+        pixel_ratio: raw.pixel_ratio.unwrap_or(1.0) as f32,
         allowed: raw.allowed.unwrap_or(DEFAULT_ALLOWED),
         threshold: raw.threshold.unwrap_or(DEFAULT_THRESHOLD),
         map_mode,
@@ -165,6 +172,15 @@ pub(crate) fn parse_options(style: &serde_json::Value) -> Result<TestOptions, St
         x_skew,
         y_skew,
         max_pitch: raw.max_pitch,
+        max_zoom: raw.max_zoom,
+        report_size: (raw.report_width.is_some() || raw.report_height.is_some()).then(|| {
+            // As GL JS's harness computes it, in f64.
+            let physical = |logical: u32| (f64::from(logical) * raw.pixel_ratio.unwrap_or(1.0)).floor() as u32;
+            Size::new(
+                raw.report_width.unwrap_or(physical(size.width)),
+                raw.report_height.unwrap_or(physical(size.height)),
+            )
+        }),
         query,
         operations: parse_operations(&raw.operations)?,
         source_replace: raw.source_replace.into_iter().map(|pair| (pair.replace, pair.with)).collect(),
