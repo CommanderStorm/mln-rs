@@ -378,14 +378,30 @@ impl StillMap {
     }
 
     /// Draws frames of a continuous map until one shows everything loaded
-    /// with nothing left to animate. Returns that frame's result.
+    /// with nothing left to animate, starting with the first update that
+    /// the last frame didn't draw: it waits for the map's next update when
+    /// nothing changed since. Returns that frame's result.
     #[track_caller]
     pub(crate) fn settle(&self) -> FrameResult {
+        self.settle_from(DemandMode::WaitForUpdate)
+    }
+
+    /// [`settle`](Self::settle), starting with a frame drawn even if nothing
+    /// changed: for a map whose last frame may have settled it, which then
+    /// has no update left to wait for.
+    #[track_caller]
+    pub(crate) fn settle_forced(&self) -> FrameResult {
+        self.settle_from(DemandMode::Force)
+    }
+
+    #[track_caller]
+    fn settle_from(&self, mut mode: DemandMode) -> FrameResult {
         for _ in 0..10_000 {
-            let result = self.frame_with(DemandMode::WaitForUpdate);
+            let result = self.frame_with(mode);
             if result.mode == mln_engine::RenderMode::Full && !result.needs_repaint {
                 return result;
             }
+            mode = DemandMode::WaitForUpdate;
         }
         panic!("the map didn't settle");
     }

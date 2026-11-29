@@ -256,9 +256,25 @@ fn continuous_map() -> StillMap {
     StillMap::new(StillOptions { mode: MapMode::Continuous, ..StillOptions::default() })
 }
 
+/// The center pixel once the map settles. The frame before may have settled
+/// it already, as when an image's relayout ends before the frame that shows
+/// the image's replacement.
 fn settled_center(map: &StillMap) -> [u8; 4] {
-    map.settle();
+    map.settle_forced();
     center_pixel(&map.image())
+}
+
+/// A map whose last frame settled it settles again, though it has no update
+/// left to draw.
+#[test]
+fn a_settled_map_settles_again() {
+    let map = continuous_map();
+    map.load_json(ICON_STYLE);
+    add_image(&map, solid_image("icon", Size::new(10, 10), RED));
+    map.settle();
+
+    let pixel = settled_center(&map);
+    assert!(same_color(pixel, RED), "{pixel:?}");
 }
 
 /// An image replaced at a new size, and replaced again before its tile is
