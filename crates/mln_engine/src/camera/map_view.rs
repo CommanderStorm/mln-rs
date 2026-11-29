@@ -66,6 +66,28 @@ impl LogicalExtent {
     pub fn new(size: Size, scale_factor: f64) -> LogicalExtent {
         LogicalExtent { size, scale_factor }
     }
+
+    /// The size in physical pixels of a target with this extent: each
+    /// dimension times the scale factor, rounded to the nearest pixel, so a
+    /// dimension under half a pixel has none. `None` for an empty size, a
+    /// scale factor that isn't finite and positive, or a dimension too large
+    /// for `u32`.
+    ///
+    /// A host that fits its surface or view to the map's target sizes it by
+    /// this, so that the two agree to the pixel. Rounding keeps a product a
+    /// hair short of a whole number, as with a scale factor rounded to `f32`
+    /// (5/3 as 1.6666666), at that number.
+    #[must_use]
+    pub fn physical_size(&self) -> Option<Size> {
+        if self.size.is_empty() || !self.scale_factor.is_finite() || self.scale_factor <= 0.0 {
+            return None;
+        }
+        let physical = |logical: u32| {
+            let pixels = (f64::from(logical) * self.scale_factor).round();
+            (pixels <= f64::from(u32::MAX)).then_some(pixels as u32)
+        };
+        Some(Size::new(physical(self.size.width)?, physical(self.size.height)?))
+    }
 }
 
 /// How a map orients and constrains its view.
@@ -213,4 +235,27 @@ impl MapView {
 
 fn valid_insets(insets: &EdgeInsets) -> bool {
     [insets.top, insets.left, insets.bottom, insets.right].iter().all(|value| value.is_finite() && *value >= 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_size_rounds_to_the_nearest_pixel() {
+        let physical =
+            |width, height, scale_factor| LogicalExtent::new(Size::new(width, height), scale_factor).physical_size();
+        // Browsers report 5/3 rounded to f32, at which 870 and 615 come a hair
+        // short of whole pixels.
+        let five_thirds = f64::from(5.0_f32 / 3.0);
+        assert_eq!(physical(870, 615, five_thirds), Some(Size::new(1450, 1025)));
+        assert_eq!(physical(871, 616, five_thirds), Some(Size::new(1452, 1027)));
+        assert_eq!(physical(410, 731, 2.625), Some(Size::new(1076, 1919)));
+        assert_eq!(physical(1, 3, 0.25), Some(Size::new(0, 1)));
+        assert_eq!(physical(u32::MAX, 1, 1.0), Some(Size::new(u32::MAX, 1)));
+        assert_eq!(physical(0x8000_0000, 1, 2.0), None);
+        assert_eq!(physical(0, 1, 1.0), None);
+        assert_eq!(physical(1, 1, f64::NAN), None);
+        assert_eq!(physical(1, 1, 0.0), None);
+    }
 }

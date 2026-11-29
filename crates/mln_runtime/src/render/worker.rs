@@ -275,7 +275,7 @@ impl Gfx {
             return Err(failure);
         }
         let pixel_ratio = scale_factor as f32;
-        let size = physical_size(size, pixel_ratio);
+        let size = physical_size(size, scale_factor)?;
         let target = match target {
             TargetInit::Offscreen(device) => LocalTarget::offscreen(device, size)?,
             TargetInit::Surface { surface, device } => LocalTarget::surface(surface.receive()?, overlay, device, size)?,
@@ -1390,9 +1390,9 @@ impl Worker {
     /// Resizes the target, and draws at `scale_factor`, after the map
     /// resized.
     pub(crate) fn resize(&mut self, size: Size, scale_factor: f64, outbox: &mut Outbox) -> Result<(), Error> {
+        let physical = physical_size(size, scale_factor)?;
         self.set_scale_factor(scale_factor)?;
         let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
-        let physical = physical_size(size, scale_factor as f32);
         match gfx.target.exported_size() {
             // An exported ring whose images have the size already keeps
             // them, with the frames they hold and the slots quarantined.
@@ -1555,9 +1555,9 @@ impl Worker {
         if target.is_offscreen() || target.is_borrowed() {
             return Err(Error::unsupported("only a surface session presents to another surface"));
         }
+        let physical = physical_size(size, scale_factor)?;
         self.set_scale_factor(scale_factor)?;
         let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
-        let physical = physical_size(size, scale_factor as f32);
         let tile_cache_enabled = gfx.target.renderer().is_some_and(Renderer::tile_cache_enabled);
         let replaced = gfx.target.set_surface(surface, self.overlay.take(), physical);
         match replaced {

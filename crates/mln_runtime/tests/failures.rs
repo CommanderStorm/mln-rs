@@ -168,9 +168,9 @@ fn a_still_image_whose_target_cant_make_its_textures_ends_with_the_error() {
     );
 }
 
-/// The extent of a target whose logical size rounds down to no physical
-/// pixels at its scale factor.
-const NO_PIXELS: LogicalExtent = LogicalExtent { size: Size { width: 1, height: 64 }, scale_factor: 0.5 };
+/// The extent of a target whose logical size rounds to no physical pixels at
+/// its scale factor.
+const NO_PIXELS: LogicalExtent = LogicalExtent { size: Size { width: 1, height: 64 }, scale_factor: 0.25 };
 
 /// A still image of an offscreen target without pixels ends with an error
 /// that says so, its demand's result with no update, rather than waiting

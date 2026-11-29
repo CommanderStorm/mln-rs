@@ -32,23 +32,17 @@ use crate::{abi, acquired_frame, gpu_device, handles, map, render_session};
 
 abi::versioned!(mln_render_target);
 
-/// The pixels that a logical extent covers: each dimension times the scale
-/// factor, rounded up so that a target never has a fraction of a pixel too
-/// few.
+/// The pixels that a logical extent covers, by the rule the runtime sizes
+/// its targets by ([`LogicalExtent::physical_size`](::mln_runtime::LogicalExtent::physical_size)).
 pub(crate) fn physical_size(extent: mln_logical_extent) -> Result<(u32, u32), Error> {
     let mln_logical_extent { width, height, scale_factor } = extent;
     if width == 0 || height == 0 || !scale_factor.is_finite() || scale_factor <= 0.0 {
         return Err(Error::invalid_argument("extent dimensions and scale_factor must be positive"));
     }
-    let physical = |logical: u32| {
-        let pixels = (f64::from(logical) * scale_factor).ceil();
-        // `as` saturates, so the range check comes first.
-        (pixels <= f64::from(u32::MAX)).then_some(pixels as u32)
-    };
-    match (physical(width), physical(height)) {
-        (Some(width), Some(height)) => Ok((width, height)),
-        _ => Err(Error::invalid_argument("scaled extent dimensions are too large")),
-    }
+    let size = ::mln_runtime::LogicalExtent::new(Size::new(width, height), scale_factor)
+        .physical_size()
+        .ok_or_else(|| Error::invalid_argument("scaled extent dimensions are too large"))?;
+    Ok((size.width, size.height))
 }
 
 // MARK: - Targets
@@ -1216,9 +1210,11 @@ mod tests {
     }
 
     #[test]
-    fn physical_sizes_round_up_and_reject_overflow() {
+    fn physical_sizes_round_and_reject_overflow() {
         assert_eq!(call(3, 5, 1.5), (MLN_STATUS_OK, 5, 8));
-        assert_eq!(call(1, 3, 0.25), (MLN_STATUS_OK, 1, 1));
+        // Android's 2.625 density: 1076.25 and 1918.875 pixels.
+        assert_eq!(call(410, 731, 2.625), (MLN_STATUS_OK, 1076, 1919));
+        assert_eq!(call(1, 3, 0.25), (MLN_STATUS_OK, 0, 1));
         assert_eq!(call(u32::MAX, 1, 1.0), (MLN_STATUS_OK, u32::MAX, 1));
         // A failed call leaves the outputs alone.
         assert_eq!(call(0x8000_0000, 1, 2.0), (MLN_STATUS_INVALID_ARGUMENT, 7, 7));

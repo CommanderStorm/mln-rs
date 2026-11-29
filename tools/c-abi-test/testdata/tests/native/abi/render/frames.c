@@ -765,11 +765,11 @@ typedef struct physical_row {
 #define EXTENT(w, h, scale) \
   ((mln_logical_extent){.width = (w), .height = (h), .scale_factor = (scale)})
 
-static void physical_sizes_round_up_and_reject_overflow(void) {
+static void physical_sizes_round_and_reject_overflow(void) {
   const physical_row rows[] = {
-    {"a fractional product rounds up", EXTENT(3, 5, 1.5), MLN_STATUS_OK, 5, 8},
-    {"a scale below one keeps a pixel", EXTENT(1, 3, 0.25), MLN_STATUS_OK, 1,
-     1},
+    {"a fractional product rounds to the nearest pixel",
+     EXTENT(410, 731, 2.625), MLN_STATUS_OK, 1076, 1919},
+    {"under half a pixel has none", EXTENT(1, 3, 0.25), MLN_STATUS_OK, 0, 1},
     {"the largest dimension fits", EXTENT(UINT32_MAX, 1, 1.0), MLN_STATUS_OK,
      UINT32_MAX, 1},
     {"a product past the limit overflows", EXTENT(UINT32_C(0x80000000), 1, 2.0),
@@ -906,6 +906,6 @@ MLN_TEST_GROUP {
   RUN_TEST(disposing_a_frame_quarantines_only_its_slot);
   RUN_TEST(a_fully_quarantined_ring_takes_no_more_demands);
   RUN_TEST(a_resize_renders_and_reads_back_at_the_new_size);
-  RUN_TEST(physical_sizes_round_up_and_reject_overflow);
+  RUN_TEST(physical_sizes_round_and_reject_overflow);
   RUN_TEST(a_camera_transition_publishes_an_update_after_every_frame);
 }

@@ -377,6 +377,21 @@ impl WebMap {
         self.reports.lock().style_name.clone()
     }
 
+    /// The canvas's width and height in device pixels: the map's size at
+    /// [`scale_factor`](Self::scale_factor), by the rule the runtime sizes
+    /// the canvas by.
+    pub fn canvas_size(&self) -> Result<Vec<u32>, JsValue> {
+        let extent = LogicalExtent { size: self.size, scale_factor: self.map.scale_factor() };
+        let size = extent.physical_size().ok_or_else(|| JsValue::from_str("the map's size has no device pixels"))?;
+        Ok(vec![size.width, size.height])
+    }
+
+    /// Device pixels per CSS pixel that the map draws at.
+    #[must_use]
+    pub fn scale_factor(&self) -> f64 {
+        self.map.scale_factor()
+    }
+
     /// Resizes the map and the canvas to `width` x `height` CSS pixels.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
         self.size = Size::new(width.max(1), height.max(1));

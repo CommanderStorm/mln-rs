@@ -741,9 +741,12 @@ fn wake_unlocked(wake: &Wake) {
     }
 }
 
-/// Sizes in pixels a target of `size` logical pixels at `pixel_ratio`.
-pub(crate) fn physical_size(size: Size, pixel_ratio: f32) -> Size {
-    Size::new((size.width as f32 * pixel_ratio) as u32, (size.height as f32 * pixel_ratio) as u32)
+/// Sizes in pixels a target of `size` logical pixels at `scale_factor`, by
+/// [`LogicalExtent::physical_size`].
+pub(crate) fn physical_size(size: Size, scale_factor: f64) -> Result<Size, Error> {
+    LogicalExtent::new(size, scale_factor)
+        .physical_size()
+        .ok_or_else(|| Error::invalid_argument(format!("{size:?} at scale factor {scale_factor} has no physical size")))
 }
 
 /// A render session: a renderer that draws a map into a target, on a thread
