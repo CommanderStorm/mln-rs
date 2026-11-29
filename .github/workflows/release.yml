@@ -109,8 +109,9 @@ jobs:
           rustup toolchain install --profile minimal --no-self-update
 
       # The version, and the packages to publish, each after the ones it
-      # depends on: all but the publish = false ones. Cargo drops in-repo
-      # dev-dependencies from a published package, so they don't count.
+      # depends on: all but the publish = false ones. Cargo drops an in-repo
+      # dev-dependency from a published package only when it has no version,
+      # so one with a version counts, such as mln_builtins' mln_webgpu.
       - name: Version
         run: |
           metadata=$(cargo metadata --no-deps --format-version 1 --locked)
@@ -119,11 +120,16 @@ jobs:
           import json, sys
           packages = {p["name"]: p for p in json.load(sys.stdin)["packages"] if p["publish"] is None}
           order = []
+          visiting = []
           def visit(name):
+              if name in visiting:
+                  sys.exit("No publish order: " + " -> ".join(visiting[visiting.index(name):] + [name]))
               if name not in order:
+                  visiting.append(name)
                   for dep in packages[name]["dependencies"]:
-                      if dep["kind"] != "dev" and dep["name"] in packages:
+                      if dep["name"] in packages and (dep["kind"] != "dev" or dep["req"] != "*"):
                           visit(dep["name"])
+                  visiting.pop()
                   order.append(name)
           for name in sorted(packages):
               visit(name)
