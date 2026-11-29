@@ -34,7 +34,7 @@ use crate::layers::heatmap::bucket::{HeatmapBinders, HeatmapLayoutVertex};
 use crate::layers::heatmap::layout::HeatmapLayout;
 use crate::layers::heatmap::programs;
 use crate::layers::heatmap::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
-use crate::layers::line::layer::apply_color_ramp;
+use crate::layers::line::layer::{BLENDED_RAMP_WIDTH, color_ramp_image};
 use crate::layers::quads::{QUAD_RANGE, quad_triangle_indices};
 use crate::layers::segments::SegmentBase;
 
@@ -72,9 +72,10 @@ impl RenderHeatmapLayer {
         }
 
         // The texture shares the ramp image, so a new one replaces it.
-        let mut image = (*self.color_ramp).clone();
-        apply_color_ramp(&color_value, &mut image, self.color_ramp_global_state.as_deref());
-        self.color_ramp = Rc::new(image);
+        if let Some(image) = color_ramp_image(&color_value, BLENDED_RAMP_WIDTH, self.color_ramp_global_state.as_deref())
+        {
+            self.color_ramp = Rc::new(image);
+        }
     }
 }
 

@@ -24,6 +24,7 @@ use mln_style::expression::{Dependency, EvaluationContext, GlobalStateMap, globa
 use mln_style::layer::ErasedLayerStyle as _;
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::LinePaintProperties;
+use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::size::Size;
 use mln_style::types::{AlignmentType, LineCapType, TranslateAnchorType};
 
@@ -128,28 +129,37 @@ fn render_pass(values: &LayerValues<Line>) -> RenderPass {
     RenderPass(values.evaluated.render_passes & !RenderPass::Opaque.underlying_type())
 }
 
-pub(crate) fn apply_color_ramp(
-    color_value: &mln_style::property::color_ramp::ColorRampPropertyValue,
-    image: &mut PremultipliedImage,
+/// The texels of a color ramp that blends between its colors.
+pub(crate) const BLENDED_RAMP_WIDTH: u32 = 256;
+
+/// The most texels of a `step` ramp: as many as the line progress that a
+/// line's vertices carry has values, so that each step lands where the
+/// vertices place it.
+const STEP_RAMP_WIDTH: u32 = 1 << 14;
+
+/// A row of `width` texels of `color_value`, a `line-gradient` or
+/// `heatmap-color` ramp, whose texel `i` holds the color at `i / width`;
+/// `None` where the ramp is undefined.
+pub(crate) fn color_ramp_image(
+    color_value: &ColorRampPropertyValue,
+    width: u32,
     global_state: Option<&GlobalStateMap>,
-) -> bool {
+) -> Option<PremultipliedImage> {
     if color_value.is_undefined() {
-        return false;
+        return None;
     }
-
-    let length = image.bytes();
-
-    let mut i: u32 = 0;
-    while (i as usize) < length {
-        let color = color_value.evaluate_ramp(f64::from(i) / length as f64, global_state);
-        let i_ = i as usize;
-        image.data[i_] = (color.r * 255.0).floor() as u8;
-        image.data[i_ + 1] = (color.g * 255.0).floor() as u8;
-        image.data[i_ + 2] = (color.b * 255.0).floor() as u8;
-        image.data[i_ + 3] = (color.a * 255.0).floor() as u8;
-        i += 4;
+    let mut image = PremultipliedImage::new(Size::new(width, 1));
+    for (i, texel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let color = color_value.evaluate_ramp(i as f64 / f64::from(width), global_state);
+        *texel = [color.r, color.g, color.b, color.a].map(|c| (c * 255.0).floor() as u8);
     }
-    true
+    Some(image)
+}
+
+/// Whether `color_value` is a `step` expression, whose colors change at its
+/// stops without blending.
+fn color_ramp_steps(color_value: &ColorRampPropertyValue) -> bool {
+    color_value.get_expression().is_some_and(|expression| expression.get_operator() == "step")
 }
 
 /// A texture of the bucket's dash patterns, for a `line-dasharray` that
@@ -176,7 +186,6 @@ fn dash_atlas_texture(res: &mut Resources<'_>, binders: &LineBinders) -> Option<
 }
 
 pub(crate) struct RenderLineLayer {
-    color_ramp: Rc<PremultipliedImage>,
     /// The global-state snapshot used to generate the cached color ramp and
     /// detect when it needs to be rebuilt.
     color_ramp_global_state: Option<Arc<GlobalStateMap>>,
@@ -189,18 +198,6 @@ pub(crate) struct RenderLineLayer {
 }
 
 impl RenderLineLayer {
-    fn update_color_ramp(&mut self, values: &LayerValues<Line>) {
-        let color_value = values.unevaluated.line_gradient.get_value().clone();
-        let mut image = (*self.color_ramp).clone();
-        if !apply_color_ramp(&color_value, &mut image, self.color_ramp_global_state.as_deref()) {
-            return;
-        }
-        // The texture shares the ramp image, so a new one replaces it.
-        self.color_ramp = Rc::new(image);
-
-        self.color_ramp_texture = None;
-    }
-
     // query
     fn line_width(
         evaluated: &LinePaintProperties::PossiblyEvaluated,
@@ -275,19 +272,15 @@ impl Layer for RenderLineLayer {
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
     fn new(_values: &LayerValues<Line>) -> Self {
-        RenderLineLayer {
-            color_ramp: Rc::new(PremultipliedImage::new(Size::new(256, 1))),
-            color_ramp_global_state: None,
-            color_ramp_texture: None,
-            dashes: LineAtlas::default(),
-        }
+        RenderLineLayer { color_ramp_global_state: None, color_ramp_texture: None, dashes: LineAtlas::default() }
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let parameters = cx.parameters;
-        // Build the ramp here rather than in transition(), which has no global
-        // state. A new or changed layer always needs one; otherwise only a
-        // change to a state key that the ramp reads does.
+        // Check the ramp here rather than in transition(), which has no global
+        // state. A new or changed layer always needs a new one; otherwise only
+        // a change to a state key that the ramp reads does. The next draw of a
+        // gradient builds it, where the device's texture size is known.
         let global_state_differs = match (&self.color_ramp_global_state, &parameters.global_state) {
             (None, None) => false,
             (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
@@ -303,7 +296,7 @@ impl Layer for RenderLineLayer {
                 ));
         self.color_ramp_global_state = parameters.global_state.clone();
         if ramp_affected {
-            self.update_color_ramp(cx.values);
+            self.color_ramp_texture = None;
         }
         let evaluated = &cx.evaluated.paint;
         let drapes_by_bearing = *evaluated.line_translate_anchor.uniform() == TranslateAnchorType::Viewport
@@ -521,7 +514,7 @@ impl RenderLineLayer {
         let mut textures = Textures::default();
         let mut atlases = None;
         let (line_type, program) = if has_dasharray && has_gradient {
-            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res)?);
+            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values)?);
             textures[DASH_SLOT] = dash_texture;
             (LineType::GradientSdf, &programs::LINE_GRADIENT_SDF)
         } else if has_dasharray {
@@ -541,7 +534,7 @@ impl RenderLineLayer {
             ));
             (LineType::Pattern, &programs::LINE_PATTERN)
         } else if has_gradient {
-            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res)?);
+            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values)?);
             (LineType::Gradient, &programs::LINE_GRADIENT)
         } else {
             (LineType::Simple, &programs::LINE)
@@ -575,17 +568,23 @@ impl RenderLineLayer {
         Some(LineTile { mesh, atlases, line_type, pass, dash_cap: dash_pattern_cap(bucket), color_ramp })
     }
 
-    /// The texture of the color ramp, which every gradient of the layer
-    /// shares, if the ramp is valid.
-    fn color_ramp_texture(&mut self, res: &mut Resources<'_>) -> Option<Texture> {
-        if self.color_ramp_texture.is_none() && self.color_ramp.valid() {
+    /// The texture of the color ramp of `values`, which every gradient of
+    /// the layer shares, if the ramp is defined. A `step` ramp's texels
+    /// don't blend, and it has as many as the device allows, up to
+    /// [`STEP_RAMP_WIDTH`], so that each step lands where it should.
+    fn color_ramp_texture(&mut self, res: &mut Resources<'_>, values: &LayerValues<Line>) -> Option<Texture> {
+        if self.color_ramp_texture.is_none() {
+            let color_value = values.unevaluated.line_gradient.get_value();
+            let steps = color_ramp_steps(color_value);
+            let width = if steps { STEP_RAMP_WIDTH.min(res.caps().max_texture_size) } else { BLENDED_RAMP_WIDTH };
+            let image = color_ramp_image(color_value, width, self.color_ramp_global_state.as_deref())?;
             let sampler = SamplerState {
-                filter: TextureFilterType::Linear,
+                filter: if steps { TextureFilterType::Nearest } else { TextureFilterType::Linear },
                 wrap_u: TextureWrapType::Clamp,
                 wrap_v: TextureWrapType::Clamp,
                 ..Default::default()
             };
-            self.color_ramp_texture = Some(res.image_texture(Rc::clone(&self.color_ramp), sampler));
+            self.color_ramp_texture = Some(res.image_texture(Rc::new(image), sampler));
         }
         self.color_ramp_texture.clone()
     }
