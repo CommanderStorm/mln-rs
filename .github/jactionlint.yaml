@@ -43,3 +43,9 @@ ignores:
     reason: >-
       Needs `actions: write` to call `rerun-failed-jobs` on failed `ci` runs;
       the job executes only trusted default-branch code (`tools/ci/retry.py`).
+  - rule: dangerous-triggers
+    file: .github/workflows/ci-comment.yml
+    reason: >-
+      Reacts to completed `ci` runs via `workflow_run`, checks out only the
+      trusted default-branch commit (`github.sha`), and reads only data-only
+      JSON and LCOV report artifacts with URL and Markdown sanitization.

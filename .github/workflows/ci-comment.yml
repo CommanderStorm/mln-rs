@@ -1,0 +1,54 @@
+name: ci-comment
+
+# Posts or updates a single PR summary comment from the data artifacts that a
+# completed `ci` workflow run uploaded (tools/ci/pr_comment.py). Runs via
+# workflow_run so fork pull requests get the comment without giving `ci.yml`
+# write permissions or executing untrusted PR code with a write token.
+
+on:
+  workflow_run:
+    workflows:
+      - ci
+    types:
+      - completed
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{
+    github.event.workflow_run.head_repository.full_name || github.repository
+    }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    timeout-minutes: 5
+    permissions:
+      contents: read # check out tools/ci from the default branch
+      actions: read # download report artifacts from the completed ci run
+      pull-requests: write # create or update the PR summary comment
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    steps:
+      # workflow_run gets a write token. Its checkout must stay on the trusted
+      # default-branch commit, never the pull request that triggered the run.
+      - name: Check out repository
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            tools/ci
+
+      - name: Update PR summary comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 -m tools.ci.pr_comment

@@ -192,6 +192,31 @@ jobs:
             target/tmp/render_tests*
           if-no-files-found: ignore
 
+      - name: Record diff for patch coverage
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        run: |
+          if [[ -f target/llvm-cov/lcov.info ]]; then
+            base=$(git cat-file commit HEAD | awk '/^parent / {print $2; exit}')
+            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+              git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
+            fi
+          fi
+
+      - name: Upload coverage for the PR comment
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-lcov-test-${{ matrix.os }}-${{ matrix.backend }}
+          path: |
+            target/llvm-cov/lcov.info
+            target/llvm-cov/pr.diff
+          retention-days: 1
+          if-no-files-found: ignore
+
       - name: Upload the coverage to Codecov
         if: >-
           ${{ !cancelled() && matrix.coverage == 'true' &&
@@ -200,6 +225,7 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/llvm-cov/lcov.info
+          flags: test-${{ matrix.os }}-${{ matrix.backend }}
 
   # The tests that depend on the backend (`mise run ci:test --backend-only`,
   # .config/nextest.toml) on the backends the test jobs don't run, with their
@@ -281,6 +307,31 @@ jobs:
             target/tmp/render_tests*
           if-no-files-found: ignore
 
+      - name: Record diff for patch coverage
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        run: |
+          if [[ -f target/llvm-cov/lcov.info ]]; then
+            base=$(git cat-file commit HEAD | awk '/^parent / {print $2; exit}')
+            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+              git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
+            fi
+          fi
+
+      - name: Upload coverage for the PR comment
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-lcov-backend-${{ matrix.os }}-${{ matrix.backend }}
+          path: |
+            target/llvm-cov/lcov.info
+            target/llvm-cov/pr.diff
+          retention-days: 1
+          if-no-files-found: ignore
+
       - name: Upload the coverage to Codecov
         if: >-
           ${{ !cancelled() && matrix.coverage == 'true' &&
@@ -289,6 +340,7 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/llvm-cov/lcov.info
+          flags: backend-${{ matrix.os }}-${{ matrix.backend }}
 
   # Cross-compiled targets linted with clippy and tested on their simulator,
   # emulator, or virtual machine through devices-cli (`mise run ci:target`).
@@ -549,9 +601,25 @@ jobs:
         env:
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.deployment-url }}
           PREVIEW_URL: ${{ steps.deploy.outputs.pages-deployment-alias-url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           url="${PREVIEW_URL:-$DEPLOYMENT_URL}"
           echo "Cloudflare Pages preview: ${url}" >> "$GITHUB_STEP_SUMMARY"
+          jq -n \
+            --arg alias_url "$PREVIEW_URL" \
+            --arg deployment_url "$DEPLOYMENT_URL" \
+            --arg head_sha "$HEAD_SHA" \
+            '{alias_url: $alias_url, deployment_url: $deployment_url, head_sha: $head_sha}' \
+            > "$RUNNER_TEMP/preview.json"
+
+      - name: Upload preview metadata for the PR comment
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-preview
+          path: ${{ runner.temp }}/preview.json
+          retention-days: 1
+          if-no-files-found: ignore
 
   # That no commit credits an AI tool as its author, committer or co-author
   # (tools/check-commit-authors.sh): a pull request's own commits, whose
