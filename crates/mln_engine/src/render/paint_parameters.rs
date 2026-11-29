@@ -1,18 +1,17 @@
 use std::rc::Rc;
 
 use glam::{DMat4, DVec4};
-use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, PassDesc, Scissor, TargetFormats};
 use mln_gfx::shaders::layer_ubo::GlobalPaintParamsUBO;
 use mln_gfx::stencil_mode::Test;
-use mln_gfx::types::{CullFaceWindingType, DepthFunctionType, StencilOpType};
+use mln_gfx::types::{DepthFunctionType, StencilOpType};
 use mln_gfx::{DepthMaskType, DepthMode, ScissorRect, Size, StencilMode};
 use mln_style::collections::VecMap;
 use mln_style::constants::EXTENT;
 use mln_style::tile_id::CanonicalTileID;
 use smallvec::SmallVec;
 
-use crate::camera::{ProjectionData, View, ViewportMode};
+use crate::camera::{ProjectionData, View};
 use crate::draw::context::Context;
 use crate::draw::draws::{DrawsInto, LayerFrame};
 use crate::draw::identity::SimpleIdentity;
@@ -268,11 +267,7 @@ impl<'a> PaintParameters<'a> {
     ) -> Self {
         let transform_params = &frame.transform;
         let state = &transform_params.view;
-        let mut pixels_to_gl_units = [2.0f32 / state.size().width as f32, -2.0f32 / state.size().height as f32];
-
-        if state.viewport_mode() == ViewportMode::FlippedY {
-            pixels_to_gl_units[1] *= -1.0;
-        }
+        let pixels_to_gl_units = [2.0f32 / state.size().width as f32, -2.0f32 / state.size().height as f32];
 
         PaintParameters {
             context,
@@ -303,16 +298,6 @@ impl<'a> PaintParameters<'a> {
             scissor_rect,
             lent_projection: None,
         }
-    }
-
-    /// Culling of the faces turned away from the camera, whose triangles
-    /// wind clockwise on screen, or counterclockwise where a viewport
-    /// flipped upside down turns every triangle round. The globe's
-    /// projection draws the right way up in either mode.
-    pub(crate) fn cull_back_faces(&self) -> CullFaceMode {
-        let turned = self.view.viewport_mode() == ViewportMode::FlippedY && !self.view.is_globe();
-        let winding = if turned { CullFaceWindingType::Clockwise } else { CullFaceWindingType::CounterClockwise };
-        CullFaceMode { winding, ..CullFaceMode::back_ccw() }
     }
 
     /// The parameters of the encode of a drape, which draws the frame's

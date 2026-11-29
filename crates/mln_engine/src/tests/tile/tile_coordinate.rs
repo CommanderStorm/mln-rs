@@ -4,9 +4,9 @@ use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
 
+use crate::camera::ConstrainMode;
 use crate::camera::tile_coordinate::TileCoordinate;
 use crate::camera::transform::{Transform, TransformEvent};
-use crate::camera::{ConstrainMode, ViewportMode};
 use crate::geo::ScreenCoordinate;
 use crate::map::{CameraChange, CameraChangeMode};
 use crate::tile::UnwrappedTileID;
@@ -27,7 +27,7 @@ fn assert_near(actual: f64, expected: f64, abs_error: f64) {
 // gtest: TileCoordinate.FromLatLng
 #[test]
 fn from_lat_lng() {
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
 
     let max = constants::TILE_SIZE_D;
     transform.resize(Size::new(max as u32, max as u32)).unwrap();

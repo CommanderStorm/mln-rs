@@ -18,7 +18,7 @@ use proptest::prelude::*;
 use serde_json::json;
 
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode, ViewportMode};
+use crate::camera::{CameraOptions, ConstrainMode};
 use crate::exec::pool::TaskGroup;
 use crate::exec::queue::Queue;
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
@@ -59,7 +59,7 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
     let tileset = PartialTileset { tiles: Some(vec!["tiles".to_owned()]), ..Default::default() };
     let run_loop = Queue::new();
     let thread_pool = TaskGroup::new(&crate::tests::pool());
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     transform.jump_to(&CameraOptions { center: Some(LatLng::default()), zoom: Some(0.0), ..Default::default() });
 

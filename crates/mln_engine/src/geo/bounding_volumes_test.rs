@@ -223,7 +223,7 @@ fn metres_frustum_agrees_with_the_tile_unit_frustum_on_flat_boxes() {
     for (pitch, bearing) in [(0.0, 0.0), (1.0, 0.3), (1.3, -2.0)] {
         let inv_proj = map_projection(world_size, 0.25, pitch, bearing).try_inverse().unwrap();
         let tiles = Frustum::from_inv_proj_matrix(&inv_proj, world_size, 14.0, false, None);
-        let metres = Frustum::from_inv_proj_matrix_metres(&inv_proj, world_size, 14.0, false);
+        let metres = Frustum::from_inv_proj_matrix_metres(&inv_proj, world_size, 14.0);
         let center = 8192.0;
         let (mut separate, mut contained) = (0, 0);
         // Boxes a fraction off the tile grid, so none touches a plane.
@@ -247,7 +247,7 @@ fn raised_box_below_the_bottom_edge_is_kept_and_raising_does_not_keep_one_past_t
     let pixels_per_meter = 0.25;
     let pitch = 1.0;
     let inv_proj = map_projection(world_size, pixels_per_meter, pitch, 0.0).try_inverse().unwrap();
-    let frustum = Frustum::from_inv_proj_matrix_metres(&inv_proj, world_size, 14.0, false);
+    let frustum = Frustum::from_inv_proj_matrix_metres(&inv_proj, world_size, 14.0);
     let center = 8192.0;
     // The camera's height in meters, and the side of the center it is on,
     // where the bottom edge of the view is.

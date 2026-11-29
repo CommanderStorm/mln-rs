@@ -9,13 +9,3 @@ pub enum ConstrainMode {
     WidthAndHeight,
     Screen,
 }
-
-/// Satisfies embedding platforms that requires the viewport coordinate
-/// systems to be set according to its standards.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[repr(u32)]
-pub enum ViewportMode {
-    #[default]
-    Default,
-    FlippedY,
-}

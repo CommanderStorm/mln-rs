@@ -9,7 +9,7 @@ use std::time::Duration;
 use ::mln_engine::camera::{
     AnimationOptions, AxonometricMode, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate,
     CameraUpdateMode, ConstrainMode, FreeCameraOptions, GesturePhase, NorthOrientation, ProjectionMode, TransitionEnd,
-    TransitionOutcome, ViewportMode,
+    TransitionOutcome,
 };
 use ::mln_engine::tile_store::TileLodMode;
 use mln_engine::camera::constants::{MAX_ZOOM, MIN_ZOOM};
@@ -44,15 +44,14 @@ use crate::generated::types::{
     MLN_MAP_TILE_OPTION_LOD_SCALE, MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT, MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
     MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND, MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
     MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET, MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING,
-    MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE, MLN_NORTH_ORIENTATION_DOWN,
-    MLN_NORTH_ORIENTATION_LEFT, MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP,
-    MLN_PROJECTION_MODE_OPTION_AXONOMETRIC, MLN_PROJECTION_MODE_OPTION_X_SKEW, MLN_PROJECTION_MODE_OPTION_Y_SKEW,
-    MLN_TILE_LOD_MODE_DEFAULT, MLN_TILE_LOD_MODE_DISTANCE, MLN_VIEWPORT_MODE_DEFAULT, MLN_VIEWPORT_MODE_FLIPPED_Y,
-    mln_animation_options, mln_bound_options, mln_buffer_view, mln_camera, mln_camera_delta, mln_camera_fit_options,
-    mln_camera_fit_update, mln_camera_options, mln_camera_query_result, mln_camera_transition_end,
-    mln_camera_transition_handler, mln_camera_update, mln_canonical_tile_id, mln_completion, mln_diagnostic,
-    mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_logical_size, mln_map,
-    mln_map_tile_options, mln_map_viewport_options, mln_projection_mode_options, mln_screen_point, mln_status,
+    MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, MLN_NORTH_ORIENTATION_DOWN, MLN_NORTH_ORIENTATION_LEFT,
+    MLN_NORTH_ORIENTATION_RIGHT, MLN_NORTH_ORIENTATION_UP, MLN_PROJECTION_MODE_OPTION_AXONOMETRIC,
+    MLN_PROJECTION_MODE_OPTION_X_SKEW, MLN_PROJECTION_MODE_OPTION_Y_SKEW, MLN_TILE_LOD_MODE_DEFAULT,
+    MLN_TILE_LOD_MODE_DISTANCE, mln_animation_options, mln_bound_options, mln_buffer_view, mln_camera,
+    mln_camera_delta, mln_camera_fit_options, mln_camera_fit_update, mln_camera_options, mln_camera_query_result,
+    mln_camera_transition_end, mln_camera_transition_handler, mln_camera_update, mln_canonical_tile_id, mln_completion,
+    mln_diagnostic, mln_edge_insets, mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_logical_size,
+    mln_map, mln_map_tile_options, mln_map_viewport_options, mln_projection_mode_options, mln_screen_point, mln_status,
 };
 use crate::map::{command, query};
 use crate::{buffer, geo, handles};
@@ -399,7 +398,6 @@ fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOption
         options.fields,
         MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION
             | MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE
-            | MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE
             | MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET
             | MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND
             | MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING,
@@ -422,12 +420,6 @@ fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOption
         Some(MLN_CONSTRAIN_MODE_SCREEN) => Some(ConstrainMode::Screen),
         Some(_) => return Err(invalid("constrain_mode")),
     };
-    let viewport_mode = match fields.get(MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE, options.viewport_mode) {
-        None => None,
-        Some(MLN_VIEWPORT_MODE_DEFAULT) => Some(ViewportMode::Default),
-        Some(MLN_VIEWPORT_MODE_FLIPPED_Y) => Some(ViewportMode::FlippedY),
-        Some(_) => return Err(invalid("viewport_mode")),
-    };
     let frustum_offset =
         fields.get(MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET, options.frustum_offset).map(frustum_offset).transpose()?;
     let center_clamped_to_ground =
@@ -436,7 +428,6 @@ fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOption
     Ok(ViewportOptions {
         north_orientation,
         constrain_mode,
-        viewport_mode,
         frustum_offset,
         center_clamped_to_ground,
         globe_free_bearing,

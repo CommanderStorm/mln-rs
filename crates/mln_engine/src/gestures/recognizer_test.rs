@@ -15,7 +15,7 @@ use mln_style::types::ProjectionDefinition;
 
 use super::*;
 use crate::camera::transform::{CameraCommandId, Transform, TransformEvent};
-use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap, ViewportMode};
+use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap};
 use crate::gestures::{Axis, InvalidGestureOptions, Modes, NextTick, Notch};
 use crate::map::CameraChangeSource;
 
@@ -104,7 +104,7 @@ impl GestureCamera for TestCamera {
 }
 
 fn transform() -> Transform {
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(800, 600)).unwrap();
     transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(35.68, 139.7).unwrap()),

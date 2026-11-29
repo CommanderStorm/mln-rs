@@ -21,7 +21,7 @@ use mln_style::{Edit, Source, Style};
 use parking_lot::Mutex;
 
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode, TransformState, ViewportMode};
+use crate::camera::{CameraOptions, ConstrainMode, TransformState};
 use crate::exec::pool::{Pool, TaskGroup};
 use crate::exec::queue::Queue;
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
@@ -79,7 +79,7 @@ fn tile_parameters(
 
 impl SourceTest {
     fn new() -> Self {
-        let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(Size::new(512, 512)).unwrap();
         transform.jump_to(&CameraOptions { center: Some(LatLng::default()), zoom: Some(0.0), ..Default::default() });
         SourceTest {

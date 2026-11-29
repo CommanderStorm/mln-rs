@@ -68,10 +68,6 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
      MLN_CONSTRAIN_MODE_SCREEN},
     {"constrain height only", MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
      MLN_CONSTRAIN_MODE_HEIGHT_ONLY},
-    {"viewport flipped y", MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE,
-     MLN_VIEWPORT_MODE_FLIPPED_Y},
-    {"viewport default", MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE,
-     MLN_VIEWPORT_MODE_DEFAULT},
   };
   for (size_t index = 0;
        index < sizeof(viewport_rows) / sizeof(viewport_rows[0]); index += 1) {
@@ -81,7 +77,6 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     viewport.fields = viewport_rows[index].field;
     viewport.north_orientation = viewport_rows[index].value;
     viewport.constrain_mode = viewport_rows[index].value;
-    viewport.viewport_mode = viewport_rows[index].value;
     const char* label = viewport_rows[index].label;
     COMMIT(
       label,
@@ -91,9 +86,7 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     const uint32_t committed =
       field == MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION
         ? snapshot.view.viewport.north_orientation
-      : field == MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE
-        ? snapshot.view.viewport.constrain_mode
-        : snapshot.view.viewport.viewport_mode;
+        : snapshot.view.viewport.constrain_mode;
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(
       viewport_rows[index].value, committed, label
     );

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use mln_engine::camera::{BoundOptions, ViewportMode};
+use mln_engine::camera::BoundOptions;
 use mln_engine::storage::{Kind, Response};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
@@ -75,15 +75,6 @@ fn raster_layer(id: &str) -> String {
 
 const BACKGROUND: &str = r#"{"id": "background", "type": "background", "paint": {"background-color": "white"}}"#;
 
-/// A white map with a red image around the center and a blue image band
-/// across it north of the center; with a terrain over flat ground if
-/// `terrain`.
-fn style(terrain: bool) -> String {
-    let sources = [image_source("red", [-5.0, -5.0, 5.0, 5.0]), image_source("blue", [-60.0, 9.0, 60.0, 11.0])];
-    let layers = [BACKGROUND.to_owned(), raster_layer("red"), raster_layer("blue")];
-    style_of(terrain, &sources.join(","), &layers.join(","))
-}
-
 /// A white map with a red image around the center, a green circle at the
 /// center, and a blue image over the circle's east half; with a terrain over
 /// flat ground if `terrain`. The circle splits the draped layers into two
@@ -104,13 +95,10 @@ fn stacked_style(terrain: bool) -> String {
     style_of(terrain, &sources.join(","), &layers.join(","))
 }
 
-/// The still image of `style` in `viewport_mode`, pitched as it says up to
-/// 85°, over DEM tiles at sea level, with the image `red.png` red and the
+/// The still image of `style`, pitched as it says up to 85°, over DEM tiles at sea level, with the image `red.png` red and the
 /// image `blue.png` blue.
-fn render(style: &str, viewport_mode: ViewportMode) -> PremultipliedImage {
-    let mut options = StillOptions::default();
-    options.map.map.viewport_mode = viewport_mode;
-    let map = StillMap::new(options);
+fn render(style: &str) -> PremultipliedImage {
+    let map = StillMap::new(StillOptions::default());
     let dem = Arc::new(sea_level_png());
     let (red, blue) = (Arc::new(solid_png([255, 0, 0, 255])), Arc::new(solid_png([0, 0, 255, 255])));
     serve(&map.runtime, move |resource| {
@@ -127,24 +115,12 @@ fn render(style: &str, viewport_mode: ViewportMode) -> PremultipliedImage {
     map.render()
 }
 
-/// A viewport flipped upside down, which turns the surface's triangles
-/// round, still shows the surface, drawn upside down.
-#[test]
-fn a_flipped_viewport_shows_the_terrain() {
-    let flipped = render(&style(true), ViewportMode::FlippedY);
-    let flat = render(&style(false), ViewportMode::FlippedY);
-    let center = SIDE / 2;
-    assert_eq!([0, 0, 255, 255], pixel(&flipped, center, center + 57), "the blue image, south of the center");
-    let differing = differing(&flipped, &flat);
-    assert!(differing <= EDGE_PIXELS, "{differing} pixels differ from the map without terrain");
-}
-
 /// A circle between two images stands between their stacks: the image below
 /// shows under it, and the image above covers it, as without terrain.
 #[test]
 fn a_circle_stands_between_two_stacks_of_draped_layers() {
-    let draped = render(&stacked_style(true), ViewportMode::Default);
-    let flat = render(&stacked_style(false), ViewportMode::Default);
+    let draped = render(&stacked_style(true));
+    let flat = render(&stacked_style(false));
     let center = SIDE / 2;
     assert_eq!([0, 0, 255, 255], pixel(&draped, center, center), "the blue image over the circle's center");
     // 1° is 5.7 px in the 2048 px of the world at zoom 2: the blue image
@@ -211,8 +187,8 @@ fn the_globe_hides_an_extrusion_behind_it_before_the_drapes() {
         pixels.filter(|[_, g, b, _]| *g > 64 && *b < 32).count()
     };
     for terrain in [false, true] {
-        let near = render(&style(terrain, [20.0, 50.0]), ViewportMode::Default);
-        let far = render(&style(terrain, [120.0, 150.0]), ViewportMode::Default);
+        let near = render(&style(terrain, [20.0, 50.0]));
+        let far = render(&style(terrain, [120.0, 150.0]));
         assert_ne!(0, lime(&near), "the extrusion on the near side, with terrain: {terrain}");
         assert_eq!(0, lime(&far), "the extrusion on the far side, with terrain: {terrain}");
     }
@@ -275,10 +251,10 @@ const FAR_FILL: [(u32, u32); 2] = [(40, 70), (30, 100)];
 /// stack below.
 #[test]
 fn fog_lands_once_where_stacks_overlap() {
-    let above = render(&fogged_style(MAGENTA_FOG, Blue::Above), ViewportMode::Default);
-    let none = render(&fogged_style(MAGENTA_FOG, Blue::None), ViewportMode::Default);
-    let below = render(&fogged_style(MAGENTA_FOG, Blue::Below), ViewportMode::Default);
-    let clear = render(&fogged_style(r#""fog-ground-blend": 1"#, Blue::None), ViewportMode::Default);
+    let above = render(&fogged_style(MAGENTA_FOG, Blue::Above));
+    let none = render(&fogged_style(MAGENTA_FOG, Blue::None));
+    let below = render(&fogged_style(MAGENTA_FOG, Blue::Below));
+    let clear = render(&fogged_style(r#""fog-ground-blend": 1"#, Blue::None));
     for (x, y) in FAR_GROUND {
         assert_ne!(pixel(&clear, x, y), pixel(&none, x, y), "the fog at {x}, {y}");
         assert_eq!(pixel(&none, x, y), pixel(&above, x, y), "the ground at {x}, {y}");
@@ -298,11 +274,11 @@ fn fog_lands_once_where_stacks_overlap() {
 fn fog_tints_the_ground_without_uncovering_it() {
     let fog = |color: &str| format!(r#""fog-color": "{color}", "fog-ground-blend": 0, "horizon-fog-blend": 1"#);
     let without_background = |style: String| style.replace(&format!("{BACKGROUND}, "), "");
-    let clear = render(&fogged_style(r#""fog-ground-blend": 1"#, Blue::None), ViewportMode::Default);
-    let transparent = render(&fogged_style(&fog("transparent"), Blue::None), ViewportMode::Default);
-    let translucent = render(&fogged_style(&fog("rgba(255, 0, 255, 0.5)"), Blue::None), ViewportMode::Default);
-    let opaque = render(&fogged_style(&fog("magenta"), Blue::None), ViewportMode::Default);
-    let undraped = render(&without_background(fogged_style(&fog("magenta"), Blue::None)), ViewportMode::Default);
+    let clear = render(&fogged_style(r#""fog-ground-blend": 1"#, Blue::None));
+    let transparent = render(&fogged_style(&fog("transparent"), Blue::None));
+    let translucent = render(&fogged_style(&fog("rgba(255, 0, 255, 0.5)"), Blue::None));
+    let opaque = render(&fogged_style(&fog("magenta"), Blue::None));
+    let undraped = render(&without_background(fogged_style(&fog("magenta"), Blue::None)));
     for (x, y) in FAR_GROUND {
         assert_eq!(pixel(&clear, x, y), pixel(&transparent, x, y), "a transparent fog at {x}, {y}");
         let [_, clear_green, ..] = pixel(&clear, x, y);

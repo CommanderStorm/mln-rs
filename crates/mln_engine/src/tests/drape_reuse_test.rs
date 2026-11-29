@@ -23,7 +23,7 @@ use parking_lot::Mutex;
 
 use super::fake_gpu::FakeGpu;
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode, Elevation, ViewportMode};
+use crate::camera::{CameraOptions, ConstrainMode, Elevation};
 use crate::map::{MapMode, TerrainOptions};
 use crate::render::events::{RenderMode, RendererEvent, RendererEvents};
 use crate::render::renderer::Renderer;
@@ -201,7 +201,7 @@ impl DrapedMap {
         );
         let events = RendererEvents::new();
         renderer.set_event_queue(Some(events.clone()));
-        let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(Size::new(SIDE, SIDE)).unwrap();
         transform.jump_to(&CameraOptions {
             center: Some(LatLng::new(-10.0, 10.0).unwrap()),

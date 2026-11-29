@@ -114,7 +114,6 @@ typedef struct view_row {
   double pitch;
   mln_edge_insets padding;
   uint32_t north_orientation;
-  uint32_t viewport_mode;
   bool axonometric;
   double x_skew;
   double y_skew;
@@ -141,10 +140,8 @@ static void apply(mln_map map, const view_row* row) {
   mln_map_viewport_options viewport = {
     .size = sizeof(mln_map_viewport_options)
   };
-  viewport.fields = MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION |
-                    MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE;
+  viewport.fields = MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION;
   viewport.north_orientation = row->north_orientation;
-  viewport.viewport_mode = row->viewport_mode;
   MLN_TEST_AWAIT_OK(
     mln_map_set_viewport_options(map, &viewport, &completion.descriptor, NULL)
   );
@@ -246,11 +243,6 @@ static const view_row rows[] = {
    .longitude_offset = -0.01,
    .zoom = 9.0,
    .north_orientation = MLN_NORTH_ORIENTATION_LEFT},
-  {.label = "a flipped viewport",
-   .latitude_offset = 0.015,
-   .longitude_offset = 0.01,
-   .zoom = 9.0,
-   .viewport_mode = MLN_VIEWPORT_MODE_FLIPPED_Y},
   // Axonometric mode ignores padding, which moves the dot only in perspective.
   {.label = "axonometric skew",
    .latitude_offset = 0.01,

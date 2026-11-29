@@ -439,7 +439,7 @@ impl Layer for RenderFillExtrusionLayer {
         let composite = composite(layer, has_pattern, cx.frame);
 
         let layer_id = cx.base.style.base().id.as_str();
-        let cull_face_mode = cx.frame.cull_back_faces();
+        let cull_face_mode = CullFaceMode::back_ccw();
         // Over terrain, the extrusions stand on the frame's ground.
         let ground = cx.frame.ground.as_deref();
         for tile in render_tiles {

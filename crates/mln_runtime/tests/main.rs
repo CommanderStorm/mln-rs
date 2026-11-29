@@ -23,8 +23,6 @@ mod events;
 mod exported;
 mod failures;
 mod feature_state;
-// Maps drawn in a viewport flipped upside down.
-mod flipped_viewport;
 // Text that maps shape with their fallback font faces.
 mod font_faces;
 // Rings and surfaces of the backends that report a frame's depth.

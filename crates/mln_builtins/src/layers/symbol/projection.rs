@@ -757,7 +757,7 @@ mod tests {
     use geometry::Point;
     use glam::Vec2;
     use mln_engine::camera::transform::Transform;
-    use mln_engine::camera::{ConstrainMode, TileProjector, TransformState, View, ViewportMode};
+    use mln_engine::camera::{ConstrainMode, TileProjector, TransformState, View};
     use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
     use mln_style::geo::LatLng;
     use mln_style::size::Size;
@@ -772,7 +772,7 @@ mod tests {
     /// A 512 px square map at zoom 0, where tile 0/0/0 fills the viewport
     /// and a pixel is 16 tile units.
     fn transform() -> Transform {
-        let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(Size::new(512, 512)).unwrap();
         transform
     }

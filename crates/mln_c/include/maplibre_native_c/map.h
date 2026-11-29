@@ -123,23 +123,15 @@ typedef enum mln_constrain_mode : uint32_t {
   MLN_CONSTRAIN_MODE_SCREEN = 3,
 } mln_constrain_mode;
 
-/** The vertical direction of the image that the map renders. */
-typedef enum mln_viewport_mode : uint32_t {
-  MLN_VIEWPORT_MODE_DEFAULT = 0,
-  /** Renders the image upside down. */
-  MLN_VIEWPORT_MODE_FLIPPED_Y = 1,
-} mln_viewport_mode;
-
 /** The fields that mln_map_viewport_options sets. */
 typedef enum MLN_BINDING(
   "kind=bitmask"
 ) mln_map_viewport_option_field : uint32_t {
   MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION = 1U << 0U,
   MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE = 1U << 1U,
-  MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE = 1U << 2U,
-  MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET = 1U << 3U,
-  MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND = 1U << 4U,
-  MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING = 1U << 5U,
+  MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET = 1U << 2U,
+  MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND = 1U << 3U,
+  MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING = 1U << 4U,
 } mln_map_viewport_option_field;
 
 /** A set of mln_map_viewport_option_field bits. */
@@ -1039,8 +1031,6 @@ typedef struct mln_map_viewport_options {
     MLN_BINDING("mask=fields;bit=MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION");
   mln_constrain_mode constrain_mode
     MLN_BINDING("mask=fields;bit=MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE");
-  mln_viewport_mode viewport_mode
-    MLN_BINDING("mask=fields;bit=MLN_MAP_VIEWPORT_OPTION_VIEWPORT_MODE");
   mln_edge_insets frustum_offset
     MLN_BINDING("mask=fields;bit=MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET");
   /**
@@ -1067,7 +1057,6 @@ typedef struct mln_map_viewport_options {
 typedef struct mln_map_viewport {
   mln_north_orientation north_orientation;
   mln_constrain_mode constrain_mode;
-  mln_viewport_mode viewport_mode;
   mln_edge_insets frustum_offset;
   bool center_clamped_to_ground;
   bool globe_free_bearing;

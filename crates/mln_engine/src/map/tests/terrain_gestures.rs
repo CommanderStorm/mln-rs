@@ -18,7 +18,7 @@ use crate::camera::transform::{TerrainGround, Transform, TransformEvent};
 use crate::camera::{
     AnchoredMomentum, AnimationOptions, CameraDelta, CameraMomentum, CameraOptions, CameraUpdate, CameraUpdateMode,
     ConstrainMode, Elevation, GesturePhase, GroundHit, MomentumDecay, MomentumDecayModel, MomentumEasing,
-    MomentumGlide, View, ViewportMode,
+    MomentumGlide, View,
 };
 use crate::exec::queue::Queue;
 use crate::geo::ScreenCoordinate;
@@ -520,7 +520,7 @@ fn a_glide_end_comes_to_rest_without_moving_the_picture() {
 /// will change, the command's end, did change.
 #[test]
 fn an_empty_momentum_reports_its_rest_in_order() {
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(slope()), clamped: true }));
     transform.jump_to(&CameraOptions {

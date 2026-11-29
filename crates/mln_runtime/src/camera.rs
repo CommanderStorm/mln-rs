@@ -3,7 +3,7 @@
 
 use geo_types::Geometry;
 use mln_engine::camera::{
-    AnimationOptions, CameraFitOptions, CameraOptions, CameraUpdateMode, ConstrainMode, NorthOrientation, ViewportMode,
+    AnimationOptions, CameraFitOptions, CameraOptions, CameraUpdateMode, ConstrainMode, NorthOrientation,
 };
 use mln_engine::geo::EdgeInsets;
 use mln_engine::tile_store::TileLodMode;
@@ -37,7 +37,6 @@ pub struct CameraFitUpdate {
 pub struct ViewportOptions {
     pub north_orientation: Option<NorthOrientation>,
     pub constrain_mode: Option<ConstrainMode>,
-    pub viewport_mode: Option<ViewportMode>,
     pub frustum_offset: Option<EdgeInsets>,
     /// As `mln_engine::camera::Viewport::center_clamped_to_ground`.
     pub center_clamped_to_ground: Option<bool>,
@@ -99,7 +98,6 @@ pub(crate) fn set_viewport(map: &mut mln_engine::map::Map, options: &ViewportOpt
     let mut viewport = map.snapshot().view.viewport;
     viewport.north_orientation = options.north_orientation.unwrap_or(viewport.north_orientation);
     viewport.constrain_mode = options.constrain_mode.unwrap_or(viewport.constrain_mode);
-    viewport.viewport_mode = options.viewport_mode.unwrap_or(viewport.viewport_mode);
     viewport.frustum_offset = options.frustum_offset.unwrap_or(viewport.frustum_offset);
     viewport.center_clamped_to_ground = options.center_clamped_to_ground.unwrap_or(viewport.center_clamped_to_ground);
     viewport.globe_free_bearing = options.globe_free_bearing.unwrap_or(viewport.globe_free_bearing);

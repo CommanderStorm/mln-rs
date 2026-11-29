@@ -20,7 +20,7 @@ use super::terrain_gestures::decay;
 use crate::camera::transform::{TerrainGround, Transform, TransformEvent};
 use crate::camera::{
     AnimationOptions, CameraDelta, CameraLimits, CameraMomentum, CameraOptions, CameraUpdate, CameraUpdateMode,
-    ConstrainMode, Elevation, GesturePhase, MomentumGlide, View, ViewportMode,
+    ConstrainMode, Elevation, GesturePhase, MomentumGlide, View,
 };
 use crate::exec::queue::Queue;
 use crate::geo::ScreenCoordinate;
@@ -146,7 +146,7 @@ fn steep() -> Arc<dyn Elevation> {
 /// A transform 512 by 512 over `ground`, which clamps its center, at rest at
 /// the start at zoom 12, pitched `pitch`, its frame clock an hour ahead.
 fn transform_over(ground: &Arc<dyn Elevation>, pitch: f64) -> (Transform, Instant) {
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     let mut limits = *transform.state().limits();
     limits.max_pitch = 85f64.to_radians();
@@ -501,7 +501,7 @@ pub(super) fn picture_moved(before: &View, after: &View, ground: &dyn Elevation)
 #[test]
 fn an_anchored_zoom_up_an_escarpment_comes_to_rest_without_a_jump() {
     let ground: Arc<dyn Elevation> = Arc::new(Escarpment);
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(&ground)), clamped: true }));
     let clock = Instant::now() + Duration::from_secs(3600);
@@ -573,7 +573,7 @@ fn a_pitch_ease_under_which_the_ground_lands_eases_onto_it() {
 /// that rises to the north, whose bounds end 3 km north of the start: at
 /// rest at the start at zoom 13, pitched 50 degrees.
 fn transform_under_screen_bounds(ground: &Arc<dyn Elevation>) -> Transform {
-    let mut transform = Transform::new(ConstrainMode::Screen, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::Screen);
     transform.resize(Size::new(512, 512)).unwrap();
     let north = north_of_start(3000.0);
     let bounds = LatLngBounds::hull(
@@ -727,7 +727,7 @@ fn a_second_gesture_during_a_command_holds_the_altitude_while_its_fingers_are_do
 /// as once it had drawn ground.
 #[test]
 fn terrain_that_goes_before_any_ground_takes_a_clamped_center_to_sea_level() {
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     let clock = Instant::now() + Duration::from_secs(3600);
     transform.set_frame_time(Some(clock));

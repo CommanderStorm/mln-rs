@@ -60,10 +60,9 @@ struct StackDraws {
     frame: Group,
 }
 
-/// How the draws were made: the projection variant of their shader,
-/// whether their grids have skirts, and the triangles they cull, those
-/// facing away, whose winding a flipped viewport turns round.
-type BuiltFor = (ProjectionVariant, bool, CullFaceMode);
+/// How the draws were made: the projection variant of their shader, and
+/// whether their grids have skirts.
+type BuiltFor = (ProjectionVariant, bool);
 
 /// The draws of the terrain's tiles, a set for each stack, which draw in the
 /// translucent pass, a set of the surface's depth and one of the ground's
@@ -124,13 +123,12 @@ impl TerrainDraws {
             return;
         };
 
-        let cull_face_mode = parameters.cull_back_faces();
+        let cull_face_mode = CullFaceMode::back_ccw();
         let (view, proj_matrix) = (parameters.view, &parameters.transform_params.proj_matrix);
         let context = &mut *parameters.context;
-        let built_for = (variant(view), surface.skirts, cull_face_mode);
+        let built_for = (variant(view), surface.skirts);
         if self.built_for != Some(built_for) {
-            // The draws hold the other variant's shader, the other grids, or
-            // cull the other way.
+            // The draws hold the other variant's shader or the other grids.
             self.stacks.clear();
             self.depth = None;
             self.ground = None;

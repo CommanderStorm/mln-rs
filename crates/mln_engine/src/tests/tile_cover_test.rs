@@ -10,7 +10,7 @@ use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::ProjectionDefinition;
 
 use crate::camera::transform::Transform;
-use crate::camera::{CameraLimits, CameraOptions, ConstrainMode, ViewportMode};
+use crate::camera::{CameraLimits, CameraOptions, ConstrainMode};
 use crate::geo::EdgeInsets;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::tile_store::TileLodMode;
@@ -57,7 +57,7 @@ fn polygon(rings: Vec<LineString<f64>>) -> Polygon<f64> {
 
 /// `Transform transform;`
 fn new_transform() -> Transform {
-    Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default)
+    Transform::new(ConstrainMode::HeightOnly)
 }
 
 /// `Transform transform; transform.resize({width, height});`
@@ -390,70 +390,6 @@ mod tile_cover {
         assert_eq!(
             vec![osw(2, 0, 1, 1, 0), osw(2, 1, 1, 0, 0), osw(2, 0, 1, 1, 1), osw(2, 1, 1, 0, 1)],
             tile_cover(&params, 1, ZOOM_RANGE, Some(2))
-        );
-    }
-
-    // gtest: TileCover.FlippedY
-    #[test]
-    fn flipped_y() {
-        let mut transform = transform(512, 512);
-        transform.set_viewport_mode(ViewportMode::FlippedY);
-        transform.jump_to(&CameraOptions { center: Some(ll(0.2, -0.1)), zoom: Some(1.0), ..Default::default() });
-
-        assert_eq!(
-            vec![os(1, 0, 0), os(1, 1, 0), os(1, 0, 1), os(1, 1, 1)],
-            tile_cover(&params(&transform), 1, ZOOM_RANGE, None)
-        );
-
-        let mut params = params(&transform);
-        params.tile_lod_mode = TileLodMode::Distance;
-        assert_eq!(vec![os(1, 0, 0), os(1, 1, 0), os(1, 0, 1), os(1, 1, 1)], tile_cover(&params, 1, ZOOM_RANGE, None));
-    }
-
-    // gtest: TileCover.FlippedYPitch
-    #[test]
-    fn flipped_y_pitch() {
-        let mut transform = transform(512, 512);
-        transform.set_viewport_mode(ViewportMode::FlippedY);
-        transform.jump_to(&CameraOptions {
-            center: Some(ll(0.1, -0.1)),
-            zoom: Some(2.0),
-            bearing: Some(5.0),
-            pitch: Some(40.0),
-            ..Default::default()
-        });
-
-        assert_eq!(
-            vec![os(2, 1, 1), os(2, 2, 1), os(2, 1, 2), os(2, 2, 2)],
-            tile_cover(&params(&transform), 2, ZOOM_RANGE, None)
-        );
-
-        let mut params = params(&transform);
-        params.tile_lod_mode = TileLodMode::Distance;
-        assert_eq!(vec![os(2, 1, 2), os(2, 2, 2), os(2, 1, 1), os(2, 2, 1)], tile_cover(&params, 2, ZOOM_RANGE, None));
-    }
-
-    // gtest: TileCover.FlippedYHelsinki
-    #[test]
-    fn flipped_y_helsinki() {
-        let mut transform = transform(512, 512);
-        transform.set_viewport_mode(ViewportMode::FlippedY);
-        transform.jump_to(&CameraOptions {
-            center: Some(ll(60.167_231, 24.942_063)),
-            zoom: Some(11.447_425),
-            ..Default::default()
-        });
-
-        assert_eq!(
-            vec![os(11, 1165, 592), os(11, 1166, 592), os(11, 1165, 593), os(11, 1166, 593)],
-            tile_cover(&params(&transform), 11, ZOOM_RANGE, None)
-        );
-
-        let mut params = params(&transform);
-        params.tile_lod_mode = TileLodMode::Distance;
-        assert_eq!(
-            vec![os(11, 1165, 592), os(11, 1166, 592), os(11, 1165, 593), os(11, 1166, 593)],
-            tile_cover(&params, 11, ZOOM_RANGE, None)
         );
     }
 

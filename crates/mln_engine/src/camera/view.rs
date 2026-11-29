@@ -16,7 +16,7 @@ use crate::camera::camera::FreeCameraOptions;
 use crate::camera::camera_pose::CameraPose;
 use crate::camera::constants::DEFAULT_FOV;
 use crate::camera::map_view::{Camera, LogicalExtent, MapView, Viewport};
-use crate::camera::mode::{ConstrainMode, ViewportMode};
+use crate::camera::mode::ConstrainMode;
 use crate::camera::projection::{ProjectionData, mercator_tile_matrix};
 use crate::camera::projection_mode::{AxonometricMode, ProjectionMode};
 use crate::camera::tile_coordinate::TileCoordinate;
@@ -82,7 +82,6 @@ pub(crate) struct ViewParams {
     pub(crate) size: Size,
     pub(crate) frustum_offset: EdgeInsets,
     pub(crate) north_orientation: NorthOrientation,
-    pub(crate) viewport_mode: ViewportMode,
     /// The constrain mode of the map the view comes from, which
     /// [`View::map_view`] reports.
     pub(crate) constrain_mode: ConstrainMode,
@@ -122,12 +121,11 @@ pub(crate) struct ViewParams {
 }
 
 impl ViewParams {
-    pub(crate) fn new(constrain_mode: ConstrainMode, viewport_mode: ViewportMode) -> Self {
+    pub(crate) fn new(constrain_mode: ConstrainMode) -> Self {
         ViewParams {
             size: Size::default(),
             frustum_offset: EdgeInsets::default(),
             north_orientation: NorthOrientation::Upwards,
-            viewport_mode,
             constrain_mode,
             center_clamped_to_ground: true,
             globe_free_bearing: false,
@@ -202,7 +200,7 @@ impl PartialEq for View {
 
 impl Default for View {
     fn default() -> Self {
-        View::new(ViewParams::new(ConstrainMode::HeightOnly, ViewportMode::Default))
+        View::new(ViewParams::new(ConstrainMode::HeightOnly))
     }
 }
 
@@ -278,11 +276,6 @@ impl View {
             NorthOrientation::Downwards => PI,
             NorthOrientation::Leftwards => -PI / 2.0,
         }
-    }
-
-    #[must_use]
-    pub(crate) fn viewport_mode(&self) -> ViewportMode {
-        self.params.viewport_mode
     }
 
     /// Whether the map's center stands on its terrain
@@ -480,7 +473,6 @@ impl View {
             viewport: Viewport {
                 north_orientation: self.params.north_orientation,
                 constrain_mode: self.params.constrain_mode,
-                viewport_mode: self.params.viewport_mode,
                 center_clamped_to_ground: self.params.center_clamped_to_ground,
                 globe_free_bearing: self.params.globe_free_bearing,
                 frustum_offset: self.params.frustum_offset,
@@ -743,12 +735,11 @@ impl View {
     }
 
     /// The unit direction up the map in the view, x right and y up, which
-    /// the roll, the viewport's flip and the north orientation turn: a roll
-    /// of 90 degrees turns the left edge up.
+    /// the roll and the north orientation turn: a roll of 90 degrees turns
+    /// the left edge up.
     fn up_the_map(&self) -> DVec2 {
         let (sin, cos) = self.params.roll.sin_cos();
-        let flip = if self.params.viewport_mode == ViewportMode::FlippedY { -1.0 } else { 1.0 };
-        DVec2::from_angle(-self.north_orientation_angle()).rotate(DVec2::new(-sin, flip * cos))
+        DVec2::from_angle(-self.north_orientation_angle()).rotate(DVec2::new(-sin, cos))
     }
 
     /// The projection matrix with its near plane at `near_z` pixels, aligned
@@ -766,8 +757,7 @@ impl View {
 
         let camera = self.camera_pose();
         let pixels_per_meter = 1.0 / self.meters_per_pixel();
-        let world_to_camera =
-            camera.world_to_camera(params.scale, pixels_per_meter, params.viewport_mode == ViewportMode::FlippedY);
+        let world_to_camera = camera.world_to_camera(params.scale, pixels_per_meter);
         let mut camera_to_clip = perspective(self.perspective_fov(), width / height, near_z, self.far_z());
 
         // The vanishing point moves to the center of the padded view, from -1

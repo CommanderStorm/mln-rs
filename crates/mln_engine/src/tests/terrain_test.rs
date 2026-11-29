@@ -18,7 +18,7 @@ use mln_style::{Edit, Source, Style};
 use parking_lot::Mutex;
 
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode, Elevation, ViewportMode};
+use crate::camera::{CameraOptions, ConstrainMode, Elevation};
 use crate::exec::pool::TaskGroup;
 use crate::map::{MapMode, TerrainOptions, TerrainSkirtLength};
 use crate::render::events::RendererEvent;
@@ -50,7 +50,7 @@ fn style_with(source: Source) -> Style {
 
 /// A camera at zoom 10.5 over a 512 px view.
 fn transform() -> Transform {
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(45.0, 10.0).unwrap()),

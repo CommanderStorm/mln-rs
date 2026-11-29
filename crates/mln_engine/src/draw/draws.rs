@@ -23,7 +23,6 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use mln_gfx::Size;
-use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gpu::Gpu;
 use mln_gfx::shaders::bindings::{BUFFER_IDS, PAINT_PARAMS_ID, PROJECTION_ID};
@@ -31,9 +30,9 @@ use mln_gfx::shaders::block::{Block, DrawBlocks, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{BufferKind, Program, Projection};
 use mln_gfx::stencil_mode::StencilMode;
-use mln_gfx::types::{CullFaceWindingType, DepthMaskType};
+use mln_gfx::types::DepthMaskType;
 
-use crate::camera::{FrameProjection, View, ViewportMode};
+use crate::camera::{FrameProjection, View};
 use crate::draw::after_gpu::AfterGpu;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
@@ -106,17 +105,6 @@ impl LayerFrame<'_> {
     #[must_use]
     pub fn drape_lit(&self) -> bool {
         matches!(self.into, DrawsInto::Drape { lit: true })
-    }
-
-    /// Culling of the faces turned away from the camera, whose triangles
-    /// wind clockwise on screen, or counterclockwise where a viewport
-    /// flipped upside down turns every triangle round. The globe's
-    /// projection draws the right way up in either mode.
-    #[must_use]
-    pub fn cull_back_faces(&self) -> CullFaceMode {
-        let turned = self.view.viewport_mode() == ViewportMode::FlippedY && !self.view.is_globe();
-        let winding = if turned { CullFaceWindingType::Clockwise } else { CullFaceWindingType::CounterClockwise };
-        CullFaceMode { winding, ..CullFaceMode::back_ccw() }
     }
 }
 

@@ -199,7 +199,7 @@ impl Map {
         let pixel_ratio = map_options.pixel_ratio;
         let style = Arc::new(Style::new(Arc::clone(registry.style())));
         let loader = StyleLoader::new(Some(Arc::clone(&file_source)), pool, pixel_ratio);
-        let mut transform = Transform::new(map_options.constrain_mode, map_options.viewport_mode);
+        let mut transform = Transform::new(map_options.constrain_mode);
         transform.set_north_orientation(map_options.north_orientation);
         transform.set_center_clamped_to_ground(map_options.center_clamped_to_ground);
         let mut map = Map {
@@ -1397,20 +1397,13 @@ impl Map {
     /// once.
     pub fn set_viewport(&mut self, viewport: &Viewport) {
         let state = self.transform.state();
-        let (orientation, constrain_mode, viewport_mode, frustum_offset) = (
-            state.view().north_orientation(),
-            state.constrain_mode(),
-            state.view().viewport_mode(),
-            state.view().frustum_offset(),
-        );
+        let (orientation, constrain_mode, frustum_offset) =
+            (state.view().north_orientation(), state.constrain_mode(), state.view().frustum_offset());
         if viewport.north_orientation != orientation {
             self.transform.set_north_orientation(viewport.north_orientation);
         }
         if viewport.constrain_mode != constrain_mode {
             self.transform.set_constrain_mode(viewport.constrain_mode);
-        }
-        if viewport.viewport_mode != viewport_mode {
-            self.transform.set_viewport_mode(viewport.viewport_mode);
         }
         if viewport.frustum_offset != frustum_offset {
             self.transform.set_frustum_offset(&viewport.frustum_offset);

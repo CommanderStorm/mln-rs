@@ -24,7 +24,7 @@ use mln_style::tileset::PartialTileset;
 use parking_lot::Mutex;
 
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode, ViewportMode};
+use crate::camera::{CameraOptions, ConstrainMode};
 use crate::exec::pool::TaskGroup;
 use crate::exec::queue::Queue;
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
@@ -238,7 +238,7 @@ impl Scene {
         let raster_layers: Vec<Arc<dyn ErasedEvaluatedLayer>> =
             vec![Arc::new(EvaluatedLayer::<Raster>::registered(LayerStyle::recover(raster_layer.style()).unwrap()))];
 
-        let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(size).unwrap();
 
         let mut store = crate::tests::pool_store(&thread_pool);

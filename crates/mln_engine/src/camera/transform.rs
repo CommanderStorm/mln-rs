@@ -24,7 +24,7 @@ use parking_lot::Mutex;
 
 use crate::camera::{
     AnimationOptions, CameraLimits, CameraOptions, CenterAndBearing, ConstrainMode, FreeCameraOptions,
-    NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View, ViewportMode,
+    NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
 };
 use crate::geo::constants::M2PI;
 use crate::geo::projection::Projection;
@@ -223,8 +223,8 @@ struct GlobeDragHold {
 
 impl Transform {
     #[must_use]
-    pub fn new(constrain_mode: ConstrainMode, viewport_mode: ViewportMode) -> Self {
-        Self::from_state(TransformState::new(constrain_mode, viewport_mode))
+    pub fn new(constrain_mode: ConstrainMode) -> Self {
+        Self::from_state(TransformState::new(constrain_mode))
     }
 
     pub(crate) fn from_state(state: TransformState) -> Self {
@@ -639,12 +639,6 @@ impl Transform {
     pub(crate) fn set_constrain_mode(&mut self, mode: ConstrainMode) {
         self.state.set_constrain_mode(mode);
         self.state.constrain_position(self.state.view().scale());
-    }
-
-    // MARK: - Viewport mode
-
-    pub(crate) fn set_viewport_mode(&mut self, mode: ViewportMode) {
-        self.state.set_viewport_mode(mode);
     }
 
     /// Sets whether the center stands on the terrain. The map hands the

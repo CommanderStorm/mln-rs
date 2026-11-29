@@ -238,18 +238,13 @@ impl Frustum {
     /// tested against it with [`intersects_box`](Self::intersects_box) take
     /// the same units.
     #[must_use]
-    pub(crate) fn from_inv_proj_matrix_metres(
-        inv_proj: &DMat4,
-        world_size: f64,
-        zoom: f64,
-        flipped_y: bool,
-    ) -> Frustum {
+    pub(crate) fn from_inv_proj_matrix_metres(inv_proj: &DMat4, world_size: f64, zoom: f64) -> Frustum {
         let scale = 2.0f64.powf(zoom);
         let corners = Self::clip_corners(inv_proj).map(|corner| {
             let xy = corner / world_size * scale;
             DVec3::new(xy.x, xy.y, corner.z)
         });
-        Self::from_corners(corners, flipped_y, None)
+        Self::from_corners(corners, false, None)
     }
 
     /// The corners of clip space's cube through `inv_proj`.

@@ -14,7 +14,7 @@ use mln_style::types::{ProjectionDefinition, ProjectionType};
 use crate::UpdateReader;
 use crate::camera::{
     AnimationOptions, BoundOptions, CameraDelta, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode,
-    FreeCameraOptions, GesturePhase, MapProjection, MapView, NorthOrientation, ProjectionMode, Viewport, ViewportMode,
+    FreeCameraOptions, GesturePhase, MapProjection, MapView, NorthOrientation, ProjectionMode, Viewport,
 };
 use crate::exec::queue::Queue;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -85,7 +85,6 @@ fn snapshot_reports_every_member() {
     });
     map.set_viewport(&Viewport {
         north_orientation: NorthOrientation::Rightwards,
-        viewport_mode: ViewportMode::FlippedY,
         frustum_offset: insets(1.0, 2.0, 3.0, 4.0),
         center_clamped_to_ground: false,
         ..map.snapshot().view.viewport
@@ -156,7 +155,6 @@ fn snapshot_reports_every_member() {
     assert_eq!(view.projection_mode, map.snapshot().view.projection_mode);
     assert_eq!(view.viewport.north_orientation, NorthOrientation::Rightwards);
     assert_eq!(view.viewport.constrain_mode, ConstrainMode::WidthAndHeight);
-    assert_eq!(view.viewport.viewport_mode, ViewportMode::FlippedY);
     assert_eq!(view.viewport.frustum_offset, insets(1.0, 2.0, 3.0, 4.0));
     assert!(!view.viewport.center_clamped_to_ground);
     assert!(!map.center_clamped_to_ground());

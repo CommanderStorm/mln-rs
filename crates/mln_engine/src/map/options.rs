@@ -1,6 +1,6 @@
 use mln_style::size::Size;
 
-use crate::camera::{ConstrainMode, NorthOrientation, ViewportMode};
+use crate::camera::{ConstrainMode, NorthOrientation};
 pub use crate::map_mode::MapMode;
 
 /// What a map does with a style image once no layer uses it.
@@ -24,9 +24,6 @@ pub struct MapOptions {
     /// Limits how far the map can move off the world. `HeightOnly` by
     /// default.
     pub constrain_mode: ConstrainMode,
-    /// Can flip the vertical orientation of the map, as some devices use an
-    /// inverted orientation.
-    pub viewport_mode: ViewportMode,
     /// Which way north points on the screen. Upwards by default.
     pub north_orientation: NorthOrientation,
     /// Whether symbols collide across sources. On by default.
@@ -55,7 +52,6 @@ impl Default for MapOptions {
         MapOptions {
             map_mode: MapMode::Continuous,
             constrain_mode: ConstrainMode::HeightOnly,
-            viewport_mode: ViewportMode::Default,
             north_orientation: NorthOrientation::Upwards,
             cross_source_collisions: true,
             size: Size::new(64, 64),

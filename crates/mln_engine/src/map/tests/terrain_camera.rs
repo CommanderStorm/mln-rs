@@ -13,9 +13,7 @@ use mln_style::time::Instant;
 use super::ground::{STYLE, Slope, assert_near, flat, ground, ground_event, pitchable, report, world};
 use super::terrain_rest::picture_moved;
 use crate::camera::transform::{TerrainGround, Transform};
-use crate::camera::{
-    AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode, Elevation, View, ViewportMode,
-};
+use crate::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode, Elevation, View};
 use crate::exec::queue::Queue;
 use crate::geo::ScreenCoordinate;
 use crate::geo::projection::Projection;
@@ -239,7 +237,7 @@ fn an_unclamped_ease_keeps_its_altitude() {
 fn an_anchored_ease_on_a_steep_slope_ends_at_rest() {
     // About a quarter of a meter up for each meter east, 15 degrees.
     let ground: Arc<dyn Elevation> = Arc::new(Slope { x: world(&start()).x, height: 1000.0, rise: 1e7 });
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     let mut limits = *transform.state().limits();
     limits.max_pitch = 85f64.to_radians();

@@ -731,12 +731,12 @@ mod tests {
 
     use super::*;
     use crate::camera::transform::Transform;
-    use crate::camera::{CameraOptions, ConstrainMode, ViewportMode};
+    use crate::camera::{CameraOptions, ConstrainMode};
     use crate::render::terrain::{ElevationRanges, TerrainTile};
 
     /// A view of the globe at `zoom` over 512 by 512 pixels.
     fn globe(center: LatLng, zoom: f64) -> View {
-        let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
         transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
         transform.jump_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() });

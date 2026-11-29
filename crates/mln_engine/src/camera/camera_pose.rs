@@ -91,12 +91,11 @@ impl CameraPose {
     }
 
     /// The matrix from world space, in pixels at `scale` with z in meters of
-    /// `pixels_per_meter` pixels, to camera space, with y down unless
-    /// `flipped_y`.
-    pub(crate) fn world_to_camera(&self, scale: f64, pixels_per_meter: f64, flipped_y: bool) -> DMat4 {
+    /// `pixels_per_meter` pixels, to camera space, with y down.
+    pub(crate) fn world_to_camera(&self, scale: f64, pixels_per_meter: f64) -> DMat4 {
         let world_size = Projection::world_size(scale);
-        let flip = if flipped_y { DMat4::IDENTITY } else { DMat4::from_scale(DVec3::new(1.0, -1.0, 1.0)) };
-        flip * DMat4::from_quat(self.orientation.conjugate())
+        DMat4::from_scale(DVec3::new(1.0, -1.0, 1.0))
+            * DMat4::from_quat(self.orientation.conjugate())
             * DMat4::from_translation(-self.position * world_size)
             * DMat4::from_scale(DVec3::new(1.0, 1.0, pixels_per_meter))
     }

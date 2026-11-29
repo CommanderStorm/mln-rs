@@ -21,7 +21,7 @@ use mln_style::{Edit, Style};
 use super::fake_gpu::FakeGpu;
 use super::with_context;
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode, Elevation, View, ViewportMode};
+use crate::camera::{CameraOptions, ConstrainMode, Elevation, View};
 use crate::layer::render_layer::FrameSourceTiles;
 use crate::map::{MapMode, TerrainOptions};
 use crate::render::clip_masks::ClipMasks;
@@ -39,7 +39,7 @@ use crate::{RenderMode, Renderer, RendererEvent, RendererEvents};
 /// A camera pitched by `pitch` and turned to `bearing`, in degrees, over a
 /// 512 px view at a fractional zoom.
 fn view(pitch: f64, bearing: f64) -> View {
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(30.0, 20.0).unwrap()),
@@ -329,7 +329,7 @@ fn drapes_of<R>(style: &str, read: impl FnOnce(&Drapes) -> R) -> R {
     );
     let events = RendererEvents::new();
     renderer.set_event_queue(Some(events.clone()));
-    let mut transform = Transform::new(ConstrainMode::HeightOnly, ViewportMode::Default);
+    let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(size).unwrap();
     transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(-10.0, 10.0).unwrap()),

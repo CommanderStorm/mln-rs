@@ -3,7 +3,7 @@ use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
 use mln_style::types::ProjectionDefinition;
 
-use crate::camera::{Camera, Elevation, LogicalExtent, MapView, ProjectionMode, View, ViewportMode};
+use crate::camera::{Camera, Elevation, LogicalExtent, MapView, ProjectionMode, View};
 use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 
@@ -220,28 +220,26 @@ fn a_ray_through_a_flat_tile_meets_it_at_sea_level() {
 /// and on any other plane they undo each other.
 #[test]
 fn height_zero_matches_the_flat_conversions_bit_for_bit() {
-    let views = [(0.0, 0.0, 0.0, ViewportMode::Default), (72.5, 20.0, 9.0, ViewportMode::FlippedY)].map(
-        |(pitch, bearing, roll, viewport_mode)| {
-            MapView {
-                camera: Camera {
-                    center: LatLng::new(CENTER.0, CENTER.1).unwrap(),
-                    center_altitude: 1200.0,
-                    padding: EdgeInsets::new(60.0, 0.0, 10.0, 25.0),
-                    zoom: 12.25,
-                    bearing,
-                    pitch,
-                    roll,
-                    fov: 37.0,
-                },
-                extent: LogicalExtent::new(Size::new(301, 200), 1.0),
-                projection_mode: ProjectionMode::default(),
-                viewport: crate::camera::Viewport { viewport_mode, ..crate::camera::Viewport::default() },
-                projection: ProjectionDefinition::default(),
-            }
-            .to_view()
-            .unwrap()
-        },
-    );
+    let views = [(0.0, 0.0, 0.0), (72.5, 20.0, 9.0)].map(|(pitch, bearing, roll)| {
+        MapView {
+            camera: Camera {
+                center: LatLng::new(CENTER.0, CENTER.1).unwrap(),
+                center_altitude: 1200.0,
+                padding: EdgeInsets::new(60.0, 0.0, 10.0, 25.0),
+                zoom: 12.25,
+                bearing,
+                pitch,
+                roll,
+                fov: 37.0,
+            },
+            extent: LogicalExtent::new(Size::new(301, 200), 1.0),
+            projection_mode: ProjectionMode::default(),
+            viewport: crate::camera::Viewport::default(),
+            projection: ProjectionDefinition::default(),
+        }
+        .to_view()
+        .unwrap()
+    });
     for view in &views {
         for row in 0..=10 {
             for column in 0..=10 {

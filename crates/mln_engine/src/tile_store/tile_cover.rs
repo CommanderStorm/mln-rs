@@ -20,7 +20,7 @@ use mln_style::math::{fmax, fmin};
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 
-use crate::camera::{TileCoordinate, View, ViewportMode};
+use crate::camera::{TileCoordinate, View};
 use crate::geo::ScreenCoordinate;
 use crate::geo::bounding_volumes::{Aabb, Frustum, IntersectionResult};
 use crate::geo::projection::Projection;
@@ -877,7 +877,6 @@ pub fn tile_cover(
     let max_zoom: u8 =
         if (state.tile_lod_mode == TileLodMode::Distance) && allow_variable_zoom { zoom_range.max } else { z };
     let overscaled_zoom: u8 = std::cmp::max(overscaled_z.unwrap_or(z), max_zoom);
-    let flipped_y = transform.viewport_mode() == ViewportMode::FlippedY;
 
     let size = transform.size();
     let center_point = TileCoordinate::from_screen_coordinate(
@@ -898,13 +897,8 @@ pub fn tile_cover(
     let camera_coord = camera_position_mercator * nominal_scale;
     let camera_to_center_distance_mercator = camera_coord.distance(center_coord) / world_size;
 
-    let frustum = Frustum::from_inv_proj_matrix(
-        &transform.inverse_projection_matrix(),
-        world_size,
-        f64::from(z),
-        flipped_y,
-        None,
-    );
+    let frustum =
+        Frustum::from_inv_proj_matrix(&transform.inverse_projection_matrix(), world_size, f64::from(z), false, None);
 
     // There should always be a certain number of maximum zoom level tiles
     // surrounding the center location
@@ -1079,10 +1073,8 @@ pub(crate) fn mercator_covering_tiles(
 
     let transform = &state.view;
     let world_size = Projection::world_size(transform.scale());
-    let flipped_y = transform.viewport_mode() == ViewportMode::FlippedY;
     // x and y in units of the world's width, z in meters, as the boxes are.
-    let frustum =
-        Frustum::from_inv_proj_matrix_metres(&transform.inverse_projection_matrix(), world_size, 0.0, flipped_y);
+    let frustum = Frustum::from_inv_proj_matrix_metres(&transform.inverse_projection_matrix(), world_size, 0.0);
 
     let center_lat_lng = transform.center(WrapMode::Unwrapped);
     let center = Projection::project(&center_lat_lng, 1.0 / constants::TILE_SIZE_D);

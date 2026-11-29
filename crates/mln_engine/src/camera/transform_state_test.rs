@@ -1230,12 +1230,10 @@ fn visible_sea_level(state: &TransformState) -> Vec<(f64, f64)> {
 }
 
 /// The far plane reaches the corner of a turned view that is farthest up
-/// the map, with or without terrain: a roll, the viewport's flip and the
-/// north orientation turn the view, and padding moves its center off the
-/// middle on either axis.
+/// the map, with or without terrain: a roll and the north orientation turn
+/// the view, and padding moves its center off the middle on either axis.
 #[test]
 fn the_far_plane_reaches_a_turned_views_farthest_corner() {
-    use crate::camera::mode::ViewportMode;
     use crate::camera::view::NorthOrientation;
     use crate::geo::EdgeInsets;
 
@@ -1243,25 +1241,24 @@ fn the_far_plane_reaches_a_turned_views_farthest_corner() {
     let left = EdgeInsets::new(0.0, 200.0, 0.0, 0.0);
     let right = EdgeInsets::new(0.0, 0.0, 0.0, 200.0);
     let cases = [
-        (90.0, bottom, NorthOrientation::Upwards, ViewportMode::Default),
-        (90.0, left, NorthOrientation::Upwards, ViewportMode::Default),
-        (-90.0, right, NorthOrientation::Upwards, ViewportMode::Default),
-        (180.0, bottom, NorthOrientation::Upwards, ViewportMode::Default),
-        (0.0, bottom, NorthOrientation::Upwards, ViewportMode::FlippedY),
-        (0.0, bottom, NorthOrientation::Rightwards, ViewportMode::Default),
-        (0.0, left, NorthOrientation::Leftwards, ViewportMode::Default),
-        (30.0, right, NorthOrientation::Downwards, ViewportMode::FlippedY),
+        (90.0, bottom, NorthOrientation::Upwards),
+        (90.0, left, NorthOrientation::Upwards),
+        (-90.0, right, NorthOrientation::Upwards),
+        (180.0, bottom, NorthOrientation::Upwards),
+        (0.0, bottom, NorthOrientation::Upwards),
+        (0.0, bottom, NorthOrientation::Rightwards),
+        (0.0, left, NorthOrientation::Leftwards),
+        (30.0, right, NorthOrientation::Downwards),
     ];
-    for (roll, padding, orientation, viewport_mode) in cases {
+    for (roll, padding, orientation) in cases {
         let mut state = rolled(1000, 500, 30.0, roll, padding);
         state.set_north_orientation(orientation);
-        state.set_viewport_mode(viewport_mode);
         for min_elevation in [Some(0.0), None] {
             state.set_terrain_min_elevation(min_elevation);
             let ground = visible_sea_level(&state);
             assert!(ground.len() > 1000, "{} points in view", ground.len());
             let (depth, z) = ground.iter().copied().fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
-            let case = format!("roll {roll}, {padding:?}, {orientation:?}, {viewport_mode:?}, {min_elevation:?}");
+            let case = format!("roll {roll}, {padding:?}, {orientation:?}, {min_elevation:?}");
             assert!(z < 1.0, "{case}: ground {depth} px away is past the far plane at {}", state.view().far_z());
         }
     }
