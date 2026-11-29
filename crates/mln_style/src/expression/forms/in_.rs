@@ -47,7 +47,7 @@ impl In {
 
         if !is_comparable_type(&needle_type) {
             ctx.error(format!(
-                "Expected first argument to be of type boolean, string or number, but found {} instead.",
+                "Expected first argument to be of type boolean, string, number or null, but found {} instead",
                 type_::to_string(&needle_type)
             ));
             return None;
@@ -70,7 +70,7 @@ impl In {
         let evaluated_needle_type = type_of(&evaluated_needle);
         if !is_comparable_runtime_type(&evaluated_needle_type) {
             return Err(EvaluationError::new(format!(
-                "Expected first argument to be of type boolean, string or number, but found {} instead.",
+                "Expected first argument to be of type boolean, string, number or null, but found {} instead.",
                 type_::to_string(&evaluated_needle_type)
             )));
         }
@@ -83,12 +83,13 @@ impl In {
             )));
         }
 
-        if evaluated_needle_type == Type::Null || evaluated_haystack_type == Type::Null {
-            return Ok(false);
-        }
-
+        // A null needle is found only in an array, and nothing is found in an
+        // empty string.
         match &*evaluated_haystack {
-            Value::String(haystack_string) => Ok(haystack_string.contains(to_string(&evaluated_needle).as_str())),
+            Value::String(_) if evaluated_needle_type == Type::Null => Ok(false),
+            Value::String(haystack_string) => {
+                Ok(!haystack_string.is_empty() && haystack_string.contains(to_string(&evaluated_needle).as_str()))
+            }
             Value::Array(haystack_array) => Ok(haystack_array.contains(&evaluated_needle)),
             _ => Ok(false),
         }

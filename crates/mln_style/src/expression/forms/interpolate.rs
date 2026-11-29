@@ -307,7 +307,7 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
         interpolator = Some(ExponentialInterpolator::new(1.0).into());
     } else if interp_name.as_deref() == Some("exponential") {
         let mut base = None;
-        if interp.array_length() == 2 {
+        if interp.array_length() >= 2 {
             base = interp.array_member(1).to_double();
         }
         let Some(base) = base else {

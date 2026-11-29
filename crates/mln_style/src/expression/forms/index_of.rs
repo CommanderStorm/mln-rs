@@ -90,15 +90,21 @@ impl IndexOf {
             )));
         }
 
-        // A negative or NaN index starts at 0.
-        let from_index_value = match &self.from_index {
-            Some(from_index) => from_index.eval_num(params)?.max(0.0) as usize,
-            None => 0,
+        let from_index = match &self.from_index {
+            Some(from_index) => from_index.eval_num(params)?.trunc(),
+            None => 0.0,
         };
 
+        // A NaN start index is 0. A negative one is 0 for a string, and counts
+        // back from the end of an array.
         match &*evaluated_input {
-            Value::String(s) => Ok(Self::evaluate_for_string_input(s, &evaluated_keyword, from_index_value)),
-            Value::Array(v) => Ok(Self::evaluate_for_array_input(v, &evaluated_keyword, from_index_value)),
+            Value::String(s) => {
+                Ok(Self::evaluate_for_string_input(s, &evaluated_keyword, from_index.max(0.0) as usize))
+            }
+            Value::Array(v) => {
+                let from_index = if from_index < 0.0 { v.len() as f64 + from_index } else { from_index };
+                Ok(Self::evaluate_for_array_input(v, &evaluated_keyword, from_index.max(0.0) as usize))
+            }
             _ => Err(EvaluationError::new(format!(
                 "Expected second argument to be of type array or string, but found {} instead.",
                 type_::to_string(&type_of(&evaluated_input))

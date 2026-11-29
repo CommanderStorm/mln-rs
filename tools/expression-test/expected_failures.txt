@@ -102,19 +102,6 @@ interpolate/linear-number-array
 # step doesn't take projection definitions.
 step/projection/step-array
 
-# GL JS's in takes a null needle, which mln-rs's doesn't; ["in", "", ""] is true instead of false (#593).
-in/assert-array
-in/basic-array
-in/empty-string
-in/invalid-needle
-in/invalid-needle-literal-array
-
-# index-of on an array treats a negative start index as 0 (#593).
-index-of/with-negative-from-index
-
-# ["exponential", base, ...] with extra arguments is rejected (#593).
-interpolate/exponential-2-args
-
 # These expect a search collation, which makes German `ü` equal `ue` and `ä` sort after `a` at base strength. mln-rs's collators use the locale's sort order; `mln_style`'s `expression::locale` says why.
 collator/accent-equals-de
 collator/variable-gt
