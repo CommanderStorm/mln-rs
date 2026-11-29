@@ -3,7 +3,6 @@
 //! frame only of an update whose camera stands as it would on its newest.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use approx::assert_abs_diff_eq;
@@ -76,45 +75,6 @@ impl Elevation for Plateau {
 
     fn range(&self) -> Option<(f64, f64)> {
         Some((self.height.min(0.0), self.height.max(0.0)))
-    }
-}
-
-/// Ground 500 m high with a floor of 300 m at `center`, as [`Flat`] gives,
-/// and far higher everywhere else, which counts the reads of anything but
-/// the height and floor at `center`.
-#[derive(Debug)]
-struct CenterOnly {
-    center: LatLng,
-    reads_elsewhere: AtomicU32,
-}
-
-impl CenterOnly {
-    fn read(&self, location: LatLng, at_center: f64) -> f64 {
-        if location == self.center {
-            return at_center;
-        }
-        self.reads_elsewhere.fetch_add(1, Ordering::SeqCst);
-        100_000.0
-    }
-}
-
-impl Elevation for CenterOnly {
-    fn at(&self, location: LatLng) -> Option<f64> {
-        Some(self.read(location, 500.0))
-    }
-
-    fn min_at(&self, location: LatLng) -> Option<f64> {
-        Some(self.read(location, 300.0))
-    }
-
-    fn surface_at(&self, _: DVec2) -> Option<f64> {
-        self.reads_elsewhere.fetch_add(1, Ordering::SeqCst);
-        Some(100_000.0)
-    }
-
-    fn range(&self) -> Option<(f64, f64)> {
-        self.reads_elsewhere.fetch_add(1, Ordering::SeqCst);
-        Some((100_000.0, 100_000.0))
     }
 }
 
@@ -626,10 +586,11 @@ fn a_jump_into_raised_ground_keeps_the_eye_above_it() {
     let view = map.transform_state().view();
     let eye = view.eye_position();
     assert!(eye.z >= surface(eye), "the eye at {eye}");
-    // Each raise turns the near plane down a little, so after GL JS's three
-    // the near plane may stay a few millimeters short, out of sight.
+    // The raises only approach the ground: they leave the near plane less
+    // than a thousandth of a pixel short, out of sight.
+    let tolerance = view.meters_per_pixel() / 1000.0;
     for point in view.near_plane_points() {
-        assert!(point.z >= surface(point) - 0.01, "the near plane at {point}");
+        assert!(point.z >= surface(point) - tolerance, "the near plane at {point}");
     }
     let camera = map.transform_state().camera_options(None);
     assert!(camera.pitch.unwrap() < 70.0 && camera.zoom.unwrap() < 14.0, "{camera:?}");
@@ -652,12 +613,14 @@ fn without_terrain_a_pitch_95_jump_stays_at_95() {
     assert_eq!(Some(13.0), map.transform_state().camera_options(None).zoom);
 }
 
-/// A camera at rest reads only the height and floor at its center, which
-/// is all the renderer compares to tell whether a frame's camera stood on
-/// its newest ground: on ground that differs everywhere but there, it
-/// doesn't move, though its eye is far below that ground.
+/// Ground that loads above the eye of a camera at rest, or above its near
+/// plane, as under a camera that a jump placed before any ground drew,
+/// raises the eye by pitch and zoom without camera events, keeping the
+/// eye's place across the ground, the bearing and the center on the ground
+/// under it. The eye would be about 2,500 m below the plateau. Once clear,
+/// the camera stays where it is.
 #[test]
-fn a_camera_at_rest_reads_only_the_center() {
+fn ground_that_loads_over_a_resting_eye_raises_it() {
     let run_loop = Queue::<()>::new();
     for mode in [MapMode::Continuous, MapMode::Static] {
         let mut map = pitchable(STYLE, &run_loop);
@@ -665,17 +628,40 @@ fn a_camera_at_rest_reads_only_the_center() {
             map = self::map(mode, &run_loop);
             map.render_still().unwrap();
         }
-        map.jump_to(&CameraOptions { zoom: Some(12.0), pitch: Some(60.0), ..Default::default() });
-        report(&mut map, ground_event(&flat(Some(500.0), 300.0)));
-        assert_eq!((500.0, Some(300.0)), ground(&map), "{mode:?}");
-        let view = map.transform_state().view().clone();
+        let center = LatLng::new(20.0, 10.0).unwrap();
+        map.jump_to(&CameraOptions {
+            center: Some(center),
+            zoom: Some(14.0),
+            pitch: Some(60.0),
+            bearing: Some(30.0),
+            ..Default::default()
+        });
+        map.drain_events();
+        let eye = map.transform_state().view().eye_position();
 
-        let center = view.center(WrapMode::Wrapped);
-        let elsewhere = Arc::new(CenterOnly { center, reads_elsewhere: AtomicU32::new(0) });
-        let ground_: Arc<dyn Elevation> = Arc::<CenterOnly>::clone(&elsewhere);
+        let plateau = Plateau { y: world(&center).y + 1e-6, height: 4000.0 };
+        let surface = |point: glam::DVec3| plateau.surface_at(point.truncate()).unwrap();
+        let ground_: Arc<dyn Elevation> = Arc::new(Plateau { ..plateau });
         report(&mut map, ground_event(&ground_));
+
+        let view = map.transform_state().view().clone();
+        let raised = view.eye_position();
+        assert!(raised.z >= surface(raised), "{mode:?}: the eye at {raised}");
+        let tolerance = view.meters_per_pixel() / 1000.0;
+        for point in view.near_plane_points() {
+            assert!(point.z >= surface(point) - tolerance, "{mode:?}: the near plane at {point}");
+        }
+        assert_abs_diff_eq!(eye.truncate(), raised.truncate(), epsilon = 1e-12);
+        let camera = map.transform_state().camera_options(None);
+        assert!(camera.pitch.unwrap() < 60.0 && camera.zoom.unwrap() < 14.0, "{mode:?}: {camera:?}");
+        assert_abs_diff_eq!(30.0, camera.bearing.unwrap(), epsilon = 1e-9);
+        let moved = view.center(WrapMode::Unwrapped);
+        assert_abs_diff_eq!(center.latitude(), moved.latitude(), epsilon = 1e-9);
+        assert_abs_diff_eq!(center.longitude(), moved.longitude(), epsilon = 1e-9);
+        assert_eq!(0.0, camera.center_altitude.unwrap(), "{mode:?}");
+        assert_eq!(0, camera_events(&map.drain_events()), "{mode:?}");
+
         map.trigger_repaint();
         assert_eq!(view, *map.transform_state().view(), "{mode:?}");
-        assert_eq!(0, elsewhere.reads_elsewhere.load(Ordering::SeqCst), "{mode:?}");
     }
 }

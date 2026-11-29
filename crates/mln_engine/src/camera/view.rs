@@ -532,19 +532,23 @@ impl View {
         DVec3::new(position.x, position.y, position.z * world_size * self.meters_per_pixel())
     }
 
-    /// A 3 by 3 grid over the projection matrix's near plane, its corners,
-    /// the middles of its edges and its center, in the units of
-    /// [`eye_position`](Self::eye_position): the renderer drops what is
-    /// nearer, so ground above a point shows as a hole into it. On the globe
-    /// it is the globe matrix's near plane. All are the eye while the view
-    /// shows nothing.
+    /// A 3 by 3 grid over the plane where the renderer clips the terrain and
+    /// what stands on it, its corners, the middles of its edges and its
+    /// center, in the units of [`eye_position`](Self::eye_position): ground
+    /// above a point shows as a hole into it. That plane is where the
+    /// projection matrix's clip z is 0, about twice as far as its near
+    /// plane, as every backend's 3D layers drop what is nearer
+    /// (`render::frame_projection`). On the globe it is the globe matrix's,
+    /// which OpenGL clips nearer, at its near plane, so the points are
+    /// farther than they need to be there, never nearer. All are the eye
+    /// while the view shows nothing.
     #[must_use]
     pub(crate) fn near_plane_points(&self) -> [DVec3; 9] {
         let eye = self.eye_position();
         if self.matrices.projection == DMat4::ZERO {
             return [eye; 9];
         }
-        let clip = |index: usize| DVec3::new((index % 3) as f64 - 1.0, (index / 3) as f64 - 1.0, -1.0);
+        let clip = |index: usize| DVec3::new((index % 3) as f64 - 1.0, (index / 3) as f64 - 1.0, 0.0);
         if self.is_globe() {
             let inverse = self.matrices.inv_globe_view_projection;
             return std::array::from_fn(|index| {

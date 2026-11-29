@@ -451,7 +451,7 @@ fn the_globe_s_eye_and_near_plane_over_a_polar_cap_keep_their_latitudes() {
 
     let inverse = view.inverse_globe_view_projection_matrix();
     for (index, point) in view.near_plane_points().into_iter().enumerate() {
-        let clip = glam::DVec3::new((index % 3) as f64 - 1.0, (index / 3) as f64 - 1.0, -1.0);
+        let clip = glam::DVec3::new((index % 3) as f64 - 1.0, (index / 3) as f64 - 1.0, 0.0);
         let expected = on_sphere(inverse.project_point3(clip));
         let at = location(point);
         assert!(meters_apart(&at, &expected, 0.0) < 0.01, "near plane point {index} is over {at:?}, not {expected:?}");

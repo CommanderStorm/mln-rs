@@ -892,7 +892,8 @@ fn the_globe_hands_over_to_mercator_with_the_center_raised() {
 // MARK: - Raising the eye and recentering
 
 /// The eye stands back from the center along the line of sight, and the
-/// near plane's middle point is on that line, the near plane's distance
+/// middle point of the plane the renderer clips at is on that line, where
+/// the projection's clip z is 0, about twice the near plane's distance
 /// further. Raising the eye keeps the ground under it and the center it
 /// looks at, with its altitude, the bearing and the roll.
 #[test]
@@ -917,7 +918,8 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
         (middle.y - eye.y) * world_size,
         (middle.z - eye.z) / meters_per_pixel,
     );
-    assert_abs_diff_eq!(to_middle.length(), view.near_z(), epsilon = 1e-6);
+    let (near, far) = (view.near_z(), view.far_z());
+    assert_abs_diff_eq!(to_middle.length(), 2.0 * near * far / (far + near), epsilon = 1e-6);
     assert_abs_diff_eq!(to_middle.z / to_middle.length(), -mln_style::math::deg2rad(70.0).cos(), epsilon = 1e-9);
 
     assert!(state.raise_eye(500.0));
@@ -1078,8 +1080,9 @@ fn on_sphere(point: DVec3) -> DVec3 {
 
 /// On the globe the eye stands where the camera is, back from the center
 /// at its altitude along the view, and its height is measured from the
-/// sea-level sphere; the near plane's points are the near plane's distance
-/// from the eye along the view.
+/// sea-level sphere; the points of the plane the renderer clips at are the
+/// same distance from the eye along the view, past the near plane's and
+/// short of twice it.
 #[test]
 fn the_globe_eye_and_near_plane_are_the_cameras() {
     let mut state = on_globe(70.0, 0.0, 1500.0);
@@ -1104,10 +1107,12 @@ fn the_globe_eye_and_near_plane_are_the_cameras() {
     let forward = (raised_center - eye).normalize();
     let points = view.near_plane_points();
     let middle = on_sphere(points[4]) - eye;
-    assert!((middle - forward * view.near_z() / radius).length() * radius < 1e-3, "{middle}");
+    let distance = middle.length() * radius;
+    assert!(view.near_z() < distance && distance < 2.0 * view.near_z(), "{distance}");
+    assert!((middle - forward * distance / radius).length() * radius < 1e-3, "{middle}");
     for point in points {
         let along = (on_sphere(point) - eye).dot(forward) * radius;
-        assert_abs_diff_eq!(along, view.near_z(), epsilon = 1e-3);
+        assert_abs_diff_eq!(along, distance, epsilon = 1e-3);
     }
 }
 

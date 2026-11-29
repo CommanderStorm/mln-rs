@@ -1,8 +1,9 @@
 //! The terrain under the camera. Every rule applies only while the map
 //! hands the transform a ground ([`TerrainGround`]):
 //!
-//! - The eye stays above the ground while anything moves the camera
-//!   ([`Transform::keep_clear_of_ground`]).
+//! - The eye and its near plane stay above the ground, while anything
+//!   moves the camera ([`Transform::keep_clear_of_ground`]) and at rest, as
+//!   ground loads or changes under them ([`Transform::follow_terrain`]).
 //! - A gesture holds the altitude, from its first step to the end of its
 //!   momentum, lifted by as much as keeps the eye above the ground, which
 //!   lowers again once the ground does. A command that runs while its
@@ -40,10 +41,11 @@ use super::transition::Transition;
 use super::{CENTER, Transform, flip_y};
 use crate::camera::{CameraOptions, Elevation, View};
 
-/// How many times a moving camera is raised over the ground in a frame, as
-/// in GL JS: each raise can turn or move the near plane, which can bring
-/// another part of it under the ground.
-const MAX_EYE_RAISES: usize = 3;
+/// How many times the camera is raised over the ground at once: each raise
+/// turns or moves the near plane, which can bring another part of it under
+/// the ground. Each leaves a small fraction of the shortfall before it,
+/// and the raises stop once the camera is clear.
+const MAX_EYE_RAISES: usize = 8;
 
 /// The terrain the camera stands on, which the map hands the transform
 /// while its style's terrain draws outside tile mode, on every projection.
@@ -108,23 +110,23 @@ impl Transform {
     /// Moves the camera onto the terrain's ground. While there is ground,
     /// the view's near and far planes fit the lowest ground of the tile
     /// under the center, and a camera at rest whose center is clamped
-    /// stands on the ground there, unless it is still loading. A camera that
-    /// a command moves takes the altitude its frames give it, which ease
-    /// onto the ground, and a gesture that holds the altitude lifts it just
-    /// over the ground as it is now, eye and near plane. Once there is no
-    /// ground, the planes fit the flat map again, and a clamped center goes
-    /// back to sea level, once.
+    /// stands on the ground there, unless it is still loading. Where that
+    /// leaves the eye, or its near plane over drawn ground, below the
+    /// ground, as when ground loads under a camera that a jump placed
+    /// before it drew, the eye rises by pitch and zoom as a command's does
+    /// ([`Self::raise_clear_of_ground`]). A camera that a command moves
+    /// takes the altitude its frames give it, which ease onto the ground,
+    /// and a gesture that holds the altitude lifts it just over the ground
+    /// as it is now, eye and near plane. Once there is no ground, the
+    /// planes fit the flat map again, and a clamped center goes back to sea
+    /// level, once.
     ///
-    /// At rest it reads only the height and floor at the center
-    /// ([`Elevation::at`] and [`Elevation::min_at`]), which are what the
-    /// renderer compares to tell whether a frame's camera stood on its
-    /// newest ground. The terrain moves the camera, not a command, so this
-    /// reports no camera change. Returns whether the view changed.
+    /// The terrain moves the camera, not a command, so this reports no
+    /// camera change. Returns whether the view changed.
     pub(crate) fn follow_terrain(&mut self) -> bool {
         let Some(TerrainGround { elevation, clamped }) = &self.terrain else { return false };
         let (elevation, clamped) = (elevation.clone(), *clamped);
-        let ground = |view: &View| (view.terrain_min_elevation(), view.center_altitude());
-        let before = ground(self.view());
+        let before = *self.view().params();
         match &elevation {
             Some(elevation) => self.fit_planes(&**elevation),
             // Once, as the planes fit the flat map from then on.
@@ -139,10 +141,13 @@ impl Transform {
         let at_rest = !self.is_camera_moving() && !self.in_transition();
         if self.gesture_holds_altitude() {
             self.lift(elevation.as_deref());
-        } else if clamped && at_rest {
-            self.stand_on_ground();
+        } else if at_rest {
+            if clamped {
+                self.stand_on_ground();
+            }
+            self.raise_clear_of_ground(elevation.as_deref());
         }
-        ground(self.view()) != before
+        *self.view().params() != before
     }
 
     /// Whether there is terrain and it clamps the center.
@@ -260,9 +265,24 @@ impl Transform {
         }
         // The gesture holds the altitude again from where this leaves it.
         self.gesture.altitude = None;
+        self.raise_clear_of_ground(elevation.as_deref());
+    }
+
+    /// Where the eye, or the near plane over drawn ground, is below the
+    /// ground, raises the eye by pitch and zoom, keeping its place and the
+    /// center it looks at (GL JS's `_raiseCameraByPitchAndZoom`), up to
+    /// [`MAX_EYE_RAISES`] times. Without `elevation`, the eye stays above
+    /// sea level.
+    ///
+    /// Ground less than a thousandth of a pixel at the zoom above them
+    /// counts as clear, out of sight: the raises only approach the ground,
+    /// and a camera at rest that this raised again would creep after every
+    /// command.
+    fn raise_clear_of_ground(&mut self, elevation: Option<&dyn Elevation>) {
         for _ in 0..MAX_EYE_RAISES {
-            let shortfall = eye_shortfall(self.view(), elevation.as_deref());
-            if !(shortfall > 0.0 && self.state.raise_eye(shortfall)) {
+            let view = self.view();
+            let shortfall = eye_shortfall(view, elevation);
+            if !(shortfall > view.meters_per_pixel() / 1000.0 && self.state.raise_eye(shortfall)) {
                 return;
             }
         }
