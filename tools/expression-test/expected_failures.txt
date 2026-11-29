@@ -115,7 +115,7 @@ index-of/with-negative-from-index
 # ["exponential", base, ...] with extra arguments is rejected (#593).
 interpolate/exponential-2-args
 
-# The style spec's tests expect GL JS's search collation; mln-rs uses sort collation (#593), and accent equality depends on the platform's locale data.
+# These expect a search collation, which makes German `ü` equal `ue` and `ä` sort after `a` at base strength. mln-rs's collators use the locale's sort order; `mln_style`'s `expression::locale` says why.
 collator/accent-equals-de
 collator/variable-gt
 collator/variable-lteq

@@ -95,6 +95,7 @@ struct CollatorSettings {
 impl CollatorSettings {
     fn construct(&self) -> Result<intl::Collator, String> {
         let options = Object::new();
+        // Never "search": see the collator contract in the parent module.
         set(&options, "usage", "sort");
         let sensitivity = match (self.sensitivity.diacritics, self.sensitivity.case) {
             (false, false) => "base",

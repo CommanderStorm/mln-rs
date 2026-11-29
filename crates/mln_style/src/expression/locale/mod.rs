@@ -14,8 +14,13 @@
 //!
 //! - An empty, malformed or unsupported language tag takes the default
 //!   locale: the platform's, unless [`set_default_locale`] replaced it.
-//! - A collator compares at the strength the sensitivity selects: base
-//!   letters only, then diacritics, then case.
+//! - A collator compares in the locale's sort order, at the strength the
+//!   sensitivity selects: base letters only, then diacritics, then case. It
+//!   never uses a search collation (ECMA-402's `usage: "search"`), whose
+//!   tailorings make strings equal that sorting tells apart, such as German
+//!   `ü` and `ue`. That suits matching what a user types, not the ordering
+//!   and filtering a style compares strings for. Foundation and ICU4X's
+//!   default data have no search collations either.
 //! - The `co` (collation type), `kf` (case first) and `kn` (numeric) Unicode
 //!   extensions of the tag select the collator's order where the platform
 //!   supports them. The collator's resolved locale is the language it
