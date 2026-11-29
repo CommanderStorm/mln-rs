@@ -1,16 +1,13 @@
-// The JSON is parsed with serde_json (`preserve_order`, so members come in
-// document order as with rapidjson). Deviations: syntax
-// error messages after "Failed to parse JSON: " are serde_json's, not
-// rapidjson's "<message> at offset N"; with duplicate keys rapidjson visits
-// every member, serde_json keeps the last value; rapidjson does not
-// validate UTF-8, serde_json rejects invalid UTF-8.
+// The index's members come in document order (serde_json's
+// `preserve_order`). Of duplicate keys the last one counts, and invalid UTF-8
+// fails to parse.
 
 use std::sync::Arc;
 
 use geometry::Point;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
-use mln_style::image::{Image, ImageContent, ImageStretches, Impl, TextFit};
+use mln_style::image::{ImageContent, ImageStretches, StyleImage, TextFit};
 use mln_style::size::Size;
 use mln_style::string::to_string_double;
 use serde_json::{Map, Value as JSValue};
@@ -41,10 +38,8 @@ pub(crate) fn create_style_image(
     content: Option<ImageContent>,
     text_fit_width: Option<TextFit>,
     text_fit_height: Option<TextFit>,
-) -> Option<Image> {
+) -> Option<StyleImage> {
     // Disallow invalid parameter configurations.
-    let image_width = image.size.width as i32;
-    let image_height = image.size.height as i32;
     if width <= 0
         || height <= 0
         || width > 1024
@@ -53,10 +48,8 @@ pub(crate) fn create_style_image(
         || ratio > 10.0
         || src_x < 0
         || src_y < 0
-        || i64::from(src_x) >= i64::from(image.size.width)
-        || i64::from(src_y) >= i64::from(image.size.height)
-        || src_x.wrapping_add(width) > image_width
-        || src_y.wrapping_add(height) > image_height
+        || i64::from(src_x) + i64::from(width) > i64::from(image.size.width)
+        || i64::from(src_y) + i64::from(height) > i64::from(image.size.height)
     {
         let message = format!(
             "Can't create image with invalid metrics: {}x{}@{},{} in {}x{}@{}x sprite",
@@ -79,7 +72,7 @@ pub(crate) fn create_style_image(
     PremultipliedImage::copy(image, &mut dst_image, Point::new(src_x as u32, src_y as u32), Point::new(0, 0), size)
         .expect("sprite metrics were validated");
 
-    match Image::new(
+    match StyleImage::new(
         id.to_owned(),
         dst_image,
         ratio as f32,
@@ -171,25 +164,20 @@ fn text_fit(entry: &Map<String, JSValue>, name: &str, property: &str) -> Option<
 /// lists, as [`parse_sprite`] does. Answers through `respond`, at once or,
 /// where the platform decodes images asynchronously (the browser), later.
 #[expect(clippy::needless_pass_by_value, reason = "a job owns its inputs, as one sent to another thread does")]
-pub fn load_sprite(id: String, image: Data, json: Data, respond: Respond<Result<Vec<Arc<Impl>>, Error>>) {
+pub fn load_sprite(id: String, image: Data, json: Data, respond: Respond<Result<Vec<Arc<StyleImage>>, Error>>) {
     decoder::decode(&image, move |raster| respond(raster.and_then(|raster| parse_sprite(&id, &raster, &json))));
 }
 
 /// Cuts `image`, a decoded sprite sheet, into the images that `json`, a
-/// sprite index, lists. An image named `name` is `name` in the sprite
-/// `default` and `id:name` in another. Fails when `json` isn't JSON or isn't
+/// sprite index, lists, in the index's order. An image named `name` is
+/// `name` in the sprite `default` and `id:name` in another. Fails when `json` isn't JSON or isn't
 /// an object. An entry that isn't an object is skipped, a member of the
 /// wrong type is logged and treated as absent, and an image whose metrics
 /// don't fit the sheet is logged and skipped.
-pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result<Vec<Arc<Impl>>, Error> {
-    // `doc.Parse<0>(json.c_str())`: the string ends at the first NUL.
-    let json = match json.iter().position(|&b| b == 0) {
-        Some(nul) => &json[..nul],
-        None => json,
-    };
-    let doc: JSValue = serde_json::from_slice(json).map_err(|e| Error::native(format!("Failed to parse JSON: {e}")))?;
+pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result<Vec<Arc<StyleImage>>, Error> {
+    let doc: JSValue = serde_json::from_slice(json).map_err(|e| Error::failed(format!("Failed to parse JSON: {e}")))?;
     let JSValue::Object(entries) = doc else {
-        return Err(Error::native("Sprite JSON root must be an object"));
+        return Err(Error::failed("Sprite JSON root must be an object"));
     };
 
     let mut images = Vec::with_capacity(entries.len());
@@ -213,18 +201,8 @@ pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result
             text_fit(entry, name, "textFitHeight"),
         );
         if let Some(image) = image {
-            images.push(image.base_impl);
+            images.push(Arc::new(image));
         }
-    }
-
-    // C++: assert([&images] { std::sort(images.begin(), images.end());
-    // return std::unique(images.begin(), images.end()) == images.end(); }());
-    // The assertion sorts `images` (by id) as a side effect, so builds with
-    // assertions return them sorted and NDEBUG builds in document order.
-    // Ported as is: debug_assertions plays the role of !NDEBUG.
-    if cfg!(debug_assertions) {
-        images.sort_by(|a, b| a.id.cmp(&b.id));
-        assert!(images.windows(2).all(|w| w[0].id != w[1].id), "duplicate sprite image ids");
     }
     Ok(images)
 }

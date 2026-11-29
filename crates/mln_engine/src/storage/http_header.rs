@@ -1,7 +1,7 @@
 //! HTTP response headers: what caching headers allow (RFC 9111),
 //! and when a rate-limited request may be retried.
 
-use crate::storage::chrono::{Timestamp, now, parse_http_date, parse_timestamp_i32};
+use crate::storage::chrono::{Timestamp, now, parse_http_date};
 
 /// The directives of a response's `Cache-Control` that a private cache
 /// heeds (RFC 9111 §5.2.2). Durations are in seconds.
@@ -154,35 +154,17 @@ impl CachingHeaders<'_> {
     }
 }
 
-/// Parses an integer as `std::stoi` does: leading whitespace, sign, digits;
-/// `None` where it throws.
-fn stoi(s: &str) -> Option<i32> {
-    let t = s.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
-    let (negative, digits) = match t.as_bytes().first() {
-        Some(b'-') => (true, &t[1..]),
-        Some(b'+') => (false, &t[1..]),
-        _ => (false, t),
-    };
-    let len = digits.bytes().take_while(u8::is_ascii_digit).count();
-    if len == 0 {
-        return None;
-    }
-    let magnitude: i64 = digits[..len].parse().ok()?;
-    let value = if negative { -magnitude } else { magnitude };
-    i32::try_from(value).ok()
-}
-
 /// When to retry a rate-limited request, from `Retry-After` (seconds or an
 /// HTTP date) or else `X-Rate-Limit-Reset` (a Unix time). `None` when the
 /// header it reads is absent or doesn't parse.
 pub(crate) fn parse_retry_headers(retry_after: Option<&str>, x_rate_limit_reset: Option<&str>) -> Option<Timestamp> {
     if let Some(retry_after) = retry_after {
-        match stoi(retry_after) {
-            Some(secs) => Some(Timestamp::from_secs(now().secs_since_epoch() + i64::from(secs))),
-            None => parse_http_date(retry_after),
+        match retry_after.trim().parse::<u32>() {
+            Ok(secs) => Some(Timestamp::from_secs(now().secs_since_epoch() + i64::from(secs))),
+            Err(_) => parse_http_date(retry_after),
         }
     } else if let Some(x_rate_limit_reset) = x_rate_limit_reset {
-        stoi(x_rate_limit_reset).map(parse_timestamp_i32)
+        x_rate_limit_reset.trim().parse::<i64>().ok().map(Timestamp::from_secs)
     } else {
         None
     }

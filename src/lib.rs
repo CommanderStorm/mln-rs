@@ -1,4 +1,4 @@
-//! A Rust port of the MapLibre Native map rendering core.
+//! A MapLibre map renderer written in Rust.
 //!
 //! The root holds the thread-safe handles of `mln_runtime`: a [`Runtime`]
 //! and its [`Map`]s, whose commands run on the runtime's thread and report
@@ -8,7 +8,7 @@
 //! here under their crate names: `mln_rs::mln_engine`, `mln_rs::mln_style`,
 //! `mln_rs::mln_builtins`, and so on. They are published as the `mln-rs-*`
 //! packages, which only exist for this crate. The tile worker codec's
-//! encoding (`mln_wire`) is internal to the port: [`layer`] re-exports only
+//! encoding (`mln_wire`) is internal to mln-rs: [`layer`] re-exports only
 //! what a layer type's buckets implement, the `Wire` trait and its derive,
 //! with its `Reader` and `Writer`.
 //!

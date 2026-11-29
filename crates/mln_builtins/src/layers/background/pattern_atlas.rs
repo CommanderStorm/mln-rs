@@ -11,7 +11,7 @@ use mln_gfx::gpu::TextureFormat;
 use mln_gfx::texture2d::SamplerState;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::hash::HashMap;
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 
 /// When copied into the atlas texture, image data is padded by one pixel on
@@ -24,7 +24,7 @@ struct Pattern {
     alloc_id: AllocId,
     position: ImagePosition,
     /// The style's image the pattern was packed from.
-    image: Arc<ImageImpl>,
+    image: Arc<StyleImage>,
 }
 
 /// A background layer's pattern images, packed into one texture, each with
@@ -94,7 +94,7 @@ impl PatternAtlas {
         });
     }
 
-    pub(crate) fn add_pattern(&mut self, image: &Arc<ImageImpl>) -> Option<ImagePosition> {
+    pub(crate) fn add_pattern(&mut self, image: &Arc<StyleImage>) -> Option<ImagePosition> {
         if self.patterns.contains_key(&image.id) {
             return None;
         }

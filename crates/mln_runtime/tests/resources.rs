@@ -155,7 +155,7 @@ fn a_provider_passes_through_or_leaves_what_it_doesnt_serve() {
     assert_eq!(2, style.calls());
 
     wait(runtime.clear_resource_provider());
-    assert_eq!(ErrorKind::Native, wait_err(map.set_style_url("custom://styles/empty")).kind);
+    assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url("custom://styles/empty")).kind);
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn a_request_dropped_unanswered_fails() {
     wait(runtime.set_resource_provider(drop::<ResourceRequest>));
     let map = map(&runtime);
     let error = wait_err(map.set_style_url("custom://dropped"));
-    assert_eq!(ErrorKind::Native, error.kind);
+    assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("without a response"), "{}", error.message);
 }
 
@@ -257,7 +257,7 @@ fn a_resource_transform_rewrites_or_fails_requests() {
     assert!(error.message.contains("blocked by the transform"), "{}", error.message);
 
     wait(runtime.clear_resource_transform());
-    assert_eq!(ErrorKind::Native, wait_err(map.set_style_url("http://nowhere.invalid/style.json?2")).kind);
+    assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url("http://nowhere.invalid/style.json?2")).kind);
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn a_header_transform_adds_headers() {
     assert_eq!(1, style.calls());
 
     wait(runtime.clear_http_header_transform());
-    assert_eq!(ErrorKind::Native, wait_err(map.set_style_url(server.url("/style.json?2"))).kind);
+    assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url(server.url("/style.json?2"))).kind);
 }
 
 #[test]

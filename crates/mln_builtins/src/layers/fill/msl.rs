@@ -244,8 +244,7 @@ struct FragmentStage {
             outline_corner!(),
             r"
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    // The outline fades over a pixel from the line, as in the GL and Vulkan
-    // shaders; the C++ Metal source leaves `alpha` out here.
+    // The outline fades over a pixel from the line, as in the GLSL shaders.
     const float dist = length(in.pos - in.position.xy);
     const float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
 

@@ -669,7 +669,7 @@ pub(crate) fn query_layer_source_features(
         // Apply filter, if any
         if let Some(filter) = &options.filter {
             let context =
-                mln_style::expression::EvaluationContext::with_zoom_feature(f32::from(id.overscaled_z), Some(&feature))
+                mln_style::expression::EvaluationContext::with_zoom_feature(f64::from(id.overscaled_z), Some(&feature))
                     .with_global_state(global_state);
             if !filter.evaluate(&context) {
                 continue;

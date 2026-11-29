@@ -65,7 +65,7 @@ impl SourceType for GeoJsonSource {
         respond(match (data, &options.inline) {
             (Some(data), _) => Ok(build_geojson(&data, options)),
             (None, Some(inline)) => Ok(build_inline(inline, options)),
-            (None, None) => Err(Error::native("unexpectedly empty GeoJSON")),
+            (None, None) => Err(Error::failed("unexpectedly empty GeoJSON")),
         });
     }
 
@@ -127,7 +127,7 @@ impl std::fmt::Debug for IndexData {
 }
 
 impl GeoJSONData for IndexData {
-    fn get_tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures> {
+    fn tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures> {
         tile_features(&self.index, id)
     }
 
@@ -135,15 +135,15 @@ impl GeoJSONData for IndexData {
         true
     }
 
-    fn get_children(&self, _cluster_id: u32) -> Result<Features, Error> {
+    fn children(&self, _cluster_id: u32) -> Result<Features, Error> {
         Ok(Features::new())
     }
 
-    fn get_leaves(&self, _cluster_id: u32, _limit: u32, _offset: u32) -> Result<Features, Error> {
+    fn leaves(&self, _cluster_id: u32, _limit: u32, _offset: u32) -> Result<Features, Error> {
         Ok(Features::new())
     }
 
-    fn get_cluster_expansion_zoom(&self, _cluster_id: u32) -> Result<u8, Error> {
+    fn cluster_expansion_zoom(&self, _cluster_id: u32) -> Result<u8, Error> {
         Ok(0)
     }
 }
@@ -159,19 +159,19 @@ impl std::fmt::Debug for ClusterData {
 }
 
 impl GeoJSONData for ClusterData {
-    fn get_tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures> {
+    fn tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures> {
         Arc::new(self.clusters.tile(id.z, id.x, id.y))
     }
 
-    fn get_children(&self, cluster_id: u32) -> Result<Features, Error> {
+    fn children(&self, cluster_id: u32) -> Result<Features, Error> {
         self.clusters.children(cluster_id).map_err(|e| Error::not_found(e.to_string()))
     }
 
-    fn get_leaves(&self, cluster_id: u32, limit: u32, offset: u32) -> Result<Features, Error> {
+    fn leaves(&self, cluster_id: u32, limit: u32, offset: u32) -> Result<Features, Error> {
         self.clusters.leaves(cluster_id, limit as usize, offset as usize).map_err(|e| Error::not_found(e.to_string()))
     }
 
-    fn get_cluster_expansion_zoom(&self, cluster_id: u32) -> Result<u8, Error> {
+    fn cluster_expansion_zoom(&self, cluster_id: u32) -> Result<u8, Error> {
         self.clusters.expansion_zoom(cluster_id).map_err(|e| Error::not_found(e.to_string()))
     }
 }
@@ -253,9 +253,9 @@ pub type Features = Vec<Feature<f64>>;
 pub trait GeoJSONData: Send + Sync {
     /// The features of tile `id`, made on the calling thread. The data may
     /// keep them, and hand them out again.
-    fn get_tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures>;
+    fn tile(&self, id: &CanonicalTileID) -> Arc<TileFeatures>;
 
-    /// Whether [`get_tile`](Self::get_tile) cuts the tile from the features
+    /// Whether [`tile`](Self::tile) cuts the tile from the features
     /// as it is asked, work worth taking off the caller's thread, rather
     /// than reading it from an index made with the data, as clusters do.
     fn cuts_on_demand(&self) -> bool {
@@ -265,9 +265,9 @@ pub trait GeoJSONData: Send + Sync {
     // Data that isn't clustered has no clusters, and
     // gives empty results. A cluster ID the data doesn't have fails with
     // `ErrorKind::NotFound`.
-    fn get_children(&self, cluster_id: u32) -> Result<Features, Error>;
-    fn get_leaves(&self, cluster_id: u32, limit: u32, offset: u32) -> Result<Features, Error>;
-    fn get_cluster_expansion_zoom(&self, cluster_id: u32) -> Result<u8, Error>;
+    fn children(&self, cluster_id: u32) -> Result<Features, Error>;
+    fn leaves(&self, cluster_id: u32, limit: u32, offset: u32) -> Result<Features, Error>;
+    fn cluster_expansion_zoom(&self, cluster_id: u32) -> Result<u8, Error>;
 }
 
 /// Prepares GeoJSON for tiling. GeoJSON whose geometry `geo_types` can't
@@ -389,7 +389,7 @@ impl DataOrigin for GeoJsonOrigin {
                 update.clear_tiles();
             } else if data.is_some() {
                 update.clear_cache();
-                let max_z = source.options.get_zoom_range().max;
+                let max_z = source.options.zoom_range().max;
                 let relayout = update.needs_relayout();
                 update.update_tiles(|id| id.canonical.z <= max_z, |(), cx| self.load(cx, relayout));
             }
@@ -397,7 +397,7 @@ impl DataOrigin for GeoJsonOrigin {
         data?;
         Some(Cover {
             tile_size: constants::TILE_SIZE_I,
-            zoom_range: source.options.get_zoom_range(),
+            zoom_range: source.options.zoom_range(),
             bounds: None,
             round_zoom: false,
             overscale: true,
@@ -425,13 +425,13 @@ fn request_tile(
     cuts: Option<&TaskGroup>,
 ) -> Option<TileData> {
     let Some(cuts) = cuts.filter(|_| data.cuts_on_demand()) else {
-        return Some(TileData::Features(data.get_tile(&id)));
+        return Some(TileData::Features(data.tile(&id)));
     };
     let slot: Arc<Mutex<Answered>> = Arc::default();
     let task_slot = Arc::clone(&slot);
     let data_for_task = Arc::clone(data);
     cuts.spawn(move || {
-        let data = TileData::Features(data_for_task.get_tile(&id));
+        let data = TileData::Features(data_for_task.tile(&id));
         let mut slot = task_slot.lock();
         if matches!(*slot, Answered::Later) {
             drop(slot);
@@ -468,7 +468,7 @@ fn query_feature_extension(
     if extension != "supercluster" {
         return Ok(FeatureExtensionValue::default());
     }
-    let Some(cluster_id) = get_uint_property(&feature.properties, "cluster_id") else {
+    let Some(cluster_id) = uint_property(&feature.properties, "cluster_id") else {
         return Ok(FeatureExtensionValue::default());
     };
     let Some(json_data) = geojson_data(source) else {
@@ -479,7 +479,7 @@ fn query_feature_extension(
 }
 
 /// The property `name`, if it is an unsigned integer.
-fn get_uint_property(properties: &PropertyMap, name: &str) -> Option<u64> {
+fn uint_property(properties: &PropertyMap, name: &str) -> Option<u64> {
     match properties.get(name) {
         Some(Value::Uint(value)) => Some(*value),
         _ => None,
@@ -495,19 +495,17 @@ fn supercluster_extension(
     args: Option<&PropertyMap>,
 ) -> Option<Result<FeatureExtensionValue, Error>> {
     Some(match extension_field {
-        "children" => cluster_data.get_children(cluster_id).map(FeatureExtensionValue::FeatureCollection),
+        "children" => cluster_data.children(cluster_id).map(FeatureExtensionValue::FeatureCollection),
         "leaves" => {
             // Offset cannot be set without limit.
-            let (limit, offset) = match args.and_then(|args| Some((get_uint_property(args, "limit")?, args))) {
-                Some((limit, args)) => {
-                    (limit as u32, get_uint_property(args, "offset").map_or(0, |offset| offset as u32))
-                }
+            let (limit, offset) = match args.and_then(|args| Some((uint_property(args, "limit")?, args))) {
+                Some((limit, args)) => (limit as u32, uint_property(args, "offset").map_or(0, |offset| offset as u32)),
                 None => (10, 0),
             };
-            cluster_data.get_leaves(cluster_id, limit, offset).map(FeatureExtensionValue::FeatureCollection)
+            cluster_data.leaves(cluster_id, limit, offset).map(FeatureExtensionValue::FeatureCollection)
         }
         "expansion-zoom" => cluster_data
-            .get_cluster_expansion_zoom(cluster_id)
+            .cluster_expansion_zoom(cluster_id)
             .map(|zoom| FeatureExtensionValue::Value(Value::Uint(u64::from(zoom)))),
         _ => return None,
     })

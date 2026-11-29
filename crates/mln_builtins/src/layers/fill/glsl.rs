@@ -607,7 +607,7 @@ void main() {
     fragment: FILL_OUTLINE_PATTERN.fragment,
 };
 
-/// Port-only: the outlines of the instanced outlines as quads without vertex
+/// The outlines of the instanced outlines as quads without vertex
 /// inputs. A vertex reads its segment's ends and paint values from storage
 /// buffers, by its index.
 pub(crate) const FILL_OUTLINE_PULLED: GlslSource = GlslSource {

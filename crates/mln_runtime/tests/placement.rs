@@ -29,7 +29,8 @@ fn the_runtime_repaints_a_map_whose_symbols_wait_for_a_placement() {
     let map = map(&runtime);
     wait(map.set_style_json(STYLE));
     let marker = PremultipliedImage::from_vec(Size::new(16, 16), vec![255; 16 * 16 * 4]);
-    let marker = mln_style::image::Impl::new("marker".to_owned(), marker, 1.0, false, vec![], vec![], None, None, None);
+    let marker =
+        mln_style::image::StyleImage::new("marker".to_owned(), marker, 1.0, false, vec![], vec![], None, None, None);
     wait(map.set_style_image(marker.unwrap()));
     let target = RenderTarget::Offscreen { size: Size::new(64, 64), device: None };
     let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();

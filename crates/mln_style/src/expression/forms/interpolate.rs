@@ -2,16 +2,16 @@ use crate::color::{Color, ColorSpace};
 use crate::conversion::Convertible;
 use crate::expression::interpolator::{CubicBezierInterpolator, ExponentialInterpolator, Interpolator};
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::stops::{Stops, get_covering_stops};
+use crate::expression::stops::{Stops, covering_stops};
 use crate::expression::type_::{self, Type};
 use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 use crate::padding::Padding;
 use crate::range::Range;
 use crate::types::VariableAnchorOffsetCollection;
 
-/// The `T` of `InterpolateImpl<T>`.
+/// The type of an interpolation's outputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
 enum InterpolateOutput {
     Number,
@@ -51,7 +51,7 @@ fn interpolate_float(a: f32, b: f32, t: f64) -> f32 {
     (f64::from(a) * (1.0 - t) + f64::from(b) * t) as f32
 }
 
-/// The generic `Interpolator<double>`.
+/// Linear interpolation from `a` to `b`.
 fn interpolate_double(a: f64, b: f64, t: f64) -> f64 {
     a * (1.0 - t) + b * t
 }
@@ -75,17 +75,17 @@ enum Located<'a> {
 }
 
 impl Interpolate {
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
     #[must_use]
-    pub(crate) fn get_input(&self) -> &Expr {
+    pub(crate) fn input(&self) -> &Expr {
         &self.input
     }
 
     #[must_use]
-    pub fn get_stop_count(&self) -> usize {
+    pub fn stop_count(&self) -> usize {
         self.stops.len()
     }
 
@@ -98,8 +98,8 @@ impl Interpolate {
     /// Return the smallest range of stops that covers the interval
     /// [lower, upper].
     #[must_use]
-    pub fn get_covering_stops(&self, lower: f64, upper: f64) -> Range<f32> {
-        get_covering_stops(&self.stops, lower, upper)
+    pub fn covering_stops(&self, lower: f64, upper: f64) -> Range<f64> {
+        covering_stops(&self.stops, lower, upper)
     }
 
     #[must_use]
@@ -107,7 +107,7 @@ impl Interpolate {
         self.interpolator.interpolation_factor(input_levels, input_value)
     }
 
-    pub(crate) fn get_operator(&self) -> &'static str {
+    pub(crate) fn operator(&self) -> &'static str {
         match self.color_space {
             ColorSpace::Lab => "interpolate-lab",
             ColorSpace::Hcl => "interpolate-hcl",
@@ -124,7 +124,7 @@ impl Interpolate {
 
     /// The stop outputs the input selects, and how far it is between them.
     fn locate(&self, params: &EvaluationContext<'_>) -> EvalResult<Located<'_>> {
-        let x = self.input.eval_num(params)? as f32;
+        let x = self.input.eval_num(params)?;
         if x.is_nan() {
             return Err(EvaluationError::new("Input is not a number."));
         }
@@ -133,14 +133,14 @@ impl Interpolate {
             return Err(EvaluationError::new("No stops in exponential curve."));
         }
 
-        let it = self.stops.upper_bound(f64::from(x));
+        let it = self.stops.upper_bound(x);
         if it == self.stops.len() {
             return Ok(Located::At(self.stops.output(self.stops.len() - 1)));
         }
         if it == 0 {
             return Ok(Located::At(self.stops.output(0)));
         }
-        let t = self.interpolation_factor(Range::new(self.stops.key(it - 1), self.stops.key(it)), f64::from(x));
+        let t = self.interpolation_factor(Range::new(self.stops.key(it - 1), self.stops.key(it)), x);
         let (lower, upper) = (self.stops.output(it - 1), self.stops.output(it));
         Ok(if t == 0.0 {
             Located::At(lower)
@@ -210,17 +210,14 @@ impl Interpolate {
                 Value::ProjectionDefinition(crate::interpolate::interpolate(a, b, t))
             }
             (Value::VariableAnchorOffsetCollection(a), Value::VariableAnchorOffsetCollection(b)) => {
-                // Interpolator<VariableAnchorOffsetCollection> only has a
-                // float overload. It throws std::runtime_error on mismatched
-                // collections, which propagates out of evaluate() in C++.
-                // Here it is an evaluation error.
-                match VariableAnchorOffsetCollection::interpolate(a, b, t as f32) {
+                // The offsets are f32. Collections whose anchors differ fail
+                // to evaluate.
+                match VariableAnchorOffsetCollection::interpolate(a, b, t) {
                     Ok(v) => Value::VariableAnchorOffsetCollection(v),
                     Err(e) => return Err(EvaluationError::new(e)),
                 }
             }
             (Value::Array(a), Value::Array(b)) => {
-                // Interpolator<std::vector<Value>>
                 debug_assert_eq!(a.len(), b.len());
                 if a.is_empty() {
                     return Ok(Value::Array(Vec::new()));
@@ -239,42 +236,41 @@ impl Interpolate {
         })
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String(self.get_operator().to_owned())];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
 
         match &self.interpolator {
             Interpolator::Exponential(exponential) => {
                 if exponential.base == 1.0 {
-                    serialized.push(MbglValue::Array(vec![MbglValue::String("linear".to_owned())]));
+                    serialized.push(FeatureValue::Array(vec![FeatureValue::String("linear".to_owned())]));
                 } else {
-                    serialized.push(MbglValue::Array(vec![
-                        MbglValue::String("exponential".to_owned()),
-                        MbglValue::Double(exponential.base),
+                    serialized.push(FeatureValue::Array(vec![
+                        FeatureValue::String("exponential".to_owned()),
+                        FeatureValue::Double(exponential.base),
                     ]));
                 }
             }
             Interpolator::CubicBezier(cubic_bezier) => {
-                // `ub.getP1()`, `ub.getP2()` in C++ (see `control_points`).
                 let [x1, y1, x2, y2] = cubic_bezier.control_points();
-                serialized.push(MbglValue::Array(vec![
-                    MbglValue::String("cubic-bezier".to_owned()),
-                    MbglValue::Double(x1),
-                    MbglValue::Double(y1),
-                    MbglValue::Double(x2),
-                    MbglValue::Double(y2),
+                serialized.push(FeatureValue::Array(vec![
+                    FeatureValue::String("cubic-bezier".to_owned()),
+                    FeatureValue::Double(x1),
+                    FeatureValue::Double(y1),
+                    FeatureValue::Double(x2),
+                    FeatureValue::Double(y2),
                 ]));
             }
         }
         serialized.push(self.input.serialize());
         for (k, v) in self.stops.iter() {
-            serialized.push(MbglValue::Double(k));
+            serialized.push(FeatureValue::Double(k));
             serialized.push(v.serialize());
         }
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 }
 
-/// The label of an interpolate/step stop (`toValue` of a JSON number).
+/// The label of an interpolate/step stop: a number.
 pub(crate) fn parse_stop_label(value: &Convertible<'_>) -> Option<f64> {
     value.to_double()
 }
@@ -361,7 +357,7 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
     let mut output_type: Option<Type> = None;
     if color_space != ColorSpace::Rgb {
         output_type = Some(Type::Color);
-    } else if let Some(expected) = ctx.get_expected()
+    } else if let Some(expected) = ctx.expected()
         && expected != Type::Value
     {
         output_type = Some(expected);
@@ -392,7 +388,7 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
 
         let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
         if output_type.is_none() {
-            output_type = Some(output.get_type());
+            output_type = Some(output.type_());
         }
 
         stops.emplace(label, output);
@@ -434,6 +430,6 @@ pub(crate) fn create_interpolate(
             return None;
         }
     };
-    assert_eq!(input.get_type(), Type::Number);
+    assert_eq!(input.type_(), Type::Number);
     Some(Expr::new(Node::Interpolate(Box::new(Interpolate { type_, interpolator, color_space, input, stops, output }))))
 }

@@ -1,4 +1,4 @@
-//! Port-only: evaluates layer filters once per group of features they can't
+//! Evaluates layer filters once per group of features they can't
 //! tell apart, or once per feature for all the layers that compare the same
 //! value, rather than once per feature for each layer.
 
@@ -42,7 +42,7 @@ impl Key {
 /// `FilterGroups` serves only evaluations whose inputs outlive it.
 #[derive(Clone, Copy, PartialEq)]
 struct Inputs {
-    zoom: Option<f32>,
+    zoom: Option<f64>,
     canonical: Option<(u8, u32, u32)>,
     global_state: Option<usize>,
     font_faces: Option<usize>,

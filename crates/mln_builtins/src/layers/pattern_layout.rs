@@ -58,7 +58,7 @@ pub(crate) trait PatternLayoutSpec: Send + Sized + 'static {
     fn sort_key(
         layout: &Self::Layout,
         feature: &dyn GeometryTileFeature,
-        zoom: f32,
+        zoom: f64,
         canonical: &CanonicalTileID,
     ) -> f32;
     /// The sort key when it is the same for every feature.
@@ -154,7 +154,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                             // An empty pattern name means no pattern, so it is not an
                             // image dependency.
                             for pattern in [&min, &mid, &max] {
-                                if !pattern.to.empty() {
+                                if !pattern.to.is_empty() {
                                     cx.need_image(pattern.to.id(), ImageType::Pattern);
                                 }
                             }
@@ -249,7 +249,7 @@ impl PatternLayoutSpec for FillLayoutSpec {
     fn sort_key(
         layout: &Self::Layout,
         feature: &dyn GeometryTileFeature,
-        zoom: f32,
+        zoom: f64,
         canonical: &CanonicalTileID,
     ) -> f32 {
         layout.fill_sort_key.evaluate(
@@ -303,7 +303,7 @@ impl PatternLayoutSpec for LineLayoutSpec {
     fn sort_key(
         layout: &Self::Layout,
         feature: &dyn GeometryTileFeature,
-        zoom: f32,
+        zoom: f64,
         canonical: &CanonicalTileID,
     ) -> f32 {
         layout.line_sort_key.evaluate(

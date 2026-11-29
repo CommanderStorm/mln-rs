@@ -11,7 +11,7 @@ use mln_style::diff::{ItemChanges, LayerChange, LayerChanges, StyleDiff, sources
 use mln_style::error::Error;
 use mln_style::expression::{Dependency, GlobalStateMap};
 use mln_style::hash::{HashMap, HashSet};
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::layer::{ErasedLayerStyle, SourceKind};
 use mln_style::property::evaluation::ZoomHistory;
 use mln_style::time::Instant;
@@ -274,7 +274,7 @@ impl RenderOrchestrator {
         let mut clock = self.advance_clock(update_parameters);
         let style = &update_parameters.style;
 
-        self.tile_store.glyphs().set_url(style.get_glyph_url());
+        self.tile_store.glyphs().set_url(style.glyph_url());
         self.tile_store.glyphs().set_font_faces(update_parameters.font_faces.clone());
         self.tile_store.set_file_source(update_parameters.file_source.clone());
 
@@ -293,19 +293,19 @@ impl RenderOrchestrator {
         // before the diff, which holds previous sources too, so that it
         // drops after the diff. The previous version itself drops here, on
         // the render thread, with its layers and images.
-        let previous_sources = self.style.as_ref().map(|previous| previous.get_sources());
-        let sources_changed = previous_sources.is_none_or(|previous| !Arc::ptr_eq(previous, style.get_sources()));
+        let previous_sources = self.style.as_ref().map(|previous| previous.sources());
+        let sources_changed = previous_sources.is_none_or(|previous| !Arc::ptr_eq(previous, style.sources()));
         let _previous_sources = previous_sources
             .filter(|_| sources_changed)
             .map(|previous| DropOnWorkers::new(Arc::clone(previous), self.thread_pool.clone()));
         let StyleDiff { layers: layer_changes, sources: source_diff, images: image_diff } =
             StyleDiff::between(self.style.as_deref(), style);
         if sources_changed {
-            self.sources_by_id = sources_by_id(style.get_sources());
+            self.sources_by_id = sources_by_id(style.sources());
         }
         let style_changed = self.style.as_ref().is_none_or(|previous| !Arc::ptr_eq(previous, style));
         self.style = Some(Arc::clone(style));
-        let layers = Arc::clone(style.get_layer_list());
+        let layers = Arc::clone(style.layer_list());
 
         self.apply_image_diff(&image_diff, update_parameters.sprite_loaded);
         // The drapes' keys don't tell what the style's images draw.
@@ -344,8 +344,8 @@ impl RenderOrchestrator {
         // The terrain's cover is made of its DEM's, which the DEM's origin
         // makes of its source as the style has it now.
         let style = &update_parameters.style;
-        if let Some(terrain) = style.get_terrain()
-            && let Some(style_source) = style.get_source(&terrain.source)
+        if let Some(terrain) = style.terrain()
+            && let Some(style_source) = style.source(&terrain.source)
             && let Some(source) = self.render_sources.get_mut(&terrain.source)
         {
             source.update_origin(&mut self.tile_store, style_source, update_parameters);
@@ -509,10 +509,10 @@ impl RenderOrchestrator {
             self.zoom_history.first = true;
         }
 
-        let zoom_changed = self.zoom_history.update(update_parameters.view.zoom() as f32, update_parameters.time_point);
+        let zoom_changed = self.zoom_history.update(update_parameters.view.zoom(), update_parameters.time_point);
 
         let style = &update_parameters.style;
-        let transition_options = if continuous { style.get_transition_options() } else { TransitionOptions::default() };
+        let transition_options = if continuous { style.transition_options() } else { TransitionOptions::default() };
 
         let transition_duration = transition_options.duration.unwrap_or(if continuous {
             DEFAULT_TRANSITION_DURATION
@@ -520,7 +520,7 @@ impl RenderOrchestrator {
             Duration::ZERO
         });
 
-        let new_global_state = Some(Arc::clone(style.get_global_state()));
+        let new_global_state = Some(Arc::clone(style.global_state()));
         let global_state_changed = !ptr_eq_option(self.global_state.as_ref(), new_global_state.as_ref());
         let mut changed_global_state_keys: Option<Arc<VecSet<String>>> = None;
         let mut global_state_change = None;
@@ -569,10 +569,10 @@ impl RenderOrchestrator {
     /// Transitions and evaluates the light and the sky, keeping the running
     /// transitions of a sky that changes.
     fn update_light_and_sky(&mut self, style: &Style, clock: &FrameClock) {
-        let light_changed = !Arc::ptr_eq(&self.render_light.light, style.get_light());
+        let light_changed = !Arc::ptr_eq(&self.render_light.light, style.light());
 
         if light_changed {
-            self.render_light.light = Arc::clone(style.get_light());
+            self.render_light.light = Arc::clone(style.light());
             self.render_light.transition(&clock.transition);
         } else if let Some(parameters) = &clock.global_state_transition {
             self.render_light.transition(parameters);
@@ -583,7 +583,7 @@ impl RenderOrchestrator {
         }
 
         let mut sky_changed = false;
-        if let Some(sky) = style.get_sky() {
+        if let Some(sky) = style.sky() {
             match &mut self.render_sky {
                 None => {
                     self.render_sky = Some(crate::render::sky::RenderSky::new(Arc::clone(sky)));
@@ -615,7 +615,7 @@ impl RenderOrchestrator {
     /// Adding or removing an image changes the layout of the tiles whose
     /// dependencies name it, and updating one does when its size or SDF
     /// flag changes. An update of the same size patches its atlas bins.
-    fn apply_image_diff(&mut self, image_diff: &ItemChanges<Arc<ImageImpl>>, sprite_loaded: bool) {
+    fn apply_image_diff(&mut self, image_diff: &ItemChanges<Arc<StyleImage>>, sprite_loaded: bool) {
         let images = self.tile_store.images_mut();
         images.begin_update();
         let mut relayout_images: HashSet<String> = HashSet::default();
@@ -681,7 +681,7 @@ impl RenderOrchestrator {
             }
 
             // A layer type without a render layer is skipped.
-            self.layers = layers.iter().filter_map(|layer| by_id.remove(layer.get_id())).collect();
+            self.layers = layers.iter().filter_map(|layer| by_id.remove(layer.id())).collect();
             self.layer_indexes =
                 self.layers.iter().enumerate().map(|(index, layer)| (layer.id().to_owned(), index)).collect();
         }
@@ -817,7 +817,7 @@ impl RenderOrchestrator {
             subdivision_granularity: update_parameters.subdivision_granularity,
             global_state: self.global_state.clone(),
             font_faces: update_parameters.font_faces.clone(),
-            glyph_pbfs: !update_parameters.style.get_glyph_url().is_empty(),
+            glyph_pbfs: !update_parameters.style.glyph_url().is_empty(),
             placement_commits: self.placements.commits(),
             terrain: self.terrain.cover(),
         };
@@ -1135,7 +1135,7 @@ impl RenderOrchestrator {
         order: DrawOrder,
     ) {
         match order {
-            DrawOrder::BottomUp if parameters.pass == RenderPass::Translucent && !self.stacks.is_empty() => {
+            DrawOrder::BottomUp if parameters.pass == RenderPass::TRANSLUCENT && !self.stacks.is_empty() => {
                 let mut starts = self.stacks.starts().enumerate().peekable();
                 for (index, layer) in self.layers.iter_mut().enumerate() {
                     if let Some((stack, _)) = starts.next_if(|&(_, start)| start as usize == index) {
@@ -1197,7 +1197,7 @@ impl RenderOrchestrator {
         let stencil = parameters.begin_own_stencil();
         parameters.depth_range_size = depth_range_size(groups as usize);
         parameters.opaque_pass_cutoff = 0;
-        parameters.pass = RenderPass::Opaque;
+        parameters.pass = RenderPass::OPAQUE;
         if parameters.view.is_globe() {
             parameters.current_layer = groups.wrapping_sub(1);
             for index in shared.writers(target) {
@@ -1209,7 +1209,7 @@ impl RenderOrchestrator {
                 layers[index].render(gpu, parameters, DrawOrder::TopDown, true);
             }
         }
-        parameters.pass = RenderPass::Translucent;
+        parameters.pass = RenderPass::TRANSLUCENT;
         parameters.current_layer = groups.wrapping_sub(1);
         for index in shared.writers(target) {
             layers[index].render(gpu, parameters, DrawOrder::BottomUp, true);
@@ -1449,7 +1449,7 @@ impl RenderOrchestrator {
         let mut rendered_symbols = index.query_rendered(&geometry.to_vec(), shows);
         let mut bucket_query_data = Vec::with_capacity(rendered_symbols.len());
         for bucket_instance_id in rendered_symbols.keys() {
-            bucket_query_data.push(index.query_data(*bucket_instance_id).map_err(Error::native)?);
+            bucket_query_data.push(index.query_data(*bucket_instance_id).map_err(Error::failed)?);
         }
         // Symbols sort only within their bucket, so the buckets go in the
         // order of their tiles for a predictable order of all of them.
@@ -1501,7 +1501,7 @@ impl RenderOrchestrator {
         layers: &crate::query::feature_index::QueryLayers<'_>,
         options: &crate::query::RenderedQueryOptions,
     ) {
-        let context = mln_style::expression::EvaluationContext::with_zoom_feature(self.view.zoom() as f32, None)
+        let context = mln_style::expression::EvaluationContext::with_zoom_feature(self.view.zoom(), None)
             .with_global_state(self.global_state.as_deref());
         let mut hits = Vec::new();
         for (id, layer) in layers {
@@ -1610,13 +1610,13 @@ impl RenderOrchestrator {
         // them: at each 3D layer's place go those of it and the 3D layers
         // above it, nearest first, until the nearest left is of a 3D layer
         // below it.
-        let layers = self.style.as_ref().map(|style| Arc::clone(style.get_layer_list())).unwrap_or_default();
+        let layers = self.style.as_ref().map(|style| Arc::clone(style.layer_list())).unwrap_or_default();
         let is_volume = |id: &str| filtered_layers.get(id).is_some_and(|layer| layer.volume());
         // The 3D layers' features, by their layer's place, nearest first;
         // those as near as each other in their layers' order.
         let mut volumes: Vec<(usize, &str, Found)> = Vec::new();
         for (index, style_layer) in layers.iter().enumerate().rev() {
-            let id = style_layer.get_id();
+            let id = style_layer.id();
             if is_volume(id)
                 && let Some(features) = results_by_layer.remove(id)
             {
@@ -1631,7 +1631,7 @@ impl RenderOrchestrator {
             result.push(found.feature);
         };
         for (index, style_layer) in layers.iter().enumerate().rev() {
-            let id = style_layer.get_id();
+            let id = style_layer.id();
             if !filtered_layers.contains_key(id) {
                 continue;
             }

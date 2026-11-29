@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::color::Color;
 use crate::expression::value::Value;
 use crate::expression::{EvalResult, EvaluationContext, Expr, GlobalStateMap, Node, Output, SharedExpr};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// The value a property takes where no section overrides it.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
@@ -74,9 +74,9 @@ impl FormatSectionOverride {
         }
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String("format-section-override".to_owned())];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String("format-section-override".to_owned())];
         self.each_child(&mut |child| serialized.push(child.serialize()));
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 }

@@ -4,7 +4,7 @@
 // cancel handler (`TransferRequest::set_cancel_handler`) stops an in-flight
 // transfer if it has one.
 //
-// Request headers as in C++: `Range` for data ranges, `If-None-Match` from
+// Request headers: `Range` for data ranges, `If-None-Match` from
 // the prior etag, else `If-Modified-Since` from the prior modification date,
 // user agent `USER_AGENT`, redirects followed. A tile or image
 // request also sends an `Accept` naming what it decodes as (`accept_header`),
@@ -539,7 +539,7 @@ mod tests {
             0,
             scheme,
             format,
-            crate::storage::LoadingMethod::All,
+            crate::storage::LoadingMethod::ALL,
         )
     }
 

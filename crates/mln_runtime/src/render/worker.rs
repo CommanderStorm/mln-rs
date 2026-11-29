@@ -1093,7 +1093,7 @@ impl Worker {
         let projection = gfx.target.renderer().and_then(Renderer::frame_projection);
         // The previous render's sources may hold the last references to
         // replaced data, which the renderer's workers free instead.
-        let sources = update.parameters.style.get_sources();
+        let sources = update.parameters.style.sources();
         if let Some(previous) = self.sources.replace(Arc::clone(sources))
             && !Arc::ptr_eq(&previous, sources)
             && let Some(renderer) = gfx.target.renderer()
@@ -1472,7 +1472,7 @@ impl Worker {
     /// half-changed, and ends the attach and the demands on their way. A
     /// detach or release still ends the session.
     fn fail_after_panic(&mut self, message: &str, outbox: &mut Outbox) {
-        let error = Error::native(format!("the render session stopped after a panic in the library: {message}"));
+        let error = Error::failed(format!("the render session stopped after a panic in the library: {message}"));
         log::error!(target: log_target::CRASH, "{}", error.message);
         let attach = {
             let mut state = self.shared.state.lock();
@@ -1645,7 +1645,7 @@ impl Worker {
         let children = data
             .as_ref()
             .filter(|_| cluster_id & ZOOM_BITS != 0)
-            .and_then(|data| data.get_children(cluster_id).ok())
+            .and_then(|data| data.children(cluster_id).ok())
             .filter(|children| !children.is_empty());
         match (data, children) {
             (Some(data), Some(children)) => read(&*data, children),
@@ -1785,7 +1785,7 @@ mod tests {
             still_image_request_id: 7,
             update_id: 0,
             stats: Arc::default(),
-            error: failed.then(|| Box::new(Error::native("the device was reset"))),
+            error: failed.then(|| Box::new(Error::failed("the device was reset"))),
         }];
         disown_still(&mut events, outcome);
         let [RendererEvent::RenderFrameFinished { still_image_request_id, .. }] = events else { unreachable!() };

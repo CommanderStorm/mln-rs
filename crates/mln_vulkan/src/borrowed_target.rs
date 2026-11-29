@@ -164,19 +164,19 @@ impl Waiting {
 /// timeline semaphore, which the caller destroys. The handle stays the
 /// host's.
 ///
-/// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when Vulkan can't
+/// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when Vulkan can't
 /// import it.
 #[cfg(windows)]
 fn import_fence(device: &Device, handle: u64) -> Result<vk::Semaphore, Error> {
     let loader =
-        device.shared.semaphore_win32().ok_or_else(|| Error::native("the Vulkan device imports no D3D12 fences"))?;
+        device.shared.semaphore_win32().ok_or_else(|| Error::failed("the Vulkan device imports no D3D12 fences"))?;
     let vk_device = device.shared.device();
     let mut type_info = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
     let info = vk::SemaphoreCreateInfo::default().push_next(&mut type_info);
     // SAFETY: the create info is valid for the device, which has timelines
     // when it imports D3D12 fences.
     let semaphore = unsafe { vk_device.create_semaphore(&info, None) }
-        .map_err(|e| Error::native(format!("Failed to create a timeline semaphore: {e}")))?;
+        .map_err(|e| Error::failed(format!("Failed to create a timeline semaphore: {e}")))?;
     let import = vk::ImportSemaphoreWin32HandleInfoKHR::default()
         .semaphore(semaphore)
         .handle_type(vk::ExternalSemaphoreHandleTypeFlags::D3D12_FENCE)
@@ -188,7 +188,7 @@ fn import_fence(device: &Device, handle: u64) -> Result<vk::Semaphore, Error> {
         Err(error) => {
             // SAFETY: nothing uses the semaphore.
             unsafe { vk_device.destroy_semaphore(semaphore, None) };
-            Err(Error::native(format!("Failed to import the host's D3D12 fence: {error}")))
+            Err(Error::failed(format!("Failed to import the host's D3D12 fence: {error}")))
         }
     }
 }
@@ -235,7 +235,7 @@ impl VulkanRing {
                     let info = vk::SemaphoreCreateInfo::default().push_next(&mut type_info).push_next(&mut export_info);
                     self.timeline = vk_device
                         .create_semaphore(&info, None)
-                        .map_err(|e| Error::native(format!("Failed to create a shareable timeline: {e}")))?;
+                        .map_err(|e| Error::failed(format!("Failed to create a shareable timeline: {e}")))?;
                     let loader = self
                         .device
                         .shared
@@ -246,7 +246,7 @@ impl VulkanRing {
                         .handle_type(vk::ExternalSemaphoreHandleTypeFlags::D3D12_FENCE);
                     let handle = loader
                         .get_semaphore_win32_handle(&get)
-                        .map_err(|e| Error::native(format!("Failed to share the timeline as a D3D12 fence: {e}")))?;
+                        .map_err(|e| Error::failed(format!("Failed to share the timeline as a D3D12 fence: {e}")))?;
                     // The export makes an NT handle, which is the target's.
                     self.shared_fence = Some(OwnedHandle::from_raw_handle(handle as _));
                 }
@@ -257,7 +257,7 @@ impl VulkanRing {
                     let info = vk::SemaphoreCreateInfo::default().push_next(&mut type_info);
                     self.timeline = vk_device
                         .create_semaphore(&info, None)
-                        .map_err(|e| Error::native(format!("Failed to create a timeline semaphore: {e}")))?;
+                        .map_err(|e| Error::failed(format!("Failed to create a timeline semaphore: {e}")))?;
                 }
                 SyncKind::SyncFd => {
                     let mut export_info = vk::ExportSemaphoreCreateInfo::default()
@@ -265,7 +265,7 @@ impl VulkanRing {
                     let info = vk::SemaphoreCreateInfo::default().push_next(&mut export_info);
                     self.export_semaphore = vk_device
                         .create_semaphore(&info, None)
-                        .map_err(|e| Error::native(format!("Failed to create an exportable semaphore: {e}")))?;
+                        .map_err(|e| Error::failed(format!("Failed to create an exportable semaphore: {e}")))?;
                 }
                 _ => {}
             }
@@ -282,11 +282,11 @@ impl VulkanRing {
             .device
             .shared
             .semaphore_fd()
-            .ok_or_else(|| Error::native("the Vulkan device imports no sync files"))?;
+            .ok_or_else(|| Error::failed("the Vulkan device imports no sync files"))?;
         let device = self.device.shared.device();
         // SAFETY: the create info is valid for the device.
         let semaphore = unsafe { device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
-            .map_err(|e| Error::native(format!("Failed to create a semaphore: {e}")))?;
+            .map_err(|e| Error::failed(format!("Failed to create a semaphore: {e}")))?;
         let raw = fd.into_raw_fd();
         let info = vk::ImportSemaphoreFdInfoKHR::default()
             .semaphore(semaphore)
@@ -304,7 +304,7 @@ impl VulkanRing {
                     drop(OwnedFd::from_raw_fd(raw));
                     device.destroy_semaphore(semaphore, None);
                 }
-                Err(Error::native(format!("Failed to import the host's sync file: {error}")))
+                Err(Error::failed(format!("Failed to import the host's sync file: {error}")))
             }
         }
     }
@@ -373,7 +373,7 @@ impl RingBackend for VulkanRing {
     /// Fails as [`BorrowedImages::check`] does, with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a producer kind
     /// that isn't one of [`Device::sync_kinds`](crate::Device::sync_kinds)'s,
-    /// and with [`ErrorKind::Native`](mln_gfx::ErrorKind) when a Vulkan
+    /// and with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a Vulkan
     /// call fails.
     fn new(backend: &mut RendererBackend, images: &BorrowedImages, producer: SyncKind) -> Result<Self, Error> {
         let device = backend.device().clone();
@@ -445,7 +445,7 @@ impl RingBackend for VulkanRing {
         })
     }
 
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when the target
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the target
     /// can't wait for `consumer`, such as for a sync file Vulkan can't
     /// import, and with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for
     /// another kind than [`Device::sync_kinds`](crate::Device::sync_kinds)'s
@@ -462,7 +462,7 @@ impl RingBackend for VulkanRing {
                 // The host's reads went to the queue before the next frame,
                 // which waits for them before it clears the image.
                 gpu.wait_for_queue()
-                    .map_err(|error| Error::native(format!("Waiting for the host's reads failed: {error}")))?;
+                    .map_err(|error| Error::failed(format!("Waiting for the host's reads failed: {error}")))?;
                 return Ok(None);
             }
             SyncKind::VulkanTimelineSemaphore => {

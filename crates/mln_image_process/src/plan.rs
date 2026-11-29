@@ -51,7 +51,7 @@ impl Pass {
 }
 
 /// `value` at `zoom`, or `default` where it is undefined.
-fn at<T: Clone + ValueConverter>(value: &PropertyValue<T>, zoom: f32, default: T) -> T {
+fn at<T: Clone + ValueConverter>(value: &PropertyValue<T>, zoom: f64, default: T) -> T {
     match value {
         PropertyValue::Undefined => default,
         PropertyValue::Constant(value) => value.clone(),
@@ -62,7 +62,7 @@ fn at<T: Clone + ValueConverter>(value: &PropertyValue<T>, zoom: f32, default: T
 /// The passes that apply `operations` at `zoom` to a texture of `frame`'s
 /// size, whose logical pixels are `logical`, the last drawing at `frame`'s
 /// size. Scratch passes draw at logical pixels at most.
-pub(crate) fn plan(operations: &[Operation], zoom: f32, frame: Size, logical: Size) -> Vec<Pass> {
+pub(crate) fn plan(operations: &[Operation], zoom: f64, frame: Size, logical: Size) -> Vec<Pass> {
     let mut passes: Vec<Pass> = Vec::new();
     let has_room = |pass: &Pass| pass.ops() < MAX_OPS;
     for operation in operations {

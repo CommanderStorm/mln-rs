@@ -31,10 +31,9 @@ set -euo pipefail
 declare -A allowed=(
     # 27 of 65536 on RADV, 32 on lavapipe and 30 on llvmpipe.
     [terrain/default]=0.0007
-    # mln-rs draws fill outlines 2 px wide, as MapLibre Native does, where GL
-    # JS draws them 1 px wide, which spreads a translucent fill's edge about
-    # 0.2 px; the rest is the drapes' sampling. 150 of 262144 on RADV (149 on
-    # Vulkan); on Mesa 26.0.8, which CI runs, 365 (WebGPU, which draws 1 px
+    # mln-rs draws fill outlines 2 px wide, where GL JS draws them 1 px wide,
+    # which spreads a translucent fill's edge about 0.2 px; the rest is the
+    # drapes' sampling. 150 of 262144 on RADV (149 on Vulkan); on Mesa 26.0.8, which CI runs, 365 (WebGPU, which draws 1 px
     # outlines on a CPU rasterizer), 420 (Vulkan) and 389 (OpenGL); on Mesa
     # 26.2.5, 139, 173 and 155.
     [terrain/skirts-auto]=0.0017
@@ -43,10 +42,9 @@ declare -A allowed=(
     # `GALLIVM_PERF=no_lod_ellipse`), 355 (WebGPU), 418 (Vulkan) and 386
     # (OpenGL, llvmpipe). With the skirts: 14581 (RADV), 14674 (lavapipe).
     [terrain/skirts-none]=0.0017
-    # The fill outlines, 2 px wide in mln-rs, as in MapLibre Native, where GL
-    # JS draws them 1 px wide: 26 of 65536 on RADV and on Mesa 26.0.8 and
-    # 26.2.5; 3 with WebGPU on lavapipe, which draws 1 px outlines on a CPU
-    # rasterizer.
+    # The fill outlines, 2 px wide in mln-rs, where GL JS draws them 1 px
+    # wide: 26 of 65536 on RADV and on Mesa 26.0.8 and 26.2.5; 3 with WebGPU
+    # on lavapipe, which draws 1 px outlines on a CPU rasterizer.
     [terrain/fill-outline]=0.0005
     # The moiré's texels move: 289 of 65536 (0.44%) on RADV (291 on OpenGL),
     # 1113 (lavapipe) and 1104 (llvmpipe) (1.7%).

@@ -143,7 +143,7 @@ impl SymbolLayerPaintPropertyOverrides {
                     }
 
                     if let Some(literal) = e.literal_value()
-                        && e.get_type() == Type::Formatted
+                        && e.type_() == Type::Formatted
                     {
                         let formatted_value = from_expression_value::<Formatted>(literal);
                         if let Some(formatted_value) = formatted_value
@@ -152,7 +152,7 @@ impl SymbolLayerPaintPropertyOverrides {
                             *found = true;
                         }
                     } else if let Some(format_expr) = e.as_format() {
-                        for section in format_expr.get_sections() {
+                        for section in format_expr.sections() {
                             if expression_section_has_override(section) {
                                 *found = true;
                                 break;
@@ -167,7 +167,7 @@ impl SymbolLayerPaintPropertyOverrides {
 
                 let mut expression_has_overrides = false;
                 check_expression(
-                    property.get_expression(),
+                    property.expression(),
                     &mut expression_has_overrides,
                     &check_literal,
                     expression_section_has_override,
@@ -197,7 +197,7 @@ impl SymbolLayerPaintPropertyOverrides {
         let property = evaluated.text_color.clone();
         if !property.is_constant() {
             let has_format_section_override =
-                property.expression().is_some_and(|e| e.get_expression().as_format_section_override().is_some());
+                property.expression().is_some_and(|e| e.expression().as_format_section_override().is_some());
             if has_format_section_override {
                 updated.text_color = property;
             }
@@ -213,7 +213,7 @@ pub(crate) fn format_section_override(default_value: Evaluated<crate::color::Col
         Evaluated::CrossFaded(faded) => OverrideDefault::Constant(faded.to),
         Evaluated::PerFeature { expression, .. } => OverrideDefault::Expression {
             expression: Arc::clone(expression.shared_expression()),
-            captured_global_state: expression.get_captured_global_state().cloned(),
+            captured_global_state: expression.captured_global_state().cloned(),
         },
     };
     FormatSectionOverride::new_expr(default_value, property_name)
@@ -232,9 +232,9 @@ pub fn set_overrides(
     // Wrapping a folded constant would drop the GlobalState dependency from
     // the wrapper and exempt the bucket from relayout tracking.
     if value.is_constant() {
-        let unevaluated_value = unevaluated.text_color.get_value();
+        let unevaluated_value = unevaluated.text_color.value();
         if let Some(expression) = unevaluated_value.as_expression()
-            && unevaluated_value.get_dependencies().intersects(Dependency::GLOBAL_STATE)
+            && unevaluated_value.dependencies().intersects(Dependency::GLOBAL_STATE)
         {
             let mut retained = expression.clone();
             retained.capture_global_state(global_state.clone());

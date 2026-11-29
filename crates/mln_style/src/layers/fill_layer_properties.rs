@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The layout properties of a fill layer.
-    #[expect(non_snake_case, reason = "named for the C++ `FillLayoutProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod FillLayoutProperties: layout {
         fill_sort_key: data_driven f32 = 0.0_f32,
     }
@@ -15,7 +15,7 @@ crate::properties!(
 
 crate::properties!(
     /// The paint properties of a fill layer.
-    #[expect(non_snake_case, reason = "named for the C++ `FillPaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod FillPaintProperties: paint {
         fill_antialias: constant bool = true,
         fill_color: data_driven Color = Color::black(),

@@ -1,4 +1,4 @@
-//! Port-only: values behind an `Arc` that cross once, then by key.
+//! Values behind an `Arc` that cross once, then by key.
 //!
 //! The map side and a worker instance exchange many messages that refer to
 //! the same values: every tile's layout job has its source's style, its

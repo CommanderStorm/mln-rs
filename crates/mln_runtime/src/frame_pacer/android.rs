@@ -356,12 +356,12 @@ pub(crate) mod choreographer {
             // SAFETY: no arguments; this thread has a looper.
             let choreographer = unsafe { AChoreographer_getInstance() };
             if choreographer.is_null() {
-                return Err(Error::native("the calling thread has no AChoreographer"));
+                return Err(Error::failed("the calling thread has no AChoreographer"));
             }
             // SAFETY: flags only.
             let event_fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
             if event_fd < 0 {
-                return Err(Error::native("the frame pacer could not create an eventfd"));
+                return Err(Error::failed("the frame pacer could not create an eventfd"));
             }
             // SAFETY: flags only.
             let timer_fd =
@@ -369,7 +369,7 @@ pub(crate) mod choreographer {
             if timer_fd < 0 {
                 // SAFETY: the eventfd above.
                 unsafe { libc::close(event_fd) };
-                return Err(Error::native("the frame pacer could not create a timerfd"));
+                return Err(Error::failed("the frame pacer could not create a timerfd"));
             }
             let side = Arc::new(LooperSide {
                 looper,
@@ -399,7 +399,7 @@ pub(crate) mod choreographer {
             if added != 1 {
                 side.state.lock().watch_hold = None;
                 // Dropping the source signals a stop that no watch reads.
-                return Err(Error::native("the frame pacer could not watch its eventfd"));
+                return Err(Error::failed("the frame pacer could not watch its eventfd"));
             }
             side.state.lock().timer_hold = Some(Arc::clone(&side));
             // SAFETY: as above.
@@ -409,7 +409,7 @@ pub(crate) mod choreographer {
             if added != 1 {
                 side.state.lock().timer_hold = None;
                 // Dropping the source ends the eventfd's watch.
-                return Err(Error::native("the frame pacer could not watch its timerfd"));
+                return Err(Error::failed("the frame pacer could not watch its timerfd"));
             }
             Ok(source)
         }

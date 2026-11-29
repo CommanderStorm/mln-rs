@@ -24,24 +24,24 @@ fn equality() {
 #[test]
 fn empty() {
     let empty_formatted = Formatted::from_plain("");
-    assert!(empty_formatted.empty());
+    assert!(empty_formatted.is_empty());
 
     let empty_text = text_section("");
     let empty_image = image_section(Image::default());
     let multiple_empty_sections = Formatted::new(vec![empty_text.clone(), empty_text.clone(), empty_text.clone()]);
-    assert!(multiple_empty_sections.empty());
+    assert!(multiple_empty_sections.is_empty());
 
     let multiple_empty_sections_with_image = Formatted::new(vec![empty_text.clone(), empty_image, empty_text.clone()]);
-    assert!(multiple_empty_sections_with_image.empty());
+    assert!(multiple_empty_sections_with_image.is_empty());
 
     let text = text_section("Formatted");
     let image = image_section(Image::new("Image"));
 
     let multiple_sections = Formatted::new(vec![empty_text.clone(), text.clone(), empty_text.clone()]);
-    assert!(!multiple_sections.empty());
+    assert!(!multiple_sections.is_empty());
 
     let multiple_sections_with_image = Formatted::new(vec![empty_text, image, text]);
-    assert!(!multiple_sections_with_image.empty());
+    assert!(!multiple_sections_with_image.is_empty());
 }
 
 // gtest: Formatted.ToString

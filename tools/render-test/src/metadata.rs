@@ -4,7 +4,7 @@ use geometry::Point;
 use mln_style::size::Size;
 
 /// The map's mode. The runner keeps its own copy of the map's enum so that
-/// it does not depend on the map crate; `TestRunnerImpl` implementations
+/// it does not depend on the map crate; `TestMap` implementations
 /// convert.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u32)]
@@ -155,8 +155,8 @@ pub(crate) struct GfxProbe {
     pub(crate) mem_textures: GfxProbeMemory,
 }
 
-/// A test's metrics, by probe kind and name. The maps are `BTreeMap`s to
-/// keep the key order of C++'s `std::map`.
+/// A test's metrics, by probe kind and name. The maps are `BTreeMap`s, so
+/// probes are checked and reported in name order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TestMetrics {
     pub(crate) file_size: BTreeMap<String, FileSizeProbe>,
@@ -180,13 +180,11 @@ impl TestMetrics {
 #[derive(Clone, Debug)]
 pub struct TestMetadata {
     pub(crate) paths: TestPaths,
-    /// The parsed style.json (`mln::JSDocument`; `Null` when it did not parse).
+    /// The parsed style.json (`Null` when it did not parse).
     pub(crate) document: serde_json::Value,
-    /// The style JSON handed to `Style::loadJSON`. C++ re-serializes
-    /// `document`; the port passes the file text, which parses to the same
-    /// values in the same member order (and keeps duplicate members, as
-    /// rapidjson does). Re-serialized from `document` when the runner edits
-    /// it (`source-replace`).
+    /// The style JSON the map loads: the file's text, which parses to
+    /// `document`'s values in the same member order. Re-serialized from
+    /// `document` when the runner edits it (`source-replace`).
     pub(crate) document_json: String,
     pub(crate) render_test: bool,
     pub(crate) outputs_image: bool,
@@ -221,7 +219,7 @@ pub struct TestMetadata {
     pub status: String,
     pub(crate) color: String,
 
-    /// PNG bytes (C++ keeps binary data in `std::string`).
+    /// PNG bytes.
     pub(crate) actual: Vec<u8>,
     pub(crate) actual_json: String,
     /// PNG bytes.
@@ -289,7 +287,7 @@ impl Default for TestMetadata {
 
 impl TestMetadata {
     /// Whether the document has no members. A document that did not parse is
-    /// `Null` here (a zero-member value in rapidjson), and counts as empty.
+    /// `Null`, and counts as empty.
     #[must_use]
     pub(crate) fn document_object_empty(&self) -> bool {
         match &self.document {

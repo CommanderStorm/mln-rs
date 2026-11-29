@@ -1,8 +1,7 @@
 use crate::gfx_types::{DrawModeType, PrimitiveType};
 
-/// A primitive type and its point size or line width. The C++ subclasses
-/// (`Points`, `Lines`, `LineStrip`, `Triangles`, `TriangleStrip`) are
-/// constructor functions here.
+/// A primitive type and its point size or line width, made by the
+/// constructor function of its type.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawMode {
     pub type_: DrawModeType,

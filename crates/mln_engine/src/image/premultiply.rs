@@ -62,7 +62,6 @@ mod tests {
         assert_eq!(rgba.size.height, 0);
     }
 
-    // Not in the C++ suite.
     #[test]
     fn unpremultiply_() {
         let image =
@@ -76,8 +75,9 @@ mod tests {
         assert_eq!(&rgba.data[8..12], &[255, 0, 0, 100]);
     }
 
-    // Not in the C++ suite: premultiply/unpremultiply round trip over all
-    // (value, alpha) pairs matches the closed-form C++ integer math.
+    // Premultiplying and unpremultiplying every (value, alpha) pair matches
+    // the rounded integer formulas: (c * a + 127) / 255 and
+    // (255 * c + a / 2) / a.
     #[test]
     fn exhaustive_against_formula() {
         let mut data = Vec::with_capacity(256 * 256 * 4);

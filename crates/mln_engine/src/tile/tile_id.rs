@@ -1,13 +1,7 @@
-// Integer arithmetic follows the C++ types, as `CanonicalTileID`'s does
-// (mln_style::tile_id), and the narrowing casts in the UnwrappedTileID
-// constructor are `as` casts like `static_cast`.
+// Integer arithmetic wraps, as `CanonicalTileID`'s does (mln_style::tile_id),
+// and `UnwrappedTileID::new` narrows with `as` casts.
 //
-// Ordering: the derived `Ord` compares fields in declaration order, which is
-// the `std::tie` order of the C++ `operator<`.
-//
-// Hashing: `std::hash` specializations combine the fields with
-// `util::hash_combine`; the port derives `Hash` (field order differs from the
-// C++ combine order, but no ported code depends on hash values).
+// Ordering: the derived `Ord` compares fields in declaration order.
 
 use std::fmt;
 
@@ -79,7 +73,7 @@ impl From<CanonicalTileID> for OverscaledTileID {
     }
 }
 
-/// `operator<<` and `util::toString`: `z/x/y=>overscaledZ`.
+/// `z/x/y=>overscaled_z`.
 impl fmt::Display for OverscaledTileID {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}=>{}", self.canonical, self.overscaled_z)
@@ -157,7 +151,7 @@ impl UnwrappedTileID {
     }
 }
 
-/// `operator<<` and `util::toString`: `z/x/y+wrap` (or `z/x/y-wrap`).
+/// `z/x/y+wrap` (or `z/x/y-wrap`).
 impl fmt::Display for UnwrappedTileID {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}{}{}", self.canonical, if self.wrap >= 0 { "+" } else { "" }, self.wrap)

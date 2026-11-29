@@ -203,8 +203,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         let sdf_alpha_b = smoothstep(sdf_edge - sdf_gamma_b, sdf_edge + sdf_gamma_b, color_b.a);
         return mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade) * alpha * opacity;
     }
-    // The outline fades over a pixel from the line, as in the GL and Vulkan
-    // shaders; the C++ WebGPU source leaves `alpha` out here.
+    // The outline fades over a pixel from the line, as in the GLSL shaders.
     return mix(color_a, color_b, props.fade) * alpha * opacity;
 }
 ",
@@ -279,8 +278,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     opacity = in.opacity;
 #endif
 
-    // The outline fades over a pixel from the line, as in the GL and Vulkan
-    // shaders; the C++ WebGPU source leaves `alpha` out here.
+    // The outline fades over a pixel from the line, as in the GLSL shaders.
     let dist = length(in.pos - in.position.xy);
     let alpha = 1.0 - smoothstep(0.0, 1.0, dist);
     return color * alpha * opacity;

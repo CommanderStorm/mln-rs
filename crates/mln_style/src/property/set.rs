@@ -39,7 +39,7 @@ enum Stage {
     /// Its delay hasn't passed yet.
     Delayed,
     /// It is this share of the way from the prior value, in [0, 1).
-    Running(f32),
+    Running(f64),
     Ended,
 }
 
@@ -73,7 +73,7 @@ impl<V: StyleValue> Transitioning<V> {
         let Some(running) = now.saturating_duration_since(start).checked_sub(self.delay) else {
             return Stage::Delayed;
         };
-        if running < self.duration { Stage::Running(running.div_duration_f32(self.duration)) } else { Stage::Ended }
+        if running < self.duration { Stage::Running(running.div_duration_f64(self.duration)) } else { Stage::Ended }
     }
 
     /// The value at `parameters.now`, as `evaluation` says, with `default`
@@ -106,9 +106,7 @@ impl<V: StyleValue> Transitioning<V> {
         }
         let prior_value = prior.evaluate(evaluation, parameters, default);
         match stage {
-            Stage::Running(t) => {
-                prior_value.interpolate_f32(&final_value, DEFAULT_TRANSITION_EASE.solve(f64::from(t), 0.001) as f32)
-            }
+            Stage::Running(t) => prior_value.interpolate(&final_value, DEFAULT_TRANSITION_EASE.solve(t, 0.001)),
             Stage::Delayed | Stage::Ended => prior_value,
         }
     }
@@ -130,7 +128,7 @@ impl<V: StyleValue> Transitioning<V> {
         }
     }
 
-    pub fn get_value(&self) -> &V {
+    pub fn value(&self) -> &V {
         &self.value
     }
 
@@ -147,7 +145,7 @@ impl<V: StyleValue> Transitioning<V> {
     where
         V::Type: Interpolate,
     {
-        let dependencies = self.value.get_dependencies();
+        let dependencies = self.value.dependencies();
         let need_evaluate = parameters.layer_changed
             || parameters.has_crossfade
             || self.has_transition()
@@ -155,7 +153,7 @@ impl<V: StyleValue> Transitioning<V> {
             || (parameters.global_state_changed
                 && dependencies.intersects(Dependency::GLOBAL_STATE)
                 && global_state_refs_intersect(
-                    self.value.get_global_state_refs(),
+                    self.value.global_state_refs(),
                     parameters.changed_global_state_keys.as_deref(),
                 ));
         if need_evaluate { self.evaluate(evaluation, parameters, default) } else { previous.clone() }
@@ -341,9 +339,9 @@ macro_rules! properties {
                     false $(|| self.$field.value.has_data_driven_property_difference(&other.$field.value))+
                 }
 
-                pub fn get_dependencies(&self) -> $crate::expression::Dependency {
+                pub fn dependencies(&self) -> $crate::expression::Dependency {
                     let mut result = $crate::expression::Dependency::NONE;
-                    $(result |= self.$field.value.get_dependencies();)+
+                    $(result |= self.$field.value.dependencies();)+
                     result
                 }
             }
@@ -377,11 +375,11 @@ macro_rules! properties {
                 }
 
                 fn dependencies(unevaluated: &Unevaluated) -> $crate::expression::Dependency {
-                    unevaluated.get_dependencies()
+                    unevaluated.dependencies()
                 }
 
                 fn evaluated_dependencies(evaluated: &PossiblyEvaluated) -> $crate::expression::Dependency {
-                    evaluated.get_dependencies()
+                    evaluated.dependencies()
                 }
 
                 fn constants_mask(evaluated: &PossiblyEvaluated) -> u64 {
@@ -443,18 +441,18 @@ macro_rules! properties {
                 }
 
                 /// The combined dependencies of the expressions.
-                pub fn get_dependencies(&self) -> $crate::expression::Dependency {
+                pub fn dependencies(&self) -> $crate::expression::Dependency {
                     let mut result = $crate::expression::Dependency::NONE;
-                    $(result |= self.$field.get_value().get_dependencies();)+
-                    $($(result |= self.$dfield.get_value().get_dependencies();)+)?
+                    $(result |= self.$field.value().dependencies();)+
+                    $($(result |= self.$dfield.value().dependencies();)+)?
                     result
                 }
 
                 pub fn collect_global_state_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
-                    $(if let Some(property_refs) = self.$field.get_value().get_global_state_refs() {
+                    $(if let Some(property_refs) = self.$field.value().global_state_refs() {
                         refs.extend(property_refs.iter().cloned());
                     })+
-                    $($(if let Some(property_refs) = self.$dfield.get_value().get_global_state_refs() {
+                    $($(if let Some(property_refs) = self.$dfield.value().global_state_refs() {
                         refs.extend(property_refs.iter().cloned());
                     })+)?
                 }
@@ -528,14 +526,14 @@ macro_rules! properties {
                 }
 
                 /// The combined dependencies of the expressions.
-                pub fn get_dependencies(&self) -> $crate::expression::Dependency {
+                pub fn dependencies(&self) -> $crate::expression::Dependency {
                     let mut result = $crate::expression::Dependency::NONE;
-                    $(result |= self.$field.get_dependencies();)+
+                    $(result |= self.$field.dependencies();)+
                     result
                 }
 
                 pub fn collect_global_state_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
-                    $(if let Some(property_refs) = self.$field.get_global_state_refs() {
+                    $(if let Some(property_refs) = self.$field.global_state_refs() {
                         refs.extend(property_refs.iter().cloned());
                     })+
                 }
@@ -543,7 +541,7 @@ macro_rules! properties {
 
             impl $crate::layer::LayoutSet for Unevaluated {
                 fn dependencies(&self) -> $crate::expression::Dependency {
-                    self.get_dependencies()
+                    self.dependencies()
                 }
 
                 fn collect_global_state_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
@@ -726,7 +724,7 @@ macro_rules! __possibly_evaluated_methods {
     ($($field:ident: $kind:ident),+) => {
         impl PossiblyEvaluated {
             /// The dependencies of the values that still differ by feature.
-            pub fn get_dependencies(&self) -> $crate::expression::Dependency {
+            pub fn dependencies(&self) -> $crate::expression::Dependency {
                 let mut result = $crate::expression::Dependency::NONE;
                 $(result |= self.$field.dependencies();)+
                 result

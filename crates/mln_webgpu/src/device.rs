@@ -123,7 +123,7 @@ impl Device {
     /// Fails with [`ErrorKind::NotFound`](mln_gfx::ErrorKind) when there is
     /// no adapter at `adapter_index`, with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when there is no
-    /// adapter at all, and with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// adapter at all, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when the adapter can't create the device.
     #[cfg(not(target_family = "wasm"))]
     pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
@@ -146,7 +146,7 @@ impl Device {
         };
 
         let (device, queue) = pollster::block_on(adapter.request_device(&device_descriptor(&adapter)))
-            .map_err(|e| Error::native(format!("Failed to create device: {e}")))?;
+            .map_err(|e| Error::failed(format!("Failed to create device: {e}")))?;
         let info = adapter.get_info();
         log::info!(
             target: log_target::RENDER,
@@ -163,7 +163,7 @@ impl Device {
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// browser has no WebGPU adapter, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when the adapter can't
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the adapter can't
     /// create the device.
     #[cfg(target_family = "wasm")]
     pub async fn request() -> Result<Device, Error> {
@@ -181,7 +181,7 @@ impl Device {
         let (device, queue) = adapter
             .request_device(&device_descriptor(&adapter))
             .await
-            .map_err(|e| Error::native(format!("Failed to create device: {e}")))?;
+            .map_err(|e| Error::failed(format!("Failed to create device: {e}")))?;
         Ok(Device::library(instance, adapter, device, queue))
     }
 

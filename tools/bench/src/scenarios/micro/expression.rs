@@ -137,7 +137,7 @@ fn evaluate(bench: &mut Bench) {
     }
     let expressions: Vec<(Expr, &[Decoded])> =
         expressions.into_iter().map(|(expression, layer)| (expression, &*features[&layer])).collect();
-    let zoom = f32::from(DENSE.id.0);
+    let zoom = f64::from(DENSE.id.0);
     for _ in 0..EVALUATIONS {
         bench.measure(|| {
             for (expression, features) in &expressions {
@@ -162,9 +162,9 @@ fn decoded(data: &TileData, source_layer: &str) -> Vec<Decoded> {
         .map(|index| {
             let feature = layer.feature(index).expect("a feature that decodes");
             Decoded {
-                type_: feature.get_type(),
-                properties: feature.get_properties().into_owned(),
-                id: feature.get_id(),
+                type_: feature.feature_type(),
+                properties: feature.properties().into_owned(),
+                id: feature.id(),
                 geometry: feature.geometry().expect("a geometry that decodes"),
             }
         })
@@ -180,23 +180,23 @@ struct Decoded {
 }
 
 impl GeometryTileFeature for Decoded {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         self.type_
     }
 
-    fn get_value(&self, key: &str) -> Option<Value> {
+    fn value(&self, key: &str) -> Option<Value> {
         self.properties.get(key).cloned()
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&self.properties)
     }
 
-    fn get_id(&self) -> Identifier {
+    fn id(&self) -> Identifier {
         self.id.clone()
     }
 
-    fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
         Ok(Cow::Borrowed(&self.geometry))
     }
 }

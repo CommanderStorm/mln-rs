@@ -61,7 +61,7 @@ impl FillBuffers<'_> {
     /// its rings, and the outline of each ring with an area, unless the
     /// triangles point past its vertices. Returns whether it did.
     fn add_carried_triangles(&mut self, geometry: &GeometryCollection) -> bool {
-        let (triangles, []) = geometry.get_triangles().as_chunks::<3>() else {
+        let (triangles, []) = geometry.triangles().as_chunks::<3>() else {
             return false;
         };
         let vertex_count: usize = geometry.iter().map(Vec::len).sum();

@@ -306,13 +306,13 @@ fn drapes_of<R>(style: &str, read: impl FnOnce(&Drapes) -> R) -> R {
     let registry = crate::tests::registry();
     let parsed = Style::from_json(registry.style(), style).expect("the style");
     let mut style = Style::new(Arc::clone(registry.style()));
-    for source in parsed.get_sources().iter() {
+    for source in parsed.sources().iter() {
         style.apply(Edit::AddSource(crate::tests::ready(source.clone()))).unwrap();
     }
-    for layer in parsed.get_layer_list().iter() {
+    for layer in parsed.layer_list().iter() {
         style.apply(Edit::AddLayer { layer: layer.clone(), before: None }).unwrap();
     }
-    style.apply(Edit::SetTerrain(parsed.get_terrain().map(|terrain| (**terrain).clone()))).unwrap();
+    style.apply(Edit::SetTerrain(parsed.terrain().map(|terrain| (**terrain).clone()))).unwrap();
     let style = Arc::new(style);
 
     let size = Size::new(256, 256);

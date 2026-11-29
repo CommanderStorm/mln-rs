@@ -11,7 +11,11 @@ use crate::text::glyph_pbf::parse_glyph_pbf;
 fn glyph(id: char, value: u8) -> Glyph {
     let mut bitmap = AlphaImage::new(Size::new(4, 4));
     bitmap.fill(value);
-    Glyph { id: GlyphID::new(id as u32), metrics: GlyphMetrics { width: 4, height: 4, ..Default::default() }, bitmap }
+    Glyph {
+        id: GlyphID::from_char(id).unwrap(),
+        metrics: GlyphMetrics { width: 4, height: 4, ..Default::default() },
+        bitmap,
+    }
 }
 
 /// The range in test/fixtures/resources/glyphs.pbf.
@@ -24,7 +28,7 @@ fn intern_range(cache: &GlyphCache, data: &[u8]) -> Vec<Arc<Glyph>> {
 }
 
 fn range(id: char, glyph: &Arc<Glyph>) -> GlyphCacheRange {
-    GlyphCacheRange::from([(GlyphID::new(id as u32), Arc::clone(glyph))])
+    GlyphCacheRange::from([(GlyphID::from_char(id).unwrap(), Arc::clone(glyph))])
 }
 
 // gtest: GlyphCache.InternsEqualGlyphsOnce
@@ -62,7 +66,7 @@ fn releases_a_glyph_with_its_last_owner() {
     let _kept = cache.intern_glyph(glyph('a', 1));
     cache.intern_glyph(glyph('b', 1));
 
-    assert_eq!(1, cache.size());
+    assert_eq!(1, cache.live_glyphs());
 }
 
 // gtest: GlyphCache.InternsTheGlyphsOfARangeParsedOnTwoThreads

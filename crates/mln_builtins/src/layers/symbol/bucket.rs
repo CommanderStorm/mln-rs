@@ -138,7 +138,7 @@ pub(crate) struct ZoomEvaluatedSize {
 pub(crate) enum SymbolSizeBinder {
     Constant {
         layout_size: f32,
-        covering_ranges: Option<(Range<f32>, Range<f32>)>,
+        covering_ranges: Option<(Range<f64>, Range<f32>)>,
         expression: Option<PropertyExpression<f32>>,
     },
     SourceFunction {
@@ -148,14 +148,14 @@ pub(crate) enum SymbolSizeBinder {
     CompositeFunction {
         expression: PropertyExpression<f32>,
         default_value: f32,
-        layout_zoom: f32,
-        covering_zoom_stops: Range<f32>,
+        layout_zoom: f64,
+        covering_zoom_stops: Range<f64>,
     },
 }
 
 impl SymbolSizeBinder {
     #[must_use]
-    pub(crate) fn create(tile_zoom: f32, size_property: &PropertyValue<f32>, default_value: f32) -> Self {
+    pub(crate) fn create(tile_zoom: f64, size_property: &PropertyValue<f32>, default_value: f32) -> Self {
         let expression = match size_property {
             PropertyValue::Undefined => {
                 return SymbolSizeBinder::Constant {
@@ -180,7 +180,7 @@ impl SymbolSizeBinder {
             let covering_ranges = if expression.is_zoom_constant() {
                 None
             } else {
-                let zoom_levels = expression.get_covering_stops(tile_zoom, tile_zoom + 1.0);
+                let zoom_levels = expression.covering_stops(tile_zoom, tile_zoom + 1.0);
                 Some((
                     zoom_levels,
                     Range {
@@ -193,7 +193,7 @@ impl SymbolSizeBinder {
         } else if expression.is_zoom_constant() {
             SymbolSizeBinder::SourceFunction { expression, default_value }
         } else {
-            let covering_zoom_stops = expression.get_covering_stops(tile_zoom, tile_zoom + 1.0);
+            let covering_zoom_stops = expression.covering_stops(tile_zoom, tile_zoom + 1.0);
             SymbolSizeBinder::CompositeFunction {
                 expression,
                 default_value,
@@ -224,7 +224,7 @@ impl SymbolSizeBinder {
     }
 
     #[must_use]
-    pub(crate) fn evaluate_for_zoom(&self, current_zoom: f32) -> ZoomEvaluatedSize {
+    pub(crate) fn evaluate_for_zoom(&self, current_zoom: f64) -> ZoomEvaluatedSize {
         let unused = 0.0_f32;
         match self {
             SymbolSizeBinder::Constant { layout_size, covering_ranges, expression } => {
@@ -527,8 +527,16 @@ impl SymbolBucket {
             icons_in_text: flags.icons_in_text,
             sort_key_ranges,
             paint_properties: binders,
-            text_size_binder: SymbolSizeBinder::create(zoom, text_size, SymbolLayoutProperties::Defaults::text_size()),
-            icon_size_binder: SymbolSizeBinder::create(zoom, icon_size, SymbolLayoutProperties::Defaults::icon_size()),
+            text_size_binder: SymbolSizeBinder::create(
+                f64::from(zoom),
+                text_size,
+                SymbolLayoutProperties::Defaults::text_size(),
+            ),
+            icon_size_binder: SymbolSizeBinder::create(
+                f64::from(zoom),
+                icon_size,
+                SymbolLayoutProperties::Defaults::icon_size(),
+            ),
             tile_pixel_ratio,
             max_height_offset,
             bucket_instance_id: 0,

@@ -10,7 +10,7 @@ use mln_engine::map::{MapEvent, MapMode};
 use mln_engine::storage::Kind;
 use mln_runtime::{RuntimeEventKind, TileOptions};
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::image::Impl as StyleImage;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 
 use crate::support::still::{StillMap, StillOptions, center_pixel, file_response, ll, not_found, pixel, serve};

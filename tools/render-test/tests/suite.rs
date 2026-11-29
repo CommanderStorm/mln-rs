@@ -4,15 +4,15 @@
 // directory (render_test::test_output_dir). Fill
 // outlines are 2 px wide, as C++ draws them on OpenGL, so OpenGL, Vulkan and
 // WebGPU take C++'s OpenGL or Vulkan expectations; WebGPU on a CPU
-// rasterizer and D3D12 draw them 1 px wide (ignores/rust-port-1px-outlines.json):
+// rasterizer and D3D12 draw them 1 px wide (ignores/1px-outlines.json):
 // D3D12 has no wide lines, and takes WebGPU's manifest.
 // macOS adds the C++ WebGPU ignore list, since wgpu renders through Metal
 // there, and ignores the tests whose only expected image is C++ Metal's, which
-// triangulates them 1 px wide (ignores/rust-port-metal-outlines.json).
+// triangulates them 1 px wide (ignores/metal-outlines.json).
 // Android's Vulkan manifest adds what Mali GPUs draw differently
-// (ignores/rust-port-mali.json), as the Pixel 9 that CI tests on has.
+// (ignores/mali.json), as the Pixel 9 that CI tests on has.
 // OpenHarmony's OpenGL ES manifest adds what the emulator's Mesa 22.2.5
-// llvmpipe draws differently (ignores/rust-port-ohos-llvmpipe.json).
+// llvmpipe draws differently (ignores/ohos-llvmpipe.json).
 //
 // The tests run in worker processes of the package's render-test binary
 // (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the
@@ -22,11 +22,11 @@
 use std::path::PathBuf;
 
 use render_test::render_test::{parse_arguments, run_render_tests_with};
-use render_test::runner::ImplFactory;
+use render_test::runner::TestMapFactory;
 
 /// The runner's exit code for `args` (after `--manifestPath`, `--output`
 /// and `--jobs`).
-pub(crate) fn run(name: &str, args: &[&str], factory: Option<ImplFactory>) -> i32 {
+pub(crate) fn run(name: &str, args: &[&str], factory: Option<TestMapFactory>) -> i32 {
     let package_dir =
         std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
     std::env::set_current_dir(&package_dir).unwrap_or_else(|e| panic!("chdir {}: {e}", package_dir.display()));

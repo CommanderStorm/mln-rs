@@ -780,7 +780,7 @@ fn each_still_image_ends_its_own_demand() {
         // The map fails the image on the runtime's thread.
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(ErrorKind::Native, first.wait().unwrap_err().kind);
+    assert_eq!(ErrorKind::Failed, first.wait().unwrap_err().kind);
     let second = map.request_still_image().unwrap();
     // A read behind the request: the map waits for the second image.
     wait(map.camera());

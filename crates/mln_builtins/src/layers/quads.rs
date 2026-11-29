@@ -260,7 +260,7 @@ impl<V: bytemuck::Pod> GlobeTileMeshCache<V> {
 
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn size(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.meshes.len()
     }
 }

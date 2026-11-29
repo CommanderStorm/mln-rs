@@ -17,7 +17,7 @@ pub struct CrossfadeParameters {
 
 #[derive(Clone, Debug)]
 pub struct PropertyEvaluationParameters {
-    pub(crate) z: f32,
+    pub(crate) z: f64,
     /// The time to evaluate transitions at; `None` evaluates them as ended.
     pub now: Option<Instant>,
     pub(crate) zoom_history: ZoomHistory,
@@ -38,7 +38,7 @@ pub struct PropertyEvaluationParameters {
 
 impl PropertyEvaluationParameters {
     #[must_use]
-    pub fn new(z: f32) -> Self {
+    pub fn new(z: f64) -> Self {
         PropertyEvaluationParameters {
             z,
             now: None,
@@ -65,8 +65,8 @@ impl PropertyEvaluationParameters {
     }
 
     #[must_use]
-    pub fn get_crossfade_parameters(&self) -> CrossfadeParameters {
-        let fraction = self.z - self.z.floor();
+    pub fn crossfade_parameters(&self) -> CrossfadeParameters {
+        let fraction = (self.z - self.z.floor()) as f32;
         // The share of the fade since the zoom last crossed an integer.
         let t = match (self.now, self.zoom_history.last_integer_zoom_time) {
             _ if self.default_fade_duration.is_zero() => 1.0,
@@ -86,9 +86,9 @@ impl PropertyEvaluationParameters {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ZoomHistory {
-    pub last_zoom: f32,
-    pub(crate) last_floor_zoom: f32,
-    pub(crate) last_integer_zoom: f32,
+    pub last_zoom: f64,
+    pub(crate) last_floor_zoom: f64,
+    pub(crate) last_integer_zoom: f64,
     /// When the zoom last crossed an integer; `None` for long ago.
     pub(crate) last_integer_zoom_time: Option<Instant>,
     pub first: bool,
@@ -108,7 +108,7 @@ impl Default for ZoomHistory {
 
 impl ZoomHistory {
     /// Records zoom `z` at `now`, or at no time in particular for `None`.
-    pub fn update(&mut self, z: f32, now: Option<Instant>) -> bool {
+    pub fn update(&mut self, z: f64, now: Option<Instant>) -> bool {
         let floor_z = z.floor();
 
         if self.first {

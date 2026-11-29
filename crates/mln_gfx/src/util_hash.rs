@@ -1,8 +1,8 @@
 //! The hash maps of gfx and the backends, and the combination of hashes that
 //! their cache keys use.
 
-// The hashes are only used as cache keys (pipelines, shader names), so the
-// exact values need not match C++; the combination formula does.
+// The hashes are only used as cache keys (pipelines, shader names), so no
+// value needs to stay the same between builds.
 
 /// Combines an already-hashed `v` into `seed`, as boost does:
 /// `seed ^= v + 0x9e3779b9 + (seed << 6) + (seed >> 2)`.

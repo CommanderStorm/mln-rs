@@ -170,13 +170,13 @@ pub(crate) fn add_terrain(map: &mut mln_engine::map::Map, terrain: &Terrain) -> 
                 r#"{{"id":"{TERRAIN_HILLSHADE}","type":"hillshade","source":"{TERRAIN_SOURCE}","paint":{}}}"#,
                 hillshade.paint
             );
-            let before = hillshade.before.as_deref().filter(|id| style.get_layer(id).is_some());
+            let before = hillshade.before.as_deref().filter(|id| style.layer(id).is_some());
             style.add_layer_json(&layer, before)?;
         }
         let root = format!(r#"{{"source":"{TERRAIN_SOURCE}","exaggeration":{}}}"#, terrain.exaggeration);
         style.set_root_property_json("terrain", &root)?;
         match &terrain.sky {
-            Some(sky) if style.get_sky().is_none() => style.set_root_property_json("sky", sky),
+            Some(sky) if style.sky().is_none() => style.set_root_property_json("sky", sky),
             _ => Ok(()),
         }
     })
@@ -227,7 +227,7 @@ impl Projection {
             return Ok(());
         }
         let projection = match self {
-            Projection::Style => serde_json::from_str::<serde_json::Value>(map.style().get_json())
+            Projection::Style => serde_json::from_str::<serde_json::Value>(map.style().json())
                 .ok()
                 .and_then(|document| document.get("projection").cloned())
                 .unwrap_or_default()

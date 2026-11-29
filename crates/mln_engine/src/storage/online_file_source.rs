@@ -772,7 +772,7 @@ impl FileSource for OnlineFileSource {
     }
 
     fn can_request(&self, resource: &Resource) -> bool {
-        resource.has_loading_method(crate::storage::resource::LoadingMethod::Network)
+        resource.has_loading_method(crate::storage::resource::LoadingMethod::NETWORK)
             && !resource.url.starts_with(ASSET_PROTOCOL)
             && !resource.url.starts_with(FILE_PROTOCOL)
     }

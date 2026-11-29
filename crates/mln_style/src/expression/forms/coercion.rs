@@ -8,7 +8,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, stringify, to_string};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
 use crate::padding::Padding;
 use crate::string::to_string_double;
 use crate::types::{
@@ -204,7 +204,7 @@ fn to_string_value(value: &Value) -> Value {
     Value::String(to_string(value))
 }
 
-fn get_coerce_function(t: &Type) -> CoerceFunction {
+fn coerce_function(t: &Type) -> CoerceFunction {
     match t {
         Type::Boolean => |v| Ok(Value::Bool(to_boolean(v))),
         Type::Color => |v| to_color(v).map(Value::Color),
@@ -233,13 +233,12 @@ pub(crate) struct Coercion {
 impl Coercion {
     pub(crate) fn new_expr(type_: Type, inputs: Vec<Expr>) -> Expr {
         assert!(!inputs.is_empty(), "Coercion without inputs");
-        // `isRuntimeConstant` does not consider values coerced to `Type`
-        // image to be of `Kind` image, so we don't either (no extra
-        // dependency).
+        // A coercion to an image adds no image dependency: only an `image`
+        // expression reads the available images.
         Expr::new(Node::Coercion(Box::new(Coercion { type_, inputs: inputs.into() })))
     }
 
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
@@ -301,7 +300,7 @@ impl Coercion {
     }
 
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
-        self.coerce(params, get_coerce_function(&self.type_))
+        self.coerce(params, coerce_function(&self.type_))
     }
 
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
@@ -319,7 +318,7 @@ impl Coercion {
         // The input of a string coercion that is already a string is
         // borrowed, not converted.
         let input = &self.inputs[0];
-        if input.get_type() == Type::String {
+        if input.type_() == Type::String {
             return input.eval_str(params);
         }
         self.coerce(params, |v| Ok(Cow::Owned(to_string(v))))
@@ -330,25 +329,25 @@ impl Coercion {
         self.coerce(params, to_color)
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         match &self.type_ {
             Type::Formatted => {
                 // Since there's no explicit "to-formatted" coercion, the only
                 // coercions should be created by string expressions that get
                 // implicitly coerced to "formatted".
-                MbglValue::Array(vec![
-                    MbglValue::String("format".to_owned()),
+                FeatureValue::Array(vec![
+                    FeatureValue::String("format".to_owned()),
                     self.inputs[0].serialize(),
-                    MbglValue::Object(ValueObject::new()),
+                    FeatureValue::Object(ValueObject::new()),
                 ])
             }
-            // Port-only: there is no "to-image" either, and C++ writes
-            // `["image", input]`, which parses back to an image expression
-            // that asserts a string and checks availability, where the
-            // coercion takes any value. The parser makes the coercion
-            // implicitly where an image is expected and the input is a string
-            // or a value, so the input alone parses back to it. Later inputs
-            // never matter, since `to_image` can't fail.
+            // There is no "to-image" either, and `["image", input]` would
+            // parse back to an image expression that asserts a string and
+            // checks availability, where the coercion takes any value. The
+            // parser makes the coercion implicitly where an image is expected
+            // and the input is a string or a value, so the input alone parses
+            // back to it. Later inputs never matter, since `to_image` can't
+            // fail.
             Type::Image => self.inputs[0].serialize(),
             // There is no coercion operator to these types either. The parser
             // makes the coercion implicitly where one is expected and the
@@ -358,14 +357,14 @@ impl Coercion {
                 self.inputs[0].serialize()
             }
             _ => {
-                let mut serialized = vec![MbglValue::String(self.get_operator().to_owned())];
+                let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
                 serialized.extend(self.inputs.iter().map(Expr::serialize));
-                MbglValue::Array(serialized)
+                FeatureValue::Array(serialized)
             }
         }
     }
 
-    pub(crate) fn get_operator(&self) -> &'static str {
+    pub(crate) fn operator(&self) -> &'static str {
         match &self.type_ {
             Type::Boolean => "to-boolean",
             Type::Color => "to-color",
@@ -387,23 +386,20 @@ fn stringify_color(r: f64, g: f64, b: f64, a: f64) -> String {
 }
 
 pub(crate) fn rgba(r: f64, g: f64, b: f64, a: f64) -> EvalResult<Color> {
-    if r < 0.0 || r > 255.0 || g < 0.0 || g > 255.0 || b < 0.0 || b > 255.0 {
+    // NaN is in neither range.
+    if ![r, g, b].iter().all(|c| (0.0..=255.0).contains(c)) {
         return Err(EvaluationError::new(format!(
             "Invalid rgba value [{}]: 'r', 'g', and 'b' must be between 0 and 255.",
             stringify_color(r, g, b, a)
         )));
     }
-    if a < 0.0 || a > 1.0 {
+    if !(0.0..=1.0).contains(&a) {
         return Err(EvaluationError::new(format!(
             "Invalid rgba value [{}]: 'a' must be between 0 and 1.",
             stringify_color(r, g, b, a)
         )));
     }
-    // C++ `Color(r, g, b, a)` asserts 0..1 per channel (only NaN can get
-    // here out of range); the unchecked constructor keeps the release
-    // behaviour.
-    let mut color =
-        Color::new_unchecked((r / 255.0 * a) as f32, (g / 255.0 * a) as f32, (b / 255.0 * a) as f32, a as f32);
+    let mut color = Color::new((r / 255.0 * a) as f32, (g / 255.0 * a) as f32, (b / 255.0 * a) as f32, a as f32);
     if a == 0.0 {
         // Interpolation reads a transparent color's straight channels.
         color.straight = Some([r, g, b].map(|c| (c / 255.0) as f32));

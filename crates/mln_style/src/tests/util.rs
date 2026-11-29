@@ -154,23 +154,23 @@ impl StubGeometryTileFeature {
 }
 
 impl crate::feature::GeometryTileFeature for StubGeometryTileFeature {
-    fn get_type(&self) -> crate::geometry::FeatureType {
+    fn feature_type(&self) -> crate::geometry::FeatureType {
         self.type_
     }
 
-    fn get_value(&self, key: &str) -> Option<crate::feature::Value> {
+    fn value(&self, key: &str) -> Option<crate::feature::Value> {
         self.properties.get(key).cloned()
     }
 
-    fn get_properties(&self) -> Cow<'_, crate::feature::PropertyMap> {
+    fn properties(&self) -> Cow<'_, crate::feature::PropertyMap> {
         Cow::Borrowed(&self.properties)
     }
 
-    fn get_id(&self) -> crate::feature::Identifier {
+    fn id(&self) -> crate::feature::Identifier {
         self.id.clone()
     }
 
-    fn get_geometries(&self) -> Result<Cow<'_, crate::feature::GeometryCollection>, crate::error::Error> {
+    fn geometries(&self) -> Result<Cow<'_, crate::feature::GeometryCollection>, crate::error::Error> {
         Ok(Cow::Borrowed(&self.geometry))
     }
 }

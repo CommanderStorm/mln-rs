@@ -82,9 +82,9 @@ pub struct RuntimeOptions {
 /// A panic in the work of the runtime or its maps is a bug in the library,
 /// and stops the runtime instead of the process. It logs the panic, the
 /// command that panicked fails with
-/// [`ErrorKind::Native`](mln_style::error::ErrorKind), those that waited are
+/// [`ErrorKind::Failed`](mln_style::error::ErrorKind), those that waited are
 /// cancelled, and the commands sent to the runtime and its maps after fail
-/// with `ErrorKind::Native`. Release its maps and the runtime then.
+/// with `ErrorKind::Failed`. Release its maps and the runtime then.
 #[derive(Clone)]
 pub struct Runtime {
     pub(crate) shared: Arc<RuntimeShared>,
@@ -348,7 +348,7 @@ fn run(core: &mut Option<RuntimeCore>, task: impl FnOnce(&mut RuntimeCore, &mut 
 /// commands that it held, and the commands sent from now on fail.
 fn fail(core: &mut Option<RuntimeCore>, message: &str) {
     let Some(state) = core.take() else { return };
-    let error = Error::native(format!("the runtime stopped after a panic in the library: {message}"));
+    let error = Error::failed(format!("the runtime stopped after a panic in the library: {message}"));
     log::error!(target: log_target::CRASH, "{}", error.message);
     let _ = state.failure.set(error);
     // The panic may have left the state half-changed, so its drop may panic
@@ -743,7 +743,7 @@ impl Runtime {
             // pool: its workers stop here rather than with the last handle.
             own_pool.shut_down();
         })
-        .map_err(|error| Error::native(format!("can't start the runtime's thread: {error}")))?;
+        .map_err(|error| Error::failed(format!("can't start the runtime's thread: {error}")))?;
         let thread_id = thread.thread().id();
         // The thread ends by itself once the runtime shuts down.
         Ok((thread_id, Some(Joined::new(thread))))

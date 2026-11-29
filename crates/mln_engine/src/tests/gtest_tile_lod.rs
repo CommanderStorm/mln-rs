@@ -22,15 +22,23 @@ fn tile_zoom_function(camera_vertical_fov_degrees: f64) -> TileZoomFunction {
 fn tile_zoom_matches_gljs() {
     let tile_zoom = tile_zoom_function(FOV);
     // Straight down: the center tile loads at the requested zoom plus the field-of-view term.
-    assert_abs_diff_eq!(tile_zoom.call(10.0, 0.0, 1.0, 1.0), 10.076_001_546_722_525, epsilon = 1e-9);
+    assert_abs_diff_eq!(tile_zoom.zoom_for(10.0, 0.0, 1.0, 1.0), 10.076_001_546_722_525, epsilon = 1e-9);
     // A tile two camera heights away loads coarser.
-    assert_abs_diff_eq!(tile_zoom.call(10.0, 2.0, 1.0, 1.0), 8.334_757_721_499_315, epsilon = 1e-9);
+    assert_abs_diff_eq!(tile_zoom.zoom_for(10.0, 2.0, 1.0, 1.0), 8.334_757_721_499_315, epsilon = 1e-9);
     // Pitched 60 degrees: the center tile, a nearer one and a farther one.
-    assert_abs_diff_eq!(tile_zoom.call(12.0, 3.0f64.sqrt() / 2.0, 0.5, 1.0), 11.576_175_751_895_164, epsilon = 1e-9);
-    assert_abs_diff_eq!(tile_zoom.call(12.0, 0.2, 0.5, 1.0), 12.915_426_593_532_23, epsilon = 1e-9);
-    assert_abs_diff_eq!(tile_zoom.call(12.0, 4.0, 0.5, 1.0), 8.559_750_250_763_466, epsilon = 1e-9);
+    assert_abs_diff_eq!(
+        tile_zoom.zoom_for(12.0, 3.0f64.sqrt() / 2.0, 0.5, 1.0),
+        11.576_175_751_895_164,
+        epsilon = 1e-9
+    );
+    assert_abs_diff_eq!(tile_zoom.zoom_for(12.0, 0.2, 0.5, 1.0), 12.915_426_593_532_23, epsilon = 1e-9);
+    assert_abs_diff_eq!(tile_zoom.zoom_for(12.0, 4.0, 0.5, 1.0), 8.559_750_250_763_466, epsilon = 1e-9);
     // Toward the horizon.
-    assert_abs_diff_eq!(tile_zoom.call(14.0, 20.0, deg2rad(80.0).cos(), 1.0), 6.331_340_340_282_265, epsilon = 1e-9);
+    assert_abs_diff_eq!(
+        tile_zoom.zoom_for(14.0, 20.0, deg2rad(80.0).cos(), 1.0),
+        6.331_340_340_282_265,
+        epsilon = 1e-9
+    );
 }
 
 // Oracle: GL JS `createCalculateTileZoomFunction(1.0, 10.0)` and `(10.0, 1.0)`, the pairs its own tests use.
@@ -38,12 +46,12 @@ fn tile_zoom_matches_gljs() {
 #[test]
 fn tile_zoom_parameters() {
     assert_abs_diff_eq!(
-        TileZoomFunction::new(FOV, 1.0, 10.0).call(12.0, 4.0, 0.5, 1.0),
+        TileZoomFunction::new(FOV, 1.0, 10.0).zoom_for(12.0, 4.0, 0.5, 1.0),
         12.662_254_753_200_273,
         epsilon = 1e-9
     );
     assert_abs_diff_eq!(
-        TileZoomFunction::new(FOV, 10.0, 1.0).call(12.0, 4.0, 0.5, 1.0),
+        TileZoomFunction::new(FOV, 10.0, 1.0).zoom_for(12.0, 4.0, 0.5, 1.0),
         8.187_107_913_858_497,
         epsilon = 1e-9
     );

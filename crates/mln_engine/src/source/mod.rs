@@ -186,13 +186,13 @@ pub trait SourceType: Send + Sync + 'static {
     /// at once or later. `data` is `None` for a response without content,
     /// and for a [`Load::Describe`], which describes the options alone.
     fn describe(_options: &OptionsOf<Self>, _data: Option<Data>, respond: Respond<Described<Self::Description>>) {
-        respond(Err(Error::native(format!("a {} source fetches nothing", Self::Style::INFO.name))));
+        respond(Err(Error::failed(format!("a {} source fetches nothing", Self::Style::INFO.name))));
     }
 
     /// Turns `image`, the decoded image of a [`Fetch::Image`], into the
     /// description of a source of `options`.
     fn describe_image(_options: &OptionsOf<Self>, _image: PremultipliedImage) -> Described<Self::Description> {
-        Err(Error::native(format!("a {} source fetches no image", Self::Style::INFO.name)))
+        Err(Error::failed(format!("a {} source fetches no image", Self::Style::INFO.name)))
     }
 
     /// Whether `new`, a loaded description that replaces `old`, changes what

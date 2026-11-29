@@ -43,10 +43,10 @@ fn read_all(data: &TileData) -> Option<String> {
                     continue;
                 }
             };
-            feature.get_type();
-            feature.get_id();
-            feature.get_value("name");
-            feature.get_properties();
+            feature.feature_type();
+            feature.id();
+            feature.value("name");
+            feature.properties();
             if let Err(error) = feature.geometry() {
                 first.get_or_insert(error.to_string());
             }
@@ -127,7 +127,7 @@ fn malformed_tags_are_the_feature_error() {
     let data = TileData::Mvt(MvtTile::new(Arc::new(tile_with_tags(&[0, 0]))));
     let layer = data.layer("l").unwrap().unwrap();
     let feature = layer.feature(0).unwrap();
-    assert_eq!(feature.get_value("k"), Some(mln_style::feature::Value::String("v".to_owned())));
+    assert_eq!(feature.value("k"), Some(mln_style::feature::Value::String("v".to_owned())));
 
     // A value index past the end of the layer's values, and a key without a
     // value: the feature can't be read, whatever reads it.
@@ -144,11 +144,8 @@ fn repeated_key_keeps_its_first_value() {
     let layer = data.layer("l").unwrap().unwrap();
     let feature = layer.feature(0).unwrap();
     let first = mln_style::feature::Value::String("w".to_owned());
-    assert_eq!(
-        feature.get_properties().into_owned().into_iter().collect::<Vec<_>>(),
-        [("k".to_owned(), first.clone())]
-    );
-    assert_eq!(feature.get_value("k"), Some(first));
+    assert_eq!(feature.properties().into_owned().into_iter().collect::<Vec<_>>(), [("k".to_owned(), first.clone())]);
+    assert_eq!(feature.value("k"), Some(first));
 }
 
 #[test]

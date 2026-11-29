@@ -720,7 +720,7 @@ impl Map {
     /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) when the window or
     /// surface had no area to present to by then, with
     /// [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) when no GPU can present
-    /// to a window, and with [`ErrorKind::Native`](mln_style::error::ErrorKind) when
+    /// to a window, and with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when
     /// the window has no surface to give.
     pub fn attach(
         &self,
@@ -770,7 +770,7 @@ impl Map {
     /// continuous map. Completes with
     /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) while another image
     /// is on its way or a command group is open,
-    /// [`ErrorKind::Native`](mln_style::error::ErrorKind) when the
+    /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) when the
     /// style or a resource that the image needs fails to load, and
     /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind) when the map is released
     /// first.
@@ -1123,7 +1123,7 @@ impl Map {
     /// Loads the map's style from `url`.
     ///
     /// Completes once the style document has loaded and parsed, with
-    /// [`ErrorKind::Native`](mln_style::error::ErrorKind) when it fails to, and with
+    /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) when it fails to, and with
     /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind) when another style load
     /// starts or the map is released first. The style's sources, sprites and
     /// glyphs then load in the background. Commands that change the style
@@ -1159,7 +1159,7 @@ impl Map {
     /// The JSON of the style that the map loaded, without the changes made
     /// since.
     pub fn loaded_style_json(&self) -> Result<Completion<String>, Error> {
-        self.query(|map| Ok(map.style().get_json().to_owned()))
+        self.query(|map| Ok(map.style().json().to_owned()))
     }
 
     /// The URL of the map's style, or `None` for a style loaded from JSON.
@@ -1195,8 +1195,8 @@ impl Map {
                 if map.source(&source_id).is_none() {
                     return Err(Error::not_found(format!("source \"{source_id}\" does not exist")));
                 }
-                if let Some(layer) = map.style().get_layers().find(|layer| layer.get_source_id() == source_id) {
-                    let message = format!("source \"{source_id}\" is used by layer \"{}\"", layer.get_id());
+                if let Some(layer) = map.style().layers().find(|layer| layer.source_id() == source_id) {
+                    let message = format!("source \"{source_id}\" is used by layer \"{}\"", layer.id());
                     return Err(Error::invalid_state(message));
                 }
                 map.remove_source(&source_id);
@@ -1594,7 +1594,7 @@ struct PendingStill {
 fn still_image_error(error: Error) -> Error {
     match error.kind {
         ErrorKind::InvalidState => error,
-        _ => Error::native(error.message),
+        _ => Error::failed(error.message),
     }
 }
 
@@ -1913,7 +1913,7 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
             MapEvent::LoadingFailed(StyleLoadError::Parse(message)) if from_json => {
                 style_outcome = Some(Err(Error::invalid_argument(message)));
             }
-            MapEvent::LoadingFailed(error) => style_outcome = Some(Err(Error::native(error.message()))),
+            MapEvent::LoadingFailed(error) => style_outcome = Some(Err(Error::failed(error.message()))),
             _ => {}
         }
     }

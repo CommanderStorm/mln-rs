@@ -98,8 +98,13 @@ fn decode_rejects_malformed_definitions() {
     for malformed in [
         "",
         "{}",
-        r#"{"style_url":"s","min_zoom":0,"pixel_ratio":1.0,"bounds":[1.0,2.0,3.0,4.0]}"#,
+        "[]",
+        r#"{"style_url":"s","min_zoom":"0","pixel_ratio":1.0,"bounds":[1.0,2.0,3.0,4.0]}"#,
+        r#"{"style_url":"s","min_zoom":0.0,"bounds":[1.0,2.0,3.0,4.0]}"#,
+        r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0}"#,
+        r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0,"geometry":null}"#,
         r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0,"bounds":[1.0,2.0,3.0]}"#,
+        r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0,"bounds":[1.0,2.0,3.0,"4"]}"#,
         r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0,"bounds":[1.0,2.0,3.0,4.0],"include_ideographs":1}"#,
     ] {
         assert_eq!(
@@ -115,4 +120,20 @@ fn decode_rejects_malformed_definitions() {
     .unwrap();
     assert_eq!(f64::INFINITY, decoded.max_zoom());
     assert!(decoded.include_ideographs());
+}
+
+#[test]
+fn decode_accepts_integer_numbers() {
+    let decoded = decode_offline_region_definition(
+        br#"{"style_url":"s","min_zoom":0,"max_zoom":14,"pixel_ratio":2,"bounds":[1,2,3,4]}"#,
+    )
+    .unwrap();
+    assert_eq!(0.0, decoded.min_zoom());
+    assert_eq!(14.0, decoded.max_zoom());
+    assert_eq!(2.0, decoded.pixel_ratio());
+    let OfflineRegionDefinition::TilePyramid(region) = decoded else { panic!("a tile pyramid") };
+    assert_eq!(
+        (1.0, 2.0, 3.0, 4.0),
+        (region.bounds.south(), region.bounds.west(), region.bounds.north(), region.bounds.east())
+    );
 }

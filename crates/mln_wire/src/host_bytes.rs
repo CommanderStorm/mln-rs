@@ -1,4 +1,4 @@
-//! Port-only: bytes that stay in a JS `Uint8Array`, outside wasm memory.
+//! Bytes that stay in a JS `Uint8Array`, outside wasm memory.
 //!
 //! A tile worker's reply reaches the map's instance as JS arrays
 //! ([`payload`](crate::payload)). The vertex and index arrays among them can

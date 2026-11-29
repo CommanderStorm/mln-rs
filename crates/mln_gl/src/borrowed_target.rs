@@ -210,7 +210,7 @@ impl BorrowedTarget {
     ///
     /// Fails with [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) once the
     /// target let go of its textures, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when it can't make the
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when it can't make the
     /// fence, or finish its work for [`SyncKind::CpuComplete`]. It keeps
     /// its textures then.
     pub fn release_textures(&mut self, gpu: &mut GlGpu) -> Result<GpuSync, Error> {
@@ -238,11 +238,11 @@ impl BorrowedTarget {
         }
         if self.producer == SyncKind::OpenGlFence {
             let fence =
-                gpu.fence_sync().map_err(|error| Error::native(format!("Making a ring's fence failed: {error}")))?;
+                gpu.fence_sync().map_err(|error| Error::failed(format!("Making a ring's fence failed: {error}")))?;
             self.handed = Some(fence);
             return Ok(GpuSync { kind: SyncKind::OpenGlFence, handle: fence.0 as usize as u64, value: 0 });
         }
-        gpu.flush(true).map_err(|error| Error::native(format!("Finishing a ring's frames failed: {error}")))?;
+        gpu.flush(true).map_err(|error| Error::failed(format!("Finishing a ring's frames failed: {error}")))?;
         Ok(GpuSync::of(SyncKind::CpuComplete))
     }
 }
@@ -297,13 +297,13 @@ impl BorrowedTarget {
         // replaced.
         if host_depth.is_none() && self.depth_stencil.is_none() {
             let depth = gpu.create_texture(&desc("borrowed ring depth and stencil", DEPTH_STENCIL));
-            self.depth_stencil = Some(depth.map_err(|error| Error::native(error.to_string()))?);
+            self.depth_stencil = Some(depth.map_err(|error| Error::failed(error.to_string()))?);
         }
         let color = gpu.import_texture(color, &desc("borrowed texture", COLOR));
         let (depth_stencil, imported) = match (host_depth, self.depth_stencil) {
             (Some(depth), _) => (gpu.import_texture(depth, &desc("borrowed depth", DEPTH_STENCIL)), true),
             (None, Some(depth)) => (depth, false),
-            (None, None) => return Err(Error::native("the ring has no depth and stencil texture")),
+            (None, None) => return Err(Error::failed("the ring has no depth and stencil texture")),
         };
         let targets = TargetFormats { color: Some(COLOR), depth_stencil: Some(DEPTH_STENCIL) };
         Ok((FrameImage { size, color, depth_stencil: Some(depth_stencil), targets }, imported))
@@ -372,7 +372,7 @@ impl HostSurfaceTarget {
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) on a
     /// device of the library's, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when EGL makes no context.
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when EGL makes no context.
     pub fn with_backend(
         device: &crate::device::Device,
         surface: HostSurface,

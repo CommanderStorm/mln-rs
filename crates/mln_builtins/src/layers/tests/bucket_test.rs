@@ -46,16 +46,16 @@ struct StubGeometryTileFeature {
 }
 
 impl GeometryTileFeature for StubGeometryTileFeature {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         self.type_
     }
-    fn get_value(&self, key: &str) -> Option<Value> {
+    fn value(&self, key: &str) -> Option<Value> {
         self.properties.get(key).cloned()
     }
-    fn get_id(&self) -> Identifier {
+    fn id(&self) -> Identifier {
         self.id.clone()
     }
-    fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
         Ok(Cow::Borrowed(&self.geometry))
     }
 }

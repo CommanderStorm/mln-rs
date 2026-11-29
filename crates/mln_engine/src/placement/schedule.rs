@@ -49,7 +49,7 @@ impl PlacementInputs {
         PlacementInputs {
             mode: update_parameters.mode,
             view: update_parameters.view.clone(),
-            transition_options: update_parameters.style.get_transition_options(),
+            transition_options: update_parameters.style.transition_options(),
             cross_source_collisions: update_parameters.cross_source_collisions,
             ground: PlacedGround(ground.cloned()),
         }

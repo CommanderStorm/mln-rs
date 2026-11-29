@@ -89,7 +89,7 @@ fn create_surface(size: Size) -> Result<CFRetained<IOSurfaceRef>, Error> {
     let values: Vec<&CFNumber> = values.iter().map(|value| &**value).collect();
     let properties = CFDictionary::<CFString, CFNumber>::from_slices(&keys, &values);
     // SAFETY: the properties map IOSurface's keys to numbers.
-    unsafe { IOSurfaceRef::new(properties.as_opaque()) }.ok_or_else(|| Error::native("IOSurface can't make a surface"))
+    unsafe { IOSurfaceRef::new(properties.as_opaque()) }.ok_or_else(|| Error::failed("IOSurface can't make a surface"))
 }
 
 /// A new IOSurface of `size` pixels, and a texture of `device` over it that
@@ -104,7 +104,7 @@ fn surface_texture(
     descriptor.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
     let texture = device
         .newTextureWithDescriptor_iosurface_plane(&descriptor, &surface, 0)
-        .ok_or_else(|| Error::native("Metal can't make a texture of the IOSurface"))?;
+        .ok_or_else(|| Error::failed("Metal can't make a texture of the IOSurface"))?;
     Ok((surface, texture))
 }
 
@@ -114,7 +114,7 @@ fn depth_texture(device: &ProtocolObject<dyn MTLDevice>, size: Size) -> Result<I
     let descriptor = texture_descriptor(MTLPixelFormat::Depth32Float_Stencil8, size);
     descriptor.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
     descriptor.setStorageMode(MTLStorageMode::Private);
-    device.newTextureWithDescriptor(&descriptor).ok_or_else(|| Error::native("Metal can't make a depth texture"))
+    device.newTextureWithDescriptor(&descriptor).ok_or_else(|| Error::failed("Metal can't make a depth texture"))
 }
 
 /// Frames drawn into IOSurfaces of the target's own, and queued for the host
@@ -152,7 +152,7 @@ impl Exporter for MetalExporter {
         Ok(MetalExporter { depth: ring.depth, keep_depth: ring.keep_depth })
     }
 
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when a surface
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a surface
     /// or a texture can't be made.
     fn allocate(
         &self,

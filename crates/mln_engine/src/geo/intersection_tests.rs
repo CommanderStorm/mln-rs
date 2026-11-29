@@ -1,8 +1,7 @@
 // `GeometryCoordinates` is `&[Point<i16>]` here and `GeometryCollection` is
 // `&[Vec<Point<i16>>]` (`mln_style::feature`'s GeometryCollection derefs to it), so
-// this util file needs no tile types. Integer arithmetic is C++ `int`
-// arithmetic on promoted `int16_t`s; products that overflow `int` wrap, as
-// they do on the platforms C++ runs on.
+// this util file needs no tile types. Integer arithmetic is in `i64`, wide
+// enough for any product of differences of `i16` coordinates.
 
 use geometry::Point;
 use glam::Vec2;
@@ -15,8 +14,6 @@ type GeometryCoordinate = Point<i16>;
 pub(crate) fn polygon_contains_point(ring: &[GeometryCoordinate], p: GeometryCoordinate) -> bool {
     let mut c = false;
     if ring.is_empty() {
-        // C++ dereferences `ring.end() - 1` (undefined for an empty ring);
-        // callers never pass one.
         return c;
     }
     let mut j = ring.len() - 1;
@@ -42,9 +39,8 @@ fn dist_to_segment_squared(p: GeometryCoordinate, v: GeometryCoordinate, w: Geom
         return dist_sqr_i16(p, v);
     }
     let l2 = dist_sqr_i16(v, w);
-    let dot = (i32::from(p.x) - i32::from(v.x))
-        .wrapping_mul(i32::from(w.x) - i32::from(v.x))
-        .wrapping_add((i32::from(p.y) - i32::from(v.y)).wrapping_mul(i32::from(w.y) - i32::from(v.y)));
+    let dot = (i64::from(p.x) - i64::from(v.x)) * (i64::from(w.x) - i64::from(v.x))
+        + (i64::from(p.y) - i64::from(v.y)) * (i64::from(w.y) - i64::from(v.y));
     let t = dot as f32 / l2;
     if t < 0.0 {
         return dist_sqr_i16(p, v);
@@ -52,10 +48,8 @@ fn dist_to_segment_squared(p: GeometryCoordinate, v: GeometryCoordinate, w: Geom
     if t > 1.0 {
         return dist_sqr_i16(p, w);
     }
-    // convertPoint<float>(w - v) * t + convertPoint<float>(v); `w - v` is a
-    // Point<int16_t> (narrowed).
-    let d = Point::new(w.x.wrapping_sub(v.x), w.y.wrapping_sub(v.y));
-    let q = Point::new(f32::from(d.x) * t + f32::from(v.x), f32::from(d.y) * t + f32::from(v.y));
+    let d = Point::new(f32::from(w.x) - f32::from(v.x), f32::from(w.y) - f32::from(v.y));
+    let q = Point::new(d.x * t + f32::from(v.x), d.y * t + f32::from(v.y));
     dist_sqr_i16_f32(p, q)
 }
 
@@ -83,8 +77,8 @@ fn point_intersects_buffered_line(p: GeometryCoordinate, line: &[GeometryCoordin
 
 // http://bryceboe.com/2006/10/23/line-segment-intersection-algorithm/
 fn is_counter_clockwise(a: GeometryCoordinate, b: GeometryCoordinate, c: GeometryCoordinate) -> bool {
-    let l = (i32::from(c.y) - i32::from(a.y)).wrapping_mul(i32::from(b.x) - i32::from(a.x));
-    let r = (i32::from(b.y) - i32::from(a.y)).wrapping_mul(i32::from(c.x) - i32::from(a.x));
+    let l = (i64::from(c.y) - i64::from(a.y)) * (i64::from(b.x) - i64::from(a.x));
+    let r = (i64::from(b.y) - i64::from(a.y)) * (i64::from(c.x) - i64::from(a.x));
     l > r
 }
 

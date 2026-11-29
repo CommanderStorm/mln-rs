@@ -282,7 +282,7 @@ impl Transform {
             }
 
             // Setting x and y isn't enough to change the center: Cc and Bc
-            // must change too, which setLatLngZoom does.
+            // must change too, which `set_lat_lng_zoom` does.
             let zoom = crate::camera::scale_zoom(scale);
             self.state.set_lat_lng_zoom(&center, zoom);
             self.emit(TransformEvent::CameraDidChange(CameraChange::default()));
@@ -579,7 +579,7 @@ impl Transform {
         let point_on_screen = ScreenCoordinate::new(center.x - center_offset.x, center.y - center_offset.y);
         // The ground the pointer grabbed follows it, on its plane; without an
         // anchor, the map moves on the plane at the center's altitude. Use
-        // unwrapped LatLng to carry information about moveBy direction.
+        // unwrapped LatLng to carry information about the move's direction.
         let anchored = anchor.and_then(|anchor| {
             let grabbed = ScreenCoordinate::new(anchor.x - offset.x, anchor.y - offset.y);
             Some((grabbed, anchor, self.anchor_plane(&grabbed, &anchor)?))

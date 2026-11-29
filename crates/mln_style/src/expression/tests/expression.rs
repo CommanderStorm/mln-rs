@@ -42,7 +42,7 @@ fn parse(filename: &str) -> Result<Expr, String> {
     let mut ctx = ParsingContext::new(&Functions::with_builtins());
     let parsed = ctx.parse_expression(&Convertible::from(&document), None);
     parsed.ok_or_else(|| {
-        let errors = ctx.get_errors();
+        let errors = ctx.errors();
         if errors.is_empty() { "failed to parse".to_owned() } else { errors[0].message.clone() }
     })
 }
@@ -79,7 +79,7 @@ fn expression_equality_case(param: &str) -> Result<(), String> {
     // Exercise the type-not-equal branches
     let other = if expression_b.literal_value().is_some() { dsl::id() } else { dsl::literal(Value::Number(0.0)) };
     if expression_b == other {
-        return Err(format!("{param}: b == {}", other.get_operator()));
+        return Err(format!("{param}: b == {}", other.operator()));
     }
     Ok(())
 }

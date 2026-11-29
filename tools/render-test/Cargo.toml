@@ -22,14 +22,16 @@ name = "render-test"
 path = "src/main.rs"
 
 [dependencies]
+# The images of the HTML report, as data: URLs.
+base64 = "0.22"
 fastrand.workspace = true
 geojson.workspace = true
 geometry.workspace = true
 image_diff.workspace = true
 log.workspace = true
 mln_gfx.workspace = true
-# SQLite: the ambient cache (cache_path) and mbtiles:// sources, as in C++.
 mln_builtins.workspace = true
+# SQLite: the ambient cache (cache_path) and mbtiles:// sources.
 mln_engine = { workspace = true, features = ["font-face-shaper", "sqlite"] }
 # The maps that the tests render, through the runtime's public API, on every
 # backend; `testing` puts their tile workers behind the worker codec

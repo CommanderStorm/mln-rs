@@ -120,14 +120,14 @@ fn style_of(json: &str) -> Style {
     let registry = crate::tests::registry();
     let parsed = Style::from_json(registry.style(), json).expect("the style");
     let mut style = Style::new(Arc::clone(registry.style()));
-    for source in parsed.get_sources().iter() {
+    for source in parsed.sources().iter() {
         style.apply(Edit::AddSource(crate::tests::ready(source.clone()))).unwrap();
     }
-    for layer in parsed.get_layer_list().iter() {
+    for layer in parsed.layer_list().iter() {
         style.apply(Edit::AddLayer { layer: layer.clone(), before: None }).unwrap();
     }
-    style.apply(Edit::SetTerrain(parsed.get_terrain().map(|terrain| (**terrain).clone()))).unwrap();
-    style.apply(Edit::SetTransition(parsed.get_transition_options())).unwrap();
+    style.apply(Edit::SetTerrain(parsed.terrain().map(|terrain| (**terrain).clone()))).unwrap();
+    style.apply(Edit::SetTransition(parsed.transition_options())).unwrap();
     style
 }
 
@@ -319,10 +319,10 @@ impl DrapedMap {
     /// the layer `before` or on top.
     fn add_layer(&mut self, json: &str, before: Option<&str>) {
         let parsed = Style::from_json(crate::tests::registry().style(), json).expect("the style");
-        for source in parsed.get_sources().iter() {
+        for source in parsed.sources().iter() {
             self.edit(Edit::AddSource(crate::tests::ready(source.clone())));
         }
-        let layer = parsed.get_layer_list().iter().next().expect("the layer").clone();
+        let layer = parsed.layer_list().iter().next().expect("the layer").clone();
         self.edit(Edit::AddLayer { layer, before: before.map(str::to_owned) });
     }
 }
@@ -443,9 +443,18 @@ fn new_data_draws_the_drapes_whose_tiles_changed_again() {
 fn a_new_image_draws_every_drape_again() {
     let (mut map, drapes) = settled(Tiles::default());
     let image = PremultipliedImage::from_vec(Size::new(2, 2), [255, 0, 0, 255].repeat(4));
-    let image =
-        mln_style::image::Impl::new("red".to_owned(), image, 1.0, false, Vec::new(), Vec::new(), None, None, None)
-            .expect("an image");
+    let image = mln_style::image::StyleImage::new(
+        "red".to_owned(),
+        image,
+        1.0,
+        false,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        None,
+    )
+    .expect("an image");
     map.edit(Edit::AddImage(Arc::new(image)));
     assert_eq!(drapes, map.frame().1);
     assert!(map.frame().1.is_empty());

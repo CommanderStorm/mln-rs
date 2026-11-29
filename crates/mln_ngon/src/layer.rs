@@ -31,7 +31,7 @@ use crate::program::{NGON, NgonDrawableUBO, NgonEvaluatedPropsUBO};
 const GROUND_DEPTH_SLOT: usize = NGON.texture_slot("ground_depth");
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 /// The attribute of the vertices of the polygons' quads, `[i16; 2]` each:
 /// each corner is its point doubled, with the corner in the low bits.
@@ -230,8 +230,7 @@ impl Layer for NgonLayer {
         let translated = translate_query_geometry(query, translate, anchor, bearing, pixels_to_tile_units);
         let translated = translated.as_ref().unwrap_or(query);
 
-        let context =
-            EvaluationContext::with_zoom_feature_state(view.zoom() as f32, Some(feature), Some(feature_state));
+        let context = EvaluationContext::with_zoom_feature_state(view.zoom(), Some(feature), Some(feature_state));
         let shape = Shape {
             corners: corners(paint.ngon_corners.evaluate(&context)),
             radius: paint.ngon_radius.evaluate(&context).max(0.0),

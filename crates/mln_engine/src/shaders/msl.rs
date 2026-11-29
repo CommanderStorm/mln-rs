@@ -169,7 +169,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     fast_math: true,
 };
 
-/// Port-only: a layer's texture, the size of the frame, composited onto it
+/// A layer's texture, the size of the frame, composited onto it
 /// texel for texel, with its opacity and, for the blend modes that no blend
 /// function expresses, against a copy of the frame (`backdrop`).
 pub(crate) const LAYER_COMPOSITE: MslSource = MslSource {

@@ -40,7 +40,7 @@ fn imports_that_fail_are_destroyed() {
     for size in bad_sizes(&device) {
         let error =
             Imports::new::<VulkanRing>(backend.gpu(), &images(size)).err().expect("no depth texture of that size");
-        assert_eq!(error.kind, ErrorKind::Native, "{size:?}");
+        assert_eq!(error.kind, ErrorKind::Failed, "{size:?}");
     }
 }
 

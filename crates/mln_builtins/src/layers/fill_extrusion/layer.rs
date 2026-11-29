@@ -74,7 +74,7 @@ const WALL_HEIGHTS_ID: usize = programs::FILL_EXTRUSION_PULLED.buffer_id("wallHe
 const IMAGE_SLOT: usize = programs::FILL_EXTRUSION_PATTERN.texture_slot("image");
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 /// How far behind its surfaces a draw into depth only writes their depth, in
 /// the clip space depth that runs from 0 to 1: 16 steps of a 24-bit depth
@@ -472,7 +472,7 @@ impl Layer for RenderFillExtrusionLayer {
                     // By priority, then in the order the meshes were made: a
                     // mesh's seq stays far below 2^56.
                     order: (draw.priority << 56) + draw.mesh.seq(),
-                    opaque: RENDER_PASS & RenderPass::Opaque != RenderPass::None,
+                    opaque: RENDER_PASS & RenderPass::OPAQUE != RenderPass::NONE,
                     depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                     clip: draw.clip,
                 };
@@ -508,7 +508,7 @@ impl Layer for RenderFillExtrusionLayer {
     ) -> Hit {
         let evaluated = &values.evaluated.paint;
         let context = mln_style::expression::EvaluationContext::with_zoom_feature_state(
-            region.view.zoom() as f32,
+            region.view.zoom(),
             Some(feature),
             Some(feature_state),
         );

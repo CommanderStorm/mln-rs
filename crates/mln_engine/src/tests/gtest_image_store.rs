@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::hash::HashSet;
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 
 use crate::image::image_store::{
@@ -21,9 +21,9 @@ fn read_file(relative: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn make_image(id: &str, size: Size, pixel_ratio: f32, sdf: bool) -> Arc<ImageImpl> {
+fn make_image(id: &str, size: Size, pixel_ratio: f32, sdf: bool) -> Arc<StyleImage> {
     Arc::new(
-        ImageImpl::new(
+        StyleImage::new(
             id.to_owned(),
             PremultipliedImage::new(size),
             pixel_ratio,

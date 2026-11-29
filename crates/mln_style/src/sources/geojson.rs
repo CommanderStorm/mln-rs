@@ -131,7 +131,7 @@ impl GeoJsonSourceOptions {
     }
 
     #[must_use]
-    pub fn get_zoom_range(&self) -> Range<u8> {
+    pub fn zoom_range(&self) -> Range<u8> {
         Range::new(self.options.minzoom, self.options.maxzoom)
     }
 }

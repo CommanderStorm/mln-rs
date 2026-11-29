@@ -107,10 +107,10 @@ mod tests {
     struct StubGeometryTileFeature;
 
     impl GeometryTileFeature for StubGeometryTileFeature {
-        fn get_type(&self) -> FeatureType {
+        fn feature_type(&self) -> FeatureType {
             FeatureType::LineString
         }
-        fn get_value(&self, _key: &str) -> Option<Value> {
+        fn value(&self, _key: &str) -> Option<Value> {
             None
         }
     }

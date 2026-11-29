@@ -7,7 +7,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, to_string};
 use crate::expression::{EvaluationContext, EvaluationResult, Expr, Node};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// Collects the images that `image` expressions find unavailable. An
 /// evaluation whose [`EvaluationContext`] carries both the available images
@@ -74,7 +74,7 @@ impl ImageExpression {
     pub(crate) fn evaluate(&self, ctx: &EvaluationContext<'_>) -> EvaluationResult {
         let image_id_result = self.image_id.evaluate(ctx)?;
 
-        // `toString(Value)` always produces a string.
+        // Any value converts to a string.
         let evaluated_image_id = to_string(&image_id_result);
 
         let Some(available_images) = ctx.available_images else {
@@ -90,7 +90,7 @@ impl ImageExpression {
         Ok(Value::Image(Image::with_available(evaluated_image_id, available)))
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        MbglValue::Array(vec![MbglValue::String("image".to_owned()), self.image_id.serialize()])
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        FeatureValue::Array(vec![FeatureValue::String("image".to_owned()), self.image_id.serialize()])
     }
 }

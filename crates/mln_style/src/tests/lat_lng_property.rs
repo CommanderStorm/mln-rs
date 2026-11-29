@@ -55,7 +55,7 @@ fn convert(json: &str) -> Result<PropertyValue<LatLng>, Error> {
 fn converts_and_writes_longitude_first() {
     let value = convert("[170, 10]").unwrap();
     assert_eq!(value.as_constant(), Some(&lat_lng(10.0, 170.0)));
-    assert_eq!(*value.style_property().get_value(), Value::Array(vec![Value::Double(170.0), Value::Double(10.0)]));
+    assert_eq!(*value.style_property().value(), Value::Array(vec![Value::Double(170.0), Value::Double(10.0)]));
 
     let literal = convert(r#"["literal", [170, 10]]"#).unwrap();
     assert_eq!(literal.as_constant(), Some(&lat_lng(10.0, 170.0)));

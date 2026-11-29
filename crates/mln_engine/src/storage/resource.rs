@@ -125,19 +125,18 @@ pub enum TileFormat {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LoadingMethod(pub u8);
 
-#[expect(non_upper_case_globals, reason = "the bit flags keep MapLibre Native's names")]
 impl LoadingMethod {
     #[cfg(test)]
-    pub(crate) const None: LoadingMethod = LoadingMethod(0b00);
-    pub(crate) const Cache: LoadingMethod = LoadingMethod(0b01);
-    pub const Network: LoadingMethod = LoadingMethod(0b10);
-
-    pub const CacheOnly: LoadingMethod = Self::Cache;
-    pub const NetworkOnly: LoadingMethod = Self::Network;
-    pub const All: LoadingMethod = LoadingMethod(0b01 | 0b10);
+    pub(crate) const NONE: LoadingMethod = LoadingMethod(0b00);
+    /// From the cache only.
+    pub const CACHE: LoadingMethod = LoadingMethod(0b01);
+    /// From the network only.
+    pub const NETWORK: LoadingMethod = LoadingMethod(0b10);
+    /// From the cache or the network.
+    pub const ALL: LoadingMethod = LoadingMethod(0b01 | 0b10);
 }
 
-/// `Resource`.
+/// A request for a resource: what to load, from where, and how.
 #[derive(Clone, Debug)]
 pub struct Resource {
     pub kind: Kind,
@@ -164,7 +163,7 @@ pub struct Resource {
     pub storage_policy: StoragePolicy,
 }
 
-fn get_quad_key(x: i32, y: i32, z: i8) -> String {
+fn quad_key(x: i32, y: i32, z: i8) -> String {
     let mut quad_key = String::with_capacity(z.max(0) as usize);
     let mut i = z;
     while i > 0 {
@@ -175,17 +174,17 @@ fn get_quad_key(x: i32, y: i32, z: i8) -> String {
     quad_key
 }
 
-fn get_merc_coord(x: i32, y: i32, z: i8) -> (f64, f64) {
+fn merc_coord(x: i32, y: i32, z: i8) -> (f64, f64) {
     let resolution = (M2PI * EARTH_RADIUS_M / 256.0) / 2f64.powi(i32::from(z));
     (f64::from(x) * resolution - M2PI * EARTH_RADIUS_M / 2.0, f64::from(y) * resolution - M2PI * EARTH_RADIUS_M / 2.0)
 }
 
-fn get_tile_bbox(x: i32, y: i32, z: i8) -> String {
+fn tile_bbox(x: i32, y: i32, z: i8) -> String {
     // Alter the y for the Google/OSM tile scheme.
     let y = (2f64.powi(i32::from(z)) as i32).wrapping_sub(y).wrapping_sub(1);
 
-    let min = get_merc_coord(x.wrapping_mul(256), y.wrapping_mul(256), z);
-    let max = get_merc_coord(x.wrapping_add(1).wrapping_mul(256), y.wrapping_add(1).wrapping_mul(256), z);
+    let min = merc_coord(x.wrapping_mul(256), y.wrapping_mul(256), z);
+    let max = merc_coord(x.wrapping_add(1).wrapping_mul(256), y.wrapping_add(1).wrapping_mul(256), z);
 
     to_string_double(min.0)
         + ","
@@ -221,7 +220,7 @@ fn encode_font_stack(font_stack: &FontStack) -> String {
 
 impl Resource {
     pub(crate) fn new(kind: Kind, url: impl Into<String>) -> Self {
-        Self::with_tile_data(kind, url, None, LoadingMethod::All)
+        Self::with_tile_data(kind, url, None, LoadingMethod::ALL)
     }
 
     pub(crate) fn with_tile_data(
@@ -366,10 +365,10 @@ impl Resource {
                     TileTemplateToken::Z => z.to_string(),
                     TileTemplateToken::X => x.to_string(),
                     TileTemplateToken::Y => y.to_string(),
-                    TileTemplateToken::Quadkey => get_quad_key(x, y, z),
+                    TileTemplateToken::Quadkey => quad_key(x, y, z),
                     // The spec defines `{bbox}` as `{bbox-epsg-3857}` under every
                     // projection mln-rs has: mercator, globe and vertical-perspective.
-                    TileTemplateToken::Bbox | TileTemplateToken::BboxEpsg3857 => get_tile_bbox(x, y, z),
+                    TileTemplateToken::Bbox | TileTemplateToken::BboxEpsg3857 => tile_bbox(x, y, z),
                     TileTemplateToken::Prefix => {
                         [hex[x.rem_euclid(16) as usize] as char, hex[y.rem_euclid(16) as usize] as char]
                             .iter()
@@ -436,7 +435,7 @@ mod tests {
     }
 
     fn tile(url: &str, ratio: f32, x: i32, y: i32, z: i8, scheme: Scheme) -> Resource {
-        Resource::tile(url, ratio, x, y, z, scheme, TileFormat::Mvt, LoadingMethod::All)
+        Resource::tile(url, ratio, x, y, z, scheme, TileFormat::Mvt, LoadingMethod::ALL)
     }
 
     fn check_tile(r: &Resource, url: &str, template: &str, pixel_ratio: u8, x: i32, y: i32, z: i8) {

@@ -217,7 +217,7 @@ pub enum SetPropertyError {
 
 /// The property `name` (or a paint property's `<name>-transition`) of `owner`,
 /// undefined for a name the table lacks.
-pub(crate) fn get_property<S: Properties>(owner: &S, name: &str) -> StyleProperty {
+pub(crate) fn property<S: Properties>(owner: &S, name: &str) -> StyleProperty {
     match S::TABLE.resolve(name) {
         Some((slot, transition)) => style_property(owner, slot, transition),
         None => StyleProperty::default(),
@@ -513,7 +513,7 @@ fn defined_properties_in(
     let layout = layout.map(|(slot, info)| (slot, info, false));
     for (slot, info, transition) in values.chain(transitions).chain(layout) {
         let property = get(slot, transition);
-        if property.get_kind() == Kind::Undefined {
+        if property.kind() == Kind::Undefined {
             continue;
         }
         let name = if transition { format!("{}-transition", info.name) } else { info.name.to_owned() };
@@ -535,10 +535,10 @@ fn insert_properties(defined: Vec<(String, PropertyScope, StyleProperty)>, out: 
             PropertyScope::Layout => "layout",
         };
         if let Some(Value::Object(existing)) = out.get_mut(key) {
-            existing.entry(name).or_insert_with(|| property.get_value().clone());
+            existing.entry(name).or_insert_with(|| property.value().clone());
         } else {
             let mut inner = ValueObject::new();
-            inner.insert(name, property.get_value().clone());
+            inner.insert(name, property.value().clone());
             out.insert(key.to_owned(), Value::Object(inner));
         }
     }
@@ -577,12 +577,12 @@ impl StyleProperty {
     }
 
     #[must_use]
-    pub fn get_value(&self) -> &Value {
+    pub fn value(&self) -> &Value {
         &self.value
     }
 
     #[must_use]
-    pub fn get_kind(&self) -> Kind {
+    pub fn kind(&self) -> Kind {
         self.kind
     }
 }

@@ -270,14 +270,14 @@ fn framebuffer_of(gl: &Gl, state: &mut State, texture: TextureID) -> Result<Fram
     // SAFETY: the context is current, and the framebuffer is new; the
     // state's cache sees each binding.
     unsafe {
-        let framebuffer = gl.create_framebuffer().map_err(Error::native)?;
+        let framebuffer = gl.create_framebuffer().map_err(Error::failed)?;
         state.bind_framebuffer(gl, Some(framebuffer));
         gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(texture), 0);
         let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
         state.bind_framebuffer(gl, None);
         if status != glow::FRAMEBUFFER_COMPLETE {
             delete_framebuffer(gl, state, framebuffer);
-            return Err(Error::native(format!(
+            return Err(Error::failed(format!(
                 "a {:?} makes no complete framebuffer: status {status:#x}",
                 platform::KIND
             )));
@@ -310,7 +310,7 @@ impl Objects {
                 Ok(texture) => texture,
                 Err(error) => {
                     images.destroy(image);
-                    return Err(Error::native(error));
+                    return Err(Error::failed(error));
                 }
             };
             state.bind_texture(gl, 0, Some(texture));
@@ -347,7 +347,7 @@ impl Objects {
             }
         }
         // SAFETY: as above.
-        let canvas = unsafe { gl.create_texture() }.map_err(Error::native)?;
+        let canvas = unsafe { gl.create_texture() }.map_err(Error::failed)?;
         state.bind_texture(gl, 0, Some(canvas));
         // SAFETY: as above, with the canvas bound.
         unsafe {
@@ -485,7 +485,7 @@ impl ExportedTarget {
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// device can't export `kind`, a ring's layout or `producer`, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when a buffer can't be
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a buffer can't be
     /// made.
     pub fn new(
         backend: &mut RendererBackend,
@@ -534,7 +534,7 @@ impl ExportedTarget {
     /// context's later commands wait for.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for
-    /// another kind of sync, and with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// another kind of sync, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when the context can't wait for the sync file.
     pub fn release(&mut self, gpu: &mut GlGpu, slot: usize, consumer: ConsumerSync) -> Result<(), Error> {
         let kind = consumer.sync.kind;
@@ -572,7 +572,7 @@ impl ExportedTarget {
     /// host holds, at `held` slots, keep their buffers. Returns whether the
     /// ring has new buffers, which it doesn't when they have `size` already.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when a buffer
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a buffer
     /// can't be made, and the target then keeps its own.
     pub fn resize(&mut self, gpu: &mut GlGpu, size: Size, held: &[usize]) -> Result<bool, Error> {
         if self.size() == size {
@@ -681,7 +681,7 @@ fn depth_texture(gl: &Gl, state: &mut State, framebuffer: FramebufferID, size: S
     // SAFETY: the context is current (the caller's), and the texture is new;
     // the state's cache sees each binding.
     unsafe {
-        let texture = gl.create_texture().map_err(Error::native)?;
+        let texture = gl.create_texture().map_err(Error::failed)?;
         state.bind_texture(gl, 0, Some(texture));
         gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::DEPTH24_STENCIL8, size.width as i32, size.height as i32);
         gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
@@ -699,7 +699,7 @@ fn depth_texture(gl: &Gl, state: &mut State, framebuffer: FramebufferID, size: S
         state.bind_framebuffer(gl, None);
         if status != glow::FRAMEBUFFER_COMPLETE {
             delete_texture(gl, state, texture);
-            return Err(Error::native(format!("a depth texture makes no complete framebuffer: status {status:#x}")));
+            return Err(Error::failed(format!("a depth texture makes no complete framebuffer: status {status:#x}")));
         }
         Ok(texture)
     }

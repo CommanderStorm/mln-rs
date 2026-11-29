@@ -87,7 +87,7 @@ impl RenderColorReliefLayer {
     /// Makes the ramps of the layer's `values`.
     fn update_color_ramp(&mut self, values: &LayerValues<ColorRelief>) {
         // Get the color property value, using default if undefined
-        let mut color_value = values.unevaluated.color_relief_color.get_value().clone();
+        let mut color_value = values.unevaluated.color_relief_color.value().clone();
         if color_value.is_undefined() {
             color_value = ColorRampPropertyValue::default();
             if color_value.is_undefined() {
@@ -99,12 +99,12 @@ impl RenderColorReliefLayer {
         let mut elevation_stops_vector: Vec<f32> = Vec::new();
         let mut color_stops_vector: Vec<Color> = Vec::new();
 
-        let Some(expr) = color_value.get_expression() else {
+        let Some(expr) = color_value.expression() else {
             return;
         };
 
         if let Some(interpolate) = expr.as_interpolate() {
-            let stop_count = interpolate.get_stop_count();
+            let stop_count = interpolate.stop_count();
 
             elevation_stops_vector.reserve(stop_count);
             color_stops_vector.reserve(stop_count);
@@ -270,12 +270,12 @@ impl Layer for RenderColorReliefLayer {
             (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
             _ => true,
         };
-        let ramp_value = cx.values.unevaluated.color_relief_color.get_value();
+        let ramp_value = cx.values.unevaluated.color_relief_color.value();
         let ramp_affected = parameters.layer_changed
             || (global_state_differs
-                && ramp_value.get_dependencies().intersects(Dependency::GLOBAL_STATE)
+                && ramp_value.dependencies().intersects(Dependency::GLOBAL_STATE)
                 && global_state_refs_intersect(
-                    ramp_value.get_global_state_refs(),
+                    ramp_value.global_state_refs(),
                     parameters.changed_global_state_keys.as_deref(),
                 ));
         self.color_ramp_global_state = parameters.global_state.clone();

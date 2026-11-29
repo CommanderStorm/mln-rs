@@ -11,7 +11,7 @@ use mln_runtime::FeatureState;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::feature::Value;
 use mln_style::geo::LatLngBounds;
-use mln_style::image::Impl as StyleImage;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 use serde_json::json;
 

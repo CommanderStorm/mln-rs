@@ -1,7 +1,7 @@
 //! The render-test runner: renders the style tests of the render suite and
 //! compares them with their expected images and results.
 //!
-//! The runner core reaches the map through [`runner::TestRunnerImpl`],
+//! The runner core reaches the map through [`runner::TestMap`],
 //! implemented in [`map`] over an `mln_runtime` map, which an offscreen
 //! render session draws, through the runtime's public API. `--self-check`
 //! runs the full comparison and reporting path without a map, with each

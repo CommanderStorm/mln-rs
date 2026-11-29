@@ -1,8 +1,6 @@
-// The std::filesystem operations the C++ runner uses (render-test/filesystem.hpp
-// aliases `mln::filesystem` to `std::filesystem`), on paths held as strings in
-// their generic format (`path::generic_string()`, `/` between elements): the
-// runner computes test ids by string offsets into them, as C++ does. On
-// Windows, as std::filesystem there, `\` separates elements too, and a path
+// The runner's lexical path operations, on paths held as strings in their
+// generic format (`/` between elements): the runner computes test ids by
+// string offsets into them. On Windows `\` separates elements too, and a path
 // can start with a root name, a drive (`C:`) or a network name (`//server`),
 // which an absolute path needs before its root directory. The functions take
 // either separator there, and the paths they return are generic.
@@ -56,7 +54,7 @@ impl Grammar {
         !(has_root_directory && (root > 0 || !self.windows))
     }
 
-    /// `base / rel` (`path::operator/=`).
+    /// `rel` joined to `base`.
     fn join(self, base: &str, rel: &str) -> String {
         let (base, rel) = (self.generic(base), self.generic(rel));
         let (base_root, rel_root) = (self.root_name_len(&base), self.root_name_len(&rel));
@@ -105,8 +103,8 @@ impl Grammar {
         }
     }
 
-    /// `path` in normal form ([fs.path.generic]), as `path::lexically_normal`
-    /// returns it.
+    /// `path` in normal form: one separator between elements, and no `.`
+    /// element or `..` after a name.
     fn lexically_normal(self, path: &str) -> String {
         if path.is_empty() {
             return String::new();
@@ -180,7 +178,7 @@ pub(crate) fn is_relative(path: &str) -> bool {
     NATIVE.is_relative(path)
 }
 
-/// `base / rel` (`path::operator/=`): an absolute `rel` replaces `base`;
+/// `rel` joined to `base`: an absolute `rel` replaces `base`;
 /// otherwise a separator goes between them unless `base` is empty or already
 /// ends with one (and on Windows, `rel`'s root directory keeps only `base`'s
 /// root name).
@@ -212,32 +210,31 @@ pub(crate) fn exists(path: &str) -> bool {
     Path::new(path).exists()
 }
 
-/// `path` in normal form ([fs.path.generic]), as `path::lexically_normal`
-/// returns it.
+/// `path` in normal form: one separator between elements, and no `.`
+/// element or `..` after a name.
 #[must_use]
 pub(crate) fn lexically_normal(path: &str) -> String {
     NATIVE.lexically_normal(path)
 }
 
-/// The entries of `std::filesystem::directory_iterator(dir)`, as
-/// `dir / filename` strings, in `readdir` order (libstdc++ does not sort
-/// either).
-pub(crate) fn directory_entries(dir: &str) -> io::Result<Vec<String>> {
-    let mut out = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        out.push(join(dir, &entry.file_name().to_string_lossy()));
-    }
-    Ok(out)
+/// The entries of `dir`, sorted by name, so that every run and every
+/// process lists them alike.
+fn sorted_entries(dir: &str) -> io::Result<Vec<fs::DirEntry>> {
+    let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    Ok(entries)
 }
 
-/// The entries of `std::filesystem::recursive_directory_iterator(root)`:
-/// pre-order, `readdir` order, descending into directories but not into
-/// symlinks to directories (no `follow_directory_symlink`).
+/// The entries of `dir`, as `dir / filename` strings, sorted by name.
+pub(crate) fn directory_entries(dir: &str) -> io::Result<Vec<String>> {
+    Ok(sorted_entries(dir)?.iter().map(|entry| join(dir, &entry.file_name().to_string_lossy())).collect())
+}
+
+/// The entries under `root`, pre-order, each directory's sorted by name,
+/// descending into directories but not into symlinks to directories.
 pub(crate) fn recursive_directory_entries(root: &str) -> io::Result<Vec<String>> {
     fn walk(dir: &str, out: &mut Vec<String>) -> io::Result<()> {
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
+        for entry in sorted_entries(dir)? {
             let path = join(dir, &entry.file_name().to_string_lossy());
             let is_dir = entry.file_type()?.is_dir();
             out.push(path.clone());

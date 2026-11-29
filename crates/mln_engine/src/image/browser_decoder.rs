@@ -2,13 +2,13 @@
 //! WebP decoders stay out of the wasm module.
 //!
 //! `createImageBitmap` decodes without premultiplying or converting colours,
-//! as libpng and libwebp decode for C++, and its straight RGBA8 texels are
+//! as the native decoders decode, and its straight RGBA8 texels are
 //! read back through a `VideoFrame` or a canvas (`read_bitmap`), then
 //! premultiplied as the Rust decoders premultiply them. The decoding and the
 //! readback are Orbis's (github.com/sargunv/orbis, crates/orb-web's host).
 
 use js_sys::{Reflect, Uint8Array};
-use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
+use mln_style::bitmap::UnassociatedImage;
 use mln_style::error::Error;
 use mln_style::size::Size;
 use wasm_bindgen::prelude::*;
@@ -17,7 +17,6 @@ use wasm_bindgen_futures::JsFuture;
 use crate::image::decoder::{DecodeDone, ImageDecoder};
 use crate::image::image::ImageType;
 use crate::image::premultiply::premultiply;
-use crate::log_target;
 
 #[wasm_bindgen]
 extern "C" {
@@ -39,18 +38,14 @@ impl ImageDecoder for BrowserDecoder {
             };
             done(match image {
                 Ok(image) => Ok(premultiply(image)),
-                // `decodeWEBP`: an empty image, and a warning.
-                Err(_) if kind == ImageType::Webp => {
-                    log::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
-                    Ok(PremultipliedImage::default())
-                }
                 Err(error) => {
                     let error = error.as_string().unwrap_or_else(|| format!("{error:?}"));
-                    Err(Error::invalid_argument(match kind {
-                        // `decodePNG`'s prefix.
-                        ImageType::Png => format!("failed to read invalid png: '{error}'"),
-                        _ => format!("failed to read invalid {kind:?} image: '{error}'"),
-                    }))
+                    let format = match kind {
+                        ImageType::Png => "PNG",
+                        ImageType::Webp => "WebP",
+                        ImageType::Jpeg => "JPEG",
+                    };
+                    Err(Error::invalid_argument(format!("invalid {format}: {error}")))
                 }
             });
         });

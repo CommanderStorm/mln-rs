@@ -143,21 +143,36 @@ fn partial_file() {
     assert_eq!(b"ent is he", data(&res));
 }
 
-// Port-only: a range past the end is zero-padded, as C++; one too large to
-// allocate (a corrupt PMTiles header) is a read error (C++ throws
-// std::length_error out of the request, uncaught).
+// A range that runs past the end is the bytes up to the end, however large
+// it is.
 #[test]
-fn ranges_past_the_end() {
+fn range_past_the_end_is_short() {
     let fs = local_file_source();
     let mut resource = Resource::new(Kind::Unknown, to_absolute_url("nonempty"));
     resource.data_range = Some((12, 20));
     let res = request(&fs, &resource);
     assert_eq!(None, res.error);
-    assert_eq!(b"ere\n\0\0\0\0\0", data(&res));
+    assert_eq!(b"ere\n", data(&res));
 
-    resource.data_range = Some((4, u64::MAX - 1));
+    resource.data_range = Some((4, u64::MAX));
     let res = request(&fs, &resource);
-    assert_eq!(Reason::Other, res.error.as_ref().expect("error").reason);
+    assert_eq!(None, res.error);
+    assert_eq!(b"ent is here\n", data(&res));
+}
+
+// A range that starts at or past the end, or ends before it starts, fails.
+#[test]
+fn unsatisfiable_ranges_fail() {
+    let fs = local_file_source();
+    for range in [(16, 20), (100, 200), (12, 4)] {
+        let mut resource = Resource::new(Kind::Unknown, to_absolute_url("nonempty"));
+        resource.data_range = Some(range);
+        let res = request(&fs, &resource);
+        let error = res.error.as_ref().unwrap_or_else(|| panic!("{range:?}"));
+        assert_eq!(Reason::Other, error.reason, "{range:?}");
+        assert!(error.message.starts_with("Cannot read file "), "{}", error.message);
+        assert!(res.data.is_none(), "{range:?}");
+    }
 }
 
 // gtest: LocalFileSource.NonExistentFile

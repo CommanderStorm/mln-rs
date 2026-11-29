@@ -134,13 +134,11 @@ fn geojson_source_keeps_the_style_attribution() {
         GeoJSONOptions::default_options()
     });
     style.apply(set_data("source", Some(data.unwrap()))).unwrap();
-    assert_eq!(Some("Fixture data".to_owned()), registry().source_attribution(style.get_source("source").unwrap()));
+    assert_eq!(Some("Fixture data".to_owned()), registry().source_attribution(style.source("source").unwrap()));
 
     style.apply(GeoJsonSourceType::set_url("source", "url")).unwrap();
-    let source = described_geojson(
-        style.get_source("source").unwrap(),
-        Some(br#"{"type": "Point", "coordinates": [2.2, 2.2]}"#),
-    );
+    let source =
+        described_geojson(style.source("source").unwrap(), Some(br#"{"type": "Point", "coordinates": [2.2, 2.2]}"#));
     assert!(geojson_data(&source).is_some());
     assert_eq!(Some("Fixture data".to_owned()), registry().source_attribution(&source));
 }
@@ -160,7 +158,7 @@ fn inline_geojson_describes_its_source() {
     assert!(matches!(GeoJsonSource::load(data), Load::Describe));
     let source = described_geojson(&source, None);
     let features =
-        geojson_data(&source).expect("the GeoJSON's data").get_tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0));
+        geojson_data(&source).expect("the GeoJSON's data").tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0));
     assert_eq!(1, features.len());
 }
 
@@ -174,7 +172,7 @@ fn invalid_inline_geojson_describes_no_data() {
     ] {
         let source = converted_source(json).unwrap_or_else(|e| panic!("{json}: {e}"));
         let style = style_with(source);
-        let source = style.get_source("source").unwrap();
+        let source = style.source("source").unwrap();
         assert!(matches!(describe::<GeoJsonSource>(geojson_options(source), None), Ok(None)), "{json}");
     }
 }
@@ -191,7 +189,7 @@ fn set_data_replaces_inline_geojson() {
     )
     .unwrap();
     style.apply(set_data("source", Some(Arc::clone(&data)))).unwrap();
-    let source = style.get_source("source").unwrap();
+    let source = style.source("source").unwrap();
     let options = geojson_options(source);
     assert!(options.inline.is_none() && options.url.is_none());
     assert!(matches!(GeoJsonSource::load(SourceData::<GeoJsonSourceType>::recover(source).unwrap()), Load::Done));
@@ -202,7 +200,7 @@ fn set_data_replaces_inline_geojson() {
 fn tile_ids(geojson: &str, options: GeoJSONOptions) -> Vec<Identifier> {
     let data = create_geojson_data(geojson.parse().unwrap(), &Arc::new(options)).unwrap();
     let mut ids: Vec<_> = data
-        .get_tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0))
+        .tile(&mln_style::tile_id::CanonicalTileID::new(0, 0, 0))
         .iter()
         .map(|feature| feature.id.clone())
         .collect();
@@ -258,7 +256,7 @@ fn generated_ids_leave_clusters_ids_of_their_own() {
             ..GeoJSONOptions::default()
         };
         let data = create_geojson_data(geojson.parse().unwrap(), &Arc::new(options)).unwrap();
-        data.get_tile(&mln_style::tile_id::CanonicalTileID::new(1, 1, 0))
+        data.tile(&mln_style::tile_id::CanonicalTileID::new(1, 1, 0))
     };
     let cluster_id = |features: &[Feature<i16, Arc<PropertyMap>>]| {
         let cluster = features.iter().find(|feature| feature.properties.contains_key("cluster")).expect("a cluster");

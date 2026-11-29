@@ -44,13 +44,13 @@ use mln_style::{PropertyEvaluationParameters, StyleValue as _, i18n};
 
 use crate::layers::segments::Indexed;
 use crate::layers::symbol::anchor::Anchor;
+use crate::layers::symbol::anchors::{LineLabel, center_anchor, line_anchors};
 use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, PlacedSymbol, QuadCorner, SortKeyRange, SymbolBucket, SymbolBucketState,
     SymbolBucketStyle, SymbolLayoutFlags, SymbolSizeBinder, max_height_offset,
 };
 use crate::layers::symbol::clip_lines::clip_lines;
 use crate::layers::symbol::feature::SymbolFeature;
-use crate::layers::symbol::get_anchors::{LineLabel, get_anchors, get_center_anchor};
 use crate::layers::symbol::instance::{
     IconPart, Justification, LaidOutSymbol, ShapedTextOrientations, SymbolInstance, SymbolInstancePools, SymbolQuadSet,
     TextPart, TextRuns, WritingMode,
@@ -65,13 +65,13 @@ use crate::layers::symbol::quads::{SymbolQuad, SymbolQuads, glyph_quads, icon_qu
 /// Whether `text-field` is set: a constant that is not empty, or an
 /// expression.
 fn has_text_field(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
-    layout.text_field.constant().is_none_or(|t| !t.empty())
+    layout.text_field.constant().is_none_or(|t| !t.is_empty())
 }
 fn has_text_font(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
     layout.text_font.constant().is_none_or(|t| !t.is_empty())
 }
 fn has_icon_image(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
-    layout.icon_image.constant().is_none_or(|t| !t.empty())
+    layout.icon_image.constant().is_none_or(|t| !t.is_empty())
 }
 
 /// A run of code points that one font face draws.
@@ -216,7 +216,7 @@ pub(crate) fn section_options_to_value(options: &SectionOptions) -> Value {
 
 fn create_layout(
     unevaluated: &SymbolLayoutProperties::Unevaluated,
-    zoom: f32,
+    zoom: f64,
     global_state: Option<Arc<GlobalStateMap>>,
 ) -> SymbolLayoutProperties::PossiblyEvaluated {
     let mut evaluation_parameters = PropertyEvaluationParameters::new(zoom);
@@ -290,7 +290,7 @@ fn evaluate_radial_offset(anchor: SymbolAnchorType, radial_offset: f32) -> [f32;
 }
 
 /// The context to evaluate `feature`'s layout at `zoom` in.
-fn feature_context<'a>(zoom: f32, feature: &'a SymbolFeature, canonical: &'a CanonicalTileID) -> EvaluationContext<'a> {
+fn feature_context<'a>(zoom: f64, feature: &'a SymbolFeature, canonical: &'a CanonicalTileID) -> EvaluationContext<'a> {
     EvaluationContext::with_zoom_feature(zoom, Some(feature)).with_canonical_tile_id(Some(canonical))
 }
 
@@ -436,7 +436,7 @@ pub(crate) struct SymbolLayout {
     /// The source layer's name, shared like `bucket_leader_id`.
     source_layer_name: Arc<str>,
     overscaling: f32,
-    zoom: f32,
+    zoom: f64,
     canonical_id: CanonicalTileID,
     mode: MapMode,
     pixel_ratio: f32,
@@ -478,7 +478,7 @@ impl SymbolLayout {
         let global_state = cx.global_state();
         let leader = &*layers[0].style;
         let overscaling = tile_id.overscale_factor() as f32;
-        let zoom = f32::from(tile_id.overscaled_z);
+        let zoom = f64::from(tile_id.overscaled_z);
         let tile_size = (TILE_SIZE_D * f64::from(overscaling)) as u32;
         let tile_pixel_ratio = EXTENT as f32 / tile_size as f32;
         let layout = Arc::new(create_layout(&leader.layout, zoom, global_state.cloned()));
@@ -614,7 +614,7 @@ impl SymbolLayout {
                     if let Some(image) = &section.image {
                         // An empty image name means no image, so it is not an image
                         // dependency.
-                        if !image.empty() {
+                        if !image.is_empty() {
                             cx.need_image(image.id(), ImageType::Icon);
                         }
                         formatted_text.add_image_section(image.id(), section.vertical_align.unwrap_or_default());
@@ -737,7 +737,7 @@ impl SymbolLayout {
                 );
                 // An empty icon name means no icon, so it is not an image
                 // dependency.
-                if !icon.empty() {
+                if !icon.is_empty() {
                     cx.need_image(icon.id(), ImageType::Icon);
                     ft.icon = Some(icon);
                 }
@@ -962,7 +962,7 @@ impl SymbolLayout {
         match placement {
             SymbolPlacementType::Line => {
                 for line in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter() {
-                    let anchors = get_anchors(line, &line_label, symbol_spacing, text_max_angle, self.overscaling);
+                    let anchors = line_anchors(line, &line_label, symbol_spacing, text_max_angle, self.overscaling);
                     let quads = symbols.quads(line.clone());
                     for anchor in anchors {
                         let too_close = feature.formatted_text.is_some()
@@ -977,13 +977,13 @@ impl SymbolLayout {
                 // Each line takes a label at its center, unclipped; a line of
                 // one point takes none.
                 for line in feature.geometry.iter().filter(|line| line.len() > 1) {
-                    let anchor = get_center_anchor(line, &line_label, text_max_angle);
+                    let anchor = center_anchor(line, &line_label, text_max_angle);
                     if let Some(anchor) = anchor {
                         self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(line.clone()));
                     }
                 }
             }
-            SymbolPlacementType::Point => match feature.get_type() {
+            SymbolPlacementType::Point => match feature.feature_type() {
                 FeatureType::Polygon => {
                     for polygon in mln_style::feature::classify_rings(&feature.geometry) {
                         let rings: polylabel::Polygon<f64> = polygon
@@ -991,7 +991,7 @@ impl SymbolLayout {
                             .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
                             .collect();
                         // To a pixel, in tile units.
-                        let Ok(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
+                        let Some(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
                             continue;
                         };
                         let anchor = Anchor::new(poi.x as f32, poi.y as f32, 0.0, None);
@@ -1498,7 +1498,7 @@ impl SymbolLayout {
                         formatted_text.verticalize_punctuation();
                         // Vertical POI label placement is meant to be used
                         // for scripts that support vertical writing mode,
-                        // thus, default style::TextJustifyType::Left
+                        // thus, default TextJustifyType::Left
                         // justification is used. If Latin scripts would need
                         // to be supported, this should take into account
                         // other justifications.
@@ -1595,7 +1595,7 @@ impl SymbolLayout {
             paint_properties: &self.layer_paint_properties,
             text_size: &self.text_size,
             icon_size: &self.icon_size,
-            zoom: self.zoom,
+            zoom: self.zoom as f32,
             tile_pixel_ratio: self.tile_pixel_ratio,
             leader_id: Arc::clone(&self.bucket_leader_id),
         };

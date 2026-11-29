@@ -1,5 +1,3 @@
-// The C++ `TileZoomFunction::operator()` is `TileZoomFunction::call`.
-
 use mln_style::math::deg2rad;
 
 /// The pitch at which Mercator's horizon reaches the top of the screen, in
@@ -38,9 +36,7 @@ impl TileZoomFunction {
     pub(crate) const DEFAULT_TILE_COUNT_MAX_MIN_RATIO: f64 = 3.0;
 
     /// The terms that depend on the field of view alone are computed once
-    /// here, for a whole cover. (C++ defaults the last two arguments to
-    /// `DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN` and
-    /// `DEFAULT_TILE_COUNT_MAX_MIN_RATIO`.)
+    /// here, for a whole cover.
     #[must_use]
     pub(crate) fn new(
         camera_vertical_fov_degrees: f64,
@@ -69,7 +65,7 @@ impl TileZoomFunction {
     /// The zoom to load a tile at. Distances share one unit (GL JS uses
     /// Mercator units at zoom 0). Returns an unrounded zoom.
     #[must_use]
-    pub(crate) fn call(
+    pub(crate) fn zoom_for(
         &self,
         requested_center_zoom: f64,
         distance_to_tile_2d: f64,
@@ -101,7 +97,7 @@ impl TileZoomFunction {
 /// their tile leaves the screen. GL JS `getElevationForTileCulling`:
 /// `center_elevation` is the terrain height under the map center and
 /// `max_content_elevation` the tallest content the style is known to hold;
-/// both are zero without terrain (C++ defaults them to 0).
+/// both are zero without terrain.
 #[must_use]
 pub(crate) fn elevation_for_tile_culling(
     pitch_degrees: f64,
@@ -130,7 +126,7 @@ mod tests {
         // At pitch = 90°, camera_coord.z == center_coord.z (distance_z == 0.0)
         // on platforms whose trig leaves no residual, and the root tile contains
         // the camera (distance_to_tile_2d == 0.0).
-        let desired = zoom.call(13.0, 0.0, 0.0, 1e-4);
+        let desired = zoom.zoom_for(13.0, 0.0, 0.0, 1e-4);
         assert!(!desired.is_nan() && desired >= 13.0, "desired zoom: {desired}");
     }
 }

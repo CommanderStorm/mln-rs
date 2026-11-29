@@ -112,7 +112,7 @@ impl<T: SourceType> ErasedSourceType for Entry<T> {
         let options = self::data::<T>(source).map(|source| source.options.clone());
         Box::new(move |respond| {
             let Some(options) = options else {
-                respond(Err(Error::native("a source of another type")));
+                respond(Err(Error::failed("a source of another type")));
                 return;
             };
             T::describe(&options, data, Box::new(move |described| respond(described.map(|d| d.map(erase)))));
@@ -122,7 +122,7 @@ impl<T: SourceType> ErasedSourceType for Entry<T> {
     fn describe_image_job(&self, source: &Source) -> DescribeImageJob {
         let options = data::<T>(source).map(|source| source.options.clone());
         Box::new(move |image| {
-            let options = options.ok_or_else(|| Error::native("a source of another type"))?;
+            let options = options.ok_or_else(|| Error::failed("a source of another type"))?;
             T::describe_image(&options, image).map(|d| d.map(erase))
         })
     }

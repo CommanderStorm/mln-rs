@@ -174,6 +174,6 @@ fn update(style: &Style, state: &TransformState) -> UpdateParameters {
         tile_lod_pitch_threshold: 60.0 * std::f64::consts::PI / 180.0,
         tile_lod_zoom_shift: 0.0,
         tile_lod_mode: TileLodMode::Default,
-        subdivision_granularity: style.get_projection().get_subdivision_granularity(),
+        subdivision_granularity: style.projection().subdivision_granularity(),
     }
 }

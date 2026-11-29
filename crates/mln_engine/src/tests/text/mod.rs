@@ -2,7 +2,7 @@
 // (GlyphStore), mln_style's Formatted, or the text fixtures (GlyphCache), one
 // module per C++ file. The others are ported next to their code: bidi,
 // tagged_string, glyph_pbf and shaping in crate::text; calculate_tile_distances,
-// quads, get_anchors and cross_tile_index with mln_builtins' symbol layer type;
+// quads, line_anchors and cross_tile_index with mln_builtins' symbol layer type;
 // local_glyph_rasterizer in render_test (it renders a map).
 
 mod formatted;

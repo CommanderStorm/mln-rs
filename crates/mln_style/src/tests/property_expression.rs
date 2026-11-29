@@ -6,7 +6,7 @@ use crate::collections::VecSet;
 use crate::expression::dsl::{self, get, get_str, image, linear, literal, literal_str, number, step, zoom};
 use crate::expression::parse::create_expression_from_str;
 use crate::expression::{Dependency, EvaluationContext, Functions, Image, Value};
-use crate::feature::{GeometryCollection, Value as MbglValue, geojson};
+use crate::feature::{GeometryCollection, Value as FeatureValue, geojson};
 use crate::geometry::FeatureType;
 use crate::property::evaluated::Evaluated;
 use crate::property::evaluation::PropertyEvaluationParameters;
@@ -15,26 +15,26 @@ use crate::property::value::{PropertyValue, StyleValue as _};
 use crate::tile_id::CanonicalTileID;
 
 fn one_integer() -> StubGeometryTileFeature {
-    StubGeometryTileFeature::new(property_map(&[("property", MbglValue::Uint(1))]))
+    StubGeometryTileFeature::new(property_map(&[("property", FeatureValue::Uint(1))]))
 }
 
 fn one_double() -> StubGeometryTileFeature {
-    StubGeometryTileFeature::new(property_map(&[("property", MbglValue::Double(1.0))]))
+    StubGeometryTileFeature::new(property_map(&[("property", FeatureValue::Double(1.0))]))
 }
 
 fn one_string() -> StubGeometryTileFeature {
-    StubGeometryTileFeature::new(property_map(&[("property", MbglValue::String("1".into()))]))
+    StubGeometryTileFeature::new(property_map(&[("property", FeatureValue::String("1".into()))]))
 }
 
 fn one_image() -> StubGeometryTileFeature {
-    StubGeometryTileFeature::new(property_map(&[("image_name", MbglValue::String("maki-11".into()))]))
+    StubGeometryTileFeature::new(property_map(&[("image_name", FeatureValue::String("maki-11".into()))]))
 }
 
 fn empty_tile_feature() -> StubGeometryTileFeature {
     StubGeometryTileFeature::new(property_map(&[]))
 }
 
-fn evaluate(value: &PropertyValue<f32>, zoom: f32) -> f32 {
+fn evaluate(value: &PropertyValue<f32>, zoom: f64) -> f32 {
     let parameters = PropertyEvaluationParameters::new(zoom);
     *Evaluated::plain(value, &parameters, 0.0).uniform()
 }
@@ -56,7 +56,7 @@ fn constant() {
     assert_eq!(3.8_f32, evaluate(&PropertyValue::Constant(3.8), 22.0));
     assert_eq!(22.0_f32, evaluate(&PropertyValue::Constant(22.0), 22.0));
 
-    assert_eq!(Dependency::NONE, PropertyValue::Constant(2.0_f32).get_dependencies());
+    assert_eq!(Dependency::NONE, PropertyValue::Constant(2.0_f32).dependencies());
 }
 
 // gtest: PropertyExpression.Expression
@@ -66,7 +66,7 @@ fn expression() {
         PropertyExpression::<f32>::from_expr(interpolate(linear(), zoom(), vec![(0.0, num(0.0)), (1.0, num(1.0))]));
     assert_eq!(0.0, evaluate(&PropertyValue::Expression(expression.clone()), 0.0));
     assert_eq!(0.5, evaluate(&PropertyValue::Expression(expression.clone()), 0.5));
-    assert_eq!(Dependency::ZOOM, expression.get_dependencies());
+    assert_eq!(Dependency::ZOOM, expression.dependencies());
 }
 
 // gtest: PropertyExpression.Defaults
@@ -79,7 +79,7 @@ fn defaults() {
     assert_eq!(0.0_f32, with_default.evaluate(&EvaluationContext::from_feature(Some(&one_string())), 2.0));
     assert_eq!(2.0_f32, no_default.evaluate(&EvaluationContext::from_feature(Some(&one_string())), 2.0));
 
-    assert_eq!(Dependency::FEATURE, no_default.get_dependencies());
+    assert_eq!(Dependency::FEATURE, no_default.dependencies());
 }
 
 fn interpolate(
@@ -239,7 +239,7 @@ fn image_expression() {
         assert!(!evaluated_image.is_available());
         assert_eq!(evaluated_image.id(), "airport-11");
 
-        assert_eq!(Dependency::IMAGE, prop_expr.get_dependencies());
+        assert_eq!(Dependency::IMAGE, prop_expr.dependencies());
 
         let dd_prop_expr = PropertyExpression::<Image>::from_expr(image(get(literal_str("image_name"))));
         let evaluated_image = dd_prop_expr.evaluate(
@@ -266,7 +266,7 @@ fn image_expression() {
         );
         assert!(evaluated_image.is_available());
         assert_eq!(evaluated_image.id(), "airport-11");
-        assert_eq!(Dependency::IMAGE, prop_expr.get_dependencies());
+        assert_eq!(Dependency::IMAGE, prop_expr.dependencies());
         let dd_prop_expr = PropertyExpression::<Image>::from_expr(image(get(literal_str("image_name"))));
         let evaluated_image = dd_prop_expr.evaluate(
             &EvaluationContext::from_feature(Some(&one_image())).with_available_images(Some(&available_images)),
@@ -274,7 +274,7 @@ fn image_expression() {
         );
         assert!(evaluated_image.is_available());
         assert_eq!(evaluated_image.id(), "maki-11");
-        assert_eq!(Dependency::IMAGE | Dependency::FEATURE, dd_prop_expr.get_dependencies());
+        assert_eq!(Dependency::IMAGE | Dependency::FEATURE, dd_prop_expr.dependencies());
         let evaluated_image = dd_prop_expr.evaluate(
             &EvaluationContext::from_feature(Some(&empty_tile_feature()))
                 .with_available_images(Some(&available_images)),
@@ -301,7 +301,7 @@ fn image_expression() {
         );
         assert!(evaluated_image.is_available());
         assert_eq!(evaluated_image.id(), "bicycle-15");
-        assert_eq!(Dependency::IMAGE | Dependency::ZOOM, prop_expr.get_dependencies());
+        assert_eq!(Dependency::IMAGE | Dependency::ZOOM, prop_expr.dependencies());
     }
 }
 
@@ -378,7 +378,7 @@ fn within_expression() {
     assert!(expression.is_some());
     let prop_expr = PropertyExpression::<bool>::from_expr(expression.unwrap());
 
-    assert_eq!(Dependency::FEATURE, prop_expr.get_dependencies());
+    assert_eq!(Dependency::FEATURE, prop_expr.dependencies());
 
     let eval = |feature: &StubGeometryTileFeature| {
         prop_expr.evaluate(
@@ -579,7 +579,7 @@ fn distance_expression() {
 
         // Default Unit: meters
         let prop_expr = distance_expr(point_geo_source);
-        assert_eq!(Dependency::FEATURE, prop_expr.get_dependencies());
+        assert_eq!(Dependency::FEATURE, prop_expr.dependencies());
 
         assert_abs_diff_eq!(491.307, eval(&prop_expr, &point_feature), epsilon = 0.01);
     }

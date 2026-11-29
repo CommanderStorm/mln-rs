@@ -1,8 +1,7 @@
-# Expression corpus failures (metrics/integration/expression-tests) of the Rust
-# port that the C++ runner doesn't have. The corpus_test (`cargo test -p
-# mln-rs-expression-test`) fails only on failures not listed here. A line names
-# a whole test, or one input of it as `test#index`, the 0-based index into the
-# test's `inputs`.
+# Known expression corpus failures (metrics/integration/expression-tests). The
+# corpus_test (`cargo test -p mln-rs-expression-test`) fails only on failures
+# not listed here. A line names a whole test, or one input of it as
+# `test#index`, the 0-based index into the test's `inputs`.
 
 # icu_experimental has no names for celsius and kilobyte, so ICU4X fails them.
 number-format/unit#1

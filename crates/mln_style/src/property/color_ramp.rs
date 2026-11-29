@@ -24,7 +24,7 @@ use crate::wire::optional_expression;
 /// color-ramp textures. Referenced global-state keys are retained so those
 /// textures are rebuilt only when one of those keys changes.
 ///
-/// Port-only: crosses as the expression; the global-state keys are
+/// Crosses as the expression; the global-state keys are
 /// collected from it again.
 #[derive(Clone, Debug, Default)]
 pub struct ColorRampPropertyValue {
@@ -85,7 +85,7 @@ impl ColorRampPropertyValue {
 
     /// The expression, or `None` when the value is undefined.
     #[must_use]
-    pub fn get_expression(&self) -> Option<&Expr> {
+    pub fn expression(&self) -> Option<&Expr> {
         self.value.as_deref()
     }
 }
@@ -116,14 +116,14 @@ impl StyleValue for ColorRampPropertyValue {
         false
     }
 
-    fn get_dependencies(&self) -> Dependency {
+    fn dependencies(&self) -> Dependency {
         match &self.value {
             Some(value) => value.dependencies(),
             None => Dependency::NONE,
         }
     }
 
-    fn get_global_state_refs(&self) -> Option<&VecSet<String>> {
+    fn global_state_refs(&self) -> Option<&VecSet<String>> {
         self.global_state_refs.as_deref()
     }
 }
@@ -140,7 +140,7 @@ pub(crate) fn convert_color_ramp_property_value(
     } else if is_expression(value, functions) {
         let mut ctx = ParsingContext::with_expected(functions, Type::Color);
         let Some(expression) = ctx.parse_layer_property_expression(value) else {
-            error.message = ctx.get_combined_errors();
+            error.message = ctx.combined_errors();
             return None;
         };
 

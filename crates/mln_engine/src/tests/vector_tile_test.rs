@@ -34,7 +34,7 @@ impl Drop for VectorTileTest {
 fn set_error() {
     let test = VectorTileTest::new();
     let mut tiles = test.mvt_tile();
-    tiles.with(|tile| tile.fail(Error::native("test")));
+    tiles.with(|tile| tile.fail(Error::failed("test")));
     assert!(!tiles.tile().is_renderable());
     assert!(tiles.tile().is_settled());
     assert!(tiles.tile().is_complete());
@@ -45,7 +45,7 @@ fn set_error() {
 fn on_error() {
     let test = VectorTileTest::new();
     let mut tiles = test.mvt_tile();
-    tiles.with(|tile| tile.fail(Error::native("test")));
+    tiles.with(|tile| tile.fail(Error::failed("test")));
     assert!(!tiles.tile().is_renderable());
     assert!(tiles.tile().is_settled());
     assert!(tiles.tile().is_complete());

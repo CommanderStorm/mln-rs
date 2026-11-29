@@ -1,13 +1,3 @@
-// The C++ overloads get distinct names: `tileCover(const TileCoverParameters&,
-// ...)` is `tile_cover`, `tileCover(const LatLngBounds&, z)` is
-// `tile_cover_bounds`, `tileCover(const Geometry<double>&, z)` is
-// `tile_cover_geometry`, and `tileCount` likewise. The two `TileCover`
-// constructors are `TileCover::new_from_bounds` / `new_from_geometry`.
-//
-// The geometry entry points return `Result`: C++ throws `std::domain_error`
-// from the `LatLng` constructor while projecting a point whose latitude is
-// out of range.
-
 #[cfg(any(test, feature = "sqlite"))]
 use geo_types::{Coord, Geometry, LineString, Polygon};
 use geometry::Point;
@@ -28,7 +18,7 @@ use crate::render::terrain::ElevationRanges;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::tile_store::TileLodMode;
 #[cfg(any(test, feature = "sqlite"))]
-use crate::tile_store::tile_cover_impl::Impl;
+use crate::tile_store::tile_cover_impl::ScanCover;
 use crate::tile_store::tile_lod::{TileZoomFunction, elevation_for_tile_culling};
 
 /// A corner of a `LatLngBounds` with its latitude clamped to
@@ -81,14 +71,13 @@ fn scan_spans(mut e0: Edge, mut e1: Edge, ymin: i32, ymax: i32, scan_line: &mut 
     let m1 = e1.dx / e1.dy;
     let d0 = if e0.dx > 0.0 { 1.0 } else { 0.0 }; // use y + 1 to compute x0
     let d1 = if e1.dx < 0.0 { 1.0 } else { 0.0 }; // use y + 1 to compute x1
-    // A double loop counter, as in C++.
-    let mut y = y0;
-    while y < y1 {
-        let x0 = m0 * fmax(0.0, fmin(e0.dy, y + d0 - e0.y0)) + e0.x0;
-        let x1 = m1 * fmax(0.0, fmin(e1.dy, y + d1 - e1.y0)) + e1.x0;
-        // `static_cast<int32_t>`: UB out of range in C++, saturates here.
-        scan_line(x1.floor() as i32, x0.ceil() as i32, y as i32);
-        y += 1.0;
+    // `y0` and `y1` are whole numbers within `ymin..=ymax`.
+    for y in (y0 as i32)..(y1 as i32) {
+        let yf = f64::from(y);
+        let x0 = m0 * fmax(0.0, fmin(e0.dy, yf + d0 - e0.y0)) + e0.x0;
+        let x1 = m1 * fmax(0.0, fmin(e1.dy, yf + d1 - e1.y0)) + e1.x0;
+        // Spans past the `i32` range saturate.
+        scan_line(x1.floor() as i32, x0.ceil() as i32, y);
     }
 }
 
@@ -110,7 +99,7 @@ fn scan_triangle(a: &Point<f64>, b: &Point<f64>, c: &Point<f64>, ymin: i32, ymax
     }
 
     // scan span! scan span!
-    // `if (ab.dy)`: true for any non-zero value, NaN included.
+    // A NaN `dy` isn't flat and scans too.
     if ab.dy != 0.0 {
         scan_spans(ca, ab, ymin, ymax, scan_line);
     }
@@ -119,7 +108,8 @@ fn scan_triangle(a: &Point<f64>, b: &Point<f64>, c: &Point<f64>, ymin: i32, ymax
     }
 }
 
-/// The anonymous-namespace `tileCover(tl, tr, br, bl, c, z)`.
+/// The tiles at zoom `z` inside the quad `tl, tr, br, bl`, in tile units,
+/// nearest `c` first.
 fn tile_cover_points(
     tl: &Point<f64>,
     tr: &Point<f64>,
@@ -135,7 +125,6 @@ fn tile_cover_points(
         sq_dist: f64,
     }
 
-    // `1 << z` (an int shift).
     let tiles: i32 = 1i32.wrapping_shl(u32::from(z));
 
     // skip the first few allocations, assuming we usually end up with at least a few tiles
@@ -143,9 +132,7 @@ fn tile_cover_points(
 
     {
         let mut scan_line = |x0: i32, x1: i32, y: i32| {
-            // Quirk kept: `y <= tiles` lets the row below the world through;
-            // the UnwrappedTileID constructor clamps it.
-            if y >= 0 && y <= tiles {
+            if y >= 0 && y < tiles {
                 let mut x = x0;
                 while x < x1 {
                     let dx = f64::from(x) + 0.5 - c.x;
@@ -168,7 +155,6 @@ fn tile_cover_points(
     t.sort_unstable_by(|a, b| a.sq_dist.total_cmp(&b.sq_dist).then((a.x, a.y).cmp(&(b.x, b.y))));
 
     // Erase duplicate tile IDs (they typically occur at the common side of both triangles).
-    // (`std::unique` keeps the first element of each run, as `dedup_by` does.)
     t.dedup_by(|b, a| a.x == b.x && a.y == b.y);
 
     let mut result = Vec::with_capacity(t.len());
@@ -181,7 +167,7 @@ fn tile_cover_points(
 /// Helper class to stream tile-cover results per row
 #[cfg(any(test, feature = "sqlite"))]
 pub(crate) struct TileCover {
-    impl_: Box<Impl>,
+    scan: ScanCover,
 }
 
 #[cfg(any(test, feature = "sqlite"))]
@@ -197,27 +183,25 @@ impl TileCover {
             bounds = LatLngBounds::world();
         }
 
-        // `Projection::project(LatLng, uint8_t)` picks the `int32_t zoom`
-        // overload (integral promotion beats the conversion to double).
         let sw = Projection::project_zoom(&bounds.southwest(), i32::from(z));
         let ne = Projection::project_zoom(&bounds.northeast(), i32::from(z));
         let se = Projection::project_zoom(&bounds.southeast(), i32::from(z));
         let nw = Projection::project_zoom(&bounds.northwest(), i32::from(z));
 
         let p = Polygon::new(LineString([sw, nw, ne, se, sw].map(Coord::from).to_vec()), Vec::new());
-        TileCover { impl_: Box::new(Impl::new(i32::from(z), &Geometry::Polygon(p))) }
+        TileCover { scan: ScanCover::new(i32::from(z), &Geometry::Polygon(p)) }
     }
 
     /// The cover at zoom `z` of `geom` in longitudes and latitudes. Fails
     /// with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a point
     /// that isn't a valid `LatLng`.
     pub(crate) fn new_from_geometry(geom: &Geometry<f64>, z: u8) -> Result<TileCover, Error> {
-        Ok(TileCover { impl_: Box::new(Impl::new_projected(i32::from(z), geom)?) })
+        Ok(TileCover { scan: ScanCover::new_projected(i32::from(z), geom)? })
     }
 
     #[must_use]
     pub(crate) fn has_next(&self) -> bool {
-        self.impl_.has_next()
+        self.scan.has_next()
     }
 }
 
@@ -226,12 +210,11 @@ impl Iterator for TileCover {
     type Item = UnwrappedTileID;
 
     fn next(&mut self) -> Option<UnwrappedTileID> {
-        self.impl_.next()
+        self.scan.next()
     }
 }
 
-/// The parameters of a tile cover. They own a copy of the transform state,
-/// which C++ holds by reference.
+/// The parameters of a tile cover, with a copy of the view they cover.
 #[derive(Clone, Debug)]
 pub struct TileCoverParameters {
     pub view: View,
@@ -736,7 +719,7 @@ mod globe {
             let mut desired_z = f64::from(z);
             if allow_variable_zoom {
                 let dist_to_tile_2d = distance_to_tile_2d(camera_coord[0] - center_world, camera_coord[1], &tile);
-                desired_z = whole_zoom(tile_zoom.call(
+                desired_z = whole_zoom(tile_zoom.zoom_for(
                     requested_center_zoom,
                     dist_to_tile_2d,
                     distance_z,
@@ -1042,7 +1025,7 @@ pub(crate) fn terrain_tile_cover(
         zoom_range,
         overscaled_z,
         ranges,
-        Some(&|requested, d2, dz, d3| tile_zoom.call(requested, d2, dz, d3)),
+        Some(&|requested, d2, dz, d3| tile_zoom.zoom_for(requested, d2, dz, d3)),
     )
 }
 
@@ -1221,7 +1204,7 @@ pub(crate) fn tile_cover_geometry(geometry: &Geometry<f64>, z: u8) -> Result<Vec
     Ok(result)
 }
 
-/// Compute only the count of tiles needed for tileCover.
+/// Compute only the count of tiles needed for [`tile_cover_bounds`].
 ///
 /// Taken from <https://github.com/mapbox/sphericalmercator#xyzbbox-zoom-tms_style-srs>
 /// Computes the projected tiles for the lower left and upper right points of the bounds
@@ -1242,8 +1225,7 @@ pub(crate) fn tile_count_bounds(bounds: &LatLngBounds, zoom: u8) -> u64 {
 
     let dx = if x1 > x2 { (max_tile - x1) + x2 } else { x2 - x1 };
     let dy = y1 - y2;
-    // `static_cast<uint64_t>`: UB for negative or too large values in C++;
-    // saturates here.
+    // Negative and too large counts saturate.
     ((dx + 1.0) * (dy + 1.0)) as u64
 }
 

@@ -126,11 +126,11 @@ fn parse(json: &str, expected: Option<Type>) -> Result<Expr, Error> {
         None => ParsingContext::new(&functions),
     };
     let Some(parsed) = context.parse_expression(&Convertible::from(&document), annotation) else {
-        return Err(Error::invalid_argument(format!("expression: {}", context.get_combined_errors())));
+        return Err(Error::invalid_argument(format!("expression: {}", context.combined_errors())));
     };
     // No value of another type holds a collator, so checking the result's
     // type keeps every result serializable.
-    if parsed.get_type() == Type::Collator {
+    if parsed.type_() == Type::Collator {
         return Err(Error::invalid_argument("expression: a collator result has no JSON form"));
     }
     Ok(parsed)
@@ -200,7 +200,7 @@ pub(crate) unsafe extern "C" fn mln_style_expression_get_info(
 /// thread. The JSON ones are still text.
 #[derive(Default)]
 struct Inputs {
-    zoom: Option<f32>,
+    zoom: Option<f64>,
     color_ramp_parameter: Option<f64>,
     feature: Option<String>,
     feature_state: Option<String>,
@@ -263,15 +263,7 @@ unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inpu
         // SAFETY: the caller's contract, for each view.
         views.iter().map(|view| unsafe { owned_text(*view, "available image ID") }).collect::<Result<_, _>>()?
     };
-    Ok(Inputs {
-        zoom: zoom.map(|zoom| zoom as f32),
-        color_ramp_parameter,
-        feature,
-        feature_state,
-        global_state,
-        canonical_tile_id,
-        available_images,
-    })
+    Ok(Inputs { zoom, color_ramp_parameter, feature, feature_state, global_state, canonical_tile_id, available_images })
 }
 
 fn parse_feature(text: &str) -> Result<Feature<f64>, Error> {
@@ -314,7 +306,7 @@ fn evaluate(expression: &Expr, inputs: &Inputs) -> Result<String, Error> {
     };
     let result = result.map_err(|error| Error::invalid_argument(format!("expression: {}", error.message())))?;
     // A NaN or infinite number becomes null, as `JSON.stringify()` writes it.
-    Ok(mln_style::conversion::value_to_json(&mln_style::expression::value::to_mbgl_value(&result)).to_string())
+    Ok(mln_style::conversion::value_to_json(&mln_style::expression::value::to_feature_value(&result)).to_string())
 }
 
 /// `mln_style_expression_evaluate()`.

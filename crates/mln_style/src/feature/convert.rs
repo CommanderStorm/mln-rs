@@ -11,10 +11,9 @@ use crate::constants::EXTENT;
 use crate::geometry::FeatureType;
 use crate::tile_id::CanonicalTileID;
 
-/// An index past the end of a vector, with the message libstdc++'s
-/// `std::vector::at` throws.
+/// An index past the end of a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("vector::_M_range_check: __n (which is {index}) >= this->size() (which is {len})")]
+#[error("index {index} is out of range for {len} elements")]
 pub struct OutOfRange {
     pub index: usize,
     pub len: usize,
@@ -97,7 +96,7 @@ pub fn convert_geometry(
 
     match feature_type {
         FeatureType::Unknown => {
-            debug_assert!(false, "convertGeometry of a feature of unknown type");
+            debug_assert!(false, "convert_geometry of a feature of unknown type");
             Ok(Geometry::Point(geo_types::Point::new(f64::NAN, f64::NAN)))
         }
 
@@ -138,18 +137,8 @@ pub fn convert_geometry(
     }
 }
 
-/// Narrows `v` as clang emits `static_cast<int16_t>(double)` on x86-64:
-/// cvttsd2si to int32 (0x80000000 for NaN and out-of-range values;
-/// undefined behaviour in C++), then the low 16 bits.
-fn int16_cast_x86_64(v: f64) -> i16 {
-    let i = if v.is_nan() || v >= 2_147_483_648.0 || v <= -2_147_483_649.0 { i32::MIN } else { v as i32 };
-    i as i16
-}
-
 /// Converts `geometry` from longitude/latitude to the coordinates of
-/// `tile_id`. The C++ clamps *after* the narrowing cast, so the clamp has no
-/// effect; the cast is reproduced as x86-64 executes it (see
-/// `int16_cast_x86_64`).
+/// `tile_id`, truncated toward zero and clamped to the `i16` range.
 #[must_use]
 pub fn convert_geometry_to_tile(geometry: &Geometry<f64>, tile_id: &CanonicalTileID) -> GeometryCollection {
     let size = f64::from(EXTENT) * 2f64.powi(i32::from(tile_id.z));
@@ -158,10 +147,10 @@ pub fn convert_geometry_to_tile(geometry: &Geometry<f64>, tile_id: &CanonicalTil
 
     let lat_lon_to_tile_coodinates = |c: Coord<f64>| {
         let x = (c.x + 180.0) * size / 360.0 - x0;
-        let px = int16_cast_x86_64(x);
+        let px = x as i16;
 
         let y = (180.0 - (((c.y + 90.0) * PI / 360.0).tan().ln() * 180.0 / PI)) * size / 360.0 - y0;
-        let py = int16_cast_x86_64(y);
+        let py = y as i16;
 
         Point::new(px, py)
     };

@@ -352,7 +352,7 @@ fn layers_move_below_their_before_layer() {
 #[test]
 fn style_images_keep_what_they_were_set_with() {
     let (_runtime, map) = styled_map();
-    let mut marker = mln_style::image::Impl::new(
+    let mut marker = mln_style::image::StyleImage::new(
         "marker".to_owned(),
         image(2, 1),
         2.0,

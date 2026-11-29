@@ -107,7 +107,7 @@ fn cut(bench: &mut Bench, every: usize) {
     let data = bench.measure(|| {
         let data = create_geojson_data(geojson, &options).expect("GeoJSON data");
         for tile in &tiles {
-            let tile = data.get_tile(tile);
+            let tile = data.tile(tile);
             features.fetch_add(tile.len(), Ordering::Relaxed);
             drop(black_box(tile));
         }

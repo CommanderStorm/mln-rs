@@ -42,8 +42,8 @@ impl Sky {
     }
 
     #[must_use]
-    pub fn get_property(&self, name: &str) -> StyleProperty {
-        table::get_property(self, name)
+    pub fn property(&self, name: &str) -> StyleProperty {
+        table::property(self, name)
     }
 }
 

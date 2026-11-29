@@ -106,7 +106,7 @@ const OUTLINE_END: &[VertexAttribute] =
     &[VertexAttribute { name: "outline_end", format: AttributeDataType::Short2, offset: 0 }];
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 /// A draw the layer keeps of a tile.
 struct FillDraw {
@@ -699,7 +699,7 @@ impl Layer for RenderFillLayer {
                 // The draws draw in the order their meshes were made.
                 let tile_draw = Draw {
                     order: draw.mesh.seq(),
-                    opaque: RENDER_PASS & RenderPass::Opaque != RenderPass::None,
+                    opaque: RENDER_PASS & RenderPass::OPAQUE != RenderPass::NONE,
                     depth: Depth::Layer { sub_layer: draw.sub_layer, mask: draw.depth },
                     clip: true,
                 };

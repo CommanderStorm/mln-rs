@@ -11,8 +11,8 @@
     "../testdata/metrics/ignores/platform-all.json",
     "../testdata/metrics/ignores/platform-linux.json",
     "../testdata/metrics/ignores/platform-linux-opengl.json",
-    "../ignores/rust-port.json",
-    "../ignores/rust-port-ohos-llvmpipe.json"
+    "../ignores/all-backends.json",
+    "../ignores/ohos-llvmpipe.json"
   ],
   "metric_path": "../testdata/metrics/linux-gcc8-release"
 }

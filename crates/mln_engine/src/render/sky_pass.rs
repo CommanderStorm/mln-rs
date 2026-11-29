@@ -52,7 +52,7 @@ fn fullscreen_draw(
 /// viewport-anchored light is fixed to the view, so it goes back through the
 /// globe's rotation into the view, inverted.
 fn sun_position(light: &EvaluatedLight, state: &View, blend: f32) -> [f32; 4] {
-    let position = light.light_position.uniform().get_cartesian();
+    let position = light.light_position.uniform().cartesian();
     let mut sun = -DVec3::new(f64::from(position[0]), f64::from(position[1]), f64::from(position[2]));
 
     if *light.light_anchor.uniform() == LightAnchorType::Viewport {

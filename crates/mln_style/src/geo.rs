@@ -1,9 +1,8 @@
 //! Geographic coordinates: [`LatLng`] and [`LatLngBounds`].
 
-// The C++ tile-ID constructors (`LatLng(CanonicalTileID)`,
-// `LatLng(UnwrappedTileID)`, `LatLngBounds(CanonicalTileID)`) take the IDs'
-// fields, `LatLng::from_canonical_tile(z, x, y)` etc., since the unwrapped
-// tile ID is mln_engine's, which depends on this crate.
+// The constructors from a tile take the tile ID's fields
+// (`LatLng::from_canonical_tile(z, x, y)` etc.), since the unwrapped tile ID
+// is mln_engine's, which depends on this crate.
 
 use crate::constants;
 use crate::error::Error;
@@ -77,8 +76,7 @@ impl LatLng {
         result
     }
 
-    /// For construction from values that are valid by construction (the
-    /// C++ `noexcept` paths).
+    /// For construction from values that are valid by construction.
     pub(crate) const fn new_unchecked(lat: f64, lon: f64) -> Self {
         LatLng { lat, lon }
     }
@@ -174,7 +172,7 @@ impl LatLngBounds {
     }
 
     /// Construct an infinite bound, a bound for which the constrain method
-    /// returns its input unmodified (the C++ default constructor).
+    /// returns its input unmodified.
     ///
     /// Note: this is different than `LatLngBounds::world()` since arbitrary
     /// unwrapped coordinates are also inside the bounds.
@@ -191,9 +189,8 @@ impl LatLngBounds {
     #[must_use]
     pub fn from_canonical_tile(z: u8, x: u32, y: u32) -> Self {
         LatLngBounds::from_corners(
-            // `id.y + 1` is uint32_t arithmetic.
-            LatLng::new_unchecked(lat_(z, i64::from(y.wrapping_add(1))), lon_(z, i64::from(x))),
-            LatLng::new_unchecked(lat_(z, i64::from(y)), lon_(z, i64::from(x.wrapping_add(1)))),
+            LatLng::new_unchecked(lat_(z, i64::from(y) + 1), lon_(z, i64::from(x))),
+            LatLng::new_unchecked(lat_(z, i64::from(y)), lon_(z, i64::from(x) + 1)),
         )
     }
 

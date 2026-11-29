@@ -17,7 +17,7 @@ fn constant_folding() {
     let mut ctx = ParsingContext::new(&Functions::with_builtins());
     let result = parse_semiliteral(r#"["semiliteral", [1, ["+", 2, 3]]]"#, &mut ctx, false).unwrap();
     assert!(result.literal_value().is_some());
-    assert_eq!(result.get_type(), Type::array_n(Type::Number, 2));
+    assert_eq!(result.type_(), Type::array_n(Type::Number, 2));
     assert_eq!(
         result.evaluate(&EvaluationContext::default()).unwrap(),
         Value::Array(vec![Value::Number(1.0), Value::Number(5.0)])
@@ -36,7 +36,7 @@ fn invalid() {
     ] {
         let mut ctx = ParsingContext::new(&Functions::with_builtins());
         assert!(parse_semiliteral(json, &mut ctx, false).is_none(), "{json}");
-        assert_ne!(ctx.get_errors(), Vec::<ParsingError>::new());
+        assert_ne!(ctx.errors(), Vec::<ParsingError>::new());
     }
 
     for json in [

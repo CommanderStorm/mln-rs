@@ -327,7 +327,7 @@ fn mlt_polygons_fill_with_the_triangles_the_tile_carries() {
     let canonical = CanonicalTileID::new(14, 0, 0);
     for (i, carried) in carried.iter().enumerate() {
         let geometry = layer.feature(i).expect("feature").geometry().expect("geometry");
-        assert!(!geometry.get_triangles().is_empty(), "feature {i}");
+        assert!(!geometry.triangles().is_empty(), "feature {i}");
 
         let tessellated = generate(&geometry, &canonical, 1);
         let earcut = generate(&GeometryCollection::from(geometry.to_vec()), &canonical, 1);

@@ -27,7 +27,7 @@ use crate::layers::segments::SegmentBase;
 const GROUND_DEPTH_SLOT: usize = programs::CIRCLE.texture_slot("ground_depth");
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 // query
 /// Where `p`, in tile units, `elevation` meters up, shows in the view of
@@ -239,7 +239,7 @@ impl Layer for RenderCircleLayer {
     ) -> Hit {
         let QueryRegion { geometry: query_geometry, screen, ground, view, projector, pixels_to_tile_units, .. } =
             *region;
-        let zoom = view.zoom() as f32;
+        let zoom = view.zoom();
         let evaluated = &values.evaluated.paint;
         let translate = *evaluated.circle_translate.uniform();
         let anchor = *evaluated.circle_translate_anchor.uniform();

@@ -37,7 +37,7 @@ fn vector_source(id: &str) -> mln_style::Source {
 }
 
 fn record_ids(map: &Map) -> Vec<String> {
-    map.style().get_sources().iter().map(|source| source.id().to_owned()).collect()
+    map.style().sources().iter().map(|source| source.id().to_owned()).collect()
 }
 
 // gtest: Style.DuplicateSource
@@ -163,7 +163,7 @@ fn geojson_points(count: usize) -> Vec<u8> {
 /// source `id`.
 fn feature_count(map: &Map, id: &str) -> usize {
     let Some(data) = map.source(id).and_then(geojson_data) else { return 0 };
-    data.get_tile(&CanonicalTileID::new(0, 0, 0)).len()
+    data.tile(&CanonicalTileID::new(0, 0, 0)).len()
 }
 
 fn set_geojson_url(map: &mut Map, id: &str, url: &str) {

@@ -15,9 +15,9 @@ pub(crate) struct SymbolFeature {
     feature_type: FeatureType,
     id: Identifier,
     properties: PropertyMap,
-    /// The feature's own geometry (`feature->getGeometries()`).
+    /// The feature's own geometry.
     original_geometry: GeometryCollection,
-    /// The mutable copy (`geometry`), merged by mergeLines and cleared once
+    /// The mutable copy (`geometry`), merged by `merge_lines` and cleared once
     /// laid out.
     pub(crate) geometry: GeometryCollection,
     pub(crate) formatted_text: Option<TaggedString>,
@@ -30,9 +30,9 @@ impl SymbolFeature {
     /// A copy of `feature`, whose geometry is `geometry`.
     pub(crate) fn new(feature: &dyn GeometryTileFeature, geometry: GeometryCollection) -> Self {
         SymbolFeature {
-            feature_type: feature.get_type(),
-            id: feature.get_id(),
-            properties: feature.get_properties().into_owned(),
+            feature_type: feature.feature_type(),
+            id: feature.id(),
+            properties: feature.properties().into_owned(),
             original_geometry: geometry.clone(),
             geometry,
             formatted_text: None,
@@ -44,23 +44,23 @@ impl SymbolFeature {
 }
 
 impl GeometryTileFeature for SymbolFeature {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         self.feature_type
     }
 
-    fn get_value(&self, key: &str) -> Option<Value> {
+    fn value(&self, key: &str) -> Option<Value> {
         self.properties.get(key).cloned()
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&self.properties)
     }
 
-    fn get_id(&self) -> Identifier {
+    fn id(&self) -> Identifier {
         self.id.clone()
     }
 
-    fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
         Ok(Cow::Borrowed(&self.original_geometry))
     }
 }

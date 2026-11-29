@@ -142,7 +142,7 @@ fn describe<K: TilesetKind>(options: &TilesetSourceOptions, data: Option<Data>, 
         None => Err("unexpectedly empty TileJSON".to_owned()),
         Some(data) => options.tileset_with_tilejson(&data, K::INFO.layer_kind),
     };
-    respond(tileset.map(Some).map_err(Error::native));
+    respond(tileset.map(Some).map_err(Error::failed));
 }
 
 fn summary<K: TilesetKind>(source: &SourceData<TilesetSourceType<K>>) -> SourceSummary {
@@ -308,7 +308,7 @@ impl Tilesets {
     /// becomes optional.
     fn start_loading(&mut self, tile: &mut TilesetTile, cx: &mut LoadContext<'_, '_, Self>) {
         match self.data.as_ref().map(|data| data.file_source.as_ref()) {
-            Some(None) => fail(tile, Error::native("Can't load tile."), cx),
+            Some(None) => fail(tile, Error::failed("Can't load tile."), cx),
             Some(Some(file_source)) if file_source.supports_cache_only() => self.request(tile, Method::Cache, cx),
             Some(Some(_)) | None => {}
         }
@@ -326,7 +326,7 @@ impl Tilesets {
             method = Method::Network;
         }
         let Some(file_source) = self.data.as_ref().and_then(|data| data.file_source.clone()) else {
-            fail(tile, Error::native("Can't load tile."), cx);
+            fail(tile, Error::failed("Can't load tile."), cx);
             return;
         };
         cx.report(match method {
@@ -505,7 +505,7 @@ impl Tilesets {
             VectorTileEncoding::Mlt { .. } => TileFormat::Mlt,
         };
         let (x, y, z) = (canonical.x as i32, canonical.y as i32, canonical.z as i8);
-        let mut resource = Resource::tile(url, self.pixel_ratio, x, y, z, scheme, format, LoadingMethod::CacheOnly);
+        let mut resource = Resource::tile(url, self.pixel_ratio, x, y, z, scheme, format, LoadingMethod::CACHE);
         resource.order = cx.order();
         let mut tile = TilesetTile::new(resource);
         // A copy made at another pixel ratio is of another resource.
@@ -536,7 +536,7 @@ impl Tilesets {
                 // for the file source's retry.
                 if !std::mem::replace(&mut tile.failed, true) {
                     tile.drop_data();
-                    cx.fail_retrying(Error::native(error.message.clone()));
+                    cx.fail_retrying(Error::failed(error.message.clone()));
                 }
                 return;
             }
@@ -851,9 +851,9 @@ impl TilesetTile {
     fn resource_for(&mut self, method: Method, params: NetworkParams) -> &Resource {
         let resource = &mut self.resource;
         match method {
-            Method::Cache => resource.loading_method = LoadingMethod::CacheOnly,
+            Method::Cache => resource.loading_method = LoadingMethod::CACHE,
             Method::Network => {
-                resource.loading_method = LoadingMethod::NetworkOnly;
+                resource.loading_method = LoadingMethod::NETWORK;
                 resource.priority = if self.has_data { Priority::Low } else { Priority::Regular };
                 resource.minimum_update_interval = params.minimum_update_interval;
                 resource.storage_policy =

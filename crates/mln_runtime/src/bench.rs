@@ -48,7 +48,7 @@ pub fn finish_gpu_work(session: &RenderSession) -> Result<Completion<()>, Error>
     session.operation(|worker, _| {
         let mut finished = Ok(());
         worker.with_gpu(|gpu| finished = gpu.flush(true))?;
-        finished.map_err(|error| Error::native(format!("the GPU failed to finish its work: {error}")))
+        finished.map_err(|error| Error::failed(format!("the GPU failed to finish its work: {error}")))
     })
 }
 

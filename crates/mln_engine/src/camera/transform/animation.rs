@@ -32,7 +32,7 @@ fn interpolate_edge_insets(start: &EdgeInsets, end: &EdgeInsets, t: f64) -> Opti
 }
 
 impl Transform {
-    /// Change any combination of center, zoom, bearing, pitch and edgeInsets,
+    /// Change any combination of center, zoom, bearing, pitch and padding,
     /// with a smooth animation between old and new values. Omitted options
     /// keep their current animations and timing.
     pub(crate) fn ease_to(&mut self, camera: &CameraOptions, animation: &AnimationOptions) -> CameraCommandId {
@@ -295,7 +295,7 @@ impl Transform {
         self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
 
         let padding = camera.padding.unwrap_or(self.state.view().padding());
-        // As in easeTo, the globe's flight heads for the center the zoom it
+        // As in `ease_to`, the globe's flight heads for the center the zoom it
         // was given, or else starts from, allows.
         let lat_lng_end = self.state.constrained_center(
             &camera.center.unwrap_or(self.view().center(WrapMode::Unwrapped)).wrapped(),
@@ -399,7 +399,7 @@ impl Transform {
         // ρ: The relative amount of zooming that takes place along the flight
         // path. A high value maximizes zooming for an exaggerated animation,
         // while a low value minimizes zooming for something closer to
-        // easeTo().
+        // `ease_to`.
         //
         // 1.42 is the average value selected by participants in the user
         // study in van Wijk (2003). A value of 6<sup>¼</sup> would be
@@ -431,7 +431,6 @@ impl Transform {
                 rho = f64::min(rho, (w_max / u1 * 2.0).sqrt());
             }
         } else if animation.min_zoom.is_some() || linear_zoom_interpolation {
-            // util::min(a, b, c) = min(a, min(b, c)), fmin on doubles
             let mut min_zoom = mln_style::math::fmin(
                 animation.min_zoom.unwrap_or(start_zoom),
                 mln_style::math::fmin(start_zoom, zoom),

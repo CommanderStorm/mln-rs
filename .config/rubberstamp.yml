@@ -2,12 +2,13 @@
 # pull request push needs.
 version: 1
 context: >-
-  mln-rs is a Rust implementation of MapLibre Native targeting desktop, mobile,
+  mln-rs is a MapLibre map renderer written in Rust, targeting desktop, mobile,
   and the browser. `src/` is the `mln-rs` facade crate, `crates/` holds the
   workspace libraries (core map/style/renderer crates, per-backend renderers,
-  browser crates, and `mln_c` for the C API), `vendor/` holds ported
-  dependencies, `examples/` holds the desktop and browser apps, `tools/` holds
-  developer and test tooling, and `.config/mise/` defines build and test tasks.
+  browser crates, and `mln_c` for the C API), `vendor/` holds libraries kept
+  from third-party code, `examples/` holds the desktop and browser apps,
+  `tools/` holds developer and test tooling, and `.config/mise/` defines build
+  and test tasks.
 
 # `tools/ci/jobs.json` maps each unit to the CI jobs it runs. A unit's rule
 # applies it unconditionally when a changed file matches, using GitHub Actions

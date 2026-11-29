@@ -29,7 +29,7 @@ where
         let mut ctx = ParsingContext::with_expected(functions, T::expression_type());
         let parsed = ctx.parse_layer_property_expression(value);
         if parsed.is_none() {
-            error.message = ctx.get_combined_errors();
+            error.message = ctx.combined_errors();
         }
         parsed?
     } else if value.is_object() {
@@ -57,7 +57,7 @@ where
         None
     } else if !expression.is_feature_constant() || !expression.is_zoom_constant() || !expression.is_runtime_constant() {
         Some(PropertyValue::Expression(expression))
-    } else if let Some(literal) = expression.get_expression().literal_value() {
+    } else if let Some(literal) = expression.expression().literal_value() {
         let constant = T::from_expression_value(literal)?;
         Some(PropertyValue::Constant(constant))
     } else {

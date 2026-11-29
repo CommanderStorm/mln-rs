@@ -9,8 +9,8 @@ pub(crate) enum ImageType {
     Jpeg,
 }
 
-/// The magic-byte dispatch of `mln::decodeImage`: the type of the image in
-/// `data`, if it is one of the three.
+/// The type of the image in `data` by its magic bytes, if it is one of the
+/// three.
 #[must_use]
 pub(crate) fn image_type(data: &[u8]) -> Option<ImageType> {
     let read_uint = |offset: usize| -> u32 {
@@ -55,7 +55,7 @@ pub(crate) const UNSUPPORTED: &str = "unsupported image type";
 /// doesn't decode with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind).
 pub fn decode_image(data: &[u8]) -> Result<PremultipliedImage, Error> {
     match image_type(data) {
-        Some(ImageType::Webp) => Ok(crate::image::webp_reader::decode_webp(data)),
+        Some(ImageType::Webp) => crate::image::webp_reader::decode_webp(data),
         Some(ImageType::Png) => crate::image::png_reader::decode_png(data),
         #[cfg(not(target_family = "wasm"))]
         Some(ImageType::Jpeg) => crate::image::jpeg_reader::decode_jpeg(data),
@@ -146,9 +146,9 @@ mod fixture_tests {
         assert_eq!(image.size.height, 256);
     }
 
-    // Not in the C++ suite: the lossless DEM tiles of the render tests
-    // (cache-style.db `http://tiles/{z}-{x}-{y}.ocean.webp`, VP8L) decode
-    // to their full size, opaque.
+    // The lossless DEM tiles of the render tests (cache-style.db
+    // `http://tiles/{z}-{x}-{y}.ocean.webp`, VP8L) decode to their full
+    // size, opaque.
     #[test]
     fn webp_lossless_dem_tile() {
         let db = metrics_file("integration/tiles/1-0-0.ocean.webp");
@@ -162,13 +162,13 @@ mod fixture_tests {
         read_file(&format!("metrics/{path}"))
     }
 
-    // Not in the C++ suite: corrupt data decodes to an empty image, as C++
-    // (with a warning) instead of an error.
+    // Corrupt WebP data fails to decode.
     #[test]
-    fn webp_corrupt_is_empty() {
+    fn webp_corrupt_fails() {
         let mut data = b"RIFF\x10\x00\x00\x00WEBPVP8L".to_vec();
         data.extend_from_slice(&[0u8; 8]);
-        let image = decode_image(&data).unwrap();
-        assert!(!image.valid());
+        let error = decode_image(&data).unwrap_err();
+        assert_eq!(error.kind, mln_style::error::ErrorKind::InvalidArgument);
+        assert!(error.message.starts_with("invalid WebP: "), "{error}");
     }
 }

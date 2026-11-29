@@ -18,16 +18,13 @@ pub type GeometryCoordinates = Vec<GeometryCoordinate>;
 /// The rings or lines of a feature's geometry, with the triangles of a
 /// pre-tessellated polygon.
 ///
-/// `Clone` keeps the triangles, as the C++ `clone()` does (C++ makes the
-/// copy constructor private). `==` compares only the rings, as the
-/// `std::vector` base does in C++.
+/// `Clone` keeps the triangles. `==` compares only the rings: the triangles
+/// are a tessellation of them.
 #[derive(Clone, Debug, Default)]
 pub struct GeometryCollection {
     rings: Vec<GeometryCoordinates>,
-    /// The pre-tessellated triangles of an MLT polygon feature: C++
-    /// `std::shared_ptr<const mlt::MapLibreTile> triangleOwner` plus the
-    /// `std::span<const std::uint32_t> triangles` into its index buffer; here
-    /// the shared buffer and the span's range in it.
+    /// The pre-tessellated triangles of an MLT polygon feature: the tile's
+    /// shared index buffer and the range of this feature's triangles in it.
     triangles: Option<(Arc<[u32]>, Range<usize>)>,
 }
 
@@ -42,7 +39,7 @@ impl GeometryCollection {
     /// rings in order. Empty unless the tile carried triangles. Nothing
     /// checks that the indices are in range.
     #[must_use]
-    pub fn get_triangles(&self) -> &[u32] {
+    pub fn triangles(&self) -> &[u32] {
         match &self.triangles {
             Some((owner, range)) => &owner[range.clone()],
             None => &[],
@@ -90,26 +87,26 @@ static EMPTY_GEOMETRIES: GeometryCollection = GeometryCollection::new();
 /// expression. Reading a value never fails: a reader whose data can be
 /// malformed checks it when it makes the view.
 pub trait GeometryTileFeature {
-    fn get_type(&self) -> FeatureType;
+    fn feature_type(&self) -> FeatureType;
 
     /// The value of the property `key`; `None` for none or a null value.
-    fn get_value(&self, key: &str) -> Option<Value>;
+    fn value(&self, key: &str) -> Option<Value>;
 
     /// The feature's properties; empty by default. A view that decodes its
     /// properties on demand returns them owned.
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&EMPTY_PROPERTIES)
     }
 
     /// The feature's id; [`Identifier::Null`] by default.
-    fn get_id(&self) -> Identifier {
+    fn id(&self) -> Identifier {
         Identifier::Null
     }
 
     /// The feature's geometries; empty by default. A view that decodes its
     /// geometry on demand returns it owned, and fails for a geometry it
     /// can't decode.
-    fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
         Ok(Cow::Borrowed(&EMPTY_GEOMETRIES))
     }
 }
@@ -121,10 +118,10 @@ mod tests {
     struct Feature;
 
     impl GeometryTileFeature for Feature {
-        fn get_type(&self) -> FeatureType {
+        fn feature_type(&self) -> FeatureType {
             FeatureType::Point
         }
-        fn get_value(&self, _key: &str) -> Option<Value> {
+        fn value(&self, _key: &str) -> Option<Value> {
             None
         }
     }
@@ -132,9 +129,9 @@ mod tests {
     #[test]
     fn defaults() {
         let f = Feature;
-        assert!(f.get_properties().is_empty());
-        assert_eq!(f.get_id(), Identifier::Null);
-        assert!(f.get_geometries().unwrap().is_empty());
+        assert!(f.properties().is_empty());
+        assert_eq!(f.id(), Identifier::Null);
+        assert!(f.geometries().unwrap().is_empty());
         let mut c = GeometryCollection::new();
         c.push(vec![Point::new(1, 2)]);
         assert_eq!(c.clone()[0][0], Point::new(1, 2));
@@ -143,12 +140,12 @@ mod tests {
     #[test]
     fn triangles() {
         let mut c = GeometryCollection::from(vec![vec![Point::new(0, 0), Point::new(1, 0), Point::new(0, 1)]]);
-        assert_eq!(c.get_triangles(), <&[u32]>::default());
+        assert_eq!(c.triangles(), <&[u32]>::default());
         let owner: Arc<[u32]> = Arc::from(vec![9, 9, 0, 1, 2, 9]);
         c.set_triangles(owner, 2..5);
-        assert_eq!(c.get_triangles(), &[0, 1, 2]);
+        assert_eq!(c.triangles(), &[0, 1, 2]);
         // The copy keeps them; == ignores them, as the C++ vector base does.
-        assert_eq!(c.clone().get_triangles(), &[0, 1, 2]);
+        assert_eq!(c.clone().triangles(), &[0, 1, 2]);
         assert_eq!(c, GeometryCollection::from(c.to_vec()));
     }
 }

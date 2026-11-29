@@ -1254,7 +1254,8 @@ mod terrain_cover {
             TileZoomFunction::DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN,
             TileZoomFunction::DEFAULT_TILE_COUNT_MAX_MIN_RATIO,
         );
-        let tiles = gljs_cover_with(camera, options, &|requested, d2, dz, d3| tile_zoom.call(requested, d2, dz, d3));
+        let tiles =
+            gljs_cover_with(camera, options, &|requested, d2, dz, d3| tile_zoom.zoom_for(requested, d2, dz, d3));
         if gljs_allows_variable_zoom(camera) {
             let transform = camera.transform();
             let (z, overscaled_z, parameters) = source_cover_inputs(&transform, options);
@@ -1378,7 +1379,7 @@ mod terrain_cover {
                 max_zoom_levels_on_screen,
                 tile_count_max_min_ratio,
             );
-            gljs_cover_with(&camera, MERCATOR, &|requested, d2, dz, d3| tile_zoom.call(requested, d2, dz, d3))
+            gljs_cover_with(&camera, MERCATOR, &|requested, d2, dz, d3| tile_zoom.zoom_for(requested, d2, dz, d3))
         };
         assert_eq!(ids(&[(5, 18, 9), (5, 18, 8)]), with_lod(1.0, 1.0));
         assert_eq!(ids(&[(6, 37, 18), (6, 37, 17), (6, 36, 18), (6, 36, 17)]), with_lod(1.0, 10.0));

@@ -516,7 +516,7 @@ impl RenderSymbolLayer {
         let rotate_in_shader = rotate_with_map && !pitch_with_map && !along_line;
 
         let size_binder = if is_text { &bucket.text_size_binder } else { &bucket.icon_size_binder };
-        let size = size_binder.evaluate_for_zoom(zoom);
+        let size = size_binder.evaluate_for_zoom(state.zoom());
 
         let (fill_color_t, halo_color_t, opacity_t, halo_width_t, halo_blur_t) = if is_text {
             let b = &paint_properties.text_binders;
@@ -601,7 +601,7 @@ impl RenderSymbolLayer {
                 if let Some(depth) = depth {
                     draw.mesh.set_texture(&mut cx.res, GROUND_DEPTH_SLOT, Some(depth));
                 }
-                let opaque = passes & RenderPass::Opaque != RenderPass::None;
+                let opaque = passes & RenderPass::OPAQUE != RenderPass::NONE;
                 let frame_draw = Draw { order: draw.mesh.seq(), opaque, ..Draw::DEFAULT };
                 draw.atlases.bind(&draw.mesh, &mut cx.res, frame);
                 out.main().push_at(&draw.mesh, tile_id, &projection, frame_draw, blocks);
@@ -654,7 +654,7 @@ impl Layer for RenderSymbolLayer {
             renderable_segments: Vec::new(),
             icon_size: 1.0,
             text_size: 16.0,
-            draws_passes: RenderPass::None,
+            draws_passes: RenderPass::NONE,
         }
     }
 
@@ -722,8 +722,6 @@ impl Layer for RenderSymbolLayer {
         let symbol_projection_variant =
             if is_screen_space { ProjectionVariant::Mercator } else { cx.base.projection_variant };
         let is_offset = !layout.icon_offset.is_undefined();
-
-        let current_zoom = transform.zoom() as f32;
 
         let mut renderable_segments = std::mem::take(&mut self.renderable_segments);
         renderable_segments.clear();
@@ -830,7 +828,7 @@ impl Layer for RenderSymbolLayer {
         // Renderables come across tiles, out of order, so the atlases' textures
         // given to a tile's draws are kept by tile.
         let mut tile_atlases: HashMap<UnwrappedTileID, TileAtlases> = HashMap::default();
-        let color_mode = if (passes.underlying_type() & RenderPass::Translucent.underlying_type()) != 0 {
+        let color_mode = if (passes.bits() & RenderPass::TRANSLUCENT.bits()) != 0 {
             ColorMode::alpha_blended()
         } else {
             ColorMode::unblended()
@@ -914,7 +912,7 @@ impl Layer for RenderSymbolLayer {
                 let draw_atlases = if is_text {
                     tile_atlases.text.get_or_insert_with(|| {
                         let text_size_is_zoom_constant =
-                            bucket.text_size_binder.evaluate_for_zoom(current_zoom).kind.is_zoom_constant();
+                            bucket.text_size_binder.evaluate_for_zoom(transform.zoom()).kind.is_zoom_constant();
                         AtlasBinding::new(
                             atlases,
                             Some(TEXTURE_ICON_SLOT),

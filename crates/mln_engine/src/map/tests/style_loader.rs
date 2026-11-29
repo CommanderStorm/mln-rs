@@ -65,7 +65,7 @@ fn load_url_parses_the_response() {
     assert!(map.has_reports());
     map.process_events();
     assert!(map.style_document_loaded());
-    assert_eq!("Remote", map.style().get_name());
+    assert_eq!("Remote", map.style().name());
     assert_eq!(Some("http://some-url"), map.style_url());
 }
 
@@ -123,7 +123,7 @@ fn load_url_ignores_no_content_and_not_modified_after_a_style() {
         assert!(load_failures(&events).is_empty(), "{events:?}");
     }
     assert!(map.style_document_loaded());
-    assert_eq!("Remote", map.style().get_name());
+    assert_eq!("Remote", map.style().name());
 }
 
 fn connection_error() -> Response {
@@ -164,7 +164,7 @@ fn failed_revalidations_keep_the_style() {
         assert!(load_failures(&events).is_empty(), "{events:?}");
     }
     assert!(map.style_document_loaded());
-    assert_eq!("Remote", map.style().get_name());
+    assert_eq!("Remote", map.style().name());
 }
 
 #[test]
@@ -200,16 +200,16 @@ fn load_json_cancels_pending_load_url() {
     map.load_style_json(r#"{"version": 8, "name": "Test Style", "sources": {}, "layers": []}"#);
 
     // The style should now be loaded with our JSON content
-    assert_eq!("Test Style", map.style().get_name());
+    assert_eq!("Test Style", map.style().name());
     assert_eq!(None, map.style_url());
-    assert!(map.style().get_json().contains("Test Style"));
+    assert!(map.style().json().contains("Test Style"));
 
     file_source.respond_to_all();
     run_loop.run_once(&mut ());
     map.process_events();
 
     // The style should still show our JSON content, not the URL content
-    assert_eq!("Test Style", map.style().get_name());
+    assert_eq!("Test Style", map.style().name());
 }
 
 // gtest: Style.PublicLoadStateDoesNotWaitForResources
@@ -302,7 +302,7 @@ fn loading_success(sprite_path: &str, expected_images: usize, pixel_ratio: f32) 
 
     let (map, event) = load_sprite(file_source, sprite_path, pixel_ratio, &run_loop);
     assert!(matches!(event, MapEvent::SpriteLoaded(Some(_))), "{event:?}");
-    assert_eq!(expected_images, map.style().get_images().len());
+    assert_eq!(expected_images, map.style().images().len());
     assert!(map.style_loaded());
 }
 
@@ -424,7 +424,7 @@ fn edits_fail_while_the_style_is_not_loaded() {
     not_loaded(map.edit_loaded_style(|style| style.set_root_property_json("light", r#"{"intensity":0.5}"#)));
     not_loaded(map.edit_loaded_style(|style| style.set_light_property_json("intensity", "0.5")));
     not_loaded(map.edit_loaded_style(|style| style.set_global_state_property_json("theme", "true")));
-    assert!(map.style().get_sources().is_empty() && map.style().get_layers().len() == 0);
+    assert!(map.style().sources().is_empty() && map.style().layers().len() == 0);
 }
 
 // gtest: Style.GlobalStatePropertyRequiresLoadedStyle
@@ -436,13 +436,13 @@ fn global_state_property_requires_loaded_style() {
         map.edit_loaded_style(|style| style.apply(Edit::SetGlobalState { name: "showLabels".to_owned(), value }))
     };
     assert!(set(&mut map, false).is_err());
-    assert!(map.style().get_global_state().is_empty());
+    assert!(map.style().global_state().is_empty());
 
     map.load_style_json(r#"{"version": 8, "state": {"showLabels": {"default": true}}, "sources": {}, "layers": []}"#);
     assert!(map.style_document_loaded());
-    assert_eq!(mln_style::feature::Value::Bool(true), map.style().get_global_state()["showLabels"]);
+    assert_eq!(mln_style::feature::Value::Bool(true), map.style().global_state()["showLabels"]);
     set(&mut map, false).unwrap();
-    assert_eq!(mln_style::feature::Value::Bool(false), map.style().get_global_state()["showLabels"]);
+    assert_eq!(mln_style::feature::Value::Bool(false), map.style().global_state()["showLabels"]);
 }
 
 #[test]
@@ -476,6 +476,6 @@ fn edits_fail_during_a_url_load_and_the_old_version_stays_published() {
     run_loop.run_once(&mut ());
     map.process_events();
     assert!(map.style_document_loaded());
-    assert_eq!("Remote", map.style().get_name());
+    assert_eq!("Remote", map.style().name());
     map.edit_loaded_style(|style| style.add_layer_json(r#"{"id":"paper","type":"background"}"#, None)).unwrap();
 }

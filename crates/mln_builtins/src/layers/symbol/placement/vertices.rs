@@ -241,7 +241,7 @@ impl Shown<'_> {
         let layout = &*bucket.layout;
         let tile = &data.tile;
         let zoom = view.zoom() as f32;
-        let text_size = bucket.text_size_binder.evaluate_for_zoom(zoom);
+        let text_size = bucket.text_size_binder.evaluate_for_zoom(view.zoom());
         let tile_scale = 2f64.powf(view.zoom() - f64::from(tile.overscaled_id.overscaled_z)) as f32;
         let rotate_with_map = *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Map;
         let pitch_with_map = *layout.text_pitch_alignment.uniform() == AlignmentType::Map;

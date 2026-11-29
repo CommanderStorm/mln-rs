@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The paint properties of a hillshade layer.
-    #[expect(non_snake_case, reason = "named for the C++ `HillshadePaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod HillshadePaintProperties: paint {
         hillshade_accent_color: constant Color = Color::black(),
         hillshade_exaggeration: constant f32 = 0.5_f32,

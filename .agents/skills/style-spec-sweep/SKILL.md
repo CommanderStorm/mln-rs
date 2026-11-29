@@ -33,10 +33,9 @@ meaning can change while its name stays the same.
   layout; symbol's placement too) and `crates/mln_engine/src/text/`,
   `placement/`: where the properties are drawn.
 - `tools/render-test/testdata/metrics/integration/`: the render and query tests,
-  from MapLibre Native plus the GL JS tests ported since.
-  `tools/render-test/ignores/*.json` and
-  `tools/render-test/testdata/metrics/ignores/*.json` list the tests that fail,
-  with the reasons. `tools/expression-test` holds the expression tests.
+  from MapLibre Native's and GL JS's suites. `tools/render-test/ignores/*.json`
+  and `tools/render-test/testdata/metrics/ignores/*.json` list the tests that
+  fail, with the reasons. `tools/expression-test` holds the expression tests.
 
 ## What to look for
 
@@ -48,15 +47,15 @@ meaning can change while its name stays the same.
 - **Read, but not as the spec says**: compare the code with the spec's `doc`,
   `units`, `requires`, defaults and enum values, and with the code that draws it
   in GL JS (`src/render/draw_*.ts`, `src/data/bucket/`, `src/shaders/`) and
-  MapLibre Native (`src/mln/renderer/`, `shaders/`). This is where unported
-  tests hide gaps.
+  MapLibre Native (`src/mln/renderer/`, `shaders/`). This is where missing tests
+  hide gaps.
 - **Upstream tests mln-rs lacks**: list GL JS's
   `test/integration/render/tests/`, MapLibre Native's
   `metrics/integration/{render,query,expression}-tests/` and
   maplibre-style-spec's `test/integration/expression/tests/` (e.g.
   `gh api repos/maplibre/maplibre-gl-js/git/trees/main?recursive=1`), and
   compare them with ours. Missing tests for a feature mln-rs claims to support
-  are the best lead: port them and run them.
+  are the best lead: copy them and run them.
 - **Ignored tests**: each one is a gap or a disagreement with the expected
   image. Check that its reason still holds.
 - **`sdk-support`** in `v8.json`: an issue link instead of a version means that

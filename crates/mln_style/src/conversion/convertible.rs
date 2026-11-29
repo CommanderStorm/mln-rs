@@ -1,9 +1,7 @@
-// C++ builds its own vtable over inline storage so that one `Convertible`
-// can wrap rapidjson values, NSDictionary, QVariant, JNI values, ... The Rust
-// equivalent is a trait object: `ConversionTraits` is the C++
-// `ConversionTraits<T>` specialization (one impl per front end), and
-// `Convertible` borrows a `dyn ConversionTraits`: a front end's members are
-// views into their parent, as serde_json's are.
+// A `Convertible` is a style value from any front end (serde_json values, a
+// borrowed JSON tree, feature values, ...): it borrows a
+// `dyn ConversionTraits`, one impl per front end, and a front end's members
+// are views into their parent, as serde_json's are.
 
 use crate::feature::Value;
 
@@ -19,9 +17,8 @@ impl Error {
     }
 }
 
-/// The per-front-end operations (`ConversionTraits<T>` in C++). The
-/// preconditions are the C++ ones: `array_length`/`array_member` only if
-/// `is_array`, `object_member`/`each_member` only if `is_object`.
+/// The per-front-end operations. `array_length`/`array_member` are meant
+/// for arrays, `object_member`/`each_member` for objects.
 pub(crate) trait ConversionTraits {
     /// Whether the value is undefined or a JSON null.
     fn is_undefined(&self) -> bool;
@@ -41,7 +38,7 @@ pub(crate) trait ConversionTraits {
     fn to_number(&self) -> Option<f32>;
     fn to_double(&self) -> Option<f64>;
     fn to_string(&self) -> Option<String>;
-    /// A boolean, number or string as a `Value`; numbers prefer `u64`, then
+    /// A null, boolean, number or string as a `Value`; numbers prefer `u64`, then
     /// `i64`, then `f64`.
     fn to_value(&self) -> Option<Value>;
 

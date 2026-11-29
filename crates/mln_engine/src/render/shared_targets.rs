@@ -102,10 +102,10 @@ impl Routing {
             |name: &Arc<str>| targets.iter().position(|(declared, _)| declared == name).ok_or_else(|| Arc::clone(name));
         // In the style's order, which is the render layers'.
         let routes = style
-            .get_layers()
+            .layers()
             .filter_map(|layer| {
-                let to = routes.get(layer.get_id())?;
-                Some((*indexes.get(layer.get_id())?, target(to)))
+                let to = routes.get(layer.id())?;
+                Some((*indexes.get(layer.id())?, target(to)))
             })
             .collect();
         Routing { targets, routes }

@@ -1,7 +1,5 @@
-// `decodeImage` and `encodePNG`, declared in image.hpp, are implemented by the
-// platform (platform/default/src/mln/util/{image,png_reader,png_writer}.cpp);
-// their port lives in //crates/mln_engine/src/image so that this file
-// stays dependency-free.
+// Decoding images and encoding PNGs live in //crates/mln_engine/src/image,
+// so that this file stays dependency-free.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -18,7 +16,7 @@ pub enum ImageAlphaMode {
     Exclusive,
 }
 
-/// The `ImageAlphaMode Mode` template parameter of `mln::Image<Mode>`.
+/// The alpha mode of an [`Image`], as its type parameter.
 pub trait AlphaMode {
     const MODE: ImageAlphaMode;
     /// The bytes per pixel: 1 for `Exclusive`, 4 otherwise.
@@ -45,21 +43,23 @@ impl AlphaMode for Exclusive {
     const CHANNELS: usize = 1;
 }
 
-/// The exceptions `Image` throws in C++ (`std::invalid_argument`,
-/// `std::out_of_range`), with the same messages.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
+/// Why an image operation failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ImageError {
-    InvalidArgument(&'static str),
-    OutOfRange(&'static str),
+    /// The pixel buffer's length doesn't match the image's size.
+    #[error("the pixels don't match the image's size")]
+    WrongLength,
+    /// The source or destination image has no pixels.
+    #[error("the image has no pixels")]
+    NoPixels,
+    /// The rectangle doesn't fit inside the source or destination image.
+    #[error("the rectangle is outside the image")]
+    OutsideImage,
 }
 
 /// An image: `size` plus `channels * width * height` bytes.
 ///
-/// C++ holds the pixels in a nullable `std::unique_ptr<uint8_t[]>`; here an
-/// empty `data` plays the role of `nullptr` (a default-constructed or
-/// moved-from image). C++ images are move-only with an explicit `clone()`;
-/// here `Clone` is that `clone()`.
+/// An empty `data` is an image without pixels, such as the default image.
 ///
 /// An image crosses with its pixels as a payload (serialization/payload.rs),
 /// and only images whose pixels fill their size read back.
@@ -109,8 +109,7 @@ pub type AlphaImage = Image<Exclusive>;
 impl<M: AlphaMode> Image<M> {
     pub const CHANNELS: usize = M::CHANNELS;
 
-    /// `Image(Size)`: zero-initialized pixels (`std::make_unique<uint8_t[]>`
-    /// value-initializes).
+    /// An image of zeroed pixels.
     #[must_use]
     pub fn new(size: Size) -> Self {
         let bytes = M::CHANNELS * size.width as usize * size.height as usize;
@@ -120,7 +119,7 @@ impl<M: AlphaMode> Image<M> {
     pub fn from_slice(size: Size, src: &[u8]) -> Result<Self, ImageError> {
         let mut image = Image { size, data: Vec::new(), _mode: PhantomData };
         if src.len() != image.bytes() {
-            return Err(ImageError::InvalidArgument("mismatched image size"));
+            return Err(ImageError::WrongLength);
         }
         if image.bytes() != 0 {
             image.data = src.to_vec();
@@ -134,8 +133,8 @@ impl<M: AlphaMode> Image<M> {
         Image { size, data, _mode: PhantomData }
     }
 
-    /// Splits the image into its size and pixel buffer (the C++ code moves
-    /// `data` out of one image type into another).
+    /// Splits the image into its size and pixel buffer, which can make an
+    /// image of another alpha mode.
     #[must_use]
     pub fn into_parts(self) -> (Size, Vec<u8>) {
         (self.size, self.data)
@@ -172,7 +171,7 @@ impl<M: AlphaMode> Image<M> {
             new_image.fill(0);
             let copy_size =
                 Size::new(std::cmp::min(self.size.width, size.width), std::cmp::min(self.size.height, size.height));
-            // Both rectangles are in bounds by construction, as in C++.
+            // Both rectangles are in bounds by construction.
             Self::copy(self, &mut new_image, Point::new(0, 0), Point::new(0, 0), copy_size)
                 .expect("resize copy is in bounds");
         }
@@ -186,7 +185,7 @@ impl<M: AlphaMode> Image<M> {
         }
 
         if !dst_img.valid() {
-            return Err(ImageError::InvalidArgument("invalid destination for image clear"));
+            return Err(ImageError::NoPixels);
         }
 
         if size.width > dst_img.size.width
@@ -194,7 +193,7 @@ impl<M: AlphaMode> Image<M> {
             || pt.x > dst_img.size.width - size.width
             || pt.y > dst_img.size.height - size.height
         {
-            return Err(ImageError::OutOfRange("out of range destination coordinates for image clear"));
+            return Err(ImageError::OutsideImage);
         }
 
         let stride = dst_img.stride();
@@ -207,9 +206,8 @@ impl<M: AlphaMode> Image<M> {
 
     /// Copy image data within `rect` from `src` to the rectangle of the same
     /// size at `pt` in `dst`. If the specified bounds exceed the bounds of the
-    /// source or destination, return `ImageError::OutOfRange` (C++ throws
-    /// `std::out_of_range`). Borrowing rules rule out copying within a single
-    /// image (a C++ `assert`).
+    /// source or destination, return `ImageError::OutsideImage`. Borrowing
+    /// rules rule out copying within a single image.
     pub fn copy(
         src_img: &Self,
         dst_img: &mut Self,
@@ -222,11 +220,11 @@ impl<M: AlphaMode> Image<M> {
         }
 
         if !src_img.valid() {
-            return Err(ImageError::InvalidArgument("invalid source for image copy"));
+            return Err(ImageError::NoPixels);
         }
 
         if !dst_img.valid() {
-            return Err(ImageError::InvalidArgument("invalid destination for image copy"));
+            return Err(ImageError::NoPixels);
         }
 
         if size.width > src_img.size.width
@@ -234,7 +232,7 @@ impl<M: AlphaMode> Image<M> {
             || src_pt.x > src_img.size.width - size.width
             || src_pt.y > src_img.size.height - size.height
         {
-            return Err(ImageError::OutOfRange("out of range source coordinates for image copy"));
+            return Err(ImageError::OutsideImage);
         }
 
         if size.width > dst_img.size.width
@@ -242,7 +240,7 @@ impl<M: AlphaMode> Image<M> {
             || dst_pt.x > dst_img.size.width - size.width
             || dst_pt.y > dst_img.size.height - size.height
         {
-            return Err(ImageError::OutOfRange("out of range destination coordinates for image copy"));
+            return Err(ImageError::OutsideImage);
         }
 
         let src_stride = src_img.stride();
@@ -274,11 +272,11 @@ impl<M: AlphaMode> Clone for Image<M> {
     }
 }
 
-/// `operator==` compares the pixel bytes only (`std::equal` over both
-/// `[data, data + bytes())` ranges).
+/// Images are equal when their sizes and pixels are; bytes of `data` past the
+/// pixels don't count.
 impl<M: AlphaMode> PartialEq for Image<M> {
     fn eq(&self, other: &Self) -> bool {
-        self.pixels() == other.pixels()
+        self.size == other.size && self.pixels() == other.pixels()
     }
 }
 
@@ -327,7 +325,7 @@ mod tests {
         let mut dst10 = PremultipliedImage::new(Size::new(10, 10));
         let p = |x, y| Point::new(x, y);
         let s = Size::new;
-        let out_of_range = |r: Result<(), ImageError>| matches!(r, Err(ImageError::OutOfRange(_)));
+        let out_of_range = |r: Result<(), ImageError>| matches!(r, Err(ImageError::OutsideImage));
 
         assert!(out_of_range(PremultipliedImage::copy(&src5, &mut dst10, p(0, 0), p(0, 0), s(6, 1))));
         assert!(out_of_range(PremultipliedImage::copy(&src5, &mut dst10, p(0, 0), p(0, 0), s(1, 6))));
@@ -378,10 +376,7 @@ mod tests {
         assert_eq!(AlphaImage::new(Size::new(2, 3)).bytes(), 6);
         assert!(!PremultipliedImage::default().valid());
         assert!(!PremultipliedImage::new(Size::new(0, 3)).valid());
-        assert_eq!(
-            PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3]),
-            Err(ImageError::InvalidArgument("mismatched image size"))
-        );
+        assert_eq!(PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3]), Err(ImageError::WrongLength));
         assert_eq!(PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3, 4]).unwrap().data, vec![1, 2, 3, 4]);
 
         let mut image = PremultipliedImage::new(Size::new(3, 3));
@@ -393,12 +388,12 @@ mod tests {
         assert_eq!(&image.data[28..36], &[0; 8]);
         assert!(matches!(
             PremultipliedImage::clear(&mut image, Point::new(2, 2), Size::new(2, 2)),
-            Err(ImageError::OutOfRange(_))
+            Err(ImageError::OutsideImage)
         ));
         let mut empty = PremultipliedImage::default();
         assert!(matches!(
             PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(1, 1)),
-            Err(ImageError::InvalidArgument(_))
+            Err(ImageError::NoPixels)
         ));
         PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(0, 1)).unwrap();
 

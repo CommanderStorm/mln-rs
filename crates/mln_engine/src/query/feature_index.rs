@@ -625,7 +625,7 @@ impl FeatureIndex {
         let source_layer_id = source_layer.name().to_owned();
         let mut state = FeatureState::default();
         if let Some(source_feature_state) = feature_state
-            && let Some(id_str) = feature_id_to_string(&feature.get_id())
+            && let Some(id_str) = feature_id_to_string(&feature.id())
         {
             state = source_feature_state.state(Some(&source_layer_id), &id_str);
         }
@@ -652,7 +652,7 @@ impl FeatureIndex {
 
             // Match layer filters and source queries, including overzoomed tiles.
             if let Some(filter) = &options.filter {
-                let context = EvaluationContext::with_zoom_feature(f32::from(tile_id.overscaled_z), Some(&feature))
+                let context = EvaluationContext::with_zoom_feature(f64::from(tile_id.overscaled_z), Some(&feature))
                     .with_global_state(global_state);
                 if !filter.evaluate(&context) {
                     continue;

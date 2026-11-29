@@ -1,5 +1,5 @@
 use crate::bitmap::PremultipliedImage;
-use crate::image::{Image, ImageContent, ImageStretches};
+use crate::image::{ImageContent, ImageStretches, StyleImage};
 use crate::size::Size;
 
 /// A style image of the given size, without `sdf`.
@@ -9,8 +9,8 @@ fn image(
     stretch_x: ImageStretches,
     stretch_y: ImageStretches,
     content: Option<ImageContent>,
-) -> Result<Image, String> {
-    Image::new(
+) -> Result<StyleImage, String> {
+    StyleImage::new(
         "test".to_owned(),
         PremultipliedImage::new(Size::new(size.0, size.1)),
         pixel_ratio,
@@ -24,7 +24,7 @@ fn image(
     .map_err(|ex| ex.to_string())
 }
 
-fn expect_exception(result: Result<Image, String>, message: &str) {
+fn expect_exception(result: Result<StyleImage, String>, message: &str) {
     match result {
         Ok(_) => panic!("Expected exception"),
         Err(ex) => assert_eq!(message, ex),
@@ -53,18 +53,18 @@ fn zero_ratio() {
 #[test]
 fn retina() {
     let image = image((32, 24), 2.0, vec![], vec![], None).unwrap();
-    assert_eq!(32, image.get_image().size.width);
-    assert_eq!(24, image.get_image().size.height);
-    assert_eq!(2.0, image.get_pixel_ratio());
+    assert_eq!(32, image.image.size.width);
+    assert_eq!(24, image.image.size.height);
+    assert_eq!(2.0, image.pixel_ratio);
 }
 
 // gtest: StyleImage.FractionalRatio
 #[test]
 fn fractional_ratio() {
     let image = image((20, 12), 1.5, vec![], vec![], None).unwrap();
-    assert_eq!(20, image.get_image().size.width);
-    assert_eq!(12, image.get_image().size.height);
-    assert_eq!(1.5, image.get_pixel_ratio());
+    assert_eq!(20, image.image.size.width);
+    assert_eq!(12, image.image.size.height);
+    assert_eq!(1.5, image.pixel_ratio);
 }
 
 // gtest: StyleImage.InvalidStretchX
@@ -133,10 +133,10 @@ fn stretch_content() {
     let image =
         image((16, 16), 1.0, vec![(2.0, 14.0)], vec![(0.0, 4.0), (12.0, 16.0)], Some(content(2.0, 2.0, 14.0, 14.0)))
             .unwrap();
-    assert_eq!(16, image.get_image().size.width);
-    assert_eq!(16, image.get_image().size.height);
-    assert_eq!(1.0, image.get_pixel_ratio());
-    assert_eq!(&vec![(2.0_f32, 14.0_f32)], image.get_stretch_x());
-    assert_eq!(&vec![(0.0_f32, 4.0_f32), (12.0, 16.0)], image.get_stretch_y());
-    assert_eq!(&Some(content(2.0, 2.0, 14.0, 14.0)), image.get_content());
+    assert_eq!(16, image.image.size.width);
+    assert_eq!(16, image.image.size.height);
+    assert_eq!(1.0, image.pixel_ratio);
+    assert_eq!(vec![(2.0_f32, 14.0_f32)], image.stretch_x);
+    assert_eq!(vec![(0.0_f32, 4.0_f32), (12.0, 16.0)], image.stretch_y);
+    assert_eq!(Some(content(2.0, 2.0, 14.0, 14.0)), image.content);
 }

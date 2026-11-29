@@ -57,7 +57,7 @@ fn a_style_keeps_its_members_and_writes_them_back() {
     let log = FixtureLog::new();
     let style = style();
     assert_eq!(Some(&Theme("night".to_owned())), style.members().get(&THEME));
-    let paper = style.get_layer("paper").unwrap();
+    let paper = style.layer("paper").unwrap();
     assert_eq!(Some(&Group("base".to_owned())), paper.members().get(&GROUP));
 
     // Those the registry lacks at their place stay as they are.
@@ -73,8 +73,8 @@ fn a_style_keeps_its_members_and_writes_them_back() {
     let json = style.layer_json("paper").unwrap();
     let mut copy = Style::from_json(&registry(), r#"{"version":8,"sources":{},"layers":[]}"#).unwrap();
     copy.add_layer_json(&json, None).unwrap();
-    assert_eq!(paper.members(), copy.get_layer("paper").unwrap().members());
-    assert_eq!(Some(&Group("base".to_owned())), copy.get_layer("paper").unwrap().members().get(&GROUP));
+    assert_eq!(paper.members(), copy.layer("paper").unwrap().members());
+    assert_eq!(Some(&Group("base".to_owned())), copy.layer("paper").unwrap().members().get(&GROUP));
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn the_set_calls_edit_members() {
     let mut style = style();
 
     style.set_layer_property_json("paper", "test:group", r#""top""#).unwrap();
-    assert_eq!(Some(&Group("top".to_owned())), style.get_layer("paper").unwrap().members().get(&GROUP));
+    assert_eq!(Some(&Group("top".to_owned())), style.layer("paper").unwrap().members().get(&GROUP));
     style.set_layer_property_json("paper", "other:layer", r#"{"b":null}"#).unwrap();
     assert_eq!(Some(r#"{"b":null}"#.to_owned()), layer_member(&style, "other:layer"));
     style.set_layer_property_json("paper", "test:group", "null").unwrap();
@@ -130,6 +130,6 @@ fn a_change_to_a_layers_members_restyles_it_without_a_layout() {
     let before = Style::from_json(&registry(), json).unwrap();
     let mut after = before.clone();
     after.set_layer_property_json("dots", "test:group", r#""top""#).unwrap();
-    let changes = LayerChanges::between(before.get_layer_list(), after.get_layer_list());
+    let changes = LayerChanges::between(before.layer_list(), after.layer_list());
     assert_eq!(Some(LayerChange::Restyled), changes.get("dots"));
 }

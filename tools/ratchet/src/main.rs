@@ -6,8 +6,8 @@
 //! `#[cfg(test)] mod name;` modules):
 //!
 //! - `panic`: `.unwrap()`, `.expect(`, `panic!`, `unreachable!`, `todo!` and
-//!   `unimplemented!`. A C++ exception or invariant ported as a panic takes down
-//!   the embedding app: where C++ throws, return the error.
+//!   `unimplemented!`. A panic takes down the embedding app: where an input or
+//!   a state can fail, return the error.
 //! - `borrow`: `.borrow()` and `.borrow_mut()`, each a `RefCell` borrow that
 //!   panics when it overlaps a conflicting one. The scan can't see types, so a
 //!   file that names the `Borrow` or `BorrowMut` trait and never `RefCell` counts

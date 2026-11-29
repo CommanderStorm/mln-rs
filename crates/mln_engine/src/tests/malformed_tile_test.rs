@@ -7,7 +7,7 @@ use std::time::Duration;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::geo::LatLng;
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::layer::{LayerStyle, convert_layer};
 use mln_style::layers::{Circle, Fill, FillExtrusion, Line, Symbol};
 use mln_style::size::Size;
@@ -78,7 +78,7 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
     let mut icon = PremultipliedImage::new(Size::new(1, 1));
     icon.data.fill(255);
     store.images_mut().add_image(Arc::new(
-        ImageImpl::new("v".to_owned(), icon, 1.0, false, Vec::new(), Vec::new(), None, None, None).unwrap(),
+        StyleImage::new("v".to_owned(), icon, 1.0, false, Vec::new(), Vec::new(), None, None, None).unwrap(),
     ));
     store.images_mut().set_loaded(true);
     let mut render_source = crate::tests::create_render_source(&style_source, &mut store);

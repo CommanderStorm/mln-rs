@@ -1,4 +1,4 @@
-// Port-only: tile workers in other worker instances, reached only through
+// Tile workers in other worker instances, reached only through
 // bytes (mod.rs).
 //
 // `RemoteWorkers` is the map side. Each instance is a lane of `TileWorkers`:
@@ -218,7 +218,7 @@ impl TileWorkers for RemoteWorkers {
             }
             // As a worker reports a job it can't decode.
             Err(error) => {
-                let body = ReplyBody::Result(JobResult::Failed(mln_style::error::Error::native(error)));
+                let body = ReplyBody::Result(JobResult::Failed(mln_style::error::Error::failed(error)));
                 inbox.send(TileEvent::Reply { lane, id: run.id, body, times: JobTimes::default() });
             }
         }

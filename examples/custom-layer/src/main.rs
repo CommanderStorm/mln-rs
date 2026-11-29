@@ -113,7 +113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry = registry()?;
     let style = Style::from_json(registry.style(), STYLE)?;
     for id in ["ngons", "dots"] {
-        let layer = style.get_layer(id).ok_or("a layer is missing")?;
+        let layer = style.layer(id).ok_or("a layer is missing")?;
         println!("{id}: {}", layer.info().name);
     }
     Ok(())
@@ -127,9 +127,9 @@ mod tests {
     fn the_style_has_a_layer_of_each_type() {
         let registry = registry().unwrap();
         let style = Style::from_json(registry.style(), STYLE).unwrap();
-        let dots = LayerStyle::<Dot>::recover(style.get_layer("dots").unwrap().style()).unwrap();
+        let dots = LayerStyle::<Dot>::recover(style.layer("dots").unwrap().style()).unwrap();
         assert_eq!(Some(&3.0), dots.paint.dot_radius.value.as_constant());
-        assert!(LayerStyle::<mln_ngon::Ngon>::recover(style.get_layer("ngons").unwrap().style()).is_some());
+        assert!(LayerStyle::<mln_ngon::Ngon>::recover(style.layer("ngons").unwrap().style()).is_some());
     }
 
     #[test]

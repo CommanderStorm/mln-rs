@@ -17,9 +17,6 @@ pub struct ProjectedMeters {
     easting: f64,
 }
 
-// The derived PartialEq is the C++ operator==:
-// `a._northing == b._northing && a._easting == b._easting`.
-
 impl ProjectedMeters {
     /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a NaN
     /// northing or easting.
@@ -104,7 +101,6 @@ impl Projection {
 
     /// Fails with the [`LatLng::new`] error for a NaN or infinite result.
     pub fn unproject(p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Result<LatLng, Error> {
-        // `p * util::DEGREES_MAX / worldSize(scale)` (mapbox point operators)
         let world_size = Self::world_size(scale);
         let p2 = Point::new(p.x * DEGREES_MAX / world_size, p.y * DEGREES_MAX / world_size);
         LatLng::with_mode(
@@ -116,7 +112,6 @@ impl Projection {
 
     fn project_(lat_lng: &LatLng, world_size: f64) -> Point<f64> {
         let latitude = clamp_f64(lat_lng.latitude(), -LATITUDE_MAX, LATITUDE_MAX);
-        // `Point{...} * (worldSize / util::DEGREES_MAX)`
         let k = world_size / DEGREES_MAX;
         Point::new(
             (LONGITUDE_MAX + lat_lng.longitude()) * k,

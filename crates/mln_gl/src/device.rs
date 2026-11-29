@@ -505,7 +505,7 @@ impl Device {
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when there
     /// is no EGL, or no display or config of the API for it, and on Windows
     /// for OpenGL ES, a single context, or a driver without OpenGL 3.3 core
-    /// contexts. Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when
+    /// contexts. Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when
     /// EGL makes no context.
     pub fn with_options(options: DeviceOptions) -> Result<Device, Error> {
         let DeviceOptions { api, single_context } = options;
@@ -531,13 +531,13 @@ impl Device {
         let config = display.config(api).map_err(Error::unsupported)?;
         let EglDisplay { egl, display: egl_display, platform, .. } = *display;
         let context =
-            create_context(egl, egl_display, config, None, api, api.context_attributes()).map_err(Error::native)?;
+            create_context(egl, egl_display, config, None, api, api.context_attributes()).map_err(Error::failed)?;
         let kind = if single_context {
             let surface = match create_pbuffer(egl, egl_display, config) {
                 Ok(surface) => surface,
                 Err(e) => {
                     let _ = egl.destroy_context(egl_display, context);
-                    return Err(Error::native(e));
+                    return Err(Error::failed(e));
                 }
             };
             Kind::Single(Arc::new(SingleContext {
@@ -563,7 +563,7 @@ impl Device {
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) without
     /// EGL, or for a context of an API that the renderers don't draw with:
     /// OpenGL ES 3 or later, or desktop OpenGL where the platform's EGL
-    /// renders it. Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// renders it. Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when EGL can't answer for the context.
     ///
     /// # Safety
@@ -587,7 +587,7 @@ impl Device {
         };
         let client_type = egl
             .query_context(display, root, egl::CONTEXT_CLIENT_TYPE)
-            .map_err(|e| Error::native(format!("The host's EGL context can't be queried: {e}")))?;
+            .map_err(|e| Error::failed(format!("The host's EGL context can't be queried: {e}")))?;
         let api = if client_type == egl::OPENGL_API as egl::Int && DESKTOP_GL_PLATFORM {
             // EGL tells no desktop context's version: a renderer's context
             // checks for 3.3 once it is current.
@@ -676,7 +676,7 @@ impl Device {
     pub(crate) fn create_context(&self) -> Result<(Gl, Box<dyn PlatformContext>), Error> {
         match &*self.kind {
             Kind::Library(group) => {
-                let context = EglContext::new(self.clone(), group).map_err(Error::native)?;
+                let context = EglContext::new(self.clone(), group).map_err(Error::failed)?;
                 Self::functions(Box::new(context))
             }
             Kind::Single(single) => {
@@ -685,7 +685,7 @@ impl Device {
                 Self::functions(Box::new(turns))
             }
             Kind::Host(group) => {
-                let context = EglContext::in_host_group(self.clone(), group, None).map_err(Error::native)?;
+                let context = EglContext::in_host_group(self.clone(), group, None).map_err(Error::failed)?;
                 Self::functions(Box::new(context))
             }
             #[cfg(windows)]
@@ -701,7 +701,7 @@ impl Device {
     ) -> Result<(Gl, Box<dyn PlatformContext>, SurfaceSwap), Error> {
         match (&*self.kind, surface) {
             (Kind::Host(group), SurfaceHandle::Egl(surface)) => {
-                let context = EglContext::in_host_group(self.clone(), group, Some(surface)).map_err(Error::native)?;
+                let context = EglContext::in_host_group(self.clone(), group, Some(surface)).map_err(Error::failed)?;
                 let swap = SurfaceSwap::Egl { egl: group.egl, display: group.display, surface };
                 let (gl, platform) = Self::functions(Box::new(context))?;
                 Ok((gl, platform, swap))

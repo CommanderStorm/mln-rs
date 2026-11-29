@@ -1,6 +1,6 @@
 use mln_gfx::util_hash::HashMap;
 
-use crate::shaders::wgsl_preprocessor::{get_directive_argument, is_directive, preprocess_wgsl};
+use crate::shaders::wgsl_preprocessor::{directive_argument, is_directive, preprocess_wgsl};
 
 fn defines(keys: &[&str]) -> HashMap<String, bool> {
     keys.iter().map(|k| ((*k).to_owned(), true)).collect()
@@ -39,29 +39,29 @@ fn is_directive_invalid_directives() {
 // gtest: ShaderGroupPreprocessor.getDirectiveArgument_ValidArguments
 #[test]
 fn get_directive_argument_valid_arguments() {
-    assert_eq!(get_directive_argument("#ifdef FEATURE"), "FEATURE");
-    assert_eq!(get_directive_argument("#ifndef DEBUG_MODE"), "DEBUG_MODE");
-    assert_eq!(get_directive_argument("#ifdef  FEATURE"), "FEATURE"); // Extra spaces
-    assert_eq!(get_directive_argument("  #ifdef FEATURE"), "FEATURE"); // Leading whitespace
-    assert_eq!(get_directive_argument("#ifdef\tFEATURE"), "FEATURE"); // Tab separator
+    assert_eq!(directive_argument("#ifdef FEATURE"), "FEATURE");
+    assert_eq!(directive_argument("#ifndef DEBUG_MODE"), "DEBUG_MODE");
+    assert_eq!(directive_argument("#ifdef  FEATURE"), "FEATURE"); // Extra spaces
+    assert_eq!(directive_argument("  #ifdef FEATURE"), "FEATURE"); // Leading whitespace
+    assert_eq!(directive_argument("#ifdef\tFEATURE"), "FEATURE"); // Tab separator
 }
 
 // gtest: ShaderGroupPreprocessor.getDirectiveArgument_InvalidOrEmpty
 #[test]
 fn get_directive_argument_invalid_or_empty() {
-    assert_eq!(get_directive_argument(""), ""); // Empty line
-    assert_eq!(get_directive_argument("#ifdef"), ""); // No argument
-    assert_eq!(get_directive_argument("#else"), ""); // No argument expected
-    assert_eq!(get_directive_argument("#endif"), ""); // No argument expected
-    assert_eq!(get_directive_argument("no hash symbol"), ""); // Invalid format
+    assert_eq!(directive_argument(""), ""); // Empty line
+    assert_eq!(directive_argument("#ifdef"), ""); // No argument
+    assert_eq!(directive_argument("#else"), ""); // No argument expected
+    assert_eq!(directive_argument("#endif"), ""); // No argument expected
+    assert_eq!(directive_argument("no hash symbol"), ""); // Invalid format
 }
 
 // gtest: ShaderGroupPreprocessor.getDirectiveArgument_MultipleWords
 #[test]
 fn get_directive_argument_multiple_words() {
     // Should only return the first word
-    assert_eq!(get_directive_argument("#ifdef FEATURE_A FEATURE_B"), "FEATURE_A");
-    assert_eq!(get_directive_argument("#ifdef FEATURE\nmore text"), "FEATURE");
+    assert_eq!(directive_argument("#ifdef FEATURE_A FEATURE_B"), "FEATURE_A");
+    assert_eq!(directive_argument("#ifdef FEATURE\nmore text"), "FEATURE");
 }
 
 // gtest: ShaderGroupPreprocessor.preprocessWGSL_SimpleIfdef

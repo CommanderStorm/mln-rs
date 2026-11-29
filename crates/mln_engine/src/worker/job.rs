@@ -219,7 +219,7 @@ pub(crate) fn run_job(
             guard.finish(result, JobTimes::default());
         }),
         Job::Dem { data, encoding } => decoder::decode(&data, move |image| {
-            let dem = image.and_then(|image| DEMData::new(&image, encoding).map_err(Error::native));
+            let dem = image.and_then(|image| DEMData::new(&image, encoding).map_err(Error::failed));
             guard.finish(dem.map_or_else(JobResult::Failed, JobResult::Dem), JobTimes::default());
         }),
     }
@@ -243,7 +243,7 @@ impl<F: FnOnce(Reply, JobTimes)> ReplyGuard<F> {
 impl<F: FnOnce(Reply, JobTimes)> Drop for ReplyGuard<F> {
     fn drop(&mut self) {
         if let Some(done) = self.done.take() {
-            let result = JobResult::Failed(Error::native("the tile's job panicked"));
+            let result = JobResult::Failed(Error::failed("the tile's job panicked"));
             done(Reply { id: self.id, result }, JobTimes::default());
         }
     }
@@ -272,7 +272,7 @@ fn layout(
     };
 
     let tile_id = id.tile.id;
-    let zoom = f32::from(tile_id.overscaled_z);
+    let zoom = f64::from(tile_id.overscaled_z);
     let layers: Vec<Arc<dyn ErasedEvaluatedLayer>> = style
         .layers
         .iter()

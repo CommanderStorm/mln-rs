@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::conversion::{Convertible, Error};
 use crate::expression::dsl::{interpolate, linear, literal, zoom};
 use crate::expression::{EvaluationContext, Functions, create_expression_from_str};
-use crate::feature::{GeometryTileFeature, PropertyMap, Value as MbglValue};
+use crate::feature::{GeometryTileFeature, PropertyMap, Value as FeatureValue};
 use crate::geometry::FeatureType;
 use crate::padding::Padding;
 use crate::property::convert::convert_property_value;
@@ -19,15 +19,15 @@ struct StubGeometryTileFeature {
 }
 
 impl GeometryTileFeature for StubGeometryTileFeature {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         FeatureType::Unknown
     }
 
-    fn get_value(&self, key: &str) -> Option<MbglValue> {
+    fn value(&self, key: &str) -> Option<FeatureValue> {
         self.properties.get(key).cloned()
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&self.properties)
     }
 }
@@ -77,7 +77,7 @@ fn function() {
         .unwrap_or_else(|| panic!("{json}: {}", error.message));
         function.as_expression().unwrap().clone()
     };
-    let eval_in_context = |expr: &PropertyExpression<Padding>, properties: &[(&str, MbglValue)]| -> Padding {
+    let eval_in_context = |expr: &PropertyExpression<Padding>, properties: &[(&str, FeatureValue)]| -> Padding {
         let feature = StubGeometryTileFeature {
             properties: properties.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect(),
         };
@@ -103,10 +103,10 @@ fn function() {
     {
         let expr =
             from_function(r#"{"type": "categorical", "property": "foo", "stops": [[0, 2], [1, 4]], "default": 6}"#);
-        assert_eq!(Padding::uniform(2.0), eval_in_context(&expr, &[("foo", MbglValue::Int(0))]));
-        assert_eq!(Padding::uniform(4.0), eval_in_context(&expr, &[("foo", MbglValue::Int(1))]));
-        assert_eq!(Padding::uniform(6.0), eval_in_context(&expr, &[("foo", MbglValue::Int(2))]));
-        assert_eq!(Padding::uniform(6.0), eval_in_context(&expr, &[("bar", MbglValue::Int(0))]));
+        assert_eq!(Padding::uniform(2.0), eval_in_context(&expr, &[("foo", FeatureValue::Int(0))]));
+        assert_eq!(Padding::uniform(4.0), eval_in_context(&expr, &[("foo", FeatureValue::Int(1))]));
+        assert_eq!(Padding::uniform(6.0), eval_in_context(&expr, &[("foo", FeatureValue::Int(2))]));
+        assert_eq!(Padding::uniform(6.0), eval_in_context(&expr, &[("bar", FeatureValue::Int(0))]));
     }
     // identity
     {
@@ -115,11 +115,11 @@ fn function() {
             Padding::new(2.0, 4.0, 6.0, 4.0),
             eval_in_context(
                 &expr,
-                &[("foo", MbglValue::Array(vec![MbglValue::Int(2), MbglValue::Int(4), MbglValue::Int(6)]))]
+                &[("foo", FeatureValue::Array(vec![FeatureValue::Int(2), FeatureValue::Int(4), FeatureValue::Int(6)]))]
             )
         );
-        assert_eq!(Padding::uniform(3.0), eval_in_context(&expr, &[("foo", MbglValue::Int(3))]));
-        assert_eq!(Padding::new(3.0, 7.0, 9.0, 11.0), eval_in_context(&expr, &[("bar", MbglValue::Int(3))]));
+        assert_eq!(Padding::uniform(3.0), eval_in_context(&expr, &[("foo", FeatureValue::Int(3))]));
+        assert_eq!(Padding::new(3.0, 7.0, 9.0, 11.0), eval_in_context(&expr, &[("bar", FeatureValue::Int(3))]));
     }
 }
 

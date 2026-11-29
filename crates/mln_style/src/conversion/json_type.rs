@@ -2,7 +2,7 @@ use super::Convertible;
 use crate::feature::Value;
 
 #[must_use]
-pub fn get_json_type(value: &Convertible<'_>) -> String {
+pub fn json_type(value: &Convertible<'_>) -> String {
     if value.is_undefined() {
         return "null".to_owned();
     }
@@ -38,7 +38,7 @@ mod tests {
             (json!(1), "number"),
             (json!(-1.5), "number"),
         ] {
-            assert_eq!(get_json_type(&Convertible::from(&v)), t);
+            assert_eq!(json_type(&Convertible::from(&v)), t);
         }
     }
 }

@@ -436,13 +436,13 @@ fn a_panic_on_the_runtimes_thread_stops_the_runtime() {
     open.send(()).unwrap();
 
     let error = panicked.wait().unwrap_err();
-    assert_eq!(ErrorKind::Native, error.kind, "{error:?}");
+    assert_eq!(ErrorKind::Failed, error.kind, "{error:?}");
     assert_eq!(ErrorKind::Cancelled, waited.wait().unwrap_err().kind);
     let error = map.request_repaint().unwrap_err();
-    assert_eq!(ErrorKind::Native, error.kind);
+    assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("a bug in the library"), "{error:?}");
-    assert_eq!(ErrorKind::Native, runtime.clear_event_handler().unwrap_err().kind);
-    assert_eq!(ErrorKind::Native, runtime.create_map(map_options()).unwrap_err().kind);
+    assert_eq!(ErrorKind::Failed, runtime.clear_event_handler().unwrap_err().kind);
+    assert_eq!(ErrorKind::Failed, runtime.create_map(map_options()).unwrap_err().kind);
     // The runtime and its maps release as usual.
     wait(map.release());
     wait(runtime.release());
@@ -455,7 +455,7 @@ fn a_panic_in_a_pool_task_stops_the_runtime() {
     wait(map.with_core(|core| core.pool().spawn(|| panic!("a bug in the library"))));
     assert!(eventually(|| map.request_repaint().is_err()));
     let error = map.request_repaint().unwrap_err();
-    assert_eq!(ErrorKind::Native, error.kind);
+    assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("a bug in the library"), "{error:?}");
     wait(map.release());
     wait(runtime.release());

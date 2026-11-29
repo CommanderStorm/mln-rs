@@ -3,9 +3,8 @@ use std::io::Write;
 /// Compresses `raw` into a zlib stream (`windowBits = MAX_WBITS`) at
 /// `Z_DEFAULT_COMPRESSION` (level 6), `memLevel` 8, `Z_DEFAULT_STRATEGY`.
 ///
-/// The stream decompresses to the same bytes as zlib's, but the compressed
-/// bytes (and so their length) can differ from those of the zlib the C++
-/// links.
+/// The compressed bytes (and so their length) can differ from those of
+/// another zlib implementation at the same settings.
 pub fn compress(raw: &[u8]) -> Result<Vec<u8>, String> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
     encoder.write_all(raw).map_err(|_| "failed to deflate".to_string())?;
@@ -36,9 +35,8 @@ pub(crate) fn is_compressed(v: &[u8]) -> bool {
 }
 
 /// Inflates a zlib or gzip stream (zlib's header auto-detection,
-/// `MAX_WBITS + 32`). Like the C++ loop, bytes after the end of the stream
-/// are ignored, and a stream that ends early is an error. The error message
-/// is flate2's, not zlib's.
+/// `MAX_WBITS + 32`). Bytes after the end of the stream are ignored, and a
+/// stream that ends early is an error.
 pub(crate) fn decompress(raw: &[u8]) -> Result<Vec<u8>, String> {
     if raw.len() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
         // gzip (rfc1952): one member; zlib checks the CRC-32 and size trailer.

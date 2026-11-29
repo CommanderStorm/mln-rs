@@ -50,12 +50,12 @@ fn convert(json: &str) -> Layer {
 
 /// A layer from its style JSON, evaluated at `z` by its render layer, as
 /// the `RenderOrchestrator` evaluates it.
-fn layer(json: &str, z: f32) -> Arc<dyn ErasedEvaluatedLayer> {
+fn layer(json: &str, z: f64) -> Arc<dyn ErasedEvaluatedLayer> {
     layer_of(&crate::tests::registry(), json, z)
 }
 
 /// [`layer`], of the type that `registry` registers under its type's name.
-fn layer_of(registry: &crate::Registry, json: &str, z: f32) -> Arc<dyn ErasedEvaluatedLayer> {
+fn layer_of(registry: &crate::Registry, json: &str, z: f64) -> Arc<dyn ErasedEvaluatedLayer> {
     let style = convert(json);
     let layer_type = registry.layer_type(style.info().name).expect("a layer type of the registry");
     let mut render_layer = layer_type.create_render_layer(style.style()).expect("a layer of its type");

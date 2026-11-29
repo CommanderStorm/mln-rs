@@ -27,8 +27,7 @@ pub(crate) fn snake(s: &str) -> String {
     s.replace('-', "_")
 }
 
-/// The evaluated type of a property, as a type the generator can print both as
-/// C++ (for error messages) and as Rust.
+/// The evaluated type of a property.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum EvaluatedType {
     Bool,
@@ -42,33 +41,13 @@ pub(crate) enum EvaluatedType {
     VariableAnchorOffsetCollection,
     Position,
     Rotation,
-    /// A `style/types.hpp` enum, e.g. `LineCapType`.
+    /// An enum of `crate::types`, e.g. `LineCapType`.
     Enum(String),
     Array(Box<EvaluatedType>, usize),
     Vector(Box<EvaluatedType>),
 }
 
 impl EvaluatedType {
-    #[must_use]
-    pub(crate) fn cpp(&self) -> String {
-        match self {
-            EvaluatedType::Bool => "bool".into(),
-            EvaluatedType::Float => "float".into(),
-            EvaluatedType::Double => "double".into(),
-            EvaluatedType::String => "std::string".into(),
-            EvaluatedType::Color => "Color".into(),
-            EvaluatedType::Padding => "Padding".into(),
-            EvaluatedType::Image => "expression::Image".into(),
-            EvaluatedType::Formatted => "expression::Formatted".into(),
-            EvaluatedType::VariableAnchorOffsetCollection => "VariableAnchorOffsetCollection".into(),
-            EvaluatedType::Position => "Position".into(),
-            EvaluatedType::Rotation => "Rotation".into(),
-            EvaluatedType::Enum(name) => name.clone(),
-            EvaluatedType::Array(t, n) => format!("std::array<{}, {n}>", t.cpp()),
-            EvaluatedType::Vector(t) => format!("std::vector<{}>", t.cpp()),
-        }
-    }
-
     #[must_use]
     pub(crate) fn rust(&self) -> String {
         match self {
@@ -100,11 +79,10 @@ impl EvaluatedType {
     }
 }
 
-/// The inputs `evaluatedType` reads: a whole property, or the `{type, name}`
-/// objects the JS builds for array elements (whose other fields are
-/// `undefined`).
+/// What a property's type depends on. An array's element type is the type
+/// `value` with the array's name and no other fields.
 struct TypeQuery<'a> {
-    name: Option<&'a str>,
+    name: &'a str,
     type_: &'a str,
     value: Option<&'a str>,
     length: Option<usize>,
@@ -113,14 +91,8 @@ struct TypeQuery<'a> {
     light: bool,
 }
 
-/// The string a JS regex tests for a missing name:
-/// `RegExp.prototype.test(undefined)` tests the string "undefined".
-fn js_name(name: Option<&str>) -> &str {
-    name.unwrap_or("undefined")
-}
-
 fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
-    let name = js_name(q.name);
+    let name = q.name;
     if name.contains("text-variable-anchor-offset") {
         return EvaluatedType::VariableAnchorOffsetCollection;
     }
@@ -149,12 +121,7 @@ fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
         "number" => {
             // TODO: Check if 'Rotation' should be used for other properties,
             // such as icon-rotate
-            // JS `==`: `property.period == 360 && property.units == 'degrees'`.
-            let period_is_360 = match q.period {
-                Some(Value::Number(n)) => n.as_f64() == Some(360.0),
-                Some(Value::String(s)) => s.trim().parse::<f64>().ok() == Some(360.0),
-                _ => false,
-            };
+            let period_is_360 = q.period.and_then(Value::as_f64) == Some(360.0);
             if name.ends_with("bearing") && period_is_360 && q.units == Some("degrees") {
                 return EvaluatedType::Rotation;
             }
@@ -176,7 +143,7 @@ fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
                 length: None,
                 period: None,
                 units: None,
-                light: false,
+                light: q.light,
             });
             match q.length {
                 Some(n) => EvaluatedType::Array(Box::new(element), n),
@@ -190,7 +157,7 @@ fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
 #[must_use]
 pub(crate) fn evaluated_type(property: &Property) -> EvaluatedType {
     evaluated_type_of(&TypeQuery {
-        name: Some(&property.name),
+        name: &property.name,
         type_: property.type_(),
         value: property.value(),
         length: property.length(),
@@ -200,22 +167,7 @@ pub(crate) fn evaluated_type(property: &Property) -> EvaluatedType {
     })
 }
 
-/// The evaluated type of an array element of type `type_`, which has no name.
-#[must_use]
-pub(crate) fn evaluated_type_unnamed(type_: &str) -> EvaluatedType {
-    evaluated_type_of(&TypeQuery {
-        name: None,
-        type_,
-        value: None,
-        length: None,
-        period: None,
-        units: None,
-        light: false,
-    })
-}
-
-/// `property['property-type']` is data-driven for `convert<>` and the layout
-/// property kind.
+/// Whether the property can depend on the feature.
 #[must_use]
 pub(crate) fn is_data_driven(property: &Property) -> bool {
     matches!(property.property_type(), Some("data-driven" | "cross-faded-data-driven"))

@@ -46,8 +46,17 @@ fn render(text_field: &str) -> PremultipliedImage {
     }}"#
     ));
     let icon = PremultipliedImage::from_vec(Size::new(16, 16), [255, 0, 0, 255].repeat(16 * 16));
-    let icon =
-        mln_style::image::Impl::new("icon".to_owned(), icon, 1.0, false, Vec::new(), Vec::new(), None, None, None);
+    let icon = mln_style::image::StyleImage::new(
+        "icon".to_owned(),
+        icon,
+        1.0,
+        false,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        None,
+    );
     wait(map.map.set_style_image(icon.expect("a style image")));
     let image = map.render();
     assert!(requests.all().iter().any(|(_, url)| url == "fonts/khmer.ttf"), "the map loads its fallback font face");

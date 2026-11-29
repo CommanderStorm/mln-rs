@@ -1,4 +1,4 @@
-// Port-only: the frames that cross between the map side and a worker
+// The frames that cross between the map side and a worker
 // instance (mod.rs), and how they are encoded.
 //
 // Every frame is one job's: a `Run` to a worker, a `Reply` back. It starts

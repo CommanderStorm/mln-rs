@@ -524,7 +524,7 @@ impl<'a> TileMut<'a> {
                     }
                     JobResult::Failed(error) => self.fail_work(error),
                     JobResult::Laid(_) | JobResult::NeedsDeps(_) | JobResult::NeedsData => {
-                        self.fail_work(Error::native("a raster tile's decode answered as a layout"));
+                        self.fail_work(Error::failed("a raster tile's decode answered as a layout"));
                     }
                 };
             }
@@ -587,7 +587,7 @@ impl<'a> TileMut<'a> {
                     "Tile {} asked again for the dependencies it was given",
                     job.id.tile.id
                 );
-                self.fail_work(Error::native("a layout asked again for the dependencies it was given"));
+                self.fail_work(Error::failed("a layout asked again for the dependencies it was given"));
             }
             JobResult::Failed(error) => {
                 layout.work = LayoutWork::Current;
@@ -595,7 +595,7 @@ impl<'a> TileMut<'a> {
             }
             JobResult::Raster(_) | JobResult::Dem(_) => {
                 layout.work = LayoutWork::Current;
-                self.fail_work(Error::native("a geometry tile's layout answered as a decode"));
+                self.fail_work(Error::failed("a geometry tile's layout answered as a decode"));
             }
         }
     }

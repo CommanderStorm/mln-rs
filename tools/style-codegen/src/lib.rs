@@ -9,7 +9,6 @@ mod defaults;
 mod emit_properties;
 mod emit_root_properties;
 mod emit_table;
-mod json;
 mod spec;
 mod types;
 mod writer;

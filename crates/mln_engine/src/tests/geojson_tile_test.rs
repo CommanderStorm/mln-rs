@@ -135,13 +135,13 @@ fn issue_9927() {
     // Make sure that once we've had a renderable tile and then receive
     // erroneous data, we retain the previously rendered data and keep the
     // tile renderable.
-    tiles.with(|tile| tile.fail(Error::native("Connection offline")));
+    tiles.with(|tile| tile.fail(Error::failed("Connection offline")));
     assert!(tiles.tile().is_renderable());
     assert!(tiles.with(|tile| tile.parts().1.layer_properties_updated(&layer_properties)));
 
     // Then simulate a parsing failure and make sure that we keep it
     // renderable in this situation as well.
-    tiles.with(|tile| tile.fail(Error::native("Parse error")));
+    tiles.with(|tile| tile.fail(Error::failed("Parse error")));
     assert!(tiles.tile().is_renderable());
     assert!(tiles.with(|tile| tile.parts().1.layer_properties_updated(&layer_properties)));
 }

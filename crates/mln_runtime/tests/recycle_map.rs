@@ -7,9 +7,19 @@ use crate::support::still::{StillMap, check_image, decode_image, read_file};
 use crate::support::wait;
 
 /// The style image `id` of the image file at `path`.
-fn style_image(id: &str, path: &str) -> mln_style::image::Impl {
-    mln_style::image::Impl::new(id.to_owned(), decode_image(path), 1.0, false, Vec::new(), Vec::new(), None, None, None)
-        .expect("a style image")
+fn style_image(id: &str, path: &str) -> mln_style::image::StyleImage {
+    mln_style::image::StyleImage::new(
+        id.to_owned(),
+        decode_image(path),
+        1.0,
+        false,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        None,
+    )
+    .expect("a style image")
 }
 
 // gtest: API.RecycleMapUpdateImages

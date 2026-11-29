@@ -18,7 +18,7 @@ fn spec(params: Params, role: Role) -> OverloadSpec {
 fn parse(functions: &Arc<Functions>, json: &str) -> Result<Expr, String> {
     let document: serde_json::Value = serde_json::from_str(json).unwrap();
     let mut ctx = ParsingContext::new(functions);
-    ctx.parse_expression(&Convertible::from(&document), None).ok_or_else(|| ctx.get_combined_errors())
+    ctx.parse_expression(&Convertible::from(&document), None).ok_or_else(|| ctx.combined_errors())
 }
 
 #[test]

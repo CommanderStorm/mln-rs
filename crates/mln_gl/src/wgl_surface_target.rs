@@ -52,7 +52,7 @@ impl WglWindow {
     fn new(window: Arc<dyn Window>) -> Result<WglWindow, Error> {
         let hwnd = hwnd(&*window)?;
         // SAFETY: the window is the live one of `window`.
-        let dc = unsafe { wgl::WindowDc::new(hwnd, 0) }.map_err(Error::native)?.ok_or_else(other_pixel_format)?;
+        let dc = unsafe { wgl::WindowDc::new(hwnd, 0) }.map_err(Error::failed)?.ok_or_else(other_pixel_format)?;
         let context = wgl::create_context(dc.dc(), std::ptr::null_mut()).map_err(Error::unsupported)?;
         Ok(WglWindow { window: hwnd, dc, context, _window: window })
     }
@@ -112,12 +112,12 @@ impl SurfaceTarget {
     ///
     /// Fails with [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) for a
     /// window that isn't a Win32 window or that has a pixel format of its
-    /// own, and with [`ErrorKind::Native`](mln_gfx::ErrorKind) when the
+    /// own, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the
     /// query fails.
     pub fn check_window(window: &dyn Window) -> Result<(), Error> {
         let hwnd = hwnd(window)?;
         // SAFETY: the window that `window` names, which the caller keeps open.
-        if unsafe { wgl::takes_library_pixel_format(hwnd) }.map_err(Error::native)? {
+        if unsafe { wgl::takes_library_pixel_format(hwnd) }.map_err(Error::failed)? {
             Ok(())
         } else {
             Err(other_pixel_format())
@@ -133,14 +133,14 @@ impl SurfaceTarget {
     /// window with a pixel format of its own, with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the driver makes
     /// no OpenGL 3.3 core context, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when WGL fails otherwise.
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when WGL fails otherwise.
     pub fn with_backend(
         window: Arc<dyn Window>,
         framebuffer_size: Size,
         cap_frame_rate: bool,
     ) -> Result<(RendererBackend, SurfaceTarget), Error> {
         let window = WglWindow::new(window)?;
-        window.make_current().map_err(|e| Error::native(format!("Switching OpenGL context failed: {e}")))?;
+        window.make_current().map_err(|e| Error::failed(format!("Switching OpenGL context failed: {e}")))?;
         wgl::set_swap_interval(None, i32::from(cap_frame_rate));
         let gl = wgl::functions(None);
         let _ = wgl::make_current(std::ptr::null_mut(), std::ptr::null_mut());

@@ -14,7 +14,7 @@ use mln_style::error::Error;
 use mln_style::expression::Functions;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::hash::HashMap;
-use mln_style::image::Impl as StyleImage;
+use mln_style::image::StyleImage;
 use mln_style::range::Range;
 use mln_style::source::SourceData;
 use mln_style::sources::image::ImageSourceOptions;
@@ -388,13 +388,13 @@ fn source_info(registry: &mln_engine::Registry, source: &Source) -> SourceInfo {
 
 fn layer_info(layer: &mln_style::Layer) -> LayerInfo {
     LayerInfo {
-        id: layer.get_id().to_owned(),
+        id: layer.id().to_owned(),
         layer_type: layer.info().name,
-        source_id: Some(layer.get_source_id()).filter(|id| !id.is_empty()).map(str::to_owned),
-        source_layer: Some(layer.get_source_layer()).filter(|id| !id.is_empty()).map(str::to_owned),
-        min_zoom: Some(f64::from(layer.get_min_zoom())).filter(|zoom| zoom.is_finite()),
-        max_zoom: Some(f64::from(layer.get_max_zoom())).filter(|zoom| zoom.is_finite()),
-        visible: layer.get_visibility() != mln_style::types::VisibilityType::None,
+        source_id: Some(layer.source_id()).filter(|id| !id.is_empty()).map(str::to_owned),
+        source_layer: Some(layer.source_layer()).filter(|id| !id.is_empty()).map(str::to_owned),
+        min_zoom: Some(layer.min_zoom()).filter(|zoom| zoom.is_finite()),
+        max_zoom: Some(layer.max_zoom()).filter(|zoom| zoom.is_finite()),
+        visible: layer.visibility() != mln_style::types::VisibilityType::None,
     }
 }
 
@@ -663,7 +663,7 @@ impl Map {
         let image_id = image_id.into();
         self.command(move |map| {
             map.edit_loaded_style(|style| {
-                if style.get_image(&image_id).is_none() {
+                if style.image(&image_id).is_none() {
                     return Err(Error::not_found(format!("style image {} does not exist", quote(&image_id))));
                 }
                 style.apply(Edit::RemoveImage(image_id))
@@ -674,7 +674,7 @@ impl Map {
     /// An image of the style, or `None` when the style has no such image.
     pub fn style_image(&self, image_id: impl Into<String>) -> Result<Completion<Option<Arc<StyleImage>>>, Error> {
         let image_id = image_id.into();
-        self.query(move |map| Ok(map.style().get_image(&image_id).cloned()))
+        self.query(move |map| Ok(map.style().image(&image_id).cloned()))
     }
 
     // MARK: - Image sources
@@ -747,12 +747,12 @@ impl Map {
     /// A layer of the style, or `None` when the style has no such layer.
     pub fn style_layer(&self, layer_id: impl Into<String>) -> Result<Completion<Option<LayerInfo>>, Error> {
         let layer_id = layer_id.into();
-        self.query(move |map| Ok(map.style().get_layer(&layer_id).map(layer_info)))
+        self.query(move |map| Ok(map.style().layer(&layer_id).map(layer_info)))
     }
 
     /// The style's layers, from bottom to top.
     pub fn style_layers(&self) -> Result<Completion<Vec<LayerInfo>>, Error> {
-        self.query(|map| Ok(map.style().get_layers().map(layer_info).collect()))
+        self.query(|map| Ok(map.style().layers().map(layer_info).collect()))
     }
 
     /// Moves a layer below `before_layer_id`, or above every layer. See
@@ -775,7 +775,7 @@ impl Map {
 
     /// The default transition of the style's paint properties.
     pub fn style_transition_options(&self) -> Result<Completion<TransitionOptions>, Error> {
-        self.query(|map| Ok(map.style().get_transition_options()))
+        self.query(|map| Ok(map.style().transition_options()))
     }
 }
 

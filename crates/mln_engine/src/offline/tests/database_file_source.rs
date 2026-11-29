@@ -198,8 +198,5 @@ fn merging_copies_the_regions_of_another_database() {
     assert_eq!(merged, wait(|done| source.list_offline_regions(done)).unwrap());
 
     let missing = wait(|done| source.merge_offline_regions(&dir.path("missing.db"), done));
-    assert!(
-        matches!(&missing, Err(DatabaseError::Runtime(message)) if message.contains("user_version")),
-        "{missing:?}"
-    );
+    assert!(matches!(&missing, Err(DatabaseError::Failed(message)) if message.contains("user_version")), "{missing:?}");
 }

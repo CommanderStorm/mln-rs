@@ -1345,7 +1345,7 @@ fn a_still_image_that_fails_ends_its_demand() {
     let map = map_in_mode(&runtime, MapMode::Static);
     wait(map.set_style_json(TILED_STYLE));
     let session = attach(&map);
-    assert_eq!(ErrorKind::Native, wait_err(map.request_still_image()).kind);
+    assert_eq!(ErrorKind::Failed, wait_err(map.request_still_image()).kind);
     let ended = take_one(&session);
     assert_eq!((None, FrameDisposition::NoUpdate), (ended.token, ended.disposition));
 }
@@ -1677,7 +1677,7 @@ fn a_panic_on_the_sessions_thread_fails_the_session() {
     let snapshot = session.snapshot().unwrap();
     assert_eq!(RenderSessionState::Failed, snapshot.state);
     let failure = snapshot.failure.unwrap();
-    assert_eq!(ErrorKind::Native, failure.kind);
+    assert_eq!(ErrorKind::Failed, failure.kind);
     assert!(failure.message.contains("a bug in the library"), "{failure:?}");
     // The session detaches and releases as a failed one does, and the map
     // and runtime go on.
@@ -1696,7 +1696,7 @@ fn a_runtime_that_a_panic_stopped_ends_the_work_of_its_sessions() {
     // The map's side of the resize waits behind the panic, which drops it.
     let resized = session.resize(LogicalExtent::new(Size::new(64, 64), 1.0)).unwrap();
     drop(open);
-    assert_eq!(ErrorKind::Native, panicked.wait().unwrap_err().kind);
+    assert_eq!(ErrorKind::Failed, panicked.wait().unwrap_err().kind);
     assert_eq!(ErrorKind::Cancelled, resized.wait().unwrap_err().kind);
     // The session's thread ends once it unbinds from the stopped map.
     session.abandon().unwrap();

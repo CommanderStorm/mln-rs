@@ -11,7 +11,7 @@
 // the render thread. Its glyphs then go through the `GlyphCache` the store is
 // given (thread-safe, so renderers on other threads can share it), and each
 // range keeps its glyphs in one shared map; `Entry::glyphs` holds only the
-// local and HarfBuzz glyphs.
+// local and font-face glyphs.
 //
 // A character that glyph PBFs can draw takes its glyph from the first
 // source that has it, in the order `pbf_first` gives: the stack's glyph PBF,
@@ -62,7 +62,7 @@ use crate::text::font_stack::FontStack;
 pub(crate) use crate::text::glyph::ShapeResults;
 use crate::text::glyph::{
     FontData, FontFace, FontFaces, Glyph, GlyphDependencies, GlyphID, GlyphIDType, GlyphMap, GlyphRange, ShapeRequests,
-    get_glyph_range,
+    glyph_range,
 };
 use crate::text::glyph_cache::{GlyphCache, GlyphCacheRange};
 use crate::text::glyph_pbf::parse_glyph_pbf;
@@ -140,14 +140,14 @@ impl Entry {
         if glyph_id.type_ != GlyphIDType::FontPBF {
             return None;
         }
-        match self.ranges.get(&get_glyph_range(glyph_id))? {
+        match self.ranges.get(&glyph_range(glyph_id))? {
             RangeState::Loaded(Some(glyphs)) => glyphs.get(&glyph_id).cloned(),
             _ => None,
         }
     }
 }
 
-/// The loaded HarfBuzz shapers of each font stack, by font face type.
+/// The loaded shapers of each font stack, by font face type.
 type Shapers = VecMap<FontStack, VecMap<GlyphIDType, Rc<dyn FontFaceShaper>>>;
 
 /// What the font-face engine's `prepare` reported, and whether a font file
@@ -369,7 +369,7 @@ impl GlyphStore {
                     let source = if glyph_id.type_ == GlyphIDType::FontPBF {
                         self.pbf_glyph(font_stack, *glyph_id, since)
                     } else {
-                        Source::Needs(get_glyph_range(*glyph_id))
+                        Source::Needs(glyph_range(*glyph_id))
                     };
                     match source {
                         Source::Has { failed: ranges } | Source::Lacks { failed: ranges } => {
@@ -387,7 +387,7 @@ impl GlyphStore {
                         match self.device_font(font_stack, cluster) {
                             DeviceFont::Asked => waits = true,
                             DeviceFont::Chosen(Some(type_)) => {
-                                needed.push((font_stack, get_glyph_range(GlyphID::with_type(0, type_))));
+                                needed.push((font_stack, glyph_range(GlyphID::with_type(0, type_))));
                             }
                             DeviceFont::Chosen(None) => {}
                         }
@@ -493,7 +493,7 @@ impl GlyphStore {
         if self.glyph_url.is_empty() {
             return Source::Lacks { failed: Vec::new() };
         }
-        let range = get_glyph_range(glyph_id);
+        let range = glyph_range(glyph_id);
         match self.entries.get(font_stack).and_then(|entry| entry.ranges.get(&range)) {
             Some(RangeState::Loaded(Some(glyphs))) if glyphs.contains_key(&glyph_id) => {
                 Source::Has { failed: Vec::new() }
@@ -588,7 +588,7 @@ impl GlyphStore {
         since: u64,
         failed: &mut Vec<GlyphRange>,
     ) -> Result<Option<Glyph>, GlyphRange> {
-        let range = get_glyph_range(GlyphID::with_type(0, type_));
+        let range = glyph_range(GlyphID::with_type(0, type_));
         match self.entries.get(font_stack).and_then(|entry| entry.ranges.get(&range)) {
             Some(RangeState::Loaded(_)) => Ok(self.face_glyph(font_stack, type_, glyph_id)),
             Some(RangeState::Failed { at }) if *at > since => {
@@ -963,14 +963,14 @@ fn clusters(text: &[char]) -> impl Iterator<Item = &[char]> {
 /// had no content.
 fn font_data(response: Response) -> Result<Option<FontData>, Error> {
     match response.error {
-        Some(error) => Err(Error::native(error.message)),
+        Some(error) => Err(Error::failed(error.message)),
         None => Ok((!response.no_content).then(|| FontData::from(response.data.unwrap_or_default()))),
     }
 }
 
 /// The glyphs of `range`'s glyph PBF `data`.
 fn parse_glyphs(range: GlyphRange, data: &FontData) -> GlyphResult {
-    let glyphs = parse_glyph_pbf(&range, data.as_bytes()).map_err(|error| Error::native(error.to_string()))?;
+    let glyphs = parse_glyph_pbf(&range, data.as_bytes()).map_err(|error| Error::failed(error.to_string()))?;
     Ok(Some(GlyphData::Glyphs(glyphs)))
 }
 

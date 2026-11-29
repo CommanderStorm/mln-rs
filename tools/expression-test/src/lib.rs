@@ -1,5 +1,4 @@
-//! Runs the expression tests (`metrics/integration/expression-tests`) with
-//! the C++ runner's rules.
+//! Runs the expression tests (`metrics/integration/expression-tests`).
 
 mod parser;
 pub mod runner;
@@ -10,8 +9,8 @@ use std::path::{Path, PathBuf};
 use parser::{collect_test_paths, parse_expression_ignores, parse_test_data};
 use runner::{TestRunOutput, TestStats, run_expression_test};
 
-/// The copy of the C++ repository's metrics directory (testdata/metrics):
-/// the expression tests and the ignore list they use. The package directory is
+/// The metrics directory (testdata/metrics): the expression tests and the
+/// ignore list they use. The package directory is
 /// the one Cargo names when it runs the tests or the runner, which on a device
 /// is the package's copy, else the one this was built in.
 #[must_use]
@@ -22,8 +21,7 @@ pub fn find_metrics_dir() -> Option<PathBuf> {
     metrics.join("integration/expression-tests").exists().then_some(metrics)
 }
 
-/// Runs the tests (the loop of expression-test/main.cpp). `verbose` prints
-/// each result like the C++ runner. The tests expect `en-US` of an expression
+/// Runs the tests. `verbose` prints each test's result. The tests expect `en-US` of an expression
 /// that names no locale, so that becomes the process's default locale.
 ///
 /// # Panics
@@ -50,8 +48,7 @@ pub fn run(metrics: &Path, test_names: &[String], filter: Option<&str>, verbose:
 
         let test_run = match parse_test_data(path) {
             Ok(mut data) => {
-                // A panic is reported as an error for this test (C++ asserts
-                // abort the whole run).
+                // A panic is reported as an error for this test alone.
                 let id2 = id.clone();
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_expression_test(&mut data, &id2)))
                     .map_err(|e| {

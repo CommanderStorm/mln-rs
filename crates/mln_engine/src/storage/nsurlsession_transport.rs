@@ -1,6 +1,5 @@
-//! `NSURLSession` as the `HttpTransport` on Apple platforms, as
-//! `platform/darwin/src/http_file_source.mm`: the system's TLS, trust store,
-//! proxy settings and HTTP/2 instead of ureq's.
+//! `NSURLSession` as the `HttpTransport` on Apple platforms: the system's
+//! TLS, trust store, proxy settings and HTTP/2 instead of ureq's.
 //!
 //! The session follows redirects itself and has no URL cache (the ambient
 //! cache is the file source's own). It sends the request headers the ureq
@@ -9,14 +8,13 @@
 //! identity` with a `Range`, since a range of a compressed body can't be
 //! decompressed. The response headers the file source reads go to the
 //! `Transfer`; `NSHTTPURLResponse` joins a header's lines with commas.
-//! Errors map to `Reason`s as in the .mm, with the `NSError`'s localized
-//! description as the message.
+//! Errors map to `Reason`s by their `NSURLErrorDomain` code, with the
+//! `NSError`'s localized description as the message.
 //!
 //! The host's headers (`TransferRequest::headers`) go with the request too.
-//! The session's delegate drops them from a redirect that leaves the origin,
-//! as maplibre-native-ffi's `http_file_source.mm` does. It keeps the
-//! request's `Accept`, which may be the host's in place of the transport's,
-//! as one of its own.
+//! The session's delegate drops them from a redirect that leaves the origin.
+//! It keeps the request's `Accept`, which may be the host's in place of the
+//! transport's, as one of its own.
 
 #![expect(unsafe_code, reason = "Foundation through objc2 is the FFI here")]
 
@@ -269,7 +267,7 @@ fn transfer(
     Ok(Transfer { status, headers, body, stale: false })
 }
 
-/// The `NSURLErrorDomain` codes the .mm maps to `Reason::Connection`.
+/// The `NSURLErrorDomain` codes that are `Reason::Connection`s.
 const CONNECTION_ERRORS: [NSInteger; 9] = [
     NSURLErrorNetworkConnectionLost,
     NSURLErrorCannotFindHost,
@@ -282,7 +280,7 @@ const CONNECTION_ERRORS: [NSInteger; 9] = [
     NSURLErrorTimedOut,
 ];
 
-/// The `Reason` for an `NSURLErrorDomain` code, as the .mm maps them.
+/// The `Reason` for an `NSURLErrorDomain` code.
 fn reason(code: NSInteger) -> Reason {
     if code == NSURLErrorBadServerResponse {
         // 5xx errors

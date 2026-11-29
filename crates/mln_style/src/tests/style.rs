@@ -56,47 +56,47 @@ fn properties() {
     let mut style = stub_style();
 
     style.load_json(r#"{"name": "Test"}"#);
-    assert_eq!("Test", style.get_name());
+    assert_eq!("Test", style.name());
 
     style.load_json(r#"{"center": [10, 20]}"#);
-    assert_eq!("", style.get_name());
-    assert_eq!(LatLng::new(20.0, 10.0).unwrap(), style.get_default_camera().center.unwrap());
+    assert_eq!("", style.name());
+    assert_eq!(LatLng::new(20.0, 10.0).unwrap(), style.default_camera().center.unwrap());
 
     style.load_json(r#"{"centerAltitude": 999}"#);
-    assert_eq!("", style.get_name());
-    assert_eq!(999.0, style.get_default_camera().center_altitude.unwrap());
+    assert_eq!("", style.name());
+    assert_eq!(999.0, style.default_camera().center_altitude.unwrap());
 
     style.load_json(r#"{"bearing": 24}"#);
-    assert_eq!("", style.get_name());
-    assert_eq!(LatLng::default(), style.get_default_camera().center.unwrap());
-    assert_eq!(24.0, style.get_default_camera().bearing.unwrap());
+    assert_eq!("", style.name());
+    assert_eq!(LatLng::default(), style.default_camera().center.unwrap());
+    assert_eq!(24.0, style.default_camera().bearing.unwrap());
 
     style.load_json(r#"{"zoom": 13.3}"#);
-    assert_eq!("", style.get_name());
-    assert_eq!(13.3, style.get_default_camera().zoom.unwrap());
+    assert_eq!("", style.name());
+    assert_eq!(13.3, style.default_camera().zoom.unwrap());
 
     style.load_json(r#"{"pitch": 60}"#);
-    assert_eq!("", style.get_name());
-    assert_eq!(60.0, style.get_default_camera().pitch.unwrap());
+    assert_eq!("", style.name());
+    assert_eq!(60.0, style.default_camera().pitch.unwrap());
 
     style.load_json(r#"{"roll": 99}"#);
-    assert_eq!("", style.get_name());
-    assert_eq!(99.0, style.get_default_camera().roll.unwrap());
+    assert_eq!("", style.name());
+    assert_eq!(99.0, style.default_camera().roll.unwrap());
 
     style.load_json(r"{}");
-    assert_eq!(Duration::from_millis(300), style.get_transition_options().duration.unwrap());
-    assert_eq!(None, style.get_transition_options().delay);
+    assert_eq!(Duration::from_millis(300), style.transition_options().duration.unwrap());
+    assert_eq!(None, style.transition_options().delay);
 
     style.load_json(r#"{"transition": { "duration": 500, "delay": 50 }}"#);
-    assert_eq!(Duration::from_millis(500), style.get_transition_options().duration.unwrap());
-    assert_eq!(Duration::from_millis(50), style.get_transition_options().delay.unwrap());
+    assert_eq!(Duration::from_millis(500), style.transition_options().duration.unwrap());
+    assert_eq!(Duration::from_millis(50), style.transition_options().delay.unwrap());
 
     style.load_json(r#"{"name": 23, "center": {}, "bearing": "north", "zoom": null, "pitch": "wide"}"#);
-    assert_eq!("", style.get_name());
-    assert_eq!(LatLng::default(), style.get_default_camera().center.unwrap());
-    assert_eq!(0.0, style.get_default_camera().zoom.unwrap());
-    assert_eq!(0.0, style.get_default_camera().bearing.unwrap());
-    assert_eq!(0.0, style.get_default_camera().pitch.unwrap());
+    assert_eq!("", style.name());
+    assert_eq!(LatLng::default(), style.default_camera().center.unwrap());
+    assert_eq!(0.0, style.default_camera().zoom.unwrap());
+    assert_eq!(0.0, style.default_camera().bearing.unwrap());
+    assert_eq!(0.0, style.default_camera().pitch.unwrap());
 }
 
 // gtest: Style.Projection
@@ -105,27 +105,27 @@ fn projection() {
     let mut style = stub_style();
 
     style.load_json(r#"{"projection": {"type": "globe"}}"#);
-    assert_eq!(ProjectionDefinition::from_name("globe"), *style.get_projection().get_type().as_constant().unwrap());
+    assert_eq!(ProjectionDefinition::from_name("globe"), *style.projection().type_().as_constant().unwrap());
 
     style.load_json(r"{}");
-    assert!(style.get_projection().get_type().is_undefined());
+    assert!(style.projection().type_().is_undefined());
 
     let mut projection = Projection::new();
     projection.set_type(PropertyValue::Constant(ProjectionDefinition::from_name("vertical-perspective")));
     edit(&mut style, Edit::SetProjection(projection));
     assert_eq!(
         ProjectionDefinition::from_name("vertical-perspective"),
-        *style.get_projection().get_type().as_constant().unwrap()
+        *style.projection().type_().as_constant().unwrap()
     );
 
     // A name that is not a projection keeps the default, with a warning.
     style.load_json(r#"{"projection": {"type": "orthographic"}}"#);
-    assert!(style.get_projection().get_type().is_undefined());
+    assert!(style.projection().type_().is_undefined());
 }
 
-fn make_image(id: &str) -> Arc<image::Impl> {
+fn make_image(id: &str) -> Arc<image::StyleImage> {
     Arc::new(
-        image::Impl::new(
+        image::StyleImage::new(
             id.to_owned(),
             PremultipliedImage::new(Size::new(16, 16)),
             2.0,
@@ -151,9 +151,9 @@ fn add_remove_image() {
     edit(&mut style, Edit::RemoveImage("one".to_owned()));
     edit(&mut style, Edit::RemoveImage("two".to_owned()));
 
-    assert!(style.get_image("three").is_some());
-    assert!(style.get_image("two").is_none());
-    assert!(style.get_image("four").is_none());
+    assert!(style.image("three").is_some());
+    assert!(style.image("two").is_none());
+    assert!(style.image("four").is_none());
 }
 
 // gtest: Style.AddRemoveRemoveImage
@@ -169,9 +169,9 @@ fn add_remove_remove_image() {
     edit(&mut style, Edit::RemoveImage("two".to_owned()));
     edit(&mut style, Edit::RemoveImage("two".to_owned()));
 
-    assert!(style.get_image("three").is_some());
-    assert!(style.get_image("two").is_none());
-    assert!(style.get_image("four").is_none());
+    assert!(style.image("three").is_some());
+    assert!(style.image("two").is_none());
+    assert!(style.image("four").is_none());
 }
 
 // gtest: Style.LayerTransitionRefreshesImmutableCollection
@@ -180,16 +180,16 @@ fn layer_transition_refreshes_immutable_collection() {
     let mut style = stub_style();
     style.load_json(r#"{"version":8,"sources":{},"layers":[]}"#);
     edit(&mut style, Edit::AddLayer { layer: new_layer("line", "line", "source"), before: None });
-    let before = Arc::clone(style.get_layer_list());
+    let before = Arc::clone(style.layer_list());
 
     let transition = serde_json::json!({"duration": 123, "delay": 45});
     set_layer_property(&mut style, "line", "line-color-transition", transition).unwrap();
-    let after = Arc::clone(style.get_layer_list());
+    let after = Arc::clone(style.layer_list());
     assert!(!Arc::ptr_eq(&before, &after));
     assert_eq!(1, after.len());
-    let impl_ = LayerStyle::<Line>::recover_ref(&**after.first().unwrap().style()).unwrap();
-    assert_eq!(Some(Duration::from_millis(123)), impl_.paint.line_color.options.duration);
-    assert_eq!(Some(Duration::from_millis(45)), impl_.paint.line_color.options.delay);
+    let style = LayerStyle::<Line>::recover_ref(&**after.first().unwrap().style()).unwrap();
+    assert_eq!(Some(Duration::from_millis(123)), style.paint.line_color.options.duration);
+    assert_eq!(Some(Duration::from_millis(45)), style.paint.line_color.options.delay);
 }
 
 // gtest: Style.ImageRemovalPublishesUpdates
@@ -198,12 +198,12 @@ fn image_removal_changes_the_images() {
     let mut style = stub_style();
     style.load_json(r#"{"version":8,"sources":{},"layers":[]}"#);
     edit(&mut style, Edit::AddImage(make_image("image")));
-    assert_eq!(1, style.get_images().len());
+    assert_eq!(1, style.images().len());
 
     let before = style.clone();
     edit(&mut style, Edit::RemoveImage("image".to_owned()));
     assert_eq!(["images"], *parts_that_differ(&before, &style));
-    assert!(style.get_images().is_empty());
+    assert!(style.images().is_empty());
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn is_supported_script_of_a_literal_in_a_layout_property() {
         "layers":[{"id":"symbol","type":"symbol","source":"s",
         "layout":{"text-field":["case",["is-supported-script","မြန်မာ"],"local","fallback"]}}]}"#,
     );
-    assert!(style.get_layer("symbol").is_some());
+    assert!(style.layer("symbol").is_some());
 }
 
 // gtest: Style.TransitionOptionsPublishUpdates
@@ -232,13 +232,13 @@ fn transition_options_change_the_transition() {
 
     let before = style.clone();
     edit(&mut style, Edit::SetTransition(transition(true)));
-    assert_eq!(Some(Duration::from_millis(123)), style.get_transition_options().duration);
-    assert_eq!(Some(Duration::from_millis(45)), style.get_transition_options().delay);
+    assert_eq!(Some(Duration::from_millis(123)), style.transition_options().duration);
+    assert_eq!(Some(Duration::from_millis(45)), style.transition_options().delay);
     assert_eq!(["transition"], *parts_that_differ(&before, &style));
 
     let before = style.clone();
     edit(&mut style, Edit::SetTransition(transition(false)));
-    assert!(!style.get_transition_options().enable_placement_transitions);
+    assert!(!style.transition_options().enable_placement_transitions);
     assert_eq!(["transition"], *parts_that_differ(&before, &style));
 
     let before = style.clone();
@@ -251,13 +251,13 @@ fn a_layer_edit_that_changes_nothing_keeps_the_layers() {
     let mut style = stub_style();
     style.load_json(r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background"}]}"#);
 
-    let before = Arc::clone(style.get_layer_list());
-    let same = style.get_layer("bg").unwrap().clone();
+    let before = Arc::clone(style.layer_list());
+    let same = style.layer("bg").unwrap().clone();
     edit(&mut style, Edit::SetLayer(same));
-    assert!(Arc::ptr_eq(&before, style.get_layer_list()));
+    assert!(Arc::ptr_eq(&before, style.layer_list()));
 
     set_layer_property(&mut style, "bg", "background-color", serde_json::json!("white")).unwrap();
-    assert!(!Arc::ptr_eq(&before, style.get_layer_list()));
+    assert!(!Arc::ptr_eq(&before, style.layer_list()));
 
     let error = set_layer_property(&mut style, "absent", "background-color", serde_json::json!("white")).unwrap_err();
     assert_eq!(crate::error::ErrorKind::NotFound, error.kind);
@@ -269,9 +269,9 @@ fn layer_changes_leave_earlier_versions_unchanged() {
     style.load_json(
         r#"{"version":8,"sources":{},"layers":[{"id":"a","type":"background"},{"id":"b","type":"background"}]}"#,
     );
-    let ids = |layers: &crate::LayerList| layers.iter().map(|layer| layer.get_id().to_owned()).collect::<Vec<_>>();
+    let ids = |layers: &crate::LayerList| layers.iter().map(|layer| layer.id().to_owned()).collect::<Vec<_>>();
     let loaded = style.clone();
-    assert_eq!(["a", "b"], *ids(loaded.get_layer_list()));
+    assert_eq!(["a", "b"], *ids(loaded.layer_list()));
 
     edit(&mut style, Edit::AddLayer { layer: new_layer("line", "c", "source"), before: Some("b".to_owned()) });
     let error = style
@@ -280,13 +280,13 @@ fn layer_changes_leave_earlier_versions_unchanged() {
     assert_eq!(crate::error::ErrorKind::AlreadyExists, error.kind);
     assert_eq!("Layer a already exists", error.message);
     let added = style.clone();
-    assert_eq!(["a", "c", "b"], *ids(added.get_layer_list()));
+    assert_eq!(["a", "c", "b"], *ids(added.layer_list()));
     assert_eq!(["layers"], *parts_that_differ(&loaded, &added));
 
     edit(&mut style, Edit::RemoveLayer("a".to_owned()));
-    assert_eq!(["c", "b"], *ids(style.get_layer_list()));
-    assert_eq!(["a", "b"], *ids(loaded.get_layer_list()));
-    assert_eq!(["a", "c", "b"], *ids(added.get_layer_list()));
+    assert_eq!(["c", "b"], *ids(style.layer_list()));
+    assert_eq!(["a", "b"], *ids(loaded.layer_list()));
+    assert_eq!(["a", "c", "b"], *ids(added.layer_list()));
     let error = style.apply(Edit::RemoveLayer("a".to_owned())).unwrap_err();
     assert_eq!(crate::error::ErrorKind::NotFound, error.kind);
 }
@@ -310,7 +310,7 @@ fn global_state() {
     }"#,
     );
 
-    let state = style.get_global_state();
+    let state = style.global_state();
     assert_eq!(2, state.len());
     assert_eq!(Value::Bool(true), state["showLabels"]);
     assert_eq!(
@@ -321,37 +321,37 @@ fn global_state() {
 
     // Setting a property updates the state.
     set_state(&mut style, "showLabels", Value::Bool(false));
-    assert_eq!(Value::Bool(false), style.get_global_state()["showLabels"]);
+    assert_eq!(Value::Bool(false), style.global_state()["showLabels"]);
 
     // Properties that are not defined in the style can also be set.
     set_state(&mut style, "custom", Value::Double(42.0));
-    assert_eq!(Value::Double(42.0), style.get_global_state()["custom"]);
+    assert_eq!(Value::Double(42.0), style.global_state()["custom"]);
 
     // A null value resets the property to its default.
     set_state(&mut style, "showLabels", Value::Null);
-    assert_eq!(Value::Bool(true), style.get_global_state()["showLabels"]);
+    assert_eq!(Value::Bool(true), style.global_state()["showLabels"]);
 
     // A null value on a property without default resets to null.
     set_state(&mut style, "custom", Value::Null);
-    assert_eq!(Value::Null, style.get_global_state()["custom"]);
+    assert_eq!(Value::Null, style.global_state()["custom"]);
 
     // Loading a new style resets the global state.
     style.load_json(r#"{"version": 8, "sources": {}, "layers": []}"#);
-    assert!(style.get_global_state().is_empty());
+    assert!(style.global_state().is_empty());
 
     // As in GL JS, setting an absent property to null creates an observable
     // null-valued entry even though both forms evaluate to null in expressions.
-    let before_null = Arc::clone(style.get_global_state());
+    let before_null = Arc::clone(style.global_state());
     set_state(&mut style, "neverSet", Value::Null);
-    assert!(!Arc::ptr_eq(&before_null, style.get_global_state()));
-    let state = style.get_global_state();
+    assert!(!Arc::ptr_eq(&before_null, style.global_state()));
+    let state = style.global_state();
     assert_eq!(1, state.len());
     assert_eq!(Value::Null, state["neverSet"]);
 
     // Repeating the same null assignment remains a no-op.
-    let after_null = Arc::clone(style.get_global_state());
+    let after_null = Arc::clone(style.global_state());
     set_state(&mut style, "neverSet", Value::Null);
-    assert!(Arc::ptr_eq(&after_null, style.get_global_state()));
+    assert!(Arc::ptr_eq(&after_null, style.global_state()));
 }
 
 // gtest: Style.GlobalStateNumericEquality
@@ -370,12 +370,12 @@ fn global_state_numeric_equality() {
 
     // Setting the same numeric value with a different arithmetic type
     // (integer default vs. runtime double) must be treated as unchanged.
-    let before = Arc::clone(style.get_global_state());
+    let before = Arc::clone(style.global_state());
     set_state(&mut style, "minSpeed", Value::Double(50.0));
-    assert!(Arc::ptr_eq(&before, style.get_global_state()));
+    assert!(Arc::ptr_eq(&before, style.global_state()));
 
     set_state(&mut style, "minSpeed", Value::Double(51.0));
-    assert!(!Arc::ptr_eq(&before, style.get_global_state()));
+    assert!(!Arc::ptr_eq(&before, style.global_state()));
 }
 
 // gtest: Style.GlobalStateVisibility
@@ -400,24 +400,24 @@ fn global_state_visibility() {
     }"#,
     );
 
-    assert!(style.get_layer("background").is_some());
+    assert!(style.layer("background").is_some());
     // Parsing the layer happens before it has access to the style's global
     // state, but a valid expression must not emit a spurious warning.
     assert!(log.is_empty(), "{:?}", log.messages());
     // The default from the root "state" property applies.
-    assert_eq!(VisibilityType::Visible, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::Visible, style.layer("background").unwrap().visibility());
 
     set_state(&mut style, "showBackground", Value::Bool(false));
-    assert_eq!(VisibilityType::None, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::None, style.layer("background").unwrap().visibility());
 
     set_state(&mut style, "showBackground", Value::Null);
-    assert_eq!(VisibilityType::Visible, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::Visible, style.layer("background").unwrap().visibility());
 
     // Setting a constant visibility replaces the expression: further state
     // changes no longer apply.
     edit(&mut style, Edit::SetLayerVisibility { layer: "background".to_owned(), visibility: VisibilityType::None });
     set_state(&mut style, "showBackground", Value::Bool(true));
-    assert_eq!(VisibilityType::None, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::None, style.layer("background").unwrap().visibility());
 }
 
 // gtest: Style.VisibilityExpressionSetAtRuntime
@@ -436,21 +436,21 @@ fn visibility_expression_set_at_runtime() {
     }"#,
     );
 
-    assert_eq!(VisibilityType::Visible, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::Visible, style.layer("background").unwrap().visibility());
 
     // A visibility expression set after the style has loaded must be
     // evaluated against the current global state right away.
     let json = serde_json::json!(["case", ["to-boolean", ["global-state", "showBackground"]], "visible", "none"]);
     set_layer_property(&mut style, "background", "visibility", json).unwrap();
-    assert_eq!(VisibilityType::None, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::None, style.layer("background").unwrap().visibility());
 
     // Runtime global state (not only style defaults) applies as well.
     set_state(&mut style, "showBackground", Value::Bool(true));
-    assert_eq!(VisibilityType::Visible, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::Visible, style.layer("background").unwrap().visibility());
 
     let json = serde_json::json!(["case", ["to-boolean", ["global-state", "showBackground"]], "none", "visible"]);
     set_layer_property(&mut style, "background", "visibility", json).unwrap();
-    assert_eq!(VisibilityType::None, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::None, style.layer("background").unwrap().visibility());
     assert!(log.is_empty(), "{:?}", log.messages());
 }
 
@@ -464,10 +464,10 @@ fn layer_added_after_global_state_update_uses_current_state() {
     let mut layer = new_layer("line", "line", "source");
     let json = parse_json(r#"["case", ["to-boolean", ["global-state", "showLayer"]], "visible", "none"]"#);
     assert!(layer.set_property("visibility", &Convertible::from(&json), None).is_none());
-    assert_eq!(VisibilityType::Visible, layer.get_visibility());
+    assert_eq!(VisibilityType::Visible, layer.visibility());
 
     edit(&mut style, Edit::AddLayer { layer, before: None });
-    assert_eq!(VisibilityType::None, style.get_layer("line").unwrap().get_visibility());
+    assert_eq!(VisibilityType::None, style.layer("line").unwrap().visibility());
 }
 
 // gtest: Style.VisibilityExpressionRejectsOtherDependencies
@@ -487,7 +487,7 @@ fn visibility_expression_rejects_other_dependencies() {
     let json = serde_json::json!(["case", [">", ["zoom"], 10], "visible", "none"]);
     let error = set_layer_property(&mut style, "background", "visibility", json).unwrap_err();
     assert_eq!(crate::error::ErrorKind::InvalidArgument, error.kind);
-    assert_eq!(VisibilityType::Visible, style.get_layer("background").unwrap().get_visibility());
+    assert_eq!(VisibilityType::Visible, style.layer("background").unwrap().visibility());
 }
 
 // gtest: Style.SkyPresenceAndReplacement
@@ -495,13 +495,13 @@ fn visibility_expression_rejects_other_dependencies() {
 fn sky_presence_and_replacement() {
     let mut style = stub_style();
 
-    assert!(style.get_sky().is_none());
+    assert!(style.sky().is_none());
 
     style.load_json(r#"{"sky":{}}"#);
-    assert!(style.get_sky().expect("sky").properties.sky_color.value.is_undefined());
+    assert!(style.sky().expect("sky").properties.sky_color.value.is_undefined());
 
     style.load_json(r#"{"sky":{"sky-color":"blue","atmosphere-blend":0.4}}"#);
-    let sky = style.get_sky().expect("sky");
+    let sky = style.sky().expect("sky");
     assert_eq!(Color::blue(), *sky.properties.sky_color.value.as_constant().unwrap());
     assert_ulps_eq!(0.4, *sky.properties.sky_atmosphere_blend.value.as_constant().unwrap());
 
@@ -512,21 +512,21 @@ fn sky_presence_and_replacement() {
             .is_none()
     );
     edit(&mut style, Edit::SetSky(Some(replacement)));
-    let sky = style.get_sky().expect("sky");
+    let sky = style.sky().expect("sky");
     assert!(sky.properties.sky_color.value.is_undefined());
     assert!(sky.properties.sky_atmosphere_blend.value.is_undefined());
     assert_eq!(Color::red(), *sky.properties.sky_fog_color.value.as_constant().unwrap());
 
     edit(&mut style, Edit::SetSky(None));
-    assert!(style.get_sky().is_none());
+    assert!(style.sky().is_none());
 
     style.load_json(r#"{"sky":{"sky-color":"white"}}"#);
-    assert!(style.get_sky().is_some());
+    assert!(style.sky().is_some());
     style.load_json(r"{}");
-    assert!(style.get_sky().is_none());
+    assert!(style.sky().is_none());
 
     style.load_json(r#"{"sky":[]}"#);
-    assert!(style.get_sky().is_none());
+    assert!(style.sky().is_none());
 }
 
 const TERRAIN_STYLE: &str = r#"{"version":8,"sources":{
@@ -539,14 +539,14 @@ fn terrain_style(terrain: &str) -> String {
 }
 
 fn terrain_of(style: &Style) -> Option<(&str, f32)> {
-    style.get_terrain().map(|terrain| (terrain.source.as_str(), terrain.exaggeration))
+    style.terrain().map(|terrain| (terrain.source.as_str(), terrain.exaggeration))
 }
 
 #[test]
 fn the_terrain_is_parsed_set_replaced_and_cleared() {
     let mut style = stub_style();
     style.load_json(TERRAIN_STYLE);
-    assert!(style.get_terrain().is_none());
+    assert!(style.terrain().is_none());
 
     style.load_json(&terrain_style(r#"{"source":"dem","exaggeration":3}"#));
     assert_eq!(terrain_of(&style), Some(("dem", 3.0)));
@@ -559,7 +559,7 @@ fn the_terrain_is_parsed_set_replaced_and_cleared() {
     edit(&mut style, Edit::SetTerrain(Some(Terrain { source: "dem".to_owned(), exaggeration: 0.0 })));
     assert_eq!(terrain_of(&style), Some(("dem", 0.0)));
     edit(&mut style, Edit::SetTerrain(None));
-    assert!(style.get_terrain().is_none());
+    assert!(style.terrain().is_none());
 }
 
 #[test]
@@ -607,11 +607,11 @@ fn a_terrains_exaggeration_is_finite_and_at_least_zero() {
         let error = style.apply(Edit::SetTerrain(Some(terrain))).unwrap_err();
         assert_eq!(crate::error::ErrorKind::InvalidArgument, error.kind, "{exaggeration}");
     }
-    assert!(style.get_terrain().is_none());
+    assert!(style.terrain().is_none());
 
     // A number too large for an f32.
     style.load_json(&terrain_style(r#"{"source":"dem","exaggeration":1e40}"#));
-    assert!(style.get_terrain().is_none());
+    assert!(style.terrain().is_none());
 }
 
 #[test]
@@ -620,12 +620,12 @@ fn a_parsed_terrain_that_doesnt_fit_is_dropped() {
 
     let log = FixtureLog::new();
     style.load_json(&terrain_style(r#"{"source":"points"}"#));
-    assert!(style.get_terrain().is_none());
+    assert!(style.terrain().is_none());
     assert!(log.messages().iter().any(|message| message.msg.contains("not a raster-dem source")));
 
     for terrain in [r#"{"source":"absent"}"#, r#"{"source":"dem","exaggeration":2}"#] {
         style.load_json(&terrain_style(terrain));
-        assert!(style.get_terrain().is_some(), "{terrain}");
+        assert!(style.terrain().is_some(), "{terrain}");
     }
     for (terrain, message) in [
         ("{}", "terrain must have a source"),
@@ -636,7 +636,7 @@ fn a_parsed_terrain_that_doesnt_fit_is_dropped() {
         ("null", "terrain must be an object"),
     ] {
         style.load_json(&terrain_style(terrain));
-        assert!(style.get_terrain().is_none(), "{terrain}");
+        assert!(style.terrain().is_none(), "{terrain}");
         assert!(log.messages().iter().any(|logged| logged.msg.contains(message)), "{terrain}");
     }
 }
@@ -669,18 +669,18 @@ fn sky_projection_and_global_state_coexist() {
     }"#,
     );
 
-    assert_eq!(Color::blue(), *style.get_sky().expect("sky").properties.sky_color.value.as_constant().unwrap());
-    assert_eq!(ProjectionDefinition::from_name("globe"), *style.get_projection().get_type().as_constant().unwrap());
-    assert_eq!(Value::Bool(true), style.get_global_state()["showLabels"]);
+    assert_eq!(Color::blue(), *style.sky().expect("sky").properties.sky_color.value.as_constant().unwrap());
+    assert_eq!(ProjectionDefinition::from_name("globe"), *style.projection().type_().as_constant().unwrap());
+    assert_eq!(Value::Bool(true), style.global_state()["showLabels"]);
 
     set_state(&mut style, "showLabels", Value::Bool(false));
-    assert_eq!(Value::Bool(false), style.get_global_state()["showLabels"]);
-    assert_eq!(Color::blue(), *style.get_sky().expect("sky").properties.sky_color.value.as_constant().unwrap());
-    assert_eq!(ProjectionDefinition::from_name("globe"), *style.get_projection().get_type().as_constant().unwrap());
+    assert_eq!(Value::Bool(false), style.global_state()["showLabels"]);
+    assert_eq!(Color::blue(), *style.sky().expect("sky").properties.sky_color.value.as_constant().unwrap());
+    assert_eq!(ProjectionDefinition::from_name("globe"), *style.projection().type_().as_constant().unwrap());
 
     edit(&mut style, Edit::SetSky(None));
-    assert!(style.get_sky().is_none());
-    assert_eq!(Value::Bool(false), style.get_global_state()["showLabels"]);
+    assert!(style.sky().is_none());
+    assert_eq!(Value::Bool(false), style.global_state()["showLabels"]);
 }
 
 fn vector_source(id: &str) -> crate::Source {
@@ -693,17 +693,17 @@ fn sources_keep_the_order_they_were_added_in() {
     for id in ["c", "b", "a"] {
         edit(&mut style, Edit::AddSource(vector_source(id)));
     }
-    assert_eq!(["c", "b", "a"], *ids_of(style.get_sources()));
+    assert_eq!(["c", "b", "a"], *ids_of(style.sources()));
     let error = style.apply(Edit::AddSource(vector_source("b"))).unwrap_err();
     assert_eq!(crate::error::ErrorKind::AlreadyExists, error.kind);
 
     // A changed source keeps its place.
     let before = style.clone();
-    let mut common = *style.get_source("b").unwrap().common();
+    let mut common = *style.source("b").unwrap().common();
     common.volatile = true;
     edit(&mut style, Edit::SetSourceCommon { id: "b".to_owned(), common });
-    assert_eq!(["c", "b", "a"], *ids_of(style.get_sources()));
-    assert!(style.get_source("b").unwrap().common().volatile);
+    assert_eq!(["c", "b", "a"], *ids_of(style.sources()));
+    assert!(style.source("b").unwrap().common().volatile);
     assert_eq!(["sources"], *parts_that_differ(&before, &style));
     // The same members change nothing.
     let after = style.clone();
@@ -711,8 +711,8 @@ fn sources_keep_the_order_they_were_added_in() {
     assert!(after.is_same_version(&style));
 
     edit(&mut style, Edit::RemoveSource("b".to_owned()));
-    assert_eq!(["c", "a"], *ids_of(style.get_sources()));
-    assert_eq!(["c", "b", "a"], *ids_of(before.get_sources()));
+    assert_eq!(["c", "a"], *ids_of(style.sources()));
+    assert_eq!(["c", "b", "a"], *ids_of(before.sources()));
     let error = style.apply(Edit::RemoveSource("b".to_owned())).unwrap_err();
     assert_eq!(crate::error::ErrorKind::NotFound, error.kind);
 }
@@ -795,19 +795,19 @@ fn an_edit_replaces_only_the_part_it_changes() {
 /// The parts of `a` and `b` whose `Arc`s differ, and the transition if it
 /// differs.
 fn parts_that_differ(a: &Style, b: &Style) -> Vec<&'static str> {
-    let sky = |style: &Style| style.get_sky().map(Arc::as_ptr);
-    let terrain = |style: &Style| style.get_terrain().map(Arc::as_ptr);
+    let sky = |style: &Style| style.sky().map(Arc::as_ptr);
+    let terrain = |style: &Style| style.terrain().map(Arc::as_ptr);
     [
-        ("layers", Arc::ptr_eq(a.get_layer_list(), b.get_layer_list())),
-        ("sources", Arc::ptr_eq(a.get_sources(), b.get_sources())),
-        ("images", Arc::ptr_eq(a.get_images(), b.get_images())),
-        ("light", Arc::ptr_eq(a.get_light(), b.get_light())),
+        ("layers", Arc::ptr_eq(a.layer_list(), b.layer_list())),
+        ("sources", Arc::ptr_eq(a.sources(), b.sources())),
+        ("images", Arc::ptr_eq(a.images(), b.images())),
+        ("light", Arc::ptr_eq(a.light(), b.light())),
         ("sky", sky(a) == sky(b)),
         ("terrain", terrain(a) == terrain(b)),
-        ("projection", Arc::ptr_eq(a.get_projection(), b.get_projection())),
-        ("transition", a.get_transition_options() == b.get_transition_options()),
-        ("global state", Arc::ptr_eq(a.get_global_state(), b.get_global_state())),
-        ("global state defaults", Arc::ptr_eq(a.get_global_state_defaults(), b.get_global_state_defaults())),
+        ("projection", Arc::ptr_eq(a.projection(), b.projection())),
+        ("transition", a.transition_options() == b.transition_options()),
+        ("global state", Arc::ptr_eq(a.global_state(), b.global_state())),
+        ("global state defaults", Arc::ptr_eq(a.global_state_defaults(), b.global_state_defaults())),
     ]
     .into_iter()
     .filter_map(|(part, same)| (!same).then_some(part))

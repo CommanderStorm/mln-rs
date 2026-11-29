@@ -75,13 +75,13 @@ impl LayerChanges {
         let mut order_changed = false;
         let mut previous_index = None;
         for layer in new.iter() {
-            let Some((index, before)) = old.get_full(layer.get_id()) else {
-                changes.push((Arc::from(layer.get_id()), LayerChange::Added));
+            let Some((index, before)) = old.get_full(layer.id()) else {
+                changes.push((Arc::from(layer.id()), LayerChange::Added));
                 continue;
             };
             let (before, after) = (before.style(), layer.style());
             if before.info().name != after.info().name {
-                changes.push((Arc::from(layer.get_id()), LayerChange::Replaced));
+                changes.push((Arc::from(layer.id()), LayerChange::Replaced));
                 continue;
             }
             order_changed |= previous_index.is_some_and(|previous| index < previous);
@@ -90,11 +90,11 @@ impl LayerChanges {
                 continue;
             }
             let change = if before.layout_difference(&**after) { LayerChange::Relaid } else { LayerChange::Restyled };
-            changes.push((Arc::from(layer.get_id()), change));
+            changes.push((Arc::from(layer.id()), change));
         }
         for layer in old.iter() {
-            if new.get(layer.get_id()).is_none() {
-                changes.push((Arc::from(layer.get_id()), LayerChange::Removed));
+            if new.get(layer.id()).is_none() {
+                changes.push((Arc::from(layer.id()), LayerChange::Removed));
             }
         }
         changes.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
@@ -205,7 +205,7 @@ pub struct StyleDiff {
     pub layers: LayerChanges,
     /// A source of another type with the same id is removed and added.
     pub sources: ItemChanges<Source>,
-    pub images: ItemChanges<Arc<image::Impl>>,
+    pub images: ItemChanges<Arc<image::StyleImage>>,
 }
 
 impl StyleDiff {
@@ -214,14 +214,14 @@ impl StyleDiff {
     #[must_use]
     pub fn between(old: Option<&Style>, new: &Style) -> StyleDiff {
         let empty_layers = Arc::default();
-        let old_layers = old.map_or(&empty_layers, Style::get_layer_list);
-        let layers = LayerChanges::between(old_layers, new.get_layer_list());
+        let old_layers = old.map_or(&empty_layers, Style::layer_list);
+        let layers = LayerChanges::between(old_layers, new.layer_list());
 
         let sources = match old {
-            Some(old) if Arc::ptr_eq(old.get_sources(), new.get_sources()) => ItemChanges::default(),
+            Some(old) if Arc::ptr_eq(old.sources(), new.sources()) => ItemChanges::default(),
             _ => ItemChanges::between(
-                &old.map(|old| sources_by_id(old.get_sources())).unwrap_or_default(),
-                &sources_by_id(new.get_sources()),
+                &old.map(|old| sources_by_id(old.sources())).unwrap_or_default(),
+                &sources_by_id(new.sources()),
                 Source::id,
                 |before, after| before.info().name == after.info().name,
                 Source::ptr_eq,
@@ -229,10 +229,10 @@ impl StyleDiff {
         };
 
         let images = match old {
-            Some(old) if Arc::ptr_eq(old.get_images(), new.get_images()) => ItemChanges::default(),
+            Some(old) if Arc::ptr_eq(old.images(), new.images()) => ItemChanges::default(),
             _ => ItemChanges::between(
-                old.map_or(&[][..], |old| old.get_images().as_slice()),
-                new.get_images(),
+                old.map_or(&[][..], |old| old.images().as_slice()),
+                new.images(),
                 |image| &image.id,
                 |_, _| true,
                 Arc::ptr_eq,

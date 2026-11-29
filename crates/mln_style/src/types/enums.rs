@@ -1,5 +1,5 @@
-// Variant order and discriminants follow the C++ enums.
-// `TextVariableAnchorType` is an alias of `SymbolAnchorType` as in C++.
+// `TextVariableAnchorType` is an alias of `SymbolAnchorType`: a variable
+// anchor takes the values of `text-anchor`.
 
 use std::str::FromStr;
 

@@ -150,9 +150,12 @@ mod versions {
         vector_source(id, Some("mbtiles://tiles".to_owned()), PartialTileset::default())
     }
 
-    fn image(id: &str) -> Arc<image::Impl> {
+    fn image(id: &str) -> Arc<image::StyleImage> {
         let pixels = PremultipliedImage::new(Size::new(2, 2));
-        Arc::new(image::Impl::new(id.to_owned(), pixels, 1.0, false, Vec::new(), Vec::new(), None, None, None).unwrap())
+        Arc::new(
+            image::StyleImage::new(id.to_owned(), pixels, 1.0, false, Vec::new(), Vec::new(), None, None, None)
+                .unwrap(),
+        )
     }
 
     fn keys<V>(map: &crate::collections::VecMap<String, V>) -> Vec<&str> {
@@ -183,9 +186,9 @@ mod versions {
     fn the_source_pass_runs_in_id_order() {
         let mut style = style();
         style.apply(Edit::AddSource(vector("b"))).unwrap();
-        let ids: Vec<_> = style.get_sources().iter().map(|source| source.id().to_owned()).collect();
+        let ids: Vec<_> = style.sources().iter().map(|source| source.id().to_owned()).collect();
         assert_eq!(["c", "a", "b"], *ids);
-        let sorted: Vec<_> = sources_by_id(style.get_sources()).iter().map(|source| source.id().to_owned()).collect();
+        let sorted: Vec<_> = sources_by_id(style.sources()).iter().map(|source| source.id().to_owned()).collect();
         assert_eq!(["a", "b", "c"], *sorted);
     }
 

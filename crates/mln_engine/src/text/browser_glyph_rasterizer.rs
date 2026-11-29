@@ -3,9 +3,8 @@
 //! `localIdeographFontFamily` (with TinySDF, which `GlyphStore` applies
 //! here).
 //!
-//! The bitmap and metrics are those of C++'s Darwin and Qt rasterizers: a
-//! 24px em drawn at 2x into a 60 × 60 bitmap, a 3px border, and the glyph's
-//! top measured per character. The font is each family of the font stack's
+//! A glyph is a 24px em drawn at 2x into a 60 × 60 bitmap, with a 3px
+//! border, and the glyph's top measured per character. The font is each family of the font stack's
 //! names, then the rasterizer's own CSS font family, which the browser falls
 //! back from for a character the others lack. The weight and style come from
 //! the stack's first name ([`font_name`](crate::text::font_name)).

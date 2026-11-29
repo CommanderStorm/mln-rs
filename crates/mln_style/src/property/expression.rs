@@ -5,8 +5,8 @@ use mln_wire::shared;
 use crate::collections::VecSet;
 use crate::expression::value::from_expression_values;
 use crate::expression::{
-    Dependency, EvaluationContext, Expr, GlobalStateMap, Value, ValueConverter, ZoomCurvePtr,
-    collect_global_state_refs, find_zoom_curve_checked,
+    Dependency, EvaluationContext, Expr, GlobalStateMap, Value, ValueConverter, ZoomCurve, collect_global_state_refs,
+    find_zoom_curve_checked,
 };
 use crate::range::Range;
 use crate::wire::SharedExpression;
@@ -22,7 +22,7 @@ fn collect_global_state_refs_shared(expression: &Expr) -> Option<Arc<VecSet<Stri
 
 /// A shared expression plus its precomputed constness flags. The zoom curve
 /// isn't cached, since it would borrow from the expression:
-/// `get_zoom_curve` finds it each time.
+/// `zoom_curve` finds it each time.
 #[derive(Clone, Debug)]
 pub struct PropertyExpressionBase {
     expression: Arc<Expr>,
@@ -69,34 +69,31 @@ impl PropertyExpressionBase {
     }
 
     #[must_use]
-    pub fn interpolation_factor(&self, input_levels: Range<f32>, input_value: f32) -> f32 {
-        match self.get_zoom_curve() {
-            ZoomCurvePtr::Null => {
+    pub fn interpolation_factor(&self, input_levels: Range<f64>, input_value: f64) -> f32 {
+        match self.zoom_curve() {
+            None => {
                 debug_assert!(false);
                 0.0
             }
-            ZoomCurvePtr::Interpolate(z) => z.interpolation_factor(
-                Range::new(f64::from(input_levels.min), f64::from(input_levels.max)),
-                f64::from(input_value),
-            ) as f32,
-            ZoomCurvePtr::Step(_) => 0.0,
+            Some(ZoomCurve::Interpolate(z)) => z.interpolation_factor(input_levels, input_value) as f32,
+            Some(ZoomCurve::Step(_)) => 0.0,
         }
     }
 
     #[must_use]
-    pub fn get_covering_stops(&self, lower: f32, upper: f32) -> Range<f32> {
-        match self.get_zoom_curve() {
-            ZoomCurvePtr::Null => {
+    pub fn covering_stops(&self, lower: f64, upper: f64) -> Range<f64> {
+        match self.zoom_curve() {
+            None => {
                 debug_assert!(false);
                 Range::new(0.0, 0.0)
             }
-            ZoomCurvePtr::Interpolate(z) => z.get_covering_stops(f64::from(lower), f64::from(upper)),
-            ZoomCurvePtr::Step(z) => z.get_covering_stops(f64::from(lower), f64::from(upper)),
+            Some(ZoomCurve::Interpolate(z)) => z.covering_stops(lower, upper),
+            Some(ZoomCurve::Step(z)) => z.covering_stops(lower, upper),
         }
     }
 
     #[must_use]
-    pub fn get_expression(&self) -> &Expr {
+    pub fn expression(&self) -> &Expr {
         self.expression.as_ref()
     }
 
@@ -107,7 +104,7 @@ impl PropertyExpressionBase {
     }
 
     #[must_use]
-    pub fn get_use_integer_zoom(&self) -> bool {
+    pub fn use_integer_zoom(&self) -> bool {
         self.use_integer_zoom
     }
 
@@ -139,33 +136,29 @@ impl PropertyExpressionBase {
     }
 
     #[must_use]
-    pub(crate) fn get_captured_global_state(&self) -> Option<&Arc<GlobalStateMap>> {
+    pub(crate) fn captured_global_state(&self) -> Option<&Arc<GlobalStateMap>> {
         self.captured_global_state.as_ref()
     }
 
     /// None if the expression does not reference the global state.
     #[must_use]
-    pub(crate) fn get_global_state_refs(&self) -> Option<&VecSet<String>> {
+    pub(crate) fn global_state_refs(&self) -> Option<&VecSet<String>> {
         self.global_state_refs.as_deref()
     }
 
     #[must_use]
-    pub(crate) fn get_dependencies(&self) -> Dependency {
+    pub(crate) fn dependencies(&self) -> Dependency {
         self.expression.dependencies()
     }
 
     /// The expression's zoom curve (recomputed, see the struct comment).
     #[must_use]
-    pub(crate) fn get_zoom_curve(&self) -> ZoomCurvePtr<'_> {
-        if self.expression.has(Dependency::ZOOM) {
-            find_zoom_curve_checked(self.expression.as_ref())
-        } else {
-            ZoomCurvePtr::Null
-        }
+    pub(crate) fn zoom_curve(&self) -> Option<ZoomCurve<'_>> {
+        find_zoom_curve_checked(self.expression.as_ref())
     }
 }
 
-/// Port-only: crosses as the expression (shared, see wire.rs)
+/// Crosses as the expression (shared, see wire.rs)
 /// and what was set on it; the flags are derived from the expression again.
 ///
 /// Not inlined: every `PropertyExpression<T>`, `PropertyValue<T>` and

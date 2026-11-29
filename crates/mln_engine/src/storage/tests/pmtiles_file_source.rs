@@ -23,7 +23,7 @@ fn pmtiles_file_source() -> Rc<PMTilesFileSource> {
 }
 
 fn tile(url: &str, z: i8) -> Resource {
-    Resource::tile(url, 1.0, 0, 0, z, Scheme::XYZ, TileFormat::Image, LoadingMethod::All)
+    Resource::tile(url, 1.0, 0, 0, z, Scheme::XYZ, TileFormat::Image, LoadingMethod::ALL)
 }
 
 /// Requests `resource`, runs the loop until the response and returns it.

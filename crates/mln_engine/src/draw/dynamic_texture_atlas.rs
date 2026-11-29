@@ -12,7 +12,7 @@ use mln_gfx::gpu::Gpu;
 use mln_gfx::types::TexturePixelType;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::hash::{HashMap, RandomState};
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 
 #[cfg(test)]
@@ -141,7 +141,7 @@ struct ImageAllocation {
     // Keeps the revision alive so its address can't be reused by another
     // image while the bin exists, and gives a same-size update its id and
     // size.
-    image: Arc<ImageImpl>,
+    image: Arc<StyleImage>,
     bin_id: DynamicTextureBinId,
 }
 
@@ -334,7 +334,7 @@ impl DynamicTextureAtlas {
             let lease = self.dummy_lease(TexturePixelType::RGBA);
             return ImagePage { icons: positions.0, patterns: positions.1, lease };
         }
-        let images: Vec<(&Arc<ImageImpl>, ImageType)> = icons
+        let images: Vec<(&Arc<StyleImage>, ImageType)> = icons
             .values()
             .map(|icon| (icon, ImageType::Icon))
             .chain(patterns.values().map(|pattern| (pattern, ImageType::Pattern)))
@@ -402,7 +402,7 @@ impl DynamicTextureAtlas {
         }
     }
 
-    fn reserve_image(&mut self, index: usize, image: &Arc<ImageImpl>, type_: ImageType) -> Option<TextureHandle> {
+    fn reserve_image(&mut self, index: usize, image: &Arc<StyleImage>, type_: ImageType) -> Option<TextureHandle> {
         let page = &mut self.pages[index];
         let size = Size::new(
             image.image.size.width + 2 * u32::from(PADDING),
@@ -484,7 +484,7 @@ impl DynamicTextureAtlas {
 
     /// Copies `image` into the bins of every revision of it of the same size,
     /// so the layouts that draw them show it without laying out again.
-    pub(crate) fn patch_image(&mut self, image: &ImageImpl) {
+    pub(crate) fn patch_image(&mut self, image: &StyleImage) {
         for (key, allocation) in &self.image_allocations {
             if allocation.image.id != image.id || allocation.image.image.size != image.image.size {
                 continue;

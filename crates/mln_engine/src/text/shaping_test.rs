@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::i18n;
-use mln_style::image::{ImageContent, Impl, TextFit};
+use mln_style::image::{ImageContent, StyleImage, TextFit};
 use mln_style::size::Size;
 use mln_style::types::{IconTextFitType, SymbolAnchorType, TextJustifyType, TextWritingModeType, VerticalAlign};
 
@@ -92,7 +92,7 @@ fn shape_line_label(text: &str) -> Shaping {
 
 type GlyphOrientation = (u16, &'static str);
 
-fn get_glyph_orientations(shaping: &Shaping) -> Vec<GlyphOrientation> {
+fn glyph_orientations(shaping: &Shaping) -> Vec<GlyphOrientation> {
     let mut result = Vec::new();
     for line in &shaping.lines {
         for glyph in &line.glyphs {
@@ -202,7 +202,7 @@ fn zwsp() {
 // gtest: Shaping.VerticalDigitsBetweenCJKCharacters
 #[test]
 fn vertical_digits_between_cjk_characters() {
-    let orientations = get_glyph_orientations(&shape_line_label("반포대로21길"));
+    let orientations = glyph_orientations(&shape_line_label("반포대로21길"));
     let expected = expect(&[
         ('반', "upright"),
         ('포', "upright"),
@@ -218,7 +218,7 @@ fn vertical_digits_between_cjk_characters() {
 // gtest: Shaping.VerticalTrailingDigits
 #[test]
 fn vertical_trailing_digits() {
-    let orientations = get_glyph_orientations(&shape_line_label("身什戰33"));
+    let orientations = glyph_orientations(&shape_line_label("身什戰33"));
     let expected =
         expect(&[('身', "upright"), ('什', "upright"), ('戰', "upright"), ('3', "upright"), ('3', "upright")]);
     assert_eq!(orientations, expected);
@@ -227,7 +227,7 @@ fn vertical_trailing_digits() {
 // gtest: Shaping.VerticalDigitsOfAnyLength
 #[test]
 fn vertical_digits_of_any_length() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道1234号"));
+    let orientations = glyph_orientations(&shape_line_label("国道1234号"));
     let expected = expect(&[
         ('国', "upright"),
         ('道', "upright"),
@@ -243,7 +243,7 @@ fn vertical_digits_of_any_length() {
 // gtest: Shaping.VerticalWhitespaceSeparatedDigit
 #[test]
 fn vertical_whitespace_separated_digit() {
-    let orientations = get_glyph_orientations(&shape_line_label("身什戰 1"));
+    let orientations = glyph_orientations(&shape_line_label("身什戰 1"));
     let expected =
         expect(&[('身', "upright"), ('什', "upright"), ('戰', "upright"), (' ', "along-line"), ('1', "upright")]);
     assert_eq!(orientations, expected);
@@ -252,7 +252,7 @@ fn vertical_whitespace_separated_digit() {
 // gtest: Shaping.VerticalSingleUppercaseLetter
 #[test]
 fn vertical_single_uppercase_letter() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道A号"));
+    let orientations = glyph_orientations(&shape_line_label("国道A号"));
     let expected = expect(&[('国', "upright"), ('道', "upright"), ('A', "upright"), ('号', "upright")]);
     assert_eq!(orientations, expected);
 }
@@ -260,7 +260,7 @@ fn vertical_single_uppercase_letter() {
 // gtest: Shaping.VerticalDecomposedLatinLetter
 #[test]
 fn vertical_decomposed_latin_letter() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道e\u{0301}号"));
+    let orientations = glyph_orientations(&shape_line_label("国道e\u{0301}号"));
     let expected = expect(&[
         ('国', "upright"),
         ('道', "upright"),
@@ -274,7 +274,7 @@ fn vertical_decomposed_latin_letter() {
 // gtest: Shaping.VerticalLowercaseGreekLetter
 #[test]
 fn vertical_lowercase_greek_letter() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道α号"));
+    let orientations = glyph_orientations(&shape_line_label("国道α号"));
     let expected = expect(&[('国', "upright"), ('道', "upright"), ('α', "along-line"), ('号', "upright")]);
     assert_eq!(orientations, expected);
 }
@@ -282,7 +282,7 @@ fn vertical_lowercase_greek_letter() {
 // gtest: Shaping.VerticalNonLatinUppercaseCode
 #[test]
 fn vertical_non_latin_uppercase_code() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道\u{041C}1号"));
+    let orientations = glyph_orientations(&shape_line_label("国道\u{041C}1号"));
     let expected =
         expect(&[('国', "upright"), ('道', "upright"), ('\u{041C}', "upright"), ('1', "upright"), ('号', "upright")]);
     assert_eq!(orientations, expected);
@@ -291,7 +291,7 @@ fn vertical_non_latin_uppercase_code() {
 // gtest: Shaping.VerticalComplexScript
 #[test]
 fn vertical_complex_script() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道ب号"));
+    let orientations = glyph_orientations(&shape_line_label("国道ب号"));
     let expected = expect(&[('国', "upright"), ('道', "upright"), ('ب', "along-line"), ('号', "upright")]);
     assert_eq!(orientations, expected);
 }
@@ -299,7 +299,7 @@ fn vertical_complex_script() {
 // gtest: Shaping.VerticalProlongedSoundMark
 #[test]
 fn vertical_prolonged_sound_mark() {
-    let orientations = get_glyph_orientations(&shape_line_label("札幌タワー"));
+    let orientations = glyph_orientations(&shape_line_label("札幌タワー"));
     let expected =
         expect(&[('札', "upright"), ('幌', "upright"), ('タ', "upright"), ('ワ', "upright"), ('ー', "along-line")]);
     assert_eq!(orientations, expected);
@@ -308,7 +308,7 @@ fn vertical_prolonged_sound_mark() {
 // gtest: Shaping.VerticalWaveDashBetweenDigits
 #[test]
 fn vertical_wave_dash_between_digits() {
-    let orientations = get_glyph_orientations(&shape_line_label("身什戰1〜2"));
+    let orientations = glyph_orientations(&shape_line_label("身什戰1〜2"));
     let expected = expect(&[
         ('身', "upright"),
         ('什', "upright"),
@@ -323,7 +323,7 @@ fn vertical_wave_dash_between_digits() {
 // gtest: Shaping.VerticalLowercaseLatinWord
 #[test]
 fn vertical_lowercase_latin_word() {
-    let orientations = get_glyph_orientations(&shape_line_label("two 身什戰"));
+    let orientations = glyph_orientations(&shape_line_label("two 身什戰"));
     let expected = expect(&[
         ('t', "along-line"),
         ('w', "along-line"),
@@ -339,7 +339,7 @@ fn vertical_lowercase_latin_word() {
 // gtest: Shaping.VerticalMixedAlphanumericCode
 #[test]
 fn vertical_mixed_alphanumeric_code() {
-    let orientations = get_glyph_orientations(&shape_line_label("身什戰A1"));
+    let orientations = glyph_orientations(&shape_line_label("身什戰A1"));
     let expected =
         expect(&[('身', "upright"), ('什', "upright"), ('戰', "upright"), ('A', "upright"), ('1', "upright")]);
     assert_eq!(orientations, expected);
@@ -348,7 +348,7 @@ fn vertical_mixed_alphanumeric_code() {
 // gtest: Shaping.VerticalLatinWordAdjoiningCJK
 #[test]
 fn vertical_latin_word_adjoining_cjk() {
-    let orientations = get_glyph_orientations(&shape_line_label("銀座Ginza通り"));
+    let orientations = glyph_orientations(&shape_line_label("銀座Ginza通り"));
     let expected = expect(&[
         ('銀', "upright"),
         ('座', "upright"),
@@ -366,7 +366,7 @@ fn vertical_latin_word_adjoining_cjk() {
 // gtest: Shaping.VerticalLongUppercaseWord
 #[test]
 fn vertical_long_uppercase_word() {
-    let orientations = get_glyph_orientations(&shape_line_label("ヴィラ ISHIKAWA"));
+    let orientations = glyph_orientations(&shape_line_label("ヴィラ ISHIKAWA"));
     let expected = expect(&[
         ('ヴ', "upright"),
         ('ィ', "upright"),
@@ -387,7 +387,7 @@ fn vertical_long_uppercase_word() {
 // gtest: Shaping.VerticalShortUppercaseCode
 #[test]
 fn vertical_short_uppercase_code() {
-    let orientations = get_glyph_orientations(&shape_line_label("JR山手線"));
+    let orientations = glyph_orientations(&shape_line_label("JR山手線"));
     let expected =
         expect(&[('J', "upright"), ('R', "upright"), ('山', "upright"), ('手', "upright"), ('線', "upright")]);
     assert_eq!(orientations, expected);
@@ -396,7 +396,7 @@ fn vertical_short_uppercase_code() {
 // gtest: Shaping.VerticalPunctuationBetweenDigits
 #[test]
 fn vertical_punctuation_between_digits() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道1-2号"));
+    let orientations = glyph_orientations(&shape_line_label("国道1-2号"));
     let expected = expect(&[
         ('国', "upright"),
         ('道', "upright"),
@@ -411,7 +411,7 @@ fn vertical_punctuation_between_digits() {
 // gtest: Shaping.VerticalPunctuationInRotatedRun
 #[test]
 fn vertical_punctuation_in_rotated_run() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道3.5km"));
+    let orientations = glyph_orientations(&shape_line_label("国道3.5km"));
     let expected = expect(&[
         ('国', "upright"),
         ('道', "upright"),
@@ -452,7 +452,7 @@ fn vertical_missing_glyph_preserves_indices() {
         &glyph_positions,
         &ImagePositions::default(),
     );
-    let orientations = get_glyph_orientations(&shaped_line_label);
+    let orientations = glyph_orientations(&shaped_line_label);
 
     let expected = expect(&[
         ('h', "along-line"),
@@ -470,8 +470,7 @@ fn vertical_missing_glyph_preserves_indices() {
 // gtest: Shaping.HorizontalGlyphOrientation
 #[test]
 fn horizontal_glyph_orientation() {
-    let orientations =
-        get_glyph_orientations(&shape_line_label_with("身什戰33", TextWritingModeType::Horizontal, false));
+    let orientations = glyph_orientations(&shape_line_label_with("身什戰33", TextWritingModeType::Horizontal, false));
     let expected = expect(&[
         ('身', "along-line"),
         ('什', "along-line"),
@@ -485,8 +484,7 @@ fn horizontal_glyph_orientation() {
 // gtest: Shaping.AllowedVerticalGlyphOrientation
 #[test]
 fn allowed_vertical_glyph_orientation() {
-    let orientations =
-        get_glyph_orientations(&shape_line_label_with("two 身什戰", TextWritingModeType::Vertical, true));
+    let orientations = glyph_orientations(&shape_line_label_with("two 身什戰", TextWritingModeType::Vertical, true));
     let expected = expect(&[
         ('t', "upright"),
         ('w', "upright"),
@@ -502,7 +500,7 @@ fn allowed_vertical_glyph_orientation() {
 // gtest: Shaping.VerticalThreeCharacterUppercaseCode
 #[test]
 fn vertical_three_character_uppercase_code() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道ABC号"));
+    let orientations = glyph_orientations(&shape_line_label("国道ABC号"));
     let expected = expect(&[
         ('国', "upright"),
         ('道', "upright"),
@@ -517,7 +515,7 @@ fn vertical_three_character_uppercase_code() {
 // gtest: Shaping.VerticalFourCharacterUppercaseWord
 #[test]
 fn vertical_four_character_uppercase_word() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道ABCD号"));
+    let orientations = glyph_orientations(&shape_line_label("国道ABCD号"));
     let expected = expect(&[
         ('国', "upright"),
         ('道', "upright"),
@@ -533,7 +531,7 @@ fn vertical_four_character_uppercase_word() {
 // gtest: Shaping.VerticalBengaliDigits
 #[test]
 fn vertical_bengali_digits() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道১২号"));
+    let orientations = glyph_orientations(&shape_line_label("国道১২号"));
     let expected =
         expect(&[('国', "upright"), ('道', "upright"), ('১', "upright"), ('২', "upright"), ('号', "upright")]);
     assert_eq!(orientations, expected);
@@ -542,7 +540,7 @@ fn vertical_bengali_digits() {
 // gtest: Shaping.VerticalArabicIndicDigits
 #[test]
 fn vertical_arabic_indic_digits() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道١٢号"));
+    let orientations = glyph_orientations(&shape_line_label("国道١٢号"));
     let expected =
         expect(&[('国', "upright"), ('道', "upright"), ('١', "along-line"), ('٢', "along-line"), ('号', "upright")]);
     assert_eq!(orientations, expected);
@@ -551,7 +549,7 @@ fn vertical_arabic_indic_digits() {
 // gtest: Shaping.VerticalDigitWithCombiningMark
 #[test]
 fn vertical_digit_with_combining_mark() {
-    let orientations = get_glyph_orientations(&shape_line_label("国道1\u{0301}号"));
+    let orientations = glyph_orientations(&shape_line_label("国道1\u{0301}号"));
     let expected = expect(&[
         ('国', "upright"),
         ('道', "upright"),
@@ -570,12 +568,8 @@ fn vertical_glyph_orientation_respects_formatted_sections() {
     text.add_text_section(&u("AB"), SectionOptions::new(1.0, font_stack.clone(), GlyphIDType::FontPBF, None));
     text.add_text_section(&u("CD"), SectionOptions::new(0.5, font_stack.clone(), GlyphIDType::FontPBF, None));
 
-    let orientations = get_glyph_orientations(&shape_tagged_text(
-        &text,
-        TextWritingModeType::Vertical,
-        false,
-        &ImagePositions::default(),
-    ));
+    let orientations =
+        glyph_orientations(&shape_tagged_text(&text, TextWritingModeType::Vertical, false, &ImagePositions::default()));
     let expected = expect(&[('A', "along-line"), ('B', "along-line"), ('C', "along-line"), ('D', "along-line")]);
     assert_eq!(orientations, expected);
 }
@@ -589,7 +583,7 @@ fn vertical_glyph_orientation_delimits_inline_images() {
     text.add_image_section("image", VerticalAlign::Bottom);
     text.add_text_section(&u("CD"), SectionOptions::new(1.0, font_stack.clone(), GlyphIDType::FontPBF, None));
 
-    let image = Impl::new(
+    let image = StyleImage::new(
         "image".to_string(),
         PremultipliedImage::new(Size::new(12, 24)),
         1.0,
@@ -607,7 +601,7 @@ fn vertical_glyph_orientation_delimits_inline_images() {
     let shaped_line_label = shape_tagged_text(&text, TextWritingModeType::Vertical, false, &image_positions);
     assert_eq!(shaped_line_label.lines.len(), 1);
     assert_eq!(shaped_line_label.lines[0].glyphs.len(), 5);
-    let orientations = get_glyph_orientations(&shaped_line_label);
+    let orientations = glyph_orientations(&shaped_line_label);
     let expected = expect(&[
         ('A', "upright"),
         ('B', "upright"),
@@ -630,12 +624,8 @@ fn vertical_glyph_orientation_delimits_native_glyph_sections() {
     text.add_text_section(&u("C"), SectionOptions::new(1.0, font_stack.clone(), native_type, None));
     text.add_text_section(&u("D"), SectionOptions::new(1.0, font_stack.clone(), GlyphIDType::FontPBF, None));
 
-    let orientations = get_glyph_orientations(&shape_tagged_text(
-        &text,
-        TextWritingModeType::Vertical,
-        false,
-        &ImagePositions::default(),
-    ));
+    let orientations =
+        glyph_orientations(&shape_tagged_text(&text, TextWritingModeType::Vertical, false, &ImagePositions::default()));
     let expected = expect(&[('A', "upright"), ('B', "upright"), ('C', "along-line"), ('D', "upright")]);
     assert_eq!(orientations, expected);
 }
@@ -774,7 +764,7 @@ fn text_fit_bounds(
 ) -> Bounds {
     let image = ImagePosition::new(
         rectangle,
-        &Impl::new(
+        &StyleImage::new(
             "test".to_string(),
             PremultipliedImage::new(Size::new(u32::from(rectangle.w), u32::from(rectangle.h))),
             1.0,

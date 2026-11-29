@@ -30,7 +30,7 @@ pub(crate) fn is_directive(line: &str, directive: &str) -> bool {
 }
 
 #[must_use]
-pub(crate) fn get_directive_argument(line: &str) -> String {
+pub(crate) fn directive_argument(line: &str) -> String {
     let Some(hash) = line.find('#') else {
         return String::new();
     };
@@ -74,13 +74,13 @@ pub(crate) fn preprocess_wgsl(source: &str, defines: &HashMap<String, bool>) -> 
     }
     for line in lines {
         if is_directive(line, "ifdef") {
-            let condition = defines.contains_key(&get_directive_argument(line));
+            let condition = defines.contains_key(&directive_argument(line));
             stack.push(ConditionalFrame { parent_active: current_active, condition, else_seen: false });
             current_active = current_active && condition;
             continue;
         }
         if is_directive(line, "ifndef") {
-            let condition = !defines.contains_key(&get_directive_argument(line));
+            let condition = !defines.contains_key(&directive_argument(line));
             stack.push(ConditionalFrame { parent_active: current_active, condition, else_seen: false });
             current_active = current_active && condition;
             continue;
@@ -122,7 +122,7 @@ mod tests {
         defines.insert("A".to_owned(), true);
         let src = "x\n#ifdef A\na\n#else\nnot_a\n#endif\n#ifndef B\nno_b\n#endif\n  #  ifdef  B  \nb\n#endif\ny";
         assert_eq!(preprocess_wgsl(src, &defines), "x\na\nno_b\ny\n");
-        assert_eq!(get_directive_argument("#ifdef   HAS_UNIFORM_u_color  "), "HAS_UNIFORM_u_color");
+        assert_eq!(directive_argument("#ifdef   HAS_UNIFORM_u_color  "), "HAS_UNIFORM_u_color");
         assert!(!is_directive("#ifdefX", "ifdef"));
     }
 }

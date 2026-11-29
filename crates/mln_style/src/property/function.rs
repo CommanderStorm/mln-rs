@@ -11,7 +11,7 @@ use crate::feature::{Value, ValueObject};
 /// The parser's errors for an expression a conversion wrote, without their
 /// positions: those are in that expression, not in the style.
 pub(crate) fn conversion_errors(ctx: &ParsingContext) -> String {
-    ctx.get_errors().into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n")
+    ctx.errors().into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n")
 }
 
 /// `[name, args...]`.

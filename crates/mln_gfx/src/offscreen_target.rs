@@ -46,13 +46,13 @@ impl<G: Gpu + ?Sized> OffscreenTarget<G> {
     ///
     /// Fails with [`ErrorKind::InvalidState`](crate::ErrorKind) before
     /// the first frame of the size, and with
-    /// [`ErrorKind::Native`](crate::ErrorKind) where the backend reads
+    /// [`ErrorKind::Failed`](crate::ErrorKind) where the backend reads
     /// nothing back.
     pub fn read_image(&self, gpu: &mut G) -> Result<FramePixels, Error> {
         let image =
             self.image.ok_or_else(|| Error::invalid_state("the target has no frame since it was made or resized"))?;
         let data = read_texels(gpu, image.color, TextureRegion::whole(image.size))
-            .map_err(|error| Error::native(format!("reading the frame back failed: {error}")))?;
+            .map_err(|error| Error::failed(format!("reading the frame back failed: {error}")))?;
         Ok(FramePixels { size: image.size, data })
     }
 

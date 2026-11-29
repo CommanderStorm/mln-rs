@@ -10,8 +10,8 @@
   "ignore_paths": [
     "../testdata/metrics/ignores/platform-all.json",
     "../testdata/metrics/ignores/platform-linux.json",
-    "../ignores/rust-port.json",
-    "../ignores/rust-port-1px-outlines.json"
+    "../ignores/all-backends.json",
+    "../ignores/1px-outlines.json"
   ],
   "metric_path": "../testdata/metrics/linux-gcc8-release"
 }

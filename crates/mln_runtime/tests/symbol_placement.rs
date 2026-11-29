@@ -81,9 +81,9 @@ fn settle(map: &StillMap) -> Vec<RenderFrameStatus> {
 }
 
 /// A white icon 16 pixels a side.
-fn marker() -> mln_style::image::Impl {
+fn marker() -> mln_style::image::StyleImage {
     let image = PremultipliedImage::from_vec(Size::new(16, 16), vec![255; 16 * 16 * 4]);
-    mln_style::image::Impl::new("marker".to_owned(), image, 1.0, false, Vec::new(), Vec::new(), None, None, None)
+    mln_style::image::StyleImage::new("marker".to_owned(), image, 1.0, false, Vec::new(), Vec::new(), None, None, None)
         .expect("a style image")
 }
 

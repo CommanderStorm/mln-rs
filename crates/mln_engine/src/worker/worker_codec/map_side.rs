@@ -1,4 +1,4 @@
-// Port-only: the map side of the worker codec (mod.rs), for one worker
+// The map side of the worker codec (mod.rs), for one worker
 // instance: encodes the jobs for that instance and decodes their replies.
 
 use std::sync::Arc;
@@ -50,6 +50,6 @@ impl MapCodec {
         let Encoded { bytes, payloads } = body;
         let context = (Payloads::from(payloads), &mut self.tables, &*self.registry);
         envelope::decode::<JobResult>(&bytes, context)
-            .unwrap_or_else(|error| JobResult::Failed(Error::native(format!("a tile worker's reply: {error}"))))
+            .unwrap_or_else(|error| JobResult::Failed(Error::failed(format!("a tile worker's reply: {error}"))))
     }
 }

@@ -1,6 +1,6 @@
 //! Where images and glyphs are in an atlas.
 
-use mln_style::image::{ImageContent, ImageStretches, Impl, TextFit};
+use mln_style::image::{ImageContent, ImageStretches, StyleImage, TextFit};
 
 /// A rectangle of an atlas, in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
@@ -30,7 +30,7 @@ impl ImagePosition {
 
     /// The position of `image` at `rect` of its atlas, padding included.
     #[must_use]
-    pub fn new(rect: RectU16, image: &Impl) -> Self {
+    pub fn new(rect: RectU16, image: &StyleImage) -> Self {
         ImagePosition {
             padded_rect: rect,
             pixel_ratio: image.pixel_ratio,
@@ -44,7 +44,7 @@ impl ImagePosition {
     }
 
     /// The top-left corner inside the padding; the sums are computed in `i32`
-    /// and narrowed to `u16`, as in C++.
+    /// and narrowed to `u16`.
     #[must_use]
     pub fn tl(&self) -> [u16; 2] {
         [

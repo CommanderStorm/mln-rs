@@ -48,7 +48,7 @@ fn parse_glyph(glyph_range: GlyphRange, data: &[u8]) -> Result<Option<Glyph>, De
     let mut glyph = Glyph::default();
     let mut glyph_data: &[u8] = &[];
 
-    let mut has_id = false;
+    let mut id = None;
     let mut has_width = false;
     let mut has_height = false;
     let mut has_left = false;
@@ -58,9 +58,7 @@ fn parse_glyph(glyph_range: GlyphRange, data: &[u8]) -> Result<Option<Glyph>, De
     for_each_field(data, |tag, buf| {
         match (tag.field_number(), tag.wire_type()) {
             (1, WireType::Varint) => {
-                // id: `GlyphID(uint32_t)` keeps the low 16 bits.
-                glyph.id = GlyphID::new(decode_uint32(buf)?);
-                has_id = true;
+                id = Some(decode_uint32(buf)?);
             }
             (2, WireType::LengthDelimited) => {
                 // bitmap
@@ -95,10 +93,13 @@ fn parse_glyph(glyph_range: GlyphRange, data: &[u8]) -> Result<Option<Glyph>, De
     // fields. It also needs to satisfy a few metrics conditions that
     // ensure that the glyph isn't bogus. All other glyphs are
     // malformed. We're also discarding all glyphs that are outside
-    // the expected glyph range (compared as `GlyphID::hash`).
+    // the expected glyph range, including those whose ID is past the BMP.
+    let Some(code) = id.and_then(|id| u16::try_from(id).ok()) else {
+        return Ok(None);
+    };
+    glyph.id = GlyphID::new(code);
     let m = &glyph.metrics;
-    if !has_id
-        || !has_width
+    if !has_width
         || !has_height
         || !has_left
         || !has_top
@@ -110,8 +111,7 @@ fn parse_glyph(glyph_range: GlyphRange, data: &[u8]) -> Result<Option<Glyph>, De
         || m.top < -128.0
         || m.top >= 128.0
         || m.advance >= 256
-        || glyph.id.hash() < u32::from(glyph_range.first)
-        || glyph.id.hash() > u32::from(glyph_range.second)
+        || !(glyph_range.first..=glyph_range.second).contains(&code)
     {
         return Ok(None);
     }

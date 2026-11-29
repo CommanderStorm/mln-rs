@@ -69,8 +69,8 @@ fn sky_set_and_get() {
     assert_ulps_eq!(0.2, *properties.sky_horizon_fog_blend.value.as_constant().unwrap());
     assert_ulps_eq!(0.3, *properties.sky_horizon_blend.value.as_constant().unwrap());
     assert_ulps_eq!(0.4, *properties.sky_atmosphere_blend.value.as_constant().unwrap());
-    assert_eq!(Kind::Constant, sky.get_property("sky-color").get_kind());
-    assert_eq!(Kind::Undefined, sky.get_property("unknown").get_kind());
+    assert_eq!(Kind::Constant, sky.property("sky-color").kind());
+    assert_eq!(Kind::Undefined, sky.property("unknown").kind());
 }
 
 // gtest: StyleConversion.SkyConstantsAndTransitions
@@ -99,14 +99,14 @@ fn sky_constants_and_transitions() {
     assert_ulps_eq!(0.2, *properties.sky_horizon_fog_blend.value.as_constant().unwrap());
     assert_ulps_eq!(0.3, *properties.sky_horizon_blend.value.as_constant().unwrap());
     assert_ulps_eq!(0.4, *properties.sky_atmosphere_blend.value.as_constant().unwrap());
-    let transition = sky.get_property("sky-color-transition");
-    assert_eq!(Kind::Transition, transition.get_kind());
+    let transition = sky.property("sky-color-transition");
+    assert_eq!(Kind::Transition, transition.kind());
     assert_eq!(
         &Value::Object(ValueObject::from_iter([
             ("duration".to_owned(), Value::Int(1000)),
             ("delay".to_owned(), Value::Int(20)),
         ])),
-        transition.get_value()
+        transition.value()
     );
 
     let mut transition_source = Sky::new();

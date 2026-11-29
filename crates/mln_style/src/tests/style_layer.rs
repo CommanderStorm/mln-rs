@@ -154,7 +154,7 @@ fn line_properties() {
     paint!(Line, layer, line_translate_anchor, "line-translate-anchor", r#""map""#, c(TRANSLATE_ANCHOR));
     paint!(Line, layer, line_width, "line-width", "1", c(WIDTH));
     let unevaluated = style_of::<Line>(&layer).paint.untransitioned();
-    assert_eq!(*unevaluated.line_floor_width.get_value(), c(WIDTH), "the floor width follows line-width");
+    assert_eq!(*unevaluated.line_floor_width.value(), c(WIDTH), "the floor width follows line-width");
     paint!(Line, layer, line_gap_width, "line-gap-width", "1", c(GAP_WIDTH));
     paint!(Line, layer, line_offset, "line-offset", "1", c(OFFSET));
     paint!(Line, layer, line_blur, "line-blur", "1", c(BLUR));

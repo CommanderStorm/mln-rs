@@ -66,6 +66,5 @@ puck or the arrow where they show returns a point at the position.
 
 Its code is under the root license ([LICENSE.md](LICENSE.md)).
 
-Part of [mln-rs](https://github.com/maplibre/mln-rs), a Rust port of the
-[MapLibre Native](https://github.com/maplibre/maplibre-native) map rendering
-core. All its crates are released together, at the same version.
+Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
+written in Rust. All its crates are released together, at the same version.

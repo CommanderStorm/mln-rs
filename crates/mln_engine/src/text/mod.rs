@@ -1,8 +1,7 @@
 //! Text shaping and glyphs.
 //!
 //! Font faces shape with HarfRust and draw their glyphs from skrifa's
-//! hinted outlines. `shaper.rs` says where HarfRust's shaping differs from
-//! the C++ core's HarfBuzz. Arabic text drawn with glyph PBFs takes
+//! hinted outlines (`shaper.rs`). Arabic text drawn with glyph PBFs takes
 //! presentation forms instead (`arabic.rs`).
 //!
 //! Glyph requests (`glyph_store`), the font-face engine

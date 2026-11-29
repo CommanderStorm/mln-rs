@@ -1,6 +1,5 @@
-// Cached glyphs are held through `std::sync::Weak`. C++'s
-// `std::unordered_multimap` is a map from hash to a bucket of weak
-// references.
+// Cached glyphs are held through `std::sync::Weak`, in a map from hash to a
+// bucket of weak references.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -128,7 +127,7 @@ impl GlyphCache {
     /// The number of glyphs alive, not counting ranges. Walks the whole
     /// table.
     #[cfg(test)]
-    pub(crate) fn size(&self) -> usize {
+    pub(crate) fn live_glyphs(&self) -> usize {
         let inner = self.inner.lock();
         inner.glyphs.buckets.values().flatten().filter(|weak| weak.strong_count() > 0).count()
     }

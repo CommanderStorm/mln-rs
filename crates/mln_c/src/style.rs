@@ -10,7 +10,7 @@ use geojson::GeoJson;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::expression::Functions;
 use mln_style::geo::{LatLng, LatLngBounds};
-use mln_style::image::{ImageContent, Impl as StyleImage, TextFit};
+use mln_style::image::{ImageContent, StyleImage, TextFit};
 use mln_style::range::Range;
 use mln_style::size::Size;
 use mln_style::source::{SourceData, StyleSourceType};
@@ -1308,7 +1308,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_custom_geometry_source_tile_error(
         // SAFETY: the caller's contract.
         unsafe {
             command_with(map, completion, self::tile_id(tile_id), |map, tile| {
-                let error = move || Ok(mln_style::error::Error::native(message));
+                let error = move || Ok(mln_style::error::Error::failed(message));
                 answer::<GeoJson, _>(map, id, "a custom geometry source", error, move |handle, error| {
                     handle.set_tile_error(tile, error);
                 })
@@ -1484,7 +1484,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_custom_vector_source_tile_error(
         // SAFETY: the caller's contract.
         unsafe {
             command_with(map, completion, self::tile_id(tile_id), |map, tile| {
-                let error = move || Ok(mln_style::error::Error::native(message));
+                let error = move || Ok(mln_style::error::Error::failed(message));
                 answer::<CustomVectorTileData, _>(map, id, "a custom vector source", error, move |handle, error| {
                     handle.set_tile_error(tile, error);
                 })

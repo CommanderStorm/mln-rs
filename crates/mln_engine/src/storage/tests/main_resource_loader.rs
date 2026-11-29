@@ -128,7 +128,7 @@ fn one_hour_ago() -> Timestamp {
 }
 
 fn cache_only(url: &str) -> Resource {
-    Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CacheOnly)
+    Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CACHE)
 }
 
 // gtest: MainResourceLoader.CacheResponse
@@ -558,7 +558,7 @@ fn no_cache(resource: &Resource, check: impl Fn(&Response) + 'static) {
 #[test]
 fn no_cache_refresh_etag_not_modified() {
     let mut resource = Resource::new(Kind::Unknown, url("/revalidate-same"));
-    resource.loading_method = LoadingMethod::NetworkOnly;
+    resource.loading_method = LoadingMethod::NETWORK;
     resource.prior_etag = Some("snowfall".to_owned());
 
     // The 304 says max-age=60, counted from no earlier than the request.
@@ -580,7 +580,7 @@ fn no_cache_refresh_etag_not_modified() {
 #[test]
 fn no_cache_refresh_etag_modified() {
     let mut resource = Resource::new(Kind::Unknown, url("/revalidate-same"));
-    resource.loading_method = LoadingMethod::NetworkOnly;
+    resource.loading_method = LoadingMethod::NETWORK;
     resource.prior_etag = Some("sunshine".to_owned());
 
     no_cache(&resource, |res| {
@@ -599,7 +599,7 @@ fn no_cache_refresh_etag_modified() {
 #[test]
 fn no_cache_full() {
     let mut resource = Resource::new(Kind::Unknown, url("/revalidate-same"));
-    resource.loading_method = LoadingMethod::NetworkOnly;
+    resource.loading_method = LoadingMethod::NETWORK;
 
     no_cache(&resource, |res| {
         assert!(!res.not_modified);
@@ -617,7 +617,7 @@ fn no_cache_full() {
 #[test]
 fn no_cache_refresh_modified_not_modified() {
     let mut resource = Resource::new(Kind::Unknown, url("/revalidate-modified"));
-    resource.loading_method = LoadingMethod::NetworkOnly;
+    resource.loading_method = LoadingMethod::NETWORK;
     resource.prior_modified = Some(JAN_1_2015);
 
     // The 304 says max-age=60, counted from no earlier than the request.
@@ -639,7 +639,7 @@ fn no_cache_refresh_modified_not_modified() {
 #[test]
 fn no_cache_refresh_modified_modified() {
     let mut resource = Resource::new(Kind::Unknown, url("/revalidate-modified"));
-    resource.loading_method = LoadingMethod::NetworkOnly;
+    resource.loading_method = LoadingMethod::NETWORK;
     resource.prior_modified = Some(Timestamp::from_secs(1_417_392_000)); // December 1, 2014
 
     no_cache(&resource, |res| {
@@ -754,7 +754,7 @@ fn respond_to_stale_must_revalidate() {
     let fs = main_resource_loader(&file_sources);
 
     let resource = Rc::new(RefCell::new(Resource::new(Kind::Unknown, url("/revalidate-same"))));
-    resource.borrow_mut().loading_method = LoadingMethod::CacheOnly;
+    resource.borrow_mut().loading_method = LoadingMethod::CACHE;
 
     // Put an existing value in the cache that has expired, and has
     // must-revalidate set.
@@ -807,7 +807,7 @@ fn respond_to_stale_must_revalidate() {
     // previous stale/unusable request. We're replacing the data so that we
     // can check that the MainResourceLoader doesn't attempt another database
     // access if we already have the value.
-    resource.borrow_mut().loading_method = LoadingMethod::NetworkOnly;
+    resource.borrow_mut().loading_method = LoadingMethod::NETWORK;
     resource.borrow_mut().prior_data = Some(bytes("Prior value"));
 
     let (r, stop) = (Rc::clone(&req), run_loop.clone());
@@ -854,7 +854,7 @@ fn cached_resource_low_priority() {
 
     // Expired copies of requests 3 and 4.
     let resource =
-        |n: u32| Resource::with_tile_data(Kind::Unknown, url(&format!("/load/{n}")), None, LoadingMethod::All);
+        |n: u32| Resource::with_tile_data(Kind::Unknown, url(&format!("/load/{n}")), None, LoadingMethod::ALL);
     for n in [3, 4] {
         let mut response = Response::new();
         response.caching.expires = Some(one_hour_ago());
@@ -927,7 +927,7 @@ fn unsupported_resource_request() {
     let run_loop = TestLoop::new();
     let local = run_loop.dispatcher();
     let fs = Loader::new(&ResourceOptions::default(), &super::pool());
-    let resource = Resource::with_tile_data(Kind::Unknown, "http://example.com/x.json", None, LoadingMethod::None);
+    let resource = Resource::with_tile_data(Kind::Unknown, "http://example.com/x.json", None, LoadingMethod::NONE);
     let result: Rc<RefCell<Option<Response>>> = Rc::new(RefCell::new(None));
     let (out, stop) = (Rc::clone(&result), run_loop.clone());
     let _req = fs.request_local(

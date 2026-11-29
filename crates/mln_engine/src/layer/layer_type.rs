@@ -291,7 +291,7 @@ fn recover_group<T: StyleLayerType>(
         .iter()
         .map(|layer| {
             EvaluatedLayer::recover(layer).ok_or_else(|| {
-                Error::native(format!("a {} layer in a group of {} layers", layer.style().info().name, T::INFO.name))
+                Error::failed(format!("a {} layer in a group of {} layers", layer.style().info().name, T::INFO.name))
             })
         })
         .collect()

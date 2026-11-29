@@ -10,7 +10,7 @@ fn convert_json(json: &str, error: &mut Error) -> Option<Filter> {
     convert_filter(&Convertible::from(&value), &Functions::with_builtins(), error)
 }
 
-fn filter_full(json: &str, properties: &[(&str, Value)], id: Identifier, type_: FeatureType, zoom: f32) -> bool {
+fn filter_full(json: &str, properties: &[(&str, Value)], id: Identifier, type_: FeatureType, zoom: f64) -> bool {
     let mut error = Error::default();
     let filter = convert_json(json, &mut error);
     assert!(filter.is_some(), "{json}: {}", error.message);
@@ -48,7 +48,7 @@ fn stringify_filter(json: &str) -> String {
     assert_eq!(error.message, "");
 
     let value = filter.unwrap().serialize();
-    crate::expression::value::stringify(&crate::expression::value::from_mbgl_value(&value))
+    crate::expression::value::stringify(&crate::expression::value::from_feature_value(&value))
 }
 
 fn s(v: &str) -> Value {

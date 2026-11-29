@@ -36,7 +36,8 @@ fn query_map() -> StillMap {
     let map = StillMap::still();
     map.load_json(&read_file("test/fixtures/api/query_style.json"));
     let icon = decode_image("test/fixtures/sprites/default_marker.png");
-    let icon = mln_style::image::Impl::new("test-icon".to_owned(), icon, 1.0, false, vec![], vec![], None, None, None);
+    let icon =
+        mln_style::image::StyleImage::new("test-icon".to_owned(), icon, 1.0, false, vec![], vec![], None, None, None);
     wait(map.map.set_style_image(icon.unwrap()));
     map.render();
     map

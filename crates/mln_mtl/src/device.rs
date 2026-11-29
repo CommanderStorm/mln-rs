@@ -30,7 +30,7 @@ impl Device {
     /// Fails with [`ErrorKind::NotFound`](mln_gfx::ErrorKind) when there is
     /// no GPU at `adapter_index`, with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when there is no
-    /// Metal device, and with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// Metal device, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when the device makes no command queue.
     pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
         let device = match adapter_index {
@@ -47,7 +47,7 @@ impl Device {
                     .ok_or_else(|| Error::not_found(format!("adapter_index {index} is past the {count} GPUs")))?
             }
         };
-        let queue = device.newCommandQueue().ok_or_else(|| Error::native("Failed to create a Metal command queue"))?;
+        let queue = device.newCommandQueue().ok_or_else(|| Error::failed("Failed to create a Metal command queue"))?;
         log::info!(target: log_target::RENDER, "graphics device uses Metal device {}", device.name());
         Ok(Device { device, queue, host_queue: false, export_kinds: Arc::default() })
     }
@@ -56,7 +56,7 @@ impl Device {
     /// when `queue` is null.
     ///
     /// Fails with [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) for a
-    /// null device, and with [`ErrorKind::Native`](mln_gfx::ErrorKind) when
+    /// null device, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when
     /// the device makes no command queue.
     ///
     /// # Safety
@@ -72,7 +72,7 @@ impl Device {
             Ok(Device { device, queue, host_queue: true, export_kinds: Arc::default() })
         } else {
             let queue =
-                device.newCommandQueue().ok_or_else(|| Error::native("Failed to create a Metal command queue"))?;
+                device.newCommandQueue().ok_or_else(|| Error::failed("Failed to create a Metal command queue"))?;
             Ok(Device { device, queue, host_queue: false, export_kinds: Arc::default() })
         }
     }

@@ -100,7 +100,7 @@ fn update_terrain<'t>(terrain: &'t mut RenderTerrain, parameters: &UpdateParamet
     let pool = TaskGroup::new(&crate::tests::pool());
     let mut store = crate::tests::tile_store(&pool, Box::new(InlineWorkers));
     let style = &parameters.style;
-    let source = style.get_terrain().and_then(|terrain| style.get_source(&terrain.source));
+    let source = style.terrain().and_then(|terrain| style.source(&terrain.source));
     let render_source = source.map(|source| {
         let mut render_source = crate::tests::create_render_source(source, &mut store);
         render_source.update_origin(&mut store, source, parameters);

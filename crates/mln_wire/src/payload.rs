@@ -1,4 +1,4 @@
-//! Port-only: byte arrays that travel beside a message.
+//! Byte arrays that travel beside a message.
 //!
 //! In a message written with [`Payloads`] in its context, an array of at
 //! least `PAYLOAD_MIN` bytes is not written into the message: it is moved to

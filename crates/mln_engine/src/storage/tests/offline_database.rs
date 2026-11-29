@@ -90,7 +90,7 @@ mod fixture {
     }
 
     pub(crate) fn tile() -> Resource {
-        Resource::tile("https://example.com/test", 1.0, 0, 0, 0, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::All)
+        Resource::tile("https://example.com/test", 1.0, 0, 0, 0, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
     }
 
     pub(crate) fn response() -> Response {
@@ -133,7 +133,7 @@ fn style(url: &str) -> Resource {
 }
 
 fn tile(url: &str, pixel_ratio: f32, x: i32, y: i32, z: i8) -> Resource {
-    Resource::tile(url, pixel_ratio, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::All)
+    Resource::tile(url, pixel_ratio, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
 }
 
 fn check_log_empty(log: &FixtureLog) {
@@ -355,7 +355,7 @@ fn example_tile() -> Resource {
             z: 0,
             format: TileFormat::Mvt,
         }),
-        LoadingMethod::All,
+        LoadingMethod::ALL,
     )
 }
 
@@ -493,7 +493,7 @@ fn update_metadata() {
 
     let newmetadata: OfflineRegionMetadata = vec![4, 5, 6];
     assert!(db.update_metadata(region.id, &newmetadata).is_ok());
-    let new_region = db.get_region(region.id).unwrap().expect("region");
+    let new_region = db.region(region.id).unwrap().expect("region");
     assert_eq!(new_region.metadata, newmetadata);
 
     check_log_empty(&log);
@@ -529,7 +529,7 @@ fn get_region() {
 
     let created_region = db.create_region(&definition.clone().into(), &metadata).expect("region");
     let region_id = created_region.id;
-    let region = db.get_region(region_id).unwrap().expect("region");
+    let region = db.region(region_id).unwrap().expect("region");
 
     assert_eq!(region_id, region.id);
     expect_same_tile_pyramid(&definition, &region.definition);
@@ -549,7 +549,7 @@ fn get_region_definition() {
     check_log_empty(&log);
 
     let region = db.create_region(&definition.clone().into(), &metadata).expect("region");
-    let region_definition = db.get_region_definition(region.id).unwrap();
+    let region_definition = db.region_definition(region.id).unwrap();
 
     expect_same_tile_pyramid(&definition, &region_definition);
 }
@@ -996,7 +996,7 @@ fn get_region_completed_status() {
     let metadata = OfflineRegionMetadata::new();
     let region = db.create_region(&definition.into(), &metadata).expect("region");
 
-    let status1 = db.get_region_completed_status(region.id).expect("status");
+    let status1 = db.region_completed_status(region.id).expect("status");
     assert_eq!(0, status1.completed_resource_count);
     assert_eq!(0, status1.completed_resource_size);
     assert_eq!(0, status1.completed_tile_count);
@@ -1007,7 +1007,7 @@ fn get_region_completed_status() {
 
     let style_size = db.put_region_resource(region.id, &style("http://example.com/"), &response);
 
-    let status2 = db.get_region_completed_status(region.id).expect("status");
+    let status2 = db.region_completed_status(region.id).expect("status");
     assert_eq!(1, status2.completed_resource_count);
     assert_eq!(style_size, status2.completed_resource_size);
     assert_eq!(0, status2.completed_tile_count);
@@ -1015,7 +1015,7 @@ fn get_region_completed_status() {
 
     let tile_size = db.put_region_resource(region.id, &tile("http://example.com/", 1.0, 0, 0, 0), &response);
 
-    let status3 = db.get_region_completed_status(region.id).expect("status");
+    let status3 = db.region_completed_status(region.id).expect("status");
     assert_eq!(2, status3.completed_resource_count);
     assert_eq!(style_size + tile_size, status3.completed_resource_size);
     assert_eq!(1, status3.completed_tile_count);
@@ -1281,7 +1281,7 @@ fn region_expiry() {
     let mut db = OfflineDatabase::new(":memory:");
     let definition: OfflineRegionDefinition = tile_pyramid("", LatLngBounds::world(), 0.0, 1.0, 1.0, false).into();
     let region = db.create_region(&definition, &OfflineRegionMetadata::new()).unwrap();
-    assert_eq!(OfflineRegionExpiry::default(), db.get_region_expiry(region.id).unwrap());
+    assert_eq!(OfflineRegionExpiry::default(), db.region_expiry(region.id).unwrap());
 
     let now = now().secs_since_epoch();
     let at = |secs: i64| Some(Timestamp::from_secs(now + secs));
@@ -1301,7 +1301,7 @@ fn region_expiry() {
     // Never stale.
     put(&mut db, &style("https://example.com/sprite.json"), Caching::default());
 
-    let expiry = db.get_region_expiry(region.id).unwrap();
+    let expiry = db.region_expiry(region.id).unwrap();
     assert_eq!(at(-60), expiry.stale_after);
     assert_eq!(at(-30), expiry.usable_offline_until);
     assert_eq!((2, 1), (expiry.stale_resource_count, expiry.unusable_resource_count));
@@ -1506,7 +1506,7 @@ fn merge_database_with_single_region_new() {
     assert_eq!(new_regions_count, db.list_regions().unwrap().len());
 
     let region_id = result.unwrap()[0].id;
-    let status = db.get_region_completed_status(region_id).unwrap();
+    let status = db.region_completed_status(region_id).unwrap();
     assert_eq!(398, status.completed_resource_count);
     assert_eq!(5, status.completed_tile_count);
 }
@@ -1525,7 +1525,7 @@ fn merge_database_with_single_region_update() {
 
     {
         let mut db1 = OfflineDatabase::new(&filename_sideload);
-        let original_tile = db1.get_region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
+        let original_tile = db1.region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
         let original_stamp = original_tile.expect("tile").0.modified;
 
         let mut db = OfflineDatabase::new(&filename);
@@ -1536,12 +1536,12 @@ fn merge_database_with_single_region_update() {
         let result = db.merge_database(&filename_sideload);
         assert_eq!(1, result.unwrap().len());
 
-        let status = db.get_region_completed_status(region_id).unwrap();
+        let status = db.region_completed_status(region_id).unwrap();
         assert_eq!(395, status.completed_resource_count);
         assert_eq!(2, status.completed_tile_count);
 
         // Verify the modified timestamp matches the tile in the sideloaded db.
-        let updated_tile = db.get_region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
+        let updated_tile = db.region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
 
         let updated_stamp = updated_tile.expect("tile").0.modified;
         assert_eq!(original_stamp.unwrap(), updated_stamp.unwrap());
@@ -1563,14 +1563,14 @@ fn merge_database_with_single_region_no_update() {
 
     let mut db = OfflineDatabase::new(&filename);
 
-    let original_tile = db.get_region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
+    let original_tile = db.region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
     let original_stamp = original_tile.expect("tile").0.modified;
 
     let result = db.merge_database(&filename_sideload);
     assert_eq!(1, result.unwrap().len());
     assert_eq!(2, db.list_regions().unwrap().len());
 
-    let updated_tile = db.get_region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
+    let updated_tile = db.region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
 
     // Verify the modified timestamp matches the tile in the main db.
     assert_eq!(original_stamp, updated_tile.expect("tile").0.modified);
@@ -1609,12 +1609,12 @@ fn merge_database_with_multiple_regions_new() {
     assert_eq!(2, db.list_regions().unwrap().len());
 
     let region1_id = result.first().unwrap().id;
-    let status = db.get_region_completed_status(region1_id).unwrap();
+    let status = db.region_completed_status(region1_id).unwrap();
     assert_eq!(398, status.completed_resource_count);
     assert_eq!(5, status.completed_tile_count);
 
     let region2_id = result.last().unwrap().id;
-    let status = db.get_region_completed_status(region2_id).unwrap();
+    let status = db.region_completed_status(region2_id).unwrap();
     assert_eq!(0, status.completed_tile_count);
     assert_eq!(200, status.completed_resource_count);
 }
@@ -1845,7 +1845,7 @@ fn batched_read_touches_deduplicate_and_skip_misses() {
     assert!(db.get(&fixture::resource()).is_some());
     assert!(db.get(&fixture::tile()).is_some());
     assert!(db.get(&fixture::tile()).is_some());
-    assert!(db.get_region_resource(&fixture::resource()).is_some());
+    assert!(db.region_resource(&fixture::resource()).is_some());
     assert!(db.get(&style("not-cached")).is_none());
     assert_eq!(5, callbacks.load(Ordering::Relaxed));
     assert_eq!(2, db.pending_accessed_count());
@@ -2050,7 +2050,7 @@ fn batched_read_touch_failure_does_not_prevent_region_deletion() {
     let definition = tile_pyramid("https://example.com/maps/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, true);
     let region = db.create_region(&definition.into(), &OfflineRegionMetadata::new()).unwrap();
     db.put_region_resource(region.id, &fixture::tile(), &fixture::response());
-    assert!(db.get_region_resource(&fixture::tile()).is_some());
+    assert!(db.region_resource(&fixture::tile()).is_some());
     cache_sql(
         &filename,
         "CREATE TRIGGER fail_touch BEFORE UPDATE OF accessed ON tiles \

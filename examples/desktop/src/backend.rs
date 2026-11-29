@@ -190,17 +190,17 @@ impl WindowSurfaces {
             Kind::Metal => {
                 let (reply, layer) = mpsc::channel();
                 self.proxy.send_event(UserEvent::MakeLayer(reply)).map_err(|_| closed())?;
-                let layer = layer.recv().map_err(|_| closed())?.map_err(Error::native)?;
+                let layer = layer.recv().map_err(|_| closed())?.map_err(Error::failed)?;
                 Ok(Surface::metal_layer(mln_mtl::Layer::new(layer.into_layer())))
             }
             Kind::WebGpu => {
                 let Device::WebGpu(device) = device else {
                     return Err(Error::invalid_argument("A WebGPU surface needs a WebGPU device"));
                 };
-                let instance = device.instance().cloned().ok_or_else(|| Error::native("The device has no instance"))?;
+                let instance = device.instance().cloned().ok_or_else(|| Error::failed("The device has no instance"))?;
                 let (reply, surface) = mpsc::channel();
                 self.proxy.send_event(UserEvent::MakeSurface(instance, reply)).map_err(|_| closed())?;
-                Ok(Surface::wgpu(surface.recv().map_err(|_| closed())?.map_err(Error::native)?))
+                Ok(Surface::wgpu(surface.recv().map_err(|_| closed())?.map_err(Error::failed)?))
             }
         }
     }

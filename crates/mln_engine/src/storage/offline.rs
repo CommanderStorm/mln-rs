@@ -1,6 +1,5 @@
-// rapidjson parsing is serde_json (as everywhere in the port); `IsDouble()`
-// is `is_f64()` (a number written with a fraction or exponent, or an integer
-// too large for 64 bits).
+// Region definitions are JSON in the format MapLibre Native's offline API
+// writes, so that this reads its databases.
 
 use geo_types::Geometry;
 use mln_style::error::Error;
@@ -109,8 +108,7 @@ impl OfflineGeometryRegionDefinition {
     }
 }
 
-/// The offline region definition types supported
-/// (`std::variant<OfflineTilePyramidRegionDefinition, OfflineGeometryRegionDefinition>`).
+/// The offline region definition types supported.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OfflineRegionDefinition {
     TilePyramid(OfflineTilePyramidRegionDefinition),
@@ -130,7 +128,7 @@ impl From<OfflineGeometryRegionDefinition> for OfflineRegionDefinition {
 }
 
 impl OfflineRegionDefinition {
-    // The common members, for the C++ `std::visit([](auto& region) {...})`.
+    // The members both kinds of definition have.
 
     #[must_use]
     pub fn style_url(&self) -> &str {
@@ -174,58 +172,33 @@ impl OfflineRegionDefinition {
 }
 
 /// Decodes a region definition from JSON. A definition that isn't one fails
-/// with [`ErrorKind::Native`](mln_style::error::ErrorKind), and one
+/// with [`ErrorKind::Failed`](mln_style::error::ErrorKind), and one
 /// with invalid values with the constructors' error.
 #[cfg(any(test, feature = "sqlite"))]
 pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineRegionDefinition, Error> {
-    let malformed = || Error::native("Malformed offline region definition");
+    let malformed = || Error::failed("Malformed offline region definition");
 
-    // `doc.Parse<0>(region.c_str())` (stops at the first NUL byte).
-    let end = region.iter().position(|&b| b == 0).unwrap_or(region.len());
-    let doc: Option<Json> = serde_json::from_slice(&region[..end]).ok();
-    let Some(doc) = doc else {
-        return Err(malformed());
-    };
-    // `HasMember` on a non-object asserts in C++; a definition is always an
-    // object.
-    let member = |name: &str| doc.as_object().and_then(|o| o.get(name));
-    let is_double = |v: Option<&Json>| v.is_some_and(Json::is_f64);
+    let doc: Json = serde_json::from_slice(region).map_err(|_| malformed())?;
+    let doc = doc.as_object().ok_or_else(malformed)?;
+    let member = |name: &str| doc.get(name);
+    let number = |name: &str| member(name).map(|v| v.as_f64().ok_or_else(malformed)).transpose();
 
-    // validation
-
-    let has_valid_bounds =
-        || member("bounds").and_then(Json::as_array).is_some_and(|b| b.len() == 4 && b.iter().all(Json::is_f64));
-
-    let has_valid_geometry = || member("geometry").is_some_and(Json::is_object);
-
-    if !member("style_url").is_some_and(Json::is_string)
-        || !(has_valid_bounds() || has_valid_geometry())
-        || !is_double(member("min_zoom"))
-        || (member("max_zoom").is_some() && !is_double(member("max_zoom")))
-        || !is_double(member("pixel_ratio"))
-        || (member("include_ideographs").is_some() && !member("include_ideographs").is_some_and(Json::is_boolean))
-    {
-        return Err(malformed());
-    }
-
-    // Common properties
-
-    let style_url = member("style_url").and_then(Json::as_str).unwrap_or_default().to_owned();
-    let min_zoom = member("min_zoom").and_then(Json::as_f64).unwrap_or_default();
-    let max_zoom = member("max_zoom").map_or(f64::INFINITY, |v| v.as_f64().unwrap_or_default());
-    let pixel_ratio = member("pixel_ratio").and_then(Json::as_f64).unwrap_or_default() as f32;
-    let include_ideographs = member("include_ideographs").is_none_or(|v| v.as_bool().unwrap_or_default());
+    let style_url = member("style_url").and_then(Json::as_str).ok_or_else(malformed)?.to_owned();
+    let min_zoom = number("min_zoom")?.ok_or_else(malformed)?;
+    let max_zoom = number("max_zoom")?.unwrap_or(f64::INFINITY);
+    let pixel_ratio = number("pixel_ratio")?.ok_or_else(malformed)? as f32;
+    let include_ideographs = member("include_ideographs").map_or(Some(true), Json::as_bool).ok_or_else(malformed)?;
 
     if let Some(bounds) = member("bounds") {
-        // `bounds` is present but may be invalid when `geometry` is valid:
-        // C++ then reads the members of whatever it holds (undefined for a
-        // non-array); the port treats that as malformed.
-        let bounds = bounds.as_array().filter(|b| b.len() == 4).ok_or_else(malformed)?;
-        let get = |i: usize| bounds[i].as_f64().unwrap_or_default();
-        let latlng = |lat: f64, lon: f64| LatLng::new(lat, lon);
+        // A definition with `bounds` is a tile pyramid, whatever its
+        // `geometry`.
+        let bounds = bounds.as_array().ok_or_else(malformed)?;
+        let [south, west, north, east] = bounds.as_slice() else { return Err(malformed()) };
+        let coordinate = |v: &Json| v.as_f64().ok_or_else(malformed);
+        let (south, west, north, east) = (coordinate(south)?, coordinate(west)?, coordinate(north)?, coordinate(east)?);
         Ok(OfflineTilePyramidRegionDefinition::new(
             style_url,
-            LatLngBounds::hull(latlng(get(0), get(1))?, latlng(get(2), get(3))?),
+            LatLngBounds::hull(LatLng::new(south, west)?, LatLng::new(north, east)?),
             min_zoom,
             max_zoom,
             pixel_ratio,
@@ -233,14 +206,11 @@ pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineR
         )?
         .into())
     } else {
-        // A null geometry covers no tiles, as an empty collection does.
-        let geometry = match member("geometry") {
-            None | Some(Json::Null) => Geometry::GeometryCollection(geo_types::GeometryCollection(Vec::new())),
-            Some(json) => serde_json::from_value::<geojson::Geometry>(json.clone())
-                .map_err(geojson::Error::from)
-                .and_then(mln_style::feature::geojson::geometry)
-                .map_err(|e| Error::native(e.to_string()))?,
-        };
+        let geometry = member("geometry").filter(|g| g.is_object()).ok_or_else(malformed)?;
+        let geometry = serde_json::from_value::<geojson::Geometry>(geometry.clone())
+            .map_err(geojson::Error::from)
+            .and_then(mln_style::feature::geojson::geometry)
+            .map_err(|e| Error::failed(e.to_string()))?;
         Ok(OfflineGeometryRegionDefinition::new(
             style_url,
             geometry,
@@ -274,16 +244,16 @@ pub(crate) fn encode_offline_region_definition(region: &OfflineRegionDefinition)
             json.insert("bounds".into(), [bounds.south(), bounds.west(), bounds.north(), bounds.east()].into());
         }
         OfflineRegionDefinition::Geometry(region) => {
-            let geometry = geojson::Geometry::new((&region.geometry).into());
-            json.insert("geometry".into(), serde_json::to_value(geometry).unwrap_or_default());
+            let geometry = geojson::GeometryValue::from(&region.geometry);
+            json.insert("geometry".into(), Json::from(&geometry));
         }
     }
 
     Json::Object(json).to_string()
 }
 
-/// Arbitrary binary region metadata. The contents are opaque to the mbgl
-/// implementation; it just stores and retrieves a BLOB.
+/// Arbitrary binary region metadata, which the database stores and returns
+/// as is.
 pub type OfflineRegionMetadata = Vec<u8>;
 
 /// A region is either inactive (not downloading, but previously-downloaded

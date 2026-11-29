@@ -1,4 +1,4 @@
-//! Port-only: tile workers in another wasm instance, through bytes.
+//! Tile workers in another wasm instance, through bytes.
 //!
 //! The browser build runs one wasm instance per page or Web Worker, each
 //! with its own memory, so a tile on the map's instance reaches a worker on

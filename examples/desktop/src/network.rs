@@ -131,7 +131,7 @@ impl Throttle {
                 let _ = request.respond(response);
             }
         })
-        .map_err(|e| Error::native(format!("Failed to start the network throttle: {e}")))?;
+        .map_err(|e| Error::failed(format!("Failed to start the network throttle: {e}")))?;
         Ok(Throttle(Arc::new(Inner {
             link,
             online: OnlineFileSource::new(Arc::new(NetworkStatus::new())),

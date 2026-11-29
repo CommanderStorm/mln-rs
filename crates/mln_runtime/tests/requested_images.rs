@@ -20,8 +20,8 @@ fn red_image(width: u32, height: u32) -> PremultipliedImage {
     PremultipliedImage::from_vec(Size::new(width, height), [255, 0, 0, 255].repeat((width * height) as usize))
 }
 
-fn style_image(id: &str, image: PremultipliedImage) -> mln_style::image::Impl {
-    mln_style::image::Impl::new(id.to_owned(), image, 1.0, false, Vec::new(), Vec::new(), None, None, None)
+fn style_image(id: &str, image: PremultipliedImage) -> mln_style::image::StyleImage {
+    mln_style::image::StyleImage::new(id.to_owned(), image, 1.0, false, Vec::new(), Vec::new(), None, None, None)
         .expect("a style image")
 }
 

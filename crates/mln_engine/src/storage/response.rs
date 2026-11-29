@@ -39,8 +39,7 @@ impl ResourceError {
     }
 }
 
-/// `Response`. `Clone` is the C++ copy constructor (the error is copied,
-/// the data shared).
+/// The answer to a request. A clone copies the error and shares the data.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Response {
     /// Why the request failed; `None` when it succeeded.

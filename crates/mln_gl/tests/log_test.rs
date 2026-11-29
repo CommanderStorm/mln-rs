@@ -97,7 +97,7 @@ fn each_device_logs_its_platform_and_the_first_context_its_gpu() {
             let mut backend = RendererBackend::new(device).unwrap();
             drop(backend.gpu());
             backend.gpu().flush(true).unwrap();
-            renderer = backend.get_renderer_name();
+            renderer = backend.renderer_name();
         }
         Some((devices.len(), renderer))
     });

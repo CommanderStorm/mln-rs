@@ -1,4 +1,4 @@
-// Port-only: a front end of Convertible over `mln::Value` itself, so that
+// A front end of Convertible over the feature `Value` itself, so that
 // what `Layer::serialize()` returns converts back without a detour through
 // JSON text. A tile worker in another wasm instance gets its layers this way
 // (mln_style's wire.rs). It reads a value
@@ -87,9 +87,9 @@ impl ConversionTraits for Value {
 
     fn to_value(&self) -> Option<Value> {
         match self {
-            // As the JSON front end: null converts to `false`.
-            Value::Null => Some(Value::Bool(false)),
-            Value::Bool(_) | Value::Uint(_) | Value::Int(_) | Value::Double(_) | Value::String(_) => Some(self.clone()),
+            Value::Null | Value::Bool(_) | Value::Uint(_) | Value::Int(_) | Value::Double(_) | Value::String(_) => {
+                Some(self.clone())
+            }
             Value::Array(_) | Value::Object(_) => None,
         }
     }

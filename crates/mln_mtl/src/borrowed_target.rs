@@ -206,7 +206,7 @@ impl RingBackend for MetalRing {
     /// Fails as [`BorrowedTextures::check`] does, with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a producer kind
     /// that isn't one of [`BorrowedTextures::sync_kinds`]'s, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when the device makes no
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the device makes no
     /// shared event.
     fn new(backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         let device = backend.device().clone();
@@ -219,7 +219,7 @@ impl RingBackend for MetalRing {
                 device
                     .device()
                     .newSharedEvent()
-                    .ok_or_else(|| Error::native("Failed to create a Metal shared event"))?,
+                    .ok_or_else(|| Error::failed("Failed to create a Metal shared event"))?,
             ),
             _ => None,
         };

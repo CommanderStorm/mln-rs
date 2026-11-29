@@ -51,8 +51,8 @@ pub enum Edit {
     },
     SetLayerZoomRange {
         layer: String,
-        min: f32,
-        max: f32,
+        min: f64,
+        max: f64,
     },
     SetLayerVisibility {
         layer: String,
@@ -90,11 +90,11 @@ pub enum Edit {
     /// with this `state` would.
     SetGlobalStateDefaults(GlobalStateMap),
     /// Adds an image, replacing the image with its id.
-    AddImage(Arc<image::Impl>),
+    AddImage(Arc<image::StyleImage>),
     /// Removes the image with this id; an id the style lacks is logged.
     RemoveImage(String),
     /// A sprite's images, each replacing the image with its id.
-    AddImages(Vec<Arc<image::Impl>>),
+    AddImages(Vec<Arc<image::StyleImage>>),
     /// Adds `source` last. Fails when a layer that names its id can't draw
     /// a source of its kind.
     AddSource(Source),

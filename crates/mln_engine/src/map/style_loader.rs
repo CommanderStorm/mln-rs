@@ -43,7 +43,7 @@ pub(crate) enum Reply {
     /// A response to a sprite's index or image request.
     Sprite { id: String, load: u64, part: SpritePart, response: Response },
     /// A sprite parsed, or why it didn't.
-    SpriteParsed { id: String, load: u64, result: Result<Vec<Arc<image::Impl>>, Error> },
+    SpriteParsed { id: String, load: u64, result: Result<Vec<Arc<image::StyleImage>>, Error> },
     /// A response to a source's description request, the `fetch`th
     /// request of the loader.
     Source { load: SourceLoadId, fetch: u64, response: Response },
@@ -88,7 +88,7 @@ pub(crate) enum LoadEvent {
     ResourceError(Error),
     SpriteRequested(Option<Sprite>),
     /// A sprite's images, for the style.
-    SpriteImages(Option<Sprite>, Vec<Arc<image::Impl>>),
+    SpriteImages(Option<Sprite>, Vec<Arc<image::StyleImage>>),
     SpriteFailed(Option<Sprite>, Error),
     /// What a load of a source's description found, for the style as an
     /// [`Edit::SetSourceDescription`]. An `Err` is already the loader's last
@@ -311,7 +311,7 @@ impl StyleLoader {
     /// sources the descriptions their types know without a fetch, for the
     /// map to make before it publishes `style`.
     pub(crate) fn watch_sources(&mut self, registry: &Registry, style: &Style) -> Vec<Edit> {
-        let sources = style.get_sources();
+        let sources = style.sources();
         self.sources.retain(|id, entry| sources.get(id).is_some_and(|source| source.instance() == entry.load.instance));
         let mut edits = Vec::new();
         for source in sources.iter() {
@@ -384,12 +384,12 @@ impl StyleLoader {
         else {
             return;
         };
-        let Some(source) = style.get_source(&load.id).filter(|source| source.instance() == load.instance) else {
+        let Some(source) = style.source(&load.id).filter(|source| source.instance() == load.instance) else {
             return;
         };
         if let Err(error) = error_streak(&mut entry.failing, &res) {
             if let Some(error) = error {
-                let error = Error::native(error.message.clone());
+                let error = Error::failed(error.message.clone());
                 self.last_error = Some(error.clone());
                 events.push(LoadEvent::SourceDescribed { load, result: Err(error) });
             }
@@ -454,7 +454,7 @@ impl StyleLoader {
                 if !self.delivered {
                     events.push(LoadEvent::Failed(StyleLoadError::Load(message)));
                 }
-                events.push(LoadEvent::ResourceError(Error::native(error.message.clone())));
+                events.push(LoadEvent::ResourceError(Error::failed(error.message.clone())));
             }
             return;
         }
@@ -471,7 +471,7 @@ impl StyleLoader {
             let message = format!("loading style failed: {error}");
             log::error!(target: log_target::SETUP, "{message}");
             events.push(LoadEvent::Failed(StyleLoadError::Load(message)));
-            events.push(LoadEvent::ResourceError(Error::native(error)));
+            events.push(LoadEvent::ResourceError(Error::failed(error)));
         }
         if !empty && let Some(data) = &res.data {
             self.delivered = true;
@@ -495,13 +495,13 @@ impl StyleLoader {
         self.document_loaded = true;
         self.edited = false;
         self.sprites.clear();
-        self.sprite_list = parsed.get_sprites().to_vec();
+        self.sprite_list = parsed.sprites().to_vec();
         let mut sprite_events = Vec::new();
         if self.file_source.is_none() {
             self.sprites.push(SpriteLoad::new(None, 0));
             self.sprite_failed(
                 None,
-                Error::native("Unable to find resource provider for sprite url."),
+                Error::failed("Unable to find resource provider for sprite url."),
                 &mut sprite_events,
             );
         } else if self.sprite_list.is_empty() {
@@ -518,7 +518,7 @@ impl StyleLoader {
         // The map publishes the parsed style once it knows where its sprites
         // stand.
         let font_faces =
-            style_font_faces(parsed.get_font_faces().map(|faces| &**faces), self.fallback_font_faces.as_deref());
+            style_font_faces(parsed.font_faces().map(|faces| &**faces), self.fallback_font_faces.as_deref());
         events.push(LoadEvent::Parsed(parsed, font_faces));
         events.extend(sprite_events);
         events.push(LoadEvent::Loaded);
@@ -566,7 +566,7 @@ impl StyleLoader {
         if let Err(error) = error_streak(&mut entry.failing[part as usize], &res) {
             if let Some(error) = error {
                 let sprite = entry.sprite.clone();
-                self.sprite_failed(sprite, Error::native(error.message.clone()), events);
+                self.sprite_failed(sprite, Error::failed(error.message.clone()), events);
             }
             return;
         }
@@ -640,7 +640,7 @@ impl StyleLoader {
     /// Whether each source of `style` loaded its description, or has none to
     /// load.
     pub(crate) fn sources_loaded(&self, style: &Style) -> bool {
-        style.get_sources().iter().all(|source| self.source_loaded(source.id()))
+        style.sources().iter().all(|source| self.source_loaded(source.id()))
     }
 
     /// Whether the source `id` loaded its description, or has none to load.
@@ -692,11 +692,11 @@ fn error_streak<'r>(failing: &mut bool, res: &'r Response) -> Result<(), Option<
 /// platform decodes images asynchronously (the browser), later.
 fn describe_image(data: Option<Data>, describe: DescribeImageJob, respond: Respond<Described<ErasedDescription>>) {
     let Some(data) = data else {
-        respond(Err(Error::native("unexpectedly empty image url")));
+        respond(Err(Error::failed("unexpectedly empty image url")));
         return;
     };
     decoder::decode(&data, move |result| {
-        respond(result.map_err(|error| Error::native(error.message)).and_then(describe));
+        respond(result.map_err(|error| Error::failed(error.message)).and_then(describe));
     });
 }
 

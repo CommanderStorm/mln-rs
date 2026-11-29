@@ -8,8 +8,7 @@
 // The runner process (the parent) writes the run's arguments and its list
 // of tests to a work directory and starts n workers,
 // `<worker program> --render-test-worker <dir>`. The list is passed on
-// because the manifest lists the tests in `readdir` order (as C++ does),
-// which two processes need not see alike. A worker takes the first test
+// because the parent may have shuffled it. A worker takes the first test
 // that no worker has taken by creating `<dir>/claims/<index>` (only one
 // process can create it), runs the test as the sequential runner does
 // (`run_test`) and writes its result to `<dir>/results/<index>`, until every
@@ -38,7 +37,7 @@ use crate::log::{self, Event};
 use crate::manifest_parser::{Manifest, ManifestParser};
 use crate::metadata::{TestMetadata, TestPaths};
 use crate::render_test::{Arguments, TestStatus, create_runner, finish_test, prepare_test, run_test};
-use crate::runner::ImplFactory;
+use crate::runner::TestMapFactory;
 
 /// The hidden option that makes `render-test` a worker:
 /// `render-test --render-test-worker <dir>`.
@@ -90,10 +89,10 @@ pub(crate) fn run_jobs(
         }
     };
 
-    let ignores = manifest.get_ignores();
-    let root_length = manifest.get_test_root_path().len();
+    let ignores = manifest.ignores();
+    let root_length = manifest.test_root_path().len();
     let mut metadatas = Vec::new();
-    for (index, test_path) in manifest.get_test_paths().iter().enumerate() {
+    for (index, test_path) in manifest.test_paths().iter().enumerate() {
         let error = match read_result(&dir, index, test_path) {
             Ok(WorkerResult::Finished(metadata)) => {
                 metadatas.push(*metadata);
@@ -127,7 +126,7 @@ fn start(arguments: &Arguments, manifest: &Manifest, dir: &Path) -> io::Result<P
     }
     fs::create_dir_all(dir.join(CLAIMS_DIR))?;
     fs::create_dir_all(dir.join(RESULTS_DIR))?;
-    let run = Run { arguments: arguments.clone(), tests: manifest.get_test_paths().to_vec() };
+    let run = Run { arguments: arguments.clone(), tests: manifest.test_paths().to_vec() };
     fs::write(dir.join(RUN_FILE), serde_json::to_vec(&run)?)?;
     arguments.worker_program.clone().map_or_else(std::env::current_exe, Ok)
 }
@@ -221,7 +220,7 @@ fn unfinished_claims(dir: &Path, pid: u32) -> Vec<usize> {
 /// The worker of `render-test --render-test-worker <dir>`: runs the tests of
 /// the run in `dir` that no other worker has taken, until every test is
 /// taken. Returns 0 when no test is left.
-pub(crate) fn run_worker(dir: &Path, factory: Option<ImplFactory>) -> i32 {
+pub(crate) fn run_worker(dir: &Path, factory: Option<TestMapFactory>) -> i32 {
     let run: Run = match fs::read(dir.join(RUN_FILE)).and_then(|bytes| Ok(serde_json::from_slice(&bytes)?)) {
         Ok(run) => run,
         Err(e) => {
@@ -231,7 +230,7 @@ pub(crate) fn run_worker(dir: &Path, factory: Option<ImplFactory>) -> i32 {
     };
     let arguments = &run.arguments;
 
-    // As runRenderTests prepares its run. The tests are the parent's.
+    // As `run_render_tests_with` prepares its run. The tests are the parent's.
     ProxyFileSource::set_offline(!arguments.online);
     let Some(manifest) = ManifestParser::parse_manifest(&arguments.manifest_path, arguments.test_filter.clone()) else {
         return 5;
@@ -240,8 +239,8 @@ pub(crate) fn run_worker(dir: &Path, factory: Option<ImplFactory>) -> i32 {
         log::error(Event::General, "No output directory: pass --output <dir>");
         return 1;
     };
-    let ignores = manifest.get_ignores().to_vec();
-    let root_length = manifest.get_test_root_path().len();
+    let ignores = manifest.ignores().to_vec();
+    let root_length = manifest.test_root_path().len();
     let mut runner = create_runner(arguments, manifest, factory, output_path);
 
     for (index, test_path) in run.tests.iter().enumerate() {

@@ -167,10 +167,10 @@ fn a_style_url_loads_and_names_the_style() {
 
     wait(map.set_style_json(EMPTY_STYLE));
     assert_eq!(None, wait(map.style_url()));
-    assert_eq!(ErrorKind::Native, wait_err(map.set_style_url(server.url("/missing.json"))).kind);
+    assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url(server.url("/missing.json"))).kind);
     // The URL is the argument, which a document that fails to parse doesn't
     // make invalid.
-    assert_eq!(ErrorKind::Native, wait_err(map.set_style_url(server.url("/broken.json"))).kind);
+    assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url(server.url("/broken.json"))).kind);
 }
 
 #[test]

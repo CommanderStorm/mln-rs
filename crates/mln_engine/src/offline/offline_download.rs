@@ -36,12 +36,12 @@ use crate::storage::response::{Caching, Reason, ResourceError};
 use crate::storage::{FileSource, Kind, LoadingMethod, Request, Resource, Response};
 use crate::text::glyph::{
     GLYPH_RANGES_PER_FONT_STACK, GLYPHS_PER_GLYPH_RANGE, GlyphID, NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK,
-    get_glyph_range,
+    glyph_range,
 };
 use crate::tile_store::tile_cover::{TileCover, covering_zoom_level, tile_count_bounds, tile_count_geometry};
 
-const K_RESOURCES_BATCH_SIZE: usize = 64;
-const K_MARK_BATCH_SIZE: usize = 200;
+const RESOURCES_BATCH_SIZE: usize = 64;
+const MARK_BATCH_SIZE: usize = 200;
 
 // Generic functions
 
@@ -51,18 +51,11 @@ fn covering_zoom_range(
     tile_size: u16,
     zoom_range: Range<u8>,
 ) -> Range<u8> {
-    // `std::max<double>` / `std::min<double>`.
-    let a = f64::from(covering_zoom_level(definition.min_zoom(), round_zoom, tile_size));
-    let b = f64::from(zoom_range.min);
-    let min_z = if a < b { b } else { a };
-    let a = f64::from(covering_zoom_level(definition.max_zoom(), round_zoom, tile_size));
-    let b = f64::from(zoom_range.max);
-    let max_z = if b < a { b } else { a };
+    let min_z = covering_zoom_level(definition.min_zoom(), round_zoom, tile_size).max(i32::from(zoom_range.min));
+    let max_z = covering_zoom_level(definition.max_zoom(), round_zoom, tile_size).min(i32::from(zoom_range.max));
 
-    debug_assert!(min_z >= 0.0);
-    debug_assert!(max_z >= 0.0);
-    debug_assert!(min_z < f64::from(u8::MAX));
-    debug_assert!(max_z < f64::from(u8::MAX));
+    debug_assert!((0..i32::from(u8::MAX)).contains(&min_z));
+    debug_assert!((0..i32::from(u8::MAX)).contains(&max_z));
     Range::new(min_z as u8, max_z as u8)
 }
 
@@ -139,9 +132,9 @@ impl Downloads {
             Entry::Occupied(download) => Ok(download.into_mut()),
             Entry::Vacant(entry) => {
                 let Some(network) = &self.network else {
-                    return Err(DatabaseError::Runtime("Network file source unavailable.".to_owned()));
+                    return Err(DatabaseError::Failed("Network file source unavailable.".to_owned()));
                 };
-                let definition = db.get_region(region_id)?.ok_or(DatabaseError::RegionNotFound(region_id))?.definition;
+                let definition = db.region(region_id)?.ok_or(DatabaseError::RegionNotFound(region_id))?.definition;
                 let download = OfflineDownload::new(
                     region_id,
                     definition,
@@ -304,12 +297,12 @@ impl OfflineDownload {
     /// The download's status: while it's active, what it found so far, else
     /// what the region holds of what its stored style lists.
     #[must_use]
-    pub(crate) fn get_status(&self, db: &mut OfflineDatabase) -> OfflineRegionStatus {
+    pub(crate) fn status(&self, db: &mut OfflineDatabase) -> OfflineRegionStatus {
         if self.status.download_state == OfflineRegionDownloadState::Active {
             return self.status;
         }
 
-        let Ok(mut result) = db.get_region_completed_status(self.id) else {
+        let Ok(mut result) = db.region_completed_status(self.id) else {
             // We can't find this offline region because the database is
             // unavailable, or the download does not exist.
             return OfflineRegionStatus::default();
@@ -458,7 +451,7 @@ impl OfflineDownload {
                     // generated locally; some ranges (e.g. 0xFF00) are mixed.
                     let start = (i * GLYPHS_PER_GLYPH_RANGE) as u16;
                     if include_ideographs || !glyph_range_is_entirely_locally_generated(start) {
-                        let range = get_glyph_range(GlyphID::from(start));
+                        let range = glyph_range(GlyphID::from(start));
                         self.queue_resource(Resource::glyphs(
                             &parser.glyph_url,
                             &font_stack,
@@ -519,7 +512,7 @@ impl OfflineDownload {
             }
         }
 
-        if self.resources_to_be_marked_as_used.len() >= K_MARK_BATCH_SIZE {
+        if self.resources_to_be_marked_as_used.len() >= MARK_BATCH_SIZE {
             self.mark_pending_used_resources(db);
         }
 
@@ -588,7 +581,7 @@ impl OfflineDownload {
                 tile.z as i8,
                 tileset.scheme,
                 format,
-                LoadingMethod::All,
+                LoadingMethod::ALL,
             );
 
             tile_resource.set_priority(Priority::Low);
@@ -626,7 +619,7 @@ impl OfflineDownload {
         // revalidated, and stays as it is until its refresh arrives.
         let fresh = |caching: Caching| caching.is_fresh(now());
         let stale = if then.reads() {
-            match db.get_region_resource(&resource) {
+            match db.region_resource(&resource) {
                 Some((response, size)) if fresh(response.caching) => {
                     if let Err(error) = self.read(&then, &response) {
                         self.report_unparsable(&resource, &error);
@@ -642,7 +635,7 @@ impl OfflineDownload {
                     self.complete_stored_resource(db, &resource, size);
                     return;
                 }
-                Some(_) => db.get_region_resource(&resource),
+                Some(_) => db.region_resource(&resource),
                 None => None,
             }
         };
@@ -719,7 +712,7 @@ impl OfflineDownload {
         // Flush buffer periodically.
         // Have to keep `resourcesRemaining.empty()` as the following
         // condition would fail otherwise.
-        if self.buffer.len() == K_RESOURCES_BATCH_SIZE || self.resources_remaining.is_empty() {
+        if self.buffer.len() == RESOURCES_BATCH_SIZE || self.resources_remaining.is_empty() {
             self.flush_resources_buffer(db);
         }
 
@@ -746,10 +739,10 @@ impl OfflineDownload {
     fn complete_stored_resource(&mut self, db: &mut OfflineDatabase, resource: &Resource, size: u64) {
         self.resources_to_be_marked_as_used.push(resource.clone());
         self.status.completed_resource_count += 1;
-        self.status.completed_resource_size = self.status.completed_resource_size.wrapping_add(size);
+        self.status.completed_resource_size += size;
         if resource.kind == Kind::Tile {
             self.status.completed_tile_count += 1;
-            self.status.completed_tile_size = self.status.completed_tile_size.wrapping_add(size);
+            self.status.completed_tile_size += size;
         }
         self.notify_status_changed();
         self.continue_download(db);

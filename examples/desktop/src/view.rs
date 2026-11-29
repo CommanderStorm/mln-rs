@@ -112,17 +112,17 @@ impl StyleInfo {
     fn read(map: &mut mln_engine::map::Map) -> StyleInfo {
         let style = map.style();
         let attributions = style
-            .get_sources()
+            .sources()
             .iter()
             .filter_map(|source| {
                 map.registry().source_attribution(source).filter(|attribution| !attribution.is_empty())
             })
             .collect();
         StyleInfo {
-            name: style.get_name().to_owned(),
+            name: style.name().to_owned(),
             attributions,
-            layers: style.get_layers().len(),
-            sources: style.get_sources().len(),
+            layers: style.layers().len(),
+            sources: style.sources().len(),
         }
     }
 }
@@ -142,7 +142,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let runtime_options = if let Some(benchmark) = &benchmark {
         RuntimeOptions { asset_path: Some(benchmark.asset_path()), ..RuntimeOptions::default() }
     } else {
-        let cache_db = args.cache.clone().map_or_else(|| std::env::temp_dir().join("mbgl-cache.db"), PathBuf::from);
+        let cache_db = args.cache.clone().map_or_else(|| std::env::temp_dir().join("mln-rs-cache.db"), PathBuf::from);
         RuntimeOptions { cache_path: Some(cache_db), ..RuntimeOptions::default() }
     };
     let runtime = Runtime::new(&runtime_options).map_err(|e| e.message)?;

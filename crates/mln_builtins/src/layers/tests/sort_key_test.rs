@@ -9,7 +9,7 @@ use mln_engine::layer::Bucket as _;
 use mln_engine::tile::TileData;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 use mln_style::{Edit, Style};
 use serde_json::json;
@@ -70,7 +70,7 @@ fn lay_out(mut layer: serde_json::Value, sort_key_name: &str, sort: SortKeyType,
     let registry = crate::registry();
     let mut style = Style::from_json(registry.style(), &style.to_string()).expect("the style");
     let marker = PremultipliedImage::new(Size::new(16, 16));
-    let marker = ImageImpl::new("marker".to_owned(), marker, 1.0, false, Vec::new(), Vec::new(), None, None, None);
+    let marker = StyleImage::new("marker".to_owned(), marker, 1.0, false, Vec::new(), Vec::new(), None, None, None);
     style.apply(Edit::AddImage(Arc::new(marker.expect("the marker")))).expect("the marker in the style");
     let ranks = [2.0, 0.0, 1.0];
     let features = ranks

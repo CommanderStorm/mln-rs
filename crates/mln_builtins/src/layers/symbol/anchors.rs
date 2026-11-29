@@ -49,7 +49,7 @@ impl LineLabel {
 /// first is placed so that labels in an overscaled tile line up with those
 /// of its parent.
 #[must_use]
-pub(crate) fn get_anchors(
+pub(crate) fn line_anchors(
     line: &[GeometryCoordinate],
     label: &LineLabel,
     spacing: f32,
@@ -132,7 +132,7 @@ fn resample(
 /// The anchor of a label at the middle of `line`, if it fits there without
 /// the line turning by more than `max_angle` radians under it.
 #[must_use]
-pub(crate) fn get_center_anchor(line: &[GeometryCoordinate], label: &LineLabel, max_angle: f32) -> Option<Anchor> {
+pub(crate) fn center_anchor(line: &[GeometryCoordinate], label: &LineLabel, max_angle: f32) -> Option<Anchor> {
     let center = line_length(line) / 2.0;
     let mut segment_start = 0.0;
     for (i, (a, b)) in segments(line).enumerate() {
@@ -182,7 +182,7 @@ mod tests {
     // gtest: getAnchors.NonContinuedLineShortLabels
     #[test]
     fn non_continued_line_short_labels() {
-        let anchors = get_anchors(&non_continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
+        let anchors = line_anchors(&non_continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
         let expected =
             vec![anchor(1.0, 2.0, FRAC_PI_2, 1), anchor(1.0, 5.0, FRAC_PI_2, 4), anchor(1.0, 8.0, FRAC_PI_2, 7)];
         assert_eq!(anchors, expected);
@@ -191,7 +191,7 @@ mod tests {
     // gtest: getAnchors.NonContinuedLineLongLabels
     #[test]
     fn non_continued_line_long_labels() {
-        let anchors = get_anchors(&non_continued_line(), &LABEL, SMALL_SPACING, PI, 1.0);
+        let anchors = line_anchors(&non_continued_line(), &LABEL, SMALL_SPACING, PI, 1.0);
         let expected =
             vec![anchor(1.0, 2.0, FRAC_PI_2, 1), anchor(1.0, 5.0, FRAC_PI_2, 3), anchor(1.0, 7.0, FRAC_PI_2, 6)];
         assert_eq!(anchors, expected);
@@ -200,7 +200,7 @@ mod tests {
     // gtest: getAnchors.ContinuedLineShortLabels
     #[test]
     fn continued_line_short_labels() {
-        let anchors = get_anchors(&continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
+        let anchors = line_anchors(&continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
         let expected =
             vec![anchor(1.0, 2.0, FRAC_PI_2, 1), anchor(1.0, 5.0, FRAC_PI_2, 4), anchor(1.0, 8.0, FRAC_PI_2, 7)];
         assert_eq!(anchors, expected);
@@ -209,7 +209,7 @@ mod tests {
     // gtest: getAnchors.ContinuedLineLongLabels
     #[test]
     fn continued_line_long_labels() {
-        let anchors = get_anchors(&continued_line(), &LABEL, SMALL_SPACING, PI, 1.0);
+        let anchors = line_anchors(&continued_line(), &LABEL, SMALL_SPACING, PI, 1.0);
         let expected =
             vec![anchor(1.0, 1.0, FRAC_PI_2, 1), anchor(1.0, 4.0, FRAC_PI_2, 3), anchor(1.0, 6.0, FRAC_PI_2, 6)];
         assert_eq!(anchors, expected);
@@ -218,9 +218,9 @@ mod tests {
     // gtest: getAnchors.OverscaledAnchorsInParent
     #[test]
     fn overscaled_anchors_in_parent() {
-        let anchors = get_anchors(&non_continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
+        let anchors = line_anchors(&non_continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
         let child_label = LineLabel { box_scale: 0.5, ..LABEL };
-        let child_anchors = get_anchors(&non_continued_line(), &child_label, BIG_SPACING / 2.0, PI, 2.0);
+        let child_anchors = line_anchors(&non_continued_line(), &child_label, BIG_SPACING / 2.0, PI, 2.0);
         for anchor in &anchors {
             assert!(child_anchors.contains(anchor));
         }
@@ -229,7 +229,7 @@ mod tests {
     // gtest: getAnchors.UseMidpointForShortLine
     #[test]
     fn use_midpoint_for_short_line() {
-        let anchors = get_anchors(&line(&[(1, 1), (1, 3)]), &LABEL, SMALL_SPACING, PI, 1.0);
+        let anchors = line_anchors(&line(&[(1, 1), (1, 3)]), &LABEL, SMALL_SPACING, PI, 1.0);
         assert_eq!(anchors, vec![anchor(1.0, 2.0, FRAC_PI_2, 0)]);
     }
 
@@ -237,20 +237,20 @@ mod tests {
     #[test]
     fn get_center_anchor_test() {
         let line = line(&[(1, 1), (1, 3), (3, 6), (4, 7)]);
-        assert_eq!(get_center_anchor(&line, &LABEL, PI), Some(anchor(2.0, 4.0, 0.982_793_75, 1)));
+        assert_eq!(center_anchor(&line, &LABEL, PI), Some(anchor(2.0, 4.0, 0.982_793_75, 1)));
     }
 
     // gtest: getAnchors.GetCenterAnchorOutsideTileBounds
     #[test]
     fn get_center_anchor_outside_tile_bounds() {
         let line = line(&[(-10, -10), (5, 5)]);
-        assert_eq!(get_center_anchor(&line, &LABEL, PI), Some(anchor(-3.0, -3.0, FRAC_PI_4, 0)));
+        assert_eq!(center_anchor(&line, &LABEL, PI), Some(anchor(-3.0, -3.0, FRAC_PI_4, 0)));
     }
 
     // gtest: getAnchors.GetCenterAnchorFailMaxAngle
     #[test]
     fn get_center_anchor_fail_max_angle() {
         let line = line(&[(1, 1), (1, 3), (3, 3)]);
-        assert_eq!(get_center_anchor(&line, &LABEL, PI / 4.0), None);
+        assert_eq!(center_anchor(&line, &LABEL, PI / 4.0), None);
     }
 }

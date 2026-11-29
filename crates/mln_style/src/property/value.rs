@@ -115,9 +115,9 @@ pub trait StyleValue: Clone + Default + Debug + PartialEq + 'static {
     /// Whether the value may differ by feature.
     fn is_data_driven(&self) -> bool;
 
-    fn get_dependencies(&self) -> Dependency;
+    fn dependencies(&self) -> Dependency;
 
-    fn get_global_state_refs(&self) -> Option<&VecSet<String>>;
+    fn global_state_refs(&self) -> Option<&VecSet<String>>;
 
     /// Whether the values differ and either may differ by feature.
     fn has_data_driven_property_difference(&self, other: &Self) -> bool {
@@ -175,17 +175,17 @@ where
         }
     }
 
-    fn get_dependencies(&self) -> Dependency {
+    fn dependencies(&self) -> Dependency {
         match self {
             PropertyValue::Undefined | PropertyValue::Constant(_) => Dependency::NONE,
-            PropertyValue::Expression(ex) => ex.get_dependencies(),
+            PropertyValue::Expression(ex) => ex.dependencies(),
         }
     }
 
-    fn get_global_state_refs(&self) -> Option<&VecSet<String>> {
+    fn global_state_refs(&self) -> Option<&VecSet<String>> {
         match self {
             PropertyValue::Undefined | PropertyValue::Constant(_) => None,
-            PropertyValue::Expression(ex) => ex.get_global_state_refs(),
+            PropertyValue::Expression(ex) => ex.global_state_refs(),
         }
     }
 
@@ -202,8 +202,8 @@ where
     fn transitions_on_global_state_change(&self, changed_keys: Option<&VecSet<String>>) -> bool {
         T::expression_type() != Type::Image
             && !self.is_data_driven()
-            && self.get_dependencies().intersects(Dependency::GLOBAL_STATE)
-            && global_state_refs_intersect(self.get_global_state_refs(), changed_keys)
+            && self.dependencies().intersects(Dependency::GLOBAL_STATE)
+            && global_state_refs_intersect(self.global_state_refs(), changed_keys)
     }
 
     fn retain_prior_global_state(&mut self, change: &GlobalStateChange) {

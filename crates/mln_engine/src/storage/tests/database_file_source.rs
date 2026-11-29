@@ -27,7 +27,7 @@ fn volatile_resource() {
         Kind::Unknown,
         "http://example.invalid/test",
         None,
-        LoadingMethod::CacheOnly,
+        LoadingMethod::CACHE,
     )));
     let mut response = Response::new();
     response.data = Some(Arc::new(b"Cached value".to_vec()));
@@ -85,7 +85,7 @@ fn volatile_resource_is_not_stored() {
         Kind::Unknown,
         "http://example.invalid/volatile-not-stored",
         None,
-        LoadingMethod::CacheOnly,
+        LoadingMethod::CACHE,
     );
     resource.storage_policy = StoragePolicy::Volatile;
     let mut response = Response::new();
@@ -119,7 +119,7 @@ fn volatile_resource_is_not_stored() {
 #[test]
 fn can_request() {
     let dbfs = DatabaseFileSource::new(":memory:", None);
-    let cache_only = |url: &str| Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CacheOnly);
+    let cache_only = |url: &str| Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CACHE);
     assert!(dbfs.can_request(&cache_only("http://example.com")));
     assert!(!dbfs.can_request(&cache_only("asset://example.json")));
     assert!(!dbfs.can_request(&cache_only("file://example.json")));
@@ -127,7 +127,7 @@ fn can_request() {
         Kind::Unknown,
         "http://example.com",
         None,
-        LoadingMethod::NetworkOnly
+        LoadingMethod::NETWORK
     )));
 }
 
@@ -172,7 +172,7 @@ fn failed_accessed_flush_waits_for_next_read() {
     let run_loop = TestLoop::new();
     let path = temp_path("maintenance.db");
     let resource =
-        Resource::with_tile_data(Kind::Unknown, "https://example.com/maintenance", None, LoadingMethod::CacheOnly);
+        Resource::with_tile_data(Kind::Unknown, "https://example.com/maintenance", None, LoadingMethod::CACHE);
     let mut response = Response::new();
     response.data = Some(Arc::new(b"cached".to_vec()));
     OfflineDatabase::new(&path).put(&resource, &response);
@@ -231,7 +231,7 @@ fn cache_maintenance() {
     let path = temp_path("cache-maintenance.db");
     let source = DatabaseFileSource::new(&String::from(&path), None);
     let resource =
-        Resource::with_tile_data(Kind::Unknown, "https://example.com/maintained", None, LoadingMethod::CacheOnly);
+        Resource::with_tile_data(Kind::Unknown, "https://example.com/maintained", None, LoadingMethod::CACHE);
     let mut response = Response::new();
     response.data = Some(Arc::new(b"cached".to_vec()));
     let not_found = |res: Response| res.error.expect("error").reason == Reason::NotFound;

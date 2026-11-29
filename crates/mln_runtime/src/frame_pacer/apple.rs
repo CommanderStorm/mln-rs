@@ -79,9 +79,9 @@ pub(crate) mod display_link {
             thread::Builder::new()
                 .name("MLN frame pacer".into())
                 .spawn(move || run(&ready))
-                .map_err(|error| Error::native(format!("the frame pacer could not start its thread: {error}")))?;
+                .map_err(|error| Error::failed(format!("the frame pacer could not start its thread: {error}")))?;
             let thread =
-                readied.recv().map_err(|_| Error::native("the frame pacer's thread could not start its run loop"))?;
+                readied.recv().map_err(|_| Error::failed("the frame pacer's thread could not start its run loop"))?;
             let thread: &'static Self = Box::leak(Box::new(thread));
             *started = Some(thread);
             Ok(thread)
@@ -261,7 +261,7 @@ pub(crate) mod display_link {
         if let Some(view) = view {
             return view.retain();
         }
-        let no_display = || Error::native("the system has no display for the pacer to follow");
+        let no_display = || Error::failed("the system has no display for the pacer to follow");
         let screens = AnyClass::get(c"NSScreen").ok_or_else(no_display)?;
         // SAFETY: `+[NSScreen screens]`, an array of screens, or nil without
         // a window server.
@@ -311,7 +311,7 @@ pub(crate) mod display_link {
         // implements the selector.
         let link: Option<Retained<CADisplayLink>> =
             unsafe { msg_send![&*owner, displayLinkWithTarget: target, selector: sel!(vsync:)] };
-        link.ok_or_else(|| Error::native("the system has no display for the pacer to follow"))
+        link.ok_or_else(|| Error::failed("the system has no display for the pacer to follow"))
     }
 
     /// A new display link, paused and at `limit`, that reports to `vsyncs`.
@@ -341,7 +341,7 @@ pub(crate) mod display_link {
                 return Err(Error::invalid_state("a frame pacer for a view must be made on the main thread"));
             }
             let thread = LinkThread::get()?;
-            let failed = || Error::native("the frame pacer's thread failed to take its display link");
+            let failed = || Error::failed("the frame pacer's thread failed to take its display link");
             let link = if view.is_some() || (cfg!(target_os = "macos") && on_main) {
                 let link = new_link(vsyncs, limit, view)?;
                 let added = link.clone();

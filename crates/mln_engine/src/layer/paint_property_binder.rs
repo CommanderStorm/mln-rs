@@ -210,11 +210,11 @@ impl<T: BinderValue> PaintPropertyBinderKind<T> {
             }
             Self::CompositeFunction { expression, default_value, zoom_range, .. } => {
                 let min = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature_state(zoom_range.min, Some(feature), Some(state)),
+                    &EvaluationContext::with_zoom_feature_state(f64::from(zoom_range.min), Some(feature), Some(state)),
                     default_value.clone(),
                 );
                 let max = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature_state(zoom_range.max, Some(feature), Some(state)),
+                    &EvaluationContext::with_zoom_feature_state(f64::from(zoom_range.max), Some(feature), Some(state)),
                     default_value.clone(),
                 );
                 statistics.add(&min);
@@ -318,7 +318,7 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                 let value = evaluated.attribute_value();
                 // The base attribute only.
                 buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&value[..T::DIMENSIONS]));
-                if let Some(id_str) = feature_id_to_string(&feature.get_id()) {
+                if let Some(id_str) = feature_id_to_string(&feature.id()) {
                     feature_map.entry(id_str).or_default().push(FeatureVertexRange {
                         feature_index: index,
                         start: elements,
@@ -330,13 +330,13 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                 expression, default_value, zoom_range, feature_map, ..
             } => {
                 let min = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom_range.min, Some(feature))
+                    &EvaluationContext::with_zoom_feature(f64::from(zoom_range.min), Some(feature))
                         .with_formatted_section(Some(formatted_section))
                         .with_canonical_tile_id(Some(canonical)),
                     default_value.clone(),
                 );
                 let max = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom_range.max, Some(feature))
+                    &EvaluationContext::with_zoom_feature(f64::from(zoom_range.max), Some(feature))
                         .with_formatted_section(Some(formatted_section))
                         .with_canonical_tile_id(Some(canonical)),
                     default_value.clone(),
@@ -345,7 +345,7 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                 self.statistics.add(&max);
                 let value = zoom_stop_values(&min, &max);
                 buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&value[..2 * T::DIMENSIONS]));
-                if let Some(id_str) = feature_id_to_string(&feature.get_id()) {
+                if let Some(id_str) = feature_id_to_string(&feature.id()) {
                     feature_map.entry(id_str).or_default().push(FeatureVertexRange {
                         feature_index: index,
                         start: elements,
@@ -393,12 +393,11 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
             PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::SourceFunction { .. } => 0.0,
             PaintPropertyBinderKind::CompositeFunction { expression, zoom_range, .. } => {
                 let possibly_rounded_zoom =
-                    if expression.get_use_integer_zoom() { current_zoom.floor() } else { current_zoom };
+                    if expression.use_integer_zoom() { current_zoom.floor() } else { current_zoom };
 
-                mln_style::math::fmaxf(
-                    0.0,
-                    mln_style::math::fminf(1.0, expression.interpolation_factor(*zoom_range, possibly_rounded_zoom)),
-                )
+                let zoom_range = Range::new(f64::from(zoom_range.min), f64::from(zoom_range.max));
+                let t = expression.interpolation_factor(zoom_range, f64::from(possibly_rounded_zoom));
+                mln_style::math::fmaxf(0.0, mln_style::math::fminf(1.0, t))
             }
         }
     }
@@ -626,7 +625,7 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
             PaintPropertyBinderKind::Constant { .. } => false,
             PaintPropertyBinderKind::SourceFunction { expression, .. }
             | PaintPropertyBinderKind::CompositeFunction { expression, .. } => {
-                expression.get_expression().has(Dependency::FEATURE_STATE)
+                expression.expression().has(Dependency::FEATURE_STATE)
             }
         }
     }

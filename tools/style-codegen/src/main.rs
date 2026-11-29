@@ -58,7 +58,6 @@ fn main() -> ExitCode {
     };
     for file in files {
         let path = out.join(&file.path);
-        // writeIfModified
         if std::fs::read_to_string(&path).ok().as_deref() == Some(file.content.as_str()) {
             eprintln!("* Skipping file '{}' because it is up-to-date", path.display());
             continue;

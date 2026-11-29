@@ -665,12 +665,12 @@ impl Drapes {
                 drape_parameters.stencil_clear.clone_from(&groups.stencil_clear);
                 let drawn_pass = drape_parameters.begin_pass(gpu, pass).and_then(|()| {
                     drape_parameters.depth_range_size = groups.depth_range_size();
-                    drape_parameters.pass = RenderPass::Opaque;
+                    drape_parameters.pass = RenderPass::OPAQUE;
                     drape_parameters.current_layer = 0;
                     for layer in layers.iter_mut().rev() {
                         layer.draws.render(gpu, &mut drape_parameters, DrawOrder::TopDown, None);
                     }
-                    drape_parameters.pass = RenderPass::Translucent;
+                    drape_parameters.pass = RenderPass::TRANSLUCENT;
                     drape_parameters.current_layer = (groups.count as u32).wrapping_sub(1);
                     for layer in layers.iter_mut() {
                         layer.draws.render(gpu, &mut drape_parameters, DrawOrder::BottomUp, None);

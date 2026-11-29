@@ -73,8 +73,8 @@ impl TestDownload {
         self.with(|download, _| download.set_state(state));
     }
 
-    fn get_status(&self) -> OfflineRegionStatus {
-        self.with(|download, db| download.get_status(db))
+    fn status(&self) -> OfflineRegionStatus {
+        self.with(|download, db| download.status(db))
     }
 
     fn set_maximum_concurrent_requests(&self, maximum: u32) {
@@ -468,7 +468,7 @@ fn check_completed_and_computed(
     assert_eq!(size, status.completed_resource_size);
 
     download.set_state(OfflineRegionDownloadState::Inactive);
-    let computed_status = download.get_status();
+    let computed_status = download.status();
     assert_eq!(OfflineRegionDownloadState::Inactive, computed_status.download_state);
     assert_eq!(status.required_resource_count, computed_status.required_resource_count);
     assert_eq!(status.required_tile_count, computed_status.required_tile_count);
@@ -615,7 +615,7 @@ fn get_status_no_resources() {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
     let download = test.download(region.id, STYLE_URL, false);
-    let status = download.get_status();
+    let status = download.status();
 
     assert_eq!(OfflineRegionDownloadState::Inactive, status.download_state);
     assert_eq!(0, status.completed_resource_count);
@@ -637,7 +637,7 @@ fn get_status_style_complete() {
     let response = test.response("style.json");
     test.db().put_region_resource(1, &Resource::style(STYLE_URL), &response);
 
-    let status = download.get_status();
+    let status = download.status();
 
     assert_eq!(OfflineRegionDownloadState::Inactive, status.download_state);
     assert_eq!(1, status.completed_resource_count);
@@ -662,7 +662,7 @@ fn get_status_style_and_source_complete() {
     let response = test.response("streets.json");
     test.db().put_region_resource(1, &Resource::source("http://127.0.0.1:3000/streets.json"), &response);
 
-    let status = download.get_status();
+    let status = download.status();
 
     assert_eq!(OfflineRegionDownloadState::Inactive, status.download_state);
     assert_eq!(2, status.completed_resource_count);
@@ -699,7 +699,7 @@ fn get_status_infinite_max_zoom() {
     let response = test.response("streets.json");
     test.db().put_region_resource(1, &Resource::source("http://127.0.0.1:3000/streets.json"), &response);
 
-    let status = download.get_status();
+    let status = download.status();
 
     // One tile at z14 and one at the source's maxzoom, z15.
     assert_eq!(2, status.required_tile_count);
@@ -781,7 +781,7 @@ fn put_tile(test: &OfflineTest, x: i32, y: i32, z: i8) {
             z,
             Scheme::XYZ,
             TileFormat::Mvt,
-            LoadingMethod::All,
+            LoadingMethod::ALL,
         ),
         &response,
     );
@@ -1096,7 +1096,7 @@ fn hours_from_now(hours: i64) -> Timestamp {
 }
 
 fn xyz_tile(url_template: &str, x: i32, y: i32, z: i8) -> Resource {
-    Resource::tile(url_template, 1.0, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::All)
+    Resource::tile(url_template, 1.0, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
 }
 
 fn world_at_zoom(max_zoom: f64) -> OfflineRegionDefinition {
@@ -1144,7 +1144,7 @@ fn download_until_inactive(
     let download = test.add_download(region_id, definition.clone(), Arc::<StubFileSource>::clone(&test.file_source));
     let completed = run_until_inactive(test, &download, errors);
     assert!(completed.complete());
-    let stored = download.get_status();
+    let stored = download.status();
     assert_eq!(completed.completed_resource_count, stored.completed_resource_count);
     assert_eq!(completed.completed_resource_size, stored.completed_resource_size);
     assert_eq!(completed.completed_tile_count, stored.completed_tile_count);
@@ -1319,7 +1319,7 @@ fn tile_json(tile_url: &str) -> String {
 /// The status of the region `region_id` as the database reports it while no
 /// download runs.
 fn stored_status(test: &OfflineTest, region_id: i64) -> OfflineRegionStatus {
-    test.add_download(region_id, world_at_zoom(0.0), Arc::<StubFileSource>::clone(&test.file_source)).get_status()
+    test.add_download(region_id, world_at_zoom(0.0), Arc::<StubFileSource>::clone(&test.file_source)).status()
 }
 
 fn collect_errors() -> Rc<RefCell<Vec<ResourceError>>> {
@@ -1354,7 +1354,7 @@ fn refresh_keeps_tiles_that_only_an_earlier_style_listed() {
     assert_eq!(stored_size(format!("tile {v2}").as_bytes()), active.completed_tile_size);
 
     // Once it stops, the status counts the earlier tile as well.
-    let stored = download.get_status();
+    let stored = download.status();
     assert!(stored.complete());
     assert_eq!(2, stored.required_resource_count);
     assert_eq!(1, stored.required_tile_count);
@@ -1569,7 +1569,7 @@ fn pausing_from_an_error_stops_the_refresh() {
     // Resumed with a valid style, the refresh counts each resource once.
     *refreshed.style.lock() = with_data(TILE_JSON_SOURCE_STYLE);
     let completed = run_until_inactive(test, &download, None);
-    let stored = download.get_status();
+    let stored = download.status();
     assert_eq!(3, completed.completed_resource_count);
     assert_eq!(1, completed.completed_tile_count);
     assert_eq!(completed.completed_resource_count, stored.completed_resource_count);

@@ -548,7 +548,7 @@ mod tests {
         let (provider, calls) = recorded(&pool, false);
         let (got, subscriber) = tile();
         provider.fetch_tile(root(), 0, subscriber);
-        provider.set_tile_error(root().canonical, Error::native("failed"));
+        provider.set_tile_error(root().canonical, Error::failed("failed"));
         provider.invalidate_tile(root().canonical);
         pool.run_all();
         assert_eq!(*got.lock(), [Got::Error("failed".to_owned()), Got::Invalidated]);
@@ -567,7 +567,7 @@ mod tests {
         let pool = Pool::local();
         let (provider, calls) = recorded(&pool, false);
         provider.fetch_tile(root(), 0, tile().1);
-        provider.set_tile_error(root().canonical, Error::native("failed"));
+        provider.set_tile_error(root().canonical, Error::failed("failed"));
         provider.fetch_tile(root(), 0, tile().1);
         pool.run_all();
         assert_eq!(*calls.lock(), [fetch(root()), fetch(root())]);

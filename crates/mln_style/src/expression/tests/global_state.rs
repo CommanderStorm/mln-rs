@@ -7,7 +7,7 @@ use crate::expression::{
     Dependency, EvaluationContext, Expr, Functions, GlobalStateMap, collect_global_state_refs,
     global_state_refs_intersect,
 };
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 fn parse_expression(json: &str, expected: Option<Type>) -> Option<Expr> {
     let document: serde_json::Value = serde_json::from_str(json).unwrap();
@@ -18,7 +18,7 @@ fn parse_expression(json: &str, expected: Option<Type>) -> Option<Expr> {
     ctx.parse_expression(&Convertible::from(&document), None)
 }
 
-fn state(entries: &[(&str, MbglValue)]) -> GlobalStateMap {
+fn state(entries: &[(&str, FeatureValue)]) -> GlobalStateMap {
     entries.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()
 }
 
@@ -27,8 +27,8 @@ fn state(entries: &[(&str, MbglValue)]) -> GlobalStateMap {
 fn parse() {
     let expr = parse_expression(r#"["global-state", "showLabels"]"#, None).unwrap();
     assert!(expr.as_compound().is_some());
-    assert_eq!("global-state", expr.get_operator());
-    assert_eq!(expr.get_type(), Type::Value);
+    assert_eq!("global-state", expr.operator());
+    assert_eq!(expr.type_(), Type::Value);
     assert!(expr.has(Dependency::GLOBAL_STATE));
 }
 
@@ -63,7 +63,7 @@ fn is_not_constant() {
 fn evaluate() {
     let expr = parse_expression(r#"["global-state", "size"]"#, None).unwrap();
 
-    let s = state(&[("size", MbglValue::Double(12.0))]);
+    let s = state(&[("size", FeatureValue::Double(12.0))]);
 
     let context = EvaluationContext::default().with_global_state(Some(&s));
     assert_eq!(Value::Number(12.0), expr.evaluate(&context).unwrap());
@@ -83,7 +83,7 @@ fn evaluate_array() {
 
     let s = state(&[(
         "categories",
-        MbglValue::Array(vec![MbglValue::String("restaurant".into()), MbglValue::String("hotel".into())]),
+        FeatureValue::Array(vec![FeatureValue::String("restaurant".into()), FeatureValue::String("hotel".into())]),
     )]);
 
     let context = EvaluationContext::default().with_global_state(Some(&s));
@@ -102,8 +102,8 @@ fn evaluate_in_composition() {
             .unwrap();
     assert!(expr.has(Dependency::GLOBAL_STATE));
 
-    let enabled = state(&[("enabled", MbglValue::Bool(true))]);
-    let disabled = state(&[("enabled", MbglValue::Bool(false))]);
+    let enabled = state(&[("enabled", FeatureValue::Bool(true))]);
+    let disabled = state(&[("enabled", FeatureValue::Bool(false))]);
 
     let context = EvaluationContext::default().with_global_state(Some(&enabled));
     assert_eq!(Value::Number(10.0), expr.evaluate(&context).unwrap());
@@ -158,8 +158,8 @@ fn global_state_refs_intersect_() {
 #[test]
 fn serialize() {
     let expr = parse_expression(r#"["global-state", "showLabels"]"#, None).unwrap();
-    let MbglValue::Array(array) = expr.serialize() else { panic!("array expected") };
+    let FeatureValue::Array(array) = expr.serialize() else { panic!("array expected") };
     assert_eq!(2, array.len());
-    assert_eq!(MbglValue::String("global-state".into()), array[0]);
-    assert_eq!(MbglValue::String("showLabels".into()), array[1]);
+    assert_eq!(FeatureValue::String("global-state".into()), array[0]);
+    assert_eq!(FeatureValue::String("showLabels".into()), array[1]);
 }

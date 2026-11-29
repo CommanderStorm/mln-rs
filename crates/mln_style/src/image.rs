@@ -1,8 +1,6 @@
 //! A style's images: an icon or pattern with its pixels, pixel ratio,
 //! stretch areas and content box, from a sprite or added by the app.
 
-use std::sync::Arc;
-
 use crate::bitmap::PremultipliedImage;
 use crate::error::Error;
 use crate::size::Size;
@@ -25,8 +23,9 @@ pub struct ImageContent {
     pub bottom: f32,
 }
 
+/// An image in a style, by the ID that layers name it with.
 #[derive(Clone, Debug, mln_wire::Wire)]
-pub struct Impl {
+pub struct StyleImage {
     pub id: String,
     pub image: PremultipliedImage,
     /// Pixel ratio of the sprite image.
@@ -48,13 +47,6 @@ pub struct Impl {
     /// Whether the image stays in its style once no layer uses it, whatever
     /// the map's policy for unused images says.
     pub keep_unused: bool,
-}
-
-impl PartialEq for Impl {
-    /// Image impls compare by id, as in C++.
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
 }
 
 fn validate_stretch(stretches: &ImageStretches, size: f32) -> bool {
@@ -94,7 +86,7 @@ fn validate_content(content: &ImageContent, size: Size) -> bool {
     true
 }
 
-impl Impl {
+impl StyleImage {
     /// Creates an image. Fails with
     /// [`ErrorKind::InvalidArgument`](crate::error::ErrorKind) for an empty image,
     /// a pixel ratio that isn't positive, or stretches or a content area
@@ -122,7 +114,7 @@ impl Impl {
         } else if content.as_ref().is_some_and(|content| !validate_content(content, image.size)) {
             return Err(Error::invalid_argument("content area is invalid"));
         }
-        Ok(Impl {
+        Ok(StyleImage {
             id,
             image,
             pixel_ratio,
@@ -134,64 +126,5 @@ impl Impl {
             text_fit_height,
             keep_unused: false,
         })
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Image {
-    pub base_impl: Arc<Impl>,
-}
-
-impl Image {
-    #[expect(clippy::too_many_arguments, reason = "each argument is a field of the image")]
-    pub fn new(
-        id: String,
-        image: PremultipliedImage,
-        pixel_ratio: f32,
-        sdf: bool,
-        stretch_x: ImageStretches,
-        stretch_y: ImageStretches,
-        content: Option<ImageContent>,
-        text_fit_width: Option<TextFit>,
-        text_fit_height: Option<TextFit>,
-    ) -> Result<Self, Error> {
-        Ok(Image {
-            base_impl: Arc::new(Impl::new(
-                id,
-                image,
-                pixel_ratio,
-                sdf,
-                stretch_x,
-                stretch_y,
-                content,
-                text_fit_width,
-                text_fit_height,
-            )?),
-        })
-    }
-
-    #[must_use]
-    pub fn get_image(&self) -> &PremultipliedImage {
-        &self.base_impl.image
-    }
-
-    #[must_use]
-    pub fn get_pixel_ratio(&self) -> f32 {
-        self.base_impl.pixel_ratio
-    }
-
-    #[must_use]
-    pub fn get_stretch_x(&self) -> &ImageStretches {
-        &self.base_impl.stretch_x
-    }
-
-    #[must_use]
-    pub fn get_stretch_y(&self) -> &ImageStretches {
-        &self.base_impl.stretch_y
-    }
-
-    #[must_use]
-    pub fn get_content(&self) -> &Option<ImageContent> {
-        &self.base_impl.content
     }
 }

@@ -46,19 +46,19 @@ fn geojson_source_synchronous_update_override_replaces_the_option() {
     let synchronous = |source: &Source| {
         SourceData::<GeoJsonSourceType>::recover(source).expect("a GeoJSON source").options.synchronous_update
     };
-    let synchronous_in = |style: &Style, id: &str| synchronous(style.get_source(id).unwrap());
+    let synchronous_in = |style: &Style, id: &str| synchronous(style.source(id).unwrap());
     assert!(synchronous_in(&style, "source"));
 
-    let published = style.get_source("source").unwrap().clone();
+    let published = style.source("source").unwrap().clone();
     style.apply(GeoJsonSourceType::set_synchronous("source", false)).unwrap();
     assert!(!synchronous_in(&style, "source"));
     // The version the renderer may hold keeps its mode.
     assert!(synchronous(&published));
 
     // Setting the mode the source has changes nothing.
-    let before = style.get_source("source").unwrap().clone();
+    let before = style.source("source").unwrap().clone();
     style.apply(GeoJsonSourceType::set_synchronous("source", false)).unwrap();
-    assert!(Source::ptr_eq(&before, style.get_source("source").unwrap()));
+    assert!(Source::ptr_eq(&before, style.source("source").unwrap()));
 
     style.apply(GeoJsonSourceType::set_synchronous("source", true)).unwrap();
     assert!(synchronous_in(&style, "source"));
@@ -82,7 +82,7 @@ fn a_description_gives_the_source_it() {
         description: Some(Arc::new(7_u32)),
     };
     style.apply(edit).unwrap();
-    let data = SourceData::<TilesetSourceType<VectorKind>>::recover(style.get_source("source").unwrap()).unwrap();
+    let data = SourceData::<TilesetSourceType<VectorKind>>::recover(style.source("source").unwrap()).unwrap();
     assert_eq!(Some(&7), data.description::<u32>());
     assert_eq!(None, data.description::<Tileset>(), "a description of another type");
 }

@@ -1,7 +1,6 @@
-// C++ undefined behaviour kept out of the port: `static_cast<int32_t>` of a
-// double outside the int32 range (or NaN) saturates here (`as i32`); unsigned
-// `uint32_t` arithmetic on `tileY` wraps (`wrapping_*`); shifts by the zoom
-// mask the count like x86 does (`wrapping_shl`), as in `tile::tile_id`.
+// Tile coordinates outside the `i32` range (or NaN) saturate (`as i32`), row
+// arithmetic on `tile_y` wraps, and shifts by the zoom wrap their count
+// (`wrapping_shl`), as in `tile::tile_id`.
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -23,10 +22,6 @@ pub(crate) type BoundsMap = VecMap<u32, Bounds>;
 
 /// A chain of points from a local minimum to a local maximum. `winding`
 /// indicates the direction of the original geometry.
-///
-/// The C++ struct declares a copy constructor and a move assignment
-/// operator that both copy/move all three fields; `Clone` and Rust moves are
-/// the same thing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Bound {
     pub(crate) points: Vec<Point<f64>>,
@@ -95,7 +90,6 @@ fn start_list_on_local_minimum(points: &mut PointList) {
     if points.last() == points.first() {
         points.pop();
     }
-    // `std::rotate(points.begin(), pt, points.end())`
     points.rotate_left(pt);
     points.push(points[0]);
 }
@@ -162,9 +156,8 @@ fn create_bound_towards_minimum(points: &PointList, pt: &mut usize) -> Bound {
     bnd
 }
 
-/// The tile row of a bound's first point: `static_cast<uint32_t>(std::floor(
-/// clamp(y, 0.0, static_cast<double>(maxTile))))`. The clamp is
-/// `util::clamp` (fmin/fmax), so it never yields NaN.
+/// The tile row of a bound's first point at `y`, clamped to `0..=max_tile`.
+/// A NaN `y` gives row 0.
 fn start_row(y: f64, max_tile: f64) -> u32 {
     clamp_f64(y, 0.0, max_tile).floor() as u32
 }
@@ -215,11 +208,10 @@ fn update_span(xp: &mut TileSpan, x: f64) {
 fn scan_row(y: u32, active_bounds: &mut Bounds) -> Vec<TileSpan> {
     let mut tile_range: Vec<TileSpan> = Vec::with_capacity(active_bounds.len());
 
-    // `y + 1` is uint32_t arithmetic, converted to double where it meets one.
+    // The bottom of the row.
     let y1 = y.wrapping_add(1);
     for b in active_bounds.iter_mut() {
-        // Quirk kept: xmax starts at 0, not INT_MIN.
-        let mut xp = TileSpan { xmin: i32::MAX, xmax: 0, winding: b.winding };
+        let mut xp = TileSpan { xmin: i32::MAX, xmax: i32::MIN, winding: b.winding };
         let mut x;
         let num_edges = b.points.len() - 1;
         while b.current_point < num_edges {
@@ -261,7 +253,7 @@ struct BuildBoundsMap<P> {
 }
 
 impl<E, P: Fn(Point<f64>) -> Result<Point<f64>, E>> BuildBoundsMap<P> {
-    /// `1 << zoom` (an int shift).
+    /// The world's width in tiles.
     fn max_tile(&self) -> i32 {
         1i32.wrapping_shl(self.zoom as u32)
     }
@@ -282,8 +274,7 @@ impl<E, P: Fn(Point<f64>) -> Result<Point<f64>, E>> BuildBoundsMap<P> {
         Ok(())
     }
 
-    /// The body of `operator()(const Point<double>&)`, which
-    /// `operator()(const MultiPoint<double>&)` repeats per point.
+    /// Adds `p` as a bound of one zero-length edge.
     fn point(&self, p: Coord<f64>, et: &mut BoundsMap) -> Result<(), E> {
         let mut bnd = Bound::default();
         let point = (self.project)(Point::from(p))?;
@@ -333,7 +324,7 @@ type TileSpans = VecDeque<(i32, i32)>;
 /// for tile cover on arbitrary shapes. A `BoundsMap` is generated from the
 /// input geometry where each tuple indicates the set of Bounds that start at a
 /// y tile coordinate. Each bound represents a chain of edges from a local
-/// y-minima to a local y-maxima. For each row, the activeBounds list
+/// y-minima to a local y-maxima. For each row, the `active_bounds` list
 /// aggregates all bounds that enter into or begin in that row. This running
 /// list of bounds is scanned, capturing the x-coordinates spanned by edges in
 /// a bound until the bound exits the row (or ends). The result is a set of
@@ -341,35 +332,34 @@ type TileSpans = VecDeque<(i32, i32)>;
 /// simplest case a span represents the x-coordinates at which a single edge
 /// intersects the top and bottom of a tile row. Interior tiles of a polygon
 /// are captured by merging spans using the non-zero rule. The result of a scan
-/// using `nextRow()` is a list of spans (tileXSpans) of x-coordinates that
+/// using `next_row` is a list of spans (`tile_x_spans`) of x-coordinates that
 /// includes edges and interiors of polygons. `next()` returns a tileID for each
-/// x-coordinate from (first, second] in each span in tileXSpans.
-pub(crate) struct Impl {
+/// x-coordinate in `first..second` of each span in `tile_x_spans`.
+pub(crate) struct ScanCover {
     zoom: i32,
     is_closed: bool,
 
     /// The bounds map's entries not yet moved into `active_bounds`, in key
     /// order.
     current_bounds: Peekable<mln_style::collections::IntoIter<u32, Bounds>>,
-    /// List of bounds that begin at or before `tileY`
+    /// List of bounds that begin at or before `tile_y`
     active_bounds: Bounds,
 
     tile_x_spans: TileSpans,
-    // Uninitialized in C++ when the bounds map is empty (and then never read).
     tile_y: u32,
     tile_x: i32,
 }
 
-impl Impl {
+impl ScanCover {
     /// The cover at zoom `z` of `geom` in tile coordinates.
-    pub(crate) fn new(z: i32, geom: &Geometry<f64>) -> Impl {
+    pub(crate) fn new(z: i32, geom: &Geometry<f64>) -> ScanCover {
         let Ok(this) = Self::build(z, geom, Ok::<_, Infallible>);
         this
     }
 
     /// The cover at zoom `z` of `geom` in longitudes and latitudes, or an
     /// error for a point that isn't a valid `LatLng`.
-    pub(crate) fn new_projected(z: i32, geom: &Geometry<f64>) -> Result<Impl, Error> {
+    pub(crate) fn new_projected(z: i32, geom: &Geometry<f64>) -> Result<ScanCover, Error> {
         Self::build(z, geom, |p: Point<f64>| Ok(Projection::project_zoom(&LatLng::new(p.y, p.x)?, z)))
     }
 
@@ -377,12 +367,12 @@ impl Impl {
         z: i32,
         geom: &Geometry<f64>,
         project: impl Fn(Point<f64>) -> Result<Point<f64>, E>,
-    ) -> Result<Impl, E> {
+    ) -> Result<ScanCover, E> {
         let is_closed = to_feature_type(Some(geom)) == FeatureType::Polygon;
 
         let bounds_map = BuildBoundsMap { zoom: z, project }.apply(geom)?;
         let empty = bounds_map.is_empty();
-        let mut this = Impl {
+        let mut this = ScanCover {
             zoom: z,
             is_closed,
             current_bounds: bounds_map.into_iter().peekable(),
@@ -404,14 +394,14 @@ impl Impl {
         Ok(this)
     }
 
-    /// Aggregate all Bounds that start in or enter into the next tileY row.
-    /// Multi-geoms may have discontinuity in the `BoundMap`, so skip forward to
-    /// the next tileY row when the current/next row has no more bounds in it.
-    /// Use `scan_row` to generate the tileX spans. Merge spans to avoid
-    /// duplicate tiles in `TileCoverImpl::next()`. For closed geometry, use the
+    /// Aggregate all Bounds that start in or enter into the next `tile_y` row.
+    /// Multi-geoms may have discontinuity in the `BoundsMap`, so skip forward to
+    /// the next `tile_y` row when the current/next row has no more bounds in it.
+    /// Use `scan_row` to generate the x spans. Merge spans to avoid
+    /// duplicate tiles in `ScanCover::next()`. For closed geometry, use the
     /// non-zero rule to expand (fill) tiles between pairs of spans.
     fn next_row(&mut self) {
-        // Update activeBounds for next row
+        // Update `active_bounds` for the next row
         if let Some(&(first, _)) = self.current_bounds.peek()
             && self.active_bounds.is_empty()
             && first > self.tile_y
@@ -423,7 +413,7 @@ impl Impl {
         if let Some((_, bounds)) = self.current_bounds.next_if(|&(first, _)| first == tile_y) {
             self.active_bounds.extend(bounds);
         }
-        // Scan the active bounds and update currentRange with x_min, x_max pairs
+        // Scan the active bounds and update `tile_x_spans` with x_min, x_max pairs
         let xps = scan_row(self.tile_y, &mut self.active_bounds);
         if xps.is_empty() {
             return;
@@ -438,8 +428,7 @@ impl Impl {
                 x_min = xp.xmin;
             }
             nz_rule += if xp.winding { 1 } else { -1 };
-            // Quirk kept: `std::max(x_min, xp.xmax)`, not `std::max(x_max, xp.xmax)`.
-            x_max = std::cmp::max(x_min, xp.xmax);
+            x_max = std::cmp::max(x_max, xp.xmax);
         }
         self.tile_x_spans.push_back((x_min, x_max));
     }
@@ -453,7 +442,7 @@ impl Impl {
     }
 }
 
-impl Iterator for Impl {
+impl Iterator for ScanCover {
     type Item = UnwrappedTileID;
 
     fn next(&mut self) -> Option<UnwrappedTileID> {
@@ -474,7 +463,36 @@ impl Iterator for Impl {
                 self.tile_x = first;
             }
         }
-        // `UnwrappedTileID(zoom, x, y)`: the int32_t zoom narrows to uint8_t.
+        // `zoom` came from a `u8`.
         Some(UnwrappedTileID::new(self.zoom as u8, i64::from(x), i64::from(y)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use geo_types::{Geometry, LineString, MultiLineString};
+
+    use super::ScanCover;
+
+    /// The `(x, y)` tiles at zoom 4 that cover `geom`, with `x` unwrapped.
+    fn cover(geom: &Geometry<f64>) -> Vec<(i64, u32)> {
+        ScanCover::new(4, geom)
+            .map(|id| (i64::from(id.canonical.x) + i64::from(id.wrap) * 16, id.canonical.y))
+            .collect()
+    }
+
+    #[test]
+    fn a_span_inside_another_keeps_the_outer_end() {
+        let lines = Geometry::MultiLineString(MultiLineString(vec![
+            LineString::from(vec![(0.5, 0.5), (9.5, 0.5)]),
+            LineString::from(vec![(2.5, 0.5), (3.5, 0.5)]),
+        ]));
+        assert_eq!(cover(&lines), (0..10).map(|x| (x, 0)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_span_west_of_the_world_ends_at_its_last_tile() {
+        let line = Geometry::LineString(LineString::from(vec![(-5.5, 0.5), (-3.5, 0.5)]));
+        assert_eq!(cover(&line), vec![(-6, 0), (-5, 0), (-4, 0)]);
     }
 }

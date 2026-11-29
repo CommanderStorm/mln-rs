@@ -1,17 +1,19 @@
 # mln-rs
 
-mln-rs started as a port of MapLibre Native, which stays a useful reference for
-how maps should look and behave, but isn't a spec. Prefer idiomatic Rust and
-good behavior over matching the C++ core's behavior, error messages or quirks.
+mln-rs is a MapLibre map renderer written in Rust. MapLibre GL JS and MapLibre
+Native are useful references for how maps should look and behave, but neither is
+a spec. Prefer idiomatic Rust and good behavior over matching another renderer's
+behavior, error messages or quirks, and justify code in mln-rs's own terms
+rather than by what another renderer does.
 
 The MapLibre Style Spec and render tests' expected images are the bar for
-correctness, not the C++ or GL JS code.
+correctness, not another renderer's code.
 
 ## Project map
 
 - `src/`: the `mln-rs` facade crate.
 - `crates/`: the libraries, for native and the browser.
-- `vendor/`: ports of MapLibre Native's third-party dependencies.
+- `vendor/`: libraries mln-rs keeps from third-party code.
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 

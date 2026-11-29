@@ -23,8 +23,8 @@ impl Padding {
         Padding::new(value, value, value, value)
     }
 
-    /// Padding values are in CSS order: top, right, bottom, left. C++ throws
-    /// `std::invalid_argument` for other lengths.
+    /// Padding values are in CSS order: top, right, bottom, left; 1 to 4 of
+    /// them, as in CSS.
     pub fn from_values(values: &[f32]) -> Result<Self, String> {
         match values.len() {
             1 => Ok(Padding::uniform(values[0])),
@@ -35,7 +35,7 @@ impl Padding {
         }
     }
 
-    /// `explicit operator bool`.
+    /// Whether any side is nonzero.
     #[must_use]
     pub fn is_nonzero(&self) -> bool {
         self.top != 0.0 || self.right != 0.0 || self.bottom != 0.0 || self.left != 0.0
@@ -54,7 +54,7 @@ impl Padding {
     }
 }
 
-/// `operator*(const Padding&, float scale)`.
+/// Scales each side.
 impl std::ops::Mul<f32> for Padding {
     type Output = Padding;
     fn mul(self, scale: f32) -> Padding {

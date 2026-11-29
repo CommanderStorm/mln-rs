@@ -93,7 +93,7 @@ fn is_number(value: &Json<'_>) -> bool {
     value.is_number()
 }
 
-fn get_double(value: &Json<'_>) -> f64 {
+fn number_or_zero(value: &Json<'_>) -> f64 {
     value.as_f64().unwrap_or(0.0)
 }
 
@@ -101,7 +101,7 @@ impl Parser {
     pub fn parse(&mut self, json: &str) -> StyleParseResult {
         let document: Json<'_> = match serde_json::from_str(json) {
             Ok(document) => document,
-            Err(error) => return Err(crate::error::Error::invalid_argument(format_json_parse_error(&error))),
+            Err(error) => return Err(crate::error::Error::invalid_argument(error.to_string())),
         };
 
         let Some(object) = document.as_object() else {
@@ -109,9 +109,9 @@ impl Parser {
         };
 
         if let Some(version_value) = member(object, "version") {
-            // rapidjson GetInt() on a number.
+            // A number's integer part; anything else is no version.
             let version = if is_number(version_value) {
-                version_value.as_i64().unwrap_or_else(|| get_double(version_value) as i64)
+                version_value.as_i64().unwrap_or_else(|| number_or_zero(version_value) as i64)
             } else {
                 0
             };
@@ -142,31 +142,31 @@ impl Parser {
         if let Some(value) = member(object, "centerAltitude")
             && is_number(value)
         {
-            self.center_altitude = get_double(value);
+            self.center_altitude = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "zoom")
             && is_number(value)
         {
-            self.zoom = get_double(value);
+            self.zoom = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "bearing")
             && is_number(value)
         {
-            self.bearing = get_double(value);
+            self.bearing = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "pitch")
             && is_number(value)
         {
-            self.pitch = get_double(value);
+            self.pitch = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "roll")
             && is_number(value)
         {
-            self.roll = get_double(value);
+            self.roll = number_or_zero(value);
         }
 
         if let Some(value) = member(object, "transition") {
@@ -485,12 +485,6 @@ fn parse_layer(
     }
 }
 
-/// The message of a JSON syntax error: `serde_json`'s, instead of rapidjson's
-/// (see the file comment).
-fn format_json_parse_error(error: &serde_json::Error) -> String {
-    error.to_string()
-}
-
 /// Parses a font file of a font face: an object with a `url`, and with an
 /// optional `unicode-range` that limits the code points the font draws. Adds a
 /// warning for each range it can't read, and skips the range.
@@ -511,7 +505,8 @@ fn parse_font_file(face_name: &str, font_file: &JsonObject<'_>, warnings: &mut V
                 if range_string.len() <= 2 {
                     continue;
                 }
-                // `substr` works on bytes: a multibyte character may be cut.
+                // Skips the `U+` prefix's bytes; the range is ASCII if it's
+                // valid.
                 let range_string = &range_string.as_bytes()[2..];
                 let Some(pos) = range_string.iter().position(|&b| b == b'-') else {
                     continue;
@@ -520,11 +515,10 @@ fn parse_font_file(face_name: &str, font_file: &JsonObject<'_>, warnings: &mut V
                 if start.is_empty() || end.is_empty() {
                     continue;
                 }
-                // `util::parse<int>(s, 16)`: std::from_chars, the whole
-                // string must be consumed.
-                let parse = |s: &[u8]| std::str::from_utf8(s).ok().and_then(|s| i32::from_str_radix(s, 16).ok());
+                // Each end is a whole hex number.
+                let parse = |s: &[u8]| std::str::from_utf8(s).ok().and_then(|s| u32::from_str_radix(s, 16).ok());
                 match (parse(start), parse(end)) {
-                    (Some(start), Some(end)) => font_face.ranges.push((start as u32, end as u32)),
+                    (Some(start), Some(end)) => font_face.ranges.push((start, end)),
                     _ => warnings
                         .push(format!("Invalid unicode-range in font-face: {}", String::from_utf8_lossy(range_string))),
                 }
@@ -540,8 +534,8 @@ fn parse_font_file(face_name: &str, font_file: &JsonObject<'_>, warnings: &mut V
 /// [`ErrorKind::InvalidArgument`](crate::error::ErrorKind) if `json` isn't such an
 /// array.
 pub fn parse_fallback_font_faces(json: &str) -> Result<FontFaces, crate::error::Error> {
-    let document: Json<'_> = serde_json::from_str(json)
-        .map_err(|error| crate::error::Error::invalid_argument(format_json_parse_error(&error)))?;
+    let document: Json<'_> =
+        serde_json::from_str(json).map_err(|error| crate::error::Error::invalid_argument(error.to_string()))?;
     let Some(files) = document.as_array() else {
         return Err(crate::error::Error::invalid_argument("fallback font faces must be an array"));
     };

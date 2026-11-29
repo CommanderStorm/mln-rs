@@ -29,14 +29,14 @@ fn projection() {
 
     {
         let projection = parse_projection("{}", &mut error).expect("projection");
-        assert!(projection.get_type().is_undefined());
+        assert!(projection.type_().is_undefined());
         assert_eq!(definition("mercator"), projection.evaluate(3.0));
     }
 
     {
         let projection = parse_projection(r#"{"type":"globe"}"#, &mut error).expect("projection");
-        assert!(projection.get_type().is_constant());
-        assert_eq!(definition("globe"), *projection.get_type().as_constant().unwrap());
+        assert!(projection.type_().is_constant());
+        assert_eq!(definition("globe"), *projection.type_().as_constant().unwrap());
         // The preset is the vertical perspective until zoom 11, Mercator from
         // zoom 12, and blends in between.
         assert_eq!(definition("vertical-perspective"), projection.evaluate(3.0));
@@ -49,8 +49,8 @@ fn projection() {
     {
         let projection =
             parse_projection(r#"{"type":["vertical-perspective","mercator",0.25]}"#, &mut error).expect("projection");
-        assert!(projection.get_type().is_constant());
-        assert_eq!(between("vertical-perspective", "mercator", 0.25), *projection.get_type().as_constant().unwrap());
+        assert!(projection.type_().is_constant());
+        assert_eq!(between("vertical-perspective", "mercator", 0.25), *projection.type_().as_constant().unwrap());
     }
 
     {
@@ -59,7 +59,7 @@ fn projection() {
             &mut error,
         )
         .expect("projection");
-        assert!(projection.get_type().is_expression());
+        assert!(projection.type_().is_expression());
         assert_eq!(definition("vertical-perspective"), projection.evaluate(9.0));
         assert_eq!(definition("vertical-perspective"), projection.evaluate(10.0));
         assert_eq!(between("vertical-perspective", "mercator", 0.5), projection.evaluate(11.0));
@@ -78,7 +78,7 @@ fn projection() {
             &mut error,
         )
         .expect("projection");
-        assert!(projection.get_type().is_expression());
+        assert!(projection.type_().is_expression());
         assert_ulps_eq!(0.25, projection.evaluate(0.0).transition_state());
         assert_ulps_eq!(0.25, projection.evaluate(2.5).transition_state());
         assert_ulps_eq!(0.25, projection.evaluate(5.0).transition_state());
@@ -119,12 +119,12 @@ fn projection() {
         assert!(
             projection.set_property("type", &Convertible::from(&type_value), &Functions::with_builtins()).is_none()
         );
-        assert_eq!(definition("globe"), *projection.get_type().as_constant().unwrap());
+        assert_eq!(definition("globe"), *projection.type_().as_constant().unwrap());
         assert!(
             projection.set_property("bogus", &Convertible::from(&type_value), &Functions::with_builtins()).is_some()
         );
-        assert_eq!(Kind::Constant, projection.get_property("type").get_kind());
-        assert_eq!(Value::String("globe".to_owned()), *projection.get_property("type").get_value());
+        assert_eq!(Kind::Constant, projection.property("type").kind());
+        assert_eq!(Value::String("globe".to_owned()), *projection.property("type").value());
     }
 
     {
@@ -145,7 +145,7 @@ fn projection_subdivision_granularity() {
     let mut granularity = |src: &str| {
         let json = parse_json(src);
         let projection = convert_projection(&Convertible::from(&json), &Functions::with_builtins(), &mut error);
-        projection.unwrap_or_else(|| panic!("{}", error.message)).get_subdivision_granularity()
+        projection.unwrap_or_else(|| panic!("{}", error.message)).subdivision_granularity()
     };
     // Only a style that never renders a globe keeps the flat, unsubdivided geometry.
     assert_eq!(SubdivisionGranularitySetting::none(), granularity("{}"));

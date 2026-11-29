@@ -31,10 +31,10 @@ pub(crate) struct WindowSurface {
 impl WindowSurface {
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a
     /// window of a kind Vulkan has no surface for, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) for a window without
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) for a window without
     /// handles.
     pub(crate) fn new(window: Arc<dyn Window>) -> Result<WindowSurface, Error> {
-        let display = window.display_handle().map_err(|e| Error::native(format!("The window has no display: {e}")))?;
+        let display = window.display_handle().map_err(|e| Error::failed(format!("The window has no display: {e}")))?;
         let extensions = vec![ash::khr::surface::NAME, platform_extension(display.as_raw())?];
         Ok(WindowSurface { window, extensions })
     }
@@ -47,8 +47,8 @@ impl SurfaceProvider for WindowSurface {
 
     fn create_surface(&self, entry: &ash::Entry, instance: &ash::Instance) -> Result<vk::SurfaceKHR, Error> {
         let window = &self.window;
-        let display = window.display_handle().map_err(|e| Error::native(format!("The window has no display: {e}")))?;
-        let handle = window.window_handle().map_err(|e| Error::native(format!("The window has no handle: {e}")))?;
+        let display = window.display_handle().map_err(|e| Error::failed(format!("The window has no display: {e}")))?;
+        let handle = window.window_handle().map_err(|e| Error::failed(format!("The window has no handle: {e}")))?;
         // SAFETY: the handles are the live window's and its display's (the
         // contract of `mln_gfx::Window`), and the instance was made with the
         // display's surface extension (`instance_extensions`).
@@ -61,14 +61,14 @@ impl SurfaceProvider for WindowSurface {
                     ash::khr::wayland_surface::Instance::new(entry, instance).create_wayland_surface(&create_info, None)
                 }
                 (RawDisplayHandle::Xlib(display), RawWindowHandle::Xlib(window)) => {
-                    let display = display.display.ok_or_else(|| Error::native("The window has no Xlib display"))?;
+                    let display = display.display.ok_or_else(|| Error::failed("The window has no Xlib display"))?;
                     let create_info =
                         vk::XlibSurfaceCreateInfoKHR::default().dpy(display.as_ptr()).window(window.window);
                     ash::khr::xlib_surface::Instance::new(entry, instance).create_xlib_surface(&create_info, None)
                 }
                 (RawDisplayHandle::Xcb(display), RawWindowHandle::Xcb(window)) => {
                     let connection =
-                        display.connection.ok_or_else(|| Error::native("The window has no XCB connection"))?;
+                        display.connection.ok_or_else(|| Error::failed("The window has no XCB connection"))?;
                     let create_info = vk::XcbSurfaceCreateInfoKHR::default()
                         .connection(connection.as_ptr())
                         .window(window.window.get());
@@ -95,7 +95,7 @@ impl SurfaceProvider for WindowSurface {
                 }
             }
         };
-        surface.map_err(|e| Error::native(format!("Failed to create a surface for the window: {e}")))
+        surface.map_err(|e| Error::failed(format!("Failed to create a surface for the window: {e}")))
     }
 }
 

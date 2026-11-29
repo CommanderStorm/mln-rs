@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use mln_style::bitmap::{AlphaImage, PremultipliedImage};
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 
 use crate::draw::dynamic_texture::{DynamicTextureBinId, QueuedPixels, TextureHandle};
@@ -17,7 +17,7 @@ use crate::text::glyph::{Glyph, GlyphID, GlyphMap, GlyphMetrics, Glyphs};
 
 fn make_glyph(code: char) -> Arc<Glyph> {
     Arc::new(Glyph {
-        id: GlyphID::new(code as u32),
+        id: GlyphID::from_char(code).unwrap(),
         bitmap: AlphaImage::new(Size::new(8, 8)),
         metrics: GlyphMetrics { width: 8, height: 8, ..Default::default() },
     })
@@ -28,13 +28,13 @@ fn glyphs(glyph: &Arc<Glyph>) -> Glyphs {
 }
 
 /// A 16×16 image named `id`.
-fn make_image(id: &str, sdf: bool) -> Arc<ImageImpl> {
+fn make_image(id: &str, sdf: bool) -> Arc<StyleImage> {
     make_sized_image(id, sdf, Size::new(16, 16))
 }
 
-fn make_sized_image(id: &str, sdf: bool, size: Size) -> Arc<ImageImpl> {
+fn make_sized_image(id: &str, sdf: bool, size: Size) -> Arc<StyleImage> {
     Arc::new(
-        ImageImpl::new(
+        StyleImage::new(
             id.to_owned(),
             PremultipliedImage::new(size),
             1.0,
@@ -49,7 +49,7 @@ fn make_sized_image(id: &str, sdf: bool, size: Size) -> Arc<ImageImpl> {
     )
 }
 
-fn image_map(image: &Arc<ImageImpl>) -> ImageMap {
+fn image_map(image: &Arc<StyleImage>) -> ImageMap {
     ImageMap::from([(image.id.clone(), Arc::clone(image))])
 }
 
@@ -78,12 +78,12 @@ impl DynamicTextureAtlasTest {
         self.image_pages.last().unwrap()
     }
 
-    fn upload_pattern(&mut self, image: &Arc<ImageImpl>) -> &ImagePage {
+    fn upload_pattern(&mut self, image: &Arc<StyleImage>) -> &ImagePage {
         self.upload_images(&ImageMap::new(), &image_map(image))
     }
 
     /// Uploads `image` as an icon, keeping its page alive.
-    fn upload_icon(&mut self, image: &Arc<ImageImpl>) -> &ImagePage {
+    fn upload_icon(&mut self, image: &Arc<StyleImage>) -> &ImagePage {
         self.upload_images(&image_map(image), &ImageMap::new())
     }
 }
@@ -200,18 +200,18 @@ fn missing_and_blank_glyphs_take_no_bin() {
     let mut test = DynamicTextureAtlasTest::new();
     let drawn = make_glyph('A');
     let blank = Arc::new(Glyph {
-        id: GlyphID::new(' ' as u32),
+        id: GlyphID::from_char(' ').unwrap(),
         bitmap: AlphaImage::default(),
         metrics: GlyphMetrics { advance: 6, ..Default::default() },
     });
     let mut font = glyphs(&drawn);
     font.insert(blank.id, Some(Arc::clone(&blank)));
-    font.insert(GlyphID::new('B' as u32), None);
+    font.insert(GlyphID::from_char('B').unwrap(), None);
     let page = test.upload_glyphs(&GlyphMap::from([(1, font)]));
 
     assert_eq!(page.lease.texture_handles().len(), 1);
     let positions = &page.positions[&1];
-    assert!(positions[&GlyphID::new('B' as u32)].is_none());
+    assert!(positions[&GlyphID::from_char('B').unwrap()].is_none());
     let blank_position = positions[&blank.id].unwrap();
     assert_eq!((blank_position.rect.w, blank_position.metrics.advance), (0, 6));
     assert_ne!(positions[&drawn.id].unwrap().rect.w, 0);
@@ -275,12 +275,14 @@ fn many_live_icon_revisions_get_their_own_allocations() {
 }
 
 /// A 16×16 image named `id` whose pixel (x, y) is `[x, y, 0, 255]`.
-fn make_gradient_image(id: &str) -> Arc<ImageImpl> {
+fn make_gradient_image(id: &str) -> Arc<StyleImage> {
     let mut image = PremultipliedImage::new(Size::new(16, 16));
     for (i, pixel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         *pixel = [(i % 16) as u8, (i / 16) as u8, 0, 255];
     }
-    Arc::new(ImageImpl::new(id.to_owned(), image, 1.0, false, Vec::new(), Vec::new(), None, None, None).expect("image"))
+    Arc::new(
+        StyleImage::new(id.to_owned(), image, 1.0, false, Vec::new(), Vec::new(), None, None, None).expect("image"),
+    )
 }
 
 // Port-only: a same-size image update copies the new pixels into the bins of

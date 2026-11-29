@@ -115,7 +115,7 @@ fn a_still_image_whose_frame_fails_ends_with_the_error() {
 
     broken.store(true, Ordering::SeqCst);
     let error = result_of(map.request_still_image().unwrap()).expect_err("a still whose frame failed");
-    assert_eq!(ErrorKind::Native, error.kind);
+    assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("Submitting the frame failed"), "{error}");
     let results = session.drain_frame_results().unwrap();
     let still = |result: &FrameResult| result.token.is_none();
@@ -140,7 +140,7 @@ fn a_still_image_whose_frames_always_fail_ends_with_the_error_each_time() {
     broken.store(true, Ordering::SeqCst);
     for attempt in 0..2 {
         let error = result_of(map.request_still_image().unwrap()).expect_err("a still whose frame failed");
-        assert_eq!(ErrorKind::Native, error.kind, "still {attempt}");
+        assert_eq!(ErrorKind::Failed, error.kind, "still {attempt}");
         assert!(error.message.contains("Submitting the frame failed"), "still {attempt}: {error}");
         let results = session.drain_frame_results().unwrap();
         assert!(

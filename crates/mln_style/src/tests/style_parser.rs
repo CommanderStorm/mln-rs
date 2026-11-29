@@ -282,10 +282,10 @@ fn zoom_curve() {
 
     let expr1 =
         interpolate(linear(), literal(Value::Number(0.0)), vec![(0.0, zoom_interp()), (0.0, zoom_interp())]).unwrap();
-    assert!(find_zoom_curve_checked(&expr1).is_null());
+    assert!(find_zoom_curve_checked(&expr1).is_none());
 
     let expr2 = interpolate(linear(), zoom(), vec![(0.0, literal(Value::Number(0.0))), (0.0, zoom_interp())]).unwrap();
-    assert!(find_zoom_curve_checked(&expr2).is_null());
+    assert!(find_zoom_curve_checked(&expr2).is_none());
 }
 
 // Port-only: C++ cuts `unicode-range` strings by bytes (`substr(2)`), also
@@ -401,11 +401,11 @@ fn invalid_properties_are_skipped() {
         )
         .unwrap();
 
-    let ids: Vec<_> = parser.layers.iter().map(super::super::layer::Layer::get_id).collect();
+    let ids: Vec<_> = parser.layers.iter().map(super::super::layer::Layer::id).collect();
     assert_eq!(ids, ["a", "b"]);
     let property = |layer: usize, name: &str| {
-        let property = parser.layers[layer].get_property(name);
-        (property.get_kind(), property.get_value().clone())
+        let property = parser.layers[layer].property(name);
+        (property.kind(), property.value().clone())
     };
     assert_eq!(property(0, "circle-radius"), (Kind::Constant, Value::Double(5.0)));
     assert_eq!(property(0, "circle-sort-key"), (Kind::Constant, Value::Double(1.0)));

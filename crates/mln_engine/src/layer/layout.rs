@@ -73,7 +73,7 @@ impl SourceLayer {
     pub(crate) fn layer(&self) -> Result<TileLayer<'_>, Error> {
         self.data
             .layer(&self.name)?
-            .ok_or_else(|| Error::native(format!("SourceLayer: the tile data has no layer {:?}", self.name)))
+            .ok_or_else(|| Error::failed(format!("SourceLayer: the tile data has no layer {:?}", self.name)))
     }
 }
 
@@ -117,8 +117,8 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
 
     /// The tile's zoom.
     #[must_use]
-    pub fn zoom(&self) -> f32 {
-        f32::from(self.tile().overscaled_z)
+    pub fn zoom(&self) -> f64 {
+        f64::from(self.tile().overscaled_z)
     }
 
     /// How the map renders.

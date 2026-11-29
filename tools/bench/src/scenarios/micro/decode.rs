@@ -67,23 +67,23 @@ fn mlt_dense(bench: &mut Bench) {
 fn decode(bench: &mut Bench, tiles: Tiles, tile: StreetTile) {
     let fixtures = Fixtures::open(bench);
     let bytes = tile_bytes(&fixtures, tiles, tile.id);
-    let zoom = f32::from(tile.id.0);
+    let zoom = f64::from(tile.id.0);
     let style = parse_liberty(&fixtures, 1);
     // Each source layer the style draws at the tile's zoom, with the
     // filters of its layers.
     let mut source_layers: Vec<(String, Vec<Filter>)> = Vec::new();
-    for layer in style.get_layers() {
-        let drawn = !layer.get_source_layer().is_empty()
-            && layer.get_visibility() != VisibilityType::None
-            && zoom >= layer.get_min_zoom().floor()
-            && zoom < layer.get_max_zoom().ceil();
+    for layer in style.layers() {
+        let drawn = !layer.source_layer().is_empty()
+            && layer.visibility() != VisibilityType::None
+            && zoom >= layer.min_zoom().floor()
+            && zoom < layer.max_zoom().ceil();
         if !drawn {
             continue;
         }
-        let filter = layer.get_filter();
-        match source_layers.iter_mut().find(|(name, _)| name == layer.get_source_layer()) {
+        let filter = layer.filter();
+        match source_layers.iter_mut().find(|(name, _)| name == layer.source_layer()) {
             Some((_, filters)) => filters.push(filter),
-            None => source_layers.push((layer.get_source_layer().to_owned(), vec![filter])),
+            None => source_layers.push((layer.source_layer().to_owned(), vec![filter])),
         }
     }
 
@@ -97,7 +97,7 @@ fn decode(bench: &mut Bench, tiles: Tiles, tile: StreetTile) {
 
 /// The features of `data` that any of their source layer's filters selects,
 /// each with its geometry decoded.
-fn select(data: &TileData, source_layers: &[(String, Vec<Filter>)], zoom: f32) -> usize {
+fn select(data: &TileData, source_layers: &[(String, Vec<Filter>)], zoom: f64) -> usize {
     let mut selected = 0;
     for (name, filters) in source_layers {
         let Some(layer) = data.layer(name).expect("a tile that decodes") else { continue };

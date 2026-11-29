@@ -186,7 +186,7 @@ fn every_program_links_and_matches_its_tables_on_desktop_open_gl() {
 
 fn every_program_links_and_matches_its_tables(backend: &mut RendererBackend) {
     let version = glow::HasContext::version(backend.context().gl());
-    println!("GL_RENDERER: {}, GL_VERSION: {}", backend.get_renderer_name(), version.vendor_info);
+    println!("GL_RENDERER: {}, GL_VERSION: {}", backend.renderer_name(), version.vendor_info);
 
     let mut linked = 0;
     for (program, source) in programs() {

@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The paint properties of a raster layer.
-    #[expect(non_snake_case, reason = "named for the C++ `RasterPaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod RasterPaintProperties: paint {
         raster_brightness_max: constant f32 = 1.0_f32,
         raster_brightness_min: constant f32 = 0.0_f32,

@@ -253,7 +253,7 @@ impl RenderLayerBase {
         RenderLayerBase {
             evaluated_properties: properties,
             style,
-            passes: RenderPass::None,
+            passes: RenderPass::NONE,
             evaluation: Evaluation::NONE,
             style_dependencies: Dependency::NONE,
             is_renderable: false,
@@ -299,14 +299,14 @@ impl<T: StyleLayerType> LayerValues<T> {
         let layer_type = self.evaluated.layer_type;
         let mut evaluated = EvaluatedLayer::with_paint(Arc::clone(&self.style), paint, layer_type);
         if crossfades {
-            evaluated.crossfade = parameters.get_crossfade_parameters();
+            evaluated.crossfade = parameters.crossfade_parameters();
         }
         evaluated
     }
 
     /// Makes `evaluated` the layer's values, drawing in `base`'s passes.
     pub(crate) fn set_evaluated(&mut self, base: &mut RenderLayerBase, mut evaluated: EvaluatedLayer<T>) {
-        evaluated.render_passes = base.passes.underlying_type();
+        evaluated.render_passes = base.passes.bits();
         self.evaluated = Arc::new(evaluated);
         base.evaluated_properties = Arc::<EvaluatedLayer<T>>::clone(&self.evaluated);
     }
@@ -339,9 +339,9 @@ impl Evaluation {
     /// The passes a layer of this evaluation draws in.
     fn passes(self) -> RenderPass {
         match self {
-            Evaluation { draws: false, .. } => RenderPass::None,
-            Evaluation { opaque: true, .. } => RenderPass::Opaque | RenderPass::Translucent,
-            Evaluation { opaque: false, .. } => RenderPass::Translucent,
+            Evaluation { draws: false, .. } => RenderPass::NONE,
+            Evaluation { opaque: true, .. } => RenderPass::OPAQUE | RenderPass::TRANSLUCENT,
+            Evaluation { opaque: false, .. } => RenderPass::TRANSLUCENT,
         }
     }
 }
@@ -819,7 +819,7 @@ impl<L: Layer> Hosted<L> {
         tiles: &[FrameTile<'_, L>],
         into: DrawsFor<'_>,
     ) {
-        if self.values.evaluated.render_passes == RenderPass::None.underlying_type() {
+        if self.values.evaluated.render_passes == RenderPass::NONE.bits() {
             match into {
                 DrawsFor::Map(_) => self.draws.begin(),
                 DrawsFor::Drape(draws, _) => draws.begin(),
@@ -1050,14 +1050,15 @@ pub trait RenderLayer {
 
     /// Whether the layer draws in a pass and is visible.
     fn needs_rendering(&self) -> bool {
-        self.base().passes != RenderPass::None && self.base().style.base().visibility != VisibilityType::None
+        self.base().passes != RenderPass::NONE && self.base().style.base().visibility != VisibilityType::None
     }
 
     /// Whether the layer draws at `zoom`. A minimum zoom of 0 is no
     /// minimum: the globe zooms below 0 toward the poles.
-    fn supports_zoom(&self, zoom: f32) -> bool {
+    fn supports_zoom(&self, zoom: f64) -> bool {
         let zoom_or_zero = if zoom < 0.0 { 0.0 } else { zoom };
-        self.base().style.base().min_zoom <= zoom_or_zero && zoom < self.base().style.base().max_zoom
+        let style = self.base().style.base();
+        style.min_zoom <= zoom_or_zero && zoom < style.max_zoom
     }
 
     /// Whether the frame draws the layer.
@@ -1275,7 +1276,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         if base.is_renderable && base.route.is_some() != routed {
             draws.skip(parameters, order);
         } else if base.is_renderable {
-            let lends = draws.lends(LendAt::Pass) && parameters.pass == RenderPass::Translucent;
+            let lends = draws.lends(LendAt::Pass) && parameters.pass == RenderPass::TRANSLUCENT;
             let mut lend_pass = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
                 lend(layer, gpu, parameters, LendAt::Pass);
             };

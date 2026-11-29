@@ -339,11 +339,11 @@ impl WebMap {
         let read = self.map.with_core(|map| {
             let style = map.style();
             let attributions = style
-                .get_sources()
+                .sources()
                 .iter()
                 .filter_map(|source| map.registry().source_attribution(source).filter(|a| !a.is_empty()))
                 .collect::<Vec<_>>();
-            (attributions, style.get_name().to_owned())
+            (attributions, style.name().to_owned())
         });
         let reports = Arc::clone(&self.reports);
         match read {
@@ -751,13 +751,13 @@ fn add_terrain(map: &mut mln_engine::map::Map, terrain: &Terrain) -> Result<(), 
                 r#"{{"id":"terrain-hillshade","type":"hillshade","source":"{TERRAIN_SOURCE}","paint":{}}}"#,
                 hillshade.paint
             );
-            let before = hillshade.before.as_deref().filter(|id| style.get_layer(id).is_some());
+            let before = hillshade.before.as_deref().filter(|id| style.layer(id).is_some());
             style.add_layer_json(&layer, before)?;
         }
         let root = format!(r#"{{"source":"{TERRAIN_SOURCE}","exaggeration":{}}}"#, terrain.exaggeration);
         style.set_root_property_json("terrain", &root)?;
         match &terrain.sky {
-            Some(sky) if style.get_sky().is_none() => style.set_root_property_json("sky", sky),
+            Some(sky) if style.sky().is_none() => style.set_root_property_json("sky", sky),
             _ => Ok(()),
         }
     })
@@ -775,7 +775,7 @@ fn set_projection(map: &mut mln_engine::map::Map, projection: Option<&str>) -> R
         Some(kind @ ("mercator" | "vertical-perspective" | "globe")) => format!(r#"{{"type":"{kind}"}}"#),
         Some(kind) => return Err(Error::invalid_argument(format!("no projection type {kind:?}"))),
         // The style parser's JSON tree, which the module has already.
-        None => serde_json::from_str::<serde_json_borrow::Value<'_>>(map.style().get_json())
+        None => serde_json::from_str::<serde_json_borrow::Value<'_>>(map.style().json())
             .ok()
             .and_then(|document| serde_json::to_string(document.get("projection")).ok())
             .unwrap_or_else(|| "null".to_owned()),

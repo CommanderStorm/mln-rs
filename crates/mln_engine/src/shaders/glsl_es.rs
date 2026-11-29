@@ -143,7 +143,7 @@ pub(crate) const GLOBE_DEPTH: GlslEsSource = GlslEsSource {
     declarations: &GlslEsDeclarations::DEFAULT,
 };
 
-/// Port-only: a layer's texture, the size of the frame, composited onto it
+/// A layer's texture, the size of the frame, composited onto it
 /// texel for texel, with its opacity and, for the blend modes that no blend
 /// function expresses, against a copy of the frame (`u_backdrop`).
 pub(crate) const LAYER_COMPOSITE: GlslEsSource = GlslEsSource {

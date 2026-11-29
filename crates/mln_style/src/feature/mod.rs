@@ -1,9 +1,7 @@
 //! Features and what expressions read of them.
 //!
 //! - [`Value`], [`Identifier`] and [`Feature`], whose geometry is
-//!   `geo_types`': a port of `mapbox::feature` (mapbox/feature.hpp of
-//!   geometry.hpp, which `include/mln/util/feature.hpp` re-exports into the
-//!   `mln` namespace), and [`geojson`], which converts the `geojson` crate's
+//!   `geo_types`', and [`geojson`], which converts the `geojson` crate's
 //!   features to these. Deliberately not `serde_json::Value`: [`Value`]
 //!   keeps the `u64`/`i64`/`f64` distinction that the expression and
 //!   conversion code relies on.

@@ -32,18 +32,18 @@ fn parse_results() {
 
     let error = layer.feature(17154).err().unwrap();
     assert!(matches!(error, TileError::OutOfRange(_)));
-    assert_eq!(error.to_string(), "vector::_M_range_check: __n (which is 17154) >= this->size() (which is 17154)");
+    assert_eq!(error.to_string(), "index 17154 is out of range for 17154 elements");
 
     let feature = layer.feature(0).unwrap();
-    assert_eq!(feature.get_type(), FeatureType::LineString);
-    assert!(matches!(feature.get_id(), Identifier::Uint(_)));
-    assert_eq!(feature.get_id(), Identifier::Uint(1));
+    assert_eq!(feature.feature_type(), FeatureType::LineString);
+    assert!(matches!(feature.id(), Identifier::Uint(_)));
+    assert_eq!(feature.id(), Identifier::Uint(1));
 
-    let properties = feature.get_properties();
+    let properties = feature.properties();
     assert_eq!(properties.len(), 3);
-    assert_eq!(properties.get("disputed"), feature.get_value("disputed").as_ref());
+    assert_eq!(properties.get("disputed"), feature.value("disputed").as_ref());
 
-    assert_eq!(feature.get_value("invalid"), None);
+    assert_eq!(feature.value("invalid"), None);
 }
 
 // gtest: VectorTileData.MLTParseResults
@@ -86,14 +86,14 @@ fn mlt_parse_results() {
         assert!(matches!(layer.feature(17154), Err(TileError::OutOfRange(_))));
 
         let feature = layer.feature(0).unwrap();
-        assert_eq!(feature.get_type(), FeatureType::LineString);
-        assert!(matches!(feature.get_id(), Identifier::Uint(_)));
-        assert_eq!(feature.get_id(), Identifier::Uint(1));
+        assert_eq!(feature.feature_type(), FeatureType::LineString);
+        assert!(matches!(feature.id(), Identifier::Uint(_)));
+        assert_eq!(feature.id(), Identifier::Uint(1));
 
-        let properties = feature.get_properties();
+        let properties = feature.properties();
         assert_eq!(properties.len(), 3);
-        assert_eq!(properties.get("disputed"), feature.get_value("disputed").as_ref());
+        assert_eq!(properties.get("disputed"), feature.value("disputed").as_ref());
 
-        assert_eq!(feature.get_value("invalid"), None);
+        assert_eq!(feature.value("invalid"), None);
     }
 }

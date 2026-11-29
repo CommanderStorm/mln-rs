@@ -168,7 +168,7 @@ fn tile() {
             0,
             Scheme::XYZ,
             TileFormat::Image,
-            LoadingMethod::All,
+            LoadingMethod::ALL,
         ),
     );
     assert_eq!(None, res.error);
@@ -191,7 +191,7 @@ fn non_existent_tile() {
             4,
             Scheme::XYZ,
             TileFormat::Image,
-            LoadingMethod::All,
+            LoadingMethod::ALL,
         ),
     );
     assert_eq!(None, res.error);
@@ -214,7 +214,7 @@ fn non_existent_file_tile() {
             0,
             Scheme::XYZ,
             TileFormat::Image,
-            LoadingMethod::All,
+            LoadingMethod::ALL,
         ),
     );
     let error = res.error.as_ref().expect("error");
@@ -231,7 +231,7 @@ fn geography_class_tile() -> Resource {
         0,
         Scheme::XYZ,
         TileFormat::Image,
-        LoadingMethod::All,
+        LoadingMethod::ALL,
     )
 }
 

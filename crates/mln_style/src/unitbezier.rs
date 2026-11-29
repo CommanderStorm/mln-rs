@@ -36,9 +36,6 @@ impl UnitBezier {
     /// Calculate the polynomial coefficients.
     #[must_use]
     pub const fn new(p1x: f64, p1y: f64, p2x: f64, p2y: f64) -> Self {
-        // C++ spells each coefficient out: bx = 3.0 * (p2x - p1x) - (3.0 *
-        // p1x), ax = 1.0 - (3.0 * p1x) - (3.0 * (p2x - p1x) - (3.0 * p1x));
-        // reusing the identical subexpressions gives the same values.
         let cx = 3.0 * p1x;
         let bx = 3.0 * (p2x - p1x) - cx;
         let ax = 1.0 - cx - bx;

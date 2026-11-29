@@ -282,7 +282,7 @@ fn a_stale_copy_shows_only_while_caching_rules_allow() {
             assert_eq!(host.features("tiles", Some("points")), 1, "{case}: shown at once");
         }
         let network = host.network.answer("test://tiles/0/0/0", revalidated());
-        assert_eq!(network.loading_method, LoadingMethod::NetworkOnly, "{case}");
+        assert_eq!(network.loading_method, LoadingMethod::NETWORK, "{case}");
         let priority = if must_revalidate { Priority::Regular } else { Priority::Low };
         assert_eq!(network.priority, priority, "{case}");
         assert_eq!(network.prior_etag.as_deref(), Some("a"), "{case}");

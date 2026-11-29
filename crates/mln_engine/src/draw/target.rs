@@ -126,7 +126,7 @@ impl Target {
         parameters.scissor_rect = ScissorRect { x: 0, y: 0, width: pass.size.width, height: pass.size.height };
         let num_sublayers = PaintParameters::NUM_SUBLAYERS as usize;
         let mut drawn = true;
-        for pass in [RenderPass::Opaque, RenderPass::Translucent] {
+        for pass in [RenderPass::OPAQUE, RenderPass::TRANSLUCENT] {
             parameters.pass = pass;
             parameters.depth_range_size = 1.0 - (3 * num_sublayers) as f32 * PaintParameters::DEPTH_EPSILON;
             parameters.current_layer = 0;

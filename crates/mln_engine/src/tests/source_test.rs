@@ -174,7 +174,7 @@ fn edited(source: &Source, edit: Edit) -> Source {
     let mut style = Style::new(Arc::clone(crate::tests::registry().style()));
     style.apply(Edit::AddSource(source.clone())).unwrap();
     style.apply(edit).unwrap();
-    style.get_source(source.id()).unwrap().clone()
+    style.source(source.id()).unwrap().clone()
 }
 
 /// `source`, a vector source with a loaded tileset, with `tiles` as that

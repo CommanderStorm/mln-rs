@@ -1,20 +1,17 @@
 use crate::conversion::Convertible;
-use crate::expression::forms::length::{
-    get_unicode_character_offset_on_validated_utf8, unicode_length_on_validated_utf8,
-};
+use crate::expression::forms::length::char_byte_offset;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, type_of};
 use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node, type_};
 
-fn normalize_index(index: i32, length: i32) -> i32 {
-    if index < 0 { index.wrapping_add(length) } else { index }
-}
-
-/// Truncates `f` to `i32` as C++ `static_cast<int>(double)` does when clang
-/// compiles it on x86-64: out of range and NaN give `i32::MIN`.
-fn static_cast_int(f: f64) -> i32 {
-    if f > -2_147_483_649.0 && f < 2_147_483_648.0 { f as i32 } else { i32::MIN }
+/// A `slice` index as JavaScript's `slice` resolves it against a length:
+/// truncated toward zero, counted from the end when negative, and clamped to
+/// `0..=len`. NaN is 0.
+fn resolve_index(index: f64, len: usize) -> usize {
+    let len = len as f64;
+    let index = if index.is_nan() { 0.0 } else { index.trunc() };
+    (if index < 0.0 { (len + index).max(0.0) } else { index.min(len) }) as usize
 }
 
 /// `["slice", input, from, to?]`, of a string or an array.
@@ -27,52 +24,27 @@ pub(crate) struct Slice {
 
 impl Slice {
     /// The input's type.
-    pub(crate) fn get_type(&self) -> Type {
-        self.input.get_type()
+    pub(crate) fn type_(&self) -> Type {
+        self.input.type_()
     }
 
-    fn evaluate_for_array_input(array: &[Value], from_index_value: i32, to_index_value: i32) -> Value {
-        let length = array.len() as i32;
-        let mut to_index_value = to_index_value;
-        if to_index_value == i32::MAX {
-            to_index_value = length;
-        }
-        let from_index_value = normalize_index(from_index_value, length);
-        to_index_value = normalize_index(to_index_value, length);
-
-        if from_index_value >= to_index_value {
-            return Value::Array(Vec::new());
-        }
-        to_index_value = to_index_value.min(length);
-
-        // C++ reads `array[index]` for a negative normalized
-        // `fromIndex` (undefined behaviour); the port starts at 0.
-        let mut result = Vec::with_capacity((to_index_value - from_index_value) as usize);
-        for index in from_index_value.max(0)..to_index_value {
-            result.push(array[index as usize].clone());
-        }
-        Value::Array(result)
+    fn evaluate_for_array_input(array: &[Value], from: f64, to: Option<f64>) -> Value {
+        let from = resolve_index(from, array.len());
+        let to = to.map_or(array.len(), |to| resolve_index(to, array.len()));
+        Value::Array(array.get(from..to).unwrap_or_default().to_vec())
     }
 
-    fn evaluate_for_string_input(string: &str, from_index_value: i32, to_index_value: i32) -> Value {
-        let length_bytes = string.len();
-        let length = unicode_length_on_validated_utf8(string) as i32;
-        let to_index_value_bytes = if to_index_value == i32::MAX {
-            length_bytes
-        } else {
-            let to_index_value_chars = normalize_index(to_index_value, length);
-            // A negative int converts to a huge size_t.
-            get_unicode_character_offset_on_validated_utf8(string, to_index_value_chars as isize as usize)
-        };
-        let from_index_value_chars = normalize_index(from_index_value, length);
-        let from_index_value_bytes =
-            get_unicode_character_offset_on_validated_utf8(string, from_index_value_chars as isize as usize);
-
-        if from_index_value_bytes >= length_bytes || from_index_value_bytes >= to_index_value_bytes {
+    /// Slices by chars (Unicode scalar values).
+    fn evaluate_for_string_input(string: &str, from: f64, to: Option<f64>) -> Value {
+        let length = string.chars().count();
+        let from = resolve_index(from, length);
+        let to = to.map_or(length, |to| resolve_index(to, length));
+        if from >= to {
             return Value::String(String::new());
         }
-
-        Value::String(string[from_index_value_bytes..to_index_value_bytes].to_owned())
+        let from_bytes = char_byte_offset(string, from);
+        let to_bytes = char_byte_offset(string, to);
+        Value::String(string[from_bytes..to_bytes].to_owned())
     }
 
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
@@ -90,7 +62,7 @@ impl Slice {
             return None;
         };
 
-        let input_type = input.get_type();
+        let input_type = input.type_();
         if !(input_type.is_array() || input_type == Type::String || input_type == Type::Value) {
             ctx.error(format!(
                 "Expected first argument to be of type array or string, but found {} instead",
@@ -107,15 +79,12 @@ impl Slice {
 
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
         let evaluated_input = self.input.evaluate_ref(params)?;
-        let from_index_value = static_cast_int(self.from_index.eval_num(params)?);
-        let to_index_value = match &self.to_index {
-            Some(to_index) => static_cast_int(to_index.eval_num(params)?),
-            None => i32::MAX,
-        };
+        let from = self.from_index.eval_num(params)?;
+        let to = self.to_index.as_ref().map(|to| to.eval_num(params)).transpose()?;
 
         match &*evaluated_input {
-            Value::String(s) => Ok(Self::evaluate_for_string_input(s, from_index_value, to_index_value)),
-            Value::Array(v) => Ok(Self::evaluate_for_array_input(v, from_index_value, to_index_value)),
+            Value::String(s) => Ok(Self::evaluate_for_string_input(s, from, to)),
+            Value::Array(v) => Ok(Self::evaluate_for_array_input(v, from, to)),
             _ => Err(EvaluationError::new(format!(
                 "Expected first argument to be of type array or string, but found {} instead.",
                 type_::to_string(&type_of(&evaluated_input))

@@ -141,7 +141,7 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
     map.process_events();
     assert!(map.style_document_loaded());
     assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
-    let globe_below_3 = (**map.style().get_projection()).clone();
+    let globe_below_3 = (**map.style().projection()).clone();
 
     // A style's JSON that replaces it.
     map.load_style_json(STYLE);
@@ -305,10 +305,10 @@ fn missing_images_reach_the_owner() {
     assert_eq!(missing, ["absent"]);
 }
 
-fn image(id: &str) -> Arc<mln_style::image::Impl> {
+fn image(id: &str) -> Arc<mln_style::image::StyleImage> {
     let pixels = PremultipliedImage::new(Size::new(1, 1));
     Arc::new(
-        mln_style::image::Impl::new(id.to_owned(), pixels, 1.0, false, Vec::new(), Vec::new(), None, None, None)
+        mln_style::image::StyleImage::new(id.to_owned(), pixels, 1.0, false, Vec::new(), Vec::new(), None, None, None)
             .expect("image"),
     )
 }
@@ -322,7 +322,7 @@ fn the_unused_image_policy_decides_what_stays() {
         map.edit_style(|style| style.apply(Edit::AddImage(image("marker")))).unwrap();
         report(&map, RendererEvent::UnusedStyleImages(vec!["marker".to_owned()]));
         map.process_events();
-        assert_eq!(map.style().get_image("marker").is_some(), kept, "{policy:?}");
+        assert_eq!(map.style().image("marker").is_some(), kept, "{policy:?}");
     }
 }
 
@@ -337,8 +337,8 @@ fn an_image_that_keeps_itself_outlasts_the_remove_policy() {
     map.edit_style(|style| style.apply(Edit::AddImage(image("dropped")))).unwrap();
     report(&map, RendererEvent::UnusedStyleImages(vec!["kept".to_owned(), "dropped".to_owned()]));
     map.process_events();
-    assert!(map.style().get_image("kept").is_some());
-    assert!(map.style().get_image("dropped").is_none());
+    assert!(map.style().image("kept").is_some());
+    assert!(map.style().image("dropped").is_none());
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn failed_frame(map: &Map, still_image_request_id: u64, message: Option<&str>) -
         still_image_request_id,
         update_id: latest_update(map),
         stats: Arc::default(),
-        error: message.map(|message| Box::new(Error::native(message))),
+        error: message.map(|message| Box::new(Error::failed(message))),
     }
 }
 
@@ -444,13 +444,13 @@ fn a_failed_frame_fails_only_the_still_image_it_was_drawn_for() {
     report(&map, failed_frame(&map, 1, Some("the GPU failed")));
     map.process_events();
     let ended = map.take_still_image().expect("the image ended").expect_err("the image succeeded");
-    assert_eq!(("the GPU failed", ErrorKind::Native), (ended.message.as_str(), ended.kind));
+    assert_eq!(("the GPU failed", ErrorKind::Failed), (ended.message.as_str(), ended.kind));
     assert_eq!(vec!["the GPU failed".to_owned()], render_errors(&map.drain_events()));
 
     // The first image ends, by a resource that failed, before its frame
     // does; that frame, failed, doesn't fail the next image.
     map.render_still().unwrap();
-    report(&map, RendererEvent::ResourceError(Error::native("a tile failed")));
+    report(&map, RendererEvent::ResourceError(Error::failed("a tile failed")));
     map.process_events();
     assert!(map.take_still_image().expect("the image ended").is_err());
     map.render_still().unwrap();

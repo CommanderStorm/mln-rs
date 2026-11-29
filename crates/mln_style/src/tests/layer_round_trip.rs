@@ -240,7 +240,7 @@ fn expressions_cross_as_data() {
         let mut context = crate::expression::ParsingContext::new(&Functions::with_builtins());
         let expression = context
             .parse_expression(&Convertible::from(&value), None)
-            .unwrap_or_else(|| panic!("{json}: {}", context.get_combined_errors()));
+            .unwrap_or_else(|| panic!("{json}: {}", context.combined_errors()));
         let encoded = mln_wire::to_vec(&expression).unwrap();
         let decoded: crate::expression::Expr = mln_wire::from_slice_in(&encoded, &*StyleRegistry::with_builtins())
             .unwrap_or_else(|e| panic!("{json} doesn't cross: {e}"));

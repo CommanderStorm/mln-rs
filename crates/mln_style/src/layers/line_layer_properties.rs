@@ -7,12 +7,12 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The layout properties of a line layer.
-    #[expect(non_snake_case, reason = "named for the C++ `LineLayoutProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod LineLayoutProperties: layout {
         line_cap: data_driven LineCapType = LineCapType::Butt,
         line_join: data_driven LineJoinType = LineJoinType::Miter,
         line_miter_limit: data_driven f32 = 2.0_f32,
-        line_round_limit: data_driven f32 = 1.0_f32,
+        line_round_limit: data_driven f32 = 1.05_f32,
         line_sort_key: data_driven f32 = 0.0_f32,
     }
     use crate::types::LineCapType, crate::types::LineJoinType;
@@ -20,7 +20,7 @@ crate::properties!(
 
 crate::properties!(
     /// The paint properties of a line layer.
-    #[expect(non_snake_case, reason = "named for the C++ `LinePaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod LinePaintProperties: paint {
         line_blur: data_driven f32 = 0.0_f32,
         line_color: data_driven Color = Color::black(),

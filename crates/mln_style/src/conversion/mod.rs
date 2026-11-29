@@ -1,7 +1,7 @@
 //! Style conversion: `Error`, the type-erased `Convertible` view of a
 //! JSON-like value, its front ends over `serde_json` values, over
 //! `serde_json_borrow` values (the style parser's) and over
-//! `crate::feature::Value`, `get_json_type`, and the converters of value types.
+//! `crate::feature::Value`, `json_type`, and the converters of value types.
 //!
 //! `Converter` is a trait for the converters of constants, which take no
 //! arguments besides the value and the error. A structure that can hold an
@@ -17,9 +17,9 @@ mod convertible;
 pub(crate) mod coordinate;
 pub(crate) mod geojson;
 pub(crate) mod geojson_options;
-mod get_json_type;
 pub(crate) mod image;
 mod json_conversion;
+mod json_type;
 pub(crate) mod position;
 pub(crate) mod rotation;
 pub(crate) mod source;
@@ -29,7 +29,7 @@ pub(crate) mod to_value;
 mod value;
 
 pub use convertible::{Convertible, Error, to_geojson};
-pub use get_json_type::get_json_type;
+pub use json_type::json_type;
 pub use value::{json_to_value, value_to_json};
 
 /// A conversion from a `Convertible` that takes no arguments besides the value

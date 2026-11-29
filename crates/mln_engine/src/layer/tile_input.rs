@@ -281,7 +281,7 @@ pub(crate) mod input {
         where
             Self: TileInput<T>,
         {
-            RenderPass::None
+            RenderPass::NONE
         }
     }
 

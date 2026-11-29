@@ -67,15 +67,15 @@ pub struct CameraFitOptions {
 pub struct AnimationOptions {
     /// Time to animate to the viewpoint defined herein.
     pub duration: Option<Duration>,
-    /// Average velocity of a `flyTo()` transition, measured in screenfuls per
-    /// second, assuming a linear timing curve.
+    /// Average velocity of a [`CameraUpdateMode::Fly`] transition, measured
+    /// in screenfuls per second, assuming a linear timing curve.
     pub velocity: Option<f64>,
-    /// Zero-based zoom level at the peak of the `flyTo()` transition's flight
-    /// path.
+    /// Zero-based zoom level at the peak of a [`CameraUpdateMode::Fly`]
+    /// transition's flight path.
     pub min_zoom: Option<f64>,
-    /// The longest a `flyTo()` transition may take, as GL JS's `maxDuration`:
-    /// a flight whose duration, set or derived from the velocity, exceeds it
-    /// jumps instead. `None` caps nothing beyond what [`Duration`] holds: a
+    /// The longest a [`CameraUpdateMode::Fly`] transition may take, as GL
+    /// JS's `maxDuration`: a flight whose duration, set or derived from the
+    /// velocity, exceeds it jumps instead. `None` caps nothing beyond what [`Duration`] holds: a
     /// derived duration it can't hold jumps too. Other camera commands
     /// ignore it.
     pub max_duration: Option<Duration>,
@@ -125,8 +125,7 @@ pub struct CameraVelocity {
 
 /// How a camera command ended, once every field of it has: completed,
 /// cancelled, replaced by later commands, or closed with the map. Other
-/// commands may still be animating. It replaces C++'s `transitionFinishFn`,
-/// which can't tell those apart; the C API reports the same outcomes.
+/// commands may still be animating. The C API reports the same outcomes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TransitionEnd {
     pub outcome: TransitionOutcome,
@@ -205,8 +204,7 @@ pub struct CameraDelta {
     pub pitch: Option<f64>,
     /// The screen point that `scale`, `bearing` and `pitch` keep in place,
     /// and that a drag's `offset` holds: on the globe the location under it
-    /// follows the drag, as the C++ globe's `moveBy(offset, anchor)` does,
-    /// and over terrain, in a delta of [`GesturePhase::None`], the ground
+    /// follows the drag, and over terrain, in a delta of [`GesturePhase::None`], the ground
     /// drawn under it does, while a flat map moves the same wherever it is
     /// held. It needs one of them, and it combines with `offset` and one of
     /// the others only in a delta without a duration.

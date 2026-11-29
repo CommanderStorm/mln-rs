@@ -69,7 +69,7 @@ impl Formatted {
     }
 
     #[must_use]
-    pub fn empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         if self.sections.is_empty() {
             return true;
         }
@@ -77,7 +77,7 @@ impl Formatted {
         !self
             .sections
             .iter()
-            .any(|section| !section.text.is_empty() || section.image.as_ref().is_some_and(|i| !i.empty()))
+            .any(|section| !section.text.is_empty() || section.image.as_ref().is_some_and(|i| !i.is_empty()))
     }
 }
 

@@ -26,8 +26,8 @@ pub enum VectorEncoding {
     MLT,
 }
 
-/// `Tileset`. TileJSON also includes center and zoom but they are not used
-/// by mbgl.
+/// A source's TileJSON. TileJSON also includes center and zoom, which the
+/// renderer doesn't use.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tileset {
     pub tiles: Vec<String>,

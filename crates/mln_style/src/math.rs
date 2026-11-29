@@ -2,10 +2,8 @@
 //! minimum and maximum.
 //!
 //! The floating-point minimum and maximum are `fmin`/`fmax` and
-//! `fminf`/`fmaxf`, as C++'s `util::min`/`util::max` are. Their NaN handling
-//! is specified, their choice between `-0.0` and `+0.0` is not; these
-//! implement glibc's (and clang's inline `llvm.minnum`/`llvm.maxnum` lowering
-//! on x86-64): the first argument when the two compare equal. Don't use
+//! `fminf`/`fmaxf`: a NaN argument loses to a number, and when the two
+//! compare equal (`-0.0` and `+0.0`) they return the first. Don't use
 //! `f64::min`/`f64::max` or `f32::min`/`f32::max` where signed zeros matter:
 //! Rust leaves that choice unspecified.
 
@@ -33,7 +31,7 @@ pub const fn rad2deg(rad: f64) -> f64 {
 
 // --- Min and max ---
 
-/// glibc `fmax`: NaN loses; equal operands (±0) return `a`.
+/// The maximum: NaN loses; equal operands (±0) return `a`.
 #[must_use]
 pub fn fmax(a: f64, b: f64) -> f64 {
     if a.is_nan() {
@@ -45,7 +43,7 @@ pub fn fmax(a: f64, b: f64) -> f64 {
     }
 }
 
-/// glibc `fmin`: NaN loses; equal operands (±0) return `a`.
+/// The minimum: NaN loses; equal operands (±0) return `a`.
 #[must_use]
 pub fn fmin(a: f64, b: f64) -> f64 {
     if a.is_nan() {
@@ -57,7 +55,7 @@ pub fn fmin(a: f64, b: f64) -> f64 {
     }
 }
 
-/// glibc `fmaxf`: NaN loses; equal operands (±0) return `a`.
+/// The maximum of two f32s: NaN loses; equal operands (±0) return `a`.
 #[must_use]
 pub fn fmaxf(a: f32, b: f32) -> f32 {
     if a.is_nan() {
@@ -69,7 +67,7 @@ pub fn fmaxf(a: f32, b: f32) -> f32 {
     }
 }
 
-/// glibc `fminf`: NaN loses; equal operands (±0) return `a`.
+/// The minimum of two f32s: NaN loses; equal operands (±0) return `a`.
 #[must_use]
 pub fn fminf(a: f32, b: f32) -> f32 {
     if a.is_nan() {
@@ -82,16 +80,16 @@ pub fn fminf(a: f32, b: f32) -> f32 {
 }
 
 // --- Clamp ---
-// `max(min_, min(max_, value))` over util::min/max, i.e. fmin/fmax for
-// floats. That means `clamp(NaN, a, b) == b`; keep it.
+// `fmax(min, fmin(max, value))`: a NaN value clamps to `max` rather than
+// propagating.
 
-/// Clamp for f64, with the C++ `fmax(min, fmin(max, value))` semantics.
+/// Clamp for f64.
 #[must_use]
 pub fn clamp_f64(value: f64, min_: f64, max_: f64) -> f64 {
     fmax(min_, fmin(max_, value))
 }
 
-/// Clamp for f32, with the C++ `fmax(min, fmin(max, value))` semantics.
+/// Clamp for f32.
 #[must_use]
 pub fn clamp_f32(value: f32, min_: f32, max_: f32) -> f32 {
     fmaxf(min_, fminf(max_, value))

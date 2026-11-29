@@ -97,7 +97,7 @@ fn globe_mesh_cache_stays_bounded() {
         for i in 0..1000u32 {
             let child = i % 256;
             cache.get(res, &tile, &mask(&[(4, child % 16, child / 16)]), globe_test_vertex);
-            assert!(cache.size() <= 64, "{i}");
+            assert!(cache.len() <= 64, "{i}");
         }
     });
 }

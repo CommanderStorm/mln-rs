@@ -33,7 +33,7 @@ void main() {
 ",
 };
 
-/// Port-only: a layer's texture, the size of the frame, composited onto it
+/// A layer's texture, the size of the frame, composited onto it
 /// texel for texel, with its opacity and, for the blend modes that no blend
 /// function expresses, against a copy of the frame (`backdrop_texture`).
 pub(crate) const LAYER_COMPOSITE: GlslSource = GlslSource {

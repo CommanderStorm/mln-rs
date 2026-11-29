@@ -5,8 +5,7 @@ use crate::expression::Functions;
 use crate::expression::parse::create_expression;
 use crate::sources::geojson::{ClusterProperties, GeoJSONOptions};
 
-// The C++ `static_cast<uint8_t/uint16_t/size_t>(float)` of out-of-range
-// values is UB; the port saturates (`as`).
+// A number outside an option's integer range saturates (`as`).
 
 /// Converts a GeoJSON source's options, whose `clusterProperties`
 /// expressions parse against `functions`.
@@ -53,8 +52,6 @@ pub fn convert_geojson_options(
         }
     }
 
-    // Quirk kept: C++ tests `if (toBool(v))`, i.e. that the optional is
-    // engaged, so `false` is accepted too.
     if let Some(cluster_value) = value.object_member("cluster") {
         if let Some(b) = cluster_value.to_bool() {
             options.cluster = b;

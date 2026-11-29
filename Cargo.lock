@@ -2946,6 +2946,7 @@ dependencies = [
 name = "mln-rs-render-test"
 version = "0.0.20"
 dependencies = [
+ "base64 0.22.1",
  "fastrand",
  "geojson",
  "log",

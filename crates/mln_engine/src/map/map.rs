@@ -51,7 +51,7 @@ const MAX_GROUND_MOVES_PER_STILL: u32 = 8;
 /// once the style loads, unless a camera command came first.
 #[must_use]
 pub fn style_camera(style: &Style) -> CameraOptions {
-    let camera = style.get_default_camera();
+    let camera = style.default_camera();
     CameraOptions {
         center: camera.center,
         center_altitude: camera.center_altitude,
@@ -219,8 +219,7 @@ impl Map {
             feature_state: FeatureStateStore::default(),
             camera_mutated: false,
             tile: TileSettings {
-                // util::DEFAULT_PREFETCH_ZOOM_DELTA
-                prefetch_zoom_delta: 4,
+                prefetch_zoom_delta: mln_style::constants::DEFAULT_PREFETCH_ZOOM_DELTA,
                 lod_min_radius: 3.0,
                 lod_scale: 1.0,
                 lod_pitch_threshold: 60.0,
@@ -445,7 +444,7 @@ impl Map {
                     self.on_resource_error(error);
                 }
                 LoadEvent::SourceDescribed { load, result: Ok(description) } => {
-                    let previous = self.style.get_source(&load.id).cloned();
+                    let previous = self.style.source(&load.id).cloned();
                     let edit = Edit::SetSourceDescription {
                         id: load.id.to_string(),
                         instance: load.instance,
@@ -456,7 +455,7 @@ impl Map {
                         // The source is loaded now, which the update says.
                         self.on_update();
                     }
-                    if let (Some(previous), Some(source)) = (previous, self.style.get_source(&load.id))
+                    if let (Some(previous), Some(source)) = (previous, self.style.source(&load.id))
                         && self
                             .registry
                             .source_type(source.info().name)
@@ -547,7 +546,7 @@ impl Map {
                 }
             }
             RendererEvent::StyleImageMissing(id) => {
-                if self.style.get_image(&id).is_none() {
+                if self.style.image(&id).is_none() {
                     self.emit(MapEvent::StyleImageMissing { id });
                 }
                 self.on_update();
@@ -555,7 +554,7 @@ impl Map {
             RendererEvent::UnusedStyleImages(ids) => {
                 if self.unused_style_image_policy == UnusedStyleImagePolicy::Remove {
                     for id in ids {
-                        if self.style.get_image(&id).is_some_and(|image| !image.keep_unused) {
+                        if self.style.image(&id).is_some_and(|image| !image.keep_unused) {
                             let _ = self.apply_loaded(Edit::RemoveImage(id));
                         }
                     }
@@ -720,7 +719,7 @@ impl Map {
             subdivision_granularity: if self.mode == MapMode::Tile {
                 SubdivisionGranularitySetting::none()
             } else {
-                self.style.get_projection().get_subdivision_granularity()
+                self.style.projection().subdivision_granularity()
             },
         };
 
@@ -748,16 +747,16 @@ impl Map {
         if self.mode == MapMode::Tile {
             return ProjectionDefinition::new(ProjectionType::Mercator);
         }
-        self.style.get_projection().evaluate(zoom as f32)
+        self.style.projection().evaluate(zoom)
     }
 
     /// Gives the transform the style's current projection, which constrains
     /// the target of an animation it starts. The style reports each change
     /// to its projection, and the map calls this then.
     fn share_projection_with_transform(&mut self) {
-        let projection = (self.mode != MapMode::Tile).then(|| Arc::clone(self.style.get_projection()));
+        let projection = (self.mode != MapMode::Tile).then(|| Arc::clone(self.style.projection()));
         self.transform.set_projection_for_zoom(Some(Rc::new(move |zoom: f64| match &projection {
-            Some(projection) => projection.evaluate(zoom as f32),
+            Some(projection) => projection.evaluate(zoom),
             None => ProjectionDefinition::new(ProjectionType::Mercator),
         })));
     }
@@ -965,10 +964,10 @@ impl Map {
             self.style = before;
             return false;
         }
-        if !Arc::ptr_eq(before.get_sources(), self.style.get_sources()) {
+        if !Arc::ptr_eq(before.sources(), self.style.sources()) {
             self.watch_sources();
         }
-        if !Arc::ptr_eq(before.get_projection(), self.style.get_projection()) {
+        if !Arc::ptr_eq(before.projection(), self.style.projection()) {
             self.share_projection_with_transform();
         }
         self.on_update();
@@ -996,7 +995,7 @@ impl Map {
         if !self.loader.document_loaded() {
             return Err(Error::invalid_state("style is not loaded"));
         }
-        if self.style.get_source(id).is_some() {
+        if self.style.source(id).is_some() {
             return Err(Error::already_exists(format!("source \"{id}\" already exists")));
         }
         let value: serde_json::Value = serde_json::from_str(json)
@@ -1012,11 +1011,11 @@ impl Map {
     /// Removes the source `id` from the style and gives it back, unless a
     /// layer uses it, which logs a warning.
     pub fn remove_source(&mut self, id: &str) -> Option<Source> {
-        if self.style.get_layers().any(|layer| layer.get_source_id() == id) {
+        if self.style.layers().any(|layer| layer.source_id() == id) {
             log::warn!(target: log_target::GENERAL, "Source '{id}' is in use, cannot remove");
             return None;
         }
-        let source = self.style.get_source(id)?.clone();
+        let source = self.style.source(id)?.clone();
         self.edit_style(|style| style.apply(Edit::RemoveSource(id.to_owned()))).ok()?;
         Some(source)
     }
@@ -1024,12 +1023,12 @@ impl Map {
     /// The style's source `id`.
     #[must_use]
     pub fn source(&self, id: &str) -> Option<&Source> {
-        self.style.get_source(id)
+        self.style.source(id)
     }
 
     /// The style's sources, in the order they were added.
     pub fn sources(&self) -> impl Iterator<Item = &Source> {
-        self.style.get_sources().iter()
+        self.style.sources().iter()
     }
 
     /// Loads the style document `json`, which replaces the style, and
@@ -1589,7 +1588,7 @@ impl Map {
     fn terrain_ground(&mut self) -> Option<TerrainGround> {
         // The renderer tells of the ground only after it draws an update
         // without it, so the map, which owns the style, lets go first.
-        if self.style.get_terrain().is_none() {
+        if self.style.terrain().is_none() {
             self.elevation = None;
         }
         self.terrain_applies()
@@ -1599,7 +1598,7 @@ impl Map {
     /// Whether the style's terrain applies: it has terrain, outside tile
     /// mode, on every projection.
     fn terrain_applies(&self) -> bool {
-        self.style.get_terrain().is_some() && self.mode != MapMode::Tile
+        self.style.terrain().is_some() && self.mode != MapMode::Tile
     }
 
     /// The ground of the style's terrain as the renderer last drew it, which
@@ -1674,7 +1673,7 @@ impl Map {
         let rule = "-".repeat(80);
         log::info!(target: log_target::GENERAL, "{rule}");
         log::info!(target: log_target::GENERAL, "styleURL: {}", self.loader.url().unwrap_or_default());
-        for source in self.style.get_sources().iter() {
+        for source in self.style.sources().iter() {
             log::info!(target: log_target::GENERAL, "Source::id: {}", source.id());
             log::info!(
                 target: log_target::GENERAL,
@@ -1689,7 +1688,7 @@ impl Map {
 /// The ids of the sources that are in both `before` and `after`, as the same
 /// instance, and changed from one to the other, in `after`'s order.
 fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
-    let (old, new) = (before.get_sources(), after.get_sources());
+    let (old, new) = (before.sources(), after.sources());
     if Arc::ptr_eq(old, new) {
         return Vec::new();
     }
@@ -1701,8 +1700,6 @@ fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
         .collect()
 }
 
-// gtests-core: the free function `cameraForLatLngs(latLngs, transform,
-// padding)` of map.cpp (Map::cameraForLatLngs and MapProjection use it).
 /// The center and zoom that fit `lat_lngs`, as `transform` shows them,
 /// inside the view inset by `padding` and `margin`, for a camera with
 /// `padding`, at a zoom no higher than `max_zoom` or the transform's limit.
@@ -1748,7 +1745,7 @@ fn camera_for_lat_lngs_on_screen(
     let mut sw_pixel = ScreenCoordinate::new(f64::INFINITY, f64::INFINITY);
     for lat_lng in lat_lngs {
         let pixel = transform.lat_lng_to_screen_coordinate(lat_lng);
-        // std::min / std::max
+        // A NaN pixel moves neither corner.
         sw_pixel.x = if pixel.x < sw_pixel.x { pixel.x } else { sw_pixel.x };
         ne_pixel.x = if ne_pixel.x < pixel.x { pixel.x } else { ne_pixel.x };
         sw_pixel.y = if pixel.y < sw_pixel.y { pixel.y } else { sw_pixel.y };

@@ -28,7 +28,7 @@ pub fn now() -> Timestamp {
     Timestamp(secs)
 }
 
-// Wall-clock formatting and parsing (src/mln/util/chrono.cpp; added by glfw).
+// Wall-clock formatting and parsing.
 
 /// `gmtime_r` fields for `rfc1123`: (weekday 0 = Sunday, mday, month 0-11,
 /// year, hour, minute, second).
@@ -84,6 +84,7 @@ pub(crate) fn parse_http_date(date: &str) -> Option<Timestamp> {
     Some(Timestamp::from_secs(i64::try_from(since_epoch.as_secs()).ok()?))
 }
 
+#[cfg(test)]
 #[must_use]
 pub(crate) fn parse_timestamp_i32(timestamp: i32) -> Timestamp {
     Timestamp::from_secs(i64::from(timestamp))

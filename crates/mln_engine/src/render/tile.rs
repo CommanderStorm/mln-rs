@@ -290,7 +290,7 @@ impl<'a, T: Layer> FrameTile<'a, T> {
 
     /// [`data`](Self::data), if it was laid out to draw in `pass`.
     pub fn data_for_pass(self, pass: RenderPass) -> Option<TileData<'a, T>> {
-        self.data.filter(|&data| <T::Input as Find<T::Style>>::passes(data) & pass != RenderPass::None)
+        self.data.filter(|&data| <T::Input as Find<T::Style>>::passes(data) & pass != RenderPass::NONE)
     }
 
     /// The tile's id.

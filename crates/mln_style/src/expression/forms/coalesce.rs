@@ -17,7 +17,7 @@ impl Coalesce {
         Expr::new(Node::Coalesce(Box::new(Coalesce { type_, args: args.into() })))
     }
 
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
@@ -34,7 +34,7 @@ impl Coalesce {
         }
 
         let mut output_type: Option<Type> = None;
-        let expected_type = ctx.get_expected();
+        let expected_type = ctx.expected();
         if let Some(expected) = &expected_type
             && *expected != Type::Value
         {
@@ -45,7 +45,7 @@ impl Coalesce {
         for i in 1..length {
             let parsed = ctx.parse(&value.array_member(i), i, output_type.clone(), Some(TypeAnnotationOption::Omit))?;
             if output_type.is_none() {
-                output_type = Some(parsed.get_type());
+                output_type = Some(parsed.type_());
             }
             args.push(parsed);
         }
@@ -61,7 +61,7 @@ impl Coalesce {
         // enclosing coalesce expression with it instead.
         let needs_annotation = expected_type
             .as_ref()
-            .is_some_and(|expected| args.iter().any(|arg| check_subtype(expected, &arg.get_type()).is_some()));
+            .is_some_and(|expected| args.iter().any(|arg| check_subtype(expected, &arg.type_()).is_some()));
 
         Some(Coalesce::new_expr(if needs_annotation { Type::Value } else { output_type }, args))
     }
@@ -108,7 +108,7 @@ impl Coalesce {
     ) -> EvalResult<T> {
         debug_assert_eq!(&self.type_, type_);
         for arg in &self.args {
-            if arg.get_type() == *type_ {
+            if arg.type_() == *type_ {
                 return T::eval(arg, params);
             }
             match arg.evaluate(params)? {

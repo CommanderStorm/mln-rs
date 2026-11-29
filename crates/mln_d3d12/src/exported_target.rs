@@ -107,8 +107,8 @@ fn committed_texture(
     unsafe {
         device.CreateCommittedResource(&raw const heap, heap_flags, &raw const desc, state, None, &raw mut resource)
     }
-    .map_err(|e| Error::native(format!("D3D12 can't make a texture: {e}")))?;
-    resource.ok_or_else(|| Error::native("D3D12 made no texture"))
+    .map_err(|e| Error::failed(format!("D3D12 can't make a texture: {e}")))?;
+    resource.ok_or_else(|| Error::failed("D3D12 made no texture"))
 }
 
 /// A texture of the ring, and the NT handle that shares it.
@@ -128,7 +128,7 @@ impl SharedTexture {
             STATE,
         )?;
         let handle =
-            share(device, &resource).map_err(|e| Error::native(format!("D3D12 can't share a texture: {e}")))?;
+            share(device, &resource).map_err(|e| Error::failed(format!("D3D12 can't share a texture: {e}")))?;
         Ok(SharedTexture { resource, handle })
     }
 }
@@ -173,7 +173,7 @@ impl Exporter for D3d12Exporter {
         Ok(D3d12Exporter { depth: ring.depth, keep_depth: ring.keep_depth })
     }
 
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when a texture
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a texture
     /// can't be made or shared.
     fn allocate(&self, backend: &mut RendererBackend, size: Size) -> Result<(SharedTextures, BorrowedTextures), Error> {
         let device = backend.device().device();

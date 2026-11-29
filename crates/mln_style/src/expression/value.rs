@@ -9,7 +9,7 @@ use crate::expression::image::Image;
 use crate::expression::locale::collator::Collator;
 use crate::expression::type_::Type;
 use crate::expression::{EvaluationContext, Expr};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
 use crate::geo::LatLng;
 use crate::padding::Padding;
 use crate::string::to_string_double;
@@ -21,12 +21,10 @@ use crate::types::{
     TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
 };
 
-/// The object alternative of `expression::Value`.
-// C++ uses std::unordered_map, whose iteration order is libstdc++-hash
-// dependent; a VecMap iterates in key order.
+/// The object alternative of [`Value`], which iterates in key order.
 pub type ObjectType = crate::collections::VecMap<String, Value>;
 
-/// An expression value, with the variants in the C++ variant's order.
+/// An expression value.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub enum Value {
     #[default]
@@ -75,15 +73,12 @@ impl Value {
 
     #[must_use]
     pub(crate) const fn is_safe_integer_i64(x: i64) -> bool {
-        // `-x` wraps for INT64_MIN as the C++ compiles.
-        (if x > 0 { x } else { x.wrapping_neg() }) as u64 <= Self::max_safe_integer()
+        x.unsigned_abs() <= Self::max_safe_integer()
     }
 
     #[must_use]
     pub(crate) fn is_safe_integer_f64(x: f64) -> bool {
-        // `static_cast<uint64_t>` of |x| >= 2^64 is UB in C++;
-        // `as` saturates.
-        ((if x > 0.0 { x } else { -x }) as u64) <= Self::max_safe_integer()
+        x.abs() <= Self::max_safe_integer() as f64
     }
 
     #[must_use]
@@ -275,7 +270,7 @@ fn to_json(value: &Value) -> serde_json::Value {
         }
         // Serialization strategy for Formatted objects is to return the
         // constant expression that would generate them.
-        Value::Formatted(_) | Value::Image(_) => value_to_json(&to_mbgl_value(value)),
+        Value::Formatted(_) | Value::Image(_) => value_to_json(&to_feature_value(value)),
         Value::Array(arr) => Json::Array(arr.iter().map(to_json).collect()),
         Value::Object(obj) => Json::Object(obj.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
     }
@@ -300,92 +295,100 @@ pub fn stringify(value: &Value) -> String {
     String::from_utf8(json).unwrap_or_default()
 }
 
-pub fn from_mbgl_value(value: &MbglValue) -> Value {
+pub fn from_feature_value(value: &FeatureValue) -> Value {
     match value {
-        MbglValue::Array(v) => Value::Array(v.iter().map(from_mbgl_value).collect()),
-        MbglValue::Object(v) => Value::Object(v.iter().map(|(k, v)| (k.clone(), from_mbgl_value(v))).collect()),
-        MbglValue::String(s) => Value::String(s.clone()),
-        MbglValue::Bool(b) => Value::Bool(*b),
-        MbglValue::Null => Value::Null,
-        MbglValue::Double(v) => Value::Number(*v),
-        MbglValue::Uint(v) => Value::Number(*v as f64),
-        MbglValue::Int(v) => Value::Number(*v as f64),
+        FeatureValue::Array(v) => Value::Array(v.iter().map(from_feature_value).collect()),
+        FeatureValue::Object(v) => Value::Object(v.iter().map(|(k, v)| (k.clone(), from_feature_value(v))).collect()),
+        FeatureValue::String(s) => Value::String(s.clone()),
+        FeatureValue::Bool(b) => Value::Bool(*b),
+        FeatureValue::Null => Value::Null,
+        FeatureValue::Double(v) => Value::Number(*v),
+        FeatureValue::Uint(v) => Value::Number(*v as f64),
+        FeatureValue::Int(v) => Value::Number(*v as f64),
     }
 }
 
-/// [`from_mbgl_value`] for an owned value, moving its strings, arrays and
+/// [`from_feature_value`] for an owned value, moving its strings, arrays and
 /// objects instead of cloning them.
-pub(crate) fn from_mbgl_value_owned(value: MbglValue) -> Value {
+pub(crate) fn from_feature_value_owned(value: FeatureValue) -> Value {
     match value {
-        MbglValue::Array(v) => Value::Array(v.into_iter().map(from_mbgl_value_owned).collect()),
-        MbglValue::Object(v) => Value::Object(v.into_iter().map(|(k, v)| (k, from_mbgl_value_owned(v))).collect()),
-        MbglValue::String(s) => Value::String(s),
-        other => from_mbgl_value(&other),
+        FeatureValue::Array(v) => Value::Array(v.into_iter().map(from_feature_value_owned).collect()),
+        FeatureValue::Object(v) => {
+            Value::Object(v.into_iter().map(|(k, v)| (k, from_feature_value_owned(v))).collect())
+        }
+        FeatureValue::String(s) => Value::String(s),
+        other => from_feature_value(&other),
     }
 }
 
-pub fn to_mbgl_value(value: &Value) -> MbglValue {
+pub fn to_feature_value(value: &Value) -> FeatureValue {
     match value {
         Value::Color(color) => color.serialize(),
         Value::Padding(padding) => padding.serialize(),
         Value::ProjectionDefinition(projection) => projection.serialize(),
         Value::VariableAnchorOffsetCollection(anchor_offset) => anchor_offset.serialize(),
         Value::Collator(_) => {
-            // fromExpressionValue can't be used for Collator values, because
-            // they have no meaningful representation as an mln::Value
-            debug_assert!(false, "to_mbgl_value of a Collator");
-            MbglValue::Null
+            // A collator has no feature value form.
+            debug_assert!(false, "to_feature_value of a Collator");
+            FeatureValue::Null
         }
         Value::Formatted(formatted) => {
             // Serialization strategy for Formatted objects is to return the
             // constant expression that would generate them.
-            let mut serialized = vec![MbglValue::String("format".to_owned())];
+            let mut serialized = vec![FeatureValue::String("format".to_owned())];
             for section in &formatted.sections {
                 let mut options = ValueObject::new();
                 if let Some(vertical_align) = section.vertical_align {
-                    options.insert("vertical-align".to_owned(), MbglValue::String(vertical_align.as_str().to_owned()));
+                    options
+                        .insert("vertical-align".to_owned(), FeatureValue::String(vertical_align.as_str().to_owned()));
                 }
 
                 if let Some(image) = &section.image {
-                    serialized.push(MbglValue::Array(vec![
-                        MbglValue::String("image".to_owned()),
-                        MbglValue::String(image.id().to_owned()),
+                    serialized.push(FeatureValue::Array(vec![
+                        FeatureValue::String("image".to_owned()),
+                        FeatureValue::String(image.id().to_owned()),
                     ]));
                     if !options.is_empty() {
-                        serialized.push(MbglValue::Object(options));
+                        serialized.push(FeatureValue::Object(options));
                     }
                     continue;
                 }
 
-                serialized.push(MbglValue::String(section.text.clone()));
+                serialized.push(FeatureValue::String(section.text.clone()));
 
                 if let Some(font_scale) = section.font_scale {
-                    options.insert("font-scale".to_owned(), MbglValue::Double(font_scale));
+                    options.insert("font-scale".to_owned(), FeatureValue::Double(font_scale));
                 }
 
                 if let Some(font_stack) = &section.font_stack {
-                    let font_stack: Vec<MbglValue> = font_stack.iter().map(|f| MbglValue::String(f.clone())).collect();
+                    let font_stack: Vec<FeatureValue> =
+                        font_stack.iter().map(|f| FeatureValue::String(f.clone())).collect();
                     options.insert(
                         "text-font".to_owned(),
-                        MbglValue::Array(vec![MbglValue::String("literal".to_owned()), MbglValue::Array(font_stack)]),
+                        FeatureValue::Array(vec![
+                            FeatureValue::String("literal".to_owned()),
+                            FeatureValue::Array(font_stack),
+                        ]),
                     );
                 }
 
                 if let Some(text_color) = &section.text_color {
-                    options.insert("text-color".to_owned(), to_mbgl_value(&Value::Color(*text_color)));
+                    options.insert("text-color".to_owned(), to_feature_value(&Value::Color(*text_color)));
                 }
 
-                serialized.push(MbglValue::Object(options));
+                serialized.push(FeatureValue::Object(options));
             }
-            MbglValue::Array(serialized)
+            FeatureValue::Array(serialized)
         }
         Value::Image(i) => i.to_value(),
-        Value::Array(values) => MbglValue::Array(values.iter().map(to_mbgl_value).collect()),
-        Value::Object(values) => MbglValue::Object(values.iter().map(|(k, v)| (k.clone(), to_mbgl_value(v))).collect()),
-        Value::Null => MbglValue::Null,
-        Value::Bool(b) => MbglValue::Bool(*b),
-        Value::Number(d) => MbglValue::Double(*d),
-        Value::String(s) => MbglValue::String(s.clone()),
+        Value::Array(values) => FeatureValue::Array(values.iter().map(to_feature_value).collect()),
+        Value::Object(values) => {
+            FeatureValue::Object(values.iter().map(|(k, v)| (k.clone(), to_feature_value(v))).collect())
+        }
+        Value::Null => FeatureValue::Null,
+        Value::Bool(b) => FeatureValue::Bool(*b),
+        Value::Number(d) => FeatureValue::Double(*d),
+        Value::String(s) => FeatureValue::String(s.clone()),
     }
 }
 
@@ -436,16 +439,16 @@ impl ValueConverter for Value {
     }
 }
 
-impl ValueConverter for MbglValue {
-    // C++ has no expressionType() for mln::Value.
+impl ValueConverter for FeatureValue {
+    // A feature value can hold any expression value but a collator.
     fn expression_type() -> Type {
         Type::Value
     }
     fn to_expression_value(&self) -> Value {
-        from_mbgl_value(self)
+        from_feature_value(self)
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        Some(to_mbgl_value(value))
+        Some(to_feature_value(value))
     }
 }
 
@@ -454,7 +457,7 @@ impl ValueConverter for f32 {
         Type::Number
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.get_type() != Type::Number {
+        if expression.type_() != Type::Number {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_num(context).ok().map(|n| n as f32)
@@ -493,7 +496,7 @@ macro_rules! simple_value_converter {
                 $type_
             }
             fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-                if expression.get_type() != $type_ {
+                if expression.type_() != $type_ {
                     return Self::from_expression_value(&expression.evaluate(context).ok()?);
                 }
                 $evaluate(expression, context)
@@ -519,7 +522,7 @@ impl ValueConverter for Color {
         Type::Color
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.get_type() != Type::Color {
+        if expression.type_() != Type::Color {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_color(context).ok()
@@ -600,7 +603,7 @@ impl ValueConverter for Position {
         Type::array_n(Type::Number, 3)
     }
     fn to_expression_value(&self) -> Value {
-        self.get_spherical().to_expression_value()
+        self.spherical().to_expression_value()
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
         <[f32; 3]>::from_expression_value(value).map(Position::new)
@@ -612,10 +615,10 @@ impl ValueConverter for Rotation {
         Type::Number
     }
     fn to_expression_value(&self) -> Value {
-        (self.get_angle() as f32).to_expression_value()
+        self.angle().to_expression_value()
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        f32::from_expression_value(value).map(|angle| Rotation::new(f64::from(angle)))
+        f64::from_expression_value(value).map(Rotation::new)
     }
 }
 

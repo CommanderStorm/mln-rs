@@ -93,7 +93,7 @@ fn formatted_identity_function() {
     let fn1 = convert_json::<Formatted>(r#"{ "property": "name", "type": "identity" }"#, &mut error, true);
     let fn1 = fn1.expect("identity function");
     assert!(fn1.is_expression());
-    assert_eq!(fn1.as_expression().unwrap().get_expression().serialize(), format(get(literal_str("name"))).serialize());
+    assert_eq!(fn1.as_expression().unwrap().expression().serialize(), format(get(literal_str("name"))).serialize());
 }
 
 /// An identity function's `default` replaces a feature value that doesn't
@@ -139,7 +139,7 @@ fn function_color_space() {
         let json = format!(r#"{{"stops": [[0, "red"], [1, "blue"]], "colorSpace": "{color_space}"}}"#);
         let mut error = Error::default();
         let function = convert_json::<crate::color::Color>(&json, &mut error, false).expect("color function");
-        let crate::feature::Value::Array(serialized) = function.as_expression().unwrap().get_expression().serialize()
+        let crate::feature::Value::Array(serialized) = function.as_expression().unwrap().expression().serialize()
         else {
             panic!("{color_space}: not an expression array");
         };

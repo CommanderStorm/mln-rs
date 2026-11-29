@@ -1,7 +1,7 @@
 # mln-rs-render-test
 
-Ports MapLibre Native's render test runner (`render-test/`), which runs the
-shared render and query tests.
+Runs the render and query tests in `testdata/metrics`: each a style, a camera
+and some operations, with the image or query results expected of them.
 
 `cargo test -p mln-rs-render-test --test integration render_tests::` runs them
 twice, in one worker process per CPU (`MLN_RENDER_TEST_JOBS=<n>` sets the
@@ -33,6 +33,5 @@ wins. It is for tests that mln-rs draws as it means to but that the upstream
 image draws otherwise, such as GL JS's terrain tests, whose heights GL JS scales
 on a sphere of the earth's mean radius and mln-rs on the WGS84 radius.
 
-Part of [mln-rs](https://github.com/maplibre/mln-rs), a Rust port of the
-[MapLibre Native](https://github.com/maplibre/maplibre-native) map rendering
-core.
+Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
+written in Rust.

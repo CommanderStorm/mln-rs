@@ -30,23 +30,23 @@ impl<'a> GeoJSONFeature<'a> {
 }
 
 impl GeometryTileFeature for GeoJSONFeature<'_> {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         to_feature_type(self.feature.geometry.as_ref())
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&self.feature.properties)
     }
 
-    fn get_id(&self) -> Identifier {
+    fn id(&self) -> Identifier {
         self.feature.id.clone()
     }
 
-    fn get_value(&self, key: &str) -> Option<Value> {
+    fn value(&self, key: &str) -> Option<Value> {
         self.feature.properties.get(key).cloned()
     }
 
-    fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {
         Ok(Cow::Borrowed(&self.geometry))
     }
 }

@@ -127,9 +127,18 @@ fn the_globe_hides_a_screen_aligned_icon_once_its_anchor_is_behind_the_planet() 
                         "layout": {"icon-image": "square", "icon-allow-overlap": true}}]}"#,
     );
     let red = PremultipliedImage::from_vec(Size::new(SIDE, SIDE), [255, 0, 0, 255].repeat((SIDE * SIDE) as usize));
-    let square =
-        mln_style::image::Impl::new("square".to_owned(), red, 1.0, false, Vec::new(), Vec::new(), None, None, None)
-            .expect("a style image");
+    let square = mln_style::image::StyleImage::new(
+        "square".to_owned(),
+        red,
+        1.0,
+        false,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        None,
+    )
+    .expect("a style image");
     wait(map.map.set_style_image(square));
     map.jump(CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(1.0), ..Default::default() });
 

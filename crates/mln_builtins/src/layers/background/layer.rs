@@ -49,7 +49,7 @@ impl RenderBackgroundLayer {
     /// whether it draws a pattern.
     fn built_for(values: &LayerValues<Background>) -> (RenderPass, bool) {
         let layer = &*values.evaluated;
-        let has_pattern = !layer.paint.background_pattern.faded().to.empty();
+        let has_pattern = !layer.paint.background_pattern.faded().to.is_empty();
         (RenderPass(layer.render_passes), has_pattern)
     }
 
@@ -185,7 +185,7 @@ impl Layer for RenderBackgroundLayer {
 
         let variant = base.projection_variant;
         let color_mode =
-            if draw_passes == RenderPass::Translucent { ColorMode::alpha_blended() } else { ColorMode::unblended() };
+            if draw_passes == RenderPass::TRANSLUCENT { ColorMode::alpha_blended() } else { ColorMode::unblended() };
         for &tile_id in *picked {
             let Some(entry) = tiles.entry(&tile_id) else { continue };
             let cached = entry.value.get_or_insert_with(|| BackgroundTile {
@@ -201,7 +201,7 @@ impl Layer for RenderBackgroundLayer {
             }
             let draw = Draw {
                 order: cached.mesh.seq(),
-                opaque: draw_passes & RenderPass::Opaque != RenderPass::None,
+                opaque: draw_passes & RenderPass::OPAQUE != RenderPass::NONE,
                 depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadWrite },
                 ..Draw::DEFAULT
             };
@@ -263,7 +263,7 @@ impl Layer for RenderBackgroundLayer {
         } else {
             Evaluation::OPAQUE
         };
-        let pattern = !evaluated.background_pattern.faded().from.empty();
+        let pattern = !evaluated.background_pattern.faded().from.is_empty();
         let solid = (!pattern && opacity > 0.0).then(|| color * opacity);
         Evaluation { solid, ..evaluation }
     }
@@ -294,7 +294,7 @@ impl Layer for RenderBackgroundLayer {
 
         let evaluated = &cx.values.evaluated.paint;
         let faded = evaluated.background_pattern.faded();
-        if !faded.to.empty() {
+        if !faded.to.is_empty() {
             // The encode uploads the atlas image with the patterns.
             self.patterns.remove_stale(images);
             self.patterns.add(faded.from.id(), images);

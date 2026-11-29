@@ -2,7 +2,6 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-// This is not in the type declaration to minimize include dependencies (C++).
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A simple unique identifier.

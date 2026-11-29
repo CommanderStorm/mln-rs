@@ -253,9 +253,9 @@ impl AncestorLayer {
                 let feature = layer.feature(index)?;
                 let geometry = feature.geometry()?;
                 Ok(AncestorFeature {
-                    kind: feature.get_type(),
-                    id: feature.get_id(),
-                    properties: Arc::new(feature.get_properties().into_owned()),
+                    kind: feature.feature_type(),
+                    id: feature.id(),
+                    properties: Arc::new(feature.properties().into_owned()),
                     bounds: Bounds::of(&geometry),
                     geometry,
                 })
@@ -323,23 +323,23 @@ impl CutFeature {
 }
 
 impl GeometryTileFeature for CutFeature {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         self.kind
     }
 
-    fn get_value(&self, key: &str) -> Option<Value> {
+    fn value(&self, key: &str) -> Option<Value> {
         self.properties.get(key).filter(|value| !matches!(value, Value::Null)).cloned()
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         Cow::Borrowed(&*self.properties)
     }
 
-    fn get_id(&self) -> Identifier {
+    fn id(&self) -> Identifier {
         self.id.clone()
     }
 
-    fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
         Ok(Cow::Borrowed(&self.geometry))
     }
 }

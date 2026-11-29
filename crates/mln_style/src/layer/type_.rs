@@ -218,8 +218,8 @@ pub struct LayerBase {
     pub source: String,
     pub source_layer: String,
     pub filter: Filter,
-    pub min_zoom: f32,
-    pub max_zoom: f32,
+    pub min_zoom: f64,
+    pub max_zoom: f64,
     pub visibility: VisibilityType,
     /// The layer's extension members, which tile workers don't get.
     #[wire(skip)]
@@ -235,8 +235,8 @@ impl LayerBase {
             source: source_id,
             source_layer: String::new(),
             filter: Filter::default(),
-            min_zoom: f32::NEG_INFINITY,
-            max_zoom: f32::INFINITY,
+            min_zoom: f64::NEG_INFINITY,
+            max_zoom: f64::INFINITY,
             visibility: VisibilityType::Visible,
             members: Members::default(),
         }
@@ -248,7 +248,7 @@ impl LayerBase {
         &self.members
     }
 
-    pub(crate) fn get_filter_dependencies(&self) -> Dependency {
+    pub(crate) fn filter_dependencies(&self) -> Dependency {
         match &self.filter.expression {
             Some(expression) => expression.dependencies(),
             None => Dependency::NONE,
@@ -375,7 +375,7 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
 
     /// The property `name` (or a paint property's `<name>-transition`),
     /// undefined for a name the type lacks.
-    fn get_property(&self, name: &str) -> StyleProperty;
+    fn property(&self, name: &str) -> StyleProperty;
 
     /// Writes the defined properties into a layer's style JSON `out`, under
     /// "paint" and "layout". A key already there stays.
@@ -402,7 +402,7 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
     }
 
     fn layout_dependencies(&self) -> Dependency {
-        self.layout.dependencies() | self.base.get_filter_dependencies()
+        self.layout.dependencies() | self.base.filter_dependencies()
     }
 
     fn collect_layout_global_state_refs(&self, refs: &mut VecSet<String>) {
@@ -422,8 +422,8 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
         style_entry::<T>()
     }
 
-    fn get_property(&self, name: &str) -> StyleProperty {
-        table::get_property(self, name)
+    fn property(&self, name: &str) -> StyleProperty {
+        table::property(self, name)
     }
 
     fn serialize_properties(&self, out: &mut ValueObject) {

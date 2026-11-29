@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The paint properties of a background layer.
-    #[expect(non_snake_case, reason = "named for the C++ `BackgroundPaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod BackgroundPaintProperties: paint {
         background_color: constant Color = Color::black(),
         background_opacity: constant f32 = 1.0_f32,

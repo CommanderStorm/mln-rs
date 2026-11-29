@@ -357,7 +357,7 @@ impl Drop for FailingMap {
 /// purpose.
 fn assert_failed(ended: Option<Result<Vec<u8>, Error>>, fail: Fail) {
     let error = ended.expect("the still never ended").expect_err(&format!("the still drew through {fail:?}"));
-    assert_eq!(ErrorKind::Native, error.kind);
+    assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("failed on purpose"), "{fail:?}: {error}");
 }
 

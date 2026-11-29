@@ -335,7 +335,7 @@ struct DepthMemory {
 impl DepthMemory {
     fn new(device: &Device, extent: vk::Extent2D, format: vk::Format, exported: bool) -> Result<DepthMemory, Error> {
         fn native(what: &'static str) -> impl Fn(vk::Result) -> Error {
-            move |e| Error::native(format!("{what} failed: {e}"))
+            move |e| Error::failed(format!("{what} failed: {e}"))
         }
         let vk_device = device.shared.device().clone();
         let mut this = DepthMemory {
@@ -374,7 +374,7 @@ impl DepthMemory {
         let types =
             unsafe { device.shared.instance().get_physical_device_memory_properties(device.shared.physical_device()) };
         let memory_type = memory_type(requirements.memory_type_bits, &types, false)
-            .ok_or_else(|| Error::native("No memory type takes the depth image"))?;
+            .ok_or_else(|| Error::failed("No memory type takes the depth image"))?;
         let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(this.image);
         let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(handle_type);
         let mut allocate = vk::MemoryAllocateInfo::default()
@@ -421,7 +421,7 @@ impl DepthMemory {
             .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
         // SAFETY: the memory was allocated for export as opaque memory.
         let fd = unsafe { loader.get_memory_fd(&get) }
-            .map_err(|e| Error::native(format!("Exporting the depth image's memory failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Exporting the depth image's memory failed: {e}")))?;
         // SAFETY: the export made the descriptor, which is the image's.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
         self.export = Some(ExportedImage::OpaqueFd {
@@ -497,7 +497,7 @@ struct ExportedMemory {
 impl ExportedMemory {
     fn new(device: &Device, extent: vk::Extent2D, layout: &Layout) -> Result<ExportedMemory, Error> {
         fn native(what: &'static str) -> impl Fn(vk::Result) -> Error {
-            move |e| Error::native(format!("{what} failed: {e}"))
+            move |e| Error::failed(format!("{what} failed: {e}"))
         }
         let vk_device = device.shared.device().clone();
         let mut this = ExportedMemory {
@@ -561,7 +561,7 @@ impl ExportedMemory {
             let index = modifiers
                 .iter()
                 .position(|candidate| *candidate == modifier)
-                .ok_or_else(|| Error::native("Vulkan chose a modifier that the ring lacks"))?;
+                .ok_or_else(|| Error::failed("Vulkan chose a modifier that the ring lacks"))?;
             let aspects = [
                 vk::ImageAspectFlags::MEMORY_PLANE_0_EXT,
                 vk::ImageAspectFlags::MEMORY_PLANE_1_EXT,
@@ -591,7 +591,7 @@ impl ExportedMemory {
             };
             let linear = matches!(layout, Layout::DmaBuf { .. }) && modifier == DRM_FORMAT_MOD_LINEAR;
             let memory_type = memory_type(requirements.memory_type_bits, &types, linear)
-                .ok_or_else(|| Error::native("No memory type takes the exported image"))?;
+                .ok_or_else(|| Error::failed("No memory type takes the exported image"))?;
             // The image's memory is its own, so that the descriptor names it
             // alone.
             let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(this.image);
@@ -628,7 +628,7 @@ impl ExportedMemory {
             });
         // SAFETY: the image is bound to its memory.
         self.view = unsafe { self.device.create_image_view(&view_info, None) }
-            .map_err(|e| Error::native(format!("Creating a view failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Creating a view failed: {e}")))?;
         Ok(())
     }
 
@@ -647,12 +647,12 @@ impl ExportedMemory {
         // SAFETY: the buffer is live, and the device imports hardware
         // buffers.
         unsafe { loader.get_android_hardware_buffer_properties(buffer.as_ptr(), &mut properties) }
-            .map_err(|e| Error::native(format!("Reading the hardware buffer's properties failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Reading the hardware buffer's properties failed: {e}")))?;
         // SAFETY: a plain query of the GPU.
         let types =
             unsafe { device.shared.instance().get_physical_device_memory_properties(device.shared.physical_device()) };
         let memory_type = memory_type(properties.memory_type_bits, &types, false)
-            .ok_or_else(|| Error::native("No memory type takes the hardware buffer"))?;
+            .ok_or_else(|| Error::failed("No memory type takes the hardware buffer"))?;
         // A hardware buffer's image must have the buffer as its own memory.
         let mut import = vk::ImportAndroidHardwareBufferInfoANDROID::default().buffer(buffer.as_ptr());
         let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(self.image);
@@ -664,10 +664,10 @@ impl ExportedMemory {
         // SAFETY: the allocate info is valid for the device, and the buffer
         // live; the import takes a reference of its own.
         self.memory = unsafe { self.device.allocate_memory(&allocate, None) }
-            .map_err(|e| Error::native(format!("Importing the hardware buffer failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Importing the hardware buffer failed: {e}")))?;
         // SAFETY: the memory was imported for the image, which has none.
         unsafe { self.device.bind_image_memory(self.image, self.memory, 0) }
-            .map_err(|e| Error::native(format!("Binding the hardware buffer failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Binding the hardware buffer failed: {e}")))?;
         self.export = ExportedImage::AndroidHardwareBuffer { buffer: buffer.as_ptr() as u64 };
         self._buffer = Some(buffer);
         Ok(())
@@ -692,7 +692,7 @@ impl ExportedMemory {
         let get = vk::MemoryGetFdInfoKHR::default().memory(self.memory).handle_type(layout.handle_type());
         // SAFETY: the memory was allocated for export as the handle type.
         let fd = unsafe { loader.get_memory_fd(&get) }
-            .map_err(|e| Error::native(format!("Exporting the image's memory failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Exporting the image's memory failed: {e}")))?;
         // SAFETY: the export made the descriptor, which is the image's.
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
         let raw = fd.as_raw_fd();
@@ -741,12 +741,12 @@ impl ExportedMemory {
         // SAFETY: the texture's live NT handle, of a handle type that isn't
         // opaque.
         unsafe { loader.get_memory_win32_handle_properties(handle_type, texture.handle(), &mut properties) }
-            .map_err(|e| Error::native(format!("Reading the D3D11 texture's memory types failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Reading the D3D11 texture's memory types failed: {e}")))?;
         // SAFETY: a plain query of the GPU.
         let types =
             unsafe { device.shared.instance().get_physical_device_memory_properties(device.shared.physical_device()) };
         let memory_type = memory_type(requirements.memory_type_bits & properties.memory_type_bits, &types, false)
-            .ok_or_else(|| Error::native("No memory type imports the D3D11 texture"))?;
+            .ok_or_else(|| Error::failed("No memory type imports the D3D11 texture"))?;
         // Vulkan imports a D3D11 texture only into memory of the image's own.
         let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(self.image);
         let mut import =
@@ -759,10 +759,10 @@ impl ExportedMemory {
         // SAFETY: the allocate info is valid for the device, and an import of
         // an NT handle leaves the handle to the texture.
         self.memory = unsafe { self.device.allocate_memory(&allocate, None) }
-            .map_err(|e| Error::native(format!("Importing the D3D11 texture's memory failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Importing the D3D11 texture's memory failed: {e}")))?;
         // SAFETY: the memory was imported for the image, which has none.
         unsafe { self.device.bind_image_memory(self.image, self.memory, 0) }
-            .map_err(|e| Error::native(format!("Binding the D3D11 texture's memory failed: {e}")))?;
+            .map_err(|e| Error::failed(format!("Binding the D3D11 texture's memory failed: {e}")))?;
         self.export =
             ExportedImage::DxgiSharedTexture { handle: texture.handle() as u64, format: crate::win32::FORMAT };
         self._texture = Some(texture);
@@ -925,7 +925,7 @@ impl Exporter for VulkanExporter {
         Ok(VulkanExporter { layout, depth: ring.depth, depth_format })
     }
 
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when Vulkan
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when Vulkan
     /// can't make the images.
     fn allocate(&self, backend: &mut RendererBackend, size: Size) -> Result<(ExportedImages, BorrowedImages), Error> {
         let device = backend.device();

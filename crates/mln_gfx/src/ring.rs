@@ -147,7 +147,7 @@ impl Imports {
     /// of the target's own where the host gave none.
     ///
     /// Fails as [`RingBackend::targets`] does, and with
-    /// [`ErrorKind::Native`](crate::ErrorKind) when `gpu` can't import a
+    /// [`ErrorKind::Failed`](crate::ErrorKind) when `gpu` can't import a
     /// texture or make the depth and stencil texture. What it imported is
     /// then destroyed.
     pub fn new<B: RingBackend>(gpu: &mut B::Gpu, textures: &B::Textures) -> Result<Imports, Error> {
@@ -170,7 +170,7 @@ impl Imports {
     fn import<B: RingBackend>(&mut self, gpu: &mut B::Gpu, textures: &B::Textures) -> Result<(), Error> {
         let import = |gpu: &mut B::Gpu, slot, depth| {
             B::import(gpu, textures, slot, depth)
-                .map_err(|error| Error::native(format!("Importing a borrowed texture failed: {error}")))
+                .map_err(|error| Error::failed(format!("Importing a borrowed texture failed: {error}")))
         };
         let slots = textures.images().len();
         for slot in 0..slots {
@@ -194,7 +194,7 @@ impl Imports {
             };
             let texture = gpu
                 .create_texture(&desc)
-                .map_err(|error| Error::native(format!("Making the depth and stencil texture failed: {error}")))?;
+                .map_err(|error| Error::failed(format!("Making the depth and stencil texture failed: {error}")))?;
             self.own_depth = Some(texture);
         }
         Ok(())
@@ -391,7 +391,7 @@ impl<B: RingBackend> BorrowedTarget<B> {
     ///
     /// Fails with [`ErrorKind::InvalidState`](crate::ErrorKind) once the
     /// target let go of its textures, and with
-    /// [`ErrorKind::Native`](crate::ErrorKind) when it can't submit the
+    /// [`ErrorKind::Failed`](crate::ErrorKind) when it can't submit the
     /// work or make the sync. It keeps its textures then.
     pub fn release_textures(&mut self, gpu: &mut B::Gpu) -> Result<GpuSync, Error> {
         if self.textures.is_none() {
@@ -416,9 +416,9 @@ impl<B: RingBackend> BorrowedTarget<B> {
             slot.forget(gpu);
         }
         self.ring.signal_after_next_submit(gpu);
-        gpu.flush(false).map_err(|error| Error::native(format!("Submitting a ring's frames failed: {error}")))?;
+        gpu.flush(false).map_err(|error| Error::failed(format!("Submitting a ring's frames failed: {error}")))?;
         let (sync, handed) =
-            self.producer_sync(gpu).ok_or_else(|| Error::native("Making the sync of a ring's frames failed"))?;
+            self.producer_sync(gpu).ok_or_else(|| Error::failed("Making the sync of a ring's frames failed"))?;
         self.handed = handed;
         Ok(sync)
     }

@@ -1,15 +1,13 @@
-// libjpeg is replaced by zune-jpeg, asked for libjpeg's default output color
-// space, of which C++ keeps the first three components (the one, replicated,
-// of a grayscale image):
+// zune-jpeg decodes every color space the reader accepts to RGB:
 //
-//   grayscale    -> grayscale
+//   grayscale    -> the gray, replicated
 //   YCbCr, RGB   -> RGB
-//   CMYK         -> CMYK, as stored
-//   YCCK         -> CMYK, converted below as libjpeg's ycck_cmyk_convert does
+//   CMYK, YCCK   -> RGB, as R = C' * K' / 255 (and so on for G and B) of the
+//                   inverted CMYK that Adobe's JPEGs store, YCCK's C', M'
+//                   and Y' the complements of its YCC's RGB
 //
-// C++ throws on libjpeg's first warning, not only on its errors, so the
-// decoder runs in strict mode, which fails where libjpeg warns (truncated
-// data, stray bytes or markers).
+// The decoder runs in strict mode, so that truncated data and stray bytes or
+// markers fail rather than decode to a partial image.
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
@@ -21,66 +19,32 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
 pub(crate) fn decode_jpeg(data: &[u8]) -> Result<PremultipliedImage, Error> {
-    let invalid = |e: DecodeErrors| Error::invalid_argument(format!("JPEG Reader: libjpeg could not read image: {e}"));
-    let options = DecoderOptions::default().set_strict_mode(true);
+    let invalid = |e: DecodeErrors| Error::invalid_argument(format!("invalid JPEG: {e}"));
+    let options = DecoderOptions::default().set_strict_mode(true).jpeg_set_out_colorspace(ColorSpace::RGB);
 
-    // The output color space must be set before the headers are read, and
-    // depends on the input color space they declare.
-    let mut headers = JpegDecoder::new_with_options(ZCursor::new(data), options);
-    headers.decode_headers().map_err(invalid)?;
-    let output = match headers.input_colorspace() {
-        Some(ColorSpace::Luma) => ColorSpace::Luma,
-        Some(ColorSpace::YCbCr | ColorSpace::RGB) => ColorSpace::RGB,
-        Some(ColorSpace::CMYK) => ColorSpace::CMYK,
-        Some(ColorSpace::YCCK) => ColorSpace::YCCK,
-        _ => return Err(Error::invalid_argument("JPEG Reader: failed to read unknown color space")),
-    };
-
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options.jpeg_set_out_colorspace(output));
-    let pixels = decoder.decode().map_err(invalid)?;
-    let (width, height) = decoder.dimensions().unwrap_or_default();
-    if width == 0 || height == 0 {
-        return Err(Error::invalid_argument("JPEG Reader: failed to read image size"));
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode_headers().map_err(invalid)?;
+    match decoder.input_colorspace() {
+        Some(ColorSpace::Luma | ColorSpace::YCbCr | ColorSpace::RGB | ColorSpace::CMYK | ColorSpace::YCCK) => {}
+        other => return Err(Error::invalid_argument(format!("invalid JPEG: unsupported color space {other:?}"))),
     }
+
+    let pixels = decoder.decode().map_err(invalid)?;
+    let Some((width, height)) = decoder.dimensions().filter(|&(width, height)| width > 0 && height > 0) else {
+        return Err(Error::invalid_argument("invalid JPEG: empty image"));
+    };
 
     // zune-jpeg caps both dimensions far below u32::MAX.
     let mut image = PremultipliedImage::new(Size::new(width as u32, height as u32));
-    let components = output.num_components();
-    for (src, dst) in pixels.chunks_exact(components).zip(image.data.as_chunks_mut::<4>().0) {
-        let [r, g, b] = match output {
-            ColorSpace::Luma => [src[0]; 3],
-            ColorSpace::YCCK => ycck_to_cmy(src[0], src[1], src[2]),
-            _ => [src[0], src[1], src[2]],
-        };
-        *dst = [r, g, b, 0xff];
+    for (src, dst) in pixels.as_chunks::<3>().0.iter().zip(image.data.as_chunks_mut::<4>().0) {
+        *dst = [src[0], src[1], src[2], 0xff];
     }
     Ok(image)
 }
 
-/// The C, M and Y that libjpeg's `ycck_cmyk_convert` makes of a YCCK pixel:
-/// the complement of the RGB of its YCC, with libjpeg's fixed-point
-/// coefficients and rounding.
-fn ycck_to_cmy(y: u8, cb: u8, cr: u8) -> [u8; 3] {
-    const SCALEBITS: i32 = 16;
-    const ONE_HALF: i32 = 1 << (SCALEBITS - 1);
-    // FIX(x): x in 16.16 fixed point, rounded.
-    const FIX_1_40200: i32 = 91881;
-    const FIX_1_77200: i32 = 116_130;
-    const FIX_0_71414: i32 = 46802;
-    const FIX_0_34414: i32 = 22554;
-
-    let y = i32::from(y);
-    let cb = i32::from(cb) - 128;
-    let cr = i32::from(cr) - 128;
-    let r = y + ((FIX_1_40200 * cr + ONE_HALF) >> SCALEBITS);
-    let g = y + ((-FIX_0_34414 * cb - FIX_0_71414 * cr + ONE_HALF) >> SCALEBITS);
-    let b = y + ((FIX_1_77200 * cb + ONE_HALF) >> SCALEBITS);
-    [r, g, b].map(|v| (255 - v).clamp(0, 255) as u8)
-}
-
 #[cfg(test)]
 mod tests {
-    // Not in the C++ suite. The expected pixels are libjpeg-turbo's.
+    // The expected pixels are libjpeg-turbo's (`djpeg -pnm`).
     use super::*;
 
     fn read(path: &str) -> Vec<u8> {
@@ -114,17 +78,21 @@ mod tests {
         assert!(image.data.as_chunks::<4>().0.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
     }
 
-    // C++ keeps the C, M and Y of libjpeg's CMYK output as R, G and B.
+    // The fixture's first pixel stores C' = 5, M' = 139, Y' = 130 and
+    // K' = 115 (inverted, as Adobe stores CMYK), so R = 5 * 115 / 255 = 2,
+    // G = 139 * 115 / 255 = 63 and B = 130 * 115 / 255 = 59.
     #[test]
-    fn cmyk_keeps_cmy() {
+    fn cmyk_converts_to_rgb() {
         let image = decode_jpeg(&adobe(0)).unwrap();
-        assert_eq!(&image.data[..4], &[5, 139, 130, 255]);
+        assert_eq!(&image.data[..4], &[2, 63, 59, 255]);
     }
 
+    // As YCCK, the first pixel's YCC is the RGB (8, 0, 24), so C' = 247,
+    // M' = 255, Y' = 231 and K' = 115.
     #[test]
-    fn ycck_keeps_cmy() {
+    fn ycck_converts_to_rgb() {
         let image = decode_jpeg(&adobe(2)).unwrap();
-        assert_eq!(&image.data[..4], &[247, 255, 231, 255]);
+        assert_eq!(&image.data[..4], &[111, 115, 104, 255]);
     }
 
     #[test]
@@ -132,7 +100,7 @@ mod tests {
         let data = tile();
         for bytes in [&data[..2], &data[..data.len() / 2], b"\xff\xd8\xff\xc0\x00\x02"] {
             let error = decode_jpeg(bytes).unwrap_err();
-            assert!(error.message.starts_with("JPEG Reader: libjpeg could not read image: "), "{error}");
+            assert!(error.message.starts_with("invalid JPEG: "), "{error}");
         }
     }
 

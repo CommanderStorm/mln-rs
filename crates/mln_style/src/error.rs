@@ -18,7 +18,7 @@ pub enum ErrorKind {
     Unsupported,
     /// The library or the platform hit an error, such as a malformed tile or
     /// a failed graphics driver call.
-    Native,
+    Failed,
     /// The work stopped before it finished, such as when its owner went away.
     Cancelled,
     /// Another call is still using the same object.
@@ -56,8 +56,8 @@ impl Error {
         Error::new(ErrorKind::Unsupported, message)
     }
 
-    pub fn native(message: impl Into<String>) -> Self {
-        Error::new(ErrorKind::Native, message)
+    pub fn failed(message: impl Into<String>) -> Self {
+        Error::new(ErrorKind::Failed, message)
     }
 
     pub fn cancelled(message: impl Into<String>) -> Self {

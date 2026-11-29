@@ -326,14 +326,14 @@ mod tests {
     use approx::assert_ulps_eq;
     use mln_engine::text::glyph::{Bounds, GlyphID, GlyphMetrics, PositionedGlyph, PositionedLine};
     use mln_style::bitmap::PremultipliedImage;
-    use mln_style::image::Impl as ImageImpl;
+    use mln_style::image::StyleImage;
     use mln_style::size::Size;
     use mln_style::types::{IconTextFitType, SymbolAnchorType};
 
     use super::*;
 
-    fn test_image_impl() -> ImageImpl {
-        ImageImpl::new(
+    fn test_image_impl() -> StyleImage {
+        StyleImage::new(
             "test".to_owned(),
             PremultipliedImage::new(Size { width: 1, height: 1 }),
             1.0,
@@ -351,7 +351,7 @@ mod tests {
         RectU16 { x, y, w, h }
     }
 
-    fn positioned_glyph(code: u32, rect: RectU16, metrics: GlyphMetrics) -> PositionedGlyph {
+    fn positioned_glyph(code: u16, rect: RectU16, metrics: GlyphMetrics) -> PositionedGlyph {
         PositionedGlyph { glyph: GlyphID::new(code), scale: 1.0, rect, metrics, ..Default::default() }
     }
 
@@ -373,7 +373,7 @@ mod tests {
         // ImagePosition::padding (= 2). 1x bitmap 30 -> rect 32; 2x bitmap 60 -> rect 62.
         let shaped_text1x = Shaping {
             lines: vec![PositionedLine {
-                glyphs: vec![positioned_glyph('A' as u32, rect(0, 0, 32, 32), metrics1x)],
+                glyphs: vec![positioned_glyph(u16::from(b'A'), rect(0, 0, 32, 32), metrics1x)],
                 line_offset: 0.0,
             }],
             ..Default::default()
@@ -381,7 +381,7 @@ mod tests {
 
         let shaped_text2x = Shaping {
             lines: vec![PositionedLine {
-                glyphs: vec![positioned_glyph('A' as u32, rect(0, 0, 62, 62), metrics2x)],
+                glyphs: vec![positioned_glyph(u16::from(b'A'), rect(0, 0, 62, 62), metrics2x)],
                 line_offset: 0.0,
             }],
             ..Default::default()
@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn icon_quads_cut_a_stretchable_icon_at_its_stretches() {
-        let image = ImageImpl::new(
+        let image = StyleImage::new(
             "stretchable".to_owned(),
             PremultipliedImage::new(Size { width: 10, height: 10 }),
             1.0,

@@ -1,4 +1,4 @@
-// Polygon fixup runs on i_overlay, where C++ uses wagyu. Ring classification
+// Polygon fixup runs on i_overlay. Ring classification
 // and the conversions to and from longitude/latitude are in
 // `mln_style::feature`, where expressions reach them.
 
@@ -60,9 +60,9 @@ pub(crate) fn convert_feature(
     geometries: &GeometryCollection,
     tile_id: &CanonicalTileID,
 ) -> Result<Feature<f64>, TileError> {
-    let mut converted = Feature::new(convert_geometry(feature.get_type(), geometries, tile_id)?);
-    converted.properties = feature.get_properties().into_owned();
-    converted.id = feature.get_id();
+    let mut converted = Feature::new(convert_geometry(feature.feature_type(), geometries, tile_id)?);
+    converted.properties = feature.properties().into_owned();
+    converted.id = feature.id();
     Ok(converted)
 }
 

@@ -36,7 +36,7 @@ use crate::render::paint_parameters::TransformParameters;
 use crate::render::tile::RenderTile;
 use crate::render::update_parameters::UpdateParameters;
 use crate::storage::Resource;
-use crate::text::glyph::{GlyphMap, get_glyph_range, style_font_faces};
+use crate::text::glyph::{GlyphMap, glyph_range, style_font_faces};
 use crate::text::glyph_pbf::parse_glyph_pbf;
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
@@ -98,15 +98,15 @@ impl TileLayout {
         data: &TileData,
         load: impl Fn(&str) -> Option<Vec<u8>>,
     ) -> Result<TileLayout, Error> {
-        if style.get_source(source).is_none() {
+        if style.source(source).is_none() {
             return Err(Error::invalid_argument(format!("the style has no source {source}")));
         }
         if overscaled_z < z {
             return Err(Error::invalid_argument(format!("tile {z}/{x}/{y} shown at zoom {overscaled_z}")));
         }
-        let parameters = PropertyEvaluationParameters::new(f32::from(overscaled_z));
+        let parameters = PropertyEvaluationParameters::new(f64::from(overscaled_z));
         let mut layers: Vec<Arc<dyn ErasedEvaluatedLayer>> = Vec::new();
-        for layer in style.get_layers() {
+        for layer in style.layers() {
             let base = layer.style().base();
             if base.source != source || base.visibility == VisibilityType::None || !include(layer.info().name) {
                 continue;
@@ -114,7 +114,7 @@ impl TileLayout {
             let mut render_layer = registry
                 .layer_type(layer.info().name)
                 .and_then(|layer_type| layer_type.create_render_layer(layer.style()))
-                .ok_or_else(|| Error::invalid_argument(format!("no render layer for {}", layer.get_id())))?;
+                .ok_or_else(|| Error::invalid_argument(format!("no render layer for {}", layer.id())))?;
             render_layer.evaluate(&parameters);
             layers.push(Arc::clone(&render_layer.base().evaluated_properties));
         }
@@ -124,15 +124,15 @@ impl TileLayout {
             style: Arc::new(SourceStyle {
                 version: 0,
                 layers,
-                global_state: Some(Arc::clone(style.get_global_state())),
-                font_faces: style_font_faces(style.get_font_faces().map(|faces| &**faces), None),
-                glyph_pbfs: !style.get_glyph_url().is_empty(),
+                global_state: Some(Arc::clone(style.global_state())),
+                font_faces: style_font_faces(style.font_faces().map(|faces| &**faces), None),
+                glyph_pbfs: !style.glyph_url().is_empty(),
             }),
-            available_images: Arc::new(style.get_images().iter().map(|image| image.id.clone()).collect()),
+            available_images: Arc::new(style.images().iter().map(|image| image.id.clone()).collect()),
             params: LayoutParams {
                 mode: MapMode::Continuous,
                 pixel_ratio: 1.0,
-                subdivision_granularity: style.get_projection().get_subdivision_granularity(),
+                subdivision_granularity: style.projection().subdivision_granularity(),
                 first_load: true,
             },
             resolved: Arc::default(),
@@ -142,7 +142,7 @@ impl TileLayout {
             JobResult::Laid(_) => {}
             JobResult::Failed(error) => return Err(error),
             JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) => {
-                return Err(Error::native("a layout job answered as no layout does"));
+                return Err(Error::failed("a layout job answered as no layout does"));
             }
         }
         Ok(layout)
@@ -155,7 +155,7 @@ impl TileLayout {
             JobResult::Laid(output) => Ok(LaidOut { id: self.id, result: output.result }),
             JobResult::Failed(error) => Err(error),
             JobResult::NeedsDeps(_) | JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) => {
-                Err(Error::native("the layout needs what it didn't need before"))
+                Err(Error::failed("the layout needs what it didn't need before"))
             }
         }
     }
@@ -385,9 +385,9 @@ impl Codec {
     /// decodes it.
     pub fn send(&mut self, layout: &TileLayout, data: TileData) -> Result<WorkerJob, Error> {
         self.generation += 1;
-        let frame = self.map.encode_run(&layout.run_of(data, self.generation)).map_err(Error::native)?;
-        let (id, body) = read_job_id(&frame).ok_or_else(|| Error::native("a job frame without its id"))?;
-        let job = self.worker.decode_job(body).map_err(Error::native)?;
+        let frame = self.map.encode_run(&layout.run_of(data, self.generation)).map_err(Error::failed)?;
+        let (id, body) = read_job_id(&frame).ok_or_else(|| Error::failed("a job frame without its id"))?;
+        let job = self.worker.decode_job(body).map_err(Error::failed)?;
         Ok(WorkerJob(Run { id, job, superseded: Arc::default() }))
     }
 
@@ -396,13 +396,13 @@ impl Codec {
     pub fn reply(&mut self, reply: &WorkerReply) -> Result<LaidOut, Error> {
         let encoded = self.worker.encode_reply(&reply.0, &JobTimes::default());
         let (_, _, body) =
-            read_reply_header(&encoded.bytes).ok_or_else(|| Error::native("a reply frame without its header"))?;
+            read_reply_header(&encoded.bytes).ok_or_else(|| Error::failed("a reply frame without its header"))?;
         let body = Encoded { bytes: body.to_vec(), payloads: encoded.payloads };
         match self.map.decode_result(body) {
             JobResult::Laid(output) => Ok(LaidOut { id: reply.0.id.tile.id, result: output.result }),
             JobResult::Failed(error) => Err(error),
             JobResult::NeedsDeps(_) | JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) => {
-                Err(Error::native("the reply isn't a layout"))
+                Err(Error::failed("the reply isn't a layout"))
             }
         }
     }
@@ -427,11 +427,11 @@ fn resolve(
     let mut glyphs = GlyphMap::new();
     for (font_stack, ids) in &dependencies.glyphs.glyphs {
         let font_glyphs = glyphs.entry(font_stack_hash(font_stack)).or_default();
-        let ranges: BTreeSet<_> = ids.iter().map(|id| get_glyph_range(*id)).collect();
+        let ranges: BTreeSet<_> = ids.iter().map(|id| glyph_range(*id)).collect();
         for range in ranges {
-            let url = Resource::glyphs(style.get_glyph_url(), font_stack, (range.first, range.second)).url;
+            let url = Resource::glyphs(style.glyph_url(), font_stack, (range.first, range.second)).url;
             let Some(bytes) = load(&url) else { continue };
-            let parsed = parse_glyph_pbf(&range, &bytes).map_err(|error| Error::native(format!("{url}: {error}")))?;
+            let parsed = parse_glyph_pbf(&range, &bytes).map_err(|error| Error::failed(format!("{url}: {error}")))?;
             for glyph in parsed {
                 font_glyphs.insert(glyph.id, Some(Arc::new(glyph)));
             }
@@ -443,7 +443,7 @@ fn resolve(
 
     let (mut icons, mut patterns) = (ImageMap::new(), ImageMap::new());
     for (id, type_) in &dependencies.images {
-        if let Some(image) = style.get_image(id) {
+        if let Some(image) = style.image(id) {
             let map = match type_ {
                 ImageType::Icon => &mut icons,
                 ImageType::Pattern => &mut patterns,

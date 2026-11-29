@@ -7,15 +7,19 @@ impl Converter for Sprite {
             error.message = "id must be defined for sprite object".to_owned();
             return None;
         };
-        // C++ dereferences the optional unchecked (undefined for a non-string
-        // id); the port uses an empty string.
-        let id = id_value.to_string().unwrap_or_default();
+        let Some(id) = id_value.to_string() else {
+            error.message = "sprite id must be a string".to_owned();
+            return None;
+        };
 
         let Some(url_value) = value.object_member("url") else {
             error.message = "url must be defined for sprite object".to_owned();
             return None;
         };
-        let sprite_url = url_value.to_string().unwrap_or_default();
+        let Some(sprite_url) = url_value.to_string() else {
+            error.message = "sprite url must be a string".to_owned();
+            return None;
+        };
 
         Some(Sprite::new(id, sprite_url))
     }

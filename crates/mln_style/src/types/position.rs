@@ -22,12 +22,12 @@ impl Position {
     }
 
     #[must_use]
-    pub fn get_cartesian(&self) -> [f32; 3] {
+    pub fn cartesian(&self) -> [f32; 3] {
         [self.x, self.y, self.z]
     }
 
     #[must_use]
-    pub fn get_spherical(&self) -> [f32; 3] {
+    pub fn spherical(&self) -> [f32; 3] {
         [self.radial, self.azimuthal, self.polar]
     }
 
@@ -67,16 +67,11 @@ impl PartialEq for Position {
     }
 }
 
-/// Narrows a double t to float first, then interpolates the cartesian arrays
-/// with float arithmetic, as C++ does (it only has the float-t overload).
+/// Interpolates the cartesian coordinates.
 impl Interpolate for Position {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
-        let t = t as f32;
-        let a = self.get_cartesian();
-        let b = to.get_cartesian();
-        let interpolated: [f32; 3] = std::array::from_fn(|i| a[i] * (1.0_f32 - t) + b[i] * t);
         let mut pos = Position::default();
-        pos.set_cartesian(interpolated);
+        pos.set_cartesian(self.cartesian().interpolate(&to.cartesian(), t));
         pos
     }
 }
@@ -91,8 +86,8 @@ mod tests {
     fn calculate_cartesian() {
         // Ports the LightPosition default ({1.15, 210, 30}).
         let p = Position::new([1.15, 210.0, 30.0]);
-        assert_eq!(p.get_spherical(), [1.15, 210.0, 30.0]);
-        let c = p.get_cartesian();
+        assert_eq!(p.spherical(), [1.15, 210.0, 30.0]);
+        let c = p.cartesian();
         assert_abs_diff_eq!(c[2], 1.15 * (30.0_f32.to_radians()).cos(), epsilon = 1e-6);
     }
 }

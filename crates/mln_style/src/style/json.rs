@@ -34,7 +34,7 @@ impl Style {
     /// can't feed a layer of its type.
     pub fn add_layer_json(&mut self, json: &str, before_layer_id: Option<&str>) -> Result<(), Error> {
         if let Some(before) = before_layer_id
-            && self.get_layer(before).is_none()
+            && self.layer(before).is_none()
         {
             return Err(Error::not_found(format!("before_layer_id {} does not exist", quote(before))));
         }
@@ -55,18 +55,18 @@ impl Style {
     /// drops `layer`, and what it keeps alive, when it fails.
     pub fn add_layer(&mut self, layer: Layer, before_layer_id: Option<&str>) -> Result<(), Error> {
         if let Some(before) = before_layer_id
-            && self.get_layer(before).is_none()
+            && self.layer(before).is_none()
         {
             return Err(Error::not_found(format!("before_layer_id {} does not exist", quote(before))));
         }
-        let id = layer.get_id();
-        if self.get_layer(id).is_some() {
+        let id = layer.id();
+        if self.layer(id).is_some() {
             return Err(Error::already_exists(format!("layer {} already exists", quote(id))));
         }
         let type_info = layer.info();
         if type_info.source != SourceKind::None {
-            let source_id = layer.get_source_id();
-            let Some(source) = self.get_source(source_id) else {
+            let source_id = layer.source_id();
+            let Some(source) = self.source(source_id) else {
                 return Err(Error::not_found(format!(
                     "layer {} uses source {}, which does not exist",
                     quote(id),
@@ -92,14 +92,14 @@ impl Style {
     /// Fails with [`ErrorKind::NotFound`](crate::error::ErrorKind) if the style has no layer
     /// named `id` or `before_layer_id`.
     pub fn move_layer(&mut self, id: &str, before_layer_id: Option<&str>) -> Result<(), Error> {
-        if self.get_layer(id).is_none() {
+        if self.layer(id).is_none() {
             return Err(layer_not_found(id));
         }
         if let Some(before) = before_layer_id {
             if before == id {
                 return Ok(());
             }
-            if self.get_layer(before).is_none() {
+            if self.layer(before).is_none() {
                 return Err(Error::not_found(format!("before_layer_id {} does not exist", quote(before))));
             }
         }
@@ -112,7 +112,7 @@ impl Style {
     /// same layer.
     #[must_use]
     pub fn layer_json(&self, id: &str) -> Option<String> {
-        self.get_layer(id).map(|layer| json_text(&layer.serialize()))
+        self.layer(id).map(|layer| json_text(&layer.serialize()))
     }
 
     /// Sets the property `name` of the layer named `layer_id` to the JSON
@@ -144,30 +144,30 @@ impl Style {
     /// Fails with [`ErrorKind::NotFound`](crate::error::ErrorKind) if the style
     /// has no layer named `layer_id`.
     pub fn layer_property_json(&self, layer_id: &str, name: &str) -> Result<Option<String>, Error> {
-        let Some(layer) = self.get_layer(layer_id) else {
+        let Some(layer) = self.layer(layer_id) else {
             return Err(layer_not_found(layer_id));
         };
         let value = match name {
             "filter" => {
-                let filter = layer.get_filter();
+                let filter = layer.filter();
                 filter.is_set().then(|| filter.serialize())
             }
             "source" | "source-layer" => {
-                let source = if name == "source" { layer.get_source_id() } else { layer.get_source_layer() };
+                let source = if name == "source" { layer.source_id() } else { layer.source_layer() };
                 (!source.is_empty()).then(|| Value::String(source.to_owned()))
             }
             "minzoom" => {
-                let zoom = layer.get_min_zoom();
-                (zoom != f32::NEG_INFINITY).then_some(Value::Double(zoom.into()))
+                let zoom = layer.min_zoom();
+                (zoom != f64::NEG_INFINITY).then_some(Value::Double(zoom))
             }
             "maxzoom" => {
-                let zoom = layer.get_max_zoom();
-                (zoom != f32::INFINITY).then_some(Value::Double(zoom.into()))
+                let zoom = layer.max_zoom();
+                (zoom != f64::INFINITY).then_some(Value::Double(zoom))
             }
             _ if is_extension_member(name) => layer.members().json(name).cloned(),
             _ => {
-                let property = layer.get_property(name);
-                (property.get_kind() != Kind::Undefined).then(|| property.get_value().clone())
+                let property = layer.property(name);
+                (property.kind() != Kind::Undefined).then(|| property.value().clone())
             }
         };
         Ok(value.as_ref().map(json_text))
@@ -243,7 +243,7 @@ impl Style {
                 self.apply(Edit::SetGlobalStateDefaults(defaults))?;
             }
             "transition" => {
-                let placement = self.get_transition_options().enable_placement_transitions;
+                let placement = self.transition_options().enable_placement_transitions;
                 let mut transition = if value.is_null() {
                     TransitionOptions::with_duration(DEFAULT_TRANSITION_DURATION)
                 } else {
@@ -276,17 +276,17 @@ impl Style {
             return Ok(self.members().json(name).map(json_text));
         }
         let value = match name {
-            "light" => defined_properties_json(&**self.get_light()),
-            "sky" => self.get_sky().and_then(|sky| defined_properties_json(&**sky)),
-            "terrain" => self.get_terrain().map(|terrain| {
+            "light" => defined_properties_json(&**self.light()),
+            "sky" => self.sky().and_then(|sky| defined_properties_json(&**sky)),
+            "terrain" => self.terrain().map(|terrain| {
                 serde_json::json!({ "source": terrain.source, "exaggeration": shortest_f64(terrain.exaggeration) })
             }),
             "projection" => {
-                let projection = self.get_projection();
-                properties_json(&["type"], |name| projection.get_property(name))
+                let projection = self.projection();
+                properties_json(&["type"], |name| projection.property(name))
             }
             "state" => {
-                let defaults = self.get_global_state_defaults();
+                let defaults = self.global_state_defaults();
                 (!defaults.is_empty()).then(|| {
                     let definitions = defaults.iter().map(|(name, default)| {
                         (name.clone(), serde_json::json!({ "default": value_to_json(default) }))
@@ -295,14 +295,14 @@ impl Style {
                 })
             }
             "transition" => {
-                let transition = self.get_transition_options();
+                let transition = self.transition_options();
                 let members = [("duration", transition.duration), ("delay", transition.delay)]
                     .into_iter()
                     .filter_map(|(name, duration)| Some((name.to_owned(), milliseconds_json(duration?))))
                     .collect::<serde_json::Map<_, _>>();
                 (!members.is_empty()).then_some(serde_json::Value::Object(members))
             }
-            _ => serde_json::from_str::<serde_json::Value>(self.get_json())
+            _ => serde_json::from_str::<serde_json::Value>(self.json())
                 .ok()
                 .and_then(|mut document| document.get_mut(name).map(serde_json::Value::take)),
         };
@@ -326,8 +326,8 @@ impl Style {
     /// [`layer_property_json`](Self::layer_property_json).
     #[must_use]
     pub fn light_property_json(&self, name: &str) -> Option<String> {
-        let property = self.get_light().get_property(name);
-        (property.get_kind() != Kind::Undefined).then(|| json_text(property.get_value()))
+        let property = self.light().property(name);
+        (property.kind() != Kind::Undefined).then(|| json_text(property.value()))
     }
 
     /// Sets the value `name` that the style's `global-state` expressions
@@ -345,7 +345,7 @@ impl Style {
     /// JSON object.
     #[must_use]
     pub fn global_state_json(&self) -> String {
-        json_text(&Value::Object((**self.get_global_state()).clone()))
+        json_text(&Value::Object((**self.global_state()).clone()))
     }
 }
 
@@ -385,7 +385,7 @@ fn require_root_property(name: &str) -> Result<(), Error> {
 fn defined_properties_json<S: Properties>(owner: &S) -> Option<serde_json::Value> {
     let members = defined_properties(owner)
         .into_iter()
-        .map(|(name, _, property)| (name, value_to_json(property.get_value())))
+        .map(|(name, _, property)| (name, value_to_json(property.value())))
         .collect::<serde_json::Map<_, _>>();
     (!members.is_empty()).then_some(serde_json::Value::Object(members))
 }
@@ -396,7 +396,7 @@ fn properties_json<'a>(names: &[&'a str], property: impl Fn(&'a str) -> StylePro
         .iter()
         .filter_map(|&name| {
             let property = property(name);
-            (property.get_kind() != Kind::Undefined).then(|| (name.to_owned(), value_to_json(property.get_value())))
+            (property.kind() != Kind::Undefined).then(|| (name.to_owned(), value_to_json(property.value())))
         })
         .collect::<serde_json::Map<_, _>>();
     (!members.is_empty()).then_some(serde_json::Value::Object(members))

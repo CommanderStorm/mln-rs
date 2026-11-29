@@ -56,7 +56,7 @@ impl LayerList {
     /// Records the places of the layers from `from` on.
     fn renumber(&mut self, from: usize) {
         for (index, layer) in self.layers.iter().enumerate().skip(from) {
-            if let Some(place) = self.places.get_mut(layer.get_id()) {
+            if let Some(place) = self.places.get_mut(layer.id()) {
                 *place = index;
             }
         }
@@ -65,11 +65,11 @@ impl LayerList {
     /// Adds `layer` below the layer `before`, or on top when `before` is
     /// `None` or not in the list. Gives the layer back if one has its id.
     pub(crate) fn insert_before(&mut self, layer: Layer, before: Option<&str>) -> Result<(), Layer> {
-        if self.places.contains_key(layer.get_id()) {
+        if self.places.contains_key(layer.id()) {
             return Err(layer);
         }
         let index = before.and_then(|before| self.index_of(before)).unwrap_or(self.layers.len());
-        self.places.insert(Arc::from(layer.get_id()), index);
+        self.places.insert(Arc::from(layer.id()), index);
         self.layers.insert(index, layer);
         self.renumber(index + 1);
         Ok(())
@@ -79,7 +79,7 @@ impl LayerList {
     /// and from the list's.
     pub(crate) fn extend(&mut self, layers: impl IntoIterator<Item = Layer>) {
         for layer in layers {
-            let previous = self.places.insert(Arc::from(layer.get_id()), self.layers.len());
+            let previous = self.places.insert(Arc::from(layer.id()), self.layers.len());
             debug_assert!(previous.is_none(), "duplicate layer id");
             self.layers.push(layer);
         }
@@ -114,7 +114,7 @@ impl LayerList {
             debug_assert!(false, "no layer at {index}");
             return;
         };
-        debug_assert_eq!(slot.get_id(), layer.get_id());
+        debug_assert_eq!(slot.id(), layer.id());
         *slot = layer;
     }
 }

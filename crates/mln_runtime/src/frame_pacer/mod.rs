@@ -186,7 +186,7 @@ impl FramePacer {
     /// including before macOS 14, with
     /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) on Android when the
     /// calling thread has no `ALooper`, and with
-    /// [`ErrorKind::Native`](mln_style::error::ErrorKind) without a display.
+    /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) without a display.
     pub fn new(limit: Option<Limit>) -> Result<Arc<Self>, Error> {
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         let source = |vsyncs, limit| apple::display_link::DisplayLinkSource::new(vsyncs, limit, None);

@@ -1,4 +1,4 @@
-// Port-only: what one worker instance runs, behind bytes (mod.rs).
+// What one worker instance runs, behind bytes (mod.rs).
 //
 // A `TileWorkerHost` decodes the map side's frames. It runs each job as its
 // frame arrives, one job per frame, and sends the reply back once the job
@@ -77,7 +77,7 @@ impl TileWorkerHost {
                 run_job(Run { id, job, superseded: Arc::default() }, Some(cache), Some(memo), send);
             }
             Err(error) => {
-                let result = JobResult::Failed(Error::native(format!("a tile worker request: {error}")));
+                let result = JobResult::Failed(Error::failed(format!("a tile worker request: {error}")));
                 send(Reply { id, result }, JobTimes::default());
             }
         }

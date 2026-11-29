@@ -685,7 +685,7 @@ pub(crate) fn reproject_line_labels(
 ) {
     let view = tile_projector.view();
     let zoom = view.zoom() as f32;
-    let sizes = size_binder.evaluate_for_zoom(zoom);
+    let sizes = size_binder.evaluate_for_zoom(view.zoom());
     let viewport = view.size();
     let camera_to_center = view.camera_to_center_distance() as f32;
     // Labels whose anchors are more than 256 pixels off screen don't show.

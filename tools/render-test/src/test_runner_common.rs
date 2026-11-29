@@ -20,9 +20,8 @@ fn strip_number(num: f64) -> f64 {
         return num;
     }
 
-    // std::max(0.0, x) == (0.0 < x) ? x : 0.0
     let e = decimal_sig_figs - num.abs().log10().ceil();
-    let multiplier = 10f64.powf(if 0.0 < e { e } else { 0.0 });
+    let multiplier = 10f64.powf(e.max(0.0));
 
     // We strip precision twice in a row here to avoid cases where stripping
     // an already stripped number will modify its value due to bad floating
@@ -77,7 +76,7 @@ pub(crate) fn deep_equal(a: &Value, b: &Value) -> bool {
     let anum = numeric_value(a);
     let bnum = numeric_value(b);
     if let (Some(anum), Some(bnum)) = (anum, bnum) {
-        // `stripPrecision(Value) == stripPrecision(Value)`: double compare.
+        // Numbers compare as doubles, to six significant figures.
         return strip_precision(&Value::Double(anum)) == strip_precision(&Value::Double(bnum));
     }
 

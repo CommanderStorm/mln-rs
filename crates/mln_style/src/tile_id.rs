@@ -1,16 +1,9 @@
 //! The canonical tile id: a tile of the tile pyramid, by zoom level and
 //! column and row.
 
-// Integer arithmetic follows the C++ types: `uint8_t`/`uint32_t` arithmetic
-// wraps, and shifts are `wrapping_sh*` (x86 masks the shift count, which is
-// what the C++ code compiles to where it would be UB).
-//
-// Ordering: the derived `Ord` compares fields in declaration order, which is
-// the `std::tie` order of the C++ `operator<`.
-//
-// Hashing: `std::hash` specializations combine the fields with
-// `util::hash_combine`; the port derives `Hash` (field order differs from the
-// C++ combine order, but no ported code depends on hash values).
+// Arithmetic on the coordinates wraps, and shifts mask their count, so an id
+// outside the pyramid gives a wrong id rather than a panic; `new` checks the
+// id in debug builds. The derived `Ord` compares z, then x, then y.
 
 use std::fmt;
 
@@ -36,8 +29,8 @@ impl CanonicalTileID {
 
     #[must_use]
     pub fn is_child_of(&self, parent: &CanonicalTileID) -> bool {
-        // We're first testing for z == 0, to avoid a 32 bit shift, which is
-        // undefined.
+        // Every tile is a child of 0/0/0, which a tile at z 32 couldn't shift
+        // its coordinates to.
         parent.z == 0
             || (parent.z < self.z
                 && parent.x == self.x.wrapping_shr(u32::from(self.z - parent.z))
@@ -73,7 +66,7 @@ impl CanonicalTileID {
     }
 }
 
-/// `operator<<` and `util::toString`: `z/x/y`.
+/// `z/x/y`.
 impl fmt::Display for CanonicalTileID {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}/{}", self.z, self.x, self.y)

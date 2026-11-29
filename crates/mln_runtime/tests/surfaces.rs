@@ -56,7 +56,7 @@ fn a_surface_session_without_a_surface_fails_and_frees_its_map() {
     assert!(!capabilities.readback);
     let error = attached.wait().unwrap_err();
     // Without a GPU the session can't get as far as the window.
-    assert!(matches!(error.kind, ErrorKind::Native | ErrorKind::Unsupported), "{error:?}");
+    assert!(matches!(error.kind, ErrorKind::Failed | ErrorKind::Unsupported), "{error:?}");
     let snapshot = session.snapshot().unwrap();
     assert_eq!(RenderSessionState::Failed, snapshot.state);
     assert_eq!(Some(error.clone()), snapshot.failure);

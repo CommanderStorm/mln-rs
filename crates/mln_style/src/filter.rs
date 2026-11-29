@@ -58,7 +58,7 @@ impl Filter {
         expression.eval_bool(context).unwrap_or(false)
     }
 
-    /// Port-only: the property keys the filter reads, sorted, if they and
+    /// The property keys the filter reads, sorted, if they and
     /// the geometry type are all it reads of a feature
     /// ([`feature_property_keys`]). The filter then selects features with
     /// the same geometry type and the same values under those keys alike.
@@ -71,7 +71,7 @@ impl Filter {
         keys.as_deref()
     }
 
-    /// Port-only: a hash of the expression's structure
+    /// A hash of the expression's structure
     /// ([`Expr::hash_structure`]), so that filters whose expressions
     /// are equal hash alike, whether or not they share them.
     pub fn expression_hash(&self) -> u64 {
@@ -84,7 +84,7 @@ impl Filter {
         })
     }
 
-    /// Port-only: the operand and literal of a filter `["==", operand,
+    /// The operand and literal of a filter `["==", operand,
     /// literal]`, which selects the features whose operand evaluates to a
     /// value equal to the literal. Filters over one source layer that
     /// compare the same operand can then share its value for each feature.
@@ -132,7 +132,7 @@ pub fn convert_filter(value: &Convertible<'_>, functions: &Arc<Functions>, error
     };
     let Some(parsed) = parsed else {
         error.message =
-            if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.get_combined_errors() };
+            if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.combined_errors() };
         return None;
     };
     let legacy_filter = legacy.is_some().then(|| owned(value)).filter(|_| !value.is_undefined());

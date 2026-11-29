@@ -118,8 +118,8 @@ impl Layer {
     }
 
     #[must_use]
-    pub fn get_property(&self, name: &str) -> StyleProperty {
-        self.style.get_property(name)
+    pub fn property(&self, name: &str) -> StyleProperty {
+        self.style.property(name)
     }
 
     /// The expression functions that the layer's property values, filter and
@@ -132,36 +132,36 @@ impl Layer {
     #[must_use]
     pub fn serialize(&self) -> Value {
         let mut result = ValueObject::new();
-        result.insert("id".to_owned(), Value::String(self.get_id().to_owned()));
+        result.insert("id".to_owned(), Value::String(self.id().to_owned()));
         result.insert("type".to_owned(), Value::String(self.info().name.to_owned()));
 
-        let source = self.get_source_id();
+        let source = self.source_id();
         if !source.is_empty() {
             result.insert("source".to_owned(), Value::String(source.to_owned()));
         }
 
-        let source_layer = self.get_source_layer();
+        let source_layer = self.source_layer();
         if !source_layer.is_empty() {
             result.insert("source-layer".to_owned(), Value::String(source_layer.to_owned()));
         }
 
-        if self.get_filter().is_set() {
-            result.insert("filter".to_owned(), self.get_filter().serialize());
+        if self.filter().is_set() {
+            result.insert("filter".to_owned(), self.filter().serialize());
         }
 
-        if self.get_min_zoom() != f32::NEG_INFINITY {
-            result.insert("minzoom".to_owned(), Value::Double(f64::from(self.get_min_zoom())));
+        if self.min_zoom() != f64::NEG_INFINITY {
+            result.insert("minzoom".to_owned(), Value::Double(self.min_zoom()));
         }
 
-        if self.get_max_zoom() != f32::INFINITY {
-            result.insert("maxzoom".to_owned(), Value::Double(f64::from(self.get_max_zoom())));
+        if self.max_zoom() != f64::INFINITY {
+            result.insert("maxzoom".to_owned(), Value::Double(self.max_zoom()));
         }
 
         if let Some(expression) = &self.style.base().visibility_expression {
             let mut layout = ValueObject::new();
             layout.insert("visibility".to_owned(), expression.serialize());
             result.insert("layout".to_owned(), Value::Object(layout));
-        } else if self.get_visibility() == VisibilityType::None {
+        } else if self.visibility() == VisibilityType::None {
             let mut layout = ValueObject::new();
             layout.insert("visibility".to_owned(), Value::String("none".to_owned()));
             result.insert("layout".to_owned(), Value::Object(layout));
@@ -214,19 +214,19 @@ impl Layer {
             Ok(()) => return None,
             Err(SetPropertyError::Invalid(error)) => error,
             Err(SetPropertyError::Unknown) => {
-                Error::new(format!("layer '{}' doesn't support property '{}'", self.get_id(), name))
+                Error::new(format!("layer '{}' doesn't support property '{}'", self.id(), name))
             }
         };
         if name == "visibility" {
             return self.set_visibility_value(value);
         }
         if name == "minzoom" {
-            if let Some(zoom) = convert::<f32>(value, &mut error) {
+            if let Some(zoom) = convert::<f64>(value, &mut error) {
                 self.set_min_zoom(zoom);
                 return None;
             }
         } else if name == "maxzoom" {
-            if let Some(zoom) = convert::<f32>(value, &mut error) {
+            if let Some(zoom) = convert::<f64>(value, &mut error) {
                 self.set_max_zoom(zoom);
                 return None;
             }
@@ -238,10 +238,9 @@ impl Layer {
         } else if name == "source-layer" {
             if let Some(source_layer) = convert::<String>(value, &mut error) {
                 if self.info().source == SourceKind::None {
-                    // Quirk kept: no space between "to" and "the".
                     log::warn!(
                         target: log_target::GENERAL,
-                        "'source-layer' property cannot be set tothe layer {}",
+                        "'source-layer' property cannot be set on the layer {}",
                         self.style.base().id
                     );
                     return None;
@@ -255,7 +254,7 @@ impl Layer {
             if self.info().source == SourceKind::None {
                 log::warn!(
                     target: log_target::GENERAL,
-                    "'source' property cannot be set tothe layer {}",
+                    "'source' property cannot be set on the layer {}",
                     self.style.base().id
                 );
                 return None;
@@ -276,7 +275,7 @@ impl Layer {
             // Per the style specification, visibility expressions may only use "global-state".
             let mut ctx = ParsingContext::with_expected(&self.functions, Type::String);
             let Some(parsed) = ctx.parse_expression(value, None) else {
-                return Some(Error::new(ctx.get_combined_errors()));
+                return Some(Error::new(ctx.combined_errors()));
             };
             let allowed = Dependency::GLOBAL_STATE | Dependency::BIND | Dependency::VAR;
             if (parsed.dependencies() | allowed) != allowed {
@@ -287,7 +286,7 @@ impl Layer {
             // available here. The style reevaluates the expression when the layer
             // is added or changed.
             let expression: Arc<Expr> = Arc::from(parsed);
-            self.mutate_base(&mut |impl_| impl_.visibility_expression = Some(Arc::clone(&expression)));
+            self.mutate_base(&mut |base| base.visibility_expression = Some(Arc::clone(&expression)));
             return None;
         }
 
@@ -303,17 +302,17 @@ impl Layer {
     }
 
     #[must_use]
-    pub fn get_id(&self) -> &str {
+    pub fn id(&self) -> &str {
         &self.style.base().id
     }
 
     #[must_use]
-    pub fn get_source_id(&self) -> &str {
+    pub fn source_id(&self) -> &str {
         &self.style.base().source
     }
 
     #[must_use]
-    pub fn get_source_layer(&self) -> &str {
+    pub fn source_layer(&self) -> &str {
         &self.style.base().source_layer
     }
 
@@ -321,18 +320,18 @@ impl Layer {
         if self.style.base().source_layer == source_layer {
             return;
         }
-        self.mutate_base(&mut |impl_| impl_.source_layer = source_layer.to_owned());
+        self.mutate_base(&mut |base| base.source_layer = source_layer.to_owned());
     }
 
     pub fn set_source_id(&mut self, source_id: &str) {
         if self.style.base().source == source_id {
             return;
         }
-        self.mutate_base(&mut |impl_| impl_.source = source_id.to_owned());
+        self.mutate_base(&mut |base| base.source = source_id.to_owned());
     }
 
     #[must_use]
-    pub fn get_filter(&self) -> Filter {
+    pub fn filter(&self) -> Filter {
         self.style.base().filter.clone()
     }
 
@@ -340,22 +339,22 @@ impl Layer {
         if self.style.base().filter == *filter {
             return;
         }
-        self.mutate_base(&mut |impl_| impl_.filter = filter.clone());
+        self.mutate_base(&mut |base| base.filter = filter.clone());
     }
 
     #[must_use]
-    pub fn get_visibility(&self) -> VisibilityType {
+    pub fn visibility(&self) -> VisibilityType {
         self.style.base().visibility
     }
 
     pub fn set_visibility(&mut self, value: VisibilityType) {
-        if value == self.get_visibility() && self.style.base().visibility_expression.is_none() {
+        if value == self.visibility() && self.style.base().visibility_expression.is_none() {
             return;
         }
-        self.mutate_base(&mut |impl_| {
-            impl_.visibility = value;
+        self.mutate_base(&mut |base| {
+            base.visibility = value;
             // Setting a constant visibility replaces any visibility expression.
-            impl_.visibility_expression = None;
+            base.visibility_expression = None;
         });
     }
 
@@ -369,13 +368,13 @@ impl Layer {
         if value == self.style.base().visibility {
             return;
         }
-        self.mutate_base(&mut |impl_| impl_.visibility = value);
+        self.mutate_base(&mut |base| base.visibility = value);
     }
 
     /// The serialized visibility expression, or a null value when the
     /// visibility is a constant.
     #[must_use]
-    pub fn get_visibility_expression(&self) -> Value {
+    pub fn visibility_expression(&self) -> Value {
         match &self.style.base().visibility_expression {
             Some(expression) => expression.serialize(),
             None => Value::Null,
@@ -383,27 +382,27 @@ impl Layer {
     }
 
     #[must_use]
-    pub fn get_min_zoom(&self) -> f32 {
+    pub fn min_zoom(&self) -> f64 {
         self.style.base().min_zoom
     }
 
     #[must_use]
-    pub fn get_max_zoom(&self) -> f32 {
+    pub fn max_zoom(&self) -> f64 {
         self.style.base().max_zoom
     }
 
-    pub fn set_min_zoom(&mut self, min_zoom: f32) {
-        if self.get_min_zoom() == min_zoom {
+    pub fn set_min_zoom(&mut self, min_zoom: f64) {
+        if self.min_zoom() == min_zoom {
             return;
         }
-        self.mutate_base(&mut |impl_| impl_.min_zoom = min_zoom);
+        self.mutate_base(&mut |base| base.min_zoom = min_zoom);
     }
 
-    pub fn set_max_zoom(&mut self, max_zoom: f32) {
-        if self.get_max_zoom() == max_zoom {
+    pub fn set_max_zoom(&mut self, max_zoom: f64) {
+        if self.max_zoom() == max_zoom {
             return;
         }
-        self.mutate_base(&mut |impl_| impl_.max_zoom = max_zoom);
+        self.mutate_base(&mut |base| base.max_zoom = max_zoom);
     }
 
     #[must_use]

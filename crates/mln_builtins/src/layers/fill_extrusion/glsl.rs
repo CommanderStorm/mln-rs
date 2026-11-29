@@ -237,7 +237,7 @@ void main() {
 ",
 };
 
-/// Port-only: the walls of the instanced walls as quads without vertex
+/// The walls of the instanced walls as quads without vertex
 /// inputs. A vertex reads its wall's outline vertices and paint values from
 /// storage buffers, by its index.
 pub(crate) const FILL_EXTRUSION_PULLED: GlslSource = GlslSource {

@@ -14,7 +14,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::feature::{Feature, PropertyMap};
 use mln_style::hash::HashSet;
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::layer::{SourceKind, convert_layer};
 use mln_style::property::evaluation::PropertyEvaluationParameters;
 use mln_style::size::Size;
@@ -99,9 +99,9 @@ impl TileWorkers for Manual {
     }
 }
 
-pub(super) fn image(id: &str) -> Arc<ImageImpl> {
+pub(super) fn image(id: &str) -> Arc<StyleImage> {
     Arc::new(
-        ImageImpl::new(
+        StyleImage::new(
             id.to_owned(),
             PremultipliedImage::new(Size::new(4, 4)),
             1.0,

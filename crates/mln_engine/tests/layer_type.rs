@@ -70,7 +70,7 @@ fn a_layer_type_of_another_crate_registers_and_parses() {
 
     let json = r#"{"version": 8, "sources": {}, "layers": [{"id": "dots", "type": "org.example.dot"}]}"#;
     let style = Style::from_json(registry.style(), json).unwrap();
-    let layer = style.get_layer("dots").expect("the layer");
+    let layer = style.layer("dots").expect("the layer");
     assert!(LayerStyle::<Dot>::recover(layer.style()).is_some());
 }
 
@@ -85,7 +85,7 @@ fn a_layer_type_of_another_crate_has_its_own_properties() {
         {"id": "dots", "type": "org.example.dot", "paint": {"dot-radius": 3}}
     ]}"#;
     let mut style = Style::from_json(registry.style(), json).unwrap();
-    let dots = LayerStyle::<Dot>::recover(style.get_layer("dots").unwrap().style()).unwrap();
+    let dots = LayerStyle::<Dot>::recover(style.layer("dots").unwrap().style()).unwrap();
     assert_eq!(Some(&3.0), dots.paint.dot_radius.value.as_constant());
     assert_eq!(4.0, paint::Defaults::dot_radius());
 

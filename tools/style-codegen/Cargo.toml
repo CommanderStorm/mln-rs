@@ -24,8 +24,7 @@ path = "src/main.rs"
 mln_style.workspace = true
 serde_json.workspace = true
 
-# The C++ repo's `generate.py --check` for plugins, for the style code:
-# fails when crates/mln_style's generated files differ from fresh output.
+# Fails when crates/mln_style's generated files differ from fresh output.
 [[test]]
 name = "generated_code_test"
 path = "src/generated_code_test.rs"

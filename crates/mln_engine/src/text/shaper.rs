@@ -1,20 +1,14 @@
-// The C++ shapes with HarfBuzz 8.2.0 built with HB_TINY on an hb-ft font
-// (`hb_ft_font_create`). The port shapes with HarfRust on the face's font,
-// with its own character map and advances, at 24 px in 26.6 (hb-ft's
-// scale), and:
+// Text shapes with HarfRust on the face's font, with its own character map
+// and advances, at 24 px in 26.6 fixed point, and:
 // - the font's tables, including the AAT ones (morx, kerx, trak and the
-//   rest) and `kern`, which HB_TINY compiles out: some system fonts, like
-//   Apple's Tibetan font Kailasa, shape only through `morx`;
-// - user features `frac=0`, `numr=0`, `dnom=0` (HB_NO_OT_SHAPE_FRACTIONS:
-//   HB_TINY never adds the automatic fraction features);
-// - no glyph extents, as hb-ft under HB_TINY gives none, which keeps
-//   HarfRust's fallback mark positioning from moving marks.
-// Unlike HB_TINY's HB_NO_VAR, a variable font shapes at its weight (regular
-// unless made `Shaper::at_weight`), with its GSUB/GPOS feature variations.
-// HarfRust has no switch for some HB_TINY options (HB_NO_OT_SHAPE_FALLBACK,
-// HB_NO_OT_SHAPER_VOWEL_CONSTRAINTS, HB_NO_UCD_UNASSIGNED), so a few texts
-// shape differently: fallback mark positioning, an inserted U+25CC, and
-// Unicode 18.0 instead of 15.0 properties.
+//   rest) and `kern`: some system fonts, like Apple's Tibetan font Kailasa,
+//   shape only through `morx`;
+// - user features `frac=0`, `numr=0`, `dnom=0`, so that no automatic
+//   fraction features apply;
+// - no glyph extents, which keeps HarfRust's fallback mark positioning from
+//   moving marks.
+// A variable font shapes at its weight (regular unless made
+// `Shaper::at_weight`), with its GSUB/GPOS feature variations.
 
 use std::sync::Arc;
 
@@ -52,8 +46,8 @@ pub struct ShapedText {
     pub adjusts: Vec<GlyphAdjust>,
 }
 
-/// HarfBuzz's default language, which with `HB_NO_SETLOCALE` is "c".
-fn get_default_language() -> Language {
+/// The language all text shapes in: "c", the C locale's.
+fn default_language() -> Language {
     Language::new("c").expect("non-empty")
 }
 
@@ -61,7 +55,7 @@ fn get_default_language() -> Language {
 /// script of their bases, regardless of their own script. Uses the Unicode
 /// version of HarfRust's own tables.
 #[must_use]
-pub(crate) fn get_unicode_script(c: char) -> [u8; 4] {
+pub(crate) fn unicode_script(c: char) -> [u8; 4] {
     if c.general_category() == GeneralCategory::NonspacingMark {
         return Script::INHERITED.tag().to_be_bytes();
     }
@@ -75,13 +69,12 @@ type ShapePlans = HashMap<([u8; 4], bool), Arc<ShapePlan>>;
 pub struct Shaper {
     type_: GlyphIDType,
     face: Face,
-    /// HarfBuzz caches shape plans per segment properties (script and
-    /// direction); so do we.
+    /// Shape plans, cached per segment properties (script and direction).
     plans: Mutex<ShapePlans>,
 }
 
-/// The user features that stand in for `HB_NO_OT_SHAPE_FRACTIONS`.
-fn hb_tiny_features() -> [Feature; 3] {
+/// The user features that turn off the fraction features.
+fn no_fraction_features() -> [Feature; 3] {
     [
         Feature::new(Tag::new(b"frac"), 0, ..),
         Feature::new(Tag::new(b"numr"), 0, ..),
@@ -154,7 +147,7 @@ impl Shaper {
             script: [u8; 4],
         }
 
-        // HB_SCRIPT_INVALID, for a part that holds no letters yet.
+        // No script, for a part that holds no letters yet.
         const INVALID: [u8; 4] = [0; 4];
 
         if text.is_empty() {
@@ -175,7 +168,7 @@ impl Shaper {
             // Spaces, punctuation, and marks belong to the letters before
             // them, or to the first letters.
             for &ch in text {
-                let script = get_unicode_script(ch);
+                let script = unicode_script(ch);
                 let part_script = if is_neutral(&script) { INVALID } else { script };
                 match text_parts.last_mut() {
                     Some(last) if part_script == INVALID || last.script == script || last.script == INVALID => {
@@ -192,12 +185,12 @@ impl Shaper {
                     text_part.script = *b"Arab";
                 }
             }
-            // HarfBuzz returns each part's glyphs in visual order, and the
+            // HarfRust returns each part's glyphs in visual order, and the
             // run's later parts lie to the left of its earlier ones.
             text_parts.reverse();
         } else {
             for &ch in text {
-                let script = get_unicode_script(ch);
+                let script = unicode_script(ch);
                 match text_parts.last_mut() {
                     Some(last) if last.script == script || script == *b"Zinh" => last.text.push(ch),
                     _ => text_parts.push(TextPart { text: vec![ch], script }),
@@ -228,8 +221,8 @@ impl Shaper {
     /// Shapes one part of a run, of one script.
     fn shape_part(&self, font: &harfrust::Font, text: &[char], script: [u8; 4], rtl: bool) -> Option<Buffer> {
         let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64).with_font_funcs(Some(&NoGlyphExtents));
-        let language = get_default_language();
-        let features = hb_tiny_features();
+        let language = default_language();
+        let features = no_fraction_features();
 
         let mut buffer = Buffer::new();
         buffer.set_direction(direction(rtl));
@@ -250,12 +243,12 @@ impl Shaper {
     }
 }
 
-/// `rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR`.
+/// The direction of a run.
 fn direction(rtl: bool) -> Direction {
     if rtl { Direction::RightToLeft } else { Direction::LeftToRight }
 }
 
-/// `hb_script_t` (a tag) as a HarfRust script.
+/// A script tag as a HarfRust script.
 fn to_script(tag: [u8; 4]) -> Script {
     Script::from_iso15924_tag(Tag::new(&tag)).unwrap_or(Script::UNKNOWN)
 }
@@ -266,14 +259,14 @@ mod tests {
 
     #[test]
     fn script_segmentation_classifies_characters() {
-        assert_eq!(&get_unicode_script('a'), b"Latn");
-        assert_eq!(&get_unicode_script(' '), b"Zyyy");
-        assert_eq!(&get_unicode_script('\u{0301}'), b"Zinh");
-        assert_eq!(&get_unicode_script('\u{0941}'), b"Zinh"); // Devanagari vowel sign U (Mn)
-        assert_eq!(&get_unicode_script('\u{0627}'), b"Arab");
-        assert_eq!(&get_unicode_script('\u{4E2D}'), b"Hani");
-        assert_eq!(&get_unicode_script('\u{AC00}'), b"Hang");
-        assert_eq!(&get_unicode_script('\u{20000}'), b"Hani"); // CJK Extension B
-        assert_eq!(&get_unicode_script('\u{1F600}'), b"Zyyy");
+        assert_eq!(&unicode_script('a'), b"Latn");
+        assert_eq!(&unicode_script(' '), b"Zyyy");
+        assert_eq!(&unicode_script('\u{0301}'), b"Zinh");
+        assert_eq!(&unicode_script('\u{0941}'), b"Zinh"); // Devanagari vowel sign U (Mn)
+        assert_eq!(&unicode_script('\u{0627}'), b"Arab");
+        assert_eq!(&unicode_script('\u{4E2D}'), b"Hani");
+        assert_eq!(&unicode_script('\u{AC00}'), b"Hang");
+        assert_eq!(&unicode_script('\u{20000}'), b"Hani"); // CJK Extension B
+        assert_eq!(&unicode_script('\u{1F600}'), b"Zyyy");
     }
 }

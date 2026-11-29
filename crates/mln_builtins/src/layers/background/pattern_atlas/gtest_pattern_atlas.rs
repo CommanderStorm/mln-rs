@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use mln_engine::image::decode_image;
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 
 use super::PatternAtlas;
@@ -42,8 +42,8 @@ fn check_image(base: &str, actual: &PremultipliedImage) {
     assert!(diff <= image_threshold, "{base}: image diff {diff} > {image_threshold}");
 }
 
-fn make_image(id: &str, image: PremultipliedImage, pixel_ratio: f32, sdf: bool) -> Arc<ImageImpl> {
-    let image = ImageImpl::new(id.to_owned(), image, pixel_ratio, sdf, Vec::new(), Vec::new(), None, None, None);
+fn make_image(id: &str, image: PremultipliedImage, pixel_ratio: f32, sdf: bool) -> Arc<StyleImage> {
+    let image = StyleImage::new(id.to_owned(), image, pixel_ratio, sdf, Vec::new(), Vec::new(), None, None, None);
     Arc::new(image.expect("image"))
 }
 

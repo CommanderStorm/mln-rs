@@ -44,7 +44,7 @@ const IMAGE_SLOT: usize = programs::HEATMAP_TEXTURE.texture_slot("image");
 
 /// The pass the layer's draws draw in, onto the frame and into its render
 /// target.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 pub(crate) struct RenderHeatmapLayer {
     color_ramp: Rc<PremultipliedImage>,
@@ -66,7 +66,7 @@ pub(crate) struct RenderHeatmapLayer {
 
 impl RenderHeatmapLayer {
     fn update_color_ramp(&mut self, values: &LayerValues<Heatmap>) {
-        let mut color_value = values.unevaluated.heatmap_color.get_value().clone();
+        let mut color_value = values.unevaluated.heatmap_color.value().clone();
         if color_value.is_undefined() {
             color_value = default_heatmap_color();
         }
@@ -107,12 +107,12 @@ impl Layer for RenderHeatmapLayer {
             (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
             _ => true,
         };
-        let ramp_value = cx.values.unevaluated.heatmap_color.get_value();
+        let ramp_value = cx.values.unevaluated.heatmap_color.value();
         let ramp_affected = parameters.layer_changed
             || (global_state_differs
-                && ramp_value.get_dependencies().intersects(Dependency::GLOBAL_STATE)
+                && ramp_value.dependencies().intersects(Dependency::GLOBAL_STATE)
                 && global_state_refs_intersect(
-                    ramp_value.get_global_state_refs(),
+                    ramp_value.global_state_refs(),
                     parameters.changed_global_state_keys.as_deref(),
                 ));
         self.color_ramp_global_state = parameters.global_state.clone();

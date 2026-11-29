@@ -164,27 +164,27 @@ fn set_generic_properties() {
     )
     .expect("layer");
 
-    assert_eq!(parse_filter(r#"["has", "monuments"]"#).serialize(), layer.get_filter().serialize());
-    assert_eq!(12.0_f32, layer.get_min_zoom());
-    assert_eq!(18.0_f32, layer.get_max_zoom());
-    assert_eq!("landmarks", layer.get_source_layer());
+    assert_eq!(parse_filter(r#"["has", "monuments"]"#).serialize(), layer.filter().serialize());
+    assert_eq!(12.0_f64, layer.min_zoom());
+    assert_eq!(18.0_f64, layer.max_zoom());
+    assert_eq!("landmarks", layer.source_layer());
 
     let new_composite = serde_json::json!("composite_2");
     layer.set_property("source", &Convertible::from(&new_composite), None);
-    assert_eq!("composite_2", layer.get_source_id());
+    assert_eq!("composite_2", layer.source_id());
 
     let new_source_layer = serde_json::json!("poi");
     layer.set_property("source-layer", &Convertible::from(&new_source_layer), None);
-    assert_eq!("poi", layer.get_source_layer());
+    assert_eq!("poi", layer.source_layer());
 
     // `JSValue(1.0f)`: a float widened to double.
     let new_min_zoom = serde_json::json!(f64::from(1.0_f32));
     layer.set_property("minzoom", &Convertible::from(&new_min_zoom), None);
-    assert_eq!(1.0_f32, layer.get_min_zoom());
+    assert_eq!(1.0_f64, layer.min_zoom());
 
     let new_max_zoom = serde_json::json!(f64::from(22.0_f32));
     layer.set_property("maxzoom", &Convertible::from(&new_max_zoom), None);
-    assert_eq!(22.0_f32, layer.get_max_zoom());
+    assert_eq!(22.0_f64, layer.max_zoom());
 }
 
 // A `text-field` array that isn't an expression, such as an array of sections,
@@ -241,7 +241,7 @@ fn symbol_height_anchor_parses_and_evaluates() {
     use crate::property::evaluation::PropertyEvaluationParameters;
     use crate::types::SymbolHeightAnchorType;
 
-    let evaluate = |layout: &str, zoom: f32| {
+    let evaluate = |layout: &str, zoom: f64| {
         let src = format!(r#"{{"id": "symbol", "type": "symbol", "source": "s", "layout": {{{layout}}}}}"#);
         let layer = parse_layer(&src).expect("layer");
         let layout = style_of::<Symbol>(&layer).layout.evaluate(&PropertyEvaluationParameters::new(zoom));

@@ -75,7 +75,7 @@ fn property_value_conversion_keeps_expression() {
     // The property value must keep the expression rather than folding it into
     // a constant, so that changes to the global state can be picked up.
     assert!(converted.is_expression());
-    assert!(converted.get_dependencies().intersects(Dependency::GLOBAL_STATE));
+    assert!(converted.dependencies().intersects(Dependency::GLOBAL_STATE));
 }
 
 // gtest: GlobalStateExpression.Filter
@@ -104,7 +104,7 @@ fn color_ramp() {
     let parsed = ctx.parse_expression(&Convertible::from(&json), None).expect("parsed");
 
     let ramp = ColorRampPropertyValue::new(Some(Arc::from(parsed)));
-    assert!(ramp.get_dependencies().intersects(Dependency::GLOBAL_STATE));
+    assert!(ramp.dependencies().intersects(Dependency::GLOBAL_STATE));
 
     let state = state(&[("hotColor", Value::String("red".to_owned()))]);
     assert_eq!(Color::parse("red").unwrap(), ramp.evaluate_ramp(0.5, Some(&state)));
@@ -119,9 +119,9 @@ fn color_ramp() {
 fn property_expression_global_state_refs() {
     let expr = parse_expression(r#"["to-number", ["global-state", "width"]]"#, Some(Type::Number)).unwrap();
     let property_expression = PropertyExpression::<f32>::from_expr(expr);
-    assert_eq!(Some(&VecSet::from(["width".to_owned()])), property_expression.get_global_state_refs());
+    assert_eq!(Some(&VecSet::from(["width".to_owned()])), property_expression.global_state_refs());
 
     let plain = parse_expression(r#"["to-number", ["get", "width"]]"#, Some(Type::Number)).unwrap();
     let plain_expression = PropertyExpression::<f32>::from_expr(plain);
-    assert_eq!(None, plain_expression.get_global_state_refs());
+    assert_eq!(None, plain_expression.global_state_refs());
 }

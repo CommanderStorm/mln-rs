@@ -63,7 +63,7 @@ fn loader_error(context: &str, result: vk::Result) -> Error {
     if matches!(result, vk::Result::ERROR_INCOMPATIBLE_DRIVER | vk::Result::ERROR_INITIALIZATION_FAILED) {
         Error::unsupported(message)
     } else {
-        Error::native(message)
+        Error::failed(message)
     }
 }
 
@@ -306,9 +306,9 @@ impl LibraryInstance {
         // version renders without them.
         let api_version = loader_version.min(vk::API_VERSION_1_2);
         let app_info = vk::ApplicationInfo::default()
-            .application_name(c"maplibre-native")
+            .application_name(c"mln-rs")
             .application_version(1)
-            .engine_name(c"maplibre-native")
+            .engine_name(c"mln-rs")
             .engine_version(1)
             .api_version(api_version);
         let layer_pointers = pointers(&layers);
@@ -560,7 +560,7 @@ impl Device {
     /// Vulkan library or a GPU that can render, or without what
     /// `MLN_VULKAN_VALIDATION=abort` needs of the instance, with
     /// [`ErrorKind::NotFound`](mln_gfx::ErrorKind) when there is no GPU at
-    /// `adapter_index`, and with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// `adapter_index`, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when a Vulkan call fails.
     pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
         Self::create(Selector::Index(adapter_index))
@@ -705,7 +705,7 @@ impl Device {
             (
                 instance
                     .enumerate_device_extension_properties(physical_device)
-                    .map_err(|e| Error::native(format!("Vulkan device extensions: {e}")))?,
+                    .map_err(|e| Error::failed(format!("Vulkan device extensions: {e}")))?,
                 instance.get_physical_device_properties(physical_device).api_version,
                 instance.get_physical_device_features(physical_device),
             )
@@ -794,7 +794,7 @@ impl Device {
         // SAFETY: the create info points at live data, the queue family is
         // the GPU's, and the extensions and features are supported.
         let device = unsafe { instance.create_device(physical_device, &create_info, None) }
-            .map_err(|e| Error::native(format!("Failed to create a Vulkan device: {e}")))?;
+            .map_err(|e| Error::failed(format!("Failed to create a Vulkan device: {e}")))?;
         let (export_sync_fd, import_sync_fd) = if extensions.contains(&ash::khr::external_semaphore_fd::NAME) {
             sync_fd_support(instance, physical_device)
         } else {
@@ -837,7 +837,7 @@ impl Device {
     /// Vulkan library to look the functions up in, with
     /// [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) for a queue family
     /// that the GPU lacks or that has no graphics queue, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when the device's core
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the device's core
     /// functions can't be looked up.
     ///
     /// # Safety
@@ -882,7 +882,7 @@ impl Device {
                     std::mem::transmute::<*const c_void, vk::PFN_vkGetDeviceProcAddr>(instance_get_device_proc_addr)
                 }
             }
-            None => return Err(Error::native("The Vulkan instance has no vkGetDeviceProcAddr")),
+            None => return Err(Error::failed("The Vulkan instance has no vkGetDeviceProcAddr")),
         };
         // The instance's table looks device functions up through the host's
         // vkGetDeviceProcAddr, so that every device function a renderer
@@ -901,7 +901,7 @@ impl Device {
             unsafe { get_device_proc_addr(device, name.as_ptr()) }.is_some()
         };
         if !device_lookup(c"vkQueueSubmit") || !device_lookup(c"vkCreateImageView") {
-            return Err(Error::native("The Vulkan device's functions can't be looked up"));
+            return Err(Error::failed("The Vulkan device's functions can't be looked up"));
         }
         // SAFETY: a plain query of the host's GPU.
         let families = unsafe { instance.get_physical_device_queue_family_properties(physical_device) };

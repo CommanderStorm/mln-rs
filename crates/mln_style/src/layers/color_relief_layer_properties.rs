@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The paint properties of a color-relief layer.
-    #[expect(non_snake_case, reason = "named for the C++ `ColorReliefPaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod ColorReliefPaintProperties: paint {
         color_relief_color: color_ramp Color = Color::default(),
         color_relief_opacity: constant f32 = 1.0_f32,

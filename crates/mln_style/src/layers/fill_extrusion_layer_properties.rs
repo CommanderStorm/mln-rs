@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The layout properties of a fill-extrusion layer.
-    #[expect(non_snake_case, reason = "named for the C++ `FillExtrusionLayoutProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod FillExtrusionLayoutProperties: layout {
         fill_extrusion_rounded_corner_distance: constant f32 = 0.0_f32,
     }
@@ -15,7 +15,7 @@ crate::properties!(
 
 crate::properties!(
     /// The paint properties of a fill-extrusion layer.
-    #[expect(non_snake_case, reason = "named for the C++ `FillExtrusionPaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod FillExtrusionPaintProperties: paint {
         fill_extrusion_base: data_driven f32 = 0.0_f32,
         fill_extrusion_color: data_driven Color = Color::black(),

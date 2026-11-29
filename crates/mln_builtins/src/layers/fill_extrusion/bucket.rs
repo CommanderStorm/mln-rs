@@ -319,7 +319,7 @@ impl FillExtrusionBucket {
     }
 
     pub(crate) fn light_position(light: &EvaluatedLight, state: &View) -> [f32; 3] {
-        let light_pos = glam::Vec3::from_array(light.light_position.uniform().get_cartesian());
+        let light_pos = glam::Vec3::from_array(light.light_position.uniform().cartesian());
         if *light.light_anchor.uniform() == LightAnchorType::Viewport {
             // A viewport-anchored light turns with the map.
             (glam::Mat3::from_rotation_z(-state.angle() as f32) * light_pos).to_array()
@@ -434,7 +434,7 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
     fn sort_key(
         _layout: &Self::Layout,
         _feature: &dyn GeometryTileFeature,
-        _zoom: f32,
+        _zoom: f64,
         _canonical: &CanonicalTileID,
     ) -> f32 {
         // SortKeyPropertyType = void

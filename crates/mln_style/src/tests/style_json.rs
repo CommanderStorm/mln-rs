@@ -63,7 +63,7 @@ fn missing_style_ids_report_not_found() {
         ErrorKind::NotFound,
         r#"layer "hillshade" uses source "absent-source", which does not exist"#,
     );
-    assert_eq!(style.get_layers().len(), 0);
+    assert_eq!(style.layers().len(), 0);
     assert_eq!(style.layer_json("absent-layer"), None);
 }
 
@@ -72,7 +72,7 @@ fn layers_go_below_the_before_layer() {
     let mut style = style_with_dots();
     style.add_layer_json(r#"{"id":"paper","type":"background"}"#, Some("dots")).unwrap();
     style.add_layer_json(r#"{"id":"top","type":"background"}"#, None).unwrap();
-    let ids: Vec<String> = style.get_layers().map(|layer| layer.get_id().to_owned()).collect();
+    let ids: Vec<String> = style.layers().map(|layer| layer.id().to_owned()).collect();
     assert_eq!(ids, ["paper", "dots", "top"]);
 }
 
@@ -85,7 +85,7 @@ fn malformed_layers_are_invalid_arguments() {
         ErrorKind::InvalidArgument,
         "style layer: ",
     );
-    assert_eq!(style.get_layers().len(), 1);
+    assert_eq!(style.layers().len(), 1);
 }
 
 // A hillshade layer requires a raster DEM source, and a circle layer can't
@@ -98,9 +98,9 @@ fn a_layer_requires_a_source_that_supports_its_type() {
 
     let hillshade = r#"{"id":"hillshade","type":"hillshade","source":"dem"}"#;
     style.add_layer_json(hillshade, None).unwrap();
-    let layer = style.get_layer("hillshade").unwrap();
+    let layer = style.layer("hillshade").unwrap();
     assert_eq!(layer.info().name, "hillshade");
-    assert_eq!(layer.get_source_id(), "dem");
+    assert_eq!(layer.source_id(), "dem");
     assert_fails(
         style.add_layer_json(hillshade, None),
         ErrorKind::AlreadyExists,
@@ -117,7 +117,7 @@ fn a_layer_requires_a_source_that_supports_its_type() {
         ErrorKind::InvalidArgument,
         r#"source "dem" does not support circle layer "dots""#,
     );
-    assert_eq!(style.get_layers().len(), 1);
+    assert_eq!(style.layers().len(), 1);
 }
 
 // A bad property name or value on a live layer is an invalid argument that
@@ -175,9 +175,9 @@ fn root_properties_match_serialization_and_null_resets_zoom() {
         set_property(&mut style, "dots", name, "null");
         assert_eq!(property(&style, "dots", name), None);
     }
-    let layer = style.get_layer("dots").unwrap();
-    assert_eq!(layer.get_min_zoom(), f32::NEG_INFINITY);
-    assert_eq!(layer.get_max_zoom(), f32::INFINITY);
+    let layer = style.layer("dots").unwrap();
+    assert_eq!(layer.min_zoom(), f64::NEG_INFINITY);
+    assert_eq!(layer.max_zoom(), f64::INFINITY);
     let json = style.layer_json("dots").unwrap();
     assert!(!json.contains("minzoom") && !json.contains("maxzoom"), "{json}");
 }
@@ -215,7 +215,7 @@ fn source_bindings_change_only_on_layers_that_take_a_source() {
     style.add_layer_json(r#"{"id":"paper","type":"background"}"#, None).unwrap();
 
     set_property(&mut style, "dots", "source", r#""not-yet-added""#);
-    assert_eq!(style.get_layer("dots").unwrap().get_source_id(), "not-yet-added");
+    assert_eq!(style.layer("dots").unwrap().source_id(), "not-yet-added");
     assert_eq!(property(&style, "dots", "source").as_deref(), Some("\"not-yet-added\""));
     set_property(&mut style, "dots", "source-layer", r#""pois""#);
     assert_eq!(property(&style, "dots", "source-layer").as_deref(), Some("\"pois\""));
@@ -302,19 +302,19 @@ fn the_light_and_the_transition_change_and_reset() {
     style.set_root_property_json("light", r#"{"intensity":0.5,"anchor":"viewport"}"#).unwrap();
     assert_eq!(root_property(&style, "light").as_deref(), Some(r#"{"anchor":"viewport","intensity":0.5}"#));
 
-    let mut no_placement = style.get_transition_options();
+    let mut no_placement = style.transition_options();
     no_placement.enable_placement_transitions = false;
     style.apply(crate::Edit::SetTransition(no_placement)).unwrap();
     style.set_root_property_json("transition", r#"{"delay":50,"duration":300}"#).unwrap();
     assert_eq!(root_property(&style, "transition").as_deref(), Some(r#"{"duration":300,"delay":50}"#));
-    assert!(!style.get_transition_options().enable_placement_transitions);
+    assert!(!style.transition_options().enable_placement_transitions);
     assert_fails(style.set_root_property_json("transition", "{"), ErrorKind::InvalidArgument, "not valid JSON");
 
     style.set_root_property_json("light", "null").unwrap();
     style.set_root_property_json("transition", "null").unwrap();
     assert_eq!(root_property(&style, "light"), None);
     assert_eq!(root_property(&style, "transition").as_deref(), Some(r#"{"duration":300}"#));
-    assert!(!style.get_transition_options().enable_placement_transitions);
+    assert!(!style.transition_options().enable_placement_transitions);
 }
 
 #[test]
@@ -331,7 +331,7 @@ fn the_sky_and_the_projection_change_and_reset() {
     style.set_root_property_json("projection", r#"{"type":"globe"}"#).unwrap();
     assert_eq!(root_property(&style, "projection").as_deref(), Some(r#"{"type":"globe"}"#));
     assert_eq!(
-        style.get_projection().evaluate(0.0),
+        style.projection().evaluate(0.0),
         crate::types::ProjectionDefinition::new(crate::types::ProjectionType::VerticalPerspective)
     );
 
@@ -349,7 +349,7 @@ fn the_sky_and_the_projection_change_and_reset() {
 
     style.set_root_property_json("sky", "null").unwrap();
     style.set_root_property_json("projection", "null").unwrap();
-    assert!(style.get_sky().is_none());
+    assert!(style.sky().is_none());
     assert_eq!(root_property(&style, "projection"), None);
 }
 

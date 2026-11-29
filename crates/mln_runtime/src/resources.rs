@@ -107,7 +107,7 @@ impl ProviderFileSource {
 
     /// Who loads `resource`, when `provider` is the runtime's provider.
     fn route<'a>(resource: &Resource, provider: Option<&'a dyn ResourceProvider>) -> Route<'a> {
-        if !resource.has_loading_method(mln_engine::storage::LoadingMethod::Network) {
+        if !resource.has_loading_method(mln_engine::storage::LoadingMethod::NETWORK) {
             return Route::Native { declined: false };
         }
         let Some(provider) = provider else {

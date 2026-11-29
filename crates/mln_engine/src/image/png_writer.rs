@@ -1,6 +1,5 @@
-// Encodes PNGs without a PNG library, exactly like C++: unpremultiply, one
-// IDAT chunk with filter type 0 on every scanline, zlib-compressed by
-// `util::compress`.
+// Encodes PNGs without a PNG library: unpremultiply, one IDAT chunk with
+// filter type 0 on every scanline, zlib-compressed by `compress`.
 
 use mln_style::bitmap::PremultipliedImage;
 
@@ -51,8 +50,7 @@ pub fn encode_png(pre: &PremultipliedImage) -> Vec<u8> {
         idat.push(0); // filter type 0
         idat.extend_from_slice(&src.data[y * stride..(y + 1) * stride]);
     }
-    // C++ throws "failed to initialize deflate" if zlib cannot start; an
-    // in-memory flate2 encoder cannot fail.
+    // An in-memory flate2 encoder cannot fail.
     let idat = compress(&idat).expect("in-memory deflate");
 
     // Assemble the PNG.
@@ -94,8 +92,8 @@ mod tests {
         assert_eq!(&image.data[..], &[128, 0, 0, 128]);
     }
 
-    // Not in the C++ suite: a larger image with every alpha value survives
-    // encode -> decode as premultiply(unpremultiply(x)).
+    // A larger image with every alpha value survives encode -> decode as
+    // premultiply(unpremultiply(x)).
     #[test]
     fn png_round_trip_large() {
         let size = Size::new(256, 3);
@@ -119,21 +117,14 @@ mod tests {
 
     #[test]
     fn png_reader_errors() {
-        assert_eq!(
-            crate::image::png_reader::decode_png(b"\x89PNG").unwrap_err().message,
-            "PNG reader: Could not read image"
-        );
-        assert_eq!(
-            crate::image::png_reader::decode_png(b"\x89PNGxxxxxxxx").unwrap_err().message,
-            "File or stream is not a png"
-        );
+        for data in [&b"\x89PNG"[..], b"\x89PNGxxxxxxxx"] {
+            assert_eq!(
+                crate::image::png_reader::decode_png(data).unwrap_err().message,
+                "invalid PNG: no PNG signature"
+            );
+        }
         let truncated = &encode_png(&PremultipliedImage::new(Size::new(4, 4)))[..40];
-        assert!(
-            crate::image::png_reader::decode_png(truncated)
-                .unwrap_err()
-                .message
-                .starts_with("failed to read invalid png: '")
-        );
+        assert!(crate::image::png_reader::decode_png(truncated).unwrap_err().message.starts_with("invalid PNG: "));
     }
 
     // Decodes every expected.png of the M1 render tests: they are 8-bit RGBA

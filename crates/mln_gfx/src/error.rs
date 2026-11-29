@@ -15,7 +15,7 @@ pub enum ErrorKind {
     /// The platform, the build or the render target lacks the feature.
     Unsupported,
     /// The platform or the graphics driver failed.
-    Native,
+    Failed,
     /// Nothing matches what the call names, such as a device on a GPU the
     /// host doesn't have.
     NotFound,
@@ -46,8 +46,8 @@ impl Error {
         Error::new(ErrorKind::Unsupported, message)
     }
 
-    pub fn native(message: impl Into<String>) -> Self {
-        Error::new(ErrorKind::Native, message)
+    pub fn failed(message: impl Into<String>) -> Self {
+        Error::new(ErrorKind::Failed, message)
     }
 
     pub fn not_found(message: impl Into<String>) -> Self {

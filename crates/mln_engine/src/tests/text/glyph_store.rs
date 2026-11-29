@@ -32,7 +32,7 @@ use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
     FontData, FontFace, GLYPH_RANGES_PER_FONT_STACK, GLYPHS_PER_GLYPH_RANGE, Glyph, GlyphDependencies, GlyphID,
     GlyphIDType, GlyphIDs, GlyphMap, GlyphMetrics, GlyphRange, NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK,
-    ShapeRequests, get_glyph_range,
+    ShapeRequests, glyph_range,
 };
 use crate::text::glyph_cache::GlyphCache;
 use crate::text::glyph_store::{GlyphRanges, GlyphStore, GlyphWait, ShapeResults};
@@ -397,12 +397,12 @@ fn test_stack() -> FontStack {
 }
 
 fn dependencies(chars: &[char]) -> GlyphDependencies {
-    let ids: GlyphIDs = chars.iter().map(|c| GlyphID::new(*c as u32)).collect();
+    let ids: GlyphIDs = chars.iter().map(|c| GlyphID::from_char(*c).unwrap()).collect();
     GlyphDependencies { glyphs: VecMap::from([(test_stack(), ids)]), shapes: ShapeRequests::default() }
 }
 
 fn gid(c: char) -> GlyphID {
-    GlyphID::new(c as u32)
+    GlyphID::from_char(c).unwrap()
 }
 
 fn glyphs_response(path: &'static str) -> impl Fn(&Resource) -> Option<Response> {
@@ -730,11 +730,11 @@ fn releases_the_glyphs_of_evicted_font_stacks() {
     let cache = Arc::new(GlyphCache::new());
     let mut test = GlyphStoreTest::with_glyph_cache(local(StubLocalGlyphRasterizer), Arc::clone(&cache));
     test.load(test_stack(), &['a']);
-    assert_ne!(0, cache.size());
+    assert_ne!(0, cache.live_glyphs());
 
     test.glyph_store().evict(&VecSet::new());
 
-    assert_eq!(0, cache.size());
+    assert_eq!(0, cache.live_glyphs());
 }
 
 // A wait whose font stacks are evicted, the one still loading and the one it
@@ -1555,7 +1555,7 @@ fn a_glyph_waits_for_its_device_font_then_draws_from_it() {
     let glyph = glyphs[&font_stack_hash(&test_stack())][&gid('a')].clone().expect("the device's glyph");
     assert_eq!(glyph.id, gid('a'));
     assert_eq!(glyph.metrics, stub_glyph(gid('a')).metrics);
-    let range = get_glyph_range(GlyphID::with_type(0, device_type("font")));
+    let range = glyph_range(GlyphID::with_type(0, device_type("font")));
     assert_eq!(*events.borrow(), [("requested", range), ("loaded", range)]);
 }
 
@@ -1615,7 +1615,7 @@ fn a_fallback_face_that_failed_to_load_is_requested_again() {
     let face = FontFace { type_: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) };
     test.glyph_store().set_font_faces(Some(Arc::new(vec![face])));
     test.glyph_store().set_url("");
-    let range = (test_stack(), get_glyph_range(GlyphID::with_type(0, FONT_FACE)));
+    let range = (test_stack(), glyph_range(GlyphID::with_type(0, FONT_FACE)));
 
     let glyphs = test.run_until_answered(dependencies(&['中']));
     assert!(glyphs[&font_stack_hash(&test_stack())][&gid('中')].is_none());
@@ -1654,7 +1654,7 @@ fn a_rasterized_glyph_stands_in_for_a_face_that_failed_to_load() {
     let face = FontFace { type_: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) };
     test.glyph_store().set_font_faces(Some(Arc::new(vec![face])));
     test.glyph_store().set_url("");
-    let range = (test_stack(), get_glyph_range(GlyphID::with_type(0, FONT_FACE)));
+    let range = (test_stack(), glyph_range(GlyphID::with_type(0, FONT_FACE)));
 
     let glyphs = test.run_until_answered(dependencies(&['中']));
     assert_eq!(advance(&glyphs, '中'), 99, "the rasterizer's glyph");
@@ -1704,7 +1704,7 @@ fn a_cjk_glyph_without_a_device_font_comes_from_the_pbf() {
     test.file_source.set_response(Kind::Glyphs, glyphs_response("test/fixtures/resources/glyphs.pbf"));
     test.glyph_store().set_url("test/fixtures/resources/glyphs.pbf");
     test.run_until_answered(dependencies(&['中']));
-    assert_eq!(*requested.borrow(), [get_glyph_range(gid('中'))]);
+    assert_eq!(*requested.borrow(), [glyph_range(gid('中'))]);
 }
 
 #[test]
@@ -1723,7 +1723,7 @@ fn a_device_face_that_fails_to_load_draws_nothing() {
     let shaping = test.requestor.shaping.borrow();
     let shaped = &shaping.as_ref().expect("an answer")[&test_stack()][&GlyphIDType::SYSTEM][&vec!['b']];
     assert_eq!(shaped.glyphs, []);
-    assert_eq!(*loaded.borrow(), [get_glyph_range(GlyphID::with_type(0, device_type("font")))]);
+    assert_eq!(*loaded.borrow(), [glyph_range(GlyphID::with_type(0, device_type("font")))]);
 }
 
 #[test]

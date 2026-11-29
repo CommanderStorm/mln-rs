@@ -31,7 +31,7 @@ fn dem<'a>(tiles: &'a OneTile, id: &OverscaledTileID) -> Option<&'a DEMData> {
 fn set_error() {
     let test = RasterTileTest::new();
     let mut tiles = tiles(&test);
-    tiles.with(|tile| tile.fail(Error::native("test")));
+    tiles.with(|tile| tile.fail(Error::failed("test")));
     let tile = tiles.tile();
     assert!(!tile.is_renderable());
     assert!(tile.is_settled());
@@ -43,7 +43,7 @@ fn set_error() {
 fn on_error() {
     let test = RasterTileTest::new();
     let mut tiles = tiles(&test);
-    tiles.with(|tile| tile.fail(Error::native("test")));
+    tiles.with(|tile| tile.fail(Error::failed("test")));
     let tile = tiles.tile();
     assert!(!tile.is_renderable());
     assert!(tile.is_settled());
@@ -64,14 +64,14 @@ fn on_parsed() {
     // Make sure that once we've had a renderable tile and then receive
     // erroneous data, we retain the previously rendered data and keep the tile
     // renderable.
-    tiles.with(|tile| tile.fail(Error::native("Connection offline")));
+    tiles.with(|tile| tile.fail(Error::failed("Connection offline")));
     assert!(tiles.tile().is_renderable());
     assert!(tiles.tile().is_settled());
     assert!(tiles.tile().is_complete());
 
     // Then simulate a parsing failure and make sure that we keep it renderable
     // in this situation as well.
-    tiles.with(|tile| tile.fail(Error::native("Parse error")));
+    tiles.with(|tile| tile.fail(Error::failed("Parse error")));
     assert!(tiles.tile().is_renderable());
     assert!(tiles.tile().is_settled());
     assert!(tiles.tile().is_complete());

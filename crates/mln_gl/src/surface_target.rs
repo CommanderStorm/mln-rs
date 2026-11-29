@@ -537,20 +537,20 @@ impl SurfaceTarget {
     /// `cap_frame_rate`, presenting to an X11 or Android window waits for the
     /// display.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when EGL has no
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when EGL has no
     /// OpenGL ES 3.0 context for the window.
     pub fn with_backend(
         window: Arc<dyn Window>,
         framebuffer_size: Size,
         cap_frame_rate: bool,
     ) -> Result<(RendererBackend, SurfaceTarget), Error> {
-        let mut window = EglWindow::new(window, framebuffer_size, cap_frame_rate).map_err(Error::native)?;
+        let mut window = EglWindow::new(window, framebuffer_size, cap_frame_rate).map_err(Error::failed)?;
         // glow asks the context what it is, so it has to be current: without
         // a surface where EGL can, which leaves the window alone.
         if window.make_current().is_err() {
             window.surfaceless = false;
             window.context_state = ContextState::PresentingOffSurface;
-            window.make_current().map_err(|e| Error::native(format!("Switching OpenGL context failed: {e}")))?;
+            window.make_current().map_err(|e| Error::failed(format!("Switching OpenGL context failed: {e}")))?;
         }
         // SAFETY: the context is current, and EGL gives the functions of its
         // API.

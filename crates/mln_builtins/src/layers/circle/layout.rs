@@ -61,7 +61,7 @@ impl Layout<Circle> for CircleLayout {
 
             let sort_key = sort_key_property.evaluate(&EvaluationContext::with_zoom_feature(zoom, Some(&feature)));
             let circle_feature = CircleFeature { i, sort_key };
-            // std::lower_bound: the first feature whose key is not less.
+            // The first feature whose key is not less.
             let sort_position = features.partition_point(|f| f.sort_key < sort_key);
             features.insert(sort_position, circle_feature);
         }

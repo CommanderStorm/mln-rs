@@ -35,24 +35,24 @@ fn load(test: &str) -> Style {
     Style::from_json(&StyleRegistry::with_builtins(), &json).unwrap_or_else(|e| panic!("{test}: {e}"))
 }
 
-fn background_impl(style: &Style, id: &str) -> Arc<LayerStyle<Background>> {
-    let layer = style.get_layer(id).unwrap_or_else(|| panic!("no layer {id}"));
-    let impl_ = layer.style();
-    assert_eq!(impl_.info().name, "background");
-    LayerStyle::recover(impl_).unwrap()
+fn background_style(style: &Style, id: &str) -> Arc<LayerStyle<Background>> {
+    let layer = style.layer(id).unwrap_or_else(|| panic!("no layer {id}"));
+    let background = layer.style();
+    assert_eq!(background.info().name, "background");
+    LayerStyle::recover(background).unwrap()
 }
 
 /// One `RenderOrchestrator` update: `layer->transition(transitionParameters)`
 /// then `layer->evaluate(evaluationParameters)`.
 fn transition_and_evaluate(
-    impl_: &LayerStyle<Background>,
+    background: &LayerStyle<Background>,
     unevaluated: BackgroundPaintProperties::Unevaluated,
     zoom_history: &mut ZoomHistory,
-    zoom: f32,
+    zoom: f64,
     now: Instant,
     transition: TransitionOptions,
 ) -> (BackgroundPaintProperties::Unevaluated, BackgroundPaintProperties::PossiblyEvaluated) {
-    let mut unevaluated = impl_.paint.transitioned(&TransitionParameters::new(Some(now), transition), unevaluated);
+    let mut unevaluated = background.paint.transitioned(&TransitionParameters::new(Some(now), transition), unevaluated);
     zoom_history.update(zoom, Some(now));
     let parameters = PropertyEvaluationParameters::with_zoom_history(*zoom_history, Some(now), Duration::ZERO);
     let evaluated = unevaluated.evaluate(&parameters);
@@ -62,13 +62,13 @@ fn transition_and_evaluate(
 /// A static-mode render of the style's background layer `id` at the style's
 /// default zoom.
 fn evaluate_static(style: &Style, id: &str) -> BackgroundPaintProperties::PossiblyEvaluated {
-    let impl_ = background_impl(style, id);
-    let zoom = style.get_default_camera().zoom.unwrap() as f32;
+    let background = background_style(style, id);
+    let zoom = style.default_camera().zoom.unwrap();
     let mut zoom_history = ZoomHistory::default();
     // RenderBackgroundLayer(impl): unevaluated(impl.paint.untransitioned()).
-    let unevaluated = impl_.paint.untransitioned();
+    let unevaluated = background.paint.untransitioned();
     let (_, evaluated) = transition_and_evaluate(
-        &impl_,
+        &background,
         unevaluated,
         &mut zoom_history,
         zoom,
@@ -88,8 +88,8 @@ fn assert_background(evaluated: &BackgroundPaintProperties::PossiblyEvaluated, c
     // Bit-exact, as the renderer consumes these values.
     assert_eq!(*evaluated.background_color.uniform(), color);
     assert_eq!(evaluated.background_opacity.uniform().to_bits(), opacity.to_bits());
-    assert!(evaluated.background_pattern.faded().from.empty());
-    assert!(evaluated.background_pattern.faded().to.empty());
+    assert!(evaluated.background_pattern.faded().from.is_empty());
+    assert!(evaluated.background_pattern.faded().to.is_empty());
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn background_color_default() {
     let style = load("background-color/default");
     let evaluated = evaluate_static(&style, "background");
     assert_background(&evaluated, Color::black(), 1.0);
-    assert_eq!(style.get_layer_list().first().unwrap().get_visibility(), VisibilityType::Visible);
+    assert_eq!(style.layer_list().first().unwrap().visibility(), VisibilityType::Visible);
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn color_space_expected(operator: &str) -> Color {
 #[test]
 fn background_color_color_space_hcl() {
     let style = load("background-color/colorSpace-hcl");
-    assert_eq!(style.get_default_camera().zoom, Some(5.0));
+    assert_eq!(style.default_camera().zoom, Some(5.0));
     let evaluated = evaluate_static(&style, "background");
     assert_background(&evaluated, color_space_expected("interpolate-hcl"), 1.0);
 }
@@ -137,7 +137,7 @@ fn background_color_color_space_hcl() {
 #[test]
 fn background_color_color_space_lab() {
     let style = load("background-color/colorSpace-lab");
-    assert_eq!(style.get_default_camera().zoom, Some(5.0));
+    assert_eq!(style.default_camera().zoom, Some(5.0));
     let evaluated = evaluate_static(&style, "background");
     assert_background(&evaluated, color_space_expected("interpolate-lab"), 1.0);
 }
@@ -150,18 +150,18 @@ fn background_color_transition() {
     // apply): the first frame at t0, the property change at t1, a frame at
     // t1 + 500 ms and one after the 1000 ms transition.
     let mut style = load("background-color/transition");
-    let zoom = 0.0_f32;
+    let zoom = 0.0_f64;
     let mut zoom_history = ZoomHistory::default();
     let t0 = Instant::now();
 
-    let impl0 = background_impl(&style, "background");
+    let background0 = background_style(&style, "background");
     let (unevaluated, evaluated) = transition_and_evaluate(
-        &impl0,
-        impl0.paint.untransitioned(),
+        &background0,
+        background0.paint.untransitioned(),
         &mut zoom_history,
         zoom,
         t0,
-        style.get_transition_options(),
+        style.transition_options(),
     );
     assert_background(&evaluated, Color::parse("red").unwrap(), 1.0);
 
@@ -172,8 +172,8 @@ fn background_color_transition() {
         value: white,
     };
     style.apply(edit).unwrap();
-    let impl1 = background_impl(&style, "background");
-    assert!(!Arc::ptr_eq(&impl0, &impl1));
+    let background1 = background_style(&style, "background");
+    assert!(!Arc::ptr_eq(&background0, &background1));
 
     // What Transitioning::evaluate computes: the prior red->red transition
     // started at t0, the red->white one at t1, both 1000 ms long.
@@ -187,7 +187,7 @@ fn background_color_transition() {
     let expected_at = |now: Instant| lerp_color_f32(lerp_color_f32(red, red, ease(t0, now)), white, ease(t1, now));
 
     let (mut unevaluated, evaluated) =
-        transition_and_evaluate(&impl1, unevaluated, &mut zoom_history, zoom, t1, style.get_transition_options());
+        transition_and_evaluate(&background1, unevaluated, &mut zoom_history, zoom, t1, style.transition_options());
     // The transition has just begun.
     assert_background(&evaluated, expected_at(t1), 1.0);
     assert!(unevaluated.has_transition());
@@ -218,8 +218,8 @@ fn background_opacity_overlay() {
     // is registered (generated layers), so both layers and the source parse.
     let log = FixtureLog::new();
     let style = load("background-opacity/overlay");
-    assert_eq!(2, style.get_layer_list().len());
-    assert_eq!(1, style.get_sources().len());
+    assert_eq!(2, style.layer_list().len());
+    assert_eq!(1, style.sources().len());
     assert_eq!(
         0,
         log.count(
@@ -235,7 +235,7 @@ fn background_opacity_overlay() {
 #[test]
 fn background_visibility_none() {
     let style = load("background-visibility/none");
-    assert_eq!(style.get_layer_list().first().unwrap().get_visibility(), VisibilityType::None);
+    assert_eq!(style.layer_list().first().unwrap().visibility(), VisibilityType::None);
     let evaluated = evaluate_static(&style, "background");
     assert_background(&evaluated, Color::black(), 1.0);
 }
@@ -243,7 +243,7 @@ fn background_visibility_none() {
 #[test]
 fn background_visibility_visible() {
     let style = load("background-visibility/visible");
-    assert_eq!(style.get_layer_list().first().unwrap().get_visibility(), VisibilityType::Visible);
+    assert_eq!(style.layer_list().first().unwrap().visibility(), VisibilityType::Visible);
     let evaluated = evaluate_static(&style, "background");
     assert_background(&evaluated, Color::black(), 1.0);
 }

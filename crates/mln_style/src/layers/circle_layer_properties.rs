@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The layout properties of a circle layer.
-    #[expect(non_snake_case, reason = "named for the C++ `CircleLayoutProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod CircleLayoutProperties: layout {
         circle_sort_key: data_driven f32 = 0.0_f32,
     }
@@ -15,7 +15,7 @@ crate::properties!(
 
 crate::properties!(
     /// The paint properties of a circle layer.
-    #[expect(non_snake_case, reason = "named for the C++ `CirclePaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod CirclePaintProperties: paint {
         circle_blur: data_driven f32 = 0.0_f32,
         circle_color: data_driven Color = Color::black(),

@@ -1,5 +1,6 @@
-// Every render and query test of the shared suite on the Rust renderer. The
-// port's ignore file (ignores/rust-port.json) lists what is expected to fail.
+// Every render and query test of the shared suite on mln-rs. The manifests'
+// ignore files list what is expected to fail: ignores/all-backends.json on
+// every backend, and the others on the backends whose manifests name them.
 
 use crate::suite;
 

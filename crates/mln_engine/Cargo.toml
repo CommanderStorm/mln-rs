@@ -34,8 +34,7 @@ font-face-shaper = []
 # source and offline downloads (`offline`). examples/web leaves it out and
 # relies on the browser's HTTP cache, like MapLibre GL JS. Without it, the
 # ResourceLoader has neither file source, so it serves no cache-only
-# requests and no mbtiles:// URLs (as the C++ MainResourceLoader without
-# them).
+# requests and no mbtiles:// URLs.
 sqlite = ["dep:rusqlite"]
 # `bench`, the entry points to internal stages that the benchmarks
 # (tools/bench) measure, and `storage::simulated_network`, the online file

@@ -1,12 +1,11 @@
-// Note the central quirk, kept on purpose: Color stores a *premultiplied*
-// color, all four channels 0..1. `parse` premultiplies; `to_array` /
+// Color stores a *premultiplied* color, all four channels 0..1. `parse` premultiplies; `to_array` /
 // `stringify` un-premultiply back to 0..255 channels (with alpha rounded to
 // two decimals). A color outside sRGB is clipped to it channel by channel, and
 // keeps its unclipped red, green and blue for interpolation, as the style
 // spec's Color does; so does a transparent color, whose premultiplied channels
 // are all 0.
 
-use std::f32::consts::{PI, TAU};
+use std::f64::consts::{PI, TAU};
 
 use crate::feature::Value;
 use crate::interpolate::Interpolate;
@@ -44,7 +43,7 @@ pub struct Color {
 // chroma to four decimals, and CSS Color 4's for OKLCH
 // (https://drafts.csswg.org/css-color-4/#powerless). The conversions give
 // grays a tiny chroma and some hue.
-const HCL_POWERLESS_CHROMA: f32 = 0.000_05;
+const HCL_POWERLESS_CHROMA: f64 = 0.000_05;
 const OKLCH_POWERLESS_CHROMA: f64 = 0.000_004;
 
 // Conversions between sRGB, Oklab and Display P3, as the style spec's
@@ -203,12 +202,12 @@ fn hcl_to_srgb(l: f64, c: f64, h: f64) -> Vector3 {
     lab_to_srgb([l, hue.cos() * c, hue.sin() * c])
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a * (1.0 - t) + b * t
 }
 
 /// How far `to` is from `from` the shorter way around, in radians.
-fn hue_difference(from: f32, to: f32) -> f32 {
+fn hue_difference(from: f64, to: f64) -> f64 {
     let difference = to - from;
     if difference > PI {
         difference - TAU
@@ -221,11 +220,11 @@ fn hue_difference(from: f32, to: f32) -> f32 {
 
 /// `[l, c, h, alpha]` in the polar form of CIE Lab, the hue in radians, NaN
 /// when it's missing. A color darker than black keeps its lightness below 0.
-fn to_hcl(color: &Color) -> [f32; 4] {
-    let [r, g, b, alpha] = color.straight_rgba();
-    let [l, a, b] = srgb_to_lab([r, g, b].map(f64::from));
-    let c = (a * a + b * b).sqrt() as f32;
-    [l as f32, c, if c < HCL_POWERLESS_CHROMA { f32::NAN } else { b.atan2(a) as f32 }, alpha]
+fn to_hcl(color: &Color) -> [f64; 4] {
+    let [r, g, b, alpha] = color.straight_rgba().map(f64::from);
+    let [l, a, b] = srgb_to_lab([r, g, b]);
+    let c = (a * a + b * b).sqrt();
+    [l, c, if c < HCL_POWERLESS_CHROMA { f64::NAN } else { b.atan2(a) }, alpha]
 }
 
 /// The style spec's LAB interpolation: lightness, a, b and alpha, straight.
@@ -239,28 +238,24 @@ fn interpolate_lab(from: &Color, to: &Color, t: f64) -> Color {
 }
 
 /// `[l, a, b, alpha]` in Oklab.
-fn to_oklab(color: &Color) -> [f32; 4] {
-    let [r, g, b, alpha] = color.straight_rgba();
-    let [l, a, b] = srgb_to_oklab([r, g, b].map(f64::from));
-    [l as f32, a as f32, b as f32, alpha]
+fn to_oklab(color: &Color) -> [f64; 4] {
+    let [r, g, b, alpha] = color.straight_rgba().map(f64::from);
+    let [l, a, b] = srgb_to_oklab([r, g, b]);
+    [l, a, b, alpha]
 }
 
 /// `[l, c, h, alpha]` in Oklch, the hue in radians: NaN, with no chroma, when
 /// it's missing.
-fn to_oklch(color: &Color) -> [f32; 4] {
-    let [r, g, b, alpha] = color.straight_rgba();
-    let [l, a, b] = srgb_to_oklab([r, g, b].map(f64::from));
+fn to_oklch(color: &Color) -> [f64; 4] {
+    let [r, g, b, alpha] = color.straight_rgba().map(f64::from);
+    let [l, a, b] = srgb_to_oklab([r, g, b]);
     let c = (a * a + b * b).sqrt();
-    if c <= OKLCH_POWERLESS_CHROMA {
-        [l as f32, 0.0, f32::NAN, alpha]
-    } else {
-        [l as f32, c as f32, b.atan2(a) as f32, alpha]
-    }
+    if c <= OKLCH_POWERLESS_CHROMA { [l, 0.0, f64::NAN, alpha] } else { [l, c, b.atan2(a), alpha] }
 }
 
 // GL JS's interpolateHcl: a missing hue takes the other's, and so does the
 // chroma when the other is black or white.
-fn interpolate_hcl(from: &Color, to: &Color, t: f32) -> Color {
+fn interpolate_hcl(from: &Color, to: &Color, t: f64) -> Color {
     let [l1, c1, h1, alpha1] = to_hcl(from);
     let [l2, c2, h2, alpha2] = to_hcl(to);
     let mut chroma = lerp(c1, c2, t);
@@ -278,41 +273,41 @@ fn interpolate_hcl(from: &Color, to: &Color, t: f32) -> Color {
             }
             h2
         }
-        (true, true) => f32::NAN,
+        (true, true) => f64::NAN,
     };
-    let rgb = hcl_to_srgb(f64::from(lerp(l1, l2, t)), f64::from(chroma), f64::from(hue));
-    Color::from_straight(rgb, f64::from(lerp(alpha1, alpha2, t)))
+    let rgb = hcl_to_srgb(lerp(l1, l2, t), chroma, hue);
+    Color::from_straight(rgb, lerp(alpha1, alpha2, t))
 }
 
 // https://drafts.csswg.org/css-color-4/#interpolation: a missing hue takes the
 // other's, and lightness and chroma are premultiplied.
-fn interpolate_oklch(from: &Color, to: &Color, t: f32) -> Color {
+fn interpolate_oklch(from: &Color, to: &Color, t: f64) -> Color {
     let [l1, c1, h1, alpha1] = to_oklch(from);
     let [l2, c2, h2, alpha2] = to_oklch(to);
     let (h1, h2) = (if h1.is_nan() { h2 } else { h1 }, if h2.is_nan() { h1 } else { h2 });
     let alpha = lerp(alpha1, alpha2, t);
     let divisor = if alpha == 0.0 { 1.0 } else { alpha };
     let rgb = oklch_to_srgb(
-        f64::from(lerp(l1 * alpha1, l2 * alpha2, t) / divisor),
-        f64::from(lerp(c1 * alpha1, c2 * alpha2, t) / divisor),
-        f64::from(h1 + t * hue_difference(h1, h2)),
+        lerp(l1 * alpha1, l2 * alpha2, t) / divisor,
+        lerp(c1 * alpha1, c2 * alpha2, t) / divisor,
+        h1 + t * hue_difference(h1, h2),
     );
-    Color::from_straight(rgb, f64::from(alpha))
+    Color::from_straight(rgb, alpha)
 }
 
 // https://drafts.csswg.org/css-color-4/#interpolation: lightness, a and b
 // are premultiplied, and there is no hue to fix up.
-fn interpolate_oklab(from: &Color, to: &Color, t: f32) -> Color {
+fn interpolate_oklab(from: &Color, to: &Color, t: f64) -> Color {
     let [l1, a1, b1, alpha1] = to_oklab(from);
     let [l2, a2, b2, alpha2] = to_oklab(to);
     let alpha = lerp(alpha1, alpha2, t);
     let divisor = if alpha == 0.0 { 1.0 } else { alpha };
     let rgb = oklab_via_oklch_to_srgb(
-        f64::from(lerp(l1 * alpha1, l2 * alpha2, t) / divisor),
-        f64::from(lerp(a1 * alpha1, a2 * alpha2, t) / divisor),
-        f64::from(lerp(b1 * alpha1, b2 * alpha2, t) / divisor),
+        lerp(l1 * alpha1, l2 * alpha2, t) / divisor,
+        lerp(a1 * alpha1, a2 * alpha2, t) / divisor,
+        lerp(b1 * alpha1, b2 * alpha2, t) / divisor,
     );
-    Color::from_straight(rgb, f64::from(alpha))
+    Color::from_straight(rgb, alpha)
 }
 
 /// The style spec's RGB interpolation: red, green, blue and alpha, straight.
@@ -334,7 +329,7 @@ impl Color {
     }
 
     /// Internal constructor without range asserts (interpolation can
-    /// transiently leave 0..1 in the same way the C++ aggregate init does).
+    /// transiently leave 0..1).
     #[must_use]
     pub const fn new_unchecked(r: f32, g: f32, b: f32, a: f32) -> Self {
         Color { r, g, b, a, straight: None }
@@ -384,8 +379,8 @@ impl Color {
     }
 
     /// Parse a CSS color string as the style spec does, returning a
-    /// premultiplied Color. Unlike the C++ core, it keeps the channels'
-    /// precision rather than rounding them to 8 bits.
+    /// premultiplied Color. It keeps the channels' precision rather than
+    /// rounding them to 8 bits.
     #[must_use]
     pub fn parse(s: &str) -> Option<Color> {
         let (rgb, alpha) = css::parse(s)?;
@@ -406,9 +401,9 @@ impl Color {
         match space {
             ColorSpace::Rgb => interpolate_rgb(from, to, t),
             ColorSpace::Lab => interpolate_lab(from, to, t),
-            ColorSpace::Hcl => interpolate_hcl(from, to, t as f32),
-            ColorSpace::Oklch => interpolate_oklch(from, to, t as f32),
-            ColorSpace::Oklab => interpolate_oklab(from, to, t as f32),
+            ColorSpace::Hcl => interpolate_hcl(from, to, t),
+            ColorSpace::Oklch => interpolate_oklch(from, to, t),
+            ColorSpace::Oklab => interpolate_oklab(from, to, t),
         }
     }
 
@@ -419,17 +414,13 @@ impl Color {
             let [r, g, b] = self.straight.unwrap_or_default().map(|c| f64::from(c.clamp(0.0, 1.0)) * 255.0);
             [r, g, b, 0.0]
         } else {
-            [
-                // r * 255 / a: float arithmetic, promoted afterwards.
-                f64::from(self.r * 255.0f32 / self.a),
-                f64::from(self.g * 255.0f32 / self.a),
-                f64::from(self.b * 255.0f32 / self.a),
-                f64::from(self.a),
-            ]
+            let a = f64::from(self.a);
+            let channel = |c: f32| f64::from(c) * 255.0 / a;
+            [channel(self.r), channel(self.g), channel(self.b), a]
         }
     }
 
-    /// Port-only: `to_array` in double precision and without rounding alpha.
+    /// `to_array` dividing in the other order, and clamped to 0..255.
     fn exact_array(&self) -> [f64; 4] {
         let a = f64::from(self.a);
         let channel = |c: f32| (f64::from(c) / a * 255.0).clamp(0.0, 255.0);
@@ -465,12 +456,11 @@ impl Color {
     /// Emit as an rgba expression array for expression serialization (avoids
     /// "Bare objects invalid" parse errors in expression round trips).
     ///
-    /// Port-only: when the C++ values (`to_array`) don't make this color
-    /// again (the "rgba" expression premultiplies them back), it writes
-    /// values that do. `to_array` divides in float, so a serialized layer
-    /// could parse back to slightly other colors, and a tile worker in
-    /// another wasm instance, which gets its layers that way, would write
-    /// other colors into its buckets.
+    /// It writes the `to_array` values when they make this color again (the
+    /// "rgba" expression premultiplies them back), and otherwise values that
+    /// do, so that a serialized layer parses back to the same colors: a tile
+    /// worker in another wasm instance gets its layers that way, and writes
+    /// their colors into its buckets.
     #[must_use]
     pub fn serialize(&self) -> Value {
         let mut array = self.to_array();
@@ -549,9 +539,8 @@ mod tests {
         [n(&a[1]), n(&a[2]), n(&a[3]), n(&a[4])]
     }
 
-    /// Port-only: what `serialize` writes makes the same color again,
-    /// premultiplied as the "rgba" expression does; and it is the C++
-    /// `to_array` when that does.
+    /// What `serialize` writes makes the same color again, premultiplied as
+    /// the "rgba" expression does; and it is `to_array` when that does.
     #[test]
     fn serialize_makes_the_same_color() {
         for css in ["red", "rgba(255, 0, 0, 0.5)", "rgba(170, 255, 0, 0.6)", "rgba(1, 2, 3, 0.678)", "#123456"] {

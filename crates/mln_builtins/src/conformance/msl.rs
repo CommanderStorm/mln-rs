@@ -3,7 +3,7 @@
 use mln_engine::shaders::terrain::msl::ground_height;
 use mln_gfx::shaders::source::MslSource;
 
-/// Port-only, for the backend conformance cases: quads at clip positions,
+/// For the backend conformance cases: quads at clip positions,
 /// each vertex colored by the texel of `image` it names, which the vertex
 /// function reads.
 pub(crate) const VERTEX_TEXEL: MslSource = MslSource {
@@ -30,7 +30,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     fast_math: true,
 };
 
-/// Port-only, for the backend conformance cases: probes of the terrain's
+/// For the backend conformance cases: probes of the terrain's
 /// height rule. Each probe is a quad at clip positions whose vertices read the
 /// height at a place of a tile, and whose fragments write that height's bits,
 /// least significant byte first, as the texel's channels.

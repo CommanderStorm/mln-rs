@@ -206,7 +206,7 @@ impl RenderTerrain {
     ) -> Option<&TerrainCover> {
         let mut ranges = self.cover.take().map(|cover| cover.ranges).unwrap_or_default();
         let style = &parameters.style;
-        let terrain = style.get_terrain()?;
+        let terrain = style.terrain()?;
         if parameters.mode == MapMode::Tile || self.draws.failed() {
             return None;
         }
@@ -235,7 +235,7 @@ impl RenderTerrain {
     /// [`update`]: Self::update
     /// [`release_shaders`]: Self::release_shaders
     pub(crate) fn make_shader(&mut self, gpu: &mut dyn Gpu, context: &mut Context, parameters: &UpdateParameters) {
-        if parameters.style.get_terrain().is_some() && parameters.mode != MapMode::Tile {
+        if parameters.style.terrain().is_some() && parameters.mode != MapMode::Tile {
             self.draws.shaders(gpu, context, &parameters.view);
         }
     }

@@ -126,11 +126,11 @@ impl TileLayer<'_> {
             TileLayer::Mlt(layer, id) => layer.feature(index).map(|feature| Feature::Mlt(feature, *id)),
             TileLayer::Features(features) => match features.get(index) {
                 Some(feature) => Ok(Feature::Features(feature)),
-                None => Err(TileError::vector_range_check(index, features.len())),
+                None => Err(TileError::out_of_range(index, features.len())),
             },
             TileLayer::Cut(layer) => match layer.features().get(index) {
                 Some(feature) => Ok(Feature::Cut(feature)),
-                None => Err(TileError::vector_range_check(index, layer.features().len())),
+                None => Err(TileError::out_of_range(index, layer.features().len())),
             },
         }
     }
@@ -183,48 +183,48 @@ impl Feature<'_> {
 }
 
 impl GeometryTileFeature for Feature<'_> {
-    fn get_type(&self) -> FeatureType {
+    fn feature_type(&self) -> FeatureType {
         match self {
-            Feature::Mvt(feature, _) => feature.get_type(),
-            Feature::Mlt(feature, _) => feature.get_type(),
+            Feature::Mvt(feature, _) => feature.feature_type(),
+            Feature::Mlt(feature, _) => feature.feature_type(),
             Feature::Features(feature) => to_feature_type(feature.geometry.as_ref()),
-            Feature::Cut(feature) => feature.get_type(),
+            Feature::Cut(feature) => feature.feature_type(),
         }
     }
 
-    fn get_value(&self, key: &str) -> Option<Value> {
+    fn value(&self, key: &str) -> Option<Value> {
         match self {
-            Feature::Mvt(feature, _) => feature.get_value(key),
-            Feature::Mlt(feature, _) => feature.get_value(key),
+            Feature::Mvt(feature, _) => feature.value(key),
+            Feature::Mlt(feature, _) => feature.value(key),
             Feature::Features(feature) => feature.properties.get(key).cloned(),
-            Feature::Cut(feature) => feature.get_value(key),
+            Feature::Cut(feature) => feature.value(key),
         }
     }
 
-    fn get_properties(&self) -> Cow<'_, PropertyMap> {
+    fn properties(&self) -> Cow<'_, PropertyMap> {
         match self {
-            Feature::Mvt(feature, _) => Cow::Owned(feature.get_properties()),
-            Feature::Mlt(feature, _) => Cow::Owned(feature.get_properties()),
+            Feature::Mvt(feature, _) => Cow::Owned(feature.properties()),
+            Feature::Mlt(feature, _) => Cow::Owned(feature.properties()),
             Feature::Features(feature) => Cow::Borrowed(&feature.properties),
-            Feature::Cut(feature) => feature.get_properties(),
+            Feature::Cut(feature) => feature.properties(),
         }
     }
 
-    fn get_id(&self) -> Identifier {
+    fn id(&self) -> Identifier {
         match self {
             Feature::Mvt(_, Some(property)) | Feature::Mlt(_, Some(property)) => {
-                Identifier::promoted(self.get_value(property).as_ref())
+                Identifier::promoted(self.value(property).as_ref())
             }
-            Feature::Mvt(feature, None) => feature.get_id(),
-            Feature::Mlt(feature, None) => feature.get_id(),
+            Feature::Mvt(feature, None) => feature.id(),
+            Feature::Mlt(feature, None) => feature.id(),
             Feature::Features(feature) => feature.id.clone(),
-            Feature::Cut(feature) => feature.get_id(),
+            Feature::Cut(feature) => feature.id(),
         }
     }
 
-    fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
         match self {
-            Feature::Cut(feature) => feature.get_geometries(),
+            Feature::Cut(feature) => feature.geometries(),
             Feature::Mvt(..) | Feature::Mlt(..) | Feature::Features(_) => Ok(Cow::Owned(self.geometry()?)),
         }
     }
@@ -311,15 +311,15 @@ mod tests {
         assert_eq!(layer.group_features(&["k".to_owned()]), None);
 
         let point = layer.feature(0).unwrap();
-        assert_eq!(point.get_type(), FeatureType::Point);
-        assert_eq!(point.get_id(), Identifier::Uint(7));
-        assert_eq!(point.get_value("k"), Some(Value::Bool(true)));
-        assert!(matches!(point.get_properties(), Cow::Borrowed(properties) if properties.len() == 1));
+        assert_eq!(point.feature_type(), FeatureType::Point);
+        assert_eq!(point.id(), Identifier::Uint(7));
+        assert_eq!(point.value("k"), Some(Value::Bool(true)));
+        assert!(matches!(point.properties(), Cow::Borrowed(properties) if properties.len() == 1));
         assert_eq!(*point.geometry().unwrap(), [vec![Point::new(1, 2)]]);
         // A feature without geometry has none.
         let empty = layer.feature(1).unwrap();
         assert!(empty.geometry().unwrap().is_empty());
-        assert_eq!(empty.get_value("k"), None);
+        assert_eq!(empty.value("k"), None);
     }
 
     /// Outside a codec with tables, data is written as what it is made from.
@@ -354,7 +354,7 @@ mod tests {
     /// `promoteId` names; the features of the others keep their ids.
     #[test]
     fn features_take_their_promoted_ids() {
-        let id = |data: &TileData, layer: &str| data.layer(layer).unwrap().unwrap().feature(0).unwrap().get_id();
+        let id = |data: &TileData, layer: &str| data.layer(layer).unwrap().unwrap().feature(0).unwrap().id();
         let promote_id = Some(Arc::new(PromoteId::ByLayer([("admin".to_owned(), "admin_level".to_owned())].into())));
         let (mvt, mlt) = (fixture("0-0-0.mvt"), fixture("0-0-0-fastpfor.mlt"));
         for (data, plain) in [
@@ -368,7 +368,7 @@ mod tests {
             ),
         ] {
             let admin = data.layer("admin").unwrap().unwrap();
-            let level = admin.feature(0).unwrap().get_value("admin_level").expect("an admin level");
+            let level = admin.feature(0).unwrap().value("admin_level").expect("an admin level");
             assert_eq!(id(&data, "admin"), Identifier::promoted(Some(&level)));
             assert_ne!(id(&data, "admin"), id(&plain, "admin"));
             assert_eq!(id(&data, "water"), id(&plain, "water"));

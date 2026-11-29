@@ -38,7 +38,7 @@ uniform_block! {
 
 uniform_block! {
     /// Evaluated properties that do not depend on the tile. `color`
-    /// is the premultiplied `mln::Color` as r, g, b, a floats.
+    /// is the premultiplied color as r, g, b, a floats.
     pub struct FillExtrusionPropsUBO {
         pub color: [f32; 4],
         pub light_color: [f32; 3],

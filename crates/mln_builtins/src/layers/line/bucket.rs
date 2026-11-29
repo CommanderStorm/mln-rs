@@ -136,8 +136,8 @@ impl PaintPropertyBinderBase for DashArrayBinder {
         let Some(vertex_offset) = vertex_data.offset() else {
             return;
         };
-        let context =
-            EvaluationContext::with_zoom_feature(*zoom, Some(feature)).with_canonical_tile_id(Some(canonical));
+        let context = EvaluationContext::with_zoom_feature(f64::from(*zoom), Some(feature))
+            .with_canonical_tile_id(Some(canonical));
         let dasharray = expression.evaluate(&context, default_value.clone());
         let cap =
             if cap.evaluate(&context) == LineCapType::Round { LinePatternCap::Round } else { LinePatternCap::Square };
@@ -235,7 +235,7 @@ impl LineBucket {
         canonical: &CanonicalTileID,
         tessellator: &mut Tessellator,
     ) {
-        let closed = feature.get_type() == FeatureType::Polygon;
+        let closed = feature.feature_type() == FeatureType::Polygon;
         if line.len() < if closed { 3 } else { 2 } {
             // A line layer can't draw a source's points, such as a GeoJSON
             // `MultiPoint`. The layer and source aren't known here.
@@ -253,12 +253,12 @@ impl LineBucket {
             line
         };
 
-        let clip = match (feature.get_value("mapbox_clip_start"), feature.get_value("mapbox_clip_end")) {
+        let clip = match (feature.value("mapbox_clip_start"), feature.value("mapbox_clip_end")) {
             (Some(start), Some(end)) => numeric_value_f64(&start).zip(numeric_value_f64(&end)),
             _ => None,
         };
-        let context =
-            EvaluationContext::with_zoom_feature(self.zoom, Some(feature)).with_canonical_tile_id(Some(canonical));
+        let context = EvaluationContext::with_zoom_feature(f64::from(self.zoom), Some(feature))
+            .with_canonical_tile_id(Some(canonical));
         let options = LineOptions {
             closed,
             join: self.layout.line_join.evaluate(&context),

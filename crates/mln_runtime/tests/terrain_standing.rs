@@ -109,7 +109,8 @@ fn still(style: &str, height: impl Fn(f64, f64) -> f64 + Send + Sync + 'static) 
     for texel in icon.data.as_chunks_mut::<4>().0 {
         *texel = [0, 255, 0, 255];
     }
-    let icon = mln_style::image::Impl::new(LIME_ICON.to_owned(), icon, 1.0, false, vec![], vec![], None, None, None);
+    let icon =
+        mln_style::image::StyleImage::new(LIME_ICON.to_owned(), icon, 1.0, false, vec![], vec![], None, None, None);
     wait(map.map.set_style_image(icon.expect("the icon")));
     (map.render(), map)
 }

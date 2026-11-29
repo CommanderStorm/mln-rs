@@ -11,7 +11,14 @@ fn read_image(name: &str) -> PremultipliedImage {
     decode_image(&read_file(name)).unwrap()
 }
 
-fn create(image: &PremultipliedImage, x: i32, y: i32, w: i32, h: i32, ratio: f64) -> Option<mln_style::image::Image> {
+fn create(
+    image: &PremultipliedImage,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    ratio: f64,
+) -> Option<mln_style::image::StyleImage> {
     create_style_image("test", image, x, y, w, h, ratio, false, Vec::new(), Vec::new(), None, None, None)
 }
 
@@ -115,10 +122,10 @@ fn sprite_image_creation_1x() {
 
     // "museum_icon":{"x":177,"y":187,"width":18,"height":18,"pixelRatio":1,"sdf":false}
     let sprite = create(&image_1x, 177, 187, 18, 18, 1.0).unwrap();
-    assert_eq!(18, sprite.get_image().size.width);
-    assert_eq!(18, sprite.get_image().size.height);
-    assert_eq!(1.0, sprite.get_pixel_ratio());
-    assert_eq!(&read_image("test/fixtures/annotations/result-spriteimagecreation1x-museum.png"), sprite.get_image());
+    assert_eq!(18, sprite.image.size.width);
+    assert_eq!(18, sprite.image.size.height);
+    assert_eq!(1.0, sprite.pixel_ratio);
+    assert_eq!(read_image("test/fixtures/annotations/result-spriteimagecreation1x-museum.png"), sprite.image);
 }
 
 // gtest: Sprite.SpriteImageCreation2x
@@ -128,10 +135,10 @@ fn sprite_image_creation_2x() {
 
     // "museum_icon":{"x":354,"y":374,"width":36,"height":36,"pixelRatio":2,"sdf":false}
     let sprite = create(&image_2x, 354, 374, 36, 36, 2.0).unwrap();
-    assert_eq!(36, sprite.get_image().size.width);
-    assert_eq!(36, sprite.get_image().size.height);
-    assert_eq!(2.0, sprite.get_pixel_ratio());
-    assert_eq!(&read_image("test/fixtures/annotations/result-spriteimagecreation2x.png"), sprite.get_image());
+    assert_eq!(36, sprite.image.size.width);
+    assert_eq!(36, sprite.image.size.height);
+    assert_eq!(2.0, sprite.pixel_ratio);
+    assert_eq!(read_image("test/fixtures/annotations/result-spriteimagecreation2x.png"), sprite.image);
 }
 
 // gtest: Sprite.SpriteImageCreation1_5x
@@ -141,20 +148,17 @@ fn sprite_image_creation_1_5x() {
 
     // "museum_icon":{"x":354,"y":374,"width":36,"height":36,"pixelRatio":2,"sdf":false}
     let sprite = create(&image_2x, 354, 374, 36, 36, 1.5).unwrap();
-    assert_eq!(36, sprite.get_image().size.width);
-    assert_eq!(36, sprite.get_image().size.height);
-    assert_eq!(1.5, sprite.get_pixel_ratio());
-    assert_eq!(&read_image("test/fixtures/annotations/result-spriteimagecreation1_5x-museum.png"), sprite.get_image());
+    assert_eq!(36, sprite.image.size.width);
+    assert_eq!(36, sprite.image.size.height);
+    assert_eq!(1.5, sprite.pixel_ratio);
+    assert_eq!(read_image("test/fixtures/annotations/result-spriteimagecreation1_5x-museum.png"), sprite.image);
 
     // "hospital_icon":{"x":314,"y":518,"width":36,"height":36,"pixelRatio":2,"sdf":false}
     let sprite2 = create(&image_2x, 314, 518, 35, 35, 1.5).unwrap();
-    assert_eq!(35, sprite2.get_image().size.width);
-    assert_eq!(35, sprite2.get_image().size.height);
-    assert_eq!(1.5, sprite2.get_pixel_ratio());
-    assert_eq!(
-        &read_image("test/fixtures/annotations/result-spriteimagecreation1_5x-hospital.png"),
-        sprite2.get_image()
-    );
+    assert_eq!(35, sprite2.image.size.width);
+    assert_eq!(35, sprite2.image.size.height);
+    assert_eq!(1.5, sprite2.pixel_ratio);
+    assert_eq!(read_image("test/fixtures/annotations/result-spriteimagecreation1_5x-hospital.png"), sprite2.image);
 }
 
 // gtest: Sprite.SpriteParsing

@@ -291,7 +291,7 @@ impl Placer<'_> {
         for &overlap_mode in passes {
             for &anchor in anchors {
                 let offset = VariableOffset {
-                    offset: offsets.get_offset_by_anchor(&anchor),
+                    offset: offsets.offset_by_anchor(&anchor),
                     width: text_box.x2 - text_box.x1,
                     height: text_box.y2 - text_box.y1,
                     anchor,

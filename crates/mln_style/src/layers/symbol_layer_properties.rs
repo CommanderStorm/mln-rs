@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The layout properties of a symbol layer.
-    #[expect(non_snake_case, reason = "named for the C++ `SymbolLayoutProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod SymbolLayoutProperties: layout {
         icon_allow_overlap: constant bool = false,
         icon_anchor: data_driven SymbolAnchorType = SymbolAnchorType::Center,
@@ -62,7 +62,7 @@ crate::properties!(
 
 crate::properties!(
     /// The paint properties of a symbol layer.
-    #[expect(non_snake_case, reason = "named for the C++ `SymbolPaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod SymbolPaintProperties: paint {
         icon_color: data_driven Color = Color::black(),
         icon_halo_blur: data_driven f32 = 0.0_f32,

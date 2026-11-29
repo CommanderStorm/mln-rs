@@ -1,9 +1,8 @@
-// C++ `TestRunner::Impl` holds the `HeadlessFrontend`,
-// `FileSource` and `Map` of one map configuration, and the operations reach
-// them through `TestContext::getFrontend()` / `getMap()`. Here that is the
-// `TestRunnerImpl` trait: map.rs implements it over an `mln_runtime` map and
-// its offscreen render session, the tests over a mock map, and
-// `--self-check` replaces rendering with the test's expected image.
+// The operations reach the map of one map configuration through the
+// `TestMap` trait (`TestContext::map_mut`): map.rs implements it over
+// an `mln_runtime` map and its offscreen render session, the tests over a
+// mock map, and `--self-check` replaces rendering with the test's expected
+// image.
 
 use std::fmt::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -45,22 +44,31 @@ pub struct CameraOptions {
     pub(crate) roll: Option<f64>,
 }
 
-/// How a `TestRunnerImpl` call can fail, standing in for the C++ return
-/// values (`nullptr` layer, `optional<Error>` conversions, failed resource
-/// requests) and for calls an implementation doesn't support.
+/// How a `TestMap` call can fail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MapError {
     /// The style has no layer with the id.
     LayerNotFound,
-    /// A style conversion failed; the message is `conversion::Error::message`.
+    /// A style conversion failed, with the conversion error's message.
     Conversion(String),
     /// A resource request returned no data.
     LoadFailed,
     /// The implementation doesn't support the named call. The test errors.
     Unsupported(String),
-    /// A C++ exception the runner does not catch (the C++ runner would
-    /// terminate); the port errors the test with its message.
-    Exception(String),
+    /// Any other failure of the call, with its message.
+    Failed(String),
+}
+
+impl std::fmt::Display for MapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MapError::LayerNotFound => f.write_str("layer not found"),
+            MapError::Conversion(message) => write!(f, "conversion failed: {message}"),
+            MapError::LoadFailed => f.write_str("the resource didn't load"),
+            MapError::Unsupported(what) => write!(f, "unsupported: {what}"),
+            MapError::Failed(message) => f.write_str(message),
+        }
+    }
 }
 
 fn unsupported<T>(what: &str) -> Result<T, MapError> {
@@ -71,10 +79,10 @@ fn unsupported<T>(what: &str) -> Result<T, MapError> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResourceOptions {
     pub(crate) cache_path: String,
-    /// Port-only: the directory of files that load as `local://` resources
+    /// The directory of files that load as `local://` resources
     /// the cache lacks (`manifest_parser`'s `asset_path`), or empty.
     pub(crate) asset_path: String,
-    /// Port-only: the test is in the suite whose assets those are, so the
+    /// The test is in the suite whose assets those are, so the
     /// directories `asset_path` holds load only from it.
     pub(crate) assets_only: bool,
 }
@@ -93,7 +101,7 @@ pub(crate) fn in_assets_suite(style_path: &str, asset_path: &str) -> bool {
 /// cross-source collision setting, seen through the calls the runner and the
 /// operations make. The provided methods return `MapError::Unsupported`;
 /// implementations override what they support.
-pub trait TestRunnerImpl {
+pub trait TestMap {
     /// Prepares the map for a test: clears the renderer's data, sets the
     /// session's and the map's size, the map's projection mode (axonometric,
     /// x and y skew) from `metadata`, and loads its style.
@@ -104,84 +112,86 @@ pub trait TestRunnerImpl {
     /// A still image of the map; `Err` carries why it failed.
     fn render(&mut self) -> Result<PremultipliedImage, String>;
 
-    /// Port-only: `map.dumpDebugLogs()` and the renderer's, for a test that
+    /// Logs the map's and the renderer's debug state, for a test that
     /// timed out (watchdog.rs): which tiles never loaded or completed.
     fn dump_debug_logs(&mut self) {}
 
     fn jump_to(&mut self, _camera: &CameraOptions) -> Result<(), MapError> {
-        unsupported("Map::jumpTo")
+        unsupported("jump_to")
     }
     fn load_style_json(&mut self, _json: &str) -> Result<(), MapError> {
-        unsupported("Style::loadJSON (setStyle operation)")
+        unsupported("load_style_json")
     }
     fn load_style_url(&mut self, _url: &str) -> Result<(), MapError> {
-        unsupported("Style::loadURL")
+        unsupported("load_style_url")
     }
-    /// Request `"mapbox://render-tests/" + image_path` from the file source,
-    /// `decodeImage` it and `style.addImage(std::make_unique<style::Image>(
-    /// name, image, pixel_ratio, sdf))`. `LoadFailed` when the request
-    /// returned no data.
+    /// Loads the image at `image_path` of the suite's images and adds it to
+    /// the style as `name`. `LoadFailed` when the request returned no data.
     fn add_image(&mut self, _name: &str, _image_path: &str, _pixel_ratio: f32, _sdf: bool) -> Result<(), MapError> {
-        unsupported("Style::addImage + render-test file source")
+        unsupported("add_image")
     }
+    /// Removes the style's image `name`; an image it doesn't have is an
+    /// error.
     fn remove_image(&mut self, _name: &str) -> Result<(), MapError> {
-        unsupported("Style::removeImage")
+        unsupported("remove_image")
     }
     /// Converts `filter` (`Conversion` on failure, checked first) and sets it
     /// on `layer` (`LayerNotFound` if there is none).
     fn set_layer_filter(&mut self, _layer: &str, _filter: &serde_json::Value) -> Result<(), MapError> {
-        unsupported("Layer::setFilter")
+        unsupported("set_layer_filter")
     }
     /// Sets the zoom range of `layer`.
     fn set_layer_zoom_range(&mut self, _layer: &str, _min: f32, _max: f32) -> Result<(), MapError> {
-        unsupported("Layer::setMinZoom/setMaxZoom")
+        unsupported("set_layer_zoom_range")
     }
     /// Parses a layer from `json` and adds it to the style.
     fn add_layer(&mut self, _json: &str) -> Result<(), MapError> {
-        unsupported("Style::addLayer")
+        unsupported("add_layer")
     }
-    fn remove_layer(&mut self, _id: &str) -> Result<bool, MapError> {
-        unsupported("Style::removeLayer")
+    /// Removes the layer `id` (`LayerNotFound` if there is none).
+    fn remove_layer(&mut self, _id: &str) -> Result<(), MapError> {
+        unsupported("remove_layer")
     }
     /// Parses a source with id `id` from `json` and adds it to the style.
     fn add_source(&mut self, _id: &str, _json: &str) -> Result<(), MapError> {
-        unsupported("Style::addSource")
+        unsupported("add_source")
     }
-    /// conformance: `convert<style::Light>(json)` then `style.setLight`
-    /// (a conversion error is `MapError::Conversion`).
+    /// Sets the style's light from `json` (a conversion error is
+    /// `MapError::Conversion`).
     fn set_light(&mut self, _json: &str) -> Result<(), MapError> {
-        unsupported("Style::setLight")
+        unsupported("set_light")
     }
-    /// Port-only: sets the root `terrain` from `json`, which is `null` to
+    /// Sets the root `terrain` from `json`, which is `null` to
     /// remove it (a conversion error is `MapError::Conversion`).
     fn set_terrain(&mut self, _json: &str) -> Result<(), MapError> {
-        unsupported("Style::setTerrain")
+        unsupported("set_terrain")
     }
     /// Sets whether the center of a camera at rest stands on the terrain.
     fn set_center_clamped_to_ground(&mut self, _clamped: bool) -> Result<(), MapError> {
-        unsupported("Map::setCenterClampedToGround")
+        unsupported("set_center_clamped_to_ground")
     }
-    fn remove_source(&mut self, _id: &str) -> Result<bool, MapError> {
-        unsupported("Style::removeSource")
+    /// Removes the source `id`; one the style doesn't have, or that a layer
+    /// uses, is an error.
+    fn remove_source(&mut self, _id: &str) -> Result<(), MapError> {
+        unsupported("remove_source")
     }
     /// Sets the property `name` of `layer` (`LayerNotFound` if there is
-    /// none). The runner ignores an error from setting the property.
+    /// none, `Conversion` for a value that doesn't fit the property).
     fn set_layer_property(&mut self, _layer: &str, _name: &str, _value: &serde_json::Value) -> Result<(), MapError> {
-        unsupported("Layer::setProperty")
+        unsupported("set_layer_property")
     }
     /// Sets the global state property `name` to the JSON value `value`.
     fn set_global_state_property(&mut self, _name: &str, _value: &serde_json::Value) -> Result<(), MapError> {
-        unsupported("Style::setGlobalStateProperty")
+        unsupported("set_global_state_property")
     }
-    /// Renders a still image, as C++ does (a failure makes the operation
-    /// return false), then sets the feature's state.
+    /// Renders a still image, then sets the feature's state.
     fn set_feature_state(
         &mut self,
         _source_id: &str,
         _source_layer: Option<&str>,
         _feature_id: &str,
         _state: &mln_style::feature::PropertyMap,
-    ) -> Result<bool, MapError> {
+    ) -> Result<(), MapError> {
         unsupported("setFeatureState operation (Renderer feature state)")
     }
     /// Renders a still image, then reads the feature's state.
@@ -190,7 +200,7 @@ pub trait TestRunnerImpl {
         _source_id: &str,
         _source_layer: Option<&str>,
         _feature_id: &str,
-    ) -> Result<bool, MapError> {
+    ) -> Result<(), MapError> {
         unsupported("getFeatureState operation (Renderer feature state)")
     }
     /// Renders a still image, then removes the feature's state.
@@ -200,7 +210,7 @@ pub trait TestRunnerImpl {
         _source_layer: Option<&str>,
         _feature_id: Option<&str>,
         _state_key: Option<&str>,
-    ) -> Result<bool, MapError> {
+    ) -> Result<(), MapError> {
         unsupported("removeFeatureState operation (Renderer feature state)")
     }
     /// The `sleep` operation: wait for `duration` while the map runs.
@@ -208,26 +218,26 @@ pub trait TestRunnerImpl {
         unsupported("sleep operation")
     }
     fn set_tile_lod_min_radius(&mut self, _value: f64) -> Result<(), MapError> {
-        unsupported("Map::setTileLodMinRadius")
+        unsupported("set_tile_lod_min_radius")
     }
     fn set_tile_lod_scale(&mut self, _value: f64) -> Result<(), MapError> {
-        unsupported("Map::setTileLodScale")
+        unsupported("set_tile_lod_scale")
     }
     fn set_tile_lod_pitch_threshold(&mut self, _value: f64) -> Result<(), MapError> {
-        unsupported("Map::setTileLodPitchThreshold")
+        unsupported("set_tile_lod_pitch_threshold")
     }
     fn set_tile_lod_zoom_shift(&mut self, _value: f64) -> Result<(), MapError> {
-        unsupported("Map::setTileLodZoomShift")
+        unsupported("set_tile_lod_zoom_shift")
     }
     fn set_tile_lod_mode(&mut self, _mode: TileLodMode) -> Result<(), MapError> {
-        unsupported("Map::setTileLodMode")
+        unsupported("set_tile_lod_mode")
     }
     /// The style's default camera, for tile mode.
     fn default_camera(&mut self) -> Result<CameraOptions, MapError> {
-        unsupported("Style::getDefaultCamera")
+        unsupported("default_camera")
     }
     fn tile_cover_for_camera(&mut self, _camera: &CameraOptions, _zoom: u8) -> Result<Vec<TileId>, MapError> {
-        unsupported("Map::latLngBoundsForCamera + util::tileCover")
+        unsupported("tile_cover_for_camera")
     }
     /// Queries the rendered features at a query test's point or box.
     fn query_rendered_features(
@@ -235,11 +245,11 @@ pub trait TestRunnerImpl {
         _geometry: &QueryGeometry,
         _options: &RenderedQueryOptions,
     ) -> Result<Vec<Feature>, MapError> {
-        unsupported("Renderer::queryRenderedFeatures")
+        unsupported("query_rendered_features")
     }
 }
 
-/// An `UnwrappedTileID` of the tile-mode cover.
+/// A tile of the tile-mode cover, with its world copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileId {
     pub(crate) z: u8,
@@ -255,24 +265,24 @@ pub enum QueryGeometry {
     Box(ScreenBox),
 }
 
-/// Creates the `TestRunner::Impl` for a test: the file source, and a map of
+/// Creates the `TestMap` for a test: the file source, and a map of
 /// the test's map mode, size, pixel ratio and cross-source collisions with a
 /// render session that draws it, plus the `maxPitch` bound when it is set.
-pub type ImplFactory =
-    Box<dyn Fn(&TestMetadata, &ResourceOptions, &ImplOptions) -> Result<Box<dyn TestRunnerImpl>, String>>;
+pub type TestMapFactory =
+    Box<dyn Fn(&TestMetadata, &ResourceOptions, &TestMapOptions) -> Result<Box<dyn TestMap>, String>>;
 
-/// Port-only: how the runner's options that C++ does not have set up a map.
+/// How the runner's options set up a map.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ImplOptions {
+pub struct TestMapOptions {
     /// Set by `--tileWorkerCodec=<n>`: the map's tile workers are in n
     /// worker instances, reached through the worker codec (0: on the
-    /// runtime's thread pool, as in C++).
+    /// runtime's thread pool).
     pub(crate) tile_worker_codec: usize,
 }
 
 pub(crate) struct TestContext<'a> {
     metadata: &'a mut TestMetadata,
-    runner_impl: Option<&'a mut dyn TestRunnerImpl>,
+    test_map: Option<&'a mut dyn TestMap>,
     pub(crate) active_gfx_probe: GfxProbe,
     pub(crate) baseline_gfx_probe: GfxProbe,
     pub(crate) gfx_probe_active: bool,
@@ -282,46 +292,48 @@ impl<'a> TestContext<'a> {
     pub(crate) fn new(metadata: &'a mut TestMetadata) -> Self {
         TestContext {
             metadata,
-            runner_impl: None,
+            test_map: None,
             active_gfx_probe: GfxProbe::default(),
             baseline_gfx_probe: GfxProbe::default(),
             gfx_probe_active: false,
         }
     }
 
-    /// A context whose `runnerImpl` is already set.
+    /// A context whose map is already set.
     #[cfg(test)]
-    pub(crate) fn with_impl(metadata: &'a mut TestMetadata, runner_impl: &'a mut dyn TestRunnerImpl) -> Self {
-        TestContext { runner_impl: Some(runner_impl), ..TestContext::new(metadata) }
+    pub(crate) fn with_map(metadata: &'a mut TestMetadata, test_map: &'a mut dyn TestMap) -> Self {
+        TestContext { test_map: Some(test_map), ..TestContext::new(metadata) }
     }
 
-    pub(crate) fn get_metadata(&mut self) -> &mut TestMetadata {
+    pub(crate) fn metadata_mut(&mut self) -> &mut TestMetadata {
         self.metadata
     }
 
-    /// The map of the test. Panics if the context has none (C++ asserts
-    /// `runnerImpl`).
-    pub(crate) fn get_map(&mut self) -> &mut dyn TestRunnerImpl {
-        &mut **self.runner_impl.as_mut().expect("runnerImpl")
+    /// The map of the test. Panics if the context has none.
+    pub(crate) fn map_mut(&mut self) -> &mut dyn TestMap {
+        &mut **self.test_map.as_mut().expect("a test map")
     }
 
-    /// For an uncaught C++ exception (`MapError::Exception`): errors the
-    /// test instead of ending the run.
-    pub(crate) fn fail_exception(&mut self, what: &str) -> bool {
-        log::warning(Event::General, &format!("{}: uncaught exception: {what}", self.metadata.id));
-        self.metadata.error_message = what.to_string();
+    /// Errors the test with `message`: logs it and records it.
+    pub(crate) fn fail(&mut self, message: String) -> bool {
+        log::warning(Event::General, &format!("{}: {message}", self.metadata.id));
+        self.metadata.error_message = message;
         self.metadata.render_errored += 1;
         false
+    }
+
+    /// Errors the test with `error` of a call that `operation` made.
+    pub(crate) fn fail_operation(&mut self, operation: &str, error: MapError) -> bool {
+        match error {
+            MapError::Unsupported(what) => self.fail_unsupported(&what),
+            error => self.fail(format!("{operation} failed: {error}")),
+        }
     }
 
     /// For operations the runner doesn't support: logs, records the
     /// message and errors the test, so it can never pass by skipping work.
     pub(crate) fn fail_unsupported(&mut self, what: &str) -> bool {
-        let message = format!("Unsupported: {what}");
-        log::warning(Event::General, &format!("{}: {message}", self.metadata.id));
-        self.metadata.error_message = message;
-        self.metadata.render_errored += 1;
-        false
+        self.fail(format!("Unsupported: {what}"))
     }
 }
 
@@ -330,10 +342,10 @@ pub(crate) type TestOperation = Box<dyn Fn(&mut TestContext<'_>) -> bool>;
 pub(crate) type TestOperations = Vec<TestOperation>;
 
 pub(crate) struct TestRunner {
-    maps: HashMap<String, Box<dyn TestRunnerImpl>>,
+    maps: HashMap<String, Box<dyn TestMap>>,
     manifest: Manifest,
     /// Creates the map for a test; `None` without a map implementation.
-    factory: Option<ImplFactory>,
+    factory: Option<TestMapFactory>,
     /// `--self-check`: the "rendered" image is the test's expected image.
     self_check: bool,
     /// Where actual.png and diff.png go.
@@ -341,14 +353,14 @@ pub(crate) struct TestRunner {
     /// The per-test wall-clock limit (watchdog.rs).
     watchdog: Option<crate::watchdog::Watchdog>,
     /// What the factory sets up the maps with.
-    impl_options: ImplOptions,
+    map_options: TestMapOptions,
 }
 
 impl TestRunner {
     #[must_use]
     pub(crate) fn new(
         manifest: Manifest,
-        factory: Option<ImplFactory>,
+        factory: Option<TestMapFactory>,
         self_check: bool,
         output_path: PathBuf,
     ) -> Self {
@@ -361,13 +373,13 @@ impl TestRunner {
             self_check,
             output_path,
             watchdog: None,
-            impl_options: ImplOptions::default(),
+            map_options: TestMapOptions::default(),
         }
     }
 
     /// Sets what the factory sets up the maps with from now on.
-    pub(crate) fn set_impl_options(&mut self, options: ImplOptions) {
-        self.impl_options = options;
+    pub(crate) fn set_map_options(&mut self, options: TestMapOptions) {
+        self.map_options = options;
     }
 
     /// Errors a test that runs longer than `limit` (`None`: no limit).
@@ -384,7 +396,7 @@ impl TestRunner {
     }
 
     /// Writes `data` to `file` in the test's output directory. Logs a failed
-    /// write, where C++ throws an uncaught exception.
+    /// write.
     fn write_output(&self, metadata: &TestMetadata, file: &str, data: &[u8]) {
         let path = self.test_output_path(metadata, file);
         let result = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, data));
@@ -498,7 +510,7 @@ impl TestRunner {
             }
 
             // A test that matches none of its expected images reports the
-            // closest one, whatever order the directory lists them in.
+            // closest one.
             let mut closest: Option<(f64, Vec<u8>, PremultipliedImage)> = None;
             for entry in &expected_images_paths {
                 let Ok(maybe_expected_image) = std::fs::read(entry) else {
@@ -507,7 +519,6 @@ impl TestRunner {
                     return;
                 };
 
-                // C++ `decodeImage` throws on a corrupt image (uncaught).
                 let expected_image = match decode_image(&maybe_expected_image) {
                     Ok(image) => image,
                     Err(e) => {
@@ -516,29 +527,23 @@ impl TestRunner {
                         return;
                     }
                 };
-                let width = expected_image.size.width as usize;
-                let height = expected_image.size.height as usize;
-                // C++ compares `width * height` pixels of the expected image's
-                // size against the actual image's buffer. When the expected
-                // image has more pixels than the actual one, that reads and
-                // writes out of bounds (undefined behaviour); the port counts
-                // every pixel as different instead.
-                let len = width * height * 4;
+                // An expected image of another size than the actual one
+                // differs in every pixel.
                 let mut diff_image = PremultipliedImage::new(actual_image.size);
-                let pixels = if len <= actual_image.data.len() {
+                let pixels = if expected_image.size == actual_image.size {
                     image_diff::differing_pixels(
-                        &actual_image.data[..len],
+                        &actual_image.data,
                         &expected_image.data,
                         expected_image.size.width,
                         expected_image.size.height,
                         metadata.threshold,
-                        Some(&mut diff_image.data[..len]),
+                        Some(&mut diff_image.data),
                     ) as f64
                 } else {
                     log::warning(
                         Event::General,
                         &format!(
-                            "{}: expected image {}x{} is larger than the actual image {}x{}",
+                            "{}: expected image {entry} is {}x{}, the actual image {}x{}",
                             metadata.id,
                             expected_image.size.width,
                             expected_image.size.height,
@@ -546,10 +551,10 @@ impl TestRunner {
                             actual_image.size.height
                         ),
                     );
-                    f64::from(expected_image.size.area())
+                    expected_image.size.area() as f64
                 };
 
-                let difference = pixels / f64::from(expected_image.size.area());
+                let difference = pixels / expected_image.size.area() as f64;
                 if closest.as_ref().is_none_or(|(closest, ..)| difference < *closest) {
                     closest = Some((difference, maybe_expected_image, diff_image));
                 }
@@ -599,13 +604,17 @@ impl TestRunner {
         // In case no metrics.json is found, skip assigning the expectedMetrics to
         // metadata, otherwise, take the first found metrics.
         if let Some(entry) = expected_metrics_paths.first() {
-            let maybe_expected_metrics = read_expected_metrics(entry);
-            if maybe_expected_metrics.is_empty() {
-                result_metadata.error_message = format!("Failed to load expected metrics {entry}");
-                result_metadata.metrics_errored += 1;
-                return;
+            match read_expected_metrics(entry) {
+                Ok(expected_metrics) if !expected_metrics.is_empty() => {
+                    result_metadata.expected_metrics = expected_metrics;
+                }
+                result => {
+                    let why = result.err().unwrap_or_else(|| "it has no probes".to_string());
+                    result_metadata.error_message = format!("Failed to load expected metrics {entry}: {why}");
+                    result_metadata.metrics_errored += 1;
+                    return;
+                }
             }
-            result_metadata.expected_metrics = maybe_expected_metrics;
         }
 
         if result_metadata.expected_metrics.is_empty() {
@@ -665,7 +674,7 @@ impl TestRunner {
                         "Allocated memory peak size at probe \"{key}\" is {} bytes, expected is {}±{} bytes.",
                         actual.peak,
                         expected.peak,
-                        ostream_float(f64::from(delta))
+                        format_g(f64::from(delta))
                     );
                     metadata.metrics_failed += 1;
                 }
@@ -677,7 +686,7 @@ impl TestRunner {
                         "Number of allocations at probe \"{key}\" is {}, expected is {}±{} allocations.",
                         actual.allocations,
                         expected.allocations,
-                        ostream_float(f64::from(delta.round()))
+                        format_g(f64::from(delta.round()))
                     );
                     metadata.metrics_failed += 1;
                 }
@@ -733,9 +742,9 @@ impl TestRunner {
                     let _ = write!(
                         ss,
                         "Average fps at probe \"{key}\" is {}, expected to be {} with tolerance of {}",
-                        ostream_float(f64::from(actual.average)),
-                        ostream_float(f64::from(expected.average)),
-                        ostream_float(f64::from(expected.tolerance))
+                        format_g(f64::from(actual.average)),
+                        format_g(f64::from(expected.average)),
+                        format_g(f64::from(expected.tolerance))
                     );
                     metadata.metrics_failed += 1;
                 }
@@ -743,9 +752,9 @@ impl TestRunner {
                     let _ = write!(
                         ss,
                         "Minimum(1%) fps at probe \"{key}\" is {}, expected to be {} with tolerance of {}",
-                        ostream_float(f64::from(actual.min_one_pc)),
-                        ostream_float(f64::from(expected.min_one_pc)),
-                        ostream_float(f64::from(expected.tolerance))
+                        format_g(f64::from(actual.min_one_pc)),
+                        format_g(f64::from(expected.min_one_pc)),
+                        format_g(f64::from(expected.tolerance))
                     );
                     metadata.metrics_failed += 1;
                 }
@@ -859,14 +868,14 @@ impl TestRunner {
         };
 
         if !ctx.metadata.ignored_test {
-            for operation in get_before_operations(&self.manifest) {
+            for operation in before_operations(&self.manifest) {
                 if !operation(&mut ctx) {
                     return;
                 }
             }
         }
 
-        let asset_path = self.manifest.get_asset_path();
+        let asset_path = self.manifest.asset_path();
         let assets_only = !asset_path.is_empty() && in_assets_suite(&ctx.metadata.paths.style_path, asset_path);
         let key = format!(
             "{}/{}/{}/{}/{}",
@@ -888,15 +897,15 @@ impl TestRunner {
                     return;
                 };
                 let resource_options = ResourceOptions {
-                    cache_path: self.manifest.get_cache_path().to_string(),
+                    cache_path: self.manifest.cache_path().to_string(),
                     asset_path: asset_path.to_string(),
                     assets_only,
                 };
                 let created =
-                    catch_unwind(AssertUnwindSafe(|| factory(ctx.metadata, &resource_options, &self.impl_options)));
+                    catch_unwind(AssertUnwindSafe(|| factory(ctx.metadata, &resource_options, &self.map_options)));
                 match created {
-                    Ok(Ok(runner_impl)) => {
-                        self.maps.insert(key.clone(), runner_impl);
+                    Ok(Ok(test_map)) => {
+                        self.maps.insert(key.clone(), test_map);
                     }
                     Ok(Err(message)) => {
                         ctx.metadata.error_message = format!("Failed to create the map: {message}");
@@ -911,16 +920,15 @@ impl TestRunner {
                 }
             }
 
-            ctx.runner_impl = Some(self.maps.get_mut(&key).expect("inserted above").as_mut());
-            // C++ catches exceptions only around frontend.render(). A panic
-            // here, such as a test's timeout or a map whose runtime stopped
+            ctx.test_map = Some(self.maps.get_mut(&key).expect("inserted above").as_mut());
+            // A panic here, such as a test's timeout or a map whose runtime stopped
             // after a panic in the library, errors this test instead of
             // ending the run, and drops the map, which may be inconsistent.
             let rendered = catch_unwind(AssertUnwindSafe(|| render_with_map(&mut ctx, &operations)));
             match rendered {
                 Ok(image) => image,
                 Err(panic) => {
-                    ctx.runner_impl = None;
+                    ctx.test_map = None;
                     ctx.metadata.error_message = panic_error_message("Rendering panicked", &panic);
                     ctx.metadata.render_errored += 1;
                     drop_map(&mut self.maps, &key, &panic);
@@ -930,16 +938,17 @@ impl TestRunner {
         };
 
         if !ctx.metadata.ignored_test {
-            for operation in get_after_operations(&self.manifest) {
+            for operation in after_operations(&self.manifest) {
                 if !operation(&mut ctx) {
                     return;
                 }
             }
         }
 
-        // C++ queries after the operations, the features of the last frame.
+        // The query runs after the operations, on the features of the last
+        // frame.
         let mut features = Vec::new();
-        if !ctx.metadata.render_test && ctx.runner_impl.is_some() {
+        if !ctx.metadata.render_test && ctx.test_map.is_some() {
             // `queryGeometry[0]` and `[1]` are numbers: a point; else a box.
             let is_point = ctx
                 .metadata
@@ -957,18 +966,14 @@ impl TestRunner {
                 QueryGeometry::Box(ctx.metadata.query_geometry_box)
             };
             let options = ctx.metadata.query_options.clone();
-            let queried = catch_unwind(AssertUnwindSafe(|| ctx.get_map().query_rendered_features(&geometry, &options)));
+            let queried = catch_unwind(AssertUnwindSafe(|| ctx.map_mut().query_rendered_features(&geometry, &options)));
             match queried {
                 Ok(Ok(result)) => features = result,
-                Ok(Err(MapError::Unsupported(what))) => {
-                    ctx.fail_unsupported(&what);
-                }
                 Ok(Err(error)) => {
-                    ctx.metadata.error_message = format!("{error:?}");
-                    ctx.metadata.render_errored += 1;
+                    ctx.fail_operation("queryRenderedFeatures", error);
                 }
                 Err(panic) => {
-                    ctx.runner_impl = None;
+                    ctx.test_map = None;
                     ctx.metadata.error_message = panic_error_message("Query panicked", &panic);
                     ctx.metadata.render_errored += 1;
                     drop_map(&mut self.maps, &key, &panic);
@@ -988,11 +993,11 @@ impl TestRunner {
     }
 }
 
-/// The map part of `TestRunner::run`: `resetContext`, the default camera,
-/// then `runTest` (or, in tile mode, one `runTest` per covering tile).
+/// The map part of `TestRunner::run`: `reset_context`, the default camera,
+/// then `run_test` (or, in tile mode, one `run_test` per covering tile).
 fn render_with_map(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> PremultipliedImage {
-    let runner_impl = &mut **ctx.runner_impl.as_mut().expect("runnerImpl");
-    if let Err(error) = runner_impl.reset_context(ctx.metadata) {
+    let test_map = &mut **ctx.test_map.as_mut().expect("a test map");
+    if let Err(error) = test_map.reset_context(ctx.metadata) {
         return map_error_image(ctx, error);
     }
 
@@ -1000,52 +1005,49 @@ fn render_with_map(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> P
         return render_tiles(ctx, operations);
     }
 
-    if let Err(error) = ctx.get_map().jump_to_default_camera() {
+    if let Err(error) = ctx.map_mut().jump_to_default_camera() {
         return map_error_image(ctx, error);
     }
     run_test(ctx, operations)
 }
 
-fn get_tile_center_coordinates(tile_id: &TileId) -> LatLng {
+fn tile_center_coordinates(tile_id: &TileId) -> LatLng {
     let scale = f64::from(1u32 << tile_id.z);
     let tile_center = Point::new(
         (f64::from(tile_id.x) + 0.5) * mln_style::constants::TILE_SIZE_D,
         (f64::from(tile_id.y) + 0.5) * mln_style::constants::TILE_SIZE_D,
     );
-    // Projection::unproject(tileCenter, scale) (LatLng::Unwrapped); tile
-    // centers are always valid coordinates.
+    // Tile centers are always valid coordinates.
     mln_engine::geo::projection::Projection::unproject(&tile_center, scale, mln_style::geo::WrapMode::Unwrapped)
         .expect("tile center")
 }
 
-fn get_tile_screen_pixel_size(pixel_ratio: f32) -> u32 {
+fn tile_screen_pixel_size(pixel_ratio: f32) -> u32 {
     (mln_style::constants::TILE_SIZE_D * f64::from(pixel_ratio)) as u32
 }
 
-fn get_image_tile_offset(dims: &std::collections::BTreeSet<u32>, dim: u32, pixel_ratio: f32) -> u32 {
+fn image_tile_offset(dims: &std::collections::BTreeSet<u32>, dim: u32, pixel_ratio: f32) -> u32 {
     if let Some(index) = dims.iter().position(|&d| d == dim) {
-        index as u32 * get_tile_screen_pixel_size(pixel_ratio)
+        index as u32 * tile_screen_pixel_size(pixel_ratio)
     } else {
         debug_assert!(false);
         0
     }
 }
 
-/// The `MapMode::Tile` branch of `TestRunner::run`: one `runTest` per tile
+/// The `MapMode::Tile` branch of `TestRunner::run`: one `run_test` per tile
 /// covering the default camera's view, each centered on its tile, copied
-/// into one image. C++ also reports the labels that a tile border cuts off
-/// from the renderer's placed-symbol debug data, which the runtime doesn't
-/// expose: the stitched image shows a cut-off label against the expected
-/// one.
+/// into one image. A label that a tile border cuts off shows in the stitched
+/// image against the expected one.
 fn render_tiles(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> PremultipliedImage {
-    let camera = match ctx.get_map().default_camera() {
+    let camera = match ctx.map_mut().default_camera() {
         Ok(camera) => camera,
         Err(error) => return map_error_image(ctx, error),
     };
     debug_assert!(camera.zoom.is_some());
     debug_assert!(camera.center.is_some());
     let zoom = camera.zoom.unwrap_or(0.0) as u8;
-    let tile_ids = match ctx.get_map().tile_cover_for_camera(&camera, zoom) {
+    let tile_ids = match ctx.map_mut().tile_cover_for_camera(&camera, zoom) {
         Ok(tile_ids) => tile_ids,
         Err(error) => return map_error_image(ctx, error),
     };
@@ -1058,7 +1060,7 @@ fn render_tiles(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> Prem
         debug_assert_eq!(tile_id.z, zoom);
     }
     let pixel_ratio = ctx.metadata.pixel_ratio;
-    let tile_screen_size = get_tile_screen_pixel_size(pixel_ratio);
+    let tile_screen_size = tile_screen_pixel_size(pixel_ratio);
 
     let mut result = PremultipliedImage::new(Size::new(
         x_dims.len() as u32 * tile_screen_size,
@@ -1066,27 +1068,25 @@ fn render_tiles(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> Prem
     ));
     for tile_id in &tile_ids {
         let reset = {
-            let runner_impl = &mut **ctx.runner_impl.as_mut().expect("runnerImpl");
-            runner_impl.reset_context(ctx.metadata)
+            let test_map = &mut **ctx.test_map.as_mut().expect("a test map");
+            test_map.reset_context(ctx.metadata)
         };
         if let Err(error) = reset {
             return map_error_image(ctx, error);
         }
-        let camera_for_tile = CameraOptions { center: Some(get_tile_center_coordinates(tile_id)), ..camera.clone() };
-        if let Err(error) = ctx.get_map().jump_to(&camera_for_tile) {
+        let camera_for_tile = CameraOptions { center: Some(tile_center_coordinates(tile_id)), ..camera.clone() };
+        if let Err(error) = ctx.map_mut().jump_to(&camera_for_tile) {
             return map_error_image(ctx, error);
         }
 
         let result_for_tile = run_test(ctx, operations);
         if !result_for_tile.valid() {
-            // C++ returns from `run` here without checking the results (the
-            // test then counts as passed); the port errors it.
             ctx.metadata.error_message = format!("Failed rendering tile: {}/{}/{}", tile_id.z, tile_id.x, tile_id.y);
             ctx.metadata.render_errored += 1;
             return PremultipliedImage::default();
         }
-        let x_offset = get_image_tile_offset(&x_dims, tile_id.x, pixel_ratio);
-        let y_offset = get_image_tile_offset(&y_dims, tile_id.y, pixel_ratio);
+        let x_offset = image_tile_offset(&x_dims, tile_id.x, pixel_ratio);
+        let y_offset = image_tile_offset(&y_dims, tile_id.y, pixel_ratio);
 
         let size = result_for_tile.size;
         if let Err(e) = PremultipliedImage::copy(
@@ -1109,12 +1109,8 @@ fn map_error_image(ctx: &mut TestContext<'_>, error: MapError) -> PremultipliedI
         MapError::Unsupported(what) => {
             ctx.fail_unsupported(&what);
         }
-        MapError::Exception(what) => {
-            ctx.fail_exception(&what);
-        }
         other => {
-            ctx.metadata.error_message = format!("{other:?}");
-            ctx.metadata.render_errored += 1;
+            ctx.fail(other.to_string());
         }
     }
     PremultipliedImage::default()
@@ -1129,10 +1125,10 @@ fn run_test(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> Premulti
     }
 
     if ctx.metadata.outputs_image {
-        match ctx.get_map().render() {
+        match ctx.map_mut().render() {
             Ok(image) => result = image,
             Err(e) => {
-                let metadata = ctx.get_metadata();
+                let metadata = ctx.metadata_mut();
                 metadata.error_message = format!("Rendering failed: {e}");
                 metadata.render_errored += 1;
             }
@@ -1141,7 +1137,7 @@ fn run_test(ctx: &mut TestContext<'_>, operations: &[TestOperation]) -> Premulti
     result
 }
 
-/// `--self-check`: the image `checkRenderTestResults` compares first (the
+/// `--self-check`: the image `check_render_test_results` compares first (the
 /// first `expected*.png` of the last existing expectation directory). Without
 /// one, a transparent image of the test's physical size, as a renderer
 /// would return; the comparison then reports the missing expectation.
@@ -1164,9 +1160,9 @@ fn self_check_image(metadata: &TestMetadata) -> PremultipliedImage {
 }
 
 /// Drops the map a test panicked in, which may be inconsistent. If the test
-/// timed out, it first logs the map's state (`dumpDebugLogs`), so the output
+/// timed out, it first logs the map's state (`dump_debug_logs`), so the output
 /// says whether a tile never loaded or the frame never drew.
-fn drop_map(maps: &mut HashMap<String, Box<dyn TestRunnerImpl>>, key: &str, panic: &Box<dyn std::any::Any + Send>) {
+fn drop_map(maps: &mut HashMap<String, Box<dyn TestMap>>, key: &str, panic: &Box<dyn std::any::Any + Send>) {
     let Some(mut map) = maps.remove(key) else {
         return;
     };
@@ -1216,21 +1212,21 @@ fn panic_message(panic: &Box<dyn std::any::Any + Send>) -> String {
 /// test, which would otherwise pass without rendering.
 fn unsupported_operation(operation: String) -> TestOperation {
     Box::new(move |ctx: &mut TestContext<'_>| {
-        ctx.get_metadata().error_message = format!("Unsupported operation: {operation}");
-        ctx.get_metadata().render_errored += 1;
+        ctx.metadata_mut().error_message = format!("Unsupported operation: {operation}");
+        ctx.metadata_mut().render_errored += 1;
         false
     })
 }
 
-fn get_before_operations(manifest: &Manifest) -> TestOperations {
+fn before_operations(manifest: &Manifest) -> TestOperations {
     let mut result: TestOperations = Vec::new();
-    for probe in manifest.get_probes() {
+    for probe in manifest.probes() {
         if probe == NETWORK_PROBE_OP {
             result.push(Box::new(|ctx: &mut TestContext<'_>| {
                 assert!(!ProxyFileSource::is_tracking_active());
                 ProxyFileSource::set_tracking_active(true);
-                ctx.get_metadata().metrics.network.entry(format!("{NETWORK_PROBE_OP} - default - start")).or_insert(
-                    NetworkProbe::new(ProxyFileSource::get_request_count(), ProxyFileSource::get_transferred_size()),
+                ctx.metadata_mut().metrics.network.entry(format!("{NETWORK_PROBE_OP} - default - start")).or_insert(
+                    NetworkProbe::new(ProxyFileSource::request_count(), ProxyFileSource::transferred_size()),
                 );
                 true
             }));
@@ -1245,13 +1241,13 @@ fn get_before_operations(manifest: &Manifest) -> TestOperations {
     result
 }
 
-fn get_after_operations(manifest: &Manifest) -> TestOperations {
+fn after_operations(manifest: &Manifest) -> TestOperations {
     let mut result: TestOperations = Vec::new();
-    for probe in manifest.get_probes() {
+    for probe in manifest.probes() {
         if probe == NETWORK_PROBE_OP {
             result.push(Box::new(|ctx: &mut TestContext<'_>| {
-                ctx.get_metadata().metrics.network.entry(format!("{NETWORK_PROBE_OP} - default - end")).or_insert(
-                    NetworkProbe::new(ProxyFileSource::get_request_count(), ProxyFileSource::get_transferred_size()),
+                ctx.metadata_mut().metrics.network.entry(format!("{NETWORK_PROBE_OP} - default - end")).or_insert(
+                    NetworkProbe::new(ProxyFileSource::request_count(), ProxyFileSource::transferred_size()),
                 );
                 ProxyFileSource::set_tracking_active(false);
                 true
@@ -1304,10 +1300,10 @@ pub(crate) fn simple_diff(result: &Value, expected: &Value) -> String {
     diff
 }
 
-/// `v` as `std::ostream << float` writes it with the default format (`%g`,
-/// precision 6).
+/// `v` as printf's `%g` writes it: six significant digits, in fixed or
+/// scientific notation.
 #[must_use]
-pub(crate) fn ostream_float(v: f64) -> String {
+pub(crate) fn format_g(v: f64) -> String {
     if v.is_nan() {
         return if v.is_sign_negative() { "-nan" } else { "nan" }.to_string();
     }
@@ -1352,7 +1348,7 @@ mod tests {
             (999_999.5, "1e+06"),
         ];
         for (v, expected) in cases {
-            assert_eq!(ostream_float(v), expected, "{v}");
+            assert_eq!(format_g(v), expected, "{v}");
         }
     }
 }

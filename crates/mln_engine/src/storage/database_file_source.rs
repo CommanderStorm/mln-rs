@@ -300,7 +300,7 @@ impl<E: 'static> FileSource for DatabaseFileSource<E> {
     }
 
     fn can_request(&self, resource: &Resource) -> bool {
-        resource.has_loading_method(LoadingMethod::Cache)
+        resource.has_loading_method(LoadingMethod::CACHE)
             && !resource.url.starts_with(ASSET_PROTOCOL)
             && !resource.url.starts_with(FILE_PROTOCOL)
     }

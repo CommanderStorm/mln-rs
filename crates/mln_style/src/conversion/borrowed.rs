@@ -110,8 +110,7 @@ impl ConversionTraits for Json<'_> {
 
     fn to_value(&self) -> Option<Value> {
         match self {
-            // As the serde_json front end: null converts to `false`.
-            Json::Null => Some(Value::Bool(false)),
+            Json::Null => Some(Value::Null),
             Json::Bool(b) => Some(Value::Bool(*b)),
             Json::Str(s) => Some(Value::String(s.to_string())),
             Json::Number(_) => Some(number_value(self)),

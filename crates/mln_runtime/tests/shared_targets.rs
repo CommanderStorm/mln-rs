@@ -65,9 +65,9 @@ impl Router for TestRouter {
         for name in style.members().get(&TARGETS).map_or(&[][..], |targets| &targets.0) {
             routes.target(name, TextureChannelDataType::UnsignedByte);
         }
-        for layer in style.get_layers() {
+        for layer in style.layers() {
             if let Some(Name(to)) = layer.members().get(&DESTINATION) {
-                routes.route(layer.get_id(), to);
+                routes.route(layer.id(), to);
             }
         }
     }

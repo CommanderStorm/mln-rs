@@ -67,7 +67,7 @@ impl<T: Clone + Default + ValueConverter> Evaluated<T> {
             PropertyValue::Constant(constant) => return Evaluated::Constant(constant.clone()),
             PropertyValue::Expression(expression) => expression,
         };
-        if expression.get_dependencies().intersects(Dependency::FEATURE | Dependency::IMAGE) {
+        if expression.dependencies().intersects(Dependency::FEATURE | Dependency::IMAGE) {
             return Self::per_feature(expression, parameters, integer_zoom, default);
         }
         let z = if integer_zoom { parameters.z.floor() } else { parameters.z };
@@ -87,7 +87,7 @@ impl<T: Clone + Default + ValueConverter> Evaluated<T> {
             PropertyValue::Expression(expression) => expression,
         };
         let global_state = parameters.global_state.as_deref();
-        let at = |z: f32| expression.evaluate(&EvaluationContext::new(z).with_global_state(global_state), T::default());
+        let at = |z: f64| expression.evaluate(&EvaluationContext::new(z).with_global_state(global_state), T::default());
         let z = parameters.z;
         Self::cross_fade(parameters, at(z - 1.0), at(z), at(z + 1.0))
     }
@@ -211,12 +211,12 @@ impl<T> Evaluated<T> {
 
     #[must_use]
     pub fn dependencies(&self) -> Dependency {
-        self.expression().map_or(Dependency::NONE, |expression| expression.get_dependencies())
+        self.expression().map_or(Dependency::NONE, |expression| expression.dependencies())
     }
 
     #[must_use]
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
-        self.expression().and_then(|expression| expression.get_global_state_refs())
+        self.expression().and_then(|expression| expression.global_state_refs())
     }
 }
 
@@ -262,13 +262,6 @@ impl<T: Clone + Interpolate> Interpolate for Evaluated<T> {
     fn interpolate(&self, to: &Self, t: f64) -> Self {
         match (self, to) {
             (Evaluated::Constant(a), Evaluated::Constant(b)) => Evaluated::Constant(a.interpolate(b, t)),
-            _ => self.clone(),
-        }
-    }
-
-    fn interpolate_f32(&self, to: &Self, t: f32) -> Self {
-        match (self, to) {
-            (Evaluated::Constant(a), Evaluated::Constant(b)) => Evaluated::Constant(a.interpolate_f32(b, t)),
             _ => self.clone(),
         }
     }

@@ -39,7 +39,7 @@ define_is_in_unicode_block! {
     is_in_optical_character_recognition, 0x2440, 0x245F;
     is_in_enclosed_alphanumerics, 0x2460, 0x24FF;
     is_in_geometric_shapes, 0x25A0, 0x25FF;
-    is_in_miscellaneous_symbols, 0x2600, 0x26FF;
+    is_in_miscellaneous_symbols_and_arrows, 0x2B00, 0x2BFF;
     is_in_cjk_radicals_supplement, 0x2E80, 0x2EFF;
     is_in_kangxi_radicals, 0x2F00, 0x2FDF;
     is_in_ideographic_description_characters, 0x2FF0, 0x2FFF;
@@ -249,7 +249,7 @@ pub fn glyph_range_is_entirely_locally_generated(range_start: u16) -> bool {
     // from the first codepoint alone.
     const GLYPHS_PER_RANGE: u16 = 256;
     (0..GLYPHS_PER_RANGE).all(|offset| {
-        char::from_u32(u32::from(range_start.wrapping_add(offset))).is_some_and(allows_fixed_width_glyph_generation)
+        char::from_u32(u32::from(range_start) + u32::from(offset)).is_some_and(allows_fixed_width_glyph_generation)
     })
 }
 
@@ -427,9 +427,7 @@ pub(crate) fn has_neutral_vertical_orientation(chr: char) -> bool {
     {
         return true;
     }
-    // Quirk kept: these ranges (⬒..⬯ etc.) lie outside the Miscellaneous
-    // Symbols block they are tested in, so this branch is never taken.
-    if is_in_miscellaneous_symbols(chr)
+    if is_in_miscellaneous_symbols_and_arrows(chr)
         && (('\u{2B12}'..='\u{2B2F}').contains(&chr)
             || ('\u{2B50}'..='\u{2B59}').contains(&chr)
             || ('\u{2BB8}'..='\u{2BEB}').contains(&chr))

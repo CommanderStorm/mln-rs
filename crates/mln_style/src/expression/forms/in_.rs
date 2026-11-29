@@ -42,8 +42,8 @@ impl In {
         let needle = ctx.parse(&value.array_member(1), 1, Some(Type::Value), None)?;
         let haystack = ctx.parse(&value.array_member(2), 2, Some(Type::Value), None)?;
 
-        let needle_type = needle.get_type();
-        let haystack_type = haystack.get_type();
+        let needle_type = needle.type_();
+        let haystack_type = haystack.type_();
 
         if !is_comparable_type(&needle_type) {
             ctx.error(format!(

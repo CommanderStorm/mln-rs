@@ -171,15 +171,15 @@ impl SurfaceResource {
         self.state.surface != vk::SurfaceKHR::null()
     }
 
-    pub(crate) fn get_color_format(&self) -> vk::Format {
+    pub(crate) fn color_format(&self) -> vk::Format {
         self.state.color_format
     }
 
-    pub(crate) fn get_image_count(&self) -> u32 {
+    pub(crate) fn image_count(&self) -> u32 {
         self.state.images.len() as u32
     }
 
-    pub(crate) fn get_extent(&self) -> vk::Extent2D {
+    pub(crate) fn extent(&self) -> vk::Extent2D {
         self.state.extent
     }
 
@@ -659,7 +659,7 @@ impl SurfaceResource {
         self.draw_overlay(gpu, texture);
         if std::mem::take(&mut self.read_requested) {
             if readable {
-                let extent = self.get_extent();
+                let extent = self.extent();
                 let size = Size::new(extent.width, extent.height);
                 match gpu.read_texture(texture, TextureRegion::whole(size)) {
                     Ok(readback) => {
@@ -726,7 +726,7 @@ impl SurfaceResource {
         };
         let mut image = FramePixels { size, data };
         // Swizzled to RGBA.
-        if self.get_color_format() == vk::Format::B8G8R8A8_UNORM {
+        if self.color_format() == vk::Format::B8G8R8A8_UNORM {
             for pixel in image.data.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }

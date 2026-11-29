@@ -53,9 +53,9 @@ fn frame_pacer(window: &Window) -> Result<Arc<FramePacer>, Error> {
     {
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        let handle = window.window_handle().map_err(|e| Error::native(format!("the window has no handle: {e}")))?;
+        let handle = window.window_handle().map_err(|e| Error::failed(format!("the window has no handle: {e}")))?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return Err(Error::native("the window is not an AppKit window"));
+            return Err(Error::failed("the window is not an AppKit window"));
         };
         // SAFETY: the handle's view is the window's NSView, and this runs on
         // the main thread with the window alive.
@@ -68,7 +68,7 @@ fn frame_pacer(window: &Window) -> Result<Arc<FramePacer>, Error> {
     }
 }
 
-/// The window's size before it opens, in logical pixels (C++'s 1024x768).
+/// The window's size before it opens, in logical pixels.
 const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(1024.0, 768.0);
 
 /// What the main thread and the runtime hand the render thread, in the order

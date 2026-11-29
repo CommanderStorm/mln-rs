@@ -87,13 +87,13 @@ impl Layer {
     /// view's bounds and scale, which the target that presents to it takes
     /// out of the view when it drops.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when the window
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the window
     /// has no handle, with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind)
     /// for a window of neither view, and with
     /// [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) off the main thread,
     /// the only one where `AppKit` and `UIKit` take a view's layers.
     pub fn of_window(window: &dyn Window) -> Result<Layer, Error> {
-        let handle = window.window_handle().map_err(|e| Error::native(format!("the window has no handle: {e}")))?;
+        let handle = window.window_handle().map_err(|e| Error::failed(format!("the window has no handle: {e}")))?;
         let (view, app_kit) = match handle.as_raw() {
             RawWindowHandle::AppKit(handle) => (handle.ns_view, true),
             RawWindowHandle::UiKit(handle) => (handle.ui_view, false),
@@ -117,7 +117,7 @@ impl Layer {
         let made = !layer.pre_existing();
         // SAFETY: `into_raw` gives up a +1 retained, non-null CAMetalLayer.
         let layer = unsafe { Retained::from_raw(layer.into_raw().as_ptr().cast::<CAMetalLayer>()) }
-            .ok_or_else(|| Error::native("the window's view has no layer"))?;
+            .ok_or_else(|| Error::failed("the window's view has no layer"))?;
         Ok(Layer { layer, made })
     }
 }
@@ -178,7 +178,7 @@ impl SurfaceTarget {
 
     /// The format of the layer's drawables.
     #[must_use]
-    pub fn get_pixel_format(&self) -> MTLPixelFormat {
+    pub fn pixel_format(&self) -> MTLPixelFormat {
         COLOR_FORMAT
     }
 

@@ -860,7 +860,7 @@ fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error>
         Device::Vulkan(device) => gfx(mln_vulkan::RendererBackend::new(device).map_err(gfx_error)?, init),
         #[cfg(all(feature = "d3d12", windows))]
         Device::D3d12(device) => {
-            gfx(mln_d3d12::RendererBackend::new(device).map_err(|error| Error::native(error.to_string()))?, init)
+            gfx(mln_d3d12::RendererBackend::new(device).map_err(|error| Error::failed(error.to_string()))?, init)
         }
         #[cfg(all(feature = "gl", not(target_family = "wasm")))]
         Device::Gl(device) => gfx(mln_gl::RendererBackend::new(device).map_err(gfx_error)?, init),
@@ -936,7 +936,7 @@ fn webgpu_surface(backend: &mln_webgpu::RendererBackend, kind: SurfaceKind) -> R
             return Err(Error::unsupported("a composition swap chain presents on a D3D12 device"));
         }
     };
-    made.map_err(|error| Error::native(format!("can't make a surface on the window: {error}")))
+    made.map_err(|error| Error::failed(format!("can't make a surface on the window: {error}")))
 }
 
 /// A backend of the target's own on `device` and a target that presents to
@@ -1284,7 +1284,7 @@ impl LocalTarget {
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for a
     /// target that presents its frames, with
     /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) before a frame, and
-    /// with [`ErrorKind::Native`](mln_style::error::ErrorKind) where the backend
+    /// with [`ErrorKind::Failed`](mln_style::error::ErrorKind) where the backend
     /// reads nothing back.
     pub fn read_image(&mut self) -> Result<PremultipliedImage, Error> {
         self.gfx.read_image()
@@ -1294,7 +1294,7 @@ impl LocalTarget {
     /// returns, for a ring, the sync after which the host may use them. The
     /// backend and its renderer stay.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_style::error::ErrorKind) when a ring
+    /// Fails with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when a ring
     /// can't submit its work on the textures, which it keeps then.
     pub(crate) fn release_surface(&mut self) -> Result<Option<GpuSync>, Error> {
         let sync = self.gfx.release_surface()?;
