@@ -61,7 +61,7 @@ pub(crate) fn create_style_image(
             image.size.height,
             to_string_double(ratio)
         );
-        log::error!(target: log_target::SPRITE, "{message}");
+        tracing::error!(target: log_target::SPRITE, "{message}");
         return None;
     }
 
@@ -85,14 +85,14 @@ pub(crate) fn create_style_image(
     ) {
         Ok(image) => Some(image),
         Err(ex) => {
-            log::error!(target: log_target::SPRITE, "Can't create image with invalid metadata: {ex}");
+            tracing::error!(target: log_target::SPRITE, "Can't create image with invalid metadata: {ex}");
             None
         }
     }
 }
 
 fn warn(name: &str, message: std::fmt::Arguments<'_>) {
-    log::warn!(target: log_target::SPRITE, "Invalid sprite image '{name}': {message}");
+    tracing::warn!(target: log_target::SPRITE, "Invalid sprite image '{name}': {message}");
 }
 
 /// The member `property` of the sprite entry `name`, as `read` takes it. A

@@ -26,6 +26,7 @@ use mln_style::property::evaluated::Evaluated;
 use mln_style::property::value::PropertyValue;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
+use tracing::Level;
 
 use super::fixture_log::FixtureLog;
 use super::with_resources;
@@ -587,7 +588,7 @@ fn warns_once_for_mixed_pattern_types_per_bucket() {
     assert_eq!(
         2,
         log.count(
-            log::Level::Warn,
+            Level::WARN,
             crate::log_target::STYLE,
             "Style sheet warning: Cannot mix SDF and non-SDF fill patterns in layer \"mixed-layer\""
         )

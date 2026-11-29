@@ -12,8 +12,8 @@
 //! the text it compiles from, is in `shaders::program`; the renderer
 //! declares the programs.
 //!
-//! gfx and the backends log through the `log` crate, as the rest of the
-//! library does, under targets that name the event: `<crate>::render` for
+//! gfx and the backends log through `tracing`, as the rest of the library
+//! does, under targets that name the event: `<crate>::render` for
 //! devices, frames and presenting, and `<crate>::graphics_backend` for the
 //! calls of a graphics API's platform layer, such as EGL's or WGL's.
 
@@ -42,7 +42,7 @@ pub mod util_hash;
 pub mod window;
 
 pub use color_mode::{ColorMode, Rgba};
-/// The `log` targets of this crate's records (see the crate docs).
+/// The `tracing` targets of this crate's events (see the crate docs).
 mod log_target {
     pub(crate) const RENDER: &str = "mln_gfx::render";
 }

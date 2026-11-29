@@ -756,7 +756,7 @@ impl SourceTiles {
                 pan_tiles = base_tiles;
             }
             if parameters.mode == MapMode::Tile && !info.round_zoom && ideal_tiles.len() > 1 {
-                log::warn!(
+                tracing::warn!(
                     target: log_target::GENERAL,
                     "Provided camera options returned {} tiles, only {} is taken in Tile mode.",
                     ideal_tiles.len(),

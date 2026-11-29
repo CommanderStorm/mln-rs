@@ -1015,7 +1015,7 @@ fn vertex_slots(
         }
     }
     if slots.len() > MAX_VERTEX_BUFFERS {
-        log::warn!(
+        tracing::warn!(
             target: log_target::RENDER,
             "{} uses {} vertex buffers, exceeding the limit of {MAX_VERTEX_BUFFERS}",
             program.name,

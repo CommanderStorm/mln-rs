@@ -1,24 +1,29 @@
 //! `logging.h`: the process's log records, sent to a host's callback.
 //!
-//! The library logs through the `log` crate. This module installs the
-//! process's `log` logger, [`Bridge`], which forwards records to the host's
-//! handler: on the thread that logged them, or, for the severities of the
-//! async mask, on a log thread of its own, in the order they were logged. A
-//! record that no handler takes, or whose severity the handler's platform
-//! severities name, goes to the platform's log.
+//! The library logs through `tracing`. This module installs the process's
+//! subscriber, [`Bridge`], which forwards events to the host's handler: on the
+//! thread that logged them, or, for the severities of the async mask, on a log
+//! thread of its own, in the order they were logged. An event that no handler
+//! takes, or whose severity the handler's platform severities name, goes to
+//! the platform's log. wgpu and naga log through `log`, whose records
+//! `tracing-log` turns into events.
 //!
-//! A library crate names a record's event in its target, as
+//! A library crate names an event's kind in its target, as
 //! `<crate>::<event>`: `mln_style::parse_style` is
 //! `MLN_LOG_EVENT_PARSE_STYLE` (see [`EVENTS`]). Other targets are general,
-//! but wgpu's and naga's, which are about the graphics API. A record's
-//! `code` value, such as an SQLite result code, is its code.
+//! but wgpu's and naga's, which are about the graphics API. An event's `code`
+//! field, such as an SQLite result code, is its code.
 
 use core::cell::Cell;
-use std::borrow::Cow;
+use core::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Once, mpsc};
 
 use parking_lot::{Mutex, RwLock};
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record as SpanRecord};
+use tracing::{Event, Level, Metadata, Subscriber};
+use tracing_log::NormalizeEvent;
 
 use crate::abi::{self, Fields};
 use crate::buffer::LentText;
@@ -88,14 +93,14 @@ struct Record {
     message: String,
 }
 
-/// The severity of a record of `level`; debug records have none, and go to
+/// The severity of an event of `level`; debug events have none, and go to
 /// the platform's log only.
-fn severity(level: log::Level) -> Option<mln_log_severity> {
+fn severity(level: Level) -> Option<mln_log_severity> {
     match level {
-        log::Level::Error => Some(MLN_LOG_SEVERITY_ERROR),
-        log::Level::Warn => Some(MLN_LOG_SEVERITY_WARNING),
-        log::Level::Info => Some(MLN_LOG_SEVERITY_INFO),
-        log::Level::Debug | log::Level::Trace => None,
+        Level::ERROR => Some(MLN_LOG_SEVERITY_ERROR),
+        Level::WARN => Some(MLN_LOG_SEVERITY_WARNING),
+        Level::INFO => Some(MLN_LOG_SEVERITY_INFO),
+        Level::DEBUG | Level::TRACE => None,
     }
 }
 
@@ -173,17 +178,17 @@ fn forward(severity: mln_log_severity, event: mln_log_event, code: i64, message:
 }
 
 /// Writes a record to the platform's log, stderr.
-fn platform_record(level: log::Level, event: &str, code: i64, message: &str) {
+fn platform_record(level: Level, event: &str, code: i64, message: &str) {
     eprintln!("{}", platform_line(level, event, code, message));
 }
 
 /// A record's line in the platform's log.
-fn platform_line(level: log::Level, event: &str, code: i64, message: &str) -> String {
+fn platform_line(level: Level, event: &str, code: i64, message: &str) -> String {
     let severity = match level {
-        log::Level::Error => "ERROR",
-        log::Level::Warn => "WARNING",
-        log::Level::Info => "INFO",
-        log::Level::Debug | log::Level::Trace => "DEBUG",
+        Level::ERROR => "ERROR",
+        Level::WARN => "WARNING",
+        Level::INFO => "INFO",
+        Level::DEBUG | Level::TRACE => "DEBUG",
     };
     let thread = std::thread::current();
     let thread = thread.name().unwrap_or_default();
@@ -192,40 +197,95 @@ fn platform_line(level: log::Level, event: &str, code: i64, message: &str) -> St
     format!("[{severity}] {{{thread}}}[{event}]{code}{separator}{message}")
 }
 
-/// The process's `log` logger: it hands records to the host's handler, or to
-/// the platform's log.
+/// The process's subscriber: it hands events to the host's handler, or to
+/// the platform's log. It has no spans.
 ///
-/// It takes the library's own records at every severity but debug, which
-/// it prints in debug builds only, and other crates' warnings and errors:
-/// what wgpu and naga log below that is detail about the graphics API that C
-/// hosts haven't asked for.
+/// It takes the library's own events at every severity but debug, which it
+/// prints in debug builds only, and other crates' warnings and errors: what
+/// wgpu and naga log below that is detail about the graphics API that C hosts
+/// haven't asked for.
 struct Bridge;
 
-impl log::Log for Bridge {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        let floor = match library_crate(metadata.target()) {
-            Some(_) if cfg!(debug_assertions) => log::Level::Debug,
-            Some(_) => log::Level::Info,
-            None => log::Level::Warn,
-        };
-        metadata.level() <= floor
+/// The most detailed level of the library's own events.
+const LIBRARY_LEVEL: Level = if cfg!(debug_assertions) { Level::DEBUG } else { Level::INFO };
+
+impl Subscriber for Bridge {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        let floor = if library_crate(metadata.target()).is_some() { LIBRARY_LEVEL } else { Level::WARN };
+        *metadata.level() <= floor
     }
 
-    fn log(&self, record: &log::Record<'_>) {
-        if !self.enabled(record.metadata()) {
-            return;
-        }
-        let (event, name) = event(record.target());
-        let code = record.key_values().get(log::kv::Key::from_str("code")).and_then(|code| code.to_i64());
-        let code = code.unwrap_or(-1);
-        let message = record.args().as_str().map_or_else(|| Cow::Owned(record.args().to_string()), Cow::Borrowed);
-        if severity(record.level()).is_some_and(|severity| forward(severity, event, code, &message)) {
-            return;
-        }
-        platform_record(record.level(), name, code, &message);
+    fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+        Some(LIBRARY_LEVEL.into())
     }
 
-    fn flush(&self) {}
+    fn event(&self, event: &Event<'_>) {
+        // A `log` record's metadata names `log` as its target; the normalized
+        // metadata has the record's own.
+        let normalized = event.normalized_metadata();
+        let metadata = normalized.as_ref().unwrap_or_else(|| event.metadata());
+        if !self.enabled(metadata) {
+            return;
+        }
+        let (kind, name) = self::event(metadata.target());
+        let mut fields = EventFields::default();
+        event.record(&mut fields);
+        let level = *metadata.level();
+        if severity(level).is_some_and(|severity| forward(severity, kind, fields.code, &fields.message)) {
+            return;
+        }
+        platform_record(level, name, fields.code, &fields.message);
+    }
+
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _: &Id, _: &SpanRecord<'_>) {}
+
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+    fn enter(&self, _: &Id) {}
+
+    fn exit(&self, _: &Id) {}
+}
+
+/// An event's message and `code` field.
+struct EventFields {
+    message: String,
+    code: i64,
+}
+
+impl Default for EventFields {
+    fn default() -> Self {
+        EventFields { message: String::new(), code: -1 }
+    }
+}
+
+impl Visit for EventFields {
+    fn record_i64(&mut self, field: &Field, value: i64) {
+        if field.name() == "code" {
+            self.code = value;
+        }
+    }
+
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        if field.name() == "code" {
+            self.code = i64::try_from(value).unwrap_or(i64::MAX);
+        }
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            value.clone_into(&mut self.message);
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.message = format!("{value:?}");
+        }
+    }
 }
 
 /// The rest of `target` after its crate's name, if the crate is one of the
@@ -235,8 +295,7 @@ fn library_crate(target: &str) -> Option<&str> {
     krate.starts_with("mln_").then_some(rest)
 }
 
-/// The event a `log` record reports, by its target, and its name in the
-/// platform's log.
+/// The event kind that `target` names, and its name in the platform's log.
 fn event(target: &str) -> (mln_log_event, &'static str) {
     let name = match library_crate(target) {
         Some(event) => event,
@@ -247,15 +306,16 @@ fn event(target: &str) -> (mln_log_event, &'static str) {
     (*event, name)
 }
 
-/// Makes [`Bridge`] the process's `log` logger, once, before the library
-/// first logs: when an entry point first runs. A Rust program that links the
-/// library and installed a logger of its own keeps it, and reads the
-/// library's records there.
+/// Makes [`Bridge`] the process's subscriber, and `log`'s records its events,
+/// once, before the library first logs: when an entry point first runs. A Rust
+/// program that links the library and installed a subscriber of its own keeps
+/// it, and reads the library's events there.
 pub(crate) fn install_logger() {
     static LOGGER: Once = Once::new();
     LOGGER.call_once(|| {
-        if log::set_logger(&Bridge).is_ok() {
-            log::set_max_level(if cfg!(debug_assertions) { log::LevelFilter::Debug } else { log::LevelFilter::Info });
+        if tracing::subscriber::set_global_default(Bridge).is_ok() {
+            // Only wgpu's and naga's warnings and errors reach the handler.
+            let _ = tracing_log::LogTracer::init_with_filter(tracing_log::log::LevelFilter::Warn);
         }
     });
 }
@@ -500,7 +560,7 @@ pub(crate) mod tests {
         for rejected in [small, silent, unknown, past] {
             assert_eq!(set(&rejected), MLN_STATUS_INVALID_ARGUMENT);
         }
-        log::warn!(target: "mln_c::general", "kept");
+        tracing::warn!(target: "mln_c::general", "kept");
         assert_eq!(installed.wait_for(1).len(), 1);
         assert_eq!(rejected.releases.load(Ordering::SeqCst), 0);
         assert_eq!(clear(), MLN_STATUS_OK);
@@ -527,10 +587,10 @@ pub(crate) mod tests {
         let probe = Probe::new("threads", false);
         assert_eq!(set_async(MLN_LOG_SEVERITY_FLAG_WARNING), MLN_STATUS_OK);
         assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
-        log::info!(target: "mln_c::timing", "threads: info");
-        log::warn!(target: "mln_c::general", "threads: first");
-        log::warn!(target: "mln_c::general", "threads: second");
-        log::error!(target: "mln_c::general", "threads: error");
+        tracing::info!(target: "mln_c::timing", "threads: info");
+        tracing::warn!(target: "mln_c::general", "threads: first");
+        tracing::warn!(target: "mln_c::general", "threads: second");
+        tracing::error!(target: "mln_c::general", "threads: error");
         let records = probe.wait_for(4);
         let here = std::thread::current().id();
         let sync: Vec<_> = records.iter().filter(|seen| seen.thread == here).collect();
@@ -583,12 +643,12 @@ pub(crate) mod tests {
         assert_eq!(set_async(0), MLN_STATUS_OK);
         let probe = Probe::new("reentry", true);
         assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
-        log::warn!(target: "mln_c::general", "reentry");
+        tracing::warn!(target: "mln_c::general", "reentry");
         let (status, text) = probe.reentry.lock().take().unwrap();
         assert_eq!(status, MLN_STATUS_INVALID_STATE);
         assert!(text.contains("log callback"), "{text}");
         // The callback's call changed nothing.
-        log::warn!(target: "mln_c::general", "reentry again");
+        tracing::warn!(target: "mln_c::general", "reentry again");
         assert_eq!(probe.records().len(), 2);
 
         assert_eq!(clear(), MLN_STATUS_OK);
@@ -602,15 +662,15 @@ pub(crate) mod tests {
         let probe = Probe::new("cleared", false);
         assert_eq!(set_async(MLN_LOG_SEVERITY_FLAG_ALL), MLN_STATUS_OK);
         assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
-        log::error!(target: "mln_c::general", "cleared: before");
+        tracing::error!(target: "mln_c::general", "cleared: before");
         assert_eq!(probe.wait_for(1).len(), 1);
         assert_eq!(clear(), MLN_STATUS_OK);
-        log::error!(target: "mln_c::general", "cleared: after");
+        tracing::error!(target: "mln_c::general", "cleared: after");
         // The log thread delivers in order, so once another handler sees a
         // later record, the cleared one would have seen this one.
         let next = Probe::new("cleared", false);
         assert_eq!(set(&handler(&next, 0)), MLN_STATUS_OK);
-        log::error!(target: "mln_c::general", "cleared: next");
+        tracing::error!(target: "mln_c::general", "cleared: next");
         assert_eq!(next.wait_for(1).len(), 1);
         assert_eq!(probe.records().len(), 1);
     }
@@ -622,7 +682,7 @@ pub(crate) mod tests {
         let queue = queue();
         let probe = Probe::new("queued", true);
         assert_eq!(set(&handler(&probe, queue)), MLN_STATUS_OK);
-        log::info!(target: "mln_c::general", "queued");
+        tracing::info!(target: "mln_c::general", "queued");
         assert_eq!(probe.records(), Vec::<Seen>::new());
         // SAFETY: a null diagnostic.
         assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NULL_DIAGNOSTIC) }, MLN_STATUS_OK);
@@ -655,14 +715,14 @@ pub(crate) mod tests {
         assert_eq!(set_async(0), MLN_STATUS_OK);
         let probe = Probe::new("bridge", false);
         assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
-        log::info!(target: "mln_gl::render", "bridge: render");
-        log::error!(target: "mln_gl::graphics_backend", "bridge: {}", "backend");
-        log::warn!(target: "mln_style::parse_style", "bridge: style");
-        log::error!(target: "mln_engine::database", code = 11; "bridge: database");
-        log::info!(target: "mln_gl::gpu", "bridge: general");
-        log::warn!(target: "wgpu_hal::vulkan::instance", "bridge: wgpu");
-        log::info!(target: "wgpu_core::device", "bridge: wgpu info");
-        log::error!(target: "other", "bridge: other");
+        tracing::info!(target: "mln_gl::render", "bridge: render");
+        tracing::error!(target: "mln_gl::graphics_backend", "bridge: {}", "backend");
+        tracing::warn!(target: "mln_style::parse_style", "bridge: style");
+        tracing::error!(target: "mln_engine::database", code = 11, "bridge: database");
+        tracing::info!(target: "mln_gl::gpu", "bridge: general");
+        tracing_log::log::warn!(target: "wgpu_hal::vulkan::instance", "bridge: wgpu");
+        tracing_log::log::info!(target: "wgpu_core::device", "bridge: wgpu info");
+        tracing::error!(target: "other", "bridge: other");
         let here = std::thread::current().id();
         let records: Vec<_> = probe
             .records()
@@ -690,8 +750,8 @@ pub(crate) mod tests {
             .name("logger".to_owned())
             .spawn(|| {
                 [
-                    platform_line(log::Level::Error, "Database", 11, "Can't open"),
-                    platform_line(log::Level::Warn, "General", -1, ""),
+                    platform_line(Level::ERROR, "Database", 11, "Can't open"),
+                    platform_line(Level::WARN, "General", -1, ""),
                 ]
             })
             .unwrap()

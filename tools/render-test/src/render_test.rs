@@ -17,7 +17,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::log::{self, Event};
 use crate::manifest_parser::{Manifest, ManifestParser};
 use crate::metadata::{TestMetadata, TestPaths, TestStatistics};
 use crate::parser::{create_result_page, parse_test_metadata, serialize_json_value};
@@ -96,8 +95,8 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
     let mut tile_worker_codec: usize = 0;
 
     let parse_error = |message: String| -> i32 {
-        log::info(Event::General, HELP);
-        log::error(Event::General, &message);
+        tracing::info!("{}", HELP);
+        tracing::error!("{}", message);
         1
     };
 
@@ -123,7 +122,7 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
             };
             match name {
                 "help" => {
-                    log::info(Event::General, HELP);
+                    tracing::info!("{}", HELP);
                     return Err(0);
                 }
                 "recycle-map" => recycle_map = true,
@@ -176,7 +175,7 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
                 j += 1;
                 match c {
                     'h' => {
-                        log::info(Event::General, HELP);
+                        tracing::info!("{}", HELP);
                         return Err(0);
                     }
                     'r' => recycle_map = true,
@@ -210,13 +209,13 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
     }
 
     let Some(manifest_path) = manifest_path else {
-        log::info(Event::General, HELP);
-        log::error(Event::General, "Option 'manifestPath' is required");
+        tracing::info!("{}", HELP);
+        tracing::error!("Option 'manifestPath' is required");
         return Err(2);
     };
 
     if !filesystem::exists(&manifest_path) || filesystem::filename(&manifest_path).is_empty() {
-        log::error(Event::General, &format!("Provided test manifest file path '{manifest_path}' does not exist"));
+        tracing::error!("Provided test manifest file path '{manifest_path}' does not exist");
         return Err(3);
     }
 
@@ -382,7 +381,7 @@ pub(crate) fn prepare_test(
         metadata.ignored_test = true;
         if reason.starts_with("skip") {
             println!("* skipped {id} ({reason})");
-            log::info(Event::General, &format!("* skipped {id}({reason})"));
+            tracing::info!("* skipped {id}({reason})");
             return None;
         }
         ignore_reason = Some(reason.clone());
@@ -411,30 +410,30 @@ pub(crate) fn finish_test(metadata: &mut TestMetadata, ignore_reason: Option<&st
             metadata.color = "#E8A408".to_string();
             // A stale ignore: say so, so a run's log names it.
             println!("* ignored passed {id} ({ignore_reason})");
-            log::info(Event::General, &format!("* ignored passed {id} ({ignore_reason})"));
+            tracing::info!("* ignored passed {id} ({ignore_reason})");
         } else {
             metadata.status = "ignored failed".to_string();
             metadata.color = "#9E9E9E".to_string();
             println!("* ignore {id} ({ignore_reason})");
-            log::info(Event::General, &format!("* ignore {id} ({ignore_reason})"));
+            tracing::info!("* ignore {id} ({ignore_reason})");
         }
     } else if status == TestStatus::Passed {
         metadata.status = "passed".to_string();
         metadata.color = "green".to_string();
         println!("* passed {id}");
-        log::info(Event::General, &format!("* passed {id}"));
+        tracing::info!("* passed {id}");
     } else if status == TestStatus::Errored {
         metadata.status = "errored".to_string();
         metadata.color = "red".to_string();
         println!("* errored {id}");
         println!("* error: {}", metadata.error_message);
-        log::info(Event::General, &format!("* errored {id}"));
-        log::info(Event::General, &format!("* error {}", metadata.error_message));
+        tracing::info!("* errored {id}");
+        tracing::info!("* error {}", metadata.error_message);
     } else {
         metadata.status = "failed".to_string();
         metadata.color = "red".to_string();
         println!("* failed {id}");
-        log::info(Event::General, &format!("* failed {id}"));
+        tracing::info!("* failed {id}");
     }
 }
 
@@ -503,7 +502,7 @@ pub fn run_render_tests_with(arguments: &Arguments, factory: Option<TestMapFacto
     };
 
     let Some(output_path) = arguments.output.as_deref().map(PathBuf::from) else {
-        log::error(Event::General, "No output directory: pass --output <dir>");
+        tracing::error!("No output directory: pass --output <dir>");
         return early(1);
     };
 
@@ -533,7 +532,7 @@ pub fn run_render_tests_with(arguments: &Arguments, factory: Option<TestMapFacto
     let result_path = output_path.join(format!("{manifest_name}.html"));
     let results_html = create_result_page(&stats, &metadatas, shuffle, seed);
     if let Err(e) = std::fs::create_dir_all(&output_path).and_then(|()| std::fs::write(&result_path, results_html)) {
-        log::error(Event::General, &format!("Failed to write {}: {e}", result_path.display()));
+        tracing::error!("Failed to write {}: {e}", result_path.display());
     }
 
     let count = stats.errored_tests
@@ -545,23 +544,23 @@ pub fn run_render_tests_with(arguments: &Arguments, factory: Option<TestMapFacto
 
     if stats.passed_tests != 0 {
         println!("{} passed ({:.1}%)", stats.passed_tests, percent(stats.passed_tests));
-        log::info(Event::General, &format!("{} passed tests", stats.passed_tests));
+        tracing::info!("{} passed tests", stats.passed_tests);
     }
     if stats.ignore_passed_tests != 0 {
         println!("{} passed but were ignored ({:.1}%)", stats.ignore_passed_tests, percent(stats.ignore_passed_tests));
-        log::info(Event::General, &format!("{} passed tests but were ignored", stats.ignore_passed_tests));
+        tracing::info!("{} passed tests but were ignored", stats.ignore_passed_tests);
     }
     if stats.ignore_failed_tests != 0 {
         println!("{} ignored ({:.1}%)", stats.ignore_failed_tests, percent(stats.ignore_failed_tests));
-        log::info(Event::General, &format!("{} ignored tests", stats.ignore_failed_tests));
+        tracing::info!("{} ignored tests", stats.ignore_failed_tests);
     }
     if stats.failed_tests != 0 {
         println!("{} failed ({:.1}%)", stats.failed_tests, percent(stats.failed_tests));
-        log::info(Event::General, &format!("{} failed tests", stats.failed_tests));
+        tracing::info!("{} failed tests", stats.failed_tests);
     }
     if stats.errored_tests != 0 {
         println!("{} errored ({:.1}%)", stats.errored_tests, percent(stats.errored_tests));
-        log::info(Event::General, &format!("{} errored tests", stats.errored_tests));
+        tracing::info!("{} errored tests", stats.errored_tests);
     }
 
     let canonical = std::fs::canonicalize(&result_path).unwrap_or(result_path);

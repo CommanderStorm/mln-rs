@@ -238,7 +238,7 @@ impl Layer {
         } else if name == "source-layer" {
             if let Some(source_layer) = convert::<String>(value, &mut error) {
                 if self.info().source == SourceKind::None {
-                    log::warn!(
+                    tracing::warn!(
                         target: log_target::GENERAL,
                         "'source-layer' property cannot be set on the layer {}",
                         self.style.base().id
@@ -252,7 +252,7 @@ impl Layer {
             && let Some(source_id) = convert::<String>(value, &mut error)
         {
             if self.info().source == SourceKind::None {
-                log::warn!(
+                tracing::warn!(
                     target: log_target::GENERAL,
                     "'source' property cannot be set on the layer {}",
                     self.style.base().id
@@ -419,7 +419,7 @@ fn evaluate_visibility_expression(expression: &Expr, global_state: &GlobalStateM
     {
         return visibility;
     }
-    log::warn!(
+    tracing::warn!(
         target: log_target::PARSE_STYLE,
         r#"visibility expression did not evaluate to "visible" or "none"; defaulting to "visible""#
     );

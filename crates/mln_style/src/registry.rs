@@ -184,7 +184,7 @@ impl StyleRegistry {
                 Place::Root => "the style's root",
                 Place::Layer => "a layer",
             };
-            log::warn!(target: log_target::PARSE_STYLE, "no extension registered the member \"{name}\" of {at}");
+            tracing::warn!(target: log_target::PARSE_STYLE, "no extension registered the member \"{name}\" of {at}");
             return Ok(Some((json, None)));
         };
         match member.parse(&Convertible::from(&json), &self.functions) {

@@ -164,11 +164,10 @@ impl FileSource for ProxyFileSource {
         let (request, inner) = Request::new(move |response: Response| {
             answered(number);
             if logged.loading_method == LoadingMethod::CACHE && response.no_content {
-                match (&logged.tile_data, logged.kind) {
-                    (Some(tile_data), Kind::Tile) => {
-                        log::info!("Resource not found in cache: {}({})", logged.url, tile_data.url_template);
-                    }
-                    _ => log::info!("Resource not found in cache: {}", logged.url),
+                if let (Some(tile_data), Kind::Tile) = (&logged.tile_data, logged.kind) {
+                    tracing::info!("Resource not found in cache: {}({})", logged.url, tile_data.url_template);
+                } else {
+                    tracing::info!("Resource not found in cache: {}", logged.url);
                 }
             }
 

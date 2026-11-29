@@ -297,7 +297,7 @@ impl State {
     /// Starts reading `texture`, the surface's, back.
     fn read_back(&mut self, gpu: &mut WebGpu, texture: &wgpu::Texture) {
         if !self.usage.contains(wgpu::TextureUsages::COPY_SRC) {
-            log::warn!(target: log_target::RENDER, "WebGPU: the surface does not support readback (no COPY_SRC)");
+            tracing::warn!(target: log_target::RENDER, "WebGPU: the surface does not support readback (no COPY_SRC)");
             return;
         }
         let size = Size::new(texture.width(), texture.height());
@@ -310,7 +310,7 @@ impl State {
                     destroy_unused(gpu, [ResourceId::Readback(stale)]);
                 }
             }
-            Err(error) => log::error!(target: log_target::RENDER, "WebGPU: reading the frame back failed: {error}"),
+            Err(error) => tracing::error!(target: log_target::RENDER, "WebGPU: reading the frame back failed: {error}"),
         }
     }
 
@@ -327,7 +327,7 @@ impl State {
                 return;
             }
             Err(error) => {
-                return log::error!(target: log_target::RENDER, "WebGPU: reading the frame back failed: {error}");
+                return tracing::error!(target: log_target::RENDER, "WebGPU: reading the frame back failed: {error}");
             }
         };
         if matches!(self.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb) {

@@ -167,7 +167,7 @@ impl Style {
             // A parsed style cannot contain duplicate source ids (they are
             // object keys).
             if sources.get(source.id()).is_some() {
-                log::error!(target: log_target::PARSE_STYLE, "Source {} already exists", source.id());
+                tracing::error!(target: log_target::PARSE_STYLE, "Source {} already exists", source.id());
                 continue;
             }
             sources.set(source);
@@ -181,7 +181,7 @@ impl Style {
         let mut layers = LayerList::default();
         layers.extend(std::mem::take(&mut parser.layers).into_iter().filter_map(|mut layer| {
             if let Err(error) = check_layer_source(&style.sources, &layer) {
-                log::error!(target: log_target::PARSE_STYLE, "{error}");
+                tracing::error!(target: log_target::PARSE_STYLE, "{error}");
                 return None;
             }
             layer.reevaluate_visibility(&global_state);
@@ -207,7 +207,7 @@ impl Style {
             .filter(|terrain| match check_terrain(&style.sources, terrain) {
                 Ok(()) => true,
                 Err(error) => {
-                    log::error!(target: log_target::PARSE_STYLE, "{error}");
+                    tracing::error!(target: log_target::PARSE_STYLE, "{error}");
                     false
                 }
             })
@@ -470,7 +470,7 @@ impl Style {
             }
             Edit::RemoveImage(id) => {
                 let Some(index) = self.images.iter().position(|image| image.id == id) else {
-                    log::warn!(target: log_target::GENERAL, "Image '{id}' is not present in style, cannot remove");
+                    tracing::warn!(target: log_target::GENERAL, "Image '{id}' is not present in style, cannot remove");
                     return Ok(());
                 };
                 Arc::make_mut(&mut self.images).remove(index);

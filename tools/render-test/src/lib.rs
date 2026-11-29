@@ -14,7 +14,6 @@ use mln_engine::{Registry, RegistryBuilder};
 pub mod file_source;
 mod filesystem;
 mod jobs;
-mod log;
 mod manifest_parser;
 pub mod map;
 mod metadata;
@@ -40,30 +39,20 @@ pub fn registry() -> Arc<Registry> {
     builder.build()
 }
 
-/// Prints the warnings and errors of the library, and of the crates it
-/// uses, to stderr.
-struct StderrLog;
-
-impl ::log::Log for StderrLog {
-    fn enabled(&self, metadata: &::log::Metadata<'_>) -> bool {
-        metadata.level() <= ::log::Level::Warn
-    }
-
-    fn log(&self, record: &::log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            eprintln!("[{}] [{}] {}", record.level(), record.target(), record.args());
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-/// Makes the program's `log` logger print warnings and errors to stderr,
-/// unless it has a logger already.
+/// Prints the runner's own events, and the warnings and errors of the library
+/// and of the crates it uses, to stderr, unless the program has a subscriber
+/// already.
 pub fn log_to_stderr() {
-    if ::log::set_logger(&StderrLog).is_ok() {
-        ::log::set_max_level(::log::LevelFilter::Warn);
-    }
+    use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
+    use tracing_subscriber::util::SubscriberInitExt as _;
+
+    let filter = tracing_subscriber::filter::filter_fn(|metadata| {
+        let floor =
+            if metadata.target().starts_with("render_test") { tracing::Level::INFO } else { tracing::Level::WARN };
+        *metadata.level() <= floor
+    });
+    let stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).without_time().with_filter(filter);
+    let _ = tracing_subscriber::registry().with(stderr).try_init();
 }
 
 /// The directory that a test writes its images to: the one that

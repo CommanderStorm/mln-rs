@@ -77,13 +77,13 @@ struct WindowContext(WglWindow);
 impl PlatformContext for WindowContext {
     fn make_current(&mut self) {
         if let Err(e) = self.0.make_current() {
-            log::error!(target: log_target::GRAPHICS_BACKEND, "Switching OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, "Switching OpenGL context failed: {e}");
         }
     }
 
     fn done_current(&mut self) {
         if let Err(e) = wgl::make_current(std::ptr::null_mut(), std::ptr::null_mut()) {
-            log::error!(target: log_target::GRAPHICS_BACKEND, "Removing OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, "Removing OpenGL context failed: {e}");
         }
     }
 }
@@ -196,7 +196,7 @@ impl FrameTarget for SurfaceTarget {
         }
         self.image.release(gpu);
         if let Err(e) = wgl::swap_buffers(self.dc) {
-            log::error!(target: log_target::GRAPHICS_BACKEND, "{e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, "{e}");
         }
         Handoff::Presented
     }

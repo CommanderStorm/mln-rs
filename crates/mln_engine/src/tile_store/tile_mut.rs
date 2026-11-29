@@ -582,7 +582,7 @@ impl<'a> TileMut<'a> {
             }
             JobResult::NeedsDeps(_) => {
                 layout.work = LayoutWork::Current;
-                log::error!(
+                tracing::error!(
                     target: log_target::GENERAL,
                     "Tile {} asked again for the dependencies it was given",
                     job.id.tile.id

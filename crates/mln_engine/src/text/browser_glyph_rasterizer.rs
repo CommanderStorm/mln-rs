@@ -90,7 +90,7 @@ impl LocalGlyphRasterizer for BrowserGlyphRasterizer {
                 *state = match Canvas::new() {
                     Ok(canvas) => CanvasState::Made(canvas),
                     Err(error) => {
-                        log::warn!(target: log_target::GLYPH, "Unable to create a canvas for local glyphs: {error:?}");
+                        tracing::warn!(target: log_target::GLYPH, "Unable to create a canvas for local glyphs: {error:?}");
                         CanvasState::Failed
                     }
                 };
@@ -99,7 +99,7 @@ impl LocalGlyphRasterizer for BrowserGlyphRasterizer {
             match canvas.draw(&font, &text.to_string()) {
                 Ok((bitmap, metrics)) => Some(Glyph { id: glyph_id, bitmap, metrics }),
                 Err(error) => {
-                    log::warn!(target: log_target::GLYPH, "Unable to draw glyph {}: {error:?}", glyph_id.code);
+                    tracing::warn!(target: log_target::GLYPH, "Unable to draw glyph {}: {error:?}", glyph_id.code);
                     None
                 }
             }

@@ -324,7 +324,7 @@ impl WindowSession {
     pub(crate) fn close(self) {
         let released = self.session.release().and_then(|released| serviced(&self.driver, released));
         if let Err(e) = released {
-            log::warn!("The render session didn't end cleanly: {e}");
+            tracing::warn!("The render session didn't end cleanly: {e}");
         }
     }
 }

@@ -38,7 +38,7 @@ fn set_properties(
         match invalid {
             InvalidProperty::Fail => Some(error),
             InvalidProperty::Skip => {
-                log::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+                tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
                 None
             }
         }
@@ -157,7 +157,7 @@ fn set_members(
                 match invalid {
                     InvalidProperty::Fail => Some(error),
                     InvalidProperty::Skip => {
-                        log::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+                        tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
                         None
                     }
                 }

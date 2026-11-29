@@ -33,7 +33,6 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::file_source::ProxyFileSource;
-use crate::log::{self, Event};
 use crate::manifest_parser::{Manifest, ManifestParser};
 use crate::metadata::{TestMetadata, TestPaths};
 use crate::render_test::{Arguments, TestStatus, create_runner, finish_test, prepare_test, run_test};
@@ -84,7 +83,7 @@ pub(crate) fn run_jobs(
             "No worker ran this test: the workers exited (see the errors above)".to_string(),
         ),
         Err(e) => {
-            log::error(Event::General, &format!("Failed to prepare the render-test workers in {}: {e}", dir.display()));
+            tracing::error!("Failed to prepare the render-test workers in {}: {e}", dir.display());
             (BTreeMap::new(), format!("No worker ran this test: {e}"))
         }
     };
@@ -112,7 +111,7 @@ pub(crate) fn run_jobs(
     }
 
     if let Err(e) = fs::remove_dir_all(&dir) {
-        log::warning(Event::General, &format!("Failed to remove {}: {e}", dir.display()));
+        tracing::warn!("Failed to remove {}: {e}", dir.display());
     }
     metadatas
 }
@@ -143,10 +142,7 @@ fn supervise(program: &Path, dir: &Path, jobs: usize) -> BTreeMap<usize, String>
                     let (status, pid) = match run_worker_process(program, dir) {
                         Ok(exited) => exited,
                         Err(e) => {
-                            log::error(
-                                Event::General,
-                                &format!("Failed to run the render-test worker {}: {e}", program.display()),
-                            );
+                            tracing::error!("Failed to run the render-test worker {}: {e}", program.display());
                             return;
                         }
                     };
@@ -157,7 +153,7 @@ fn supervise(program: &Path, dir: &Path, jobs: usize) -> BTreeMap<usize, String>
                     if running.is_empty() {
                         // Not replaced: a worker that fails before it takes a
                         // test would fail again.
-                        log::error(Event::General, &format!("A render-test worker exited ({status})"));
+                        tracing::error!("A render-test worker exited ({status})");
                         return;
                     }
                     let mut crashes = crashes.lock();
@@ -224,7 +220,7 @@ pub(crate) fn run_worker(dir: &Path, factory: Option<TestMapFactory>) -> i32 {
     let run: Run = match fs::read(dir.join(RUN_FILE)).and_then(|bytes| Ok(serde_json::from_slice(&bytes)?)) {
         Ok(run) => run,
         Err(e) => {
-            log::error(Event::General, &format!("Failed to read {}: {e}", dir.join(RUN_FILE).display()));
+            tracing::error!("Failed to read {}: {e}", dir.join(RUN_FILE).display());
             return 1;
         }
     };
@@ -236,7 +232,7 @@ pub(crate) fn run_worker(dir: &Path, factory: Option<TestMapFactory>) -> i32 {
         return 5;
     };
     let Some(output_path) = arguments.output.as_deref().map(PathBuf::from) else {
-        log::error(Event::General, "No output directory: pass --output <dir>");
+        tracing::error!("No output directory: pass --output <dir>");
         return 1;
     };
     let ignores = manifest.ignores().to_vec();
@@ -248,13 +244,13 @@ pub(crate) fn run_worker(dir: &Path, factory: Option<TestMapFactory>) -> i32 {
             Ok(true) => {}
             Ok(false) => continue,
             Err(e) => {
-                log::error(Event::General, &format!("Failed to take test {index}: {e}"));
+                tracing::error!("Failed to take test {index}: {e}");
                 return 1;
             }
         }
         let metadata = run_test(&mut runner, test_path, &ignores, root_length, arguments.recycle_map);
         if let Err(e) = write_result(dir, index, metadata.as_ref()) {
-            log::error(Event::General, &format!("Failed to write the result of test {index}: {e}"));
+            tracing::error!("Failed to write the result of test {index}: {e}");
             return 1;
         }
     }

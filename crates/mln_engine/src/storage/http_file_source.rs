@@ -340,7 +340,7 @@ fn warn_of_other_vector_format(resource: &Resource, content_type: &str) {
         TileFormat::Image => return,
     };
     if vector_tile_format(content_type).is_some_and(|sent| sent != expected) {
-        log::warn!(
+        tracing::warn!(
             target: log_target::HTTP_REQUEST,
             "{}: the tileset's tiles are {name}, but the response is {content_type}",
             resource.url

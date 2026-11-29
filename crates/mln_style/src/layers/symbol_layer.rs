@@ -61,7 +61,7 @@ impl StyleLayerType for Symbol {
                     if let Some(value) = value {
                         font_stack.insert(value);
                     } else {
-                        log::warn!(
+                        tracing::warn!(
                             target: log_target::PARSE_STYLE,
                             "Layer '{}' has an invalid value for text-font and will not render text. Output \
                              values must be contained as literals within the expression.",

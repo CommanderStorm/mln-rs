@@ -124,9 +124,6 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 # crates/mln_gl's window backend: loads libwayland-egl at run time.
 libloading = { version = "0.8.9" }
-# The library's log records, which hosts read with their own `log` backend
-# and mln_c forwards to the C API's log callback.
-log = { version = "0.4.35" }
 memmap2 = { version = "0.9.12" }
 # Polygon triangulation (mln_engine's fills and fill extrusions): earcut, the
 # triangulation GL JS uses.
@@ -221,6 +218,20 @@ tempfile = "3.27.0"
 slotmap = { version = "1.1.1" }
 # Derives the libraries' `Display` and `std::error::Error` impls.
 thiserror = "2.0.21"
+# The library's log events; mln_c forwards them to the C API's log callback.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# mln_c and the web example: wgpu's and naga's `log` records as events.
+tracing-log = { version = "0.2.0", default-features = false, features = [
+  "log-tracer",
+  "std",
+] }
+# The examples' and tools' stderr subscriber, and the tests' log catchers.
+tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+  "fmt",
+  "registry",
+  "std",
+  "tracing-log",
+] }
 # tools/wasm-size: the browser build's size as a server sends it.
 brotli = { version = "9.1.3" }
 # tools/wasm-size: the browser build's function sizes and names.

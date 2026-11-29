@@ -25,7 +25,7 @@ bench = []
 ash.workspace = true
 bytemuck.workspace = true
 gpu-allocator.workspace = true
-log.workspace = true
+tracing.workspace = true
 mln_gfx.workspace = true
 mln_glsl.workspace = true
 naga = { workspace = true, features = ["spv-out"] }
@@ -47,6 +47,7 @@ mln_builtins = { package = "mln-rs-builtins", path = "../mln_builtins", features
   "gpu-conformance",
 ] }
 mln_engine = { package = "mln-rs-engine", path = "../mln_engine" }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

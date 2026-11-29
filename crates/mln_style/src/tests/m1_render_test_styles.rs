@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tracing::Level;
+
 use super::util::FixtureLog;
 use crate::color::Color;
 use crate::expression::Functions;
@@ -222,11 +224,7 @@ fn background_opacity_overlay() {
     assert_eq!(1, style.sources().len());
     assert_eq!(
         0,
-        log.count(
-            log::Level::Warn,
-            crate::log_target::PARSE_STYLE,
-            "Unsupported layer type! Null factory for type: raster"
-        )
+        log.count(Level::WARN, crate::log_target::PARSE_STYLE, "Unsupported layer type! Null factory for type: raster")
     );
     let evaluated = evaluate_static(&style, "background_overlay");
     assert_background(&evaluated, Color::parse("green").unwrap(), 0.5);

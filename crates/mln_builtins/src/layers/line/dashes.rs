@@ -357,7 +357,7 @@ impl DashAtlas {
         let y_offset = self.next_row;
         let end = y_offset + rows;
         if end > MAX_DASH_ATLAS_HEIGHT {
-            log::warn!(target: log_target::RENDER, "line-dasharray: too many dash patterns in one tile");
+            tracing::warn!(target: log_target::RENDER, "line-dasharray: too many dash patterns in one tile");
             return SOLID_DASH;
         }
         if end > self.image.size.height {

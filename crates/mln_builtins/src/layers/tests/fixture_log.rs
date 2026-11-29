@@ -1,64 +1,62 @@
-//! `test/src/mln/test/fixture_log_observer.hpp`'s `FixtureLog`, over the
-//! `log` crate and for the calling thread.
+//! `test/src/mln/test/fixture_log_observer.hpp`'s `FixtureLog`, over
+//! `tracing` and for the calling thread.
 
-use std::cell::RefCell;
-use std::sync::{Arc, Once};
+use std::fmt;
+use std::sync::Arc;
 
 use parking_lot::Mutex;
+use tracing::Level;
+use tracing::subscriber::DefaultGuard;
+use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::{Layer, Registry};
 
 /// A caught record: its level, target and message, and whether a `count`
 /// matched it.
-type Records = Arc<Mutex<Vec<((log::Level, String, String), bool)>>>;
+type Records = Arc<Mutex<Vec<((Level, String, String), bool)>>>;
 
-thread_local! {
-    /// The records of the thread's live `FixtureLog`, if any.
-    static CAUGHT: RefCell<Option<Records>> = const { RefCell::new(None) };
+/// Keeps the `message` field of an event.
+#[derive(Default)]
+struct Message(String);
+
+impl tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
 }
 
-/// The test binary's `log` logger. It hands each of the library's records to
-/// the `FixtureLog` of the thread that logged it, so tests that run on
-/// threads of one process don't see each other's.
-struct Catcher;
+/// Collects the library's events.
+struct Catcher(Records);
 
-impl log::Log for Catcher {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.target().starts_with("mln_")
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if !self.enabled(record.metadata()) {
+impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Catcher {
+    fn on_event(&self, event: &tracing::Event<'_>, _cx: Context<'_, S>) {
+        let metadata = event.metadata();
+        if !metadata.target().starts_with("mln_") || *metadata.level() > Level::INFO {
             return;
         }
-        CAUGHT.with_borrow(|caught| {
-            if let Some(records) = caught {
-                let message = (record.level(), record.target().to_owned(), record.args().to_string());
-                records.lock().push((message, false));
-            }
-        });
+        let mut message = Message::default();
+        event.record(&mut message);
+        self.0.lock().push(((*metadata.level(), metadata.target().to_owned(), message.0), false));
     }
-
-    fn flush(&self) {}
 }
 
 /// Captures the calling thread's log records while it lives.
 pub(crate) struct FixtureLog {
     records: Records,
+    _guard: DefaultGuard,
 }
 
 impl FixtureLog {
     pub(crate) fn new() -> Self {
-        static INSTALL: Once = Once::new();
-        INSTALL.call_once(|| {
-            log::set_logger(&Catcher).expect("the test binary has no other logger");
-            log::set_max_level(log::LevelFilter::Info);
-        });
         let records = Records::default();
-        CAUGHT.set(Some(Arc::clone(&records)));
-        FixtureLog { records }
+        let guard = tracing::subscriber::set_default(Registry::default().with(Catcher(Arc::clone(&records))));
+        FixtureLog { records, _guard: guard }
     }
 
     /// Counts the matching records, and marks them checked.
-    pub(crate) fn count(&self, level: log::Level, target: &str, msg: &str) -> usize {
+    pub(crate) fn count(&self, level: Level, target: &str, msg: &str) -> usize {
         let mut count = 0;
         for ((l, t, m), checked) in self.records.lock().iter_mut() {
             if *l == level && t == target && m == msg {
@@ -71,11 +69,5 @@ impl FixtureLog {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.records.lock().is_empty()
-    }
-}
-
-impl Drop for FixtureLog {
-    fn drop(&mut self) {
-        CAUGHT.set(None);
     }
 }

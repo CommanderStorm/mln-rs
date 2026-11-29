@@ -626,7 +626,7 @@ impl RenderSource for RenderImageSource {
     }
 
     fn dump_debug_logs(&self) {
-        log::info!(
+        tracing::info!(
             target: log_target::GENERAL,
             "Image source {}: loaded {}",
             self.base.style_source.id(),

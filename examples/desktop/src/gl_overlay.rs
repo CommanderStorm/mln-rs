@@ -38,7 +38,7 @@ pub(crate) fn gl_overlay(paint: Rc<RefCell<Paint>>) -> Overlay {
                 Ok(made) => painter = Some(Painter(made)),
                 Err(e) => {
                     failed = true;
-                    log::error!("Can't draw the controls with OpenGL ES: {e}");
+                    tracing::error!("Can't draw the controls with OpenGL ES: {e}");
                 }
             }
         }

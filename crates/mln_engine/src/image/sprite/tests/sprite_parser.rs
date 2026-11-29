@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::image::{ImageContent, TextFit};
+use tracing::Level;
 
 use super::{FixtureLog, read_file};
 use crate::image::decode_image;
@@ -23,11 +24,11 @@ fn create(
 }
 
 fn sprite_error(log: &FixtureLog, msg: &str) -> usize {
-    log.count(log::Level::Error, crate::log_target::SPRITE, msg)
+    log.count(Level::ERROR, crate::log_target::SPRITE, msg)
 }
 
 fn sprite_warning(log: &FixtureLog, msg: &str) -> usize {
-    log.count(log::Level::Warn, crate::log_target::SPRITE, msg)
+    log.count(Level::WARN, crate::log_target::SPRITE, msg)
 }
 
 // gtest: Sprite.SpriteImageCreationInvalid

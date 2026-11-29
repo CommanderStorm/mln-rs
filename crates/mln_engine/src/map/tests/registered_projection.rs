@@ -70,7 +70,7 @@ fn an_unregistered_projection_draws_mercator_with_a_warning() {
     assert_eq!(
         1,
         log.count(
-            log::Level::Warn,
+            tracing::Level::WARN,
             "mln_engine::general",
             "The style's projection \"test:unknown\" isn't registered: the map draws in Mercator"
         )

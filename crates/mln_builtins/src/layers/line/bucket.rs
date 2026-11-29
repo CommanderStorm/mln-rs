@@ -246,7 +246,7 @@ impl LineBucket {
             // `MultiPoint`. The layer and source aren't known here.
             static WARNED_INVALID_GEOMETRY: Once = Once::new();
             WARNED_INVALID_GEOMETRY
-                .call_once(|| log::warn!(target: log_target::GENERAL, "Invalid geometry in line layer"));
+                .call_once(|| tracing::warn!(target: log_target::GENERAL, "Invalid geometry in line layer"));
             return;
         }
         let granularity = self.subdivision_granularity.line.granularity_for_zoom_level(canonical.z);

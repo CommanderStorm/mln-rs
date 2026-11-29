@@ -177,7 +177,7 @@ impl TaggedString {
     /// warning and drops any more.
     pub fn add_image_section(&mut self, image_id: &str, vertical_align: VerticalAlign) {
         let Some(next) = self.next_image_char() else {
-            log::warn!(target: log_target::STYLE, "Exceeded maximum number of images in a label.");
+            tracing::warn!(target: log_target::STYLE, "Exceeded maximum number of images in a label.");
             return;
         };
         self.styled_text.text.push(next);

@@ -140,7 +140,7 @@ impl Device {
                         dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
                     }
                 } else {
-                    log::error!(target: log_target::RENDER, "D3D12's debug layer isn't installed");
+                    tracing::error!(target: log_target::RENDER, "D3D12's debug layer isn't installed");
                     validation = Validation::Off;
                 }
             }
@@ -237,7 +237,7 @@ impl Device {
         let name_len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
         let name = String::from_utf16_lossy(&desc.Description[..name_len]);
         let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
-        log::info!(target: log_target::RENDER, "graphics device uses D3D12 adapter {name}");
+        tracing::info!(target: log_target::RENDER, "graphics device uses D3D12 adapter {name}");
         let root_signature = root_signature::create(&device).map_err(|error| Error::failed(error.to_string()))?;
         Ok(Device {
             shared: Arc::new(Shared {
@@ -373,12 +373,13 @@ fn log_messages(device: &ID3D12Device, abort: bool) {
         // SAFETY: the debug layer passes a string, valid during the call.
         let text = unsafe { description.to_string() }.unwrap_or_default();
         let error = matches!(severity, D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR);
-        let level = match severity {
-            D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR => log::Level::Error,
-            D3D12_MESSAGE_SEVERITY_WARNING => log::Level::Warn,
-            _ => log::Level::Info,
-        };
-        log::log!(target: log_target::RENDER, level, "D3D12: {text}");
+        match severity {
+            D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR => {
+                tracing::error!(target: log_target::RENDER, "D3D12: {text}");
+            }
+            D3D12_MESSAGE_SEVERITY_WARNING => tracing::warn!(target: log_target::RENDER, "D3D12: {text}"),
+            _ => tracing::info!(target: log_target::RENDER, "D3D12: {text}"),
+        }
         if error && !abort.is_null() {
             std::process::abort();
         }

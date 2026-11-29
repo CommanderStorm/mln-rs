@@ -123,7 +123,7 @@ impl ImageStore {
     }
 
     pub(crate) fn dump_debug_logs(&self) {
-        log::info!(target: log_target::GENERAL, "ImageManager::loaded: {}", if self.is_loaded() { "1" } else { "0" });
+        tracing::info!(target: log_target::GENERAL, "ImageManager::loaded: {}", if self.is_loaded() { "1" } else { "0" });
     }
 
     #[must_use]

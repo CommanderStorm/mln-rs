@@ -637,7 +637,7 @@ impl SessionShared {
             } else {
                 "only a detach frees OpenGL and WebGPU objects"
             };
-            log::warn!(
+            tracing::warn!(
                 target: log_target::RENDER,
                 "An abandoned render session keeps {kept} graphics objects until the process exits: {reason}"
             );

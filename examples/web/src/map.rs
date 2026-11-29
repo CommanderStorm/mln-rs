@@ -666,7 +666,7 @@ fn sent<T>(result: Result<T, Error>) -> Option<T> {
 }
 
 fn log_refused(error: &Error) {
-    log::error!("the map refused a command: {error}");
+    tracing::error!("the map refused a command: {error}");
 }
 
 /// An error named `name`, which web/map-worker.ts tells apart from the

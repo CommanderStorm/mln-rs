@@ -521,7 +521,7 @@ impl GeometryContents {
         }
         // No source layers, specified, nothing to do
         let Some(source_layers) = &options.source_layers else {
-            log::warn!(target: log_target::GENERAL, "At least one sourceLayer required");
+            tracing::warn!(target: log_target::GENERAL, "At least one sourceLayer required");
             return Ok(());
         };
         for source_layer in source_layers {

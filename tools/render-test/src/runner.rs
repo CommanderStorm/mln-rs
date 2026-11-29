@@ -20,7 +20,6 @@ use mln_style::size::Size;
 
 use crate::file_source::ProxyFileSource;
 use crate::filesystem;
-use crate::log::{self, Event};
 use crate::manifest_parser::Manifest;
 use crate::metadata::{
     GfxProbe, MapMode, MemoryProbe, NetworkProbe, RenderedQueryOptions, ScreenBox, TestMetadata, check_value,
@@ -316,7 +315,7 @@ impl<'a> TestContext<'a> {
 
     /// Errors the test with `message`: logs it and records it.
     pub(crate) fn fail(&mut self, message: String) -> bool {
-        log::warning(Event::General, &format!("{}: {message}", self.metadata.id));
+        tracing::warn!("{}: {message}", self.metadata.id);
         self.metadata.error_message = message;
         self.metadata.render_errored += 1;
         false
@@ -401,7 +400,7 @@ impl TestRunner {
         let path = self.test_output_path(metadata, file);
         let result = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, data));
         if let Err(e) = result {
-            log::error(Event::General, &format!("Failed to write file {}: {e}", path.display()));
+            tracing::error!("Failed to write file {}: {e}", path.display());
         }
     }
 
@@ -540,16 +539,13 @@ impl TestRunner {
                         Some(&mut diff_image.data),
                     ) as f64
                 } else {
-                    log::warning(
-                        Event::General,
-                        &format!(
-                            "{}: expected image {entry} is {}x{}, the actual image {}x{}",
-                            metadata.id,
-                            expected_image.size.width,
-                            expected_image.size.height,
-                            actual_image.size.width,
-                            actual_image.size.height
-                        ),
+                    tracing::warn!(
+                        "{}: expected image {entry} is {}x{}, the actual image {}x{}",
+                        metadata.id,
+                        expected_image.size.width,
+                        expected_image.size.height,
+                        actual_image.size.width,
+                        actual_image.size.height
                     );
                     expected_image.size.area() as f64
                 };

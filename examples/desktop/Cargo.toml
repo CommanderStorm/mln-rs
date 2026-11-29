@@ -25,7 +25,8 @@ egui.workspace = true
 egui-wgpu.workspace = true
 egui_extras.workspace = true
 egui-winit.workspace = true
-log.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 # The benchmark mode's fixtures and camera paths, the benchmarks' (benchmark.rs).
 mln_bench_workload.workspace = true
 # Only for its feature: the sessions shape the style's font faces, and the

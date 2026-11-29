@@ -19,7 +19,7 @@ pub mod layers;
 pub mod shaders;
 pub mod sources;
 
-/// The `log` targets of the layer types' records, which name the event
+/// The `tracing` targets of the layer types' events, which name the event
 /// that `mln_c` reports them under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_builtins::general";

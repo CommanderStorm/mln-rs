@@ -76,7 +76,7 @@ httpdate.workspace = true
 harfrust.workspace = true
 i_overlay.workspace = true
 image-webp.workspace = true
-log = { workspace = true, features = ["kv"] }
+tracing.workspace = true
 mln_gfx.workspace = true
 mln_style.workspace = true
 mln_wire = { workspace = true, features = ["geo-types", "glam", "parking_lot"] }
@@ -168,6 +168,7 @@ glam = { workspace = true, features = ["approx-05"] }
 httpmock.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 
 # A layer type that another crate declares on the public layer contract.
 [[test]]

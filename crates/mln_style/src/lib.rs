@@ -110,8 +110,8 @@ pub use style::edit::{Edit, SourceUpdate};
 pub use style::parse::{Parser, parse_fallback_font_faces};
 pub use style::{Style, StyleCamera, StyleLoadError, diff};
 
-/// The `log` targets of this crate's records. Each names the event that
-/// `mln_c` reports the record under (`mln_c::logging`).
+/// The `tracing` targets of this crate's events. Each names the event that
+/// `mln_c` reports it under (`mln_c::logging`).
 /// What the expansions of [`properties!`] and [`layer_properties!`] name,
 /// so that a crate that invokes them needn't depend on it.
 #[doc(hidden)]

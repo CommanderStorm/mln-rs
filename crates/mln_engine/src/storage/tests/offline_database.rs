@@ -12,6 +12,7 @@ use geo_types::{Geometry, Point};
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::tileset::Scheme;
 use rusqlite::{Connection, OpenFlags, ffi};
+use tracing::Level;
 
 use super::{
     FixtureLog, Message, TempPath, copy_file, cpp_path, delete_file, error, file_size, random_string, temp_path,
@@ -108,7 +109,7 @@ fn removing() -> Message {
     warning(-1, "Removing existing incompatible offline database")
 }
 
-fn message(level: log::Level, code: i64, msg: &str) -> Message {
+fn message(level: Level, code: i64, msg: &str) -> Message {
     Message { level, target: crate::log_target::DATABASE, code, msg: msg.to_owned() }
 }
 
@@ -959,7 +960,7 @@ fn put_fails_when_eviction_insuffices() {
 
     assert!(!db.put(&style("http://example.com/big"), &big).0);
 
-    assert_eq!(1, log.count(&message(log::Level::Info, -1, "Unable to make space for entry"), false));
+    assert_eq!(1, log.count(&message(Level::INFO, -1, "Unable to make space for entry"), false));
     check_log_empty(&log);
 
     assert!(db.get(&style("http://example.com/big")).is_none());
@@ -1665,7 +1666,7 @@ fn merge_database_with_invalid_path() {
     let result = db.merge_database(&filename_sideload);
     assert!(result.is_err());
 
-    assert_eq!(1, log.count(&message(log::Level::Error, -1, "Merge database has incorrect user_version"), false));
+    assert_eq!(1, log.count(&message(Level::ERROR, -1, "Merge database has incorrect user_version"), false));
     check_log_empty(&log);
 }
 
@@ -1786,7 +1787,7 @@ fn update_database_read_only_mode() {
     assert_eq!(
         1,
         log.count(
-            &message(log::Level::Error, -1, "Can't clear ambient cache: Cannot modify database in read-only mode"),
+            &message(Level::ERROR, -1, "Can't clear ambient cache: Cannot modify database in read-only mode"),
             false
         )
     );

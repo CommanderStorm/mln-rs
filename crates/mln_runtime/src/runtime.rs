@@ -349,7 +349,7 @@ fn run(core: &mut Option<RuntimeCore>, task: impl FnOnce(&mut RuntimeCore, &mut 
 fn fail(core: &mut Option<RuntimeCore>, message: &str) {
     let Some(state) = core.take() else { return };
     let error = Error::failed(format!("the runtime stopped after a panic in the library: {message}"));
-    log::error!(target: log_target::CRASH, "{}", error.message);
+    tracing::error!(target: log_target::CRASH, "{}", error.message);
     let _ = state.failure.set(error);
     // The panic may have left the state half-changed, so its drop may panic
     // too.

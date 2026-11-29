@@ -2,11 +2,15 @@
 
 mod sprite_parser;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
+use tracing::field::{Field, Visit};
+use tracing::subscriber::DefaultGuard;
+use tracing::{Event, Level, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::{Context, SubscriberExt as _};
 
 /// A path of the C++ repository, in the copy of its files these tests read
 /// (testdata/).
@@ -19,56 +23,48 @@ pub(crate) fn read_file(relative: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-type Records = Arc<Mutex<Vec<((log::Level, String, String), bool)>>>;
+type Records = Arc<Mutex<Vec<((Level, String, String), bool)>>>;
 
-thread_local! {
-    /// The records of the thread's live `FixtureLog`, if any.
-    static CAUGHT: RefCell<Option<Records>> = const { RefCell::new(None) };
+/// Keeps an event's `message` field.
+struct Message(String);
+
+impl Visit for Message {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
 }
 
-/// The test binary's `log` logger. It hands each of the library's records to
-/// the `FixtureLog` of the thread that logged it, so tests that run on
-/// threads of one process don't see each other's.
-struct Catcher;
+/// Keeps the library's records of Info and above.
+struct Catcher(Records);
 
-impl log::Log for Catcher {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.target().starts_with("mln_")
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if !self.enabled(record.metadata()) {
+impl<S: Subscriber> Layer<S> for Catcher {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        let meta = event.metadata();
+        if !meta.target().starts_with("mln_") || *meta.level() > Level::INFO {
             return;
         }
-        CAUGHT.with_borrow(|caught| {
-            if let Some(records) = caught {
-                let message = (record.level(), record.target().to_owned(), record.args().to_string());
-                records.lock().push((message, false));
-            }
-        });
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        self.0.lock().push(((*meta.level(), meta.target().to_owned(), message.0), false));
     }
-
-    fn flush(&self) {}
 }
 
 /// Captures the log records of the calling thread while it lives.
 pub(crate) struct FixtureLog {
     messages: Records,
+    _guard: DefaultGuard,
 }
 
 impl FixtureLog {
     pub(crate) fn new() -> Self {
-        static INSTALL: Once = Once::new();
-        INSTALL.call_once(|| {
-            log::set_logger(&Catcher).expect("the test binary has no other logger");
-            log::set_max_level(log::LevelFilter::Info);
-        });
         let messages = Records::default();
-        CAUGHT.set(Some(Arc::clone(&messages)));
-        FixtureLog { messages }
+        let subscriber = tracing_subscriber::registry().with(Catcher(Arc::clone(&messages)));
+        FixtureLog { messages, _guard: tracing::subscriber::set_default(subscriber) }
     }
 
-    pub(crate) fn count(&self, level: log::Level, target: &str, msg: &str) -> usize {
+    pub(crate) fn count(&self, level: Level, target: &str, msg: &str) -> usize {
         let mut count = 0;
         for (m, checked) in self.messages.lock().iter_mut() {
             if !*checked && m.0 == level && m.1 == target && m.2 == msg {
@@ -81,11 +77,5 @@ impl FixtureLog {
 
     pub(crate) fn unchecked_count(&self) -> usize {
         self.messages.lock().iter().filter(|(_, checked)| !checked).count()
-    }
-}
-
-impl Drop for FixtureLog {
-    fn drop(&mut self) {
-        CAUGHT.set(None);
     }
 }

@@ -158,16 +158,15 @@ unsafe extern "system" fn debug_utils_callback(
         let _ = writeln!(std::io::stderr(), "Vulkan validation error: {message}\n{backtrace}");
         std::process::abort();
     }
-    let level = if is_error {
-        log::Level::Error
+    if is_error {
+        tracing::error!(target: log_target::RENDER, "{message}");
     } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::WARNING) {
-        log::Level::Warn
+        tracing::warn!(target: log_target::RENDER, "{message}");
     } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::INFO) {
-        log::Level::Info
+        tracing::info!(target: log_target::RENDER, "{message}");
     } else {
-        log::Level::Debug
-    };
-    log::log!(target: log_target::RENDER, level, "{message}");
+        tracing::debug!(target: log_target::RENDER, "{message}");
+    }
     vk::FALSE
 }
 
@@ -286,7 +285,7 @@ impl LibraryInstance {
                     return Err(Error::unsupported("Vulkan layers not found"));
                 }
                 if validation_required {
-                    log::error!(target: log_target::RENDER, "Vulkan layers not found");
+                    tracing::error!(target: log_target::RENDER, "Vulkan layers not found");
                 }
                 validation = Validation::Off;
             }
@@ -339,9 +338,10 @@ impl LibraryInstance {
                 .user_data(abort as *mut c_void);
             // SAFETY: the callback is a function for the life of the
             // program, and reads its user data only as a flag.
-            match unsafe { loader.create_debug_utils_messenger(&create_info, None) } {
-                Ok(handle) => messenger = Some(handle),
-                Err(_) => log::error!(target: log_target::RENDER, "Failed to register Vulkan debug utils callback"),
+            if let Ok(handle) = unsafe { loader.create_debug_utils_messenger(&create_info, None) } {
+                messenger = Some(handle);
+            } else {
+                tracing::error!(target: log_target::RENDER, "Failed to register Vulkan debug utils callback");
             }
         }
         Ok(LibraryInstance { entry, instance, extensions, api_version, messenger })
@@ -608,7 +608,7 @@ impl Device {
             (device.get_device_queue(queue_family_index, 0), instance.get_physical_device_properties(physical_device))
         };
         let name = properties.device_name_as_c_str().map(CStr::to_string_lossy).unwrap_or_default();
-        log::info!(target: log_target::RENDER, "graphics device uses Vulkan physical device {name}");
+        tracing::info!(target: log_target::RENDER, "graphics device uses Vulkan physical device {name}");
         let get_instance_proc_addr = entry.static_fn().get_instance_proc_addr;
         let get_device_proc_addr = instance.fp_v1_0().get_device_proc_addr;
         Ok(Device {
@@ -769,13 +769,13 @@ impl Device {
             if supported.wide_lines == vk::TRUE {
                 enabled.wide_lines = vk::TRUE;
             } else {
-                log::error!(target: log_target::RENDER, "Feature not available: wideLines");
+                tracing::error!(target: log_target::RENDER, "Feature not available: wideLines");
             }
         }
         if supported.sampler_anisotropy == vk::TRUE {
             enabled.sampler_anisotropy = vk::TRUE;
         } else {
-            log::error!(target: log_target::RENDER, "Feature not available: samplerAnisotropy");
+            tracing::error!(target: log_target::RENDER, "Feature not available: samplerAnisotropy");
         }
 
         let queue_priority = [1.0f32];
@@ -1104,7 +1104,7 @@ impl Device {
             })
         };
         if !waited {
-            log::error!(target: log_target::RENDER, "Vulkan device lost during {what}");
+            tracing::error!(target: log_target::RENDER, "Vulkan device lost during {what}");
         }
     }
 

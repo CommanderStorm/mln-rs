@@ -18,7 +18,6 @@ use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 
 use crate::file_source::ProxyFileSource;
 use crate::filesystem;
-use crate::log::{self, Event};
 use crate::metadata::{
     FileSizeProbe, GfxProbe, GfxProbeMemory, MapMode, MemoryProbe, NetworkProbe, TerrainSkirtLength, TestMetadata,
     TestMetrics, TestPaths, TestStatistics,
@@ -326,12 +325,12 @@ pub(crate) fn parse_test_metadata(paths: &TestPaths) -> TestMetadata {
     metadata.document_json = text;
 
     let Some(metadata_value) = metadata.document.get("metadata") else {
-        log::warning(Event::ParseStyle, &format!("Style has no 'metadata': {}", paths.style_path));
+        tracing::warn!(target: "render_test::parse_style", "Style has no 'metadata': {}", paths.style_path);
         return metadata;
     };
 
     let Some(test_value) = metadata_value.get("test").cloned() else {
-        log::warning(Event::ParseStyle, &format!("Style has no 'metadata.test': {}", paths.style_path));
+        tracing::warn!(target: "render_test::parse_style", "Style has no 'metadata.test': {}", paths.style_path);
         return metadata;
     };
 
@@ -376,7 +375,7 @@ fn parse_test_value(test_value: &serde_json::Value, metadata: &mut TestMetadata)
 
     if let Some(width) = field(test_value, "width", to_u32)? {
         if metadata.map_mode == MapMode::Tile {
-            log::warning(Event::ParseStyle, "The 'width' metadata field is ignored in tile map mode");
+            tracing::warn!(target: "render_test::parse_style", "The 'width' metadata field is ignored in tile map mode");
         } else {
             metadata.size.width = width;
         }
@@ -384,7 +383,7 @@ fn parse_test_value(test_value: &serde_json::Value, metadata: &mut TestMetadata)
 
     if let Some(height) = field(test_value, "height", to_u32)? {
         if metadata.map_mode == MapMode::Tile {
-            log::warning(Event::ParseStyle, "The 'height' metadata field is ignored in tile map mode");
+            tracing::warn!(target: "render_test::parse_style", "The 'height' metadata field is ignored in tile map mode");
         } else {
             metadata.size.height = height;
         }

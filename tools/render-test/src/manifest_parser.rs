@@ -3,7 +3,6 @@ use std::collections::BTreeSet;
 use regex::Regex;
 
 use crate::filesystem;
-use crate::log::{self, Event};
 use crate::metadata::TestPaths;
 use crate::parser::read_json;
 
@@ -101,7 +100,7 @@ fn valid_path(manifest_path: &str, path: &str) -> String {
     if filesystem::exists(&result) {
         return filesystem::lexically_normal(&result);
     }
-    log::warning(Event::General, &format!("Invalid path is provided inside the manifest file: {path}"));
+    tracing::warn!("Invalid path is provided inside the manifest file: {path}");
     String::new()
 }
 
@@ -114,12 +113,12 @@ impl ManifestParser {
         manifest.manifest_path = filesystem::remove_filename(manifest_path);
 
         let Ok(document) = read_json(file_path) else {
-            log::error(Event::General, &format!("Provided manifest file: {file_path} is not a valid json"));
+            tracing::error!("Provided manifest file: {file_path} is not a valid json");
             return None;
         };
 
         let invalid = |what: &str| {
-            log::warning(Event::General, &format!("Invalid {what} is provided inside the manifest file: {file_path}"));
+            tracing::warn!("Invalid {what} is provided inside the manifest file: {file_path}");
         };
 
         if let Some(result_path_value) = document.get("result_path") {
@@ -177,10 +176,7 @@ impl ManifestParser {
         let mut expectation_paths: Vec<String> = Vec::new();
         if let Some(expectation_path_value) = document.get("expectation_paths") {
             let Some(values) = expectation_path_value.as_array() else {
-                log::warning(
-                    Event::General,
-                    &format!("Provided expectation_paths inside the manifest file: {file_path} is not a valid array"),
-                );
+                tracing::warn!("Provided expectation_paths inside the manifest file: {file_path} is not a valid array");
                 return None;
             };
             for value in values {
@@ -197,10 +193,7 @@ impl ManifestParser {
         let mut ignore_paths: Vec<String> = Vec::new();
         if let Some(ignore_path_value) = document.get("ignore_paths") {
             let Some(values) = ignore_path_value.as_array() else {
-                log::warning(
-                    Event::General,
-                    &format!("Provided ignore_paths inside the manifest file: {file_path} is not a valid array"),
-                );
+                tracing::warn!("Provided ignore_paths inside the manifest file: {file_path} is not a valid array");
                 return None;
             };
             for value in values {
@@ -218,10 +211,7 @@ impl ManifestParser {
 
         if let Some(probes_value) = document.get("probes") {
             let Some(values) = probes_value.as_array() else {
-                log::warning(
-                    Event::General,
-                    &format!("Provided probes inside the manifest file: {file_path} is not a valid array"),
-                );
+                tracing::warn!("Provided probes inside the manifest file: {file_path} is not a valid array");
                 return None;
             };
             for value in values {
@@ -258,7 +248,7 @@ impl ManifestParser {
 
         // Without a base_test_path, there are no tests to list.
         if manifest.test_root_path.is_empty() {
-            log::error(Event::General, &format!("No base_test_path is provided inside the manifest file: {file_path}"));
+            tracing::error!("No base_test_path is provided inside the manifest file: {file_path}");
             return None;
         }
 
@@ -269,7 +259,7 @@ impl ManifestParser {
             match Regex::new(&test_filter) {
                 Ok(regex) => Some(regex),
                 Err(e) => {
-                    log::error(Event::General, &format!("Invalid test filter '{test_filter}': {e}"));
+                    tracing::error!("Invalid test filter '{test_filter}': {e}");
                     return None;
                 }
             }
@@ -279,7 +269,7 @@ impl ManifestParser {
         let entries = match filesystem::recursive_directory_entries(&path) {
             Ok(entries) => entries,
             Err(e) => {
-                log::error(Event::General, &format!("Cannot list {path}: {e}"));
+                tracing::error!("Cannot list {path}: {e}");
                 return None;
             }
         };

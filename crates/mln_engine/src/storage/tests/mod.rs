@@ -26,6 +26,11 @@ use std::sync::{Arc, Once, mpsc};
 
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
+use tracing::field::{Field, Visit};
+use tracing::subscriber::DefaultGuard;
+use tracing::{Event, Level, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::{Context, SubscriberExt as _};
 
 use crate::exec::queue::{Queue, WeakQueue};
 use crate::storage::Request;
@@ -262,7 +267,7 @@ impl Drop for TempPath {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Message {
-    pub(crate) level: log::Level,
+    pub(crate) level: Level,
     pub(crate) target: &'static str,
     pub(crate) code: i64,
     pub(crate) msg: String,
@@ -271,7 +276,7 @@ pub(crate) struct Message {
 /// A record the test logger caught: its level, target, code and message.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Caught {
-    pub(crate) level: log::Level,
+    pub(crate) level: Level,
     pub(crate) target: String,
     pub(crate) code: i64,
     pub(crate) msg: String,
@@ -283,53 +288,71 @@ type Messages = Arc<Mutex<Vec<(Caught, bool)>>>;
 /// took the record.
 type Watch = Box<dyn Fn(&Caught) -> bool + Send>;
 
-thread_local! {
-    /// The messages of the thread's live `FixtureLog`, if any.
-    static CAUGHT: RefCell<Option<Messages>> = const { RefCell::new(None) };
-}
-
 static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
 
-/// The test binary's `log` logger. It hands each of the library's records to
-/// the process's [`watch`], and those that it doesn't take to the
-/// `FixtureLog` of the thread that logged them, so tests that run on threads
-/// of one process don't see each other's.
-struct Catcher;
+/// Keeps an event's `message` and `code` fields.
+#[derive(Default)]
+struct Fields {
+    msg: String,
+    code: Option<i64>,
+}
 
-impl log::Log for Catcher {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.target().starts_with("mln_")
+impl Visit for Fields {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.msg = format!("{value:?}");
+        }
     }
 
-    fn log(&self, record: &log::Record<'_>) {
-        if !self.enabled(record.metadata()) {
+    fn record_i64(&mut self, field: &Field, value: i64) {
+        if field.name() == "code" {
+            self.code = Some(value);
+        }
+    }
+
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        if field.name() == "code" {
+            self.code = i64::try_from(value).ok();
+        }
+    }
+}
+
+/// Hands each of the library's records of Info and above to the process's
+/// [`watch`], and those that it doesn't take to its `messages`, if any.
+struct Catcher {
+    messages: Option<Messages>,
+}
+
+impl<S: Subscriber> Layer<S> for Catcher {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+        let meta = event.metadata();
+        if !meta.target().starts_with("mln_") || *meta.level() > Level::INFO {
             return;
         }
-        let code = record.key_values().get(log::kv::Key::from_str("code")).and_then(|code| code.to_i64());
+        let mut fields = Fields::default();
+        event.record(&mut fields);
         let caught = Caught {
-            level: record.level(),
-            target: record.target().to_owned(),
-            code: code.unwrap_or(-1),
-            msg: record.args().to_string(),
+            level: *meta.level(),
+            target: meta.target().to_owned(),
+            code: fields.code.unwrap_or(-1),
+            msg: fields.msg,
         };
         if WATCH.lock().as_ref().is_some_and(|watch| watch(&caught)) {
             return;
         }
-        CAUGHT.with_borrow(|messages| {
-            if let Some(messages) = messages {
-                messages.lock().push((caught, false));
-            }
-        });
+        if let Some(messages) = &self.messages {
+            messages.lock().push((caught, false));
+        }
     }
-
-    fn flush(&self) {}
 }
 
-fn install_logger() {
+/// Installs the global subscriber that serves [`watch`] on threads without a
+/// `FixtureLog`.
+fn install_global() {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
-        log::set_logger(&Catcher).expect("the test binary has no other logger");
-        log::set_max_level(log::LevelFilter::Info);
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(Catcher { messages: None }))
+            .expect("the test binary has no other subscriber");
     });
 }
 
@@ -341,7 +364,7 @@ pub(crate) fn watch(watch: impl Fn(&Caught) -> bool + Send + 'static) -> impl Dr
             WATCH.lock().take();
         }
     }
-    install_logger();
+    install_global();
     *WATCH.lock() = Some(Box::new(watch));
     Unwatch
 }
@@ -349,14 +372,14 @@ pub(crate) fn watch(watch: impl Fn(&Caught) -> bool + Send + 'static) -> impl Dr
 /// Records the calling thread's log messages for a test to check.
 pub(crate) struct FixtureLog {
     messages: Messages,
+    _guard: DefaultGuard,
 }
 
 impl FixtureLog {
     pub(crate) fn new() -> Self {
-        install_logger();
         let messages = Messages::default();
-        CAUGHT.set(Some(Arc::clone(&messages)));
-        FixtureLog { messages }
+        let subscriber = tracing_subscriber::registry().with(Catcher { messages: Some(Arc::clone(&messages)) });
+        FixtureLog { messages, _guard: tracing::subscriber::set_default(subscriber) }
     }
 
     /// `count(message, substring)`: marks the matches checked.
@@ -386,23 +409,12 @@ impl FixtureLog {
     }
 }
 
-impl Drop for FixtureLog {
-    fn drop(&mut self) {
-        CAUGHT.set(None);
-    }
-}
-
 pub(crate) fn error(code: i32, msg: &str) -> Message {
-    Message {
-        level: log::Level::Error,
-        target: crate::log_target::DATABASE,
-        code: i64::from(code),
-        msg: msg.to_owned(),
-    }
+    Message { level: Level::ERROR, target: crate::log_target::DATABASE, code: i64::from(code), msg: msg.to_owned() }
 }
 
 pub(crate) fn warning(code: i64, msg: &str) -> Message {
-    Message { level: log::Level::Warn, target: crate::log_target::DATABASE, code, msg: msg.to_owned() }
+    Message { level: Level::WARN, target: crate::log_target::DATABASE, code, msg: msg.to_owned() }
 }
 
 /// A Mersenne Twister (`std::mt19937`, default seed 5489), so `random_string`

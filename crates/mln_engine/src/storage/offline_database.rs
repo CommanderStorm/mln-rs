@@ -275,7 +275,7 @@ impl OfflineDatabase {
 
     #[cfg(test)]
     pub(crate) fn change_path(&mut self, path: &str) {
-        log::info!(target: log_target::DATABASE, "Changing the database path.");
+        tracing::info!(target: log_target::DATABASE, "Changing the database path.");
         self.cleanup();
         self.path = path.to_owned();
         if let Err(e) = self.initialize() {
@@ -389,9 +389,9 @@ impl OfflineDatabase {
                     // The database was corruped, moved away, or deleted.
                     // We're going to start fresh with a clean slate for the
                     // next operation.
-                    log::error!(
+                    tracing::error!(
                         target: log_target::DATABASE,
-                        code = i64::from(primary_code);
+                        code = i64::from(primary_code),
                         "Can't {action}: {message}"
                     );
                     if let Err(io_ex) = self.remove_existing() {
@@ -400,22 +400,22 @@ impl OfflineDatabase {
                 } else {
                     // We treat the error as temporary, and pretend we have an
                     // inaccessible DB.
-                    log::warn!(
+                    tracing::warn!(
                         target: log_target::DATABASE,
-                        code = i64::from(primary_code);
+                        code = i64::from(primary_code),
                         "Can't {action}: {message}"
                     );
                 }
             }
             DatabaseError::Io { code, message } => {
                 // We failed to delete the database file.
-                log::error!(target: log_target::DATABASE, code = i64::from(*code); "Can't {action}: {message}");
+                tracing::error!(target: log_target::DATABASE, code = i64::from(*code), "Can't {action}: {message}");
             }
             DatabaseError::Failed(message) => {
-                log::error!(target: log_target::DATABASE, "Can't {action}: {message}");
+                tracing::error!(target: log_target::DATABASE, "Can't {action}: {message}");
             }
             DatabaseError::InvalidArgument(_) => {
-                log::error!(target: log_target::DATABASE, "Can't {action}");
+                tracing::error!(target: log_target::DATABASE, "Can't {action}");
             }
             // `RegionNotFound` is the caller's to report.
             DatabaseError::RegionNotFound(_) => {}
@@ -423,7 +423,7 @@ impl OfflineDatabase {
     }
 
     fn remove_existing(&mut self) -> DbResult<()> {
-        log::warn!(target: log_target::DATABASE, "Removing existing incompatible offline database");
+        tracing::warn!(target: log_target::DATABASE, "Removing existing incompatible offline database");
 
         self.discard_pending_accessed();
         let filename = match &self.db {
@@ -680,7 +680,7 @@ impl OfflineDatabase {
         let stats = if evict {
             let stats = DatabaseSizeChangeStats::new(self)?;
             if !self.evict(size, &stats, true)? {
-                log::info!(target: log_target::DATABASE, "Unable to make space for entry");
+                tracing::info!(target: log_target::DATABASE, "Unable to make space for entry");
                 return Ok((false, 0));
             }
             Some(stats)
@@ -838,7 +838,7 @@ impl OfflineDatabase {
             let definition = match decode_offline_region_definition(&definition) {
                 Ok(definition) => definition,
                 Err(e) if skip_malformed => {
-                    log::error!(target: log_target::GENERAL, "{}", e.message);
+                    tracing::error!(target: log_target::GENERAL, "{}", e.message);
                     continue;
                 }
                 Err(e) => return Err(e.into()),
@@ -916,9 +916,9 @@ impl OfflineDatabase {
         match self.execute("ATTACH DATABASE ?1 AS side", params![side_database_path]) {
             Ok(_) => {}
             Err(e @ DatabaseError::Sqlite { code, .. }) => {
-                log::error!(
+                tracing::error!(
                     target: log_target::DATABASE,
-                    code = i64::from(code & 0xff);
+                    code = i64::from(code & 0xff),
                     "Can't attach database ({side_database_path}) for merge: {e}"
                 );
                 return Err(e);
@@ -950,7 +950,7 @@ impl OfflineDatabase {
         match result {
             Err(e) => {
                 exec(self.db()?, "DETACH DATABASE side")?;
-                log::error!(target: log_target::DATABASE, "{e}");
+                tracing::error!(target: log_target::DATABASE, "{e}");
                 Err(e)
             }
             result => result,

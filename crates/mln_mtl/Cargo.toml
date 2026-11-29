@@ -24,7 +24,7 @@ bench = ["objc2-metal/MTLCounters"]
 [target.'cfg(target_vendor = "apple")'.dependencies]
 block2.workspace = true
 bytemuck.workspace = true
-log.workspace = true
+tracing.workspace = true
 mln_gfx = { workspace = true, features = ["msl"] }
 objc2.workspace = true
 objc2-core-foundation = { workspace = true, features = [
@@ -51,6 +51,7 @@ mln_builtins = { package = "mln-rs-builtins", path = "../mln_builtins", features
   "gpu-conformance",
 ] }
 mln_engine = { package = "mln-rs-engine", path = "../mln_engine" }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

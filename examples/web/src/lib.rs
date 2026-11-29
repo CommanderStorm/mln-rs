@@ -36,6 +36,10 @@ use std::sync::Arc;
 
 pub use map::{WebMap, set_preloads};
 use mln_runtime::registry::{Registry, RegistryBuilder, register_builtins};
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record as SpanRecord};
+use tracing::{Event, Level, Metadata, Subscriber};
+use tracing_log::NormalizeEvent as _;
 use wasm_bindgen::prelude::*;
 
 /// Runs when an instance starts, in each Web Worker, before any map
@@ -44,8 +48,8 @@ use wasm_bindgen::prelude::*;
 fn start() {
     // The Web Worker's script reads a panic's message from `mlnPanic`.
     mln_runtime::web::set_panic_hook();
-    if log::set_logger(&ConsoleLog).is_ok() {
-        log::set_max_level(log::LevelFilter::Info);
+    if tracing::subscriber::set_global_default(ConsoleLog).is_ok() {
+        let _ = tracing_log::LogTracer::init_with_filter(tracing_log::log::LevelFilter::Info);
     }
 }
 
@@ -76,24 +80,51 @@ pub fn panic_for_check(message: &str) {
     panic!("{message}");
 }
 
-/// The `log` records of the library and wgpu go to the console.
+/// The library's events, and wgpu's `log` records, go to the console. A
+/// hand-written subscriber keeps tracing-subscriber out of the Wasm.
 struct ConsoleLog;
 
-impl log::Log for ConsoleLog {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::Level::Info
+impl Subscriber for ConsoleLog {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        *metadata.level() <= Level::INFO
     }
 
-    fn log(&self, record: &log::Record<'_>) {
-        let line = JsValue::from_str(&format!("[{}] {}", record.target(), record.args()));
-        match record.level() {
-            log::Level::Error => web_sys::console::error_1(&line),
-            log::Level::Warn => web_sys::console::warn_1(&line),
+    fn event(&self, event: &Event<'_>) {
+        // A `log` record's metadata names `log` as its target.
+        let normalized = event.normalized_metadata();
+        let metadata = normalized.as_ref().unwrap_or_else(|| event.metadata());
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        let line = JsValue::from_str(&format!("[{}] {}", metadata.target(), message.0));
+        match *metadata.level() {
+            Level::ERROR => web_sys::console::error_1(&line),
+            Level::WARN => web_sys::console::warn_1(&line),
             _ => web_sys::console::log_1(&line),
         }
     }
 
-    fn flush(&self) {}
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _: &Id, _: &SpanRecord<'_>) {}
+
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+    fn enter(&self, _: &Id) {}
+
+    fn exit(&self, _: &Id) {}
+}
+
+/// An event's `message` field.
+struct Message(String);
+
+impl Visit for Message {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
 }
 
 fn js_error(message: impl std::fmt::Display) -> JsValue {
