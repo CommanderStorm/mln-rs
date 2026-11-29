@@ -481,9 +481,6 @@ impl TestRunner {
 
             self.write_output(metadata, "actual.png", &metadata.actual);
 
-            let mut diff_image = PremultipliedImage::new(actual_image.size);
-
-            let mut pixels: f64;
             let mut expected_images_paths = Vec::new();
             for dir in expectations.iter().rev() {
                 if filesystem::exists(dir) {
@@ -500,6 +497,9 @@ impl TestRunner {
                 return;
             }
 
+            // A test that matches none of its expected images reports the
+            // closest one, whatever order the directory lists them in.
+            let mut closest: Option<(f64, Vec<u8>, PremultipliedImage)> = None;
             for entry in &expected_images_paths {
                 let Ok(maybe_expected_image) = std::fs::read(entry) else {
                     metadata.error_message = format!("Failed to load expected image {entry}");
@@ -516,8 +516,6 @@ impl TestRunner {
                         return;
                     }
                 };
-                metadata.expected = maybe_expected_image;
-
                 let width = expected_image.size.width as usize;
                 let height = expected_image.size.height as usize;
                 // C++ compares `width * height` pixels of the expected image's
@@ -526,15 +524,16 @@ impl TestRunner {
                 // writes out of bounds (undefined behaviour); the port counts
                 // every pixel as different instead.
                 let len = width * height * 4;
-                if len <= actual_image.data.len() {
-                    pixels = image_diff::differing_pixels(
+                let mut diff_image = PremultipliedImage::new(actual_image.size);
+                let pixels = if len <= actual_image.data.len() {
+                    image_diff::differing_pixels(
                         &actual_image.data[..len],
                         &expected_image.data,
                         expected_image.size.width,
                         expected_image.size.height,
                         metadata.threshold,
                         Some(&mut diff_image.data[..len]),
-                    ) as f64;
+                    ) as f64
                 } else {
                     log::warning(
                         Event::General,
@@ -547,18 +546,23 @@ impl TestRunner {
                             actual_image.size.height
                         ),
                     );
-                    pixels = f64::from(expected_image.size.area());
+                    f64::from(expected_image.size.area())
+                };
+
+                let difference = pixels / f64::from(expected_image.size.area());
+                if closest.as_ref().is_none_or(|(closest, ..)| difference < *closest) {
+                    closest = Some((difference, maybe_expected_image, diff_image));
                 }
-
-                metadata.diff = encode_png(&diff_image);
-
-                self.write_output(metadata, "diff.png", &metadata.diff);
-
-                metadata.difference = pixels / f64::from(expected_image.size.area());
-                if metadata.difference <= metadata.allowed {
+                if difference <= metadata.allowed {
                     break;
                 }
             }
+
+            let (difference, expected, diff_image) = closest.expect("the loop compared at least one expected image");
+            metadata.difference = difference;
+            metadata.expected = expected;
+            metadata.diff = encode_png(&diff_image);
+            self.write_output(metadata, "diff.png", &metadata.diff);
 
             if metadata.difference > metadata.allowed {
                 metadata.render_failed += 1;

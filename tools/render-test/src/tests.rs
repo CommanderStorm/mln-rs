@@ -533,6 +533,18 @@ fn compares_against_expectations_like_cpp() {
     let m = check(&dir, &blue, vec![d(&default_dir)]);
     assert_eq!((m.render_failed, m.render_errored), (0, 0));
 
+    // Matching none of several expected images reports the closest one, in
+    // either order of the directory's files.
+    let green = solid(size, [0, 255, 0, 255]);
+    for (i, (a, b)) in [(&one_off, &green), (&green, &one_off)].into_iter().enumerate() {
+        let several_dir = dir.join(format!("several-{i}/"));
+        write(&several_dir.join("expected-a.png"), encode_png(a));
+        write(&several_dir.join("expected-b.png"), encode_png(b));
+        let m = check(&dir, &red, vec![d(&several_dir)]);
+        assert_eq!((m.render_failed, m.difference), (1, 1.0 / 64.0));
+        assert_eq!(m.expected, encode_png(&one_off));
+    }
+
     // A platform directory with expectations shadows the default one.
     write(&platform_dir.join("expected.png"), encode_png(&blue));
     let m = check(&dir, &red, vec![d(&default_dir), d(&platform_dir)]);
