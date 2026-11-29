@@ -29,7 +29,7 @@ use crate::layer::layer_drawing::{ChangedBuckets, TileMap};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer, entry};
 use crate::layer::tile_input::input::Find;
 use crate::layer::tile_input::{TileData, TileInput};
-use crate::query::feature_index::QueryRegion;
+use crate::query::feature_index::{Hit, QueryRegion};
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::RenderPass;
 use crate::render::shared_targets::SharedTargets;
@@ -645,10 +645,12 @@ pub trait Layer: Sized + 'static {
 
     /// Whether a query hits the feature `feature` with `geometry`, with
     /// `feature_state`: whether it intersects `region` of its tile as the
-    /// layer of `values` draws it at the view's zoom; false unless a layer
+    /// layer of `values` draws it at the view's zoom; a miss unless a layer
     /// type overrides it. A type whose features stand at points and hide
     /// behind the ground ([`OnTerrain::Stands`]) hits only those that show,
-    /// which [`QueryRegion::shows`] tells.
+    /// which [`QueryRegion::shows`] tells. A type that draws 3D geometry
+    /// ([`Layer::VOLUME`]) tells how far from the camera it hits
+    /// ([`Hit::At`]).
     fn hit(
         &self,
         _values: &LayerValues<Self::Style>,
@@ -656,8 +658,8 @@ pub trait Layer: Sized + 'static {
         _feature: &dyn mln_style::feature::GeometryTileFeature,
         _geometry: &mln_style::feature::GeometryCollection,
         _feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
-        false
+    ) -> Hit {
+        Hit::Miss
     }
 
     /// Adds to `hits` the features that `query`'s geometry hits of what the
@@ -1033,7 +1035,7 @@ pub trait RenderLayer {
         feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
-    ) -> bool;
+    ) -> Hit;
 
     /// See [`Layer::hit_frame`]: what `geometry`, in `view`'s logical pixels,
     /// hits of what the layer shows, over `ground` where the map has
@@ -1296,7 +1298,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+    ) -> Hit {
         self.layer.hit(&self.values, region, feature, geometry, feature_state)
     }
 

@@ -32,6 +32,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, OnTerrain, RenderLayer};
 use crate::map::MapMode;
 use crate::placement::Placements;
+use crate::query::feature_index::Found;
 use crate::render::events::RendererEvent;
 use crate::render::frame::{Frame, FrameLayer};
 use crate::render::globe::depth_pass::GlobeDepthPass;
@@ -1520,7 +1521,7 @@ impl RenderOrchestrator {
             for hit in &mut hits {
                 source.clone_into(&mut hit.source);
             }
-            results_by_layer.entry(id.clone()).or_default().append(&mut hits);
+            results_by_layer.entry(id.clone()).or_default().extend(hits.drain(..).map(Found::from));
         }
     }
 
@@ -1543,11 +1544,11 @@ impl RenderOrchestrator {
         let proj_matrix = self.view.projection_matrix_with(self.view.near_z(), false);
 
         // Over terrain, a layer that drapes is found on the ground the frame
-        // drew, where the query's lines of sight meet it, and so is a 3D
-        // layer that stands on it, by its footprint there. One whose points
+        // drew, where the query's lines of sight meet it. One whose points
         // stand on the ground is found wherever they show, raised, as its
         // hit test decides. The others draw flat, at sea level, and are
-        // found there.
+        // found there. A 3D layer is found where the lines of sight meet
+        // what it draws, which stands on that ground.
         let elevation = self.terrain.ground().map(|ground| &**ground);
         let ground_of = |layer: &dyn RenderLayer| {
             let terrain = layer.terrain();
@@ -1559,11 +1560,15 @@ impl RenderOrchestrator {
         // placed, on the screen, so they take the geometry as it is.
         let traced = crate::query::feature_index::query_screen_geometry(&self.view, geometry, elevation.is_some());
         let mut results_by_layer = crate::query::feature_index::QueryResults::default();
-        // Flat, draped, then standing.
-        for pass in [None, Some(false), Some(true)] {
+        // Flat, draped, then standing; the 3D layers apart, as their queries
+        // reach along the lines of sight.
+        let passes = [None, Some(false), Some(true)].into_iter().flat_map(|pass| [(pass, false), (pass, true)]);
+        for (pass, volume) in passes {
             let layers: crate::query::feature_index::QueryLayers<'_> = filtered_layers
                 .iter()
-                .filter(|(_, layer)| ground_of(**layer).map(|ground| ground.standing) == pass)
+                .filter(|(_, layer)| {
+                    ground_of(**layer).map(|ground| ground.standing) == pass && layer.volume() == volume
+                })
                 .map(|(id, layer)| (id.clone(), *layer))
                 .collect();
             if layers.is_empty() {
@@ -1577,6 +1582,7 @@ impl RenderOrchestrator {
                     let source_results = source.query_rendered_features(
                         &traced,
                         ground,
+                        volume,
                         &self.view,
                         &layers,
                         options,
@@ -1599,18 +1605,44 @@ impl RenderOrchestrator {
             return Ok(result);
         }
 
-        // The results go from the topmost style layer down.
+        // The results go from the topmost style layer down, except that the
+        // 3D layers' features go nearest the camera first, as GL JS orders
+        // them: at each 3D layer's place go those of it and the 3D layers
+        // above it, nearest first, until the nearest left is of a 3D layer
+        // below it.
         let layers = self.style.as_ref().map(|style| Arc::clone(style.get_layer_list())).unwrap_or_default();
-        for style_layer in layers.iter().rev() {
+        let is_volume = |id: &str| filtered_layers.get(id).is_some_and(|layer| layer.volume());
+        // The 3D layers' features, by their layer's place, nearest first;
+        // those as near as each other in their layers' order.
+        let mut volumes: Vec<(usize, &str, Found)> = Vec::new();
+        for (index, style_layer) in layers.iter().enumerate().rev() {
+            let id = style_layer.get_id();
+            if is_volume(id)
+                && let Some(features) = results_by_layer.remove(id)
+            {
+                volumes.extend(features.into_iter().map(|found| (index, id, found)));
+            }
+        }
+        let distance = |found: &Found| found.distance.unwrap_or(f64::INFINITY);
+        volumes.sort_by(|(.., a), (.., b)| distance(a).total_cmp(&distance(b)));
+        let mut volumes = volumes.into_iter().peekable();
+        let mut push = |id: &str, mut found: Found| {
+            id.clone_into(&mut found.feature.layer);
+            result.push(found.feature);
+        };
+        for (index, style_layer) in layers.iter().enumerate().rev() {
             let id = style_layer.get_id();
             if !filtered_layers.contains_key(id) {
                 continue;
             }
-            if let Some(mut features) = results_by_layer.remove(id) {
-                for feature in &mut features {
-                    id.clone_into(&mut feature.layer);
+            if is_volume(id) {
+                while let Some((_, id, found)) = volumes.next_if(|(nearest, ..)| *nearest >= index) {
+                    push(id, found);
                 }
-                result.extend(features);
+            } else if let Some(features) = results_by_layer.remove(id) {
+                for found in features {
+                    push(id, found);
+                }
             }
         }
 

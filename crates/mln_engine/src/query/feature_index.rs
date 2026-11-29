@@ -65,6 +65,11 @@ pub(crate) struct QueryGround<'a> {
 /// the camera.
 #[derive(Clone, Copy)]
 pub struct QueryRegion<'a> {
+    /// The query's geometry. For a layer that draws 3D geometry
+    /// ([`Layer::VOLUME`](crate::layer::Layer::VOLUME)), it reaches along
+    /// the lines of sight to where the view starts drawing, so that it holds
+    /// the footprints of what they meet; the layer's hit test follows the
+    /// lines of sight from `screen`.
     pub geometry: &'a GeometryCoordinates,
     /// The screen points of `geometry`, from the view's top left: where the
     /// query's lines of sight start.
@@ -217,7 +222,44 @@ pub(crate) fn query_screen_geometry<'a>(
 }
 
 /// The features a query found, by layer id.
-pub(crate) type QueryResults = HashMap<String, Vec<Feature>>;
+pub(crate) type QueryResults = HashMap<String, Vec<Found>>;
+
+/// A feature a query found, and how far from the camera where it hits
+/// what a layer draws in 3D ([`Hit::At`]).
+#[derive(Clone, Debug)]
+pub(crate) struct Found {
+    pub(crate) feature: Feature,
+    pub(crate) distance: Option<f64>,
+}
+
+impl From<Feature> for Found {
+    fn from(feature: Feature) -> Self {
+        Found { feature, distance: None }
+    }
+}
+
+/// Whether and where a query hits a feature
+/// ([`Layer::hit`](crate::layer::Layer::hit)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    /// The query misses the feature.
+    Miss,
+    /// The query hits the feature, which takes its layer's place in the
+    /// results.
+    Hit,
+    /// The query hits what a layer draws of the feature in 3D
+    /// ([`Layer::VOLUME`](crate::layer::Layer::VOLUME)) this far from the
+    /// camera, as [`ProjectedTilePoint::signed_distance_from_camera`](crate::camera::ProjectedTilePoint::signed_distance_from_camera)
+    /// measures it: the results of such layers' features go nearest first,
+    /// none above its layer's place.
+    At(f64),
+}
+
+impl From<bool> for Hit {
+    fn from(hit: bool) -> Self {
+        if hit { Hit::Hit } else { Hit::Miss }
+    }
+}
 
 /// The deepest tile, down to zoom 13, that holds all of `geometry`: where a
 /// query's filter places a feature that has no tile, as `within` and
@@ -473,11 +515,11 @@ impl FeatureIndex {
         let Some((min, max)) = candidates else {
             return Ok(());
         };
-        // The padded box's corners are tile coordinates, which wrap in i16.
-        let (min_x, min_y) = (min.x.wrapping_sub(additional_padding), min.y.wrapping_sub(additional_padding));
-        let (max_x, max_y) = (max.x.wrapping_add(additional_padding), max.y.wrapping_add(additional_padding));
-        // Only a box that reaches into the tile finds features, and one that
-        // wrapped around is empty.
+        // The padded box's corners are tile coordinates, clamped to i16 as the
+        // query's are.
+        let (min_x, min_y) = (min.x.saturating_sub(additional_padding), min.y.saturating_sub(additional_padding));
+        let (max_x, max_y) = (max.x.saturating_add(additional_padding), max.y.saturating_add(additional_padding));
+        // Only a box that reaches into the tile finds features.
         let extent = constants::EXTENT;
         if min_x > max_x
             || min_y > max_y
@@ -597,11 +639,16 @@ impl FeatureIndex {
             // we use the float camera zoom here, not the integer tile ID zoom,
             // because for the query we take into account the actual rendered
             // size of the geometry (#2781)
-            let intersects = needs_cross_tile_index
-                || region.is_some_and(|region| render_layer.hit(region, &feature, &geometry, &state));
-            if !intersects {
-                continue;
-            }
+            let hit = match region {
+                _ if needs_cross_tile_index => Hit::Hit,
+                Some(region) => render_layer.hit(region, &feature, &geometry, &state),
+                None => Hit::Miss,
+            };
+            let distance = match hit {
+                Hit::Miss => continue,
+                Hit::Hit => None,
+                Hit::At(distance) => Some(distance),
+            };
 
             // Match layer filters and source queries, including overzoomed tiles.
             if let Some(filter) = &options.filter {
@@ -617,7 +664,7 @@ impl FeatureIndex {
             converted.source = render_layer.base().style.base().source.clone();
             converted.source_layer = source_layer_id.clone();
             converted.state = state.clone();
-            result.entry(layer_id.clone()).or_default().push(converted);
+            result.entry(layer_id.clone()).or_default().push(Found { feature: converted, distance });
         }
         Ok(())
     }

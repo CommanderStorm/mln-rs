@@ -8,8 +8,8 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, QueryRegion,
-    TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices, paint_vertices,
+    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
+    QueryRegion, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::TextureFormat;
@@ -449,7 +449,7 @@ impl Layer for RenderLineLayer {
         feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+    ) -> Hit {
         let QueryRegion { geometry: query_geometry, view, pixels_to_tile_units, .. } = *region;
         let zoom = view.zoom() as f32;
         let evaluated = &values.evaluated.paint;
@@ -479,10 +479,11 @@ impl Layer for RenderLineLayer {
                 query,
                 &offset_line(geometry, f64::from(offset)),
                 half_width,
-            );
+            )
+            .into();
         }
 
-        mln_engine::geo::intersection_tests::polygon_intersects_buffered_multi_line(query, geometry, half_width)
+        mln_engine::geo::intersection_tests::polygon_intersects_buffered_multi_line(query, geometry, half_width).into()
     }
 }
 

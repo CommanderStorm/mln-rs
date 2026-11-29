@@ -11,8 +11,8 @@ use mln_engine::draw::{
 use mln_engine::geo::intersection_tests::polygons_intersect;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, QueryRegion,
-    TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
+    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::query::translate_query_geometry;
 use mln_engine::tile::OverscaledTileID;
@@ -221,7 +221,7 @@ impl Layer for NgonLayer {
         feature: &dyn GeometryTileFeature,
         geometry: &GeometryCollection,
         feature_state: &FeatureState,
-    ) -> bool {
+    ) -> Hit {
         let QueryRegion { geometry: query, screen, ground, view, projector, pixels_to_tile_units, .. } = *region;
         let paint = &values.evaluated.paint;
         let translate = *paint.ngon_translate.uniform();
@@ -292,10 +292,10 @@ impl Layer for NgonLayer {
             if polygons_intersect(query, &shape.outline(center, size, !align_with_map))
                 && region.shows(f64_point(drawn), elevation)
             {
-                return true;
+                return Hit::Hit;
             }
         }
-        false
+        Hit::Miss
     }
 }
 

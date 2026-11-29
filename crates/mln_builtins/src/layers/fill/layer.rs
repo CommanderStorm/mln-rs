@@ -5,8 +5,8 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, QueryRegion,
-    TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
+    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::gpu::{Caps, ShaderKey};
@@ -728,7 +728,7 @@ impl Layer for RenderFillLayer {
         _feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         _feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+    ) -> Hit {
         let evaluated = &values.evaluated.paint;
         let translated_query_geometry = mln_engine::query::translate_query_geometry(
             region.geometry,
@@ -742,5 +742,6 @@ impl Layer for RenderFillLayer {
             translated_query_geometry.as_ref().unwrap_or(region.geometry),
             geometry,
         )
+        .into()
     }
 }

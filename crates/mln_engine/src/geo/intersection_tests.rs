@@ -213,26 +213,35 @@ pub fn polygon_intersects_multi_polygon(
 /// cross, the closing edges included.
 #[must_use]
 pub fn polygons_intersect(a: &[Vec2], b: &[Vec2]) -> bool {
-    /// The edges of `ring`, closed.
-    fn edges(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
-        ring.iter().zip(ring.iter().cycle().skip(1)).map(|(&a, &b)| (a, b))
-    }
-    /// Whether `p` is inside `ring`, by the crossings of a ray from it.
-    fn contains(ring: &[Vec2], p: Vec2) -> bool {
-        edges(ring)
-            .filter(|(a, b)| (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)
-            .count()
-            % 2
-            == 1
-    }
+    a.iter().any(|&p| ring_contains(b, p)) || b.iter().any(|&p| ring_contains(a, p)) || rings_cross(a, b)
+}
+
+/// The edges of `ring`, closed.
+fn edges(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
+    ring.iter().zip(ring.iter().cycle().skip(1)).map(|(&a, &b)| (a, b))
+}
+
+/// Whether `p` is inside `ring`, in unrounded units, by the crossings of a
+/// ray from it.
+#[must_use]
+pub fn ring_contains(ring: &[Vec2], p: Vec2) -> bool {
+    edges(ring)
+        .filter(|(a, b)| (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x)
+        .count()
+        % 2
+        == 1
+}
+
+/// Whether an edge of the ring `a` crosses one of the ring `b`, the closing
+/// edges included.
+#[must_use]
+pub fn rings_cross(a: &[Vec2], b: &[Vec2]) -> bool {
     /// Whether the segments `a0`-`a1` and `b0`-`b1` cross.
     fn segments_cross(a0: Vec2, a1: Vec2, b0: Vec2, b1: Vec2) -> bool {
         let turn = |a: Vec2, b: Vec2, c: Vec2| (b - a).perp_dot(c - a) > 0.0;
         turn(a0, b0, b1) != turn(a1, b0, b1) && turn(a0, a1, b0) != turn(a0, a1, b1)
     }
-    a.iter().any(|&p| contains(b, p))
-        || b.iter().any(|&p| contains(a, p))
-        || edges(a).any(|(a0, a1)| edges(b).any(|(b0, b1)| segments_cross(a0, a1, b0, b1)))
+    edges(a).any(|(a0, a1)| edges(b).any(|(b0, b1)| segments_cross(a0, a1, b0, b1)))
 }
 
 #[cfg(test)]

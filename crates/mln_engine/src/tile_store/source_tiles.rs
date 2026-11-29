@@ -1146,11 +1146,15 @@ impl SourceTiles {
     /// where it meets none, on the flat map at sea level. Every rendered
     /// tile is a candidate for layers that stand on the ground
     /// ([`QueryGround::standing`](crate::query::feature_index::QueryGround::standing)).
+    /// For `volume` layers, which draw 3D geometry, the candidates are those
+    /// that stand anywhere along the query's lines of sight
+    /// ([`QueryRegion::geometry`](crate::query::feature_index::QueryRegion::geometry)).
     #[expect(clippy::too_many_arguments, reason = "the query's geometry, ground, camera, layers and options")]
     pub(crate) fn query_rendered_features(
         &self,
         geometry: &[crate::geo::ScreenCoordinate],
         ground: Option<crate::query::feature_index::QueryGround<'_>>,
+        volume: bool,
         view: &crate::camera::View,
         layers: &crate::query::feature_index::QueryLayers<'_>,
         options: &crate::query::RenderedQueryOptions,
@@ -1171,7 +1175,7 @@ impl SourceTiles {
         let up = |p: &crate::geo::ScreenCoordinate| crate::geo::ScreenCoordinate::new(p.x, height - p.y);
         let on_ground =
             |p: &crate::geo::ScreenCoordinate| ground.and_then(|ground| view.ground_under(&up(p), ground.elevation));
-        let standing = ground.is_some_and(|ground| ground.standing);
+        let mut whole_tiles = ground.is_some_and(|ground| ground.standing);
         let to_world = |p: &crate::geo::ScreenCoordinate| match on_ground(p) {
             // On the main world, where the globe's sea-level points are.
             Some(hit) if globe => geometry::Point::new(hit.world.x.rem_euclid(1.0), hit.world.y),
@@ -1249,6 +1253,22 @@ impl SourceTiles {
             }
         }
 
+        // What a 3D layer draws in a line of sight stands above the ground
+        // between where the line meets the ground and where the view starts
+        // drawing it, at the near plane: the query reaches there. On the
+        // globe, which draws no straight lines of sight to the ground, every
+        // feature of a rendered tile is a candidate.
+        if volume {
+            let near_ends: Option<Vec<geometry::Point<f64>>> = geometry
+                .iter()
+                .map(|p| view.line_of_sight(&up(p)).map(|(near, _)| geometry::Point::new(near.x, near.y)))
+                .collect();
+            match near_ends {
+                Some(near_ends) => query_geometry.extend(near_ends),
+                None => whole_tiles = true,
+            }
+        }
+
         // The bounding box of the query.
         let (box_min, box_max) = envelope(&mut query_geometry.iter().map(|p| (p.x, p.y)));
         let box_min = geometry::Point::new(box_min.0, box_min.1);
@@ -1304,7 +1324,7 @@ impl SourceTiles {
             let copies: &[UnwrappedTileID] = if globe { &globe_copies } else { std::slice::from_ref(id) };
             for copy in copies {
                 let tile_space_bounds_min = TileCoordinate::to_geometry_coordinate(copy, &box_min);
-                if !standing
+                if !whole_tiles
                     && (f64::from(tile_space_bounds_min.x) - query_padding >= f64::from(constants::EXTENT)
                         || f64::from(tile_space_bounds_min.y) - query_padding >= f64::from(constants::EXTENT))
                 {
@@ -1312,7 +1332,7 @@ impl SourceTiles {
                 }
 
                 let tile_space_bounds_max = TileCoordinate::to_geometry_coordinate(copy, &box_max);
-                if !standing
+                if !whole_tiles
                     && (f64::from(tile_space_bounds_max.x) + query_padding < 0.0
                         || f64::from(tile_space_bounds_max.y) + query_padding < 0.0)
                 {
@@ -1327,7 +1347,7 @@ impl SourceTiles {
                     &tile.id,
                     &mut found,
                     &tile_space_query_geometry,
-                    (geometry, ground),
+                    (geometry, ground, whole_tiles),
                     view,
                     layers,
                     options,
@@ -1336,7 +1356,7 @@ impl SourceTiles {
                     feature_state,
                 )?;
                 for (layer_id, features) in found {
-                    let earlier: Vec<&[crate::tile::feature::Feature]> = found_by_tile[canonical_tile_start..]
+                    let earlier: Vec<&[crate::query::feature_index::Found]> = found_by_tile[canonical_tile_start..]
                         .iter()
                         .filter_map(|(_, earlier)| earlier.get(&layer_id).map(Vec::as_slice))
                         .collect();
@@ -1345,7 +1365,8 @@ impl SourceTiles {
                     for feature in features {
                         // `other == feature` compares the GeoJSON feature
                         // base: id, geometry and properties.
-                        let same = |other: &crate::tile::feature::Feature| {
+                        let same = |other: &crate::query::feature_index::Found| {
+                            let (other, feature) = (&other.feature, &feature.feature);
                             other.id == feature.id
                                 && other.geometry == feature.geometry
                                 && other.properties == feature.properties

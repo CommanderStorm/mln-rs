@@ -442,6 +442,7 @@ impl GeometryContents {
     /// Adds the rendered features of tile `id` in `query_geometry` to
     /// `result`. Over `ground`, where the query's `screen` points meet it,
     /// the features of layers that stand on it are found where they stand.
+    /// With `whole_tile`, every feature of the tile is a candidate.
     #[expect(
         clippy::too_many_arguments,
         reason = "the results, tile, query geometry, screen points and ground, camera, layers, options, global and feature state and projection of a feature query"
@@ -451,7 +452,11 @@ impl GeometryContents {
         id: &OverscaledTileID,
         result: &mut QueryResults,
         query_geometry: &mln_style::feature::GeometryCoordinates,
-        (screen, ground): (&[crate::geo::ScreenCoordinate], Option<crate::query::feature_index::QueryGround<'_>>),
+        (screen, ground, whole_tile): (
+            &[crate::geo::ScreenCoordinate],
+            Option<crate::query::feature_index::QueryGround<'_>>,
+            bool,
+        ),
         view: &crate::camera::View,
         layers: &QueryLayers<'_>,
         options: &RenderedQueryOptions,
@@ -476,7 +481,7 @@ impl GeometryContents {
             geometry: query_geometry,
             screen,
             ground: ground.map(|ground| crate::render::terrain::TileGround::new(ground.elevation, id.to_unwrapped())),
-            whole_tile: ground.is_some_and(|ground| ground.standing),
+            whole_tile,
             view,
             projector: &projector,
             pixels_to_tile_units: (f64::from(mln_style::constants::EXTENT) / tile_size / scale) as f32,

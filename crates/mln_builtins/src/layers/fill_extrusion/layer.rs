@@ -41,7 +41,7 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain,
+    BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain,
     PrepareCx, QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, derived_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
@@ -502,23 +502,24 @@ impl Layer for RenderFillExtrusionLayer {
         &self,
         values: &LayerValues<FillExtrusion>,
         region: &QueryRegion<'_>,
-        _feature: &dyn mln_style::feature::GeometryTileFeature,
+        feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
-        _feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+        feature_state: &mln_style::feature::FeatureState,
+    ) -> Hit {
         let evaluated = &values.evaluated.paint;
-        let translated_query_geometry = mln_engine::query::translate_query_geometry(
-            region.geometry,
-            *evaluated.fill_extrusion_translate.uniform(),
-            *evaluated.fill_extrusion_translate_anchor.uniform(),
-            region.view.angle() as f32,
-            region.pixels_to_tile_units,
+        let context = mln_style::expression::EvaluationContext::with_zoom_feature_state(
+            region.view.zoom() as f32,
+            Some(feature),
+            Some(feature_state),
         );
-
-        mln_engine::geo::intersection_tests::polygon_intersects_multi_polygon(
-            translated_query_geometry.as_ref().unwrap_or(region.geometry),
-            geometry,
-        )
+        // The shaders draw no less than 0 m up.
+        let base = f64::from(evaluated.fill_extrusion_base.evaluate(&context)).max(0.0);
+        let height = f64::from(evaluated.fill_extrusion_height.evaluate(&context)).max(0.0);
+        let mut offset = glam::Vec2::from(*evaluated.fill_extrusion_translate.uniform()) * region.pixels_to_tile_units;
+        if *evaluated.fill_extrusion_translate_anchor.uniform() == mln_style::types::TranslateAnchorType::Viewport {
+            offset = glam::Vec2::from_angle(-(region.view.angle() as f32)).rotate(offset);
+        }
+        super::query::hit(region, geometry, base, height, offset)
     }
 }
 
