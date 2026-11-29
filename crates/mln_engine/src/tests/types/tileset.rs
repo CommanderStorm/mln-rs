@@ -10,6 +10,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::source::SourceData;
 use mln_style::sources::tileset::{
@@ -71,7 +72,12 @@ impl<K: TestTilesetKind> SourceType for TestTileset<K> {
         }
     }
 
-    fn describe(options: &TilesetSourceOptions, data: Option<Data>, respond: Respond<Described<Tileset>>) {
+    fn describe(
+        options: &TilesetSourceOptions,
+        _world: &WorldMapping,
+        data: Option<Data>,
+        respond: Respond<Described<Tileset>>,
+    ) {
         let tileset = match data {
             None => Err("unexpectedly empty TileJSON".to_owned()),
             Some(data) => options.tileset_with_tilejson(&data, K::INFO.layer_kind),

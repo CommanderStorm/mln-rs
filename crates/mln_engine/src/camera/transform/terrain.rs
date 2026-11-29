@@ -126,7 +126,7 @@ impl Transform {
     pub(crate) fn follow_terrain(&mut self) -> bool {
         let Some(TerrainGround { elevation, clamped }) = &self.terrain else { return false };
         let (elevation, clamped) = (elevation.clone(), *clamped);
-        let before = *self.view().params();
+        let before = self.view().params().clone();
         match &elevation {
             Some(elevation) => self.fit_planes(&**elevation),
             // Once, as the planes fit the flat map from then on.

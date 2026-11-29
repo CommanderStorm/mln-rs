@@ -1,8 +1,13 @@
-//! Clusters testdata/supercluster/places.json, the places of supercluster's tests. The
+//! Clusters testdata/supercluster/places.json, the places of supercluster's
+//! tests, in Mercator, and points in a world that doesn't wrap. The places'
 //! expectations are GL JS's supercluster's (8.0.1), whose cluster IDs are
 //! these plus the number of points.
 
-use geo_types::Point;
+use std::sync::Arc;
+
+use approx::assert_abs_diff_eq;
+use geo_types::{Geometry, Point};
+use mln_style::crs::{Crs, CrsConverter, TileMatrixSet, WorldMapping};
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use serde_json::Value as Json;
 
@@ -10,6 +15,11 @@ use super::{Aggregate, Clusters, Error, MAX_ZOOM, Options, abbreviate};
 use crate::sources::geojson::TileFeatures;
 
 const DEFAULT: Options = Options { max_zoom: 16, radius: 40.0, extent: 512, min_points: 2, generate_id: false };
+
+/// `features` clustered in Mercator with `options` and `aggregate`.
+fn mercator(features: Vec<Feature<f64>>, options: Options, aggregate: Option<&dyn Aggregate>) -> Clusters {
+    Clusters::new(features, &WorldMapping::default(), options, aggregate).unwrap()
+}
 
 fn places() -> Vec<Feature<f64>> {
     let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
@@ -74,7 +84,7 @@ impl Aggregate for Sum {
 
 #[test]
 fn clusters_every_point_once() {
-    let clusters = Clusters::new(places(), DEFAULT, None).unwrap();
+    let clusters = mercator(places(), DEFAULT, None);
     let tile = clusters.tile(0, 0, 0);
     assert_eq!(tile.len(), 39);
     assert_eq!(point_count(&tile), 196);
@@ -82,7 +92,7 @@ fn clusters_every_point_once() {
 
 #[test]
 fn finds_a_clusters_children_leaves_and_expansion_zoom() {
-    let clusters = Clusters::new(places(), DEFAULT, None).unwrap();
+    let clusters = mercator(places(), DEFAULT, None);
 
     let children = clusters.children(1).unwrap();
     let counts: Vec<_> =
@@ -118,7 +128,7 @@ fn finds_a_clusters_children_leaves_and_expansion_zoom() {
 
 #[test]
 fn leaves_page_through_every_point_of_a_cluster() {
-    let clusters = Clusters::new(places(), DEFAULT, None).unwrap();
+    let clusters = mercator(places(), DEFAULT, None);
     let all = clusters.leaves(1, usize::MAX, 0).unwrap();
     let count = clusters
         .children(1)
@@ -135,7 +145,7 @@ fn leaves_page_through_every_point_of_a_cluster() {
 
 #[test]
 fn an_unknown_cluster_is_not_found() {
-    let clusters = Clusters::new(places(), DEFAULT, None).unwrap();
+    let clusters = mercator(places(), DEFAULT, None);
     for id in [0, 7, 32, u32::MAX] {
         assert_eq!(clusters.children(id), Err(Error::NoSuchCluster), "{id}");
         assert_eq!(clusters.leaves(id, 0, 0), Err(Error::NoSuchCluster), "{id}");
@@ -146,18 +156,18 @@ fn an_unknown_cluster_is_not_found() {
 #[test]
 fn expansion_zoom_can_pass_the_max_zoom() {
     let options = Options { radius: 60.0, extent: 256, max_zoom: 4, ..DEFAULT };
-    let clusters = Clusters::new(places(), options, None).unwrap();
+    let clusters = mercator(places(), options, None);
     assert_eq!(clusters.expansion_zoom(357), Ok(5));
 }
 
 #[test]
 fn aggregates_cluster_properties() {
-    let clusters = Clusters::new(places(), DEFAULT, Some(&Sum)).unwrap();
+    let clusters = mercator(places(), DEFAULT, Some(&Sum));
     let tile = clusters.tile(0, 0, 0);
     assert_eq!(uint(&tile[0].properties, "sum"), 69);
 
     let options = Options { radius: 100.0, ..DEFAULT };
-    let clusters = Clusters::new(places(), options, Some(&Sum)).unwrap();
+    let clusters = mercator(places(), options, Some(&Sum));
     let sums = |tile: &TileFeatures| -> Vec<u64> {
         tile.iter().filter(|f| is_cluster(&f.properties)).map(|f| uint(&f.properties, "sum")).collect()
     };
@@ -168,7 +178,7 @@ fn aggregates_cluster_properties() {
 #[test]
 fn keeps_clusters_to_the_min_points() {
     let options = Options { min_points: 5, ..DEFAULT };
-    let clusters = Clusters::new(places(), options, None).unwrap();
+    let clusters = mercator(places(), options, None);
     let tile = clusters.tile(0, 0, 0);
     assert_eq!(tile.len(), 49);
     assert!(tile.iter().filter(|f| is_cluster(&f.properties)).all(|f| uint(&f.properties, "point_count") >= 5));
@@ -179,7 +189,7 @@ fn keeps_clusters_to_the_min_points() {
 fn keeps_a_points_feature() {
     let mut features = places();
     features[0].id = Identifier::String("first".to_owned());
-    let clusters = Clusters::new(features.clone(), Options { min_points: usize::MAX, ..DEFAULT }, None).unwrap();
+    let clusters = mercator(features.clone(), Options { min_points: usize::MAX, ..DEFAULT }, None);
     let alone = clusters.tile(0, 0, 0);
     let first = alone.iter().find(|f| f.id == Identifier::String("first".to_owned())).unwrap();
     assert_eq!(*first.properties, features[0].properties);
@@ -189,19 +199,19 @@ fn keeps_a_points_feature() {
 fn rejects_a_feature_that_isnt_a_point() {
     let mut features = places();
     features[3].geometry = None;
-    assert_eq!(Clusters::new(features, DEFAULT, None).unwrap_err(), Error::NotAPoint(3));
+    assert_eq!(Clusters::new(features, &WorldMapping::default(), DEFAULT, None).unwrap_err(), Error::NotAPoint(3));
 }
 
 #[test]
 fn clamps_the_max_zoom() {
     let options = Options { max_zoom: u8::MAX, ..DEFAULT };
-    let clusters = Clusters::new(places(), options, None).unwrap();
+    let clusters = mercator(places(), options, None);
     assert_eq!(clusters.levels.len(), usize::from(MAX_ZOOM) + 2);
 }
 
 #[test]
 fn clusters_no_points() {
-    let clusters = Clusters::new(Vec::new(), DEFAULT, None).unwrap();
+    let clusters = mercator(Vec::new(), DEFAULT, None);
     assert_eq!(clusters.tile(0, 0, 0), TileFeatures::new());
 }
 
@@ -220,7 +230,7 @@ fn a_cluster_that_takes_nothing_stays_as_it_is() {
     let mut features = places();
     features.truncate(1);
     features.push(features[0].clone());
-    let clusters = Clusters::new(features, DEFAULT, None).unwrap();
+    let clusters = mercator(features, DEFAULT, None);
     let tile = clusters.tile(0, 0, 0);
     let [cluster] = &tile[..] else { panic!("{tile:?}") };
     let id = uint(&cluster.properties, "cluster_id") as u32;
@@ -230,6 +240,62 @@ fn a_cluster_that_takes_nothing_stays_as_it_is() {
     // A point alone isn't a cluster, whatever the min points.
     let mut features = places();
     features.truncate(1);
-    let clusters = Clusters::new(features, Options { min_points: 1, ..DEFAULT }, None).unwrap();
+    let clusters = mercator(features, Options { min_points: 1, ..DEFAULT }, None);
     assert!(!is_cluster(&clusters.tile(0, 0, 0)[0].properties));
+}
+
+/// A projection whose world square is lng/lat itself, with latitude growing
+/// down it: a world that doesn't wrap.
+struct UnitSquare;
+
+impl CrsConverter for UnitSquare {
+    fn forward(&self, lng_lats: &[[f64; 2]], positions: &mut [[f64; 2]]) {
+        for (position, [lng, lat]) in positions.iter_mut().zip(lng_lats) {
+            *position = [*lng, -*lat];
+        }
+    }
+
+    fn inverse(&self, positions: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
+        self.forward(positions, lng_lats);
+    }
+}
+
+/// Points at `positions`, clustered where [`UnitSquare`] puts them.
+fn in_unit_square(positions: &[(f64, f64)]) -> Clusters {
+    let points = positions.iter().map(|&(x, y)| Feature::new(Point::new(x, y))).collect();
+    let tile_matrix_set = TileMatrixSet { origin: [0.0, 0.0], extent_at_zoom0: 1.0 };
+    let crs = Crs { name: "test:unit-square".to_owned(), converter: Box::new(UnitSquare), tile_matrix_set };
+    Clusters::new(points, &WorldMapping::new(Arc::new(crs)), DEFAULT, None).unwrap()
+}
+
+#[test]
+fn unit_square_without_wrap_leaves_out_points_outside_the_world() {
+    let clusters = in_unit_square(&[(0.99, 0.5), (1.03, 0.5)]);
+
+    let tile = clusters.tile(0, 0, 0);
+    let [point] = &tile[..] else { panic!("{tile:?}") };
+    assert_eq!(point.geometry, Some(Geometry::Point(Point::new(507, 256))));
+}
+
+#[test]
+fn unit_square_without_wrap_has_no_tile_beside_the_world_and_copies_nothing_across_its_edges() {
+    let clusters = in_unit_square(&[(0.01, 0.5), (0.99, 0.5), (0.5, 0.01), (0.5, 0.99)]);
+
+    assert_eq!(clusters.tile(0, 1, 0), TileFeatures::new());
+    assert_eq!(clusters.tile(0, 0, 1), TileFeatures::new());
+    assert_eq!(clusters.tile(1, 0, 0).len(), 2);
+}
+
+#[test]
+fn unit_square_clusters_come_back_in_the_square() {
+    let clusters = in_unit_square(&[(0.5, 0.5), (0.5001, 0.5), (0.52, 0.5)]);
+
+    let tile = clusters.tile(1, 1, 1);
+    let [cluster] = &tile[..] else { panic!("{tile:?}") };
+    let children = clusters.children(uint(&cluster.properties, "cluster_id") as u32).unwrap();
+    assert_eq!(children.len(), 2);
+    let inner = children.iter().find(|c| is_cluster(&c.properties)).unwrap();
+    let Some(Geometry::Point(position)) = inner.geometry else { panic!("{inner:?}") };
+    assert_abs_diff_eq!(position.x(), 0.50005, epsilon = 1e-12);
+    assert_eq!(position.y(), 0.5);
 }

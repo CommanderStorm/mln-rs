@@ -738,7 +738,7 @@ mod tests {
     fn globe(center: LatLng, zoom: f64) -> View {
         let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform.jump_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() });
         assert!(transform.view().is_globe());
         transform.view().clone()
@@ -758,6 +758,7 @@ mod tests {
             center: None,
             dem_tiles: Vec::new(),
             ranges: ElevationRanges::default(),
+            world: mln_style::crs::WorldMapping::default(),
         };
         let mut drapes = Drapes::default();
         drapes.begin(&view, &cover, 1, (u64::MAX, 4096));

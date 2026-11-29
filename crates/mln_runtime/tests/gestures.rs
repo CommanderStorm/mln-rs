@@ -96,3 +96,89 @@ fn a_box_zoom_over_terrain_centers_on_the_boxed_ground() {
     drop(session);
     wait(map.release());
 }
+
+/// A map of [`map`]'s, in the identity projection, whose square spans lng
+/// -90 to 90 and lat -90 to 90, centered on `[lng, lat]` at `zoom`.
+fn identity_map(runtime: &mln_runtime::Runtime, [lng, lat]: [f64; 2], zoom: f64) -> mln_runtime::Map {
+    let map = map(runtime);
+    wait(map.set_style_json(format!(
+        r#"{{"version":8,"projection":{{"type":"identity"}},"center":[{lng},{lat}],"zoom":{zoom},"sources":{{}},"layers":[]}}"#
+    )));
+    map
+}
+
+/// The recognizer reads a runtime map's points in the projection it draws
+/// in: at zoom 1 the identity's 180 degrees are 1024 pixels, so 64 pixels
+/// right of and above the center are 11.25 degrees east and north of it.
+#[test]
+fn the_recognizer_reads_a_runtime_map_in_its_registered_projection() {
+    let runtime = runtime();
+    let map = identity_map(&runtime, [45.0, 45.0], 1.0);
+
+    let under = GestureCamera::lat_lng_for_pixel(&map, at(192.0, 64.0)).unwrap();
+    assert_abs_diff_eq!(56.25, under.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(56.25, under.longitude(), epsilon = 1e-6);
+    let projected = map.projection(None).unwrap().pixel_for_lat_lng(&LatLng::new(56.25, 56.25).unwrap());
+    assert_abs_diff_eq!(192.0, projected.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(64.0, projected.y, epsilon = 1e-6);
+    let (min, max) = GestureCamera::zoom_range(&map);
+    assert!(min <= 1.0 && 1.0 <= max, "{min} {max}");
+
+    wait(map.release());
+}
+
+/// GL JS's
+/// "[pans by the distance dragged from north of the world square](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/ui/map_tests/map_projection.test.ts#L62-L73)"
+/// (`src/ui/map_tests/map_projection.test.ts`): above the identity's square,
+/// where no location is, a drag moves the map as far as the pointer, rather
+/// than holding the square's edge under it.
+#[test]
+fn a_drag_from_north_of_the_identity_square_pans_by_the_distance_dragged() {
+    let runtime = runtime();
+    let map = identity_map(&runtime, [0.0, 90.0], 0.0);
+    let pole = LatLng::new(90.0, 0.0).unwrap();
+    assert_abs_diff_eq!(128.0, map.projection(None).unwrap().pixel_for_lat_lng(&pole).y, epsilon = 1e-6);
+
+    let mut gestures = GestureRecognizer::new(map.clone());
+    let down =
+        Input::PointerDown { id: 1, kind: PointerKind::Mouse, position: at(128.0, 40.0), modes: Modes::default() };
+    gestures.handle(down, 0.0);
+    gestures.handle(Input::PointerMove { id: 1, position: at(128.0, 30.0) }, 16.0);
+    gestures.handle(Input::PointerUp { id: 1, position: at(128.0, 30.0) }, 1000.0);
+
+    // At zoom 0 the identity's 180 degrees are 512 pixels.
+    let moved = wait(map.camera()).camera;
+    assert_abs_diff_eq!(90.0 - 10.0 * 180.0 / 512.0, moved.center.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(118.0, map.projection(None).unwrap().pixel_for_lat_lng(&pole).y, epsilon = 1e-6);
+
+    wait(map.release());
+}
+
+/// A zoom around a point north of the identity's square, where no location
+/// is, zooms around the center, as GL JS's
+/// [`_handleMapControls`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/ui/handler_manager.ts#L686-L720)
+/// does there, rather than holding the square's edge, which slides along
+/// under the point as the map zooms.
+#[test]
+fn a_zoom_from_north_of_the_identity_square_zooms_around_the_center() {
+    let runtime = runtime();
+    let map = identity_map(&runtime, [0.0, 90.0], 0.0);
+
+    let mut gestures = GestureRecognizer::new(map.clone());
+    let zoom_in = Input::Delta {
+        position: at(200.0, 40.0),
+        discrete: false,
+        pan: at(0.0, 0.0),
+        zoom: 1.0,
+        bearing: 0.0,
+        pitch: 0.0,
+    };
+    gestures.handle(zoom_in, 0.0);
+
+    let zoomed = wait(map.camera()).camera;
+    assert_abs_diff_eq!(1.0, zoomed.zoom, epsilon = 1e-6);
+    assert_abs_diff_eq!(90.0, zoomed.center.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(0.0, zoomed.center.longitude(), epsilon = 1e-6);
+
+    wait(map.release());
+}

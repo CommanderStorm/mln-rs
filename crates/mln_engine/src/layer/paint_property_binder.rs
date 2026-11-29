@@ -11,6 +11,7 @@
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::collections::VecMap;
 use mln_style::color::Color;
+use mln_style::crs::WorldMapping;
 use mln_style::expression::{Dependency, EvaluationContext, Image, Value, ValueConverter};
 use mln_style::feature::GeometryTileFeature;
 use mln_style::property::evaluated::{Evaluated, Faded};
@@ -294,26 +295,25 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         matches!(self.kind, PaintPropertyBinderKind::CompositeFunction { .. })
     }
 
+    /// Writes the values of `feature`, the feature at `index`, into
+    /// `buffer` for the vertices up to `length`, evaluated with the feature
+    /// and `inputs`: its tile and world and the formatted section of its
+    /// text.
     pub(crate) fn populate_vertex_vector(
         &mut self,
         buffer: &mut InterleavedVertexBuffer,
         feature: &dyn GeometryTileFeature,
         length: usize,
         index: usize,
-        canonical: &CanonicalTileID,
-        formatted_section: &Value,
+        inputs: &EvaluationContext<'_>,
     ) {
         let Some(vertex_offset) = self.kind.vertex_offset() else { return };
         let elements = self.vertex_count(buffer);
         match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => {}
             PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
-                let evaluated = expression.evaluate(
-                    &EvaluationContext::from_feature(Some(feature))
-                        .with_formatted_section(Some(formatted_section))
-                        .with_canonical_tile_id(Some(canonical)),
-                    default_value.clone(),
-                );
+                let evaluated = expression
+                    .evaluate(&EvaluationContext { feature: Some(feature), ..*inputs }, default_value.clone());
                 self.statistics.add(&evaluated);
                 let value = evaluated.attribute_value();
                 // The base attribute only.
@@ -329,18 +329,10 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
             PaintPropertyBinderKind::CompositeFunction {
                 expression, default_value, zoom_range, feature_map, ..
             } => {
-                let min = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature(f64::from(zoom_range.min), Some(feature))
-                        .with_formatted_section(Some(formatted_section))
-                        .with_canonical_tile_id(Some(canonical)),
-                    default_value.clone(),
-                );
-                let max = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature(f64::from(zoom_range.max), Some(feature))
-                        .with_formatted_section(Some(formatted_section))
-                        .with_canonical_tile_id(Some(canonical)),
-                    default_value.clone(),
-                );
+                let at =
+                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(feature), ..*inputs };
+                let min = expression.evaluate(&at(zoom_range.min), default_value.clone());
+                let max = expression.evaluate(&at(zoom_range.max), default_value.clone());
                 self.statistics.add(&min);
                 self.statistics.add(&max);
                 let value = zoom_stop_values(&min, &max);
@@ -571,6 +563,7 @@ pub trait PaintPropertyBinderBase {
         pattern_positions: &ImagePositions,
         pattern_dependencies: Option<&PatternDependency>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         formatted_section: &Value,
     );
     /// Rewrites the vertex data that depends on feature state. The default,
@@ -608,9 +601,14 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
         _pattern_positions: &ImagePositions,
         _pattern_dependencies: Option<&PatternDependency>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         formatted_section: &Value,
     ) {
-        self.populate_vertex_vector(buffer, feature, length, index, canonical, formatted_section);
+        let inputs = EvaluationContext::default()
+            .with_formatted_section(Some(formatted_section))
+            .with_canonical_tile_id(Some(canonical))
+            .with_world(Some(world));
+        self.populate_vertex_vector(buffer, feature, length, index, &inputs);
     }
     fn update_vectors(
         &mut self,
@@ -652,6 +650,7 @@ impl PaintPropertyBinderBase for CrossFadedPaintPropertyBinder<Image> {
         pattern_positions: &ImagePositions,
         pattern_dependencies: Option<&PatternDependency>,
         _canonical: &CanonicalTileID,
+        _world: &WorldMapping,
         _formatted_section: &Value,
     ) {
         self.populate_vertex_vector(buffer, length, pattern_positions, pattern_dependencies);
@@ -729,9 +728,9 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     fn vertices_mut(&mut self) -> &mut InterleavedVertexBuffer;
 
     /// Writes the values of `feature`, the feature at `index` of the tile
-    /// `canonical`, in its text's formatted section `section`, with the
-    /// images of its patterns `pattern` among `positions`, into the
-    /// vertices up to `length`.
+    /// `canonical` of the world square of `world`, in its text's formatted
+    /// section `section`, with the images of its patterns `pattern` among
+    /// `positions`, into the vertices up to `length`.
     #[expect(clippy::too_many_arguments, reason = "the feature, its vertices, its tile, its section and its patterns")]
     fn populate(
         &mut self,
@@ -741,6 +740,7 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
         positions: &ImagePositions,
         pattern: Option<&PatternDependency>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         section: &Value,
     );
 
@@ -819,11 +819,12 @@ impl<P: PaintBinders> LayerBinders<P> {
         positions: &ImagePositions,
         patterns: Option<&PatternLayerMap>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         section: &Value,
     ) {
         for (id, binders) in &mut self.layers {
             let pattern = patterns.and_then(|patterns| patterns.get(id));
-            binders.populate(feature, length, index, positions, pattern, canonical, section);
+            binders.populate(feature, length, index, positions, pattern, canonical, world, section);
         }
     }
 }
@@ -873,6 +874,7 @@ macro_rules! paint_property_binders {
                 pattern_positions: &$crate::text::atlas::ImagePositions,
                 pattern_dependencies: Option<&$crate::layer::binders::PatternDependency>,
                 canonical: &$crate::__private::mln_style::tile_id::CanonicalTileID,
+                world: &$crate::__private::mln_style::crs::WorldMapping,
                 formatted_section: &$crate::__private::mln_style::expression::Value,
             ) {
                 let buffer = &mut self.interleaved_vertex_buffer;
@@ -889,6 +891,7 @@ macro_rules! paint_property_binders {
                     pattern_positions,
                     pattern_dependencies,
                     canonical,
+                    world,
                     formatted_section,
                 );)+
 

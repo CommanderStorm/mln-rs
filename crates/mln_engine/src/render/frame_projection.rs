@@ -87,7 +87,7 @@ mod tests {
             extent: LogicalExtent::new(SIZE, 1.0),
             projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default(),
+            projection: ProjectionDefinition::default().into(),
         };
         TransformParameters::new(&view.to_view().unwrap())
     }
@@ -177,7 +177,7 @@ mod tests {
             extent: LogicalExtent::new(SIZE, 1.0),
             projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default(),
+            projection: ProjectionDefinition::default().into(),
         };
         let transform = TransformParameters::new(&view.to_view().unwrap());
         let projection = compute(&transform, 1.0, ClipDepthRange::ZeroToOne, false);

@@ -1,8 +1,8 @@
 #![expect(dead_code, reason = "each test binary uses some of the shared helpers")]
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 use mln_engine::map::MapMode;
@@ -160,6 +160,34 @@ pub(crate) fn eventually(mut done: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(5));
     }
     done()
+}
+
+/// The messages of the warnings logged so far in the test's process, from
+/// any thread; the first call makes the test binary's `log` logger record
+/// them. Tests that share a process, as `cargo test` runs them, see each
+/// other's.
+pub(crate) fn warnings() -> Vec<String> {
+    static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    struct Warnings;
+    impl log::Log for Warnings {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                WARNINGS.lock().push(record.args().to_string());
+            }
+        }
+
+        fn flush(&self) {}
+    }
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        log::set_logger(&Warnings).expect("the test has no other logger");
+        log::set_max_level(log::LevelFilter::Warn);
+    });
+    WARNINGS.lock().clone()
 }
 
 /// The events that a runtime's handler received.

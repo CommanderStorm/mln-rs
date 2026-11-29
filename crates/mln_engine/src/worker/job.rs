@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::collections::VecSet;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::GlobalStateMap;
 use mln_style::hash::HashMap;
@@ -137,6 +138,10 @@ pub(crate) struct SourceStyle {
     pub(crate) font_faces: Option<Arc<FontFaces>>,
     /// Whether the style has a `glyphs` URL.
     pub(crate) glyph_pbfs: bool,
+    /// The mapping of the map's world square, which the source's tiles
+    /// divide and `within` and `distance` take their features to lng/lat
+    /// through.
+    pub(crate) world: WorldMapping,
 }
 
 impl SourceStyle {
@@ -147,6 +152,7 @@ impl SourceStyle {
         global_state: Option<&Arc<GlobalStateMap>>,
         font_faces: Option<&Arc<FontFaces>>,
         glyph_pbfs: bool,
+        world: &WorldMapping,
     ) -> bool {
         fn same<T: ?Sized>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
             match (a, b) {
@@ -160,6 +166,7 @@ impl SourceStyle {
             && same(self.global_state.as_ref(), global_state)
             && same(self.font_faces.as_ref(), font_faces)
             && self.glyph_pbfs == glyph_pbfs
+            && self.world == *world
     }
 }
 
@@ -286,6 +293,7 @@ fn layout(
         global_state: style.global_state.as_ref(),
         font_faces: style.font_faces.as_ref(),
         glyph_pbfs: style.glyph_pbfs,
+        world: &style.world,
         available_images: &available_images,
         params,
     };

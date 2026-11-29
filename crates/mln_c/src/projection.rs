@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use ::mln_engine::camera::MapProjection;
-use mln_engine::camera::{AxonometricMode, Camera, ConstrainMode, LogicalExtent, MapView, ProjectionMode, Viewport};
+use mln_engine::camera::{
+    AxonometricMode, Camera, ConstrainMode, LogicalExtent, MapView, ProjectionMode, ViewProjection, Viewport,
+};
 use mln_engine::geo::NorthOrientation;
 use mln_engine::geo::projection::{ProjectedMeters, Projection};
 use mln_style::geo::WrapMode;
@@ -57,8 +59,9 @@ fn constrain_mode(value: u32) -> Result<ConstrainMode, Error> {
     })
 }
 
-/// The view that a caller's `mln_map_view` describes. [`MapView::to_state`]
-/// checks the ranges that only a whole view decides.
+/// The view that a caller's `mln_map_view` describes, in the built-in
+/// projection that it records. [`MapView::to_state`] checks the ranges that
+/// only a whole view decides.
 fn map_view(view: &mln_map_view) -> Result<MapView, Error> {
     let camera: &mln_camera = &view.camera;
     let viewport = &view.viewport;
@@ -89,7 +92,17 @@ fn map_view(view: &mln_map_view) -> Result<MapView, Error> {
             center_clamped_to_ground: viewport.center_clamped_to_ground,
             globe_free_bearing: viewport.globe_free_bearing,
         },
-        projection: projection_definition(&view.projection)?,
+        projection: ViewProjection::BuiltIn(projection_definition(&view.projection)?),
+    })
+}
+
+/// `view`, a caller's, in the registered projection that `map` draws in,
+/// if it draws in one: a C view records only a built-in projection. Fails
+/// as `mln_map_snapshot()` does.
+fn in_map_projection(view: MapView, map: &mln_runtime::Map) -> Result<MapView, Error> {
+    Ok(match map.snapshot()?.view.projection {
+        registered @ ViewProjection::Registered(_) => MapView { projection: registered, ..view },
+        ViewProjection::BuiltIn(_) => view,
     })
 }
 
@@ -121,10 +134,15 @@ fn projection_definition(definition: &mln_projection_definition) -> Result<Proje
     ))
 }
 
-/// The `mln_map_view` of a map's view.
+/// The `mln_map_view` of a map's view. A registered projection draws flat,
+/// which the C view records as Mercator.
 pub(crate) fn from_map_view(view: &MapView) -> mln_map_view {
     let viewport = &view.viewport;
     let mode = &view.projection_mode;
+    let projection = match &view.projection {
+        ViewProjection::BuiltIn(definition) => *definition,
+        ViewProjection::Registered(_) => ProjectionDefinition::default(),
+    };
     mln_map_view {
         size: size_of::<mln_map_view>() as u32,
         camera: camera::from_camera(view.camera),
@@ -156,9 +174,9 @@ pub(crate) fn from_map_view(view: &MapView) -> mln_map_view {
             globe_free_bearing: viewport.globe_free_bearing,
         },
         projection: mln_projection_definition {
-            from: from_projection_type(view.projection.from),
-            to: from_projection_type(view.projection.to),
-            transition: view.projection.transition,
+            from: from_projection_type(projection.from),
+            to: from_projection_type(projection.to),
+            transition: projection.transition,
         },
     }
 }
@@ -184,7 +202,9 @@ pub(crate) unsafe extern "C" fn mln_map_projection_create(
         };
         // SAFETY: the caller's contract.
         let out_projection = unsafe { handles::out_handle(out_projection, "out_projection") }?;
-        let projection = crate::map::resolve(map)?.map.projection(view.as_ref())?;
+        let map = crate::map::resolve(map)?;
+        let view = view.map(|view| in_map_projection(view, &map.map)).transpose()?;
+        let projection = map.map.projection(view.as_ref())?;
         *out_projection = PROJECTIONS.insert(Arc::new(Mutex::new(projection)))?;
         Ok(())
     })
@@ -493,9 +513,9 @@ pub(crate) unsafe extern "C" fn mln_map_projection_meters_per_pixel_at_latitude(
         if !(-90.0..=90.0).contains(&latitude) {
             return Err(Error::invalid_argument("latitude must be finite and within [-90, 90]"));
         }
-        let zoom = with_projection(projection, |projection| projection.camera().zoom)?;
+        let meters = with_projection(projection, |projection| projection.meters_per_pixel_at_latitude(latitude))?;
         // SAFETY: non-null, and the caller's contract.
-        unsafe { out_meters_per_pixel.write(Projection::meters_per_pixel_at_latitude(latitude, zoom)) };
+        unsafe { out_meters_per_pixel.write(meters) };
         Ok(())
     })
 }
@@ -545,7 +565,7 @@ pub(crate) unsafe extern "C" fn mln_lat_lng_for_projected_meters(
 
 #[cfg(test)]
 mod tests {
-    use approx::assert_abs_diff_eq;
+    use approx::{assert_abs_diff_eq, assert_relative_eq};
 
     use super::*;
     use crate::diagnostic::tests::{diagnostic, message};
@@ -1052,5 +1072,99 @@ mod tests {
             let status = mln_lat_lng_for_projected_meters(meters, core::ptr::null_mut(), NULL_DIAGNOSTIC);
             assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
         }
+    }
+
+    /// On a map in a registered projection, a pixel spans the ground
+    /// distance across 100 pixels over 100, as MapLibre GL JS's
+    /// [scale control](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/ui/control/scale_control.ts#L109-L138)
+    /// measures it: these numbers are its
+    /// [`LngLat.distanceTo`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/lng_lat.ts#L133-L140)'s,
+    /// where at zoom 2 the identity's 180 degrees are 2048 pixels.
+    #[test]
+    fn meters_per_pixel_follow_a_registered_projection() {
+        use crate::map::mln_map_set_style_json;
+        use crate::map::tests::{create_map, options, release_map, view};
+        use crate::runtime::tests::{Waiter, create as create_runtime, release as release_runtime};
+
+        let runtime = create_runtime();
+        let map = create_map(runtime, &options(1.0));
+        let styled = Waiter::new();
+        let style =
+            r#"{"version":8,"projection":{"type":"identity"},"center":[10,20],"zoom":2,"sources":{},"layers":[]}"#;
+        // SAFETY: local arguments.
+        unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
+        assert_eq!(styled.status(), MLN_STATUS_OK);
+        let mut projection = handles::NULL;
+        // SAFETY: a local output and a null diagnostic.
+        let status = unsafe { mln_map_projection_create(map, core::ptr::null(), &raw mut projection, NULL_DIAGNOSTIC) };
+        assert_eq!(status, MLN_STATUS_OK);
+
+        for (latitude, expected) in
+            [(20.0, 9_182.565_332_549_524), (60.0, 4_882.907_974_674_727_5), (-85.0, 850.944_961_679_508_7)]
+        {
+            let mut meters = -1.0;
+            // SAFETY: a local output and a null diagnostic.
+            let status = unsafe {
+                mln_map_projection_meters_per_pixel_at_latitude(projection, latitude, &raw mut meters, NULL_DIAGNOSTIC)
+            };
+            assert_eq!(status, MLN_STATUS_OK);
+            assert_relative_eq!(meters, expected, max_relative = 1e-9);
+        }
+
+        mln_map_projection_release(projection);
+        release_map(map);
+        release_runtime(runtime);
+    }
+
+    /// A view that a map drew on the globe, kept until after the map's style
+    /// switched to a registered projection, converts flat in that
+    /// projection, as the header promises of any view: a degree of latitude
+    /// at 20 N spans 2048 / 180 pixels at zoom 2, where the identity's 180
+    /// degrees are 2048 pixels, about twice what it spans on the globe.
+    #[test]
+    fn a_globe_view_converts_flat_in_the_registered_projection_the_map_switched_to() {
+        use crate::map::mln_map_set_style_json;
+        use crate::map::tests::{create_map, options, release_map, view};
+        use crate::runtime::tests::{Waiter, create as create_runtime, release as release_runtime};
+
+        let runtime = create_runtime();
+        let map = create_map(runtime, &options(1.0));
+        let set_style = |projection: &str| {
+            let styled = Waiter::new();
+            let style = format!(
+                r#"{{"version":8,"projection":{{"type":"{projection}"}},"center":[10,20],"zoom":2,"sources":{{}},"layers":[]}}"#
+            );
+            // SAFETY: local arguments.
+            unsafe { mln_map_set_style_json(map, view(&style), &raw const styled.descriptor, NULL_DIAGNOSTIC) };
+            assert_eq!(styled.status(), MLN_STATUS_OK);
+        };
+        let degree_of_latitude = |projection| pixel(projection, 21.0, 10.0).y - pixel(projection, 20.0, 10.0).y;
+        set_style("globe");
+        // SAFETY: zeros are a valid snapshot to overwrite.
+        let mut snapshot: crate::generated::types::mln_map_snapshot = unsafe { core::mem::zeroed() };
+        snapshot.size = size_of_val(&snapshot) as u32;
+        // SAFETY: a local snapshot.
+        let status = unsafe { crate::map::mln_map_get_snapshot(map, &raw mut snapshot, NULL_DIAGNOSTIC) };
+        assert_eq!(status, MLN_STATUS_OK);
+        assert_eq!(snapshot.view.projection.to, MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE);
+        let mut on_the_globe = handles::NULL;
+        // SAFETY: locals, and a null diagnostic.
+        let status =
+            unsafe { mln_map_projection_create(map, &raw const snapshot.view, &raw mut on_the_globe, NULL_DIAGNOSTIC) };
+        assert_eq!(status, MLN_STATUS_OK);
+        assert!(degree_of_latitude(on_the_globe).abs() < 7.0);
+
+        set_style("identity");
+        let mut flat = handles::NULL;
+        // SAFETY: locals, and a null diagnostic.
+        let status =
+            unsafe { mln_map_projection_create(map, &raw const snapshot.view, &raw mut flat, NULL_DIAGNOSTIC) };
+        assert_eq!(status, MLN_STATUS_OK);
+        assert_relative_eq!(degree_of_latitude(flat).abs(), 2048.0 / 180.0, max_relative = 1e-6);
+
+        mln_map_projection_release(on_the_globe);
+        mln_map_projection_release(flat);
+        release_map(map);
+        release_runtime(runtime);
     }
 }

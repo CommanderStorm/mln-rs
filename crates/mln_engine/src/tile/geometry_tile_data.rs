@@ -7,6 +7,7 @@ use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::i_float::int::point::IntPoint;
+use mln_style::crs::WorldMapping;
 use mln_style::feature::{
     Feature, GeometryCollection, GeometryCoordinates, GeometryTileFeature, convert_geometry, signed_area,
 };
@@ -53,14 +54,17 @@ pub fn limit_holes(polygon: &mut GeometryCollection, max_holes: u32) {
 }
 
 /// Converts a feature of `tile_id` whose geometry is `geometries` to a
-/// `Feature` in longitude/latitude, with its properties and id. Fails as
-/// [`convert_geometry`] does.
+/// `Feature` in longitude/latitude, with its properties and id: through
+/// `world`, the mapping of the map whose tile it is, from that map's world
+/// square. Fails as [`convert_geometry`] does.
 pub(crate) fn convert_feature(
     feature: &dyn GeometryTileFeature,
     geometries: &GeometryCollection,
     tile_id: &CanonicalTileID,
+    world: &WorldMapping,
 ) -> Result<Feature<f64>, TileError> {
-    let mut converted = Feature::new(convert_geometry(feature.feature_type(), geometries, tile_id)?);
+    let geometry = convert_geometry(feature.feature_type(), geometries, tile_id, world)?;
+    let mut converted = Feature::new(geometry);
     converted.properties = feature.properties().into_owned();
     converted.id = feature.id();
     Ok(converted)

@@ -14,6 +14,7 @@ use geometry::Point;
 use glam::Vec2;
 use mln_style::collections::VecMap;
 use mln_style::constants;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, GlobalStateMap};
 use mln_style::feature::{
@@ -46,6 +47,9 @@ pub(crate) struct FeatureSelection<'a> {
     pub(crate) global_state: Option<&'a GlobalStateMap>,
     pub(crate) tile_id: &'a OverscaledTileID,
     pub(crate) feature_state: Option<&'a SourceFeatureState>,
+    /// How the map's lng/lat maps to its world square, which the features'
+    /// tile coordinates are in.
+    pub(crate) world: &'a WorldMapping,
 }
 
 /// The ground a frame drew of the terrain, which a query finds the features
@@ -115,8 +119,20 @@ impl QueryRegion<'_> {
             .iter()
             .filter_map(|p| {
                 let up = ScreenCoordinate::new(p.x, height - p.y);
-                let location = self.view.screen_coordinate_to_lat_lng_at(&up, elevation, WrapMode::Unwrapped).ok()?;
-                let world = TileCoordinate::from_lat_lng(0.0, &location).p;
+                let world = if self.view.is_globe() {
+                    // On the globe, the line of sight meets the sphere at a
+                    // location, whose place in Web Mercator's square the
+                    // tiles are in.
+                    let location =
+                        self.view.screen_coordinate_to_lat_lng_at(&up, elevation, WrapMode::Unwrapped).ok()?;
+                    TileCoordinate::from_lat_lng(0.0, &location).p
+                } else {
+                    let world = self.view.screen_coordinate_to_world_at(&up, elevation);
+                    if !world.x.is_finite() || !world.y.is_finite() {
+                        return None;
+                    }
+                    world
+                };
                 Some(TileCoordinate::to_geometry_coordinate(self.projector.tile_id(), &world))
             })
             .collect();
@@ -600,7 +616,7 @@ impl FeatureIndex {
         selection: &FeatureSelection<'_>,
         region: Option<&QueryRegion<'_>>,
     ) -> Result<(), Error> {
-        let FeatureSelection { layers, options, global_state, tile_id, feature_state } = *selection;
+        let FeatureSelection { layers, options, global_state, tile_id, feature_state, world } = *selection;
         let Some(tile_data) = &self.tile_data else {
             return Ok(());
         };
@@ -659,7 +675,7 @@ impl FeatureIndex {
                 }
             }
 
-            let converted = crate::tile::convert_feature(&feature, &geometry, &tile_id.canonical)?;
+            let converted = crate::tile::convert_feature(&feature, &geometry, &tile_id.canonical, world)?;
             let mut converted = Feature::from(converted);
             converted.source = render_layer.base().style.base().source.clone();
             converted.source_layer = source_layer_id.clone();

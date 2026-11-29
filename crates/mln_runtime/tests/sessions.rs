@@ -82,9 +82,9 @@ fn take_results(session: &RenderSession, count: usize) -> Vec<FrameResult> {
 }
 
 fn take_one(session: &RenderSession) -> FrameResult {
-    let results = take_results(session, 1);
+    let mut results = take_results(session, 1);
     assert_eq!(1, results.len(), "{results:?}");
-    results[0]
+    results.swap_remove(0)
 }
 
 /// Renders until a frame shows the map settled: fully loaded, wanting no
@@ -277,7 +277,7 @@ fn timed_frame(
 }
 
 fn longitude(result: &FrameResult) -> f64 {
-    result.view.unwrap().camera.center.longitude()
+    result.view.as_ref().unwrap().camera.center.longitude()
 }
 
 /// How long an ease of `degrees` over `duration` takes to move by `moved`

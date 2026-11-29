@@ -46,7 +46,7 @@ fn render(session: &RenderSession) -> mln_runtime::FrameResult {
         !results.is_empty()
     }));
     assert_eq!(FrameDisposition::Rendered, results[0].disposition);
-    results[0]
+    results.swap_remove(0)
 }
 
 /// Renders until a frame shows every source loaded.

@@ -315,3 +315,39 @@ fn a_tile_request_names_the_format_its_source_decodes() {
         assert_eq!(resource.tile_data.map(|tile| tile.format), Some(format), "{kind}{members}");
     }
 }
+
+/// Sets the style's projection to the one of type `type_`, which the next
+/// frame shows.
+fn set_projection(host: &Host, type_: &str) {
+    host.command(host.map.set_style_root_property("projection", format!(r#"{{"type":"{type_}"}}"#)));
+}
+
+/// A tile's `{bbox}` is its box in the grid of the map's projection, and a
+/// source whose URLs hold one asks for its tiles again when the map changes
+/// to a projection of another grid, and back.
+#[test]
+fn a_tiles_bbox_is_in_the_grid_of_the_maps_projection() {
+    let style = r#"{"version":8,"sources":{
+            "raster":{"type":"raster","tiles":["test://raster?bbox={bbox}"]},
+            "vector":{"type":"vector","tiles":["test://vector?bbox={bbox}"]}},
+        "layers":[{"id":"raster","type":"raster","source":"raster"},
+            {"id":"vector","type":"fill","source":"vector","source-layer":"water"}]}"#;
+    let host = Host::new(MapMode::Continuous, style);
+    host.move_to(0.0, 0.0);
+    host.frame();
+    // A view of zoom 0 shows the root tile, whose box spans the whole grid.
+    let extent = "20037508.342789244";
+    let mercator = format!("?bbox=-{extent},-{extent},{extent},{extent}");
+    let requested = |bbox: &str, count| {
+        for source in ["raster", "vector"] {
+            host.network.wait_for(&format!("test://{source}{bbox}"), count);
+        }
+    };
+    requested(&mercator, 1);
+    set_projection(&host, "identity");
+    host.frame();
+    requested("?bbox=-90,-90,90,90", 1);
+    set_projection(&host, "mercator");
+    host.frame();
+    requested(&mercator, 2);
+}

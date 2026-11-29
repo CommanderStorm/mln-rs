@@ -282,7 +282,7 @@ mod tests {
     fn the_atmosphere_fades_with_the_zoom() {
         let altitude = |zoom: f64| {
             let mut state = camera(0.0, 160.0, 0.0);
-            state.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+            state.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
             state.set_lat_lng_zoom(&LatLng::new(0.0, 160.0).unwrap(), zoom);
             state.view().globe_camera_position().length() - 1.0
         };

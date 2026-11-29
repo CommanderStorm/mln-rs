@@ -296,15 +296,8 @@ impl VerticalPerspectiveProjection {
     pub(crate) fn sphere_point_to_world(view: &View, point: DVec3) -> Option<DVec3> {
         let length = point.length();
         let location = view.lat_lng_near_center(&Self::surface_vector_to_lat_lng(point / length)?);
-        let world = Projection::project(&location, 1.0 / TILE_SIZE_D);
-        let latitude = location.latitude();
-        // `Projection::project`'s formula, without its clamp.
-        let y = if latitude.abs() > LATITUDE_MAX {
-            (180.0 - mln_style::math::rad2deg((PI / 4.0 + mln_style::math::deg2rad(latitude) / 2.0).tan().ln())) / 360.0
-        } else {
-            world.y
-        };
-        Some(DVec3::new(world.x, y, (length - 1.0) * Self::GLOBE_RADIUS_METERS))
+        let offset = view.world().project_from_center(&location, 1.0 / TILE_SIZE_D);
+        Some(DVec3::new(0.5 + offset.x, 0.5 + offset.y, (length - 1.0) * Self::GLOBE_RADIUS_METERS))
     }
 
     /// The direction from the planet's center, as a unit-sphere point, of

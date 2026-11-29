@@ -706,7 +706,7 @@ mod tile_cover {
     /// `bearing` to 0.
     fn set_up_globe(transform: &mut Transform, size: Size, center: LatLng, zoom: f64, pitch: f64, bearing: f64) {
         transform.resize(size).unwrap();
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform
             .set_limits(CameraLimits { max_pitch: mln_style::math::deg2rad(80.0), ..*transform.state().limits() })
             .unwrap();
@@ -1037,7 +1037,7 @@ mod tile_cover {
     #[test]
     fn globe_zoom_zero_is_the_whole_planet() {
         let mut transform = transform(512, 512);
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform.jump_to(&CameraOptions { center: Some(ll(40.0, 10.0)), zoom: Some(0.0), ..Default::default() });
         assert_eq!(vec![os(0, 0, 0)], tile_cover(&params(&transform), 0, ZOOM_RANGE, None));
     }
@@ -1046,7 +1046,7 @@ mod tile_cover {
     #[test]
     fn globe_cover_survives_the_antimeridian() {
         let mut transform = transform(512, 512);
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform.jump_to(&CameraOptions { center: Some(ll(0.0, 179.0)), zoom: Some(1.0), ..Default::default() });
         let mut before = tile_cover(&params(&transform), 1, Range::new(0, 14), None);
         transform.jump_to(&CameraOptions { center: Some(ll(0.0, -179.0)), zoom: Some(1.0), ..Default::default() });
@@ -1062,7 +1062,7 @@ mod tile_cover {
     #[test]
     fn globe_cover_follows_the_center_into_other_world_copies() {
         let mut transform = transform(512, 512);
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform.jump_to(&CameraOptions {
             center: Some(ll(10.0, 20.0)),
             zoom: Some(6.0),
@@ -1481,7 +1481,7 @@ mod terrain_cover {
         // The bottom edge of the view sees a row of tiles' north edge,
         // which the ground there raised by 3,000 m brings into view.
         let mut transform = Camera { pitch: 60.0, ..Camera::new((512, 512), (10.0, 45.16), 9.0) }.transform();
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         assert!(transform.view().is_globe());
         let cover = |ranges: &ElevationRanges| {
             let (z, overscaled_z, parameters) = source_cover_inputs(&transform, options);
@@ -1523,7 +1523,7 @@ mod terrain_cover {
 
         let options = Options { min_zoom: 0, max_zoom: 22, tile_size: 512, reparse_overscaled: false };
         let mut transform = Camera { pitch: 80.0, ..Camera::new((512, 512), (10.0, 45.0), 10.0) }.transform();
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         let view = transform.view();
         let height = 3000.0;
         let mut mountains = ElevationRanges::default();
@@ -1574,7 +1574,7 @@ mod terrain_cover {
     #[test]
     fn the_globe_cover_without_terrain_ignores_a_raised_center() {
         let mut transform = transform(512, 512);
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform.jump_to(&CameraOptions {
             center: Some(ll(45.0, 10.0)),
             center_altitude: Some(3000.0),
@@ -1605,7 +1605,7 @@ mod terrain_cover {
     fn the_globe_cover_keeps_the_sea_floor_under_the_camera() {
         let options = Options { min_zoom: 0, max_zoom: 22, tile_size: 512, reparse_overscaled: false };
         let mut transform = Camera::new((256, 256), (0.0, 0.0), 14.0).transform();
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         let (z, overscaled_z, parameters) = source_cover_inputs(&transform, options);
         let range = Range::new(options.min_zoom, options.max_zoom);
         let mut sea_floor = ElevationRanges::default();

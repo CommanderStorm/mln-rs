@@ -8,6 +8,7 @@ use std::sync::Arc;
 use mln_engine::RegistryBuilder;
 use mln_engine::source::{Described, Fetch, Load, SourceType};
 use mln_style::conversion::{Convertible, Error};
+use mln_style::crs::Crs;
 use mln_style::expression::functions::RegisterError;
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use mln_style::source::{SourceData, convert_source};
@@ -20,8 +21,9 @@ use crate::sources::geojson::{GeoJSONData, create_geojson_data, geojson_data, se
 use crate::sources::{GeoJsonSource, VectorSource};
 use crate::{register_builtins, registry};
 
-/// What the source type `T` describes `data` as, for a source of `options`:
-/// a fetched resource, or `None` for what it makes of the options alone.
+/// What the source type `T` describes `data` as, for a source of `options`
+/// on a Mercator map: a fetched resource, or `None` for what it makes of the
+/// options alone.
 fn describe<T: SourceType>(
     options: &mln_engine::source::OptionsOf<T>,
     data: Option<&[u8]>,
@@ -29,6 +31,7 @@ fn describe<T: SourceType>(
     let (sender, receiver) = std::sync::mpsc::channel();
     T::describe(
         options,
+        &mln_style::crs::WorldMapping::default(),
         data.map(|data| Arc::new(data.to_vec())),
         Box::new(move |described| {
             let _ = sender.send(described);
@@ -66,6 +69,19 @@ fn builtins_register_once() {
     let mut builder = RegistryBuilder::new();
     register_builtins(&mut builder).unwrap();
     assert!(matches!(register_builtins(&mut builder), Err(RegisterError::Duplicate(_))));
+}
+
+// GL JS: getRegisteredProjection finds the pre-registered identity
+// projection.
+// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/projection/projection_crud.test.ts#L45-L47
+#[test]
+fn builtins_register_the_identity_projection() {
+    let mut builder = RegistryBuilder::new();
+    register_builtins(&mut builder).unwrap();
+    for registry in [builder.build(), registry()] {
+        let identity = registry.style().projection("identity").expect("identity");
+        assert_eq!(identity.tile_matrix_set(), Crs::identity().tile_matrix_set);
+    }
 }
 
 #[test]

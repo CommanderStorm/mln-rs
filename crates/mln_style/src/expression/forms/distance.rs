@@ -10,6 +10,7 @@ use geometry::Point;
 
 use super::within::BoundaryMode;
 use crate::conversion::{Convertible, Error};
+use crate::crs::WorldMapping;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
 use crate::feature::{GeometryTileFeature, Value as FeatureValue, convert_geometry};
@@ -900,16 +901,19 @@ fn polygon_to_geometry_distance(polygon: &Polygon<f64>, geo_set: &Geometry<f64>)
     }
 }
 
-/// The distance from the feature to `geo_set`; None when either geometry is
-/// invalid. Fails for a feature geometry that can't be decoded, and with the
-/// error of `convert_geometry` for a point feature without rings.
+/// The distance from the feature, in `canonical` of the world square of
+/// `world`, to `geo_set`; None when either
+/// geometry is invalid. Fails for a feature geometry that can't be decoded,
+/// and with the error of `convert_geometry` for a point feature without
+/// rings.
 fn calculate_distance(
     feature: &dyn GeometryTileFeature,
     canonical: &CanonicalTileID,
+    world: &WorldMapping,
     geo_set: &Geometry<f64>,
 ) -> Result<Option<f64>, EvaluationError> {
     let geometries = feature.geometries().map_err(|e| EvaluationError::new(e.to_string()))?;
-    let geometry = convert_geometry(feature.feature_type(), &geometries, canonical)
+    let geometry = convert_geometry(feature.feature_type(), &geometries, canonical, world)
         .map_err(|e| EvaluationError::new(e.to_string()))?;
     Ok(match &Geometry::from_geo(&geometry) {
         Geometry::Point(point) => points_to_geometry_distance(&vec![*point], geo_set),
@@ -1059,7 +1063,7 @@ impl Distance {
         };
         let geometry_type = feature.feature_type();
         if matches!(geometry_type, FeatureType::Point | FeatureType::LineString | FeatureType::Polygon)
-            && let Some(distance) = calculate_distance(feature, canonical, &self.geometries)?
+            && let Some(distance) = calculate_distance(feature, canonical, params.world(), &self.geometries)?
         {
             debug_assert!(distance >= 0.0);
             return Ok(distance);
@@ -1293,6 +1297,30 @@ mod tests {
         .expect("expression parses");
         let params = EvaluationContext::from_feature(Some(&feature)).with_canonical_tile_id(Some(&canonical));
         assert_eq!(expression.evaluate(&params).expect("distance"), Value::Number(0.0));
+    }
+
+    /// A feature's tile coordinates are a place in the world square of its
+    /// map's projection: in the identity's, where tile 0/0/0 spans -90 to 90
+    /// on both axes, the point three quarters across and a quarter down is
+    /// at 45 E, 45 N, which Web Mercator's formulas would put at 90 E,
+    /// 66.5 N.
+    #[test]
+    fn distance_is_from_the_place_in_the_world_of_the_tile() {
+        let canonical = CanonicalTileID::new(0, 0, 0);
+        let feature = tile_feature(FeatureType::Point, vec![vec![(6144, 2048)]]);
+        let expression = create_expression_from_str(
+            r#"["distance", {"type": "Point", "coordinates": [45, 45]}]"#,
+            &Functions::with_builtins(),
+        )
+        .expect("expression parses");
+        let identity = WorldMapping::new(std::sync::Arc::new(crate::crs::Crs::identity()));
+        let params = EvaluationContext::from_feature(Some(&feature)).with_canonical_tile_id(Some(&canonical));
+        let distance = |params: &EvaluationContext<'_>| match expression.evaluate(params) {
+            Ok(Value::Number(meters)) => meters,
+            other => panic!("not a distance: {other:?}"),
+        };
+        assert_relative_eq!(distance(&params.with_world(Some(&identity))), 0.0);
+        assert!(distance(&params) > 2_500_000.0, "{}", distance(&params));
     }
 
     /// The divide-and-conquer searches find the brute-force minimum.

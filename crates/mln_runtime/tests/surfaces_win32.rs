@@ -169,7 +169,7 @@ fn frame(session: &RenderSession, token: u64) -> FrameResult {
     }
     assert_eq!(1, results.len(), "{results:?}");
     assert_eq!(Some(token), results[0].token);
-    results[0]
+    results.swap_remove(0)
 }
 
 fn device_of(backend: BackendType) -> Option<Device> {

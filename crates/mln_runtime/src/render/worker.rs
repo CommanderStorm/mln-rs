@@ -1136,11 +1136,11 @@ impl Worker {
                 Some(Handoff::GivenBack { slot: given, sync }) if given == slot && result.view.is_some() => {
                     let device = self.gfx.as_ref().map(|gfx| gfx.target.device().clone());
                     let texture = self.ring.as_ref().zip(device).and_then(|(ring, device)| ring.texture(slot, &device));
-                    Some(Published { result, sync, texture })
+                    Some(Published { result: result.clone(), sync, texture })
                 }
                 Some(Handoff::Queued { slot: given, sync }) if given == slot && result.view.is_some() => {
                     let texture = self.gfx.as_ref().and_then(|gfx| gfx.target.exported_texture(slot));
-                    Some(Published { result, sync, texture })
+                    Some(Published { result: result.clone(), sync, texture })
                 }
                 _ => None,
             };
@@ -1177,7 +1177,7 @@ impl Worker {
                 entry.rendering = false;
                 entry.frame = published;
             }
-            state.results.push(*result);
+            state.results.push(result.clone());
             state.frame_generation = state.frame_generation.max(result.frame_generation);
             let wake = !state.frame_woken;
             state.frame_woken = true;

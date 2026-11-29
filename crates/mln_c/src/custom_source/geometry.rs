@@ -6,9 +6,11 @@ use std::sync::Arc;
 use geojson::GeoJson;
 use mln_builtins::sources::geojson::{TileFeatures, tile};
 use mln_style::constants;
+use mln_style::crs::WorldMapping;
 use mln_style::layer::SourceKind;
 use mln_style::range::Range;
 use mln_style::source::{SourceTypeInfo, StyleSourceType};
+use mln_style::sources::geojson::features_to_world;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::TileFunctions;
@@ -70,10 +72,17 @@ impl CustomGeometrySourceOptions {
     }
 }
 
-/// Cuts the host's GeoJSON for tile `tile_id` with a source's `options`.
-/// Anything but a non-empty feature collection is an empty tile, and so is
-/// one whose geometry `geo_types` can't hold, which is logged.
-pub(crate) fn tile_features(geojson: GeoJson, tile_id: &CanonicalTileID, options: &TileOptions) -> TileFeatures {
+/// Cuts the host's GeoJSON for tile `tile_id` with a source's `options`, at
+/// its places in the world square of `world`, across the antimeridian only
+/// in a world that wraps. Anything but a non-empty feature collection is an
+/// empty tile, and so is one whose geometry `geo_types` can't hold, which is
+/// logged.
+pub(crate) fn tile_features(
+    geojson: GeoJson,
+    tile_id: &CanonicalTileID,
+    options: &TileOptions,
+    world: &WorldMapping,
+) -> TileFeatures {
     if !matches!(&geojson, GeoJson::FeatureCollection(c) if !c.features.is_empty()) {
         return TileFeatures::new();
     }
@@ -91,5 +100,48 @@ pub(crate) fn tile_features(geojson: GeoJson, tile_id: &CanonicalTileID, options
         tolerance: scale * options.tolerance,
         ..Default::default()
     };
-    tile::cut_tile(&features, tile_id.z, tile_id.x, tile_id.y, &tile_options, options.wrap, options.clip)
+    let wrap = options.wrap && world.wraps();
+    let features = features_to_world(features, world);
+    tile::cut_tile(&features, tile_id.z, tile_id.x, tile_id.y, &tile_options, wrap, options.clip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::registry;
+
+    /// The box from 0 to 20 E and 20 to 40 N, as a host gives it.
+    fn box_from_the_host() -> GeoJson {
+        r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+            "geometry": {"type": "Polygon", "coordinates": [[[0, 20], [20, 20], [20, 40], [0, 40], [0, 20]]]}}]}"#
+            .parse()
+            .unwrap()
+    }
+
+    /// The corners, least and greatest, of the box that tile 0/0/0 of
+    /// `features` has.
+    fn box_corners(features: &TileFeatures) -> [(i16, i16); 2] {
+        let [feature] = &features[..] else { panic!("one feature: {features:?}") };
+        let Some(geo_types::Geometry::Polygon(polygon)) = &feature.geometry else { panic!("a polygon") };
+        let ring = &polygon.exterior().0;
+        let (xs, ys) = (ring.iter().map(|c| c.x), ring.iter().map(|c| c.y));
+        [(xs.clone().min().unwrap(), ys.clone().min().unwrap()), (xs.max().unwrap(), ys.max().unwrap())]
+    }
+
+    #[test]
+    fn the_hosts_geojson_is_cut_in_the_world_square_of_a_registered_projection() {
+        let registry = registry();
+        let identity = registry.style().projection("identity").unwrap();
+        let root = CanonicalTileID::new(0, 0, 0);
+
+        let tile = tile_features(box_from_the_host(), &root, &TileOptions::default(), identity);
+
+        // 0 to 20 E is 0.5 to 0.61 across the identity projection's square,
+        // and 40 to 20 N 0.28 to 0.39 down it.
+        assert_eq!([(4096, 2276), (5006, 3186)], box_corners(&tile));
+        // Mercator's square spans 0 to 20 E from 0.5 to 0.56 across it, and
+        // 40 to 20 N from 0.38 to 0.44 down it.
+        let tile = tile_features(box_from_the_host(), &root, &TileOptions::default(), &WorldMapping::default());
+        assert_eq!([(4096, 3101), (4551, 3631)], box_corners(&tile));
+    }
 }

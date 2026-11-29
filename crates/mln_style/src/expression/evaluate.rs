@@ -4,6 +4,7 @@
 use std::fmt;
 
 use crate::collections::VecSet;
+use crate::crs::{MERCATOR, WorldMapping};
 use crate::expression::Expr;
 use crate::expression::forms::image::UnavailableImages;
 use crate::expression::type_::Type;
@@ -75,6 +76,10 @@ pub struct EvaluationContext<'a> {
     /// the images they don't find.
     pub unavailable_images: Option<&'a UnavailableImages>,
     pub canonical: Option<&'a CanonicalTileID>,
+    /// The mapping of the world square that `canonical` divides, through
+    /// which `within` and `distance` take a feature's tile coordinates to
+    /// lng/lat: Web Mercator's where `None`.
+    pub world: Option<&'a WorldMapping>,
     pub global_state: Option<&'a GlobalStateMap>,
     /// The fonts the map draws text with, which let "is-supported-script"
     /// accept the scripts that they cover.
@@ -153,6 +158,18 @@ impl<'a> EvaluationContext<'a> {
         self
     }
 
+    #[must_use]
+    pub fn with_world(mut self, world: Option<&'a WorldMapping>) -> Self {
+        self.world = world;
+        self
+    }
+
+    /// The mapping of the world square that the canonical tile divides:
+    /// Web Mercator's where the context names none.
+    pub(crate) fn world(&self) -> &'a WorldMapping {
+        self.world.unwrap_or(&MERCATOR)
+    }
+
     #[cfg(test)]
     #[must_use]
     pub(crate) fn with_elevation(mut self, elevation: f32) -> Self {
@@ -192,7 +209,8 @@ pub fn evaluate_accumulated(e: &Expr, accumulated: Option<&FeatureValue>, featur
 /// Evaluates `e` against a GeoJSON feature and every other input of `params`,
 /// whose own feature is ignored.
 /// When `params` names a canonical tile, the feature's geometry is placed in
-/// that tile, as the within and distance expressions need.
+/// that tile of Web Mercator's world square, as the within and distance
+/// expressions need.
 pub fn evaluate_feature_with_context(
     e: &Expr,
     feature: &Feature<f64>,
@@ -202,7 +220,8 @@ pub fn evaluate_feature_with_context(
 }
 
 /// Calls `f` with `params` and a view of `feature` as its feature, placed in
-/// `params`' canonical tile when it names one.
+/// `params`' canonical tile of Web Mercator's world square when it names
+/// one, whatever world `params` names.
 pub fn with_geojson_feature<R>(
     feature: &Feature<f64>,
     params: EvaluationContext<'_>,
@@ -212,5 +231,5 @@ pub fn with_geojson_feature<R>(
         Some(canonical) => GeoJSONFeature::with_canonical(feature, canonical),
         None => GeoJSONFeature::new(feature),
     };
-    f(&EvaluationContext { feature: Some(&view), ..params })
+    f(&EvaluationContext { feature: Some(&view), world: None, ..params })
 }

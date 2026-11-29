@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use geometry::Point;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
@@ -25,9 +26,9 @@ use parking_lot::Mutex;
 use crate::camera::{
     AnimationOptions, CameraLimits, CameraOptions, CenterAndBearing, ConstrainMode, FreeCameraOptions,
     NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
+    ViewProjection,
 };
 use crate::geo::constants::M2PI;
-use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
@@ -88,13 +89,11 @@ fn frame_edge_insets(top: f64, left: f64, bottom: f64, right: f64) -> Option<Edg
     Some(EdgeInsets::new(top, left, bottom, right))
 }
 
-/// An animation frame's `Projection::unproject`, or `None` (logged) for a
-/// point with no `LatLng`, such as NaN: the frame keeps the center and zoom,
-/// as [`frame_edge_insets`] does.
-fn frame_unproject(p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Option<LatLng> {
-    Projection::unproject(p, scale, wrap_mode)
-        .map_err(|e| log::error!(target: log_target::GENERAL, "{}", e.message))
-        .ok()
+/// An animation frame's [`WorldMapping::unproject`], or `None` (logged) for
+/// a point with no `LatLng`, such as NaN: the frame keeps the center and
+/// zoom, as [`frame_edge_insets`] does.
+fn frame_unproject(world: &WorldMapping, p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Option<LatLng> {
+    world.unproject(p, scale, wrap_mode).map_err(|e| log::error!(target: log_target::GENERAL, "{}", e.message)).ok()
 }
 
 /// Identifies a camera command that the transform started, in the
@@ -604,8 +603,9 @@ impl Transform {
 
     // MARK: - Projection
 
-    pub(crate) fn set_projection_definition(&mut self, definition: &ProjectionDefinition) {
-        self.state.set_projection_definition(definition);
+    /// Sets what the view draws in (see [`TransformState::set_projection`]).
+    pub(crate) fn set_projection(&mut self, projection: ViewProjection) {
+        self.state.set_projection(projection);
     }
 
     /// The projection the style gives at a zoom, which constrains an
@@ -746,6 +746,14 @@ impl Transform {
         point
     }
 
+    /// The screen point (y down) of a place in the world square, at sea
+    /// level on the flat map.
+    pub(crate) fn world_to_screen_coordinate(&self, world: &Point<f64>) -> ScreenCoordinate {
+        let mut point = self.state.view().world_to_screen_coordinate(world);
+        point.y = f64::from(self.state.view().size().height) - point.y;
+        point
+    }
+
     /// The location under `point`, in screen coordinates (y down).
     /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a NaN
     /// or infinite point.
@@ -813,3 +821,7 @@ fn max_pitch_for_padding(state: &TransformState, insets: &EdgeInsets) -> f64 {
 #[cfg(test)]
 #[path = "transform_test.rs"]
 mod transform_test;
+
+#[cfg(test)]
+#[path = "transform_crs_test.rs"]
+mod transform_crs_test;

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use approx::assert_abs_diff_eq;
 use geojson::GeoJson;
 use mln_style::error::Error;
 use mln_style::geo::LatLng;
@@ -21,7 +22,7 @@ use mln_style::{Edit, Source, Style};
 use parking_lot::Mutex;
 
 use crate::camera::transform::Transform;
-use crate::camera::{CameraOptions, ConstrainMode, TransformState};
+use crate::camera::{CameraOptions, ConstrainMode, TransformState, ViewProjection};
 use crate::exec::pool::{Pool, TaskGroup};
 use crate::exec::queue::Queue;
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
@@ -578,6 +579,42 @@ fn tile_requests_follow_the_view() {
     assert!(back[first.len()..].iter().all(|order| *order == UNWANTED));
 }
 
+// GL JS: VectorTileSource builds tile bounds with the map projection.
+// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/source/vector_tile_source.test.ts#L462-L482
+/// A source's bounds pick its tiles in the grid of the projection the map
+/// draws in.
+#[test]
+fn bounds_pick_tiles_in_the_grid_of_the_maps_projection() {
+    // Lng 0 to 45 and lat 45 to 80: at zoom 3, rows 0 and 1 of the identity's
+    // grid, whose row 2 starts at lat 45, and rows 1 and 2 of Mercator's.
+    let bounds = mln_style::geo::LatLngBounds::hull(LatLng::new(45.0, 0.0).unwrap(), LatLng::new(80.0, 45.0).unwrap());
+    // The tiles requested for a view of zoom 3 at lat 45 in `world`, which
+    // shows columns 4 and 5 of rows 1 and 2 in the identity, and of rows 2
+    // and 3 in Mercator.
+    let requested_in = |world: mln_style::crs::WorldMapping| {
+        let mut test = SourceTest::new();
+        test.transform.set_projection(ViewProjection::Registered(world));
+        let center = LatLng::new(45.0, 22.5).unwrap();
+        test.transform.jump_to(&CameraOptions { center: Some(center), zoom: Some(3.0), ..Default::default() });
+        let file_source = Arc::new(PendingTileSource::default());
+        let requested = Arc::clone(&file_source.requested);
+        let layers = Tiled::Vector.layers();
+        let tileset = PartialTileset { bounds: Some(bounds), ..tiles_tileset() };
+        let source = crate::tests::ready(Tiled::Vector.source(None, tileset));
+        let mut store = test.store();
+        let mut render_source = crate::tests::create_render_source(&source, &mut store);
+        let parameters = test.tile_parameters_with(MapMode::Continuous, Some(file_source));
+        render_source.update(&mut store, source.clone(), &layers, true, true, &parameters);
+        requested.lock().clone()
+    };
+
+    let identity = requested_in(crate::tests::crs::identity());
+    assert!(identity.contains(&(3, 4, 1)), "{identity:?}");
+    assert!(!identity.contains(&(3, 4, 2)), "{identity:?}");
+    let mercator = requested_in(mln_style::crs::WorldMapping::default());
+    assert!(mercator.contains(&(3, 4, 2)), "{mercator:?}");
+}
+
 // gtest: Source.RasterTileEmpty
 #[test]
 fn raster_tile_empty() {
@@ -703,9 +740,11 @@ fn tile_attribution(kind: Tiled, attribution: &'static str) {
         std::thread::yield_now();
     };
     let (sender, receiver) = std::sync::mpsc::channel();
-    source_type.describe_job(&source, response.data)(Box::new(move |result| {
-        let _ = sender.send(result);
-    }));
+    source_type.describe_job(&source, &mln_style::crs::WorldMapping::default(), response.data)(Box::new(
+        move |result| {
+            let _ = sender.send(result);
+        },
+    ));
     let described = source.with_description(receiver.recv().unwrap().unwrap());
     assert_eq!(Some(attribution.to_owned()), registry.source_attribution(&described));
     assert!(source_type.metadata_changed(&source, &described));
@@ -1069,7 +1108,7 @@ impl TurningSource {
     fn new(projection: &str, size: Size, min_zoom: u8) -> Self {
         let mut test = SourceTest::new();
         test.transform.resize(size).unwrap();
-        test.transform.set_projection_definition(&ProjectionDefinition::from_name(projection));
+        test.transform.set_projection(ProjectionDefinition::from_name(projection).into());
         let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
         let requests = Arc::new(AtomicUsize::new(0));
         {
@@ -1354,11 +1393,10 @@ fn globe_fallback_crosses_the_antimeridian() {
 #[test]
 fn globe_fallback_keeps_to_its_wrap_while_blending_into_mercator() {
     let mut turning = TurningSource::new("vertical-perspective", Size::new(512, 512), 0);
-    turning.test.transform.set_projection_definition(&ProjectionDefinition::between_names(
-        "vertical-perspective",
-        "mercator",
-        0.5,
-    ));
+    turning
+        .test
+        .transform
+        .set_projection(ProjectionDefinition::between_names("vertical-perspective", "mercator", 0.5).into());
     turning.load(90.0, 2.0);
     assert_eq!(1, turning.tiles_at(0).len());
 
@@ -1397,7 +1435,7 @@ fn globe_base_level_is_released() {
 
     turning.update(60.0, 3.0);
     assert_eq!(4, turning.tiles_at(1).len());
-    turning.test.transform.set_projection_definition(&ProjectionDefinition::from_name("mercator"));
+    turning.test.transform.set_projection(ProjectionDefinition::from_name("mercator").into());
     turning.update(60.0, 3.0);
     assert_eq!(Vec::<CanonicalTileID>::new(), turning.tiles_at(1));
 }
@@ -1576,9 +1614,14 @@ fn image_view(width: u32, zoom: f64, lng: f64) -> SourceTest {
 /// An image source with an image, from `west` to `east` and from 10° north
 /// to 10° south, updated for `test`'s view.
 fn image_seen_by(test: &SourceTest, west: f64, east: f64) -> crate::source::render_image_source::RenderImageSource {
+    image_on(test, [[west, 10.0], [east, 10.0], [east, -10.0], [west, -10.0]])
+}
+
+/// An image source with an image on `corners`, `[lng, lat]` from the top
+/// left clockwise, updated for `test`'s view.
+fn image_on(test: &SourceTest, corners: [[f64; 2]; 4]) -> crate::source::render_image_source::RenderImageSource {
     use mln_style::sources::image_source;
-    let corners =
-        [(10.0, west), (10.0, east), (-10.0, east), (-10.0, west)].map(|(lat, lng)| LatLng::new(lat, lng).unwrap());
+    let corners = corners.map(|[lng, lat]| LatLng::new(lat, lng).unwrap());
     let image = mln_style::bitmap::PremultipliedImage::from_vec(Size::new(1, 1), vec![255, 0, 0, 255]);
     let source = edited(&image_source("image", corners), set_image("image", image));
     let mut store = test.store();
@@ -1642,6 +1685,82 @@ fn an_image_far_west_draws_in_the_views_world() {
     let worlds = 32768.0 * 360.0;
     let wraps = image_copies(&test, 10.0 - worlds, 20.0 - worlds);
     assert!(wraps.contains(&0), "{wraps:?}");
+}
+
+/// A view of zoom 0 in `world`, centered at lng/lat 0, 0.
+fn view_in(world: mln_style::crs::WorldMapping) -> SourceTest {
+    let mut test = SourceTest::new();
+    test.transform.set_projection(ViewProjection::Registered(world));
+    test.transform.jump_to(&CameraOptions { center: Some(LatLng::default()), zoom: Some(0.0), ..Default::default() });
+    test
+}
+
+/// Where the corners of `render_source`'s image land in the world square,
+/// from the top left clockwise, and how far a corner's rounding to its
+/// tile's units can move it.
+fn image_corners_in_world(
+    test: &SourceTest,
+    render_source: &crate::source::render_image_source::RenderImageSource,
+) -> ([[f64; 2]; 4], f64) {
+    let tile = render_source.render_tiles().first().expect("a tile the image draws in").id;
+    let store = test.store();
+    let mut contents = Vec::new();
+    render_source.tile_contents(&store, &mut contents);
+    let Some(Some(crate::render::tile::TileContent::Image(image))) = contents.first() else {
+        panic!("an image source's tile");
+    };
+    let tiles = 2.0f64.powi(i32::from(tile.canonical.z));
+    let extent = f64::from(mln_style::constants::EXTENT);
+    let place = |x: f32, y: f32| {
+        [
+            (f64::from(tile.wrap) * tiles + f64::from(tile.canonical.x) + f64::from(x) / extent) / tiles,
+            (f64::from(tile.canonical.y) + f64::from(y) / extent) / tiles,
+        ]
+    };
+    let [top_left_x, top_left_y, top_right_x, top_right_y] = image.quad.coords_top;
+    let [bottom_left_x, bottom_left_y, bottom_right_x, bottom_right_y] = image.quad.coords_bottom;
+    let corners = [
+        place(top_left_x, top_left_y),
+        place(top_right_x, top_right_y),
+        place(bottom_right_x, bottom_right_y),
+        place(bottom_left_x, bottom_left_y),
+    ];
+    (corners, 0.5 / (extent * tiles))
+}
+
+// GL JS: ImageSource corner placement places the corners with mercator on a
+// mercator map, and with the map projection on a planar map.
+// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/source/image_source.test.ts#L841-L862
+/// An image's corners land where the map's projection puts them: lat 60 to
+/// 30 is a sixth to a third of the way down the identity's world square,
+/// and 0.29 to 0.41 of the way down Mercator's.
+#[test]
+fn an_images_corners_land_where_the_maps_projection_puts_them() {
+    let corners = [[0.0, 60.0], [45.0, 60.0], [45.0, 30.0], [0.0, 30.0]];
+    let mercator = mln_style::crs::WorldMapping::default();
+    let in_mercator =
+        corners.map(|[lng, lat]| mercator.world_from_lat_lng(&LatLng::new(lat, lng).unwrap())).map(|p| [p.x, p.y]);
+    let in_identity = [[0.5, 1.0 / 6.0], [0.75, 1.0 / 6.0], [0.75, 1.0 / 3.0], [0.5, 1.0 / 3.0]];
+    for (world, expected) in [(mercator.clone(), in_mercator), (crate::tests::crs::identity(), in_identity)] {
+        let test = view_in(world.clone());
+        let (placed, tolerance) = image_corners_in_world(&test, &image_on(&test, corners));
+        for (place, expected) in placed.iter().zip(expected) {
+            for axis in 0..2 {
+                assert_abs_diff_eq!(place[axis], expected[axis], epsilon = tolerance);
+            }
+        }
+    }
+}
+
+/// An image outside a registered projection's world square draws nowhere.
+#[test]
+fn an_image_outside_a_registered_projections_square_draws_nowhere() {
+    // The identity's square spans lng -90 to 90.
+    let test = view_in(crate::tests::crs::identity());
+    let outside = image_on(&test, [[100.0, 10.0], [120.0, 10.0], [120.0, -10.0], [100.0, -10.0]]);
+    assert!(outside.render_tiles().is_empty());
+    let inside = image_on(&test, [[60.0, 10.0], [80.0, 10.0], [80.0, -10.0], [60.0, -10.0]]);
+    assert_eq!(inside.render_tiles().len(), 1);
 }
 
 /// An image source that draws nowhere holds no frame back: the style tracks

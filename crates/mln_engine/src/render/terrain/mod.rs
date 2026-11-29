@@ -62,6 +62,7 @@ pub use elevation::{TerrainElevation, TileGround};
 pub(crate) use fog::terrain_fog;
 pub use ground::{FrameGround, GroundHeights, StandingDraw, height_binding, point_center};
 use mln_gfx::gpu::Gpu;
+use mln_style::crs::WorldMapping;
 use mln_style::hash::HashMap;
 use mln_style::layer::SourceKind;
 use mln_style::tile_id::CanonicalTileID;
@@ -70,7 +71,6 @@ pub(crate) use stacks::{DrapeStacks, Draped};
 
 use crate::draw::context::Context;
 use crate::draw::store::Texture;
-use crate::geo::constants;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::map::{MapMode, TerrainSkirtLength};
 use crate::render::events::RendererEvent;
@@ -85,12 +85,16 @@ use crate::tile::OverscaledTileID;
 use crate::tile::dem::DemUnpack;
 use crate::tile_store::source_tiles::SourceTiles;
 
-/// How far the skirts of terrain tiles reach down at `zoom`, in meters, or
-/// `None` for no skirts. `Auto` is a fifth of a tile's width at the
-/// equator, as GL JS's `getSkirtLength`.
-fn skirt_length(length: TerrainSkirtLength, zoom: f64) -> Option<f64> {
+/// How far the skirts of terrain tiles reach down at `zoom` in `world`, in
+/// meters, or `None` for no skirts. `Auto` is a fifth of a tile's width, as
+/// GL JS's
+/// [`getSkirtLength`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/render/terrain.ts#L475-L478):
+/// of a tile of the world's tile matrix set, its units taken as meters,
+/// which for Mercator is the tile's width at the equator.
+fn skirt_length(length: TerrainSkirtLength, zoom: f64, world: &WorldMapping) -> Option<f64> {
+    let world_width = world.tile_matrix_set().extent_at_zoom0;
     match length {
-        TerrainSkirtLength::Auto => Some(constants::M2PI * constants::EARTH_RADIUS_M / zoom.max(0.0).exp2() / 5.0),
+        TerrainSkirtLength::Auto => Some(world_width / zoom.max(0.0).exp2() / 5.0),
         TerrainSkirtLength::None => None,
     }
 }
@@ -215,7 +219,8 @@ impl RenderTerrain {
         let dem = dem(&terrain.source).filter(|dem| dem.info.kind == SourceKind::RasterDem)?;
         let cover = dem.info.cover?;
 
-        let skirt_length = skirt_length(parameters.terrain.skirt_length, parameters.view.zoom());
+        let skirt_length =
+            skirt_length(parameters.terrain.skirt_length, parameters.view.zoom(), parameters.view.world());
         self.surface = Surface::new(dem.info.dem_encoding, terrain.exaggeration, skirt_length);
         self.drape_memory_limit = parameters.terrain.drape_memory_limit;
 

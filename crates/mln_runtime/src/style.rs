@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use geojson::{GeoJson, GeometryValue};
-use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data, set_data};
+use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data_in, set_data};
 use mln_builtins::sources::image::set_image;
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::Functions;
 use mln_style::geo::{LatLng, LatLngBounds};
@@ -800,14 +801,15 @@ fn queue_geojson(
             check_clusterable(&geojson)?;
         }
         let instance = find_source(&entry.core, source_id)?.instance();
-        Ok((instance, data.load, Arc::clone(&data.options.options), data.options.synchronous_update, geojson))
+        let building = BuildFor::new(&entry.core, &data.options.options);
+        Ok((instance, data.load, building, data.options.synchronous_update, geojson))
     })();
-    let (instance, load, options, synchronous, geojson) = match found {
+    let (instance, load, building, synchronous, geojson) = match found {
         Ok(found) => found,
         Err(error) => return Err((error, resolver)),
     };
     if synchronous {
-        return match create_geojson_data(geojson, &options) {
+        return match building.build(geojson) {
             Ok(data) => {
                 let edit = set_data(source_id, Some(data));
                 match entry.core.edit_style(|style| style.apply(edit)) {
@@ -825,21 +827,40 @@ fn queue_geojson(
     });
     if update.building.is_none() {
         update.instance = instance;
-        start_geojson(update, map_id, source_id.to_owned(), (options, load), geojson, resolver, background);
+        start_geojson(update, map_id, source_id.to_owned(), (building, load), geojson, resolver, background);
     } else if let Some((_, replaced)) = update.waiting.replace((geojson, resolver)) {
         outbox.resolve(replaced, Err(Error::cancelled("newer data for the source replaced it")));
     }
     Ok(None)
 }
 
-/// Builds `geojson` with `options` for `update`'s source, whose data is at
-/// `load`, on a background thread, then installs it from the runtime's
+/// What GeoJSON data is built for: a source's options, and how lng/lat maps
+/// to the world square of the map that draws it.
+struct BuildFor {
+    options: Arc<GeoJSONOptions>,
+    world: WorldMapping,
+}
+
+impl BuildFor {
+    /// Data for a source of `options` that `map` draws.
+    fn new(map: &mln_engine::map::Map, options: &Arc<GeoJSONOptions>) -> Self {
+        BuildFor { options: Arc::clone(options), world: map.transform_state().view().world().clone() }
+    }
+
+    /// The data of `geojson`, tiled in the world square.
+    fn build(&self, geojson: GeoJson) -> Result<Arc<dyn GeoJSONData>, Error> {
+        create_geojson_data_in(geojson, &self.options, &self.world)
+    }
+}
+
+/// Builds `geojson` as `building` says for `update`'s source, whose data is
+/// at `load`, on a background thread, then installs it from the runtime's
 /// thread.
 fn start_geojson(
     update: &mut GeoJsonUpdate,
     map_id: MapId,
     source_id: String,
-    (options, load): (Arc<GeoJSONOptions>, u64),
+    (building, load): (BuildFor, u64),
     geojson: GeoJson,
     resolver: Resolver<Applied>,
     background: Background,
@@ -851,23 +872,19 @@ fn start_geojson(
     update.building = Some((build, resolver));
     let next = background.clone();
     background.pool.spawn(move || {
-        let data = create_geojson_data(geojson, &options);
+        let data = building.build(geojson);
         post(&background.queue, move |core, outbox| {
             install_geojson(core, map_id, &source_id, (build, load), data, next, outbox);
         });
     });
 }
 
-/// The options and the data's load of the source `id`, if it's the GeoJSON
-/// source `instance`.
-fn current_geojson(
-    map: &mln_engine::map::Map,
-    id: &str,
-    instance: SourceInstance,
-) -> Option<(Arc<GeoJSONOptions>, u64)> {
+/// What data for the source `id` is built for, and the data's load, if it's
+/// the GeoJSON source `instance`.
+fn current_geojson(map: &mln_engine::map::Map, id: &str, instance: SourceInstance) -> Option<(BuildFor, u64)> {
     let source = map.source(id).filter(|source| source.instance() == instance)?;
     let data = SourceData::<GeoJsonSourceType>::recover(source)?;
-    Some((Arc::clone(&data.options.options), data.load))
+    Some((BuildFor::new(map, &data.options.options), data.load))
 }
 
 /// Installs data that a background thread built, unless something replaced

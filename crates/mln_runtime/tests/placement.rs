@@ -20,7 +20,7 @@ fn demand(session: &RenderSession, mode: DemandMode) -> FrameResult {
         results.extend(session.drain_frame_results().unwrap());
         !results.is_empty()
     }));
-    results[0]
+    results.swap_remove(0)
 }
 
 #[test]

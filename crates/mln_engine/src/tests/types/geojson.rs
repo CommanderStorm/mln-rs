@@ -12,6 +12,7 @@ use geo_types::{
     Coord, Geometry, GeometryCollection, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon,
 };
 use geojson::GeoJson;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::source::SourceData;
@@ -139,7 +140,12 @@ impl SourceType for TestGeoJsonSource {
     }
 
     /// GeoJSON that doesn't parse describes an empty source.
-    fn describe(options: &GeoJsonSourceOptions, data: Option<Data>, respond: Respond<Described<Arc<TestGeoJson>>>) {
+    fn describe(
+        options: &GeoJsonSourceOptions,
+        _world: &WorldMapping,
+        data: Option<Data>,
+        respond: Respond<Described<Arc<TestGeoJson>>>,
+    ) {
         respond(match (data, &options.inline) {
             (Some(data), _) => Ok(TestGeoJson::of_text(&data, &options.options)),
             (None, Some(inline)) => Ok(inline

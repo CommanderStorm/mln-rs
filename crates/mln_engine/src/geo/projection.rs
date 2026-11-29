@@ -1,7 +1,8 @@
 use std::f64::consts::PI;
 
 use geometry::Point;
-use mln_style::constants::{DEGREES_MAX, LATITUDE_MAX, LONGITUDE_MAX, TILE_SIZE_D};
+use mln_style::constants::{LATITUDE_MAX, LONGITUDE_MAX, TILE_SIZE_D};
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::math::{clamp_f64, deg2rad, rad2deg};
@@ -42,7 +43,9 @@ impl ProjectedMeters {
 }
 
 /// Spherical Mercator projection
-/// <https://github.com/openlayers/docs/blob/c7ab69156e17bedc1059d64d7a864b7868e354c1/library/spherical_mercator.rst>
+/// <https://github.com/openlayers/docs/blob/c7ab69156e17bedc1059d64d7a864b7868e354c1/library/spherical_mercator.rst>:
+/// its points and locations are Mercator's [`WorldMapping`]'s, which holds
+/// its formulas.
 pub struct Projection;
 
 impl Projection {
@@ -88,35 +91,24 @@ impl Projection {
         LatLng::saturating(latitude, longitude, WrapMode::Unwrapped)
     }
 
+    /// The point of `lat_lng` in a world `scale` times the tile size wide,
+    /// as Mercator's [`WorldMapping::project`] puts it.
     #[must_use]
     pub fn project(lat_lng: &LatLng, scale: f64) -> Point<f64> {
-        Self::project_(lat_lng, Self::world_size(scale))
+        WorldMapping::default().project(lat_lng, scale)
     }
 
     /// The point of `lat_lng` on a world `2^zoom` tiles wide.
     #[must_use]
     pub(crate) fn project_zoom(lat_lng: &LatLng, zoom: i32) -> Point<f64> {
-        Self::project_(lat_lng, 2f64.powi(zoom))
+        Self::project(lat_lng, 2f64.powi(zoom) / TILE_SIZE_D)
     }
 
-    /// Fails with the [`LatLng::new`] error for a NaN or infinite result.
+    /// The location of a point in a world `scale` times the tile size wide,
+    /// as Mercator's [`WorldMapping::unproject`] finds it. Fails with the
+    /// [`LatLng::new`] error for a NaN or infinite result.
     pub fn unproject(p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Result<LatLng, Error> {
-        let world_size = Self::world_size(scale);
-        let p2 = Point::new(p.x * DEGREES_MAX / world_size, p.y * DEGREES_MAX / world_size);
-        LatLng::with_mode(
-            deg2rad(LONGITUDE_MAX - p2.y).exp().atan() * DEGREES_MAX / PI - 90.0,
-            p2.x - LONGITUDE_MAX,
-            wrap_mode,
-        )
-    }
-
-    fn project_(lat_lng: &LatLng, world_size: f64) -> Point<f64> {
-        let latitude = clamp_f64(lat_lng.latitude(), -LATITUDE_MAX, LATITUDE_MAX);
-        let k = world_size / DEGREES_MAX;
-        Point::new(
-            (LONGITUDE_MAX + lat_lng.longitude()) * k,
-            (LONGITUDE_MAX - rad2deg((PI / 4.0 + latitude * PI / DEGREES_MAX).tan().ln())) * k,
-        )
+        WorldMapping::default().unproject(p, scale, wrap_mode)
     }
 }
 

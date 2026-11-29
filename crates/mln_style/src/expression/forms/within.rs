@@ -2,19 +2,19 @@
 // `i128`, where they are exact. Rings and lines with fewer than two points
 // have no edges.
 
-use std::f64::consts::PI;
-
-use geo_types::{Coord, Geometry, Polygon};
+use geo_types::{Coord, Geometry, LineString, Polygon};
 use geojson::GeoJson;
 use geometry::Point;
 
-use crate::constants::{DEGREES_MAX, EXTENT, LONGITUDE_MAX};
+use crate::constants::EXTENT;
 use crate::conversion::{Convertible, Error};
+use crate::crs::WorldMapping;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvaluationContext, Expr, Node};
-use crate::feature::{GeometryCoordinates, GeometryTileFeature, Value as FeatureValue};
+use crate::feature::{Feature, GeometryCoordinates, GeometryTileFeature, Value as FeatureValue};
 use crate::geometry::{FeatureType, to_feature_type};
 use crate::log_target;
+use crate::sources::geojson::features_to_world;
 use crate::tile_id::CanonicalTileID;
 
 /// A bounding box: min x, min y, max x, max y.
@@ -158,24 +158,25 @@ fn line_string_within_polygons(line: &[Point<i64>], polygons: &[TilePolygon]) ->
     polygons.iter().any(|polygon| line_string_within_polygon(line, polygon))
 }
 
-fn lat_lon_to_tile_coordinates(point: &Coord<f64>, canonical: &CanonicalTileID) -> Point<i64> {
+/// `point`, a place in the world square, in the coordinates of the tiles at
+/// `canonical`'s zoom.
+fn world_to_tile_coordinates(point: &Coord<f64>, canonical: &CanonicalTileID) -> Point<i64> {
     let size = f64::from(EXTENT) * 2f64.powi(i32::from(canonical.z));
-
-    let x = (point.x + LONGITUDE_MAX) * size / DEGREES_MAX;
-    let y =
-        (LONGITUDE_MAX - crate::math::rad2deg((point.y * PI / DEGREES_MAX + PI / 4.0).tan().ln())) * size / DEGREES_MAX;
-
-    // A coordinate beyond the limit, such as a pole's, is clamped to it.
+    // A coordinate beyond the limit, far outside the square, is clamped to it.
     let limit = COORDINATE_LIMIT as f64;
-    Point::new(x.clamp(-limit, limit) as i64, y.clamp(-limit, limit) as i64)
+    Point::new((point.x * size).clamp(-limit, limit) as i64, (point.y * size).clamp(-limit, limit) as i64)
 }
 
-fn tile_polygon(polygon: &Polygon<f64>, canonical: &CanonicalTileID, bbox: &mut WithinBBox) -> TilePolygon {
+fn tile_polygon(
+    polygon: &Polygon<f64>,
+    bbox: &mut WithinBBox,
+    to_tile: &impl Fn(&Coord<f64>) -> Point<i64>,
+) -> TilePolygon {
     let mut result = Vec::with_capacity(1 + polygon.interiors().len());
     for ring in std::iter::once(polygon.exterior()).chain(polygon.interiors()) {
         let mut temp = Vec::with_capacity(ring.0.len());
         for p in &ring.0 {
-            let coord = lat_lon_to_tile_coordinates(p, canonical);
+            let coord = to_tile(p);
             temp.push(coord);
             update_bbox(bbox, &coord);
         }
@@ -184,17 +185,66 @@ fn tile_polygon(polygon: &Polygon<f64>, canonical: &CanonicalTileID, bbox: &mut 
     result
 }
 
+/// The polygons of `polygon_geo_set` in tile coordinates, each of its
+/// positions converted by `to_tile`.
 fn tile_polygons(
     polygon_geo_set: &Geometry<f64>,
-    canonical: &CanonicalTileID,
     bbox: &mut WithinBBox,
+    to_tile: &impl Fn(&Coord<f64>) -> Point<i64>,
 ) -> Vec<TilePolygon> {
     match polygon_geo_set {
-        Geometry::MultiPolygon(polygons) => polygons.iter().map(|pg| tile_polygon(pg, canonical, bbox)).collect(),
-        Geometry::Polygon(polygon) => vec![tile_polygon(polygon, canonical, bbox)],
-        Geometry::Rect(rect) => vec![tile_polygon(&rect.to_polygon(), canonical, bbox)],
-        Geometry::Triangle(triangle) => vec![tile_polygon(&triangle.to_polygon(), canonical, bbox)],
+        Geometry::MultiPolygon(polygons) => polygons.iter().map(|pg| tile_polygon(pg, bbox, to_tile)).collect(),
+        Geometry::Polygon(polygon) => vec![tile_polygon(polygon, bbox, to_tile)],
+        Geometry::Rect(rect) => vec![tile_polygon(&rect.to_polygon(), bbox, to_tile)],
+        Geometry::Triangle(triangle) => vec![tile_polygon(&triangle.to_polygon(), bbox, to_tile)],
         _ => Vec::new(),
+    }
+}
+
+/// The polygons of `polygon_geo_set`, in lng/lat, in the coordinates of the
+/// tiles at `canonical`'s zoom of the world square of `world`: at their
+/// places on its plane ([`WorldMapping::places_from_lng_lats`]), past
+/// Mercator's latitude limit too, where tile buffers reach. Where the
+/// projection has no finite place for one of their positions, they go where
+/// a GeoJSON source of a map drawn in it places them ([`features_to_world`]).
+fn tile_polygons_in_world(
+    polygon_geo_set: &Geometry<f64>,
+    canonical: &CanonicalTileID,
+    world: &WorldMapping,
+    bbox: &mut WithinBBox,
+) -> Vec<TilePolygon> {
+    let polygons: Vec<Polygon<f64>> = match polygon_geo_set {
+        Geometry::MultiPolygon(polygons) => polygons.0.clone(),
+        Geometry::Polygon(polygon) => vec![polygon.clone()],
+        Geometry::Rect(rect) => vec![rect.to_polygon()],
+        Geometry::Triangle(triangle) => vec![triangle.to_polygon()],
+        _ => Vec::new(),
+    };
+    let rings = |polygon: &Polygon<f64>| {
+        std::iter::once(polygon.exterior().clone()).chain(polygon.interiors().iter().cloned()).collect::<Vec<_>>()
+    };
+    let lng_lats: Vec<[f64; 2]> = polygons.iter().flat_map(rings).flat_map(|ring| ring.0).map(|c| [c.x, c.y]).collect();
+    let mut places = vec![[0.0; 2]; lng_lats.len()];
+    world.places_from_lng_lats(&lng_lats, &mut places);
+    if places.iter().all(|[x, y]| x.is_finite() && y.is_finite()) {
+        let mut places = places.into_iter().map(|[x, y]| Coord { x, y });
+        let mut place_ring = |ring: LineString<f64>| LineString(ring.0.iter().filter_map(|_| places.next()).collect());
+        let placed: Vec<Polygon<f64>> = polygons
+            .iter()
+            .map(|polygon| {
+                let mut rings = rings(polygon).into_iter().map(&mut place_ring);
+                let exterior = rings.next().unwrap_or_else(|| LineString(Vec::new()));
+                Polygon::new(exterior, rings.collect())
+            })
+            .collect();
+        return tile_polygons(&Geometry::MultiPolygon(placed.into()), bbox, &|p| {
+            world_to_tile_coordinates(p, canonical)
+        });
+    }
+    let places = features_to_world(vec![Feature::new(polygon_geo_set.clone())], world);
+    match places.first().and_then(|feature| feature.geometry.as_ref()) {
+        Some(places) => tile_polygons(places, bbox, &|p| world_to_tile_coordinates(p, canonical)),
+        None => Vec::new(),
     }
 }
 
@@ -228,9 +278,13 @@ fn world_size(canonical: &CanonicalTileID) -> i64 {
     (f64::from(EXTENT) * 2f64.powi(i32::from(canonical.z))) as i64
 }
 
+/// The points of `points`, in `canonical`, in the coordinates of the tiles
+/// at its zoom. Where the world `wraps`, a point more than half the world
+/// east or west of the polygons moves a world toward them.
 fn tile_points(
     points: &GeometryCoordinates,
     canonical: &CanonicalTileID,
+    wraps: bool,
     bbox: &mut WithinBBox,
     poly_bbox: &WithinBBox,
 ) -> Vec<Point<i64>> {
@@ -240,15 +294,23 @@ fn tile_points(
     let mut results = Vec::with_capacity(points.len());
     for p in points {
         let mut point = Point::new(i64::from(p.x) + x_shift, i64::from(p.y) + y_shift);
-        update_point(&mut point, bbox, poly_bbox, world_size);
+        if wraps {
+            update_point(&mut point, bbox, poly_bbox, world_size);
+        } else {
+            update_bbox(bbox, &point);
+        }
         results.push(point);
     }
     results
 }
 
+/// The lines of `lines`, in `canonical`, in the coordinates of the tiles at
+/// its zoom. Where the world `wraps`, lines that span less than half the
+/// world move as points do.
 fn tile_lines(
     lines: &[GeometryCoordinates],
     canonical: &CanonicalTileID,
+    wraps: bool,
     bbox: &mut WithinBBox,
     poly_bbox: &WithinBBox,
 ) -> Vec<Vec<Point<i64>>> {
@@ -267,7 +329,7 @@ fn tile_lines(
 
     let world_size = world_size(canonical);
     // An empty bbox, max below min, is narrow too.
-    if bbox[2].saturating_sub(bbox[0]) <= world_size / 2 {
+    if wraps && bbox[2].saturating_sub(bbox[0]) <= world_size / 2 {
         *bbox = DEFAULT_WITHIN_BBOX;
         for line in &mut results {
             for p in line.iter_mut() {
@@ -278,13 +340,17 @@ fn tile_lines(
     results
 }
 
+/// Whether `feature`, in `canonical` of the world square of `world`, lies
+/// inside `polygon_geo_set`.
 fn feature_within_polygons(
     feature: &dyn GeometryTileFeature,
     canonical: &CanonicalTileID,
+    world: &WorldMapping,
     polygon_geo_set: &Geometry<f64>,
 ) -> bool {
     let mut poly_bbox = DEFAULT_WITHIN_BBOX;
-    let polygons = tile_polygons(polygon_geo_set, canonical, &mut poly_bbox);
+    let polygons = tile_polygons_in_world(polygon_geo_set, canonical, world, &mut poly_bbox);
+    let wraps = world.wraps();
     // An empty multi-polygon contains nothing.
     if polygons.is_empty() {
         return false;
@@ -300,7 +366,7 @@ fn feature_within_polygons(
                 return false;
             };
             let mut point_bbox = DEFAULT_WITHIN_BBOX;
-            let points = tile_points(first, canonical, &mut point_bbox, &poly_bbox);
+            let points = tile_points(first, canonical, wraps, &mut point_bbox, &poly_bbox);
             if !box_within_box(&point_bbox, &poly_bbox) {
                 return false;
             }
@@ -309,7 +375,7 @@ fn feature_within_polygons(
         }
         FeatureType::LineString => {
             let mut line_bbox = DEFAULT_WITHIN_BBOX;
-            let multi_line_string = tile_lines(&geometries, canonical, &mut line_bbox, &poly_bbox);
+            let multi_line_string = tile_lines(&geometries, canonical, wraps, &mut line_bbox, &poly_bbox);
             if !box_within_box(&line_bbox, &poly_bbox) {
                 return false;
             }
@@ -432,7 +498,7 @@ impl Within {
         let geometry_type = feature.feature_type();
         // Currently only support Point and LineString types in Polygon/Polygons
         if geometry_type == FeatureType::Point || geometry_type == FeatureType::LineString {
-            return feature_within_polygons(feature, canonical, &self.geometries);
+            return feature_within_polygons(feature, canonical, params.world(), &self.geometries);
         }
         log::warn!(
             target: log_target::GENERAL,
@@ -531,6 +597,52 @@ mod tests {
         let feature = PointFeature(vec![vec![Point::new(10, 10)]].into());
         let canonical = CanonicalTileID::new(3, 3, 3);
         let params = EvaluationContext::from_feature(Some(&feature)).with_canonical_tile_id(Some(&canonical));
+        assert_eq!(within.evaluate(&params), Ok(Value::Bool(false)));
+    }
+
+    /// A polygon keeps its place past Mercator's latitude limit: a point on
+    /// the top edge of the tile grid, about 85.05 N, is inside one that
+    /// reaches 86 N, where the polygon's edge is above the grid.
+    #[test]
+    fn a_polygon_reaches_past_mercators_latitude_limit() {
+        let document = serde_json::json!(["within", {"type": "Polygon",
+            "coordinates": [[[-10, 80], [10, 80], [10, 86], [-10, 86], [-10, 80]]]}]);
+        let mut ctx = ParsingContext::new(&Functions::with_builtins());
+        let within = ctx.parse_expression(&Convertible::from(&document), None).expect("parses");
+        let canonical = CanonicalTileID::new(0, 0, 0);
+        let point = PointFeature(vec![vec![Point::new(4096, 0)]].into());
+        let params = EvaluationContext::from_feature(Some(&point)).with_canonical_tile_id(Some(&canonical));
+        assert_eq!(within.evaluate(&params), Ok(Value::Bool(true)));
+    }
+
+    /// A feature's tile coordinates are a place in the world square of its
+    /// map's projection: in the identity's, where tile 0/0/0 spans -90 to 90
+    /// on both axes, the point at 45 E, 45 N is three quarters across and a
+    /// quarter down, which Web Mercator's formulas would put at 90 E, 66.5 N.
+    #[test]
+    fn features_are_within_in_the_world_of_their_tile() {
+        let document = serde_json::json!(["within", {"type": "Polygon",
+            "coordinates": [[[44, 44], [46, 44], [46, 46], [44, 46], [44, 44]]]}]);
+        let mut ctx = ParsingContext::new(&Functions::with_builtins());
+        let within = ctx.parse_expression(&Convertible::from(&document), None).expect("parses");
+        let identity = WorldMapping::new(std::sync::Arc::new(crate::crs::Crs::identity()));
+        let canonical = CanonicalTileID::new(0, 0, 0);
+        let point = PointFeature(vec![vec![Point::new(6144, 2048)]].into());
+        let params = EvaluationContext::from_feature(Some(&point)).with_canonical_tile_id(Some(&canonical));
+        assert_eq!(within.evaluate(&params.with_world(Some(&identity))), Ok(Value::Bool(true)));
+        assert_eq!(within.evaluate(&params), Ok(Value::Bool(false)));
+        assert_eq!(within.evaluate(&params.with_world(Some(&WorldMapping::default()))), Ok(Value::Bool(false)));
+
+        // A world that doesn't wrap has no copy to move a point to: one at
+        // the identity's left edge, 90 W, stays there, where a world east
+        // would put it at 90 E, inside the polygon.
+        let document = serde_json::json!(["within", {"type": "Polygon",
+            "coordinates": [[[80, -10], [100, -10], [100, 10], [80, 10], [80, -10]]]}]);
+        let within = ctx.parse_expression(&Convertible::from(&document), None).expect("parses");
+        let at_the_left_edge = PointFeature(vec![vec![Point::new(1, 4096)]].into());
+        let params = EvaluationContext::from_feature(Some(&at_the_left_edge))
+            .with_canonical_tile_id(Some(&canonical))
+            .with_world(Some(&identity));
         assert_eq!(within.evaluate(&params), Ok(Value::Bool(false)));
     }
 }

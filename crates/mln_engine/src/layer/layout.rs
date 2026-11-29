@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use mln_style::PropertyEvaluationParameters;
 use mln_style::collections::{VecMap, VecSet};
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, GlobalStateMap, UnavailableImages, Value};
 use mln_style::feature::{GeometryCollection, GeometryTileFeature};
@@ -139,6 +140,13 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
         self.parameters.bucket_parameters.global_state.as_ref()
     }
 
+    /// The mapping of the map's world square, which the tile divides and
+    /// `within` and `distance` take its features to lng/lat through.
+    #[must_use]
+    pub fn world(&self) -> &'a WorldMapping {
+        &self.parameters.bucket_parameters.world
+    }
+
     /// What the layout properties evaluate with: the tile's zoom and the
     /// style's global state.
     #[must_use]
@@ -185,12 +193,13 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
     }
 
     /// What the leader's filter evaluates with apart from the feature: the
-    /// tile's zoom and id and the style's global state.
+    /// tile's zoom, id and world and the style's global state.
     #[must_use]
     pub fn filter_context(&self) -> EvaluationContext<'a> {
         let parameters = self.parameters.bucket_parameters;
         EvaluationContext::new(self.zoom())
             .with_canonical_tile_id(Some(&parameters.tile_id.canonical))
+            .with_world(Some(&parameters.world))
             .with_global_state(parameters.global_state.as_deref())
     }
 
@@ -292,6 +301,13 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
         &self.parameters.tile_id.canonical
     }
 
+    /// The mapping of the map's world square, which the tile divides and
+    /// `within` and `distance` take its features to lng/lat through.
+    #[must_use]
+    pub fn world(&self) -> &'a WorldMapping {
+        &self.parameters.world
+    }
+
     /// The tile's zoom.
     #[must_use]
     pub(crate) fn zoom(&self) -> f32 {
@@ -365,7 +381,7 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
         let no_patterns = ImagePositions::default();
         let positions = if patterns.is_some() { self.pattern_positions() } else { &no_patterns };
         let section = section.unwrap_or(&NO_SECTION);
-        binders.populate(feature, vertices, index, positions, patterns, self.canonical(), section);
+        binders.populate(feature, vertices, index, positions, patterns, self.canonical(), self.world(), section);
     }
 
     /// Adds `geometry`, the geometry of the feature at `index`, to the

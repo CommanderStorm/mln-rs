@@ -14,6 +14,7 @@ use mln_engine::tile::geometry_tile_data::limit_holes;
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
 use mln_style::constants::EXTENT;
+use mln_style::crs::WorldMapping;
 use mln_style::expression::Image;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, classify_rings};
 use mln_style::layers::FillExtrusion;
@@ -436,6 +437,7 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         _feature: &dyn GeometryTileFeature,
         _zoom: f64,
         _canonical: &CanonicalTileID,
+        _world: &WorldMapping,
     ) -> f32 {
         // SortKeyPropertyType = void
         0.0

@@ -82,6 +82,7 @@ impl RenderTileSource {
         MapSettings {
             mode: parameters.mode,
             pixel_ratio: parameters.pixel_ratio,
+            world: parameters.view.world().clone(),
             max_zoom: parameters.max_zoom,
             file_source: parameters.file_source.clone(),
             fast_pfor_enabled: self.fast_pfor_enabled,
@@ -196,6 +197,7 @@ impl RenderSource for RenderTileSource {
         let map = MapSettings {
             mode: parameters.mode,
             pixel_ratio: parameters.pixel_ratio,
+            world: parameters.view.world().clone(),
             max_zoom: parameters.max_zoom,
             file_source: parameters.file_source.clone(),
             fast_pfor_enabled: self.fast_pfor_enabled,

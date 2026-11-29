@@ -2706,6 +2706,7 @@ dependencies = [
  "mln-rs-bench-workload",
  "mln-rs-d3d12",
  "mln-rs-engine",
+ "mln-rs-example-projections",
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-mtl",
@@ -2794,6 +2795,14 @@ version = "0.0.20"
 dependencies = [
  "mln-rs",
  "mln-rs-ngon",
+]
+
+[[package]]
+name = "mln-rs-example-projections"
+version = "0.0.20"
+dependencies = [
+ "mln-rs-style",
+ "serde_json",
 ]
 
 [[package]]
@@ -2956,6 +2965,7 @@ dependencies = [
 name = "mln-rs-render-test"
 version = "0.0.20"
 dependencies = [
+ "approx",
  "base64 0.22.1",
  "fastrand",
  "geojson",
@@ -3103,6 +3113,7 @@ dependencies = [
  "log",
  "mln-rs-builtins",
  "mln-rs-engine",
+ "mln-rs-example-projections",
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-runtime",

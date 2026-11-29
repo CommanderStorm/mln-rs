@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use mln_engine::camera::ViewProjection;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{ResourceError, Response};
 use mln_runtime::{ErrorKind, GeoJsonSourceOptions, HeldSourceError, Map, ResourceRequest, ViewportOptions};
@@ -408,13 +409,14 @@ fn root_properties_change_the_live_style_and_the_view() {
     let (_runtime, map) = styled_map();
     let snapshot = map.snapshot().unwrap();
     assert!(!snapshot.globe_rendering && !snapshot.view.viewport.globe_free_bearing);
-    assert_eq!(snapshot.view.projection, ProjectionDefinition::new(ProjectionType::Mercator));
+    assert_eq!(snapshot.view.projection, ViewProjection::BuiltIn(ProjectionDefinition::new(ProjectionType::Mercator)));
 
     wait(map.set_style_root_property("projection", r#"{"type":"globe"}"#));
     assert_eq!(wait(map.style_root_property("projection")).as_deref(), Some(r#"{"type":"globe"}"#));
     let snapshot = map.snapshot().unwrap();
     assert!(snapshot.globe_rendering);
-    assert_eq!(snapshot.view.projection, ProjectionDefinition::new(ProjectionType::VerticalPerspective));
+    let vertical_perspective = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
+    assert_eq!(snapshot.view.projection, ViewProjection::BuiltIn(vertical_perspective));
 
     wait(map.set_viewport_options(ViewportOptions { globe_free_bearing: Some(true), ..Default::default() }));
     assert!(map.snapshot().unwrap().view.viewport.globe_free_bearing);

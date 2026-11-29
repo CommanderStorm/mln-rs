@@ -30,6 +30,12 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         run: globe,
     },
     Scenario {
+        name: "macro/frame/identity",
+        kind: Kind::Macro,
+        question: "What does a frame of the world in a registered projection cost while the camera circles, turns and tilts over loaded tiles?",
+        run: identity,
+    },
+    Scenario {
         name: "macro/frame/antimeridian",
         kind: Kind::Macro,
         question: "What does a frame of the world on a flat map cost while the view crosses the antimeridian over loaded tiles?",
@@ -83,6 +89,15 @@ fn overzoom(bench: &mut Bench) {
 /// frame.
 fn globe(bench: &mut Bench) {
     path(bench, Path::Globe);
+}
+
+/// The question: what does a frame of the world cost in a registered
+/// projection while the camera circles, turns and tilts over loaded tiles
+/// ([`Path::Identity`])? The identity is built in, and its conversions are
+/// the library's own, so the counts measure no application's code. One
+/// measured unit is one frame.
+fn identity(bench: &mut Bench) {
+    path(bench, Path::Identity);
 }
 
 /// The question: what does a frame of the world on a flat map cost while

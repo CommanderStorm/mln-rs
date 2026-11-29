@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use mln_engine::camera::{
     BoundOptions, Camera, CameraCommandId, CameraDelta, CameraFitOptions, CameraOptions, CameraUpdate, Elevation,
     FrameClock, FreeCameraOptions, LogicalExtent, MapProjection, MapView, ProjectionMode, TransitionEnd,
-    TransitionOutcome,
+    TransitionOutcome, ViewProjection,
 };
 use mln_engine::exec::event_queue::Waker;
 use mln_engine::exec::pool::Pool;
@@ -21,6 +21,7 @@ use mln_style::geo::LatLngBounds;
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
 use mln_style::time::Instant;
+use mln_style::types::ProjectionDefinition;
 use mln_style::{Edit, StyleLoadError};
 use parking_lot::Mutex;
 
@@ -474,7 +475,7 @@ impl Map {
     /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) until the
     /// map is built, and after it is released.
     pub fn snapshot(&self) -> Result<MapSnapshot, Error> {
-        let mut snapshot = self.published(|state| state.snapshot)?;
+        let mut snapshot = self.published(|state| state.snapshot.clone())?;
         // The map publishes an update, which the renderer may draw at once,
         // before it copies the snapshot: count the updates as they are now, so
         // a frame never shows a later update than the snapshot.
@@ -486,14 +487,14 @@ impl Map {
 
     /// A projection of `view`, or of the map's view as of
     /// [`snapshot`](Self::snapshot) for `None`, on the ground the map drew
-    /// then (`mln_engine::map::Map::ground`): it converts as the map does, over
-    /// terrain on the ground the renderer drew, else on the flat map. It is
-    /// the caller's, and doesn't follow the map.
+    /// then (`mln_engine::map::Map::ground`): it converts as the map does, in
+    /// the view's projection, over terrain on the ground the renderer drew,
+    /// else on the flat map. It is the caller's, and doesn't follow the map.
     ///
     /// Fails as [`snapshot`](Self::snapshot) does, and for `view` as
     /// [`MapView::to_state`](mln_engine::camera::MapView::to_state).
     pub fn projection(&self, view: Option<&MapView>) -> Result<MapProjection, Error> {
-        let (snapshot_view, ground) = self.published(|state| (state.snapshot.view, state.ground.clone()))?;
+        let (snapshot_view, ground) = self.published(|state| (state.snapshot.view.clone(), state.ground.clone()))?;
         Ok(MapProjection::from_view(view.unwrap_or(&snapshot_view))?.with_ground(ground))
     }
 
@@ -1897,7 +1898,7 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     // same generation shows the state as it is.
     let mut published = entry.published.state.lock();
     let snapshot = match &*published {
-        Some(state) if state.snapshot.generation == generation => state.snapshot,
+        Some(state) if state.snapshot.generation == generation => state.snapshot.clone(),
         _ => entry.core.snapshot(),
     };
     // The renderer's ground changes the map's conversions, though not
@@ -1973,9 +1974,11 @@ fn remove(core: &mut RuntimeCore, id: MapId, done: Option<Resolver<()>>, outbox:
             core.queue.cancel(task);
         }
         entry.core.set_waker(None);
-        // The handles, which may outlive the map, keep no ground alive.
+        // The handles, which may outlive the map, keep no ground or
+        // registered projection alive.
         if let Some(state) = &mut *entry.published.state.lock() {
             state.ground = None;
+            state.snapshot.view.projection = ViewProjection::BuiltIn(ProjectionDefinition::default());
         }
         if let Some(pending) = entry.pending_style.take() {
             outbox.resolve(pending.resolver, Err(Error::cancelled("the map was released")));

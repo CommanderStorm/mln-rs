@@ -93,7 +93,7 @@ fn take_one(driver: &DriverWork, session: &RenderSession) -> FrameResult {
         !results.is_empty()
     });
     assert_eq!(1, results.len(), "{results:?}");
-    results[0]
+    results.swap_remove(0)
 }
 
 fn center_pixel(driver: &DriverWork, session: &RenderSession) -> [u8; 4] {

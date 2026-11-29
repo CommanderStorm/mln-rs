@@ -26,6 +26,10 @@ pub const LATITUDE_MAX: f64 = 85.051_128_779_806_6;
 pub const LONGITUDE_MAX: f64 = 180.0;
 pub const DEGREES_MAX: f64 = 360.0;
 
+/// The radius in meters of the sphere that Web Mercator projects, the
+/// earth's equatorial radius.
+pub const EARTH_RADIUS_M: f64 = 6_378_137.0;
+
 /// The highest zoom level of a source's tiles, unless it says otherwise.
 pub const DEFAULT_MAX_ZOOM: u8 = 22;
 

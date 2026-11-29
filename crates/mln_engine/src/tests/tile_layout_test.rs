@@ -6,6 +6,7 @@ use std::sync::Arc;
 use geo_types::{Geometry, LineString, Polygon};
 use mln_style::collections::VecSet;
 use mln_style::conversion::{Convertible, Error as ConversionError};
+use mln_style::crs::WorldMapping;
 use mln_style::feature::{Feature, Identifier, PropertyMap};
 use mln_style::layer::convert_layer;
 use mln_style::property::evaluation::PropertyEvaluationParameters;
@@ -56,6 +57,9 @@ fn params() -> LayoutParams {
     }
 }
 
+/// Web Mercator's world, which the tests' tiles divide.
+static MERCATOR: std::sync::LazyLock<WorldMapping> = std::sync::LazyLock::new(WorldMapping::default);
+
 fn input<'a>(
     data: &'a TileData,
     layers: &'a [Arc<dyn ErasedEvaluatedLayer>],
@@ -68,6 +72,7 @@ fn input<'a>(
         global_state: None,
         font_faces: None,
         glyph_pbfs: true,
+        world: &MERCATOR,
         available_images: available,
         params: params(),
     }

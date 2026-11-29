@@ -13,6 +13,7 @@ use mln_engine::tile::OverscaledTileID;
 use mln_style::PropertyEvaluationParameters;
 use mln_style::collections::VecMap;
 use mln_style::conversion::{Convertible, Error as ConversionError};
+use mln_style::crs::WorldMapping;
 use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, Value};
 use mln_style::geometry::FeatureType;
 use mln_style::layer::{LayerStyle, convert_layer};
@@ -111,6 +112,7 @@ impl AddFeature for FillBucket {
             positions,
             Some(patterns),
             canonical,
+            &WorldMapping::default(),
             &mln_style::expression::Value::Null,
         );
     }
@@ -136,6 +138,7 @@ impl AddFeature for FillExtrusionBucket {
             positions,
             Some(patterns),
             canonical,
+            &WorldMapping::default(),
             &mln_style::expression::Value::Null,
         );
     }
@@ -153,7 +156,7 @@ impl AddFeature for LineBucket {
         tessellator: &mut Tessellator,
     ) {
         for line in geometry.iter() {
-            self.add_geometry(line, feature, canonical, tessellator);
+            self.add_geometry(line, feature, canonical, &WorldMapping::default(), tessellator);
         }
         let length = self.vertices.len();
         self.paint_property_binders.populate(
@@ -163,6 +166,7 @@ impl AddFeature for LineBucket {
             positions,
             Some(patterns),
             canonical,
+            &WorldMapping::default(),
             &mln_style::expression::Value::Null,
         );
     }

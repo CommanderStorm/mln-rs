@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use mln_style::crs::WorldMapping;
 use mln_style::expression::GlobalStateMap;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 
@@ -14,4 +15,7 @@ pub struct BucketParameters {
     /// The style's global state, used by "global-state" expressions.
     pub(crate) global_state: Option<Arc<GlobalStateMap>>,
     pub(crate) subdivision_granularity: SubdivisionGranularitySetting,
+    /// The mapping of the map's world square, which the tile divides and
+    /// `within` and `distance` take its features to lng/lat through.
+    pub(crate) world: WorldMapping,
 }

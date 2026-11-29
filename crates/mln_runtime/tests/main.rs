@@ -58,6 +58,12 @@ mod prefetch;
 mod queries;
 // Maps that load one style after another.
 mod recycle_map;
+// GeoJSON sources tiled again when the style's registered projection changes.
+mod registered_projection_geojson;
+// Feature queries on a map in a registered projection.
+mod registered_projection_queries;
+// A map in a registered projection drawn in tile mode.
+mod registered_projection_tile_mode;
 // The images that layers ask for, and the names that are no image.
 mod requested_images;
 // Maps whose size changes.

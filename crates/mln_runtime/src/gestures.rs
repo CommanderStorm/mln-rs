@@ -54,7 +54,7 @@ impl GestureCamera for Map {
     }
 
     /// On the ground the map draws, so that a box zoom over terrain centers
-    /// on the ground it boxed.
+    /// on the ground it boxed, and in the projection it draws in.
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
         self.projection(None).ok()?.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
     }

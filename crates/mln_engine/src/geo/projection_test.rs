@@ -1,5 +1,6 @@
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use mln_style::constants::DEFAULT_MAX_ZOOM;
+use mln_style::error::ErrorKind;
 
 use super::*;
 
@@ -42,7 +43,8 @@ fn boundaries() {
 
     projected = Projection::project(&ne, max_scale);
     assert_ulps_eq!(projected.x, TILE_SIZE_D * max_scale);
-    assert_abs_diff_eq!(projected.y, 0.0, epsilon = 1e-6);
+    // A few units in the last place of the world's width.
+    assert_abs_diff_eq!(projected.y, 0.0, epsilon = 4.0 * f64::EPSILON * TILE_SIZE_D * max_scale);
 
     unprojected = Projection::unproject(&projected, max_scale, WrapMode::Unwrapped).unwrap();
     assert_ulps_eq!(unprojected.latitude(), LATITUDE_MAX);
@@ -144,10 +146,8 @@ fn project_zoom_and_unproject_errors() {
     assert_eq!(p, q);
     assert_ulps_eq!(p.x, 1.0);
 
-    assert_eq!(
-        Projection::unproject(&Point::new(f64::NAN, 0.0), 1.0, WrapMode::Unwrapped).unwrap_err(),
-        Error::invalid_argument("longitude must not be NaN")
-    );
+    let error = Projection::unproject(&Point::new(f64::NAN, 0.0), 1.0, WrapMode::Unwrapped).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidArgument);
     let wrapped = Projection::unproject(&Point::new(TILE_SIZE_D * 1.5, 256.0), 1.0, WrapMode::Wrapped).unwrap();
     // Unwrapped longitude 360 wraps to 0.
     assert_eq!(wrapped.longitude(), 0.0);

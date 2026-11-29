@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::conversion::Convertible;
+use crate::crs::WorldMapping;
 use crate::error::Error;
 use crate::expression::GlobalStateMap;
 use crate::feature::Value;
@@ -280,6 +281,14 @@ impl Style {
     #[must_use]
     pub fn projection(&self) -> &Arc<Projection> {
         &self.projection
+    }
+
+    /// How lng/lat maps to the world square that the style is drawn in: the
+    /// mapping of the registered projection that its projection names, if
+    /// the registry has it, else Mercator's.
+    #[must_use]
+    pub fn world(&self) -> WorldMapping {
+        self.registry.world(&self.projection)
     }
 
     /// The extension members of the style's root.

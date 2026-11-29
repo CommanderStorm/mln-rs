@@ -36,7 +36,7 @@ pub mod tile_store;
 pub mod worker;
 
 pub use map_mode::MapMode;
-pub use registry::{Registry, RegistryBuilder};
+pub use registry::{Registry, RegistryBuilder, register_builtin_projections};
 pub use render::events::{
     FontStack, GlyphRange, RenderMode, RendererEvent, RendererEvents, RenderingStats, TileOperation,
 };

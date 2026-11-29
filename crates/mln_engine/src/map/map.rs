@@ -9,6 +9,7 @@ use std::time::Duration;
 use geo_types::Geometry;
 use glam::{DMat4, DVec3};
 use mln_style::conversion::Convertible;
+use mln_style::crs::MERCATOR;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::geometry::for_each_point;
@@ -22,10 +23,11 @@ use mln_style::{Edit, Source, Style};
 use crate::camera::transform::{CameraCommandId, CommandEnd, FrameClock, TerrainGround, Transform, TransformEvent};
 use crate::camera::{
     BoundOptions, CameraDelta, CameraError, CameraFitOptions, CameraLimits, CameraOptions, CameraUpdate, Elevation,
-    ProjectionMode, TransformState, VerticalPerspectiveProjection, Viewport,
+    ProjectionMode, TransformState, VerticalPerspectiveProjection, ViewProjection, Viewport,
 };
 use crate::exec::event_queue::{EventQueue, Waker};
 use crate::exec::pool::Pool;
+use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::events::{MapEvent, RenderFrameStatus};
 use crate::map::feature_state::FeatureStateStore;
@@ -685,7 +687,7 @@ impl Map {
         self.transform.set_terrain(ground);
         self.transform.update_transitions(time_point);
         let projection = self.projection_at(self.transform.view().zoom());
-        self.transform.set_projection_definition(&projection);
+        self.transform.set_projection(projection);
         self.follow_terrain();
 
         self.update_id += 1;
@@ -733,7 +735,7 @@ impl Map {
         // has to be in place first.
         let zoom = camera.zoom.unwrap_or_else(|| self.transform.view().zoom());
         let projection = self.projection_at(zoom);
-        self.transform.set_projection_definition(&projection);
+        self.transform.set_projection(projection);
         // So does the terrain, which applies only on Mercator.
         let ground = self.terrain_ground();
         self.transform.set_terrain(ground);
@@ -741,24 +743,41 @@ impl Map {
         self.on_update();
     }
 
-    /// The style's projection at the zoom; always Mercator in tile mode,
-    /// whose tiles are Mercator tiles.
-    fn projection_at(&self, zoom: f64) -> ProjectionDefinition {
-        if self.mode == MapMode::Tile {
-            return ProjectionDefinition::new(ProjectionType::Mercator);
+    /// What the map draws in at the zoom: the style's registered projection,
+    /// in every map mode, or its built-in projection at the zoom, always
+    /// Mercator in tile mode.
+    fn projection_at(&self, zoom: f64) -> ViewProjection {
+        let world = self.style.world();
+        if world != MERCATOR {
+            return ViewProjection::Registered(world);
         }
-        self.style.projection().evaluate(zoom)
+        if self.mode == MapMode::Tile {
+            return ProjectionDefinition::new(ProjectionType::Mercator).into();
+        }
+        self.style.projection().evaluate(zoom).into()
     }
 
     /// Gives the transform the style's current projection, which constrains
-    /// the target of an animation it starts. The style reports each change
-    /// to its projection, and the map calls this then.
+    /// the target of an animation it starts, and what it draws in. The style
+    /// reports each change to its projection, and the map calls this then. A
+    /// registered name that the registry lacks draws Mercator, with a
+    /// warning.
     fn share_projection_with_transform(&mut self) {
+        if let Some(name) = self.style.projection().registered_name()
+            && self.style.registry().projection(name).is_none()
+        {
+            log::warn!(
+                target: log_target::GENERAL,
+                "The style's projection \"{name}\" isn't registered: the map draws in Mercator"
+            );
+        }
         let projection = (self.mode != MapMode::Tile).then(|| Arc::clone(self.style.projection()));
         self.transform.set_projection_for_zoom(Some(Rc::new(move |zoom: f64| match &projection {
             Some(projection) => projection.evaluate(zoom),
             None => ProjectionDefinition::new(ProjectionType::Mercator),
         })));
+        let projection = self.projection_at(self.transform.view().zoom());
+        self.transform.set_projection(projection);
     }
 
     // MARK: - Still images
@@ -957,17 +976,19 @@ impl Map {
 
     /// Reacts to the change from `before` to the current version: keeps
     /// `before` when nothing changed, and otherwise starts the loads of new
-    /// sources, shares a new projection with the transform and publishes an
-    /// update. Returns whether anything changed.
+    /// sources, and of sources described in the world square that a new
+    /// projection changes, shares a new projection with the transform and
+    /// publishes an update. Returns whether anything changed.
     fn react_to_change(&mut self, before: Arc<Style>) -> bool {
         if before.is_same_version(&self.style) {
             self.style = before;
             return false;
         }
-        if !Arc::ptr_eq(before.sources(), self.style.sources()) {
+        let new_projection = !Arc::ptr_eq(before.projection(), self.style.projection());
+        if new_projection || !Arc::ptr_eq(before.sources(), self.style.sources()) {
             self.watch_sources();
         }
-        if !Arc::ptr_eq(before.projection(), self.style.projection()) {
+        if new_projection {
             self.share_projection_with_transform();
         }
         self.on_update();
@@ -1198,13 +1219,17 @@ impl Map {
     ///
     /// Over terrain, the area is where the view meets the plane through the
     /// camera's center, as [`camera_for_lat_lngs`](Self::camera_for_lat_lngs)
-    /// fits it.
+    /// fits it. In a registered projection, where north needn't be up, they
+    /// are the bounds of the locations at the view's four corners.
     pub fn lat_lng_bounds_for_camera(&self, camera: &CameraOptions) -> Result<LatLngBounds, Error> {
         let shallow = self.fitting_transform(camera);
         let size = shallow.state().view().size();
 
         if shallow.state().view().is_globe() {
             return globe_bounds(&shallow);
+        }
+        if !shallow.view().world().wraps() {
+            return corner_bounds(&shallow);
         }
         Ok(LatLngBounds::hull(
             shallow.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(0.0, 0.0), WrapMode::Wrapped)?,
@@ -1217,17 +1242,32 @@ impl Map {
 
     // gtests-core: cameraForLatLngBounds, cameraForLatLngs,
     // latLngBoundsForCameraUnwrapped (test/map/map.test.cpp).
-    /// The camera that fits `bounds` in the view, as
-    /// [`camera_for_lat_lngs`](Self::camera_for_lat_lngs) fits its corners.
+    /// The camera that fits `bounds` in the view: on the flat map, the box
+    /// sampled in the world square as [`WorldMapping::lng_lat_box_samples`]
+    /// samples it, at the bearing, grown by how far its edges curve between
+    /// samples, as GL JS's
+    /// [`cameraForBoxAndBearing`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_motions.ts#L69-L141)
+    /// fits it, since the corners alone miss most of a box whose edges
+    /// curve, as a polar cap's do in a polar projection; on the globe, its
+    /// corners, as [`camera_for_lat_lngs`](Self::camera_for_lat_lngs) fits
+    /// them.
     pub fn camera_for_lat_lng_bounds(
         &self,
         bounds: &LatLngBounds,
         options: &CameraFitOptions,
     ) -> Result<CameraOptions, Error> {
-        self.camera_for_lat_lngs(
-            &[bounds.northwest(), bounds.southwest(), bounds.southeast(), bounds.northeast()],
-            options,
-        )
+        self.camera_fitting(options, |transform, padding, max_zoom| {
+            let view = transform.view();
+            if view.is_globe() {
+                let corners = [bounds.northwest(), bounds.southwest(), bounds.southeast(), bounds.northeast()];
+                return camera_for_lat_lngs(&corners, transform, padding, &options.margin, max_zoom);
+            }
+            let samples = view.world().lng_lat_box_samples(bounds);
+            let pixels: Vec<ScreenCoordinate> =
+                samples.points.iter().map(|point| transform.world_to_screen_coordinate(point)).collect();
+            let bulge = samples.bulge * Projection::world_size(view.scale());
+            camera_for_pixels(&pixels, bulge, transform, padding, &options.margin, max_zoom)
+        })
     }
 
     /// The padding that the camera's running changes head for, which a fit
@@ -1262,6 +1302,20 @@ impl Map {
         if lat_lngs.is_empty() {
             return Ok(CameraOptions::default());
         }
+        self.camera_fitting(options, |transform, padding, max_zoom| {
+            camera_for_lat_lngs(lat_lngs, transform, padding, &options.margin, max_zoom)
+        })
+    }
+
+    /// The camera with the center and zoom that `fit` fits on a copy of the
+    /// map's transform at `options`' bearing and pitch, given the fitted
+    /// camera's padding and the highest zoom the fit may choose, and with
+    /// that padding, bearing and pitch.
+    fn camera_fitting(
+        &self,
+        options: &CameraFitOptions,
+        fit: impl FnOnce(&Transform, &EdgeInsets, f64) -> Result<CameraOptions, Error>,
+    ) -> Result<CameraOptions, Error> {
         let padding = options.padding.unwrap_or_else(|| self.end_padding());
         let transform = self.fitting_transform(&CameraOptions {
             bearing: options.bearing,
@@ -1273,7 +1327,7 @@ impl Map {
             padding: Some(padding),
             bearing: Some(mln_style::math::rad2deg(-transform.view().angle())),
             pitch: Some(mln_style::math::rad2deg(transform.view().pitch())),
-            ..camera_for_lat_lngs(lat_lngs, &transform, &padding, &options.margin, max_zoom)?
+            ..fit(&transform, &padding, max_zoom)?
         })
     }
 
@@ -1295,14 +1349,18 @@ impl Map {
 
     /// The bounds of the area the map shows from `camera`, with the corners
     /// unwrapped toward the center, so that the bounds can cross the
-    /// antimeridian. Fails as
-    /// [`lat_lng_bounds_for_camera`](Self::lat_lng_bounds_for_camera) does.
+    /// antimeridian; in a registered projection, whose world doesn't wrap,
+    /// as [`lat_lng_bounds_for_camera`](Self::lat_lng_bounds_for_camera)
+    /// gives them. Fails as that does.
     pub fn lat_lng_bounds_for_camera_unwrapped(&self, camera: &CameraOptions) -> Result<LatLngBounds, Error> {
         let shallow = self.fitting_transform(camera);
         let size = shallow.state().view().size();
 
         if shallow.state().view().is_globe() {
             return globe_bounds(&shallow);
+        }
+        if !shallow.view().world().wraps() {
+            return corner_bounds(&shallow);
         }
         let width = f64::from(size.width);
         let height = f64::from(size.height);
@@ -1738,18 +1796,39 @@ fn camera_for_lat_lngs_on_screen(
     margin: &EdgeInsets,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
+    let pixels: Vec<ScreenCoordinate> =
+        lat_lngs.iter().map(|lat_lng| transform.lat_lng_to_screen_coordinate(lat_lng)).collect();
+    camera_for_pixels(&pixels, 0.0, transform, padding, margin, max_zoom)
+}
+
+/// The center and zoom that fit every point of `pixels`, screen points (y
+/// down) of `transform`'s view, with `bulge` pixels around them, inside the
+/// view inset by `padding` and `margin`, for a camera with `padding`, at a
+/// zoom no higher than `max_zoom` or the transform's limit. Fails as
+/// `Map::camera_for_lat_lngs` does.
+fn camera_for_pixels(
+    pixels: &[ScreenCoordinate],
+    bulge: f64,
+    transform: &Transform,
+    padding: &EdgeInsets,
+    margin: &EdgeInsets,
+    max_zoom: f64,
+) -> Result<CameraOptions, Error> {
     let size = transform.state().view().size();
     let insets = total_insets(padding, margin);
     // Calculate the bounds of the possibly rotated shape with respect to the viewport.
     let mut ne_pixel = ScreenCoordinate::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut sw_pixel = ScreenCoordinate::new(f64::INFINITY, f64::INFINITY);
-    for lat_lng in lat_lngs {
-        let pixel = transform.lat_lng_to_screen_coordinate(lat_lng);
+    for &pixel in pixels {
         // A NaN pixel moves neither corner.
         sw_pixel.x = if pixel.x < sw_pixel.x { pixel.x } else { sw_pixel.x };
         ne_pixel.x = if ne_pixel.x < pixel.x { pixel.x } else { ne_pixel.x };
         sw_pixel.y = if pixel.y < sw_pixel.y { pixel.y } else { sw_pixel.y };
         ne_pixel.y = if ne_pixel.y < pixel.y { pixel.y } else { ne_pixel.y };
+    }
+    if bulge != 0.0 {
+        sw_pixel = ScreenCoordinate::new(sw_pixel.x - bulge, sw_pixel.y - bulge);
+        ne_pixel = ScreenCoordinate::new(ne_pixel.x + bulge, ne_pixel.y + bulge);
     }
     let width = ne_pixel.x - sw_pixel.x;
     let height = ne_pixel.y - sw_pixel.y;
@@ -1850,7 +1929,7 @@ fn camera_for_lat_lngs_on_globe(
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let mut flat = Transform::from_state(transform.state().clone());
-    flat.set_projection_definition(&ProjectionDefinition::new(ProjectionType::Mercator));
+    flat.set_projection(ProjectionDefinition::new(ProjectionType::Mercator).into());
     flat.jump_to(&CameraOptions { pitch: Some(0.0), roll: Some(0.0), ..Default::default() });
     let fit = camera_for_lat_lngs_on_screen(lat_lngs, &flat, padding, margin, max_zoom)?;
     let (Some(fit_center), Some(fit_zoom)) = (fit.center, fit.zoom) else {
@@ -1929,6 +2008,20 @@ fn camera_for_lat_lngs_on_globe(
         )),
         ..fit
     })
+}
+
+/// The bounds of the locations at the corners of `transform`'s view, for a
+/// world that doesn't wrap, where north needn't be up and the view's
+/// north-west corner needn't be the area's. Fails as
+/// `Map::lat_lng_bounds_for_camera` does.
+fn corner_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
+    let size = transform.state().view().size();
+    let (width, height) = (f64::from(size.width), f64::from(size.height));
+    let at = |x: f64, y: f64| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Unwrapped);
+    let mut bounds = LatLngBounds::hull(at(0.0, 0.0)?, at(width, height)?);
+    bounds.extend(&at(width, 0.0)?);
+    bounds.extend(&at(0.0, height)?);
+    Ok(bounds)
 }
 
 /// GL JS's globe bounds: the farthest of eight edge points on each side of

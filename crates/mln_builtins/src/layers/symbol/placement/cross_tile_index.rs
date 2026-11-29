@@ -450,7 +450,7 @@ mod tests {
         let mut state = mln_engine::camera::TransformState::default();
         state.set_size(Size { width: 512, height: 512 });
         if globe {
-            state.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+            state.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         }
         state.set_lat_lng_zoom(&LatLng::new(lat, lon).expect("valid LatLng"), zoom);
         state.view().clone()

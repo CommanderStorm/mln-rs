@@ -34,6 +34,13 @@ pub enum Path {
     /// The whole globe (zoom 1.5) turning 120 degrees of longitude under the
     /// camera, which turns and tilts to 30 degrees and back.
     Globe,
+    /// The world's tiles in the identity projection, a registered one
+    /// ([`Snapshot::identity_style`]), at zoom 2: the camera circles the
+    /// middle of the identity's tile 0/0/0, 30 degrees out, turning a full
+    /// circle and tilting to 30 degrees and back. Tilted, the view reaches
+    /// past the tile's edges, where the map draws no copies of the world. It
+    /// ends where it starts.
+    Identity,
     /// The whole world on a flat map at zoom 2, its center on 20 degrees
     /// north swinging from 140 degrees east across the antimeridian to 140
     /// degrees west and back: each lap crosses it twice, and each crossing
@@ -61,10 +68,11 @@ pub enum Path {
 
 impl Path {
     /// Every path.
-    pub const ALL: [Path; 8] = [
+    pub const ALL: [Path; 9] = [
         Path::Street,
         Path::Overzoom,
         Path::Globe,
+        Path::Identity,
         Path::Antimeridian,
         Path::Earthquakes,
         Path::Terrain,
@@ -86,6 +94,7 @@ impl Path {
             Path::Street => "street",
             Path::Overzoom => "overzoom",
             Path::Globe => "globe",
+            Path::Identity => "identity",
             Path::Antimeridian => "antimeridian",
             Path::Earthquakes => "earthquakes",
             Path::Terrain => "terrain",
@@ -100,6 +109,7 @@ impl Path {
         match self {
             Path::Street | Path::Overzoom => snapshot.style(Tiles::Street),
             Path::Globe => snapshot.globe_style(),
+            Path::Identity => snapshot.identity_style(),
             Path::Antimeridian => snapshot.style(Tiles::World),
             Path::Earthquakes => snapshot.earthquakes_style(),
             Path::Terrain => snapshot.terrain_style(),
@@ -119,9 +129,13 @@ impl Path {
                 let (x, y) = tile_at(12, snapshot.area_center(Tiles::Street));
                 tile_center(12, x, y)
             }
-            Path::Globe | Path::Antimeridian | Path::Earthquakes | Path::Terrain | Path::Terrain3d | Path::Labels => {
-                LatLng::default()
-            }
+            Path::Globe
+            | Path::Identity
+            | Path::Antimeridian
+            | Path::Earthquakes
+            | Path::Terrain
+            | Path::Terrain3d
+            | Path::Labels => LatLng::default(),
         };
         move |frame| {
             let t = frame as f64 / FRAMES as f64;
@@ -156,6 +170,16 @@ impl Path {
                         zoom: Some(1.5),
                         bearing: Some(30.0 * t),
                         pitch: Some(30.0 * wave),
+                        ..Default::default()
+                    }
+                }
+                Path::Identity => {
+                    let turn = std::f64::consts::TAU * t;
+                    CameraOptions {
+                        center: Some(LatLng::new(30.0 * turn.sin(), 30.0 * turn.cos()).expect("a center")),
+                        zoom: Some(2.0),
+                        bearing: Some(360.0 * t),
+                        pitch: Some(30.0 * (std::f64::consts::PI * t).sin()),
                         ..Default::default()
                     }
                 }

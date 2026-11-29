@@ -23,7 +23,7 @@ fn pitched(pitch: f64) -> TransformState {
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::default(),
+        projection: ProjectionDefinition::default().into(),
     }
     .to_state()
     .unwrap()
@@ -209,9 +209,9 @@ fn numbers_out_of_range_do_not_panic() {
             for &value in &values {
                 let mut state = pitched(30.0);
                 if globe {
-                    state.set_projection_definition(&ProjectionDefinition::new(ProjectionType::Globe));
+                    state.set_projection(ProjectionDefinition::new(ProjectionType::Globe).into());
                 }
-                let read = std::panic::catch_unwind(move || {
+                let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                     set(&mut state, value);
                     let view = state.view();
                     let center = view.center(WrapMode::Unwrapped);
@@ -223,7 +223,7 @@ fn numbers_out_of_range_do_not_panic() {
                     let _ = view.lat_lng_to_screen_coordinate(&center);
                     let _ =
                         view.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(256.0, 256.0), WrapMode::Unwrapped);
-                });
+                }));
                 assert!(read.is_ok(), "globe: {globe}, {name}: {value:e}");
             }
         }
@@ -294,7 +294,7 @@ fn alpine(pitched: bool) -> TransformState {
         extent: LogicalExtent::new(Size::new(301, 200), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::default(),
+        projection: ProjectionDefinition::default().into(),
     }
     .to_state()
     .unwrap()
@@ -394,7 +394,7 @@ fn the_center_at_its_altitude_draws_at_the_center() {
             extent: LogicalExtent::new(Size::new(512, 512), 1.0),
             projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default(),
+            projection: ProjectionDefinition::default().into(),
         }
         .to_state()
         .unwrap();
@@ -594,7 +594,7 @@ fn terrain_planes_are_gl_js_planes() {
             extent: LogicalExtent::new(case.size, 1.0),
             projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default(),
+            projection: ProjectionDefinition::default().into(),
         }
         .to_state()
         .unwrap();
@@ -636,7 +636,7 @@ fn flat_far_planes_are_gl_js_planes() {
             extent: LogicalExtent::new(size, 1.0),
             projection_mode: ProjectionMode::default(),
             viewport: Viewport::default(),
-            projection: ProjectionDefinition::default(),
+            projection: ProjectionDefinition::default().into(),
         }
         .to_state()
         .unwrap();
@@ -717,7 +717,7 @@ fn the_terrain_far_plane_reaches_a_rolled_views_sides() {
         extent: LogicalExtent::new(Size::new(250, 500), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::default(),
+        projection: ProjectionDefinition::default().into(),
     }
     .to_state()
     .unwrap();
@@ -756,7 +756,7 @@ fn raised(projection: ProjectionDefinition, zoom: f64, center_altitude: f64) -> 
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection,
+        projection: projection.into(),
     }
     .to_state()
     .unwrap()
@@ -1051,7 +1051,7 @@ fn on_globe(pitch: f64, bearing: f64, center_altitude: f64) -> TransformState {
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective),
+        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective).into(),
     }
     .to_state()
     .unwrap();
@@ -1193,7 +1193,7 @@ fn rolled(width: u32, height: u32, pitch: f64, roll: f64, padding: crate::geo::E
         extent: LogicalExtent::new(Size::new(width, height), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: Viewport::default(),
-        projection: ProjectionDefinition::default(),
+        projection: ProjectionDefinition::default().into(),
     }
     .to_state()
     .unwrap();

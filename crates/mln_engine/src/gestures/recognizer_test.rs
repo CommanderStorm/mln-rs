@@ -634,7 +634,7 @@ fn notches_past_a_zoom_limit_dont_hold_the_zoom_there() {
 #[test]
 fn notches_on_the_globe_zoom_out_to_the_floor_at_the_center_latitude() {
     let mut rig = Rig::new();
-    rig.input.camera.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+    rig.input.camera.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(60.0, 20.0).unwrap()),
         zoom: Some(1.0),
@@ -1178,7 +1178,7 @@ fn a_command_through_the_recognizer_stops_its_eases() {
 #[test]
 fn a_drag_on_the_globe_turns_it_around_the_cursor() {
     let globe = |transform: &mut Transform| {
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform.jump_to(&CameraOptions {
             center: Some(LatLng::new(30.0, 20.0).unwrap()),
             zoom: Some(1.0),
@@ -1212,7 +1212,7 @@ fn a_drag_on_the_globe_turns_it_around_the_cursor() {
 /// A rig on the globe, centered at `latitude`.
 fn globe_rig(latitude: f64, zoom: f64, pitch: f64) -> Rig {
     let mut rig = Rig::new();
-    rig.input.camera.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+    rig.input.camera.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(latitude, 20.0).unwrap()),
         zoom: Some(zoom),

@@ -1,9 +1,18 @@
 //! GeoJSON sources: features from GeoJSON data that the style or the API
 //! gives, or that the source's URL points to, cut into tiles or clustered.
+//!
+//! The data is tiled and clustered in the world square of the map that
+//! draws the source, Mercator's or a registered projection's; it stays
+//! lng/lat to the app. When the style's projection changes, the map tiles a
+//! source's data again in the new one from its URL's GeoJSON or the
+//! style's. A source keeps no GeoJSON set on it, in any projection.
+
+mod reproject;
 
 use std::sync::{Arc, OnceLock};
 
 use geojson::GeoJson;
+pub use reproject::features_to_world;
 
 use crate::collections::VecMap;
 use crate::conversion::{Convertible, Error as ConversionError};
@@ -128,6 +137,13 @@ impl GeoJsonSourceOptions {
     pub fn new(options: Arc<GeoJSONOptions>) -> Self {
         let synchronous_update = options.synchronous_update;
         GeoJsonSourceOptions { options, url: None, inline: None, synchronous_update }
+    }
+
+    /// Whether the source has GeoJSON to tile again when the style's
+    /// projection changes: a URL to request it from, or the style's.
+    #[must_use]
+    pub fn tiles_again(&self) -> bool {
+        self.url.is_some() || self.inline.is_some()
     }
 
     #[must_use]

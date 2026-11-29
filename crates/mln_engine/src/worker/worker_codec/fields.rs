@@ -45,7 +45,8 @@ impl shared::Kind for SharedEvaluatedLayer {
 }
 
 /// The `shared::Kind` of a source's style: its version, its layers each by
-/// key, its global state and font faces.
+/// key, its global state and font faces, and the map's world, by the name of
+/// its projection.
 pub(crate) struct SharedSourceStyle;
 
 impl shared::Kind for SharedSourceStyle {
@@ -60,6 +61,7 @@ impl shared::Kind for SharedSourceStyle {
         style.global_state.write(w);
         style.font_faces.write(w);
         style.glyph_pbfs.write(w);
+        style.world.write(w);
     }
 
     fn read(r: &mut Reader<'_>) -> Option<Arc<SourceStyle>> {
@@ -75,6 +77,7 @@ impl shared::Kind for SharedSourceStyle {
             global_state: Wire::read(r)?,
             font_faces: Wire::read(r)?,
             glyph_pbfs: Wire::read(r)?,
+            world: Wire::read(r)?,
         }))
     }
 }

@@ -57,7 +57,7 @@ fn frame(session: &RenderSession, driver: Option<&DriverWork>, token: u64) -> Fr
     }
     assert_eq!(1, results.len(), "{results:?}");
     assert_eq!(Some(token), results[0].token);
-    results[0]
+    results.swap_remove(0)
 }
 
 /// Waits for a completion, servicing `driver` meanwhile.

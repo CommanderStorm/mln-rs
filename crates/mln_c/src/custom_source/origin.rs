@@ -12,6 +12,7 @@ use mln_engine::source::{
     Cover, DataOrigin, GeometryTiles, LoadContext, OriginUpdate, Replier, SourceType, Supply, TileNecessity, WorldCopy,
 };
 use mln_engine::tile::{MltTile, MvtTile, OverscaledTileID, TileData};
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::range::Range;
 use mln_style::source::{SourceData, StyleSourceType};
@@ -50,8 +51,9 @@ trait CustomSource: StyleSourceType {
     /// Whether tiles made for `a` don't suit `b`.
     fn differs(a: &SourceData<Self>, b: &SourceData<Self>) -> bool;
 
-    /// A new provider of `data`'s tiles, whose host functions run on `pool`.
-    fn provider(data: &SourceData<Self>, pool: &Pool) -> Arc<dyn CustomLoader>;
+    /// A new provider of `data`'s tiles in the grid of the world square of
+    /// `world`, whose host functions run on `pool`.
+    fn provider(data: &SourceData<Self>, world: &WorldMapping, pool: &Pool) -> Arc<dyn CustomLoader>;
 
     /// The size of `data`'s tiles and their zoom range.
     fn cover(data: &SourceData<Self>) -> (u16, Range<u8>);
@@ -62,8 +64,8 @@ impl CustomSource for CustomGeometrySourceType {
         a.options.differs(&b.options)
     }
 
-    fn provider(data: &SourceData<Self>, pool: &Pool) -> Arc<dyn CustomLoader> {
-        CustomGeometryProvider::of_source(&data.options, pool)
+    fn provider(data: &SourceData<Self>, world: &WorldMapping, pool: &Pool) -> Arc<dyn CustomLoader> {
+        CustomGeometryProvider::of_source(&data.options, world, pool)
     }
 
     fn cover(data: &SourceData<Self>) -> (u16, Range<u8>) {
@@ -76,8 +78,8 @@ impl CustomSource for CustomVectorSourceType {
         a.options.differs(&b.options)
     }
 
-    fn provider(data: &SourceData<Self>, pool: &Pool) -> Arc<dyn CustomLoader> {
-        CustomVectorProvider::of_source(&data.options, pool)
+    fn provider(data: &SourceData<Self>, world: &WorldMapping, pool: &Pool) -> Arc<dyn CustomLoader> {
+        CustomVectorProvider::of_source(&data.options, world, pool)
     }
 
     fn cover(data: &SourceData<Self>) -> (u16, Range<u8>) {
@@ -86,10 +88,12 @@ impl CustomSource for CustomVectorSourceType {
 }
 
 /// A custom source's tiles: the source they were made for, and the provider
-/// that the origin keeps for its tile functions.
+/// that the origin keeps for its tile functions, in the grid of the map's
+/// world square as of the last update.
 struct CustomOrigin<T> {
     source: Option<Source>,
     provider: Option<Arc<dyn CustomLoader>>,
+    world: Option<WorldMapping>,
     fast_pfor_enabled: bool,
     /// The last key a tile subscribed with.
     keys: SubscriberKey,
@@ -98,7 +102,14 @@ struct CustomOrigin<T> {
 
 impl<T> CustomOrigin<T> {
     fn new() -> Self {
-        CustomOrigin { source: None, provider: None, fast_pfor_enabled: false, keys: 0, source_type: PhantomData }
+        CustomOrigin {
+            source: None,
+            provider: None,
+            world: None,
+            fast_pfor_enabled: false,
+            keys: 0,
+            source_type: PhantomData,
+        }
     }
 }
 
@@ -161,7 +172,7 @@ impl<T: CustomSource> DataOrigin for CustomOrigin<T> {
     type Reply = CustomReply;
 
     /// New options, zoom range or tile functions clear the tiles, and get a
-    /// new provider.
+    /// new provider, as a new grid does, the map's world square's.
     fn update(&mut self, update: &mut OriginUpdate<'_, Self>) -> Option<Cover> {
         let source = update.source();
         let data = SourceData::<T>::recover(source)?;
@@ -169,7 +180,9 @@ impl<T: CustomSource> DataOrigin for CustomOrigin<T> {
         let same = previous.as_ref().is_some_and(|previous| Source::ptr_eq(previous, source));
         let differs =
             previous.as_ref().and_then(SourceData::<T>::recover).is_none_or(|previous| T::differs(data, previous));
-        if !same && differs {
+        let world = update.map().world.clone();
+        let new_world = self.world.as_ref() != Some(&world);
+        if (!same && differs) || new_world {
             update.clear_tiles();
             self.provider = None;
         }
@@ -177,8 +190,9 @@ impl<T: CustomSource> DataOrigin for CustomOrigin<T> {
             self.fast_pfor_enabled = update.map().fast_pfor_enabled;
         }
         if self.provider.is_none() {
-            self.provider = Some(T::provider(data, update.pool()));
+            self.provider = Some(T::provider(data, &world, update.pool()));
         }
+        self.world = Some(world);
         let (tile_size, zoom_range) = T::cover(data);
         Some(Cover {
             tile_size,

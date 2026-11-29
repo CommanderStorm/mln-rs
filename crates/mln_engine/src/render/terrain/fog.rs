@@ -98,9 +98,9 @@ mod tests {
     #[test]
     fn the_fog_fades_out_as_the_view_turns_to_the_globe() {
         let mut state = pitched(85.0);
-        state.set_projection_definition(&ProjectionDefinition::between_names("mercator", "vertical-perspective", 0.25));
+        state.set_projection(ProjectionDefinition::between_names("mercator", "vertical-perspective", 0.25).into());
         assert_abs_diff_eq!(opacity(&terrain_fog(Some(&sky()), state.view())), 0.75, epsilon = 1e-6);
-        state.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        state.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         assert_eq!(TerrainFog::NONE, terrain_fog(Some(&sky()), state.view()));
     }
 

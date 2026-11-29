@@ -32,7 +32,7 @@ pub use frame_projection::{ClipDepthRange, FrameProjection};
 #[cfg(test)]
 pub(crate) use ground::GroundHit;
 pub use map_projection::MapProjection;
-pub use map_view::{Camera, LogicalExtent, MapView, Viewport};
+pub use map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
 pub use mode::ConstrainMode;
 pub use projection_mode::{AxonometricMode, ProjectionMode};
 mod camera_pose;

@@ -1,5 +1,6 @@
 use approx::assert_abs_diff_eq;
 use glam::DVec2;
+use mln_style::crs::WorldMapping;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
 use mln_style::types::ProjectionDefinition;
@@ -75,7 +76,7 @@ fn view(pitch: f64, center_altitude: f64, lowest: f64) -> View {
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: crate::camera::Viewport::default(),
-        projection: ProjectionDefinition::default(),
+        projection: ProjectionDefinition::default().into(),
     }
     .to_state()
     .unwrap();
@@ -92,7 +93,7 @@ fn pixels() -> impl Iterator<Item = ScreenCoordinate> {
 
 /// Fails unless `hit` draws at `pixel`, within 0.01 px.
 fn assert_draws_at(view: &View, hit: &crate::camera::GroundHit, pixel: &ScreenCoordinate) {
-    let drawn = view.lat_lng_to_screen_coordinate_at(&hit.location(WrapMode::Unwrapped), hit.height);
+    let drawn = view.lat_lng_to_screen_coordinate_at(&hit.location(view.world(), WrapMode::Unwrapped), hit.height);
     let off = DVec2::new(drawn.x - pixel.x, drawn.y - pixel.y).length();
     assert!(off < 0.01, "{hit:?} draws {off} px from {pixel:?}");
 }
@@ -236,7 +237,7 @@ fn height_zero_matches_the_flat_conversions_bit_for_bit() {
             extent: LogicalExtent::new(Size::new(301, 200), 1.0),
             projection_mode: ProjectionMode::default(),
             viewport: crate::camera::Viewport::default(),
-            projection: ProjectionDefinition::default(),
+            projection: ProjectionDefinition::default().into(),
         }
         .to_view()
         .unwrap()
@@ -300,7 +301,7 @@ fn globe_view(pitch: f64, center_altitude: f64, lowest: f64) -> View {
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: crate::camera::Viewport::default(),
-        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective),
+        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective).into(),
     }
     .to_state()
     .unwrap();
@@ -327,7 +328,7 @@ fn a_globe_ray_meets_a_plateau_where_the_sphere_puts_it() {
     let (mut on_top, mut in_front, mut on_face) = (0, 0, 0);
     for pixel in pixels() {
         let hit = view.ground_under(&pixel, &ground).unwrap_or_else(|| panic!("ground under {pixel:?}"));
-        let location = hit.location(WrapMode::Unwrapped);
+        let location = hit.location(view.world(), WrapMode::Unwrapped);
         let on_sphere =
             |height: f64| view.screen_coordinate_to_lat_lng_at(&pixel, height, WrapMode::Unwrapped).unwrap();
         let (top, sea) = (on_sphere(600.0), on_sphere(0.0));
@@ -385,7 +386,7 @@ fn polar_view(pitch: f64, bearing: f64, center_altitude: f64) -> View {
         extent: LogicalExtent::new(Size::new(512, 512), 1.0),
         projection_mode: ProjectionMode::default(),
         viewport: crate::camera::Viewport::default(),
-        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective),
+        projection: ProjectionDefinition::new(mln_style::types::ProjectionType::VerticalPerspective).into(),
     }
     .to_state()
     .unwrap();
@@ -415,7 +416,7 @@ fn a_globe_ray_meets_a_polar_cap_at_sea_level() {
         let sea = view.screen_coordinate_to_lat_lng_at(&pixel, 0.0, WrapMode::Unwrapped).unwrap();
         if sea.latitude() > mln_style::constants::LATITUDE_MAX + 0.01 {
             assert_eq!(0.0, hit.height, "{pixel:?}");
-            let location = hit.location(WrapMode::Unwrapped);
+            let location = hit.location(view.world(), WrapMode::Unwrapped);
             let off = meters_apart(&location, &sea, 0.0);
             assert!(off < 0.01, "{pixel:?} meets the cap at {location:?}, {off} m from the sphere's point {sea:?}");
             assert_draws_at(&view, &hit, &pixel);
@@ -440,7 +441,8 @@ fn the_globe_s_eye_and_near_plane_over_a_polar_cap_keep_their_latitudes() {
 
     let view = polar_view(60.0, 180.0, 0.0);
     let location = |world: glam::DVec3| {
-        crate::camera::GroundHit { world: world.truncate(), height: world.z }.location(WrapMode::Unwrapped)
+        crate::camera::GroundHit { world: world.truncate(), height: world.z }
+            .location(&WorldMapping::default(), WrapMode::Unwrapped)
     };
     let on_sphere =
         |point: glam::DVec3| VerticalPerspectiveProjection::surface_vector_to_lat_lng(point.normalize()).unwrap();

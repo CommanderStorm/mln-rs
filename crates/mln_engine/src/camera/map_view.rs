@@ -1,6 +1,7 @@
 //! One view of a map: the camera, size and projection that a map snapshot or a
 //! rendered frame shows.
 
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
@@ -12,7 +13,7 @@ use crate::camera::constants;
 use crate::camera::mode::ConstrainMode;
 use crate::camera::projection_mode::{AxonometricMode, ProjectionMode};
 use crate::camera::transform_state::TransformState;
-use crate::camera::view::{ViewParams, map_offset, zoom_scale};
+use crate::camera::view::{ViewParams, center_offset, zoom_scale};
 use crate::geo::{EdgeInsets, NorthOrientation};
 
 /// A camera with every member set: the camera that a map has, where
@@ -125,8 +126,48 @@ impl Default for Viewport {
     }
 }
 
+/// What a view draws the map in: a built-in projection, or a registered one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ViewProjection {
+    /// Mercator, the globe, or the transition between them: the style's
+    /// projection at the camera's zoom. A view from a map never names
+    /// `globe`, which [`MapView::to_state`] resolves at the camera's zoom.
+    BuiltIn(ProjectionDefinition),
+    /// A registered projection, which draws flat, with how it maps lng/lat to
+    /// its world square ([`View::world`](crate::camera::View::world)).
+    Registered(WorldMapping),
+}
+
+impl ViewProjection {
+    /// How lng/lat maps to the world square that the view draws in:
+    /// Mercator's for a built-in projection.
+    #[must_use]
+    pub fn world(&self) -> &WorldMapping {
+        match self {
+            ViewProjection::BuiltIn(_) => &mln_style::crs::MERCATOR,
+            ViewProjection::Registered(world) => world,
+        }
+    }
+
+    /// 0 on a flat map, 1 on the globe, and in between during the
+    /// transition between them.
+    #[must_use]
+    pub(crate) fn transition(&self) -> f64 {
+        match self {
+            ViewProjection::BuiltIn(definition) => definition.transition_state(),
+            ViewProjection::Registered(_) => 0.0,
+        }
+    }
+}
+
+impl From<ProjectionDefinition> for ViewProjection {
+    fn from(definition: ProjectionDefinition) -> Self {
+        ViewProjection::BuiltIn(definition)
+    }
+}
+
 /// One view of a map: its camera, size, and projection.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MapView {
     pub camera: Camera,
     pub extent: LogicalExtent,
@@ -134,10 +175,8 @@ pub struct MapView {
     /// unset takes the default of [`View`](crate::camera::View).
     pub projection_mode: ProjectionMode,
     pub viewport: Viewport,
-    /// The style's projection at the camera's zoom. A view from a map never
-    /// names `globe`, which [`to_state`](Self::to_state) resolves at the
-    /// camera's zoom.
-    pub projection: ProjectionDefinition,
+    /// What the view draws the map in.
+    pub projection: ViewProjection,
 }
 
 impl MapView {
@@ -149,17 +188,26 @@ impl MapView {
     /// constraint of the map that the view came from moves the camera.
     ///
     /// `Err` for a view that no transform can show: a camera member that isn't
-    /// finite, a zoom, pitch or field of view outside the limits of every map,
-    /// a padding or frustum offset below zero, an empty size, a scale factor
-    /// that isn't positive, or a skew that isn't finite.
+    /// finite, a center that the projection has no place for, a zoom, pitch or
+    /// field of view outside the limits of every map, a padding or frustum
+    /// offset below zero, an empty size, a scale factor that isn't positive,
+    /// or a skew that isn't finite.
     pub fn to_state(&self) -> Result<TransformState, Error> {
         self.validate()?;
         let camera = &self.camera;
         let viewport = &self.viewport;
-        let projection = self.projection.at_zoom(camera.zoom);
-        let projection_transition = projection.transition_state();
+        let projection = match &self.projection {
+            ViewProjection::BuiltIn(definition) => ViewProjection::BuiltIn(definition.at_zoom(camera.zoom)),
+            registered @ ViewProjection::Registered(_) => registered.clone(),
+        };
+        let world = projection.world();
         let scale = zoom_scale(camera.zoom);
-        let (x, y) = map_offset(&camera.center, scale, projection_transition > 0.0);
+        let Some((x, y)) = center_offset(world, &camera.center, scale) else {
+            return Err(Error::invalid_argument(format!(
+                "the projection \"{}\" has no place for the view's center",
+                world.name()
+            )));
+        };
         let params = ViewParams {
             size: self.extent.size,
             frustum_offset: viewport.frustum_offset,
@@ -167,8 +215,7 @@ impl MapView {
             constrain_mode: viewport.constrain_mode,
             center_clamped_to_ground: viewport.center_clamped_to_ground,
             globe_free_bearing: viewport.globe_free_bearing,
-            projection_definition: projection,
-            projection_transition,
+            projection,
             padding: camera.padding,
             x,
             y,
@@ -190,7 +237,7 @@ impl MapView {
     /// The view that this describes, to draw it or convert coordinates for
     /// it. `Err`: as [`to_state`](Self::to_state).
     #[cfg(test)]
-    pub(crate) fn to_view(self) -> Result<crate::camera::view::View, Error> {
+    pub(crate) fn to_view(&self) -> Result<crate::camera::view::View, Error> {
         Ok(self.to_state()?.view().clone())
     }
 
@@ -200,13 +247,17 @@ impl MapView {
         if !finite.iter().all(|value| value.is_finite()) {
             return Err(Error::invalid_argument("view camera members must be finite"));
         }
-        let projection = &self.projection;
-        if !projection.transition.is_finite() {
-            return Err(Error::invalid_argument("view projection transition must be finite"));
-        }
+        let globe = match &self.projection {
+            ViewProjection::BuiltIn(definition) => {
+                if !definition.transition.is_finite() {
+                    return Err(Error::invalid_argument("view projection transition must be finite"));
+                }
+                definition.at_zoom(camera.zoom).transition_state() > 0.0
+            }
+            ViewProjection::Registered(_) => false,
+        };
         let limits = TransformState::default();
         // The globe lets the zoom fall below the minimum toward the poles.
-        let globe = projection.at_zoom(camera.zoom).transition_state() > 0.0;
         let min_zoom = limits.min_zoom_at_latitude_with(camera.center.latitude(), globe);
         if !(min_zoom..=constants::MAX_ZOOM).contains(&camera.zoom)
             || !(mln_style::math::rad2deg(constants::PITCH_MIN)..=mln_style::math::rad2deg(constants::PITCH_MAX))

@@ -153,14 +153,19 @@ impl AnimationOptions {
 /// interchangeable with `CameraOptions`. All fields are optional.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FreeCameraOptions {
-    /// Position of the camera in slightly modified web mercator coordinates.
-    /// The size of 1 unit is the width of the projected world instead of the
-    /// "mercator meter". Coordinate [0, 0, 0] is the north-west corner and
-    /// [1, 1, 0] is the south-east corner. Z coordinate is conformal and must
-    /// respect minimum and maximum zoom values. Zoom is automatically
+    /// Position of the camera in the map's world square, whose unit is the
+    /// width of tile 0/0/0: slightly modified web mercator coordinates on a
+    /// Mercator map, where 1 unit is the width of the projected world instead
+    /// of the "mercator meter", and a registered projection's on a map drawn
+    /// in one. Coordinate [0, 0, 0] is the north-west (top-left) corner and
+    /// [1, 1, 0] is the south-east (bottom-right) corner. Z coordinate is the
+    /// altitude in the same units, at the scale the map draws heights at, and
+    /// must respect minimum and maximum zoom values. Zoom is automatically
     /// computed from the altitude (z).
     pub position: Option<DVec3>,
-    /// Orientation of the camera as a unit quaternion.
+    /// Orientation of the camera as a unit quaternion. On a map in a
+    /// registered projection, it turns from the north of the projection's
+    /// grid.
     pub orientation: Option<DQuat>,
 }
 

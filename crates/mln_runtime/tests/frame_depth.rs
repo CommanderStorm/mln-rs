@@ -101,7 +101,7 @@ fn loaded_frame(session: &RenderSession) -> (AcquiredFrame, FrameResult) {
             results.extend(session.drain_frame_results().unwrap());
         }
         let Some(frame) = session.acquire_frame().unwrap() else { return false };
-        let result = *frame.result();
+        let result = frame.result().clone();
         if result.disposition == FrameDisposition::Rendered && result.mode == mln_engine::RenderMode::Full {
             loaded = Some((frame, result));
             return true;
