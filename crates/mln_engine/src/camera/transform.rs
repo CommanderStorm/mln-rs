@@ -154,19 +154,55 @@ fn camera_fields(camera: &CameraOptions) -> u16 {
 
 /// The time of the latest frame that a map's host drew, which the map's
 /// animations sample at and its camera commands start from (see
-/// `Transform::set_frame_time`). A clone shares the clock, so the thread
-/// that draws can set it while the map lives on another.
+/// `Transform::set_frame_time`), or the time it is held at. A clone shares
+/// the clock, so the thread that draws can set it while the map lives on
+/// another.
 #[derive(Clone, Debug, Default)]
-pub struct FrameClock(Arc<Mutex<Option<Instant>>>);
+pub struct FrameClock(Arc<Mutex<ClockTime>>);
+
+#[derive(Clone, Copy, Debug, Default)]
+enum ClockTime {
+    #[default]
+    Unset,
+    Frame(Instant),
+    Held(Instant),
+}
 
 impl FrameClock {
+    /// Sets the latest frame's time, or unsets it, unless the clock is
+    /// held.
     pub fn set(&self, time: Option<Instant>) {
-        *self.0.lock() = time;
+        let mut clock = self.0.lock();
+        if !matches!(*clock, ClockTime::Held(_)) {
+            *clock = time.map_or(ClockTime::Unset, ClockTime::Frame);
+        }
     }
 
+    /// Holds the map's time at `time`, or with `None`, lets go of it.
+    /// While held, the map takes it for the time now: its animations and
+    /// fades sample at it, its camera commands start from it, and the
+    /// changes it schedules come once the holder moves it past them. It
+    /// never goes stale, and frame times leave it as it is.
+    pub fn hold(&self, time: Option<Instant>) {
+        *self.0.lock() = time.map_or(ClockTime::Unset, ClockTime::Held);
+    }
+
+    /// The latest frame's time, or the held time.
     #[must_use]
     pub fn get(&self) -> Option<Instant> {
-        *self.0.lock()
+        match *self.0.lock() {
+            ClockTime::Unset => None,
+            ClockTime::Frame(time) | ClockTime::Held(time) => Some(time),
+        }
+    }
+
+    /// The time the clock is held at.
+    #[must_use]
+    pub fn held(&self) -> Option<Instant> {
+        match *self.0.lock() {
+            ClockTime::Held(time) => Some(time),
+            _ => None,
+        }
     }
 }
 
@@ -696,13 +732,23 @@ impl Transform {
     }
 
     fn fresh_frame_time(&self, now: Instant) -> Option<Instant> {
-        self.frame_time.get().filter(|&time| now.saturating_duration_since(time) <= STALE_FRAME_TIME)
+        match *self.frame_time.0.lock() {
+            ClockTime::Held(time) => Some(time),
+            ClockTime::Frame(time) => (now.saturating_duration_since(time) <= STALE_FRAME_TIME).then_some(time),
+            ClockTime::Unset => None,
+        }
     }
 
     /// When commands start: the frame time, or now.
     fn now(&self) -> Instant {
         let now = Instant::now();
         self.fresh_frame_time(now).unwrap_or(now)
+    }
+
+    /// The map's time now, by which the changes it schedules come: the
+    /// held time, or the system's clock's.
+    pub(crate) fn clock_now(&self) -> Instant {
+        self.frame_time.held().unwrap_or_else(Instant::now)
     }
 
     /// Whether a gesture or a command moves the camera: the renderer draws

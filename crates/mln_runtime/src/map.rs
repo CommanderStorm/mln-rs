@@ -141,12 +141,8 @@ pub(crate) struct Published {
     /// frame can show.
     applied: AtomicU64,
     /// The map's frame clock, once the map is built: each frame demand sets
-    /// it.
+    /// it, unless it is held.
     frame_clock: OnceLock<FrameClock>,
-    /// Whether the frame clock holds the time that the benchmarks set
-    /// (`bench::hold_frame_clock`), which frame demands leave as it is.
-    #[cfg(feature = "bench")]
-    frame_clock_held: AtomicBool,
     /// The frame samples that demands asked for, numbered from 1, and the
     /// last that the map took and a frame can show.
     samples_requested: AtomicU64,
@@ -198,8 +194,6 @@ impl Published {
             updates: OnceLock::new(),
             applied: AtomicU64::new(0),
             frame_clock: OnceLock::new(),
-            #[cfg(feature = "bench")]
-            frame_clock_held: AtomicBool::new(false),
             samples_requested: AtomicU64::new(0),
             sampled: AtomicU64::new(0),
             sample_queued: AtomicBool::new(false),
@@ -828,19 +822,16 @@ impl Map {
         self.shared.tile_cache_enabled
     }
 
-    /// How many worker instances behind the worker codec the tile workers
-    /// of a session's renderer run in, or 0 for the runtime's pool.
-    /// Holds the map's frame clock at `time`, which frame demands then
-    /// leave as it is.
-    #[cfg(feature = "bench")]
+    /// Holds the map's frame clock at `time` (see [`FrameClock::hold`]).
+    #[cfg(any(feature = "bench", feature = "testing"))]
     pub(crate) fn hold_frame_clock(&self, time: Instant) {
-        let published = &self.shared.published;
-        published.frame_clock_held.store(true, Ordering::SeqCst);
-        if let Some(clock) = published.frame_clock.get() {
-            clock.set(Some(time));
+        if let Some(clock) = self.shared.published.frame_clock.get() {
+            clock.hold(Some(time));
         }
     }
 
+    /// How many worker instances behind the worker codec the tile workers
+    /// of a session's renderer run in, or 0 for the runtime's pool.
     pub(crate) fn tile_worker_instances(&self) -> usize {
         self.shared.runtime.tile_worker_instances.load(Ordering::SeqCst)
     }
@@ -992,13 +983,7 @@ impl Map {
     /// before the runtime's thread takes a sample share it.
     pub(crate) fn frame_demanded(&self) -> u64 {
         let published = &self.shared.published;
-        #[cfg(feature = "bench")]
-        let held = published.frame_clock_held.load(Ordering::SeqCst);
-        #[cfg(not(feature = "bench"))]
-        let held = false;
-        if let Some(clock) = published.frame_clock.get()
-            && !held
-        {
+        if let Some(clock) = published.frame_clock.get() {
             clock.set(Some(Instant::now()));
         }
         // A still map has nothing to sample, and its frames don't wait for
@@ -1876,7 +1861,9 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     // now on posts another.
     entry.flush_pending.clear();
     let events = entry.core.drain_events();
-    let repaint_at = entry.core.repaint_at();
+    // A held clock moves only when its holder moves it, so the system's
+    // clock doesn't repaint the map.
+    let repaint_at = entry.core.repaint_at().filter(|_| entry.core.frame_clock().held().is_none());
     if entry.repaint.as_ref().map(|(at, _)| *at) != repaint_at {
         if let Some((_, task)) = entry.repaint.take() {
             core.queue.cancel(task);
@@ -1960,7 +1947,8 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
 fn repaint(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     let Some(entry) = core.maps.get_mut(&id) else { return };
     entry.repaint = None;
-    if entry.core.repaint_at().is_some() {
+    // A timer set before the clock was held doesn't move the held map.
+    if entry.core.repaint_at().is_some() && entry.core.frame_clock().held().is_none() {
         entry.core.trigger_repaint();
     }
     flush(core, id, outbox);

@@ -14,3 +14,12 @@ use crate::Runtime;
 pub fn set_tile_worker_codec(runtime: &Runtime, instances: usize) {
     runtime.shared.tile_worker_instances.store(instances, Ordering::SeqCst);
 }
+
+/// Holds `map`'s frame clock at `time`, once the map exists: the map takes
+/// it for the time now, and frames sample its animations and fades at it,
+/// until the next hold moves it. A frame demanded next shows the map's
+/// last update, which a camera animation's sample or a requested repaint
+/// (`Map::request_repaint`) makes at the new time.
+pub fn hold_frame_clock(map: &crate::Map, time: mln_style::time::Instant) {
+    map.hold_frame_clock(time);
+}

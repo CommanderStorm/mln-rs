@@ -583,7 +583,7 @@ impl Map {
             if std::mem::replace(&mut self.render_failing, true) {
                 return;
             }
-            self.repaint_at.get_or_insert(Instant::now() + RETRY_DELAY);
+            self.repaint_at.get_or_insert(self.transform.clock_now() + RETRY_DELAY);
         } else if still_image_request_id != 0 && still_image_request_id == self.still_image_request_id {
             self.on_resource_error(error.clone());
         }
@@ -678,7 +678,7 @@ impl Map {
         // An update once the time the map changes next came shows the map at
         // that time, though the host's last frame came before it.
         let time_point = match (time_point, self.repaint_at.take()) {
-            (Some(time), Some(at)) if Instant::now() >= at => Some(time.max(at)),
+            (Some(time), Some(at)) if self.transform.clock_now() >= at => Some(time.max(at)),
             (time_point, _) => time_point,
         };
 
@@ -1182,8 +1182,9 @@ impl Map {
     /// [`STALE_FRAME_TIME`](crate::camera::transform::STALE_FRAME_TIME) counts as
     /// unset, so commands made while the host isn't drawing start now. If an
     /// animation runs, the map updates for this frame at once. `None` goes
-    /// back to sampling at `Instant::now()` whenever the map updates. Still
-    /// images ignore it. See
+    /// back to sampling at `Instant::now()` whenever the map updates. A
+    /// [held](FrameClock::hold) frame clock keeps its time. Still images
+    /// ignore it. See
     /// [`Transform::set_frame_time`](crate::camera::transform::Transform::set_frame_time).
     pub fn set_frame_time(&mut self, time: Option<Instant>) {
         self.transform.set_frame_time(time);

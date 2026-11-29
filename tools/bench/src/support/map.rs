@@ -213,9 +213,7 @@ pub(crate) struct HeadlessMap {
     failure: Arc<Mutex<Option<String>>>,
     frames: u64,
     incomplete: u64,
-    /// The time of the next frame. It starts a day ahead of the system's
-    /// clock, so the map never takes it for a stale frame time and always
-    /// samples its animations at it.
+    /// The time of the next frame, which the map's frame clock holds.
     clock: Instant,
     /// The token of the next frame demand.
     next_token: u64,
@@ -266,7 +264,7 @@ impl HeadlessMap {
         let target = RenderTarget::Offscreen { size, device: Some(frontend.device()) };
         let (session, attached) = map.attach(target, attach).expect("a render session");
         let driver = session.take_driver_work().expect("the session's driver work");
-        let clock = Instant::now() + Duration::from_hours(24);
+        let clock = Instant::now();
         let map = HeadlessMap {
             session,
             driver,

@@ -6020,6 +6020,29 @@ fn with_a_frame_time_commands_start_at_the_latest_frame() {
     assert_abs_diff_eq!(bearing_degrees(&transform), 10.0, epsilon = 1e-9);
 }
 
+/// A held clock is the transform's time however far behind the system's
+/// clock it is, and frame times leave it as it is.
+#[test]
+fn a_held_clock_never_goes_stale() {
+    let mut transform = outcome_transform();
+    let held = Instant::now().checked_sub(Duration::from_secs(3600)).unwrap();
+    transform.frame_clock().hold(Some(held));
+    transform.set_frame_time(Some(Instant::now()));
+    assert_eq!(transform.frame_time(), Some(held));
+    assert_eq!(transform.clock_now(), held);
+    transform.ease_to(
+        &CameraOptions { zoom: Some(9.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_millis(300)),
+    );
+    transform.update_transitions(Some(held + Duration::from_millis(300)));
+    assert!(!transform.in_transition(), "the ease started at the held time");
+    assert_abs_diff_eq!(transform.view().zoom(), 9.0, epsilon = 1e-9);
+
+    transform.frame_clock().hold(None);
+    assert_eq!(transform.frame_time(), None);
+    assert!(transform.clock_now() > held);
+}
+
 #[test]
 fn a_stale_frame_time_doesnt_start_commands_in_the_past() {
     let mut transform = outcome_transform();

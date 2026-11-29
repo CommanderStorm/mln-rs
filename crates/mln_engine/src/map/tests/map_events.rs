@@ -224,6 +224,43 @@ fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
     assert_eq!(finished(&mut map), (Some(true), true));
 }
 
+/// On a held clock, the time the map changes next comes once the holder
+/// moves the clock past it, whatever the system's clock says.
+#[test]
+fn a_held_clock_brings_the_next_change_once_it_passes_it() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { map_mode: MapMode::Continuous, ..Default::default() }, &run_loop);
+    map.load_style_json(STYLE);
+    map.process_events();
+    map.drain_events();
+    // An hour ago: the system's clock is long past the change.
+    let held = Instant::now().checked_sub(Duration::from_secs(3600)).unwrap();
+    let at = held + Duration::from_millis(300);
+    map.frame_clock().hold(Some(held));
+    let frame = |map: &Map| RendererEvent::RenderFrameFinished {
+        mode: crate::RenderMode::Full,
+        needs_repaint: false,
+        repaint_at: Some(at),
+        placement_changed: false,
+        still_image_request_id: 0,
+        update_id: latest_update(map),
+        stats: Arc::default(),
+        error: None,
+    };
+    let time_point = |map: &Map| map.update_reader().latest().expect("an update").parameters.time_point;
+
+    report(&map, frame(&map));
+    map.process_events();
+    map.trigger_repaint();
+    assert_eq!(time_point(&map), Some(held), "the change hasn't come");
+
+    report(&map, frame(&map));
+    map.process_events();
+    map.frame_clock().hold(Some(at));
+    map.trigger_repaint();
+    assert_eq!(time_point(&map), Some(at));
+}
+
 /// While a host's frame clock samples a running animation, each frame
 /// already showed the animation at its time: the frame's report adds no
 /// update, which would show the frame's camera again and report it as
