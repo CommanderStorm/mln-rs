@@ -250,19 +250,44 @@ pub(crate) const SKY: MslSource = MslSource {
 struct SkyFragmentStage {
     float4 position [[position, invariant]];
     float2 pos;
+    float3 view_direction;
 };
 
 SkyFragmentStage vertex vertexMain(VertexStage in [[stage_in]] MLN_VERTEX_BINDINGS) {
     const float2 pos = float2(in.pos);
+    const float4 view_position = sky.inv_view_projection * float4(pos, 0.0, 1.0);
     return {
         .position = float4(pos, 1.0, 1.0),
         .pos = pos,
+        .view_direction = view_position.xyz / view_position.w,
     };
 }
 
+// The atmosphere's height in the planet's radii: 100 km over the Earth's.
+constant float SkyAtmosphereHeight = 100000.0 / 6371000.0;
+
 half4 fragment fragmentMain(SkyFragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
     const float2 pixel = (in.pos * 0.5 + 0.5) * sky.viewport_size;
-    const float distanceToHorizon = dot(pixel - sky.horizon, sky.horizon_normal);
+    float distanceToHorizon = dot(pixel - sky.horizon, sky.horizon_normal);
+    float opacity = 1.0;
+    if (sky.sky_blend > 0.0) {
+        // On the globe the horizon is the planet's limb, and the sky shows
+        // where the ray passes through the atmosphere, from a camera within
+        // ten times its height.
+        const float3 ray = normalize(in.view_direction);
+        const float3 center = sky.globe_center.xyz;
+        const float centerDistance = length(center);
+        const float angleToCenter = acos(clamp(dot(ray, center) / centerDistance, -1.0, 1.0));
+        const float horizonAngle = asin(min(1.0 / centerDistance, 1.0));
+        const float distanceToLimb = ((angleToCenter - horizonAngle) * sky.pixels_per_radian + 1.0) * sky.pixel_ratio;
+        distanceToHorizon = mix(distanceToHorizon, distanceToLimb, sky.sky_blend);
+        const float closestApproach = max(dot(ray, center), 0.0);
+        const float lowestAltitude =
+            sqrt(max(centerDistance * centerDistance - closestApproach * closestApproach, 0.0)) - 1.0;
+        const float inside = 1.0 - smoothstep(SkyAtmosphereHeight, 10.0 * SkyAtmosphereHeight, centerDistance - 1.0);
+        const float through = 1.0 - smoothstep(0.0, SkyAtmosphereHeight, lowestAltitude);
+        opacity = inside * through * (1.0 - sky.atmosphere_blend);
+    }
     float4 color = float4(0.0);
 
     if (distanceToHorizon > 0.0) {
@@ -274,7 +299,7 @@ half4 fragment fragmentMain(SkyFragmentStage in [[stage_in]] MLN_FRAGMENT_BINDIN
         }
     }
 
-    return half4(color * (1.0 - sky.sky_blend));
+    return half4(color * mix(1.0, opacity, sky.sky_blend));
 }
 ",
     fast_math: true,

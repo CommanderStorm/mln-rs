@@ -205,9 +205,12 @@ void main() {
 
 pub(crate) const SKY: GlslEsSource = GlslEsSource {
     vertex: r"out vec2 v_pos;
+out vec3 v_view_direction;
 
 void main() {
     v_pos = a_pos;
+    vec4 view_position = u_inv_view_projection * vec4(a_pos, 0.0, 1.0);
+    v_view_direction = view_position.xyz / view_position.w;
     gl_Position = vec4(a_pos, 1.0, 1.0);
 }
 ",
@@ -216,10 +219,33 @@ precision highp float;
 #endif
 
 in vec2 v_pos;
+in vec3 v_view_direction;
+
+// The atmosphere's height in the planet's radii: 100 km over the Earth's.
+const float ATMOSPHERE_HEIGHT = 100000.0 / 6371000.0;
 
 void main() {
     vec2 pixel = (v_pos * 0.5 + 0.5) * u_viewport_size;
     float distance_to_horizon = dot(pixel - u_horizon, u_horizon_normal);
+    float opacity = 1.0;
+    if (u_sky_blend > 0.0) {
+        // On the globe the horizon is the planet's limb, and the sky shows
+        // where the ray passes through the atmosphere, from a camera within
+        // ten times its height.
+        vec3 ray = normalize(v_view_direction);
+        vec3 center = u_globe_center.xyz;
+        float center_distance = length(center);
+        float angle_to_center = acos(clamp(dot(ray, center) / center_distance, -1.0, 1.0));
+        float horizon_angle = asin(min(1.0 / center_distance, 1.0));
+        float distance_to_limb = ((angle_to_center - horizon_angle) * u_pixels_per_radian + 1.0) * u_pixel_ratio;
+        distance_to_horizon = mix(distance_to_horizon, distance_to_limb, u_sky_blend);
+        float closest_approach = max(dot(ray, center), 0.0);
+        float lowest_altitude =
+            sqrt(max(center_distance * center_distance - closest_approach * closest_approach, 0.0)) - 1.0;
+        float inside = 1.0 - smoothstep(ATMOSPHERE_HEIGHT, 10.0 * ATMOSPHERE_HEIGHT, center_distance - 1.0);
+        float through = 1.0 - smoothstep(0.0, ATMOSPHERE_HEIGHT, lowest_altitude);
+        opacity = inside * through * (1.0 - u_atmosphere_blend);
+    }
     vec4 color = vec4(0.0);
 
     if (distance_to_horizon > 0.0) {
@@ -231,7 +257,7 @@ void main() {
         }
     }
 
-    fragColor = color * (1.0 - u_sky_blend);
+    fragColor = color * mix(1.0, opacity, u_sky_blend);
 }
 ",
     declarations: &GlslEsDeclarations::DEFAULT,

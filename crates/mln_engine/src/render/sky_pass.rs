@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 
-use glam::{DMat3, DVec3};
+use glam::{DMat3, DMat4, DVec3};
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::gpu::{Gpu, ShaderKey};
@@ -87,8 +87,10 @@ fn color_components(color: &Color) -> [f32; 4] {
 
 /// Owns the source-independent fullscreen passes used by the root `sky` style property.
 ///
-/// The planar sky is rendered before style layers. The physical atmosphere is rendered
-/// after them, against the globe depth prepass, so the planet correctly occludes it.
+/// The sky is rendered before style layers: above a flat horizon on Mercator,
+/// and above the planet's limb on the globe, where it shows only from within
+/// the atmosphere. The physical atmosphere is rendered after them, against the
+/// globe depth prepass, so the planet correctly occludes it.
 #[derive(Default)]
 pub(crate) struct SkyPass {
     sky: Option<SingleDraw>,
@@ -117,45 +119,54 @@ impl SkyPass {
         };
 
         let projection_transition = state.projection_transition().clamp(0.0, 1.0);
-        if projection_transition < 1.0 {
-            let sky = self.sky.get_or_insert_with(|| {
-                let shader = context.shader_key(&programs::SKY, Uniforms::default(), ProjectionVariant::Mercator);
-                let depth = Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadWrite };
-                fullscreen_draw(context, shader, "pos", depth)
-            });
-            let horizon_distance = state.mercator_horizon() * f64::from(pixel_ratio);
-            let roll = state.roll();
-            let normal = [(-roll.sin()) as f32, roll.cos() as f32];
-            let horizon = [
-                (f64::from(viewport_size.width) * 0.5 + f64::from(normal[0]) * horizon_distance) as f32,
-                (f64::from(viewport_size.height) * 0.5 + f64::from(normal[1]) * horizon_distance) as f32,
-            ];
-
-            let props = SkyPropsUBO {
-                sky_color: color_components(evaluated.sky_color.uniform()),
-                horizon_color: color_components(evaluated.sky_horizon_color.uniform()),
-                horizon,
-                horizon_normal: normal,
-                viewport_size: [viewport_size.width as f32, viewport_size.height as f32],
-                sky_horizon_blend: *evaluated.sky_horizon_blend.uniform() * viewport_size.height as f32 * 0.5,
-                sky_blend: projection_transition as f32,
-            };
-            sky.block(&props).write(gpu, context, ());
-        } else {
-            self.sky = None;
-        }
-
-        if !state.is_globe() {
-            self.atmosphere = None;
-            return;
-        }
-        let camera = state.globe_camera_position();
+        let globe_camera = state.is_globe().then(|| state.globe_camera_position());
         let atmosphere_blend = *evaluated.sky_atmosphere_blend.uniform()
-            * (projection_transition * atmosphere_altitude_blend(camera.length() - 1.0)) as f32;
-        if atmosphere_blend <= 0.0 {
+            * globe_camera.map_or(0.0, |camera| atmosphere_altitude_blend(camera.length() - 1.0)) as f32;
+
+        let sky = self.sky.get_or_insert_with(|| {
+            let shader = context.shader_key(&programs::SKY, Uniforms::default(), ProjectionVariant::Mercator);
+            let depth = Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadWrite };
+            fullscreen_draw(context, shader, "pos", depth)
+        });
+        let horizon_distance = state.mercator_horizon() * f64::from(pixel_ratio);
+        let roll = state.roll();
+        let normal = [(-roll.sin()) as f32, roll.cos() as f32];
+        let horizon = [
+            (f64::from(viewport_size.width) * 0.5 + f64::from(normal[0]) * horizon_distance) as f32,
+            (f64::from(viewport_size.height) * 0.5 + f64::from(normal[1]) * horizon_distance) as f32,
+        ];
+        // The rays go from the camera, so the matrix moves it to the origin
+        // in f64, where the unit sphere's coordinates of the camera and of
+        // points a pixel from it would round to the same f32s.
+        let (inv_view_projection, globe_center) = match globe_camera {
+            Some(camera) => (
+                DMat4::from_translation(-camera) * state.inverse_globe_view_projection_matrix(),
+                (-camera).as_vec3().extend(0.0),
+            ),
+            None => (DMat4::IDENTITY, glam::Vec4::ZERO),
+        };
+        let props = SkyPropsUBO {
+            sky_color: color_components(evaluated.sky_color.uniform()),
+            horizon_color: color_components(evaluated.sky_horizon_color.uniform()),
+            horizon,
+            horizon_normal: normal,
+            viewport_size: [viewport_size.width as f32, viewport_size.height as f32],
+            sky_horizon_blend: *evaluated.sky_horizon_blend.uniform() * viewport_size.height as f32 * 0.5,
+            sky_blend: projection_transition as f32,
+            inv_view_projection: inv_view_projection.as_mat4().to_cols_array(),
+            globe_center: globe_center.to_array(),
+            pixels_per_radian: state.camera_to_center_distance() as f32,
+            pixel_ratio,
+            atmosphere_blend,
+            pad0: 0.0,
+        };
+        sky.block(&props).write(gpu, context, ());
+
+        let atmosphere_blend = atmosphere_blend * projection_transition as f32;
+        let Some(camera) = globe_camera.filter(|_| atmosphere_blend > 0.0) else {
             self.atmosphere = None;
             return;
-        }
+        };
 
         let atmosphere = self.atmosphere.get_or_insert_with(|| {
             let shader = context.shader_key(&programs::ATMOSPHERE, Uniforms::default(), ProjectionVariant::Globe);
@@ -170,7 +181,7 @@ impl SkyPass {
         atmosphere.block(&props).write(gpu, context, ());
     }
 
-    /// The planar sky, which draws before the layers, if the frame draws it.
+    /// The sky, which draws before the layers, if the frame draws it.
     #[must_use]
     pub(crate) fn sky(&mut self) -> Option<&mut SingleDraw> {
         self.sky.as_mut()

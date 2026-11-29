@@ -271,14 +271,17 @@ pub(crate) const SKY: WgslSource = WgslSource {
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) pos: vec2<f32>,
+    @location(1) view_direction: vec3<f32>,
 };
 
 @vertex
 fn main(in: VertexInput) -> VertexOutput {
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
+    let view_position = sky.inv_view_projection * vec4<f32>(pos, 0.0, 1.0);
     var out: VertexOutput;
     out.position = vec4<f32>(pos, 1.0, 1.0);
     out.pos = pos;
+    out.view_direction = view_position.xyz / view_position.w;
     return out;
 }
 ",
@@ -287,12 +290,35 @@ fn main(in: VertexInput) -> VertexOutput {
         r"
 struct FragmentInput {
     @location(0) pos: vec2<f32>,
+    @location(1) view_direction: vec3<f32>,
 };
+
+// The atmosphere's height in the planet's radii: 100 km over the Earth's.
+const ATMOSPHERE_HEIGHT: f32 = 100000.0 / 6371000.0;
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let pixel = (in.pos * 0.5 + 0.5) * sky.viewport_size;
-    let distance_to_horizon = dot(pixel - sky.horizon, sky.horizon_normal);
+    var distance_to_horizon = dot(pixel - sky.horizon, sky.horizon_normal);
+    var opacity = 1.0;
+    if (sky.sky_blend > 0.0) {
+        // On the globe the horizon is the planet's limb, and the sky shows
+        // where the ray passes through the atmosphere, from a camera within
+        // ten times its height.
+        let ray = normalize(in.view_direction);
+        let center = sky.globe_center.xyz;
+        let center_distance = length(center);
+        let angle_to_center = acos(clamp(dot(ray, center) / center_distance, -1.0, 1.0));
+        let horizon_angle = asin(min(1.0 / center_distance, 1.0));
+        let distance_to_limb = ((angle_to_center - horizon_angle) * sky.pixels_per_radian + 1.0) * sky.pixel_ratio;
+        distance_to_horizon = mix(distance_to_horizon, distance_to_limb, sky.sky_blend);
+        let closest_approach = max(dot(ray, center), 0.0);
+        let lowest_altitude =
+            sqrt(max(center_distance * center_distance - closest_approach * closest_approach, 0.0)) - 1.0;
+        let inside = 1.0 - smoothstep(ATMOSPHERE_HEIGHT, 10.0 * ATMOSPHERE_HEIGHT, center_distance - 1.0);
+        let through = 1.0 - smoothstep(0.0, ATMOSPHERE_HEIGHT, lowest_altitude);
+        opacity = inside * through * (1.0 - sky.atmosphere_blend);
+    }
     var color = vec4<f32>(0.0);
     if (distance_to_horizon > 0.0) {
         if (sky.sky_horizon_blend > 0.0 && distance_to_horizon < sky.sky_horizon_blend) {
@@ -302,7 +328,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
             color = sky.sky_color;
         }
     }
-    return color * (1.0 - sky.sky_blend);
+    return color * mix(1.0, opacity, sky.sky_blend);
 }
 ",
     ),

@@ -12,7 +12,20 @@ uniform_block! {
         pub horizon_normal: [f32; 2],
         pub viewport_size: [f32; 2],
         pub sky_horizon_blend: f32,
+        /// How far the view has turned to the globe: 0 draws the flat
+        /// horizon, 1 the globe's.
         pub sky_blend: f32,
+        /// From clip space to unit-sphere space around the camera, whose
+        /// points are the directions of the view's rays.
+        pub inv_view_projection: [f32; 4 * 4],
+        /// The planet's center from the camera, in its radii.
+        pub globe_center: [f32; 4],
+        /// The logical pixels that a radian takes at the center of the view.
+        pub pixels_per_radian: f32,
+        pub pixel_ratio: f32,
+        /// The `atmosphere-blend` that shows, which the sky fades out under.
+        pub atmosphere_blend: f32,
+        pub pad0: f32,
     }
 }
 

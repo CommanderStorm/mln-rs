@@ -105,19 +105,45 @@ void main() {
 pub(crate) const SKY: GlslSource = GlslSource {
     vertex: r"
 layout(location = 0) out vec2 frag_pos;
+layout(location = 1) out vec3 frag_view_direction;
 
 void main() {
     frag_pos = vec2(in_pos);
+    vec4 view_position = sky.inv_view_projection * vec4(frag_pos, 0.0, 1.0);
+    frag_view_direction = view_position.xyz / view_position.w;
     gl_Position = vec4(frag_pos, 1.0, 1.0);
 }
 ",
     fragment: r"
 layout(location = 0) in vec2 frag_pos;
+layout(location = 1) in vec3 frag_view_direction;
 layout(location = 0) out vec4 out_color;
+
+// The atmosphere's height in the planet's radii: 100 km over the Earth's.
+const float ATMOSPHERE_HEIGHT = 100000.0 / 6371000.0;
 
 void main() {
     vec2 pixel = (frag_pos * 0.5 + 0.5) * sky.viewport_size;
     float distance_to_horizon = dot(pixel - sky.horizon, sky.horizon_normal);
+    float opacity = 1.0;
+    if (sky.sky_blend > 0.0) {
+        // On the globe the horizon is the planet's limb, and the sky shows
+        // where the ray passes through the atmosphere, from a camera within
+        // ten times its height.
+        vec3 ray = normalize(frag_view_direction);
+        vec3 center = sky.globe_center.xyz;
+        float center_distance = length(center);
+        float angle_to_center = acos(clamp(dot(ray, center) / center_distance, -1.0, 1.0));
+        float horizon_angle = asin(min(1.0 / center_distance, 1.0));
+        float distance_to_limb = ((angle_to_center - horizon_angle) * sky.pixels_per_radian + 1.0) * sky.pixel_ratio;
+        distance_to_horizon = mix(distance_to_horizon, distance_to_limb, sky.sky_blend);
+        float closest_approach = max(dot(ray, center), 0.0);
+        float lowest_altitude =
+            sqrt(max(center_distance * center_distance - closest_approach * closest_approach, 0.0)) - 1.0;
+        float inside = 1.0 - smoothstep(ATMOSPHERE_HEIGHT, 10.0 * ATMOSPHERE_HEIGHT, center_distance - 1.0);
+        float through = 1.0 - smoothstep(0.0, ATMOSPHERE_HEIGHT, lowest_altitude);
+        opacity = inside * through * (1.0 - sky.atmosphere_blend);
+    }
     vec4 color = vec4(0.0);
     if (distance_to_horizon > 0.0) {
         if (sky.sky_horizon_blend > 0.0 && distance_to_horizon < sky.sky_horizon_blend) {
@@ -127,7 +153,7 @@ void main() {
             color = sky.sky_color;
         }
     }
-    out_color = color * (1.0 - sky.sky_blend);
+    out_color = color * mix(1.0, opacity, sky.sky_blend);
 }
 ",
 };

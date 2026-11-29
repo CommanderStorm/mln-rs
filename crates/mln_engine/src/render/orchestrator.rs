@@ -1368,7 +1368,7 @@ impl RenderOrchestrator {
         self.terrain.update_draws(gpu, paint_parameters, &self.stacks, fog, (needs_depth && surface, ground));
     }
 
-    /// The planar sky, which draws before the layers, if the frame draws it.
+    /// The sky, which draws before the layers, if the frame draws it.
     pub(crate) fn sky(&mut self) -> Option<&mut SingleDraw> {
         self.sky_pass.sky()
     }

@@ -41,7 +41,7 @@ pub static GLOBE_DEPTH: Program = Program {
 
 pub static SKY: Program = Program {
     name: "SkyShader",
-    buffers: &[ProgramBuffer::uniform::<SkyPropsUBO>("sky", 0, Stages::Fragment)],
+    buffers: &[ProgramBuffer::uniform::<SkyPropsUBO>("sky", 0, Stages::Both)],
     paint_params: None,
     projection: Projection::None,
     attributes: &[POS],
