@@ -674,6 +674,99 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
 
+  # Deterministic count-based benchmarks (`mln-bench`) planned by Rubberstamp
+  # for performance-sensitive PRs, and recorded as a reusable baseline on main.
+  # Metric regressions are informational (reported in the PR comment); the job
+  # only fails if the benchmark harness itself fails to build or crashes.
+  bench:
+    needs: plan
+    if:
+      github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'bench')
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 60
+    permissions:
+      contents: read # check out repository and compare against base commit
+      actions: read # download main benchmark baseline artifact
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mln-rs/bench-fixtures
+          key: bench-fixtures-${{ hashFiles('tools/bench/fixtures.json') }}
+
+      - name: Install benchmark fixtures
+        run: mise run bench:fixtures
+
+      - name: Enable perf counters when permitted
+        run: sudo sysctl -w kernel.perf_event_paranoid=1 2>/dev/null || true
+
+      - name: Run benchmarks
+        if: github.event_name == 'workflow_dispatch'
+        run: >-
+          cargo run -q --profile benchmark --config tools/bench/profile.toml -p
+          mln-rs-bench -- run
+
+      - name: Record main benchmark baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: >-
+          cargo run -q --profile benchmark --config tools/bench/profile.toml -p
+          mln-rs-bench -- baseline --out "$RUNNER_TEMP/bench-baseline.json"
+
+      - name: Upload main benchmark baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-bench-baseline
+          path: ${{ runner.temp }}/bench-baseline.json
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Download main benchmark baseline
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m tools.ci.baseline ci-bench-baseline \
+            --out "$RUNNER_TEMP/bench-baseline" \
+            --base-sha "$BASE_SHA" || true
+
+      - name: Compare benchmarks against base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base_args=()
+          if [[ -f "$RUNNER_TEMP/bench-baseline/bench-baseline.json" ]]; then
+            base_args=(--base-samples "$RUNNER_TEMP/bench-baseline/bench-baseline.json")
+          fi
+          if ! cargo run -q --profile benchmark --config tools/bench/profile.toml \
+            -p mln-rs-bench -- compare "$BASE_SHA" "${base_args[@]}" --json \
+            > "$RUNNER_TEMP/bench-report.json"; then
+            cargo run -q --profile benchmark --config tools/bench/profile.toml \
+              -p mln-rs-bench -- compare "$BASE_SHA" --own-harness --json \
+              > "$RUNNER_TEMP/bench-report.json"
+          fi
+
+      - name: Upload benchmark report for the PR comment
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-bench
+          path: ${{ runner.temp }}/bench-report.json
+          retention-days: 7
+          if-no-files-found: ignore
+
   # That no commit credits an AI tool as its author, committer or co-author
   # (tools/check-commit-authors.sh): a pull request's own commits, whose
   # authors a squash merge makes co-authors, and its author, whom the squash
@@ -732,6 +825,7 @@ jobs:
         prepare-device-tests,
         web,
         web-preview,
+        bench,
         commits,
       ]
     if: always() && github.event.pull_request.state != 'closed'

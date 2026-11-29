@@ -23,6 +23,7 @@ from tools.ci.pr_comment import (
     format_line_ranges,
     merge_lcov,
     normalize_source_path,
+    parse_bench_report,
     parse_lcov,
     parse_patch_added_lines,
     parse_size_snapshot,
@@ -335,6 +336,118 @@ class SanitizeAndRenderTest(unittest.TestCase):
         self.assertEqual(format_delta(1000, 1500), "+500 B (+50.0%)")
         self.assertEqual(format_delta(4096, 2048), "-2.0 KiB (-50.0%)")
         self.assertEqual(format_delta(0, 512), "+512 B (new)")
+
+    def test_parse_and_render_bench_report_ignores_time_metrics(self) -> None:
+        payload = {
+            "base": "main",
+            "base_commit": "1234567890abcdef",
+            "harness": "h1",
+            "base_harness": "h1",
+            "scenarios": [
+                {
+                    "scenario": "macro/frame/street",
+                    "environment": {
+                        "os": "Linux 6.12",
+                        "arch": "x86_64",
+                        "cpu": "AMD EPYC",
+                        "gpu": {
+                            "name": "llvmpipe (LLVM 19)",
+                            "backend": "webgpu",
+                            "software": True,
+                        },
+                    },
+                    "not_comparable": None,
+                    "metrics": [
+                        {
+                            "name": "allocations",
+                            "kind": "count",
+                            "unit": "count",
+                            "base": 1000.0,
+                            "candidate": 900.0,
+                            "change": -0.1,
+                            "noise": 0.0,
+                            "moved": "less",
+                        },
+                        {
+                            "name": "wall",
+                            "kind": "time",
+                            "unit": "ms",
+                            "base": 10.0,
+                            "candidate": 12.0,
+                            "change": 0.2,
+                            "noise": None,
+                            "moved": "more",
+                        },
+                    ],
+                },
+                {
+                    "scenario": "micro/style/parse/small",
+                    "environment": {"os": "Linux 6.12", "arch": "x86_64"},
+                    "not_comparable": None,
+                    "metrics": [
+                        {
+                            "name": "allocated",
+                            "kind": "count",
+                            "unit": "bytes",
+                            "base": 2048.0,
+                            "candidate": 4096.0,
+                            "change": 1.0,
+                            "noise": 0.0,
+                            "moved": "more",
+                        }
+                    ],
+                },
+            ],
+        }
+        bench = parse_bench_report(payload)
+        assert bench is not None
+        self.assertEqual(len(bench.movers), 2)
+        report = ReportData(
+            repository="maplibre/mln-rs",
+            pr_number=42,
+            head_sha="abcdef1234567890",
+            run_url="https://github.com/maplibre/mln-rs/actions/runs/1",
+            is_fork=False,
+            bench=bench,
+        )
+        body = render_comment(report)
+        assert body is not None
+        self.assertIn("**Benchmarks**", body)
+        self.assertIn("**2 moved** (1 more, 1 less) across 2 of 2 scenarios", body)
+        self.assertIn("`linux-x86_64 · webgpu / llvmpipe`", body)
+        self.assertIn("`macro/frame/street`", body)
+        self.assertIn("`allocated`", body)
+        self.assertNotIn("`wall`", body)
+
+    def test_render_bench_report_quiet_when_no_movers(self) -> None:
+        bench = parse_bench_report(
+            {
+                "base_commit": "1234567890abcdef",
+                "harness": "h1",
+                "base_harness": "h1",
+                "scenarios": [
+                    {
+                        "scenario": "micro/style/parse/small",
+                        "environment": {"os": "Linux 6.12", "arch": "x86_64"},
+                        "not_comparable": None,
+                        "metrics": [],
+                    }
+                ],
+            }
+        )
+        assert bench is not None
+        report = ReportData(
+            repository="maplibre/mln-rs",
+            pr_number=42,
+            head_sha="abcdef1234567890",
+            run_url="https://github.com/maplibre/mln-rs/actions/runs/1",
+            is_fork=False,
+            bench=bench,
+        )
+        body = render_comment(report)
+        assert body is not None
+        self.assertIn("No count changes beyond noise across 1 scenarios", body)
+        self.assertNotIn("<details>", body)
 
 
 if __name__ == "__main__":

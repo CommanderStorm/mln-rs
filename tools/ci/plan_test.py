@@ -102,6 +102,7 @@ class PlanTest(unittest.TestCase):
             ["ohos"],
             ["android-device-farm", "ios-device-farm"],
             ["web", "package"],
+            ["bench"],
             ["linux-x64"],
         ):
             with self.subTest(units=units):

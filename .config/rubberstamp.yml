@@ -31,8 +31,8 @@ ci:
     FreeBSD cross-compilation or platform code for `freebsd`, OpenHarmony or
     HarmonyOS platform code for `ohos`, the test packages for AWS Device Farm's
     phones for `android-device-farm` and `ios-device-farm`, browser builds or
-    rendered web output for `web`, or Cargo manifests and file
-    additions/deletions/renames for `package`.
+    rendered web output for `web`, benchmarks for `bench`, or Cargo manifests
+    and file additions/deletions/renames for `package`.
 
     Changing a job's definition in `.github/workflows/ci.yml`,
     `tools/ci/jobs.json`, or `.github/actions/setup-ci-deps/` puts the units
@@ -213,3 +213,45 @@ ci:
               - Cargo.lock
               - "**/Cargo.toml"
           then: apply
+    bench:
+      covers: >-
+        Runs `mln-bench` on Linux x64 (WebGPU on lavapipe) and reports
+        deterministic count changes against `main`.
+      rules:
+        - if:
+            files:
+              - tools/bench/**
+              - crates/*/src/bench.rs
+          then: apply
+        - if:
+            ask:
+              question:
+                Does this pull request aim to improve runtime performance?
+              threshold: 0.65
+          then: apply
+        - if:
+            ask:
+              question: Does this pull request aim to reduce memory usage?
+              threshold: 0.65
+          then: apply
+        - if:
+            ask:
+              question: Does this diff change the work done per rendered frame?
+              threshold: 0.7
+          unless:
+            ask:
+              question:
+                Are the runtime changes limited to cold paths that rarely run?
+              threshold: 0.5
+          then: apply
+        - if:
+            ask:
+              question: Does this diff change the work done per loaded tile?
+              threshold: 0.7
+          unless:
+            ask:
+              question:
+                Are the runtime changes limited to cold paths that rarely run?
+              threshold: 0.5
+          then: apply
+      otherwise: skip
