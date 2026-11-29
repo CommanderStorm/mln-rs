@@ -2920,6 +2920,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-native-size"
+version = "0.0.20"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "mln-rs-ngon"
 version = "0.0.20"
 dependencies = [
@@ -3080,6 +3090,7 @@ name = "mln-rs-wasm-size"
 version = "0.0.20"
 dependencies = [
  "brotli",
+ "serde",
  "serde_json",
  "wasmparser",
 ]

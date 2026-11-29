@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import io
 import json
 import os
 import pathlib
@@ -11,18 +10,40 @@ import re
 import subprocess
 import tempfile
 import urllib.parse
-import zipfile
 from typing import Iterable
+
+from tools.ci.baseline import (
+    download_main_baseline,
+    gh_api_bytes,
+    gh_api_json,
+    safe_extract_zip,
+)
 
 MARKER = "<!-- mln-ci-report -->"
 PAGES_HOST = "mln-rs.pages.dev"
 MAX_UNCOVERED_FILES = 25
 MAX_RANGES_PER_FILE = 10
+MAX_CRATE_ROWS = 10
 MAX_COMMENT_CHARS = 60_000
 
 # Top-level source directories used to normalize absolute paths emitted by
 # cargo-llvm-cov across Linux, macOS, and Windows runners.
 REPO_ROOT_DIRS = ("crates/", "src/", "examples/", "tools/", "vendor/")
+
+# Display order for binary size tables (unknown modules sort alphabetically after).
+SIZE_ORDER = (
+    "maplibre_native_c_bg.wasm",
+    "libmaplibre_native_c.so",
+    "mln_web_bg.wasm",
+    "mln_web_webgl_bg.wasm",
+    "mln_web_shaper_bg.wasm",
+)
+
+# Short human-readable labels for the summary line.
+PRIMARY_SIZE_MODULES = (
+    "maplibre_native_c_bg.wasm",
+    "libmaplibre_native_c.so",
+)
 
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -52,6 +73,23 @@ class PatchCoverage:
 
 
 @dataclasses.dataclass(frozen=True)
+class SizeSnapshot:
+    kind: str  # "wasm" | "native"
+    name: str
+    total: int
+    compressed: int
+    compressed_label: str  # "brotli" | "gzip"
+    breakdown: dict[str, int]  # crates (wasm) or sections (native)
+
+
+@dataclasses.dataclass(frozen=True)
+class SizeEntry:
+    current: SizeSnapshot
+    base: SizeSnapshot | None
+    base_sha: str | None
+
+
+@dataclasses.dataclass(frozen=True)
 class ReportData:
     repository: str
     pr_number: int
@@ -60,6 +98,7 @@ class ReportData:
     is_fork: bool
     preview: PreviewInfo | None = None
     coverage: PatchCoverage | None = None
+    sizes: list[SizeEntry] = dataclasses.field(default_factory=list)
 
 
 def escape_md(text: str) -> str:
@@ -303,6 +342,74 @@ def format_line_ranges(lines: Iterable[int]) -> list[tuple[int, int]]:
     return ranges
 
 
+def format_kib(num_bytes: int) -> str:
+    """Format byte counts in KiB with one decimal place, matching wasm-size."""
+    tenths = round(abs(num_bytes) / 102.4)
+    sign = "-" if num_bytes < 0 else ""
+    return f"{sign}{tenths // 10:,}.{tenths % 10} KiB"
+
+
+def format_delta(base: int, current: int) -> str:
+    """Format a signed byte delta and percentage."""
+    diff = current - base
+    if diff == 0:
+        return "0 B (0.0%)"
+    sign = "+" if diff > 0 else "-"
+    magnitude = format_kib(abs(diff)) if abs(diff) >= 1024 else f"{abs(diff):,} B"
+    if base == 0:
+        return f"{sign}{magnitude} (new)"
+    pct = 100.0 * abs(diff) / base
+    return f"{sign}{magnitude} ({sign}{pct:.1f}%)"
+
+
+def parse_size_snapshot(payload: dict) -> SizeSnapshot | None:
+    """Parse a JSON snapshot written by `wasm-size --emit-json` or `native-size --emit-json`."""
+    if not isinstance(payload, dict) or payload.get("format") != 1:
+        return None
+    kind = payload.get("kind")
+    name = payload.get("name")
+    total = payload.get("total")
+    if kind not in {"wasm", "native"} or not isinstance(name, str) or not isinstance(total, int):
+        return None
+    if kind == "wasm":
+        compressed = payload.get("brotli")
+        compressed_label = "brotli"
+        raw_breakdown = payload.get("crates")
+    else:
+        compressed = payload.get("gzip")
+        compressed_label = "gzip"
+        raw_breakdown = payload.get("sections")
+    if not isinstance(compressed, int):
+        return None
+    breakdown: dict[str, int] = {}
+    if isinstance(raw_breakdown, dict):
+        for key, value in raw_breakdown.items():
+            if isinstance(key, str) and isinstance(value, int):
+                breakdown[key] = value
+    return SizeSnapshot(
+        kind=kind,
+        name=name,
+        total=total,
+        compressed=compressed,
+        compressed_label=compressed_label,
+        breakdown=breakdown,
+    )
+
+
+def _size_sort_key(entry: SizeEntry) -> tuple[int, str]:
+    try:
+        idx = SIZE_ORDER.index(entry.current.name)
+    except ValueError:
+        idx = len(SIZE_ORDER)
+    return (idx, entry.current.name)
+
+
+def _display_module_name(name: str) -> str:
+    if name.endswith("_bg.wasm"):
+        return name[: -len("_bg.wasm")] + ".wasm"
+    return name
+
+
 def _format_range_link(repo: str, head_sha: str, path: str, start: int, end: int) -> str:
     encoded = urllib.parse.quote(path, safe="/")
     if start == end:
@@ -389,6 +496,106 @@ def _render_coverage_row(report: ReportData) -> tuple[str, str | None]:
     return summary, details
 
 
+def _render_size_row(sizes: list[SizeEntry]) -> tuple[str, str | None]:
+    ordered = sorted(sizes, key=_size_sort_key)
+    primary = [entry for entry in ordered if entry.current.name in PRIMARY_SIZE_MODULES]
+    highlights = primary or ordered[:2]
+
+    headline_parts: list[str] = []
+    for entry in highlights:
+        cur = entry.current
+        label = escape_md(_display_module_name(cur.name))
+        if cur.kind == "wasm":
+            metric_val = cur.compressed
+            base_val = entry.base.compressed if entry.base else None
+            unit_note = f" {cur.compressed_label}"
+        else:
+            metric_val = cur.total
+            base_val = entry.base.total if entry.base else None
+            unit_note = ""
+        if base_val is None:
+            headline_parts.append(f"`{label}`: **{format_kib(metric_val)}**{unit_note}")
+        elif base_val == metric_val:
+            headline_parts.append(f"`{label}`: **{format_kib(metric_val)}**{unit_note} (no change)")
+        else:
+            headline_parts.append(
+                f"`{label}`: **{format_kib(metric_val)}**{unit_note} (**{format_delta(base_val, metric_val)}**)"
+            )
+
+    summary = " · ".join(headline_parts)
+    if all(entry.base is None for entry in ordered):
+        summary += " *(no `main` baseline yet)*"
+
+    any_change = any(
+        entry.base is None
+        or entry.current.total != entry.base.total
+        or entry.current.compressed != entry.base.compressed
+        for entry in ordered
+    )
+    if not any_change and len(ordered) == 1:
+        return summary, None
+
+    base_shas = sorted({entry.base_sha[:7] for entry in ordered if entry.base_sha})
+    if len(base_shas) == 1:
+        heading = f"Binary size breakdown (vs `main` @ `{base_shas[0]}`)"
+    elif base_shas:
+        heading = f"Binary size breakdown (vs `main` @ {', '.join(f'`{s}`' for s in base_shas)})"
+    else:
+        heading = "Binary size breakdown"
+
+    lines: list[str] = [
+        f"<details><summary>{heading}</summary>",
+        "",
+        "| Binary | Raw | Δ Raw | Compressed | Δ Compressed |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for entry in ordered:
+        cur = entry.current
+        label = escape_md(_display_module_name(cur.name))
+        raw_now = format_kib(cur.total)
+        comp_now = f"{format_kib(cur.compressed)} ({cur.compressed_label})"
+        if entry.base is None:
+            raw_delta = "—"
+            comp_delta = "—"
+        else:
+            raw_delta = format_delta(entry.base.total, cur.total)
+            comp_delta = format_delta(entry.base.compressed, cur.compressed)
+        lines.append(f"| `{label}` | {raw_now} | {raw_delta} | {comp_now} | {comp_delta} |")
+
+    for entry in primary:
+        if entry.base is None:
+            continue
+        diffs: list[tuple[str, int, int]] = []
+        keys = set(entry.base.breakdown) | set(entry.current.breakdown)
+        for key in keys:
+            old = entry.base.breakdown.get(key, 0)
+            new = entry.current.breakdown.get(key, 0)
+            if old != new:
+                diffs.append((key, old, new))
+        if not diffs:
+            continue
+        diffs.sort(key=lambda item: (-abs(item[2] - item[1]), item[0]))
+        sub_label = "crates" if entry.current.kind == "wasm" else "sections"
+        mod_label = escape_md(_display_module_name(entry.current.name))
+        lines.extend(
+            [
+                "",
+                f"**Top changed {sub_label} in `{mod_label}`**",
+                "",
+                f"| {sub_label[:-1].capitalize()} | Base | PR | Δ |",
+                "| --- | ---: | ---: | ---: |",
+            ]
+        )
+        for key, old, new in diffs[:MAX_CRATE_ROWS]:
+            lines.append(
+                f"| `{escape_md(key)}` | {format_kib(old)} | {format_kib(new)} | {format_delta(old, new)} |"
+            )
+
+    lines.append("")
+    lines.append("</details>")
+    return summary, "\n".join(lines)
+
+
 def render_comment(report: ReportData) -> str | None:
     """Render the full sticky PR summary comment, or None if there is nothing to show."""
     rows: list[tuple[str, str]] = []
@@ -404,6 +611,12 @@ def render_comment(report: ReportData) -> str | None:
         rows.append(("Coverage", cov_cell))
         if cov_details:
             details_blocks.append(cov_details)
+
+    if report.sizes:
+        size_cell, size_details = _render_size_row(report.sizes)
+        rows.append(("Binary size", size_cell))
+        if size_details:
+            details_blocks.append(size_details)
 
     if not rows:
         return None
@@ -427,36 +640,6 @@ def render_comment(report: ReportData) -> str | None:
     if len(body) > MAX_COMMENT_CHARS:
         body = body[: MAX_COMMENT_CHARS - 32] + "\n\n*(truncated)*\n"
     return body
-
-
-def safe_extract_zip(data: bytes, dest: pathlib.Path) -> list[pathlib.Path]:
-    """Extract a zip archive into `dest`, rejecting path traversal entries."""
-    extracted: list[pathlib.Path] = []
-    dest_resolved = dest.resolve()
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        for info in archive.infolist():
-            if info.is_dir():
-                continue
-            target = (dest_resolved / info.filename).resolve()
-            if dest_resolved not in target.parents:
-                raise ValueError(f"unsafe zip member path: {info.filename}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(info) as src, target.open("wb") as dst:
-                dst.write(src.read())
-            extracted.append(target)
-    return extracted
-
-
-def gh_api_json(endpoint: str, *, paginate: bool = False) -> object:
-    cmd = ["gh", "api"]
-    if paginate:
-        cmd.extend(["--paginate", "--slurp"])
-    cmd.append(endpoint)
-    return json.loads(subprocess.check_output(cmd, text=True))
-
-
-def gh_api_bytes(endpoint: str) -> bytes:
-    return subprocess.check_output(["gh", "api", endpoint])
 
 
 def resolve_pr(repo: str, run: dict) -> dict | None:
@@ -536,6 +719,21 @@ def load_preview(files: list[pathlib.Path], head_sha: str) -> PreviewInfo | None
     return None
 
 
+def load_size_snapshots(files: list[pathlib.Path]) -> dict[str, SizeSnapshot]:
+    snapshots: dict[str, SizeSnapshot] = {}
+    for path in files:
+        if path.suffix != ".json":
+            continue
+        try:
+            payload = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        snapshot = parse_size_snapshot(payload)
+        if snapshot is not None:
+            snapshots[snapshot.name] = snapshot
+    return snapshots
+
+
 def upsert_comment(repo: str, pr_number: int, body: str) -> None:
     pages = gh_api_json(
         f"repos/{repo}/issues/{pr_number}/comments?per_page=100", paginate=True
@@ -613,6 +811,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
 
     pr_number: int = pr["number"]
     head_sha: str = run["head_sha"]
+    base_sha: str | None = (pr.get("base") or {}).get("sha")
     head_repo = (pr.get("head") or {}).get("repo") or {}
     is_fork = head_repo.get("full_name") != repo
     repo_name = repo.split("/", 1)[-1]
@@ -621,6 +820,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
     preview: PreviewInfo | None = None
     lcov_datasets: list[dict[str, dict[int, int]]] = []
     tested_diff: str | None = None
+    size_entries: list[SizeEntry] = []
 
     with tempfile.TemporaryDirectory() as tmp:
         workdir = pathlib.Path(tmp)
@@ -638,6 +838,30 @@ def update_pr_comment(repo: str, run_id: str) -> None:
                         )
                     elif path.name == "pr.diff" and tested_diff is None:
                         tested_diff = path.read_text(errors="replace")
+            elif name in {"ci-report-size-wasm", "ci-report-size-native"}:
+                files = download_artifact_files(repo, artifact, workdir)
+                current_snaps = load_size_snapshots(files)
+                if not current_snaps:
+                    continue
+                base_snaps: dict[str, SizeSnapshot] = {}
+                matched_base_sha: str | None = None
+                baseline = download_main_baseline(
+                    repo,
+                    name,
+                    workdir / f"baseline-{name}",
+                    preferred_sha=base_sha,
+                )
+                if baseline is not None:
+                    matched_base_sha, base_files = baseline
+                    base_snaps = load_size_snapshots(base_files)
+                for snap_name, snap in current_snaps.items():
+                    size_entries.append(
+                        SizeEntry(
+                            current=snap,
+                            base=base_snaps.get(snap_name),
+                            base_sha=matched_base_sha,
+                        )
+                    )
 
     coverage: PatchCoverage | None = None
     if lcov_datasets:
@@ -664,6 +888,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
         is_fork=is_fork,
         preview=preview,
         coverage=coverage,
+        sizes=size_entries,
     )
     body = render_comment(report)
     if body is None:

@@ -1,0 +1,23 @@
+[package]
+name = "mln-rs-native-size"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+# Native shared-library size reporting for CI and local inspection; never released.
+publish = false
+
+[[bin]]
+name = "native-size"
+path = "src/main.rs"
+
+[dependencies]
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

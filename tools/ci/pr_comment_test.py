@@ -15,13 +15,17 @@ from tools.ci.pr_comment import (
     PatchCoverage,
     PreviewInfo,
     ReportData,
+    SizeEntry,
+    SizeSnapshot,
     compute_patch_coverage,
     compute_patch_coverage_from_added,
+    format_delta,
     format_line_ranges,
     merge_lcov,
     normalize_source_path,
     parse_lcov,
     parse_patch_added_lines,
+    parse_size_snapshot,
     parse_unified_diff_added_lines,
     pr_still_matches_head,
     render_comment,
@@ -261,6 +265,76 @@ class SanitizeAndRenderTest(unittest.TestCase):
             return_value={"state": "closed", "head": {"sha": "abc"}},
         ):
             self.assertFalse(pr_still_matches_head("maplibre/mln-rs", 1, "abc"))
+
+    def test_parse_and_render_binary_sizes(self) -> None:
+        base_wasm = parse_size_snapshot(
+            {
+                "format": 1,
+                "kind": "wasm",
+                "name": "maplibre_native_c_bg.wasm",
+                "total": 4_000_000,
+                "brotli": 1_400_000,
+                "crates": {"mln_engine": 900_000, "mln_style": 300_000},
+            }
+        )
+        cur_wasm = parse_size_snapshot(
+            {
+                "format": 1,
+                "kind": "wasm",
+                "name": "maplibre_native_c_bg.wasm",
+                "total": 4_010_240,
+                "brotli": 1_403_072,
+                "crates": {"mln_engine": 910_240, "mln_style": 300_000},
+            }
+        )
+        base_native = parse_size_snapshot(
+            {
+                "format": 1,
+                "kind": "native",
+                "name": "libmaplibre_native_c.so",
+                "total": 12_000_000,
+                "gzip": 4_000_000,
+                "sections": {".text": 9_000_000},
+            }
+        )
+        cur_native = parse_size_snapshot(
+            {
+                "format": 1,
+                "kind": "native",
+                "name": "libmaplibre_native_c.so",
+                "total": 11_995_904,
+                "gzip": 3_998_000,
+                "sections": {".text": 8_995_904},
+            }
+        )
+        assert base_wasm and cur_wasm and base_native and cur_native
+        report = ReportData(
+            repository="maplibre/mln-rs",
+            pr_number=42,
+            head_sha="abcdef1234567890",
+            run_url="https://github.com/maplibre/mln-rs/actions/runs/1",
+            is_fork=False,
+            sizes=[
+                SizeEntry(current=cur_native, base=base_native, base_sha="1234567890"),
+                SizeEntry(current=cur_wasm, base=base_wasm, base_sha="1234567890"),
+            ],
+        )
+        body = render_comment(report)
+        assert body is not None
+        self.assertIn("**Binary size**", body)
+        self.assertIn("`maplibre_native_c.wasm`", body)
+        self.assertIn("`libmaplibre_native_c.so`", body)
+        self.assertIn("Binary size breakdown (vs `main` @ `1234567`)", body)
+        self.assertIn("Top changed crates in `maplibre_native_c.wasm`", body)
+        self.assertIn("`mln_engine`", body)
+        self.assertIn("Top changed sections in `libmaplibre_native_c.so`", body)
+        self.assertIn("`.text`", body)
+
+    def test_format_delta_units(self) -> None:
+        self.assertEqual(format_delta(100, 100), "0 B (0.0%)")
+        self.assertEqual(format_delta(1000, 1500), "+500 B (+50.0%)")
+        self.assertEqual(format_delta(4096, 2048), "-2.0 KiB (-50.0%)")
+        self.assertEqual(format_delta(0, 512), "+512 B (new)")
 
 
 if __name__ == "__main__":

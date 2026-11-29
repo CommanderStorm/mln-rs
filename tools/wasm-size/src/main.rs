@@ -1,7 +1,9 @@
-//! `wasm-size <module> [--base <module>] [--top <n>] [--html <path>]`: how
-//! many bytes of a wasm module each crate and function takes, or how they
+//! `wasm-size <module> [--base <module>] [--top <n>] [--html <path>] [--emit-json <path>]`:
+//! how many bytes of a wasm module each crate and function takes, or how they
 //! changed from a base module, as text for a terminal and optionally as a
-//! treemap page (`mise run web:size`).
+//! treemap page (`mise run web:size`) or a JSON snapshot for CI comparisons.
+//! Either `<module>` or `--base` may be a `.wasm` binary or a JSON snapshot
+//! previously written by `--emit-json`.
 //!
 //! The module needs its name section, which rustc writes and wasm-opt keeps
 //! with `-g`. rustc writes demangled names there, with each crate's
@@ -24,12 +26,15 @@ use std::ops::Range;
 use std::path::Path;
 use std::process::ExitCode;
 
+use serde::{Deserialize, Serialize};
 use wasmparser::{BinaryReader, Name, NameSectionReader, Parser, Payload, TypeRef};
 
 /// Crates whose generic code counts toward the crate it's instantiated for.
 const STD_CRATES: &[&str] = &["alloc", "compiler_builtins", "core", "dlmalloc", "hashbrown", "std"];
 
-const USAGE: &str = "usage: wasm-size <module> [--base <module>] [--top <n>] [--html <path>]
+const SNAPSHOT_FORMAT: u32 = 1;
+
+const USAGE: &str = "usage: wasm-size <module> [--base <module>] [--top <n>] [--html <path>] [--emit-json <path>]
 
 Reads COLUMNS for the width to cut names to, and colors changes on a terminal
 unless NO_COLOR is set.";
@@ -52,12 +57,14 @@ fn run() -> Result<String, String> {
     let mut module = None;
     let mut base = None;
     let mut html = None;
+    let mut emit_json = None;
     let mut top = 20;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--base" => base = Some(args.next().ok_or(USAGE)?),
             "--html" => html = Some(args.next().ok_or(USAGE)?),
+            "--emit-json" => emit_json = Some(args.next().ok_or(USAGE)?),
             "--top" => top = args.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?,
             "-h" | "--help" => return Ok(format!("{USAGE}\n")),
             _ if module.is_none() && !arg.starts_with('-') => module = Some(arg),
@@ -65,9 +72,15 @@ fn run() -> Result<String, String> {
         }
     }
     let module = module.ok_or(USAGE)?;
-    let title = Path::new(&module).file_name().map_or(module.clone(), |name| name.to_string_lossy().into_owned());
-    let sizes = Sizes::read(&module)?;
-    let base = base.map(|base| Sizes::read(&base)).transpose()?;
+    let (title, sizes) = Sizes::read(&module)?;
+    let base = base.map(|base| Sizes::read(&base).map(|(_, sizes)| sizes)).transpose()?;
+    if let Some(path) = emit_json {
+        let json = sizes.to_snapshot_json(&title)?;
+        if let Some(parent) = Path::new(&path).parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(&path, json).map_err(|e| format!("{path}: {e}"))?;
+    }
     if let Some(path) = html {
         std::fs::write(&path, treemap::page(&title, &sizes, base.as_ref())).map_err(|e| format!("{path}: {e}"))?;
         eprintln!("wasm-size: wrote {path}");
@@ -95,12 +108,24 @@ struct Sizes {
     items: BTreeMap<String, Item>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Item {
     bytes: u64,
     /// The crate a function counts toward; `None` for an item that isn't a
     /// named function, which is a group of its own.
+    #[serde(rename = "crate")]
     krate: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Snapshot {
+    format: u32,
+    kind: String,
+    name: String,
+    total: u64,
+    brotli: u64,
+    crates: BTreeMap<String, u64>,
+    items: BTreeMap<String, Item>,
 }
 
 impl Item {
@@ -110,9 +135,35 @@ impl Item {
 }
 
 impl Sizes {
-    fn read(path: &str) -> Result<Self, String> {
+    fn read(path: &str) -> Result<(String, Self), String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-        Self::parse(&bytes).map_err(|e| format!("{path}: {e}"))
+        let fallback_title =
+            Path::new(path).file_name().map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into_owned());
+        if bytes.starts_with(b"\0asm") {
+            let sizes = Self::parse(&bytes).map_err(|e| format!("{path}: {e}"))?;
+            Ok((fallback_title, sizes))
+        } else {
+            let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|e| format!("{path}: {e}"))?;
+            if snapshot.format != SNAPSHOT_FORMAT {
+                return Err(format!("{path}: unsupported snapshot format {}", snapshot.format));
+            }
+            let title = if snapshot.name.is_empty() { fallback_title } else { snapshot.name };
+            Ok((title, Self { total: snapshot.total, brotli: snapshot.brotli, items: snapshot.items }))
+        }
+    }
+
+    fn to_snapshot_json(&self, name: &str) -> Result<String, String> {
+        let crates = self.groups().into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        let snapshot = Snapshot {
+            format: SNAPSHOT_FORMAT,
+            kind: "wasm".to_owned(),
+            name: name.to_owned(),
+            total: self.total,
+            brotli: self.brotli,
+            crates,
+            items: self.items.clone(),
+        };
+        serde_json::to_string(&snapshot).map_err(|e| e.to_string())
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, String> {
@@ -397,5 +448,24 @@ pub(crate) mod tests {
         let base = BTreeMap::from([("a", 10), ("b", 100), ("c", 5)]);
         let sizes = BTreeMap::from([("a", 50), ("b", 100), ("d", 1)]);
         assert_eq!(changes(&base, &sizes), [("a", 10, 50), ("c", 5, 0), ("d", 0, 1)]);
+    }
+
+    #[test]
+    fn snapshot_json_round_trips() {
+        let sizes = Sizes::parse(&module([10, 4], true)).unwrap();
+        let json = sizes.to_snapshot_json("maplibre_native_c_bg.wasm").unwrap();
+        let dir = std::env::temp_dir().join(format!("wasm-size-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("snapshot.json");
+        std::fs::write(&path, &json).unwrap();
+        let (title, loaded) = Sizes::read(path.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(title, "maplibre_native_c_bg.wasm");
+        assert_eq!(loaded.total, sizes.total);
+        assert_eq!(loaded.brotli, sizes.brotli);
+        assert_eq!(loaded.items, sizes.items);
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["kind"], "wasm");
+        assert_eq!(parsed["crates"]["mln_util"], 12);
     }
 }

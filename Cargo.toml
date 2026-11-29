@@ -15,6 +15,7 @@ members = [
   "tools/c-abi-test",
   "tools/expression-test",
   "tools/image-diff",
+  "tools/native-size",
   "tools/ratchet",
   "tools/render-test",
   "tools/style-codegen",

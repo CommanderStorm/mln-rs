@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Link the C library against glibc 2.17, the oldest that Rust supports on Linux"
 #MISE tools={"core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.24.1"}
+#USAGE flag "--release" help="Build the release profile (also used to measure stripped native library size in CI)"
 # cargo-zigbuild links with Zig's stubs of glibc 2.17 for this machine's
 # architecture. A shared library may leave symbols undefined, so `-z defs`
 # makes a strong reference to a function that 2.17 lacks fail the link. Weak
@@ -11,4 +12,8 @@ set -euo pipefail
 triple="$(uname -m)-unknown-linux-gnu"
 rustflags_var="CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<<"$triple")_RUSTFLAGS"
 export "$rustflags_var=${!rustflags_var:-} -C link-arg=-Wl,-z,defs"
-cargo zigbuild -p mln-rs-c --lib --target "$triple.2.17"
+args=(-p mln-rs-c --lib --target "$triple.2.17")
+if [[ ${usage_release:-false} == true ]]; then
+    args=(--release "${args[@]}")
+fi
+cargo zigbuild "${args[@]}"
