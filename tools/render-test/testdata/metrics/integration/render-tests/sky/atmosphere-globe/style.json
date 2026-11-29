@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "description": "A physical atmosphere surrounds and optically tints the globe using the configured map-anchored light. The 0.15% allowance covers translucent globe-edge PNG round-trip rounding.",
+      "description": "A physical atmosphere surrounds and optically tints the globe using the configured map-anchored light. The 0.15% allowance covers the backends' rounding along the globe's translucent edge.",
       "width": 256,
       "height": 256,
       "allowed": 0.0015

@@ -18,8 +18,11 @@ pub(crate) fn premultiply(src: UnassociatedImage) -> PremultipliedImage {
 }
 
 /// Divides each color channel by alpha: for `a != 0`,
-/// `c = ((255 * c + (a / 2)) / a) as u8`. The cast wraps modulo 256 when
-/// `c > a` (not a valid premultiplied pixel), as the C++ `static_cast` does.
+/// `c = min((255 * c + (a / 2)) / a, 255)`.
+///
+/// A channel greater than its alpha, such as the globe atmosphere's additive
+/// glow over a transparent pixel, has no straight-alpha equivalent; it
+/// saturates to 255, the nearest color that alpha can hold.
 #[must_use]
 pub(crate) fn unpremultiply(src: PremultipliedImage) -> UnassociatedImage {
     let (size, mut data) = src.into_parts();
@@ -27,9 +30,9 @@ pub(crate) fn unpremultiply(src: PremultipliedImage) -> UnassociatedImage {
     for px in data.as_chunks_mut::<4>().0.iter_mut().take(bytes / 4) {
         if let Some(a) = NonZeroU32::new(u32::from(px[3])) {
             let half = a.get() / 2;
-            px[0] = ((255 * u32::from(px[0]) + half) / a) as u8;
-            px[1] = ((255 * u32::from(px[1]) + half) / a) as u8;
-            px[2] = ((255 * u32::from(px[2]) + half) / a) as u8;
+            for c in &mut px[..3] {
+                *c = ((255 * u32::from(*c) + half) / a).min(255) as u8;
+            }
         }
     }
     UnassociatedImage::from_vec(size, data)
@@ -69,8 +72,8 @@ mod tests {
         assert_eq!(&rgba.data[0..4], &[255, 253, 253, 128]);
         // a == 0 leaves the color untouched.
         assert_eq!(&rgba.data[4..8], &[10, 20, 30, 0]);
-        // (255 * 200 + 50) / 100 = 510, wrapped to 254 by static_cast<uint8_t>.
-        assert_eq!(&rgba.data[8..12], &[254, 0, 0, 100]);
+        // (255 * 200 + 50) / 100 = 510 saturates to 255.
+        assert_eq!(&rgba.data[8..12], &[255, 0, 0, 100]);
     }
 
     // Not in the C++ suite: premultiply/unpremultiply round trip over all
