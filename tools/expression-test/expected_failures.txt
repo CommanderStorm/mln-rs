@@ -45,12 +45,6 @@ distance/multi-line
 distance/multi-point
 distance/multi-polygon
 
-# within and distance with a FeatureCollection use only its first feature (#593).
-within/line-within-collection-of-multipolygons
-within/line-within-collection-of-polygons
-within/point-within-collection-of-multipolygons
-within/point-within-collection-of-polygons
-
 # Error messages worded differently from GL JS's.
 array/invalid-length/expression
 array/invalid-length/negative

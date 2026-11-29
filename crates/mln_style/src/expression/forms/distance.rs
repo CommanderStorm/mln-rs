@@ -902,31 +902,44 @@ fn polygon_to_geometry_distance(polygon: &Polygon<f64>, geo_set: &Geometry<f64>)
 }
 
 /// The distance from the feature, in `canonical` of the world square of
-/// `world`, to `geo_set`; None when either
-/// geometry is invalid. Fails for a feature geometry that can't be decoded,
-/// and with the error of `convert_geometry` for a point feature without
-/// rings.
+/// `world`, to the nearest of `geo_sets`; None when the feature's geometry
+/// or one of theirs is invalid. Fails for a feature geometry that can't be
+/// decoded, and with the error of `convert_geometry` for a point feature
+/// without rings.
 fn calculate_distance(
     feature: &dyn GeometryTileFeature,
     canonical: &CanonicalTileID,
     world: &WorldMapping,
-    geo_set: &Geometry<f64>,
+    geo_sets: &[Geometry<f64>],
 ) -> Result<Option<f64>, EvaluationError> {
     let geometries = feature.geometries().map_err(|e| EvaluationError::new(e.to_string()))?;
     let geometry = convert_geometry(feature.feature_type(), &geometries, canonical, world)
         .map_err(|e| EvaluationError::new(e.to_string()))?;
-    Ok(match &Geometry::from_geo(&geometry) {
+    let geometry = Geometry::from_geo(&geometry);
+    let mut dist = INFINITE_DISTANCE;
+    for geo_set in geo_sets {
+        let Some(temp_dist) = geometry_to_geometry_distance(&geometry, geo_set) else {
+            return Ok(None);
+        };
+        if temp_dist == 0.0 {
+            return Ok(Some(temp_dist));
+        }
+        dist = dist.min(temp_dist);
+    }
+    Ok(Some(dist))
+}
+
+fn geometry_to_geometry_distance(geometry: &Geometry<f64>, geo_set: &Geometry<f64>) -> Option<f64> {
+    match geometry {
         Geometry::Point(point) => points_to_geometry_distance(&vec![*point], geo_set),
         Geometry::MultiPoint(points) => points_to_geometry_distance(points, geo_set),
         Geometry::LineString(line) => line_to_geometry_distance(line, geo_set),
         Geometry::MultiLineString(lines) => {
             let mut dist = INFINITE_DISTANCE;
             for line in lines {
-                let Some(temp_dist) = line_to_geometry_distance(line, geo_set) else {
-                    return Ok(None);
-                };
+                let temp_dist = line_to_geometry_distance(line, geo_set)?;
                 if temp_dist == 0.0 {
-                    return Ok(Some(temp_dist));
+                    return Some(temp_dist);
                 }
                 dist = dist.min(temp_dist);
             }
@@ -936,18 +949,16 @@ fn calculate_distance(
         Geometry::MultiPolygon(polygons) => {
             let mut dist = INFINITE_DISTANCE;
             for polygon in polygons {
-                let Some(temp_dist) = polygon_to_geometry_distance(polygon, geo_set) else {
-                    return Ok(None);
-                };
+                let temp_dist = polygon_to_geometry_distance(polygon, geo_set)?;
                 if temp_dist == 0.0 {
-                    return Ok(Some(temp_dist));
+                    return Some(temp_dist);
                 }
                 dist = dist.min(temp_dist);
             }
             Some(dist)
         }
         Geometry::Collection => None,
-    })
+    }
 }
 
 fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJson> {
@@ -979,34 +990,12 @@ fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJ
 const NO_SUPPORTED_GEOMETRY: &str =
     "'distance' expression requires valid geojson that contains Point/LineString/Polygon geometries.";
 
-fn parse_geometry(geometry: Option<&geojson::Geometry>, ctx: &mut ParsingContext) -> Option<Geometry<f64>> {
-    match geometry.map(|g| crate::feature::geojson::geometry(g.clone())) {
-        Some(Ok(geometry))
-            if matches!(
-                to_feature_type(Some(&geometry)),
-                FeatureType::Point | FeatureType::LineString | FeatureType::Polygon
-            ) =>
-        {
-            return Some(Geometry::from_geo(&geometry));
-        }
-        Some(Err(e)) => {
-            ctx.error(e.to_string());
-            return None;
-        }
-        _ => {}
-    }
-    ctx.error(
-        "'distance' expression requires valid geojson object with valid geometry type: Point, LineString or Polygon."
-            .to_owned(),
-    );
-    None
-}
-
-/// The distance in meters from the feature to a GeoJSON geometry.
+/// The distance in meters from the feature to the nearest of a GeoJSON
+/// value's geometries.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Distance {
     geojson_source: GeoJson,
-    geometries: Geometry<f64>,
+    geometries: Vec<Geometry<f64>>,
 }
 
 /// A `distance` crosses as the style writes it, and finds its geometry again.
@@ -1043,16 +1032,33 @@ impl Distance {
         Distance::from_source(parsed_value, ctx).map(|distance| Expr::new(Node::Distance(Box::new(distance))))
     }
 
-    /// The `distance` to a GeoJSON value's first supported geometry. Every
-    /// unsupported one before it reports an error.
+    /// The `distance` to every Point, `LineString` and Polygon geometry (or a
+    /// multi- one) in a GeoJSON value, skipping its other geometries. One
+    /// without such a geometry, or with an invalid geometry, is an error.
     fn from_source(geojson_source: GeoJson, ctx: &mut ParsingContext) -> Option<Distance> {
-        let candidates = crate::expression::forms::within::geojson_geometries(&geojson_source);
-        let found = candidates.iter().find_map(|geometry| parse_geometry(*geometry, ctx));
-        // An empty collection has no geometry to report an error about.
-        if candidates.is_empty() {
-            ctx.error(NO_SUPPORTED_GEOMETRY.to_owned());
+        let mut geometries = Vec::new();
+        for geometry in crate::expression::forms::within::geojson_geometries(&geojson_source) {
+            match crate::feature::geojson::geometry(geometry.clone()) {
+                Ok(geometry)
+                    if matches!(
+                        to_feature_type(Some(&geometry)),
+                        FeatureType::Point | FeatureType::LineString | FeatureType::Polygon
+                    ) =>
+                {
+                    geometries.push(Geometry::from_geo(&geometry));
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    ctx.error(e.to_string());
+                    return None;
+                }
+            }
         }
-        Some(Distance { geometries: found?, geojson_source })
+        if geometries.is_empty() {
+            ctx.error(NO_SUPPORTED_GEOMETRY.to_owned());
+            return None;
+        }
+        Some(Distance { geojson_source, geometries })
     }
 }
 
@@ -1166,15 +1172,28 @@ mod tests {
         assert_eq!(errors, [NO_SUPPORTED_GEOMETRY]);
     }
 
+    /// A collection's distance is to its nearest supported geometry, wherever
+    /// it lies in the collection.
     #[test]
-    fn first_supported_feature_of_a_collection_wins() {
-        let expression = r#"["distance", {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "properties": {}, "geometry": {"type": "GeometryCollection", "geometries": []}},
-            {"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [24.93, 60.17]}}
-        ]}]"#;
+    fn distance_to_a_collection_is_to_its_nearest_geometry() {
+        let near = r#"{"type": "Point", "coordinates": [24.93, 60.17]}"#;
+        let far = r#"{"type": "LineString", "coordinates": [[25.0, 60.0], [25.1, 60.0]]}"#;
+        let skipped = r#"{"type": "GeometryCollection", "geometries": []}"#;
         let feature = tile_feature(FeatureType::Point, vec![vec![(10, 10)]]);
-        let distance = evaluate(expression, &feature).expect("distance");
-        assert!(matches!(distance, Value::Number(d) if d > 0.0), "{distance:?}");
+        let Ok(Value::Number(to_near)) = evaluate(&format!(r#"["distance", {near}]"#), &feature) else {
+            panic!("distance to the near point");
+        };
+        let Ok(Value::Number(to_far)) = evaluate(&format!(r#"["distance", {far}]"#), &feature) else {
+            panic!("distance to the far line");
+        };
+        assert!(to_near < to_far, "{to_near} >= {to_far}");
+        let feature_of =
+            |geometry: &str| format!(r#"{{"type": "Feature", "properties": {{}}, "geometry": {geometry}}}"#);
+        for features in [[skipped, far, near], [near, skipped, far]] {
+            let features = features.map(feature_of).join(", ");
+            let expression = format!(r#"["distance", {{"type": "FeatureCollection", "features": [{features}]}}]"#);
+            assert_eq!(evaluate(&expression, &feature), Ok(Value::Number(to_near)), "{expression}");
+        }
     }
 
     /// Degenerate geometries on either side give an evaluation error, never a

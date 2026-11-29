@@ -12,7 +12,7 @@ use crate::crs::WorldMapping;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvaluationContext, Expr, Node};
 use crate::feature::{Feature, GeometryCoordinates, GeometryTileFeature, Value as FeatureValue};
-use crate::geometry::{FeatureType, to_feature_type};
+use crate::geometry::FeatureType;
 use crate::log_target;
 use crate::sources::geojson::features_to_world;
 use crate::tile_id::CanonicalTileID;
@@ -404,25 +404,15 @@ fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJ
     None
 }
 
-fn parse_polygons(geometry: Option<&geojson::Geometry>, ctx: &mut ParsingContext) -> Option<Geometry<f64>> {
-    match geometry.map(|g| crate::feature::geojson::geometry(g.clone())) {
-        Some(Ok(geometry)) if to_feature_type(Some(&geometry)) == FeatureType::Polygon => return Some(geometry),
-        Some(Err(e)) => {
-            ctx.error(e.to_string());
-            return None;
-        }
-        _ => {}
-    }
-    ctx.error(POLYGON_REQUIRED.to_owned());
-    None
-}
-
-/// The geometry of each feature of `geojson`; a bare geometry is one.
-pub(crate) fn geojson_geometries(geojson: &GeoJson) -> Vec<Option<&geojson::Geometry>> {
+/// The geometry of each feature of `geojson` that has one; a bare geometry
+/// is one.
+pub(crate) fn geojson_geometries(geojson: &GeoJson) -> Vec<&geojson::Geometry> {
     match geojson {
-        GeoJson::Geometry(geometry) => vec![Some(geometry)],
-        GeoJson::Feature(feature) => vec![feature.geometry.as_ref()],
-        GeoJson::FeatureCollection(collection) => collection.features.iter().map(|f| f.geometry.as_ref()).collect(),
+        GeoJson::Geometry(geometry) => vec![geometry],
+        GeoJson::Feature(feature) => feature.geometry.iter().collect(),
+        GeoJson::FeatureCollection(collection) => {
+            collection.features.iter().filter_map(|f| f.geometry.as_ref()).collect()
+        }
     }
 }
 
@@ -477,16 +467,29 @@ impl Within {
         Within::from_source(parsed_value, ctx).map(|within| Expr::new(Node::Within(Box::new(within))))
     }
 
-    /// The `within` of a GeoJSON value: of its first polygon. Every
-    /// non-polygon before that reports an error.
+    /// The `within` of a GeoJSON value: of every Polygon and `MultiPolygon` in
+    /// it, skipping its other geometries. One without a Polygon or
+    /// `MultiPolygon`, or with an invalid geometry, is an error.
     fn from_source(geojson_source: GeoJson, ctx: &mut ParsingContext) -> Option<Within> {
-        let candidates = geojson_geometries(&geojson_source);
-        let found = candidates.iter().find_map(|geometry| parse_polygons(*geometry, ctx));
-        // An empty collection has no geometry to report an error about.
-        if candidates.is_empty() {
-            ctx.error(POLYGON_REQUIRED.to_owned());
+        let mut polygons = Vec::new();
+        let mut found = false;
+        for geometry in geojson_geometries(&geojson_source) {
+            match crate::feature::geojson::geometry(geometry.clone()) {
+                Ok(Geometry::Polygon(polygon)) => polygons.push(polygon),
+                Ok(Geometry::MultiPolygon(multi_polygon)) => polygons.extend(multi_polygon),
+                Ok(_) => continue,
+                Err(e) => {
+                    ctx.error(e.to_string());
+                    return None;
+                }
+            }
+            found = true;
         }
-        Some(Within { geometries: found?, geojson_source })
+        if !found {
+            ctx.error(POLYGON_REQUIRED.to_owned());
+            return None;
+        }
+        Some(Within { geometries: Geometry::MultiPolygon(polygons.into()), geojson_source })
     }
 }
 
@@ -586,6 +589,35 @@ mod tests {
         assert!(!ray_intersect(&Point::new(2, 1), &p1, &p2));
         assert!(ray_intersect(&Point::new(1, 1), &p2, &p1));
         assert!(!ray_intersect(&Point::new(2, 1), &p2, &p1));
+    }
+
+    /// A collection's polygons and multi-polygons all count, and its other
+    /// geometries are skipped.
+    #[test]
+    fn within_a_collection_is_within_any_of_its_polygons() {
+        // At z3, tile (4, 3) spans 0° to 45° east and 0° to about 41° north.
+        let document = serde_json::json!(["within", {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}},
+            {"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [10, 10]}},
+            {"type": "Feature", "properties": {}, "geometry": null},
+            {"type": "Feature", "properties": {}, "geometry": {"type": "MultiPolygon", "coordinates": [
+                [[[2, 2], [3, 2], [3, 3], [2, 2]]],
+                [[[30, 0], [40, 0], [40, 10], [30, 10], [30, 0]]]
+            ]}}
+        ]}]);
+        let mut ctx = ParsingContext::new(&Functions::with_builtins());
+        let within = ctx.parse_expression(&Convertible::from(&document), None).expect("parses");
+        assert!(ctx.errors().is_empty(), "{:?}", ctx.errors());
+        let canonical = CanonicalTileID::new(3, 4, 3);
+        let is_within = |x, y| {
+            let feature = PointFeature(vec![vec![Point::new(x, y)]].into());
+            let params = EvaluationContext::from_feature(Some(&feature)).with_canonical_tile_id(Some(&canonical));
+            within.evaluate(&params)
+        };
+        // 35°E 5°N, in the last polygon.
+        assert_eq!(is_within(6372, 7281), Ok(Value::Bool(true)));
+        // 20°E 5°N, in none.
+        assert_eq!(is_within(3641, 7281), Ok(Value::Bool(false)));
     }
 
     /// An empty multi-polygon parses, and contains nothing.
