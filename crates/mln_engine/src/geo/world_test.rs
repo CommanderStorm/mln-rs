@@ -655,3 +655,16 @@ fn a_world_that_doesnt_wrap_has_no_latitude_range() {
     assert!(mercator[1] > 84.0, "{mercator:?}");
     assert!(mercator[0] > mercator[1], "{mercator:?}");
 }
+
+// The bottom row's south edge is the world's, not its north edge again.
+#[test]
+fn a_tile_of_the_bottom_row_spans_to_the_worlds_south_edge() {
+    let world = WorldMapping::default();
+    let max = LATITUDE_MAX as f32;
+    let whole = crate::geo::lat_range(&crate::tile::UnwrappedTileID::new(0, 0, 0), &world);
+    assert_abs_diff_eq!(whole[0], max, epsilon = 1e-4);
+    assert_abs_diff_eq!(whole[1], -max, epsilon = 1e-4);
+    let south = crate::geo::lat_range(&crate::tile::UnwrappedTileID::new(1, 1, 1), &world);
+    assert_abs_diff_eq!(south[0], 0.0, epsilon = 1e-4);
+    assert_abs_diff_eq!(south[1], -max, epsilon = 1e-4);
+}

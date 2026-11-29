@@ -113,9 +113,10 @@ pub fn lat_range(id: &crate::tile::UnwrappedTileID, world: &mln_style::crs::Worl
     if !world.wraps() {
         return [0.0, 0.0];
     }
-    let latlng0 = LatLng::from_unwrapped_tile(id.canonical.z, id.canonical.x, id.canonical.y, id.wrap);
-    let below =
-        crate::tile::UnwrappedTileID::new(id.canonical.z, i64::from(id.canonical.x), i64::from(id.canonical.y) + 1);
-    let latlng1 = LatLng::from_unwrapped_tile(below.canonical.z, below.canonical.x, below.canonical.y, below.wrap);
-    [latlng0.latitude() as f32, latlng1.latitude() as f32]
+    let canonical = id.canonical;
+    let north = LatLng::from_unwrapped_tile(canonical.z, canonical.x, canonical.y, id.wrap);
+    // The south edge is the north edge of the row below, which for the
+    // bottom row is past the last tile, at the world's south edge.
+    let south = LatLng::from_unwrapped_tile(canonical.z, canonical.x, canonical.y + 1, id.wrap);
+    [north.latitude() as f32, south.latitude() as f32]
 }
