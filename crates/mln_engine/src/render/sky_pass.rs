@@ -69,6 +69,18 @@ fn sun_position(light: &EvaluatedLight, state: &View, blend: f32) -> [f32; 4] {
     sun.as_vec3().extend(blend).to_array()
 }
 
+/// The atmosphere's height in the globe's radii: 100 km over the Earth's.
+const ATMOSPHERE_HEIGHT: f64 = 100_000.0 / 6_371_000.0;
+
+/// How much of the atmosphere's glow shows from a camera `altitude` radii
+/// above sea level. Seen from inside, the atmosphere is the sky rather than a
+/// glow around the planet: none of it shows within its height, and all of it
+/// from ten times its height up, eased between.
+fn atmosphere_altitude_blend(altitude: f64) -> f64 {
+    let x = ((altitude - ATMOSPHERE_HEIGHT) / (9.0 * ATMOSPHERE_HEIGHT)).clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
 fn color_components(color: &Color) -> [f32; 4] {
     [color.r, color.g, color.b, color.a]
 }
@@ -133,8 +145,14 @@ impl SkyPass {
             self.sky = None;
         }
 
-        let atmosphere_blend = *evaluated.sky_atmosphere_blend.uniform() * projection_transition as f32;
-        if !state.is_globe() || atmosphere_blend <= 0.0 {
+        if !state.is_globe() {
+            self.atmosphere = None;
+            return;
+        }
+        let camera = state.globe_camera_position();
+        let atmosphere_blend = *evaluated.sky_atmosphere_blend.uniform()
+            * (projection_transition * atmosphere_altitude_blend(camera.length() - 1.0)) as f32;
+        if atmosphere_blend <= 0.0 {
             self.atmosphere = None;
             return;
         }
@@ -144,7 +162,6 @@ impl SkyPass {
             fullscreen_draw(context, shader, "pos", Depth::Volume { mask: DepthMaskType::ReadOnly })
         });
 
-        let camera = state.globe_camera_position();
         let props = AtmospherePropsUBO {
             inv_view_projection: state.inverse_globe_view_projection_matrix().as_mat4().to_cols_array(),
             camera_position: camera.as_vec3().extend(0.0).to_array(),
@@ -176,7 +193,7 @@ impl SkyPass {
 mod tests {
     use mln_style::geo::LatLng;
     use mln_style::property::evaluated::Evaluated;
-    use mln_style::types::Position;
+    use mln_style::types::{Position, ProjectionDefinition};
 
     use super::*;
     use crate::camera::{NorthOrientation, TransformState};
@@ -227,6 +244,31 @@ mod tests {
         let light = light(LightAnchorType::Viewport, [1.5, 90.0, 90.0]);
         assert_sun([1.5, 0.0, 0.0], sun_position(&light, camera(0.0, 0.0, 0.0).view(), 1.0));
         assert_sun([0.0, 0.0, -1.5], sun_position(&light, camera(0.0, 90.0, 0.0).view(), 1.0));
+    }
+
+    #[test]
+    fn the_atmosphere_fades_out_as_the_camera_enters_it() {
+        let blend = |heights: f64| atmosphere_altitude_blend(heights * ATMOSPHERE_HEIGHT);
+        assert_eq!(0.0, blend(0.5));
+        assert_eq!(0.0, blend(1.0));
+        assert!((blend(5.5) - 0.5).abs() < 1e-12, "{}", blend(5.5));
+        assert_eq!(1.0, blend(10.0));
+        assert_eq!(1.0, blend(100.0));
+    }
+
+    // As the render test projection/globe/terrain/atmosphere/zoom shows: the
+    // atmosphere glows around the whole planet at zoom 1, and the camera is
+    // nearly inside it at zoom 8.
+    #[test]
+    fn the_atmosphere_fades_with_the_zoom() {
+        let altitude = |zoom: f64| {
+            let mut state = camera(0.0, 160.0, 0.0);
+            state.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+            state.set_lat_lng_zoom(&LatLng::new(0.0, 160.0).unwrap(), zoom);
+            state.view().globe_camera_position().length() - 1.0
+        };
+        assert_eq!(1.0, atmosphere_altitude_blend(altitude(1.0)));
+        assert!(atmosphere_altitude_blend(altitude(8.0)) < 0.1, "{}", atmosphere_altitude_blend(altitude(8.0)));
     }
 
     // With north down, the right of the view is west of the center: the same
