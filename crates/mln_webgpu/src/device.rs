@@ -62,10 +62,14 @@ fn shared_instance(backends: wgpu::Backends) -> wgpu::Instance {
     if let Some((_, instance)) = instances.iter().find(|(made_for, _)| *made_for == backends) {
         return instance.clone();
     }
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends,
-        ..wgpu::InstanceDescriptor::new_without_display_handle_from_env()
-    });
+    let mut descriptor =
+        wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() };
+    // The library makes no indirect calls, so the devices skip the pipeline
+    // that validates them, which wgpu otherwise compiles for each device:
+    // on macOS, that compile can wait minutes for Metal's shader cache.
+    // `WGPU_VALIDATION_INDIRECT_CALL=1` turns it back on.
+    descriptor.flags = descriptor.flags.difference(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL).with_env();
+    let instance = wgpu::Instance::new(descriptor);
     instances.push((backends, instance.clone()));
     instance
 }
