@@ -1034,7 +1034,7 @@ fn set_max_parent_overscale_factor() {
         log.count(
             tracing::Level::WARN,
             "mln_style::style",
-            "Parent tile overscale factor will cap prefetch delta to 3"
+            "Parent tile overscale factor caps the prefetch delta delta=3"
         )
     );
     assert_eq!(0, log.unchecked_count());

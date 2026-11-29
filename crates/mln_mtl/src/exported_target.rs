@@ -41,7 +41,7 @@ pub(crate) fn probe(device: &Device) -> ExportKinds {
     match surface_texture(device.device(), Size::new(1, 1)) {
         Ok(_) => ExportKinds::of(&[ExportKind::IoSurface]),
         Err(error) => {
-            tracing::info!(target: log_target::RENDER, "The Metal device renders into no IOSurface: {}", error.message);
+            tracing::info!(target: log_target::RENDER, error = %error.message, "The Metal device renders into no IOSurface");
             ExportKinds::NONE
         }
     }

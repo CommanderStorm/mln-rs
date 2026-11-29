@@ -166,7 +166,7 @@ impl Overlay for D3d12Overlay {
             match Painter::new(target.gpu.device().device(), target.format) {
                 Ok(new) => self.painter = Some(new),
                 Err(e) => {
-                    tracing::error!("The controls can't be drawn: {e}");
+                    tracing::error!(error = %e, "The controls can't be drawn");
                     self.failed = true;
                     return;
                 }
@@ -178,7 +178,7 @@ impl Overlay for D3d12Overlay {
         }
         painter.frame = None;
         if let Err(e) = painter.set_format(target) {
-            tracing::error!("The controls can't be drawn: {e}");
+            tracing::error!(error = %e, "The controls can't be drawn");
             self.failed = true;
             return;
         }
@@ -187,12 +187,12 @@ impl Overlay for D3d12Overlay {
         for (id, deltas) in &textures.set {
             for delta in deltas {
                 if let Err(e) = painter.update_texture(target.gpu, *id, delta) {
-                    tracing::error!("A texture of the controls can't be updated: {e}");
+                    tracing::error!(error = %e, "A texture of the controls can't be updated");
                 }
             }
         }
         if let Err(e) = painter.prepare(target, &paint.primitives, paint.pixels_per_point) {
-            tracing::error!("The controls can't be drawn: {e}");
+            tracing::error!(error = %e, "The controls can't be drawn");
             self.failed = true;
         }
         for id in &textures.free {

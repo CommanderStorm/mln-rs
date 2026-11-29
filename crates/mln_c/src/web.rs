@@ -123,12 +123,12 @@ mod upcalls {
     /// `undefined`, which a trampoline returns as zero.
     pub(crate) fn dispatch(name: &str, arguments: &[JsValue]) -> JsValue {
         let Some(dispatcher) = DISPATCHER.with(|cell| cell.borrow().clone()) else {
-            tracing::error!(target: log_target::GENERAL, "{name} ran with no upcall dispatcher set");
+            tracing::error!(target: log_target::GENERAL, name, "an upcall ran with no dispatcher set");
             return JsValue::UNDEFINED;
         };
         let call = std::iter::once(JsValue::from_str(name)).chain(arguments.iter().cloned()).collect::<js_sys::Array>();
         dispatcher.apply(&JsValue::NULL, &call).unwrap_or_else(|error| {
-            tracing::error!(target: log_target::GENERAL, "the upcall dispatcher threw for {name}: {error:?}");
+            tracing::error!(target: log_target::GENERAL, name, ?error, "the upcall dispatcher threw");
             JsValue::UNDEFINED
         })
     }

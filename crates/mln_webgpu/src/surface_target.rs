@@ -310,7 +310,9 @@ impl State {
                     destroy_unused(gpu, [ResourceId::Readback(stale)]);
                 }
             }
-            Err(error) => tracing::error!(target: log_target::RENDER, "WebGPU: reading the frame back failed: {error}"),
+            Err(error) => {
+                tracing::error!(target: log_target::RENDER, error = %error, "WebGPU: reading the frame back failed");
+            }
         }
     }
 
@@ -327,7 +329,7 @@ impl State {
                 return;
             }
             Err(error) => {
-                return tracing::error!(target: log_target::RENDER, "WebGPU: reading the frame back failed: {error}");
+                return tracing::error!(target: log_target::RENDER, error = %error, "WebGPU: reading the frame back failed");
             }
         };
         if matches!(self.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb) {

@@ -735,7 +735,7 @@ impl GlyphStore {
             let url = self.face(range.type_).map(|face| face.url.as_str()).unwrap_or_default();
             if url.is_empty() {
                 // The request of an empty URL fails, as the glyphs do.
-                tracing::error!(target: log_target::STYLE, "font face {} has no URL", range.type_.id());
+                tracing::error!(target: log_target::STYLE, font_face = range.type_.id(), "A font face has no URL");
             }
             Resource::font_face(url)
         };
@@ -823,8 +823,10 @@ impl GlyphStore {
             };
             tracing::error!(
                 target: log_target::STYLE,
-                "Failed to load glyph range {range_name} for font stack {}: {error}",
-                crate::text::font_stack::font_stack_to_string(font_stack)
+                range = range_name,
+                font_stack = crate::text::font_stack::font_stack_to_string(font_stack),
+                error = %error,
+                "Failed to load a glyph range"
             );
             self.events.push(RendererEvent::GlyphsError {
                 font_stack: font_stack.clone(),
@@ -892,7 +894,7 @@ impl GlyphStore {
         let (readiness, wake) = (Arc::clone(&self.engine_readiness), Arc::clone(&self.wake));
         self.engine.prepare(Box::new(move |result| {
             if let Err(error) = &result {
-                tracing::error!(target: log_target::GLYPH, "font faces can't be loaded: {error}");
+                tracing::error!(target: log_target::GLYPH, error = %error, "Font faces can't be loaded");
             }
             let waiting = {
                 let mut readiness = readiness.lock();

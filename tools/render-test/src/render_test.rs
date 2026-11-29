@@ -95,8 +95,8 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
     let mut tile_worker_codec: usize = 0;
 
     let parse_error = |message: String| -> i32 {
-        tracing::info!("{}", HELP);
-        tracing::error!("{}", message);
+        eprintln!("{HELP}");
+        tracing::error!(error = %message, "Invalid command line");
         1
     };
 
@@ -122,7 +122,7 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
             };
             match name {
                 "help" => {
-                    tracing::info!("{}", HELP);
+                    eprintln!("{HELP}");
                     return Err(0);
                 }
                 "recycle-map" => recycle_map = true,
@@ -175,7 +175,7 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
                 j += 1;
                 match c {
                     'h' => {
-                        tracing::info!("{}", HELP);
+                        eprintln!("{HELP}");
                         return Err(0);
                     }
                     'r' => recycle_map = true,
@@ -209,13 +209,13 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, i32> {
     }
 
     let Some(manifest_path) = manifest_path else {
-        tracing::info!("{}", HELP);
+        eprintln!("{HELP}");
         tracing::error!("Option 'manifestPath' is required");
         return Err(2);
     };
 
     if !filesystem::exists(&manifest_path) || filesystem::filename(&manifest_path).is_empty() {
-        tracing::error!("Provided test manifest file path '{manifest_path}' does not exist");
+        tracing::error!(path = %manifest_path, "Test manifest file does not exist");
         return Err(3);
     }
 
@@ -381,7 +381,7 @@ pub(crate) fn prepare_test(
         metadata.ignored_test = true;
         if reason.starts_with("skip") {
             println!("* skipped {id} ({reason})");
-            tracing::info!("* skipped {id}({reason})");
+            tracing::info!(id, reason = %reason, "Test skipped");
             return None;
         }
         ignore_reason = Some(reason.clone());
@@ -410,30 +410,30 @@ pub(crate) fn finish_test(metadata: &mut TestMetadata, ignore_reason: Option<&st
             metadata.color = "#E8A408".to_string();
             // A stale ignore: say so, so a run's log names it.
             println!("* ignored passed {id} ({ignore_reason})");
-            tracing::info!("* ignored passed {id} ({ignore_reason})");
+            tracing::info!(id, reason = %ignore_reason, "Ignored test passed");
         } else {
             metadata.status = "ignored failed".to_string();
             metadata.color = "#9E9E9E".to_string();
             println!("* ignore {id} ({ignore_reason})");
-            tracing::info!("* ignore {id} ({ignore_reason})");
+            tracing::info!(id, reason = %ignore_reason, "Test ignored");
         }
     } else if status == TestStatus::Passed {
         metadata.status = "passed".to_string();
         metadata.color = "green".to_string();
         println!("* passed {id}");
-        tracing::info!("* passed {id}");
+        tracing::info!(id, "Test passed");
     } else if status == TestStatus::Errored {
         metadata.status = "errored".to_string();
         metadata.color = "red".to_string();
         println!("* errored {id}");
         println!("* error: {}", metadata.error_message);
-        tracing::info!("* errored {id}");
-        tracing::info!("* error {}", metadata.error_message);
+        tracing::info!(id, "Test errored");
+        tracing::info!(id, error = %metadata.error_message, "Test error");
     } else {
         metadata.status = "failed".to_string();
         metadata.color = "red".to_string();
         println!("* failed {id}");
-        tracing::info!("* failed {id}");
+        tracing::info!(id, "Test failed");
     }
 }
 
@@ -532,7 +532,7 @@ pub fn run_render_tests_with(arguments: &Arguments, factory: Option<TestMapFacto
     let result_path = output_path.join(format!("{manifest_name}.html"));
     let results_html = create_result_page(&stats, &metadatas, shuffle, seed);
     if let Err(e) = std::fs::create_dir_all(&output_path).and_then(|()| std::fs::write(&result_path, results_html)) {
-        tracing::error!("Failed to write {}: {e}", result_path.display());
+        tracing::error!(path = %result_path.display(), error = %e, "Failed to write the results");
     }
 
     let count = stats.errored_tests
@@ -544,23 +544,23 @@ pub fn run_render_tests_with(arguments: &Arguments, factory: Option<TestMapFacto
 
     if stats.passed_tests != 0 {
         println!("{} passed ({:.1}%)", stats.passed_tests, percent(stats.passed_tests));
-        tracing::info!("{} passed tests", stats.passed_tests);
+        tracing::info!(count = stats.passed_tests, "Tests passed");
     }
     if stats.ignore_passed_tests != 0 {
         println!("{} passed but were ignored ({:.1}%)", stats.ignore_passed_tests, percent(stats.ignore_passed_tests));
-        tracing::info!("{} passed tests but were ignored", stats.ignore_passed_tests);
+        tracing::info!(count = stats.ignore_passed_tests, "Tests passed but were ignored");
     }
     if stats.ignore_failed_tests != 0 {
         println!("{} ignored ({:.1}%)", stats.ignore_failed_tests, percent(stats.ignore_failed_tests));
-        tracing::info!("{} ignored tests", stats.ignore_failed_tests);
+        tracing::info!(count = stats.ignore_failed_tests, "Tests ignored");
     }
     if stats.failed_tests != 0 {
         println!("{} failed ({:.1}%)", stats.failed_tests, percent(stats.failed_tests));
-        tracing::info!("{} failed tests", stats.failed_tests);
+        tracing::info!(count = stats.failed_tests, "Tests failed");
     }
     if stats.errored_tests != 0 {
         println!("{} errored ({:.1}%)", stats.errored_tests, percent(stats.errored_tests));
-        tracing::info!("{} errored tests", stats.errored_tests);
+        tracing::info!(count = stats.errored_tests, "Tests errored");
     }
 
     let canonical = std::fs::canonicalize(&result_path).unwrap_or(result_path);

@@ -786,7 +786,7 @@ static void a_failed_tile_is_reported_and_invalidation_refetches_it(void) {
     atomic_store(&tile_error_logged, false);
     snprintf(
       tile_error_fragment, sizeof(tile_error_fragment),
-      "for source %s: provider failed", kind->source_id
+      "source_id=%s error=provider failed", kind->source_id
     );
     const mln_log_handler handler = {
       .size = sizeof(mln_log_handler),

@@ -42,25 +42,25 @@ fn sprite_image_creation_invalid() {
     assert_eq!(299, image_1x.size.height);
 
     let cases: [(i32, i32, i32, i32, f64, &str); 13] = [
-        (0, 0, 0, 16, 1.0, "0x16@0,0 in 200x299@1x"),       // width == 0
-        (0, 0, 16, 0, 1.0, "16x0@0,0 in 200x299@1x"),       // height == 0
-        (0, 0, -1, 16, 1.0, "-1x16@0,0 in 200x299@1x"),     // width < 0
-        (0, 0, 16, -1, 1.0, "16x-1@0,0 in 200x299@1x"),     // height < 0
-        (0, 0, 1, 1, 0.0, "1x1@0,0 in 200x299@0x"),         // ratio == 0
-        (0, 0, 1, 1, -1.0, "1x1@0,0 in 200x299@-1x"),       // ratio < 0
-        (0, 0, 1, 1, 23.0, "1x1@0,0 in 200x299@23x"),       // ratio too large
-        (0, 0, 2048, 16, 1.0, "2048x16@0,0 in 200x299@1x"), // too wide
-        (0, 0, 16, 1025, 1.0, "16x1025@0,0 in 200x299@1x"), // too tall
-        (-1, 0, 16, 16, 1.0, "16x16@-1,0 in 200x299@1x"),   // srcX < 0
-        (0, -1, 16, 16, 1.0, "16x16@0,-1 in 200x299@1x"),   // srcY < 0
-        (0, 0, 201, 16, 1.0, "201x16@0,0 in 200x299@1x"),   // right edge out of bounds
-        (0, 0, 16, 300, 1.0, "16x300@0,0 in 200x299@1x"),   // bottom edge out of bounds
+        (0, 0, 0, 16, 1.0, "width=0 height=16 x=0 y=0 image_width=200 image_height=299 ratio=1"), // width == 0
+        (0, 0, 16, 0, 1.0, "width=16 height=0 x=0 y=0 image_width=200 image_height=299 ratio=1"), // height == 0
+        (0, 0, -1, 16, 1.0, "width=-1 height=16 x=0 y=0 image_width=200 image_height=299 ratio=1"), // width < 0
+        (0, 0, 16, -1, 1.0, "width=16 height=-1 x=0 y=0 image_width=200 image_height=299 ratio=1"), // height < 0
+        (0, 0, 1, 1, 0.0, "width=1 height=1 x=0 y=0 image_width=200 image_height=299 ratio=0"),   // ratio == 0
+        (0, 0, 1, 1, -1.0, "width=1 height=1 x=0 y=0 image_width=200 image_height=299 ratio=-1"), // ratio < 0
+        (0, 0, 1, 1, 23.0, "width=1 height=1 x=0 y=0 image_width=200 image_height=299 ratio=23"), // ratio too large
+        (0, 0, 2048, 16, 1.0, "width=2048 height=16 x=0 y=0 image_width=200 image_height=299 ratio=1"), // too wide
+        (0, 0, 16, 1025, 1.0, "width=16 height=1025 x=0 y=0 image_width=200 image_height=299 ratio=1"), // too tall
+        (-1, 0, 16, 16, 1.0, "width=16 height=16 x=-1 y=0 image_width=200 image_height=299 ratio=1"), // srcX < 0
+        (0, -1, 16, 16, 1.0, "width=16 height=16 x=0 y=-1 image_width=200 image_height=299 ratio=1"), // srcY < 0
+        (0, 0, 201, 16, 1.0, "width=201 height=16 x=0 y=0 image_width=200 image_height=299 ratio=1"), // right edge out of bounds
+        (0, 0, 16, 300, 1.0, "width=16 height=300 x=0 y=0 image_width=200 image_height=299 ratio=1"), // bottom edge out of bounds
     ];
     for (x, y, w, h, ratio, metrics) in cases {
         assert!(create(&image_1x, x, y, w, h, ratio).is_none(), "{metrics}");
         assert_eq!(
             1,
-            sprite_error(&log, &format!("Can't create image with invalid metrics: {metrics} sprite")),
+            sprite_error(&log, &format!("Can't create an image with invalid metrics {metrics}")),
             "{metrics}"
         );
         assert_eq!(0, log.unchecked_count(), "{metrics}");
@@ -86,7 +86,10 @@ fn sprite_image_creation_invalid() {
     );
     assert_eq!(
         1,
-        sprite_error(&log, "Can't create image with invalid metadata: stretchX is out of bounds or overlapping")
+        sprite_error(
+            &log,
+            "Can't create an image with invalid metadata error=stretchX is out of bounds or overlapping"
+        )
     );
     assert_eq!(0, log.unchecked_count());
 
@@ -109,7 +112,7 @@ fn sprite_image_creation_invalid() {
         )
         .is_none()
     );
-    assert_eq!(1, sprite_error(&log, "Can't create image with invalid metadata: content area is invalid"));
+    assert_eq!(1, sprite_error(&log, "Can't create an image with invalid metadata error=content area is invalid"));
     assert_eq!(0, log.unchecked_count());
 }
 
@@ -295,7 +298,10 @@ fn sprite_parsing_invalid_stretches() {
     let image_1x = read_image("test/fixtures/annotations/emerald.png");
 
     parse_sprite("default", &image_1x, &interstate(r#""stretchX": {}"#)).unwrap();
-    assert_eq!(1, sprite_warning(&log, "Invalid sprite image 'interstate_1': value of 'stretchX' must be an array"));
+    assert_eq!(
+        1,
+        sprite_warning(&log, "Invalid sprite image name=interstate_1 error=value of 'stretchX' must be an array")
+    );
     assert_eq!(0, log.unchecked_count());
 
     parse_sprite("default", &image_1x, &interstate(r#""stretchX": [[[]]]"#)).unwrap();
@@ -303,7 +309,7 @@ fn sprite_parsing_invalid_stretches() {
         1,
         sprite_warning(
             &log,
-            "Invalid sprite image 'interstate_1': members of 'stretchX' must be an array of two numbers"
+            "Invalid sprite image name=interstate_1 error=members of 'stretchX' must be an array of two numbers"
         )
     );
     assert_eq!(0, log.unchecked_count());
@@ -313,7 +319,7 @@ fn sprite_parsing_invalid_stretches() {
         1,
         sprite_warning(
             &log,
-            "Invalid sprite image 'interstate_1': members of 'stretchX' must be an array of two numbers"
+            "Invalid sprite image name=interstate_1 error=members of 'stretchX' must be an array of two numbers"
         )
     );
     assert_eq!(0, log.unchecked_count());
@@ -331,7 +337,7 @@ fn sprite_parsing_invalid_content() {
         1,
         sprite_warning(
             &log,
-            "Invalid sprite image 'interstate_1': value of 'content' must be an array of four numbers"
+            "Invalid sprite image name=interstate_1 error=value of 'content' must be an array of four numbers"
         )
     );
     assert_eq!(0, log.unchecked_count());
@@ -341,7 +347,7 @@ fn sprite_parsing_invalid_content() {
         1,
         sprite_warning(
             &log,
-            "Invalid sprite image 'interstate_1': value of 'content' must be an array of four numbers"
+            "Invalid sprite image name=interstate_1 error=value of 'content' must be an array of four numbers"
         )
     );
     assert_eq!(0, log.unchecked_count());
@@ -387,7 +393,13 @@ fn sprite_parsing_empty_image() {
     let images = parse_sprite("default", &image_1x, br#"{ "image": {} }"#).unwrap();
     assert_eq!(0, images.len());
 
-    assert_eq!(1, sprite_error(&log, "Can't create image with invalid metrics: 0x0@0,0 in 200x299@1x sprite"));
+    assert_eq!(
+        1,
+        sprite_error(
+            &log,
+            "Can't create an image with invalid metrics width=0 height=0 x=0 y=0 image_width=200 image_height=299 ratio=1"
+        )
+    );
 }
 
 // gtest: Sprite.SpriteParsingSimpleWidthHeight
@@ -411,9 +423,18 @@ fn sprite_parsing_width_too_big() {
 
     assert_eq!(
         1,
-        sprite_warning(&log, "Invalid sprite image 'image': value of 'width' must be an integer between 0 and 65535")
+        sprite_warning(
+            &log,
+            "Invalid sprite image name=image error=value of 'width' must be an integer between 0 and 65535"
+        )
     );
-    assert_eq!(1, sprite_error(&log, "Can't create image with invalid metrics: 0x32@0,0 in 200x299@1x sprite"));
+    assert_eq!(
+        1,
+        sprite_error(
+            &log,
+            "Can't create an image with invalid metrics width=0 height=32 x=0 y=0 image_width=200 image_height=299 ratio=1"
+        )
+    );
 }
 
 // gtest: Sprite.SpriteParsingNegativeWidth
@@ -427,9 +448,18 @@ fn sprite_parsing_negative_width() {
 
     assert_eq!(
         1,
-        sprite_warning(&log, "Invalid sprite image 'image': value of 'width' must be an integer between 0 and 65535")
+        sprite_warning(
+            &log,
+            "Invalid sprite image name=image error=value of 'width' must be an integer between 0 and 65535"
+        )
     );
-    assert_eq!(1, sprite_error(&log, "Can't create image with invalid metrics: 0x32@0,0 in 200x299@1x sprite"));
+    assert_eq!(
+        1,
+        sprite_error(
+            &log,
+            "Can't create an image with invalid metrics width=0 height=32 x=0 y=0 image_width=200 image_height=299 ratio=1"
+        )
+    );
 }
 
 // gtest: Sprite.SpriteParsingNullRatio
@@ -442,7 +472,13 @@ fn sprite_parsing_null_ratio() {
         parse_sprite("default", &image_1x, br#"{ "image": { "width": 32, "height": 32, "pixelRatio": 0 } }"#).unwrap();
     assert_eq!(0, images.len());
 
-    assert_eq!(1, sprite_error(&log, "Can't create image with invalid metrics: 32x32@0,0 in 200x299@0x sprite"));
+    assert_eq!(
+        1,
+        sprite_error(
+            &log,
+            "Can't create an image with invalid metrics width=32 height=32 x=0 y=0 image_width=200 image_height=299 ratio=0"
+        )
+    );
 }
 
 fn text_fit_json(extra: &str) -> Vec<u8> {
@@ -503,11 +539,17 @@ fn sprite_parsing_invalid_text_fit() {
         .unwrap();
     assert_eq!(
         1,
-        sprite_warning(&log, "Invalid sprite image 'image': value of 'textFitWidth' is an invalid value 'invalid'")
+        sprite_warning(
+            &log,
+            "Invalid sprite image name=image error=value of 'textFitWidth' is an invalid value 'invalid'"
+        )
     );
 
     parse_sprite("default", &image_1x, &text_fit_json(r#""textFitHeight": 0"#)).unwrap();
-    assert_eq!(1, sprite_warning(&log, "Invalid sprite image 'image': value of 'textFitHeight' must be a string"));
+    assert_eq!(
+        1,
+        sprite_warning(&log, "Invalid sprite image name=image error=value of 'textFitHeight' must be a string")
+    );
 }
 
 #[test]
@@ -531,18 +573,20 @@ fn sprite_parsing_warns_about_members_of_the_wrong_kind() {
     ];
     for (member, message) in cases {
         parse_sprite("default", &image_1x, &interstate(member)).unwrap();
-        let message = format!("Invalid sprite image 'interstate_1': {message}");
+        let message = format!("Invalid sprite image name=interstate_1 error={message}");
         assert_eq!(1, sprite_warning(&log, &message), "{member}");
         // A width or height of the wrong kind is 0, which the metrics reject.
         let rejected = if member.contains("width") {
-            Some("0x42@100,44")
+            Some("width=0 height=42 x=100 y=44")
         } else if member.contains("height") {
-            Some("40x0@100,44")
+            Some("width=40 height=0 x=100 y=44")
         } else {
             None
         };
         if let Some(metrics) = rejected {
-            let error = format!("Can't create image with invalid metrics: {metrics} in 200x299@1x sprite");
+            let error = format!(
+                "Can't create an image with invalid metrics {metrics} image_width=200 image_height=299 ratio=1"
+            );
             assert_eq!(1, sprite_error(&log, &error), "{member}");
         }
         assert_eq!(0, log.unchecked_count(), "{member}");
@@ -561,12 +605,15 @@ fn sprite_parsing_keeps_the_valid_members_of_a_lenient_entry() {
     assert!(!image.sdf);
     assert_eq!(vec![(2.0f32, 4.0f32), (8.5f32, 10.0f32)], image.stretch_x);
     assert_eq!(Some(ImageContent { left: 1.0, top: 2.0, right: 3.0, bottom: 4.25 }), image.content);
-    assert_eq!(1, sprite_warning(&log, "Invalid sprite image 'interstate_1': value of 'sdf' must be a boolean"));
+    assert_eq!(
+        1,
+        sprite_warning(&log, "Invalid sprite image name=interstate_1 error=value of 'sdf' must be a boolean")
+    );
     assert_eq!(
         1,
         sprite_warning(
             &log,
-            "Invalid sprite image 'interstate_1': members of 'stretchX' must be an array of two numbers"
+            "Invalid sprite image name=interstate_1 error=members of 'stretchX' must be an array of two numbers"
         )
     );
     assert_eq!(0, log.unchecked_count());

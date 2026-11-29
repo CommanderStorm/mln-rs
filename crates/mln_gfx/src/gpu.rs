@@ -731,7 +731,7 @@ pub fn read_texels(
 pub fn destroy_unused(gpu: &mut (impl Gpu + ?Sized), resources: impl IntoIterator<Item = ResourceId>) {
     for resource in resources {
         if let Err(error) = gpu.destroy(resource) {
-            tracing::error!(target: log_target::RENDER, "Destroying {resource:?} failed: {error}");
+            tracing::error!(target: log_target::RENDER, resource = ?resource, error = %error, "Destroying a GPU resource failed");
         }
     }
 }

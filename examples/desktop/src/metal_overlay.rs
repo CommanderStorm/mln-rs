@@ -84,7 +84,7 @@ pub(crate) fn metal_overlay(paint: Rc<RefCell<Paint>>) -> Overlay {
             match Painter::new(target.device, target.texture.pixelFormat()) {
                 Ok(new) => painter = Some(new),
                 Err(e) => {
-                    tracing::error!("The controls can't be drawn: {e}");
+                    tracing::error!(error = %e, "The controls can't be drawn");
                     failed = true;
                     return;
                 }

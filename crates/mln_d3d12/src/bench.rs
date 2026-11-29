@@ -86,7 +86,7 @@ impl Timer {
         if std::env::var("MLN_D3D12_STABLE_POWER").as_deref() == Ok("1") {
             // SAFETY: a plain call.
             if let Err(error) = unsafe { device.SetStablePowerState(true) } {
-                tracing::error!(target: log_target::RENDER, "D3D12 can't hold the GPU's clocks steady: {error}");
+                tracing::error!(target: log_target::RENDER, error = %error, "D3D12 can't hold the GPU's clocks steady");
             }
         }
         // SAFETY: a plain query.

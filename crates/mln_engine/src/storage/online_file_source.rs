@@ -512,8 +512,8 @@ impl OnlineCore {
             if error.reason == Reason::NotFound {
                 tracing::error!(
                     target: log_target::GENERAL,
-                    "The resource `{}` not found",
-                    sanitize_url(&req.resource.url)
+                    url = %sanitize_url(&req.resource.url),
+                    "The resource wasn't found"
                 );
             }
             req.failed_requests += 1;
@@ -600,7 +600,7 @@ impl OnlineFileSource {
             Ok(thread) => *source.thread.get_mut() = Some(thread),
             Err(error) => {
                 source.queue.close();
-                tracing::error!(target: log_target::GENERAL, "The online file source's thread didn't start: {error}");
+                tracing::error!(target: log_target::GENERAL, error = %error, "The online file source's thread didn't start");
             }
         }
         source

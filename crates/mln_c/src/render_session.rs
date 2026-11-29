@@ -1158,7 +1158,7 @@ pub(crate) mod tests {
         };
         let warnings = discard_warnings(|| assert!(send_then(&object.session, fail, None, finish).is_ok()));
         assert_eq!(
-            [format!("discarded command failed (status {MLN_STATUS_TARGET_LOST}): the target is gone")],
+            [format!("discarded command failed status={MLN_STATUS_TARGET_LOST} error=the target is gone")],
             warnings.as_slice()
         );
         drop(object);

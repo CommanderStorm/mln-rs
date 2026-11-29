@@ -74,8 +74,8 @@ fn warn_if_overscale_factor_caps_prefetch_delta(overscale: Option<u8>, prefetch:
     {
         tracing::warn!(
             target: log_target::STYLE,
-            "Parent tile overscale factor will cap prefetch delta to {}",
-            i32::from(overscale)
+            delta = i32::from(overscale),
+            "Parent tile overscale factor caps the prefetch delta"
         );
     }
 }

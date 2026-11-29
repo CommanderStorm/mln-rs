@@ -758,9 +758,9 @@ impl SourceTiles {
             if parameters.mode == MapMode::Tile && !info.round_zoom && ideal_tiles.len() > 1 {
                 tracing::warn!(
                     target: log_target::GENERAL,
-                    "Provided camera options returned {} tiles, only {} is taken in Tile mode.",
-                    ideal_tiles.len(),
-                    ideal_tiles[0]
+                    count = ideal_tiles.len(),
+                    tile = %ideal_tiles[0],
+                    "The camera options cover several tiles, but Tile mode takes only one"
                 );
                 ideal_tiles = vec![ideal_tiles[0]];
             }

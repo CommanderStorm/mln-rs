@@ -22,7 +22,11 @@ impl Map {
 /// Logs a command that a released map refused, which the recognizer can't
 /// act on.
 fn sent<T>(result: Result<T, mln_style::error::Error>) -> Option<T> {
-    result.map_err(|error| tracing::warn!(target: log_target::GENERAL, "gesture camera command: {error}")).ok()
+    result
+        .map_err(
+            |error| tracing::warn!(target: log_target::GENERAL, error = %error, "A gesture's camera command failed"),
+        )
+        .ok()
 }
 
 impl GestureCamera for Map {

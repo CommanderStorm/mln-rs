@@ -61,7 +61,7 @@ fn parse_style_fixture(name: &str) -> Result<(), String> {
 
     let mut parser = Parser::new(&StyleRegistry::with_builtins());
     if let Err(error) = parser.parse(&style_json) {
-        tracing::error!(target: log_target::PARSE_STYLE, "Failed to parse style: {error}");
+        tracing::error!(target: log_target::PARSE_STYLE, error = %format_args!("Failed to parse style: {error}"), "Style is invalid");
     }
 
     for (property_name, value) in info_doc.as_object().unwrap() {
@@ -72,7 +72,8 @@ fn parse_style_fixture(name: &str) -> Result<(), String> {
                 let level = fixture_level(js_entry[1].as_str().unwrap());
                 let target = fixture_target(js_entry[2].as_str().unwrap());
                 let msg = js_entry[3].as_str().unwrap();
-                let observed = log.count(level, &target, msg);
+                // The fixtures name the parser's error text, which the log carries as a field.
+                let observed = log.count(level, &target, &fixture_line(msg)) + log.count_error(level, &target, msg);
                 if count != observed {
                     return Err(format!("{name}/{property_name}: Message: {msg}: expected {count}, got {observed}"));
                 }
@@ -84,6 +85,18 @@ fn parse_style_fixture(name: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A fixture's message as the log renders it: the layer a text-font warning
+/// names is a field.
+fn fixture_line(msg: &str) -> String {
+    const TAIL: &str = " has an invalid value for text-font and will not render text. Output values must be contained as literals within the expression.";
+    match msg.strip_prefix("Layer '").and_then(|rest| rest.split_once('\'')) {
+        Some((layer_id, tail)) if tail == TAIL => {
+            format!("Layer{TAIL} layer_id={layer_id}")
+        }
+        _ => msg.to_owned(),
+    }
 }
 
 /// Runs the style parser test over every fixture.
@@ -421,10 +434,10 @@ fn invalid_properties_are_skipped() {
     assert_eq!(
         warnings,
         [
-            "layer 'a' doesn't support property 'circle-foo'",
-            "value must be a number",
-            "value must be a valid color",
-            "value must be a valid enumeration value",
+            "Layer property is invalid error=layer 'a' doesn't support property 'circle-foo'",
+            "Layer property is invalid error=value must be a number",
+            "Layer property is invalid error=value must be a valid color",
+            "Layer property is invalid error=value must be a valid enumeration value",
         ],
     );
 }

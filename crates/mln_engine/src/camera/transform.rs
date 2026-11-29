@@ -93,7 +93,10 @@ fn frame_edge_insets(top: f64, left: f64, bottom: f64, right: f64) -> Option<Edg
 /// a point with no `LatLng`, such as NaN: the frame keeps the center and
 /// zoom, as [`frame_edge_insets`] does.
 fn frame_unproject(world: &WorldMapping, p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Option<LatLng> {
-    world.unproject(p, scale, wrap_mode).map_err(|e| tracing::error!(target: log_target::GENERAL, "{}", e.message)).ok()
+    world.unproject(p, scale, wrap_mode).map_err(|e| {
+            tracing::error!(target: log_target::GENERAL, error = %e.message, "An animation frame's point has no location");
+        })
+        .ok()
 }
 
 /// Identifies a camera command that the transform started, in the

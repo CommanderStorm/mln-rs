@@ -48,7 +48,7 @@ impl Device {
             }
         };
         let queue = device.newCommandQueue().ok_or_else(|| Error::failed("Failed to create a Metal command queue"))?;
-        tracing::info!(target: log_target::RENDER, "graphics device uses Metal device {}", device.name());
+        tracing::info!(target: log_target::RENDER, device = %device.name(), "graphics device uses a Metal device");
         Ok(Device { device, queue, host_queue: false, export_kinds: Arc::default() })
     }
 

@@ -17,7 +17,9 @@
 //! is `<crate>::<event>`, where the event says what logged it, as the C API's
 //! log events do: `mln_style::parse_style`, `mln_engine::database`,
 //! `mln_vulkan::render`. The offline database's errors carry their SQLite or
-//! I/O error code in a `code` field. wgpu and naga log through `log`; a
+//! I/O error code in a `code` field. An event is a static message plus named
+//! fields, such as `source_id` or `error`, for a subscriber to filter and
+//! format. wgpu and naga log through `log`; a
 //! subscriber reads their records with `tracing-log`'s `LogTracer`.
 //!
 //! A crate that adds a layer type or a source type writes it with what

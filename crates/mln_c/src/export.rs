@@ -66,7 +66,7 @@ pub(crate) fn panicked(message: &str) -> Error {
 pub(crate) fn catch_and_log(body: impl FnOnce()) {
     crate::logging::install_logger();
     if let Err(message) = mln_engine::exec::panic::catch(body) {
-        tracing::error!(target: log_target::CRASH, "{}", panicked(&message).message());
+        tracing::error!(target: log_target::CRASH, error = panicked(&message).message(), "A panic in the library was caught");
     }
 }
 

@@ -1443,7 +1443,7 @@ impl Worker {
     /// render on again. Returns whether it failed.
     fn fail_if_device_lost(&mut self, outbox: &mut Outbox) -> bool {
         let Some(error) = self.gfx.as_ref().and_then(|gfx| gfx.target.device().lost()) else { return false };
-        tracing::error!(target: log_target::RENDER, "{}", error.message);
+        tracing::error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
         self.fail(error, outbox);
         true
     }
@@ -1473,7 +1473,7 @@ impl Worker {
     /// detach or release still ends the session.
     fn fail_after_panic(&mut self, message: &str, outbox: &mut Outbox) {
         let error = Error::failed(format!("the render session stopped after a panic in the library: {message}"));
-        tracing::error!(target: log_target::CRASH, "{}", error.message);
+        tracing::error!(target: log_target::CRASH, error = message, "The render session stopped after a panic in the library");
         let attach = {
             let mut state = self.shared.state.lock();
             if matches!(state.lifecycle, RenderSessionState::Attaching | RenderSessionState::Attached) {

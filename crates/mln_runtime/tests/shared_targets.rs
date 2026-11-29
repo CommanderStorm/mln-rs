@@ -214,7 +214,9 @@ impl<const DRAPES: bool> Layer for ProbeLayer<DRAPES> {
 #[track_caller]
 fn assert_warned(id: &str, does: &str) {
     let warnings = warnings();
-    let warned = warnings.iter().any(|warning| warning.contains(&format!("\"{id}\"")) && warning.contains(does));
+    let warned = warnings
+        .iter()
+        .any(|warning| warning.split(' ').any(|field| field == format!("layer_id={id}")) && warning.contains(does));
     assert!(warned, "no warning that \"{id}\" {does} in {warnings:#?}");
 }
 

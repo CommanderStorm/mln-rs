@@ -126,7 +126,7 @@ impl SourceType for GeoJsonSource {
 /// is logged, and empty.
 fn tile_features(index: &tile::TileIndex, id: &CanonicalTileID) -> Arc<TileFeatures> {
     index.tile(id.z, id.x, id.y).unwrap_or_else(|e| {
-        tracing::error!(target: GENERAL, "{e}");
+        tracing::error!(target: GENERAL, tile = %id, error = %e, "Failed to build GeoJSON tile data");
         Arc::default()
     })
 }
@@ -355,7 +355,7 @@ fn build_geojson(data: &[u8], options: &GeoJsonSourceOptions, world: &WorldMappi
     match serde_json::from_slice(data) {
         Ok(geojson) => build_logged(geojson, options, world),
         Err(e) => {
-            tracing::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
+            tracing::error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
             None
         }
     }
@@ -371,7 +371,7 @@ fn build_inline(
     match inline {
         Ok(geojson) => build_logged(geojson.clone(), options, world),
         Err(e) => {
-            tracing::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
+            tracing::error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
             None
         }
     }
@@ -387,7 +387,7 @@ fn build_logged(
     match create_geojson_data_in(geojson, &options.options, world) {
         Ok(data) => Some(data),
         Err(e) => {
-            tracing::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
+            tracing::error!(target: PARSE_STYLE, error = %e, "Failed to parse GeoJSON data");
             None
         }
     }
@@ -424,8 +424,9 @@ impl GeoJsonOrigin {
         if !options.tiles_again() && !warned {
             tracing::warn!(
                 target: GENERAL,
-                "GeoJSON source \"{id}\" has data tiled for another projection and draws nothing; set its data again \
-                 after changing the projection."
+                source_id = %id,
+                "GeoJSON source has data tiled for another projection and draws nothing; set its data again after \
+                 changing the projection."
             );
             self.warned = Some(Arc::downgrade(data));
         }

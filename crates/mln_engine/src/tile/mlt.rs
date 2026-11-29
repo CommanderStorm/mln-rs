@@ -70,7 +70,7 @@ impl MltTile {
     fn layers(&self) -> &[Layer] {
         self.0.layers.get_or_init(|| {
             decode(&self.0.bytes, self.0.fast_pfor_enabled).unwrap_or_else(|e| {
-                tracing::warn!(target: log_target::PARSE_TILE, "MLT parse failed: {e}");
+                tracing::warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
                 Vec::new()
             })
         })

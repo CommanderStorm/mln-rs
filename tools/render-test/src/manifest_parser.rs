@@ -100,7 +100,7 @@ fn valid_path(manifest_path: &str, path: &str) -> String {
     if filesystem::exists(&result) {
         return filesystem::lexically_normal(&result);
     }
-    tracing::warn!("Invalid path is provided inside the manifest file: {path}");
+    tracing::warn!(path = %path, "Invalid path inside the manifest file");
     String::new()
 }
 
@@ -113,12 +113,12 @@ impl ManifestParser {
         manifest.manifest_path = filesystem::remove_filename(manifest_path);
 
         let Ok(document) = read_json(file_path) else {
-            tracing::error!("Provided manifest file: {file_path} is not a valid json");
+            tracing::error!(path = %file_path, "Manifest file is not valid JSON");
             return None;
         };
 
         let invalid = |what: &str| {
-            tracing::warn!("Invalid {what} is provided inside the manifest file: {file_path}");
+            tracing::warn!(path = %file_path, what, "Invalid value inside the manifest file");
         };
 
         if let Some(result_path_value) = document.get("result_path") {
@@ -176,7 +176,7 @@ impl ManifestParser {
         let mut expectation_paths: Vec<String> = Vec::new();
         if let Some(expectation_path_value) = document.get("expectation_paths") {
             let Some(values) = expectation_path_value.as_array() else {
-                tracing::warn!("Provided expectation_paths inside the manifest file: {file_path} is not a valid array");
+                tracing::warn!(path = %file_path, "The manifest file's expectation_paths is not a valid array");
                 return None;
             };
             for value in values {
@@ -193,7 +193,7 @@ impl ManifestParser {
         let mut ignore_paths: Vec<String> = Vec::new();
         if let Some(ignore_path_value) = document.get("ignore_paths") {
             let Some(values) = ignore_path_value.as_array() else {
-                tracing::warn!("Provided ignore_paths inside the manifest file: {file_path} is not a valid array");
+                tracing::warn!(path = %file_path, "The manifest file's ignore_paths is not a valid array");
                 return None;
             };
             for value in values {
@@ -211,7 +211,7 @@ impl ManifestParser {
 
         if let Some(probes_value) = document.get("probes") {
             let Some(values) = probes_value.as_array() else {
-                tracing::warn!("Provided probes inside the manifest file: {file_path} is not a valid array");
+                tracing::warn!(path = %file_path, "The manifest file's probes is not a valid array");
                 return None;
             };
             for value in values {
@@ -248,7 +248,7 @@ impl ManifestParser {
 
         // Without a base_test_path, there are no tests to list.
         if manifest.test_root_path.is_empty() {
-            tracing::error!("No base_test_path is provided inside the manifest file: {file_path}");
+            tracing::error!(path = %file_path, "The manifest file has no base_test_path");
             return None;
         }
 
@@ -259,7 +259,7 @@ impl ManifestParser {
             match Regex::new(&test_filter) {
                 Ok(regex) => Some(regex),
                 Err(e) => {
-                    tracing::error!("Invalid test filter '{test_filter}': {e}");
+                    tracing::error!(filter = %test_filter, error = %e, "Invalid test filter");
                     return None;
                 }
             }
@@ -269,7 +269,7 @@ impl ManifestParser {
         let entries = match filesystem::recursive_directory_entries(&path) {
             Ok(entries) => entries,
             Err(e) => {
-                tracing::error!("Cannot list {path}: {e}");
+                tracing::error!(path = %path, error = %e, "Cannot list the test directory");
                 return None;
             }
         };

@@ -216,8 +216,8 @@ impl SurfaceResource {
         if state.present_mode != vk::PresentModeKHR::FIFO && !present_modes.contains(&state.present_mode) {
             tracing::error!(
                 target: log_target::RENDER,
-                "Requested PresentModeKHR not available ({})",
-                state.present_mode.as_raw()
+                present_mode = state.present_mode.as_raw(),
+                "Requested present mode is not available"
             );
             state.present_mode = vk::PresentModeKHR::FIFO;
         }
@@ -295,7 +295,7 @@ impl SurfaceResource {
         {
             Ok(()) => true,
             Err(error) => {
-                tracing::error!(target: log_target::RENDER, "{error}");
+                tracing::error!(target: log_target::RENDER, error = %error, "Setting up the swapchain failed");
                 self.destroy_images(Some(gpu));
                 false
             }
@@ -447,7 +447,7 @@ impl SurfaceResource {
             match provider.create_surface(self.device.shared.entry(), self.device.shared.instance()) {
                 Ok(surface) => self.state.surface = surface,
                 Err(error) => {
-                    tracing::error!(target: log_target::RENDER, "{}", error.message);
+                    tracing::error!(target: log_target::RENDER, error = %error.message, "Making the window surface failed");
                     return false;
                 }
             }
@@ -526,7 +526,7 @@ impl SurfaceResource {
         let acquired = match self.acquire(gpu) {
             Ok(acquired) => acquired,
             Err(error) => {
-                tracing::error!(target: log_target::RENDER, "Acquiring a swapchain image failed: {error}");
+                tracing::error!(target: log_target::RENDER, error = %error, "Acquiring a swapchain image failed");
                 return None;
             }
         };
@@ -535,7 +535,7 @@ impl SurfaceResource {
         let semaphore = self.state.acquire_semaphores.get(acquired.slot)?.0;
         let stages = vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT;
         if let Err(error) = gpu.wait_before_using(image.color, semaphore, None, stages) {
-            tracing::error!(target: log_target::RENDER, "Waiting for the acquired image failed: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "Waiting for the acquired image failed");
         }
         Some(image)
     }
@@ -613,7 +613,7 @@ impl SurfaceResource {
         let ((render_pass, framebuffer, extent), command_buffer) = match begun {
             Ok(begun) => begun,
             Err(error) => {
-                tracing::error!(target: log_target::RENDER, "Beginning the overlay failed: {error}");
+                tracing::error!(target: log_target::RENDER, error = %error, "Beginning the overlay failed");
                 return;
             }
         };
@@ -639,7 +639,7 @@ impl SurfaceResource {
         self.device.end_debug_label(command_buffer);
         gpu.take_waits_into_next_submit(texture);
         if let Err(error) = gpu.submit_recording(command_buffer) {
-            tracing::error!(target: log_target::RENDER, "Submitting the overlay failed: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "Submitting the overlay failed");
         }
     }
 
@@ -667,7 +667,9 @@ impl SurfaceResource {
                             destroy_unused(gpu, [ResourceId::Readback(previous)]);
                         }
                     }
-                    Err(error) => tracing::error!(target: log_target::RENDER, "Reading the frame back failed: {error}"),
+                    Err(error) => {
+                        tracing::error!(target: log_target::RENDER, error = %error, "Reading the frame back failed");
+                    }
                 }
             } else {
                 tracing::warn!(target: log_target::RENDER, "The surface's images can't be read");
@@ -683,7 +685,7 @@ impl SurfaceResource {
         if let Err(error) = submitted {
             // The image can't be presented without the semaphore: a new
             // swapchain takes it back.
-            tracing::error!(target: log_target::RENDER, "Submitting the frame failed: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "Submitting the frame failed");
             self.request_surface_update(false);
             return false;
         }
@@ -709,7 +711,7 @@ impl SurfaceResource {
                 self.state.lost = true;
                 self.request_surface_update(false);
             }
-            Err(error) => tracing::error!(target: log_target::RENDER, "queuePresentKHR result: {error}"),
+            Err(error) => tracing::error!(target: log_target::RENDER, error = %error, "Presenting the frame failed"),
         }
         true
     }
@@ -720,7 +722,7 @@ impl SurfaceResource {
         let data = match gpu.take_readback(readback, true) {
             Ok(data) => data?,
             Err(error) => {
-                tracing::error!(target: log_target::RENDER, "Reading the frame back failed: {error}");
+                tracing::error!(target: log_target::RENDER, error = %error, "Reading the frame back failed");
                 return None;
             }
         };

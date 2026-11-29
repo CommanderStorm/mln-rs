@@ -3,7 +3,7 @@
 // A library device logs the GPU it is on, as maplibre-native-ffi's graphics
 // devices do.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use mln_mtl::Device;
@@ -12,7 +12,7 @@ use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::{Layer, registry};
 
-/// A record that the test subscriber caught: its level, target and message.
+/// A record that the test subscriber caught: its level, target and rendered line.
 type Caught = (tracing::Level, String, String);
 
 /// Collects the events of one crate.
@@ -27,19 +27,30 @@ impl<S: tracing::Subscriber> Layer<S> for Catcher {
         if metadata.target().split("::").next() != Some(self.krate) {
             return;
         }
-        let mut message = Message(String::new());
-        event.record(&mut message);
-        self.records.lock().push((*metadata.level(), metadata.target().to_owned(), message.0));
+        let mut line = Line::default();
+        event.record(&mut line);
+        self.records.lock().push((*metadata.level(), metadata.target().to_owned(), line.message + &line.fields));
     }
 }
 
-/// An event's `message` field.
-struct Message(String);
+/// An event's message, followed by its other fields as ` name=value`, as the
+/// C API's log callback renders them.
+#[derive(Default)]
+struct Line {
+    message: String,
+    fields: String,
+}
 
-impl Visit for Message {
+impl Visit for Line {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.record_debug(field, &format_args!("{value}"));
+    }
+
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
-            self.0 = format!("{value:?}");
+            self.message = format!("{value:?}");
+        } else {
+            let _ = write!(self.fields, " {}={value:?}", field.name());
         }
     }
 }
@@ -59,6 +70,6 @@ fn capture<T>(krate: &'static str, f: impl FnOnce() -> T) -> (T, Vec<Caught>) {
 fn a_device_logs_its_gpu() {
     let (device, records) = capture("mln_mtl", || Device::new(None).expect("Metal device"));
 
-    let message = format!("graphics device uses Metal device {}", device.name());
+    let message = format!("graphics device uses a Metal device device={}", device.name());
     assert_eq!(records, [(tracing::Level::INFO, "mln_mtl::render".to_owned(), message)]);
 }

@@ -325,12 +325,12 @@ pub(crate) fn parse_test_metadata(paths: &TestPaths) -> TestMetadata {
     metadata.document_json = text;
 
     let Some(metadata_value) = metadata.document.get("metadata") else {
-        tracing::warn!(target: "render_test::parse_style", "Style has no 'metadata': {}", paths.style_path);
+        tracing::warn!(target: "render_test::parse_style", path = %paths.style_path, "Style has no 'metadata'");
         return metadata;
     };
 
     let Some(test_value) = metadata_value.get("test").cloned() else {
-        tracing::warn!(target: "render_test::parse_style", "Style has no 'metadata.test': {}", paths.style_path);
+        tracing::warn!(target: "render_test::parse_style", path = %paths.style_path, "Style has no 'metadata.test'");
         return metadata;
     };
 

@@ -2,6 +2,7 @@
 
 mod sprite_parser;
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,13 +26,34 @@ pub(crate) fn read_file(relative: &str) -> Vec<u8> {
 
 type Records = Arc<Mutex<Vec<((Level, String, String), bool)>>>;
 
-/// Keeps an event's `message` field.
-struct Message(String);
+/// Renders an event as its message followed by each other field as
+/// ` name=value`.
+#[derive(Default)]
+struct Message {
+    message: String,
+    fields: String,
+}
+
+impl Message {
+    fn line(self) -> String {
+        self.message + &self.fields
+    }
+}
 
 impl Visit for Message {
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         if field.name() == "message" {
-            self.0 = format!("{value:?}");
+            self.message = format!("{value:?}");
+        } else {
+            let _ = write!(self.fields, " {}={value:?}", field.name());
+        }
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.message = value.to_owned();
+        } else {
+            let _ = write!(self.fields, " {}={value}", field.name());
         }
     }
 }
@@ -45,9 +67,9 @@ impl<S: Subscriber> Layer<S> for Catcher {
         if !meta.target().starts_with("mln_") || *meta.level() > Level::INFO {
             return;
         }
-        let mut message = Message(String::new());
+        let mut message = Message::default();
         event.record(&mut message);
-        self.0.lock().push(((*meta.level(), meta.target().to_owned(), message.0), false));
+        self.0.lock().push(((*meta.level(), meta.target().to_owned(), message.line()), false));
     }
 }
 

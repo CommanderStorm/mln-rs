@@ -464,7 +464,7 @@ impl StyleLoader {
         if let Err(error) = error_streak(&mut self.failing, res) {
             if let Some(error) = error {
                 let message = format!("loading style failed: {}", error.message);
-                tracing::error!(target: log_target::SETUP, "{message}");
+                tracing::error!(target: log_target::SETUP, error = %error.message, "Loading the style failed");
                 if !self.delivered {
                     events.push(LoadEvent::Failed(StyleLoadError::Load(message)));
                 }
@@ -483,7 +483,7 @@ impl StyleLoader {
                 "the style request returned not modified, but no earlier response delivered the style"
             };
             let message = format!("loading style failed: {error}");
-            tracing::error!(target: log_target::SETUP, "{message}");
+            tracing::error!(target: log_target::SETUP, error, "Loading the style failed");
             events.push(LoadEvent::Failed(StyleLoadError::Load(message)));
             events.push(LoadEvent::ResourceError(Error::failed(error)));
         }
@@ -500,7 +500,7 @@ impl StyleLoader {
             Ok(parsed) => parsed,
             Err(error) => {
                 let message = format!("Failed to parse style: {error}");
-                tracing::error!(target: log_target::PARSE_STYLE, "{message}");
+                tracing::error!(target: log_target::PARSE_STYLE, error = %error, "Failed to parse the style");
                 events.push(LoadEvent::Failed(StyleLoadError::Parse(message)));
                 events.push(LoadEvent::ResourceError(error));
                 return;
@@ -614,7 +614,7 @@ impl StyleLoader {
     /// for a sprite the document names.
     fn sprite_failed(&mut self, sprite: Option<Sprite>, error: Error, events: &mut Vec<LoadEvent>) {
         self.last_error = Some(error.clone());
-        tracing::error!(target: log_target::STYLE, "Failed to load sprite: {error}");
+        tracing::error!(target: log_target::STYLE, error = %error, "Failed to load the sprite");
         let id = sprite.as_ref().map_or(DEFAULT_SPRITE, |sprite| sprite.id.as_str());
         if let Some(entry) = self.sprites.iter_mut().find(|entry| entry.id() == id) {
             entry.loaded = sprite.is_some();

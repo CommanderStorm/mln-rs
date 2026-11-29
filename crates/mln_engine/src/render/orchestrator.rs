@@ -98,7 +98,7 @@ fn create_render_layer(registry: &Registry, style: &Arc<dyn ErasedLayerStyle>) -
     let render_layer = registry.layer_type(name).and_then(|layer_type| layer_type.create_render_layer(style));
     debug_assert!(render_layer.is_some(), "the renderer's registry has no layer type '{name}'");
     if render_layer.is_none() {
-        tracing::error!(target: log_target::RENDER, "no render layer for layer type '{name}'");
+        tracing::error!(target: log_target::RENDER, name, "No render layer for the layer type");
     }
     render_layer
 }
@@ -1055,7 +1055,13 @@ impl RenderOrchestrator {
             match event {
                 StoreEvent::Changed => self.events.push(RendererEvent::Invalidate),
                 StoreEvent::Error { source, tile, error } => {
-                    tracing::error!(target: log_target::STYLE, "Failed to load tile {tile} for source {source}: {error}");
+                    tracing::error!(
+                        target: log_target::STYLE,
+                        tile = %tile,
+                        source_id = %source,
+                        error = %error,
+                        "Failed to load a tile"
+                    );
                     self.events.push(RendererEvent::ResourceError(error));
                     // A failed tile is done loading, and its parents or
                     // children may stand in for it, as when it changes: a

@@ -584,8 +584,8 @@ impl<'a> TileMut<'a> {
                 layout.work = LayoutWork::Current;
                 tracing::error!(
                     target: log_target::GENERAL,
-                    "Tile {} asked again for the dependencies it was given",
-                    job.id.tile.id
+                    tile = %job.id.tile.id,
+                    "A tile asked again for the dependencies it was given"
                 );
                 self.fail_work(Error::failed("a layout asked again for the dependencies it was given"));
             }

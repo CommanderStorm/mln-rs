@@ -2,7 +2,7 @@
 //! and `convertJSON`.
 
 use std::borrow::Cow;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -16,19 +16,48 @@ use tracing_subscriber::{Layer, Registry};
 pub(crate) struct LogMessage {
     pub(crate) level: Level,
     pub(crate) target: String,
+    /// The message followed by each other field as ` name=value`.
     pub(crate) msg: String,
+    /// The `error` field, which carries the text a style's parser reports.
+    pub(crate) error: Option<String>,
 }
 
 type Messages = Arc<Mutex<Vec<(LogMessage, bool)>>>;
 
-/// Keeps the `message` field of an event.
+/// An event's line: its message, then each other field as ` name=value`.
 #[derive(Default)]
-struct Message(String);
+struct Message {
+    message: String,
+    fields: String,
+    error: Option<String>,
+}
+
+impl Message {
+    fn line(&self) -> String {
+        format!("{}{}", self.message, self.fields)
+    }
+}
 
 impl tracing::field::Visit for Message {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "message" {
+            self.message = value.to_owned();
+        } else {
+            let _ = write!(self.fields, " {}={value}", field.name());
+            if field.name() == "error" {
+                self.error = Some(value.to_owned());
+            }
+        }
+    }
+
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
-            self.0 = format!("{value:?}");
+            self.message = format!("{value:?}");
+        } else {
+            let _ = write!(self.fields, " {}={value:?}", field.name());
+            if field.name() == "error" {
+                self.error = Some(format!("{value:?}"));
+            }
         }
     }
 }
@@ -44,7 +73,12 @@ impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Catcher {
         }
         let mut message = Message::default();
         event.record(&mut message);
-        let message = LogMessage { level: *metadata.level(), target: metadata.target().to_owned(), msg: message.0 };
+        let message = LogMessage {
+            level: *metadata.level(),
+            target: metadata.target().to_owned(),
+            msg: message.line(),
+            error: message.error,
+        };
         self.0.lock().push((message, false));
     }
 }
@@ -69,6 +103,19 @@ impl FixtureLog {
         let mut count = 0;
         for (m, checked) in messages.iter_mut() {
             if m.level == level && m.target == target && m.msg == msg {
+                *checked = true;
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// `count`, for a message whose `error` field is `error`.
+    pub(crate) fn count_error(&self, level: Level, target: &str, error: &str) -> usize {
+        let mut messages = self.messages.lock();
+        let mut count = 0;
+        for (m, checked) in messages.iter_mut() {
+            if m.level == level && m.target == target && m.error.as_deref() == Some(error) {
                 *checked = true;
                 count += 1;
             }

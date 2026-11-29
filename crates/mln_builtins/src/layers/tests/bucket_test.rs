@@ -590,7 +590,7 @@ fn warns_once_for_mixed_pattern_types_per_bucket() {
         log.count(
             Level::WARN,
             crate::log_target::STYLE,
-            "Style sheet warning: Cannot mix SDF and non-SDF fill patterns in layer \"mixed-layer\""
+            "Cannot mix SDF and non-SDF fill patterns in a layer layer_id=mixed-layer"
         )
     );
 }

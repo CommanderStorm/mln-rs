@@ -442,7 +442,7 @@ impl Map {
                     self.emit(MapEvent::SpriteError(sprite, error));
                 }
                 LoadEvent::SourceDescribed { load, result: Err(error) } => {
-                    tracing::error!(target: log_target::STYLE, "Failed to load source {}: {error}", load.id);
+                    tracing::error!(target: log_target::STYLE, source_id = %load.id, error = %error, "Failed to load a source");
                     self.on_resource_error(error);
                 }
                 LoadEvent::SourceDescribed { load, result: Ok(description) } => {
@@ -766,10 +766,7 @@ impl Map {
         if let Some(name) = self.style.projection().registered_name()
             && self.style.registry().projection(name).is_none()
         {
-            tracing::warn!(
-                target: log_target::GENERAL,
-                "The style's projection \"{name}\" isn't registered: the map draws in Mercator"
-            );
+            tracing::warn!(target: log_target::GENERAL, name, "The style's projection isn't registered: the map draws in Mercator");
         }
         let projection = (self.mode != MapMode::Tile).then(|| Arc::clone(self.style.projection()));
         self.transform.set_projection_for_zoom(Some(Rc::new(move |zoom: f64| match &projection {
@@ -1033,7 +1030,7 @@ impl Map {
     /// layer uses it, which logs a warning.
     pub fn remove_source(&mut self, id: &str) -> Option<Source> {
         if self.style.layers().any(|layer| layer.source_id() == id) {
-            tracing::warn!(target: log_target::GENERAL, "Source '{id}' is in use, cannot remove");
+            tracing::warn!(target: log_target::GENERAL, source_id = %id, "Source is in use, cannot remove");
             return None;
         }
         let source = self.style.source(id)?.clone();
@@ -1727,6 +1724,10 @@ impl Map {
     }
 
     /// Logs the style's sources and their state.
+    ///
+    /// The dump is text for people to read, a fixed sequence of lines that the
+    /// C API's hosts and tests read as records, so each line carries its
+    /// values in its message rather than in fields.
     pub fn dump_debug_logs(&self) {
         let rule = "-".repeat(80);
         tracing::info!(target: log_target::GENERAL, "{rule}");

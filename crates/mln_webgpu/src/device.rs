@@ -150,9 +150,9 @@ impl Device {
         let info = adapter.get_info();
         tracing::info!(
             target: log_target::RENDER,
-            "graphics device uses WebGPU adapter {} on {}",
-            info.name,
-            backend_type_to_string(info.backend)
+            adapter = %info.name,
+            backend = backend_type_to_string(info.backend),
+            "Graphics device uses a WebGPU adapter"
         );
         Ok(Device::library(instance, adapter, device, queue))
     }
@@ -189,7 +189,7 @@ impl Device {
     /// default handler panics.
     fn library(instance: wgpu::Instance, adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue) -> Device {
         device.on_uncaptured_error(Arc::new(|error: wgpu::Error| {
-            tracing::error!(target: log_target::RENDER, "WebGPU validation error: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "WebGPU validation error");
         }));
         let lost = watch_for_loss(&device);
         Device { instance: Some(instance), adapter: Some(adapter), device, queue, surface_format: None, lost }

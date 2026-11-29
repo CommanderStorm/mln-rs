@@ -217,7 +217,7 @@ impl Device {
     /// Logs `message`, why something of the frame being encoded failed on
     /// the GPU, and keeps it as the frame's failure unless one came first.
     pub(crate) fn fail(&mut self, message: String) {
-        tracing::error!(target: log_target::RENDER, "{message}");
+        tracing::error!(target: log_target::RENDER, error = message, "A GPU operation of the frame failed");
         self.failure.get_or_insert(message);
     }
 

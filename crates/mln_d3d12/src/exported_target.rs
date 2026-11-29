@@ -52,7 +52,7 @@ pub(crate) fn probe(device: &ID3D12Device) -> ExportKinds {
     match SharedTexture::new(device, Size::new(1, 1)) {
         Ok(_) => ExportKinds::of(&[ExportKind::DxgiSharedHandle]),
         Err(error) => {
-            tracing::info!(target: log_target::RENDER, "The D3D12 device shares no textures: {}", error.message);
+            tracing::info!(target: log_target::RENDER, error = %error.message, "The D3D12 device shares no textures");
             ExportKinds::NONE
         }
     }

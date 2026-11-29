@@ -158,7 +158,7 @@ impl<E: 'static> DatabaseFileSource<E> {
             drop(worker);
         })
         .inspect_err(
-            |error| tracing::error!(target: log_target::DATABASE, "The database's thread didn't start: {error}"),
+            |error| tracing::error!(target: log_target::DATABASE, error = %error, "The database's thread didn't start"),
         )
         .ok();
         if thread.is_none() {

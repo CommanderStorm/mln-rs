@@ -639,7 +639,9 @@ impl SessionShared {
             };
             tracing::warn!(
                 target: log_target::RENDER,
-                "An abandoned render session keeps {kept} graphics objects until the process exits: {reason}"
+                count = kept,
+                reason,
+                "An abandoned render session keeps graphics objects until the process exits"
             );
         }
         let lost = || Error::target_lost("the render session was abandoned");

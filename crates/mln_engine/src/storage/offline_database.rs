@@ -392,7 +392,9 @@ impl OfflineDatabase {
                     tracing::error!(
                         target: log_target::DATABASE,
                         code = i64::from(primary_code),
-                        "Can't {action}: {message}"
+                        action,
+                        error = %message,
+                        "Offline database operation failed"
                     );
                     if let Err(io_ex) = self.remove_existing() {
                         self.handle_error(&io_ex, action);
@@ -403,19 +405,27 @@ impl OfflineDatabase {
                     tracing::warn!(
                         target: log_target::DATABASE,
                         code = i64::from(primary_code),
-                        "Can't {action}: {message}"
+                        action,
+                        error = %message,
+                        "Offline database operation failed"
                     );
                 }
             }
             DatabaseError::Io { code, message } => {
                 // We failed to delete the database file.
-                tracing::error!(target: log_target::DATABASE, code = i64::from(*code), "Can't {action}: {message}");
+                tracing::error!(
+                    target: log_target::DATABASE,
+                    code = i64::from(*code),
+                    action,
+                    error = %message,
+                    "Offline database operation failed"
+                );
             }
             DatabaseError::Failed(message) => {
-                tracing::error!(target: log_target::DATABASE, "Can't {action}: {message}");
+                tracing::error!(target: log_target::DATABASE, action, error = %message, "Offline database operation failed");
             }
             DatabaseError::InvalidArgument(_) => {
-                tracing::error!(target: log_target::DATABASE, "Can't {action}");
+                tracing::error!(target: log_target::DATABASE, action, "Offline database operation failed");
             }
             // `RegionNotFound` is the caller's to report.
             DatabaseError::RegionNotFound(_) => {}
@@ -838,7 +848,7 @@ impl OfflineDatabase {
             let definition = match decode_offline_region_definition(&definition) {
                 Ok(definition) => definition,
                 Err(e) if skip_malformed => {
-                    tracing::error!(target: log_target::GENERAL, "{}", e.message);
+                    tracing::error!(target: log_target::GENERAL, error = %e.message, "Skipping a malformed offline region");
                     continue;
                 }
                 Err(e) => return Err(e.into()),
@@ -919,7 +929,9 @@ impl OfflineDatabase {
                 tracing::error!(
                     target: log_target::DATABASE,
                     code = i64::from(code & 0xff),
-                    "Can't attach database ({side_database_path}) for merge: {e}"
+                    path = side_database_path,
+                    error = %e,
+                    "Can't attach the database to merge"
                 );
                 return Err(e);
             }
@@ -950,7 +962,7 @@ impl OfflineDatabase {
         match result {
             Err(e) => {
                 exec(self.db()?, "DETACH DATABASE side")?;
-                tracing::error!(target: log_target::DATABASE, "{e}");
+                tracing::error!(target: log_target::DATABASE, error = %e, "Merging the database failed");
                 Err(e)
             }
             result => result,

@@ -51,10 +51,10 @@ pub(crate) unsafe extern "C" fn mln_binding_owner_finalize(token: *mut c_void) {
     if let Err(error) = disposed {
         tracing::error!(
             target: log_target::GENERAL,
-            "owner finalization failed for handle {} (status {}): {}",
-            token.handle,
-            error.status(),
-            error.message()
+            handle = token.handle,
+            status = error.status(),
+            error = error.message(),
+            "owner finalization failed"
         );
     }
 }

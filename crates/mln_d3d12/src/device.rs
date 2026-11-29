@@ -237,7 +237,7 @@ impl Device {
         let name_len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
         let name = String::from_utf16_lossy(&desc.Description[..name_len]);
         let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
-        tracing::info!(target: log_target::RENDER, "graphics device uses D3D12 adapter {name}");
+        tracing::info!(target: log_target::RENDER, adapter = %name, "graphics device uses a D3D12 adapter");
         let root_signature = root_signature::create(&device).map_err(|error| Error::failed(error.to_string()))?;
         Ok(Device {
             shared: Arc::new(Shared {
@@ -375,10 +375,12 @@ fn log_messages(device: &ID3D12Device, abort: bool) {
         let error = matches!(severity, D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR);
         match severity {
             D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR => {
-                tracing::error!(target: log_target::RENDER, "D3D12: {text}");
+                tracing::error!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message");
             }
-            D3D12_MESSAGE_SEVERITY_WARNING => tracing::warn!(target: log_target::RENDER, "D3D12: {text}"),
-            _ => tracing::info!(target: log_target::RENDER, "D3D12: {text}"),
+            D3D12_MESSAGE_SEVERITY_WARNING => {
+                tracing::warn!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message");
+            }
+            _ => tracing::info!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message"),
         }
         if error && !abort.is_null() {
             std::process::abort();

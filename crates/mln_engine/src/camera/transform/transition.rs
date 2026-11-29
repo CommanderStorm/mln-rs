@@ -357,7 +357,7 @@ impl Transform {
                     coupled_fields = fields;
                 }
                 Err(e) => {
-                    tracing::error!(target: log_target::GENERAL, "{}", e.message);
+                    tracing::error!(target: log_target::GENERAL, error = %e.message, "Ignoring an anchor that has no location");
                     anchor = None;
                 }
             }
@@ -438,7 +438,11 @@ impl Transform {
                     .view()
                     .screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped)
                     .unwrap_or_else(|e| {
-                        tracing::error!(target: log_target::GENERAL, "{}", e.message);
+                        tracing::error!(
+                            target: log_target::GENERAL,
+                            error = %e.message,
+                            "Zooming around the anchor's location at the start, as it has none now"
+                        );
                         anchor_lat_lng
                     });
                 Some((location, self.state.view().zoom()))
@@ -500,7 +504,7 @@ impl Transform {
             return;
         }
         if let Err(e) = self.state.move_lat_lng_at(location, anchor, height) {
-            tracing::error!(target: log_target::GENERAL, "{}", e.message);
+            tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the anchor at its location");
         }
     }
 

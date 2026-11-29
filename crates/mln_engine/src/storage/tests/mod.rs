@@ -20,6 +20,7 @@ mod online_file_source;
 mod pmtiles_file_source;
 
 use std::cell::{Cell, RefCell};
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Once, mpsc};
@@ -290,29 +291,51 @@ type Watch = Box<dyn Fn(&Caught) -> bool + Send>;
 
 static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
 
-/// Keeps an event's `message` and `code` fields.
+/// Keeps an event's `code` field, and renders the rest as its message
+/// followed by each other field as ` name=value`.
 #[derive(Default)]
 struct Fields {
-    msg: String,
+    message: String,
+    fields: String,
     code: Option<i64>,
+}
+
+impl Fields {
+    fn line(self) -> (String, Option<i64>) {
+        (self.message + &self.fields, self.code)
+    }
 }
 
 impl Visit for Fields {
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         if field.name() == "message" {
-            self.msg = format!("{value:?}");
+            self.message = format!("{value:?}");
+        } else if field.name() != "code" {
+            let _ = write!(self.fields, " {}={value:?}", field.name());
+        }
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.message = value.to_owned();
+        } else {
+            let _ = write!(self.fields, " {}={value}", field.name());
         }
     }
 
     fn record_i64(&mut self, field: &Field, value: i64) {
         if field.name() == "code" {
             self.code = Some(value);
+        } else {
+            let _ = write!(self.fields, " {}={value}", field.name());
         }
     }
 
     fn record_u64(&mut self, field: &Field, value: u64) {
         if field.name() == "code" {
             self.code = i64::try_from(value).ok();
+        } else {
+            let _ = write!(self.fields, " {}={value}", field.name());
         }
     }
 }
@@ -331,12 +354,8 @@ impl<S: Subscriber> Layer<S> for Catcher {
         }
         let mut fields = Fields::default();
         event.record(&mut fields);
-        let caught = Caught {
-            level: *meta.level(),
-            target: meta.target().to_owned(),
-            code: fields.code.unwrap_or(-1),
-            msg: fields.msg,
-        };
+        let (msg, code) = fields.line();
+        let caught = Caught { level: *meta.level(), target: meta.target().to_owned(), code: code.unwrap_or(-1), msg };
         if WATCH.lock().as_ref().is_some_and(|watch| watch(&caught)) {
             return;
         }

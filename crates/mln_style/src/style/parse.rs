@@ -239,7 +239,7 @@ impl Parser {
     fn parse_transition(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert::<TransitionOptions>(&Convertible::from(value), &mut error) else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style transition is invalid");
             return;
         };
 
@@ -249,7 +249,7 @@ impl Parser {
     fn parse_light(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert_light(&Convertible::from(value), self.registry.functions(), &mut error) else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style light is invalid");
             return;
         };
 
@@ -259,7 +259,7 @@ impl Parser {
     fn parse_sky(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert_sky(&Convertible::from(value), self.registry.functions(), &mut error) else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sky is invalid");
             return;
         };
 
@@ -269,7 +269,7 @@ impl Parser {
     fn parse_terrain(&mut self, value: &Json<'_>) {
         let mut error = Error::default();
         let Some(converted) = convert_terrain(&Convertible::from(value), &mut error) else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style terrain is invalid");
             return;
         };
 
@@ -280,7 +280,7 @@ impl Parser {
         let mut error = Error::default();
         let Some(converted) = convert_projection(&Convertible::from(value), self.registry.functions(), &mut error)
         else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style projection is invalid");
             return;
         };
 
@@ -290,7 +290,9 @@ impl Parser {
     fn parse_member(&mut self, name: &str, value: &Json<'_>) {
         match self.registry.member_value(Place::Root, name, &Convertible::from(value)) {
             Ok(value) => self.members.set(name, value),
-            Err(error) => tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message),
+            Err(error) => {
+                tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style member is invalid");
+            }
         }
     }
 
@@ -302,7 +304,7 @@ impl Parser {
 
         for (property_name, definition) in members(object) {
             let Some(member_object) = definition.as_object() else {
-                tracing::warn!(target: log_target::PARSE_STYLE, "state property \"{property_name}\" must be an object");
+                tracing::warn!(target: log_target::PARSE_STYLE, property = property_name, "state property must be an object");
                 continue;
             };
             let Some(default) = member(member_object, "default") else {
@@ -324,7 +326,7 @@ impl Parser {
         for (id, property) in members(object) {
             let mut error = Error::default();
             let Some(source) = convert_source(&Convertible::from(property), &mut error, id, &self.registry) else {
-                tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+                tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style source is invalid");
                 continue;
             };
 
@@ -346,7 +348,7 @@ impl Parser {
 
                 let mut error = Error::default();
                 let Some(sprite) = convert::<Sprite>(&Convertible::from(sprite_value), &mut error) else {
-                    tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+                    tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style sprite is invalid");
                     continue;
                 };
 
@@ -391,7 +393,7 @@ impl Parser {
 
             let layer_id = id.to_owned();
             if layers_map.contains_key(&layer_id) {
-                tracing::warn!(target: log_target::PARSE_STYLE, "duplicate layer id {layer_id}");
+                tracing::warn!(target: log_target::PARSE_STYLE, layer_id = %layer_id, "duplicate layer id");
                 continue;
             }
 
@@ -447,19 +449,19 @@ fn parse_layer(
 
     // Make sure we have not previously attempted to parse this layer.
     if stack.iter().any(|s| s == id) {
-        tracing::warn!(target: log_target::PARSE_STYLE, "layer reference of '{id}' is circular");
+        tracing::warn!(target: log_target::PARSE_STYLE, layer_id = id, "layer reference is circular");
         return;
     }
 
     if let Some(ref_val) = value.as_object().and_then(|object| member(object, "ref")) {
         // This layer is referencing another layer. Recursively parse that layer.
         let Some(ref_) = ref_val.as_str() else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "layer ref of '{id}' must be a string");
+            tracing::warn!(target: log_target::PARSE_STYLE, layer_id = id, "layer ref must be a string");
             return;
         };
 
         if !layers_map.contains_key(ref_) {
-            tracing::warn!(target: log_target::PARSE_STYLE, "layer '{id}' references unknown layer {ref_}");
+            tracing::warn!(target: log_target::PARSE_STYLE, layer_id = id, ref_layer_id = ref_, "layer references an unknown layer");
             return;
         }
 
@@ -474,7 +476,7 @@ fn parse_layer(
 
         let mut layer = reference.clone_ref(id);
         if let Some(error) = set_paint_properties(&mut layer, &Convertible::from(value), InvalidProperty::Skip) {
-            tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer paint properties are invalid");
         }
         if let Some(entry) = layers_map.get_mut(id) {
             entry.layer = Some(layer);
@@ -484,7 +486,7 @@ fn parse_layer(
         let Some(converted) =
             convert_layer_with(registry, &Convertible::from(value), &mut error, InvalidProperty::Skip)
         else {
-            tracing::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+            tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Style layer is invalid");
             return;
         };
         if let Some(entry) = layers_map.get_mut(id) {
@@ -583,13 +585,13 @@ fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
                 let mut warnings = Vec::new();
                 let font_face = parse_font_file(face_name, font_file, &mut warnings);
                 for warning in warnings {
-                    tracing::warn!(target: log_target::PARSE_STYLE, "{warning}");
+                    tracing::warn!(target: log_target::PARSE_STYLE, warning = %warning, "Font-face definition is invalid");
                 }
 
                 if !font_face.name.is_empty() && !font_face.url.is_empty() && !font_face.ranges.is_empty() {
                     font_faces.push(font_face);
                 } else {
-                    tracing::warn!(target: log_target::PARSE_STYLE, "Invalid font-face definition for: {face_name}");
+                    tracing::warn!(target: log_target::PARSE_STYLE, font_face = face_name, "Invalid font-face definition");
                 }
             }
         } else if let Some(url) = face_value.as_str() {

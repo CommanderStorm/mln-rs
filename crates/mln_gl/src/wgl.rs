@@ -380,14 +380,14 @@ impl PlatformContext for GroupContext {
     fn make_current(&mut self) {
         self.previous = current().filter(|(_, context)| *context != self.context);
         if let Err(e) = make_current(self.dc, self.context) {
-            tracing::error!(target: log_target::GRAPHICS_BACKEND, "Switching OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Switching OpenGL context failed");
         }
     }
 
     fn done_current(&mut self) {
         let (dc, context) = self.previous.take().unwrap_or((std::ptr::null_mut(), std::ptr::null_mut()));
         if let Err(e) = make_current(dc, context) {
-            tracing::error!(target: log_target::GRAPHICS_BACKEND, "Removing OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Removing OpenGL context failed");
         }
     }
 }

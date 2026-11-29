@@ -259,7 +259,7 @@ impl TerrainDraws {
             .map(|program| context.shader_key(program, Uniforms::default(), variant));
         if let Err(error) = shaders.iter().try_for_each(|shader| context.shader(gpu, shader).map(|_| ())) {
             self.failed = true;
-            tracing::warn!(target: log_target::RENDER, "Terrain draws nothing on this backend: {error}");
+            tracing::warn!(target: log_target::RENDER, error = %error, "Terrain draws nothing on this backend");
             return None;
         }
         Some(self.shaders.insert((variant, shaders)).1.clone())

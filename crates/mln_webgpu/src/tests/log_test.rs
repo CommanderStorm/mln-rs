@@ -8,8 +8,9 @@ use tracing_subscriber::{Layer, registry};
 
 use crate::device::backend_type_to_string;
 
-/// A record that the test subscriber caught: its level, target and message.
-type Caught = (tracing::Level, String, String);
+/// A record that the test subscriber caught: its level, target, message and
+/// other fields as `name=value` pairs, in the order the call site lists them.
+type Caught = (tracing::Level, String, String, Vec<String>);
 
 /// Collects the events of one crate.
 struct Catcher {
@@ -23,19 +24,28 @@ impl<S: tracing::Subscriber> Layer<S> for Catcher {
         if metadata.target().split("::").next() != Some(self.krate) {
             return;
         }
-        let mut message = Message(String::new());
-        event.record(&mut message);
-        self.records.lock().push((*metadata.level(), metadata.target().to_owned(), message.0));
+        let mut fields = Fields { message: String::new(), others: Vec::new() };
+        event.record(&mut fields);
+        self.records.lock().push((*metadata.level(), metadata.target().to_owned(), fields.message, fields.others));
     }
 }
 
-/// An event's `message` field.
-struct Message(String);
+/// An event's `message` and its other fields.
+struct Fields {
+    message: String,
+    others: Vec<String>,
+}
 
-impl Visit for Message {
+impl Visit for Fields {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.record_debug(field, &format_args!("{value}"));
+    }
+
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
-            self.0 = format!("{value:?}");
+            self.message = format!("{value:?}");
+        } else {
+            self.others.push(format!("{}={value:?}", field.name()));
         }
     }
 }
@@ -59,7 +69,14 @@ fn a_device_logs_its_adapter() {
     };
 
     let info = device.adapter_info();
-    let message =
-        format!("graphics device uses WebGPU adapter {} on {}", info.name, backend_type_to_string(info.backend));
-    assert_eq!(records, [(tracing::Level::INFO, "mln_webgpu::render".to_owned(), message)]);
+    let fields = vec![format!("adapter={}", info.name), format!("backend={}", backend_type_to_string(info.backend))];
+    assert_eq!(
+        records,
+        [(
+            tracing::Level::INFO,
+            "mln_webgpu::render".to_owned(),
+            "Graphics device uses a WebGPU adapter".to_owned(),
+            fields
+        )]
+    );
 }

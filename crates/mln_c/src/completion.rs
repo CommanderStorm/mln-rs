@@ -255,7 +255,7 @@ pub(crate) fn complete_or_log<V: CompletionValue>(
 pub(crate) fn log_discarded(error: &Error) {
     let status = error.status();
     if status != MLN_STATUS_CANCELLED {
-        tracing::warn!(target: log_target::GENERAL, "discarded command failed (status {status}): {}", error.message());
+        tracing::warn!(target: log_target::GENERAL, status, error = error.message(), "discarded command failed");
     }
 }
 
@@ -423,7 +423,7 @@ pub(crate) mod tests {
             forward(mln_runtime::Completion::ready(Err(cancelled)), None, finish);
         });
         assert_eq!(
-            [format!("discarded command failed (status {MLN_STATUS_INVALID_STATE}): map has no open command group")],
+            [format!("discarded command failed status={MLN_STATUS_INVALID_STATE} error=map has no open command group")],
             warnings.as_slice()
         );
     }

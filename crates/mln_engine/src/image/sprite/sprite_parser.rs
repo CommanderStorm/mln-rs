@@ -51,17 +51,17 @@ pub(crate) fn create_style_image(
         || i64::from(src_x) + i64::from(width) > i64::from(image.size.width)
         || i64::from(src_y) + i64::from(height) > i64::from(image.size.height)
     {
-        let message = format!(
-            "Can't create image with invalid metrics: {}x{}@{},{} in {}x{}@{}x sprite",
+        tracing::error!(
+            target: log_target::SPRITE,
             width,
             height,
-            src_x,
-            src_y,
-            image.size.width,
-            image.size.height,
-            to_string_double(ratio)
+            x = src_x,
+            y = src_y,
+            image_width = image.size.width,
+            image_height = image.size.height,
+            ratio = %to_string_double(ratio),
+            "Can't create an image with invalid metrics"
         );
-        tracing::error!(target: log_target::SPRITE, "{message}");
         return None;
     }
 
@@ -85,14 +85,14 @@ pub(crate) fn create_style_image(
     ) {
         Ok(image) => Some(image),
         Err(ex) => {
-            tracing::error!(target: log_target::SPRITE, "Can't create image with invalid metadata: {ex}");
+            tracing::error!(target: log_target::SPRITE, error = %ex, "Can't create an image with invalid metadata");
             None
         }
     }
 }
 
 fn warn(name: &str, message: std::fmt::Arguments<'_>) {
-    tracing::warn!(target: log_target::SPRITE, "Invalid sprite image '{name}': {message}");
+    tracing::warn!(target: log_target::SPRITE, name, error = %message, "Invalid sprite image");
 }
 
 /// The member `property` of the sprite entry `name`, as `read` takes it. A

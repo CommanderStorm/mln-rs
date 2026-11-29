@@ -342,8 +342,10 @@ fn warn_of_other_vector_format(resource: &Resource, content_type: &str) {
     if vector_tile_format(content_type).is_some_and(|sent| sent != expected) {
         tracing::warn!(
             target: log_target::HTTP_REQUEST,
-            "{}: the tileset's tiles are {name}, but the response is {content_type}",
-            resource.url
+            url = %resource.url,
+            expected = name,
+            actual = content_type,
+            "The response's content type isn't the tileset's tile format"
         );
     }
 }
@@ -609,7 +611,9 @@ mod tests {
             assert!(res.data.is_some() && res.error.is_none());
         });
         assert_eq!(
-            vec!["https://example.com/0/0/0: the tileset's tiles are MLT, but the response is application/x-protobuf"],
+            vec![
+                "The response's content type isn't the tileset's tile format url=https://example.com/0/0/0 expected=MLT actual=application/x-protobuf"
+            ],
             messages
         );
     }

@@ -170,7 +170,7 @@ impl FontFaceEngine for ShaperModuleEngine {
         match opened {
             Ok(face) => face.map(|face| -> Box<dyn FontFaceShaper> { Box::new(ShaperFace { face, type_ }) }),
             Err(error) => {
-                tracing::error!(target: log_target::GLYPH, "opening a font face failed: {}", message(&error));
+                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Opening a font face failed");
                 None
             }
         }
@@ -193,7 +193,7 @@ impl FontFaceShaper for ShaperFace {
                 }
             }
             Err(error) => {
-                tracing::error!(target: log_target::GLYPH, "shaping with a font face failed: {}", message(&error));
+                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Shaping with a font face failed");
             }
         }
     }
@@ -202,7 +202,7 @@ impl FontFaceShaper for ShaperFace {
         match self.face.glyph_of(c) {
             Ok(code) => Some(GlyphID::with_type(code?, self.type_)),
             Err(error) => {
-                tracing::error!(target: log_target::GLYPH, "finding a font face's glyph failed: {}", message(&error));
+                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Finding a font face's glyph failed");
                 None
             }
         }
@@ -213,7 +213,7 @@ impl FontFaceShaper for ShaperFace {
         let parts = match self.face.rasterize(glyph.code) {
             Ok(parts) => parts,
             Err(error) => {
-                tracing::error!(target: log_target::GLYPH, "rasterizing a font face's glyph failed: {}", message(&error));
+                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Rasterizing a font face's glyph failed");
                 return empty;
             }
         };

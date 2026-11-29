@@ -172,7 +172,7 @@ LOG_STATE_CASE(a_failed_discarded_command_logs_one_warning) {
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_WARNING, probe.severity);
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, probe.event);
   char status[32];
-  snprintf(status, sizeof(status), "status %d", MLN_STATUS_INVALID_STATE);
+  snprintf(status, sizeof(status), "status=%d", MLN_STATUS_INVALID_STATE);
   TEST_ASSERT_NOT_NULL(strstr(probe.message, status));
   TEST_ASSERT_NOT_NULL(strstr(probe.message, "map has no open command group"));
   mln_test_destroy_map(map);

@@ -151,7 +151,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     if network != Network::Online {
         log_failure(network.apply(&runtime));
         if benchmark.is_none() {
-            tracing::warn!("Network: {}", network.label());
+            tracing::warn!(network = network.label(), "Network throttling is on");
         }
     }
     if settings.cache_disabled {
@@ -219,7 +219,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
             Some(DisplayRefreshes { pacer, waiter, inbox: Arc::clone(&inbox) })
         }
         Some(Err(e)) => {
-            tracing::info!("Pacing frames on a timer: {}", e.message);
+            tracing::info!(error = %e.message, "Pacing frames on a timer");
             None
         }
         None => None,
@@ -299,15 +299,15 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         Ok(query) => {
             let camera = query.camera;
             tracing::info!(
-                "Exit location: --lat={:.6} --lon={:.6} --zoom={:.6} --bearing={:.6} --pitch={:.6}",
-                camera.center.latitude(),
-                camera.center.longitude(),
-                camera.zoom,
-                camera.bearing,
-                camera.pitch
+                lat = %format_args!("{:.6}", camera.center.latitude()),
+                lon = %format_args!("{:.6}", camera.center.longitude()),
+                zoom = %format_args!("{:.6}", camera.zoom),
+                bearing = %format_args!("{:.6}", camera.bearing),
+                pitch = %format_args!("{:.6}", camera.pitch),
+                "Exit location, as command-line options"
             );
         }
-        Err(e) => tracing::warn!("{}", e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Querying the camera failed"),
     }
     // The session lets go of the window's surface while the window is still
     // open; the map and the runtime go after it.
@@ -338,10 +338,10 @@ fn log_failure<T: Send + 'static>(sent: Result<Completion<T>, Error>) {
     match sent {
         Ok(completion) => completion.on_complete(|result| {
             if let Err(e) = result {
-                tracing::warn!("{}", e.message);
+                tracing::warn!(error = %e.message, "A map command failed");
             }
         }),
-        Err(e) => tracing::warn!("{}", e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Sending a map command failed"),
     }
 }
 
@@ -350,10 +350,10 @@ fn log_edit_failure(sent: Result<Completion<Result<(), Error>>, Error>) {
     match sent {
         Ok(completion) => completion.on_complete(|result| {
             if let Err(e) = result.and_then(|edited| edited) {
-                tracing::warn!("{}", e.message);
+                tracing::warn!(error = %e.message, "A style edit failed");
             }
         }),
-        Err(e) => tracing::warn!("{}", e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Sending a style edit failed"),
     }
 }
 
@@ -474,10 +474,10 @@ impl View {
             Ok(loaded) => loaded.on_complete(|result| match result {
                 // Another style's load replaced it.
                 Err(e) if e.kind == ErrorKind::Cancelled => {}
-                Err(e) => tracing::error!("Failed to load the style: {}", e.message),
+                Err(e) => tracing::error!(error = %e.message, "Failed to load the style"),
                 Ok(_) => {}
             }),
-            Err(e) => tracing::error!("{}", e.message),
+            Err(e) => tracing::error!(error = %e.message, "Sending the style to the map failed"),
         }
         let name = if !style.name.is_empty() {
             style.name.clone()
@@ -520,7 +520,7 @@ impl View {
                     inbox.send(Message::Style { info, loaded });
                 }
             }),
-            Err(e) => tracing::warn!("{}", e.message),
+            Err(e) => tracing::warn!(error = %e.message, "Reading the style failed"),
         }
     }
 
@@ -561,7 +561,7 @@ impl View {
         let results = match results {
             Ok(results) => results,
             Err(e) => {
-                tracing::error!("The render session ended: {e}");
+                tracing::error!(error = %e, "The render session ended");
                 self.quit = true;
                 return;
             }
@@ -591,7 +591,7 @@ impl View {
                 FrameDisposition::Failed => {
                     let failure = window.session().snapshot().ok().and_then(|snapshot| snapshot.failure);
                     let failure = failure.map_or_else(|| "unknown".to_owned(), |e| e.message);
-                    tracing::error!("The render session failed: {failure}");
+                    tracing::error!(error = %failure, "The render session failed");
                     self.quit = true;
                 }
                 FrameDisposition::NoUpdate | FrameDisposition::Superseded => {}
@@ -673,7 +673,7 @@ impl View {
                 self.dirty = false;
             }
             Err(e) => {
-                tracing::error!("Failed to request a frame: {e}");
+                tracing::error!(error = %e, "Failed to request a frame");
                 self.quit = true;
             }
         }
@@ -932,11 +932,11 @@ impl View {
         // back.
         self.close_window();
         let attached = self.reattach(kind, None).or_else(|e| {
-            tracing::error!("Can't switch to {}: {e}", kind.name());
+            tracing::error!(kind = kind.name(), error = %e, "Can't switch the render backend");
             self.reattach(old, None)
         });
         if let Err(e) = attached {
-            tracing::error!("{}", e.message);
+            tracing::error!(error = %e.message, "Attaching a render session failed");
             self.quit = true;
         }
     }
@@ -977,12 +977,12 @@ impl View {
             Ok(reset) => reset.on_complete(move |result| {
                 match result {
                     Ok(()) => tracing::info!("Reset the cache"),
-                    Err(e) => tracing::error!("Failed to reset cache: {e}"),
+                    Err(e) => tracing::error!(error = %e, "Failed to reset the cache"),
                 }
                 inbox.send(Message::CacheReset);
             }),
             Err(e) => {
-                tracing::warn!("There is no cache database to reset: {e}");
+                tracing::warn!(error = %e, "There is no cache database to reset");
                 self.clear_renderer();
             }
         }
@@ -1008,7 +1008,11 @@ impl View {
             let fps = f64::from(self.frames) / elapsed;
             self.frame_time /= self.frames as f32;
             self.frame_report = format!("Frame time: {:.2} ms ({fps:.0} fps)", self.frame_time);
-            tracing::info!("{}", self.frame_report);
+            tracing::info!(
+                frame_time_ms = %format_args!("{:.2}", self.frame_time),
+                fps = %format_args!("{fps:.0}"),
+                "Frame time"
+            );
             self.frames = 0;
             self.frame_time = 0.0;
             self.last_reported = Instant::now();
@@ -1030,8 +1034,7 @@ impl View {
         } else {
             "(unnamed)".to_owned()
         };
-        let plural = |n, word| if n == 1 { format!("{n} {word}") } else { format!("{n} {word}s") };
-        tracing::info!("Loaded style {label} ({}, {})", plural(info.layers, "layer"), plural(info.sources, "source"));
+        tracing::info!(style = label, layers = info.layers, sources = info.sources, "Loaded style");
     }
 
     /// The checks after each frame: the gesture test, the readback and the
@@ -1068,20 +1071,20 @@ impl View {
                 let png = mln_engine::image::encode_png(&image);
                 match std::fs::write(&path, png) {
                     Ok(()) => tracing::info!(
-                        "Read back the map ({}x{}) to {}",
-                        image.size.width,
-                        image.size.height,
-                        path.display()
+                        width = image.size.width,
+                        height = image.size.height,
+                        path = %path.display(),
+                        "Read back the map"
                     ),
-                    Err(e) => tracing::error!("Failed to write {}: {e}", path.display()),
+                    Err(e) => tracing::error!(path = %path.display(), error = %e, "Failed to write the readback"),
                 }
             }
-            Err(e) => tracing::error!("Failed to read the map back: {e}"),
+            Err(e) => tracing::error!(error = %e, "Failed to read the map back"),
         }
         if !self.quit
             && let Err(e) = self.reattach(self.kind, Some(device))
         {
-            tracing::error!("{}", e.message);
+            tracing::error!(error = %e.message, "Attaching a render session failed");
             self.quit = true;
         }
     }
@@ -1209,17 +1212,19 @@ impl View {
         let camera = match self.map.camera().and_then(Completion::wait) {
             Ok(query) => query.camera,
             Err(e) => {
-                tracing::warn!("{}", e.message);
+                tracing::warn!(error = %e.message, "Querying the camera failed");
                 return;
             }
         };
         tracing::info!(
-            "Gesture test step {step} ({name}): center {:.5},{:.5} zoom {:.3} bearing {:.1} pitch {:.1}",
-            camera.center.latitude(),
-            camera.center.longitude(),
-            camera.zoom,
-            camera.bearing,
-            camera.pitch
+            step,
+            name,
+            lat = %format_args!("{:.5}", camera.center.latitude()),
+            lon = %format_args!("{:.5}", camera.center.longitude()),
+            zoom = %format_args!("{:.3}", camera.zoom),
+            bearing = %format_args!("{:.1}", camera.bearing),
+            pitch = %format_args!("{:.1}", camera.pitch),
+            "Gesture test step"
         );
     }
 }

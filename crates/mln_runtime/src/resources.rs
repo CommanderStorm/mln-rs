@@ -431,7 +431,8 @@ pub(crate) fn sanitize_headers(headers: HttpHeaders) -> HttpHeaders {
         if is_managed_http_header(&name) {
             tracing::warn!(
                 target: crate::log_target::HTTP_REQUEST,
-                "a header transform can't set the managed header {name}"
+                name = %name,
+                "A header transform can't set a managed header"
             );
             continue;
         }

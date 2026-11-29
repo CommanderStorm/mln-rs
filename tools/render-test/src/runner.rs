@@ -315,7 +315,7 @@ impl<'a> TestContext<'a> {
 
     /// Errors the test with `message`: logs it and records it.
     pub(crate) fn fail(&mut self, message: String) -> bool {
-        tracing::warn!("{}: {message}", self.metadata.id);
+        tracing::warn!(id = %self.metadata.id, error = %message, "Test failed");
         self.metadata.error_message = message;
         self.metadata.render_errored += 1;
         false
@@ -400,7 +400,7 @@ impl TestRunner {
         let path = self.test_output_path(metadata, file);
         let result = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, data));
         if let Err(e) = result {
-            tracing::error!("Failed to write file {}: {e}", path.display());
+            tracing::error!(path = %path.display(), error = %e, "Failed to write file");
         }
     }
 
@@ -540,12 +540,13 @@ impl TestRunner {
                     ) as f64
                 } else {
                     tracing::warn!(
-                        "{}: expected image {entry} is {}x{}, the actual image {}x{}",
-                        metadata.id,
-                        expected_image.size.width,
-                        expected_image.size.height,
-                        actual_image.size.width,
-                        actual_image.size.height
+                        id = %metadata.id,
+                        entry = %entry,
+                        expected_width = expected_image.size.width,
+                        expected_height = expected_image.size.height,
+                        actual_width = actual_image.size.width,
+                        actual_height = actual_image.size.height,
+                        "Expected and actual image sizes differ"
                     );
                     expected_image.size.area() as f64
                 };

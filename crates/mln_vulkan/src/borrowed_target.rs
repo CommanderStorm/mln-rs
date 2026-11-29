@@ -322,7 +322,7 @@ impl VulkanRing {
         let fd = match unsafe { loader.get_semaphore_fd(&info) } {
             Ok(fd) => fd,
             Err(error) => {
-                tracing::error!(target: log_target::RENDER, "Exporting a frame's sync file failed: {error}");
+                tracing::error!(target: log_target::RENDER, error = %error, "Exporting a frame's sync file failed");
                 return None;
             }
         };

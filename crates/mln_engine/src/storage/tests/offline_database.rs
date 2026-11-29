@@ -213,8 +213,19 @@ fn invalid() {
     // changes between SQLite versions.
     assert_eq!(
         1,
-        log.count(&error(ffi::SQLITE_NOTADB, "Can't open database: file is encrypted or is not a database"), true)
-            + log.count(&error(ffi::SQLITE_NOTADB, "Can't open database: file is not a database"), true)
+        log.count(
+            &error(
+                ffi::SQLITE_NOTADB,
+                "Offline database operation failed action=open database error=file is encrypted or is not a database"
+            ),
+            true
+        ) + log.count(
+            &error(
+                ffi::SQLITE_NOTADB,
+                "Offline database operation failed action=open database error=file is not a database"
+            ),
+            true
+        )
     );
     assert_eq!(1, log.count(&removing(), false));
 
@@ -1435,7 +1446,13 @@ fn corrupt_database_on_open() {
     let mut db = OfflineDatabase::new(&filename);
     assert_eq!(
         1,
-        log.count(&error(ffi::SQLITE_CORRUPT, "Can't open database: database disk image is malformed"), true)
+        log.count(
+            &error(
+                ffi::SQLITE_CORRUPT,
+                "Offline database operation failed action=open database error=database disk image is malformed"
+            ),
+            true
+        )
     );
     assert_eq!(1, log.count(&removing(), false));
     check_log_empty(&log);
@@ -1473,7 +1490,13 @@ fn corrupt_database_on_query() {
     assert!(db.get(&fixture::tile()).is_none());
     assert_eq!(
         1,
-        log.count(&error(ffi::SQLITE_CORRUPT, "Can't read resource: database disk image is malformed"), true)
+        log.count(
+            &error(
+                ffi::SQLITE_CORRUPT,
+                "Offline database operation failed action=read resource error=database disk image is malformed"
+            ),
+            true
+        )
     );
     assert_eq!(1, log.count(&removing(), false));
     check_log_empty(&log);
@@ -1666,7 +1689,13 @@ fn merge_database_with_invalid_path() {
     let result = db.merge_database(&filename_sideload);
     assert!(result.is_err());
 
-    assert_eq!(1, log.count(&message(Level::ERROR, -1, "Merge database has incorrect user_version"), false));
+    assert_eq!(
+        1,
+        log.count(
+            &message(Level::ERROR, -1, "Merging the database failed error=Merge database has incorrect user_version"),
+            false
+        )
+    );
     check_log_empty(&log);
 }
 
@@ -1689,7 +1718,9 @@ fn merge_database_with_invalid_db() {
         log.count(
             &error(
                 ffi::SQLITE_CORRUPT,
-                &format!("Can't attach database ({filename_sideload}) for merge: database disk image is malformed")
+                &format!(
+                    "Can't attach the database to merge path={filename_sideload} error=database disk image is malformed"
+                )
             ),
             false
         )
@@ -1787,7 +1818,7 @@ fn update_database_read_only_mode() {
     assert_eq!(
         1,
         log.count(
-            &message(Level::ERROR, -1, "Can't clear ambient cache: Cannot modify database in read-only mode"),
+            &message(Level::ERROR, -1, "Offline database operation failed action=clear ambient cache error=Cannot modify database in read-only mode"),
             false
         )
     );
@@ -1876,7 +1907,15 @@ fn batched_read_touches_rollback_and_retry() {
     assert!(db.get(&fixture::resource()).is_some());
     assert!(db.get(&fixture::tile()).is_some());
     assert!(!db.flush_accessed());
-    assert_eq!(1, log.count(&constraint_warning("Can't flush accessed timestamps: injected flush failure"), false));
+    assert_eq!(
+        1,
+        log.count(
+            &constraint_warning(
+                "Offline database operation failed action=flush accessed timestamps error=injected flush failure"
+            ),
+            false
+        )
+    );
     assert_eq!(2, db.pending_accessed_count());
     // The resource update ran first, but the whole transaction rolled back.
     assert_eq!(100, cached_accessed(&filename, "resources"));
@@ -1967,7 +2006,12 @@ fn batched_read_touches_bound_persistent_failures() {
     assert_eq!(4096, db.pending_accessed_count());
     assert_eq!(
         1,
-        log.count(&constraint_warning("Can't flush accessed timestamps: injected persistent failure"), false)
+        log.count(
+            &constraint_warning(
+                "Offline database operation failed action=flush accessed timestamps error=injected persistent failure"
+            ),
+            false
+        )
     );
     cache_sql(&filename, "DROP TRIGGER fail_touch");
     assert!(db.flush_accessed());
@@ -2000,7 +2044,15 @@ fn batched_read_touches_participate_in_eviction_transaction() {
          BEGIN SELECT RAISE(ABORT,'injected insertion failure'); END",
     );
     assert!(!db.put(&incoming, &response).0);
-    assert_eq!(1, log.count(&constraint_warning("Can't write resource: injected insertion failure"), false));
+    assert_eq!(
+        1,
+        log.count(
+            &constraint_warning(
+                "Offline database operation failed action=write resource error=injected insertion failure"
+            ),
+            false
+        )
+    );
     assert_eq!(1, db.pending_accessed_count());
     assert_eq!(1, cached_accessed(&filename, "resources"));
     cache_sql(&filename, "DROP TRIGGER fail_insert");
@@ -2030,7 +2082,12 @@ fn batched_read_touch_failure_does_not_prevent_cache_resize() {
     assert!(db.set_maximum_ambient_cache_size(0).is_ok());
     assert_eq!(
         1,
-        log.count(&constraint_warning("Can't flush accessed timestamps: injected resize touch failure"), false)
+        log.count(
+            &constraint_warning(
+                "Offline database operation failed action=flush accessed timestamps error=injected resize touch failure"
+            ),
+            false
+        )
     );
     assert!(db.get(&fixture::resource()).is_none());
     assert_eq!(1, db.pending_accessed_count());
@@ -2060,7 +2117,12 @@ fn batched_read_touch_failure_does_not_prevent_region_deletion() {
     assert!(db.delete_region(&region).is_ok());
     assert_eq!(
         1,
-        log.count(&constraint_warning("Can't flush accessed timestamps: injected delete touch failure"), false)
+        log.count(
+            &constraint_warning(
+                "Offline database operation failed action=flush accessed timestamps error=injected delete touch failure"
+            ),
+            false
+        )
     );
     assert_eq!(db.list_regions().unwrap(), Vec::new());
     assert!(db.get(&fixture::tile()).is_none());

@@ -72,7 +72,7 @@ fn an_unregistered_projection_draws_mercator_with_a_warning() {
         log.count(
             tracing::Level::WARN,
             "mln_engine::general",
-            "The style's projection \"test:unknown\" isn't registered: the map draws in Mercator"
+            "The style's projection isn't registered: the map draws in Mercator name=test:unknown"
         )
     );
 }

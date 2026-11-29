@@ -5,7 +5,7 @@
 // does. A test binary of its own, since a context of any other test would
 // have logged the GPU first.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use mln_gfx::RendererBackend as _;
@@ -16,7 +16,7 @@ use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::{Layer, registry};
 
-/// A record that the test subscriber caught: its level, target and message.
+/// A record that the test subscriber caught: its level, target and rendered line.
 type Caught = (tracing::Level, String, String);
 
 /// Collects the events of one crate.
@@ -31,19 +31,30 @@ impl<S: tracing::Subscriber> Layer<S> for Catcher {
         if metadata.target().split("::").next() != Some(self.krate) {
             return;
         }
-        let mut message = Message(String::new());
-        event.record(&mut message);
-        self.records.lock().push((*metadata.level(), metadata.target().to_owned(), message.0));
+        let mut line = Line::default();
+        event.record(&mut line);
+        self.records.lock().push((*metadata.level(), metadata.target().to_owned(), line.message + &line.fields));
     }
 }
 
-/// An event's `message` field.
-struct Message(String);
+/// An event's message, followed by its other fields as ` name=value`, as the
+/// C API's log callback renders them.
+#[derive(Default)]
+struct Line {
+    message: String,
+    fields: String,
+}
 
-impl Visit for Message {
+impl Visit for Line {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.record_debug(field, &format_args!("{value}"));
+    }
+
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
-            self.0 = format!("{value:?}");
+            self.message = format!("{value:?}");
+        } else {
+            let _ = write!(self.fields, " {}={value:?}", field.name());
         }
     }
 }
@@ -61,8 +72,8 @@ fn capture<T>(krate: &'static str, f: impl FnOnce() -> T) -> (T, Vec<Caught>) {
 
 /// What a library device logs, by the platform it is on.
 const PLATFORMS: [&str; 3] = [
-    "graphics device uses the EGL surfaceless platform",
-    "graphics device uses the EGL default platform",
+    "graphics device uses an EGL platform platform=surfaceless",
+    "graphics device uses an EGL platform platform=default",
     "graphics device uses WGL",
 ];
 
@@ -108,6 +119,6 @@ fn each_device_logs_its_platform_and_the_first_context_its_gpu() {
     let platform = records.first().map(|record| record.2.clone()).unwrap_or_default();
     assert!(PLATFORMS.contains(&platform.as_str()), "{records:?}");
     let mut expected = vec![(tracing::Level::INFO, "mln_gl::render".to_owned(), platform); devices];
-    expected.push((tracing::Level::INFO, "mln_gl::general".to_owned(), format!("GPU Identifier: {renderer}")));
+    expected.push((tracing::Level::INFO, "mln_gl::general".to_owned(), format!("GPU identified renderer={renderer}")));
     assert_eq!(records, expected);
 }

@@ -305,6 +305,6 @@ impl Jobs {
             use std::fmt::Write as _;
             let _ = write!(line, ", {} B sent and {} B received per job", sent / submitted, got / received.max(1));
         }
-        tracing::info!(target: log_target::TIMING, "{line}");
+        tracing::info!(target: log_target::TIMING, summary = line, "Tile job timing");
     }
 }

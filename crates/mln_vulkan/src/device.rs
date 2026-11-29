@@ -159,13 +159,13 @@ unsafe extern "system" fn debug_utils_callback(
         std::process::abort();
     }
     if is_error {
-        tracing::error!(target: log_target::RENDER, "{message}");
+        tracing::error!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
     } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::WARNING) {
-        tracing::warn!(target: log_target::RENDER, "{message}");
+        tracing::warn!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
     } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::INFO) {
-        tracing::info!(target: log_target::RENDER, "{message}");
+        tracing::info!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
     } else {
-        tracing::debug!(target: log_target::RENDER, "{message}");
+        tracing::debug!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
     }
     vk::FALSE
 }
@@ -608,7 +608,7 @@ impl Device {
             (device.get_device_queue(queue_family_index, 0), instance.get_physical_device_properties(physical_device))
         };
         let name = properties.device_name_as_c_str().map(CStr::to_string_lossy).unwrap_or_default();
-        tracing::info!(target: log_target::RENDER, "graphics device uses Vulkan physical device {name}");
+        tracing::info!(target: log_target::RENDER, device = %name, "graphics device uses a Vulkan physical device");
         let get_instance_proc_addr = entry.static_fn().get_instance_proc_addr;
         let get_device_proc_addr = instance.fp_v1_0().get_device_proc_addr;
         Ok(Device {
@@ -1104,7 +1104,7 @@ impl Device {
             })
         };
         if !waited {
-            tracing::error!(target: log_target::RENDER, "Vulkan device lost during {what}");
+            tracing::error!(target: log_target::RENDER, action = what, "Vulkan device lost");
         }
     }
 

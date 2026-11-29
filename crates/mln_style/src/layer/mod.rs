@@ -240,8 +240,8 @@ impl Layer {
                 if self.info().source == SourceKind::None {
                     tracing::warn!(
                         target: log_target::GENERAL,
-                        "'source-layer' property cannot be set on the layer {}",
-                        self.style.base().id
+                        layer_id = %self.style.base().id,
+                        "'source-layer' property cannot be set on the layer"
                     );
                     return None;
                 }
@@ -254,8 +254,8 @@ impl Layer {
             if self.info().source == SourceKind::None {
                 tracing::warn!(
                     target: log_target::GENERAL,
-                    "'source' property cannot be set on the layer {}",
-                    self.style.base().id
+                    layer_id = %self.style.base().id,
+                    "'source' property cannot be set on the layer"
                 );
                 return None;
             }

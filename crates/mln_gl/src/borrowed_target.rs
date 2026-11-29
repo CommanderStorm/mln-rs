@@ -318,7 +318,7 @@ impl FrameTarget for BorrowedTarget {
         self.begun = None;
         let image = self
             .slot_image(gpu, slot)
-            .inspect_err(|error| tracing::error!(target: log_target::GRAPHICS_BACKEND, "{}", error.message))
+            .inspect_err(|error| tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %error.message, "Beginning a borrowed frame failed"))
             .ok()?;
         self.begun = Some(slot);
         Some(image)
@@ -338,7 +338,7 @@ impl FrameTarget for BorrowedTarget {
             GpuSync { kind: SyncKind::OpenGlFence, handle: fence.0 as usize as u64, value: 0 }
         } else {
             if let Err(error) = gpu.flush(true) {
-                tracing::error!(target: log_target::GRAPHICS_BACKEND, "Finishing a borrowed frame failed: {error}");
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %error, "Finishing a borrowed frame failed");
             }
             GpuSync::of(SyncKind::CpuComplete)
         };

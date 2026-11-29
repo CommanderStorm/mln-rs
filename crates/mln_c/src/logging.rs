@@ -12,7 +12,9 @@
 //! `<crate>::<event>`: `mln_style::parse_style` is
 //! `MLN_LOG_EVENT_PARSE_STYLE` (see [`EVENTS`]). Other targets are general,
 //! but wgpu's and naga's, which are about the graphics API. An event's `code`
-//! field, such as an SQLite result code, is its code.
+//! field, such as an SQLite result code, is its code. The message the host
+//! receives is the event's message followed by each other field as
+//! ` name=value`.
 
 use core::cell::Cell;
 use core::fmt;
@@ -231,10 +233,11 @@ impl Subscriber for Bridge {
         let mut fields = EventFields::default();
         event.record(&mut fields);
         let level = *metadata.level();
-        if severity(level).is_some_and(|severity| forward(severity, kind, fields.code, &fields.message)) {
+        let (code, message) = fields.text();
+        if severity(level).is_some_and(|severity| forward(severity, kind, code, &message)) {
             return;
         }
-        platform_record(level, name, fields.code, &fields.message);
+        platform_record(level, name, code, &message);
     }
 
     fn new_span(&self, _: &Attributes<'_>) -> Id {
@@ -250,15 +253,39 @@ impl Subscriber for Bridge {
     fn exit(&self, _: &Id) {}
 }
 
-/// An event's message and `code` field.
+/// An event's message, which is the event's message and then each other field
+/// as ` name=value`, and its `code` field.
+///
+/// The fields `tracing-log` adds to a `log` record's event, which are named
+/// `log.`, are the record's metadata, and are left out.
 struct EventFields {
     message: String,
     code: i64,
+    /// The ` name=value` text of the fields other than the message and the
+    /// code, in the order the event lists them.
+    fields: String,
 }
 
 impl Default for EventFields {
     fn default() -> Self {
-        EventFields { message: String::new(), code: -1 }
+        EventFields { message: String::new(), code: -1, fields: String::new() }
+    }
+}
+
+impl EventFields {
+    /// The text that goes to the host's callback and the platform's log.
+    fn text(mut self) -> (i64, String) {
+        self.message.push_str(&self.fields);
+        (self.code, self.message)
+    }
+
+    /// Adds `field` with `value`, as Display or Debug text.
+    fn push(&mut self, field: &Field, value: impl fmt::Display) {
+        use fmt::Write;
+        let name = field.name();
+        if name != "code" && !name.starts_with("log.") {
+            let _ = write!(self.fields, " {name}={value}");
+        }
     }
 }
 
@@ -266,24 +293,48 @@ impl Visit for EventFields {
     fn record_i64(&mut self, field: &Field, value: i64) {
         if field.name() == "code" {
             self.code = value;
+        } else {
+            self.push(field, value);
         }
     }
 
     fn record_u64(&mut self, field: &Field, value: u64) {
         if field.name() == "code" {
             self.code = i64::try_from(value).unwrap_or(i64::MAX);
+        } else {
+            self.push(field, value);
         }
+    }
+
+    fn record_i128(&mut self, field: &Field, value: i128) {
+        self.push(field, value);
+    }
+
+    fn record_u128(&mut self, field: &Field, value: u128) {
+        self.push(field, value);
+    }
+
+    fn record_f64(&mut self, field: &Field, value: f64) {
+        self.push(field, value);
+    }
+
+    fn record_bool(&mut self, field: &Field, value: bool) {
+        self.push(field, value);
     }
 
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "message" {
             value.clone_into(&mut self.message);
+        } else {
+            self.push(field, value);
         }
     }
 
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
             self.message = format!("{value:?}");
+        } else {
+            self.push(field, format_args!("{value:?}"));
         }
     }
 }
@@ -630,7 +681,7 @@ pub(crate) mod tests {
             [(
                 MLN_LOG_SEVERITY_WARNING,
                 format!(
-                    "discarded command failed (status {MLN_STATUS_INVALID_STATE}): the map has no open command group"
+                    "discarded command failed status={MLN_STATUS_INVALID_STATE} error=the map has no open command group"
                 )
                 .as_str()
             )]
@@ -716,7 +767,7 @@ pub(crate) mod tests {
         let probe = Probe::new("bridge", false);
         assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
         tracing::info!(target: "mln_gl::render", "bridge: render");
-        tracing::error!(target: "mln_gl::graphics_backend", "bridge: {}", "backend");
+        tracing::error!(target: "mln_gl::graphics_backend", kind = "backend", "bridge");
         tracing::warn!(target: "mln_style::parse_style", "bridge: style");
         tracing::error!(target: "mln_engine::database", code = 11, "bridge: database");
         tracing::info!(target: "mln_gl::gpu", "bridge: general");
@@ -734,7 +785,7 @@ pub(crate) mod tests {
             records,
             [
                 (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, -1, "bridge: render".to_owned()),
-                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GRAPHICS_BACKEND, -1, "bridge: backend".to_owned()),
+                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GRAPHICS_BACKEND, -1, "bridge kind=backend".to_owned()),
                 (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_PARSE_STYLE, -1, "bridge: style".to_owned()),
                 (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_DATABASE, 11, "bridge: database".to_owned()),
                 (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_GENERAL, -1, "bridge: general".to_owned()),
@@ -742,6 +793,105 @@ pub(crate) mod tests {
                 (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GENERAL, -1, "bridge: other".to_owned()),
             ]
         );
+    }
+
+    /// The code and text that the bridge would send for each event that `log`
+    /// emits under a subscriber of this kind.
+    struct Rendered(Arc<Mutex<Vec<(i64, String)>>>);
+
+    impl Subscriber for Rendered {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+
+        fn record(&self, _: &Id, _: &SpanRecord<'_>) {}
+
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+        fn event(&self, event: &Event<'_>) {
+            let mut fields = EventFields::default();
+            event.record(&mut fields);
+            self.0.lock().push(fields.text());
+        }
+
+        fn enter(&self, _: &Id) {}
+
+        fn exit(&self, _: &Id) {}
+    }
+
+    /// What the bridge renders for the events that `emit` logs.
+    fn rendered(emit: impl FnOnce()) -> Vec<(i64, String)> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        tracing::subscriber::with_default(Rendered(Arc::clone(&seen)), emit);
+        seen.lock().clone()
+    }
+
+    #[test]
+    fn an_events_fields_follow_its_message() {
+        struct Shown;
+        impl fmt::Display for Shown {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("displayed")
+            }
+        }
+        impl fmt::Debug for Shown {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("Debugged")
+            }
+        }
+        let lines = rendered(|| {
+            tracing::warn!("plain");
+            tracing::warn!(shown = %Shown, "display");
+            tracing::warn!(shown = ?Shown, "debug");
+            tracing::warn!(name = "roads", "str");
+            tracing::warn!(count = 3_i32, size = 7_u64, ratio = 0.5, ok = true, "numbers");
+            tracing::warn!(a = 1, b = "two", c = %Shown, "order");
+        });
+        let texts: Vec<_> = lines.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "plain",
+                "display shown=displayed",
+                "debug shown=Debugged",
+                "str name=roads",
+                "numbers count=3 size=7 ratio=0.5 ok=true",
+                "order a=1 b=two c=displayed",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_code_field_is_the_code_and_not_in_the_text() {
+        let lines = rendered(|| {
+            tracing::error!(code = 11, path = "a.db", "open failed");
+            tracing::error!(code = 5_u64, "busy");
+            tracing::error!("no code");
+        });
+        assert_eq!(
+            lines,
+            [(11, "open failed path=a.db".to_owned()), (5, "busy".to_owned()), (-1, "no code".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_log_records_metadata_stays_out_of_its_message() {
+        let lines = rendered(|| {
+            let record = tracing_log::log::Record::builder()
+                .args(format_args!("adapter lost"))
+                .level(tracing_log::log::Level::Warn)
+                .target("wgpu_hal::vulkan")
+                .module_path(Some("wgpu_hal::vulkan"))
+                .file(Some("vulkan.rs"))
+                .line(Some(3))
+                .build();
+            tracing_log::format_trace(&record).unwrap();
+        });
+        assert_eq!(lines, [(-1, "adapter lost".to_owned())]);
     }
 
     #[test]

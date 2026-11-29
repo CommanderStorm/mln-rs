@@ -232,7 +232,7 @@ impl SurfaceTarget {
             let color = match gpu.import_texture(&drawable.texture(), COLOR) {
                 Ok(color) => color,
                 Err(error) => {
-                    tracing::error!(target: log_target::RENDER, "Importing the layer's drawable failed: {error}");
+                    tracing::error!(target: log_target::RENDER, error = %error, "Importing the layer's drawable failed");
                     return None;
                 }
             };
@@ -258,7 +258,7 @@ impl SurfaceTarget {
                 match gpu.create_texture(&desc) {
                     Ok(depth_stencil) => self.depth_stencil.insert((size, depth_stencil)).1,
                     Err(error) => {
-                        tracing::error!(target: log_target::RENDER, "Making the depth and stencil texture failed: {error}");
+                        tracing::error!(target: log_target::RENDER, error = %error, "Making the depth and stencil texture failed");
                         return None;
                     }
                 }
@@ -288,7 +288,7 @@ impl SurfaceTarget {
                 overlay(&OverlayTarget { device, command_buffer, texture: &texture, size });
             });
             if let Err(error) = submitted {
-                tracing::error!(target: log_target::RENDER, "Submitting the overlay failed: {error}");
+                tracing::error!(target: log_target::RENDER, error = %error, "Submitting the overlay failed");
             }
         }
 
@@ -299,7 +299,9 @@ impl SurfaceTarget {
             self.readback_requested = false;
             match gpu.read_texture(color, TextureRegion::whole(size)) {
                 Ok(id) => readback = Some(id),
-                Err(error) => tracing::error!(target: log_target::RENDER, "Reading the frame back failed: {error}"),
+                Err(error) => {
+                    tracing::error!(target: log_target::RENDER, error = %error, "Reading the frame back failed");
+                }
             }
             self.layer.setFramebufferOnly(true);
         }
@@ -307,7 +309,7 @@ impl SurfaceTarget {
         gpu.take_waits_into_next_submit(color);
         gpu.present_after_next_submit(ProtocolObject::from_ref(&*drawable));
         if let Err(error) = gpu.flush(false) {
-            tracing::error!(target: log_target::RENDER, "Presenting the frame failed: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "Presenting the frame failed");
         }
         destroy_unused(gpu, [ResourceId::Texture(color)]);
 
@@ -320,7 +322,9 @@ impl SurfaceTarget {
                     self.readback = Some(FramePixels { size, data: bgra });
                 }
                 Ok(None) => {}
-                Err(error) => tracing::error!(target: log_target::RENDER, "Reading the frame back failed: {error}"),
+                Err(error) => {
+                    tracing::error!(target: log_target::RENDER, error = %error, "Reading the frame back failed");
+                }
             }
         }
         true

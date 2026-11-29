@@ -20,7 +20,7 @@ fn invalid_zoom_curve_is_logged() {
         [(
             Level::ERROR,
             log_target::STYLE.to_owned(),
-            r#"Invalid Expression: "zoom" expression may only be used as input to a top-level "step" or "interpolate" expression."#
+            r#"Invalid expression error="zoom" expression may only be used as input to a top-level "step" or "interpolate" expression."#
                 .to_owned()
         )]
     );

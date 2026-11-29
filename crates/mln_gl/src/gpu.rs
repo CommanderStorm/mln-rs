@@ -418,7 +418,7 @@ fn buffer_target(usage: BufferUsage) -> u32 {
 /// waits on the GPU.
 fn log_gpu_identifier(renderer: &str) {
     static LOGGED: Once = Once::new();
-    LOGGED.call_once(|| tracing::info!(target: log_target::GENERAL, "GPU Identifier: {renderer}"));
+    LOGGED.call_once(|| tracing::info!(target: log_target::GENERAL, renderer, "GPU identified"));
 }
 
 /// A [`Gpu`] on an OpenGL ES 3.0, WebGL2 or desktop OpenGL 3.3 context,
@@ -622,7 +622,7 @@ impl GlGpu {
                 // SAFETY: no preconditions.
                 let error = unsafe { gl.get_error() };
                 if error != glow::NO_ERROR {
-                    tracing::error!(target: log_target::GRAPHICS_BACKEND, "OpenGL error {error:#x} in this frame");
+                    tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error in this frame");
                 }
             }
         });

@@ -1,5 +1,6 @@
 #![expect(dead_code, reason = "each test binary uses some of the shared helpers")]
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
@@ -162,18 +163,32 @@ pub(crate) fn eventually(mut done: impl FnMut() -> bool) -> bool {
     done()
 }
 
-/// The messages of the warnings logged so far in the test's process, from
-/// any thread; the first call makes the test binary's subscriber record
-/// them. Tests that share a process, as `cargo test` runs them, see each
-/// other's.
+/// The warnings logged so far in the test's process, from any thread, each
+/// its message followed by ` name=value` for each of its fields; the first
+/// call makes the test binary's subscriber record them. Tests that share a
+/// process, as `cargo test` runs them, see each other's.
 pub(crate) fn warnings() -> Vec<String> {
     static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    /// Keeps the `message` field of an event.
-    struct Message(String);
-    impl tracing::field::Visit for Message {
+    /// An event's message and fields, as one line.
+    #[derive(Default)]
+    struct Line {
+        message: String,
+        fields: String,
+    }
+    impl tracing::field::Visit for Line {
         fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
             if field.name() == "message" {
-                self.0 = format!("{value:?}");
+                self.message = format!("{value:?}");
+            } else {
+                let _ = write!(self.fields, " {}={value:?}", field.name());
+            }
+        }
+
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            if field.name() == "message" {
+                value.clone_into(&mut self.message);
+            } else {
+                let _ = write!(self.fields, " {}={value}", field.name());
             }
         }
     }
@@ -181,9 +196,9 @@ pub(crate) fn warnings() -> Vec<String> {
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
         fn on_event(&self, event: &tracing::Event<'_>, _cx: tracing_subscriber::layer::Context<'_, S>) {
             if *event.metadata().level() <= tracing::Level::WARN {
-                let mut message = Message(String::new());
-                event.record(&mut message);
-                WARNINGS.lock().push(message.0);
+                let mut line = Line::default();
+                event.record(&mut line);
+                WARNINGS.lock().push(line.message + &line.fields);
             }
         }
     }

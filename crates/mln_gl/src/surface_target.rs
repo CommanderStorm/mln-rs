@@ -105,7 +105,7 @@ fn set_ohos_buffer_geometry(window: *mut c_void, size: Size) {
         )
     };
     if status != 0 {
-        tracing::error!(target: log_target::GRAPHICS_BACKEND, "Setting the window's buffer geometry failed: {status}");
+        tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %status, "Setting the window's buffer geometry failed");
     }
 }
 
@@ -188,7 +188,7 @@ impl Drop for DisplayUse {
         if shared[index].users == 0 {
             shared.remove(index);
             if let Err(e) = self.egl.terminate(self.display) {
-                tracing::error!(target: log_target::GRAPHICS_BACKEND, "eglTerminate() failed: {e}");
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "eglTerminate() failed");
             }
         }
     }
@@ -382,7 +382,7 @@ impl EglWindow {
                 Some(surface)
             }
             Err(e) => {
-                tracing::error!(target: log_target::GRAPHICS_BACKEND, "Could not create a window surface: {e}");
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Could not create a window surface");
                 None
             }
         }
@@ -437,7 +437,7 @@ impl EglWindow {
         match self.egl.swap_buffers(self.display, surface) {
             Ok(()) => true,
             Err(e) => {
-                tracing::error!(target: log_target::GRAPHICS_BACKEND, "eglSwapBuffers() failed: {e}");
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "eglSwapBuffers() failed");
                 false
             }
         }
@@ -461,7 +461,7 @@ impl EglWindow {
         self.context_state = ContextState::Idle;
         let left = if current { self.make_current() } else { self.clear_current() };
         if let Err(e) = left {
-            tracing::error!(target: log_target::GRAPHICS_BACKEND, "Leaving the window's surface failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Leaving the window's surface failed");
         }
         if let Some(surface) = self.surface.take() {
             let _ = self.egl.destroy_surface(self.display, surface);
@@ -494,13 +494,13 @@ struct WindowContext(EglWindow);
 impl PlatformContext for WindowContext {
     fn make_current(&mut self) {
         if let Err(e) = self.0.make_current() {
-            tracing::error!(target: log_target::GRAPHICS_BACKEND, "Switching OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Switching OpenGL context failed");
         }
     }
 
     fn done_current(&mut self) {
         if let Err(e) = self.0.clear_current() {
-            tracing::error!(target: log_target::GRAPHICS_BACKEND, "Removing OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Removing OpenGL context failed");
         }
     }
 
@@ -621,7 +621,7 @@ impl FrameTarget for SurfaceTarget {
                 // on the window's.
                 window.context_state = ContextState::PresentingOnSurface;
                 if let Err(e) = window.make_current() {
-                    tracing::error!(target: log_target::GRAPHICS_BACKEND, "Switching OpenGL context failed: {e}");
+                    tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Switching OpenGL context failed");
                 }
             }
             window.context_state.is_on_surface()
@@ -650,7 +650,7 @@ impl FrameTarget for SurfaceTarget {
             match read_texels(gpu, image.color, TextureRegion::whole(image.size)) {
                 Ok(texels) => self.readback = Some(FramePixels { size: image.size, data: texels }),
                 Err(error) => {
-                    tracing::error!(target: log_target::RENDER, "Reading a window's frame back failed: {error}");
+                    tracing::error!(target: log_target::RENDER, error = %error, "Reading a window's frame back failed");
                 }
             }
         }

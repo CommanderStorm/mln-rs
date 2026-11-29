@@ -81,7 +81,7 @@ impl AfterGpuQueue {
             return;
         }
         if let Err(error) = gpu.flush(true) {
-            tracing::error!(target: log_target::RENDER, "Waiting for the GPU before the work after it failed: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "Waiting for the GPU before the work after it failed");
         }
         for work in work {
             work(GpuEnd::Finished);

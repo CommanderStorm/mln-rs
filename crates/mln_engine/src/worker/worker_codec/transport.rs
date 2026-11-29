@@ -175,7 +175,7 @@ impl RemoteWorkers {
     /// read, and its shared tables, on both sides.
     fn lose(&mut self, lane: Lane) -> Option<TileEvent> {
         let remote = self.lanes.get_mut(lane.0)?;
-        tracing::error!(target: log_target::GENERAL, "Tile worker {} was lost", lane.0);
+        tracing::error!(target: log_target::GENERAL, lane = lane.0, "A tile worker was lost");
         let live = self.instances.as_mut().is_some_and(|instances| instances.replace(lane.0));
         *remote = RemoteLane::new(&self.registry, remote.instance + 1, live);
         Some(TileEvent::LaneLost(lane))
@@ -300,7 +300,7 @@ impl ThreadWorkerInstances {
         match thread {
             Ok(thread) => Some(WorkerThread { requests, _thread: Joined::new(thread) }),
             Err(error) => {
-                tracing::error!(target: log_target::GENERAL, "Tile worker {instance}'s thread didn't start: {error}");
+                tracing::error!(target: log_target::GENERAL, instance, error = %error, "A tile worker's thread didn't start");
                 None
             }
         }

@@ -1,5 +1,6 @@
 //! A map whose registry lacks the crate still draws a style written for it.
 
+use std::fmt::Write as _;
 use std::sync::Once;
 
 use mln_engine::map::MapMode;
@@ -8,15 +9,30 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-/// The messages of the warnings logged so far.
+/// The warnings logged so far, each its message followed by ` name=value`
+/// for each of its fields.
 fn warnings() -> Vec<String> {
     static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    /// Keeps the `message` field of an event.
-    struct Message(String);
+    /// An event's message and fields, as one line.
+    #[derive(Default)]
+    struct Message {
+        message: String,
+        fields: String,
+    }
     impl tracing::field::Visit for Message {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            if field.name() == "message" {
+                value.clone_into(&mut self.message);
+            } else {
+                let _ = write!(self.fields, " {}={value}", field.name());
+            }
+        }
+
         fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
             if field.name() == "message" {
-                self.0 = format!("{value:?}");
+                self.message = format!("{value:?}");
+            } else {
+                let _ = write!(self.fields, " {}={value:?}", field.name());
             }
         }
     }
@@ -24,9 +40,9 @@ fn warnings() -> Vec<String> {
     impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
         fn on_event(&self, event: &tracing::Event<'_>, _cx: tracing_subscriber::layer::Context<'_, S>) {
             if *event.metadata().level() <= tracing::Level::WARN {
-                let mut message = Message(String::new());
+                let mut message = Message::default();
                 event.record(&mut message);
-                WARNINGS.lock().push(message.0);
+                WARNINGS.lock().push(message.message + &message.fields);
             }
         }
     }

@@ -135,7 +135,7 @@ fn can_request() {
 /// contains `marker`.
 fn flush_failure(record: &Caught, marker: &str) -> bool {
     record.target == crate::log_target::DATABASE
-        && record.msg.starts_with("Can't flush accessed timestamps")
+        && record.msg.contains("action=flush accessed timestamps")
         && record.msg.contains(marker)
 }
 

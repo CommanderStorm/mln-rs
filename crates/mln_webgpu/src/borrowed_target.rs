@@ -310,7 +310,8 @@ impl FrameTarget for BorrowedTarget {
             if let Err(error) = gpu.flush(true) {
                 tracing::error!(
                     target: log_target::RENDER,
-                    "WebGPU: waiting for a borrowed texture's frame failed: {error}"
+                    error = %error,
+                    "WebGPU: waiting for a borrowed texture's frame failed"
                 );
                 return Handoff::Dropped;
             }

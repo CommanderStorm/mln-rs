@@ -93,15 +93,16 @@ fn points_drawn(map: &StillMap) -> usize {
 /// The warning of the GeoJSON source `id` about data that draws nothing.
 fn draws_nothing(id: &str) -> String {
     format!(
-        "GeoJSON source \"{id}\" has data tiled for another projection and draws nothing; set its data again after \
-         changing the projection."
+        "GeoJSON source has data tiled for another projection and draws nothing; set its data again after changing \
+         the projection. source_id={id}"
     )
 }
 
 /// The warnings so far that name one of the sources `ids`, which no other
 /// test's warnings name where tests share the process's log.
 fn warnings_about(ids: &[&str]) -> Vec<String> {
-    let names = |warning: &String| ids.iter().any(|id| warning.contains(&format!("\"{id}\"")));
+    let names =
+        |warning: &String| ids.iter().any(|id| warning.split(' ').any(|field| field == format!("source_id={id}")));
     warnings().into_iter().filter(names).collect()
 }
 

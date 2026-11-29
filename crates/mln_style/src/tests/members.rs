@@ -68,9 +68,9 @@ fn a_style_keeps_its_members_and_writes_them_back() {
     assert_eq!(Some("true".to_owned()), layer_member(&style, "other:layer"));
     assert_eq!(Some(r#""day""#.to_owned()), layer_member(&style, "test:theme"));
     let warned = |message: &str| log.count(Level::WARN, "mln_style::parse_style", message);
-    assert_eq!(1, warned(r#"no extension registered the member "other:root" of the style's root"#));
-    assert_eq!(1, warned(r#"no extension registered the member "other:layer" of a layer"#));
-    assert_eq!(1, warned(r#"no extension registered the member "test:theme" of a layer"#));
+    assert_eq!(1, warned("no extension registered the style member member=other:root place=the style's root"));
+    assert_eq!(1, warned("no extension registered the style member member=other:layer place=a layer"));
+    assert_eq!(1, warned("no extension registered the style member member=test:theme place=a layer"));
 
     // A layer's JSON holds its members, and adds back as the same layer.
     let json = style.layer_json("paper").unwrap();
@@ -89,8 +89,11 @@ fn a_registered_member_refuses_what_it_doesnt_parse() {
     assert_eq!(None, root_member(&style, "test:theme"));
     assert_eq!(None, layer_member(&style, "test:group"));
     let warned = |message: &str| log.count(Level::WARN, "mln_style::parse_style", message);
-    assert_eq!(1, warned(r#"member "test:theme": expected a theme's name"#));
-    assert_eq!(1, warned(r#"layer 'paper': member "test:group": expected a group's name"#));
+    assert_eq!(1, warned(r#"Style member is invalid error=member "test:theme": expected a theme's name"#));
+    assert_eq!(
+        1,
+        warned(r#"Layer property is invalid error=layer 'paper': member "test:group": expected a group's name"#)
+    );
 
     let error = style.set_root_property_json("test:theme", "1").unwrap_err();
     assert_eq!(ErrorKind::InvalidArgument, error.kind, "{}", error.message);

@@ -105,9 +105,9 @@ impl Exporter {
             Err(error) => {
                 tracing::info!(
                     target: log_target::GRAPHICS_BACKEND,
-                    "The EGL display imports no {:?}: {}",
-                    platform::KIND,
-                    error.message
+                    kind = ?platform::KIND,
+                    error = %error.message,
+                    "The EGL display imports no memory of this kind"
                 );
                 None
             }
@@ -633,7 +633,7 @@ impl ExportedTarget {
                 Handoff::Queued { slot, sync: mln_gfx::GpuSync { kind: SyncKind::SyncFd, handle, value: 0 } }
             }
             Err(error) => {
-                tracing::error!(target: log_target::RENDER, "Handing an exported frame over failed: {}", error.message);
+                tracing::error!(target: log_target::RENDER, error = %error.message, "Handing an exported frame over failed");
                 Handoff::Dropped
             }
         }

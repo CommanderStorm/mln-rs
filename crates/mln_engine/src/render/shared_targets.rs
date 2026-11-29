@@ -144,17 +144,36 @@ enum Warning {
 }
 
 impl Warning {
-    fn message(self, id: &str, name: &str) -> String {
+    fn log(self, id: &str, name: &str) {
         match self {
-            Warning::Undeclared => format!("Layer \"{id}\" draws on the map: \"{name}\" is no shared target"),
-            Warning::Unroutable => format!("Layer \"{id}\" draws on the map: its type draws on the map alone"),
-            Warning::Backdrop => {
-                format!("Layer \"{id}\" draws on the map: its blend reads what is behind it, which needs the map")
-            }
-            Warning::Cycle => {
-                format!("Layer \"{id}\" draws on the map: drawing into \"{name}\" would make it read what it draws")
-            }
-            Warning::UndeclaredRead => format!("Layer \"{id}\" reads nothing: \"{name}\" is no shared target"),
+            Warning::Undeclared => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                shared_target = name,
+                "Layer draws on the map: its shared target isn't declared"
+            ),
+            Warning::Unroutable => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                "Layer draws on the map: its type draws on the map alone"
+            ),
+            Warning::Backdrop => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                "Layer draws on the map: its blend reads what is behind it, which needs the map"
+            ),
+            Warning::Cycle => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                shared_target = name,
+                "Layer draws on the map: drawing into its shared target would make it read what it draws"
+            ),
+            Warning::UndeclaredRead => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                shared_target = name,
+                "Layer reads nothing: its shared target isn't declared"
+            ),
         }
     }
 }
@@ -184,7 +203,7 @@ impl Warnings {
             return false;
         }
         self.this.push((Box::from(id), warning));
-        tracing::warn!(target: log_target::RENDER, "{}", warning.message(id, name));
+        warning.log(id, name);
         true
     }
 

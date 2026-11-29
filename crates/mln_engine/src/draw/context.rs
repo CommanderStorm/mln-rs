@@ -215,7 +215,7 @@ impl Context {
         doomed.sort_unstable_by_key(destroy_order);
         for resource in doomed.drain(..) {
             if let Err(error) = gpu.destroy(resource) {
-                tracing::error!(target: log_target::RENDER, "Destroying {resource:?} failed: {error}");
+                tracing::error!(target: log_target::RENDER, resource = ?resource, error = %error, "Destroying a GPU resource failed");
                 debug_assert!(false, "destroying {resource:?} failed: {error}");
             }
         }

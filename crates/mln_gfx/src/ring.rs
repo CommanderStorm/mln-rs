@@ -431,7 +431,7 @@ impl<B: RingBackend> BorrowedTarget<B> {
             SyncKind::CpuComplete => match gpu.flush(true) {
                 Ok(()) => Some((GpuSync::of(SyncKind::CpuComplete), None)),
                 Err(error) => {
-                    tracing::error!(target: log_target::RENDER, "Waiting for a borrowed texture's frame failed: {error}");
+                    tracing::error!(target: log_target::RENDER, error = %error, "Waiting for a borrowed texture's frame failed");
                     None
                 }
             },
@@ -453,7 +453,7 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
             && let Some(wait) = &state.wait
         {
             if let Err(error) = B::wait_before_using(gpu, image.color, wait) {
-                tracing::error!(target: log_target::RENDER, "Waiting for the host's reads failed: {error}");
+                tracing::error!(target: log_target::RENDER, error = %error, "Waiting for the host's reads failed");
             }
             state.attached = Some(image.color);
         }
@@ -479,7 +479,7 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
             B::waited(gpu, wait);
         }
         if let Err(error) = submitted {
-            tracing::error!(target: log_target::RENDER, "Submitting a borrowed texture's frame failed: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "Submitting a borrowed texture's frame failed");
             return Handoff::Dropped;
         }
         let Some((sync, handed)) = self.producer_sync(gpu) else {
@@ -503,7 +503,7 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
         if let Err(error) = gpu.flush(false) {
             tracing::error!(
                 target: log_target::RENDER,
-                "Submitting the frames before a borrowed target's deletion failed: {error}"
+                error = %error, "Submitting the frames before a borrowed target's deletion failed"
             );
         }
         self.imports.tear_down(gpu);

@@ -116,13 +116,50 @@ impl Subscriber for ConsoleLog {
     fn exit(&self, _: &Id) {}
 }
 
-/// An event's `message` field.
+/// An event's message followed by each other field as ` name=value`. The
+/// fields `tracing-log` adds to a `log` record, named `log.`, are its
+/// metadata, and are left out.
 struct Message(String);
 
+impl Message {
+    fn field(&mut self, field: &Field, value: impl std::fmt::Display) {
+        use std::fmt::Write as _;
+        if field.name() != "message" && !field.name().starts_with("log.") {
+            let _ = write!(self.0, " {}={value}", field.name());
+        }
+    }
+}
+
 impl Visit for Message {
+    fn record_i64(&mut self, field: &Field, value: i64) {
+        self.field(field, value);
+    }
+
+    fn record_u64(&mut self, field: &Field, value: u64) {
+        self.field(field, value);
+    }
+
+    fn record_f64(&mut self, field: &Field, value: f64) {
+        self.field(field, value);
+    }
+
+    fn record_bool(&mut self, field: &Field, value: bool) {
+        self.field(field, value);
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.0.insert_str(0, value);
+        } else {
+            self.field(field, value);
+        }
+    }
+
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         if field.name() == "message" {
-            self.0 = format!("{value:?}");
+            self.0.insert_str(0, &format!("{value:?}"));
+        } else {
+            self.field(field, format_args!("{value:?}"));
         }
     }
 }

@@ -63,9 +63,9 @@ impl StyleLayerType for Symbol {
                     } else {
                         tracing::warn!(
                             target: log_target::PARSE_STYLE,
-                            "Layer '{}' has an invalid value for text-font and will not render text. Output \
-                             values must be contained as literals within the expression.",
-                            style.id
+                            layer_id = %style.id,
+                            "Layer has an invalid value for text-font and will not render text. Output \
+                             values must be contained as literals within the expression."
                         );
                         break;
                     }

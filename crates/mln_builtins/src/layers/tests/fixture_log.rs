@@ -1,7 +1,7 @@
 //! `test/src/mln/test/fixture_log_observer.hpp`'s `FixtureLog`, over
 //! `tracing` and for the calling thread.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -15,14 +15,33 @@ use tracing_subscriber::{Layer, Registry};
 /// matched it.
 type Records = Arc<Mutex<Vec<((Level, String, String), bool)>>>;
 
-/// Keeps the `message` field of an event.
+/// An event's line: its message, then each other field as ` name=value`.
 #[derive(Default)]
-struct Message(String);
+struct Message {
+    message: String,
+    fields: String,
+}
+
+impl Message {
+    fn line(self) -> String {
+        self.message + &self.fields
+    }
+}
 
 impl tracing::field::Visit for Message {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "message" {
+            self.message = value.to_owned();
+        } else {
+            let _ = write!(self.fields, " {}={value}", field.name());
+        }
+    }
+
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
         if field.name() == "message" {
-            self.0 = format!("{value:?}");
+            self.message = format!("{value:?}");
+        } else {
+            let _ = write!(self.fields, " {}={value:?}", field.name());
         }
     }
 }
@@ -38,7 +57,7 @@ impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Catcher {
         }
         let mut message = Message::default();
         event.record(&mut message);
-        self.0.lock().push(((*metadata.level(), metadata.target().to_owned(), message.0), false));
+        self.0.lock().push(((*metadata.level(), metadata.target().to_owned(), message.line()), false));
     }
 }
 

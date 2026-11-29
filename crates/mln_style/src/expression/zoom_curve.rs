@@ -92,7 +92,7 @@ pub fn find_zoom_curve_checked(e: &Expr) -> Option<ZoomCurve<'_>> {
         return None;
     }
     find_zoom_curve(e).unwrap_or_else(|err| {
-        tracing::error!(target: log_target::STYLE, "Invalid Expression: {}", err.message);
+        tracing::error!(target: log_target::STYLE, error = %err.message, "Invalid expression");
         None
     })
 }
