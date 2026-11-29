@@ -26,8 +26,9 @@ use crate::text::tagged_string::{SectionIndex, SectionOptions, StyledText, Tagge
 /// How [`shape_text`] lays out a label.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShapingOptions {
-    /// The width that lines break at where they can; 0 keeps the text on
-    /// one line.
+    /// The width that lines break at where they can: 0 breaks at every
+    /// opportunity, and infinity keeps the text on one line but where a
+    /// line must break.
     pub max_width: f32,
     /// The distance between lines of `ONE_EM` glyphs.
     pub line_height: f32,

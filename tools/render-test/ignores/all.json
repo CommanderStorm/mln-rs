@@ -81,7 +81,6 @@
   "placement/text-local-glyphs/no-glyphs": "Text drawn from local fonts: the runner draws no glyphs that the style's glyph PBFs lack, and doesn't read localIdeographFontFamily",
   "placement/text-local-ideographs/cjk-symbols": "Text drawn from local fonts: the runner draws no glyphs that the style's glyph PBFs lack, and doesn't read localIdeographFontFamily",
   "placement/text-max-width/ideographic-punctuation-breaking": "mln-rs breaks lines where UAX #14 allows, and the expected image starts lines with punctuation that UAX #14 keeps at the end of the line before: \"技指計代式‧灣文人\" breaks before \"式‧\" rather than before \"‧\", and \";\" ends \"代式灣文;\" rather than starting the next line",
-  "placement/text-max-width/zero-width-point-placement": "https://github.com/mapbox/mapbox-gl-native/issues/15648",
   "placement/text-offset/line-collision": "skip - collisionDebug's collision boxes and circles, a debug overlay that mln-rs doesn't draw",
   "placement/text-offset/line-concave": "text-offset with line placement pushes each glyph off the line instead of laying the text along an offset line (#593)",
   "placement/text-offset/line-convex": "text-offset with line placement pushes each glyph off the line instead of laying the text along an offset line (#593)",

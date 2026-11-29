@@ -121,7 +121,9 @@ fn evaluate_break(index: usize, x: f32, target_width: f32, prior: &[Break], pena
 
 /// The indices of the characters that start lines when `text`, in logical
 /// order, breaks into lines of about equal width, each at most `max_width`
-/// wide where it can be. A `max_width` of 0 keeps the text on one line.
+/// wide where it can be. A `max_width` of 0 breaks at every opportunity but
+/// those that the text's zero width spaces discourage, and an infinite one
+/// keeps the text on one line but where a line must break.
 ///
 /// Breaking works in logical order because bidi reorders the text by line.
 #[must_use]
@@ -133,7 +135,7 @@ pub(crate) fn determine_line_breaks(
     image_positions: &ImagePositions,
     layout_text_size: f32,
 ) -> VecSet<usize> {
-    if max_width == 0.0 || text.is_empty() {
+    if text.is_empty() {
         return VecSet::new();
     }
 
@@ -141,14 +143,15 @@ pub(crate) fn determine_line_breaks(
     let advances: Vec<f32> = glyph_advances(text, spacing, glyphs, image_positions, layout_text_size).collect();
     let advance = |i: usize| advances[i];
     let total_width: f32 = advances.iter().sum();
-    // An infinite quotient saturates.
-    let line_count = (total_width / max_width).ceil().max(1.0) as i32;
+    // The count stays a float: a `max_width` of 0 makes it infinite, and the
+    // target width 0. `max` maps the NaN of 0 / 0 to 1.
+    let line_count = (total_width / max_width).ceil().max(1.0);
     // Text that fits on one line, without a line that must break, stays on
     // one: any break leaves a line shorter than the target, the whole text.
-    if line_count == 1 && total_width > 0.0 && !chars.iter().copied().any(is_mandatory_break) {
+    if line_count == 1.0 && total_width > 0.0 && !chars.iter().copied().any(is_mandatory_break) {
         return VecSet::from([chars.len()]);
     }
-    let target_width = total_width / line_count as f32;
+    let target_width = total_width / line_count;
 
     let suggests_breaks = chars.contains(&ZWSP);
     // A line's width leaves out its whitespace.
@@ -165,8 +168,18 @@ pub(crate) fn determine_line_breaks(
     };
 
     let mut breaks: Vec<Break> = Vec::new();
+    // Where the line after the last mandatory break starts.
+    let mut paragraph_x = 0.0;
     for opportunity in opportunities(text, &line_text(text)) {
         let x = measure_to(opportunity.index);
+        // A break after only whitespace leaves an empty line, which a target
+        // width of 0 would score as well as no break.
+        if x == paragraph_x && !opportunity.mandatory {
+            continue;
+        }
+        if opportunity.mandatory {
+            paragraph_x = x;
+        }
         let penalty = penalty(opportunity, chars[opportunity.index - 1], suggests_breaks);
         breaks.push(evaluate_break(opportunity.index, x, target_width, &breaks, penalty, false));
     }

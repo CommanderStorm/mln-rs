@@ -1421,7 +1421,8 @@ impl SymbolLayout {
                 let max_width = if is_point_placement {
                     layout.text_max_width.evaluate(&feature_context(zoom, feature, &canonical, &world)) * ONE_EM
                 } else {
-                    0.0
+                    // A label along a line stays on one line.
+                    f32::INFINITY
                 };
 
                 let variable_anchor_offsets = self.text_variable_anchor_offset(feature);
