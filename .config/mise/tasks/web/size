@@ -10,21 +10,18 @@
 # it exports the whole C API, so all of it is linked, as for a host that ships
 # it; the demo links only the parts it calls. The base is
 # checked out in a worktree under target/web-size, which the next comparison
-# reuses, and is built with this checkout's wasm-bindgen and wasm-opt: a base
-# whose wasm-bindgen crate differs from the CLI's version fails to bind.
+# reuses, and is built as this checkout builds (tools/web-build.sh), with its
+# wasm-bindgen and wasm-opt: a base whose wasm-bindgen crate differs from the
+# CLI's version fails to bind.
 set -euo pipefail
-source tools/web-wasm-opt.sh
-web_wasm_opt_require
-export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
+source tools/web-build.sh
+# The shaper as the C library's package ships it.
 case "$usage_module" in
-    maplibre_native_c | maplibre_native_c_gl)
-        backend=$([[ "$usage_module" == maplibre_native_c ]] && echo webgpu || echo gl)
-        package=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features "mln-rs-c/$backend")
-        crate=maplibre_native_c
-        ;;
-    mln_web) package=(-p mln-rs-web) crate=mln_web ;;
-    mln_web_webgl) package=(-p mln-rs-web --no-default-features --features webgl) crate=mln_web ;;
-    mln_web_shaper) package=(-p mln-rs-web-shaper) crate=mln_web_shaper ;;
+    maplibre_native_c) build=c-webgpu crate=maplibre_native_c ;;
+    maplibre_native_c_gl) build=c-gl crate=maplibre_native_c ;;
+    mln_web_shaper) build=c-webgpu crate=mln_web_shaper ;;
+    mln_web) build=demo crate=mln_web ;;
+    mln_web_webgl) build=demo-webgl crate=mln_web ;;
     *) echo "error: unknown module $usage_module" >&2; exit 1 ;;
 esac
 work=target/web-size
@@ -32,10 +29,8 @@ work=target/web-size
 # `build <checkout> <target dir> <out dir>`: the checkout's module, bound and
 # optimized, into the out directory.
 build() {
-    cargo build --release --target wasm32-unknown-unknown "${package[@]}" \
-        --manifest-path "$1/Cargo.toml" --target-dir "$2"
-    wasm-bindgen --target web --out-dir "$3" "$2/wasm32-unknown-unknown/release/$crate.wasm"
-    web_wasm_opt "$3/${crate}_bg.wasm" -g
+    web_build "$1" "$2" release "$build"
+    web_bind "$2" release "$crate" "$3" -g
 }
 
 build . target "$work/candidate"

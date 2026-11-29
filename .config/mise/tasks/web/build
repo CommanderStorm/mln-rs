@@ -7,32 +7,17 @@
 # for browsers without WebGPU, which alone download it. Vite then builds the
 # page around them.
 #
-# A release build is also made small: opt-level "s", then wasm-opt
-# (tools/web-wasm-opt.sh).
+# A release build is also made small (tools/web-build.sh).
 set -euo pipefail
-source tools/web-wasm-opt.sh
+source tools/web-build.sh
 profile="$usage_profile"
-if [[ "$profile" == release ]]; then
-    # For this build only: the wasm32 target has its own directory, so native release builds keep theirs.
-    export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
-fi
-target="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$([[ "$profile" == dev ]] && echo debug || echo "$profile")"
+target="${CARGO_TARGET_DIR:-target}"
 pkg=examples/web/web/pkg
-if [[ "$profile" == release ]]; then
-    web_wasm_opt_require
-fi
-# wasm-bindgen's output for a module cargo built, into a directory.
-bind() {
-    wasm-bindgen --target web --out-dir "$2" "$target/$1.wasm"
-    if [[ "$profile" == release ]]; then
-        web_wasm_opt "$2/$1_bg.wasm" --strip-debug
-    fi
-}
-cargo build --profile "$profile" --target wasm32-unknown-unknown -p mln-rs-web -p mln-rs-web-shaper
-bind mln_web "$pkg"
-bind mln_web_shaper "$pkg"
+web_build . "$target" "$profile" demo
+web_bind "$target" "$profile" mln_web "$pkg" --strip-debug
+web_bind "$target" "$profile" mln_web_shaper "$pkg" --strip-debug
 # The same file again, with the feature.
-cargo build --profile "$profile" --target wasm32-unknown-unknown -p mln-rs-web --no-default-features --features webgl
-bind mln_web "$pkg/webgl"
+web_build . "$target" "$profile" demo-webgl
+web_bind "$target" "$profile" mln_web "$pkg/webgl" --strip-debug
 pnpm -C examples/web install --frozen-lockfile
 pnpm -C examples/web build
