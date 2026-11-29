@@ -29,20 +29,25 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 const USAGE: &str = "usage:
   mln-bench list [--filter <s>]... [--json]
   mln-bench run [--filter <s>]... [--images <dir>] [--json]
-  mln-bench compare <ref> [--filter <s>]... [--rounds <n>] [--max-load <n>] [--own-harness] [--json]
+  mln-bench baseline --out <path> [--filter <s>]...
+  mln-bench compare <ref> [--filter <s>]... [--rounds <n>] [--max-load <n>] [--own-harness] [--base-samples <path>] [--json]
   mln-bench fixtures [--from <dir>]
 
 --filter keeps the scenarios whose names contain one of the strings.
 run and compare run each scenario in a process of its own (mln-bench exec).
 --images writes the last image each scenario drew to <dir>, as PNG files
 named after the scenarios.
+baseline records three runs and one layout-probe run of HEAD into <path> for
+later reuse with `compare --base-samples <path>`.
 compare builds this checkout's harness against <ref> and compares the two
 (tools/bench/README.md): each metric's change, and its noise, how far it
 moves between runs, and for instructions between builds of the same code
 laid out differently; a change over twice its noise is marked. --rounds
 runs each side n times, and marks the wall time when a rank test finds it
 changed. --own-harness builds the ref with its own harness instead, and
-compares the scenarios both harnesses have.
+compares the scenarios both harnesses have. --base-samples reuses a
+recorded baseline when its commit, harness, and environment match,
+falling back to building <ref> otherwise.
 Rounds run alone among the machine's benchmark runs,
 and not at all while its load average is over --max-load (a quarter of its
 cores by default).
@@ -101,6 +106,8 @@ struct Options {
     rounds: Option<usize>,
     max_load: Option<f64>,
     own_harness: bool,
+    base_samples: Option<PathBuf>,
+    out: Option<PathBuf>,
     from: Option<PathBuf>,
     images: Option<PathBuf>,
     /// exec's: the file the scenario writes its last image to.
@@ -115,6 +122,8 @@ fn parse(args: Vec<String>) -> Result<Options, String> {
         rounds: None,
         max_load: None,
         own_harness: false,
+        base_samples: None,
+        out: None,
         from: None,
         images: None,
         image: None,
@@ -130,6 +139,8 @@ fn parse(args: Vec<String>) -> Result<Options, String> {
             "--rounds" => options.rounds = Some(value()?.parse().map_err(|_| "--rounds needs a number")?),
             "--max-load" => options.max_load = Some(number(value()?)?),
             "--own-harness" => options.own_harness = true,
+            "--base-samples" => options.base_samples = Some(PathBuf::from(value()?)),
+            "--out" => options.out = Some(PathBuf::from(value()?)),
             "--from" => options.from = Some(PathBuf::from(value()?)),
             "--images" => options.images = Some(PathBuf::from(value()?)),
             "--image" => options.image = Some(PathBuf::from(value()?)),
@@ -195,6 +206,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
             Ok(())
         }
+        ["baseline"] => {
+            let out = options.out.ok_or("baseline needs --out <path>")?;
+            compare::record_baseline(&options.filters, &out)
+        }
         ["compare", base] => {
             let comparison = compare::compare(&compare::Options {
                 base: (*base).to_owned(),
@@ -202,6 +217,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 rounds: options.rounds,
                 max_load: options.max_load.unwrap_or_else(host::default_max_load),
                 own_harness: options.own_harness,
+                base_samples: options.base_samples,
             })?;
             if options.json {
                 println!("{}", serde_json::to_string_pretty(&comparison).map_err(|error| error.to_string())?);
