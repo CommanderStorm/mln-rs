@@ -139,9 +139,9 @@ struct Shader {
 struct Pipeline {
     state: ID3D12PipelineState,
     topology: D3D_PRIMITIVE_TOPOLOGY,
-    /// Whether its vertex stage reads the base vertex in the special
-    /// constants.
-    reads_base_vertex: bool,
+    /// Whether its vertex stage reads the base vertex and the first instance
+    /// in the special constants.
+    reads_draw_offsets: bool,
     tags: PipelineTags,
 }
 
@@ -207,8 +207,8 @@ struct OpenPass {
     pipeline: Option<PipelineId>,
     bindings: Option<BindingsId>,
     global_index: Option<u32>,
-    /// The base vertex in the special constants.
-    base_vertex: Option<i32>,
+    /// The base vertex and the first instance in the special constants.
+    draw_offsets: Option<(i32, u32)>,
     geometry: Option<GeometryId>,
     /// The views of the vertex buffers bound, by slot, and of the index
     /// buffer: geometries of other indices or attributes often share them.
@@ -223,7 +223,7 @@ impl OpenPass {
         self.pipeline = None;
         self.bindings = None;
         self.global_index = None;
-        self.base_vertex = None;
+        self.draw_offsets = None;
         self.geometry = None;
         self.vertex_buffers.clear();
         self.index_buffer = None;
@@ -1277,8 +1277,8 @@ impl Gpu for D3d12Gpu {
         let state = self.device.pipeline(key, || create_pipeline_state(&self.device, program, desc, topology_type))?;
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
-        let reads_base_vertex = program.reads_vertex_index;
-        let id = self.pipelines.insert(Pipeline { state, topology, reads_base_vertex, tags });
+        let reads_draw_offsets = program.reads_draw_offsets;
+        let id = self.pipelines.insert(Pipeline { state, topology, reads_draw_offsets, tags });
         self.dependents.pipeline(id, desc.shader);
         Ok(id)
     }
@@ -1546,7 +1546,7 @@ impl Gpu for D3d12Gpu {
             pipeline: None,
             bindings: None,
             global_index: None,
-            base_vertex: None,
+            draw_offsets: None,
             geometry: None,
             vertex_buffers: Vec::new(),
             index_buffer: None,
@@ -1590,9 +1590,11 @@ impl Gpu for D3d12Gpu {
                 list.SetGraphicsRoot32BitConstant(ROOT_CONSTANTS, draw.global_index, 0);
                 open.global_index = Some(draw.global_index);
             }
-            if pipeline.reads_base_vertex && open.base_vertex != Some(draw.base_vertex) {
+            let offsets = (draw.base_vertex, draw.first_instance);
+            if pipeline.reads_draw_offsets && open.draw_offsets != Some(offsets) {
                 list.SetGraphicsRoot32BitConstant(SPECIAL_CONSTANTS, draw.base_vertex as u32, 0);
-                open.base_vertex = Some(draw.base_vertex);
+                list.SetGraphicsRoot32BitConstant(SPECIAL_CONSTANTS, draw.first_instance, 1);
+                open.draw_offsets = Some(offsets);
             }
             if open.geometry != Some(draw.geometry) {
                 for (slot, view) in geometry.vertex_views.iter().enumerate() {

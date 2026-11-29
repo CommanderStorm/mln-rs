@@ -14,9 +14,10 @@
 // - The push constants (`ubo_index`) are root constants at `b0` of
 //   `ROOT_CONSTANT_SPACE`.
 // - naga's special constants are root constants at
-//   `SPECIAL_CONSTANTS_REGISTER` of that space. naga adds the first, a draw's
-//   base vertex, to `SV_VertexID`, which D3D doesn't include it in, so that
-//   `gl_VertexIndex` includes it as Vulkan's does.
+//   `SPECIAL_CONSTANTS_REGISTER` of that space. naga adds the first two, a
+//   draw's base vertex and first instance, to `SV_VertexID` and
+//   `SV_InstanceID`, which D3D doesn't include them in, so that
+//   `gl_VertexIndex` and `gl_InstanceIndex` include them as Vulkan's do.
 
 use std::sync::LazyLock;
 

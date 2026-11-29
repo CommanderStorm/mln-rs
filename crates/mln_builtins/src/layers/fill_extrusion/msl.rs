@@ -197,11 +197,12 @@ struct WallVertex {
 ",
         extrusion_wall!(),
         r"
-FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]] MLN_VERTEX_BINDINGS) {
+FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
     device const FillExtrusionDrawableUBO& drawable = drawableVector[uboIndex];
 
-    // Four vertices a wall, in the order of the static quad's corners.
-    const uint wall_index = vertex_id / 4;
+    // Four vertices a wall, in the order of the static quad's corners. The draw's
+    // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
+    const uint wall_index = instance_id + vertex_id / 4;
     const uint corner = vertex_id % 4;
     device const BucketVertex* bucket = (device const BucketVertex*)wallVertices;
     const BucketVertex outline = bucket[wall_index];

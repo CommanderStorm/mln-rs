@@ -633,8 +633,9 @@ vec2 tile_position(const uint word) {
 void main() {
     const FillOutlineDrawableUBO drawable = drawableVector.elements[constant.ubo_index];
 
-    // Four vertices a segment, in the order of the instanced quad's corners.
-    const uint segment = uint(gl_VertexIndex) / 4u;
+    // Four vertices a segment, in the order of the instanced quad's corners. The draw's
+    // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
+    const uint segment = uint(gl_InstanceIndex) + uint(gl_VertexIndex) / 4u;
     const uint quad_corner = uint(gl_VertexIndex) % 4u;
 
     // The segment's paint values are its start's.

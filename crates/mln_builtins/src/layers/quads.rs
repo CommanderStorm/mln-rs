@@ -77,6 +77,18 @@ pub(crate) fn quads_ranges(quads: usize) -> Vec<DrawRange> {
         .collect()
 }
 
+/// The draw calls that draw `quads` quads from the shared quad indexes
+/// ([`Resources::quad_indexes`]), for a shader that reads each quad from
+/// storage buffers by its number: the instance index plus the vertex index
+/// over four. Each call starts at its first quad's instance, not vertex.
+#[must_use]
+pub(crate) fn pulled_quads_ranges(quads: usize) -> Vec<DrawRange> {
+    quads_ranges(quads)
+        .into_iter()
+        .map(|range| DrawRange { base_vertex: 0, first_instance: range.base_vertex as u32 / 4, ..range })
+        .collect()
+}
+
 /// Quads' vertex and index buffers, and the draw calls that draw them.
 pub(crate) struct StoredQuads {
     pub(crate) vertices: VertexBuffer,

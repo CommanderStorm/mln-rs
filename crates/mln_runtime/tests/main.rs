@@ -43,6 +43,8 @@ mod globe_precision;
 mod hillshade;
 // Image sources: where they draw, and those without an image yet.
 mod image_sources;
+// Buckets of more vertices than a draw's base vertex reaches.
+mod large_bucket;
 // Layers that change after they drew.
 mod layer_updates;
 // A layer that draws with the backend's own commands, which the frame lends it.

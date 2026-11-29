@@ -32,9 +32,10 @@ pub struct CompiledProgram {
     pub fragment: Vec<u8>,
     /// The resources the stages use, each once.
     pub resources: Vec<ResourceUse>,
-    /// Whether the vertex stage reads the vertex index, which includes the
-    /// base vertex in naga's special constants.
-    pub reads_vertex_index: bool,
+    /// Whether the vertex stage reads the vertex or instance index, which
+    /// include the base vertex and the first instance in naga's special
+    /// constants.
+    pub reads_draw_offsets: bool,
 }
 
 impl ShaderCompiler {
@@ -84,12 +85,15 @@ impl ShaderCompiler {
         defines: &str,
     ) -> Result<CompiledProgram, String> {
         let mut resources: Vec<ResourceUse> = Vec::new();
-        let mut reads_vertex_index = false;
+        let mut reads_draw_offsets = false;
         let mut compile = |stage| -> Result<Vec<u8>, String> {
             let module = Module::parse(stage, &mln_glsl::compose(source, program, stage, defines)?)?;
-            reads_vertex_index |= module.module.entry_points.iter().any(|entry_point| {
+            reads_draw_offsets |= module.module.entry_points.iter().any(|entry_point| {
                 entry_point.function.arguments.iter().any(|argument| {
-                    matches!(argument.binding, Some(naga::Binding::BuiltIn(naga::BuiltIn::VertexIndex)))
+                    matches!(
+                        argument.binding,
+                        Some(naga::Binding::BuiltIn(naga::BuiltIn::VertexIndex | naga::BuiltIn::InstanceIndex))
+                    )
                 })
             });
             for resource in module.resources()? {
@@ -102,6 +106,6 @@ impl ShaderCompiler {
         };
         let vertex = compile(Stage::Vertex)?;
         let fragment = compile(Stage::Fragment)?;
-        Ok(CompiledProgram { name: program.name, program, vertex, fragment, resources, reads_vertex_index })
+        Ok(CompiledProgram { name: program.name, program, vertex, fragment, resources, reads_draw_offsets })
     }
 }

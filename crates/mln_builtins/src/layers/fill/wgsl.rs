@@ -672,13 +672,14 @@ fn tile_position(word: u32) -> vec2<f32> {
         outline_corner!(),
         r#"
 @vertex
-fn main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
 
     let drawable = drawableVector[globalIndex.value];
     let projection = projectionVector[globalIndex.value];
-    // Four vertices a segment, in the order of the instanced quad's corners.
-    let segment = vertex_index / 4u;
+    // Four vertices a segment, in the order of the instanced quad's corners. The draw's
+    // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
+    let segment = instance_index + vertex_index / 4u;
     let quad_corner = vertex_index % 4u;
     let start = tile_position(outlineVertices[segment]);
     let end = tile_position(outlineEnds[segment]);

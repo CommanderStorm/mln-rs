@@ -27,7 +27,7 @@ use crate::layers::fill::ubo::{
     FillDrawableUBO, FillEvaluatedPropsUBO, FillOutlineDrawableUBO, FillPatternDrawableUBO, FillPatternTilePropsUBO,
 };
 use crate::layers::pattern_layout::{FillLayoutSpec, PatternLayout};
-use crate::layers::quads::{positions, quads_ranges};
+use crate::layers::quads::{positions, pulled_quads_ranges};
 use crate::layers::segments::SegmentBase;
 
 /// The ids of the buffers that the draws bind.
@@ -319,7 +319,7 @@ impl TileBuilder<'_> {
                     instances: None,
                     mode: DrawMode::Triangles(),
                     indexes: indexes.clone(),
-                    ranges: quads_ranges(fill_vertex_count),
+                    ranges: pulled_quads_ranges(fill_vertex_count),
                 };
                 let mut draw = FillDraw::new(
                     res,

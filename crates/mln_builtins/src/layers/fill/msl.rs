@@ -316,13 +316,14 @@ pub(crate) const FILL_OUTLINE_PULLED: MslSource = MslSource {
     source: concat!(
         outline_stages!(),
         r"
-FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]] MLN_VERTEX_BINDINGS) {
+FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
 
     device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex];
 
     // Four vertices a segment, in the order of the instanced quad's corners:
-    // a vertex of the fill and the end of the segment that starts there.
-    const uint segment = vertex_id / 4;
+    // a vertex of the fill and the end of the segment that starts there. The draw's
+    // first segment is its instance index (`RenderStaticData::pulled_quads_segments`).
+    const uint segment = instance_id + vertex_id / 4;
     const uint quad_corner = vertex_id % 4;
     const float2 start = float2(as_type<short2>(outlineVertices[segment]));
     const float2 end = float2(as_type<short2>(outlineEnds[segment]));

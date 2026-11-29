@@ -36,7 +36,7 @@
 //   instance attributes, where C++ indexes a storage buffer of the outline
 //   with `gl_InstanceIndex`. The port's pulled walls and outlines have no
 //   vertex inputs: they read the bucket's vertices from storage buffers in
-//   the drawable set, by `gl_VertexIndex`.
+//   the drawable set, by `gl_InstanceIndex` plus `gl_VertexIndex` / 4.
 // - Atlas positions go through `atlas_pos`, and the pattern rectangles reach
 //   the fragment stage flat.
 // - On the globe, a symbol vertex stage puts a screen-aligned label whose

@@ -381,7 +381,7 @@ impl MetalGpu {
             cpu_rasterizer: false,
             max_line_width: 1.0,
             // The pulled quads draw in segments of their index buffer, past
-            // the first at a base vertex, which older GPUs don't take.
+            // the first from a first instance, which older GPUs don't take.
             binds_vertex_buffers: modern,
         };
         MetalGpu {

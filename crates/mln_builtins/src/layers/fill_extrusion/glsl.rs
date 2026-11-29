@@ -249,8 +249,9 @@ invariant gl_Position;
 layout(location = 0) out vec4 frag_color;
 
 void main() {
-    // Four vertices a wall, in the order of the static quad's corners.
-    const uint wall = uint(gl_VertexIndex) / 4u;
+    // Four vertices a wall, in the order of the static quad's corners. The draw's
+    // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
+    const uint wall = uint(gl_InstanceIndex) + uint(gl_VertexIndex) / 4u;
     const uint corner = uint(gl_VertexIndex) % 4u;
     // The bucket's vertices, two words each: the position's x and y in the
     // halves of the first, decimals_ed's in those of the second.

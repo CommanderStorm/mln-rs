@@ -62,7 +62,7 @@ use crate::layers::fill_extrusion::bucket::{
 use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use crate::layers::pattern_layout::PatternLayout;
-use crate::layers::quads::quads_ranges;
+use crate::layers::quads::{pulled_quads_ranges, quads_ranges};
 use crate::layers::segments::SegmentBase;
 
 /// The ids of the buffers that the draws bind.
@@ -596,7 +596,7 @@ impl TileBuilder<'_> {
             // The walls have no attributes: these say which properties the
             // shader reads from the paint values, and where.
             paint_layout = self::paint_layout(paint_binding.as_ref());
-            (None, 4 * walls, quads_ranges(walls))
+            (None, 4 * walls, pulled_quads_ranges(walls))
         } else {
             let (corners, outline) = read_wall_instances(self.static_vertices, &vertices);
             wall_vertices.push(corners);

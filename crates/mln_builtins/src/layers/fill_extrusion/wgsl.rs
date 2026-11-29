@@ -393,12 +393,13 @@ struct VertexInput {
 // of the second. Over terrain, `wallHeights` holds the height of the ground
 // under each of the bucket's vertices' polygon's centroid.
 @vertex
-fn main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
+fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) instance_index: u32) -> VertexOutput {
     var out: VertexOutput;
     let drawable = drawableVector[globalIndex.value];
 
-    // Four vertices a wall, in the order of the static quad's corners.
-    let wall = vertex_index / 4u;
+    // Four vertices a wall, in the order of the static quad's corners. The draw's
+    // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
+    let wall = instance_index + vertex_index / 4u;
     let corner = vertex_index % 4u;
     let vertex = 2u * wall;
     let pos = wallVertices[vertex];

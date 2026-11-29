@@ -20,14 +20,15 @@ use mln_gfx::draw_mode::DrawMode;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType, PrimitiveType};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferId, DepthState, Draw, DynamicState, FixedState, GeometryDesc,
-    GeometryId, Gpu, GpuError, PipelineId, PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey, StencilState,
-    TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
+    GeometryId, Gpu, GpuError, MAX_BASE_VERTEX, PipelineId, PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey,
+    StencilState, TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{BUFFER_IDS, MAX_TEXTURES};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
 use mln_style::hash::HashMap;
+use smallvec::SmallVec;
 
 use crate::draw::buffer::Buffer;
 use crate::draw::context::Context;
@@ -113,6 +114,44 @@ impl Entries {
     pub(crate) fn as_slice(&self) -> &[BindGroupEntry] {
         &self.entries[..self.len]
     }
+}
+
+/// The vertex that a geometry's per-vertex buffers start at
+/// ([`segment_geometry`]), and the geometry. Ranges that start within
+/// [`MAX_BASE_VERTEX`] draw the geometry from vertex 0 at their base vertex;
+/// one that starts past it draws a geometry from its first vertex at base
+/// vertex 0.
+type SegmentGeometry = (usize, Owned<GeometryId>);
+
+/// The geometry of `slots`, with `index_buffer`, whose per-vertex buffers
+/// start `start` vertices into theirs, holding what it is made of.
+#[expect(clippy::too_many_arguments, reason = "the parts of a mesh that its geometry is made of")]
+fn segment_geometry(
+    gpu: &mut dyn Gpu,
+    context: &Context,
+    shader: ShaderId,
+    layouts: &[VertexBufferLayout],
+    slots: &[VertexSlot],
+    index_buffer: BufferId,
+    index_held: Option<Held>,
+    start: usize,
+) -> Result<Owned<GeometryId>, GpuError> {
+    // On the stack: the geometry's handles take the allocation.
+    let mut buffers = [(BufferId::default(), 0); MAX_VERTEX_BUFFERS];
+    for (buffer, slot) in buffers.iter_mut().zip(slots) {
+        let skipped = match slot.layout.step {
+            VertexStep::Vertex => start as u64 * u64::from(slot.layout.stride),
+            VertexStep::Instance => 0,
+        };
+        *buffer = (slot.buffer, slot.offset + skipped);
+    }
+    let geometry =
+        gpu.create_geometry(&GeometryDesc { shader, layouts, vertex_buffers: &buffers[..slots.len()], index_buffer })?;
+    // Of the exact length: geometry is made as tiles come.
+    let len = slots.iter().filter(|slot| slot.held.is_some()).count() + usize::from(index_held.is_some());
+    let mut held = Vec::with_capacity(len);
+    held.extend(slots.iter().filter_map(|slot| slot.held.clone()).chain(index_held));
+    Ok(context.own(geometry, held))
 }
 
 /// A vertex buffer a draw binds, what keeps it where others share it, and
@@ -349,9 +388,11 @@ pub(crate) struct DrawObjects {
     /// The vertex buffer layouts of the vertex slots the pipelines were made
     /// for.
     pipeline_layouts: Vec<VertexBufferLayout>,
-    /// The geometry of its vertex slots and the index buffer it was made
-    /// with.
-    geometry: Option<(Owned<GeometryId>, BufferId)>,
+    /// The index buffer its geometry was made with, and the geometry of its
+    /// vertex slots from vertex 0 and from each vertex past
+    /// [`MAX_BASE_VERTEX`] that a range starts at. Inline for the one from
+    /// vertex 0: most meshes draw nothing past it.
+    geometry: Option<(BufferId, SmallVec<[SegmentGeometry; 1]>)>,
 }
 
 impl DrawObjects {
@@ -547,31 +588,10 @@ impl DrawObjects {
             }
             self.vertex_slots.insert(slots)
         };
-        let geometry = match &self.geometry {
-            Some((geometry, indices)) if *indices == index_buffer => geometry.id(),
-            _ => {
-                self.geometry = None;
-                // On the stack: the geometry's handles take the allocation.
-                let mut buffers = [(BufferId::default(), 0); MAX_VERTEX_BUFFERS];
-                for (buffer, slot) in buffers.iter_mut().zip(slots) {
-                    *buffer = (slot.buffer, slot.offset);
-                }
-                let geometry = gpu.create_geometry(&GeometryDesc {
-                    shader: shader_id,
-                    layouts: &self.pipeline_layouts,
-                    vertex_buffers: &buffers[..slots.len()],
-                    index_buffer,
-                })?;
-                let index_held = self.indexes.held();
-                // Of the exact length: geometry is made as tiles come.
-                let len = slots.iter().filter(|slot| slot.held.is_some()).count() + usize::from(index_held.is_some());
-                let mut held = Vec::with_capacity(len);
-                held.extend(slots.iter().filter_map(|slot| slot.held.clone()).chain(index_held));
-                self.geometry = Some((context.own(geometry, held), index_buffer));
-                geometry
-            }
+        let geometries = match &mut self.geometry {
+            Some((indices, geometries)) if *indices == index_buffer => geometries,
+            geometry => &mut geometry.insert((index_buffer, SmallVec::new())).1,
         };
-
         let full = Scissor { x: 0, y: 0, width: size.width, height: size.height };
         let dynamic = DynamicState {
             depth_range: depth_mode.range,
@@ -603,13 +623,35 @@ impl DrawObjects {
                 id
             };
             let line_width = if mode.primitive_type() == PrimitiveType::Line { mode.size } else { 1.0 };
+            let (start, base_vertex) = if range.base_vertex <= MAX_BASE_VERTEX {
+                (0, range.base_vertex)
+            } else {
+                (range.base_vertex as usize, 0)
+            };
+            let geometry = if let Some((_, geometry)) = geometries.iter().find(|(at, _)| *at == start) {
+                geometry.id()
+            } else {
+                let geometry = segment_geometry(
+                    gpu,
+                    context,
+                    shader_id,
+                    &self.pipeline_layouts,
+                    slots,
+                    index_buffer,
+                    self.indexes.held(),
+                    start,
+                )?;
+                let id = geometry.id();
+                geometries.push((start, geometry));
+                id
+            };
             gpu.draw(&Draw {
                 pipeline,
                 bindings,
                 geometry,
                 first_index: range.first_index,
                 index_count: range.index_count,
-                base_vertex: range.base_vertex,
+                base_vertex,
                 first_instance: range.first_instance,
                 instance_count: range.instance_count,
                 global_index,
