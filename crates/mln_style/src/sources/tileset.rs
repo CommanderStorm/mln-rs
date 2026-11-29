@@ -2,6 +2,7 @@
 //! style lists, that the TileJSON at the source's URL gives, or both, the
 //! style's members winning. One generic type registers as all three.
 
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -52,6 +53,52 @@ pub struct TilesetSourceOptions {
     pub tileset: PartialTileset,
     /// The size of the source's tiles, in pixels.
     pub tile_size: u16,
+    /// A vector source's `promoteId`: the properties whose values are its
+    /// features' ids.
+    pub promote_id: Option<Arc<PromoteId>>,
+}
+
+/// A vector source's `promoteId`: the property whose value is each feature's
+/// id, in place of the id the tile gives it. A feature without the property
+/// has no id.
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
+pub enum PromoteId {
+    /// The property of every source layer's features.
+    Property(String),
+    /// The property of each source layer's features, by source layer. The
+    /// features of a source layer it doesn't name keep their ids.
+    ByLayer(BTreeMap<String, String>),
+}
+
+impl PromoteId {
+    /// The property whose value is the id of `source_layer`'s features;
+    /// `None` where they keep their ids.
+    #[must_use]
+    pub fn property(&self, source_layer: &str) -> Option<&str> {
+        match self {
+            PromoteId::Property(property) => Some(property),
+            PromoteId::ByLayer(properties) => properties.get(source_layer).map(String::as_str),
+        }
+    }
+
+    /// `value`, a property name or an object of each source layer's.
+    fn convert(value: &Convertible<'_>) -> Option<PromoteId> {
+        if !value.is_object() {
+            return value.to_string().map(PromoteId::Property);
+        }
+        let mut properties = BTreeMap::new();
+        let mut valid = true;
+        value.each_member(|layer, property| {
+            match property.to_string() {
+                Some(property) => {
+                    properties.insert(layer.to_owned(), property);
+                }
+                None => valid = false,
+            }
+            None
+        });
+        valid.then_some(PromoteId::ByLayer(properties))
+    }
 }
 
 impl TilesetSourceOptions {
@@ -98,7 +145,11 @@ fn convert_options(value: &Convertible<'_>, tiles: SourceKind) -> Result<Tileset
     } else {
         tile_size.unwrap_or(constants::TILE_SIZE_I)
     };
-    Ok(TilesetSourceOptions { url, tileset, tile_size })
+    let promote_id = match tiles {
+        SourceKind::Geometry => optional_member(value, "promoteId", PromoteId::convert)?.map(Arc::new),
+        _ => None,
+    };
+    Ok(TilesetSourceOptions { url, tileset, tile_size, promote_id })
 }
 
 impl<K: TilesetKind> StyleSourceType for TilesetSourceType<K> {
@@ -118,7 +169,10 @@ impl<K: TilesetKind> StyleSourceType for TilesetSourceType<K> {
 }
 
 fn tileset_source<K: TilesetKind>(id: &str, url: Option<String>, tileset: PartialTileset, tile_size: u16) -> Source {
-    Source::new(id, SourceData::<TilesetSourceType<K>>::new(TilesetSourceOptions { url, tileset, tile_size }))
+    Source::new(
+        id,
+        SourceData::<TilesetSourceType<K>>::new(TilesetSourceOptions { url, tileset, tile_size, promote_id: None }),
+    )
 }
 
 /// A vector source: the TileJSON at `url`, the members of `tileset`, or

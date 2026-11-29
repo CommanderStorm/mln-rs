@@ -150,6 +150,7 @@ fn vector_source(tileset: Tileset) -> Source {
         url: None,
         tileset: PartialTileset::default(),
         tile_size: mln_style::constants::TILE_SIZE_I,
+        promote_id: None,
     };
     Source::new("source", SourceData::<VectorSourceType>::with_description(options, Arc::new(tileset)))
 }

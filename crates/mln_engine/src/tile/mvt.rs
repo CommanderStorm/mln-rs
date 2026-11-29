@@ -18,6 +18,7 @@ use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, Value};
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
+use mln_style::sources::tileset::PromoteId;
 
 use crate::tile::TileError;
 use crate::tile::geometry_tile_data::fixup_polygons;
@@ -52,6 +53,7 @@ struct LayerEntry {
 
 struct MvtData {
     bytes: Arc<Vec<u8>>,
+    promote_id: Option<Arc<PromoteId>>,
     /// The tile's layers in tile order, found on the first lookup.
     layers: OnceLock<Vec<LayerEntry>>,
 }
@@ -64,7 +66,20 @@ pub struct MvtTile(Arc<MvtData>);
 impl MvtTile {
     #[must_use]
     pub fn new(bytes: Arc<Vec<u8>>) -> Self {
-        MvtTile(Arc::new(MvtData { bytes, layers: OnceLock::new() }))
+        Self::with_promote_id(bytes, None)
+    }
+
+    /// Tile data whose features take their ids from the properties that
+    /// `promote_id` names.
+    #[must_use]
+    pub fn with_promote_id(bytes: Arc<Vec<u8>>, promote_id: Option<Arc<PromoteId>>) -> Self {
+        MvtTile(Arc::new(MvtData { bytes, promote_id, layers: OnceLock::new() }))
+    }
+
+    /// The source's `promoteId` that the features take their ids from.
+    #[must_use]
+    pub(crate) fn promote_id(&self) -> Option<&Arc<PromoteId>> {
+        self.0.promote_id.as_ref()
     }
 
     /// The tile's bytes.

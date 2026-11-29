@@ -5,6 +5,7 @@ use mln_style::feature::{
     GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, Value, to_geometry_collection,
 };
 use mln_style::geometry::{FeatureType, to_feature_type};
+use mln_style::sources::tileset::PromoteId;
 use mln_wire::{Reader, Wire, Writer, payload};
 
 use crate::tile::TileError;
@@ -37,8 +38,12 @@ impl TileData {
     /// a tile whose layers can't be found, or a layer that can't be decoded.
     pub fn layer(&self, name: &str) -> Result<Option<TileLayer<'_>>, TileError> {
         Ok(match self {
-            TileData::Mvt(tile) => tile.layer(name)?.map(TileLayer::Mvt),
-            TileData::Mlt(tile) => tile.layer(name).map(TileLayer::Mlt),
+            TileData::Mvt(tile) => {
+                tile.layer(name)?.map(|layer| TileLayer::Mvt(layer, id_property(tile.promote_id(), name)))
+            }
+            TileData::Mlt(tile) => {
+                tile.layer(name).map(|layer| TileLayer::Mlt(layer, id_property(tile.promote_id(), name)))
+            }
             TileData::Features(features) => Some(TileLayer::Features(features)),
             TileData::Cut(data) => data.layer(name)?.map(TileLayer::Cut),
         })
@@ -56,10 +61,17 @@ impl TileData {
     }
 }
 
-/// A layer of a [`TileData`].
+/// The property whose value is the id of the features of source layer
+/// `name`, if `promote_id` names one.
+fn id_property<'a>(promote_id: Option<&'a Arc<PromoteId>>, name: &str) -> Option<&'a str> {
+    promote_id?.property(name)
+}
+
+/// A layer of a [`TileData`]. An MVT or MLT layer has the property whose
+/// value is its features' id, if its source promotes one.
 pub enum TileLayer<'a> {
-    Mvt(MvtLayer<'a>),
-    Mlt(MltLayer<'a>),
+    Mvt(MvtLayer<'a>, Option<&'a str>),
+    Mlt(MltLayer<'a>, Option<&'a str>),
     Features(&'a [GeoJsonFeature]),
     /// The features of an ancestor's layer that reach a cut tile, with their
     /// geometry there.
@@ -71,8 +83,8 @@ impl TileLayer<'_> {
     #[must_use]
     pub(crate) fn name(&self) -> &str {
         match self {
-            TileLayer::Mvt(layer) => layer.name(),
-            TileLayer::Mlt(layer) => layer.name(),
+            TileLayer::Mvt(layer, _) => layer.name(),
+            TileLayer::Mlt(layer, _) => layer.name(),
             TileLayer::Features(_) => "",
             TileLayer::Cut(layer) => layer.name(),
         }
@@ -83,8 +95,8 @@ impl TileLayer<'_> {
     #[must_use]
     pub(crate) fn extent(&self) -> u32 {
         match self {
-            TileLayer::Mvt(layer) => layer.extent(),
-            TileLayer::Mlt(layer) => layer.extent(),
+            TileLayer::Mvt(layer, _) => layer.extent(),
+            TileLayer::Mlt(layer, _) => layer.extent(),
             TileLayer::Features(_) | TileLayer::Cut(_) => mln_style::constants::EXTENT as u32,
         }
     }
@@ -93,8 +105,8 @@ impl TileLayer<'_> {
     #[must_use]
     pub fn len(&self) -> usize {
         match self {
-            TileLayer::Mvt(layer) => layer.len(),
-            TileLayer::Mlt(layer) => layer.len(),
+            TileLayer::Mvt(layer, _) => layer.len(),
+            TileLayer::Mlt(layer, _) => layer.len(),
             TileLayer::Features(features) => features.len(),
             TileLayer::Cut(layer) => layer.features().len(),
         }
@@ -110,8 +122,8 @@ impl TileLayer<'_> {
     /// the feature's values can't fail.
     pub fn feature(&self, index: usize) -> Result<Feature<'_>, TileError> {
         match self {
-            TileLayer::Mvt(layer) => layer.feature(index).map(Feature::Mvt),
-            TileLayer::Mlt(layer) => layer.feature(index).map(Feature::Mlt),
+            TileLayer::Mvt(layer, id) => layer.feature(index).map(|feature| Feature::Mvt(feature, *id)),
+            TileLayer::Mlt(layer, id) => layer.feature(index).map(|feature| Feature::Mlt(feature, *id)),
             TileLayer::Features(features) => match features.get(index) {
                 Some(feature) => Ok(Feature::Features(feature)),
                 None => Err(TileError::vector_range_check(index, features.len())),
@@ -131,8 +143,8 @@ impl TileLayer<'_> {
     #[must_use]
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
         match self {
-            TileLayer::Mvt(layer) => layer.group_features(keys),
-            TileLayer::Mlt(layer) => layer.group_features(keys),
+            TileLayer::Mvt(layer, _) => layer.group_features(keys),
+            TileLayer::Mlt(layer, _) => layer.group_features(keys),
             TileLayer::Features(_) | TileLayer::Cut(_) => None,
         }
     }
@@ -148,10 +160,11 @@ pub struct FeatureGroups {
 }
 
 /// A feature of a [`TileLayer`]. Expressions and buckets read it as a
-/// [`GeometryTileFeature`].
+/// [`GeometryTileFeature`]. An MVT or MLT feature has the property whose
+/// value is its id, if its source promotes one.
 pub enum Feature<'a> {
-    Mvt(MvtFeature<'a>),
-    Mlt(MltFeature<'a>),
+    Mvt(MvtFeature<'a>, Option<&'a str>),
+    Mlt(MltFeature<'a>, Option<&'a str>),
     Features(&'a GeoJsonFeature),
     Cut(&'a CutFeature),
 }
@@ -161,8 +174,8 @@ impl Feature<'_> {
     /// can't be decoded.
     pub fn geometry(&self) -> Result<GeometryCollection, TileError> {
         match self {
-            Feature::Mvt(feature) => feature.geometry(),
-            Feature::Mlt(feature) => feature.geometry(),
+            Feature::Mvt(feature, _) => feature.geometry(),
+            Feature::Mlt(feature, _) => feature.geometry(),
             Feature::Features(feature) => Ok(to_geometry_collection(feature.geometry.as_ref())),
             Feature::Cut(feature) => Ok(feature.geometry().clone()),
         }
@@ -172,8 +185,8 @@ impl Feature<'_> {
 impl GeometryTileFeature for Feature<'_> {
     fn get_type(&self) -> FeatureType {
         match self {
-            Feature::Mvt(feature) => feature.get_type(),
-            Feature::Mlt(feature) => feature.get_type(),
+            Feature::Mvt(feature, _) => feature.get_type(),
+            Feature::Mlt(feature, _) => feature.get_type(),
             Feature::Features(feature) => to_feature_type(feature.geometry.as_ref()),
             Feature::Cut(feature) => feature.get_type(),
         }
@@ -181,8 +194,8 @@ impl GeometryTileFeature for Feature<'_> {
 
     fn get_value(&self, key: &str) -> Option<Value> {
         match self {
-            Feature::Mvt(feature) => feature.get_value(key),
-            Feature::Mlt(feature) => feature.get_value(key),
+            Feature::Mvt(feature, _) => feature.get_value(key),
+            Feature::Mlt(feature, _) => feature.get_value(key),
             Feature::Features(feature) => feature.properties.get(key).cloned(),
             Feature::Cut(feature) => feature.get_value(key),
         }
@@ -190,8 +203,8 @@ impl GeometryTileFeature for Feature<'_> {
 
     fn get_properties(&self) -> Cow<'_, PropertyMap> {
         match self {
-            Feature::Mvt(feature) => Cow::Owned(feature.get_properties()),
-            Feature::Mlt(feature) => Cow::Owned(feature.get_properties()),
+            Feature::Mvt(feature, _) => Cow::Owned(feature.get_properties()),
+            Feature::Mlt(feature, _) => Cow::Owned(feature.get_properties()),
             Feature::Features(feature) => Cow::Borrowed(&feature.properties),
             Feature::Cut(feature) => feature.get_properties(),
         }
@@ -199,8 +212,11 @@ impl GeometryTileFeature for Feature<'_> {
 
     fn get_id(&self) -> Identifier {
         match self {
-            Feature::Mvt(feature) => feature.get_id(),
-            Feature::Mlt(feature) => feature.get_id(),
+            Feature::Mvt(_, Some(property)) | Feature::Mlt(_, Some(property)) => {
+                Identifier::promoted(self.get_value(property).as_ref())
+            }
+            Feature::Mvt(feature, None) => feature.get_id(),
+            Feature::Mlt(feature, None) => feature.get_id(),
             Feature::Features(feature) => feature.id.clone(),
             Feature::Cut(feature) => feature.get_id(),
         }
@@ -209,7 +225,7 @@ impl GeometryTileFeature for Feature<'_> {
     fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
         match self {
             Feature::Cut(feature) => feature.get_geometries(),
-            Feature::Mvt(_) | Feature::Mlt(_) | Feature::Features(_) => Ok(Cow::Owned(self.geometry()?)),
+            Feature::Mvt(..) | Feature::Mlt(..) | Feature::Features(_) => Ok(Cow::Owned(self.geometry()?)),
         }
     }
 }
@@ -219,11 +235,13 @@ impl Wire for TileData {
         match self {
             TileData::Mvt(tile) => {
                 w.push(0);
+                tile.promote_id().cloned().write(w);
                 payload::bytes::write(tile.bytes(), w);
             }
             TileData::Mlt(tile) => {
                 w.push(1);
                 tile.fast_pfor_enabled().write(w);
+                tile.promote_id().cloned().write(w);
                 payload::bytes::write(tile.bytes(), w);
             }
             TileData::Features(features) => {
@@ -239,10 +257,18 @@ impl Wire for TileData {
 
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         Some(match r.byte()? {
-            0 => TileData::Mvt(MvtTile::new(Arc::new(payload::bytes::read(r)?))),
+            0 => {
+                let promote_id = Option::read(r)?;
+                TileData::Mvt(MvtTile::with_promote_id(Arc::new(payload::bytes::read(r)?), promote_id))
+            }
             1 => {
                 let fast_pfor_enabled = bool::read(r)?;
-                TileData::Mlt(MltTile::new(Arc::new(payload::bytes::read(r)?), fast_pfor_enabled))
+                let promote_id = Option::read(r)?;
+                TileData::Mlt(MltTile::with_promote_id(
+                    Arc::new(payload::bytes::read(r)?),
+                    fast_pfor_enabled,
+                    promote_id,
+                ))
             }
             2 => TileData::Features(Arc::new(Vec::read(r)?)),
             3 => TileData::Cut(Arc::new(CutData::read(r)?)),
@@ -314,5 +340,38 @@ mod tests {
 
         let TileData::Features(read) = round_trip(&TileData::Features(features())) else { panic!("not features") };
         assert_eq!(read, features());
+
+        let promote_id = Some(Arc::new(PromoteId::Property("disputed".to_owned())));
+        let promoted = TileData::Mvt(MvtTile::with_promote_id(Arc::clone(&mvt), promote_id.clone()));
+        let TileData::Mvt(tile) = round_trip(&promoted) else { panic!("not MVT") };
+        assert_eq!(tile.promote_id(), promote_id.as_ref());
+        let promoted = TileData::Mlt(MltTile::with_promote_id(Arc::clone(&mlt), true, promote_id.clone()));
+        let TileData::Mlt(tile) = round_trip(&promoted) else { panic!("not MLT") };
+        assert_eq!(tile.promote_id(), promote_id.as_ref());
+    }
+
+    /// A promoted property's value is the feature's id, in the layers that
+    /// `promoteId` names; the features of the others keep their ids.
+    #[test]
+    fn features_take_their_promoted_ids() {
+        let id = |data: &TileData, layer: &str| data.layer(layer).unwrap().unwrap().feature(0).unwrap().get_id();
+        let promote_id = Some(Arc::new(PromoteId::ByLayer([("admin".to_owned(), "admin_level".to_owned())].into())));
+        let (mvt, mlt) = (fixture("0-0-0.mvt"), fixture("0-0-0-fastpfor.mlt"));
+        for (data, plain) in [
+            (
+                TileData::Mvt(MvtTile::with_promote_id(Arc::clone(&mvt), promote_id.clone())),
+                TileData::Mvt(MvtTile::new(mvt)),
+            ),
+            (
+                TileData::Mlt(MltTile::with_promote_id(Arc::clone(&mlt), true, promote_id)),
+                TileData::Mlt(MltTile::new(mlt, true)),
+            ),
+        ] {
+            let admin = data.layer("admin").unwrap().unwrap();
+            let level = admin.feature(0).unwrap().get_value("admin_level").expect("an admin level");
+            assert_eq!(id(&data, "admin"), Identifier::promoted(Some(&level)));
+            assert_ne!(id(&data, "admin"), id(&plain, "admin"));
+            assert_eq!(id(&data, "water"), id(&plain, "water"));
+        }
     }
 }

@@ -178,6 +178,31 @@ fn vector_source_style_encoding_applies_to_tile_json() {
     assert_eq!(Some(VectorEncoding::MLT), tileset_with_tilejson::<VectorKind>(&source).vector_encoding);
 }
 
+// A vector source's promoteId names one property for every source layer, or
+// one for each source layer it names. Other sources don't read it.
+#[test]
+fn vector_sources_read_promote_id() {
+    let promote_id = |json: &str| {
+        let source = converted_source(json).unwrap_or_else(|e| panic!("{json}: {e}"));
+        SourceData::<TilesetSourceType<VectorKind>>::recover(&source).unwrap().options.promote_id.clone()
+    };
+    let promoted = promote_id(r#"{"type": "vector", "url": "url", "promoteId": "osm_id"}"#).unwrap();
+    assert_eq!((Some("osm_id"), Some("osm_id")), (promoted.property("roads"), promoted.property("water")));
+    let promoted = promote_id(r#"{"type": "vector", "url": "url", "promoteId": {"roads": "osm_id"}}"#).unwrap();
+    assert_eq!((Some("osm_id"), None), (promoted.property("roads"), promoted.property("water")));
+    assert_eq!(None, promote_id(r#"{"type": "vector", "url": "url"}"#));
+
+    for json in [
+        r#"{"type": "vector", "url": "url", "promoteId": 1}"#,
+        r#"{"type": "vector", "url": "url", "promoteId": {"roads": 1}}"#,
+    ] {
+        let error = converted_source(json).err().unwrap_or_else(|| panic!("{json} converts"));
+        assert!(error.contains("promoteId"), "{error}");
+    }
+    let raster = converted_source(r#"{"type": "raster", "url": "url", "promoteId": 1}"#).unwrap();
+    assert!(SourceData::<TilesetSourceType<crate::sources::tileset::RasterKind>>::recover(&raster).is_some());
+}
+
 // GeoJSON that the style gives converts with the style, and whatever it
 // holds fails only the source, as it loads.
 #[test]

@@ -15,6 +15,7 @@ use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates, Identifier, PropertyMap, Value};
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
+use mln_style::sources::tileset::PromoteId;
 use mlt_core::wire::{Analyze as _, LogicalEncoding, PhysicalEncoding};
 use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 
@@ -25,6 +26,7 @@ use crate::tile::tile_data::FeatureGroups;
 struct MltData {
     bytes: Arc<Vec<u8>>,
     fast_pfor_enabled: bool,
+    promote_id: Option<Arc<PromoteId>>,
     /// The decoded layers, in tile order.
     layers: OnceLock<Vec<Layer>>,
 }
@@ -38,7 +40,20 @@ impl MltTile {
     /// that uses FastPFOR integer encoding has no layers.
     #[must_use]
     pub fn new(bytes: Arc<Vec<u8>>, fast_pfor_enabled: bool) -> Self {
-        MltTile(Arc::new(MltData { bytes, fast_pfor_enabled, layers: OnceLock::new() }))
+        Self::with_promote_id(bytes, fast_pfor_enabled, None)
+    }
+
+    /// Tile data whose features take their ids from the properties that
+    /// `promote_id` names.
+    #[must_use]
+    pub fn with_promote_id(bytes: Arc<Vec<u8>>, fast_pfor_enabled: bool, promote_id: Option<Arc<PromoteId>>) -> Self {
+        MltTile(Arc::new(MltData { bytes, fast_pfor_enabled, promote_id, layers: OnceLock::new() }))
+    }
+
+    /// The source's `promoteId` that the features take their ids from.
+    #[must_use]
+    pub(crate) fn promote_id(&self) -> Option<&Arc<PromoteId>> {
+        self.0.promote_id.as_ref()
     }
 
     /// The tile's bytes.
