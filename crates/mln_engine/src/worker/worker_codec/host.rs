@@ -86,7 +86,7 @@ impl TileWorkerHost {
     /// Tells the map side that this instance can't go on: a frame it can't
     /// read leaves it out of step with the map side's tables.
     fn lost(&self, error: &str) {
-        log::error!(target: log_target::GENERAL, "Not a tile worker request: {error}");
+        tracing::error!(target: log_target::GENERAL, "Not a tile worker request: {error}");
         (self.replies)(Encoded::default());
     }
 }

@@ -24,29 +24,13 @@ pub use map::harness_device;
 pub use render_test::run_render_tests;
 
 /// Prints the warnings and errors of the library, and of the crates it
-/// uses, to stderr.
-struct StderrLog;
-
-impl ::log::Log for StderrLog {
-    fn enabled(&self, metadata: &::log::Metadata<'_>) -> bool {
-        metadata.level() <= ::log::Level::Warn
-    }
-
-    fn log(&self, record: &::log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            eprintln!("[{}] [{}] {}", record.level(), record.target(), record.args());
-        }
-    }
-
-    fn flush(&self) {}
-}
-
-/// Makes the program's `log` logger print warnings and errors to stderr,
-/// unless it has a logger already.
+/// uses, to stderr, unless the program has a subscriber already.
 pub fn log_to_stderr() {
-    if ::log::set_logger(&StderrLog).is_ok() {
-        ::log::set_max_level(::log::LevelFilter::Warn);
-    }
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(std::io::stderr)
+        .without_time()
+        .try_init();
 }
 
 /// The directory that a test writes its images to: the one that

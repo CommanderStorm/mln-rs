@@ -32,7 +32,7 @@ use mln_style::tile_id::CanonicalTileID;
 use mln_style::{Edit, Source, constants};
 use parking_lot::Mutex;
 
-/// The `log` targets of this module's records, which name the event that
+/// The `tracing` targets of this module's events, which name the event that
 /// `mln_c` reports them under (`mln_c::logging`).
 const PARSE_STYLE: &str = "mln_builtins::parse_style";
 const GENERAL: &str = "mln_builtins::general";
@@ -110,7 +110,7 @@ impl SourceType for GeoJsonSource {
 /// is logged, and empty.
 fn tile_features(index: &tile::TileIndex, id: &CanonicalTileID) -> Arc<TileFeatures> {
     index.tile(id.z, id.x, id.y).unwrap_or_else(|e| {
-        log::error!(target: GENERAL, "{e}");
+        tracing::error!(target: GENERAL, "{e}");
         Arc::default()
     })
 }
@@ -286,7 +286,7 @@ fn build_geojson(data: &[u8], options: &GeoJsonSourceOptions) -> Option<Arc<dyn 
     match serde_json::from_slice(data) {
         Ok(geojson) => build_logged(geojson, options),
         Err(e) => {
-            log::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
+            tracing::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
             None
         }
     }
@@ -298,7 +298,7 @@ fn build_inline(inline: &Result<GeoJson, String>, options: &GeoJsonSourceOptions
     match inline {
         Ok(geojson) => build_logged(geojson.clone(), options),
         Err(e) => {
-            log::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
+            tracing::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
             None
         }
     }
@@ -310,7 +310,7 @@ fn build_logged(geojson: GeoJson, options: &GeoJsonSourceOptions) -> Option<Arc<
     match create_geojson_data(geojson, &options.options) {
         Ok(data) => Some(data),
         Err(e) => {
-            log::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
+            tracing::error!(target: PARSE_STYLE, "Failed to parse GeoJSON data: {e}");
             None
         }
     }

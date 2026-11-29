@@ -441,7 +441,7 @@ impl Map {
                     self.emit(MapEvent::SpriteError(sprite, error));
                 }
                 LoadEvent::SourceDescribed { load, result: Err(error) } => {
-                    log::error!(target: log_target::STYLE, "Failed to load source {}: {error}", load.id);
+                    tracing::error!(target: log_target::STYLE, "Failed to load source {}: {error}", load.id);
                     self.on_resource_error(error);
                 }
                 LoadEvent::SourceDescribed { load, result: Ok(description) } => {
@@ -1013,7 +1013,7 @@ impl Map {
     /// layer uses it, which logs a warning.
     pub fn remove_source(&mut self, id: &str) -> Option<Source> {
         if self.style.get_layers().any(|layer| layer.get_source_id() == id) {
-            log::warn!(target: log_target::GENERAL, "Source '{id}' is in use, cannot remove");
+            tracing::warn!(target: log_target::GENERAL, "Source '{id}' is in use, cannot remove");
             return None;
         }
         let source = self.style.get_source(id)?.clone();
@@ -1575,7 +1575,7 @@ impl Map {
         if self.transform.follow_terrain() && still && grounded {
             self.ground_moves += 1;
             if self.ground_moves == MAX_GROUND_MOVES_PER_STILL {
-                log::warn!(
+                tracing::warn!(
                     target: log_target::RENDER,
                     "The camera didn't settle on the terrain: the still image shows it where it last moved"
                 );
@@ -1672,17 +1672,17 @@ impl Map {
     /// Logs the style's sources and their state.
     pub fn dump_debug_logs(&self) {
         let rule = "-".repeat(80);
-        log::info!(target: log_target::GENERAL, "{rule}");
-        log::info!(target: log_target::GENERAL, "styleURL: {}", self.loader.url().unwrap_or_default());
+        tracing::info!(target: log_target::GENERAL, "{rule}");
+        tracing::info!(target: log_target::GENERAL, "styleURL: {}", self.loader.url().unwrap_or_default());
         for source in self.style.get_sources().iter() {
-            log::info!(target: log_target::GENERAL, "Source::id: {}", source.id());
-            log::info!(
+            tracing::info!(target: log_target::GENERAL, "Source::id: {}", source.id());
+            tracing::info!(
                 target: log_target::GENERAL,
                 "Source::loaded: {}",
                 i32::from(self.loader.source_loaded(source.id()))
             );
         }
-        log::info!(target: log_target::GENERAL, "{rule}");
+        tracing::info!(target: log_target::GENERAL, "{rule}");
     }
 }
 
@@ -1776,7 +1776,7 @@ fn camera_for_lat_lngs_on_screen(
             transform.state().limits().max_zoom,
         );
     } else {
-        log::error!(
+        tracing::error!(
             target: log_target::GENERAL,
             "Unable to calculate appropriate zoom level for bounds. Vertical or horizontal padding is greater than \
              map's height or width."
@@ -1921,7 +1921,7 @@ fn camera_for_lat_lngs_on_globe(
         }
     }
     if !smallest.is_finite() || smallest == 0.0 {
-        log::warn!(target: log_target::GENERAL, "Unable to fit the bounds on the globe; keeping the flat fit.");
+        tracing::warn!(target: log_target::GENERAL, "Unable to fit the bounds on the globe; keeping the flat fit.");
         return Ok(fit);
     }
     Ok(CameraOptions {

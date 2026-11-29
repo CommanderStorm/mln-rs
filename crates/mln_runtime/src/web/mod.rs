@@ -251,7 +251,7 @@ pub(crate) fn tile_workers(registry: &Arc<Registry>) -> Option<RemoteWorkers> {
     let ports = match tile_workers::connect() {
         Ok(ports) => ports,
         Err(error) => {
-            log::warn!(
+            tracing::warn!(
                 target: log_target::GENERAL,
                 "The tile workers didn't start, so tiles load on this thread: {error}"
             );
@@ -260,12 +260,12 @@ pub(crate) fn tile_workers(registry: &Arc<Registry>) -> Option<RemoteWorkers> {
     };
     let fatal = |instance: usize, message: wasm_bindgen::JsValue| {
         let message = message.as_string().unwrap_or_else(|| format!("{message:?}"));
-        log::error!(target: log_target::GENERAL, "Tile worker {instance} panicked: {message}");
+        tracing::error!(target: log_target::GENERAL, "Tile worker {instance} panicked: {message}");
     };
     let respawn = |instance: usize| {
         tile_workers::respawn(instance)
             .inspect_err(
-                |error| log::error!(target: log_target::GENERAL, "No tile worker took {instance}'s place: {error}"),
+                |error| tracing::error!(target: log_target::GENERAL, "No tile worker took {instance}'s place: {error}"),
             )
             .ok()
     };

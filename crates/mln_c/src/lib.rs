@@ -77,8 +77,8 @@ mod web;
 #[cfg(all(test, windows))]
 mod wgl_tests;
 
-/// The `log` targets of this crate's records. Each names the event that
-/// `mln_c` reports the record under (`mln_c::logging`).
+/// The `tracing` targets of this crate's events. Each names the event that
+/// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_c::general";
     pub(crate) const CRASH: &str = "mln_c::crash";

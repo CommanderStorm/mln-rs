@@ -453,7 +453,7 @@ impl Shared {
                 // wait for a later task to start one.
                 Err(error) => {
                     self.ring.lock().started -= 1;
-                    log::error!(target: crate::log_target::GENERAL, "can't start a pool worker: {error}");
+                    tracing::error!(target: crate::log_target::GENERAL, "can't start a pool worker: {error}");
                 }
             }
         }

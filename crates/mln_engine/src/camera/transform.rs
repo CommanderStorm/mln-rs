@@ -82,7 +82,7 @@ fn lat_lng(lat: f64, lon: f64) -> LatLng {
 /// interpolate to NaN): the frame keeps the insets it has.
 fn frame_edge_insets(top: f64, left: f64, bottom: f64, right: f64) -> Option<EdgeInsets> {
     if [top, left, bottom, right].iter().any(|value| value.is_nan()) {
-        log::error!(target: log_target::GENERAL, "an animation frame's insets are NaN");
+        tracing::error!(target: log_target::GENERAL, "an animation frame's insets are NaN");
         return None;
     }
     Some(EdgeInsets::new(top, left, bottom, right))
@@ -93,7 +93,7 @@ fn frame_edge_insets(top: f64, left: f64, bottom: f64, right: f64) -> Option<Edg
 /// as [`frame_edge_insets`] does.
 fn frame_unproject(p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Option<LatLng> {
     Projection::unproject(p, scale, wrap_mode)
-        .map_err(|e| log::error!(target: log_target::GENERAL, "{}", e.message))
+        .map_err(|e| tracing::error!(target: log_target::GENERAL, "{}", e.message))
         .ok()
 }
 

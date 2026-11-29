@@ -407,7 +407,7 @@ impl SurfaceTarget {
             lent.and(ended)
         });
         if let Err(error) = drawn {
-            log::error!(target: log_target::RENDER, "Drawing the overlay failed: {error}");
+            tracing::error!(target: log_target::RENDER, "Drawing the overlay failed: {error}");
         }
     }
 }
@@ -457,7 +457,7 @@ impl FrameTarget for SurfaceTarget {
             return None;
         }
         if let Err(error) = self.buffers(gpu) {
-            log::error!(target: log_target::RENDER, "Making the swap chain's buffers failed: {}", error.message);
+            tracing::error!(target: log_target::RENDER, "Making the swap chain's buffers failed: {}", error.message);
             return None;
         }
         if !self.wait_turn() {
@@ -483,7 +483,7 @@ impl FrameTarget for SurfaceTarget {
         };
         self.draw_overlay(gpu, image.color, image.size);
         if let Err(error) = gpu.flush(false) {
-            log::error!(target: log_target::RENDER, "Submitting the frame failed: {error}");
+            tracing::error!(target: log_target::RENDER, "Submitting the frame failed: {error}");
             return Handoff::Dropped;
         }
         // SAFETY: the frame's work went to the queue that the swap chain
@@ -495,7 +495,7 @@ impl FrameTarget for SurfaceTarget {
             result if result.is_ok() => Handoff::Presented,
             result => {
                 let reason = self.device.removed_reason();
-                log::error!(
+                tracing::error!(
                     target: log_target::RENDER,
                     "Presenting failed: {}",
                     reason.unwrap_or_else(|| windows::core::Error::from_hresult(result).to_string())

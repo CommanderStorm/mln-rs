@@ -103,7 +103,7 @@ impl Exporter {
                 Some(exporter)
             }
             Err(error) => {
-                log::info!(
+                tracing::info!(
                     target: log_target::GRAPHICS_BACKEND,
                     "The EGL display imports no {:?}: {}",
                     platform::KIND,
@@ -633,7 +633,7 @@ impl ExportedTarget {
                 Handoff::Queued { slot, sync: mln_gfx::GpuSync { kind: SyncKind::SyncFd, handle, value: 0 } }
             }
             Err(error) => {
-                log::error!(target: log_target::RENDER, "Handing an exported frame over failed: {}", error.message);
+                tracing::error!(target: log_target::RENDER, "Handing an exported frame over failed: {}", error.message);
                 Handoff::Dropped
             }
         }

@@ -184,7 +184,7 @@ impl Warnings {
             return false;
         }
         self.this.push((Box::from(id), warning));
-        log::warn!(target: log_target::RENDER, "{}", warning.message(id, name));
+        tracing::warn!(target: log_target::RENDER, "{}", warning.message(id, name));
         true
     }
 

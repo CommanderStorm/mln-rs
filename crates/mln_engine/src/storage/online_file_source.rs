@@ -510,7 +510,7 @@ impl OnlineCore {
         let Some(req) = self.requests.get_mut(&id) else { return };
         if let Some(error) = &response.error {
             if error.reason == Reason::NotFound {
-                log::error!(
+                tracing::error!(
                     target: log_target::GENERAL,
                     "The resource `{}` not found",
                     sanitize_url(&req.resource.url)
@@ -600,7 +600,7 @@ impl OnlineFileSource {
             Ok(thread) => *source.thread.get_mut() = Some(thread),
             Err(error) => {
                 source.queue.close();
-                log::error!(target: log_target::GENERAL, "The online file source's thread didn't start: {error}");
+                tracing::error!(target: log_target::GENERAL, "The online file source's thread didn't start: {error}");
             }
         }
         source

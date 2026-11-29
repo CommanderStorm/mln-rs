@@ -255,7 +255,7 @@ pub(crate) fn complete_or_log<V: CompletionValue>(
 pub(crate) fn log_discarded(error: &Error) {
     let status = error.status();
     if status != MLN_STATUS_CANCELLED {
-        log::warn!(target: log_target::GENERAL, "discarded command failed (status {status}): {}", error.message());
+        tracing::warn!(target: log_target::GENERAL, "discarded command failed (status {status}): {}", error.message());
     }
 }
 

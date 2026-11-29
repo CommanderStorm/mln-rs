@@ -308,7 +308,7 @@ impl FrameTarget for BorrowedTarget {
             GpuSync::of(SyncKind::QueueOrder)
         } else {
             if let Err(error) = gpu.flush(true) {
-                log::error!(
+                tracing::error!(
                     target: log_target::RENDER,
                     "WebGPU: waiting for a borrowed texture's frame failed: {error}"
                 );

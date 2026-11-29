@@ -114,7 +114,7 @@ impl FillBucket {
             }
             Some(&existing) => {
                 if existing != sdf && self.mixed_sdf_pattern_layers.insert(layer_id.to_owned()) {
-                    log::warn!(
+                    tracing::warn!(
                         target: log_target::STYLE,
                         "Style sheet warning: Cannot mix SDF and non-SDF fill patterns in layer \"{layer_id}\""
                     );

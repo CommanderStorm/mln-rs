@@ -12,12 +12,13 @@
 //! what a layer type's buckets implement, the `Wire` trait and its derive,
 //! with its `Reader` and `Writer`.
 //!
-//! The library logs through the `log` crate and installs no logger: install
-//! a `log` backend to read its records. A record's target is
-//! `<crate>::<event>`, where the event says what logged it, as the C API's
+//! The library logs through `tracing` and installs no subscriber: install
+//! one, such as `tracing-subscriber`'s, to read its events. An event's target
+//! is `<crate>::<event>`, where the event says what logged it, as the C API's
 //! log events do: `mln_style::parse_style`, `mln_engine::database`,
 //! `mln_vulkan::render`. The offline database's errors carry their SQLite or
-//! I/O error code as a `code` key-value.
+//! I/O error code in a `code` field. wgpu and naga log through `log`; a
+//! subscriber reads their records with `tracing-log`'s `LogTracer`.
 //!
 //! A crate that adds a layer type or a source type writes it with what
 //! [`layer`] and [`source`] gather from those crates, and registers it in

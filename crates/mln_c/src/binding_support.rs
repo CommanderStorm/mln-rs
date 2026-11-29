@@ -49,7 +49,7 @@ pub(crate) unsafe extern "C" fn mln_binding_owner_finalize(token: *mut c_void) {
     let mut disposed = Ok(());
     crate::export::catch_and_log(|| disposed = dispose_owner(token.handle));
     if let Err(error) = disposed {
-        log::error!(
+        tracing::error!(
             target: log_target::GENERAL,
             "owner finalization failed for handle {} (status {}): {}",
             token.handle,

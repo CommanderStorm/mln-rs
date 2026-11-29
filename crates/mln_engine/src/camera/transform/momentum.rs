@@ -499,7 +499,7 @@ impl Transform {
         match self.state.view().screen_coordinate_to_lat_lng_at(&point, height, WrapMode::Unwrapped) {
             Ok(lat_lng) => Some((point, lat_lng, height)),
             Err(e) => {
-                log::error!(target: log_target::GENERAL, "{}", e.message);
+                tracing::error!(target: log_target::GENERAL, "{}", e.message);
                 None
             }
         }
@@ -515,7 +515,7 @@ impl Transform {
             return;
         }
         if let Err(e) = self.state.move_lat_lng_at(&lat_lng, &point, height) {
-            log::error!(target: log_target::GENERAL, "{}", e.message);
+            tracing::error!(target: log_target::GENERAL, "{}", e.message);
         }
     }
 
@@ -550,7 +550,7 @@ impl Transform {
             let unwrapped = match self.center_moving_on_plane(&point, &center, self.view().center_altitude()) {
                 Ok(lat_lng) => lat_lng,
                 Err(e) => {
-                    log::error!(target: log_target::GENERAL, "{}", e.message);
+                    tracing::error!(target: log_target::GENERAL, "{}", e.message);
                     break;
                 }
             };

@@ -432,7 +432,7 @@ impl Within {
         if geometry_type == FeatureType::Point || geometry_type == FeatureType::LineString {
             return feature_within_polygons(feature, canonical, &self.geometries);
         }
-        log::warn!(
+        tracing::warn!(
             target: log_target::GENERAL,
             "within expression currently only support Point/LineString geometry type."
         );

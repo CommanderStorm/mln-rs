@@ -60,7 +60,7 @@ mod wgl;
 #[cfg(windows)]
 pub mod wgl_surface_target;
 
-/// The `log` targets of this crate's records (`mln_gfx`'s crate docs).
+/// The `tracing` targets of this crate's events (`mln_gfx`'s crate docs).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_gl::general";
     #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "the browser build logs no frames"))]

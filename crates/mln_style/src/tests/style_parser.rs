@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use tracing::Level;
+
 use super::util::FixtureLog;
 use crate::collections::VecSet;
 use crate::feature::Value;
@@ -26,11 +28,11 @@ fn fixture_names() -> Vec<String> {
 }
 
 /// The level of a fixture's severity, as the C++ core names it.
-fn fixture_level(severity: &str) -> log::Level {
+fn fixture_level(severity: &str) -> Level {
     match severity {
-        "ERROR" => log::Level::Error,
-        "WARNING" => log::Level::Warn,
-        "INFO" => log::Level::Info,
+        "ERROR" => Level::ERROR,
+        "WARNING" => Level::WARN,
+        "INFO" => Level::INFO,
         _ => panic!("unknown severity {severity}"),
     }
 }
@@ -59,7 +61,7 @@ fn parse_style_fixture(name: &str) -> Result<(), String> {
 
     let mut parser = Parser::new(&StyleRegistry::with_builtins());
     if let Err(error) = parser.parse(&style_json) {
-        log::error!(target: log_target::PARSE_STYLE, "Failed to parse style: {error}");
+        tracing::error!(target: log_target::PARSE_STYLE, "Failed to parse style: {error}");
     }
 
     for (property_name, value) in info_doc.as_object().unwrap() {

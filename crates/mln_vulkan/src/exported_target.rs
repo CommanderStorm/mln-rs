@@ -240,7 +240,9 @@ pub(crate) fn probe(device: &Device) -> ExportKinds {
     {
         match ExportedMemory::new(device, extent, &Layout::OpaqueFd) {
             Ok(_) => kinds = kinds.with(ExportKind::OpaqueFd),
-            Err(error) => log::info!(target: log_target::RENDER, "The Vulkan device exports no opaque memory: {error}"),
+            Err(error) => {
+                tracing::info!(target: log_target::RENDER, "The Vulkan device exports no opaque memory: {error}");
+            }
         }
     }
     let modifiers = |fourcc| {
@@ -254,7 +256,7 @@ pub(crate) fn probe(device: &Device) -> ExportKinds {
     {
         match ExportedMemory::new(device, extent, &dma_buf_layout(device, choice)) {
             Ok(_) => kinds = kinds.with(ExportKind::DmaBuf),
-            Err(error) => log::info!(target: log_target::RENDER, "The Vulkan device exports no dmabufs: {error}"),
+            Err(error) => tracing::info!(target: log_target::RENDER, "The Vulkan device exports no dmabufs: {error}"),
         }
     }
     #[cfg(target_os = "android")]
@@ -262,7 +264,7 @@ pub(crate) fn probe(device: &Device) -> ExportKinds {
         match ExportedMemory::new(device, extent, &Layout::AndroidHardwareBuffer { usage: 0 }) {
             Ok(_) => kinds = kinds.with(ExportKind::AndroidHardwareBuffer),
             Err(error) => {
-                log::info!(target: log_target::RENDER, "The Vulkan device exports no hardware buffers: {error}");
+                tracing::info!(target: log_target::RENDER, "The Vulkan device exports no hardware buffers: {error}");
             }
         }
     }
@@ -272,7 +274,9 @@ pub(crate) fn probe(device: &Device) -> ExportKinds {
     {
         match ExportedMemory::new(device, extent, &Layout::Dxgi) {
             Ok(_) => kinds = kinds.with(ExportKind::DxgiSharedHandle),
-            Err(error) => log::info!(target: log_target::RENDER, "The Vulkan device shares no D3D11 textures: {error}"),
+            Err(error) => {
+                tracing::info!(target: log_target::RENDER, "The Vulkan device shares no D3D11 textures: {error}");
+            }
         }
     }
     kinds
@@ -291,7 +295,7 @@ pub(crate) fn probe_depth(device: &Device) -> ExportKinds {
     match DepthMemory::new(device, vk::Extent2D { width: 1, height: 1 }, format, true) {
         Ok(_) => ExportKinds::of(&[ExportKind::OpaqueFd]),
         Err(error) => {
-            log::info!(target: log_target::RENDER, "The Vulkan device exports no opaque depth memory: {error}");
+            tracing::info!(target: log_target::RENDER, "The Vulkan device exports no opaque depth memory: {error}");
             ExportKinds::NONE
         }
     }

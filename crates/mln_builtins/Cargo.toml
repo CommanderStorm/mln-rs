@@ -34,7 +34,7 @@ geo-types.workspace = true
 geojson.workspace = true
 geometry.workspace = true
 glam.workspace = true
-log.workspace = true
+tracing.workspace = true
 mln_engine.workspace = true
 mln_gfx.workspace = true
 mln_style.workspace = true
@@ -58,6 +58,7 @@ image_diff.workspace = true
 mln_engine = { workspace = true, features = ["bench"] }
 mln_webgpu.workspace = true
 mlt-core.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

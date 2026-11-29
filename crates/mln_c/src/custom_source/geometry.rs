@@ -80,7 +80,7 @@ pub(crate) fn tile_features(geojson: GeoJson, tile_id: &CanonicalTileID, options
     let features = match mln_style::feature::geojson::features(geojson) {
         Ok(features) => features,
         Err(e) => {
-            log::error!(target: log_target::GENERAL, "Invalid custom geometry tile data: {e}");
+            tracing::error!(target: log_target::GENERAL, "Invalid custom geometry tile data: {e}");
             return TileFeatures::new();
         }
     };

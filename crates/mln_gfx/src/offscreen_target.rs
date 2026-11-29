@@ -92,7 +92,7 @@ impl<G: Gpu + ?Sized> FrameTarget for OffscreenTarget<G> {
             None => match Self::make_image(gpu, size) {
                 Ok(image) => *self.image.insert(image),
                 Err(error) => {
-                    log::error!(target: log_target::RENDER, "Making an offscreen frame's textures failed: {error}");
+                    tracing::error!(target: log_target::RENDER, "Making an offscreen frame's textures failed: {error}");
                     return None;
                 }
             },

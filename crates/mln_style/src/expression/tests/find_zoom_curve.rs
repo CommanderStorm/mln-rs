@@ -1,3 +1,5 @@
+use tracing::Level;
+
 use crate::expression::dsl::*;
 use crate::expression::value::Value;
 use crate::expression::zoom_curve::find_zoom_curve_checked;
@@ -16,7 +18,7 @@ fn invalid_zoom_curve_is_logged() {
     assert_eq!(
         log.messages().into_iter().map(|m| (m.level, m.target, m.msg)).collect::<Vec<_>>(),
         [(
-            log::Level::Error,
+            Level::ERROR,
             log_target::STYLE.to_owned(),
             r#"Invalid Expression: "zoom" expression may only be used as input to a top-level "step" or "interpolate" expression."#
                 .to_owned()

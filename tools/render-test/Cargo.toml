@@ -26,7 +26,8 @@ fastrand.workspace = true
 geojson.workspace = true
 geometry.workspace = true
 image_diff.workspace = true
-log.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 mln_gfx.workspace = true
 # SQLite: the ambient cache (cache_path) and mbtiles:// sources, as in C++.
 mln_builtins.workspace = true

@@ -215,7 +215,7 @@ impl Context {
         doomed.sort_unstable_by_key(destroy_order);
         for resource in doomed.drain(..) {
             if let Err(error) = gpu.destroy(resource) {
-                log::error!(target: log_target::RENDER, "Destroying {resource:?} failed: {error}");
+                tracing::error!(target: log_target::RENDER, "Destroying {resource:?} failed: {error}");
                 debug_assert!(false, "destroying {resource:?} failed: {error}");
             }
         }
@@ -660,7 +660,7 @@ impl Drop for Context {
     /// that it did.
     fn drop(&mut self) {
         if !self.torn_down && !std::thread::panicking() {
-            log::warn!(
+            tracing::warn!(
                 target: log_target::RENDER,
                 "A renderer was dropped without its tear-down; its GPU objects stay until the backend goes"
             );

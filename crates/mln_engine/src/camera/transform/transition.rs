@@ -352,7 +352,7 @@ impl Transform {
                     coupled_fields = fields;
                 }
                 Err(e) => {
-                    log::error!(target: log_target::GENERAL, "{}", e.message);
+                    tracing::error!(target: log_target::GENERAL, "{}", e.message);
                     anchor = None;
                 }
             }
@@ -433,7 +433,7 @@ impl Transform {
                     .view()
                     .screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped)
                     .unwrap_or_else(|e| {
-                        log::error!(target: log_target::GENERAL, "{}", e.message);
+                        tracing::error!(target: log_target::GENERAL, "{}", e.message);
                         anchor_lat_lng
                     });
                 Some((location, self.state.view().zoom()))
@@ -495,7 +495,7 @@ impl Transform {
             return;
         }
         if let Err(e) = self.state.move_lat_lng_at(location, anchor, height) {
-            log::error!(target: log_target::GENERAL, "{}", e.message);
+            tracing::error!(target: log_target::GENERAL, "{}", e.message);
         }
     }
 

@@ -484,7 +484,7 @@ impl Renderer {
         self.orchestrator.reduce_memory_use();
         self.encoder.context.destroy_released(gpu);
         if let Err(error) = gpu.flush(true) {
-            log::error!(target: log_target::RENDER, "Waiting for the GPU failed: {error}");
+            tracing::error!(target: log_target::RENDER, "Waiting for the GPU failed: {error}");
         }
         report(&mut self.orchestrator, self.events.as_ref());
     }

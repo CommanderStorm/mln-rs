@@ -1,75 +1,70 @@
-//! Test helpers: the C++ `FixtureLog`, over the `log` crate and per thread,
+//! Test helpers: the C++ `FixtureLog`, over `tracing` and per thread,
 //! and `convertJSON`.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
-use std::sync::{Arc, Once};
+use std::fmt;
+use std::sync::Arc;
 
 use parking_lot::Mutex;
+use tracing::Level;
+use tracing::subscriber::DefaultGuard;
+use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::{Layer, Registry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LogMessage {
-    pub(crate) level: log::Level,
+    pub(crate) level: Level,
     pub(crate) target: String,
     pub(crate) msg: String,
 }
 
 type Messages = Arc<Mutex<Vec<(LogMessage, bool)>>>;
 
-thread_local! {
-    /// The messages of the thread's live `FixtureLog`, if any.
-    static CAUGHT: RefCell<Option<Messages>> = const { RefCell::new(None) };
+/// Keeps the `message` field of an event.
+#[derive(Default)]
+struct Message(String);
+
+impl tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
 }
 
-/// The test binary's `log` logger. It hands each of the library's records to
-/// the `FixtureLog` of the thread that logged it, so tests that run on
-/// threads of one process don't see each other's.
-struct Catcher;
+/// Collects the library's events.
+struct Catcher(Messages);
 
-impl log::Log for Catcher {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.target().starts_with("mln_")
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if !self.enabled(record.metadata()) {
+impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Catcher {
+    fn on_event(&self, event: &tracing::Event<'_>, _cx: Context<'_, S>) {
+        let metadata = event.metadata();
+        if !metadata.target().starts_with("mln_") || *metadata.level() > Level::INFO {
             return;
         }
-        CAUGHT.with_borrow(|caught| {
-            if let Some(messages) = caught {
-                let message = LogMessage {
-                    level: record.level(),
-                    target: record.target().to_owned(),
-                    msg: record.args().to_string(),
-                };
-                messages.lock().push((message, false));
-            }
-        });
+        let mut message = Message::default();
+        event.record(&mut message);
+        let message = LogMessage { level: *metadata.level(), target: metadata.target().to_owned(), msg: message.0 };
+        self.0.lock().push((message, false));
     }
-
-    fn flush(&self) {}
 }
 
 /// Records this thread's log messages while alive.
 pub(crate) struct FixtureLog {
     messages: Messages,
+    _guard: DefaultGuard,
 }
 
 impl FixtureLog {
     pub(crate) fn new() -> Self {
-        static INSTALL: Once = Once::new();
-        INSTALL.call_once(|| {
-            log::set_logger(&Catcher).expect("the test binary has no other logger");
-            log::set_max_level(log::LevelFilter::Info);
-        });
         let messages = Messages::default();
-        CAUGHT.set(Some(Arc::clone(&messages)));
-        FixtureLog { messages }
+        let guard = tracing::subscriber::set_default(Registry::default().with(Catcher(Arc::clone(&messages))));
+        FixtureLog { messages, _guard: guard }
     }
 
     /// `count(message)`: the number of matching messages, which are then
     /// checked.
-    pub(crate) fn count(&self, level: log::Level, target: &str, msg: &str) -> usize {
+    pub(crate) fn count(&self, level: Level, target: &str, msg: &str) -> usize {
         let mut messages = self.messages.lock();
         let mut count = 0;
         for (m, checked) in messages.iter_mut() {
@@ -92,12 +87,6 @@ impl FixtureLog {
 
     pub(crate) fn messages(&self) -> Vec<LogMessage> {
         self.messages.lock().iter().map(|(m, _)| m.clone()).collect()
-    }
-}
-
-impl Drop for FixtureLog {
-    fn drop(&mut self) {
-        CAUGHT.set(None);
     }
 }
 

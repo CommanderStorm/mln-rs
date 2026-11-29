@@ -41,7 +41,7 @@ impl ImageDecoder for BrowserDecoder {
                 Ok(image) => Ok(premultiply(image)),
                 // `decodeWEBP`: an empty image, and a warning.
                 Err(_) if kind == ImageType::Webp => {
-                    log::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
+                    tracing::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
                     Ok(PremultipliedImage::default())
                 }
                 Err(error) => {

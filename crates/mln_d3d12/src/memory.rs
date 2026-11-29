@@ -205,7 +205,7 @@ impl Memory {
             Ok(mapped) => Ok((resource, mapped)),
             Err(error) => {
                 if let Err(free) = self.allocator.free_resource(resource) {
-                    log::error!(target: log_target::RENDER, "freeing GPU memory failed: {free}");
+                    tracing::error!(target: log_target::RENDER, "freeing GPU memory failed: {free}");
                 }
                 Err(error)
             }
@@ -306,7 +306,7 @@ impl Memory {
             Owner::Slab { location, size, page, offset } => self.slabs[location].free[size].push((page, offset)),
             Owner::Resource(resource) => {
                 if let Err(error) = self.allocator.free_resource(resource) {
-                    log::error!(target: log_target::RENDER, "freeing GPU memory failed: {error}");
+                    tracing::error!(target: log_target::RENDER, "freeing GPU memory failed: {error}");
                 }
             }
         }

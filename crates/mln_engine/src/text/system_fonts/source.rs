@@ -134,13 +134,13 @@ pub(crate) fn drawn_weight(tables: &[Table], probe: char, weight: u16) -> Option
 /// thousand of its glyphs.
 fn map(path: &Path) -> Option<Mmap> {
     let file = File::open(path)
-        .inspect_err(|error| log::warn!(target: log_target::GLYPH, "Couldn't open {}: {error}", path.display()))
+        .inspect_err(|error| tracing::warn!(target: log_target::GLYPH, "Couldn't open {}: {error}", path.display()))
         .ok()?;
     // SAFETY: the mapping is read-only, and system font files aren't changed
     // in place: an update replaces a font by renaming a new file over it,
     // which leaves the mapped file as it was.
     unsafe { Mmap::map(&file) }
-        .inspect_err(|error| log::warn!(target: log_target::GLYPH, "Couldn't map {}: {error}", path.display()))
+        .inspect_err(|error| tracing::warn!(target: log_target::GLYPH, "Couldn't map {}: {error}", path.display()))
         .ok()
 }
 

@@ -119,7 +119,7 @@ pub fn find_zoom_curve_checked(e: &Expr) -> ZoomCurvePtr<'_> {
     }
     match find_zoom_curve(e) {
         Some(ZoomCurve::Error(err)) => {
-            log::error!(target: log_target::STYLE, "Invalid Expression: {}", err.message);
+            tracing::error!(target: log_target::STYLE, "Invalid Expression: {}", err.message);
             ZoomCurvePtr::Null
         }
         Some(ZoomCurve::Interpolate(i)) => ZoomCurvePtr::Interpolate(i),

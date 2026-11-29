@@ -16,18 +16,18 @@ use crate::log_target;
 #[must_use]
 pub(crate) fn decode_webp(data: &[u8]) -> PremultipliedImage {
     let Ok(mut decoder) = image_webp::WebPDecoder::new(Cursor::new(data)) else {
-        log::warn!(target: log_target::IMAGE, "Failed to decode WebP image header!");
+        tracing::warn!(target: log_target::IMAGE, "Failed to decode WebP image header!");
         return PremultipliedImage::default();
     };
 
     let (width, height) = decoder.dimensions();
     let Some(buffer_size) = decoder.output_buffer_size() else {
-        log::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
+        tracing::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
         return PremultipliedImage::default();
     };
     let mut buffer = vec![0u8; buffer_size];
     if decoder.read_image(&mut buffer).is_err() {
-        log::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
+        tracing::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
         return PremultipliedImage::default();
     }
 

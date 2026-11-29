@@ -125,7 +125,7 @@ impl Overlay for VulkanOverlay {
             match Painter::new(target) {
                 Ok(new) => self.painter = Some(new),
                 Err(e) => {
-                    log::error!("The controls can't be drawn: {e}");
+                    tracing::error!("The controls can't be drawn: {e}");
                     self.failed = true;
                     return;
                 }
@@ -137,12 +137,12 @@ impl Overlay for VulkanOverlay {
         for (id, deltas) in &textures.set {
             for delta in deltas {
                 if let Err(e) = painter.update_texture(target, *id, delta) {
-                    log::error!("A texture of the controls can't be updated: {e}");
+                    tracing::error!("A texture of the controls can't be updated: {e}");
                 }
             }
         }
         if let Err(e) = painter.paint(target, &paint.primitives, paint.pixels_per_point) {
-            log::error!("The controls can't be drawn: {e}");
+            tracing::error!("The controls can't be drawn: {e}");
             self.failed = true;
         }
         for id in &textures.free {
