@@ -108,46 +108,34 @@ jobs:
         run: |
           rustup toolchain install --profile minimal --no-self-update
 
-      # The version, and the packages to publish, each after the ones it
-      # depends on: all but the publish = false ones. Cargo drops an in-repo
-      # dev-dependency from a published package only when it has no version,
-      # so one with a version counts, such as mln_builtins' mln_webgpu.
+      # The version, and the packages to publish: all but the publish = false
+      # ones.
       - name: Version
         run: |
           metadata=$(cargo metadata --no-deps --format-version 1 --locked)
           echo "VERSION=$(jq -r '.packages[] | select(.name == "mln-rs") | .version' <<< "$metadata")" >> "$GITHUB_ENV"
-          packages=$(python3 -I -c '
-          import json, sys
-          packages = {p["name"]: p for p in json.load(sys.stdin)["packages"] if p["publish"] is None}
-          order = []
-          visiting = []
-          def visit(name):
-              if name in visiting:
-                  sys.exit("No publish order: " + " -> ".join(visiting[visiting.index(name):] + [name]))
-              if name not in order:
-                  visiting.append(name)
-                  for dep in packages[name]["dependencies"]:
-                      if dep["name"] in packages and (dep["kind"] != "dev" or dep["req"] != "*"):
-                          visit(dep["name"])
-                  visiting.pop()
-                  order.append(name)
-          for name in sorted(packages):
-              visit(name)
-          print(" ".join(order))
-          ' <<< "$metadata")
-          echo "PACKAGES=$packages" >> "$GITHUB_ENV"
+          echo "PACKAGES=$(jq -r '[.packages[] | select(.publish == null) | .name] | join(" ")' <<< "$metadata")" >> "$GITHUB_ENV"
 
       # Builds each package to publish from its packaged sources. Packages
       # resolve each other locally, so this works before any of them is on
       # crates.io. The publish = false ones aren't packaged: their
-      # dependencies on each other would resolve from crates.io.
+      # dependencies on each other would resolve from crates.io. Cargo
+      # packages each package after the ones its published manifest needs,
+      # which is the order to publish them in, so PACKAGES takes that order.
       - name: Package
         run: |
           args=()
           for package in $PACKAGES; do
             args+=("--package=$package")
           done
-          cargo package --locked "${args[@]}"
+          log="$RUNNER_TEMP/package.log"
+          cargo package --locked --color never "${args[@]}" 2>&1 | tee "$log"
+          order=$(sed -nE 's/^ *Packaging ([^ ]+) v.*/\1/p' "$log" | xargs)
+          if [[ $(xargs -n1 <<< "$order" | sort | xargs) != $(xargs -n1 <<< "$PACKAGES" | sort | xargs) ]]; then
+            echo "::error::cargo package packaged \"$order\", not the packages \"$PACKAGES\"."
+            exit 1
+          fi
+          echo "PACKAGES=$order" >> "$GITHUB_ENV"
 
       # Trusted Publishing: a crates.io token for the crates whose config
       # names this workflow and environment (mise run
