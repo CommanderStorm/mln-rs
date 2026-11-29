@@ -19,6 +19,13 @@ package=$work/package
 mkdir -p "$package" "$out"
 rm -f "$out/tests.zip" "$out/app.ipa"
 
+# The workspace's files, with the style spec's tests that mise deps downloads,
+# which git ignores.
+workspace_files() {
+    git ls-files -z --cached --others --exclude-standard
+    find tools/render-test/testdata/style-spec \( -type f -o -type l \) -print0
+}
+
 packages=()
 while IFS= read -r name; do
     packages+=(-p "$name")
@@ -37,7 +44,7 @@ case $platform in
         # The test host, for the phones' ABI.
         tools/android-test-host/build.sh arm64-v8a "$package/host"
 
-        git ls-files -z --cached --others --exclude-standard | tar --null --files-from - -czf "$package/workspace.tar.gz"
+        workspace_files | tar --null --files-from - -czf "$package/workspace.tar.gz"
 
         # The Linux x64 cargo-nextest and devices-cli pinned by mise, for Device
         # Farm's Amazon Linux 2023 test host.
@@ -85,7 +92,7 @@ PYEOF
         app=$work/Payload/MlnRsTestHost.app
         tools/ios-test-host/build.sh "$app"
         mkdir "$app/Frameworks" "$app/workspace"
-        git ls-files -z --cached --others --exclude-standard | tar --null --files-from - -cf - | tar -xf - -C "$app/workspace"
+        workspace_files | tar --null --files-from - -cf - | tar -xf - -C "$app/workspace"
 
         # The binaries go to the app's Frameworks, and tests.json lists them for
         # run-tests.py: their nextest IDs, and their packages and the packages'

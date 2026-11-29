@@ -55,7 +55,7 @@ cp "$workspace/target/nextest/device-farm/junit.xml" "$artifacts/" || true
 # which its reports show for the failed tests, and as one file: adb pulls
 # thousands of small files slowly.
 if adb shell "test -d $MLN_TEST_OUTPUT"; then
-    adb shell "find $MLN_TEST_OUTPUT \\( -path '*/render-tests/*' -o -path '*/query-tests/*' -o -path '*/gljs/*' \\) \
+    adb shell "find $MLN_TEST_OUTPUT \\( -path '*/static/*' -o -path '*/runtime/*' -o -path '*/placement/*' -o -path '*/query/*' \\) \
         -name '*.png' -delete > /dev/null; tar -czf $device_root/test-output.tar.gz -C $device_root test-output" &&
         adb pull "$device_root/test-output.tar.gz" "$artifacts/" > /dev/null ||
         echo "Couldn't collect the tests' output" >&2

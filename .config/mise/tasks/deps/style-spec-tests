@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+#MISE description="Download the MapLibre Style Spec's shared render tests at the pinned commit"
+# The deps.style-spec-tests provider (.config/mise/config.toml) runs this when
+# the commit below changes or the copy is missing: bump `commit` to test
+# against another of the spec's commits.
+#
+# Replaces tools/render-test/testdata/style-spec, which git ignores, with the
+# style spec's test/integration/render at the commit: the tests, the assets
+# they load and the spec's README of their format. COMMIT, the provider's
+# output, names the commit.
+set -euo pipefail
+# The environment of a git hook that runs mise, such as its GIT_INDEX_FILE,
+# would turn the commands on the download's checkout to this repository.
+for var in $(git rev-parse --local-env-vars); do
+    unset "$var"
+done
+
+commit=25d61cf8502f63d3633a339d0b81a889743bb7a2
+dest=tools/render-test/testdata/style-spec
+checkout="$(mktemp -d)"
+lock=tools/render-test/testdata/.style-spec-tests.lock
+trap 'rm -rf "$checkout"' EXIT
+trap 'exit 1' INT TERM
+
+# One download at a time in this checkout, which takes over the lock of one
+# that died. A copy that another download made of this commit meanwhile is as
+# good as a new one, only older than the pin.
+mkdir -p "$(dirname "$lock")"
+until mkdir "$lock" 2>/dev/null; do
+    owner=$(cat "$lock/pid" 2>/dev/null || true)
+    if [[ -n $owner ]] && ! kill -0 "$owner" 2>/dev/null; then
+        rm -rf "$lock"
+        continue
+    fi
+    if ((SECONDS > 600)); then
+        echo "Another download of the style spec's tests holds $lock; remove it if none runs" >&2
+        exit 1
+    fi
+    sleep 1
+done
+echo $$ >"$lock/pid"
+trap 'rm -rf "$checkout" "$lock"' EXIT
+if [[ -d $dest/tests && $(cat "$dest/COMMIT" 2>/dev/null) == "$commit" ]]; then
+    touch "$dest/COMMIT"
+    exit 0
+fi
+
+git -C "$checkout" init -q
+git -C "$checkout" remote add origin https://github.com/maplibre/maplibre-style-spec
+git -C "$checkout" sparse-checkout set test/integration/render
+git -C "$checkout" fetch -q --depth 1 --filter=blob:none origin "$commit"
+git -C "$checkout" checkout -q FETCH_HEAD
+git -C "$checkout" show FETCH_HEAD:LICENSE.txt >"$checkout/test/integration/render/LICENSE.txt"
+
+rm -rf "$dest"
+mkdir -p "$(dirname "$dest")"
+cp -R "$checkout/test/integration/render" "$dest"
+# Last, so that a copy cut short has none and downloads again.
+echo "$commit" >"$dest/COMMIT"
+echo "downloaded maplibre-style-spec@$commit: $(find "$dest/tests" -name style.json | wc -l | tr -d ' ') render tests"

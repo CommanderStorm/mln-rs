@@ -2980,8 +2980,6 @@ name = "mln-rs-render-test"
 version = "0.0.20"
 dependencies = [
  "approx",
- "base64 0.22.1",
- "fastrand",
  "geojson",
  "mln-rs-builtins",
  "mln-rs-engine",
@@ -2992,10 +2990,12 @@ dependencies = [
  "mln-rs-style",
  "mln-rs-wire",
  "parking_lot",
+ "percent-encoding",
  "regex",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
 ]

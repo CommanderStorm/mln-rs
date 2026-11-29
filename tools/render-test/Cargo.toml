@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-# The runner of the shared render and query tests. Not released.
+# The runner of the render and query tests. Not released.
 publish = false
 # The one [[test]] below, whose tests/main.rs holds the other files in tests/.
 autotests = false
@@ -16,15 +16,12 @@ autotests = false
 [lib]
 name = "render_test"
 
-# `cargo run -p mln-rs-render-test -- --manifestPath tools/render-test/manifests/linux-wgpu.json --output <dir>`
+# `cargo run -p mln-rs-render-test -- --manifest tools/render-test/manifests/linux-wgpu.json --output <dir>`
 [[bin]]
 name = "render-test"
 path = "src/main.rs"
 
 [dependencies]
-# The images of the HTML report, as data: URLs.
-base64 = "0.22"
-fastrand.workspace = true
 geojson.workspace = true
 geometry.workspace = true
 image_diff.workspace = true
@@ -32,17 +29,18 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 mln_gfx.workspace = true
 mln_builtins.workspace = true
-# SQLite: the ambient cache (cache_path) and mbtiles:// sources.
-mln_engine = { workspace = true, features = ["font-face-shaper", "sqlite"] }
+mln_engine = { workspace = true, features = ["font-face-shaper"] }
 # The maps that the tests render, through the runtime's public API, on every
 # backend; `testing` puts their tile workers behind the worker codec
-# (`--tileWorkerCodec`).
+# (`--tile-worker-codec`).
 mln_runtime = { workspace = true, features = ["default", "webgpu", "testing"] }
 mln_style.workspace = true
 parking_lot.workspace = true
+percent-encoding.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 approx.workspace = true

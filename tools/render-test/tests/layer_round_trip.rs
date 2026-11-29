@@ -6,7 +6,7 @@
 // that parses back to the same layer, as `Style::layer_json` promises.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use mln_style::StyleRegistry;
@@ -18,24 +18,11 @@ use mln_wire::shared;
 #[derive(mln_wire::Wire)]
 struct Crossing(#[wire(with = "shared::ByKey::<SharedLayer>")] Arc<dyn ErasedLayerStyle>);
 
-fn styles(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            styles(&path, out);
-        } else if path.file_name().is_some_and(|name| name == "style.json") {
-            out.push(path);
-        }
-    }
-}
-
+/// The style of every test of the suites.
 fn every_style() -> Vec<PathBuf> {
-    let integration = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/metrics/integration");
-    let mut paths = Vec::new();
-    styles(&integration.join("render-tests"), &mut paths);
-    styles(&integration.join("query-tests"), &mut paths);
-    paths.sort();
-    paths
+    let package = render_test::package_dir(env!("CARGO_MANIFEST_DIR"));
+    let tests = render_test::manifest::load(&package.join("manifests/linux-wgpu.json")).unwrap();
+    tests.into_iter().map(|test| test.dir.join("style.json")).collect()
 }
 
 /// The layers of every style, with their style's path. Layers that don't
@@ -82,8 +69,8 @@ fn every_layer_crosses() {
 /// can't make a color array from a single color: the expression types have no
 /// `colorArray`.
 const NOT_REPARSED: [&str; 2] = [
-    "render-tests/hillshade-highlight-color/zoom-function/style.json",
-    "render-tests/hillshade-shadow-color/zoom-function/style.json",
+    "static/hillshade-highlight-color/zoom-function/style.json",
+    "static/hillshade-shadow-color/zoom-function/style.json",
 ];
 
 #[test]

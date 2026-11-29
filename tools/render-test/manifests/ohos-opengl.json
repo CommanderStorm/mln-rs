@@ -1,18 +1,12 @@
 {
-  "base_test_path": "../testdata/metrics/integration",
-  "cache_path": "../testdata/metrics/cache-style.db",
-  "asset_path": "../testdata/metrics/integration/gljs/assets",
-  "expectation_paths": [
-    "../testdata/metrics/expectations/platform-linux",
-    "../testdata/metrics/expectations/platform-linux-opengl",
-    "../expectations"
-  ],
-  "ignore_paths": [
-    "../testdata/metrics/ignores/platform-all.json",
-    "../testdata/metrics/ignores/platform-linux.json",
-    "../testdata/metrics/ignores/platform-linux-opengl.json",
-    "../ignores/all-backends.json",
+  "suites": ["../testdata/mln-rs", "../testdata/style-spec"],
+  "assets": ["../testdata/assets", "../testdata/style-spec/assets"],
+  "expectations": "../expectations",
+  "allowed": ["../allowed.json"],
+  "ignores": [
+    "../ignores/all.json",
+    "../ignores/non-apple.json",
+    "../ignores/opengl.json",
     "../ignores/ohos-llvmpipe.json"
-  ],
-  "metric_path": "../testdata/metrics/linux-gcc8-release"
+  ]
 }

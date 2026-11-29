@@ -16,9 +16,10 @@ enum values. Judge each feature against its spec text and its render tests.
 ## Start from the latest spec
 
 `mise run update:style-spec <sha>` with maplibre-style-spec's latest `main`
-commit, then `mise run generate:style`. Read the whole diff of
-`tools/style-codegen/v8.json`, including changes to `doc` text: a property's
-meaning can change while its name stays the same.
+commit, then `mise run generate:style`. Pin the shared tests to the same commit
+in `.config/mise/tasks/deps/style-spec-tests`: the next `mise run` downloads
+them. Read the whole diff of `tools/style-codegen/v8.json`, including changes to
+`doc` text: a property's meaning can change while its name stays the same.
 
 ## Where things live
 
@@ -32,10 +33,10 @@ meaning can change while its name stays the same.
 - `crates/mln_builtins/src/layers/<type>/` (each type's render layer, bucket and
   layout; symbol's placement too) and `crates/mln_engine/src/text/`,
   `placement/`: where the properties are drawn.
-- `tools/render-test/testdata/metrics/integration/`: the render and query tests,
-  from MapLibre Native's and GL JS's suites. `tools/render-test/ignores/*.json`
-  and `tools/render-test/testdata/metrics/ignores/*.json` list the tests that
-  fail, with the reasons. `tools/expression-test` holds the expression tests.
+- `tools/render-test/testdata/`: the render and query tests: the style spec's
+  shared suite in `style-spec/`, and mln-rs's own in `mln-rs/`.
+  `tools/render-test/ignores/*.json` list the tests that fail, with the reasons.
+  `tools/expression-test` holds the expression tests.
 
 ## What to look for
 

@@ -7,3 +7,6 @@ __pycache__/
 !.vscode/settings.json
 !.vscode/extensions.json
 rustc-ice-*.txt
+# The style spec's tests, which mise deps downloads (.config/mise/config.toml).
+/tools/render-test/testdata/style-spec/
+/tools/render-test/testdata/.style-spec-tests.lock/

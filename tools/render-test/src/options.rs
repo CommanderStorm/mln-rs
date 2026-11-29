@@ -1,0 +1,172 @@
+use geometry::Point;
+use mln_style::size::Size;
+use serde::Deserialize;
+
+use crate::operations::{Operation, parse_operations};
+
+/// The fraction of a test's pixels that may differ from its expected image
+/// unless the test says otherwise, as in GL JS.
+const DEFAULT_ALLOWED: f64 = 0.00025;
+/// The color difference, from 0 to 1, past which a pixel differs unless the
+/// test says otherwise, as in GL JS.
+const DEFAULT_THRESHOLD: f64 = 0.1285;
+
+/// How the map of a test renders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MapMode {
+    /// A map that keeps rendering; the test renders no image.
+    Continuous,
+    /// A still image of the camera's view.
+    #[default]
+    Static,
+    /// A still image of each tile that covers the camera's view, put
+    /// together.
+    Tile,
+}
+
+/// How far the skirts of terrain tiles reach down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TerrainSkirtLength {
+    #[default]
+    Auto,
+    None,
+}
+
+/// What a query test queries.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum QueryGeometry {
+    Point([f64; 2]),
+    Box([[f64; 2]; 2]),
+}
+
+impl QueryGeometry {
+    /// The point, or the box's corners.
+    #[must_use]
+    pub fn points(&self) -> (Point<f64>, Option<Point<f64>>) {
+        match self {
+            QueryGeometry::Point([x, y]) => (Point::new(*x, *y), None),
+            QueryGeometry::Box([[x0, y0], [x1, y1]]) => (Point::new(*x0, *y0), Some(Point::new(*x1, *y1))),
+        }
+    }
+}
+
+/// A query test's rendered-feature query.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Query {
+    pub geometry: QueryGeometry,
+    /// The layers to query, or every layer.
+    pub layers: Option<Vec<String>>,
+    /// The filter that the features must match, as JSON.
+    pub filter: Option<serde_json::Value>,
+}
+
+/// A test's options: its style's `metadata.test`.
+#[derive(Debug)]
+pub struct TestOptions {
+    /// The map's size, in logical pixels.
+    pub size: Size,
+    pub pixel_ratio: f32,
+    /// The fraction of the pixels that may differ from the expected image.
+    pub allowed: f64,
+    /// The color difference, from 0 to 1, past which a pixel differs.
+    pub threshold: f64,
+    pub map_mode: MapMode,
+    pub cross_source_collisions: bool,
+    pub terrain_skirt_length: TerrainSkirtLength,
+    pub axonometric: bool,
+    pub x_skew: f64,
+    pub y_skew: f64,
+    pub max_pitch: Option<f64>,
+    /// The query of a query test, or `None` for a render test.
+    pub query: Option<Query>,
+    pub operations: Vec<Operation>,
+    /// The pairs of sources whose swap the test renders the same as it
+    /// is, each pair in turn.
+    pub source_replace: Vec<(String, String)>,
+}
+
+impl TestOptions {
+    /// Whether the test renders an image to compare: every one but a
+    /// continuous map's.
+    #[must_use]
+    pub fn renders_image(&self) -> bool {
+        self.map_mode != MapMode::Continuous
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RawOptions {
+    width: Option<u32>,
+    height: Option<u32>,
+    pixel_ratio: Option<f32>,
+    allowed: Option<f64>,
+    threshold: Option<f64>,
+    map_mode: Option<MapMode>,
+    cross_source_collisions: Option<bool>,
+    terrain_skirt_length: Option<TerrainSkirtLength>,
+    axonometric: Option<bool>,
+    skew: Option<[f64; 2]>,
+    max_pitch: Option<f64>,
+    query_geometry: Option<QueryGeometry>,
+    query_options: Option<RawQueryOptions>,
+    #[serde(default)]
+    operations: Vec<serde_json::Value>,
+    #[serde(rename = "source-replace", default)]
+    source_replace: Vec<SourceReplace>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawQueryOptions {
+    layers: Option<Vec<String>>,
+    filter: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct SourceReplace {
+    replace: String,
+    with: String,
+}
+
+/// The options of the test whose style is `style`.
+///
+/// # Errors
+///
+/// When `metadata.test` or one of its operations doesn't parse.
+pub(crate) fn parse_options(style: &serde_json::Value) -> Result<TestOptions, String> {
+    let raw: RawOptions = match style.pointer("/metadata/test") {
+        Some(test) => RawOptions::deserialize(test).map_err(|e| format!("Invalid metadata.test: {e}"))?,
+        None => RawOptions::default(),
+    };
+    let map_mode = raw.map_mode.unwrap_or_default();
+    let tile = mln_style::constants::TILE_SIZE as u32;
+    let size = if map_mode == MapMode::Tile {
+        Size::new(tile, tile)
+    } else {
+        Size::new(raw.width.unwrap_or(512), raw.height.unwrap_or(512))
+    };
+    let [x_skew, y_skew] = raw.skew.unwrap_or([0.0, 1.0]);
+    let query = raw.query_geometry.map(|geometry| {
+        let options = raw.query_options.unwrap_or_default();
+        Query { geometry, layers: options.layers, filter: options.filter }
+    });
+    Ok(TestOptions {
+        size,
+        pixel_ratio: raw.pixel_ratio.unwrap_or(1.0),
+        allowed: raw.allowed.unwrap_or(DEFAULT_ALLOWED),
+        threshold: raw.threshold.unwrap_or(DEFAULT_THRESHOLD),
+        map_mode,
+        cross_source_collisions: raw.cross_source_collisions.unwrap_or(true),
+        terrain_skirt_length: raw.terrain_skirt_length.unwrap_or_default(),
+        axonometric: raw.axonometric.unwrap_or(false),
+        x_skew,
+        y_skew,
+        max_pitch: raw.max_pitch,
+        query,
+        operations: parse_operations(&raw.operations)?,
+        source_replace: raw.source_replace.into_iter().map(|pair| (pair.replace, pair.with)).collect(),
+    })
+}

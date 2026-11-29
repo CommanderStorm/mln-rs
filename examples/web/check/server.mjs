@@ -1,12 +1,10 @@
 // The local server: the page as Vite builds it, each view's style, and the
 // fixtures. Every URL the page loads is on this server, at
-// `/fixtures/<scheme>/<rest>` for the cache's `<scheme>://<rest>`.
+// `/fixtures/<scheme>/<rest>` for the fixture of `<scheme>://<rest>`.
 
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
-
-import { SOURCE } from "./fixtures.mjs";
 
 // In a slow view every fixture comes this late, and fresh for an hour, as
 // over a network, so the map fetches each URL once unless it drops what it
@@ -29,11 +27,11 @@ const types = {
  * free port of 127.0.0.1, and `/blank`, an empty page.
  *
  * `beginView({ slow })` starts a view: it returns the list that the server
- * fills with the fixtures the view asks for that the cache doesn't have,
+ * fills with the fixtures the view asks for that no asset directory has,
  * and `slow` delays its fixtures (LATENCY_MS) until `endView()`. The
- * runner's cache-only file source answers those as not found, and so does
- * this server (404, which HTTPFileSource reads as a tile the tileset
- * doesn't have, or as a Not Found error for other resources).
+ * runner's file source answers those as not found, and so does this server
+ * (404, which HTTPFileSource reads as a tile the tileset doesn't have, or
+ * as a Not Found error for other resources).
  */
 export async function startServer({ root, views, fixtures }) {
   let origin;
@@ -74,11 +72,11 @@ export async function startServer({ root, views, fixtures }) {
   }
 
   function serveFixture(url, response) {
-    const entry = fixtures.cached(url);
+    const entry = fixtures.fixture(url);
     if (!entry) {
       missing.push(url);
       response.writeHead(404).end();
-    } else if (entry.kind === SOURCE) {
+    } else if (entry.tilejson) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(
         JSON.stringify(served(JSON.parse(entry.data.toString("utf8")))),

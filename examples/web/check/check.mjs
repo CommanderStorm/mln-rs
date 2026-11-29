@@ -28,7 +28,7 @@
 //                        (default: a new temporary directory)
 //   --render-test <path> the native runner (default:
 //                        $CARGO_TARGET_DIR/debug/render-test)
-//   --codec <n>          render natively with --tileWorkerCodec=<n>
+//   --codec <n>          render natively with --tile-worker-codec=<n>
 //   --backend <name>     what the page draws with: webgpu (default), or
 //                        webgl2, the module for browsers without WebGPU
 //   --browser <name>     chromium (default), firefox or webkit: Playwright's
@@ -76,8 +76,15 @@ import { selectViews } from "./views.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../..");
-const metrics = path.join(repo, "tools/render-test/testdata/metrics");
-const cache = path.join(metrics, "cache-style.db");
+// The render suites, whose tests the views are, and the asset directories
+// of the fixtures, as the suites' manifests name them.
+const testdata = path.join(repo, "tools/render-test/testdata");
+const suites = ["mln-rs", "style-spec"].map((suite) =>
+  path.join(testdata, suite),
+);
+const assets = ["assets", "style-spec/assets"].map((dir) =>
+  path.join(testdata, dir),
+);
 // The page as Vite builds it, as it deploys.
 const root = path.join(here, "../dist");
 
@@ -104,18 +111,17 @@ const icd =
 if (!existsSync(path.join(root, "index.html")))
   throw new Error("no dist: run `mise run web:build` first");
 
-const fixtures = openFixtures(cache);
-const views = selectViews(options.filter, {
-  tests: path.join(metrics, "integration/render-tests"),
-  fixtures,
-}).filter((view) => {
-  // The pinch is the DevTools protocol's (interactions.mjs), which only
-  // Chromium speaks.
-  const runs =
-    options.browser === "chromium" || view.interaction !== "pan-zoom";
-  if (!runs) console.log(`${view.name}: skipped, its pinch needs Chromium`);
-  return runs;
-});
+const fixtures = openFixtures(assets);
+const views = selectViews(options.filter, { suites, fixtures }).filter(
+  (view) => {
+    // The pinch is the DevTools protocol's (interactions.mjs), which only
+    // Chromium speaks.
+    const runs =
+      options.browser === "chromium" || view.interaction !== "pan-zoom";
+    if (!runs) console.log(`${view.name}: skipped, its pinch needs Chromium`);
+    return runs;
+  },
+);
 const server = await startServer({ root, views, fixtures });
 const browser = await launch({
   browser: options.browser,
@@ -170,7 +176,6 @@ try {
 } finally {
   await browser.close();
   server.close();
-  fixtures.close();
 }
 if (failures.length > 0) {
   console.log(`\nfailed:\n  ${failures.join("\n  ")}`);
@@ -207,14 +212,14 @@ async function compare() {
           ? `, after the ${view.interaction} ${again.count} fetches again`
           : "") +
         (missing.length
-          ? `, ${missing.length} tiles or resources not in the cache (not found)`
+          ? `, ${missing.length} tiles or resources not in the fixtures (not found)`
           : "") +
         (errors.length
           ? `, ${errors.length} errors:\n  ${errors.map(firstLines).join("\n  ")}`
           : ""),
     );
     if (process.env.MLN_WEB_CHECK_LOG && missing.length)
-      console.error(`  not in the cache: ${missing.join(", ")}`);
+      console.error(`  not in the fixtures: ${missing.join(", ")}`);
     if (failure) {
       failures.push(`${view.name}: ${failure}`);
       continue;
@@ -244,7 +249,7 @@ async function compare() {
   const native = await renderNative({
     out,
     runner,
-    cache,
+    assets,
     codec: options.codec,
     icd,
   });

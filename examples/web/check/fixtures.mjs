@@ -1,73 +1,57 @@
-// The fixtures: the render suite's cache database, which the native runner's
-// cache-only file source reads too.
+// The fixtures: the files of the render suites' asset directories, which
+// the native runner's file source reads too.
 
-import { DatabaseSync } from "node:sqlite";
-import { inflateSync } from "node:zlib";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 
-/** Resource::Kind::Source: a TileJSON. */
-export const SOURCE = 2;
-
-/** The cache's URL for a URL of the fixtures, as the runner's file source maps it (tools/render-test/src/file_source.rs). */
-function cacheUrl(url) {
+/**
+ * The relative path of the file of a URL of the fixtures, as the runner's
+ * file source maps it (tools/render-test/src/file_source.rs): the path of a
+ * `local://` or `http://localhost:2900/` URL, or the host, without its
+ * port, and path of any other URL, without its query or fragment.
+ */
+function filePath(url) {
+  let rest;
   for (const prefix of ["local://", "http://localhost:2900/"]) {
-    if (url.startsWith(prefix)) return `http://${url.slice(prefix.length)}`;
+    if (url.startsWith(prefix)) rest = url.slice(prefix.length);
   }
-  return url;
-}
-
-function unpack(row) {
-  return row.compressed ? inflateSync(row.data) : Buffer.from(row.data);
+  const remote = /^[a-z]+:\/\/([^/:]*)(?::\d+)?\/(.*)$/.exec(url);
+  rest ??= remote && `${remote[1]}/${remote[2]}`;
+  if (!rest) return undefined;
+  return decodeURIComponent(rest.split(/[?#]/)[0].replace(/^(\.\/)+/, ""));
 }
 
 /**
- * Opens the cache database at `file`, read-only. `cached(url)` is the
- * resource or tile at a URL of the fixtures, as `{ kind, data }`, if the
- * cache has it; `kind` is the resource's kind, or `"tile"`.
+ * The fixtures of the asset directories `dirs`, in order. `fixture(url)` is
+ * the file at a URL, as `{ tilejson, data }`, if a directory has it;
+ * `tilejson` says whether it's a TileJSON, whose URLs the page loads too.
  */
-export function openFixtures(file) {
-  const database = new DatabaseSync(file, { readOnly: true });
-  const resourceQuery = database.prepare(
-    "SELECT kind, data, compressed FROM resources WHERE url = ?",
-  );
-  const tileQuery = database.prepare(
-    "SELECT data, compressed FROM tiles WHERE id = ?",
-  );
-
-  // The cache keys tiles by their URL template and coordinates; the page
-  // requests them by URL.
-  const tiles = new Map();
-  for (const {
-    id,
-    url_template: template,
-    pixel_ratio: ratio,
-    z,
-    x,
-    y,
-  } of database
-    .prepare("SELECT id, url_template, pixel_ratio, z, x, y FROM tiles")
-    .all()) {
-    const url = template
-      .replaceAll("{z}", z)
-      .replaceAll("{x}", x)
-      .replaceAll("{y}", y)
-      .replaceAll("{ratio}", ratio > 1 ? `@${ratio}x` : "");
-    tiles.set(url, id);
+export function openFixtures(dirs) {
+  function fixture(url) {
+    const relative = filePath(url);
+    if (!relative) return undefined;
+    for (const dir of dirs) {
+      const file = path.join(dir, relative);
+      if (existsSync(file) && statSync(file).isFile()) {
+        const data = readFileSync(file);
+        let tilejson = false;
+        if (file.endsWith(".json")) {
+          try {
+            tilejson = Array.isArray(JSON.parse(data.toString("utf8")).tiles);
+          } catch {}
+        }
+        return { tilejson, data };
+      }
+    }
+    return undefined;
   }
 
-  function cached(url) {
-    const key = cacheUrl(url);
-    const resource = resourceQuery.get(key);
-    if (resource) return { kind: resource.kind, data: unpack(resource) };
-    const tile = tiles.has(key) ? tileQuery.get(tiles.get(key)) : undefined;
-    return tile ? { kind: "tile", data: unpack(tile) } : undefined;
-  }
-
-  /** A cached JSON document, such as a style. */
-  function cachedJson(url) {
-    const entry = cached(url);
-    if (!entry) throw new Error(`${url} is not in the cache`);
+  /** A fixture's JSON document, such as a style. */
+  function fixtureJson(url) {
+    const entry = fixture(url);
+    if (!entry) throw new Error(`no fixture has ${url}`);
     return JSON.parse(entry.data.toString("utf8"));
   }
 
-  return { cached, cachedJson, close: () => database.close() };
+  return { fixture, fixtureJson };
 }

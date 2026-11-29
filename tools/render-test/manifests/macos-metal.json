@@ -1,0 +1,7 @@
+{
+  "suites": ["../testdata/mln-rs", "../testdata/style-spec"],
+  "assets": ["../testdata/assets", "../testdata/style-spec/assets"],
+  "expectations": "../expectations",
+  "allowed": ["../allowed.json"],
+  "ignores": ["../ignores/all.json", "../ignores/metal.json"]
+}

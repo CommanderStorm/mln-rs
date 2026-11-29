@@ -1,0 +1,126 @@
+{
+  "placement/projection/globe/terrain/collision-icon-text-translate-map": {
+    "allowed": 0.0004,
+    "reason": "Its labels don't drape: they draw as without terrain."
+  },
+  "placement/terrain/occlusion-debug": {
+    "allowed": 0.0008,
+    "reason": "The drapes' far texels along the ridges at the horizon, sampled with mips and anisotropy, whose level of detail isn't specified. The labels match, those behind a ridge hidden."
+  },
+  "placement/terrain/symbol-height-offset-occluded-ground": {
+    "allowed": 0.0017,
+    "reason": "The drapes' texels along the hillshade's crests at pitch 75, sampled with mips and anisotropy, whose level of detail isn't specified."
+  },
+  "placement/text-variable-anchor-offset/pitched-with-map": {
+    "allowed": 0.001,
+    "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
+  },
+  "placement/text-variable-anchor/pitched-with-map": {
+    "allowed": 0.001,
+    "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
+  },
+  "runtime/projection/globe/zoom-transition": {
+    "allowed": 0.00075,
+    "reason": "The globe's edge during the transition to Mercator, which mln-rs's copy of the test allowed before the style spec's suite."
+  },
+  "runtime/terrain/fill-extrusion-multipolygon": {
+    "allowed": 0.00035,
+    "reason": "Single pixels along the extrusions' edges, and the hillshade's ridges in the drapes, sampled with mips and anisotropy."
+  },
+  "runtime/terrain/fog-sky-blend-globe": {
+    "allowed": 0.0012,
+    "reason": "The ridges, raised twice their height, and the edges of the number tiles land a fraction of a pixel from GL JS's."
+  },
+  "static/line-gradient-dasharray/color-interpolation-hcl-lab": {
+    "allowed": 0.00046,
+    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+  },
+  "static/line-gradient-dasharray/gradient-shared-source": {
+    "allowed": 0.0012,
+    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+  },
+  "static/line-gradient-dasharray/gradient-tile-boundaries": {
+    "allowed": 0.0017,
+    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+  },
+  "static/line-gradient-dasharray/gradient-with-dash": {
+    "allowed": 0.0015,
+    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+  },
+  "static/line-gradient-dasharray/step-gradient": {
+    "allowed": 0.00075,
+    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+  },
+  "static/line-gradient-dasharray/translucent": {
+    "allowed": 0.0033,
+    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+  },
+  "static/projection/globe/terrain/atmosphere/base": {
+    "allowed": 0.0006,
+    "reason": "The planet's limb is the chords of the surface's grid, which differ from GL JS's by single pixels."
+  },
+  "static/projection/globe/terrain/atmosphere/light-position-map": {
+    "allowed": 0.0006,
+    "reason": "The planet's limb is the chords of the surface's grid, which differ from GL JS's by single pixels."
+  },
+  "static/projection/globe/terrain/atmosphere/ligth-position-viewport": {
+    "allowed": 0.0007,
+    "reason": "The planet's limb is the chords of the surface's grid, which differ from GL JS's by single pixels."
+  },
+  "static/projection/globe/terrain/fill-planet-pitched": {
+    "allowed": 0.0003,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/fill-planet-pole": {
+    "allowed": 0.0021,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away, and fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide."
+  },
+  "static/projection/globe/terrain/fill-planet-tiles": {
+    "allowed": 0.0003,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/fill-planet-tiles-no-background": {
+    "allowed": 0.0004,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/line-gradient": {
+    "allowed": 0.0004,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/line-spiral": {
+    "allowed": 0.0013,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/globe/terrain/line-translate": {
+    "allowed": 0.0006,
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+  },
+  "static/projection/identity/tiles": {
+    "allowed": 0.0006,
+    "reason": "GL JS's copy of this test allows 0.0006, which the style spec's copy dropped: the tiles' fill edges land differently on CPU rasterizers (lavapipe, llvmpipe)."
+  },
+  "static/regressions/maplibre-gl-js#7704-dasharray": {
+    "allowed": 0.001,
+    "reason": "Two pixels of antialiasing: the line fades from a different pattern in GL JS."
+  },
+  "static/terrain/default": {
+    "allowed": 0.0007,
+    "reason": "The drapes' edges and far texels, sampled with mips and anisotropy, whose level of detail isn't specified."
+  },
+  "static/terrain/fill-outline": {
+    "allowed": 0.0005,
+    "reason": "Fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide."
+  },
+  "static/terrain/rtt-mipmap-minification/pitch-70": {
+    "allowed": 0.02,
+    "reason": "The moiré's texels move: the drapes are sampled with mips and anisotropy, whose level of detail isn't specified."
+  },
+  "static/terrain/skirts-auto": {
+    "allowed": 0.0017,
+    "reason": "Fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide, which spreads a translucent fill's edge; and the drapes' sampling."
+  },
+  "static/terrain/skirts-none": {
+    "allowed": 0.0017,
+    "reason": "Fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide, which spreads a translucent fill's edge; and the drapes' sampling."
+  }
+}

@@ -15,7 +15,7 @@
 // and memory. `ThreadWorkerInstances` runs the instances on threads of this
 // process instead, each host on its thread and nothing shared with the map
 // but the bytes; the render-test runner uses it
-// (`--tileWorkerCodec`) to run the suites through the codec.
+// (`--tile-worker-codec`) to run the suites through the codec.
 
 use std::sync::{Arc, mpsc};
 

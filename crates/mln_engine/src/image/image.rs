@@ -146,9 +146,9 @@ mod fixture_tests {
         assert_eq!(image.size.height, 256);
     }
 
-    // The lossless DEM tiles of the render tests (cache-style.db
-    // `http://tiles/{z}-{x}-{y}.ocean.webp`, VP8L) decode to their full
-    // size, opaque.
+    // The lossless DEM tiles of the render tests
+    // (`tiles/{z}-{x}-{y}.ocean.webp`, VP8L) decode to their full size,
+    // opaque.
     #[test]
     fn webp_lossless_dem_tile() {
         let db = metrics_file("integration/tiles/1-0-0.ocean.webp");

@@ -1,5 +1,5 @@
 //! The runner's maps: `mln_runtime` maps, each drawn by an offscreen render
-//! session, which the operations drive through the runtime's public API.
+//! session, which the tests drive through the runtime's public API.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -8,26 +8,28 @@ use std::time::{Duration, Instant};
 use mln_engine::Registry;
 use mln_engine::camera::{BoundOptions, CameraUpdate, CameraUpdateMode, ProjectionMode};
 use mln_engine::exec::pool::Pool;
-use mln_engine::storage::{FileSource, FileSourceExt, Request, Resource, Response};
+use mln_engine::storage::{FileSource, Request};
+use mln_engine::tile::feature::Feature;
 use mln_runtime::{
     AttachOptions, BackendType, Completion, Device, DeviceOptions, Driver, DriverWork, Error, ErrorKind,
     FeatureStateSelector, GlApi, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget,
-    RenderedQueryGeometry, ResourceProvider, ResourceRequest, Runtime, RuntimeOptions, TileOptions, ViewportOptions,
+    RenderedQueryGeometry, RenderedQueryOptions, ResourceProvider, ResourceRequest, Runtime, RuntimeOptions,
+    TileOptions, ViewportOptions,
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, convert};
 use mln_style::feature::Identifier;
 use mln_style::geo::LatLng;
 
-use crate::file_source::{Assets, proxy_loader};
-use crate::metadata::{MapMode, TerrainSkirtLength, TestMetadata};
-use crate::runner::{CameraOptions, MapError, QueryGeometry, ResourceOptions, TestMap, TestMapFactory, TestMapOptions};
+use crate::file_source::{AssetFileSource, asset_path};
+use crate::operations::{Camera, FeatureSelector, Operation, StyleSource, TileLod};
+use crate::options::{MapMode, Query, TerrainSkirtLength, TestOptions};
+use crate::test_map::{MapConfig, MapError, MapFactory, TestMap, TileId};
 use crate::watchdog;
 
 /// The device that the runner, the benchmarks and the tests of the crates
-/// that run the render tests render on: the backend that
-/// `MLN_RENDER_BACKEND` names, or WebGPU. `gl` names OpenGL ES, and
-/// `gl-desktop` desktop OpenGL.
+/// that run render tests render on: the backend that `MLN_RENDER_BACKEND`
+/// names, or WebGPU. `gl` names OpenGL ES, and `gl-desktop` desktop OpenGL.
 ///
 /// # Errors
 ///
@@ -50,12 +52,21 @@ pub fn harness_device() -> Result<Device, Error> {
     Device::with_backend(backend, options)
 }
 
+/// The maps of `registry`'s layer and source types, on [`harness_device`].
+pub fn factory(registry: Arc<Registry>) -> MapFactory {
+    // The asset file source reads the tests' files on these threads.
+    let pool = Pool::new(4);
+    Box::new(move |config: &MapConfig| {
+        let device = harness_device().map_err(|e| e.message)?;
+        Ok(Box::new(RuntimeMap::new(&registry, config, &pool, &device)?))
+    })
+}
+
 /// How long the drop of a map waits for its session, map and runtime to
 /// let go of their graphics objects and threads.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Waits for `completion`, no longer than the test's deadline
-/// (watchdog.rs).
+/// Waits for `completion`, no longer than the test's deadline.
 fn wait<T: Send + 'static>(completion: Result<Completion<T>, Error>) -> Result<T, Error> {
     let (sender, receiver) = mpsc::channel();
     completion?.on_complete(move |result| {
@@ -77,7 +88,7 @@ fn wait_to_release<T: Send + 'static>(completion: Result<Completion<T>, Error>) 
 
 /// A render session's graphics work, which runs on the runner's thread
 /// ([`Driver::CallerThread`]) while it waits, so that no two maps' frames
-/// ever render at once.
+/// render at once.
 struct Driven {
     work: DriverWork,
     /// Whether the session has work for this thread.
@@ -96,7 +107,6 @@ impl Driven {
         }
     }
 
-    /// Waits on the signal for up to `limit`.
     fn park(&self, limit: Duration) {
         let (woken, changed) = &*self.signal;
         let mut woken = woken.lock();
@@ -107,7 +117,7 @@ impl Driven {
     }
 
     /// The result of `completion`, with the session's work running
-    /// meanwhile, no later than the test's deadline (watchdog.rs).
+    /// meanwhile, no later than the test's deadline.
     fn wait<T: Send + 'static>(&self, completion: Result<Completion<T>, Error>) -> Result<T, Error> {
         let slot = self.on_complete(completion?);
         loop {
@@ -156,25 +166,20 @@ fn stopped(error: &Error) -> bool {
     error.kind == ErrorKind::Failed && error.message.contains("stopped after a panic")
 }
 
-/// An error of a command, which errors the test.
-fn command_error(error: &Error) -> MapError {
-    if stopped(error) {
-        // The runner drops a map whose test panicked.
+/// The test's view of a runtime error. A runtime that stopped panics, so
+/// that the runner drops the map.
+fn map_error(error: Error) -> MapError {
+    if stopped(&error) {
         panic!("{}", error.message);
     }
-    MapError::Failed(error.message.clone())
-}
-
-/// A style conversion's error, or another error of a command.
-fn conversion_or_command_error(error: &Error) -> MapError {
     match error.kind {
-        ErrorKind::InvalidArgument => MapError::Conversion(error.message.clone()),
-        _ => command_error(error),
+        ErrorKind::InvalidArgument => MapError::Invalid(error.message),
+        ErrorKind::Unsupported => MapError::Unsupported(error.message),
+        _ => MapError::Failed(error.message),
     }
 }
 
-/// Serves the runtime's requests from the runner's file source: the cache
-/// database and the assets, through [`ProxyFileSource`](crate::file_source::ProxyFileSource).
+/// Serves the runtime's requests from the test's assets.
 struct Provider {
     file_source: Arc<dyn FileSource>,
 }
@@ -199,56 +204,43 @@ impl ResourceProvider for Provider {
     }
 }
 
-/// A runtime, and a map on it that an offscreen session draws, for the
-/// tests of one map mode, pixel ratio, cross-source collision setting,
-/// terrain skirt and asset setting.
-pub(crate) struct RuntimeMap {
+/// A runtime, and a map on it that an offscreen session draws.
+struct RuntimeMap {
     session: RenderSession,
     driven: Driven,
     map: Map,
     runtime: Runtime,
-    /// The runner's file source, which the provider serves the runtime's
-    /// requests from, and `add_image` loads images from.
-    file_source: Arc<dyn FileSource>,
+    /// The directories of the test's assets, which images load from.
+    assets: Vec<std::path::PathBuf>,
     pixel_ratio: f32,
-    /// Why the last style failed to load, which a render reports: the map
-    /// keeps the style before.
+    /// Why the last style failed to load, which the next render reports: the
+    /// map keeps the style before.
     style_error: Option<String>,
 }
 
 impl RuntimeMap {
-    /// A runtime with `registry`, which loads through a
-    /// [`proxy_loader`], and a map on it for a test with `metadata`, which
-    /// renders on `device`.
-    pub(crate) fn new(
-        registry: &Arc<Registry>,
-        metadata: &TestMetadata,
-        resource_options: &ResourceOptions,
-        map_options: TestMapOptions,
-        pool: &Pool,
-        device: &Device,
-    ) -> Result<RuntimeMap, String> {
-        let assets = (!resource_options.asset_path.is_empty())
-            .then_some(Assets { path: resource_options.asset_path.as_str(), only: resource_options.assets_only });
-        let loader_options = mln_engine::storage::ResourceOptions {
-            cache_path: resource_options.cache_path.clone(),
-            ..mln_engine::storage::ResourceOptions::default()
-        };
-        let file_source = proxy_loader(&loader_options, assets, pool);
+    fn new(registry: &Arc<Registry>, config: &MapConfig, pool: &Pool, device: &Device) -> Result<Self, String> {
+        let file_source: Arc<dyn FileSource> = Arc::new(AssetFileSource::new(config.assets.clone(), pool.clone()));
         let runtime = Runtime::with_registry(&RuntimeOptions::default(), Arc::clone(registry))
             .map_err(|e| format!("a runtime: {}", e.message))?;
-        mln_runtime::testing::set_tile_worker_codec(&runtime, map_options.tile_worker_codec);
+        mln_runtime::testing::set_tile_worker_codec(&runtime, config.tile_worker_codec);
         watchdog::doing(Some("while setting the runtime's resource provider"));
-        wait(runtime.set_resource_provider(Provider { file_source: Arc::clone(&file_source) }))
-            .map_err(|e| e.message)?;
+        wait(runtime.set_resource_provider(Provider { file_source })).map_err(|e| e.message)?;
         let options = MapOptions {
             map: mln_engine::map::MapOptions {
-                map_mode: map_mode(metadata.map_mode),
-                size: metadata.size,
-                pixel_ratio: metadata.pixel_ratio,
-                cross_source_collisions: metadata.cross_source_collisions,
+                map_mode: match config.map_mode {
+                    MapMode::Continuous => mln_engine::map::MapMode::Continuous,
+                    MapMode::Static => mln_engine::map::MapMode::Static,
+                    MapMode::Tile => mln_engine::map::MapMode::Tile,
+                },
+                size: config.size,
+                pixel_ratio: config.pixel_ratio,
+                cross_source_collisions: config.cross_source_collisions,
                 terrain: mln_engine::map::TerrainOptions {
-                    skirt_length: terrain_skirt_length(metadata.terrain_skirt_length),
+                    skirt_length: match config.terrain_skirt_length {
+                        TerrainSkirtLength::Auto => mln_engine::map::TerrainSkirtLength::Auto,
+                        TerrainSkirtLength::None => mln_engine::map::TerrainSkirtLength::None,
+                    },
                     ..Default::default()
                 },
                 ..Default::default()
@@ -262,7 +254,7 @@ impl RuntimeMap {
         watchdog::doing(Some("while creating the map"));
         let (map, created) = runtime.create_map(options).map_err(|e| e.message)?;
         wait(Ok(created)).map_err(|e| format!("a map: {}", e.message))?;
-        let target = RenderTarget::Offscreen { size: metadata.size, device: Some(device.clone()) };
+        let target = RenderTarget::Offscreen { size: config.size, device: Some(device.clone()) };
         let woken = Arc::new(AtomicBool::new(false));
         let signal: Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)> = Arc::default();
         let (wake, wake_signal) = (Arc::clone(&woken), Arc::clone(&signal));
@@ -280,10 +272,10 @@ impl RuntimeMap {
         let driven = Driven { work, woken, signal };
         watchdog::doing(Some("while attaching the map's render session"));
         driven.wait(Ok(attached)).map_err(|e| format!("a render session: {}", e.message))?;
-        if let Some(max_pitch) = metadata.max_pitch {
+        if let Some(max_pitch) = config.max_pitch {
             watchdog::doing(Some("while setting the map's bounds"));
             driven
-                .wait(map.set_bounds(BoundOptions { max_pitch: Some(f64::from(max_pitch)), ..Default::default() }))
+                .wait(map.set_bounds(BoundOptions { max_pitch: Some(max_pitch), ..Default::default() }))
                 .map_err(|e| e.message)?;
         }
         watchdog::doing(None);
@@ -292,10 +284,15 @@ impl RuntimeMap {
             driven,
             map,
             runtime,
-            file_source,
-            pixel_ratio: metadata.pixel_ratio,
+            assets: config.assets.clone(),
+            pixel_ratio: config.pixel_ratio,
             style_error: None,
         })
+    }
+
+    /// The result of `completion`, with its value dropped.
+    fn done<T: Send + 'static>(&self, completion: Result<Completion<T>, Error>) -> Result<(), MapError> {
+        self.driven.wait(completion).map(drop).map_err(map_error)
     }
 
     /// Records whether the style load of `loaded` failed.
@@ -307,42 +304,49 @@ impl RuntimeMap {
         };
     }
 
-    /// The style's default camera, as its loaded document gives it.
-    fn style_camera(&mut self) -> Result<CameraOptions, MapError> {
-        let root = |name: &str| -> Result<Option<serde_json::Value>, MapError> {
-            let json = self.driven.wait(self.map.style_root_property(name)).map_err(|e| command_error(&e))?;
-            Ok(json.and_then(|json| serde_json::from_str(&json).ok()))
-        };
-        // A missing or invalid member is its default, as the style parser
-        // reads it.
-        let center = root("center")?
-            .and_then(|value| {
-                let mut error = mln_style::conversion::Error::default();
-                convert::<LatLng>(&Convertible::from(&value), &mut error)
-            })
-            .unwrap_or_default();
-        let number = |name: &str| -> Result<f64, MapError> {
-            Ok(root(name)?.as_ref().and_then(serde_json::Value::as_f64).unwrap_or_default())
-        };
-        Ok(CameraOptions {
-            center: Some(center),
-            center_altitude: Some(number("centerAltitude")?),
-            zoom: Some(number("zoom")?),
-            bearing: Some(number("bearing")?),
-            pitch: Some(number("pitch")?),
-            roll: Some(number("roll")?),
-        })
+    fn set_tile(&self, options: TileOptions) -> Result<(), MapError> {
+        self.done(self.map.set_tile_options(options))
     }
 
-    /// Changes the map's tile settings.
-    fn set_tile(&mut self, options: TileOptions) -> Result<(), MapError> {
-        self.driven.wait(self.map.set_tile_options(options)).map(drop).map_err(|e| command_error(&e))
+    fn set_layer_property(&self, layer: &str, name: &str, value: String) -> Result<(), MapError> {
+        self.done(self.map.set_style_layer_property(layer, name, value))
     }
 
-    /// Renders a still image first, so that the renderer has the features
-    /// whose state an operation reads or changes.
-    fn rendered(&mut self) -> Result<(), MapError> {
-        self.render().map(drop).map_err(|e| MapError::Failed(format!("Rendering failed: {e}")))
+    fn add_image(&self, name: &str, path: &str, pixel_ratio: f32, sdf: bool) -> Result<(), MapError> {
+        let file = asset_path(&self.assets, &format!("local://{path}"))
+            .ok_or_else(|| MapError::Failed(format!("No asset of the test has {path}")))?;
+        let png = std::fs::read(&file).map_err(|e| MapError::Failed(format!("{}: {e}", file.display())))?;
+        let image = mln_engine::image::decode_image(&png).map_err(|e| MapError::Failed(format!("{path}: {e}")))?;
+        let image = mln_style::image::StyleImage::new(
+            name.to_owned(),
+            image,
+            pixel_ratio,
+            sdf,
+            Vec::new(),
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .map_err(|e| MapError::Invalid(e.to_string()))?;
+        self.done(self.map.set_style_image(image))
+    }
+
+    /// The feature state operations need the source loaded, so they render
+    /// first.
+    fn feature_state(&mut self, operation: &Operation) -> Result<(), MapError> {
+        self.render()?;
+        match operation {
+            Operation::SetFeatureState { feature, state } => {
+                let state = state.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+                self.done(self.map.set_feature_state(&selector(feature, None), state))
+            }
+            Operation::GetFeatureState(feature) => self.done(self.map.feature_state(&selector(feature, None))),
+            Operation::RemoveFeatureState { feature, key } => {
+                self.done(self.map.remove_feature_state(&selector(feature, key.clone())))
+            }
+            _ => unreachable!("not a feature state operation"),
+        }
     }
 }
 
@@ -357,7 +361,7 @@ impl Drop for RuntimeMap {
     }
 }
 
-fn engine_camera(camera: &CameraOptions) -> mln_engine::camera::CameraOptions {
+fn engine_camera(camera: &Camera) -> mln_engine::camera::CameraOptions {
     mln_engine::camera::CameraOptions {
         center: camera.center,
         center_altitude: camera.center_altitude,
@@ -369,44 +373,139 @@ fn engine_camera(camera: &CameraOptions) -> mln_engine::camera::CameraOptions {
     }
 }
 
-/// The selector of a feature state operation: its feature, if it names one.
-/// An empty id is a feature's id like any other.
-fn selector(source_id: &str, source_layer: Option<&str>, feature_id: Option<&str>) -> FeatureStateSelector {
+fn selector(feature: &FeatureSelector, state_key: Option<String>) -> FeatureStateSelector {
     FeatureStateSelector {
-        source_id: source_id.to_owned(),
-        source_layer_id: source_layer.map(str::to_owned),
-        feature_id: feature_id.map(|id| Identifier::String(id.to_owned())),
-        state_key: None,
+        source_id: feature.source.clone(),
+        source_layer_id: feature.source_layer.clone(),
+        feature_id: feature.id.clone().map(Identifier::String),
+        state_key,
     }
 }
 
 impl TestMap for RuntimeMap {
-    fn reset_context(&mut self, metadata: &TestMetadata) -> Result<(), MapError> {
-        self.driven.wait(self.session.clear_data()).map_err(|e| command_error(&e))?;
-        let extent = LogicalExtent { size: metadata.size, scale_factor: f64::from(self.pixel_ratio) };
-        self.driven.wait(self.session.resize(extent)).map_err(|e| command_error(&e))?;
+    fn reset(&mut self, options: &TestOptions, style: &str) -> Result<(), MapError> {
+        self.done(self.session.clear_data())?;
+        let extent = LogicalExtent { size: options.size, scale_factor: f64::from(self.pixel_ratio) };
+        self.done(self.session.resize(extent))?;
         let mode = ProjectionMode::default()
-            .with_axonometric(metadata.axonometric)
-            .with_x_skew(metadata.x_skew)
-            .with_y_skew(metadata.y_skew);
-        self.driven.wait(self.map.set_projection_mode(mode)).map_err(|e| command_error(&e))?;
+            .with_axonometric(options.axonometric)
+            .with_x_skew(options.x_skew)
+            .with_y_skew(options.y_skew);
+        self.done(self.map.set_projection_mode(mode))?;
         // A test that unclamps the center leaves the map to the next one.
-        let viewport = ViewportOptions { center_clamped_to_ground: Some(true), ..Default::default() };
-        self.driven.wait(self.map.set_viewport_options(viewport)).map_err(|e| command_error(&e))?;
-        // The operations after the load see the parsed style.
-        let loaded = self.driven.wait(self.map.set_style_json(metadata.document_json.clone()));
+        self.done(
+            self.map
+                .set_viewport_options(ViewportOptions { center_clamped_to_ground: Some(true), ..Default::default() }),
+        )?;
+        let loaded = self.driven.wait(self.map.set_style_json(style));
         self.style_loaded(loaded);
         Ok(())
     }
 
-    fn jump_to_default_camera(&mut self) -> Result<(), MapError> {
-        let camera = self.style_camera()?;
-        self.jump_to(&camera)
+    fn default_camera(&mut self) -> Result<Camera, MapError> {
+        let root = |name: &str| -> Result<Option<serde_json::Value>, MapError> {
+            let json = self.driven.wait(self.map.style_root_property(name)).map_err(map_error)?;
+            Ok(json.and_then(|json| serde_json::from_str(&json).ok()))
+        };
+        // A missing or invalid member is its default, as the style parser
+        // reads it.
+        let center = root("center")?
+            .and_then(|value| {
+                let mut error = mln_style::conversion::Error::default();
+                convert::<LatLng>(&Convertible::from(&value), &mut error)
+            })
+            .unwrap_or_default();
+        let number = |name: &str| -> Result<f64, MapError> {
+            Ok(root(name)?.as_ref().and_then(serde_json::Value::as_f64).unwrap_or_default())
+        };
+        Ok(Camera {
+            center: Some(center),
+            center_altitude: Some(number("centerAltitude")?),
+            zoom: Some(number("zoom")?),
+            bearing: Some(number("bearing")?),
+            pitch: Some(number("pitch")?),
+            roll: Some(number("roll")?),
+        })
     }
 
-    fn render(&mut self) -> Result<PremultipliedImage, String> {
+    fn apply(&mut self, operation: &Operation) -> Result<(), MapError> {
+        match operation {
+            Operation::Wait => self.render().map(drop),
+            Operation::Sleep(duration) => {
+                watchdog::sleep(*duration);
+                Ok(())
+            }
+            Operation::AddImage { name, path, pixel_ratio, sdf } => self.add_image(name, path, *pixel_ratio, *sdf),
+            Operation::RemoveImage(name) => match self.driven.wait(self.map.remove_style_image(name)) {
+                Err(error) if error.kind != ErrorKind::NotFound => Err(map_error(error)),
+                _ => Ok(()),
+            },
+            Operation::SetStyle(source) => {
+                let loaded = match source {
+                    StyleSource::Url(url) => self.driven.wait(self.map.set_style_url(url)),
+                    StyleSource::Json(json) => self.driven.wait(self.map.set_style_json(json)),
+                };
+                self.style_loaded(loaded);
+                Ok(())
+            }
+            Operation::Camera(camera) => {
+                let update = CameraUpdate {
+                    mode: CameraUpdateMode::Jump,
+                    camera: engine_camera(camera),
+                    ..CameraUpdate::default()
+                };
+                self.done(self.map.update_camera(update))
+            }
+            Operation::SetCenterClampedToGround(clamped) => self.done(self.map.set_viewport_options(ViewportOptions {
+                center_clamped_to_ground: Some(*clamped),
+                ..Default::default()
+            })),
+            Operation::SetFilter { layer, filter } => self.set_layer_property(layer, "filter", filter.to_string()),
+            Operation::SetLayerZoomRange { layer, min, max } => {
+                self.set_layer_property(layer, "minzoom", min.to_string())?;
+                self.set_layer_property(layer, "maxzoom", max.to_string())
+            }
+            Operation::SetLayerProperty { layer, name, value } => {
+                self.set_layer_property(layer, name, value.to_string())
+            }
+            Operation::SetLight(light) => self.done(self.map.set_style_root_property("light", light.to_string())),
+            Operation::SetTerrain(terrain) => {
+                self.done(self.map.set_style_root_property("terrain", terrain.to_string()))
+            }
+            Operation::AddLayer { layer, before } => {
+                self.done(self.map.add_style_layer_json(layer.to_string(), before.clone()))
+            }
+            Operation::RemoveLayer(id) => self.done(self.map.remove_style_layer(id)),
+            Operation::AddSource { id, source } => self.done(self.map.add_style_source_json(id, source.to_string())),
+            Operation::RemoveSource(id) => self.done(self.map.remove_style_source(id)),
+            Operation::SetGlobalStateProperty { name, value } => {
+                self.done(self.map.set_global_state_property(name, value.to_string()))
+            }
+            Operation::SetFeatureState { .. }
+            | Operation::GetFeatureState(_)
+            | Operation::RemoveFeatureState { .. } => self.feature_state(operation),
+            Operation::SetTileLod(lod) => self.set_tile(match *lod {
+                TileLod::MinRadius(radius) => TileOptions { lod_min_radius: Some(radius), ..Default::default() },
+                TileLod::Scale(scale) => TileOptions { lod_scale: Some(scale), ..Default::default() },
+                TileLod::PitchThreshold(radians) => {
+                    TileOptions { lod_pitch_threshold: Some(radians.to_degrees()), ..Default::default() }
+                }
+                TileLod::ZoomShift(shift) => TileOptions { lod_zoom_shift: Some(shift), ..Default::default() },
+                TileLod::DistanceMode(distance) => TileOptions {
+                    lod_mode: Some(if distance {
+                        mln_engine::tile_store::TileLodMode::Distance
+                    } else {
+                        mln_engine::tile_store::TileLodMode::Default
+                    }),
+                    ..Default::default()
+                },
+            }),
+        }
+    }
+
+    fn render(&mut self) -> Result<PremultipliedImage, MapError> {
         if let Some(error) = &self.style_error {
-            return Err(error.clone());
+            return Err(MapError::Failed(error.clone()));
         }
         let image = self
             .driven
@@ -419,290 +518,38 @@ impl TestMap for RuntimeMap {
                 // The runner drops a map whose test panicked.
                 panic!("{}", error.message);
             }
-            error.message
+            MapError::Failed(error.message)
         })
+    }
+
+    fn tile_cover(&mut self, camera: &Camera, zoom: u8) -> Result<Vec<TileId>, MapError> {
+        let bounds = self.driven.wait(self.map.lat_lng_bounds_for_camera(engine_camera(camera))).map_err(map_error)?;
+        Ok(mln_engine::tile_store::tile_cover::tile_cover_bounds(&bounds, zoom)
+            .into_iter()
+            .map(|id| TileId { z: id.canonical.z, x: id.canonical.x, y: id.canonical.y })
+            .collect())
+    }
+
+    fn query(&mut self, query: &Query) -> Result<Vec<Feature>, MapError> {
+        let filter = match &query.filter {
+            Some(json) => {
+                let mut error = mln_style::conversion::Error::default();
+                let functions = self.map.registry().functions();
+                let filter = mln_style::filter::convert_filter(&Convertible::from(json), functions, &mut error);
+                Some(filter.ok_or(MapError::Invalid(error.message))?)
+            }
+            None => None,
+        };
+        let options = RenderedQueryOptions::new(query.layers.clone(), filter);
+        let geometry = match query.geometry.points() {
+            (point, None) => RenderedQueryGeometry::Point(point),
+            (min, Some(max)) => RenderedQueryGeometry::Box { min, max },
+        };
+        self.driven.wait(self.session.query_rendered_features(geometry, options)).map_err(map_error)
     }
 
     fn dump_debug_logs(&mut self) {
         self.driven.wait_to_release(self.map.dump_debug_logs());
         self.driven.wait_to_release(self.session.dump_debug_logs());
     }
-
-    fn default_camera(&mut self) -> Result<CameraOptions, MapError> {
-        self.style_camera()
-    }
-
-    fn tile_cover_for_camera(
-        &mut self,
-        camera: &CameraOptions,
-        zoom: u8,
-    ) -> Result<Vec<crate::runner::TileId>, MapError> {
-        let bounds = self
-            .driven
-            .wait(self.map.lat_lng_bounds_for_camera(engine_camera(camera)))
-            .map_err(|e| command_error(&e))?;
-        Ok(mln_engine::tile_store::tile_cover::tile_cover_bounds(&bounds, zoom)
-            .into_iter()
-            .map(|id| crate::runner::TileId { z: id.canonical.z, x: id.canonical.x, y: id.canonical.y, wrap: id.wrap })
-            .collect())
-    }
-
-    fn jump_to(&mut self, camera: &CameraOptions) -> Result<(), MapError> {
-        let update =
-            CameraUpdate { mode: CameraUpdateMode::Jump, camera: engine_camera(camera), ..CameraUpdate::default() };
-        self.driven.wait(self.map.update_camera(update)).map(drop).map_err(|e| command_error(&e))
-    }
-
-    fn load_style_json(&mut self, json: &str) -> Result<(), MapError> {
-        let loaded = self.driven.wait(self.map.set_style_json(json));
-        self.style_loaded(loaded);
-        Ok(())
-    }
-
-    fn load_style_url(&mut self, url: &str) -> Result<(), MapError> {
-        let loaded = self.driven.wait(self.map.set_style_url(url));
-        self.style_loaded(loaded);
-        Ok(())
-    }
-
-    fn set_layer_property(&mut self, layer: &str, name: &str, value: &serde_json::Value) -> Result<(), MapError> {
-        match self.driven.wait(self.map.set_style_layer_property(layer, name, value.to_string())) {
-            Ok(_) => Ok(()),
-            Err(error) if error.kind == ErrorKind::NotFound => Err(MapError::LayerNotFound),
-            Err(error) => Err(conversion_or_command_error(&error)),
-        }
-    }
-
-    fn set_layer_zoom_range(&mut self, layer: &str, min: f32, max: f32) -> Result<(), MapError> {
-        for (name, zoom) in [("minzoom", min), ("maxzoom", max)] {
-            match self.driven.wait(self.map.set_style_layer_property(layer, name, zoom.to_string())) {
-                Ok(_) => {}
-                Err(error) if error.kind == ErrorKind::NotFound => return Err(MapError::LayerNotFound),
-                Err(error) => return Err(conversion_or_command_error(&error)),
-            }
-        }
-        Ok(())
-    }
-
-    fn add_layer(&mut self, json: &str) -> Result<(), MapError> {
-        self.driven
-            .wait(self.map.add_style_layer_json(json, None))
-            .map(drop)
-            .map_err(|e| conversion_or_command_error(&e))
-    }
-
-    fn remove_layer(&mut self, id: &str) -> Result<(), MapError> {
-        match self.driven.wait(self.map.remove_style_layer(id)) {
-            Ok(_) => Ok(()),
-            Err(error) if error.kind == ErrorKind::NotFound => Err(MapError::LayerNotFound),
-            Err(error) => Err(command_error(&error)),
-        }
-    }
-
-    fn set_layer_filter(&mut self, layer: &str, filter: &serde_json::Value) -> Result<(), MapError> {
-        match self.driven.wait(self.map.set_style_layer_property(layer, "filter", filter.to_string())) {
-            Ok(_) => Ok(()),
-            Err(error) if error.kind == ErrorKind::NotFound => Err(MapError::LayerNotFound),
-            Err(error) => Err(conversion_or_command_error(&error)),
-        }
-    }
-
-    fn set_global_state_property(&mut self, name: &str, value: &serde_json::Value) -> Result<(), MapError> {
-        self.driven
-            .wait(self.map.set_global_state_property(name, value.to_string()))
-            .map(drop)
-            .map_err(|e| command_error(&e))
-    }
-
-    fn set_feature_state(
-        &mut self,
-        source_id: &str,
-        source_layer: Option<&str>,
-        feature_id: &str,
-        state: &mln_style::feature::PropertyMap,
-    ) -> Result<(), MapError> {
-        self.rendered()?;
-        let selector = selector(source_id, source_layer, Some(feature_id));
-        let state = state.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
-        match self.driven.wait(self.map.set_feature_state(&selector, state)) {
-            Ok(_) => Ok(()),
-            Err(error) => Err(conversion_or_command_error(&error)),
-        }
-    }
-
-    fn get_feature_state(
-        &mut self,
-        source_id: &str,
-        source_layer: Option<&str>,
-        feature_id: &str,
-    ) -> Result<(), MapError> {
-        self.rendered()?;
-        let selector = selector(source_id, source_layer, Some(feature_id));
-        match self.driven.wait(self.map.feature_state(&selector)) {
-            Ok(_) => Ok(()),
-            Err(error) => Err(conversion_or_command_error(&error)),
-        }
-    }
-
-    fn remove_feature_state(
-        &mut self,
-        source_id: &str,
-        source_layer: Option<&str>,
-        feature_id: Option<&str>,
-        state_key: Option<&str>,
-    ) -> Result<(), MapError> {
-        self.rendered()?;
-        let selector = FeatureStateSelector {
-            state_key: state_key.map(str::to_owned),
-            ..selector(source_id, source_layer, feature_id)
-        };
-        match self.driven.wait(self.map.remove_feature_state(&selector)) {
-            Ok(_) => Ok(()),
-            Err(error) => Err(conversion_or_command_error(&error)),
-        }
-    }
-
-    fn query_rendered_features(
-        &mut self,
-        geometry: &QueryGeometry,
-        options: &crate::metadata::RenderedQueryOptions,
-    ) -> Result<Vec<mln_engine::tile::feature::Feature>, MapError> {
-        let filter = match &options.filter {
-            Some(json) => {
-                let mut error = mln_style::conversion::Error::default();
-                let functions = self.map.registry().functions();
-                match mln_style::filter::convert_filter(&Convertible::from(json), functions, &mut error) {
-                    Some(filter) => Some(filter),
-                    None => return Err(MapError::Conversion(error.message)),
-                }
-            }
-            None => None,
-        };
-        let options = mln_runtime::RenderedQueryOptions::new(options.layer_ids.clone(), filter);
-        let geometry = match geometry {
-            QueryGeometry::Point(point) => RenderedQueryGeometry::Point(*point),
-            QueryGeometry::Box(screen_box) => RenderedQueryGeometry::Box { min: screen_box.min, max: screen_box.max },
-        };
-        self.driven.wait(self.session.query_rendered_features(geometry, options)).map_err(|e| command_error(&e))
-    }
-
-    fn set_tile_lod_min_radius(&mut self, value: f64) -> Result<(), MapError> {
-        self.set_tile(TileOptions { lod_min_radius: Some(value), ..Default::default() })
-    }
-
-    fn set_tile_lod_scale(&mut self, value: f64) -> Result<(), MapError> {
-        self.set_tile(TileOptions { lod_scale: Some(value), ..Default::default() })
-    }
-
-    /// The tests give the threshold in radians.
-    fn set_tile_lod_pitch_threshold(&mut self, value: f64) -> Result<(), MapError> {
-        self.set_tile(TileOptions { lod_pitch_threshold: Some(mln_style::math::rad2deg(value)), ..Default::default() })
-    }
-
-    fn set_tile_lod_zoom_shift(&mut self, value: f64) -> Result<(), MapError> {
-        self.set_tile(TileOptions { lod_zoom_shift: Some(value), ..Default::default() })
-    }
-
-    fn set_tile_lod_mode(&mut self, mode: crate::parser::TileLodMode) -> Result<(), MapError> {
-        let lod_mode = match mode {
-            crate::parser::TileLodMode::Default => mln_engine::tile_store::TileLodMode::Default,
-            crate::parser::TileLodMode::Distance => mln_engine::tile_store::TileLodMode::Distance,
-        };
-        self.set_tile(TileOptions { lod_mode: Some(lod_mode), ..Default::default() })
-    }
-
-    fn set_light(&mut self, json: &str) -> Result<(), MapError> {
-        self.driven
-            .wait(self.map.set_style_root_property("light", json))
-            .map(drop)
-            .map_err(|e| conversion_or_command_error(&e))
-    }
-
-    fn set_terrain(&mut self, json: &str) -> Result<(), MapError> {
-        self.driven.wait(self.map.set_style_root_property("terrain", json)).map(drop).map_err(|e| match e.kind {
-            ErrorKind::Unsupported => MapError::Unsupported(e.message),
-            _ => conversion_or_command_error(&e),
-        })
-    }
-
-    fn set_center_clamped_to_ground(&mut self, clamped: bool) -> Result<(), MapError> {
-        let viewport = ViewportOptions { center_clamped_to_ground: Some(clamped), ..Default::default() };
-        self.driven.wait(self.map.set_viewport_options(viewport)).map(drop).map_err(|e| command_error(&e))
-    }
-
-    fn add_source(&mut self, id: &str, json: &str) -> Result<(), MapError> {
-        self.driven
-            .wait(self.map.add_style_source_json(id, json))
-            .map(drop)
-            .map_err(|e| conversion_or_command_error(&e))
-    }
-
-    fn remove_source(&mut self, id: &str) -> Result<(), MapError> {
-        self.driven.wait(self.map.remove_style_source(id)).map(drop).map_err(|e| command_error(&e))
-    }
-
-    fn add_image(&mut self, name: &str, image_path: &str, pixel_ratio: f32, sdf: bool) -> Result<(), MapError> {
-        // The suite's images load through the runner's file source.
-        let (sender, responses) = mpsc::channel();
-        let _request = self.file_source.request(
-            &Resource::image(&format!("mapbox://render-tests/{image_path}")),
-            move |response: Response| {
-                let _ = sender.send(response.data);
-            },
-        );
-        let Some(bytes) = watchdog::recv(&responses).flatten() else {
-            return Err(MapError::LoadFailed);
-        };
-        // An image that doesn't decode or isn't valid errors the test.
-        let image = mln_engine::image::decode_image(&bytes).map_err(|e| MapError::Failed(e.to_string()))?;
-        let image = mln_style::image::StyleImage::new(
-            name.to_string(),
-            image,
-            pixel_ratio,
-            sdf,
-            Vec::new(),
-            Vec::new(),
-            None,
-            None,
-            None,
-        )
-        .map_err(|e| MapError::Failed(e.to_string()))?;
-        self.driven.wait(self.map.set_style_image(image)).map(drop).map_err(|e| command_error(&e))
-    }
-
-    fn remove_image(&mut self, name: &str) -> Result<(), MapError> {
-        self.driven.wait(self.map.remove_style_image(name)).map(drop).map_err(|e| command_error(&e))
-    }
-
-    fn sleep(&mut self, duration: Duration) -> Result<(), MapError> {
-        watchdog::sleep(duration);
-        Ok(())
-    }
-}
-
-fn terrain_skirt_length(length: TerrainSkirtLength) -> mln_engine::map::TerrainSkirtLength {
-    match length {
-        TerrainSkirtLength::Auto => mln_engine::map::TerrainSkirtLength::Auto,
-        TerrainSkirtLength::None => mln_engine::map::TerrainSkirtLength::None,
-    }
-}
-
-fn map_mode(mode: MapMode) -> mln_engine::map::MapMode {
-    match mode {
-        MapMode::Continuous => mln_engine::map::MapMode::Continuous,
-        MapMode::Static => mln_engine::map::MapMode::Static,
-        MapMode::Tile => mln_engine::map::MapMode::Tile,
-    }
-}
-
-/// The factory `TestRunner::run` uses for `maps[key]`, whose maps draw with
-/// `registry`'s layer and source types: the built-in ones, and those of the
-/// crates whose tests run.
-pub fn factory(registry: Arc<Registry>) -> TestMapFactory {
-    // The runner's file source reads the cache database on these threads.
-    let pool = Pool::new(4);
-    Box::new(move |metadata: &TestMetadata, resource_options: &ResourceOptions, map_options: &TestMapOptions| {
-        let device = harness_device().map_err(|e| e.message)?;
-        Ok(Box::new(RuntimeMap::new(&registry, metadata, resource_options, *map_options, &pool, &device)?))
-    })
 }

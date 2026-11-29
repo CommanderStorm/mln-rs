@@ -1,0 +1,6 @@
+{
+  "placement/within/paint-icon": "The polygon's right and bottom edges land a pixel from the expected image's on the Metal backend",
+  "placement/within/paint-text": "The polygon's right and bottom edges land a pixel from the expected image's on the Metal backend",
+  "static/within/paint-circle": "The polygon's right and bottom edges land a pixel from the expected image's on the Metal backend",
+  "static/within/within-feature-geojson": "The polygon's right and bottom edges land a pixel from the expected image's on the Metal backend"
+}

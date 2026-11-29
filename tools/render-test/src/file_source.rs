@@ -1,189 +1,89 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 use mln_engine::exec::pool::Pool;
-use mln_engine::storage::constants::ASSET_PROTOCOL;
-use mln_engine::storage::network_status::NetworkStatus;
-use mln_engine::storage::{
-    DatabaseFileSource, FileSource, Kind, Loader, LoadingMethod, OnlineFileSource, Request, Resource, ResourceOptions,
-    Responder, Response,
-};
-use parking_lot::Mutex;
+use mln_engine::storage::response::Reason;
+use mln_engine::storage::{FileSource, Resource, ResourceError, Responder, Response};
 
-static REQUEST_COUNT: AtomicUsize = AtomicUsize::new(0);
-static TRANSFERRED_SIZE: AtomicUsize = AtomicUsize::new(0);
-static ACTIVE: AtomicBool = AtomicBool::new(false);
-static OFFLINE: AtomicBool = AtomicBool::new(true);
-
-/// The requests passed on and neither answered nor cancelled yet,
-/// by request number: each URL and when it was requested. A test that times
-/// out reports them (watchdog.rs), so a hang says what it waited for.
-static PENDING: Mutex<BTreeMap<u64, (String, Instant)>> = Mutex::new(BTreeMap::new());
-static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
-
-/// Adds a request for `url` to `PENDING` and returns its number.
-pub(crate) fn track(url: &str) -> u64 {
-    let number = NEXT_REQUEST.fetch_add(1, Ordering::SeqCst);
-    PENDING.lock().insert(number, (url.to_string(), Instant::now()));
-    number
-}
-
-/// Removes request `number` from `PENDING`, if it is there.
-pub(crate) fn answered(number: u64) {
-    PENDING.lock().remove(&number);
-}
-
-/// A file source that loads everything cache-only from the database while
-/// offline and maps the test URLs (`local://`, `http://localhost:2900/`) to
-/// the `http://` URLs the cache stores.
+/// Loads a test's resources from the files of its suites' asset
+/// directories, never from the network.
 ///
-/// A test URL whose path is a file under `assets` loads that file
-/// instead, so a test can bring its own tiles and images without rows in the
-/// cache database.
-pub(crate) struct ProxyFileSource {
-    pub(crate) default_resource_loader: Arc<dyn FileSource>,
-    pub(crate) assets: Option<AssetDir>,
+/// The file of a `local://<path>` or `http://localhost:2900/<path>` URL is
+/// `<path>`, as on the style spec suite's test server. Any other URL's,
+/// `<scheme>://<host>[:<port>]/<path>`, is `<host>/<path>`: a suite keeps
+/// copies of the remote resources its tests load there. A query or
+/// fragment isn't part of the file's path.
+pub(crate) struct AssetFileSource {
+    dirs: Arc<[PathBuf]>,
+    pool: Pool,
 }
 
-/// The directory of files that load in place of the cache's resources.
-pub(crate) struct AssetDir {
-    pub(crate) path: PathBuf,
-    /// The directories `path` holds load only from it: a file missing there
-    /// is not found, and never the cache's.
-    pub(crate) only: bool,
+impl AssetFileSource {
+    /// Loads from the first of `dirs` that has a URL's file, on `pool`.
+    #[must_use]
+    pub(crate) fn new(dirs: Vec<PathBuf>, pool: Pool) -> Self {
+        AssetFileSource { dirs: dirs.into(), pool }
+    }
 }
 
-impl AssetDir {
-    /// Whether the test URL path `path` loads from the assets.
-    fn serves(&self, path: &str) -> bool {
-        if self.path.join(path).is_file() {
-            return true;
+/// The file of `url` in the first of `dirs` that has it.
+#[must_use]
+pub(crate) fn asset_path(dirs: &[PathBuf], url: &str) -> Option<PathBuf> {
+    let path = url_path(url)?;
+    dirs.iter().map(|dir| dir.join(&path)).find(|file| file.is_file())
+}
+
+/// The relative path of `url`'s file.
+fn url_path(url: &str) -> Option<String> {
+    let Some(path) = url.strip_prefix("local://").or_else(|| url.strip_prefix("http://localhost:2900/")) else {
+        let (host, path) = url.split_once("://")?.1.split_once('/')?;
+        let host = host.split(':').next().unwrap_or_default();
+        return url_path(&format!("local://{host}/{path}"));
+    };
+    let path = path.split(['?', '#']).next().unwrap_or_default().trim_start_matches("./");
+    let path = percent_encoding::percent_decode_str(path).decode_utf8().ok()?;
+    (!path.is_empty()).then(|| path.into_owned())
+}
+
+/// The file's bytes, or the `range` of them, both ends inclusive.
+fn read(file: &Path, range: Option<(u64, u64)>) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(file)?;
+    let mut data = Vec::new();
+    match range {
+        Some((start, end)) => {
+            file.seek(SeekFrom::Start(start))?;
+            file.take(end.saturating_sub(start).saturating_add(1)).read_to_end(&mut data)?;
         }
-        self.only && path.split_once('/').is_some_and(|(directory, _)| self.path.join(directory).is_dir())
+        None => {
+            file.read_to_end(&mut data)?;
+        }
     }
+    Ok(data)
 }
 
-/// The files that load in place of the cache's resources.
-#[derive(Clone, Copy)]
-pub struct Assets<'a> {
-    /// The directory of the files.
-    pub path: &'a str,
-    /// The test is in the assets' suite: the directories `path` holds load
-    /// only from it, as on the test server of that suite.
-    pub only: bool,
+fn response(dirs: &[PathBuf], resource: &Resource) -> Response {
+    let mut response = Response::new();
+    let result = match asset_path(dirs, &resource.url) {
+        Some(file) => read(&file, resource.data_range)
+            .map_err(|e| ResourceError::new(Reason::Other, format!("{}: {e}", file.display()))),
+        None => Err(ResourceError::new(Reason::NotFound, format!("No asset of the test has {}", resource.url))),
+    };
+    match result {
+        Ok(data) => response.data = Some(Arc::new(data)),
+        Err(error) => response.error = Some(Box::new(error)),
+    }
+    response
 }
 
-impl ProxyFileSource {
-    /// Flag to change the networking mode of the file source.
-    pub(crate) fn set_offline(status: bool) {
-        OFFLINE.store(status, Ordering::SeqCst);
-    }
-
-    /// Starts/stops metrics tracking.
-    pub(crate) fn set_tracking_active(active: bool) {
-        ACTIVE.store(active, Ordering::SeqCst);
-        REQUEST_COUNT.store(0, Ordering::SeqCst);
-        TRANSFERRED_SIZE.store(0, Ordering::SeqCst);
-    }
-
-    /// Returns metrics tracking status.
-    pub(crate) fn is_tracking_active() -> bool {
-        ACTIVE.load(Ordering::SeqCst)
-    }
-
-    /// Returns the total amount of requests.
-    pub(crate) fn request_count() -> usize {
-        REQUEST_COUNT.load(Ordering::SeqCst)
-    }
-
-    /// Returns the size of transferred data (in bytes).
-    pub(crate) fn transferred_size() -> usize {
-        TRANSFERRED_SIZE.load(Ordering::SeqCst)
-    }
-
-    /// The URLs of the requests that are neither answered nor
-    /// cancelled, oldest first, with how long ago each was made.
-    pub(crate) fn pending_requests() -> Vec<(String, Duration)> {
-        let now = Instant::now();
-        PENDING.lock().values().map(|(url, since)| (url.clone(), now - *since)).collect()
-    }
-}
-
-/// Replaces `prefix` at the start of `s` with `http://`, and returns whether
-/// `s` started with it.
-fn replace_prefix(s: &mut String, prefix: &str) -> bool {
-    if s.starts_with(prefix) {
-        s.replace_range(..prefix.len(), "http://");
-        true
-    } else {
-        false
-    }
-}
-
-/// The part of a test URL after its scheme and host: the path of the asset
-/// it names.
-fn test_url_path(url: &str) -> Option<&str> {
-    url.strip_prefix("local://").or_else(|| url.strip_prefix("http://localhost:2900/"))
-}
-
-impl FileSource for ProxyFileSource {
+impl FileSource for AssetFileSource {
     fn load(&self, resource: &Resource, responder: Responder) {
-        let mut transformed = resource.clone();
-
-        if let Some(assets) = &self.assets
-            && let Some(path) = test_url_path(&resource.url)
-            && assets.serves(path)
-        {
-            transformed.url = format!("{ASSET_PROTOCOL}{path}");
-        }
-
-        // If offline, force always loading the resource from the cache so we
-        // don't make any network request.
-        if OFFLINE.load(Ordering::SeqCst) {
-            transformed.loading_method = LoadingMethod::CACHE;
-        }
-
-        // This is needed for compatibility with the style tests that are
-        // using local:// instead of http:// which is the schema we support
-        // for cached files.
-        for prefix in ["local://", "http://localhost:2900/"] {
-            if replace_prefix(&mut transformed.url, prefix)
-                && transformed.kind == Kind::Tile
-                && let Some(tile_data) = &mut transformed.tile_data
-            {
-                replace_prefix(&mut tile_data.url_template, prefix);
+        let (dirs, resource) = (Arc::clone(&self.dirs), resource.clone());
+        self.pool.spawn(move || {
+            if !responder.is_cancelled() {
+                responder.send(response(&dirs, &resource));
             }
-        }
-
-        let number = track(&transformed.url);
-        let logged = transformed.clone();
-        let outer = responder.clone();
-        let (request, inner) = Request::new(move |response: Response| {
-            answered(number);
-            if logged.loading_method == LoadingMethod::CACHE && response.no_content {
-                if let (Some(tile_data), Kind::Tile) = (&logged.tile_data, logged.kind) {
-                    tracing::info!(url = %logged.url, url_template = %tile_data.url_template, "Resource not found in cache");
-                } else {
-                    tracing::info!(url = %logged.url, "Resource not found in cache");
-                }
-            }
-
-            let size = response.data.as_ref().map_or(0, |data| data.len());
-            if ACTIVE.load(Ordering::SeqCst) {
-                REQUEST_COUNT.fetch_add(1, Ordering::SeqCst);
-                TRANSFERRED_SIZE.fetch_add(size, Ordering::SeqCst);
-            }
-            outer.send(response);
         });
-        // A request that is cancelled leaves `PENDING` too.
-        responder.on_cancel(move || {
-            answered(number);
-            drop(request);
-        });
-        self.default_resource_loader.load(&transformed, inner);
     }
 
     fn can_request(&self, _resource: &Resource) -> bool {
@@ -191,29 +91,36 @@ impl FileSource for ProxyFileSource {
     }
 }
 
-/// A `ProxyFileSource` over a loader for `resource_options`, whose cache
-/// database is read-only while offline.
-/// `assets` is the files that load in place of the cache's resources, if any.
-#[must_use]
-pub fn proxy_loader(
-    resource_options: &ResourceOptions,
-    assets: Option<Assets<'_>>,
-    pool: &Pool,
-) -> Arc<dyn FileSource> {
-    let network: Arc<dyn FileSource> = Arc::new(OnlineFileSource::new(Arc::new(NetworkStatus::new())));
-    let cache_path = &resource_options.cache_path;
-    let database = if OFFLINE.load(Ordering::SeqCst) {
-        DatabaseFileSource::read_only(cache_path, Some(Arc::clone(&network)))
-    } else {
-        DatabaseFileSource::new(cache_path, Some(Arc::clone(&network)))
-    };
-    let loader = Loader::builder(pool)
-        .asset_path(assets.map_or(resource_options.asset_path.as_str(), |assets| assets.path))
-        .network(network)
-        .database(Arc::new(database))
-        .build();
-    Arc::new(ProxyFileSource {
-        default_resource_loader: Arc::new(loader),
-        assets: assets.map(|assets| AssetDir { path: PathBuf::from(assets.path), only: assets.only }),
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_name_files_of_the_assets() {
+        assert_eq!(
+            url_path("local://glyphs/Noto%20Sans%20Regular/0-255.pbf").unwrap(),
+            "glyphs/Noto Sans Regular/0-255.pbf"
+        );
+        assert_eq!(url_path("http://localhost:2900/tiles/0-0-0.mvt").unwrap(), "tiles/0-0-0.mvt");
+        assert_eq!(url_path("local://glyphs/NotoCJK/0-255.pbf?ignore=x#y").unwrap(), "glyphs/NotoCJK/0-255.pbf");
+        assert_eq!(
+            url_path("https://demotiles.maplibre.org/debug-tiles/number/3.png").unwrap(),
+            "demotiles.maplibre.org/debug-tiles/number/3.png"
+        );
+        assert_eq!(url_path("http://localhost:2901/nepal/13-1-2.mvt").unwrap(), "localhost/nepal/13-1-2.mvt");
+        assert_eq!(url_path("./image/marker.png"), None);
+        assert_eq!(url_path("local://"), None);
+    }
+
+    #[test]
+    fn the_first_directory_with_the_file_wins() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(second.path().join("a.json"), "second").unwrap();
+        std::fs::write(second.path().join("b.json"), "second").unwrap();
+        std::fs::write(first.path().join("a.json"), "first").unwrap();
+        let dirs = [first.path().to_path_buf(), second.path().to_path_buf()];
+        assert_eq!(asset_path(&dirs, "local://a.json").unwrap(), first.path().join("a.json"));
+        assert_eq!(asset_path(&dirs, "local://b.json").unwrap(), second.path().join("b.json"));
+        assert_eq!(asset_path(&dirs, "local://c.json"), None);
+    }
 }

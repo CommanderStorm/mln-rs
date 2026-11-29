@@ -209,8 +209,6 @@ skrifa = { version = "0.49.0" }
 # already builds it.
 smallvec = { version = "1.16.4" }
 sys-locale = { version = "0.3.2" }
-# tools/render-test's --shuffle order for a --seed. tempfile already builds it.
-fastrand = { version = "2.5.0" }
 # Tests' temporary directories, which they don't share with test runs at the same time.
 tempfile = "3.27.0"
 # The slot maps a GPU backend keeps its resources in, keyed by the ids of
