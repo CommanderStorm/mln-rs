@@ -205,7 +205,6 @@
   "static/projection/globe/atmosphere/base": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels",
   "static/projection/globe/atmosphere/light-position-map": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels",
   "static/projection/globe/atmosphere/ligth-position-viewport": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels",
-  "static/projection/globe/circle-pitch-alignment/zoom-transition": "circle-pitch-alignment map circles are 1.25x too big midway through the globe-to-mercator transition (#593)",
   "static/projection/globe/debug-tile-borders": "skip - debug's tile borders, a debug overlay that mln-rs doesn't draw",
   "static/projection/globe/fill-extrusion": "The style spec's version of the test differs from MapLibre Native's, which mln-rs passed",
   "static/projection/globe/fill-planet-pole-top": "The style spec's version of the test differs from MapLibre Native's, which mln-rs passed",

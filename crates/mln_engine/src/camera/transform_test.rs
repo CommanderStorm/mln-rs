@@ -2747,12 +2747,13 @@ fn globe_occludes_the_far_side_and_corrects_for_latitude() {
 // A query on the globe is padded with GL JS's Mercator pitch factor, taken at
 // the screen corner's unclamped Mercator position: the values are GL JS's
 // `GlobeTransform.maxPitchScaleFactor()` for the same views.
-// Map-aligned circles, pitched text and line widths blend their globe size
-// with Mercator's through the projection transition: the values are GL JS's
-// `GlobeTransform` corrections for the same center and transition.
-// gtest: Transform.GlobeSizeCorrectionsBlendThroughTheTransition
+// Through the projection transition, map-aligned circles keep the globe's
+// size, which the shaders blend with Mercator's geometry, while pitched text
+// and line widths blend their globe size with Mercator's: the values are GL
+// JS's `GlobeTransform` corrections for the same center and transition.
+// gtest: Transform.GlobeSizeCorrectionsThroughTheTransition
 #[test]
-fn globe_size_corrections_blend_through_the_transition() {
+fn globe_size_corrections_through_the_transition() {
     struct Case {
         latitude: f64,
         transition: f64,
@@ -2764,11 +2765,11 @@ fn globe_size_corrections_blend_through_the_transition() {
         Case {
             latitude: 52.499_167,
             transition: 0.5,
-            circle: 0.804_386_481_592_720_2,
+            circle: 0.608_772_963_185_440_3,
             pixel: 1.321_324_254_256_826,
             pitched: 1.263_760_008_806_9,
         },
-        Case { latitude: 60.0, transition: 0.25, circle: 0.875, pixel: 1.25, pitched: 1.063_647_309_832_257_2 },
+        Case { latitude: 60.0, transition: 0.25, circle: 0.5, pixel: 1.25, pitched: 1.063_647_309_832_257_2 },
         Case { latitude: 60.0, transition: 1.0, circle: 0.5, pixel: 2.0, pitched: 1.254_589_239_329_028_3 },
         Case { latitude: 0.0, transition: 0.5, circle: 1.0, pixel: 1.0, pitched: 1.754_589_239_329_027_9 },
     ] {

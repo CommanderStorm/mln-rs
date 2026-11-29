@@ -1097,11 +1097,7 @@ impl VerticalPerspectiveProjection {
 
     /// [`Projection::map_aligned_scale`](crate::camera::Projection::map_aligned_scale) on the globe.
     pub(crate) fn map_aligned_scale(view: &View) -> f64 {
-        interpolate(
-            &1.0,
-            &Self::planet_scale(view.center(WrapMode::Unwrapped).latitude()),
-            view.projection_transition(),
-        )
+        Self::planet_scale(view.center(WrapMode::Unwrapped).latitude())
     }
 
     /// [`Projection::pixel_scale`](crate::camera::Projection::pixel_scale) on the globe.
