@@ -8,6 +8,8 @@ use mln_style::feature::{PropertyMap, Value};
 use mln_style::geo::LatLng;
 use serde_json::Value as Json;
 
+use crate::padding::Padding;
+
 /// The camera fields an operation sets.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Camera {
@@ -19,6 +21,7 @@ pub struct Camera {
     pub roll: Option<f64>,
     /// The vertical field of view, in degrees.
     pub fov: Option<f64>,
+    pub padding: Option<Padding>,
 }
 
 /// The feature whose state an operation sets, reads or removes, or with
@@ -59,6 +62,11 @@ pub enum Operation {
     /// Waits until the view is loaded, after which the map may fade (see
     /// [`TestOptions::fade_duration`](crate::options::TestOptions)).
     Idle,
+    /// Eases the camera to the fields it sets over the duration.
+    EaseTo {
+        camera: Camera,
+        duration: Duration,
+    },
     /// Lets the map run for the duration.
     Sleep(Duration),
     /// `addImage`, `updateImage`: adds or replaces a style image from an
@@ -180,14 +188,28 @@ fn parse_operation(operation: &Json) -> Result<Operation, String> {
             Json::String(url) => StyleSource::Url(url.clone()),
             style => StyleSource::Json(style.to_string()),
         })),
-        "setCenter" => {
-            let center = args.value(0)?;
-            let coordinate = |i: usize| center.get(i).and_then(Json::as_f64);
-            let (Some(lng), Some(lat)) = (coordinate(0), coordinate(1)) else {
-                return Err(format!("setCenter takes [longitude, latitude], not {center}"));
+        "setCenter" => camera(Camera { center: Some(lat_lng(name, args.value(0)?)?), ..Camera::default() }),
+        "setPadding" => camera(Camera { padding: Some(padding(name, args.value(0)?)?), ..Camera::default() }),
+        "easeTo" => {
+            let Json::Object(options) = args.value(0)? else {
+                return Err(format!("easeTo takes an object of options, not {}", args.value(0)?));
             };
-            let center = LatLng::new(lat, lng).map_err(|e| format!("setCenter: {e}"))?;
-            camera(Camera { center: Some(center), ..Camera::default() })
+            // GL JS's default.
+            let mut duration = Duration::from_millis(500);
+            let mut camera = Camera::default();
+            for (key, value) in options {
+                let number = || value.as_f64().ok_or_else(|| format!("easeTo's {key} is a number, not {value}"));
+                match key.as_str() {
+                    "center" => camera.center = Some(lat_lng(name, value)?),
+                    "zoom" => camera.zoom = Some(number()?),
+                    "bearing" => camera.bearing = Some(number()?),
+                    "pitch" => camera.pitch = Some(number()?),
+                    "padding" => camera.padding = Some(padding(name, value)?),
+                    "duration" => duration = self::duration(name, number()?)?,
+                    _ => return Err(format!("Unsupported easeTo option: {key}")),
+                }
+            }
+            Ok(Operation::EaseTo { camera, duration })
         }
         "setZoom" => camera(Camera { zoom: Some(args.number(0)?), ..Camera::default() }),
         "setBearing" => camera(Camera { bearing: Some(args.number(0)?), ..Camera::default() }),
@@ -246,6 +268,24 @@ fn parse_operation(operation: &Json) -> Result<Operation, String> {
 struct Args<'a> {
     name: &'a str,
     args: &'a [Json],
+}
+
+/// The `[longitude, latitude]` that `name` takes.
+fn lat_lng(name: &str, value: &Json) -> Result<LatLng, String> {
+    let coordinate = |i: usize| value.get(i).and_then(Json::as_f64);
+    let (Some(lng), Some(lat)) = (coordinate(0), coordinate(1)) else {
+        return Err(format!("{name} takes [longitude, latitude], not {value}"));
+    };
+    LatLng::new(lat, lng).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The padding that `name` takes: `top`, `bottom`, `left` and `right`, in
+/// pixels.
+fn padding(name: &str, value: &Json) -> Result<Padding, String> {
+    let side = |side: &str| {
+        value.get(side).and_then(Json::as_f64).ok_or_else(|| format!("{name}'s padding has no {side}: {value}"))
+    };
+    Ok(Padding { top: side("top")?, left: side("left")?, bottom: side("bottom")?, right: side("right")? })
 }
 
 /// `millis` milliseconds, which `name` takes.

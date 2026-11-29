@@ -271,7 +271,12 @@ fn drive(map: &mut dyn TestMap, options: &TestOptions, style: &str) -> Result<Ou
         map.apply(&Operation::Wait(None)).map_err(|e| format!("Rendering failed: {e}"))?;
     }
     run_operations(map, &options.operations)?;
-    let image = report(map.render().map_err(|e| format!("Rendering failed: {e}"))?, options)?;
+    let mut image = map.render().map_err(|e| format!("Rendering failed: {e}"))?;
+    if options.show_padding {
+        let padding = map.padding().map_err(|e| e.to_string())?;
+        crate::padding::draw(&mut image, f64::from(options.pixel_ratio), padding);
+    }
+    let image = report(image, options)?;
     let features = match &options.query {
         Some(query) => Some(features_json(&map.query(query).map_err(|e| e.to_string())?)),
         None => None,

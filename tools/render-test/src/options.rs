@@ -94,6 +94,9 @@ pub struct TestOptions {
     pub y_skew: f64,
     pub max_pitch: Option<f64>,
     pub max_zoom: Option<f64>,
+    /// Whether the image shows the camera's padding, as GL JS's
+    /// `showPadding` draws it.
+    pub show_padding: bool,
     /// The part of the render the test expects, in physical pixels from its
     /// bottom-left corner, if not all of it.
     pub report_size: Option<Size>,
@@ -121,6 +124,7 @@ struct RawOptions {
     skew: Option<[f64; 2]>,
     max_pitch: Option<f64>,
     max_zoom: Option<f64>,
+    show_padding: Option<bool>,
     report_width: Option<u32>,
     report_height: Option<u32>,
     query_geometry: Option<QueryGeometry>,
@@ -196,6 +200,7 @@ pub(crate) fn parse_options(style: &serde_json::Value) -> Result<TestOptions, St
         y_skew,
         max_pitch: raw.max_pitch,
         max_zoom: raw.max_zoom,
+        show_padding: raw.show_padding.unwrap_or(false),
         report_size: (raw.report_width.is_some() || raw.report_height.is_some()).then(|| {
             // As GL JS's harness computes it, in f64.
             let physical = |logical: u32| (f64::from(logical) * raw.pixel_ratio.unwrap_or(1.0)).floor() as u32;

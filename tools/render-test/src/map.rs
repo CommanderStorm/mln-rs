@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use mln_engine::camera::{BoundOptions, CameraUpdate, CameraUpdateMode, ProjectionMode};
+use mln_engine::camera::{AnimationOptions, BoundOptions, CameraUpdate, CameraUpdateMode, ProjectionMode};
 use mln_engine::exec::pool::Pool;
 use mln_engine::storage::{FileSource, Request};
 use mln_engine::tile::feature::Feature;
@@ -24,6 +24,7 @@ use mln_style::geo::LatLng;
 use crate::file_source::{AssetFileSource, asset_path};
 use crate::operations::{Camera, FeatureSelector, Operation, StyleSource, TileLod};
 use crate::options::{MapMode, Query, TerrainSkirtLength, TestOptions};
+use crate::padding::Padding;
 use crate::test_map::{MapConfig, MapError, MapFactory, TestMap, TileId};
 use crate::watchdog;
 
@@ -487,6 +488,12 @@ fn engine_camera(camera: &Camera) -> mln_engine::camera::CameraOptions {
         pitch: camera.pitch,
         roll: camera.roll,
         fov: camera.fov,
+        padding: camera.padding.map(|padding| mln_engine::geo::EdgeInsets {
+            top: padding.top,
+            left: padding.left,
+            bottom: padding.bottom,
+            right: padding.right,
+        }),
         ..Default::default()
     }
 }
@@ -544,6 +551,7 @@ impl TestMap for RuntimeMap {
             pitch: Some(number("pitch")?),
             roll: Some(number("roll")?),
             fov: None,
+            padding: None,
         })
     }
 
@@ -582,6 +590,20 @@ impl TestMap for RuntimeMap {
                 let update = CameraUpdate {
                     mode: CameraUpdateMode::Jump,
                     camera: engine_camera(camera),
+                    ..CameraUpdate::default()
+                };
+                self.done(self.map.update_camera(update))
+            }
+            Operation::EaseTo { camera, duration } => {
+                let update = CameraUpdate {
+                    mode: CameraUpdateMode::Ease,
+                    camera: engine_camera(camera),
+                    // GL JS's easeTo eases with this curve by default.
+                    animation: AnimationOptions {
+                        duration: Some(*duration),
+                        easing: Some(mln_style::unitbezier::UnitBezier::new(0.25, 0.1, 0.25, 1.0)),
+                        ..AnimationOptions::default()
+                    },
                     ..CameraUpdate::default()
                 };
                 self.done(self.map.update_camera(update))
@@ -660,6 +682,11 @@ impl TestMap for RuntimeMap {
             .into_iter()
             .map(|id| TileId { z: id.canonical.z, x: id.canonical.x, y: id.canonical.y })
             .collect())
+    }
+
+    fn padding(&mut self) -> Result<Padding, MapError> {
+        let padding = self.driven.wait(self.map.camera()).map_err(map_error)?.camera.padding;
+        Ok(Padding { top: padding.top, left: padding.left, bottom: padding.bottom, right: padding.right })
     }
 
     fn query(&mut self, query: &Query) -> Result<Vec<Feature>, MapError> {

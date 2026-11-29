@@ -14,6 +14,7 @@ use crate::cli::{Arguments, Command, parse_arguments};
 use crate::manifest::load;
 use crate::operations::{Camera, FeatureSelector, Operation, parse_operations};
 use crate::options::{MapMode, Query, TestOptions, parse_options};
+use crate::padding::Padding;
 use crate::report::Status;
 use crate::runner::{RunResult, run};
 use crate::test_map::{MapError, MapFactory, TestMap, TileId};
@@ -102,6 +103,10 @@ impl TestMap for MockMap {
     fn query(&mut self, _query: &Query) -> Result<Vec<Feature>, MapError> {
         self.log("query");
         Ok(Vec::new())
+    }
+
+    fn padding(&mut self) -> Result<Padding, MapError> {
+        Ok(Padding::default())
     }
 }
 
@@ -277,6 +282,21 @@ fn operations_parse() {
     assert_eq!(operations[9], Operation::Camera(Camera { fov: Some(90.0), ..Camera::default() }));
 
     assert_eq!(parse(serde_json::json!([["frobnicate"]])).unwrap_err(), "Unsupported operation: frobnicate");
+
+    let padding = serde_json::json!({"top": 1, "left": 2, "bottom": 3, "right": 4});
+    let operations = parse(serde_json::json!([["setPadding", padding], ["easeTo", {"padding": padding, "zoom": 2}]]));
+    let padding = Some(Padding { top: 1.0, left: 2.0, bottom: 3.0, right: 4.0 });
+    assert_eq!(
+        operations.unwrap(),
+        [
+            Operation::Camera(Camera { padding, ..Camera::default() }),
+            Operation::EaseTo {
+                camera: Camera { zoom: Some(2.0), padding, ..Camera::default() },
+                duration: Duration::from_millis(500)
+            },
+        ]
+    );
+    assert!(parse(serde_json::json!([["setPadding", {"top": 1}]])).unwrap_err().contains("no left"));
     assert!(parse(serde_json::json!([["sleep", 1e300]])).unwrap_err().starts_with("sleep takes"));
     assert!(parse(serde_json::json!([["sleep", -1]])).unwrap_err().starts_with("sleep takes"));
     assert_eq!(parse(serde_json::json!([["setZoom"]])).unwrap_err(), "setZoom needs an argument 1");

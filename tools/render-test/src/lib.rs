@@ -16,6 +16,7 @@ pub mod map;
 mod national_grid;
 pub mod operations;
 pub mod options;
+pub mod padding;
 mod report;
 mod runner;
 pub mod test_map;
