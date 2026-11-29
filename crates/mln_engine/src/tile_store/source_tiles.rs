@@ -1254,34 +1254,21 @@ impl SourceTiles {
         let box_min = geometry::Point::new(box_min.0, box_min.1);
         let box_max = geometry::Point::new(box_max.0, box_max.1);
 
-        // Sorted by (z, y, wrap, x); on the globe by their copy on the main
-        // world, (z, y, x, wrap), so that there the wrap only breaks ties.
+        // Sorted by (z, y, x, wrap), so that a tile's world copies follow
+        // one another.
         let mut sorted_tiles: Vec<(&UnwrappedTileID, &OverscaledTileID)> =
             self.rendered.iter().map(|(id, entry)| (id, &entry.key)).collect();
-        sorted_tiles.sort_by(|(a, _), (b, _)| {
-            if globe {
-                return (a.canonical.z, a.canonical.y, a.canonical.x, a.wrap).cmp(&(
-                    b.canonical.z,
-                    b.canonical.y,
-                    b.canonical.x,
-                    b.wrap,
-                ));
-            }
-            (a.canonical.z, a.canonical.y, a.wrap, a.canonical.x).cmp(&(
-                b.canonical.z,
-                b.canonical.y,
-                b.wrap,
-                b.canonical.x,
-            ))
-        });
+        sorted_tiles.sort_by_key(|(id, _)| (id.canonical.z, id.canonical.y, id.canonical.x, id.wrap));
 
         let max_pitch_scale_factor = view.max_pitch_scale_factor() as f32;
 
-        // The globe returns a feature once per tile, though the tile is
-        // tested at three copies and can be rendered at two wraps: these are
-        // where this tile's features start in each layer's results.
-        let mut canonical_tile: Option<mln_style::tile_id::CanonicalTileID> = None;
-        let mut canonical_tile_start: mln_style::hash::HashMap<String, usize> = mln_style::hash::HashMap::default();
+        // A feature is returned once per tile, though a flat map renders the
+        // tile in each world copy, and the globe tests it at three copies and
+        // can render it at two wraps: each rendered tile's features, less
+        // those an earlier copy of its tile found, and where its tile's
+        // first copy starts among them.
+        let mut found_by_tile: Vec<(&UnwrappedTileID, crate::query::feature_index::QueryResults)> = Vec::new();
+        let mut canonical_tile_start = 0;
 
         for (id, key) in sorted_tiles {
             let Some(tile) = self.tile(key) else {
@@ -1299,13 +1286,10 @@ impl SourceTiles {
                     / f64::from(scale)
                     * map_aligned_padding_scale(view, id);
 
-            if globe && canonical_tile != Some(id.canonical) {
-                canonical_tile = Some(id.canonical);
-                canonical_tile_start.clear();
-                for (layer_id, features) in &result {
-                    canonical_tile_start.insert(layer_id.clone(), features.len());
-                }
+            if found_by_tile.get(canonical_tile_start).is_none_or(|(first, _)| first.canonical != id.canonical) {
+                canonical_tile_start = found_by_tile.len();
             }
+            let mut tile_found = crate::query::feature_index::QueryResults::default();
 
             // The query geometry lies on the main world or, across the
             // antimeridian, west of it, and its padding reaches past either
@@ -1338,22 +1322,6 @@ impl SourceTiles {
                 let tile_space_query_geometry: mln_style::feature::GeometryCoordinates =
                     query_geometry.iter().map(|c| TileCoordinate::to_geometry_coordinate(copy, c)).collect();
 
-                if !globe {
-                    contents.query_rendered_features(
-                        &tile.id,
-                        &mut result,
-                        &tile_space_query_geometry,
-                        (geometry, ground),
-                        view,
-                        layers,
-                        options,
-                        global_state,
-                        proj_matrix,
-                        feature_state,
-                    )?;
-                    continue;
-                }
-
                 let mut found = crate::query::feature_index::QueryResults::default();
                 contents.query_rendered_features(
                     &tile.id,
@@ -1368,21 +1336,37 @@ impl SourceTiles {
                     feature_state,
                 )?;
                 for (layer_id, features) in found {
-                    let start = canonical_tile_start.get(&layer_id).copied().unwrap_or(0);
-                    let layer_result = result.entry(layer_id).or_default();
-                    let end = layer_result.len();
+                    let earlier: Vec<&[crate::tile::feature::Feature]> = found_by_tile[canonical_tile_start..]
+                        .iter()
+                        .filter_map(|(_, earlier)| earlier.get(&layer_id).map(Vec::as_slice))
+                        .collect();
+                    let layer_found = tile_found.entry(layer_id).or_default();
+                    let end = layer_found.len();
                     for feature in features {
                         // `other == feature` compares the GeoJSON feature
                         // base: id, geometry and properties.
-                        if !layer_result[start..end].iter().any(|other| {
+                        let same = |other: &crate::tile::feature::Feature| {
                             other.id == feature.id
                                 && other.geometry == feature.geometry
                                 && other.properties == feature.properties
-                        }) {
-                            layer_result.push(feature);
+                        };
+                        if !layer_found[..end].iter().chain(earlier.iter().copied().flatten()).any(same) {
+                            layer_found.push(feature);
                         }
                     }
                 }
+            }
+            found_by_tile.push((id, tile_found));
+        }
+
+        // A flat map returns the world copies' features west to east, by
+        // (z, y, wrap, x).
+        if !globe {
+            found_by_tile.sort_by_key(|(id, _)| (id.canonical.z, id.canonical.y, id.wrap, id.canonical.x));
+        }
+        for (_, found) in found_by_tile {
+            for (layer_id, features) in found {
+                result.entry(layer_id).or_default().extend(features);
             }
         }
 
