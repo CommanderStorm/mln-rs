@@ -71,16 +71,18 @@ pub fn main(args: &[String], factory: Option<test_map::MapFactory>) -> i32 {
     }
 }
 
-/// Prints the runner's own events, and the warnings and errors of the library
-/// and of the crates it uses, to stderr, unless the program has a subscriber
-/// already.
+/// Prints the runner's own events, the map's debug dump that a timed-out test
+/// logs, and the warnings and errors of the library and of the crates it uses,
+/// to stderr, unless the program has a subscriber already.
 pub fn log_to_stderr() {
     use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
     use tracing_subscriber::util::SubscriberInitExt as _;
 
     let filter = tracing_subscriber::filter::filter_fn(|metadata| {
-        let floor =
-            if metadata.target().starts_with("render_test") { tracing::Level::INFO } else { tracing::Level::WARN };
+        // The engine logs only its debug dump at INFO under these targets.
+        let target = metadata.target();
+        let info = target.starts_with("render_test") || matches!(target, "mln_engine::general" | "mln_engine::timing");
+        let floor = if info { tracing::Level::INFO } else { tracing::Level::WARN };
         *metadata.level() <= floor
     });
     let stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).without_time().with_filter(filter);
