@@ -108,40 +108,34 @@ jobs:
         run: |
           rustup toolchain install --profile minimal --no-self-update
 
-      # The version, and the packages to publish, each after the ones it
-      # depends on: all but the publish = false ones. Cargo drops in-repo
-      # dev-dependencies from a published package, so they don't count.
+      # The version, and the packages to publish: all but the publish = false
+      # ones.
       - name: Version
         run: |
           metadata=$(cargo metadata --no-deps --format-version 1 --locked)
           echo "VERSION=$(jq -r '.packages[] | select(.name == "mln-rs") | .version' <<< "$metadata")" >> "$GITHUB_ENV"
-          packages=$(python3 -I -c '
-          import json, sys
-          packages = {p["name"]: p for p in json.load(sys.stdin)["packages"] if p["publish"] is None}
-          order = []
-          def visit(name):
-              if name not in order:
-                  for dep in packages[name]["dependencies"]:
-                      if dep["kind"] != "dev" and dep["name"] in packages:
-                          visit(dep["name"])
-                  order.append(name)
-          for name in sorted(packages):
-              visit(name)
-          print(" ".join(order))
-          ' <<< "$metadata")
-          echo "PACKAGES=$packages" >> "$GITHUB_ENV"
+          echo "PACKAGES=$(jq -r '[.packages[] | select(.publish == null) | .name] | join(" ")' <<< "$metadata")" >> "$GITHUB_ENV"
 
       # Builds each package to publish from its packaged sources. Packages
       # resolve each other locally, so this works before any of them is on
       # crates.io. The publish = false ones aren't packaged: their
-      # dependencies on each other would resolve from crates.io.
+      # dependencies on each other would resolve from crates.io. Cargo
+      # packages each package after the ones its published manifest needs,
+      # which is the order to publish them in, so PACKAGES takes that order.
       - name: Package
         run: |
           args=()
           for package in $PACKAGES; do
             args+=("--package=$package")
           done
-          cargo package --locked "${args[@]}"
+          log="$RUNNER_TEMP/package.log"
+          cargo package --locked --color never "${args[@]}" 2>&1 | tee "$log"
+          order=$(sed -nE 's/^ *Packaging ([^ ]+) v.*/\1/p' "$log" | xargs)
+          if [[ $(xargs -n1 <<< "$order" | sort | xargs) != $(xargs -n1 <<< "$PACKAGES" | sort | xargs) ]]; then
+            echo "::error::cargo package packaged \"$order\", not the packages \"$PACKAGES\"."
+            exit 1
+          fi
+          echo "PACKAGES=$order" >> "$GITHUB_ENV"
 
       # Trusted Publishing: a crates.io token for the crates whose config
       # names this workflow and environment (mise run

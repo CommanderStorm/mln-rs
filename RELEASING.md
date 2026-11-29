@@ -93,10 +93,10 @@ hand. In a fork, it does nothing.
       from its packaged sources. The packages resolve each other locally, so
       this works before any of them is on crates.io.
    3. Publishes the packages crates.io does not have at this version, one at a
-      time in dependency order (`cargo publish --package …`). A crate that
-      requires Trusted Publishing gets a token that crates.io trades for the
-      job's GitHub OIDC token, and any other, such as a new crate,
-      `CARGO_REGISTRY_TOKEN`.
+      time in the order step 2 packaged them, each after the ones it depends on
+      (`cargo publish --package …`). A crate that requires Trusted Publishing
+      gets a token that crates.io trades for the job's GitHub OIDC token, and
+      any other, such as a new crate, `CARGO_REGISTRY_TOKEN`.
    4. Creates the tag `v<version>` on that commit and a GitHub release with the
       `.crate` files and the version's part of `CHANGELOG.md`.
 
