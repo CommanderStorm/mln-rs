@@ -9,7 +9,6 @@
 use std::fmt::Debug;
 use std::time::Duration;
 
-use crate::constants::DEFAULT_TRANSITION_EASE;
 use crate::expression::{Dependency, global_state_refs_intersect};
 use crate::interpolate::Interpolate;
 use crate::property::evaluated::{Evaluated, Evaluation};
@@ -106,7 +105,7 @@ impl<V: StyleValue> Transitioning<V> {
         }
         let prior_value = prior.evaluate(evaluation, parameters, default);
         match stage {
-            Stage::Running(t) => prior_value.interpolate(&final_value, DEFAULT_TRANSITION_EASE.solve(t, 0.001)),
+            Stage::Running(t) => prior_value.interpolate(&final_value, ease_cubic_in_out(t)),
             Stage::Delayed | Stage::Ended => prior_value,
         }
     }
@@ -768,5 +767,16 @@ impl OverridableSection for crate::expression::formatted::FormattedSection {
 impl OverridableSection for crate::expression::forms::format::FormatExpressionSection {
     fn has_text_color(&self) -> bool {
         self.text_color.is_some()
+    }
+}
+
+/// How far a transition that has run `t` of its duration has come, as the
+/// style spec eases transitions: slow at both ends, halfway at the middle.
+fn ease_cubic_in_out(t: f64) -> f64 {
+    match t {
+        ..=0.0 => 0.0,
+        1.0.. => 1.0,
+        _ if t < 0.5 => 4.0 * t * t * t,
+        _ => 1.0 - 4.0 * (1.0 - t).powi(3),
     }
 }

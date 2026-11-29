@@ -24,7 +24,6 @@ use crate::registry::StyleRegistry;
 use crate::style::Style;
 use crate::time::Instant;
 use crate::types::VisibilityType;
-use crate::unitbezier::UnitBezier;
 
 fn render_tests_dir() -> PathBuf {
     std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
@@ -147,10 +146,10 @@ fn background_color_color_space_lab() {
 #[test]
 fn background_color_transition() {
     // operations: setPaintProperty background-color white, wait 0, wait 500.
-    // The runner waits in real time; this checks the evaluation at fixed
-    // times in MapMode::Continuous (where the style's transition options
-    // apply): the first frame at t0, the property change at t1, a frame at
-    // t1 + 500 ms and one after the 1000 ms transition.
+    // This checks the evaluation at those times in MapMode::Continuous
+    // (where the style's transition options apply): the first frame at t0,
+    // the property change at t1, a frame at t1 + 500 ms, halfway through the
+    // 1000 ms transition as the expected image shows it, and one after.
     let mut style = load("background-color/transition");
     let zoom = 0.0_f64;
     let mut zoom_history = ZoomHistory::default();
@@ -178,10 +177,11 @@ fn background_color_transition() {
     assert!(!Arc::ptr_eq(&background0, &background1));
 
     // What Transitioning::evaluate computes: the prior red->red transition
-    // started at t0, the red->white one at t1, both 1000 ms long.
+    // started at t0, the red->white one at t1, both 1000 ms long, eased in
+    // and out.
     let ease = |start: Instant, now: Instant| {
         let t = (now - start).div_duration_f32(Duration::from_millis(1000));
-        UnitBezier::new(0.0, 0.0, 0.25, 1.0).solve(f64::from(t), 0.001) as f32
+        if t < 0.5 { 4.0 * t.powi(3) } else { 1.0 - 4.0 * (1.0 - t.min(1.0)).powi(3) }
     };
     let red = Color::parse("red").unwrap();
     let white = Color::parse("white").unwrap();
@@ -198,6 +198,7 @@ fn background_color_transition() {
     let parameters = PropertyEvaluationParameters::with_zoom_history(zoom_history, Some(t2), Duration::ZERO);
     let evaluated = unevaluated.evaluate(&parameters);
     assert_background(&evaluated, expected_at(t2), 1.0);
+    assert_background(&evaluated, lerp_color_f32(red, white, 0.5), 1.0);
     assert!(unevaluated.has_transition());
 
     let t3 = t1 + Duration::from_millis(1000);
