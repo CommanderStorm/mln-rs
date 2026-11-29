@@ -175,6 +175,12 @@ fn geojson_data_checks_its_source_and_its_options() {
     // Clustering's rules belong to clustering alone.
     wait(map.set_geojson_source_data("plain", line));
     wait(map.set_geojson_source_data("clustered", r#"{"type":"FeatureCollection","features":[]}"#));
+    // A filter may drop the features that aren't points.
+    let filtered = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]},"cluster":true,"filter":["==",["geometry-type"],"Point"]}"#;
+    wait(map.add_style_source_json("filtered", filtered));
+    let mixed =
+        line.replace("[{", r#"[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{}},{"#);
+    wait(map.set_geojson_source_data("filtered", mixed));
 
     let missing = wait_err(map.set_geojson_source_data("missing", point_collection("lost")));
     assert_eq!((missing.kind, missing.message.as_str()), (ErrorKind::NotFound, "source \"missing\" does not exist"));

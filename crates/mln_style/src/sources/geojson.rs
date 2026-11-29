@@ -17,6 +17,7 @@ pub use reproject::features_to_world;
 use crate::collections::VecMap;
 use crate::conversion::{Convertible, Error as ConversionError};
 use crate::expression::{Expr, Functions};
+use crate::filter::Filter;
 use crate::layer::SourceKind;
 use crate::range::Range;
 use crate::source::{Source, SourceData, SourceTypeInfo, StyleSourceType};
@@ -53,6 +54,11 @@ pub struct GeoJSONOptions {
     /// the property has no id.
     pub promote_id: Option<String>,
 
+    /// The filter a feature must pass, evaluated at zoom 0, to be tiled or
+    /// clustered, and to take an index under
+    /// [`generate_id`](Self::generate_id).
+    pub filter: Option<Filter>,
+
     // Update options
     pub synchronous_update: bool,
 
@@ -77,6 +83,7 @@ impl Default for GeoJSONOptions {
             cluster_properties: ClusterProperties::new(),
             generate_id: false,
             promote_id: None,
+            filter: None,
             synchronous_update: false,
             attribution: None,
         }
@@ -99,6 +106,7 @@ impl std::fmt::Debug for GeoJSONOptions {
             .field("cluster_properties", &self.cluster_properties.keys().collect::<Vec<_>>())
             .field("generate_id", &self.generate_id)
             .field("promote_id", &self.promote_id)
+            .field("filter", &self.filter.as_ref().map(Filter::serialize))
             .field("synchronous_update", &self.synchronous_update)
             .field("attribution", &self.attribution)
             .finish()

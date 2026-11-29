@@ -32,7 +32,9 @@ use mln_engine::storage::Data;
 use mln_engine::tile::TileData;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::expression::{Expr, evaluate_accumulated, from_expression_value};
+use mln_style::expression::{
+    EvaluationContext, Expr, evaluate_accumulated, from_expression_value, with_geojson_feature,
+};
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use mln_style::source::SourceData;
 use mln_style::sources::GeoJsonSourceType;
@@ -311,9 +313,10 @@ pub trait GeoJSONData: Send + Sync {
 }
 
 /// Prepares GeoJSON for tiling in Mercator's world square, where a map in a
-/// built-in projection draws it. GeoJSON whose geometry `geo_types` can't
-/// hold (a position of fewer than two numbers), or that can't be clustered,
-/// such as a non-point feature, fails with
+/// built-in projection draws it, keeping only the features that pass the
+/// source's filter, evaluated at zoom 0. GeoJSON whose geometry `geo_types`
+/// can't hold (a position of fewer than two numbers), or that can't be
+/// clustered, such as a non-point feature, fails with
 /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind).
 pub fn create_geojson_data(geojson: GeoJson, options: &Arc<GeoJSONOptions>) -> Result<Arc<dyn GeoJSONData>, Error> {
     create_geojson_data_in(geojson, options, &WorldMapping::default())
@@ -331,6 +334,9 @@ pub fn create_geojson_data_in(
     let collection = matches!(geojson, GeoJson::FeatureCollection(_));
     let mut features =
         mln_style::feature::geojson::features(geojson).map_err(|e| Error::invalid_argument(e.to_string()))?;
+    if let Some(filter) = &options.filter {
+        features.retain(|feature| with_geojson_feature(feature, EvaluationContext::new(0.0), |cx| filter.evaluate(cx)));
+    }
     assign_ids(&mut features, options);
     create(features, collection, options, world)
 }

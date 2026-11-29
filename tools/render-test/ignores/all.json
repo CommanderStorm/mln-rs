@@ -34,7 +34,6 @@
   "placement/font-faces/complex-scripts": "The @fontsource fonts that GL JS's test server serves from its node_modules, which the assets lack",
   "placement/font-faces/vertical-alternates": "text-writing-mode vertical doesn't apply to text shaped from font-faces (#593)",
   "placement/font-faces/vertical-forms": "text-writing-mode vertical doesn't apply to text shaped from font-faces (#593)",
-  "placement/geojson/clustered-filter": "A GeoJSON source's filter isn't read, so clusters count the features it should drop (#593)",
   "placement/geometry-type/all-geometries": "Its glyphs are demotiles.maplibre.org's, which the assets don't have a copy of",
   "placement/icon-image/icon-sdf-non-sdf-one-layer": "The style spec's sprite gives dot.sdf a content box, and mln-rs then doesn't draw the icon where GL JS and MapLibre Native do",
   "placement/icon-padding/databind": "skip - collisionDebug's collision boxes and circles, a debug overlay that mln-rs doesn't draw",

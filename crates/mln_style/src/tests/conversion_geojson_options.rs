@@ -126,3 +126,20 @@ fn promote_id_names_a_property() {
     assert!(convert_json(r#"{"generateId": true}"#, &mut Error::default()).unwrap().generate_id);
     assert!(convert_json(r#"{"generateId": "yes"}"#, &mut Error::default()).is_none());
 }
+
+/// `filter` is a filter, an expression or a legacy one, and fails the
+/// options when it isn't one.
+#[test]
+fn filter_is_a_filter() {
+    for json in [r#"{"filter": ["==", ["get", "a"], 1]}"#, r#"{"filter": ["==", "a", 1]}"#, r#"{"filter": true}"#] {
+        let mut error = Error::default();
+        let converted = convert_json(json, &mut error).unwrap_or_else(|| panic!("{json}: {}", error.message));
+        assert!(converted.filter.is_some_and(|filter| filter.expression.is_some()), "{json}");
+    }
+    assert!(convert_json("{}", &mut Error::default()).unwrap().filter.is_none());
+    for json in [r#"{"filter": ["+", 1, 2]}"#, r#"{"filter": ["nope"]}"#, r#"{"filter": 1}"#] {
+        let mut error = Error::default();
+        assert!(convert_json(json, &mut error).is_none(), "{json}");
+        assert!(error.message.starts_with("GeoJSON source filter"), "{json}: {}", error.message);
+    }
+}

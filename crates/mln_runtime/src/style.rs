@@ -409,8 +409,9 @@ pub(crate) fn parse_geojson(json: &str) -> Result<GeoJson, Error> {
 
 /// Clustering reads a feature collection of points, so a clustered source
 /// refuses other data up front, naming what it found. An empty collection
-/// holds nothing to cluster.
-fn check_clusterable(geojson: &GeoJson) -> Result<(), Error> {
+/// holds nothing to cluster. The source's filter (`filtered`) may drop the
+/// features that aren't points, so the build checks those it keeps.
+fn check_clusterable(geojson: &GeoJson, filtered: bool) -> Result<(), Error> {
     let features = match geojson {
         GeoJson::FeatureCollection(collection) => &collection.features,
         other => {
@@ -420,6 +421,9 @@ fn check_clusterable(geojson: &GeoJson) -> Result<(), Error> {
             )));
         }
     };
+    if filtered {
+        return Ok(());
+    }
     let point = |feature: &geojson::Feature| matches!(&feature.geometry, Some(g) if matches!(g.value, GeometryValue::Point { .. }));
     match features.iter().position(|feature| !point(feature)) {
         None => Ok(()),
@@ -798,7 +802,7 @@ fn queue_geojson(
         let data = geojson_data(&entry.core, source_id)?;
         let geojson = parse_geojson(json)?;
         if data.options.options.cluster {
-            check_clusterable(&geojson)?;
+            check_clusterable(&geojson, data.options.options.filter.is_some())?;
         }
         let instance = find_source(&entry.core, source_id)?.instance();
         let building = BuildFor::new(&entry.core, &data.options.options);

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::{Convertible, Error};
 use crate::expression::Functions;
 use crate::expression::parse::create_expression;
+use crate::filter::convert_filter;
 use crate::sources::geojson::{ClusterProperties, GeoJSONOptions};
 
 // A number outside an option's integer range saturates (`as`).
@@ -113,6 +114,14 @@ pub fn convert_geojson_options(
             return None;
         };
         options.promote_id = Some(property);
+    }
+
+    if let Some(filter_value) = value.object_member("filter") {
+        let Some(filter) = convert_filter(&filter_value, functions, error) else {
+            error.message = format!("GeoJSON source filter value is not a valid filter: {}", error.message);
+            return None;
+        };
+        options.filter = Some(filter);
     }
 
     if let Some(synchronous_update_value) = value.object_member("synchronousUpdate") {

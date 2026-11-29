@@ -284,3 +284,24 @@ fn generated_ids_leave_clusters_ids_of_their_own() {
     assert_eq!(Identifier::Uint(2), point.id);
     assert_eq!((Some(Value::Uint(2)), Identifier::Uint(2)), cluster_id(&tile(Some("name"))));
 }
+
+// A source's filter drops the features that fail it, at zoom 0, before
+// `generateId` numbers the rest; a lone feature, too.
+#[test]
+fn geojson_filter_drops_features_before_they_take_ids() {
+    let source = converted_source(
+        r#"{"type": "geojson", "data": "url", "generateId": true, "filter": [">", ["get", "n"], ["zoom"]]}"#,
+    )
+    .unwrap();
+    let options = || (*geojson_options(&source).options).clone();
+    let point = |n: u32| {
+        format!(
+            r#"{{"type": "Feature", "properties": {{"n": {n}}}, "geometry": {{"type": "Point", "coordinates": [0, 0]}}}}"#
+        )
+    };
+    let features = [point(0), point(1), point(0), point(2)];
+    let geojson = format!(r#"{{"type": "FeatureCollection", "features": [{}]}}"#, features.join(","));
+    assert_eq!([Identifier::Uint(0), Identifier::Uint(1)], *tile_ids(&geojson, options()));
+    assert_eq!(Vec::<Identifier>::new(), tile_ids(&point(0), options()));
+    assert_eq!([Identifier::Uint(0)], *tile_ids(&point(1), options()));
+}
