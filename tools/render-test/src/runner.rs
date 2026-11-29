@@ -161,6 +161,7 @@ impl Runner {
         let factory = self.factory.as_ref().ok_or("The runner has no map")?;
         let config = MapConfig {
             map_mode: options.map_mode,
+            fade_duration: options.fade_duration,
             size: options.size,
             pixel_ratio: options.pixel_ratio,
             cross_source_collisions: options.cross_source_collisions,
@@ -247,9 +248,6 @@ fn self_check_outcome(test: &TestCase, options: &TestOptions) -> Result<Outcome,
         let features = serde_json::from_slice(&text).map_err(|e| format!("Failed to parse {}: {e}", file.display()))?;
         return Ok(Outcome { image: None, features: Some(features) });
     }
-    if !options.renders_image() {
-        return Ok(Outcome { image: None, features: None });
-    }
     let file = test.expected_files(".png").into_iter().next().ok_or("The test has no expected image")?;
     let png = std::fs::read(&file).map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
     let image = decode_image(&png).map_err(|e| format!("Failed to decode {}: {e}", file.display()))?;
@@ -266,10 +264,13 @@ fn drive(map: &mut dyn TestMap, options: &TestOptions, style: &str) -> Result<Ou
     }
     let camera = map.default_camera().map_err(|e| e.to_string())?;
     map.apply(&Operation::Camera(camera)).map_err(|e| e.to_string())?;
-    run_operations(map, &options.operations)?;
-    if !options.renders_image() {
-        return Ok(Outcome { image: None, features: None });
+    if options.map_mode == MapMode::Continuous {
+        // A continuous map shows the style before the operations change it,
+        // as GL JS's harness waits for its map's first frame: what they
+        // change transitions from it.
+        map.apply(&Operation::Wait(None)).map_err(|e| format!("Rendering failed: {e}"))?;
     }
+    run_operations(map, &options.operations)?;
     let image = report(map.render().map_err(|e| format!("Rendering failed: {e}"))?, options)?;
     let features = match &options.query {
         Some(query) => Some(features_json(&map.query(query).map_err(|e| e.to_string())?)),

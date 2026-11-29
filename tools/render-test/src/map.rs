@@ -1,20 +1,20 @@
 //! The runner's maps: `mln_runtime` maps, each drawn by an offscreen render
 //! session, which the tests drive through the runtime's public API.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use mln_engine::Registry;
 use mln_engine::camera::{BoundOptions, CameraUpdate, CameraUpdateMode, ProjectionMode};
 use mln_engine::exec::pool::Pool;
 use mln_engine::storage::{FileSource, Request};
 use mln_engine::tile::feature::Feature;
+use mln_engine::{Registry, RenderMode};
 use mln_runtime::{
-    AttachOptions, BackendType, Completion, Device, DeviceOptions, Driver, DriverWork, Error, ErrorKind,
-    FeatureStateSelector, GlApi, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget,
-    RenderedQueryGeometry, RenderedQueryOptions, ResourceProvider, ResourceRequest, Runtime, RuntimeOptions,
-    TileOptions, ViewportOptions,
+    AttachOptions, BackendType, Completion, DemandMode, Device, DeviceOptions, Driver, DriverWork, Error, ErrorKind,
+    FeatureStateSelector, FrameDemand, FrameDisposition, GlApi, LogicalExtent, Map, MapOptions, RenderSession,
+    RenderSessionState, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions, ResourceProvider, ResourceRequest,
+    Runtime, RuntimeOptions, TileOptions, ViewportOptions,
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, convert};
@@ -62,6 +62,10 @@ pub fn factory(registry: Arc<Registry>) -> MapFactory {
     })
 }
 
+/// How many frames in a row a continuous map draws with nothing loading
+/// between them, short of showing its view loaded, before it fails.
+const STALLED_FRAMES: u32 = 3;
+
 /// How long the drop of a map waits for its session, map and runtime to
 /// let go of their graphics objects and threads.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -88,23 +92,58 @@ fn wait_to_release<T: Send + 'static>(completion: Result<Completion<T>, Error>) 
 
 /// A render session's graphics work, which runs on the runner's thread
 /// ([`Driver::CallerThread`]) while it waits, so that no two maps' frames
-/// render at once.
+/// render at once, and a continuous map's background work.
 struct Driven {
     work: DriverWork,
     /// Whether the session has work for this thread.
     woken: Arc<AtomicBool>,
-    /// Wakes the thread when the session has work or a completion it waits
-    /// for comes.
+    /// How many times this thread ran the session's work.
+    serviced: AtomicU64,
+    /// Wakes the thread when the session or the pool has work, or a
+    /// completion it waits for comes.
     signal: Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)>,
+    /// A continuous map's pool without threads, which runs its background
+    /// work on this thread, and how many times work arrived on it.
+    pool: Option<(Pool, Arc<AtomicU64>)>,
 }
 
 impl Driven {
-    /// Runs the session's work, if it has any.
+    /// Runs the session's work, if it has any, and the pool's.
     fn service(&self) {
         if self.woken.swap(false, Ordering::SeqCst) {
             // A session that failed reports it through its operations.
             let _ = self.work.service();
+            self.serviced.fetch_add(1, Ordering::SeqCst);
         }
+        if let Some((pool, _)) = &self.pool {
+            pool.run_all();
+        }
+    }
+
+    /// Runs the pool's work, what it sends to `map`, and what that sends
+    /// back to the session, until none is left: the next frame then has
+    /// everything the frames before it asked for, and the map loads in the
+    /// same steps on every run.
+    fn settle(&self, map: &Map) -> Result<(), Error> {
+        if self.pool.is_none() {
+            return Ok(());
+        }
+        let work = || (self.arrivals(), self.serviced.load(Ordering::SeqCst));
+        loop {
+            let ran = work();
+            self.service();
+            // The runtime's thread handles what came before the query.
+            self.wait(map.camera())?;
+            self.service();
+            if work() == ran {
+                return Ok(());
+            }
+        }
+    }
+
+    /// How many times work arrived on the pool, as the map's loading does.
+    fn arrivals(&self) -> u64 {
+        self.pool.as_ref().map_or(0, |(_, arrivals)| arrivals.load(Ordering::SeqCst))
     }
 
     fn park(&self, limit: Duration) {
@@ -120,15 +159,22 @@ impl Driven {
     /// meanwhile, no later than the test's deadline.
     fn wait<T: Send + 'static>(&self, completion: Result<Completion<T>, Error>) -> Result<T, Error> {
         let slot = self.on_complete(completion?);
+        self.poll(|| slot.lock().take())
+    }
+
+    /// The first value of `poll`, with the session's work running between
+    /// its calls, no later than the test's deadline.
+    fn poll<T>(&self, mut poll: impl FnMut() -> Option<T>) -> T {
         loop {
-            if let Some(result) = slot.lock().take() {
-                return result;
+            if let Some(value) = poll() {
+                return value;
             }
             self.service();
-            if slot.lock().is_none() {
-                self.park(watchdog::remaining().unwrap_or(Duration::MAX).min(Duration::from_millis(50)));
-                watchdog::check_deadline();
+            if let Some(value) = poll() {
+                return value;
             }
+            self.park(watchdog::remaining().unwrap_or(Duration::MAX).min(Duration::from_millis(50)));
+            watchdog::check_deadline();
         }
     }
 
@@ -216,16 +262,47 @@ struct RuntimeMap {
     /// Why the last style failed to load, which the next render reports: the
     /// map keeps the style before.
     style_error: Option<String>,
+    /// The time a continuous map's frame clock holds, which only the test's
+    /// timed waits move.
+    clock: Option<Instant>,
+    /// The token of the next frame demand.
+    next_frame: u64,
 }
 
 impl RuntimeMap {
     fn new(registry: &Arc<Registry>, config: &MapConfig, pool: &Pool, device: &Device) -> Result<Self, String> {
-        let file_source: Arc<dyn FileSource> = Arc::new(AssetFileSource::new(config.assets.clone(), pool.clone()));
-        let runtime = Runtime::with_registry(&RuntimeOptions::default(), Arc::clone(registry))
-            .map_err(|e| format!("a runtime: {}", e.message))?;
-        mln_runtime::testing::set_tile_worker_codec(&runtime, config.tile_worker_codec);
-        watchdog::doing(Some("while setting the runtime's resource provider"));
-        wait(runtime.set_resource_provider(Provider { file_source })).map_err(|e| e.message)?;
+        let signal: Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)> = Arc::default();
+        let continuous = config.map_mode == MapMode::Continuous;
+        // A continuous map's background work runs on this thread, between
+        // its frames, so that what each frame shows doesn't depend on how
+        // the work's threads ran.
+        let local = continuous.then(|| {
+            let (local, arrivals) = (Pool::local(), Arc::new(AtomicU64::new(0)));
+            let (counter, wake) = (Arc::clone(&arrivals), Arc::clone(&signal));
+            local.set_waker(Some(Arc::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                *wake.0.lock() = true;
+                wake.1.notify_all();
+            })));
+            (local, arrivals)
+        });
+        let runtime = match &local {
+            Some((local, _)) => {
+                let file_source = Arc::new(AssetFileSource::new(config.assets.clone(), local.clone()));
+                mln_runtime::testing::runtime(Arc::clone(registry), local.clone(), file_source)
+            }
+            None => Runtime::with_registry(&RuntimeOptions::default(), Arc::clone(registry)),
+        }
+        .map_err(|e| format!("a runtime: {}", e.message))?;
+        // The codec's worker instances run on threads of their own, so a
+        // continuous map's tile workers stay on its pool.
+        let codec = if continuous { 0 } else { config.tile_worker_codec };
+        mln_runtime::testing::set_tile_worker_codec(&runtime, codec);
+        if local.is_none() {
+            let file_source: Arc<dyn FileSource> = Arc::new(AssetFileSource::new(config.assets.clone(), pool.clone()));
+            watchdog::doing(Some("while setting the runtime's resource provider"));
+            wait(runtime.set_resource_provider(Provider { file_source })).map_err(|e| e.message)?;
+        }
         let options = MapOptions {
             map: mln_engine::map::MapOptions {
                 map_mode: match config.map_mode {
@@ -237,6 +314,7 @@ impl RuntimeMap {
                 pixel_ratio: config.pixel_ratio,
                 cross_source_collisions: config.cross_source_collisions,
                 fast_pfor_enabled: true,
+                fade_duration: Some(config.fade_duration),
                 terrain: mln_engine::map::TerrainOptions {
                     skirt_length: match config.terrain_skirt_length {
                         TerrainSkirtLength::Auto => mln_engine::map::TerrainSkirtLength::Auto,
@@ -257,7 +335,6 @@ impl RuntimeMap {
         wait(Ok(created)).map_err(|e| format!("a map: {}", e.message))?;
         let target = RenderTarget::Offscreen { size: config.size, device: Some(device.clone()) };
         let woken = Arc::new(AtomicBool::new(false));
-        let signal: Arc<(parking_lot::Mutex<bool>, parking_lot::Condvar)> = Arc::default();
         let (wake, wake_signal) = (Arc::clone(&woken), Arc::clone(&signal));
         let attach = AttachOptions {
             driver: Driver::CallerThread,
@@ -270,7 +347,7 @@ impl RuntimeMap {
         };
         let (session, attached) = map.attach(target, attach).map_err(|e| e.message)?;
         let work = session.take_driver_work().map_err(|e| e.message)?;
-        let driven = Driven { work, woken, signal };
+        let driven = Driven { work, woken, serviced: AtomicU64::new(0), signal, pool: local };
         watchdog::doing(Some("while attaching the map's render session"));
         driven.wait(Ok(attached)).map_err(|e| format!("a render session: {}", e.message))?;
         if config.max_pitch.is_some() || config.max_zoom.is_some() {
@@ -279,6 +356,10 @@ impl RuntimeMap {
             driven.wait(map.set_bounds(bounds)).map_err(|e| e.message)?;
         }
         watchdog::doing(None);
+        let clock = continuous.then(Instant::now);
+        if let Some(clock) = clock {
+            mln_runtime::testing::hold_frame_clock(&map, clock);
+        }
         Ok(RuntimeMap {
             session,
             driven,
@@ -287,7 +368,43 @@ impl RuntimeMap {
             assets: config.assets.clone(),
             pixel_ratio: config.pixel_ratio,
             style_error: None,
+            clock,
+            next_frame: 0,
         })
+    }
+
+    /// Draws frames of the continuous map at its clock's time until one
+    /// shows the view loaded. Fails once the view stops loading short of
+    /// that, as when a resource it needs failed.
+    fn draw_loaded_frame(&mut self) -> Result<(), Error> {
+        // An update at the clock's time, though nothing else changed.
+        self.driven.wait(self.map.request_repaint())?;
+        let (mut loaded, mut idle_frames) = (self.driven.arrivals(), 0);
+        loop {
+            watchdog::check_deadline();
+            self.driven.settle(&self.map)?;
+            // Work that arrived while the last frame drew counts too.
+            if self.driven.arrivals() != loaded {
+                (loaded, idle_frames) = (self.driven.arrivals(), 0);
+            } else if idle_frames == STALLED_FRAMES {
+                return Err(Error::invalid_state("The view stopped loading before all of it showed"));
+            } else {
+                idle_frames += 1;
+            }
+            let token = self.next_frame;
+            self.next_frame += 1;
+            self.session.demand_frame(FrameDemand::new(DemandMode::Force, token))?;
+            let frame = self.driven.poll(|| match self.session.drain_frame_results() {
+                Ok(results) => results.into_iter().find(|result| result.token == Some(token)).map(Ok),
+                Err(error) => Some(Err(error)),
+            })?;
+            if frame.disposition != FrameDisposition::Rendered {
+                return Err(Error::invalid_state(format!("The frame wasn't drawn: {:?}", frame.disposition)));
+            }
+            if frame.mode == RenderMode::Full {
+                return Ok(());
+            }
+        }
     }
 
     /// The result of `completion`, with its value dropped.
@@ -432,7 +549,18 @@ impl TestMap for RuntimeMap {
 
     fn apply(&mut self, operation: &Operation) -> Result<(), MapError> {
         match operation {
-            Operation::Wait => self.render().map(drop),
+            Operation::Wait(duration) => {
+                if let (Some(clock), Some(duration)) = (self.clock, duration) {
+                    // What changed before the wait shows from now, and the
+                    // wait runs on from there, as GL JS's map keeps drawing
+                    // while it waits.
+                    self.render()?;
+                    self.clock = Some(clock + *duration);
+                    mln_runtime::testing::hold_frame_clock(&self.map, clock + *duration);
+                }
+                self.render().map(drop)
+            }
+            Operation::Idle => self.render().map(drop),
             Operation::Sleep(duration) => {
                 watchdog::sleep(*duration);
                 Ok(())
@@ -509,10 +637,12 @@ impl TestMap for RuntimeMap {
         if let Some(error) = &self.style_error {
             return Err(MapError::Failed(error.clone()));
         }
-        let image = self
-            .driven
-            .wait(self.map.request_still_image())
-            .and_then(|()| self.driven.wait(self.session.read_texture()));
+        let drawn = if self.clock.is_some() {
+            self.draw_loaded_frame()
+        } else {
+            self.driven.wait(self.map.request_still_image())
+        };
+        let image = drawn.and_then(|()| self.driven.wait(self.session.read_texture()));
         image.map_err(|error| {
             let failed =
                 matches!(self.session.snapshot(), Ok(snapshot) if snapshot.state == RenderSessionState::Failed);

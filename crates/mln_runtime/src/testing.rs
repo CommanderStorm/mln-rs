@@ -23,3 +23,15 @@ pub fn set_tile_worker_codec(runtime: &Runtime, instances: usize) {
 pub fn hold_frame_clock(map: &crate::Map, time: mln_style::time::Instant) {
     map.hold_frame_clock(time);
 }
+
+/// Starts a runtime as [`Runtime::with_registry`] does, whose maps load
+/// through `file_source` instead of the runtime's own loader, and whose
+/// background work, its maps' and their render sessions', runs on `pool`,
+/// such as a pool without threads that a test runs between frames.
+pub fn runtime(
+    registry: std::sync::Arc<mln_engine::Registry>,
+    pool: mln_engine::exec::pool::Pool,
+    file_source: std::sync::Arc<dyn mln_engine::storage::FileSource>,
+) -> Result<Runtime, mln_style::error::Error> {
+    Runtime::with_parts(&crate::RuntimeOptions::default(), registry, pool, Some(file_source))
+}

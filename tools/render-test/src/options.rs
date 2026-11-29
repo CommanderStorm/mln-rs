@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use geometry::Point;
 use mln_style::size::Size;
 use serde::Deserialize;
@@ -15,9 +17,13 @@ const DEFAULT_THRESHOLD: f64 = 0.1285;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MapMode {
-    /// A map that keeps rendering; the test renders no image.
+    /// Frames of a map that keeps rendering, on a clock that only the
+    /// test's timed waits move: its animations, transitions and fades run
+    /// as far as they say. The mode of the tests that time their waits or
+    /// set a fade duration.
     Continuous,
-    /// A still image of the camera's view.
+    /// A still image of the camera's view, which shows every animation,
+    /// transition and fade as ended.
     #[default]
     Static,
     /// A still image of each tile that covers the camera's view, put
@@ -74,6 +80,13 @@ pub struct TestOptions {
     /// The color difference, from 0 to 1, past which a pixel differs.
     pub threshold: f64,
     pub map_mode: MapMode,
+    /// How long a continuous map's symbols and patterns fade: the test's
+    /// `fadeDuration` if its first operation is `idle`, and none without an
+    /// `idle`. GL JS's harness keeps its map repainting, so the map never
+    /// goes idle, and fades nothing, until an `idle` lets it; the runner's
+    /// map, which goes idle on its own, fades from its first idle on, and
+    /// can't start fading after other operations.
+    pub fade_duration: Duration,
     pub cross_source_collisions: bool,
     pub terrain_skirt_length: TerrainSkirtLength,
     pub axonometric: bool,
@@ -92,15 +105,6 @@ pub struct TestOptions {
     pub source_replace: Vec<(String, String)>,
 }
 
-impl TestOptions {
-    /// Whether the test renders an image to compare: every one but a
-    /// continuous map's.
-    #[must_use]
-    pub fn renders_image(&self) -> bool {
-        self.map_mode != MapMode::Continuous
-    }
-}
-
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct RawOptions {
@@ -110,6 +114,7 @@ struct RawOptions {
     allowed: Option<f64>,
     threshold: Option<f64>,
     map_mode: Option<MapMode>,
+    fade_duration: Option<f64>,
     cross_source_collisions: Option<bool>,
     terrain_skirt_length: Option<TerrainSkirtLength>,
     axonometric: Option<bool>,
@@ -148,7 +153,24 @@ pub(crate) fn parse_options(style: &serde_json::Value) -> Result<TestOptions, St
         Some(test) => RawOptions::deserialize(test).map_err(|e| format!("Invalid metadata.test: {e}"))?,
         None => RawOptions::default(),
     };
-    let map_mode = raw.map_mode.unwrap_or_default();
+    let operations = parse_operations(&raw.operations)?;
+    let timed = operations.iter().any(|operation| matches!(operation, Operation::Wait(Some(_))));
+    let map_mode = raw.map_mode.unwrap_or(if timed || raw.fade_duration.is_some() {
+        MapMode::Continuous
+    } else {
+        MapMode::Static
+    });
+    let fade_duration = Duration::try_from_secs_f64(raw.fade_duration.unwrap_or(0.0) / 1000.0).map_err(|_| {
+        format!("Invalid metadata.test: fadeDuration is a number of milliseconds, not {:?}", raw.fade_duration)
+    })?;
+    let fade_duration = match operations.iter().position(|operation| *operation == Operation::Idle) {
+        Some(0) => fade_duration,
+        // The map's fade duration is set as it's made.
+        Some(_) if fade_duration > Duration::ZERO => {
+            return Err("Unsupported: fadeDuration with an idle after other operations".to_owned());
+        }
+        _ => Duration::ZERO,
+    };
     let tile = mln_style::constants::TILE_SIZE as u32;
     let size = if map_mode == MapMode::Tile {
         Size::new(tile, tile)
@@ -166,6 +188,7 @@ pub(crate) fn parse_options(style: &serde_json::Value) -> Result<TestOptions, St
         allowed: raw.allowed.unwrap_or(DEFAULT_ALLOWED),
         threshold: raw.threshold.unwrap_or(DEFAULT_THRESHOLD),
         map_mode,
+        fade_duration,
         cross_source_collisions: raw.cross_source_collisions.unwrap_or(true),
         terrain_skirt_length: raw.terrain_skirt_length.unwrap_or_default(),
         axonometric: raw.axonometric.unwrap_or(false),
@@ -182,7 +205,7 @@ pub(crate) fn parse_options(style: &serde_json::Value) -> Result<TestOptions, St
             )
         }),
         query,
-        operations: parse_operations(&raw.operations)?,
+        operations,
         source_replace: raw.source_replace.into_iter().map(|pair| (pair.replace, pair.with)).collect(),
     })
 }

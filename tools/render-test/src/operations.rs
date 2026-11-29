@@ -53,9 +53,12 @@ pub enum StyleSource {
 /// An operation of a test.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Operation {
-    /// `wait`, `idle`: renders a still image, which waits until everything
-    /// is loaded and placed.
-    Wait,
+    /// Waits until the view is loaded, and in a continuous map, with a
+    /// duration, first moves the map's clock on by it.
+    Wait(Option<Duration>),
+    /// Waits until the view is loaded, after which the map may fade (see
+    /// [`TestOptions::fade_duration`](crate::options::TestOptions)).
+    Idle,
     /// Lets the map run for the duration.
     Sleep(Duration),
     /// `addImage`, `updateImage`: adds or replaces a style image from an
@@ -146,19 +149,20 @@ fn parse_operation(operation: &Json) -> Result<Operation, String> {
     let args = Args { name, args };
     let camera = |camera: Camera| Ok(Operation::Camera(camera));
     match name {
-        "wait" | "idle" => Ok(Operation::Wait),
+        "idle" => Ok(Operation::Idle),
+        "wait" => Ok(Operation::Wait(args.optional(0).map(|_| args.millis(0)).transpose()?)),
         "sleep" => {
             // GL JS's harness passes the argument to `setTimeout`, which
             // takes a number's string too.
-            let millis = match args.optional(0) {
-                None => 3000.0,
+            let duration = match args.optional(0) {
+                None => Duration::from_secs(3),
                 Some(Json::String(millis)) => {
-                    millis.parse().map_err(|_| format!("sleep's argument 1 is a number, not {millis:?}"))?
+                    let millis =
+                        millis.parse().map_err(|_| format!("sleep's argument 1 is a number, not {millis:?}"))?;
+                    duration(name, millis)?
                 }
-                Some(_) => args.number(0)?,
+                Some(_) => args.millis(0)?,
             };
-            let duration = Duration::try_from_secs_f64(millis / 1000.0)
-                .map_err(|_| format!("sleep takes a number of milliseconds, not {millis}"))?;
             Ok(Operation::Sleep(duration))
         }
         "addImage" | "updateImage" => {
@@ -244,6 +248,12 @@ struct Args<'a> {
     args: &'a [Json],
 }
 
+/// `millis` milliseconds, which `name` takes.
+fn duration(name: &str, millis: f64) -> Result<Duration, String> {
+    Duration::try_from_secs_f64(millis / 1000.0)
+        .map_err(|_| format!("{name} takes a number of milliseconds, not {millis}"))
+}
+
 impl<'a> Args<'a> {
     fn optional(&self, i: usize) -> Option<&'a Json> {
         self.args.get(i)
@@ -256,6 +266,11 @@ impl<'a> Args<'a> {
     fn number(&self, i: usize) -> Result<f64, String> {
         let value = self.value(i)?;
         value.as_f64().ok_or_else(|| format!("{}'s argument {} is a number, not {value}", self.name, i + 1))
+    }
+
+    /// A number of milliseconds.
+    fn millis(&self, i: usize) -> Result<Duration, String> {
+        duration(self.name, self.number(i)?)
     }
 
     fn string(&self, i: usize) -> Result<String, String> {

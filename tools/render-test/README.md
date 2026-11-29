@@ -27,6 +27,11 @@ A manifest in `manifests/` names the suites and what a backend expects of them
 `expectations/` more images that a test may match, by test id: what mln-rs means
 to draw where a test expects something else.
 
+A test renders a still image, which shows every transition and fade as ended,
+unless it times its waits or sets a `fadeDuration`. Then it draws frames of a
+continuous map on a clock that only its timed waits move, and runs the map's
+background work between frames, so that each frame shows the same on every run.
+
 `cargo test -p mln-rs-render-test --test integration render_tests::` runs the
 suites twice, in one worker process per CPU (`MLN_RENDER_TEST_JOBS=<n>` sets the
 number; 1 runs them in the test's own process): as they are, and with the tile

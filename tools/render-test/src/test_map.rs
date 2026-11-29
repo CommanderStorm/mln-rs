@@ -27,6 +27,7 @@ pub enum MapError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapConfig {
     pub map_mode: MapMode,
+    pub fade_duration: std::time::Duration,
     pub size: mln_style::size::Size,
     pub pixel_ratio: f32,
     pub cross_source_collisions: bool,
@@ -35,8 +36,8 @@ pub struct MapConfig {
     pub max_zoom: Option<f64>,
     /// The directories that `local://` URLs load from, in order.
     pub assets: Vec<PathBuf>,
-    /// The number of workers behind the worker codec that run the map's
-    /// tile workers; 0 runs them on the map's thread pool.
+    /// The number of workers behind the worker codec that run a still
+    /// map's tile workers; 0 runs them on the map's thread pool.
     pub tile_worker_codec: usize,
 }
 
@@ -60,7 +61,8 @@ pub trait TestMap {
 
     fn apply(&mut self, operation: &Operation) -> Result<(), MapError>;
 
-    /// A still image of the map, in physical pixels.
+    /// An image of the map, in physical pixels, once its view is loaded: a
+    /// still image, or a continuous map's frame at its clock's time.
     fn render(&mut self) -> Result<PremultipliedImage, MapError>;
 
     /// The tiles of zoom level `zoom` that cover `camera`'s view.

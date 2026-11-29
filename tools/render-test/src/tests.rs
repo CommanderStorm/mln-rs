@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use mln_engine::image::encode_png;
 use mln_engine::tile::feature::Feature;
@@ -215,14 +216,26 @@ fn options_parse_from_metadata() {
     let defaults = parse_options(&serde_json::json!({})).unwrap();
     assert_eq!(defaults.size, Size::new(512, 512));
     assert_eq!((defaults.allowed, defaults.threshold), (0.00025, 0.1285));
-    assert!(defaults.query.is_none() && defaults.renders_image());
+    assert!(defaults.query.is_none());
+    assert_eq!((defaults.map_mode, defaults.fade_duration), (MapMode::Static, Duration::ZERO));
 
     let tile = options(serde_json::json!({"mapMode": "tile", "width": 64, "pixelRatio": 2})).unwrap();
     assert_eq!((tile.map_mode, tile.size, tile.pixel_ratio), (MapMode::Tile, Size::new(512, 512), 2.0));
     let query = options(serde_json::json!({"queryGeometry": [[1, 2], [3, 4]], "queryOptions": {"layers": ["a"]}}));
     let query = query.unwrap().query.unwrap();
     assert_eq!(query.layers.as_deref(), Some(&["a".to_owned()][..]));
-    assert!(!options(serde_json::json!({"mapMode": "continuous"})).unwrap().renders_image());
+    // A timed wait or a fade duration runs the test on the continuous map's
+    // clock.
+    let timed = options(serde_json::json!({"operations": [["wait", 100]]})).unwrap();
+    assert_eq!((timed.map_mode, timed.fade_duration), (MapMode::Continuous, Duration::ZERO));
+    let fading = options(serde_json::json!({"fadeDuration": 100, "operations": [["idle"]]})).unwrap();
+    assert_eq!((fading.map_mode, fading.fade_duration), (MapMode::Continuous, Duration::from_millis(100)));
+    // GL JS's map fades nothing until an `idle` lets it go idle.
+    let busy = options(serde_json::json!({"fadeDuration": 100})).unwrap();
+    assert_eq!((busy.map_mode, busy.fade_duration), (MapMode::Continuous, Duration::ZERO));
+    let later = options(serde_json::json!({"fadeDuration": 100, "operations": [["wait", 100], ["idle"]]}));
+    assert!(later.unwrap_err().starts_with("Unsupported"));
+    assert!(options(serde_json::json!({"fadeDuration": -1})).unwrap_err().contains("fadeDuration"));
     let report = options(serde_json::json!({"width": 64, "pixelRatio": 2, "reportHeight": 16, "maxZoom": 3})).unwrap();
     assert_eq!((report.report_size, report.max_zoom), (Some(Size::new(128, 16)), Some(3.0)));
     let fractional = options(serde_json::json!({"width": 90, "pixelRatio": 1.3, "reportHeight": 1})).unwrap();
@@ -237,6 +250,7 @@ fn operations_parse() {
     let operations = parse(serde_json::json!([
         ["wait"],
         ["idle"],
+        ["wait", 80],
         ["sleep", "250"],
         ["setZoom", 3],
         ["setCenter", [10, 20]],
@@ -247,9 +261,11 @@ fn operations_parse() {
         ["setVerticalFieldOfView", 90]
     ]))
     .unwrap();
-    assert_eq!(operations[0], Operation::Wait);
-    assert_eq!(operations[1], Operation::Wait);
-    assert_eq!(operations[2], Operation::Sleep(std::time::Duration::from_millis(250)));
+    assert_eq!(operations[0], Operation::Wait(None));
+    assert_eq!(operations[1], Operation::Idle);
+    assert_eq!(operations[2], Operation::Wait(Some(Duration::from_millis(80))));
+    let operations = &operations[1..];
+    assert_eq!(operations[2], Operation::Sleep(Duration::from_millis(250)));
     assert_eq!(operations[3], Operation::Camera(Camera { zoom: Some(3.0), ..Camera::default() }));
     let Operation::Camera(Camera { center: Some(center), .. }) = &operations[4] else { panic!() };
     assert_eq!((center.longitude(), center.latitude()), (10.0, 20.0));
@@ -329,7 +345,7 @@ fn operations_run_in_order_from_the_styles_camera() {
     assert_eq!(status(&result, "runtime/invalid-value"), Status::Passed);
     assert_eq!(error(&result, "runtime/missing-layer"), "Layer not found: missing");
     assert_eq!(error(&result, "runtime/unknown"), "Unsupported operation: frobnicate");
-    let white = ["reset", "camera Some(1.0)", "set background background-color \"white\"", "Wait", "render"];
+    let white = ["reset", "camera Some(1.0)", "set background background-color \"white\"", "Wait(None)", "render"];
     assert!(suite.calls.borrow().windows(white.len()).any(|calls| calls == white), "{:?}", suite.calls.borrow());
 }
 
