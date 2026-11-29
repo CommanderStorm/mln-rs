@@ -29,6 +29,10 @@ pub(crate) struct RenderTileSource {
     fast_pfor_enabled: bool,
     /// The deepest zoom of the last cover's tiles.
     max_zoom: u8,
+    /// Whether an update that needed the tiles laid out again came while
+    /// the origin had no cover, such as before the source's data: the next
+    /// update with a cover lays them out.
+    relayout_pending: bool,
     render_tiles: Vec<RenderTile>,
     /// The render tiles in [`TileOrder::ById`], as indexes into them.
     order_by_id: Vec<usize>,
@@ -69,6 +73,7 @@ impl RenderTileSource {
             key,
             fast_pfor_enabled: false,
             max_zoom: crate::tile::dem::TERRAIN_RGB_MAXZOOM,
+            relayout_pending: false,
             render_tiles: Vec::new(),
             order_by_id: Vec::new(),
             order_by_y: Vec::new(),
@@ -114,7 +119,9 @@ impl RenderSource for RenderTileSource {
         let Some((source, ctx)) = store.source_mut(self.key) else {
             return;
         };
+        let needs_relayout = needs_relayout || std::mem::take(&mut self.relayout_pending);
         let Some(cover) = source.update_origin(&self.base.style_source, ctx, &map, needs_relayout) else {
+            self.relayout_pending = needs_relayout;
             return;
         };
         self.max_zoom = cover.zoom_range.max;
