@@ -129,6 +129,8 @@ pub(crate) struct RenderOrchestrator {
     events: Vec<RendererEvent>,
 
     zoom_history: ZoomHistory,
+    /// How long the last update cross-fades for.
+    cross_fade_duration: Duration,
     /// The still image request the last update was for.
     still_image_request_id: u64,
     view: View,
@@ -217,6 +219,7 @@ impl RenderOrchestrator {
             registry,
             events: Vec::new(),
             zoom_history: ZoomHistory::default(),
+            cross_fade_duration: Duration::ZERO,
             still_image_request_id: 0,
             view: View::default(),
             tile_store,
@@ -509,7 +512,9 @@ impl RenderOrchestrator {
             self.zoom_history.first = true;
         }
 
-        let zoom_changed = self.zoom_history.update(update_parameters.view.zoom(), update_parameters.time_point);
+        // A zoom crossing while nothing fades shows as ended.
+        let crossed_at = update_parameters.time_point.filter(|_| update_parameters.fades);
+        let zoom_changed = self.zoom_history.update(update_parameters.view.zoom(), crossed_at);
 
         let style = &update_parameters.style;
         let transition_options = if continuous { style.transition_options() } else { TransitionOptions::default() };
@@ -544,10 +549,18 @@ impl RenderOrchestrator {
             ..transition.clone()
         });
 
+        // Patterns cross-fade once the map fades, for its fade duration or
+        // else the style's transitions'.
+        let fade_duration = match update_parameters.fade_duration {
+            _ if !continuous || !update_parameters.fades => Duration::ZERO,
+            Some(fade_duration) => fade_duration,
+            None => transition_duration,
+        };
+        self.cross_fade_duration = fade_duration;
         let mut evaluation = PropertyEvaluationParameters::with_zoom_history(
             self.zoom_history,
             update_parameters.time_point,
-            transition_duration,
+            fade_duration,
         );
         evaluation.zoom_changed = zoom_changed;
         evaluation.global_state = self.global_state.clone();
@@ -975,6 +988,12 @@ impl RenderOrchestrator {
         }
 
         if self.layers.iter().any(|layer| layer.has_transition()) {
+            return true;
+        }
+
+        // What cross-fades follows the zoom history rather than a property's
+        // transition: the map draws until the fade ends, as GL JS does.
+        if self.zoom_history.cross_fading(time_point, self.cross_fade_duration) {
             return true;
         }
 

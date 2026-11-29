@@ -107,6 +107,16 @@ impl Default for ZoomHistory {
 }
 
 impl ZoomHistory {
+    /// Whether what cross-fades still does at `now`, for a cross-fade of
+    /// `duration` from when the zoom last crossed an integer.
+    #[must_use]
+    pub fn cross_fading(&self, now: Option<Instant>, duration: Duration) -> bool {
+        match (now, self.last_integer_zoom_time) {
+            (Some(now), Some(crossed)) => now.saturating_duration_since(crossed) < duration,
+            _ => false,
+        }
+    }
+
     /// Records zoom `z` at `now`, or at no time in particular for `None`.
     pub fn update(&mut self, z: f64, now: Option<Instant>) -> bool {
         let floor_z = z.floor();

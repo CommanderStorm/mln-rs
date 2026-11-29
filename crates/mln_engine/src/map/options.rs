@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use mln_style::size::Size;
 
 use crate::camera::{ConstrainMode, NorthOrientation};
@@ -35,6 +37,15 @@ pub struct MapOptions {
     /// Whether MLT vector tiles decode streams encoded with FastPFOR. Off
     /// by default.
     pub fast_pfor_enabled: bool,
+    /// How long a continuous map's symbols fade in and out as placement
+    /// changes what shows, and its patterns cross-fade as the zoom crosses
+    /// an integer, as MapLibre GL JS's `fadeDuration`: placement runs again
+    /// once a fade has had this long, sooner while the map zooms out. By
+    /// default, the style's transition duration, with placement waiting at
+    /// least the default transition's 300 ms. Either way, nothing fades
+    /// until the map first goes idle, so what it shows first doesn't fade
+    /// in.
+    pub fade_duration: Option<Duration>,
     /// What the map does with a style image once no layer uses it. By
     /// default, it removes the image.
     pub unused_style_image_policy: UnusedStyleImagePolicy,
@@ -57,6 +68,7 @@ impl Default for MapOptions {
             size: Size::new(64, 64),
             pixel_ratio: 1.0,
             fast_pfor_enabled: false,
+            fade_duration: None,
             unused_style_image_policy: UnusedStyleImagePolicy::Remove,
             center_clamped_to_ground: true,
             terrain: TerrainOptions::default(),

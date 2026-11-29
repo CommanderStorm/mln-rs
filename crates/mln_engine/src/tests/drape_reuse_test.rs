@@ -245,6 +245,8 @@ impl DrapedMap {
             update_id: 0,
             cross_source_collisions: true,
             fast_pfor_enabled: false,
+            fade_duration: None,
+            fades: true,
             terrain: self.terrain,
             elevation: self.elevation.clone(),
             tile_lod_min_radius: 3.0,

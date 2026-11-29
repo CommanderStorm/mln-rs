@@ -167,6 +167,8 @@ fn update(style: &Style, state: &TransformState) -> UpdateParameters {
         update_id: 0,
         cross_source_collisions: true,
         fast_pfor_enabled: false,
+        fade_duration: None,
+        fades: true,
         terrain: mln_engine::map::TerrainOptions::default(),
         elevation: None,
         tile_lod_min_radius: 3.0,

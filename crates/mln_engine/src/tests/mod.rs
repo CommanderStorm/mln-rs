@@ -33,6 +33,7 @@ mod geojson_crs_test;
 mod source_test;
 // The terrain's drapes: their projection, their stencil, the tiles a drape
 // draws, what draws one again, and their byte cap.
+mod crossfade_test;
 mod drape_reuse_test;
 mod drape_test;
 // Port-only: the renderer frees what it lets go of on its workers.

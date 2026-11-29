@@ -103,6 +103,9 @@ pub struct Map {
     pixel_ratio: f32,
     cross_source_collisions: bool,
     fast_pfor_enabled: bool,
+    fade_duration: Option<Duration>,
+    /// Whether the map went idle once: until it does, nothing fades.
+    idled: bool,
     unused_style_image_policy: UnusedStyleImagePolicy,
     /// How the map draws its terrain.
     terrain: TerrainOptions,
@@ -211,6 +214,8 @@ impl Map {
             pixel_ratio,
             cross_source_collisions: map_options.cross_source_collisions,
             fast_pfor_enabled: map_options.fast_pfor_enabled,
+            fade_duration: map_options.fade_duration,
+            idled: false,
             unused_style_image_policy: map_options.unused_style_image_policy,
             terrain: map_options.terrain,
             elevation: None,
@@ -637,6 +642,7 @@ impl Map {
                 && self.repaint_at.is_none()
                 && update_id == self.update_id
             {
+                self.idled = true;
                 self.emit(MapEvent::Idle);
             }
         } else if self.renderer_fully_loaded
@@ -711,6 +717,8 @@ impl Map {
             update_id: self.update_id,
             cross_source_collisions: self.cross_source_collisions,
             fast_pfor_enabled: self.fast_pfor_enabled,
+            fade_duration: self.fade_duration,
+            fades: self.idled,
             terrain: self.terrain,
             elevation: self.elevation.clone(),
             tile_lod_min_radius: self.tile.lod_min_radius,

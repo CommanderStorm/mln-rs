@@ -17,14 +17,29 @@ use crate::render::update_parameters::UpdateParameters;
 
 /// What of a placement's inputs the engine compares: the rest is each
 /// participant's ([`Prepared::changed`](super::Prepared::changed)).
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct PlacementInputs {
     mode: MapMode,
     view: View,
     transition_options: TransitionOptions,
+    /// The map's [`fade_duration`](crate::map::MapOptions::fade_duration).
+    fade_duration: Option<Duration>,
+    /// Whether what shows fades, or shows at once.
+    fades: bool,
     cross_source_collisions: bool,
     /// The ground the marks stand on, where terrain draws.
     ground: PlacedGround,
+}
+
+/// Inputs that would place the same. The fade only times placements.
+impl PartialEq for PlacementInputs {
+    fn eq(&self, other: &Self) -> bool {
+        self.mode == other.mode
+            && self.view == other.view
+            && self.transition_options == other.transition_options
+            && self.cross_source_collisions == other.cross_source_collisions
+            && self.ground == other.ground
+    }
 }
 
 /// The ground a placement's marks stand on: the renderer's ground of the
@@ -50,6 +65,8 @@ impl PlacementInputs {
             mode: update_parameters.mode,
             view: update_parameters.view.clone(),
             transition_options: update_parameters.style.transition_options(),
+            fade_duration: update_parameters.fade_duration,
+            fades: update_parameters.fades,
             cross_source_collisions: update_parameters.cross_source_collisions,
             ground: PlacedGround(ground.cloned()),
         }
@@ -134,15 +151,20 @@ impl PlacementController {
         &mut self.placement
     }
 
-    /// When the next placement may run: an update period, or
-    /// `period_override`, after this one; `None` for at once, as where
-    /// placements don't fade.
+    /// When the next placement from `inputs` may run: an update period at
+    /// their zoom and fade duration, or `period_override` if it is shorter,
+    /// after this one; `None` for at once, as where placements don't fade.
     #[must_use]
-    pub(crate) fn next_placement_at(&self, zoom: f32, period_override: Option<Duration>) -> Option<Instant> {
+    pub(crate) fn next_placement_at(
+        &self,
+        inputs: &PlacementInputs,
+        period_override: Option<Duration>,
+    ) -> Option<Instant> {
         if !self.placement.transitions_enabled() {
             return None;
         }
-        let update_period = period_override.unwrap_or_else(|| self.placement.update_period(zoom));
+        let update_period = self.placement.update_period(inputs.view.zoom() as f32, inputs.fade_duration);
+        let update_period = period_override.map_or(update_period, |period| period.min(update_period));
         self.placement.commit_time?.checked_add(update_period)
     }
 
@@ -300,7 +322,14 @@ impl PlacementState {
     }
 
     fn fade_duration(&self) -> Duration {
-        self.transition_options.duration.unwrap_or(DEFAULT_TRANSITION_DURATION)
+        match &self.inputs {
+            Some(inputs) if !inputs.fades => Duration::ZERO,
+            inputs => inputs
+                .as_ref()
+                .and_then(|inputs| inputs.fade_duration)
+                .or(self.transition_options.duration)
+                .unwrap_or(DEFAULT_TRANSITION_DURATION),
+        }
     }
 
     /// How much quicker what shows fades, and placements run, while the map
@@ -310,11 +339,15 @@ impl PlacementState {
         ((self.placement_zoom - zoom) / 1.5).max(0.0)
     }
 
-    fn update_period(&self, zoom: f32) -> Duration {
-        // Even with a transition shorter than the default, placement waits
-        // for the default before it runs again; zero once the zoom
+    /// How long after this placement the next may run, at `zoom`, for the
+    /// map's fade duration then.
+    fn update_period(&self, zoom: f32, map_fade_duration: Option<Duration>) -> Duration {
+        // The map's fade duration is the period. Without one, even with a
+        // transition shorter than the default, placement waits for the
+        // default before it runs again. Either is zero once the zoom
         // adjustment passes 1.
-        let fade_duration = self.fade_duration().max(DEFAULT_TRANSITION_DURATION);
+        let style_duration = self.transition_options.duration.unwrap_or(DEFAULT_TRANSITION_DURATION);
+        let fade_duration = map_fade_duration.unwrap_or(style_duration.max(DEFAULT_TRANSITION_DURATION));
         fade_duration.mul_f64(f64::from(1.0 - self.zoom_adjustment(zoom)).max(0.0))
     }
 
@@ -349,6 +382,8 @@ mod tests {
             mode: MapMode::Continuous,
             view: View::default(),
             transition_options: TransitionOptions::default(),
+            fade_duration: None,
+            fades: true,
             cross_source_collisions: true,
             ground: PlacedGround::default(),
         }
@@ -362,6 +397,36 @@ mod tests {
         placement.commit_fade();
         placement.end_commit(placed);
         controller.set_placement(placement);
+    }
+
+    /// The map's fade duration times the fade and the next placement,
+    /// apart from the style's transition, down to none. Before the map
+    /// fades, what shows shows at once, on the same schedule.
+    #[test]
+    fn the_maps_fade_duration_times_the_fade_and_the_next_placement() {
+        let start = Instant::now();
+        let fade_at_50ms = |fade_duration, fades| {
+            let mut controller = PlacementController::new();
+            let prev = controller.take_placement();
+            let inputs = PlacementInputs { fade_duration, fades, ..inputs() };
+            let mut placement = PlacementState::create(inputs.clone(), Some(start), Some(prev));
+            placement.commit_fade();
+            placement.end_commit(Placed { changed: true, settled: false });
+            controller.set_placement(placement);
+            let period = controller.next_placement_at(&inputs, None).map(|at| at - start);
+            // A shorter period overrides it; a longer one doesn't.
+            let sooner = controller.next_placement_at(&inputs, Some(Duration::from_millis(30))).map(|at| at - start);
+            assert_eq!(sooner, period.map(|period| period.min(Duration::from_millis(30))));
+            (period, controller.placement().fade(Some(start + Duration::from_millis(50))))
+        };
+        let (period, fade) = fade_at_50ms(None, true);
+        assert_eq!(period, Some(DEFAULT_TRANSITION_DURATION));
+        assert!((fade - 1.0 / 6.0).abs() < 1e-6, "{fade}");
+        let ms = Duration::from_millis;
+        assert_eq!(fade_at_50ms(Some(ms(100)), true), (Some(ms(100)), 0.5));
+        assert_eq!(fade_at_50ms(Some(Duration::ZERO), true), (Some(Duration::ZERO), 1.0));
+        assert_eq!(fade_at_50ms(Some(ms(100)), false), (Some(ms(100)), 1.0));
+        assert_eq!(fade_at_50ms(None, false), (Some(DEFAULT_TRANSITION_DURATION), 1.0));
     }
 
     #[test]

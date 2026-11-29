@@ -54,6 +54,11 @@ pub struct UpdateParameters {
     pub update_id: u64,
     pub cross_source_collisions: bool,
     pub fast_pfor_enabled: bool,
+    /// The map's [`fade_duration`](crate::map::MapOptions::fade_duration).
+    pub fade_duration: Option<std::time::Duration>,
+    /// Whether symbols and patterns fade: once the map went idle, so what
+    /// it shows first doesn't fade in.
+    pub fades: bool,
     /// How the map draws its terrain.
     pub terrain: TerrainOptions,
     /// The terrain's ground that `view` stands on: the snapshot of it that

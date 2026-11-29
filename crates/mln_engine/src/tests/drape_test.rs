@@ -360,6 +360,8 @@ fn drapes_of<R>(style: &str, read: impl FnOnce(&Drapes) -> R) -> R {
             update_id: 0,
             cross_source_collisions: true,
             fast_pfor_enabled: false,
+            fade_duration: None,
+            fades: true,
             terrain: TerrainOptions::default(),
             elevation: elevation.clone(),
             tile_lod_min_radius: 3.0,
