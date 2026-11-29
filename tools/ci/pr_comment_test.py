@@ -12,6 +12,8 @@ from unittest import mock
 
 from tools.ci.pr_comment import (
     MARKER,
+    ExpectationChange,
+    RenderExpectations,
     PatchCoverage,
     PreviewInfo,
     ReportData,
@@ -19,6 +21,7 @@ from tools.ci.pr_comment import (
     SizeSnapshot,
     compute_patch_coverage,
     compute_patch_coverage_from_added,
+    expectation_changes,
     format_delta,
     format_line_ranges,
     merge_lcov,
@@ -28,10 +31,12 @@ from tools.ci.pr_comment import (
     parse_patch_added_lines,
     parse_size_snapshot,
     parse_unified_diff_added_lines,
+    parse_unneeded_expectations,
     pr_still_matches_head,
     render_comment,
     safe_extract_zip,
     sanitize_preview_url,
+    sanitize_raw_url,
 )
 
 
@@ -448,6 +453,133 @@ class SanitizeAndRenderTest(unittest.TestCase):
         assert body is not None
         self.assertIn("No count changes beyond noise across 1 scenarios", body)
         self.assertNotIn("<details>", body)
+
+
+
+class RenderExpectationsTest(unittest.TestCase):
+    def test_expectation_changes_group_images_by_test(self) -> None:
+        prefix = "tools/render-test/expectations/"
+        changed = [
+            {"filename": prefix + "static/a/expected.png", "status": "added"},
+            {"filename": prefix + "static/b/expected.png", "status": "modified"},
+            {"filename": prefix + "static/c/expected.png", "status": "removed"},
+            {"filename": prefix + "static/c/expected-opengl.png", "status": "added"},
+            {"filename": prefix + "static/d/expected.png", "status": "removed"},
+            {"filename": prefix + "static/e/expected.png", "previous_filename": prefix + "static/f/expected.png", "status": "renamed"},
+            {"filename": prefix + "reasons.json", "status": "modified"},
+            {"filename": "tools/render-test/src/runner.rs", "status": "modified"},
+        ]
+        self.assertEqual(
+            expectation_changes(changed),
+            {
+                "static/a": "added",
+                "static/b": "changed",
+                "static/c": "changed",
+                "static/d": "removed",
+                "static/e": "added",
+                "static/f": "removed",
+            },
+        )
+
+    def test_parse_unneeded_expectations_names_the_runs(self) -> None:
+        results = {
+            "macos-metal macos-metal": [
+                {"id": "static/a", "unneeded_expectations": True},
+                {"id": "static/b"},
+            ],
+            "linux-gl linux-opengl": [{"id": "static/a", "unneeded_expectations": True}],
+            "broken": {"not": "a list"},
+        }
+        self.assertEqual(
+            parse_unneeded_expectations(results),
+            {"static/a": ["linux-gl linux-opengl", "macos-metal macos-metal"]},
+        )
+
+    def test_sanitize_raw_url(self) -> None:
+        good = "https://raw.githubusercontent.com/maplibre/mln-rs/abc/a%23b/expected.png"
+        self.assertEqual(sanitize_raw_url(good), good)
+        for bad in (
+            "http://raw.githubusercontent.com/a.png",
+            "https://evil.example/raw.githubusercontent.com/a.png",
+            'https://raw.githubusercontent.com/a.png" onerror="x',
+            "https://user@raw.githubusercontent.com/a.png",
+            None,
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNone(sanitize_raw_url(bad))
+
+    def test_render_shows_images_reasons_and_unneeded(self) -> None:
+        spec = "https://raw.githubusercontent.com/maplibre/maplibre-style-spec/c/spec.png"
+        after = "https://raw.githubusercontent.com/maplibre/mln-rs/h/after.png"
+        report = ReportData(
+            repository="maplibre/mln-rs",
+            pr_number=42,
+            head_sha="abcdef1234567890",
+            run_url="https://github.com/maplibre/mln-rs/actions/runs/1",
+            is_fork=False,
+            expectations=RenderExpectations(
+                changes=[
+                    ExpectationChange(
+                        "static/a`x", "added", "Native's <b>image</b> | *dropped* @someone $x$", [spec], [], [after]
+                    )
+                ],
+                unneeded={"static/b": ["macos-metal"]},
+            ),
+        )
+        body = render_comment(report)
+        assert body is not None
+        self.assertIn("| **Render expectations** | 1 added, 1 unneeded |", body)
+        self.assertIn(
+            "**static/a\\`x** added: Native's &lt;b&gt;image&lt;/b&gt; \\| \\*dropped\\* \\@someone \\$x\\$", body
+        )
+        self.assertIn(f'<img src="{spec}" width="160" alt="the style spec image">', body)
+        self.assertIn(f'<img src="{after}" width="160" alt="the image after">', body)
+        self.assertIn("- static/b (macos\\-metal)", body)
+
+    def test_status_comes_from_the_images_before_and_after(self) -> None:
+        import tools.ci.pr_comment as pr_comment
+
+        prefix = "tools/render-test/expectations/"
+        changed = [
+            {"filename": prefix + "static/a/expected-other.png", "status": "added"},
+            {"filename": prefix + "static/b/expected.png", "status": "added"},
+            {"filename": prefix + "static/c/expected.png", "status": "removed"},
+        ]
+        images = {
+            ("maplibre/mln-rs", "static/a", "base"): ["a-old"],
+            ("maplibre/mln-rs", "static/a", "head"): ["a-old", "a-new"],
+            ("maplibre/mln-rs", "static/b", "head"): ["b"],
+            ("maplibre/mln-rs", "static/c", "base"): ["c"],
+        }
+
+        def urls(repo: str, directory: str, ref: str) -> list[str]:
+            return images.get((repo, directory.removeprefix(prefix), ref), [])
+
+        with mock.patch.object(pr_comment, "_expected_image_urls", side_effect=urls), mock.patch.object(
+            pr_comment, "_reasons", return_value={}
+        ), mock.patch.object(pr_comment, "_style_spec_commit", return_value=None):
+            expectations = pr_comment.load_render_expectations(
+                "maplibre/mln-rs", "maplibre/mln-rs", "base", "head", changed, {}
+            )
+        assert expectations is not None
+        by_id = {change.test_id: change for change in expectations.changes}
+        self.assertEqual(
+            (by_id["static/a"].status, by_id["static/a"].before, by_id["static/a"].after),
+            ("changed", ["a-old"], ["a-old", "a-new"]),
+        )
+        self.assertEqual(by_id["static/b"].status, "added")
+        self.assertEqual(by_id["static/c"].status, "removed")
+
+    def test_render_skips_empty_expectations(self) -> None:
+        report = ReportData(
+            repository="maplibre/mln-rs",
+            pr_number=42,
+            head_sha="abcdef1234567890",
+            run_url="https://github.com/maplibre/mln-rs/actions/runs/1",
+            is_fork=False,
+            expectations=RenderExpectations(changes=[], unneeded={}),
+        )
+        self.assertIsNone(render_comment(report))
 
 
 if __name__ == "__main__":

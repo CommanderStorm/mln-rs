@@ -39,8 +39,11 @@ def gh_api_json(endpoint: str, *, paginate: bool = False) -> object:
     return json.loads(subprocess.check_output(cmd, text=True))
 
 
-def gh_api_bytes(endpoint: str) -> bytes:
-    return subprocess.check_output(["gh", "api", endpoint])
+def gh_api_bytes(endpoint: str, *, accept: str | None = None) -> bytes:
+    cmd = ["gh", "api", endpoint]
+    if accept is not None:
+        cmd.extend(["-H", f"Accept: {accept}"])
+    return subprocess.check_output(cmd)
 
 
 def select_baseline_run(

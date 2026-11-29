@@ -144,7 +144,10 @@ impl Runner {
             sources.insert(a.clone(), second);
             sources.insert(b.clone(), first);
             let outcome = self.render(test, &options, &style.to_string())?;
+            let unneeded = result.unneeded_expectations;
             result = self.check(test, &options, outcome)?;
+            // Unneeded only if no render needs them.
+            result.unneeded_expectations &= unneeded;
             let sources = style["sources"].as_object_mut().expect("checked above");
             let (first, second) = (sources[b].clone(), sources[a].clone());
             sources.insert(a.clone(), first);
@@ -196,6 +199,7 @@ impl Runner {
             difference: None,
             image_size: None,
             query_diff: None,
+            unneeded_expectations: false,
         };
         let output = self.output.join(&test.id);
         let write = |file: &str, data: &[u8]| {
@@ -233,6 +237,12 @@ impl Runner {
                 result.status = Status::Failed;
                 write("expected.png", &compared.expected)?;
                 write("diff.png", &encode_png(&compared.diff))?;
+            } else if test.expectations.is_some() && !self.self_check {
+                // An expectation the test's own images match as well is
+                // stale.
+                let own = test.own_expected_files(".png");
+                result.unneeded_expectations =
+                    !own.is_empty() && compare_image(image, &own, options.threshold)?.difference <= allowed;
             }
         }
         Ok(result)

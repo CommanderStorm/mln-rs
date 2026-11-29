@@ -34,6 +34,10 @@ pub struct TestResult {
     pub image_size: Option<(u32, u32)>,
     /// The HTML line diff of a query test's features that differ.
     pub query_diff: Option<String>,
+    /// The test passes on its own expected images alone, without the
+    /// manifest's: those are no longer needed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unneeded_expectations: bool,
 }
 
 impl TestResult {
@@ -48,6 +52,7 @@ impl TestResult {
             difference: None,
             image_size: None,
             query_diff: None,
+            unneeded_expectations: false,
         }
     }
 
@@ -74,6 +79,9 @@ impl TestResult {
         {
             write!(line, "\n  {error}").expect("writing to a String");
         }
+        if self.unneeded_expectations {
+            line.push_str("\n  passes on its own expected images, without the manifest's");
+        }
         line
     }
 }
@@ -88,6 +96,9 @@ pub struct Statistics {
     pub ignored: usize,
     /// Ignored tests that passed: their ignores are stale.
     pub ignored_passed: usize,
+    /// Tests that pass without the manifest's expectations of them, which
+    /// are stale.
+    pub unneeded_expectations: usize,
 }
 
 impl Statistics {
@@ -103,6 +114,7 @@ impl Statistics {
                 (None, Status::Errored) => &mut statistics.errored,
             };
             *count += 1;
+            statistics.unneeded_expectations += usize::from(result.unneeded_expectations);
         }
         statistics
     }
@@ -128,6 +140,10 @@ impl Statistics {
                 let percent = 100.0 * count as f64 / total as f64;
                 writeln!(summary, "{count} {what} ({percent:.1}%)").expect("writing to a String");
             }
+        }
+        if self.unneeded_expectations > 0 {
+            writeln!(summary, "{} pass without their expectations", self.unneeded_expectations)
+                .expect("writing to a String");
         }
         summary
     }

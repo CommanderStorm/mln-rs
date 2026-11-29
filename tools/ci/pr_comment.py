@@ -25,6 +25,18 @@ MAX_UNCOVERED_FILES = 25
 MAX_RANGES_PER_FILE = 10
 MAX_CRATE_ROWS = 10
 MAX_BENCH_ROWS = 40
+MAX_EXPECTATION_TESTS = 20
+
+# The render tests' extra expected images, by test id, and why each exists
+# (tools/render-test/README.md).
+EXPECTATIONS_DIR = "tools/render-test/expectations/"
+EXPECTATION_REASONS = EXPECTATIONS_DIR + "reasons.json"
+# The script that pins the style spec's tests, and the tests' path in the
+# style spec's repository.
+STYLE_SPEC_PIN = ".config/mise/tasks/deps/style-spec-tests"
+STYLE_SPEC_REPO = "maplibre/maplibre-style-spec"
+STYLE_SPEC_TESTS = "test/integration/render/tests/"
+RAW_HOST = "raw.githubusercontent.com"
 MAX_COMMENT_CHARS = 60_000
 
 # Top-level source directories used to normalize absolute paths emitted by
@@ -113,6 +125,28 @@ class BenchReport:
 
 
 @dataclasses.dataclass(frozen=True)
+class ExpectationChange:
+    """A test whose extra expected images the pull request adds, changes or removes."""
+
+    test_id: str
+    status: str  # "added" | "changed" | "removed"
+    reason: str | None
+    # Raw image URLs: the style spec's own images of the test, and the extra
+    # images before and after the pull request.
+    spec: list[str]
+    before: list[str]
+    after: list[str]
+
+
+@dataclasses.dataclass(frozen=True)
+class RenderExpectations:
+    changes: list[ExpectationChange]
+    # Test ids whose extra images a render run found unneeded: the test
+    # passes on its own images alone. Each with the runs that found it.
+    unneeded: dict[str, list[str]]
+
+
+@dataclasses.dataclass(frozen=True)
 class ReportData:
     repository: str
     pr_number: int
@@ -123,6 +157,7 @@ class ReportData:
     coverage: PatchCoverage | None = None
     sizes: list[SizeEntry] = dataclasses.field(default_factory=list)
     bench: BenchReport | None = None
+    expectations: RenderExpectations | None = None
 
 
 def escape_md(text: str) -> str:
@@ -137,6 +172,24 @@ def escape_md(text: str) -> str:
         .replace("\r", " ")
         .replace("\n", " ")
     )
+
+
+def literal_md(text: str) -> str:
+    """Untrusted text as literal Markdown: every character that could format,
+    link or mention escaped, and line breaks flattened."""
+    out: list[str] = []
+    for ch in text.replace("\r", " ").replace("\n", " "):
+        if ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        elif ch == "&":
+            out.append("&amp;")
+        elif ch in "\\`*_{}[]()#+-.!|~@:$":
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def sanitize_preview_url(url: str | None) -> str | None:
@@ -155,6 +208,59 @@ def sanitize_preview_url(url: str | None) -> str | None:
     if any(ch in cleaned for ch in " \t\r\n<>()[]"):
         return None
     return cleaned
+
+
+def sanitize_raw_url(url: object) -> str | None:
+    """Allow only HTTPS URLs of raw.githubusercontent.com that need no escaping in HTML."""
+    if not isinstance(url, str):
+        return None
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname != RAW_HOST or parsed.username or parsed.password:
+        return None
+    if any(ch in url for ch in " \t\r\n<>()[]\"'`"):
+        return None
+    return url
+
+
+def expectation_changes(changed_files: list[dict]) -> dict[str, str]:
+    """The test ids whose extra expected images the pull request touches, each
+    "added", "removed" or "changed", from the pull request's changed files."""
+    statuses: dict[str, set[str]] = {}
+    for entry in changed_files:
+        names = [entry.get("filename"), entry.get("previous_filename")]
+        for name in names:
+            if not isinstance(name, str) or not name.startswith(EXPECTATIONS_DIR) or not name.endswith(".png"):
+                continue
+            test_id = name[len(EXPECTATIONS_DIR) :].rsplit("/", 1)[0]
+            status = entry.get("status", "modified")
+            if status == "renamed":
+                status = "added" if name == entry.get("filename") else "removed"
+            statuses.setdefault(test_id, set()).add(status)
+    result: dict[str, str] = {}
+    for test_id, seen in sorted(statuses.items()):
+        if seen == {"added"}:
+            result[test_id] = "added"
+        elif seen == {"removed"}:
+            result[test_id] = "removed"
+        else:
+            result[test_id] = "changed"
+    return result
+
+
+def parse_unneeded_expectations(results: dict[str, object]) -> dict[str, list[str]]:
+    """The test ids that the render runs' results mark as passing without
+    their extra images, each with the runs that did, from each run's name and
+    its results JSON."""
+    unneeded: dict[str, list[str]] = {}
+    for run, payload in sorted(results.items()):
+        if not isinstance(payload, list):
+            continue
+        for result in payload:
+            if isinstance(result, dict) and result.get("unneeded_expectations") is True:
+                test_id = result.get("id")
+                if isinstance(test_id, str) and run not in unneeded.setdefault(test_id, []):
+                    unneeded[test_id].append(run)
+    return unneeded
 
 
 def normalize_source_path(raw: str, repo_name: str = "mln-rs") -> str:
@@ -822,6 +928,56 @@ def _render_bench_row(bench: BenchReport) -> tuple[str, str | None]:
     return summary, "\n".join(lines)
 
 
+def _images_cell(urls: list[str], alt: str) -> str:
+    if not urls:
+        return "—"
+    return "<br>".join(f'<img src="{url}" width="160" alt="{alt}">' for url in urls)
+
+
+def _render_expectations_row(expectations: RenderExpectations) -> tuple[str, str | None]:
+    counts: dict[str, int] = {}
+    for change in expectations.changes:
+        counts[change.status] = counts.get(change.status, 0) + 1
+    parts = [f"{counts[status]} {status}" for status in ("added", "changed", "removed") if counts.get(status)]
+    if expectations.unneeded:
+        parts.append(f"{len(expectations.unneeded)} unneeded")
+    summary = ", ".join(parts)
+
+    lines = ["<details>", "<summary>Render expectations</summary>", ""]
+    if expectations.changes:
+        lines.append(
+            "Extra expected images of render tests, for what mln-rs means to draw where a test's own "
+            "images show something else (`tools/render-test/expectations/`)."
+        )
+        lines.append("")
+    for change in expectations.changes[:MAX_EXPECTATION_TESTS]:
+        reason = literal_md(change.reason) if change.reason else "*no reason given*"
+        lines.append(f"**{literal_md(change.test_id)}** {change.status}: {reason}")
+        lines.append("")
+        lines.append("| Style spec | Before | After |")
+        lines.append("| --- | --- | --- |")
+        lines.append(
+            f"| {_images_cell(change.spec, 'the style spec image')} "
+            f"| {_images_cell(change.before, 'the image before')} "
+            f"| {_images_cell(change.after, 'the image after')} |"
+        )
+        lines.append("")
+    if len(expectations.changes) > MAX_EXPECTATION_TESTS:
+        lines.append(f"*…and {len(expectations.changes) - MAX_EXPECTATION_TESTS} more tests.*")
+        lines.append("")
+    if expectations.unneeded:
+        lines.append(
+            "These tests passed on their own images alone, without their extra images, in the runs listed. "
+            "An extra image that no backend needs can go."
+        )
+        lines.append("")
+        for test_id, runs in sorted(expectations.unneeded.items()):
+            lines.append(f"- {literal_md(test_id)} ({literal_md(', '.join(runs))})")
+        lines.append("")
+    lines.append("</details>")
+    return summary, "\n".join(lines)
+
+
 def render_comment(report: ReportData) -> str | None:
     """Render the full sticky PR summary comment, or None if there is nothing to show."""
     rows: list[tuple[str, str]] = []
@@ -849,6 +1005,12 @@ def render_comment(report: ReportData) -> str | None:
         rows.append(("Benchmarks", bench_cell))
         if bench_details:
             details_blocks.append(bench_details)
+
+    if report.expectations is not None and (report.expectations.changes or report.expectations.unneeded):
+        exp_cell, exp_details = _render_expectations_row(report.expectations)
+        rows.append(("Render expectations", exp_cell))
+        if exp_details:
+            details_blocks.append(exp_details)
 
     if not rows:
         return None
@@ -978,6 +1140,94 @@ def load_bench_report(files: list[pathlib.Path]) -> BenchReport | None:
     return None
 
 
+def _repo_file(repo: str, path: str, ref: str) -> bytes | None:
+    """The file at `path` in `repo` at `ref`, or None when it doesn't exist."""
+    quoted = urllib.parse.quote(path)
+    try:
+        return gh_api_bytes(f"repos/{repo}/contents/{quoted}?ref={ref}", accept="application/vnd.github.raw")
+    except subprocess.CalledProcessError:
+        return None
+
+
+def _expected_image_urls(repo: str, directory: str, ref: str) -> list[str]:
+    """The raw URLs of the `expected*.png` images in `directory` of `repo` at `ref`."""
+    quoted = urllib.parse.quote(directory)
+    try:
+        entries = gh_api_json(f"repos/{repo}/contents/{quoted}?ref={ref}")
+    except subprocess.CalledProcessError:
+        return []
+    if not isinstance(entries, list):
+        return []
+    urls: list[str] = []
+    for entry in entries:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if isinstance(name, str) and name.startswith("expected") and name.endswith(".png"):
+            url = sanitize_raw_url(entry.get("download_url"))
+            if url is not None:
+                urls.append(url)
+    return sorted(urls)
+
+
+def _reasons(repo: str, ref: str) -> dict[str, str]:
+    raw = _repo_file(repo, EXPECTATION_REASONS, ref)
+    try:
+        reasons = json.loads(raw) if raw is not None else {}
+    except ValueError:  # Malformed JSON or text that isn't UTF-8.
+        return {}
+    if not isinstance(reasons, dict):
+        return {}
+    return {key: value for key, value in reasons.items() if isinstance(key, str) and isinstance(value, str)}
+
+
+def _style_spec_commit(repo: str, ref: str) -> str | None:
+    raw = _repo_file(repo, STYLE_SPEC_PIN, ref)
+    if raw is None:
+        return None
+    match = re.search(r"^commit=([0-9a-f]{40})$", raw.decode(errors="replace"), re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def load_render_expectations(
+    repo: str,
+    head_repo: str,
+    base_sha: str | None,
+    head_sha: str,
+    changed_files: list[dict],
+    unneeded: dict[str, list[str]],
+) -> RenderExpectations | None:
+    """The extra expected images that the pull request touches, with the style
+    spec's images of their tests, and the ones a render run found unneeded."""
+    statuses = expectation_changes(changed_files)
+    if not statuses and not unneeded:
+        return None
+    head_reasons = _reasons(head_repo, head_sha)
+    base_reasons = _reasons(repo, base_sha) if base_sha else {}
+    spec_commit = _style_spec_commit(head_repo, head_sha)
+    changes: list[ExpectationChange] = []
+    for test_id in list(statuses)[:MAX_EXPECTATION_TESTS]:
+        directory = EXPECTATIONS_DIR + test_id
+        before = _expected_image_urls(repo, directory, base_sha) if base_sha else []
+        after = _expected_image_urls(head_repo, directory, head_sha)
+        # The test's images before and after, not only the files the pull
+        # request touched, say whether its extra images are new or gone.
+        status = "added" if not before else "removed" if not after else "changed"
+        changes.append(
+            ExpectationChange(
+                test_id=test_id,
+                status=status,
+                reason=head_reasons.get(test_id) or base_reasons.get(test_id),
+                spec=_expected_image_urls(STYLE_SPEC_REPO, STYLE_SPEC_TESTS + test_id, spec_commit)
+                if spec_commit
+                else [],
+                before=before,
+                after=after,
+            )
+        )
+    for test_id in list(statuses)[MAX_EXPECTATION_TESTS:]:
+        changes.append(ExpectationChange(test_id, statuses[test_id], None, [], [], []))
+    return RenderExpectations(changes=changes, unneeded=unneeded)
+
+
 def upsert_comment(repo: str, pr_number: int, body: str) -> None:
     pages = gh_api_json(
         f"repos/{repo}/issues/{pr_number}/comments?per_page=100", paginate=True
@@ -1066,6 +1316,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
     tested_diff: str | None = None
     size_entries: list[SizeEntry] = []
     bench: BenchReport | None = None
+    render_results: dict[str, object] = {}
 
     with tempfile.TemporaryDirectory() as tmp:
         workdir = pathlib.Path(tmp)
@@ -1110,6 +1361,28 @@ def update_pr_comment(repo: str, run_id: str) -> None:
             elif name == "ci-report-bench":
                 files = download_artifact_files(repo, artifact, workdir)
                 bench = load_bench_report(files)
+            elif name.startswith("ci-report-render-"):
+                files = download_artifact_files(repo, artifact, workdir)
+                run_name = name.removeprefix("ci-report-render-")
+                for path in files:
+                    if path.suffix != ".json":
+                        continue
+                    try:
+                        render_results[f"{run_name} {path.parent.name}"] = json.loads(path.read_text())
+                    except (OSError, ValueError):  # Malformed JSON or text that isn't UTF-8.
+                        continue
+
+    changed_files: list[dict] | None = None
+
+    def pr_files() -> list[dict]:
+        nonlocal changed_files
+        if changed_files is None:
+            file_pages = gh_api_json(
+                f"repos/{repo}/pulls/{pr_number}/files?per_page=100", paginate=True
+            )
+            assert isinstance(file_pages, list)
+            changed_files = [entry for page in file_pages for entry in page]
+        return changed_files
 
     coverage: PatchCoverage | None = None
     if lcov_datasets:
@@ -1121,12 +1394,16 @@ def update_pr_comment(repo: str, run_id: str) -> None:
                 parse_unified_diff_added_lines(tested_diff), merged
             )
         else:
-            file_pages = gh_api_json(
-                f"repos/{repo}/pulls/{pr_number}/files?per_page=100", paginate=True
-            )
-            assert isinstance(file_pages, list)
-            changed_files = [entry for page in file_pages for entry in page]
-            coverage = compute_patch_coverage(changed_files, merged)
+            coverage = compute_patch_coverage(pr_files(), merged)
+
+    expectations = load_render_expectations(
+        repo,
+        head_repo.get("full_name") or repo,
+        base_sha,
+        head_sha,
+        pr_files(),
+        parse_unneeded_expectations(render_results),
+    )
 
     report = ReportData(
         repository=repo,
@@ -1138,6 +1415,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
         coverage=coverage,
         sizes=size_entries,
         bench=bench,
+        expectations=expectations,
     )
     body = render_comment(report)
     if body is None:

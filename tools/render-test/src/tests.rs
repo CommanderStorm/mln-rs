@@ -143,7 +143,9 @@ impl Suite {
         write(&self.path("ignores.json"), ignores);
         let manifest = self.path("manifest.json");
         write(&manifest, r#"{"suites": ["suite"], "expectations": "expectations", "ignores": ["ignores.json"]}"#);
-        std::fs::create_dir_all(self.path("expectations")).unwrap();
+        if !self.path("expectations/reasons.json").exists() {
+            write(&self.path("expectations/reasons.json"), "{}");
+        }
         manifest
     }
 
@@ -175,6 +177,7 @@ fn a_manifest_lists_its_suites_tests() {
     write(&suite.path("other/tests/static/c/three/style.json"), "{}");
     write(&suite.path("other/assets/y"), "");
     write(&suite.path("expectations/static/a/one/expected.png"), "");
+    write(&suite.path("expectations/reasons.json"), r#"{"static/a/one": "why"}"#);
     write(&suite.path("ignores.json"), r#"{"query/b/two": "skip - a reason"}"#);
     write(&suite.path("allowed.json"), r#"{"static/a/one": {"allowed": 0.5, "reason": "why"}}"#);
     let manifest = suite.path("manifest.json");
@@ -206,6 +209,13 @@ fn a_manifest_lists_its_suites_tests() {
     write(&suite.path("ignores.json"), r#"{"static/a/gone": "a reason"}"#);
     assert!(load(&manifest).unwrap_err().contains("static/a/gone"));
     write(&suite.path("ignores.json"), "{}");
+    write(&suite.path("expectations/reasons.json"), "{}");
+    assert!(load(&manifest).unwrap_err().contains("static/a/one has expected images"));
+    write(&suite.path("expectations/reasons.json"), r#"{"static/a/one": " "}"#);
+    assert!(load(&manifest).unwrap_err().contains("static/a/one has expected images"));
+    write(&suite.path("expectations/reasons.json"), r#"{"static/a/one": "why", "static/a/gone": "why"}"#);
+    assert!(load(&manifest).unwrap_err().contains("gives a reason for static/a/gone"));
+    write(&suite.path("expectations/reasons.json"), r#"{"static/a/one": "why"}"#);
     write(&suite.path("other/tests/static/a/one/style.json"), "{}");
     assert!(load(&manifest).unwrap_err().contains("static/a/one is a test of two suites"));
     write_manifest(r#", "unknown": 1"#);
@@ -320,6 +330,9 @@ fn tests_pass_fail_and_error() {
     suite.test("static/skipped", RED, "", &[("expected.png", BLUE)]);
     suite.test("static/overridden", RED, "", &[("expected.png", BLUE)]);
     write(&suite.path("expectations/static/overridden/expected.png"), encode_png(&solid(Size::new(2, 2), RED)));
+    suite.test("static/stale-override", RED, "", &[("expected.png", RED)]);
+    write(&suite.path("expectations/static/stale-override/expected.png"), encode_png(&solid(Size::new(2, 2), RED)));
+    write(&suite.path("expectations/reasons.json"), r#"{"static/overridden": "why", "static/stale-override": "why"}"#);
     let result = suite.run(
         r#"{"static/ignored": "a reason", "static/stale-ignore": "a reason", "static/skipped": "skip - a reason"}"#,
     );
@@ -331,8 +344,12 @@ fn tests_pass_fail_and_error() {
     assert_eq!(error(&result, "static/render-fails"), "Rendering failed: mock render failure");
     assert_eq!(error(&result, "static/no-expected"), "The test has no expected image");
     assert_eq!(status(&result, "static/overridden"), Status::Passed);
+    let unneeded = |id: &str| result.results.iter().find(|result| result.id == id).unwrap().unneeded_expectations;
+    assert!(!unneeded("static/overridden"));
+    assert!(unneeded("static/stale-override"));
+    assert_eq!(result.statistics.unneeded_expectations, 1);
     assert!(!result.results.iter().any(|result| result.id == "static/skipped"));
-    assert_eq!((result.statistics.passed, result.statistics.failed, result.statistics.errored), (3, 1, 2),);
+    assert_eq!((result.statistics.passed, result.statistics.failed, result.statistics.errored), (4, 1, 2),);
     assert_eq!((result.statistics.ignored, result.statistics.ignored_passed), (1, 1));
     assert!(!result.passed());
 

@@ -25,7 +25,10 @@ A manifest in `manifests/` names the suites and what a backend expects of them
 (src/manifest.rs): `ignores/` lists the tests expected to fail on it and why,
 `allowed.json` the tests whose pixels may differ more than they say, and
 `expectations/` more images that a test may match, by test id: what mln-rs means
-to draw where a test expects something else.
+to draw where a test expects something else, with why in
+`expectations/reasons.json`. A run reports the tests that pass on their own
+images alone, whose extra images can go, and a pull request's CI summary shows
+the extra images it adds, changes or removes beside the test's own.
 
 A test renders a still image, which shows every transition and fade as ended,
 unless it times its waits or sets a `fadeDuration`. Then it draws frames of a

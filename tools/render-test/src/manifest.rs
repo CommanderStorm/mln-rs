@@ -19,7 +19,9 @@
 //! whose files could stand in for ones that its suite means to be missing.
 //!
 //! `expectations` holds more expected images and results of tests, by test
-//! id: a test passes if it matches any of its own or these. An `allowed` file maps test ids to
+//! id: a test passes if it matches any of its own or these. Its
+//! `reasons.json` maps each test id there to why mln-rs means to draw what
+//! they show rather than what the test's own show. An `allowed` file maps test ids to
 //! `{"allowed": <fraction>, "reason": "..."}`, the fraction of pixels that
 //! may differ in place of the test's own. An ignore file maps test ids to
 //! why they are expected to fail; a test whose reason starts with "skip"
@@ -84,11 +86,17 @@ impl TestCase {
     /// manifest's.
     #[must_use]
     pub fn expected_files(&self, extension: &str) -> Vec<PathBuf> {
-        let mut files = expected_files(&self.dir, extension);
+        let mut files = self.own_expected_files(extension);
         if let Some(expectations) = &self.expectations {
             files.extend(expected_files(expectations, extension));
         }
         files
+    }
+
+    /// The test's own expected images or results, without the manifest's.
+    #[must_use]
+    pub fn own_expected_files(&self, extension: &str) -> Vec<PathBuf> {
+        expected_files(&self.dir, extension)
     }
 }
 
@@ -160,14 +168,25 @@ pub fn load(path: &Path) -> Result<Vec<TestCase>, String> {
     }
     if let Some(expectations) = &manifest.expectations {
         let root = base.join(expectations);
+        let reasons_file = root.join("reasons.json");
+        let mut reasons: BTreeMap<String, String> = read_json(&reasons_file)?;
         let mut dirs = Vec::new();
         find_expectations(&root, &mut dirs).map_err(|e| format!("{}: {e}", root.display()))?;
         for dir in dirs {
             let id = test_id(&root, &dir);
+            if reasons.remove(&id).is_none_or(|reason| reason.trim().is_empty()) {
+                return Err(format!("{id} has expected images in {} but no reason in reasons.json", root.display()));
+            }
             match tests.get_mut(&id) {
                 Some(test) => test.expectations = Some(dir),
                 None => unknown.push(format!("{id} (in {})", root.display())),
             }
+        }
+        if let Some(id) = reasons.keys().next() {
+            return Err(format!(
+                "{} gives a reason for {id}, which has no expected images there",
+                reasons_file.display()
+            ));
         }
     }
     if !unknown.is_empty() {
