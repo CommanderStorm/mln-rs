@@ -275,3 +275,6 @@ pub(crate) fn decoding_overload(
         },
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -810,12 +810,19 @@ impl Bucket for SymbolBucket {
 
 #[cfg(test)]
 mod tests {
+    use geo_types::{Geometry, Point};
+    use mln_engine::bench::TileLayout;
+    use mln_engine::tile::TileData;
+    use mln_style::bitmap::PremultipliedImage;
+    use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+    use mln_style::image::StyleImage;
+    use mln_style::size::Size;
+    use mln_style::{Edit, Style};
 
     use super::*;
 
-    // gtest: SymbolRendering.KeepFadingSymbolsVisible
     #[test]
-    fn keep_fading_symbols_visible() {
+    fn a_range_draws_unless_every_symbol_in_it_is_hidden() {
         let mut buffer = Buffer::default();
         // Without placement results, leave rendering enabled.
         assert!(buffer.has_visible_vertices(0, 1));
@@ -852,5 +859,36 @@ mod tests {
         assert!(buffer.segment_has_visible_vertices(true, None));
         // An unknown segment draws.
         assert!(buffer.segment_has_visible_vertices(false, Some(1)));
+    }
+
+    #[test]
+    fn a_buckets_elevation_is_its_highest_symbols_height_offset() {
+        let style = serde_json::json!({
+            "version": 8,
+            "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+            "layers": [{
+                "id": "symbol", "type": "symbol", "source": "source",
+                "layout": {"icon-image": "marker", "icon-allow-overlap": true, "symbol-height-offset": ["get", "height"]}
+            }],
+        });
+        let registry = crate::registry();
+        let mut style = Style::from_json(registry.style(), &style.to_string()).expect("the style");
+        let marker = PremultipliedImage::new(Size::new(16, 16));
+        let marker = StyleImage::new("marker".to_owned(), marker, 1.0, false, Vec::new(), Vec::new(), None, None, None);
+        style.apply(Edit::AddImage(Arc::new(marker.expect("the marker")))).expect("the marker in the style");
+        let features = [2.0, 0.0, 1.0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, height)| Feature {
+                geometry: Some(Geometry::Point(Point::new(100 * (i as i16 + 1), 100))),
+                properties: Arc::new(PropertyMap::from_iter([("height".to_owned(), Value::Double(height))])),
+                id: Identifier::Null,
+            })
+            .collect();
+        let data = TileData::Features(Arc::new(features));
+        let layout =
+            TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).expect("a layout");
+        let laid_out = layout.run(data).expect("the layout's buckets");
+        assert_eq!(laid_out.bucket::<SymbolBucket>("symbol").unwrap().max_elevation(), 2.0);
     }
 }

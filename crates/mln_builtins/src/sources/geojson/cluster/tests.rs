@@ -1,7 +1,5 @@
-//! Clusters testdata/supercluster/places.json, the places of supercluster's
-//! tests, in Mercator, and points in a world that doesn't wrap. The places'
-//! expectations are GL JS's supercluster's (8.0.1), whose cluster IDs are
-//! these plus the number of points.
+//! Clusters testdata/supercluster/places.json in Mercator, and points in a
+//! world that doesn't wrap.
 
 use std::sync::Arc;
 
@@ -203,20 +201,13 @@ fn rejects_a_feature_that_isnt_a_point() {
 }
 
 #[test]
-fn clamps_the_max_zoom() {
-    let options = Options { max_zoom: u8::MAX, ..DEFAULT };
-    let clusters = mercator(places(), options, None);
-    assert_eq!(clusters.levels.len(), usize::from(MAX_ZOOM) + 2);
-}
-
-#[test]
 fn clusters_no_points() {
     let clusters = mercator(Vec::new(), DEFAULT, None);
     assert_eq!(clusters.tile(0, 0, 0), TileFeatures::new());
 }
 
 #[test]
-fn abbreviates_counts_as_gl_js_does() {
+fn abbreviates_counts_from_a_thousand() {
     assert_eq!(abbreviate(999), Value::Uint(999));
     for (count, text) in [(1000, "1k"), (1249, "1.2k"), (1250, "1.3k"), (9999, "10k"), (12_345, "12k")] {
         assert_eq!(abbreviate(count), Value::String(text.to_owned()));
@@ -226,16 +217,18 @@ fn abbreviates_counts_as_gl_js_does() {
 #[test]
 fn a_cluster_that_takes_nothing_stays_as_it_is() {
     // Two points in one place cluster at the max zoom, and the cluster
-    // stays the same below it.
+    // stays the same below it. A max zoom past the highest counts as it.
     let mut features = places();
     features.truncate(1);
     features.push(features[0].clone());
-    let clusters = mercator(features, DEFAULT, None);
-    let tile = clusters.tile(0, 0, 0);
-    let [cluster] = &tile[..] else { panic!("{tile:?}") };
-    let id = uint(&cluster.properties, "cluster_id") as u32;
-    assert_eq!(clusters.children(id).unwrap().len(), 2);
-    assert_eq!(clusters.expansion_zoom(id), Ok(DEFAULT.max_zoom + 1));
+    for (max_zoom, expansion_zoom) in [(DEFAULT.max_zoom, DEFAULT.max_zoom + 1), (u8::MAX, MAX_ZOOM + 1)] {
+        let clusters = mercator(features.clone(), Options { max_zoom, ..DEFAULT }, None);
+        let tile = clusters.tile(0, 0, 0);
+        let [cluster] = &tile[..] else { panic!("{tile:?}") };
+        let id = uint(&cluster.properties, "cluster_id") as u32;
+        assert_eq!(clusters.children(id).unwrap().len(), 2, "{max_zoom}");
+        assert_eq!(clusters.expansion_zoom(id), Ok(expansion_zoom), "{max_zoom}");
+    }
 
     // A point alone isn't a cluster, whatever the min points.
     let mut features = places();

@@ -212,12 +212,6 @@ impl TileIndex {
         }
     }
 
-    /// The tiles cut so far.
-    #[cfg(test)]
-    fn tile_ids(&self) -> Vec<TileId> {
-        self.tiles.read().keys().copied().collect()
-    }
-
     /// Adds tile `id`, cut from `features`, and cuts the tiles below it: down
     /// to `target` with one, or down to the index's limits without.
     fn add(&self, features: &[Feature], id: TileId, target: Option<TileId>) {

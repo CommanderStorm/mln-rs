@@ -45,3 +45,17 @@ pub(crate) fn evaluate(input: &Expr, params: &EvaluationContext<'_>) -> EvalResu
 pub(crate) fn char_byte_offset(s: &str, char_offset: usize) -> usize {
     s.char_indices().nth(char_offset).map_or(s.len(), |(i, _)| i)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn char_byte_offset_counts_chars_and_ends_at_the_length() {
+        let s = "aöオ𝄆オöa";
+        for (chars, bytes) in [(0, 0), (1, 1), (2, 3), (3, 6), (4, 10), (5, 13), (6, 15), (7, 16), (50_000, 16)] {
+            assert_eq!(char_byte_offset(s, chars), bytes, "{chars}");
+        }
+        assert_eq!(char_byte_offset("", 0), 0);
+    }
+}

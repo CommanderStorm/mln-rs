@@ -194,3 +194,7 @@ pub fn raster_source(id: &str, url: Option<String>, tileset: PartialTileset, til
 pub fn raster_dem_source(id: &str, url: Option<String>, tileset: PartialTileset, tile_size: u16) -> Source {
     tileset_source::<RasterDemKind>(id, url, tileset, tile_size)
 }
+
+#[cfg(test)]
+#[path = "tileset_test.rs"]
+mod tests;

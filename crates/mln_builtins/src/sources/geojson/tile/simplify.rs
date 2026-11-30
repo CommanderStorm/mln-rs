@@ -63,3 +63,7 @@ fn sq_seg_dist(p: Vertex, a: Vertex, b: Vertex) -> f64 {
     let (dx, dy) = (p.x - x, p.y - y);
     dx * dx + dy * dy
 }
+
+#[cfg(test)]
+#[path = "simplify_test.rs"]
+mod tests;

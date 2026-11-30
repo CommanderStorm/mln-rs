@@ -26,6 +26,8 @@ use crate::types::VisibilityType;
 
 mod convert;
 mod list;
+#[cfg(test)]
+mod tests;
 mod type_;
 
 pub use convert::convert_layer;

@@ -201,3 +201,7 @@ pub fn convert_projection(
 
     Some(projection)
 }
+
+#[cfg(test)]
+#[path = "projection_test.rs"]
+mod tests;

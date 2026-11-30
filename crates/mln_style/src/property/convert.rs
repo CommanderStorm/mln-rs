@@ -62,3 +62,7 @@ where
         None
     }
 }
+
+#[cfg(test)]
+#[path = "convert_test.rs"]
+mod tests;

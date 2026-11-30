@@ -597,7 +597,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vertical_punctuation_table_is_sorted() {
+    fn vertical_punctuation_maps_through_a_sorted_table() {
         assert!(VERTICAL_PUNCTUATION.windows(2).all(|w| w[0].0 < w[1].0));
         assert_eq!(verticalize_punctuation('('), Some('\u{FE35}'));
         assert_eq!(verticalize_punctuation('\u{FF63}'), Some('\u{FE42}'));
@@ -605,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn general_category() {
+    fn general_categories_cover_every_plane() {
         assert!(is_digit('7'));
         assert!(is_digit('٣'));
         assert!(!is_digit('A'));

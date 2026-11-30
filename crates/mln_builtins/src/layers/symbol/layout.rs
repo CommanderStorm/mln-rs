@@ -1664,39 +1664,25 @@ impl SymbolLayout {
 mod tests {
     use std::num::NonZeroU16;
 
+    use geometry::Point;
     use mln_engine::text::glyph::{FontFace, FontFaces, GlyphIDType};
     use mln_style::i18n::char_in_supported_script;
 
-    use super::{BASELINE_OFFSET, GlyphTypeTable, SymbolAnchorType, SymbolLayout, evaluate_radial_offset};
+    use super::{GlyphTypeTable, SymbolLayout};
+    use crate::layers::symbol::anchor::Anchor;
 
     #[test]
-    fn variable_offset_distinguishes_cartesian_and_radial_offsets() {
-        for anchor in [
-            SymbolAnchorType::Center,
-            SymbolAnchorType::Top,
-            SymbolAnchorType::Bottom,
-            SymbolAnchorType::Left,
-            SymbolAnchorType::Right,
-            SymbolAnchorType::TopLeft,
-            SymbolAnchorType::TopRight,
-            SymbolAnchorType::BottomLeft,
-            SymbolAnchorType::BottomRight,
+    fn tile_distances_measure_along_the_line_from_the_anchor() {
+        let line = |ys: &[i16]| ys.iter().map(|&y| Point::new(1, y)).collect::<Vec<_>>();
+        for (line, anchor, expected) in [
+            (line(&[1]), Anchor::new(1.0, 1.0, 0.0, Some(0)), vec![0.0]),
+            (line(&[1, 2, 3, 4]), Anchor::new(1.0, 3.0, 0.0, Some(2)), vec![2.0, 1.0, 0.0, 1.0]),
+            (line(&[]), Anchor::new(1.0, 1.0, 0.0, None), vec![]),
+            // An anchor off the line's segments measures nothing.
+            (line(&[1, 2]), Anchor::new(1.0, 1.0, 0.0, Some(5)), vec![0.0, 0.0]),
         ] {
-            for radial_offset in [-12.0, 0.0, 12.0] {
-                assert_eq!(
-                    SymbolLayout::evaluate_variable_offset(anchor, None, radial_offset),
-                    evaluate_radial_offset(anchor, radial_offset),
-                );
-            }
+            assert_eq!(SymbolLayout::tile_distances(&line, &anchor), expected, "{anchor:?}");
         }
-        assert_eq!(
-            SymbolLayout::evaluate_variable_offset(SymbolAnchorType::TopRight, Some([-12.0, -24.0]), 0.0),
-            [-12.0, 24.0 - BASELINE_OFFSET],
-        );
-        assert_eq!(
-            SymbolLayout::evaluate_variable_offset(SymbolAnchorType::TopLeft, Some([12.0, f32::MAX]), 0.0),
-            [12.0, f32::MAX],
-        );
     }
 
     /// The faces' rule, read off them for each character.

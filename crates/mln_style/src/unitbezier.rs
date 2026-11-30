@@ -120,13 +120,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn linear() {
+    fn the_linear_curve_is_the_identity() {
         let b = UnitBezier::new(0.0, 0.0, 1.0, 1.0);
         assert_abs_diff_eq!(b.solve(0.5, 1e-6), 0.5, epsilon = 1e-6);
     }
 
     #[test]
-    fn ease() {
+    fn the_ease_curve_rises_above_the_diagonal() {
         // The style spec's default ease curve.
         let b = UnitBezier::new(0.25, 0.1, 0.25, 1.0);
         assert_abs_diff_eq!(b.solve(0.0, 1e-6), 0.0, epsilon = 1e-6);

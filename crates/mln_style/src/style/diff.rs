@@ -242,3 +242,7 @@ impl StyleDiff {
         StyleDiff { layers, sources, images }
     }
 }
+
+#[cfg(test)]
+#[path = "diff_test.rs"]
+mod tests;

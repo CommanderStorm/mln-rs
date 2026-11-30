@@ -63,42 +63,40 @@ pub fn float_prefix(s: &str) -> &str {
 }
 
 #[cfg(test)]
-#[must_use]
-pub(crate) fn to_hex_u32(value: u32) -> String {
-    format!("{value:08x}")
-}
-
-#[cfg(test)]
-#[must_use]
-pub(crate) fn to_hex_u64(value: u64) -> String {
-    format!("{value:016x}")
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn doubles() {
-        assert_eq!(to_string_double(0.0), "0");
-        assert_eq!(to_string_double(-0.0), "0");
-        assert_eq!(to_string_double(1.5), "1.5");
-        assert_eq!(to_string_double(-2.5), "-2.5");
-        assert_eq!(to_string_double(255.0), "255");
-        assert_eq!(to_string_double(0.1), "0.1");
-        assert_eq!(to_string_double(1e20), "100000000000000000000");
-        assert_eq!(to_string_double(1e21), "1e+21");
-        assert_eq!(to_string_double(0.000_001), "0.000001");
-        assert_eq!(to_string_double(1e-7), "1e-7");
-        assert_eq!(to_string_double(123.456e-10), "1.23456e-8");
-        assert_eq!(to_string_double(-1.5e300), "-1.5e+300");
-        assert_eq!(to_string_double(5e-324), "5e-324");
-        assert_eq!(to_string_double(f64::NAN), "NaN");
-        assert_eq!(to_string_double(f64::NEG_INFINITY), "-Infinity");
+    fn doubles_print_as_javascript_prints_them() {
+        for (value, printed) in [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (1.5, "1.5"),
+            (-10.0, "-10"),
+            (255.0, "255"),
+            (0.1, "0.1"),
+            (32_768.01, "32768.01"),
+            (-32_768.123_456_789, "-32768.123456789"),
+            (std::f64::consts::PI, "3.141592653589793"),
+            (12_340_000_000.0, "12340000000"),
+            (1e20, "100000000000000000000"),
+            (1e21, "1e+21"),
+            (0.000_001, "0.000001"),
+            (5.32e-5, "0.0000532"),
+            (1e-7, "1e-7"),
+            (123.456e-10, "1.23456e-8"),
+            (5.32e-40, "5.32e-40"),
+            (-1.5e300, "-1.5e+300"),
+            (5e-324, "5e-324"),
+            (f64::NAN, "NaN"),
+            (f64::NEG_INFINITY, "-Infinity"),
+        ] {
+            assert_eq!(to_string_double(value), printed, "{value:e}");
+        }
     }
 
     #[test]
-    fn float_prefixes() {
+    fn float_prefix_is_the_longest_number_at_the_start() {
         assert_eq!(float_prefix(" -1.5e+3x"), "-1.5e+3");
         assert_eq!(float_prefix("6.02e-23"), "6.02e-23");
         assert_eq!(float_prefix(".5"), ".5");
@@ -115,11 +113,5 @@ mod tests {
         for none in ["", ".", "-", "+.", "e5", "x1", "in"] {
             assert_eq!(float_prefix(none), "", "{none:?}");
         }
-    }
-
-    #[test]
-    fn hex() {
-        assert_eq!(to_hex_u32(0xab), "000000ab");
-        assert_eq!(to_hex_u64(u64::MAX), "ffffffffffffffff");
     }
 }

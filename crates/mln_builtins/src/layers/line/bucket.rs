@@ -295,3 +295,7 @@ impl Bucket for LineBucket {
         up.binders(&mut self.paint_property_binders);
     }
 }
+
+#[cfg(test)]
+#[path = "bucket_test.rs"]
+mod tests;

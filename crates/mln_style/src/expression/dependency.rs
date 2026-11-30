@@ -165,3 +165,7 @@ fn collect_feature_property_keys(expression: &Expr, keys: &mut Vec<String>) -> b
     });
     groupable
 }
+
+#[cfg(test)]
+#[path = "dependency_test.rs"]
+mod tests;

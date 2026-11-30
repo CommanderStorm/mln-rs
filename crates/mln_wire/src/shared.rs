@@ -377,7 +377,7 @@ mod tests {
     /// The copies forget what died at the origin, and a message that wasn't
     /// sent defines nothing.
     #[test]
-    fn dead_and_unsent_values() {
+    fn the_copies_forget_dead_values_and_an_unsent_message_defines_nothing() {
         let mut origin = Table::<Text>::new(Role::Origin);
         let mut copies = Table::<Text>::new(Role::Copies);
         let value: Arc<str> = Arc::from("value");

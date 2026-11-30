@@ -750,3 +750,34 @@ impl Layer for RenderFillLayer {
         .into()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use mln_engine::draw::{VertexAttribute, VertexBinding};
+    use mln_gfx::AttributeDataType::{Float, Float2, Float4};
+
+    use super::outline_paint_layout;
+    use crate::layers::test_support::with_resources;
+
+    // The pulled outlines' shader finds a vertex's paint values where the
+    // paint attributes read them.
+    #[test]
+    fn the_paint_layout_of_pulled_outlines_is_the_paint_attributes() {
+        with_resources(|res| {
+            assert_eq!(outline_paint_layout(None), 0, "every property a uniform");
+
+            // A vertex's fill color, its opacity, then its outline color.
+            let paint = res.vertices(&[[0f32; 5]]);
+            let attributes = [("color", Float2, 0), ("opacity", Float, 8), ("outline_color", Float2, 12)]
+                .map(|(name, format, offset)| VertexAttribute { name, format, offset });
+            // Five words a vertex: the outline color at 3, the opacity at 2.
+            let binding = VertexBinding::new(&paint, 20, attributes.to_vec());
+            assert_eq!(outline_paint_layout(Some(&binding)), 0x0002_0305);
+
+            // An interpolated outline color alone.
+            let paint = res.vertices(&[[0f32; 4]]);
+            let outline_color = vec![VertexAttribute { name: "outline_color", format: Float4, offset: 0 }];
+            assert_eq!(outline_paint_layout(Some(&VertexBinding::new(&paint, 16, outline_color))), 4);
+        });
+    }
+}

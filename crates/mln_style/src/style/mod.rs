@@ -26,6 +26,8 @@ pub mod diff;
 pub(crate) mod edit;
 pub(crate) mod json;
 pub(crate) mod parse;
+#[cfg(test)]
+mod tests;
 
 /// The camera that a style's root properties set: `center`, `centerAltitude`,
 /// `zoom`, `bearing`, `pitch` and `roll`. A parsed style sets every member,

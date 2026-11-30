@@ -184,3 +184,7 @@ impl<R: AsRef<[Point<i16>]>, F: Fn(&[Point<i16>]) -> bool> Iterator for RingOutl
         (lines, None)
     }
 }
+
+#[cfg(test)]
+#[path = "mesh_test.rs"]
+mod tests;

@@ -564,15 +564,11 @@ mod tests {
 
     use super::*;
 
-    // gtest: HillshadeTweaker.WorldWidthOfTheProjection
-    // GL JS: hillshadeUniformPrepareValues keeps the world width the shader
-    // always used on a mercator map, and takes the world width from the zoom
-    // 0 extent of a registered CRS.
-    // https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/webgl/program/hillshade_program.test.ts#L9-L22
+    // The slopes are scaled by the width of the map's world: the equator's
+    // length on a Mercator map, and the zoom 0 extent of another CRS.
     #[test]
     fn the_slopes_are_prepared_for_the_width_of_the_maps_world() {
-        // Mercator's world is the equator's length, 40,075,016.69 m, whose
-        // log2 GL JS rounds to 25.2562.
+        // Mercator's world is the equator's length, 40,075,016.69 m.
         let mercator = log2_world_width(&WorldMapping::default());
         assert_abs_diff_eq!(mercator, 25.2562, epsilon = 2e-6);
         // The identity's world is 180 units wide, its units taken as meters.

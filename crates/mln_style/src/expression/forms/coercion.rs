@@ -471,7 +471,6 @@ pub(crate) fn rgba(r: f64, g: f64, b: f64, a: f64) -> EvalResult<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expression::functions::Functions;
     use crate::expression::value::Value;
 
     /// Strings `ToNumber` reads, with the values JS gives.
@@ -492,6 +491,7 @@ mod tests {
             ("0o17", 15.0),
             ("0B101", 5.0),
             ("0xFFFFFFFFFFFFFFFF", 2f64.powi(64)),
+            ("\u{feff}1", 1.0),
         ];
         for (s, expected) in cases {
             let n = string_to_number(s);
@@ -499,17 +499,6 @@ mod tests {
         }
         for nan in ["12px", "50 mph", "1e", ".", "+", "-0x10", "0x", "0xg", "0b2", "NaN", "1_000"] {
             assert!(string_to_number(nan).is_nan(), "{nan:?}");
-        }
-    }
-
-    /// The strings `ToNumber` reads that `s.trim().parse::<f64>()` doesn't,
-    /// which `string_to_number` handles itself.
-    #[test]
-    fn strings_to_number_reads_and_str_parse_does_not() {
-        let cases = [("", 0.0), ("0x10", 16.0), ("0o17", 15.0), ("0b101", 5.0), ("\u{feff}1", 1.0)];
-        for (s, expected) in cases {
-            assert_eq!(string_to_number(s), expected, "{s:?}");
-            assert!(s.trim().parse::<f64>().is_err(), "{s:?}");
         }
     }
 
@@ -522,24 +511,8 @@ mod tests {
         }
     }
 
-    /// A projection definition from a value serializes to an expression that
-    /// parses back to it.
     #[test]
-    fn projection_definition_coercion_parses_back() {
-        let parse = |json: &serde_json::Value| {
-            ParsingContext::with_expected(&Functions::with_builtins(), Type::ProjectionDefinition)
-                .parse_expression(&Convertible::from(json), None)
-                .unwrap()
-        };
-        let json = serde_json::json!(["global-state", "projection"]);
-        let expression = parse(&json);
-        let serialized = crate::conversion::value_to_json(&expression.serialize());
-        assert_eq!(serialized, json);
-        assert_eq!(parse(&serialized).serialize(), expression.serialize());
-    }
-
-    #[test]
-    fn values_convert_as_gl_js_to_number() {
+    fn values_convert_as_to_number() {
         let number = |v: Value| to_number(&v).ok();
         assert_eq!(number(Value::Null), Some(0.0));
         assert_eq!(number(Value::Bool(true)), Some(1.0));

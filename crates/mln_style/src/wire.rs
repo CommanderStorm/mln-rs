@@ -76,3 +76,7 @@ pub(crate) mod optional_expression {
         shared::read_option::<SharedExpression>(r)
     }
 }
+
+#[cfg(test)]
+#[path = "wire_test.rs"]
+mod tests;

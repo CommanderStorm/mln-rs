@@ -28,7 +28,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn types() {
+    fn names_each_json_type() {
         for (v, t) in [
             (json!(null), "null"),
             (json!([]), "array"),

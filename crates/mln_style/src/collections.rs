@@ -14,8 +14,6 @@
 use std::borrow::Borrow;
 use std::fmt;
 use std::ops::Index;
-#[cfg(test)]
-use std::ops::{Bound, RangeBounds};
 
 /// The position of `key` in the sorted `keys`, or where it would go.
 fn search<K: Borrow<Q>, Q: Ord + ?Sized>(keys: &[K], key: &Q) -> Result<usize, usize> {
@@ -27,24 +25,6 @@ fn search<K: Borrow<Q>, Q: Ord + ?Sized>(keys: &[K], key: &Q) -> Result<usize, u
         _ => {}
     }
     keys.binary_search_by(|k| k.borrow().cmp(key))
-}
-
-/// The positions in the sorted `keys` that `range` spans.
-#[cfg(test)]
-fn range_bounds<K: Borrow<Q>, Q: Ord + ?Sized, R: RangeBounds<Q>>(keys: &[K], range: &R) -> std::ops::Range<usize> {
-    let start = match range.start_bound() {
-        Bound::Included(q) => keys.partition_point(|k| k.borrow() < q),
-        Bound::Excluded(q) => keys.partition_point(|k| k.borrow() <= q),
-        Bound::Unbounded => 0,
-    };
-    let end = match range.end_bound() {
-        Bound::Included(q) => keys.partition_point(|k| k.borrow() <= q),
-        Bound::Excluded(q) => keys.partition_point(|k| k.borrow() < q),
-        Bound::Unbounded => keys.len(),
-    };
-    // BTreeMap panics on a range that ends before it starts.
-    assert!(start <= end, "range start is greater than range end");
-    start..end
 }
 
 /// An ordered map kept as sorted vectors of keys and of values (module docs).
@@ -123,18 +103,6 @@ impl<K, V> VecMap<K, V> {
 
     pub fn values_mut(&mut self) -> std::slice::IterMut<'_, V> {
         self.values.iter_mut()
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn first_key_value(&self) -> Option<(&K, &V)> {
-        Some((self.keys.first()?, self.values.first()?))
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn last_key_value(&self) -> Option<(&K, &V)> {
-        Some((self.keys.last()?, self.values.last()?))
     }
 
     /// Keeps the entries for which `f` returns true, visiting them in key
@@ -252,25 +220,6 @@ impl<K: Ord, V> VecMap<K, V> {
             Ok(index) => Entry::Occupied(OccupiedEntry { map: self, index }),
             Err(index) => Entry::Vacant(VacantEntry { map: self, index, key }),
         }
-    }
-
-    /// The entries whose keys are in `range`, in key order.
-    #[cfg(test)]
-    pub(crate) fn range<Q: Ord + ?Sized, R: RangeBounds<Q>>(&self, range: R) -> Iter<'_, K, V>
-    where
-        K: Borrow<Q>,
-    {
-        let r = range_bounds(&self.keys, &range);
-        self.keys[r.clone()].iter().zip(self.values[r].iter())
-    }
-
-    /// Moves every entry of `other` into this map, `other`'s value winning
-    /// for a key both have, as `BTreeMap::append` does.
-    #[cfg(test)]
-    pub(crate) fn append(&mut self, other: &mut Self) {
-        let keys = std::mem::take(&mut other.keys);
-        let values = std::mem::take(&mut other.values);
-        self.extend(keys.into_iter().zip(values));
     }
 }
 
@@ -466,12 +415,6 @@ impl<T> VecSet<T> {
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.items.iter()
     }
-
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn first(&self) -> Option<&T> {
-        self.items.first()
-    }
 }
 
 impl<T: Ord> VecSet<T> {
@@ -511,33 +454,6 @@ impl<T: Ord> VecSet<T> {
     {
         let i = search(&self.items, value).ok()?;
         Some(self.items.remove(i))
-    }
-
-    /// The items in `range`, in order.
-    #[cfg(test)]
-    pub(crate) fn range<Q: Ord + ?Sized, R: RangeBounds<Q>>(&self, range: R) -> std::slice::Iter<'_, T>
-    where
-        T: Borrow<Q>,
-    {
-        self.items[range_bounds(&self.items, &range)].iter()
-    }
-
-    /// The items of this set that are not in `other`, in order.
-    #[cfg(test)]
-    pub(crate) fn difference<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a T> + 'a {
-        self.iter().filter(move |item| !other.contains(*item))
-    }
-
-    /// The items in both sets, in order.
-    #[cfg(test)]
-    pub(crate) fn intersection<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a T> + 'a {
-        self.iter().filter(move |item| other.contains(*item))
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn is_disjoint(&self, other: &Self) -> bool {
-        self.intersection(other).next().is_none()
     }
 }
 
@@ -633,23 +549,10 @@ mod tests {
                 assert_eq!(vec_map.get(&k), btree_map.get(&k));
             }
             assert!(vec_map.iter().eq(btree_map.iter()));
-            assert!(vec_map.range(10..40).eq(btree_map.range(10..40)));
-            assert!(vec_map.range(..=20).eq(btree_map.range(..=20)));
-            assert!(
-                vec_map
-                    .range((Bound::Excluded(5), Bound::Unbounded))
-                    .eq(btree_map.range((Bound::Excluded(5), Bound::Unbounded)))
-            );
             vec_map.retain(|k, v| !(k + *v as u32).is_multiple_of(3));
             btree_map.retain(|k, v| !(k + *v as u32).is_multiple_of(3));
-            assert!(vec_map.iter().eq(btree_map.iter()));
-            assert_eq!(vec_map.first_key_value(), btree_map.first_key_value());
-            assert_eq!(vec_map.last_key_value(), btree_map.last_key_value());
-            let mut other: VecMap<u32, usize> = keys(30, seed + 100).into_iter().map(|k| (k, 7)).collect();
-            let mut btree_other: BTreeMap<u32, usize> = keys(30, seed + 100).into_iter().map(|k| (k, 7)).collect();
-            vec_map.append(&mut other);
-            btree_map.append(&mut btree_other);
-            assert!(other.is_empty());
+            vec_map.extend(keys(30, seed + 100).into_iter().map(|k| (k, 7)));
+            btree_map.extend(keys(30, seed + 100).into_iter().map(|k| (k, 7)));
             assert!(vec_map.into_iter().eq(btree_map));
         }
     }
@@ -667,21 +570,8 @@ mod tests {
                 }
                 assert_eq!(vec_set.contains(&k), btree_set.contains(&k));
             }
-            assert!(vec_set.iter().eq(btree_set.iter()));
-            assert!(vec_set.range(10..40).eq(btree_set.range(10..40)));
-            let other: VecSet<u32> = keys(30, seed + 100).into_iter().collect();
-            let btree_other: BTreeSet<u32> = keys(30, seed + 100).into_iter().collect();
-            assert!(vec_set.difference(&other).eq(btree_set.difference(&btree_other)));
-            assert!(vec_set.intersection(&other).eq(btree_set.intersection(&btree_other)));
-            assert_eq!(vec_set.is_disjoint(&other), btree_set.is_disjoint(&btree_other));
+            assert!(vec_set.into_iter().eq(btree_set));
         }
-    }
-
-    #[test]
-    fn index_finds_the_value() {
-        let map: VecMap<String, u32> = [("b".to_owned(), 2), ("a".to_owned(), 1)].into();
-        assert_eq!(map["a"], 1);
-        assert_eq!(map["b"], 2);
     }
 
     #[test]
@@ -690,6 +580,13 @@ mod tests {
         *map.get_or_insert_with("b", || unreachable!()) += 1;
         *map.get_or_insert_with("a", || 10) += 1;
         assert!(map.iter().eq([(&"a".to_owned(), &11), (&"b".to_owned(), &3)]));
+    }
+
+    #[test]
+    fn index_finds_the_value() {
+        let map: VecMap<String, u32> = [("a".to_owned(), 1), ("b".to_owned(), 2)].into();
+        assert_eq!(map["a"], 1);
+        assert_eq!(map["b"], 2);
     }
 
     #[test]
@@ -723,10 +620,10 @@ mod tests {
         let mut map = VecMap::new();
         map.insert(K(1, "first"), 1);
         assert_eq!(map.insert(K(1, "second"), 2), Some(1));
-        assert_eq!(map.first_key_value().map(|(k, v)| (k.1, *v)), Some(("first", 2)));
+        assert_eq!(map.iter().next().map(|(k, v)| (k.1, *v)), Some(("first", 2)));
         let mut set = VecSet::new();
         assert!(set.insert(K(1, "first")));
         assert!(!set.insert(K(1, "second")));
-        assert_eq!(set.first().map(|k| k.1), Some("first"));
+        assert_eq!(set.iter().next().map(|k| k.1), Some("first"));
     }
 }

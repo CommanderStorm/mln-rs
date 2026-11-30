@@ -406,26 +406,25 @@ mod tests {
     use crate::layers::symbol::bucket::{SymbolBucketStyle, SymbolLayoutFlags};
     use crate::layers::symbol::pool::PoolRange;
 
-    fn make_symbol_instance(x: f32, y: f32, key: &str, pools: &mut SymbolInstancePools) -> SymbolInstance {
-        SymbolInstance {
-            anchor: Anchor::new(x, y, 0.0, Some(0)),
-            key: PoolRange::extend(&mut pools.keys, key.bytes()),
-            data_feature_index: 0,
-            height_offset: 0.0,
-            cross_tile_id: None,
-            text: None,
-            icon: None,
-        }
-    }
-
-    /// A bucket of symbols at `(x, y)` with the text `key`.
-    fn make_bucket(symbols: Vec<(f32, f32, &str)>, bucket_instance_id: u32) -> SymbolBucket {
+    /// A bucket, numbered `bucket_instance_id`, of symbols at `(x, y)` with
+    /// the text `key`.
+    fn bucket(symbols: &[(f32, f32, &str)], bucket_instance_id: u32) -> SymbolBucket {
         let mut pools = SymbolInstancePools::default();
-        let instances = symbols.into_iter().map(|(x, y, key)| make_symbol_instance(x, y, key, &mut pools)).collect();
-        let layout = Arc::new(SymbolLayoutProperties::PossiblyEvaluated::default());
+        let instances = symbols
+            .iter()
+            .map(|&(x, y, key)| SymbolInstance {
+                anchor: Anchor::new(x, y, 0.0, Some(0)),
+                key: PoolRange::extend(&mut pools.keys, key.bytes()),
+                data_feature_index: 0,
+                height_offset: 0.0,
+                cross_tile_id: None,
+                text: None,
+                icon: None,
+            })
+            .collect();
         let mut bucket = SymbolBucket::new(
             SymbolBucketStyle {
-                layout,
+                layout: Arc::new(SymbolLayoutProperties::PossiblyEvaluated::default()),
                 paint_properties: &VecMap::new(),
                 text_size: &PropertyValue::Constant(16.0),
                 icon_size: &PropertyValue::Constant(1.0),
@@ -442,8 +441,9 @@ mod tests {
         bucket
     }
 
-    fn cross_tile_id(bucket: &SymbolBucket, i: usize) -> Option<u32> {
-        bucket.state.symbol_instances[i].cross_tile_id().map(NonZeroU32::get)
+    /// The cross-tile ids of `bucket`'s symbols.
+    fn ids_of(bucket: &SymbolBucket) -> Vec<Option<u32>> {
+        bucket.state.symbol_instances.iter().map(|symbol| symbol.cross_tile_id().map(NonZeroU32::get)).collect()
     }
 
     fn camera_at(lat: f64, lon: f64, zoom: f64, globe: bool) -> View {
@@ -456,313 +456,123 @@ mod tests {
         state.view().clone()
     }
 
-    // Only overscaled tiles check the viewport, so any camera does for the
-    // others.
-    fn any_camera() -> View {
-        camera_at(0.0, 0.0, 0.0, false)
+    /// A layer's index and its ids, under a camera.
+    struct Fixture {
+        index: LayerIndex,
+        ids: IdAllocator,
+        camera: View,
     }
 
-    // gtest: CrossTileSymbolLayerIndex.addBucket
+    impl Fixture {
+        /// Only overscaled tiles check the viewport, so any camera does for
+        /// the others.
+        fn new() -> Self {
+            Fixture {
+                index: LayerIndex::default(),
+                ids: IdAllocator::default(),
+                camera: camera_at(0.0, 0.0, 0.0, false),
+            }
+        }
+
+        /// Adds `bucket` for the tile `z/x/y`, whose ids it returns.
+        fn add(&mut self, (z, x, y): (u8, u32, u32), bucket: &mut SymbolBucket) -> Vec<Option<u32>> {
+            self.add_tile(OverscaledTileID::with_zxy(z, 0, z, x, y), bucket);
+            ids_of(bucket)
+        }
+
+        fn add_tile(&mut self, tile: OverscaledTileID, bucket: &mut SymbolBucket) -> bool {
+            let projector = TileProjector::new(&self.camera, &tile.to_unwrapped());
+            self.index.add_bucket(tile, &projector, bucket, &mut self.ids, SymbolHeights::default())
+        }
+
+        fn keep_only(&mut self, buckets: &[u32]) -> bool {
+            self.index.remove_stale_buckets(&buckets.iter().copied().collect())
+        }
+    }
+
     #[test]
-    fn add_bucket() {
-        let any_camera = any_camera();
-        let mut max_bucket_instance_id = 0u32;
-        let mut index = LayerIndex::default();
-        let mut ids = IdAllocator::default();
+    fn symbols_take_the_ids_of_their_matches_in_parent_and_child_tiles() {
+        let mut fixture = Fixture::new();
+        let mut main = bucket(&[(1000.0, 1000.0, "Detroit"), (2000.0, 2000.0, "Toronto")], 1);
+        assert_eq!(fixture.add((6, 8, 8), &mut main), [Some(1), Some(2)]);
 
-        let main_id = OverscaledTileID::with_zxy(6, 0, 6, 8, 8);
-        max_bucket_instance_id += 1;
-        let mut main_bucket =
-            make_bucket(vec![(1000.0, 1000.0, "Detroit"), (2000.0, 2000.0, "Toronto")], max_bucket_instance_id);
-        index.add_bucket(
-            main_id,
-            &TileProjector::new(&any_camera, &main_id.to_unwrapped()),
-            &mut main_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-
-        // Assigned new IDs
-        assert_eq!(cross_tile_id(&main_bucket, 0), Some(1));
-        assert_eq!(cross_tile_id(&main_bucket, 1), Some(2));
-
-        let child_id = OverscaledTileID::with_zxy(7, 0, 7, 16, 16);
-        max_bucket_instance_id += 1;
-        let mut child_bucket = make_bucket(
-            vec![
+        let mut child = bucket(
+            &[
                 (2000.0, 2000.0, "Detroit"),
                 (2000.0, 2000.0, "Windsor"),
                 (3000.0, 3000.0, "Toronto"),
                 (4001.0, 4001.0, "Toronto"),
             ],
-            max_bucket_instance_id,
+            2,
         );
-        index.add_bucket(
-            child_id,
-            &TileProjector::new(&any_camera, &child_id.to_unwrapped()),
-            &mut child_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
+        // Detroit matches, Windsor has another key, the first Toronto stands
+        // elsewhere, and the second stands near enough.
+        assert_eq!(fixture.add((7, 16, 16), &mut child), [Some(1), Some(3), Some(4), Some(2)]);
 
-        // matched parent tile
-        assert_eq!(cross_tile_id(&child_bucket, 0), Some(1));
-        // does not match because of different key
-        assert_eq!(cross_tile_id(&child_bucket, 1), Some(3));
-        // does not match because of different location
-        assert_eq!(cross_tile_id(&child_bucket, 2), Some(4));
-        // matches with a slightly different location
-        assert_eq!(cross_tile_id(&child_bucket, 3), Some(2));
+        let mut parent = bucket(&[(500.0, 500.0, "Detroit")], 3);
+        assert_eq!(fixture.add((5, 4, 4), &mut parent), [Some(1)]);
 
-        let parent_id = OverscaledTileID::with_zxy(5, 0, 5, 4, 4);
-        max_bucket_instance_id += 1;
-        let mut parent_bucket = make_bucket(vec![(500.0, 500.0, "Detroit")], max_bucket_instance_id);
-        index.add_bucket(
-            parent_id,
-            &TileProjector::new(&any_camera, &parent_id.to_unwrapped()),
-            &mut parent_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-
-        // matched child tile
-        assert_eq!(cross_tile_id(&parent_bucket, 0), Some(1));
-
-        let mut current_ids: HashSet<u32> = HashSet::default();
-        current_ids.insert(main_bucket.bucket_instance_id);
-        index.remove_stale_buckets(&current_ids);
-
-        // grandchild
-        let grandchild_id = OverscaledTileID::with_zxy(8, 0, 8, 32, 32);
-        max_bucket_instance_id += 1;
-        let mut grandchild_bucket =
-            make_bucket(vec![(4000.0, 4000.0, "Detroit"), (4000.0, 4000.0, "Windsor")], max_bucket_instance_id);
-        index.add_bucket(
-            grandchild_id,
-            &TileProjector::new(&any_camera, &grandchild_id.to_unwrapped()),
-            &mut grandchild_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-
-        // Matches the symbol in the main bucket.
-        assert_eq!(cross_tile_id(&grandchild_bucket, 0), Some(1));
-        // Does not match the previous value for Windsor because that tile was removed
-        assert_eq!(cross_tile_id(&grandchild_bucket, 1), Some(5));
+        // Once the child is gone, its Windsor matches nothing.
+        fixture.keep_only(&[1]);
+        let mut grandchild = bucket(&[(4000.0, 4000.0, "Detroit"), (4000.0, 4000.0, "Windsor")], 4);
+        assert_eq!(fixture.add((8, 32, 32), &mut grandchild), [Some(1), Some(5)]);
     }
 
-    // gtest: CrossTileSymbolLayerIndex.tileMovedToAnotherWrapKeepsItsSymbols
     #[test]
-    fn tile_moved_to_another_wrap_keeps_its_symbols() {
-        let any_camera = any_camera();
+    fn a_tile_moved_to_another_wrap_keeps_its_symbols() {
         // The globe moves a loaded tile to another wrap instead of loading it
-        // again: its bucket keeps the IDs.
-        let mut index = LayerIndex::default();
-        let mut ids = IdAllocator::default();
+        // again: its bucket keeps the ids.
+        let mut fixture = Fixture::new();
+        let mut bucket = bucket(&[(1000.0, 1000.0, "Detroit"), (2000.0, 2000.0, "Toronto")], 1);
+        let tile = OverscaledTileID::with_zxy(0, 0, 0, 0, 0);
+        assert!(fixture.add_tile(tile, &mut bucket));
+        assert_eq!(ids_of(&bucket), [Some(1), Some(2)]);
 
-        let mut bucket = make_bucket(vec![(1000.0, 1000.0, "Detroit"), (2000.0, 2000.0, "Toronto")], 1);
-
-        let id = OverscaledTileID::with_zxy(0, 0, 0, 0, 0);
-        assert!(index.add_bucket(
-            id,
-            &TileProjector::new(&any_camera, &id.to_unwrapped()),
-            &mut bucket,
-            &mut ids,
-            SymbolHeights::default()
-        ));
-        assert_eq!(cross_tile_id(&bucket, 0), Some(1));
-        assert_eq!(cross_tile_id(&bucket, 1), Some(2));
-
-        let moved = id.unwrap_to(1);
-        assert!(!index.add_bucket(
-            moved,
-            &TileProjector::new(&any_camera, &moved.to_unwrapped()),
-            &mut bucket,
-            &mut ids,
-            SymbolHeights::default()
-        ));
-        assert_eq!(cross_tile_id(&bucket, 0), Some(1));
-        assert_eq!(cross_tile_id(&bucket, 1), Some(2));
-        let current_ids: HashSet<u32> = [1].into_iter().collect();
-        assert!(!index.remove_stale_buckets(&current_ids));
+        assert!(!fixture.add_tile(tile.unwrap_to(1), &mut bucket));
+        assert_eq!(ids_of(&bucket), [Some(1), Some(2)]);
+        assert!(!fixture.keep_only(&[1]));
     }
 
-    // gtest: CrossTileSymbolLayerIndex.resetIDs
     #[test]
-    fn reset_ids() {
-        let any_camera = any_camera();
-        let mut index = LayerIndex::default();
-        let mut ids = IdAllocator::default();
+    fn a_bucket_added_again_takes_the_ids_of_the_tiles_indexed_since() {
+        let mut fixture = Fixture::new();
+        let mut main = bucket(&[(1000.0, 1000.0, "Detroit")], 1);
+        assert_eq!(fixture.add((6, 8, 8), &mut main), [Some(1)]);
+        fixture.keep_only(&[]);
 
-        let main_id = OverscaledTileID::with_zxy(6, 0, 6, 8, 8);
-        let mut main_bucket = make_bucket(vec![(1000.0, 1000.0, "Detroit")], 1);
-
-        let child_id = OverscaledTileID::with_zxy(7, 0, 7, 16, 16);
-        let mut child_bucket = make_bucket(vec![(2000.0, 2000.0, "Detroit")], 2);
-
-        // assigns a new id
-        index.add_bucket(
-            main_id,
-            &TileProjector::new(&any_camera, &main_id.to_unwrapped()),
-            &mut main_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-        assert_eq!(cross_tile_id(&main_bucket, 0), Some(1));
-
-        // removes the tile
-        let current_ids: HashSet<u32> = HashSet::default();
-        index.remove_stale_buckets(&current_ids);
-
-        // assigns a new id
-        index.add_bucket(
-            child_id,
-            &TileProjector::new(&any_camera, &child_id.to_unwrapped()),
-            &mut child_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-        assert_eq!(cross_tile_id(&child_bucket, 0), Some(2));
-
-        // overwrites the old id to match the already-added tile
-        index.add_bucket(
-            main_id,
-            &TileProjector::new(&any_camera, &main_id.to_unwrapped()),
-            &mut main_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-        assert_eq!(cross_tile_id(&main_bucket, 0), Some(2));
+        let mut child = bucket(&[(2000.0, 2000.0, "Detroit")], 2);
+        assert_eq!(fixture.add((7, 16, 16), &mut child), [Some(2)]);
+        assert_eq!(fixture.add((6, 8, 8), &mut main), [Some(2)]);
     }
 
-    // gtest: CrossTileSymbolLayerIndex.noDuplicatesWithinZoomLevel
     #[test]
-    fn no_duplicates_within_zoom_level() {
-        let any_camera = any_camera();
-        let mut index = LayerIndex::default();
-        let mut ids = IdAllocator::default();
-
-        let main_id = OverscaledTileID::with_zxy(6, 0, 6, 8, 8);
-        let mut main_bucket = make_bucket(
-            vec![
-                (1000.0, 1000.0, ""), // A
-                (1000.0, 1000.0, ""), // B
-            ],
-            1,
-        );
-
-        let child_id = OverscaledTileID::with_zxy(7, 0, 7, 16, 16);
-        let mut child_bucket = make_bucket(
-            vec![
-                (2000.0, 2000.0, ""), // A'
-                (2000.0, 2000.0, ""), // B'
-                (2000.0, 2000.0, ""), // C'
-            ],
-            2,
-        );
-
-        // assigns new ids
-        index.add_bucket(
-            main_id,
-            &TileProjector::new(&any_camera, &main_id.to_unwrapped()),
-            &mut main_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-        assert_eq!(cross_tile_id(&main_bucket, 0), Some(1));
-        assert_eq!(cross_tile_id(&main_bucket, 1), Some(2));
-
-        // copies parent ids without duplicate ids in this tile
-        index.add_bucket(
-            child_id,
-            &TileProjector::new(&any_camera, &child_id.to_unwrapped()),
-            &mut child_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-        assert_eq!(cross_tile_id(&child_bucket, 0), Some(1)); // A' copies from A
-        assert_eq!(cross_tile_id(&child_bucket, 1), Some(2)); // B' copies from B
-        assert_eq!(cross_tile_id(&child_bucket, 2), Some(3)); // C' gets new ID
+    fn matching_symbols_take_each_id_once_within_a_tile() {
+        // The same tile's next bucket, or a child's.
+        for second_tile in [(6, 8, 8), (7, 16, 16)] {
+            let mut fixture = Fixture::new();
+            let mut first = bucket(&[(1000.0, 1000.0, ""), (1000.0, 1000.0, "")], 1);
+            assert_eq!(fixture.add((6, 8, 8), &mut first), [Some(1), Some(2)]);
+            let at = if second_tile.0 == 6 { 1000.0 } else { 2000.0 };
+            let mut second = bucket(&[(at, at, ""), (at, at, ""), (at, at, "")], 2);
+            assert_eq!(fixture.add(second_tile, &mut second), [Some(1), Some(2), Some(3)], "{second_tile:?}");
+        }
     }
 
-    // gtest: CrossTileSymbolLayerIndex.bucketReplacement
     #[test]
-    fn bucket_replacement() {
-        let any_camera = any_camera();
-        let mut index = LayerIndex::default();
-        let mut ids = IdAllocator::default();
+    fn symbols_off_the_screen_of_an_overscaled_tile_get_no_id() {
+        // On the globe the anchors go through the sphere, not the tile matrix.
+        for globe in [false, true] {
+            let mut fixture = Fixture::new();
+            let tile = OverscaledTileID::with_zxy(7, 0, 6, 18, 24);
+            let mut bucket = bucket(&[(1000.0, 1000.0, "Washington"), (2000.0, 2000.0, "Richmond")], 1);
+            fixture.camera = camera_at(60.0, 25.0, 7.0, globe);
+            fixture.add_tile(tile, &mut bucket);
+            assert_eq!(ids_of(&bucket), [None, None], "globe {globe}");
 
-        let tile_id = OverscaledTileID::with_zxy(6, 0, 6, 8, 8);
-        let mut first_bucket = make_bucket(
-            vec![
-                (1000.0, 1000.0, ""), // A
-                (1000.0, 1000.0, ""), // B
-            ],
-            1,
-        );
-
-        let mut second_bucket = make_bucket(
-            vec![
-                (1000.0, 1000.0, ""), // A'
-                (1000.0, 1000.0, ""), // B'
-                (1000.0, 1000.0, ""), // C'
-            ],
-            2,
-        );
-
-        // assigns new ids
-        index.add_bucket(
-            tile_id,
-            &TileProjector::new(&any_camera, &tile_id.to_unwrapped()),
-            &mut first_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-        assert_eq!(cross_tile_id(&first_bucket, 0), Some(1));
-        assert_eq!(cross_tile_id(&first_bucket, 1), Some(2));
-
-        // copies parent ids without duplicate ids in this tile
-        index.add_bucket(
-            tile_id,
-            &TileProjector::new(&any_camera, &tile_id.to_unwrapped()),
-            &mut second_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-        assert_eq!(cross_tile_id(&second_bucket, 0), Some(1)); // A' copies from A
-        assert_eq!(cross_tile_id(&second_bucket, 1), Some(2)); // B' copies from B
-        assert_eq!(cross_tile_id(&second_bucket, 2), Some(3)); // C' gets new ID
-    }
-
-    fn expect_offscreen_symbols_skipped(globe: bool) {
-        let mut index = LayerIndex::default();
-        let mut ids = IdAllocator::default();
-
-        let tile_id = OverscaledTileID::with_zxy(7, 0, 6, 18, 24);
-        let mut symbol_bucket = make_bucket(vec![(1000.0, 1000.0, "Washington"), (2000.0, 2000.0, "Richmond")], 1);
-        let away = camera_at(60.0, 25.0, 7.0, globe);
-        index.add_bucket(
-            tile_id,
-            &TileProjector::new(&away, &tile_id.to_unwrapped()),
-            &mut symbol_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-
-        assert_eq!(cross_tile_id(&symbol_bucket, 0), None);
-        assert_eq!(cross_tile_id(&symbol_bucket, 1), None);
-
-        let over = camera_at(39.0, -76.0, 7.0, globe);
-        index.add_bucket(
-            tile_id,
-            &TileProjector::new(&over, &tile_id.to_unwrapped()),
-            &mut symbol_bucket,
-            &mut ids,
-            SymbolHeights::default(),
-        );
-
-        assert_eq!(cross_tile_id(&symbol_bucket, 0), Some(1));
-        assert_eq!(cross_tile_id(&symbol_bucket, 1), Some(2));
+            fixture.camera = camera_at(39.0, -76.0, 7.0, globe);
+            fixture.add_tile(tile, &mut bucket);
+            assert_eq!(ids_of(&bucket), [Some(1), Some(2)], "globe {globe}");
+        }
     }
 
     // An overscaled tile with symbols off the screen registers again each
@@ -772,39 +582,24 @@ mod tests {
     // changes.
     #[test]
     fn registering_again_revises_the_ids_only_when_they_change() {
-        let mut index = LayerIndex::default();
-        let mut ids = IdAllocator::default();
-        let tile_id = OverscaledTileID::with_zxy(7, 0, 6, 18, 24);
-        let mut symbol_bucket = make_bucket(vec![(1000.0, 1000.0, "Pittsburgh"), (8000.0, 8000.0, "Norfolk")], 1);
+        let mut fixture = Fixture::new();
+        let tile = OverscaledTileID::with_zxy(7, 0, 6, 18, 24);
+        let mut bucket = bucket(&[(1000.0, 1000.0, "Pittsburgh"), (8000.0, 8000.0, "Norfolk")], 1);
         let over = camera_at(40.5, -78.0, 7.0, false);
         let away = camera_at(60.0, 25.0, 7.0, false);
         let mut register = |camera: &View| {
-            let projector = TileProjector::new(camera, &tile_id.to_unwrapped());
-            assert!(index.add_bucket(tile_id, &projector, &mut symbol_bucket, &mut ids, SymbolHeights::default()));
-            let ids = (cross_tile_id(&symbol_bucket, 0), cross_tile_id(&symbol_bucket, 1));
-            (ids, symbol_bucket.state.cross_tile_ids_revision)
+            fixture.camera = camera.clone();
+            assert!(fixture.add_tile(tile, &mut bucket));
+            (ids_of(&bucket), bucket.state.cross_tile_ids_revision)
         };
 
         let (ids, revision) = register(&over);
-        assert_eq!(ids.1, None, "a symbol off the screen");
-        assert_eq!(register(&over), (ids, revision), "the same camera");
+        assert_eq!(ids[1], None, "a symbol off the screen");
+        assert_eq!(register(&over), (ids.clone(), revision), "the same camera");
 
-        assert_eq!(register(&away).0, (None, None));
+        assert_eq!(register(&away).0, [None, None]);
         let (back, back_revision) = register(&over);
         assert_ne!(back, ids, "a new id for the symbol the camera left");
         assert_ne!(back_revision, revision);
-    }
-
-    // gtest: CrossTileSymbolLayerIndex.offscreenSymbols
-    #[test]
-    fn offscreen_symbols() {
-        expect_offscreen_symbols_skipped(false);
-    }
-
-    // gtest: CrossTileSymbolLayerIndex.offscreenSymbolsOnTheGlobe
-    // On the globe the anchors go through the sphere, not the tile matrix.
-    #[test]
-    fn offscreen_symbols_on_the_globe() {
-        expect_offscreen_symbols_skipped(true);
     }
 }

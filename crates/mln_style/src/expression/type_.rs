@@ -186,16 +186,3 @@ pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Option<String> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names() {
-        assert_eq!(to_string(&Type::array(Type::Value)), "array");
-        assert_eq!(to_string(&Type::array(Type::Number)), "array<number>");
-        assert_eq!(to_string(&Type::array_n(Type::Value, 2)), "array<value, 2>");
-        assert_eq!(to_string(&Type::Image), "resolvedImage");
-    }
-}

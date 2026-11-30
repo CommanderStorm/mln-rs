@@ -1,8 +1,8 @@
 //! Geographic coordinates: [`LatLng`] and [`LatLngBounds`].
 
 // The constructors from a tile take the tile ID's fields
-// (`LatLng::from_canonical_tile(z, x, y)` etc.), since the unwrapped tile ID
-// is mln_engine's, which depends on this crate.
+// (`LatLng::from_unwrapped_tile(z, x, y, wrap)` etc.), since the unwrapped
+// tile ID is mln_engine's, which depends on this crate.
 
 use crate::constants;
 use crate::error::Error;
@@ -79,13 +79,6 @@ impl LatLng {
     /// For construction from values that are valid by construction.
     pub(crate) const fn new_unchecked(lat: f64, lon: f64) -> Self {
         LatLng { lat, lon }
-    }
-
-    /// The top left corner of the tile `z/x/y`.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn from_canonical_tile(z: u8, x: u32, y: u32) -> Self {
-        LatLng::new_unchecked(lat_(z, i64::from(y)), lon_(z, i64::from(x)))
     }
 
     #[must_use]
@@ -294,53 +287,6 @@ impl LatLngBounds {
         self.contains_latitude(point.latitude()) && self.contains_longitude(point.longitude(), wrap)
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn contains_bounds(&self, area: &LatLngBounds, wrap: WrapMode) -> bool {
-        let contains_area_latitude = area.north() <= self.north() && area.south() >= self.south();
-        if !contains_area_latitude {
-            return false;
-        }
-
-        let contains_unwrapped = area.east() <= self.east() && area.west() >= self.west();
-        if contains_unwrapped {
-            return true;
-        } else if wrap == WrapMode::Wrapped {
-            let wrapped = LatLngBounds::from_corners(self.sw.wrapped(), self.ne.wrapped());
-            let other = LatLngBounds::from_corners(area.sw.wrapped(), area.ne.wrapped());
-            if self.crosses_antimeridian() && !area.crosses_antimeridian() {
-                return (other.east() <= constants::LONGITUDE_MAX && other.west() >= wrapped.west())
-                    || (other.east() <= wrapped.east() && other.west() >= -constants::LONGITUDE_MAX);
-            }
-            return other.east() <= wrapped.east() && other.west() >= wrapped.west();
-        }
-        false
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn intersects(&self, area: LatLngBounds, wrap: WrapMode) -> bool {
-        let latitude_intersects = area.north() > self.south() && area.south() < self.north();
-        if !latitude_intersects {
-            return false;
-        }
-
-        let longitude_intersects = area.east() > self.west() && area.west() < self.east();
-        if longitude_intersects {
-            return true;
-        } else if wrap == WrapMode::Wrapped {
-            let wrapped = LatLngBounds::from_corners(self.sw.wrapped(), self.ne.wrapped());
-            let other = LatLngBounds::from_corners(area.sw.wrapped(), area.ne.wrapped());
-            if self.crosses_antimeridian() {
-                return area.crosses_antimeridian() || other.east() > wrapped.west() || other.west() < wrapped.east();
-            } else if other.crosses_antimeridian() {
-                return other.east() > wrapped.west() || other.west() < wrapped.east();
-            }
-            return other.east() > wrapped.west() && other.west() < wrapped.east();
-        }
-        false
-    }
-
     fn contains_latitude(&self, latitude: f64) -> bool {
         latitude >= self.south() && latitude <= self.north()
     }
@@ -379,10 +325,30 @@ impl PartialEq for LatLngBounds {
 
 #[cfg(test)]
 mod tests {
+    use approx::assert_abs_diff_eq;
+
     use super::*;
+    use crate::constants::{LATITUDE_MAX, LONGITUDE_MAX};
+
+    fn ll(lat: f64, lon: f64) -> LatLng {
+        LatLng::new(lat, lon).unwrap()
+    }
 
     #[test]
-    fn saturating_lat_lng() {
+    fn invalid_coordinates_fail_with_a_message() {
+        for (lat, lon, message) in [
+            (f64::NAN, 0.0, "latitude must not be NaN"),
+            (0.0, f64::NAN, "longitude must not be NaN"),
+            (91.0, 0.0, "latitude must be between -90 and 90"),
+            (0.0, f64::INFINITY, "longitude must not be infinite"),
+        ] {
+            assert_eq!(LatLng::new(lat, lon), Err(Error::invalid_argument(message)), "{lat}, {lon}");
+        }
+        assert_eq!(ll(45.0, 190.0).longitude(), 190.0);
+    }
+
+    #[test]
+    fn saturating_clamps_and_zeroes_what_new_rejects() {
         let lat_lng = LatLng::saturating(f64::NAN, f64::INFINITY, WrapMode::Unwrapped);
         assert_eq!((0.0, f64::MAX), (lat_lng.latitude(), lat_lng.longitude()));
         let lat_lng = LatLng::saturating(-100.0, f64::NAN, WrapMode::Unwrapped);
@@ -391,21 +357,63 @@ mod tests {
     }
 
     #[test]
-    fn latlng_validation() {
-        assert!(LatLng::new(91.0, 0.0).is_err());
-        assert!(LatLng::new(f64::NAN, 0.0).is_err());
-        assert!(LatLng::new(0.0, f64::INFINITY).is_err());
-        assert!(LatLng::new(45.0, 190.0).is_ok());
+    fn wrapping_brings_a_longitude_within_180() {
+        for (lon, wrapped) in
+            [(-180.1, 179.9), (180.9, -179.1), (190.0, -170.0), (-360.5, -0.5), (360.5, 0.5), (360_000.5, 0.5)]
+        {
+            assert_abs_diff_eq!(ll(0.0, lon).wrapped().longitude(), wrapped, epsilon = 1e-9);
+            assert_abs_diff_eq!(
+                LatLng::with_mode(0.0, lon, WrapMode::Wrapped).unwrap().longitude(),
+                wrapped,
+                epsilon = 1e-9
+            );
+        }
     }
 
     #[test]
-    fn latlng_wrapping() {
-        let ll = LatLng::with_mode(0.0, 190.0, WrapMode::Wrapped).unwrap();
-        assert_eq!(ll.longitude(), -170.0);
+    fn a_tiles_corner_and_bounds() {
+        for (z, x, y, wrap, lat, lon) in [
+            (0, 0, 0, 0, LATITUDE_MAX, -LONGITUDE_MAX),
+            (19, 0, 0, 0, LATITUDE_MAX, -LONGITUDE_MAX),
+            (0, 0, 0, 1, LATITUDE_MAX, LONGITUDE_MAX),
+            (0, 0, 0, -1, LATITUDE_MAX, -540.0),
+        ] {
+            let corner = LatLng::from_unwrapped_tile(z, x, y, wrap);
+            assert_abs_diff_eq!(&[corner.latitude(), corner.longitude()][..], &[lat, lon][..], epsilon = 1e-9);
+        }
+        for ((z, x, y), west_south_east_north) in [
+            ((0, 0, 0), [-LONGITUDE_MAX, -LATITUDE_MAX, LONGITUDE_MAX, LATITUDE_MAX]),
+            ((1, 0, 1), [-LONGITUDE_MAX, -LATITUDE_MAX, 0.0, 0.0]),
+            ((1, 1, 1), [0.0, -LATITUDE_MAX, LONGITUDE_MAX, 0.0]),
+            ((1, 0, 0), [-LONGITUDE_MAX, 0.0, 0.0, LATITUDE_MAX]),
+        ] {
+            let bounds = LatLngBounds::from_canonical_tile(z, x, y);
+            let edges = [bounds.west(), bounds.south(), bounds.east(), bounds.north()];
+            assert_abs_diff_eq!(&edges[..], &west_south_east_north[..], epsilon = 1e-9);
+        }
     }
 
     #[test]
-    fn bounds_extend() {
+    fn hull_spans_two_opposite_corners_in_either_order() {
+        let (s, w, n, e) = (1.0, 2.0, 3.0, 4.0);
+        for (a, b) in [(ll(s, w), ll(n, e)), (ll(n, e), ll(s, w)), (ll(s, e), ll(n, w)), (ll(n, w), ll(s, e))] {
+            let bounds = LatLngBounds::hull(a, b);
+            assert_eq!([bounds.south(), bounds.west(), bounds.north(), bounds.east()], [s, w, n, e], "{a:?}, {b:?}");
+            assert_eq!(
+                [bounds.southwest(), bounds.southeast(), bounds.northeast(), bounds.northwest(), bounds.center()],
+                [ll(s, w), ll(s, e), ll(n, e), ll(n, w), ll(2.0, 3.0)]
+            );
+        }
+        let singleton = LatLngBounds::singleton(ll(s, w));
+        assert_eq!([singleton.south(), singleton.west(), singleton.north(), singleton.east()], [s, w, s, w]);
+        let world = LatLngBounds::world();
+        assert_eq!([world.south(), world.west(), world.north(), world.east()], [-90.0, -180.0, 90.0, 180.0]);
+        assert!(LatLngBounds::empty().is_empty());
+        assert!(!world.is_empty());
+    }
+
+    #[test]
+    fn extending_empty_bounds_covers_the_points() {
         let mut b = LatLngBounds::empty();
         assert!(!b.valid());
         b.extend(&LatLng::new(10.0, 20.0).unwrap());
@@ -415,11 +423,37 @@ mod tests {
         assert!(!b.contains(&LatLng::new(11.0, 0.0).unwrap()));
     }
 
+    /// Unwrapped, bounds contain the points between their edges; wrapped,
+    /// also the points a whole number of worlds away from them.
     #[test]
-    fn infinite_bounds_contains_like_world() {
-        // C++ contains() does not look at `bounded`.
+    fn contains_a_point_between_its_edges_or_wrapped_into_them() {
+        let within_100 = LatLngBounds::hull(ll(50.0, -100.0), ll(-50.0, 100.0));
+        let within_160 = LatLngBounds::hull(ll(50.0, -160.0), ll(-50.0, 160.0));
+        let across_antimeridian = LatLngBounds::hull(ll(50.0, -200.0), ll(-50.0, -160.0));
+        for (bounds, point, unwrapped, wrapped) in [
+            (within_100, ll(0.0, -100.0), true, true),
+            (within_100, ll(-50.0, 100.0), true, true),
+            (within_100, ll(0.0, 170.0), false, false),
+            (within_100, ll(0.0, 365.0), false, true),
+            (within_160, ll(0.0, 170.0), false, false),
+            (within_160, ll(0.0, -170.0), false, false),
+            (across_antimeridian, ll(0.0, -170.0), true, true),
+            (across_antimeridian, ll(0.0, 170.0), false, true),
+            (across_antimeridian, ll(0.0, 190.0), false, true),
+            (across_antimeridian, ll(0.0, 541.0), false, true),
+        ] {
+            assert_eq!(bounds.contains(&point), unwrapped, "{bounds:?} {point:?}");
+            assert_eq!(bounds.contains_with_mode(&point, WrapMode::Wrapped), wrapped, "{bounds:?} {point:?} wrapped");
+        }
+    }
+
+    /// Infinite bounds constrain nothing, yet contain only what the world
+    /// does.
+    #[test]
+    fn infinite_bounds_contain_what_the_world_does() {
         let b = LatLngBounds::infinite();
         assert!(!b.contains(&LatLng::new(0.0, 200.0).unwrap()));
+        assert_eq!(b.constrain(&ll(0.0, 200.0)), ll(0.0, 200.0));
         assert_eq!(LatLngBounds::infinite(), LatLngBounds::default());
         assert_ne!(LatLngBounds::infinite(), LatLngBounds::world());
     }

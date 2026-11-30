@@ -439,21 +439,25 @@ mod tests {
         crate::conversion::value_to_json(&token_string_expression(source)).to_string()
     }
 
-    // gtest: StyleConversion.TokenStrings
+    /// A `{token}` reads the feature property of that name; unclosed braces
+    /// stay text.
     #[test]
-    fn token_strings() {
-        assert!(!has_tokens(""));
-        assert!(!has_tokens("{"));
-        assert!(!has_tokens("{token"));
-        assert!(has_tokens("{token}"));
-        assert!(has_tokens("token {token}"));
-        assert!(has_tokens("{token} {token}"));
-
-        assert_eq!(tokens("{token}"), r#"["to-string",["get","token"]]"#);
-        assert_eq!(tokens("token {token}"), r#"["concat","token ",["get","token"]]"#);
-        assert_eq!(tokens("{token} token"), r#"["concat",["get","token"]," token"]"#);
-        assert_eq!(tokens("{token} {token}"), r#"["concat",["get","token"]," ",["get","token"]]"#);
-        assert_eq!(tokens("{token} {token"), r#"["concat",["get","token"]," ","{token"]"#);
-        assert_eq!(tokens("{token {token}"), r#"["concat","{token ",["get","token"]]"#);
+    fn token_strings_become_property_lookups() {
+        for text in ["", "{", "{token"] {
+            assert!(!has_tokens(text), "{text}");
+        }
+        // (text, expression)
+        let cases = [
+            ("{token}", r#"["to-string",["get","token"]]"#),
+            ("token {token}", r#"["concat","token ",["get","token"]]"#),
+            ("{token} token", r#"["concat",["get","token"]," token"]"#),
+            ("{token} {token}", r#"["concat",["get","token"]," ",["get","token"]]"#),
+            ("{token} {token", r#"["concat",["get","token"]," ","{token"]"#),
+            ("{token {token}", r#"["concat","{token ",["get","token"]]"#),
+        ];
+        for (text, expression) in cases {
+            assert!(has_tokens(text), "{text}");
+            assert_eq!(tokens(text), expression, "{text}");
+        }
     }
 }

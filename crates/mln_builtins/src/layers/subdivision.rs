@@ -479,3 +479,7 @@ pub(crate) fn scanline_triangulate_vertex_ring(vertices: &[Point<i16>], ring: &[
 fn vec(p: Point<i16>) -> DVec2 {
     DVec2::new(f64::from(p.x), f64::from(p.y))
 }
+
+#[cfg(test)]
+#[path = "subdivision_test.rs"]
+mod tests;

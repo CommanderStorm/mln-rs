@@ -865,47 +865,72 @@ impl RenderFillExtrusionLayer {
 
 #[cfg(test)]
 mod tests {
-    use geometry::Point;
+    use mln_engine::draw::{DrawRange, MeshDesc, Uniforms, VertexAttribute, VertexBinding};
+    use mln_gfx::AttributeDataType::{Float, Float4};
+    use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 
-    use super::*;
-    use crate::layers::fill_extrusion::bucket::wall_quad_vertices;
+    use super::paint_layout;
+    use crate::layers::fill_extrusion::programs::FILL_EXTRUSION_PULLED;
+    use crate::layers::test_support::with_resources;
 
-    // A wall's quad is the static quad's corners, each with the wall's
-    // vertex, and the next four are the next vertex's. Its paint values are
-    // its instance's, in each corner.
+    // A draw binds the buffer of the vertices it reads as a storage buffer as
+    // a buffer of its own, which its uploads write the vertices' updates to.
     #[test]
-    fn wall_quads_are_the_instances() {
-        let vertices: Vec<FillExtrusionLayoutVertex> = (0..4)
-            .map(|i| FillExtrusionBucket::layout_vertex(Point::new(i as i16, 1), i as u16, i == 3, None))
-            .collect();
-        let quads = wall_quad_vertices(&vertices);
-        assert_eq!(quads.len(), 4 * 4);
-        let corners = crate::layers::fill_extrusion::fill_extrusion_vertices();
-        for (vertex, quad) in vertices.iter().zip(quads.chunks(4)) {
-            for (&corner, wall_vertex) in corners.iter().zip(quad) {
-                assert_eq!(*wall_vertex, FillExtrusionWallVertex { corner, vertex: *vertex });
-            }
-        }
+    fn a_draw_binds_the_vertices_it_reads_as_a_storage_buffer() {
+        const ID: usize = FILL_EXTRUSION_PULLED.buffer_id("wallVertices");
+        with_resources(|res| {
+            let variant = mln_gfx::projection_variant::ProjectionVariant::Mercator;
+            let shader = res.shader_key(&FILL_EXTRUSION_PULLED, Uniforms::default(), variant);
+            let vertices = res.dynamic_vertices(&[[0u32; 2], [1; 2]]);
+            let indexes = res.indexes(&[0, 2, 1, 1, 2, 3]);
+            let mesh = res.mesh(MeshDesc {
+                shader,
+                color_mode: ColorMode::alpha_blended(),
+                cull_face_mode: CullFaceMode::back_ccw(),
+                mode: DrawMode::Triangles(),
+                vertices: Vec::new(),
+                vertex_count: 4,
+                instances: None,
+                indexes,
+                ranges: vec![DrawRange::indexes(0)],
+                textures: Default::default(),
+            });
+            mesh.read_as_storage(res, ID, Some(vertices.clone()));
+            assert!(res.test_storage_buffer(&mesh, ID).is_none(), "bound before the upload");
 
-        // Four vertices of three bytes: the last one's starts no wall.
-        let paint: Vec<u8> = (0..12).collect();
-        let quad_paint = wall_quad_paint(&paint, 3, 3);
-        let expected: Vec<u8> = paint[..9].chunks(3).flat_map(|values| values.repeat(4)).collect();
-        assert_eq!(quad_paint, expected);
-        assert_eq!(wall_quad_paint(&[], 0, 3).len(), 0);
+            res.test_upload_mesh(&mesh);
+            let buffer = res.test_upload_vertices(&vertices);
+            assert!(buffer.is_some() && res.test_storage_buffer(&mesh, ID) == buffer);
+            let uploaded = res.test_rendering_stats().buffer_updates;
+
+            // An update goes to the same buffer.
+            assert!(res.update_vertices(&vertices, &[[2u32; 2], [3; 2]]));
+            res.test_upload_mesh(&mesh);
+            assert_eq!(res.test_rendering_stats().buffer_updates, uploaded + 1);
+            assert_eq!(res.test_storage_buffer(&mesh, ID), buffer);
+
+            mesh.read_as_storage(res, ID, None);
+            res.test_upload_mesh(&mesh);
+            assert!(res.test_storage_buffer(&mesh, ID).is_none());
+        });
     }
 
-    // The ranges draw every wall, each from the start of the quad indexes,
-    // which address no more vertices than 16 bits do.
+    // The pulled walls' shader finds a vertex's paint values where the paint
+    // attributes read them.
     #[test]
-    fn wall_ranges_draw_every_wall() {
-        let most = crate::layers::segments::MAX_SEGMENT_VERTICES / 4;
-        assert_eq!(quads_ranges(0).len(), 0);
-        let lengths: Vec<_> = quads_ranges(most + 2)
-            .iter()
-            .map(|r| (r.base_vertex, r.first_index, r.index_count, r.instance_count))
-            .collect();
-        let most = most as u32;
-        assert_eq!(lengths, [(0, 0, 6 * most, 1), (4 * most as i32, 0, 12, 1)]);
+    fn the_paint_layout_of_pulled_walls_is_the_paint_attributes() {
+        with_resources(|res| {
+            assert_eq!(paint_layout(None), 0, "every property a uniform");
+
+            // A vertex's base, its color's four floats, its height, then its
+            // opacity.
+            let paint = res.vertices(&[[0f32; 7]]);
+            let attributes = [("base", Float, 0), ("color", Float4, 4), ("height", Float, 20), ("opacity", Float, 24)]
+                .map(|(name, format, offset)| VertexAttribute { name, format, offset });
+            // Seven words a vertex, six bits each: the base at 0, the height at
+            // 5, the color at 1, the opacity at 6.
+            let layout = 7 | 5 << 12 | 1 << 18 | 6 << 24;
+            assert_eq!(paint_layout(Some(&VertexBinding::new(&paint, 28, attributes.to_vec()))), layout);
+        });
     }
 }

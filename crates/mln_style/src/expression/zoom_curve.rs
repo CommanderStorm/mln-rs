@@ -96,3 +96,31 @@ pub fn find_zoom_curve_checked(e: &Expr) -> Option<ZoomCurve<'_>> {
         None
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use tracing::Level;
+
+    use super::*;
+    use crate::expression::dsl::*;
+    use crate::expression::value::Value;
+    use crate::tests::util::FixtureLog;
+
+    #[test]
+    fn a_zoom_curve_below_the_top_level_is_logged() {
+        let log = FixtureLog::new();
+        let one = || literal(Value::Number(1.0));
+        let expression = eq(step(zoom(), one(), 5.0, literal(Value::Number(2.0))), one());
+        assert!(find_zoom_curve_checked(&expression).is_none());
+
+        assert_eq!(
+            log.messages().into_iter().map(|m| (m.level, m.target, m.msg)).collect::<Vec<_>>(),
+            [(
+                Level::ERROR,
+                log_target::STYLE.to_owned(),
+                r#"Invalid expression error="zoom" expression may only be used as input to a top-level "step" or "interpolate" expression."#
+                    .to_owned()
+            )]
+        );
+    }
+}

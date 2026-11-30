@@ -256,28 +256,25 @@ mod tests {
         )
     }
 
-    // gtest: GeometryTileData.classifyRings1
+    /// A ring of the first ring's winding starts a polygon; rings of the
+    /// other winding are its holes; rings without area are dropped.
     #[test]
-    fn classify_rings1() {
-        let polygons = classify_rings(&collection(&[&[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)]]));
-
-        // output: 1 polygon
-        assert_eq!(polygons.len(), 1);
-        // output: polygon 1 has 1 exterior
-        assert_eq!(polygons[0].len(), 1);
-    }
-
-    // gtest: GeometryTileData.classifyRings2
-    #[test]
-    fn classify_rings2() {
-        let polygons = classify_rings(&collection(&[
-            &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)],
-            &[(10, 10), (20, 10), (20, 20), (10, 10)],
-        ]));
-
-        // output: 1 polygon
-        assert_eq!(polygons.len(), 1);
-        // output: polygon 1 has 1 exterior, 1 interior
-        assert_eq!(polygons[0].len(), 2);
+    fn classify_rings_groups_holes_under_their_exterior() {
+        type Ring = &'static [(i16, i16)];
+        let exterior: Ring = &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)];
+        let hole: Ring = &[(10, 10), (20, 10), (20, 20), (10, 10)];
+        let flat: Ring = &[(0, 0), (10, 0), (0, 0)];
+        // (rings, the rings of each polygon)
+        let cases: [(&[Ring], &[usize]); 5] = [
+            (&[exterior], &[1]),
+            (&[exterior, hole], &[2]),
+            (&[exterior, hole, exterior, hole, hole], &[2, 3]),
+            (&[exterior, flat, hole], &[2]),
+            (&[hole, exterior], &[2]),
+        ];
+        for (rings, expected) in cases {
+            let polygons = classify_rings(&collection(rings));
+            assert_eq!(polygons.iter().map(|p| p.len()).collect::<Vec<_>>(), expected, "{rings:?}");
+        }
     }
 }

@@ -562,3 +562,7 @@ impl std::fmt::Debug for dyn ErasedLayerStyle {
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+#[path = "type_test.rs"]
+mod tests;

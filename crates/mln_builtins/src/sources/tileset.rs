@@ -945,12 +945,6 @@ impl TilesetTile {
         matches!(self.fetch, Fetch::Network { .. })
     }
 
-    /// What caching rules allow for the data the tile has.
-    #[cfg(test)]
-    pub(crate) fn caching_mut(&mut self) -> &mut Caching {
-        &mut self.caching
-    }
-
     /// Drops the request under way. A response it sent before it stopped
     /// finds the load idle, and `receive` ignores it.
     fn stop(&mut self) {
@@ -967,7 +961,7 @@ mod tests {
         let mut tile = TilesetTile::new(Resource::source("tiles"));
         tile.from_network = true;
         assert!(tile.is_fresh(Timestamp::from_secs(10)), "data that never expires");
-        tile.caching_mut().expires = Some(Timestamp::from_secs(5));
+        tile.caching.expires = Some(Timestamp::from_secs(5));
         assert!(tile.is_fresh(Timestamp::from_secs(4)));
         assert!(!tile.is_fresh(Timestamp::from_secs(5)));
         assert!(!tile.is_requesting_network() && tile.is_idle(), "a new tile asks nothing");

@@ -14,8 +14,6 @@
 //! once that it must be set again.
 
 pub mod cluster;
-#[cfg(test)]
-mod mercator;
 pub mod tile;
 
 use std::sync::{Arc, Weak};

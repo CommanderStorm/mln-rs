@@ -204,3 +204,7 @@ impl GeoJsonSourceType {
 pub fn geojson_source(id: &str, options: Arc<GeoJSONOptions>) -> Source {
     Source::new(id, SourceData::<GeoJsonSourceType>::new(GeoJsonSourceOptions::new(options)))
 }
+
+#[cfg(test)]
+#[path = "geojson_test.rs"]
+mod tests;

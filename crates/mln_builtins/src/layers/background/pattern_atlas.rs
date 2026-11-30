@@ -141,13 +141,6 @@ impl PatternAtlas {
         Some(position)
     }
 
-    #[cfg(test)]
-    pub(crate) fn remove_pattern(&mut self, id: &str) {
-        if let Some(pattern) = self.patterns.remove(id) {
-            clear(&mut self.atlas_image, &mut self.allocator, &pattern);
-        }
-    }
-
     #[must_use]
     pub(crate) fn pixel_size(&self) -> Size {
         let size = self.allocator.size();
@@ -212,6 +205,81 @@ impl PatternAtlas {
     }
 }
 
-// gtests-core: test/renderer/pattern_atlas.test.cpp.
 #[cfg(test)]
-mod gtest_pattern_atlas;
+mod tests {
+    use super::*;
+
+    /// A `width` × `height` image of `id`, each pixel's channels its own
+    /// number from 1.
+    fn image(id: &str, width: u32, height: u32, sdf: bool) -> Arc<StyleImage> {
+        let mut image = PremultipliedImage::new(Size::new(width, height));
+        for (i, pixel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *pixel = [(i + 1) as u8; 4];
+        }
+        let image = StyleImage::new(id.to_owned(), image, 1.0, sdf, Vec::new(), Vec::new(), None, None, None);
+        Arc::new(image.expect("an image"))
+    }
+
+    fn pixel(image: &PremultipliedImage, x: u32, y: u32) -> [u8; 4] {
+        let at = ((y * image.size.width + x) * 4) as usize;
+        image.data[at..at + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn a_pattern_is_packed_with_a_border_wrapped_from_its_opposite_side() {
+        let mut atlas = PatternAtlas::new();
+        let source = image("pattern", 3, 2, false);
+        let position = atlas.add_pattern(&source).expect("packed");
+        assert_eq!(atlas.pattern("pattern"), Some(position.clone()));
+        let ([left, top], [right, bottom]) = (position.tl(), position.br());
+        assert_eq!((right - left, bottom - top), (3, 2));
+        assert_eq!((position.display_size(), position.pixel_ratio), ([3.0, 2.0], 1.0));
+        assert_eq!(atlas.pixel_size(), atlas.atlas_image().size);
+
+        let (left, top) = (i32::from(left), i32::from(top));
+        for y in -1i32..=2 {
+            for x in -1i32..=3 {
+                if (x == -1 || x == 3) && (y == -1 || y == 2) {
+                    continue;
+                }
+                let expected = pixel(&source.image, x.rem_euclid(3) as u32, y.rem_euclid(2) as u32);
+                let packed = pixel(atlas.atlas_image(), (left + x) as u32, (top + y) as u32);
+                assert_eq!(packed, expected, "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pattern_keeps_its_images_sdf_flag() {
+        let mut atlas = PatternAtlas::new();
+        for (id, sdf) in [("sdf", true), ("rgba", false)] {
+            assert_eq!(atlas.add_pattern(&image(id, 8, 8, sdf)).map(|position| position.sdf), Some(sdf));
+        }
+    }
+
+    #[test]
+    fn an_image_is_packed_once_until_the_store_drops_it() {
+        let mut atlas = PatternAtlas::new();
+        assert!(atlas.add_pattern(&image("one", 16, 12, false)).is_some());
+        assert!(atlas.add_pattern(&image("one", 5, 5, false)).is_none(), "already packed");
+        assert_eq!(atlas.pattern("one").map(|position| position.display_size()), Some([16.0, 12.0]));
+
+        atlas.remove_stale(&ImageStore::default());
+        assert_eq!(atlas.pattern("one"), None);
+        assert!(atlas.atlas_image().data.iter().all(|&channel| channel == 0), "the pattern's pixels are cleared");
+        assert!(atlas.add_pattern(&image("one", 5, 5, false)).is_some());
+        assert_eq!(atlas.pattern("one").map(|position| position.display_size()), Some([5.0, 5.0]));
+    }
+
+    #[test]
+    fn the_atlas_grows_to_fit_a_pattern_up_to_its_limit() {
+        let mut atlas = PatternAtlas::new();
+        let wide = atlas.add_pattern(&image("wide", 100, 10, false)).expect("packed");
+        assert!(u32::from(wide.br()[0]) < atlas.pixel_size().width);
+        assert_eq!(atlas.pixel_size(), atlas.atlas_image().size);
+        for width in [40_000, 70_000] {
+            assert_eq!(atlas.add_pattern(&image("huge", width, 1, false)), None, "{width}");
+        }
+        assert_eq!(atlas.pattern("wide"), Some(wide));
+    }
+}

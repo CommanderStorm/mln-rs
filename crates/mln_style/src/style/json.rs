@@ -444,3 +444,7 @@ fn layer_not_found(id: &str) -> Error {
 fn json_text(value: &Value) -> String {
     value_to_json(value).to_string()
 }
+
+#[cfg(test)]
+#[path = "json_test.rs"]
+mod tests;

@@ -165,3 +165,7 @@ fn set_members(
         }
     })
 }
+
+#[cfg(test)]
+#[path = "convert_test.rs"]
+mod tests;

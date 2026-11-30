@@ -33,7 +33,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn basics() {
+    fn area_aspect_ratio_and_emptiness() {
         let s = Size::new(512, 256);
         assert_eq!(s.area(), 131_072);
         assert_eq!(s.aspect_ratio(), 2.0);

@@ -52,7 +52,6 @@ js-sys.workspace = true
 approx.workspace = true
 # The tests' `approx` assertions of vectors.
 glam = { workspace = true, features = ["approx-05"] }
-image_diff.workspace = true
 # The unit tests' layouts of tiles (`mln_engine::bench`), and the GPU and
 # MLT tiles they upload and decode with.
 mln_engine = { workspace = true, features = ["bench"] }

@@ -72,3 +72,55 @@ pub fn convert_light(value: &Convertible<'_>, functions: &Arc<Functions>, error:
 
     Some(light)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::Color;
+    use crate::property::value::StyleValue as _;
+    use crate::tests::util::parse_json;
+    use crate::types::Position;
+
+    fn convert(json: &str) -> Result<Light, String> {
+        let mut error = Error::default();
+        convert_light(&Convertible::from(&parse_json(json)), &Functions::with_builtins(), &mut error)
+            .ok_or(error.message)
+    }
+
+    #[test]
+    fn a_light_reads_its_properties_and_transitions() {
+        let light = convert(
+            r#"{"color": {"stops": [[14, "blue"], [16, "red"]]}, "intensity": 0.3, "position": [3, 90, 90],
+                "intensity-transition": {"duration": 1000}}"#,
+        )
+        .unwrap();
+        let properties = &light.properties;
+        assert!(properties.light_anchor.value.is_undefined());
+        assert_eq!(Some(&0.3), properties.light_intensity.value.as_constant());
+        assert_eq!(Some(std::time::Duration::from_millis(1000)), properties.light_intensity.options.duration);
+        assert_eq!(None, properties.light_intensity.options.delay);
+        assert!(!properties.light_color.value.as_expression().unwrap().is_zoom_constant());
+        assert_eq!(Some(&Position::new([3.0, 90.0, 90.0])), properties.light_position.value.as_constant());
+
+        let mut light = convert("{}").unwrap();
+        let blue = serde_json::json!("blue");
+        assert!(light.set_property("color", &Convertible::from(&blue), &Functions::with_builtins()).is_none());
+        assert_eq!(Some(&Color::blue()), light.properties.light_color.value.as_constant());
+        let error = light.set_property("colour", &Convertible::from(&blue), &Functions::with_builtins());
+        assert_eq!(Some("light doesn't support this property"), error.as_ref().map(|error| error.message.as_str()));
+    }
+
+    #[test]
+    fn an_invalid_light_is_refused_with_a_reason() {
+        for (json, error) in [
+            ("[]", "light must be an object"),
+            (r#"{"intensity": false}"#, "value must be a number"),
+            (r#"{"intensity": {"stops": [[15, "red"], [17, "blue"]]}}"#, "Expected number but found string instead."),
+            (r#"{"color": 5}"#, "value must be a string"),
+            (r#"{"position": [0, 5]}"#, "value must be an array of 3 numbers"),
+            (r#"{"anchor": "something"}"#, "value must be a valid enumeration value"),
+        ] {
+            assert_eq!(Err(error.to_owned()), convert(json).map(|_| ()), "{json}");
+        }
+    }
+}

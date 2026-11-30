@@ -75,4 +75,4 @@ impl fmt::Display for CanonicalTileID {
 
 #[cfg(test)]
 #[path = "tile_id_test.rs"]
-mod tile_id_test;
+mod tests;

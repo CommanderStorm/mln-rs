@@ -1,5 +1,5 @@
-//! Test helpers: the C++ `FixtureLog`, over `tracing` and per thread,
-//! and `convertJSON`.
+//! Helpers for the crate's tests: a log of this thread's records, features,
+//! layers and fixtures.
 
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
@@ -96,8 +96,8 @@ impl FixtureLog {
         FixtureLog { messages, _guard: guard }
     }
 
-    /// `count(message)`: the number of matching messages, which are then
-    /// checked.
+    /// The number of messages at `level` to `target` that read `msg`, which
+    /// are then checked.
     pub(crate) fn count(&self, level: Level, target: &str, msg: &str) -> usize {
         let mut messages = self.messages.lock();
         let mut count = 0;
@@ -144,8 +144,7 @@ pub(crate) fn start() -> crate::time::Instant {
     *START
 }
 
-/// Reads a file of testdata/, the copy of the C++ repository's files that
-/// these tests read, by its path relative to the repository.
+/// Reads the file at `relative` in the package's testdata/.
 pub(crate) fn read_file(relative: &str) -> String {
     let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata").join(relative);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -154,8 +153,6 @@ pub(crate) fn read_file(relative: &str) -> String {
 pub(crate) fn parse_json(json: &str) -> serde_json::Value {
     serde_json::from_str(json).expect("test JSON must parse")
 }
-
-pub(super) use crate::conversion::value_to_json;
 
 pub(crate) struct StubGeometryTileFeature {
     pub(crate) properties: crate::feature::PropertyMap,
@@ -171,18 +168,6 @@ impl StubGeometryTileFeature {
             id: crate::feature::Identifier::Null,
             type_: crate::geometry::FeatureType::Point,
             geometry: crate::feature::GeometryCollection::default(),
-        }
-    }
-
-    pub(crate) fn with_geometry(
-        type_: crate::geometry::FeatureType,
-        geometry: crate::feature::GeometryCollection,
-    ) -> Self {
-        StubGeometryTileFeature {
-            properties: crate::feature::PropertyMap::default(),
-            id: crate::feature::Identifier::Null,
-            type_,
-            geometry,
         }
     }
 

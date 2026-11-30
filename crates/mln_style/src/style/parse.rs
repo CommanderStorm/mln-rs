@@ -609,3 +609,7 @@ fn parse_font_faces(faces: &JsonObject<'_>) -> FontFaces {
 
 /// The range of a font face without a `unicode-range`: every code point.
 const ALL_CODE_POINTS: FontFaceRange = (0, 0x0010_FFFF);
+
+#[cfg(test)]
+#[path = "parse_test.rs"]
+mod tests;

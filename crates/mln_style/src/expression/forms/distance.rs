@@ -1410,4 +1410,83 @@ mod tests {
         let distance = evaluate(&expression, &feature).expect("distance");
         assert!(matches!(distance, Value::Number(d) if d.is_finite() && d >= 0.0), "{distance:?}");
     }
+
+    /// GeoJSON as written, or the fixture of `geometry_data/` it names.
+    fn geojson(source: &str) -> String {
+        if source.ends_with(".geojson") {
+            crate::tests::util::read_file(&format!("test/fixtures/geometry_data/{source}"))
+        } else {
+            source.to_owned()
+        }
+    }
+
+    /// The distance in meters from each kind of geometry to each kind, and 0
+    /// where one overlaps the other, within 1 cm; between the two multipoints,
+    /// whose distance differs by centimeters across platforms, within 10 cm.
+    #[test]
+    fn distances_between_kinds_of_geometry() {
+        let point = r#"{"type": "Point", "coordinates": [24.938492774963375, 60.16980226227959]}"#;
+        let line = "[[24.93621826171875, 60.17131789507754], [24.941453933715817, 60.170229208170014], [24.941110610961914, 60.16850004304534]]";
+        let square = r#"{"type": "Polygon", "coordinates": [[[24.937891960144043, 60.16730451765011], [24.94892120361328, 60.16730451765011], [24.94892120361328, 60.17010112498546], [24.937891960144043, 60.17010112498546], [24.937891960144043, 60.16730451765011]]]}"#;
+        let multi_point = r#"{"type": "MultiPoint", "coordinates": [[24.931159615516663, 60.16733387258923], [24.936089515686035, 60.169033745694826]]}"#;
+        let multi_line = format!(
+            r#"{{"type": "MultiLineString", "coordinates": [{line}, [[24.937773942947388, 60.16940199546824], [24.933900833129883, 60.17007977773949]]]}}"#
+        );
+        let line = format!(r#"{{"type": "LineString", "coordinates": {line}}}"#);
+        let polygon = |ring: &str| format!(r#"{{"type": "Polygon", "coordinates": [{ring}]}}"#);
+        let inside_square = polygon(
+            "[[24.941797256469727, 60.16850004304534], [24.94235515594482, 60.16850004304534], [24.94235515594482, 60.169439353910285], [24.941797256469727, 60.169439353910285], [24.941797256469727, 60.16850004304534]]",
+        );
+        let across_square = polygon(
+            "[[24.943385124206543, 60.166066249059554], [24.94596004486084, 60.166066249059554], [24.94596004486084, 60.1714246271462], [24.943385124206543, 60.1714246271462], [24.943385124206543, 60.166066249059554]]",
+        );
+        let corner_in_square = polygon(
+            "[[24.94797706604004, 60.1694607015724], [24.952354431152344, 60.1694607015724], [24.952354431152344, 60.17082692309542], [24.94797706604004, 60.17082692309542], [24.94797706604004, 60.1694607015724]]",
+        );
+        let near_multi_polygon = polygon(
+            "[[24.94171142578125, 60.16777419352904], [24.948577880859375, 60.16777419352904], [24.948577880859375, 60.170122472217564], [24.94171142578125, 60.170122472217564], [24.94171142578125, 60.16777419352904]]",
+        );
+        let line_in_square = r#"{"type": "LineString", "coordinates": [[24.947097301483154, 60.16921520262075], [24.947311878204346, 60.1680197032483]]}"#;
+        let line_across_square = r#"{"type": "LineString", "coordinates": [[24.93999481201172, 60.17116846959888], [24.940037727355957, 60.16542574699484]]}"#;
+        let point_feature = r#"{"type": "Point", "coordinates": [24.931159615516663, 60.16733387258923]}"#;
+        for (argument, feature, meters, within) in [
+            (point, point_feature, 491.307, 0.01),
+            (point, multi_point, 158.541, 0.01),
+            (point, line.as_str(), 107.211, 0.01),
+            (point, multi_line.as_str(), 59.845, 0.01),
+            ("multi_point_1.geojson", "multi_point_2.geojson", 283.60, 0.1),
+            ("multi_point_1.geojson", "line_string_2.geojson", 258.691, 0.01),
+            ("line_string_2.geojson", "multi_point_1.geojson", 258.691, 0.01),
+            ("line_string_1.geojson", "line_string_2.geojson", 180.408, 0.01),
+            ("multi_point_2.geojson", "multi_line_string_1.geojson", 937.632, 0.01),
+            ("line_string_1.geojson", "multi_line_string_2.geojson", 17.511, 0.01),
+            ("multi_line_string_1.geojson", "multi_line_string_2.geojson", 384.109, 0.01),
+            ("multi_polygon_1.geojson", "multi_point_3.geojson", 27.917, 0.01),
+            ("multi_polygon_1.geojson", "multi_point_2.geojson", 0.0, 0.01),
+            ("multi_polygon_1.geojson", "multi_line_string_1.geojson", 193.450, 0.01),
+            ("multi_polygon_1.geojson", "multi_line_string_2.geojson", 0.0, 0.01),
+            ("multi_polygon_1.geojson", near_multi_polygon.as_str(), 203.876, 0.01),
+            ("multi_polygon_1.geojson", "multi_polygon_2.geojson", 21.446, 0.01),
+            (square, inside_square.as_str(), 0.0, 0.01),
+            (square, across_square.as_str(), 0.0, 0.01),
+            (square, corner_in_square.as_str(), 0.0, 0.01),
+            (square, line_in_square, 0.0, 0.01),
+            (square, line_across_square, 0.0, 0.01),
+        ] {
+            let features =
+                crate::feature::geojson::features(geojson(feature).parse().expect("GeoJSON")).expect("geometry");
+            let geometry = features[0].geometry.as_ref().expect("a geometry");
+            let type_ = match geometry {
+                geo_types::Geometry::Point(_) | geo_types::Geometry::MultiPoint(_) => FeatureType::Point,
+                geo_types::Geometry::LineString(_) | geo_types::Geometry::MultiLineString(_) => FeatureType::LineString,
+                _ => FeatureType::Polygon,
+            };
+            let feature_tile = Feature { type_, geometry: convert_geometry_to_tile(geometry, &CANONICAL) };
+            let expression = format!(r#"["distance", {}]"#, geojson(argument));
+            let Ok(Value::Number(distance)) = evaluate(&expression, &feature_tile) else {
+                panic!("{argument} to {feature}: no distance");
+            };
+            assert!((distance - meters).abs() < within, "{argument} to {feature}: {distance}, not {meters}");
+        }
+    }
 }

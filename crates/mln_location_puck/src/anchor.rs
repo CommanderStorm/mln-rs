@@ -285,10 +285,9 @@ mod tests {
     }
 
     /// A meter spans a pixel's tile units over the map's meters per pixel at
-    /// the position: here GL JS's
-    /// [`LngLat.distanceTo`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/lng_lat.ts#L133-L140)
-    /// across 100 pixels, over 100, where at zoom 2 the identity's 180 degrees
-    /// are 2048 pixels and a pixel spans 16 tile units.
+    /// the position: the great-circle distance across 100 pixels, over 100,
+    /// where at zoom 2 the identity's 180 degrees are 2048 pixels and a pixel
+    /// spans 16 tile units.
     #[test]
     fn in_a_registered_projection_a_meter_spans_what_the_maps_meters_per_pixel_make_it() {
         let state = identity_camera(20.0, 10.0, 2.0);

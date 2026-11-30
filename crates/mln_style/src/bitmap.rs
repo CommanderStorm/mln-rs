@@ -296,107 +296,35 @@ impl<M: AlphaMode> fmt::Debug for Image<M> {
 mod tests {
     use super::*;
 
-    // Ports TEST(Image, Resize) from test/util/image.test.cpp.
-    // gtest: Image.Resize
     #[test]
-    fn resize() {
-        let mut image = AlphaImage::new(Size::new(0, 0));
-
-        image.resize(Size::new(1, 1));
-        assert_eq!(image.size, Size::new(1, 1));
-
-        image.fill(100);
-        image.resize(Size::new(2, 1));
-        assert_eq!(image.size, Size::new(2, 1));
-        assert_eq!(image.data[0], 100);
-        assert_eq!(image.data[1], 0);
-
-        image.resize(Size::new(0, 0));
-        assert_eq!(image.size, Size::new(0, 0));
-    }
-
-    // Ports TEST(Image, Copy) from test/util/image.test.cpp.
-    // gtest: Image.Copy
-    #[test]
-    fn copy() {
-        let src5 = PremultipliedImage::new(Size::new(5, 5));
-        let mut dst5 = PremultipliedImage::new(Size::new(5, 5));
-        let src10 = PremultipliedImage::new(Size::new(10, 10));
-        let mut dst10 = PremultipliedImage::new(Size::new(10, 10));
-        let p = |x, y| Point::new(x, y);
-        let s = Size::new;
-        let out_of_range = |r: Result<(), ImageError>| matches!(r, Err(ImageError::OutsideImage));
-
-        assert!(out_of_range(PremultipliedImage::copy(&src5, &mut dst10, p(0, 0), p(0, 0), s(6, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src5, &mut dst10, p(0, 0), p(0, 0), s(1, 6))));
-        assert!(out_of_range(PremultipliedImage::copy(&src5, &mut dst10, p(1, 1), p(0, 0), s(5, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src5, &mut dst10, p(1, 1), p(0, 0), s(1, 5))));
-
-        assert!(out_of_range(PremultipliedImage::copy(&src10, &mut dst5, p(0, 0), p(0, 0), s(6, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10, &mut dst5, p(0, 0), p(0, 0), s(1, 6))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10, &mut dst5, p(0, 0), p(1, 1), s(5, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10, &mut dst5, p(0, 0), p(1, 1), s(1, 5))));
-
-        let max = u32::MAX;
-
-        let src10b = src10.clone();
-        assert!(out_of_range(PremultipliedImage::copy(&src10b, &mut dst10, p(max, 0), p(0, 0), s(1, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10b, &mut dst10, p(0, max), p(0, 0), s(1, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10b, &mut dst10, p(0, 0), p(max, 0), s(1, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10b, &mut dst10, p(0, 0), p(0, max), s(1, 1))));
-
-        assert!(out_of_range(PremultipliedImage::copy(&src10b, &mut dst10, p(1, 0), p(0, 0), s(max, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10b, &mut dst10, p(0, 1), p(0, 0), s(1, max))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10b, &mut dst10, p(0, 0), p(1, 0), s(max, 1))));
-        assert!(out_of_range(PremultipliedImage::copy(&src10b, &mut dst10, p(0, 0), p(0, 1), s(1, max))));
-    }
-
-    // Ports TEST(Image, Move): a Rust move leaves nothing behind to inspect;
-    // `std::mem::take` is the equivalent of the C++ moved-from state.
-    // gtest: Image.Move
-    #[test]
-    fn move_() {
-        let mut rgba = UnassociatedImage::new(Size::new(1, 1));
-        rgba.data.copy_from_slice(&[255, 254, 253, 128]);
-
-        let moved = std::mem::take(&mut rgba);
-
-        assert_eq!(rgba.size.width, 0);
-        assert_eq!(rgba.data, Vec::<u8>::new());
-        assert_eq!(moved.data[1], 254);
-        assert_eq!(moved.size.width, 1);
-    }
-
-    // Not in the C++ suite: the remaining Image members.
-    #[test]
-    fn construct_clear_equality() {
+    fn new_images_are_zeroed_and_sized_by_their_channels() {
         let image = PremultipliedImage::new(Size::new(2, 3));
         assert_eq!((image.bytes(), image.stride()), (24, 8));
         assert!(image.valid() && image.data.iter().all(|&b| b == 0));
         assert_eq!(AlphaImage::new(Size::new(2, 3)).bytes(), 6);
         assert!(!PremultipliedImage::default().valid());
         assert!(!PremultipliedImage::new(Size::new(0, 3)).valid());
+    }
+
+    #[test]
+    fn from_slice_takes_only_a_buffer_that_fills_the_size() {
         assert_eq!(PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3]), Err(ImageError::WrongLength));
-        assert_eq!(PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3, 4]).unwrap().data, vec![1, 2, 3, 4]);
+        assert_eq!(PremultipliedImage::from_slice(Size::new(1, 1), &[1, 2, 3, 4]).unwrap().data, [1, 2, 3, 4]);
+    }
 
-        let mut image = PremultipliedImage::new(Size::new(3, 3));
-        image.fill(7);
-        PremultipliedImage::clear(&mut image, Point::new(1, 1), Size::new(2, 2)).unwrap();
-        assert_eq!(&image.data[0..16], &[7; 16]);
-        assert_eq!(&image.data[16..24], &[0; 8]);
-        assert_eq!(&image.data[24..28], &[7; 4]);
-        assert_eq!(&image.data[28..36], &[0; 8]);
-        assert!(matches!(
-            PremultipliedImage::clear(&mut image, Point::new(2, 2), Size::new(2, 2)),
-            Err(ImageError::OutsideImage)
-        ));
-        let mut empty = PremultipliedImage::default();
-        assert!(matches!(
-            PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(1, 1)),
-            Err(ImageError::NoPixels)
-        ));
-        PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(0, 1)).unwrap();
+    #[test]
+    fn resize_keeps_the_overlap_and_zeroes_the_rest() {
+        let mut image = AlphaImage::new(Size::new(0, 0));
+        image.resize(Size::new(1, 1));
+        image.fill(100);
+        image.resize(Size::new(2, 1));
+        assert_eq!((image.size, &image.data[..]), (Size::new(2, 1), &[100, 0][..]));
+        image.resize(Size::new(0, 0));
+        assert_eq!((image.size, image.data.len()), (Size::new(0, 0), 0));
+    }
 
+    #[test]
+    fn copy_writes_the_rectangle_at_the_destination_point() {
         let mut src = UnassociatedImage::new(Size::new(4, 4));
         let mut dst = UnassociatedImage::new(Size::new(4, 4));
         src.fill(0xFF);
@@ -408,9 +336,82 @@ mod tests {
                 assert_eq!(px, if inside { &[0xFF; 4] } else { &[0; 4] }, "({x}, {y})");
             }
         }
+    }
 
+    #[test]
+    fn copy_rejects_a_rectangle_outside_either_image() {
+        let small = PremultipliedImage::new(Size::new(5, 5));
+        let large = PremultipliedImage::new(Size::new(10, 10));
+        let max = u32::MAX;
+        // (source, destination, source point, destination point, size)
+        let cases = [
+            (&small, &large, (0, 0), (0, 0), (6, 1)),
+            (&small, &large, (0, 0), (0, 0), (1, 6)),
+            (&small, &large, (1, 1), (0, 0), (5, 1)),
+            (&small, &large, (1, 1), (0, 0), (1, 5)),
+            (&large, &small, (0, 0), (0, 0), (6, 1)),
+            (&large, &small, (0, 0), (0, 0), (1, 6)),
+            (&large, &small, (0, 0), (1, 1), (5, 1)),
+            (&large, &small, (0, 0), (1, 1), (1, 5)),
+            // Points and sizes whose sums overflow.
+            (&large, &large, (max, 0), (0, 0), (1, 1)),
+            (&large, &large, (0, max), (0, 0), (1, 1)),
+            (&large, &large, (0, 0), (max, 0), (1, 1)),
+            (&large, &large, (0, 0), (0, max), (1, 1)),
+            (&large, &large, (1, 0), (0, 0), (max, 1)),
+            (&large, &large, (0, 1), (0, 0), (1, max)),
+            (&large, &large, (0, 0), (1, 0), (max, 1)),
+            (&large, &large, (0, 0), (0, 1), (1, max)),
+        ];
+        for (src, dst, (sx, sy), (dx, dy), (w, h)) in cases {
+            let mut dst = dst.clone();
+            let result =
+                PremultipliedImage::copy(src, &mut dst, Point::new(sx, sy), Point::new(dx, dy), Size::new(w, h));
+            assert_eq!(
+                result,
+                Err(ImageError::OutsideImage),
+                "{:?} {:?} {:?} into {:?}",
+                (sx, sy),
+                (dx, dy),
+                (w, h),
+                dst.size
+            );
+        }
+    }
+
+    #[test]
+    fn clear_zeroes_the_rectangle_inside_the_image() {
+        let mut image = PremultipliedImage::new(Size::new(3, 3));
+        image.fill(7);
+        PremultipliedImage::clear(&mut image, Point::new(1, 1), Size::new(2, 2)).unwrap();
+        assert_eq!(&image.data[0..16], &[7; 16]);
+        assert_eq!(&image.data[16..24], &[0; 8]);
+        assert_eq!(&image.data[24..28], &[7; 4]);
+        assert_eq!(&image.data[28..36], &[0; 8]);
+        assert_eq!(
+            PremultipliedImage::clear(&mut image, Point::new(2, 2), Size::new(2, 2)),
+            Err(ImageError::OutsideImage)
+        );
+
+        let mut empty = PremultipliedImage::default();
+        assert_eq!(PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(1, 1)), Err(ImageError::NoPixels));
+        assert_eq!(PremultipliedImage::clear(&mut empty, Point::new(0, 0), Size::new(0, 1)), Ok(()));
+    }
+
+    #[test]
+    fn equality_ignores_bytes_past_the_pixels() {
         let a = PremultipliedImage::from_vec(Size::new(1, 1), vec![1, 2, 3, 4]);
-        assert_eq!(a, PremultipliedImage::from_vec(Size::new(1, 1), vec![1, 2, 3, 4]));
+        assert_eq!(a, PremultipliedImage::from_vec(Size::new(1, 1), vec![1, 2, 3, 4, 9]));
         assert_ne!(a, PremultipliedImage::from_vec(Size::new(1, 1), vec![1, 2, 3, 5]));
+    }
+
+    #[test]
+    fn only_pixels_that_fill_their_image_cross_the_wire() {
+        let image = PremultipliedImage::from_vec(Size::new(1, 1), vec![1, 2, 3, 4]);
+        let bytes = mln_wire::to_vec(&image).unwrap();
+        assert_eq!(mln_wire::from_slice::<PremultipliedImage>(&bytes).unwrap(), image);
+
+        let short = PremultipliedImage::from_vec(Size::new(2, 1), vec![1, 2, 3, 4]);
+        assert!(mln_wire::from_slice::<PremultipliedImage>(&mln_wire::to_vec(&short).unwrap()).is_err());
     }
 }

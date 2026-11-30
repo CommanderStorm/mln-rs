@@ -206,3 +206,7 @@ fn convert_promote_id(value: &Convertible<'_>) -> Option<String> {
         Err(_) => None,
     }
 }
+
+#[cfg(test)]
+#[path = "geojson_options_test.rs"]
+mod tests;

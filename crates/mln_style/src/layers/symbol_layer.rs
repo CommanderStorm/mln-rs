@@ -185,24 +185,6 @@ impl SymbolLayerPaintPropertyOverrides {
             Self::has_override(formatted, FormattedSection::has_text_color, FormatExpressionSection::has_text_color);
         result
     }
-
-    /// Carries a `FormatSectionOverride` wrapper of `text-color` over from
-    /// `evaluated` to `updated`.
-    #[cfg(test)]
-    // gtests-data: ported for Layer.SymbolLayerOverrides.
-    pub(crate) fn update_overrides(
-        evaluated: &SymbolPaintProperties::PossiblyEvaluated,
-        updated: &mut SymbolPaintProperties::PossiblyEvaluated,
-    ) {
-        let property = evaluated.text_color.clone();
-        if !property.is_constant() {
-            let has_format_section_override =
-                property.expression().is_some_and(|e| e.expression().as_format_section_override().is_some());
-            if has_format_section_override {
-                updated.text_color = property;
-            }
-        }
-    }
 }
 
 /// A `format-section-override` of the color property `property_name`, whose

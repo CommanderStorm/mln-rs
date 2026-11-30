@@ -139,66 +139,16 @@ fn append_round_corner(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ring(points: &[(i16, i16)]) -> GeometryCoordinates {
-        points.iter().map(|&(x, y)| Point::new(x, y)).collect()
-    }
-
-    fn collection(rings: &[&[(i16, i16)]]) -> GeometryCollection {
-        GeometryCollection::from(rings.iter().map(|r| ring(r)).collect::<Vec<_>>())
-    }
-
-    fn points(ring: &GeometryCoordinates) -> Vec<(i16, i16)> {
-        ring.iter().map(|p| (p.x, p.y)).collect()
-    }
+    use crate::layers::test_support::collection;
 
     #[test]
-    fn round_polygon_corners_square() {
-        let polygon = collection(&[&[(0, 0), (100, 0), (100, 100), (0, 100), (0, 0)]]);
-        let rounded = round_polygon_corners(&polygon, 10.0);
-
-        // Each right angle turns in three 30° steps around a center 10 units
-        // in from the corner, and the vertices snap to whole units.
-        assert_eq!(
-            points(&rounded[0]),
-            [
-                (0, 10),
-                (1, 5),
-                (5, 1),
-                (10, 0),
-                (90, 0),
-                (95, 1),
-                (99, 5),
-                (100, 10),
-                (100, 90),
-                (99, 95),
-                (95, 99),
-                (90, 100),
-                (10, 100),
-                (5, 99),
-                (1, 95),
-                (0, 90),
-                (0, 10),
-            ]
-        );
-    }
-
-    #[test]
-    fn round_polygon_corners_clamps_to_a_fifth_of_the_shorter_edge() {
-        let polygon = collection(&[&[(0, 0), (100, 0), (100, 50), (0, 50), (0, 0)]]);
-        let rounded = round_polygon_corners(&polygon, 1000.0);
-
-        // The shorter edges are 50 long: every arc starts and ends 10 away.
-        assert_eq!(points(&rounded[0])[..5], [(0, 10), (1, 5), (5, 1), (10, 0), (90, 0)]);
-    }
-
-    #[test]
-    fn round_polygon_corners_keeps_corners_on_clip_lines_sharp() {
+    fn rounding_keeps_corners_on_clip_lines_sharp() {
         // The edge at x = -64 is where the tile's buffer clipped the feature.
         let polygon = collection(&[&[(-64, 0), (100, 0), (100, 100), (-64, 100), (-64, 0)]]);
-        let rounded = round_polygon_corners(&polygon, 10.0);
+        let rounded: Vec<(i16, i16)> = round_polygon_corners(&polygon, 10.0)[0].iter().map(|p| (p.x, p.y)).collect();
 
-        let rounded = points(&rounded[0]);
+        // Two rounded corners of four points, the two sharp ones, and the
+        // closing vertex.
         assert_eq!(rounded.len(), 2 * 4 + 2 + 1);
         assert_eq!(rounded[0], (-64, 0));
         assert!(rounded.contains(&(-64, 100)));
@@ -206,49 +156,22 @@ mod tests {
     }
 
     #[test]
-    fn round_polygon_corners_drops_vertices_that_snap_together() {
-        // Arcs under half a unit snap back onto their corners.
-        let polygon = collection(&[&[(0, 0), (100, 0), (100, 100), (0, 100), (0, 0)]]);
-        assert_eq!(round_polygon_corners(&polygon, 0.4), polygon);
-    }
-
-    #[test]
-    fn round_polygon_corners_rounds_every_ring() {
-        let polygon = collection(&[
-            &[(0, 0), (100, 0), (100, 100), (0, 100), (0, 0)],
-            &[(25, 25), (25, 75), (75, 75), (75, 25), (25, 25)],
-        ]);
-        let rounded = round_polygon_corners(&polygon, 5.0);
-
-        assert_eq!(rounded.len(), 2);
-        assert_eq!(rounded[0].len(), 17);
-        assert_eq!(rounded[1].len(), 17);
-        assert_eq!(rounded[1].first(), rounded[1].last());
-        assert_eq!(points(&rounded[1])[0], (30, 25));
-    }
-
-    #[test]
-    fn round_polygon_corners_keeps_straight_and_reversing_vertices() {
-        // (50, 0) lies on a straight edge; at (200, 1) the ring turns back.
-        let polygon = collection(&[&[(0, 0), (50, 0), (200, 1), (0, 2), (0, 0)]]);
-        let rounded = points(&round_polygon_corners(&polygon, 10.0)[0]);
-
-        assert!(rounded.contains(&(50, 0)));
-        assert!(rounded.contains(&(200, 1)));
-    }
-
-    #[test]
-    fn is_entirely_outside_needs_every_vertex_past_one_edge() {
-        assert!(is_entirely_outside(&ring(&[(8200, 0), (9000, 100), (8193, 9000)])));
-        assert!(is_entirely_outside(&ring(&[(0, -5), (100, -1), (50, -2000)])));
-        // Each vertex is outside, but past different edges.
-        assert!(!is_entirely_outside(&ring(&[(-10, 100), (100, -10), (-10, -10)])));
-        assert!(!is_entirely_outside(&ring(&[(8192, 0), (9000, 100), (9000, 9000)])));
-    }
-
-    #[test]
-    fn round_polygon_corners_keeps_degenerate_rings() {
+    fn rounding_keeps_degenerate_rings() {
         let polygon = collection(&[&[], &[(1, 1)], &[(1, 1), (1, 1)], &[(0, 0), (9, 0), (0, 0)]]);
         assert_eq!(round_polygon_corners(&polygon, 10.0), polygon);
+    }
+
+    #[test]
+    fn a_ring_is_entirely_outside_only_past_one_edge() {
+        for (ring, outside) in [
+            (&[(8200, 0), (9000, 100), (8193, 9000)][..], true),
+            (&[(0, -5), (100, -1), (50, -2000)], true),
+            // Each vertex is outside, but past different edges.
+            (&[(-10, 100), (100, -10), (-10, -10)], false),
+            (&[(8192, 0), (9000, 100), (9000, 9000)], false),
+        ] {
+            let ring: Vec<Point<i16>> = ring.iter().map(|&(x, y)| Point::new(x, y)).collect();
+            assert_eq!(is_entirely_outside(&ring), outside, "{ring:?}");
+        }
     }
 }

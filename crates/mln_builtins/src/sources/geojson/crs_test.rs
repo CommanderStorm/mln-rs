@@ -1,7 +1,6 @@
-//! GeoJSON sources on maps drawn in a registered projection, with the cases
-//! of GL JS's
-//! "[loadData in a registered projection](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/source/geojson_worker_source.test.ts#L720-L826)"
-//! (`geojson_worker_source.test.ts`).
+//! GeoJSON sources on maps drawn in a registered projection: their data is
+//! tiled and clustered where the projection puts it, and handed back in
+//! lng/lat.
 
 use std::sync::Arc;
 
@@ -16,7 +15,7 @@ use mln_style::source::SourceData;
 use mln_style::sources::geojson::{GeoJSONOptions, GeoJsonSourceType};
 use mln_style::tile_id::CanonicalTileID;
 
-use super::{GeoJSONData, GeoJsonSource, create_geojson_data, create_geojson_data_in};
+use super::{GeoJSONData, GeoJsonSource, create_geojson_data_in};
 use crate::registry;
 
 const POINT_AT_45: &str = r#"{"type": "Point", "coordinates": [45, 45]}"#;
@@ -52,17 +51,6 @@ fn root_points(data: &Arc<dyn GeoJSONData>) -> Vec<Point<i16>> {
         .collect()
 }
 
-// gtest: Source.GeoJSONDataTilesTheDataWhereTheIdentityProjectionPutsIt
-#[test]
-fn geojson_data_tiles_the_data_where_the_identity_projection_puts_it() {
-    let data = build(POINT_AT_45, GeoJSONOptions::default(), &identity());
-    assert_eq!(vec![IDENTITY_45], root_points(&data));
-    assert_eq!(&identity(), data.world());
-    let data = create_geojson_data(geojson(POINT_AT_45), &GeoJSONOptions::default_options()).unwrap();
-    assert_eq!(vec![MERCATOR_45], root_points(&data));
-    assert_eq!(&WorldMapping::default(), data.world());
-}
-
 /// A projection that scales lng/lat by ten, over a square 2000 units wide.
 struct TimesTen;
 
@@ -80,24 +68,27 @@ impl CrsConverter for TimesTen {
     }
 }
 
-// GL JS: "tiles the data where the projection handler puts it".
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/source/geojson_worker_source.test.ts#L747-L753
 #[test]
-fn geojson_data_tiles_the_data_where_a_registered_projection_puts_it() {
-    let crs = Crs {
+fn geojson_data_is_tiled_where_its_projection_puts_it() {
+    let times_ten = Crs {
         name: "test:times-ten".to_owned(),
         converter: Box::new(TimesTen),
         tile_matrix_set: TileMatrixSet { origin: [-1000.0, 1000.0], extent_at_zoom0: 2000.0 },
     };
-    let data = build(POINT_AT_45, GeoJSONOptions::default(), &WorldMapping::new(Arc::new(crs)));
-    // 450, 450 is 0.725 across the square and 0.275 down it.
-    assert_eq!(vec![Point::new(5939, 2253)], root_points(&data));
+    for (name, world, at_45) in [
+        ("identity", identity(), IDENTITY_45),
+        ("mercator", WorldMapping::default(), MERCATOR_45),
+        // 450, 450 is 0.725 across the square and 0.275 down it.
+        ("times ten", WorldMapping::new(Arc::new(times_ten)), Point::new(5939, 2253)),
+    ] {
+        let data = build(POINT_AT_45, GeoJSONOptions::default(), &world);
+        assert_eq!(vec![at_45], root_points(&data), "{name}");
+        assert_eq!(&world, data.world(), "{name}");
+    }
 }
 
-// gtest: Source.GeoJSONDataLeavesOutPointsOutsideTheWorldSquareOfARegisteredProjection
-// GL JS: "leaves out points outside the grid square instead of wrapping them
-// around or clamping them onto its top edge".
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/source/geojson_worker_source.test.ts#L788-L796
+// Points outside the world square aren't wrapped around or clamped onto its
+// edges.
 #[test]
 fn geojson_data_leaves_out_points_outside_the_world_square_of_a_registered_projection() {
     let data = build(
@@ -138,23 +129,15 @@ fn assert_at_45(features: &[Feature<f64>]) {
     }
 }
 
-// gtest: Source.GeoJSONDataReturnsClusterLeavesInLatLngInARegisteredProjection
-// GL JS: "returns cluster leaves in lng/lat".
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/source/geojson_worker_source.test.ts#L816-L825
 #[test]
-fn geojson_data_returns_cluster_leaves_in_lng_lat_in_a_registered_projection() {
-    let (data, id) = cluster_at_45();
-    let leaves = data.leaves(id, 10, 0).expect("leaves");
-    assert_eq!(2, leaves.len());
-    assert_at_45(&leaves);
-}
-
-#[test]
-fn geojson_data_returns_cluster_children_in_lng_lat_in_a_registered_projection() {
+fn geojson_data_returns_a_clusters_children_and_leaves_in_lng_lat_in_a_registered_projection() {
     let (data, id) = cluster_at_45();
     let children = data.children(id).expect("children");
     assert_eq!(2, children.len());
     assert_at_45(&children);
+    let leaves = data.leaves(id, 10, 0).expect("leaves");
+    assert_eq!(2, leaves.len());
+    assert_at_45(&leaves);
 }
 
 // Clustered data that isn't all points fails in a registered projection as
@@ -195,9 +178,7 @@ fn describe(style: &Style, id: &str, fetched: Option<&str>) -> Arc<dyn GeoJSONDa
     receiver.recv().expect("an answer").expect("described").expect("data")
 }
 
-// gtest: Source.GeoJSONSourceTilesInlineDataInTheStylesProjection
-// gtest: Source.GeoJSONSourceTilesDataFromAURLInTheStylesProjection
-// gtest: Source.GeoJSONSourceTilesDataInLatLngInABuiltInProjection
+// Inline and fetched data alike.
 #[test]
 fn a_sources_geojson_is_tiled_in_its_styles_projection() {
     for (projection, at_45) in [(r#""identity""#, IDENTITY_45), (r#""mercator""#, MERCATOR_45)] {

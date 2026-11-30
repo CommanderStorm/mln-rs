@@ -160,3 +160,23 @@ pub(crate) fn convert_color_ramp_property_value(
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::Value;
+
+    /// A ramp reads the global state it's evaluated with, and without the
+    /// state its expression needs it's the default color.
+    #[test]
+    fn evaluates_with_global_state() {
+        let json = serde_json::json!(["to-color", ["global-state", "hotColor"]]);
+        let mut ctx = ParsingContext::with_expected(&Functions::with_builtins(), Type::Color);
+        let ramp =
+            ColorRampPropertyValue::new(Some(Arc::new(ctx.parse_expression(&Convertible::from(&json), None).unwrap())));
+        assert!(ramp.dependencies().intersects(Dependency::GLOBAL_STATE));
+        let state = GlobalStateMap::from([("hotColor".to_owned(), Value::String("red".to_owned()))]);
+        assert_eq!(ramp.evaluate_ramp(0.5, Some(&state)), Color::red());
+        assert_eq!(ramp.evaluate_ramp(0.5, None), Color::default());
+    }
+}

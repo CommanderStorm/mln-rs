@@ -121,9 +121,29 @@ impl<'a> IntoIterator for &'a VariableAnchorOffsetCollection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversion::{Converter, Convertible, Error};
+    use crate::expression::{EvaluationContext, Functions};
+    use crate::property::convert::convert_property_value;
+    use crate::property::value::PropertyValue;
+
+    fn json(text: &str) -> serde_json::Value {
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
+    fn parse(text: &str) -> Result<VariableAnchorOffsetCollection, String> {
+        let mut error = Error::default();
+        <VariableAnchorOffsetCollection as Converter>::convert(&Convertible::from(&json(text)), &mut error)
+            .ok_or(error.message)
+    }
+
+    fn collection(pairs: &[(SymbolAnchorType, [f32; 2])]) -> VariableAnchorOffsetCollection {
+        VariableAnchorOffsetCollection::new(
+            pairs.iter().map(|&(anchor, offset)| AnchorOffsetPair::new(anchor, offset)).collect(),
+        )
+    }
 
     #[test]
-    fn get_offset_by_anchor() {
+    fn an_anchor_without_an_offset_has_none() {
         let c = VariableAnchorOffsetCollection::new(vec![
             AnchorOffsetPair::new(SymbolAnchorType::Top, [1.0, 2.0]),
             AnchorOffsetPair::new(SymbolAnchorType::Left, [3.0, 4.0]),
@@ -131,5 +151,82 @@ mod tests {
         assert_eq!(c.offset_by_anchor(&SymbolAnchorType::Left), [3.0, 4.0]);
         assert_eq!(c.offset_by_anchor(&SymbolAnchorType::Bottom), [0.0, 0.0]);
         assert_eq!(c.to_string(), r#"["top",[1,2],"left",[3,4]]"#);
+    }
+
+    #[test]
+    fn converts_and_writes_back_anchor_offset_pairs() {
+        let text = r#"["left",[1,2],"top",[0,0]]"#;
+        let parsed = parse(text).unwrap();
+        assert_eq!(parsed, collection(&[(SymbolAnchorType::Left, [1.0, 2.0]), (SymbolAnchorType::Top, [0.0, 0.0])]));
+        assert_eq!(parsed.to_string(), text);
+        for (text, message) in [
+            ("{}", "value must be an array"),
+            ("[]", "array must contain an even number of elements"),
+            (r#"["test", [1, 2]]"#, "anchor must be a valid anchor value"),
+            (r#"["top", "left"]"#, "anchor offset must be an array"),
+            (r#"["top", [1, 2, 3]]"#, "anchor offset must have two elements"),
+            (r#"["top", ["test", "test"]]"#, "anchor offset must have two numbers"),
+        ] {
+            assert_eq!(parse(text), Err(message.to_owned()), "{text}");
+        }
+    }
+
+    /// An expression's literal collections fail to parse with a message
+    /// that names the bad value.
+    #[test]
+    fn converts_an_expression_of_collections() {
+        let convert = |text: &str| {
+            let mut error = Error::default();
+            convert_property_value::<VariableAnchorOffsetCollection>(
+                &Convertible::from(&json(text)),
+                &mut error,
+                true,
+                false,
+                true,
+                &Functions::with_builtins(),
+            )
+            .ok_or(error.message)
+        };
+        let interpolated = convert(
+            r#"["interpolate", ["linear"], ["zoom"], 0, ["literal", ["left", [0, 0]]], 1, ["literal", ["left", [10, 20]]]]"#,
+        );
+        let Ok(PropertyValue::Expression(expression)) = interpolated else { panic!("{interpolated:?}") };
+        let evaluated = expression.evaluate(&EvaluationContext::new(0.5), VariableAnchorOffsetCollection::default());
+        assert_eq!(evaluated, collection(&[(SymbolAnchorType::Left, [5.0, 10.0])]));
+
+        for (start, message) in [
+            (
+                r#"["left"]"#,
+                r#"[4]: Invalid variableAnchorOffset value ["left"]: expected an array containing an even number of values."#,
+            ),
+            (
+                r#"["left", [10]]"#,
+                r#"[4]: Invalid variableAnchorOffset value ["left",[10]]: expected a string value as the first and an array with two elements as the second element of each pair."#,
+            ),
+            (
+                r#"["test", [0, 0]]"#,
+                r#"[4]: Invalid variableAnchorOffsetCollection value ["test",[0,0]]: unknown anchor type 'test'"#,
+            ),
+        ] {
+            let text = format!(
+                r#"["interpolate", ["linear"], ["zoom"], 0, ["literal", {start}], 1, ["literal", ["left", [10, 20]]]]"#
+            );
+            assert_eq!(convert(&text).err().as_deref(), Some(message), "{start}");
+        }
+    }
+
+    #[test]
+    fn interpolates_the_offsets_of_matching_anchors() {
+        let (top, bottom) = (SymbolAnchorType::Top, SymbolAnchorType::Bottom);
+        let from = collection(&[(top, [0.0, 0.0]), (bottom, [2.0, 2.0])]);
+        let to = collection(&[(top, [1.0, 1.0]), (bottom, [4.0, 4.0])]);
+        assert_eq!(
+            VariableAnchorOffsetCollection::interpolate(&from, &to, 0.5),
+            Ok(collection(&[(top, [0.5, 0.5]), (bottom, [3.0, 3.0])]))
+        );
+        let only_top = collection(&[(top, [0.0, 0.0])]);
+        for to in [collection(&[(bottom, [1.0, 1.0])]), to] {
+            assert!(VariableAnchorOffsetCollection::interpolate(&only_top, &to, 0.5).is_err(), "{to}");
+        }
     }
 }

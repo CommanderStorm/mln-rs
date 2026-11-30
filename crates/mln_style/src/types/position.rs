@@ -31,14 +31,6 @@ impl Position {
         [self.radial, self.azimuthal, self.polar]
     }
 
-    #[cfg(test)]
-    pub(crate) fn set(&mut self, position: [f32; 3]) {
-        self.radial = position[0];
-        self.azimuthal = position[1];
-        self.polar = position[2];
-        self.calculate_cartesian();
-    }
-
     /// Utility function to be used only during interpolation; this leaves
     /// spherical coordinates undefined.
     pub(crate) fn set_cartesian(&mut self, position: [f32; 3]) {
@@ -82,12 +74,20 @@ mod tests {
 
     use super::*;
 
+    /// The cartesian form of radial, azimuthal and polar coordinates, with
+    /// the azimuth measured from north and angles a turn apart alike.
     #[test]
-    fn calculate_cartesian() {
-        // Ports the LightPosition default ({1.15, 210, 30}).
-        let p = Position::new([1.15, 210.0, 30.0]);
-        assert_eq!(p.spherical(), [1.15, 210.0, 30.0]);
-        let c = p.cartesian();
-        assert_abs_diff_eq!(c[2], 1.15 * (30.0_f32.to_radians()).cos(), epsilon = 1e-6);
+    fn cartesian_from_spherical() {
+        for (spherical, cartesian) in [
+            ([2.0, 10.0, 270.0], [0.347_296_4, -1.969_615_5, 0.0]),
+            ([1.0, 80.0, 270.0], [0.984_807_7, -0.173_648_2, 0.0]),
+            ([1.15, 210.0, 30.0], [0.287_5, -0.497_964_6, 0.995_929_2]),
+            ([2.0, 30.0, 10.0], [-0.173_648_2, 0.300_767_3, 1.969_615_5]),
+            ([2.0, 30.0, 370.0], [-0.173_648_2, 0.300_767_3, 1.969_615_5]),
+        ] {
+            let position = Position::new(spherical);
+            assert_eq!(position.spherical(), spherical);
+            assert_abs_diff_eq!(&position.cartesian()[..], &cartesian[..], epsilon = 1e-5);
+        }
     }
 }

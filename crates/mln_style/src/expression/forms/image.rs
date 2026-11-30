@@ -94,3 +94,47 @@ impl ImageExpression {
         FeatureValue::Array(vec![FeatureValue::String("image".to_owned()), self.image_id.serialize()])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expression::Functions;
+
+    /// Three images, of which a coalesce passes over the first two.
+    fn coalesce() -> Expr {
+        let document = serde_json::json!(["coalesce", ["image", "late"], ["image", ""], ["image", "fallback"]]);
+        ParsingContext::with_expected(&Functions::with_builtins(), Type::Image)
+            .parse_expression(&Convertible::from(&document), None)
+            .unwrap()
+    }
+
+    fn evaluate(expression: &Expr, available: Option<&VecSet<String>>, unavailable: Option<&UnavailableImages>) {
+        let context = EvaluationContext::new(0.0).with_available_images(available).with_unavailable_images(unavailable);
+        expression.evaluate(&context).unwrap();
+    }
+
+    #[test]
+    fn records_the_named_images_coalesce_passes_over_once() {
+        let available: VecSet<String> = ["fallback".to_owned()].into_iter().collect();
+        let unavailable = UnavailableImages::new();
+        evaluate(&coalesce(), Some(&available), Some(&unavailable));
+        evaluate(&coalesce(), Some(&available), Some(&unavailable));
+        assert_eq!(unavailable.into_inner().into_iter().collect::<Vec<_>>(), ["late"]);
+    }
+
+    #[test]
+    fn records_nothing_without_available_images() {
+        let unavailable = UnavailableImages::new();
+        evaluate(&coalesce(), None, Some(&unavailable));
+        assert!(unavailable.into_inner().is_empty());
+    }
+
+    #[test]
+    fn collectors_record_only_their_own_evaluations() {
+        let (first, second) = (UnavailableImages::new(), UnavailableImages::new());
+        evaluate(&coalesce(), Some(&VecSet::new()), Some(&first));
+        evaluate(&coalesce(), Some(&VecSet::new()), None);
+        assert_eq!(first.into_inner().len(), 2);
+        assert!(second.into_inner().is_empty());
+    }
+}

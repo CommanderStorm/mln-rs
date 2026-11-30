@@ -279,3 +279,7 @@ impl<V: bytemuck::Pod> GlobeTileMeshCache<V> {
         self.meshes.len()
     }
 }
+
+#[cfg(test)]
+#[path = "quads_test.rs"]
+mod tests;

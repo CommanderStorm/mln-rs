@@ -117,17 +117,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wrap_longitude() {
-        assert_eq!(wrap(180.0, -180.0, 180.0), -180.0);
-        assert_eq!(wrap(-180.0, -180.0, 180.0), -180.0);
-        assert_eq!(wrap(190.0, -180.0, 180.0), -170.0);
-        assert_eq!(wrap(-190.0, -180.0, 180.0), 170.0);
-        assert_eq!(wrap(0.0, -180.0, 180.0), 0.0);
+    fn wrap_keeps_min_and_turns_max_into_min() {
+        for (value, min, max, wrapped) in [
+            (4.0, 0.0, 12.0, 4.0),
+            (0.0, 0.0, 12.0, 0.0),
+            (12.0, 0.0, 12.0, 0.0),
+            (16.0, 0.0, 12.0, 4.0),
+            (-3.0, 0.0, 12.0, 9.0),
+            (180.0, -180.0, 180.0, -180.0),
+            (-180.0, -180.0, 180.0, -180.0),
+            (190.0, -180.0, 180.0, -170.0),
+            (-190.0, -180.0, 180.0, 170.0),
+        ] {
+            assert_eq!(wrap(value, min, max), wrapped, "wrap({value}, {min}, {max})");
+        }
     }
 
     #[test]
-    fn clamp_nan_matches_fminmax() {
+    fn clamp_min_and_max_skip_nan() {
         assert_eq!(clamp_f64(f64::NAN, 0.0, 1.0), 1.0);
+        assert_eq!(clamp_f64(0.0, f64::NAN, f64::NAN), 0.0);
+        assert_eq!(clamp_f64(0.0, f64::MIN, f64::MAX), 0.0);
         assert_eq!(clamp_f64(2.0, 0.0, 1.0), 1.0);
         assert_eq!(clamp_f64(-2.0, 0.0, 1.0), 0.0);
         assert_eq!(clamp_f64(-0.0, 0.0, 1.0).to_bits(), 0.0f64.to_bits());

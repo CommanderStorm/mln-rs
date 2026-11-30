@@ -350,11 +350,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn corners_round_to_a_whole_number_from_3_to_360() {
-        assert_eq!([3, 3, 4, 5, 360, 360], [0.0, 3.4, 3.5, 5.0, 360.0, 400.0].map(corners));
-    }
-
-    #[test]
     fn a_stroke_is_as_wide_along_each_edge() {
         let square = Shape { corners: 4, radius: 10.0, stroke_width: 2.0, rotate: 0.0 };
         // The outer edge's apothem is the fill's plus the stroke's width.

@@ -128,3 +128,68 @@ impl StyleImage {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An image of `width` by `height` pixels, with no `sdf` or text fit.
+    fn image(
+        (width, height): (u32, u32),
+        pixel_ratio: f32,
+        stretch_x: ImageStretches,
+        stretch_y: ImageStretches,
+        content: Option<ImageContent>,
+    ) -> Result<StyleImage, String> {
+        let pixels = PremultipliedImage::new(Size::new(width, height));
+        StyleImage::new("test".to_owned(), pixels, pixel_ratio, false, stretch_x, stretch_y, content, None, None)
+            .map_err(|error| error.message)
+    }
+
+    fn content(left: f32, top: f32, right: f32, bottom: f32) -> ImageContent {
+        ImageContent { left, top, right, bottom }
+    }
+
+    #[test]
+    fn an_invalid_image_is_refused_with_a_reason() {
+        let stretch_x = "stretchX is out of bounds or overlapping";
+        let stretch_y = "stretchY is out of bounds or overlapping";
+        for (name, result, error) in [
+            ("no width", image((0, 16), 2.0, vec![], vec![], None), "dimensions may not be zero"),
+            ("no height", image((16, 0), 2.0, vec![], vec![], None), "dimensions may not be zero"),
+            ("no pixel ratio", image((16, 16), 0.0, vec![], vec![], None), "pixelRatio may not be <= 0"),
+            ("a stretch before the left", image((16, 16), 1.0, vec![(-1.0, 3.0)], vec![], None), stretch_x),
+            ("overlapping stretches", image((16, 16), 1.0, vec![(0.0, 3.0), (2.0, 4.0)], vec![], None), stretch_x),
+            ("a stretch past the bottom", image((16, 16), 1.0, vec![], vec![(14.0, 20.0)], None), stretch_y),
+            ("unsorted stretches", image((16, 16), 1.0, vec![], vec![(4.0, 8.0), (2.0, 3.0)], None), stretch_y),
+            (
+                "content past the corner",
+                image((16, 16), 1.0, vec![], vec![], Some(content(0.0, 0.0, 24.0, 28.0))),
+                "content area is invalid",
+            ),
+            (
+                "inverted content",
+                image((16, 16), 1.0, vec![], vec![], Some(content(14.0, 14.0, 12.0, 10.0))),
+                "content area is invalid",
+            ),
+            (
+                "content before the corner",
+                image((16, 16), 1.0, vec![], vec![], Some(content(-2.0, -8.0, 12.0, 10.0))),
+                "content area is invalid",
+            ),
+        ] {
+            assert_eq!(Some(error.to_owned()), result.err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_valid_image_keeps_its_stretches_and_content() {
+        let image =
+            image((20, 12), 1.5, vec![(2.0, 14.0)], vec![(0.0, 4.0), (8.0, 12.0)], Some(content(2.0, 2.0, 14.0, 10.0)))
+                .unwrap();
+        assert_eq!((Size::new(20, 12), 1.5), (image.image.size, image.pixel_ratio));
+        assert_eq!(vec![(2.0, 14.0)], image.stretch_x);
+        assert_eq!(vec![(0.0, 4.0), (8.0, 12.0)], image.stretch_y);
+        assert_eq!(Some(content(2.0, 2.0, 14.0, 10.0)), image.content);
+    }
+}

@@ -333,18 +333,6 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_that_intl_does_not_take_fails() {
-        assert!(format_number(1.0, "en-US", "", "square-meter", None, None).is_err());
-        assert!(format_number(1.0, "en-US", "", "Meter", None, None).is_err());
-    }
-
-    #[test]
-    fn a_currency_that_is_not_an_iso_4217_code_fails() {
-        assert!(format_number(1.0, "en-US", "US$", "", None, None).is_err());
-        assert!(format_number(1.0, "en-US", "EURO", "", None, None).is_err());
-    }
-
-    #[test]
     fn fraction_digit_limits_are_whole_numbers_from_0_to_100() {
         assert_eq!(fraction_digits(MAX_FRACTION_DIGITS_KEY, 0.0), Ok(0));
         assert_eq!(fraction_digits(MAX_FRACTION_DIGITS_KEY, -0.0), Ok(0));

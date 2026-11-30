@@ -797,3 +797,7 @@ impl OverridableSection for crate::expression::forms::format::FormatExpressionSe
         self.text_color.is_some()
     }
 }
+
+#[cfg(test)]
+#[path = "set_test.rs"]
+mod tests;

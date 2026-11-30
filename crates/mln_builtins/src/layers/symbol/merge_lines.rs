@@ -96,141 +96,74 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) {
 
 #[cfg(test)]
 mod tests {
-    use geometry::Point;
     use mln_engine::text::glyph::GlyphIDType;
     use mln_engine::text::{SectionOptions, TaggedString};
-    use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, Value};
+    use mln_style::feature::GeometryCollection;
     use mln_style::geometry::FeatureType;
 
     use super::*;
+    use crate::layers::test_support::{TestFeature, collection};
 
-    struct StubGeometryTileFeature;
-
-    impl GeometryTileFeature for StubGeometryTileFeature {
-        fn feature_type(&self) -> FeatureType {
-            FeatureType::LineString
-        }
-        fn value(&self, _key: &str) -> Option<Value> {
-            None
-        }
-    }
-
-    fn geometry(lines: &[&[(i16, i16)]]) -> GeometryCollection {
-        GeometryCollection::from(
-            lines
-                .iter()
-                .map(|line| line.iter().map(|&(x, y)| Point::new(x, y)).collect::<GeometryCoordinates>())
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    fn symbol_feature_stub(geometry: GeometryCollection, text: &str) -> SymbolFeature {
-        let mut feature = SymbolFeature::new(&StubGeometryTileFeature, geometry);
-        feature.formatted_text = Some(TaggedString::new(
-            text.chars().collect(),
-            SectionOptions::new(1.0, Vec::new(), GlyphIDType::FontPBF, None),
-        ));
-        feature.icon = None;
-        feature.index = 0;
+    fn labeled(geometry: GeometryCollection, text: &str) -> SymbolFeature {
+        let mut feature = SymbolFeature::new(&TestFeature::new(FeatureType::LineString, &geometry), geometry);
+        let options = SectionOptions::new(1.0, Vec::new(), GlyphIDType::FontPBF, None);
+        feature.formatted_text = Some(TaggedString::new(text.chars().collect(), options));
         feature
     }
 
-    const AAA: &str = "a";
-    const BBB: &str = "b";
+    type Line<'a> = &'a [(i16, i16)];
 
-    // gtest: MergeLines.SameText
     #[test]
-    fn same_text() {
-        // merges lines with the same text
-        let mut input1 = vec![
-            symbol_feature_stub(geometry(&[&[(0, 0), (1, 0), (2, 0)]]), AAA),
-            symbol_feature_stub(geometry(&[&[(4, 0), (5, 0), (6, 0)]]), BBB),
-            symbol_feature_stub(geometry(&[&[(8, 0), (9, 0)]]), AAA),
-            symbol_feature_stub(geometry(&[&[(2, 0), (3, 0), (4, 0)]]), AAA),
-            symbol_feature_stub(geometry(&[&[(6, 0), (7, 0), (8, 0)]]), AAA),
-            symbol_feature_stub(geometry(&[&[(5, 0), (6, 0)]]), AAA),
-        ];
-
-        let expected1 = [
-            geometry(&[&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)]]),
-            geometry(&[&[(4, 0), (5, 0), (6, 0)]]),
-            geometry(&[&[(5, 0), (6, 0), (7, 0), (8, 0), (9, 0)]]),
-            geometry(&[&[]]),
-            geometry(&[&[]]),
-            geometry(&[&[]]),
-        ];
-
-        merge_lines(&mut input1);
-
-        for i in 0..6 {
-            assert_eq!(input1[i].geometry, expected1[i]);
+    fn lines_with_the_same_text_join_where_one_ends_and_another_starts() {
+        let empty: Line<'_> = &[];
+        for (input, expected) in [
+            (
+                vec![
+                    (&[(0, 0), (1, 0), (2, 0)][..], "a"),
+                    (&[(4, 0), (5, 0), (6, 0)], "b"),
+                    (&[(8, 0), (9, 0)], "a"),
+                    (&[(2, 0), (3, 0), (4, 0)], "a"),
+                    (&[(6, 0), (7, 0), (8, 0)], "a"),
+                    (&[(5, 0), (6, 0)], "a"),
+                ],
+                vec![
+                    &[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)][..],
+                    &[(4, 0), (5, 0), (6, 0)],
+                    &[(5, 0), (6, 0), (7, 0), (8, 0), (9, 0)],
+                    empty,
+                    empty,
+                    empty,
+                ],
+            ),
+            // A line that joins two others at both its ends.
+            (
+                vec![
+                    (&[(0, 0), (1, 0), (2, 0)][..], "a"),
+                    (&[(4, 0), (5, 0), (6, 0)], "a"),
+                    (&[(2, 0), (3, 0), (4, 0)], "a"),
+                ],
+                vec![&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0)][..], empty, empty],
+            ),
+            // Lines that close a circle.
+            (
+                vec![(&[(0, 0), (1, 0), (2, 0)][..], "a"), (&[(2, 0), (3, 0), (4, 0)], "a"), (&[(4, 0), (0, 0)], "a")],
+                vec![&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (0, 0)][..], empty, empty],
+            ),
+            (vec![(empty, "a")], vec![empty]),
+        ] {
+            let mut features: Vec<SymbolFeature> =
+                input.iter().map(|&(line, text)| labeled(collection(&[line]), text)).collect();
+            merge_lines(&mut features);
+            let merged: Vec<GeometryCollection> = features.into_iter().map(|feature| feature.geometry).collect();
+            let expected: Vec<GeometryCollection> = expected.iter().map(|line| collection(&[line])).collect();
+            assert_eq!(merged, expected, "{input:?}");
         }
     }
 
-    // gtest: MergeLines.BothEnds
     #[test]
-    fn both_ends() {
-        // mergeLines handles merge from both ends
-        let mut input2 = vec![
-            symbol_feature_stub(geometry(&[&[(0, 0), (1, 0), (2, 0)]]), AAA),
-            symbol_feature_stub(geometry(&[&[(4, 0), (5, 0), (6, 0)]]), AAA),
-            symbol_feature_stub(geometry(&[&[(2, 0), (3, 0), (4, 0)]]), AAA),
-        ];
-
-        let expected2 = [
-            geometry(&[&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0)]]),
-            geometry(&[&[]]),
-            geometry(&[&[]]),
-        ];
-
-        merge_lines(&mut input2);
-
-        for i in 0..3 {
-            assert_eq!(input2[i].geometry, expected2[i]);
-        }
-    }
-
-    // gtest: MergeLines.CircularLines
-    #[test]
-    fn circular_lines() {
-        // mergeLines handles circular lines
-        let mut input3 = vec![
-            symbol_feature_stub(geometry(&[&[(0, 0), (1, 0), (2, 0)]]), AAA),
-            symbol_feature_stub(geometry(&[&[(2, 0), (3, 0), (4, 0)]]), AAA),
-            symbol_feature_stub(geometry(&[&[(4, 0), (0, 0)]]), AAA),
-        ];
-
-        let expected3 =
-            [geometry(&[&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (0, 0)]]), geometry(&[&[]]), geometry(&[&[]])];
-
-        merge_lines(&mut input3);
-
-        for i in 0..3 {
-            assert_eq!(input3[i].geometry, expected3[i]);
-        }
-    }
-
-    // gtest: MergeLines.EmptyOuterGeometry
-    #[test]
-    fn empty_outer_geometry() {
-        let mut input = vec![symbol_feature_stub(GeometryCollection::new(), AAA)];
-
-        let expected = GeometryCollection::new();
-
-        merge_lines(&mut input);
-
-        assert_eq!(input[0].geometry, expected);
-    }
-
-    // gtest: MergeLines.EmptyInnerGeometry
-    #[test]
-    fn empty_inner_geometry() {
-        let mut input = vec![symbol_feature_stub(GeometryCollection::new(), AAA)];
-
-        let expected = GeometryCollection::new();
-
-        merge_lines(&mut input);
-
-        assert_eq!(input[0].geometry, expected);
+    fn a_feature_without_lines_is_left_alone() {
+        let mut features = vec![labeled(GeometryCollection::new(), "a")];
+        merge_lines(&mut features);
+        assert_eq!(features[0].geometry, GeometryCollection::new());
     }
 }

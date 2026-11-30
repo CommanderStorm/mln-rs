@@ -716,15 +716,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn type_of_arrays() {
-        let v = Value::Array(vec![Value::Number(1.0), Value::Number(2.0)]);
-        assert_eq!(type_of(&v), Type::array_n(Type::Number, 2));
-        let v = Value::Array(vec![Value::Number(1.0), Value::String("a".into())]);
-        assert_eq!(type_of(&v), Type::array_n(Type::Value, 2));
-        assert_eq!(type_of(&Value::Array(vec![])), Type::array_n(Type::Value, 0));
-    }
-
-    #[test]
     fn safe_integers() {
         assert!(Value::is_safe_integer_f64(9_007_199_254_740_991.0));
         assert!(!Value::is_safe_integer_f64(9_007_199_254_740_992.0));

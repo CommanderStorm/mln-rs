@@ -127,24 +127,21 @@ mod tests {
     }
 
     #[test]
-    fn defaults() {
-        let f = Feature;
-        assert!(f.properties().is_empty());
-        assert_eq!(f.id(), Identifier::Null);
-        assert!(f.geometries().unwrap().is_empty());
-        let mut c = GeometryCollection::new();
-        c.push(vec![Point::new(1, 2)]);
-        assert_eq!(c.clone()[0][0], Point::new(1, 2));
+    fn a_feature_has_no_properties_id_or_geometry_by_default() {
+        assert!(Feature.properties().is_empty());
+        assert_eq!(Feature.id(), Identifier::Null);
+        assert!(Feature.geometries().unwrap().is_empty());
     }
 
+    /// Triangles are a slice of their owner, which clones keep and equality
+    /// ignores.
     #[test]
-    fn triangles() {
+    fn triangles_are_the_owner_s_range() {
         let mut c = GeometryCollection::from(vec![vec![Point::new(0, 0), Point::new(1, 0), Point::new(0, 1)]]);
         assert_eq!(c.triangles(), <&[u32]>::default());
         let owner: Arc<[u32]> = Arc::from(vec![9, 9, 0, 1, 2, 9]);
         c.set_triangles(owner, 2..5);
         assert_eq!(c.triangles(), &[0, 1, 2]);
-        // The copy keeps them; == ignores them, as the C++ vector base does.
         assert_eq!(c.clone().triangles(), &[0, 1, 2]);
         assert_eq!(c, GeometryCollection::from(c.to_vec()));
     }

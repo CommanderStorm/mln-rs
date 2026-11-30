@@ -469,7 +469,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visibility_names() {
+    fn visibility_parses_and_prints_its_names() {
         assert_eq!("visible".parse(), Ok(VisibilityType::Visible));
         assert_eq!("none".parse(), Ok(VisibilityType::None));
         assert_eq!("hidden".parse::<VisibilityType>(), Err(ParseEnumError));
@@ -477,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn symbol_anchor_names() {
+    fn anchors_parse_and_print_their_names() {
         assert_eq!("bottom-right".parse(), Ok(SymbolAnchorType::BottomRight));
         assert_eq!(TextVariableAnchorType::TopLeft.as_str(), "top-left");
     }

@@ -231,3 +231,7 @@ pub(crate) fn to_value(value: &Convertible<'_>) -> Value {
         value.to_value().unwrap_or(Value::Null)
     }
 }
+
+#[cfg(test)]
+#[path = "member_test.rs"]
+mod tests;

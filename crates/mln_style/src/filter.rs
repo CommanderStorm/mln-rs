@@ -315,3 +315,7 @@ fn legacy_filter_expression(filter: &Convertible<'_>, error: &mut Error) -> Opti
         _ => Some(true.into()),
     }
 }
+
+#[cfg(test)]
+#[path = "filter_test.rs"]
+mod tests;

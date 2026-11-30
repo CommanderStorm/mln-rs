@@ -433,17 +433,13 @@ impl LineAtlas {
     }
 }
 
-// gtests-core: test/geometry/line_atlas.test.cpp.
-#[cfg(test)]
-mod gtest_line_atlas;
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_dash_array_of_fewer_than_two_parts_or_no_length_is_solid() {
-        for dasharray in [&[][..], &[3.0], &[0.0, 0.0]] {
+        for dasharray in [&[][..], &[3.0], &[0.0, 0.0], &[-2.0, 1.0], &[f32::NAN, 1.0]] {
             for (cap, rows) in [(LinePatternCap::Square, 1), (LinePatternCap::Round, 15)] {
                 let texture = DashPatternTexture::new(&[2.0, 1.0], dasharray, cap);
                 assert_eq!(texture.from().width, 3.0);
@@ -452,7 +448,61 @@ mod tests {
                 let start = (rows * image.size.width) as usize;
                 let end = (2 * rows * image.size.width) as usize;
                 assert!(image.data[start..end].iter().all(|&alpha| alpha == 255), "{dasharray:?}");
+                assert_eq!(DashAtlas::default().add(dasharray, cap), SOLID_DASH, "{dasharray:?}");
             }
         }
+    }
+
+    #[test]
+    fn any_dash_array_makes_a_pattern() {
+        let many: Vec<f32> = (0..100).map(|i| (i % 7) as f32 - 2.0).collect();
+        for dasharray in [
+            &[1.0, -0.5][..],
+            &[-1.0, 3.0, 2.0],
+            &[0.0, 2.0],
+            &[2.0, 0.0],
+            &[0.0, 1.0, 0.0],
+            &[f32::INFINITY, 1.0],
+            &[1e-30, 1e30],
+            &[f32::MAX, f32::MAX],
+            &many,
+        ] {
+            for cap in [LinePatternCap::Square, LinePatternCap::Round] {
+                let texture = DashPatternTexture::new(dasharray, dasharray, cap);
+                assert_eq!(texture.size().width, 256, "{dasharray:?}");
+                assert_eq!(texture.from(), texture.to());
+                DashAtlas::default().add(dasharray, cap);
+                LineAtlas::default().add(dasharray, dasharray, cap);
+            }
+        }
+    }
+
+    #[test]
+    fn a_dash_atlas_adds_each_pattern_once_below_its_solid_row() {
+        let mut atlas = DashAtlas::default();
+        let square = atlas.add(&[2.0, 1.0], LinePatternCap::Square);
+        assert_eq!(square, DashEntry { y: 1.0, height: 0.0, width: 3.0 });
+        // A round pattern takes 15 rows, and its entry is its middle one.
+        let round = atlas.add(&[2.0, 1.0], LinePatternCap::Round);
+        assert_eq!(round, DashEntry { y: 9.0, height: 14.0, width: 3.0 });
+        assert_eq!(atlas.add(&[2.0, 1.0], LinePatternCap::Square), square);
+        assert_eq!(atlas.add(&[2.0, 1.0], LinePatternCap::Round), round);
+        assert_eq!(atlas.add(&[1.0, 1.0], LinePatternCap::Square).y, 17.0);
+
+        let image = atlas.image();
+        assert_eq!((image.size.width, image.size.height), (256, 32));
+        assert!(image.data[..256].iter().all(|&alpha| alpha == 255), "the solid row");
+    }
+
+    #[test]
+    fn a_full_dash_atlas_makes_further_patterns_solid() {
+        let mut atlas = DashAtlas::default();
+        let patterns = (MAX_DASH_ATLAS_HEIGHT - 1) / 15;
+        for i in 0..patterns {
+            assert_ne!(atlas.add(&[1.0, i as f32 + 1.0], LinePatternCap::Round), SOLID_DASH, "pattern {i}");
+        }
+        assert_eq!(atlas.add(&[1.0, 0.5], LinePatternCap::Round), SOLID_DASH);
+        assert_eq!(atlas.add(&[1.0, 0.5], LinePatternCap::Square), SOLID_DASH);
+        assert_eq!(atlas.image().size.height, MAX_DASH_ATLAS_HEIGHT);
     }
 }

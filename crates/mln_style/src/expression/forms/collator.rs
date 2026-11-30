@@ -47,16 +47,6 @@ impl PartialEq for CollatorExpression {
 }
 
 impl CollatorExpression {
-    #[cfg(test)]
-    pub(crate) fn new_expr(case_sensitive: Expr, diacritic_sensitive: Expr, locale: Option<Expr>) -> Expr {
-        Expr::new(Node::Collator(Box::new(CollatorExpression {
-            case_sensitive,
-            diacritic_sensitive,
-            locale,
-            constant: None,
-        })))
-    }
-
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         if value.array_length() != 2 {
             ctx.error("Expected one argument.".to_owned());

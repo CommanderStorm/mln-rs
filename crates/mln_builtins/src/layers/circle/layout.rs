@@ -101,3 +101,66 @@ impl Layout<Circle> for CircleLayout {
         Ok((!bucket.segments.is_empty()).then_some(bucket))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use geo_types::Geometry;
+    use mln_engine::bench::TileLayout;
+    use mln_engine::tile::TileData;
+    use mln_style::Style;
+    use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+    use serde_json::json;
+
+    use super::*;
+
+    /// The order a circle layer with `circle-sort-key` set to `sort_key`
+    /// draws three points ranked 2, 0 and 1, by their index.
+    fn order(sort_key: Option<serde_json::Value>) -> Vec<usize> {
+        let mut layer = json!({ "id": "circle", "type": "circle", "source": "source" });
+        if let Some(sort_key) = sort_key {
+            layer["layout"]["circle-sort-key"] = sort_key;
+        }
+        let style = json!({
+            "version": 8,
+            "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+            "layers": [layer],
+        });
+        let registry = crate::registry();
+        let style = Style::from_json(registry.style(), &style.to_string()).expect("the style");
+        let features = [2.0, 0.0, 1.0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, rank)| Feature {
+                geometry: Some(Geometry::Point(geo_types::Point::new((i as i16 + 1) * 100, 100))),
+                properties: Arc::new(PropertyMap::from_iter([("rank".to_owned(), Value::Double(rank))])),
+                id: Identifier::Null,
+            })
+            .collect();
+        let data = TileData::Features(Arc::new(features));
+        let layout =
+            TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).expect("a layout");
+        let laid_out = layout.run(data).expect("the layout's buckets");
+        let bucket = laid_out.bucket::<CircleBucket>("circle").expect("a circle bucket");
+        // Each point's quad stores its x twice over, four vertices in a row.
+        let mut order: Vec<usize> = bucket.vertices.data().iter().map(|v| (v.a1[0] / 2 / 100 - 1) as usize).collect();
+        order.dedup();
+        order
+    }
+
+    #[test]
+    fn circles_draw_in_sort_key_order() {
+        // Without a key, circles draw in source order; features whose set
+        // keys tie draw in reverse source order.
+        let cases = [
+            ("undefined", None, [0, 1, 2]),
+            ("constant", Some(json!(5)), [2, 1, 0]),
+            ("zoom-dependent", Some(json!(["step", ["zoom"], 5, 10, 10])), [2, 1, 0]),
+            ("data-driven", Some(json!(["number", ["get", "rank"]])), [1, 2, 0]),
+        ];
+        for (name, sort_key, expected) in cases {
+            assert_eq!(order(sort_key), expected, "{name}");
+        }
+    }
+}

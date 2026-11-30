@@ -262,3 +262,7 @@ impl<T> PartialEq for PropertyExpression<T> {
         self.base.expression == other.base.expression
     }
 }
+
+#[cfg(test)]
+#[path = "expression_test.rs"]
+mod tests;

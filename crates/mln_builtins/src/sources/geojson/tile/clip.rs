@@ -231,3 +231,7 @@ pub(super) fn clip_to_world<const AXIS: usize>(
         features
     }
 }
+
+#[cfg(test)]
+#[path = "clip_test.rs"]
+mod tests;

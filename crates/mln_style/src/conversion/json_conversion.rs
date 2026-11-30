@@ -116,7 +116,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn primitives() {
+    fn reads_each_json_type() {
         let v = json!({"a": [1, -2, 3.5, "s", true, null], "b": {"c": 1}});
         let c = Convertible::from(&v);
         assert!(c.is_object());

@@ -153,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn factor() {
+    fn interpolation_factor_is_exponential_within_the_range() {
         assert_eq!(interpolation_factor(1.0, Range::new(0.0, 10.0), 5.0), 0.5);
         assert_eq!(interpolation_factor(2.0, Range::new(3.0, 3.0), 5.0), 0.0);
         assert_eq!(interpolation_factor(2.0, Range::new(0.0, 2.0), 1.0), 1.0 / 3.0);

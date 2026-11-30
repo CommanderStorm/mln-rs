@@ -159,98 +159,53 @@ mod tests {
         points.iter().map(|&(x, y)| Point::new(x, y)).collect()
     }
 
-    fn make_line(shift: i16) -> Vec<GeometryCoordinate> {
-        (shift..10 + shift).map(|y| Point::new(1, y)).collect()
+    /// A vertical line of ten vertices from `(1, start)`, which continues
+    /// from the next tile when it starts on the tile's edge.
+    fn vertical(start: i16) -> Vec<GeometryCoordinate> {
+        (start..10 + start).map(|y| Point::new(1, y)).collect()
     }
 
-    fn continued_line() -> Vec<GeometryCoordinate> {
-        make_line(0)
-    }
-
-    fn non_continued_line() -> Vec<GeometryCoordinate> {
-        make_line(1)
-    }
-
-    const SMALL_SPACING: f32 = 2.0;
-    const BIG_SPACING: f32 = 3.0;
     const LABEL: LineLabel = LineLabel { text_width: 2.0, icon_width: 1.0, glyph_size: 0.1, box_scale: 1.0 };
 
-    fn anchor(x: f32, y: f32, angle: f32, segment: usize) -> Anchor {
-        Anchor::new(x, y, angle, Some(segment))
+    fn up(y: f32, segment: usize) -> Anchor {
+        Anchor::new(1.0, y, FRAC_PI_2, Some(segment))
     }
 
-    // gtest: getAnchors.NonContinuedLineShortLabels
     #[test]
-    fn non_continued_line_short_labels() {
-        let anchors = line_anchors(&non_continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
-        let expected =
-            vec![anchor(1.0, 2.0, FRAC_PI_2, 1), anchor(1.0, 5.0, FRAC_PI_2, 4), anchor(1.0, 8.0, FRAC_PI_2, 7)];
-        assert_eq!(anchors, expected);
-    }
-
-    // gtest: getAnchors.NonContinuedLineLongLabels
-    #[test]
-    fn non_continued_line_long_labels() {
-        let anchors = line_anchors(&non_continued_line(), &LABEL, SMALL_SPACING, PI, 1.0);
-        let expected =
-            vec![anchor(1.0, 2.0, FRAC_PI_2, 1), anchor(1.0, 5.0, FRAC_PI_2, 3), anchor(1.0, 7.0, FRAC_PI_2, 6)];
-        assert_eq!(anchors, expected);
-    }
-
-    // gtest: getAnchors.ContinuedLineShortLabels
-    #[test]
-    fn continued_line_short_labels() {
-        let anchors = line_anchors(&continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
-        let expected =
-            vec![anchor(1.0, 2.0, FRAC_PI_2, 1), anchor(1.0, 5.0, FRAC_PI_2, 4), anchor(1.0, 8.0, FRAC_PI_2, 7)];
-        assert_eq!(anchors, expected);
-    }
-
-    // gtest: getAnchors.ContinuedLineLongLabels
-    #[test]
-    fn continued_line_long_labels() {
-        let anchors = line_anchors(&continued_line(), &LABEL, SMALL_SPACING, PI, 1.0);
-        let expected =
-            vec![anchor(1.0, 1.0, FRAC_PI_2, 1), anchor(1.0, 4.0, FRAC_PI_2, 3), anchor(1.0, 6.0, FRAC_PI_2, 6)];
-        assert_eq!(anchors, expected);
-    }
-
-    // gtest: getAnchors.OverscaledAnchorsInParent
-    #[test]
-    fn overscaled_anchors_in_parent() {
-        let anchors = line_anchors(&non_continued_line(), &LABEL, BIG_SPACING, PI, 1.0);
-        let child_label = LineLabel { box_scale: 0.5, ..LABEL };
-        let child_anchors = line_anchors(&non_continued_line(), &child_label, BIG_SPACING / 2.0, PI, 2.0);
-        for anchor in &anchors {
-            assert!(child_anchors.contains(anchor));
+    fn line_anchors_repeat_at_the_spacing_where_the_label_fits() {
+        for (line, spacing, expected) in [
+            (vertical(1), 3.0, vec![up(2.0, 1), up(5.0, 4), up(8.0, 7)]),
+            // Labels longer than three quarters of the spacing keep a
+            // quarter of it between them.
+            (vertical(1), 2.0, vec![up(2.0, 1), up(5.0, 3), up(7.0, 6)]),
+            // A line that continues from the next tile has no extra offset.
+            (vertical(0), 3.0, vec![up(2.0, 1), up(5.0, 4), up(8.0, 7)]),
+            (vertical(0), 2.0, vec![up(1.0, 1), up(4.0, 3), up(6.0, 6)]),
+            // A line too short for the offset gets one label at its middle.
+            (line(&[(1, 1), (1, 3)]), 2.0, vec![up(2.0, 0)]),
+        ] {
+            assert_eq!(line_anchors(&line, &LABEL, spacing, PI, 1.0), expected, "{line:?} at {spacing}");
         }
     }
 
-    // gtest: getAnchors.UseMidpointForShortLine
     #[test]
-    fn use_midpoint_for_short_line() {
-        let anchors = line_anchors(&line(&[(1, 1), (1, 3)]), &LABEL, SMALL_SPACING, PI, 1.0);
-        assert_eq!(anchors, vec![anchor(1.0, 2.0, FRAC_PI_2, 0)]);
+    fn an_overscaled_tiles_anchors_include_its_parents() {
+        let anchors = line_anchors(&vertical(1), &LABEL, 3.0, PI, 1.0);
+        let child_label = LineLabel { box_scale: 0.5, ..LABEL };
+        let child_anchors = line_anchors(&vertical(1), &child_label, 1.5, PI, 2.0);
+        for anchor in &anchors {
+            assert!(child_anchors.contains(anchor), "{anchor:?}");
+        }
     }
 
-    // gtest: getAnchors.GetCenterAnchor
     #[test]
-    fn get_center_anchor_test() {
-        let line = line(&[(1, 1), (1, 3), (3, 6), (4, 7)]);
-        assert_eq!(center_anchor(&line, &LABEL, PI), Some(anchor(2.0, 4.0, 0.982_793_75, 1)));
-    }
-
-    // gtest: getAnchors.GetCenterAnchorOutsideTileBounds
-    #[test]
-    fn get_center_anchor_outside_tile_bounds() {
-        let line = line(&[(-10, -10), (5, 5)]);
-        assert_eq!(center_anchor(&line, &LABEL, PI), Some(anchor(-3.0, -3.0, FRAC_PI_4, 0)));
-    }
-
-    // gtest: getAnchors.GetCenterAnchorFailMaxAngle
-    #[test]
-    fn get_center_anchor_fail_max_angle() {
-        let line = line(&[(1, 1), (1, 3), (3, 3)]);
-        assert_eq!(center_anchor(&line, &LABEL, PI / 4.0), None);
+    fn the_center_anchor_is_at_the_middle_of_the_line_if_the_label_fits_there() {
+        for (points, max_angle, expected) in [
+            (&[(1, 1), (1, 3), (3, 6), (4, 7)][..], PI, Some(Anchor::new(2.0, 4.0, 0.982_793_75, Some(1)))),
+            (&[(-10, -10), (5, 5)], PI, Some(Anchor::new(-3.0, -3.0, FRAC_PI_4, Some(0)))),
+            (&[(1, 1), (1, 3), (3, 3)], PI / 4.0, None),
+        ] {
+            assert_eq!(center_anchor(&line(points), &LABEL, max_angle), expected, "{points:?}");
+        }
     }
 }

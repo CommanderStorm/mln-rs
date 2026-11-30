@@ -96,3 +96,7 @@ fn encoding(
         _ => (None, None),
     })
 }
+
+#[cfg(test)]
+#[path = "tileset_test.rs"]
+mod tests;
