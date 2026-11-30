@@ -124,6 +124,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
     reproject_line_labels(
         &mut vertices,
         std::slice::from_ref(&symbol),
+        |_| true,
         &pools,
         &projector,
         heights,

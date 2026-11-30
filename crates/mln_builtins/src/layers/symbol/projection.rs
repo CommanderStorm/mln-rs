@@ -671,11 +671,13 @@ pub(crate) struct LineLabelAlignment {
 
 /// Replaces `vertices` with those of each glyph of the line labels
 /// `symbols`, placed along their lines, which stand at `heights`, for
-/// `tile_projector`'s view.
+/// `tile_projector`'s view. A symbol that doesn't follow its line, by the
+/// index `follows_line` takes, draws at its anchor.
 #[expect(clippy::too_many_arguments, reason = "the labels, their buffer's pools, and how they project")]
 pub(crate) fn reproject_line_labels(
     vertices: &mut Vec<SymbolDynamicLayoutVertex>,
     symbols: &[PlacedSymbol],
+    follows_line: impl Fn(usize) -> bool,
     pools: &PlacedSymbolPools,
     tile_projector: &TileProjector<'_>,
     heights: SymbolHeights<'_>,
@@ -706,8 +708,14 @@ pub(crate) fn reproject_line_labels(
     // A label's vertical glyphs come right after its horizontal ones, and
     // show only when those find the line steep.
     let mut show_vertical = false;
-    for symbol in symbols {
+    for (index, symbol) in symbols.iter().enumerate() {
         let glyph_count = symbol.glyph_offsets.len();
+        if !follows_line(index) {
+            for _ in 0..glyph_count {
+                add_dynamic_attributes(symbol.anchor_point, 0.0, 0.0, vertices);
+            }
+            continue;
+        }
         let vertical_shows = std::mem::take(&mut show_vertical);
         if symbol.hidden || (symbol.writing_modes == WritingMode::Vertical && !vertical_shows) {
             hide_glyphs(glyph_count, vertices);
@@ -911,6 +919,7 @@ mod tests {
         reproject_line_labels(
             &mut vertices,
             std::slice::from_ref(&symbol),
+            |_| true,
             &pools,
             &projector,
             SymbolHeights::default(),

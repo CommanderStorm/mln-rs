@@ -62,17 +62,14 @@ pub(crate) struct LayerSpec {
     pub(crate) paint_properties: Vec<Property>,
 }
 
-/// Parses the style spec and applies the generator's changes to it: narrows
-/// the properties the renderer supports only in part, and adds the internal
+/// Parses the style spec and applies the generator's changes to it: removes
+/// the properties the renderer doesn't support, and adds the internal
 /// `symbol-screen-space` property.
 pub(crate) fn load(text: &str) -> Result<Value, String> {
     let mut spec: Value = serde_json::from_str(text).map_err(|e| format!("v8.json: {e}"))?;
 
     // Fills don't round their corners.
     remove(&mut spec, &["paint_fill"], "fill-rounded-corner-distance")?;
-
-    // Symbol layout and drawing take one icon rotation alignment per layer.
-    zoom_only(&mut spec, "layout_symbol", "icon-rotation-alignment", "data-constant")?;
 
     // internal use
     spec["layout_symbol"]["symbol-screen-space"] = json!({
@@ -93,24 +90,6 @@ fn remove(spec: &mut Value, path: &[&str], key: &str) -> Result<(), String> {
     }
     let object = node.as_object_mut().ok_or_else(|| format!("{} is not an object", path.join(".")))?;
     object.shift_remove(key).map(|_| ()).ok_or_else(|| format!("spec has no {}.{key}", path.join(".")))
-}
-
-/// Makes a data-driven property follow zoom (and global state) only, as
-/// `property_type`.
-fn zoom_only(spec: &mut Value, group: &str, property: &str, property_type: &str) -> Result<(), String> {
-    let entry = spec
-        .get_mut(group)
-        .and_then(|g| g.get_mut(property))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| format!("spec has no {group}.{property}"))?;
-    entry.insert("property-type".to_owned(), json!(property_type));
-    let parameters = entry
-        .get_mut("expression")
-        .and_then(|e| e.get_mut("parameters"))
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| format!("{group}.{property} has no expression parameters"))?;
-    parameters.retain(|p| p != "feature" && p != "feature-state");
-    Ok(())
 }
 
 /// Sorts properties by name, so that their order doesn't depend on the

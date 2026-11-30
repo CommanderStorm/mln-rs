@@ -15,7 +15,8 @@ use mln_style::types::{
 
 use super::collision::{CollisionBoundaries, PartCollision, icon_overlap, text_overlap};
 use super::{BucketPlacementData, PlacedTile, SymbolTranslate};
-use crate::layers::symbol::bucket::{SymbolBucket, ZoomEvaluatedSize, symbols_by_viewport_y};
+use crate::layers::symbol::bucket::{SymbolBucket, ZoomEvaluatedSize, icons_pitch_with_map, symbols_by_viewport_y};
+use crate::layers::symbol::instance::IconPart;
 use crate::layers::symbol::projection::{LabelPlaneProjector, SymbolHeights};
 
 /// A symbol layer's `*-translate` in the tile's units.
@@ -71,7 +72,6 @@ pub(crate) struct PlacementContext<'a> {
     /// so the planet doesn't hide them.
     pub(crate) tile_projector: TileProjector<'a>,
     text_plane: LabelPlaneProjector<'a>,
-    icon_plane: LabelPlaneProjector<'a>,
     /// What the bucket's symbols stand on.
     heights: SymbolHeights<'a>,
     // Labels collide where `*-translate` puts them, line labels' circles
@@ -120,8 +120,6 @@ impl<'a> PlacementContext<'a> {
         let layout = &*bucket.layout;
         let rotate_text_with_map = *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Map;
         let pitch_text_with_map = *layout.text_pitch_alignment.uniform() == AlignmentType::Map;
-        let rotate_icon_with_map = *layout.icon_rotation_alignment.uniform() == AlignmentType::Map;
-        let pitch_icon_with_map = *layout.icon_pitch_alignment.uniform() == AlignmentType::Map;
         let screen_space = *layout.symbol_screen_space.uniform();
         let text_translation = translation(&tile.id, &data.text_translate, view, screen_space);
         let icon_translation = translation(&tile.id, &data.icon_translate, view, screen_space);
@@ -148,7 +146,6 @@ impl<'a> PlacementContext<'a> {
             rotate_text_with_map,
             pitch_text_with_map,
             text_plane: plane(pitch_text_with_map, rotate_text_with_map, text_translation),
-            icon_plane: plane(pitch_icon_with_map, rotate_icon_with_map, icon_translation),
             heights,
             tile_projector,
             text_translation,
@@ -181,10 +178,20 @@ impl<'a> PlacementContext<'a> {
         self.collision(&self.text_plane, self.text_translation, self.text_overlap_mode)
     }
 
-    /// How the bucket's icons collide. Their boxes turn and pitch with the
-    /// text's alignment.
-    pub(crate) fn icon_collision(&self) -> PartCollision<'_> {
-        self.collision(&self.icon_plane, self.icon_translation, self.icon_overlap_mode)
+    /// How `icon` collides: its box turns and pitches as the icon draws.
+    pub(crate) fn icon_collision(&self, icon: &IconPart) -> PartCollision<'_> {
+        PartCollision {
+            rotate_with_map: icon.rotate_with_map,
+            pitch_with_map: icons_pitch_with_map(self.layout(), icon.rotate_with_map),
+            ..self.fitted_icon_collision()
+        }
+    }
+
+    /// How an icon fitted to its text collides where it follows the text to
+    /// a variable anchor: its box turns and pitches as the text's.
+    pub(crate) fn fitted_icon_collision(&self) -> PartCollision<'_> {
+        // Icons' boxes never follow lines, which alone read the label plane.
+        self.collision(&self.text_plane, self.icon_translation, self.icon_overlap_mode)
     }
 
     fn collision<'s>(

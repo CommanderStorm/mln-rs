@@ -215,7 +215,7 @@ fn symbol_bucket() {
     assert!(!bucket.has_text_data());
     assert!(!bucket.has_data());
 
-    bucket.state.text.segments.push(SegmentBase::new(0, 0));
+    bucket.state.text.triangles.segments.push(SegmentBase::new(0, 0));
     assert!(bucket.has_text_data());
     assert!(bucket.has_data());
 

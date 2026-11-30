@@ -16,7 +16,7 @@ use mln_style::types::{AlignmentType, IconTextFitType, TextRotationAlignmentType
 use super::collision::{icon_overlap, text_overlap};
 use super::context::translation;
 use super::{BucketPlacementData, JointOpacityState, Symbols, VariableOffset};
-use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolBucketState};
+use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolBucketState, icons_pitch_with_map};
 use crate::layers::symbol::instance::{Justification, SymbolInstance, TextPart};
 use crate::layers::symbol::projection::{
     LabelPlaneProjector, LineLabelAlignment, SymbolHeights, add_dynamic_attributes, evaluate_size_for_feature,
@@ -172,29 +172,42 @@ impl Shown<'_> {
         let heights = SymbolHeights::new(self.ground, tile.id, layout);
         if along_line {
             let mut laid_out = false;
-            if *layout.icon_rotation_alignment.uniform() == AlignmentType::Map {
-                let alignment = LineLabelAlignment {
-                    pitch_with_map: *layout.icon_pitch_alignment.uniform() == AlignmentType::Map,
-                    rotate_with_map: true,
-                    keep_upright: *layout.icon_keep_upright.uniform(),
-                };
-                for buffer in [&mut bucket.state.sdf_icon, &mut bucket.state.icon] {
-                    if buffer.segments.is_empty() {
-                        continue;
-                    }
-                    let (positions, runs, pools) = buffer.positions_and_symbols(layer_id);
-                    reproject_line_labels(
-                        positions,
-                        runs,
-                        pools,
-                        &tile_projector,
-                        heights,
-                        &bucket.icon_size_binder,
-                        icon_translation,
-                        alignment,
-                    );
-                    laid_out = true;
+            // The icons that turn with the map follow their lines; the
+            // others draw at their anchors.
+            let alignment = LineLabelAlignment {
+                pitch_with_map: icons_pitch_with_map(layout, true),
+                rotate_with_map: true,
+                keep_upright: *layout.icon_keep_upright.uniform(),
+            };
+            let SymbolBucketState { symbol_instances, icon, sdf_icon, .. } = &mut bucket.state;
+            for (buffer, sdf) in [(sdf_icon, true), (icon, false)] {
+                if buffer.map_triangles.segments.is_empty() {
+                    continue;
                 }
+                // The runs that follow their lines, where not all of them do.
+                let mut follows = Vec::new();
+                if !buffer.triangles.segments.is_empty() {
+                    follows.resize(buffer.placed_symbols.len(), false);
+                    let icons = symbol_instances.iter().filter_map(|symbol| symbol.icon.as_ref());
+                    for icon in icons.filter(|icon| icon.sdf == sdf && icon.rotate_with_map) {
+                        for (run, _) in icon.runs() {
+                            follows[run] = true;
+                        }
+                    }
+                }
+                let (positions, runs, pools) = buffer.positions_and_symbols(layer_id);
+                reproject_line_labels(
+                    positions,
+                    runs,
+                    |run| follows.get(run).is_none_or(|&follows| follows),
+                    pools,
+                    &tile_projector,
+                    heights,
+                    &bucket.icon_size_binder,
+                    icon_translation,
+                    alignment,
+                );
+                laid_out = true;
             }
             let rotation_alignment = *layout.text_rotation_alignment.uniform();
             if has_text && rotation_alignment != TextRotationAlignmentType::Viewport {
@@ -202,6 +215,7 @@ impl Shown<'_> {
                 reproject_line_labels(
                     positions,
                     runs,
+                    |_| true,
                     pools,
                     &tile_projector,
                     heights,

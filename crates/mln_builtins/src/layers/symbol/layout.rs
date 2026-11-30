@@ -48,7 +48,7 @@ use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::anchors::{LineLabel, center_anchor, line_anchors};
 use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, PlacedSymbol, QuadCorner, SortKeyRange, SymbolBucket, SymbolBucketState,
-    SymbolBucketStyle, SymbolLayoutFlags, SymbolSizeBinder, max_height_offset,
+    SymbolBucketStyle, SymbolLayoutFlags, SymbolSizeBinder, icon_rotates_with_map, max_height_offset,
 };
 use crate::layers::symbol::clip_lines::clip_lines;
 use crate::layers::symbol::feature::SymbolFeature;
@@ -224,15 +224,9 @@ fn create_layout(
     evaluation_parameters.global_state = global_state;
     let mut layout = unevaluated.evaluate(&evaluation_parameters);
 
+    // Each icon resolves its own `icon-rotation-alignment`, and the
+    // `icon-pitch-alignment` that follows it (`icon_rotates_with_map`).
     let placement = layout.symbol_placement.clone();
-    if *layout.icon_rotation_alignment.uniform() == AlignmentType::Auto {
-        layout.icon_rotation_alignment = Evaluated::Constant(if *placement.uniform() == SymbolPlacementType::Point {
-            AlignmentType::Viewport
-        } else {
-            AlignmentType::Map
-        });
-    }
-
     if *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Auto {
         layout.text_rotation_alignment = Evaluated::Constant(if *placement.uniform() == SymbolPlacementType::Point {
             TextRotationAlignmentType::Viewport
@@ -241,8 +235,8 @@ fn create_layout(
         });
     }
 
-    // If unspecified `*-pitch-alignment` inherits `*-rotation-alignment`, and
-    // `viewport-glyph` pitches with the viewport.
+    // If unspecified `text-pitch-alignment` inherits `text-rotation-alignment`,
+    // and `viewport-glyph` pitches with the viewport.
     if *layout.text_pitch_alignment.uniform() == AlignmentType::Auto {
         layout.text_pitch_alignment =
             Evaluated::Constant(if *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Map {
@@ -250,9 +244,6 @@ fn create_layout(
             } else {
                 AlignmentType::Viewport
             });
-    }
-    if *layout.icon_pitch_alignment.uniform() == AlignmentType::Auto {
-        layout.icon_pitch_alignment = layout.icon_rotation_alignment.clone();
     }
 
     layout
@@ -324,6 +315,8 @@ struct FeatureSymbols<'a> {
     values: &'a SymbolLayoutProperties::Values,
     icons: &'a ImagePositions,
     text_placement: SymbolPlacementType,
+    /// Whether the feature's icon turns with the map.
+    rotate_icon_with_map: bool,
     has_icon_text_fit: bool,
     allow_vertical_placement: bool,
     overscaling: f32,
@@ -414,6 +407,7 @@ impl FeatureSymbols<'_> {
                 icon_feature(icon, self.values.icon_rotate + VERTICAL_ROTATION, &mut pools.collision_boxes)
             }),
             sdf: icon.image.sdf,
+            rotate_with_map: self.rotate_icon_with_map,
         });
         LaidOutSymbol {
             symbol: SymbolInstance {
@@ -939,6 +933,7 @@ impl SymbolLayout {
             values: &values,
             icons,
             text_placement,
+            rotate_icon_with_map: icon_rotates_with_map(values.icon_rotation_alignment, placement),
             has_icon_text_fit,
             allow_vertical_placement: self.allow_vertical_placement,
             overscaling: self.overscaling,
@@ -1114,6 +1109,8 @@ struct RunInfo {
     line: PoolRange,
     tile_distances: PoolRange,
     sort_key: f32,
+    /// Whether the run is of an icon that turns with the map.
+    map_aligned: bool,
 }
 
 impl BucketWriter<'_> {
@@ -1122,7 +1119,7 @@ impl BucketWriter<'_> {
         let LaidOutSymbol { mut symbol, quads, text_offset, icon_offset, .. } = laid_out;
         let (anchor, height_offset) = (symbol.anchor, symbol.height_offset);
         let allow_vertical_placement = self.allow_vertical_placement;
-        let run = |size, offset, writing_modes, line, tile_distances| RunInfo {
+        let run = |size, offset, writing_modes, line, tile_distances, map_aligned| RunInfo {
             anchor,
             height_offset,
             size,
@@ -1136,15 +1133,17 @@ impl BucketWriter<'_> {
             line,
             tile_distances,
             sort_key: feature.sort_key,
+            map_aligned,
         };
 
         // Icons go first, so that a text's runs follow its icon's.
         if let Some(icon) = &mut symbol.icon {
             let size = self.icon_size.vertex_size_data(feature);
             let buffer = if icon.sdf { &mut self.state.sdf_icon } else { &mut self.state.icon };
+            let map_aligned = icon.rotate_with_map;
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
-                let info = run(size, icon_offset, writing_modes, line, PoolRange::default());
+                let info = run(size, icon_offset, writing_modes, line, PoolRange::default(), map_aligned);
                 add_run(buffer, &info, run_quads, |_, _| {})
             };
             icon.run = add(quads.icon.as_deref().unwrap_or_default(), WritingMode::None);
@@ -1192,7 +1191,7 @@ impl BucketWriter<'_> {
                 }
             };
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
-                let info = run(size, text_offset, writing_modes, line, tile_distances);
+                let info = run(size, text_offset, writing_modes, line, tile_distances, false);
                 add_run(buffer, &info, run_quads, |quad, length| {
                     if *section_overrides {
                         if let Some(previous) = section
@@ -1282,7 +1281,12 @@ fn add_quad(buffer: &mut Buffer, run: &RunInfo, quad: &SymbolQuad) -> usize {
     // in count with the layout vertices.
     buffer.dynamic_attribute_data.extend([SymbolBucket::dynamic_layout_attributes(anchor, 0.0, 0.0); 4]);
     buffer.opacity_attribute_data.extend([SymbolBucket::opacity_attributes(true, 1.0); 4]);
-    let mut triangles = Indexed { indexes: &mut buffer.triangles, segments: &mut buffer.segments };
+    // The icons that turn with the map and the rest draw the same vertices
+    // with triangles of their own. A segment ends where the other's quads
+    // come between, so that drawing the segments of both in the order of
+    // their vertices keeps the quads' order.
+    let triangles = if run.map_aligned { &mut buffer.map_triangles } else { &mut buffer.triangles };
+    let mut triangles = Indexed { indexes: &mut triangles.indexes, segments: &mut triangles.segments };
     triangles.add_keyed(buffer.attribute_data.get_mut(), first, run.sort_key, [[0, 1, 2], [1, 2, 3]])
 }
 

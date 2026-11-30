@@ -19,7 +19,7 @@ use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolP
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
-use mln_style::types::TextWritingModeType;
+use mln_style::types::{AlignmentType, SymbolPlacementType, TextWritingModeType};
 use mln_wire::payload::pod;
 
 use crate::layers::segments::SegmentBase;
@@ -322,12 +322,23 @@ pub(crate) struct Buffer {
     /// otherwise, where the layout vertices' offsets are the heights.
     #[wire(skip)]
     pub(crate) elevation_attribute_data: Vec<f32>,
-    /// Three indices per triangle.
-    #[wire(with = "pod")]
-    pub(crate) triangles: Vec<u16>,
-    pub(crate) segments: Vec<SegmentBase>,
+    /// The triangles of the quads, but those of icons that rotate with the
+    /// map.
+    pub(crate) triangles: Triangles,
+    /// The triangles of the icons that rotate with the map, which draw apart
+    /// from the others, with their own alignment. Empty for text.
+    pub(crate) map_triangles: Triangles,
     pub(crate) placed_symbols: Vec<PlacedSymbol>,
     pub(crate) pools: PlacedSymbolPools,
+}
+
+/// Triangles over a buffer's vertices, and the segments that draw them.
+#[derive(Clone, Debug, Default, mln_wire::Wire)]
+pub(crate) struct Triangles {
+    /// Three indices per triangle.
+    #[wire(with = "pod")]
+    pub(crate) indexes: Vec<u16>,
+    pub(crate) segments: Vec<SegmentBase>,
 }
 
 /// The geometry of a buffer's placed symbols, which they hold ranges of.
@@ -386,16 +397,33 @@ impl Buffer {
         range.iter().any(|vertex| vertex.a1[0] != 0.0)
     }
 
-    /// Whether the draw of `segment` (one segment, or `None` for the
-    /// whole buffer) has any vertex that can draw.
-    pub(crate) fn segment_has_visible_vertices(&self, segment: Option<usize>) -> bool {
+    /// Whether the draw of `segment` of the triangles of icons that rotate
+    /// with the map or not (`map_aligned`), one segment or `None` for all of
+    /// them, has any vertex that can draw.
+    pub(crate) fn segment_has_visible_vertices(&self, map_aligned: bool, segment: Option<usize>) -> bool {
+        let segments = &self.triangles(map_aligned).segments;
+        let visible = |segment: &SegmentBase| self.has_visible_vertices(segment.vertex_offset, segment.vertex_length);
         match segment {
-            Some(i) => self
-                .segments
-                .get(i)
-                .is_none_or(|segment| self.has_visible_vertices(segment.vertex_offset, segment.vertex_length)),
-            None => self.has_visible_vertices(0, self.attribute_data.len()),
+            Some(i) => segments.get(i).is_none_or(visible),
+            None => segments.iter().any(visible),
         }
+    }
+
+    /// The triangles of the icons that rotate with the map, or of the rest
+    /// of the quads.
+    pub(crate) fn triangles(&self, map_aligned: bool) -> &Triangles {
+        if map_aligned { &self.map_triangles } else { &self.triangles }
+    }
+
+    /// Whether the buffer has icons that turn with the map and icons that
+    /// don't, which draw segment by segment in the features' order.
+    pub(crate) fn mixes_alignments(&self) -> bool {
+        !self.triangles.segments.is_empty() && !self.map_triangles.segments.is_empty()
+    }
+
+    /// Whether the buffer draws any triangles.
+    pub(crate) fn has_triangles(&self) -> bool {
+        !self.triangles.segments.is_empty() || !self.map_triangles.segments.is_empty()
     }
 }
 
@@ -561,13 +589,13 @@ impl SymbolBucket {
     }
 
     pub(crate) fn has_text_data(&self) -> bool {
-        !self.state.text.segments.is_empty()
+        self.state.text.has_triangles()
     }
     pub(crate) fn has_icon_data(&self) -> bool {
-        !self.state.icon.segments.is_empty()
+        self.state.icon.has_triangles()
     }
     pub(crate) fn has_sdf_icon_data(&self) -> bool {
-        !self.state.sdf_icon.segments.is_empty()
+        self.state.sdf_icon.has_triangles()
     }
 
     pub(crate) fn has_format_section_overrides(&self) -> bool {
@@ -599,14 +627,27 @@ impl SymbolBucket {
 
         // The current approach to sorting doesn't sort across text and icon
         // segments so don't try. Sorting within segments separately seemed
-        // not to be worth the complexity.
-        if state.text.segments.len() > 1 || (state.icon.segments.len() > 1 || state.sdf_icon.segments.len() > 1) {
+        // not to be worth the complexity. Icons of both alignments draw in
+        // segments that keep the features' order, which sorting would have
+        // to regroup, so they keep it.
+        let buffers = [&state.text, &state.icon, &state.sdf_icon];
+        if buffers.iter().any(|buffer| {
+            !buffer.mixes_alignments()
+                && (buffer.triangles.segments.len() > 1 || buffer.map_triangles.segments.len() > 1)
+        }) {
             return false;
         }
+        let sorts_icons = !state.icon.mixes_alignments();
+        let sorts_sdf_icons = !state.sdf_icon.mixes_alignments();
 
-        state.text.triangles.clear();
-        state.icon.triangles.clear();
-        state.sdf_icon.triangles.clear();
+        state.text.triangles.indexes.clear();
+        for buffer in [sorts_icons.then_some(&mut state.icon), sorts_sdf_icons.then_some(&mut state.sdf_icon)]
+            .into_iter()
+            .flatten()
+        {
+            buffer.triangles.indexes.clear();
+            buffer.map_triangles.indexes.clear();
+        }
 
         let mut symbols_sort_order = Vec::with_capacity(state.symbol_instances.len());
 
@@ -618,13 +659,16 @@ impl SymbolBucket {
             symbols_sort_order.push(symbol.data_feature_index);
             if let Some(text) = &symbol.text {
                 for (run, _) in text.runs.all() {
-                    add_placed_symbol(&mut state.text.triangles, &state.text.placed_symbols[run]);
+                    add_placed_symbol(&mut state.text.triangles.indexes, &state.text.placed_symbols[run]);
                 }
             }
-            if let Some(icon) = &symbol.icon {
+            if let Some(icon) = symbol.icon.as_ref().filter(|icon| if icon.sdf { sorts_sdf_icons } else { sorts_icons })
+            {
                 let buffer = if icon.sdf { &mut state.sdf_icon } else { &mut state.icon };
                 for (run, _) in icon.runs() {
-                    add_placed_symbol(&mut buffer.triangles, &buffer.placed_symbols[run]);
+                    let triangles =
+                        if icon.rotate_with_map { &mut buffer.map_triangles } else { &mut buffer.triangles };
+                    add_placed_symbol(&mut triangles.indexes, &buffer.placed_symbols[run]);
                 }
             }
         }
@@ -689,6 +733,30 @@ impl SymbolBucket {
     #[must_use]
     pub(crate) fn opacity_attributes(placed: bool, opacity: f32) -> SymbolOpacityVertex {
         SymbolOpacityVertex { a1: [((u32::from((opacity * 127.0) as u8) << 1) | u32::from(placed)) as f32] }
+    }
+}
+
+/// Whether an icon whose `icon-rotation-alignment` is `alignment`, of a
+/// layer placed as `placement`, turns with the map: `auto` turns the icons
+/// that follow lines.
+#[must_use]
+pub(crate) fn icon_rotates_with_map(alignment: AlignmentType, placement: SymbolPlacementType) -> bool {
+    match alignment {
+        AlignmentType::Map => true,
+        AlignmentType::Viewport => false,
+        AlignmentType::Auto => placement != SymbolPlacementType::Point,
+    }
+}
+
+/// Whether the icons of `layout` that turn with the map, or don't
+/// (`rotate_with_map`), pitch with it: as `icon-pitch-alignment` says, or
+/// where that is `auto`, as they turn.
+#[must_use]
+pub(crate) fn icons_pitch_with_map(layout: &SymbolLayoutProperties::PossiblyEvaluated, rotate_with_map: bool) -> bool {
+    match *layout.icon_pitch_alignment.uniform() {
+        AlignmentType::Map => true,
+        AlignmentType::Viewport => false,
+        AlignmentType::Auto => rotate_with_map,
     }
 }
 
@@ -776,11 +844,13 @@ mod tests {
             SymbolBucket::opacity_attributes(true, 1.0),
             SymbolBucket::opacity_attributes(true, 1.0),
         ]);
-        buffer.segments.push(SegmentBase::with_lengths(0, 0, 2, 0));
-        buffer.segments.push(SegmentBase::with_lengths(2, 0, 2, 0));
-        assert!(!buffer.segment_has_visible_vertices(Some(0)));
-        assert!(buffer.segment_has_visible_vertices(Some(1)));
+        buffer.triangles.segments.push(SegmentBase::with_lengths(0, 0, 2, 0));
+        buffer.map_triangles.segments.push(SegmentBase::with_lengths(2, 0, 2, 0));
+        assert!(!buffer.segment_has_visible_vertices(false, Some(0)));
+        assert!(!buffer.segment_has_visible_vertices(false, None));
+        assert!(buffer.segment_has_visible_vertices(true, Some(0)));
+        assert!(buffer.segment_has_visible_vertices(true, None));
         // An unknown segment draws.
-        assert!(buffer.segment_has_visible_vertices(Some(2)));
+        assert!(buffer.segment_has_visible_vertices(false, Some(1)));
     }
 }
