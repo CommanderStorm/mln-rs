@@ -1,6 +1,9 @@
 // A gesture recognizer's calls and the structs they pass: taps come back as
-// events of the input that made them, a box-zoom drag reports its box, and
-// options out of range are rejected.
+// events of the input that made them, a box-zoom drag reports its box, deltas
+// end with the platform's fling or a cancel, and options out of range are
+// rejected.
+
+#include <math.h>
 
 #include "support/test_support.h"
 
@@ -83,6 +86,40 @@ static void taps_and_box_zooms_come_back_in_results(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static void deltas_end_with_a_fling_or_a_cancel(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_gesture_recognizer recognizer = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_gesture_recognizer_create(map, NULL, &recognizer, NULL));
+
+  mln_gesture_input delta = {
+    .size = sizeof(mln_gesture_input), .type = MLN_GESTURE_INPUT_DELTA
+  };
+  delta.data.delta.pan = (mln_screen_point){.x = 10.0};
+  TEST_ASSERT_TRUE(handle(recognizer, delta, 0).handled);
+  mln_gesture_input end = {
+    .size = sizeof(mln_gesture_input), .type = MLN_GESTURE_INPUT_DELTA_END
+  };
+  end.data.delta_end.has_fling = true;
+  end.data.delta_end.fling.pan = (mln_screen_point){.x = 1000.0};
+  TEST_ASSERT_TRUE(handle(recognizer, end, 16).handled);
+
+  // A cancel carries nothing, and with nothing under way does nothing.
+  const mln_gesture_input cancel = {
+    .size = sizeof(mln_gesture_input), .type = MLN_GESTURE_INPUT_DELTA_CANCEL
+  };
+  TEST_ASSERT_FALSE(handle(recognizer, cancel, 32).handled);
+  end.data.delta_end.fling.zoom = NAN;
+  mln_gesture_result result = {.size = sizeof(mln_gesture_result)};
+  MLN_TEST_INVALID(
+    mln_gesture_recognizer_handle(recognizer, &end, 48, &result, NULL)
+  );
+
+  mln_gesture_recognizer_release(recognizer);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 static void options_out_of_range_are_rejected(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
@@ -116,5 +153,6 @@ static void options_out_of_range_are_rejected(void) {
 
 MLN_TEST_GROUP {
   RUN_TEST(taps_and_box_zooms_come_back_in_results);
+  RUN_TEST(deltas_end_with_a_fling_or_a_cancel);
   RUN_TEST(options_out_of_range_are_rejected);
 }

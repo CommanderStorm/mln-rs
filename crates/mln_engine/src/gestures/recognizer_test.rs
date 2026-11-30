@@ -207,8 +207,23 @@ impl Rig {
         self.send(Input::PointerUp { id, position: p(x, y) });
     }
 
-    fn pinch(&mut self, scale: f64, rotation: f64, phase: PinchPhase) {
-        self.send(Input::Pinch { center: p(200.0, 200.0), scale, rotation, phase });
+    /// One update of a pinch the platform recognized around (200, 200), as a
+    /// host sends it: scaling by `scale` and turning the fingers `rotation`
+    /// degrees clockwise.
+    fn pinch(&mut self, scale: f64, rotation: f64) {
+        let (position, pan) = (p(200.0, 200.0), p(0.0, 0.0));
+        self.send(Input::Delta { position, discrete: false, pan, zoom: scale.log2(), bearing: -rotation, pitch: 0.0 });
+    }
+
+    /// A scroll the platform recognized, as Android Auto's `onScroll`: the
+    /// content moves `dx` px right, at once.
+    fn scroll(&mut self, dx: f64) {
+        let position = p(400.0, 300.0);
+        self.send(Input::Delta { position, discrete: false, pan: p(dx, 0.0), zoom: 0.0, bearing: 0.0, pitch: 0.0 });
+    }
+
+    fn delta_end(&mut self, fling: Option<Fling>) -> bool {
+        self.input.handle(Input::DeltaEnd { fling }, self.now)
     }
 
     /// One display frame: 16 ms on, for the recognizer and the transform.
@@ -405,21 +420,20 @@ fn pinching_zooms_and_twisting_rotates_around_the_fingers() {
 }
 
 #[test]
-fn platform_pinches_zoom_turn_and_glide() {
+fn platform_pinches_zoom_turn_and_glide_when_they_end() {
     let mut rig = Rig::new();
     let ground = rig.unproject(p(200.0, 200.0));
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
-    assert!(rig.input.is_active() && rig.input.camera.is_gesture_in_progress());
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), -2.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), -2.0);
     }
+    assert!(rig.input.is_active() && rig.input.camera.is_gesture_in_progress());
     // Half a level in, and 20 degrees counterclockwise: the bearing rises.
     assert_abs_diff_eq!(rig.zoom(), 12.5, epsilon = 1e-9);
     assert_abs_diff_eq!(rig.bearing(), 20.0, epsilon = 1e-9);
     let under = rig.project(ground);
     assert!(distance(under, p(200.0, 200.0)) < 1e-5, "{under:?}");
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    assert!(rig.delta_end(None));
     assert!(!rig.input.is_active());
     assert!(rig.input.camera.is_gesture_in_progress(), "the gesture lasts through its glide");
     rig.settle();
@@ -432,38 +446,41 @@ fn platform_pinches_zoom_turn_and_glide() {
 }
 
 #[test]
-fn a_cancelled_platform_pinch_doesnt_glide_and_a_touch_takes_over() {
-    // An update without a begin begins.
+fn cancelled_deltas_dont_glide_and_a_touch_takes_over() {
     let mut rig = Rig::new();
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), 0.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), 0.0);
     }
-    rig.pinch(1.0, 0.0, PinchPhase::Cancel);
+    assert!(rig.input.handle(Input::DeltaCancel, rig.now));
     assert_eq!(rig.settle(), 0);
     assert!(!rig.input.camera.is_gesture_in_progress());
     assert_abs_diff_eq!(rig.zoom(), 12.5, epsilon = 1e-9);
+    assert!(!rig.input.handle(Input::DeltaCancel, rig.now), "nothing under way");
 
-    rig.pinch(2.0, 0.0, PinchPhase::Begin);
-    assert_abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9);
+    // A touch takes the gesture over: the pinch joins it, and ends with it,
+    // at the touch's speed.
+    rig.pinch(2.0, 0.0);
     rig.down(1, PointerKind::Touch, 300.0, 300.0);
-    rig.pinch(2.0, 0.0, PinchPhase::Update);
-    rig.pinch(1.0, 0.0, PinchPhase::End);
-    assert_abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9);
+    rig.now += 16.0;
+    rig.pinch(2.0, 0.0);
+    assert_abs_diff_eq!(rig.zoom(), 14.5, epsilon = 1e-9);
+    assert!(!rig.delta_end(None));
+    assert!(!rig.input.handle(Input::DeltaCancel, rig.now));
     rig.up(1, 300.0, 300.0);
-    assert_eq!(rig.settle(), 0);
+    rig.settle();
+    assert_abs_diff_eq!(rig.zoom(), 14.5, epsilon = 1e-9);
 }
 
 #[test]
 fn a_platform_pinch_held_still_before_it_ends_doesnt_glide() {
     let mut rig = Rig::new();
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), 1.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), 1.0);
     }
-    rig.now += 300.0;
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    rig.now += 100.0;
+    assert!(rig.delta_end(None));
     let (zoom, bearing) = (rig.zoom(), rig.bearing());
     rig.settle();
     assert_abs_diff_eq!(rig.zoom(), zoom, epsilon = 1e-9);
@@ -472,13 +489,86 @@ fn a_platform_pinch_held_still_before_it_ends_doesnt_glide() {
 }
 
 #[test]
-fn a_platform_pinch_stops_a_delta_ease() {
+fn a_fling_releases_the_deltas_under_way_at_its_speed() {
+    use crate::map::CameraChangeSource::{Gesture, Momentum};
+    // Scrolls at 10 px per 16 ms, 625 px/s, then the platform's fling at
+    // 1000 px/s, as Android Auto sends them.
     let mut rig = Rig::new();
-    rig.send(detents(p(400.0, 300.0), -1.0));
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
+    let ground = rig.unproject(p(400.0, 300.0));
+    for _ in 0..8 {
+        rig.now += 16.0;
+        rig.scroll(10.0);
+    }
+    assert!(rig.delta_end(Some(Fling { pan: p(1000.0, 0.0), ..Fling::default() })));
+    assert!(!rig.input.is_active());
     rig.settle();
-    assert_abs_diff_eq!(rig.zoom(), 12.0, epsilon = 1e-9);
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    assert_abs_diff_eq!(rig.project(ground).x - 480.0, glide(1000.0), epsilon = 0.01);
+    // One gesture, then its glide.
+    let seen = std::mem::take(&mut rig.input.camera.sources);
+    assert!(seen[..seen.len() - 1].iter().all(|&s| s == Gesture), "{seen:?}");
+    assert_eq!(seen.last(), Some(&Momentum));
+
+    // Without a fling, the scrolls glide at their own speed.
+    let mut rig = Rig::new();
+    let ground = rig.unproject(p(400.0, 300.0));
+    for _ in 0..8 {
+        rig.now += 16.0;
+        rig.scroll(10.0);
+    }
+    assert!(rig.delta_end(None));
+    rig.settle();
+    assert_abs_diff_eq!(rig.project(ground).x - 480.0, glide(625.0), epsilon = 0.01);
+}
+
+#[test]
+fn a_fling_without_deltas_is_a_gesture_of_its_own() {
+    let mut rig = Rig::new();
+    rig.input.camera.ease_to(
+        &CameraOptions { bearing: Some(45.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_millis(500)),
+    );
+    let ground = rig.unproject(p(200.0, 200.0));
+    let fling = Fling { position: p(200.0, 200.0), pan: p(1000.0, 0.0), zoom: 2.0, ..Fling::default() };
+    assert!(rig.delta_end(Some(fling)));
+    assert!(rig.input.camera.is_gesture_in_progress(), "the gesture lasts through its glide");
+    rig.settle();
+    assert!(!rig.input.camera.is_gesture_in_progress());
+    assert_eq!(rig.bearing(), 0.0, "the fling stopped the camera's animation");
+    assert!(rig.zoom() > 12.2, "{}", rig.zoom());
+    // The pan glides, and the zoom holds the fling's position.
+    let moved = rig.project(ground);
+    assert!(moved.x - 200.0 > glide(1000.0) - 1.0, "{moved:?}");
+
+    // A fling of parts that are off, or with no speed, does nothing, and
+    // nothing under way has nothing to end.
+    let mut off = GestureOptions::default();
+    off.pan.enabled = false;
+    let mut rig = Rig::with(&off);
+    assert!(!rig.delta_end(Some(Fling { pan: p(1000.0, 0.0), ..Fling::default() })));
+    assert!(!rig.delta_end(Some(Fling::default())));
+    assert!(!rig.delta_end(None));
+    assert!(!rig.input.camera.is_gesture_in_progress());
+}
+
+#[test]
+fn a_fling_during_a_pointer_gesture_does_nothing() {
+    let mut rig = Rig::new();
+    rig.down(1, PointerKind::Mouse, 400.0, 300.0);
+    rig.now += 16.0;
+    rig.to(1, 450.0, 300.0);
+    assert!(!rig.delta_end(Some(Fling { pan: p(1000.0, 0.0), ..Fling::default() })));
+    assert!(rig.input.is_active());
+}
+
+#[test]
+fn discrete_deltas_finish_their_ease_after_they_end() {
+    let mut rig = Rig::new();
+    rig.send(key(p(0.0, 0.0), 30.0, 0.0));
+    rig.frame();
+    assert!(rig.delta_end(None));
+    rig.settle();
+    assert_abs_diff_eq!(rig.bearing(), 30.0, epsilon = 1e-9);
+    assert!(!rig.input.camera.is_gesture_in_progress());
 }
 
 #[test]
@@ -784,12 +874,11 @@ fn rotate_and_pitch_turn_their_gestures_off() {
 
     // A platform pinch zooms without turning.
     let mut rig = Rig::with(&off);
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), -2.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), -2.0);
     }
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    rig.delta_end(None);
     rig.settle();
     assert!(rig.zoom() > 12.5, "{}", rig.zoom());
     assert_eq!(rig.bearing(), 0.0);

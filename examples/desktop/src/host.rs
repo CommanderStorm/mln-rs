@@ -28,7 +28,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{Input, Modes, PinchPhase, PointerKind};
+use mln_engine::gestures::{Input, Modes, PointerKind};
 use mln_engine::map::MapEvent;
 use mln_runtime::frame_pacer::FramePacer;
 use mln_style::error::Error;
@@ -290,33 +290,40 @@ impl Open {
         self.inbox.send(Message::Input { input, at: Instant::now() });
     }
 
-    /// One of the trackpad's two streams, as part of a pinch of both: the
-    /// first to begin begins the pinch, and the last to end ends it.
+    /// One of the trackpad's two streams, as part of a pinch of both: each
+    /// update zooms by `scale` and turns the fingers `rotation` degrees
+    /// clockwise around the cursor, and the last stream to end ends the
+    /// pinch.
     fn trackpad(&mut self, rotating: bool, scale: f64, rotation: f64, phase: TouchPhase) {
         let active = self.pinching || self.rotating;
         // A pinch that begins over the controls isn't the map's.
         let over_controls = egui_over(self.egui.egui_ctx(), self.cursor_points);
         let stream = if rotating { &mut self.rotating } else { &mut self.pinching };
-        let phase = match phase {
+        match phase {
             TouchPhase::Started if over_controls && !active => return,
-            TouchPhase::Started => {
-                *stream = true;
-                if active {
-                    return;
-                }
-                PinchPhase::Begin
-            }
-            TouchPhase::Moved if *stream => PinchPhase::Update,
+            TouchPhase::Started => *stream = true,
+            TouchPhase::Moved if *stream => {}
             TouchPhase::Ended | TouchPhase::Cancelled if *stream => {
                 *stream = false;
-                if self.pinching || self.rotating {
-                    return;
+                if !(self.pinching || self.rotating) {
+                    self.input(if phase == TouchPhase::Ended {
+                        Input::DeltaEnd { fling: None }
+                    } else {
+                        Input::DeltaCancel
+                    });
                 }
-                if phase == TouchPhase::Ended { PinchPhase::End } else { PinchPhase::Cancel }
+                return;
             }
             _ => return,
-        };
-        self.input(Input::Pinch { center: self.cursor, scale, rotation, phase });
+        }
+        self.input(Input::Delta {
+            position: self.cursor,
+            discrete: false,
+            pan: ScreenCoordinate::default(),
+            zoom: scale.log2(),
+            bearing: -rotation,
+            pitch: 0.0,
+        });
     }
 }
 

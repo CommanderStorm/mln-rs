@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use mln_engine::RenderMode;
 use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{GestureEvent, GestureRecognizer, Input, Modes, NextTick, PinchPhase, PointerKind};
+use mln_engine::gestures::{GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerKind};
 use mln_engine::map::MapEvent;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
@@ -1139,7 +1139,16 @@ impl View {
             bearing: 0.0,
             pitch: 0.0,
         };
-        let pinch = |scale: f64, rotation: f64, phase: PinchPhase| Input::Pinch { center, scale, rotation, phase };
+        // A trackpad pinch's update, as the host sends it: zoom levels, and
+        // the fingers' clockwise turn as a bearing the other way.
+        let pinch = |zoom: f64, rotation: f64| Input::Delta {
+            position: center,
+            discrete: false,
+            pan: ScreenCoordinate::default(),
+            zoom,
+            bearing: -rotation,
+            pitch: 0.0,
+        };
         let (name, inputs, keys, actions): (&str, Vec<Input>, Vec<KeyCode>, Vec<Action>) = match step {
             0 => ("start", vec![], vec![], vec![]),
             1 => ("drag (pan, then glide) by (200, 100)", drag(none, 200.0, 100.0), vec![], vec![]),
@@ -1163,10 +1172,7 @@ impl View {
             8 => ("shift+drag (box zoom)", drag(box_zoom, 200.0, 150.0), vec![], vec![]),
             9 => (
                 "trackpad pinch (zoom out half a level, turn 20 degrees counterclockwise, then glide)",
-                std::iter::once(pinch(1.0, 0.0, PinchPhase::Begin))
-                    .chain(std::iter::repeat_n(pinch(2f64.powf(-0.05), -2.0, PinchPhase::Update), 10))
-                    .chain(std::iter::once(pinch(1.0, 0.0, PinchPhase::End)))
-                    .collect(),
+                std::iter::repeat_n(pinch(-0.05, -2.0), 10).chain([Input::DeltaEnd { fling: None }]).collect(),
                 vec![],
                 vec![],
             ),

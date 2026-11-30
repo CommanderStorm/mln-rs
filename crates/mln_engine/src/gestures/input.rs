@@ -76,14 +76,21 @@ pub enum Input {
     /// The modes that held keys select, for every pointer.
     Modes(Modes),
     /// Camera movement from anything but a pointer (a wheel, a trackpad
-    /// scroll, a dial, a crown, keys, buttons), which the host converts into
-    /// camera units: `pan` moves the map's content on screen in logical
-    /// pixels, `zoom` adds levels, `bearing` turns clockwise in degrees, and
-    /// `pitch` tilts in degrees. Zoom and turns hold `position` in place.
+    /// scroll, a dial, a crown, keys, buttons, a pinch or a pan the platform
+    /// recognized), which the host converts into camera units: `pan` moves
+    /// the map's content on screen in logical pixels, `zoom` adds levels,
+    /// `bearing` turns clockwise in degrees, and `pitch` tilts in degrees.
+    /// Zoom and turns hold `position` in place. A pinch the platform
+    /// recognized, which scales by `s` and turns its fingers `r` degrees
+    /// clockwise, is a zoom of `log2(s)` and a bearing of `-r` around its
+    /// center: the map turns with the fingers.
     ///
-    /// A continuous delta (a trackpad scroll) applies at once. A discrete one
-    /// (a wheel detent, a key press) eases, and a quick run of them merges
-    /// into one ease that speeds up. Deltas are one gesture until they idle.
+    /// A continuous delta (a trackpad scroll, a platform pinch) applies at
+    /// once. A discrete one (a wheel detent, a key press) eases, and a quick
+    /// run of them merges into one ease that speeds up. Deltas are one
+    /// gesture until they idle, or until [`Input::DeltaEnd`] or
+    /// [`Input::DeltaCancel`] ends them. During a pointer gesture they join
+    /// it, and a pointer that goes down takes over from them.
     Delta {
         position: ScreenCoordinate,
         discrete: bool,
@@ -92,31 +99,31 @@ pub enum Input {
         bearing: f64,
         pitch: f64,
     },
-    /// A pinch the platform recognized, such as a macOS trackpad's magnify
-    /// and rotate or a browser's Ctrl+wheel: each update zooms by `scale`
-    /// (above 1 spreads the fingers, zooming in) and turns `rotation` degrees
-    /// clockwise on screen since the last, around `center`. It glides on when
-    /// it ends, as a touch pinch does. An update without a begin begins;
-    /// pointers already down keep the map, and a touch that goes down takes
-    /// over from the pinch.
-    Pinch {
-        center: ScreenCoordinate,
-        scale: f64,
-        rotation: f64,
-        phase: PinchPhase,
+    /// The platform ended the deltas under way, as when the fingers of a
+    /// pinch or a pan it recognized lift: they glide on at `fling`, or
+    /// without one at the speed their continuous deltas had over their last
+    /// 100 ms, by the options' momentum. With no deltas under way, a fling
+    /// starts and releases a gesture of its own, such as an Android Auto
+    /// `onFling`. Discrete deltas still easing finish their ease. During a
+    /// pointer gesture it does nothing: the pointers end the gesture.
+    DeltaEnd {
+        fling: Option<Fling>,
     },
+    /// The platform took the deltas under way away: nothing continues, and
+    /// the camera's animations stop. During a pointer gesture it does
+    /// nothing.
+    DeltaCancel,
 }
 
-/// Where a platform-recognized pinch is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PinchPhase {
-    Begin,
-    Update,
-    /// The fingers lifted: the pinch glides on.
-    End,
-    /// The platform took the pinch away: nothing continues, and the camera's
-    /// animations stop.
-    Cancel,
+/// The speeds of a release the platform measured, per second in
+/// [`Input::Delta`]'s units. Zoom and turns hold `position` in place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fling {
+    pub position: ScreenCoordinate,
+    pub pan: ScreenCoordinate,
+    pub zoom: f64,
+    pub bearing: f64,
+    pub pitch: f64,
 }
 
 /// What a gesture means beyond moving the camera. Double taps and two-finger

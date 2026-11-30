@@ -31,6 +31,6 @@ mod recognizer;
 mod velocity;
 
 pub use camera::{GestureCamera, PendingEnd, zoom_range};
-pub use input::{GestureEvent, Input, Modes, PinchPhase, PointerKind};
+pub use input::{Fling, GestureEvent, Input, Modes, PointerKind};
 pub use options::{Axis, AxisOptions, GestureOptions, InvalidGestureOptions, Notch, PanOptions};
 pub use recognizer::{GestureRecognizer, NextTick};

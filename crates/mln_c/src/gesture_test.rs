@@ -4,8 +4,8 @@ use mln_runtime::Completion;
 use super::*;
 use crate::diagnostic::tests::{diagnostic, message};
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_gesture_delta, mln_gesture_input_data, mln_gesture_pointer,
-    mln_gesture_pointer_down, mln_screen_point,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_gesture_delta, mln_gesture_delta_end, mln_gesture_fling,
+    mln_gesture_input_data, mln_gesture_pointer, mln_gesture_pointer_down, mln_screen_point,
 };
 use crate::map::tests::{create_map, options as map_options, release_map};
 use crate::runtime::tests::{create, release};
@@ -156,6 +156,32 @@ fn a_discrete_delta_asks_for_ticks_until_it_idles() {
 }
 
 #[test]
+fn deltas_end_with_the_platforms_fling_or_cancel() {
+    let runtime = create();
+    let map = create_map(runtime, &map_options(1.0));
+    let recognizer = create_recognizer(map, None).unwrap();
+    let end = |fling: Option<mln_gesture_fling>| {
+        let delta_end = mln_gesture_delta_end { has_fling: fling.is_some(), fling: fling.unwrap_or_else(zeroed) };
+        input(MLN_GESTURE_INPUT_DELTA_END, mln_gesture_input_data { delta_end })
+    };
+    let cancel = input(MLN_GESTURE_INPUT_DELTA_CANCEL, zeroed());
+    // Nothing under way: only a fling has something to do.
+    assert!(!handle(recognizer, &end(None), 0.0).1.handled);
+    assert!(!handle(recognizer, &cancel, 0.0).1.handled);
+    let fling = mln_gesture_fling { pan: point(1000.0, 0.0), ..zeroed() };
+    let (status, result) = handle(recognizer, &end(Some(fling)), 0.0);
+    assert_eq!(status, MLN_STATUS_OK);
+    assert!(result.handled);
+
+    let delta = mln_gesture_delta { position: point(32.0, 16.0), pan: point(10.0, 0.0), ..zeroed() };
+    assert!(handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta }), 100.0).1.handled);
+    assert!(handle(recognizer, &cancel, 116.0).1.handled);
+    mln_gesture_recognizer_release(recognizer);
+    release_map(map);
+    release(runtime);
+}
+
+#[test]
 fn options_change_only_what_their_bits_set() {
     let runtime = create();
     let map = create_map(runtime, &map_options(1.0));
@@ -235,6 +261,11 @@ fn invalid_inputs_fail() {
         MLN_STATUS_INVALID_ARGUMENT
     );
     assert_eq!(handle(recognizer, &down(1, f64::INFINITY, 0.0, 0), 0.0).0, MLN_STATUS_INVALID_ARGUMENT);
+    let delta_end = mln_gesture_delta_end { has_fling: true, fling: mln_gesture_fling { zoom: f64::NAN, ..zeroed() } };
+    assert_eq!(
+        handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA_END, mln_gesture_input_data { delta_end }), 0.0).0,
+        MLN_STATUS_INVALID_ARGUMENT
+    );
     mln_gesture_recognizer_release(recognizer);
     release_map(map);
     release(runtime);

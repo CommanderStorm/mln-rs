@@ -3694,7 +3694,10 @@ pub const MLN_GESTURE_INPUT_MODES: mln_gesture_input_type = 5;
 /// The modes that held keys select, for every pointer.
 pub const MLN_GESTURE_INPUT_DELTA: mln_gesture_input_type = 6;
 /// The modes that held keys select, for every pointer.
-pub const MLN_GESTURE_INPUT_PINCH: mln_gesture_input_type = 7;
+pub const MLN_GESTURE_INPUT_DELTA_END: mln_gesture_input_type = 7;
+/** The platform took the deltas under way away: nothing continues, and the
+ camera's animations stop. During a pointer gesture it does nothing.*/
+pub const MLN_GESTURE_INPUT_DELTA_CANCEL: mln_gesture_input_type = 8;
 /// The kind of an mln_gesture_input.
 pub type mln_gesture_input_type = u32;
 /** A pointer went down. The host sends no pointer whose buttons mean nothing,
@@ -3717,15 +3720,21 @@ pub struct mln_gesture_pointer {
     pub position: mln_screen_point,
 }
 /** Camera movement from anything but a pointer, such as a wheel, a trackpad
- scroll, a dial, a crown, keys, or buttons, which the host converts into
- camera units. Zooms and turns hold `position` in place.
+ scroll, a dial, a crown, keys, buttons, or a pinch or a pan that the
+ platform recognized, which the host converts into camera units. Zooms and
+ turns hold `position` in place. A platform pinch that scales by `s` and
+ turns its fingers `r` degrees clockwise is a zoom of log2(`s`) and a bearing
+ of -`r` around its center.
 
- A continuous delta, such as a trackpad scroll, applies at once. A discrete
- one, such as a wheel detent or a key press, eases, and a quick run of them
- merges into one ease that speeds up. Deltas are one gesture until they
- idle. The recommended amounts are a third of a level per wheel detent,
- 1/300 of a level per pixel of trackpad scrolling, and, for keys, 100 logical
- pixels of pan, a level of zoom, 15 degrees of bearing, and 10 of pitch.*/
+ A continuous delta, such as a trackpad scroll or a platform pinch, applies
+ at once. A discrete one, such as a wheel detent or a key press, eases, and a
+ quick run of them merges into one ease that speeds up. Deltas are one
+ gesture until they idle, or until MLN_GESTURE_INPUT_DELTA_END or
+ MLN_GESTURE_INPUT_DELTA_CANCEL ends them. During a pointer gesture they join
+ it, and a pointer that goes down takes over from them. The recommended
+ amounts are a third of a level per wheel detent, 1/300 of a level per pixel
+ of trackpad scrolling, and, for keys, 100 logical pixels of pan, a level of
+ zoom, 15 degrees of bearing, and 10 of pitch.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_delta {
@@ -3740,26 +3749,33 @@ pub struct mln_gesture_delta {
     /// Degrees to tilt.
     pub pitch: f64,
 }
-pub const MLN_PINCH_PHASE_BEGIN: mln_pinch_phase = 0;
-pub const MLN_PINCH_PHASE_UPDATE: mln_pinch_phase = 1;
-/// The fingers lifted: the pinch glides on.
-pub const MLN_PINCH_PHASE_END: mln_pinch_phase = 2;
-/** The platform took the pinch away: nothing continues, and the camera's
- animations stop.*/
-pub const MLN_PINCH_PHASE_CANCEL: mln_pinch_phase = 3;
-/// Where a platform-recognized pinch is.
-pub type mln_pinch_phase = u32;
-/** A pinch the platform recognized, such as a macOS trackpad's magnify and
- rotate or a browser's Ctrl+wheel. Each update zooms by `scale` (above 1
- zooms in) and turns `rotation` degrees clockwise on the screen since the
- last, around `center`. It glides on when it ends, as a touch pinch does.*/
+/** The speeds of a release that the platform measured, per second in
+ mln_gesture_delta's units. Zooms and turns hold `position` in place.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_pinch {
-    pub center: mln_screen_point,
-    pub scale: f64,
-    pub rotation: f64,
-    pub phase: mln_pinch_phase,
+pub struct mln_gesture_fling {
+    pub position: mln_screen_point,
+    /// Logical pixels per second that the map's content moves on the screen.
+    pub pan: mln_screen_point,
+    /// Zoom levels per second.
+    pub zoom: f64,
+    /// Degrees per second of bearing, clockwise.
+    pub bearing: f64,
+    /// Degrees per second of pitch.
+    pub pitch: f64,
+}
+/** The platform ended the deltas under way, as when the fingers of a pinch or a
+ pan it recognized lift. They glide on at `fling`, or without one at the
+ speed their continuous deltas had over their last 100 ms, by the options'
+ momentum. With no deltas under way, a fling starts and releases a gesture of
+ its own, such as an Android Auto fling. Discrete deltas still easing finish
+ their ease. During a pointer gesture it does nothing.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_delta_end {
+    /// Whether `fling` holds the platform's speeds.
+    pub has_fling: bool,
+    pub fling: mln_gesture_fling,
 }
 /// The input of an mln_gesture_input.
 #[repr(C)]
@@ -3771,7 +3787,7 @@ pub union mln_gesture_input_data {
     pub pointer_cancel: mln_gesture_pointer,
     pub modes: mln_gesture_modes,
     pub delta: mln_gesture_delta,
-    pub pinch: mln_gesture_pinch,
+    pub delta_end: mln_gesture_delta_end,
 }
 /** One input, in logical pixels from the map's top-left corner.
 
