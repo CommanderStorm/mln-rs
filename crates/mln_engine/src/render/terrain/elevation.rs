@@ -16,6 +16,7 @@ use crate::geo::ScreenCoordinate;
 use crate::render::terrain::cover::{TerrainCover, dem_contents, place_in, world_copy};
 use crate::tile::dem::{self, DemCoords, DemUnpack};
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
+use crate::tile_store::dem::DemContents;
 use crate::tile_store::source_tiles::SourceTiles;
 
 /// The DEM a terrain tile drew with.
@@ -41,9 +42,10 @@ struct DrawnTile {
     drawn: bool,
 }
 
-/// The terrain's tiles as a frame drew them, with the DEM data each read: the
-/// map's camera samples it by the height rule the shaders follow, so it
-/// stands on the surface that drew. It shares the DEM tiles' images, which
+/// The terrain's tiles as a frame drew them, with the DEM data each read,
+/// sampled by the height rule the shaders follow, and the finest DEM data
+/// loaded, which the map's camera stands on and keeps its eye above, the
+/// same whichever camera drew the frame. It shares the DEM tiles' images, which
 /// don't change once shared.
 ///
 /// Outside the engine it is a read-only height lookup: through
@@ -65,6 +67,11 @@ pub struct TerrainElevation {
     exaggeration: f32,
     /// How the map's lng/lat maps to the world square the tiles are in.
     world: WorldMapping,
+    /// The DEM tiles with data that the terrain's source held when this
+    /// ground was made, drawn or not, by their id, and their zoom levels,
+    /// finest first ([`Elevation::clearance_at`]).
+    clearance: HashMap<CanonicalTileID, (Arc<PremultipliedImage>, u32)>,
+    clearance_zooms: Vec<u8>,
 }
 
 impl fmt::Debug for TerrainElevation {
@@ -147,7 +154,39 @@ impl TerrainElevation {
             range = Some(range.map_or((min, max), |(low, high)| (low.min(min), high.max(max))));
         }
         zooms.sort_unstable_by(|a, b| b.cmp(a));
-        TerrainElevation { tiles, zooms, index, copies, range, unpack, exaggeration, world }
+        let (clearance, clearance_zooms) = (HashMap::default(), Vec::new());
+        TerrainElevation { tiles, zooms, index, copies, range, unpack, exaggeration, world, clearance, clearance_zooms }
+    }
+
+    /// This ground, with the DEM tiles with data that `dem`, the terrain's
+    /// source's tiles, holds, drawn or not, for [`Elevation::clearance_at`].
+    pub(crate) fn with_clearance(mut self, dem: Option<&SourceTiles>) -> TerrainElevation {
+        for slot in dem.into_iter().flat_map(SourceTiles::slots) {
+            let Some(data) = dem_contents(&slot.tile).map(DemContents::dem) else { continue };
+            let Ok(dim) = u32::try_from(data.dim) else { continue };
+            let id = slot.tile.id.canonical;
+            self.clearance.entry(id).or_insert_with(|| (Arc::clone(data.shared_image()), dim));
+            if !self.clearance_zooms.contains(&id.z) {
+                self.clearance_zooms.push(id.z);
+            }
+        }
+        self.clearance_zooms.sort_unstable_by(|a, b| b.cmp(a));
+        self
+    }
+
+    /// The height at `world` of the finest DEM tile of the clearance's
+    /// that has it.
+    fn finest_height(&self, world: DVec2) -> Option<f64> {
+        self.clearance_zooms.iter().find_map(|&z| {
+            let tiles = 1u32 << z;
+            let x = world_copy(world.x).1 * f64::from(tiles);
+            let y = world.y.clamp(0.0, 1.0) * f64::from(tiles);
+            let (column, row) = (x.floor().min(f64::from(tiles - 1)), y.floor().min(f64::from(tiles - 1)));
+            let id = CanonicalTileID::new(z, column as u32, row as u32);
+            let (image, dim) = self.clearance.get(&id)?;
+            let uv = [(x - column) as f32, (y - row) as f32];
+            Some(dem_height(image, *dim, DemCoords::OWN, uv, self.unpack, self.exaggeration))
+        })
     }
 
     /// Whether `other` is the same ground: the same tiles, drawn or kept
@@ -436,6 +475,12 @@ impl Elevation for TerrainElevation {
         Some(self.height_of(tile, uv))
     }
 
+    fn ground_at(&self, location: LatLng) -> Option<f64> {
+        let world = self.world.world_from_lat_lng(&location);
+        let inside = (self.world.wraps() || (0.0..1.0).contains(&world.x)) && (0.0..=1.0).contains(&world.y);
+        inside.then(|| self.finest_height(DVec2::new(world.x, world.y))).flatten().or_else(|| self.at(location))
+    }
+
     fn min_at(&self, location: LatLng) -> Option<f64> {
         let (tile, _) = self.tile_at_location(location)?;
         Some(self.min_of(tile))
@@ -447,6 +492,19 @@ impl Elevation for TerrainElevation {
         }
         let (tile, uv) = self.drawn_tile_at(world, true)?;
         Some(self.height_of(tile, uv))
+    }
+
+    fn clearance_at(&self, world: DVec2) -> Option<f64> {
+        // A world that doesn't wrap has no copies, and no ground outside
+        // its square.
+        if !(0.0..=1.0).contains(&world.y) || (!self.world.wraps() && !(0.0..1.0).contains(&world.x)) {
+            return None;
+        }
+        // The drawn tile's DEM, where the clearance's tiles have none.
+        self.finest_height(world).or_else(|| {
+            let (tile, uv) = self.drawn_tile_at(world, true)?;
+            tile.dem.as_ref().map(|dem| self.height(dem, uv))
+        })
     }
 
     fn range(&self) -> Option<(f64, f64)> {
@@ -484,5 +542,58 @@ mod tests {
         for x in [f64::from(i16::MAX) + 1.5, 1e12, f64::from(i16::MIN) - 0.5, -1e12] {
             assert_eq!(None, ground.surface_at(DVec2::new(x, 0.5)), "x {x}");
         }
+    }
+
+    /// A tile drawn flat before any DEM loaded has a surface, at sea level,
+    /// but no clearance.
+    #[test]
+    fn a_flat_tile_s_surface_is_not_loaded() {
+        let tile = TerrainTile { id: OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0)), dem: None };
+        let cover = TerrainCover {
+            source_id: "dem".to_owned(),
+            tile_size: 512,
+            tiles: vec![tile],
+            center: None,
+            dem_tiles: Vec::new(),
+            ranges: ElevationRanges::default(),
+            world: WorldMapping::default(),
+        };
+        let ground = TerrainElevation::new(&cover, None, DemUnpack::of(RasterEncoding::Terrarium), 1.0);
+        let point = DVec2::new(0.5, 0.5);
+        assert_eq!(Some(0.0), ground.surface_at(point));
+        assert_eq!(None, ground.clearance_at(point));
+    }
+
+    /// The clearance reads the finest DEM data held at a point, though the
+    /// tile drawn there drew flat.
+    #[test]
+    fn the_clearance_reads_the_finest_dem_held() {
+        let tile = TerrainTile { id: OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0)), dem: None };
+        let cover = TerrainCover {
+            source_id: "dem".to_owned(),
+            tile_size: 512,
+            tiles: vec![tile],
+            center: None,
+            dem_tiles: Vec::new(),
+            ranges: ElevationRanges::default(),
+            world: WorldMapping::default(),
+        };
+        let mut ground = TerrainElevation::new(&cover, None, DemUnpack::of(RasterEncoding::Terrarium), 1.0);
+        // Terrarium heights everywhere in a DEM of 4 pixels a side.
+        let dem = |[red, green]: [u8; 2]| {
+            let texels = [red, green, 0, 255].repeat(6 * 6);
+            (Arc::new(PremultipliedImage::from_vec(mln_style::size::Size::new(6, 6), texels)), 4)
+        };
+        ground.clearance.insert(CanonicalTileID::new(1, 0, 0), dem([131, 232]));
+        ground.clearance.insert(CanonicalTileID::new(2, 0, 0), dem([135, 208]));
+        ground.clearance_zooms = vec![2, 1];
+        assert_eq!(Some(2000.0), ground.clearance_at(DVec2::new(0.1, 0.1)));
+        assert_eq!(Some(1000.0), ground.clearance_at(DVec2::new(0.4, 0.4)));
+        assert_eq!(None, ground.clearance_at(DVec2::new(0.6, 0.6)));
+        assert_eq!(Some(0.0), ground.surface_at(DVec2::new(0.1, 0.1)));
+        // In the finer tile, at about (0.08, 0.22) of the world.
+        let location = LatLng::new(70.0, -150.0).unwrap();
+        assert_eq!(Some(2000.0), ground.ground_at(location));
+        assert_eq!(Some(0.0), ground.at(location));
     }
 }

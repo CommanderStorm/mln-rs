@@ -243,6 +243,9 @@ pub struct Transform {
     /// from which the altitude over terrain heads on
     /// ([`Self::ease_altitude`]).
     last_frame: Option<Instant>,
+    /// The camera at rest whose eye the terrain raised, while nothing else
+    /// moved it ([`Self::follow_terrain`]).
+    raised_at_rest: Option<terrain::RaisedAtRest>,
 }
 
 /// The location a drag on the globe holds under the cursor, from the step
@@ -283,6 +286,7 @@ impl Transform {
             globe_drag_hold: None,
             terrain: None,
             last_frame: None,
+            raised_at_rest: None,
         }
     }
 

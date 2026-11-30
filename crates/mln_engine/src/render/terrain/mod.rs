@@ -275,7 +275,7 @@ impl RenderTerrain {
         let ground = TerrainElevation::new(cover, tiles, self.surface.unpack(), self.surface.props.exaggeration);
         let drawn = match &mut self.elevation {
             Some(drawn) if drawn.draws_as(&ground) => drawn,
-            slot => slot.insert(Arc::new(ground)),
+            slot => slot.insert(Arc::new(ground.with_clearance(tiles))),
         };
         let grounded = seen.is_some_and(|seen| std::ptr::addr_eq(seen, Arc::as_ptr(drawn)));
         if !grounded {
