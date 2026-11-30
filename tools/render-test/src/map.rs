@@ -509,6 +509,7 @@ fn selector(feature: &FeatureSelector, state_key: Option<String>) -> FeatureStat
 
 impl TestMap for RuntimeMap {
     fn reset(&mut self, options: &TestOptions, style: &str) -> Result<(), MapError> {
+        watchdog::doing(Some("while resetting the map for the test"));
         self.done(self.session.clear_data())?;
         let extent = LogicalExtent { size: options.size, scale_factor: f64::from(self.pixel_ratio) };
         self.done(self.session.resize(extent))?;
@@ -522,7 +523,9 @@ impl TestMap for RuntimeMap {
             self.map
                 .set_viewport_options(ViewportOptions { center_clamped_to_ground: Some(true), ..Default::default() }),
         )?;
+        watchdog::doing(Some("while loading the test's style"));
         let loaded = self.driven.wait(self.map.set_style_json(style));
+        watchdog::doing(None);
         self.style_loaded(loaded);
         Ok(())
     }
@@ -579,10 +582,12 @@ impl TestMap for RuntimeMap {
                 _ => Ok(()),
             },
             Operation::SetStyle(source) => {
+                watchdog::doing(Some("while loading the style of a setStyle operation"));
                 let loaded = match source {
                     StyleSource::Url(url) => self.driven.wait(self.map.set_style_url(url)),
                     StyleSource::Json(json) => self.driven.wait(self.map.set_style_json(json)),
                 };
+                watchdog::doing(None);
                 self.style_loaded(loaded);
                 Ok(())
             }
@@ -660,11 +665,17 @@ impl TestMap for RuntimeMap {
             return Err(MapError::Failed(error.clone()));
         }
         let drawn = if self.clock.is_some() {
+            watchdog::doing(Some("while drawing frames until the view loaded"));
             self.draw_loaded_frame()
         } else {
+            watchdog::doing(Some("while drawing the still image"));
             self.driven.wait(self.map.request_still_image())
         };
-        let image = drawn.and_then(|()| self.driven.wait(self.session.read_texture()));
+        let image = drawn.and_then(|()| {
+            watchdog::doing(Some("while reading back the drawn image"));
+            self.driven.wait(self.session.read_texture())
+        });
+        watchdog::doing(None);
         image.map_err(|error| {
             let failed =
                 matches!(self.session.snapshot(), Ok(snapshot) if snapshot.state == RenderSessionState::Failed);
