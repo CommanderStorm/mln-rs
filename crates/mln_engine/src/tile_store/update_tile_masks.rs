@@ -79,11 +79,11 @@ mod tests {
         UnwrappedTileID::new(z, x, y)
     }
 
+    /// Checks the masks of the tiles of `expected`, all used by rendered
+    /// layers.
     fn validate(expected: Vec<(UnwrappedTileID, Vec<CanonicalTileID>)>) {
         let mut expected = expected;
-        // std::map order
         expected.sort_by_key(|a| a.0);
-        // `usedByRenderedLayers = true`
         let renderables: Vec<(UnwrappedTileID, bool)> = expected.iter().map(|(id, _)| (*id, true)).collect();
         let masks = update_tile_masks(&renderables);
         for ((id, mask), actual) in expected.iter().zip(masks) {
@@ -92,18 +92,16 @@ mod tests {
         }
     }
 
-    // gtest: UpdateTileMasks.NoChildren
     #[test]
-    fn no_children() {
+    fn a_tile_without_children_draws_whole() {
         validate(vec![(u(0, 0, 0), vec![c(0, 0, 0)])]);
         validate(vec![(u(4, 3, 8), vec![c(0, 0, 0)])]);
         validate(vec![(u(1, 0, 0), vec![c(0, 0, 0)]), (u(1, 1, 1), vec![c(0, 0, 0)])]);
         validate(vec![(u(1, 0, 0), vec![c(0, 0, 0)]), (u(2, 2, 3), vec![c(0, 0, 0)])]);
     }
 
-    // gtest: UpdateTileMasks.ParentAndFourChildren
     #[test]
-    fn parent_and_four_children() {
+    fn a_tile_covered_by_its_children_draws_nothing() {
         validate(vec![
             // Mask is empty (== not rendered!) because we have four covering
             // children.
@@ -116,9 +114,8 @@ mod tests {
         ]);
     }
 
-    // gtest: UpdateTileMasks.OneChild
     #[test]
-    fn one_child() {
+    fn a_tile_draws_the_parts_its_children_leave_uncovered() {
         validate(vec![
             // Only render the three children that aren't covering the other
             // tile.
@@ -127,9 +124,8 @@ mod tests {
         ]);
     }
 
-    // gtest: UpdateTileMasks.Complex
     #[test]
-    fn complex() {
+    fn descendants_at_several_zooms_carve_up_their_ancestors() {
         validate(vec![
             (u(0, 0, 0), vec![c(1, 0, 1), c(1, 1, 0), c(2, 2, 3), c(2, 3, 2), c(3, 6, 7), c(3, 7, 6)]),
             (UnwrappedTileID::with_wrap(0, c(1, 0, 0)), vec![c(0, 0, 0)]),

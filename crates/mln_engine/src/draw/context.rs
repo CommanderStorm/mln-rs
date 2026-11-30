@@ -667,3 +667,7 @@ impl Drop for Context {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "context_test.rs"]
+mod tests;

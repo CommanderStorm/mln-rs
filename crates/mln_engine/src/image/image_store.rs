@@ -245,3 +245,7 @@ impl ImageStore {
         self.revision += 1;
     }
 }
+
+#[cfg(test)]
+#[path = "image_store_test.rs"]
+mod tests;

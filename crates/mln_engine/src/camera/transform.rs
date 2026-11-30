@@ -357,9 +357,9 @@ impl Transform {
 
     fn jump(&mut self, camera: &CameraOptions) {
         // On the globe the zoom decides how close to a pole the center can be.
-        // GL JS's jump bounds the center by the zoom it lands on, where its
-        // ease bounds it by the zoom it starts from unless given one, so the
-        // jump settles the zoom.
+        // A jump bounds the center by the zoom it lands on, where an ease
+        // bounds it by the zoom it starts from unless given one, so the jump
+        // settles the zoom.
         if self.state.view().is_globe()
             && let Some(center) = camera.center
             && camera.zoom.is_none()
@@ -483,10 +483,11 @@ impl Transform {
         }
 
         if globe && fling_duration.is_some() {
-            // An animated move, a fling, turns the globe as GL JS's inertia
-            // does: the location under the far end of a long one can be off
-            // the planet or over a pole. It stops short of half a turn, which
-            // the ease would take the other way round.
+            // An animated move, a fling, eases to the center a pan by the
+            // offset gives, not to the location under the offset's far end,
+            // which for a long one can be off the planet or over a pole. It
+            // stops short of half a turn, which the ease would take the other
+            // way round.
             let mut center = self.state.constrained_center(
                 &VerticalPerspectiveProjection::pan_center(self.state.view(), offset),
                 self.view().zoom(),
@@ -500,11 +501,11 @@ impl Transform {
         }
 
         if globe {
-            // A drag turns the globe as GL JS's does: one rotation that brings
-            // the location under the cursor back under it with the bearing
-            // held, around the cursor when it is on the planet and around the
-            // center otherwise. With a free bearing the rotation turns the
-            // bearing too, so the location stays under the cursor.
+            // A drag turns the globe by one rotation that brings the location
+            // under the cursor back under it with the bearing held, around the
+            // cursor when it is on the planet and around the center otherwise.
+            // With a free bearing the rotation turns the bearing too, so the
+            // location stays under the cursor.
             //
             // With the bearing held, that rotation loses the turn it would
             // give the bearing, so step after step the location slips from
@@ -857,9 +858,4 @@ fn nanos_from_secs(seconds: f64) -> Option<Duration> {
 }
 
 #[cfg(test)]
-#[path = "transform_test.rs"]
-mod transform_test;
-
-#[cfg(test)]
-#[path = "transform_crs_test.rs"]
-mod transform_crs_test;
+mod tests;

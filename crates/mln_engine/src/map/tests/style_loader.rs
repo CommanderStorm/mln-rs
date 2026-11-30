@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use mln_style::{Edit, StyleLoadError};
+use mln_style::StyleLoadError;
 
 use crate::exec::queue::Queue;
 use crate::map::{Map, MapEvent, MapOptions};
@@ -53,7 +53,7 @@ fn load_failures(events: &[MapEvent]) -> Vec<StyleLoadError> {
 const REMOTE: &str = r#"{"version": 8, "name": "Remote", "sources": {}, "layers": []}"#;
 
 #[test]
-fn load_url_parses_the_response() {
+fn a_url_loads_the_style_it_answers_with() {
     let (mut map, run_loop) = map_with_style_response(|resource| {
         assert_eq!(resource.url, "http://some-url");
         Some(style_response(REMOTE))
@@ -69,35 +69,24 @@ fn load_url_parses_the_response() {
     assert_eq!(Some("http://some-url"), map.style_url());
 }
 
+/// A style request that fails, or that is answered without a style, fails
+/// the load with the reason.
 #[test]
-fn load_url_error() {
-    let (mut map, run_loop) = map_with_style_response(|_| {
+fn a_url_answered_without_a_style_fails_the_load() {
+    let error: fn() -> Response = || {
         let mut response = Response::new();
         response.error = Some(Box::new(ResourceError::new(Reason::NotFound, "HTTP status code 404")));
-        Some(response)
-    });
-    map.load_style_url("http://some-url");
-    run_loop.run_once(&mut ());
-    let events = map.drain_events();
-    assert_eq!(
-        vec![StyleLoadError::Load("loading style failed: HTTP status code 404".to_owned())],
-        load_failures(&events)
-    );
-    assert!(!map.style_document_loaded());
-}
-
-#[test]
-fn load_url_answered_without_a_style_fails() {
-    for (no_content, message) in [
-        (true, "the style request returned no content"),
-        (false, "the style request returned not modified, but no earlier response delivered the style"),
-    ] {
-        let (mut map, run_loop) = map_with_style_response(move |_| {
-            let mut response = Response::new();
-            response.no_content = no_content;
-            response.not_modified = !no_content;
-            Some(response)
-        });
+        response
+    };
+    let no_content = || Response { no_content: true, ..Response::new() };
+    let not_modified = || Response { not_modified: true, ..Response::new() };
+    let cases = [
+        (error, "HTTP status code 404"),
+        (no_content, "the style request returned no content"),
+        (not_modified, "the style request returned not modified, but no earlier response delivered the style"),
+    ];
+    for (response, message) in cases {
+        let (mut map, run_loop) = map_with_style_response(move |_| Some(response()));
         map.load_style_url("http://some-url");
         run_loop.run_once(&mut ());
         let events = map.drain_events();
@@ -168,7 +157,7 @@ fn failed_revalidations_keep_the_style() {
 }
 
 #[test]
-fn load_json_parse_error() {
+fn json_that_is_no_style_fails_the_load() {
     let (mut map, _run_loop) = map_with_style_response(|_| None);
     map.load_style_json("[]");
     let events = map.drain_events();
@@ -179,21 +168,17 @@ fn load_json_parse_error() {
     assert!(!map.style_document_loaded());
 }
 
-// gtest: Style.LoadJSONCancelsPendingLoadURL
+/// JSON loaded while a URL's style is on its way replaces it, and the URL's
+/// answer changes nothing.
 #[test]
-fn load_json_cancels_pending_load_url() {
+fn json_loaded_during_a_url_load_wins_over_the_url() {
     let run_loop = Queue::<()>::new();
     let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     file_source.set_response(Kind::Style, |_| Some(style_response(r#"{"version": 8, "name": "Streets"}"#)));
     let mut map = super::test_map(Arc::<StubFileSource>::clone(&file_source), MapOptions::default());
 
-    // Start loading a URL (this will be pending)
     map.load_style_url("http://some-url");
-
-    // Before the URL request completes, load JSON directly
     map.load_style_json(r#"{"version": 8, "name": "Test Style", "sources": {}, "layers": []}"#);
-
-    // The style should now be loaded with our JSON content
     assert_eq!("Test Style", map.style().name());
     assert_eq!(None, map.style_url());
     assert!(map.style().json().contains("Test Style"));
@@ -201,14 +186,13 @@ fn load_json_cancels_pending_load_url() {
     file_source.respond_to_all();
     run_loop.run_once(&mut ());
     map.process_events();
-
-    // The style should still show our JSON content, not the URL content
     assert_eq!("Test Style", map.style().name());
 }
 
-// gtest: Style.PublicLoadStateDoesNotWaitForResources
+/// The style document counts as loaded once it parses, though its sources
+/// still load, and no longer once another load starts.
 #[test]
-fn public_load_state_does_not_wait_for_resources() {
+fn the_document_is_loaded_before_its_sources() {
     let mut map = map_over(Arc::new(StubFileSource::new(ResponseType::Manual)), MapOptions::default());
     assert!(!map.style_document_loaded());
 
@@ -230,7 +214,7 @@ fn public_load_state_does_not_wait_for_resources() {
     assert!(!map.style_document_loaded());
 }
 
-// Sprites. Ported gtests: test/sprite/sprite_loader.test.cpp.
+// Sprites.
 
 fn default_sprite_path() -> String {
     testdata("test/fixtures/resources/sprite")
@@ -288,34 +272,24 @@ fn load_sprite(
     }
 }
 
-fn loading_success(sprite_path: &str, expected_images: usize, pixel_ratio: f32) {
-    let run_loop = Queue::<()>::new();
-    let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
-    file_source.set_response(Kind::SpriteImage, successful_response(".png", sprite_path.to_owned(), pixel_ratio));
-    file_source.set_response(Kind::SpriteJSON, successful_response(".json", sprite_path.to_owned(), pixel_ratio));
-
-    let (map, event) = load_sprite(file_source, sprite_path, pixel_ratio, &run_loop);
-    assert!(matches!(event, MapEvent::SpriteLoaded(Some(_))), "{event:?}");
-    assert_eq!(expected_images, map.style().images().len());
-    assert!(map.style_loaded());
-}
-
-// gtest: SpriteLoaderParametrized.LoadingSuccess
+/// A sprite loads its images, at the map's pixel ratio, and the style
+/// loads with it.
 #[test]
-fn loading_success_sprite_1x() {
-    loading_success(&default_sprite_path(), 418, 1.0);
-}
+fn a_sprite_loads_its_images() {
+    let versatiles = testdata("test/fixtures/resources/versatiles-sprite/sprite");
+    for (sprite_path, pixel_ratio, images) in
+        [(default_sprite_path(), 1.0, 418), (versatiles.clone(), 1.0, 112), (versatiles, 2.0, 112)]
+    {
+        let run_loop = Queue::<()>::new();
+        let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
+        file_source.set_response(Kind::SpriteImage, successful_response(".png", sprite_path.clone(), pixel_ratio));
+        file_source.set_response(Kind::SpriteJSON, successful_response(".json", sprite_path.clone(), pixel_ratio));
 
-// gtest: SpriteLoaderParametrized.LoadingSuccess
-#[test]
-fn loading_success_versatiles_1x() {
-    loading_success(&testdata("test/fixtures/resources/versatiles-sprite/sprite"), 112, 1.0);
-}
-
-// gtest: SpriteLoaderParametrized.LoadingSuccess
-#[test]
-fn loading_success_versatiles_2x() {
-    loading_success(&testdata("test/fixtures/resources/versatiles-sprite/sprite"), 112, 2.0);
+        let (map, event) = load_sprite(file_source, &sprite_path, pixel_ratio, &run_loop);
+        assert!(matches!(event, MapEvent::SpriteLoaded(Some(_))), "{event:?}");
+        assert_eq!(images, map.style().images().len(), "{sprite_path} at {pixel_ratio}");
+        assert!(map.style_loaded());
+    }
 }
 
 /// The message of the sprite error that loading the default sprite with
@@ -335,41 +309,27 @@ fn sprite_error(
     error.to_string()
 }
 
-// gtest: SpriteLoader.JSONLoadingFail
+/// A sprite whose image or JSON fails to load or to parse fails with the
+/// reason.
 #[test]
-fn json_loading_fail() {
-    let error =
-        sprite_error(successful_response(".png", default_sprite_path(), 1.0), |_| Some(failed_sprite_response()));
-    assert_eq!("Failed by the test case", error);
-}
-
-// gtest: SpriteLoader.ImageLoadingFail
-#[test]
-fn image_loading_fail() {
-    let error =
-        sprite_error(|_| Some(failed_sprite_response()), successful_response(".json", default_sprite_path(), 1.0));
-    assert_eq!("Failed by the test case", error);
-}
-
-// gtest: SpriteLoader.JSONLoadingCorrupted
-#[test]
-fn json_loading_corrupted() {
-    let error =
-        sprite_error(successful_response(".png", default_sprite_path(), 1.0), |_| Some(corrupt_sprite_response()));
+fn a_sprite_that_fails_to_load_or_parse_reports_why() {
+    let image = || successful_response(".png", default_sprite_path(), 1.0);
+    let json = || successful_response(".json", default_sprite_path(), 1.0);
+    let failed = |_: &Resource| Some(failed_sprite_response());
+    let corrupt = |_: &Resource| Some(corrupt_sprite_response());
+    assert_eq!("Failed by the test case", sprite_error(image(), failed));
+    assert_eq!("Failed by the test case", sprite_error(failed, json()));
     // serde_json's message, after the parser's prefix.
+    let error = sprite_error(image(), corrupt);
     assert!(error.starts_with("Failed to parse JSON: "), "{error}");
+    // The image decoder's message depends on the platform.
+    sprite_error(corrupt, json());
 }
 
-// gtest: SpriteLoader.ImageLoadingCorrupted
+/// A sprite whose requests get no answer stays requested, and the style
+/// doesn't load.
 #[test]
-fn image_loading_corrupted() {
-    // Not asserting on platform-specific error text.
-    sprite_error(|_| Some(corrupt_sprite_response()), successful_response(".json", default_sprite_path(), 1.0));
-}
-
-// gtest: SpriteLoader.LoadingCancel
-#[test]
-fn loading_cancel() {
+fn a_sprite_without_answers_keeps_the_style_loading() {
     let run_loop = Queue::<()>::new();
     let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
     let stop = run_loop.clone();
@@ -418,24 +378,6 @@ fn edits_fail_while_the_style_is_not_loaded() {
     not_loaded(map.edit_loaded_style(|style| style.set_root_property_json("light", r#"{"intensity":0.5}"#)));
     not_loaded(map.edit_loaded_style(|style| style.set_global_state_property_json("theme", "true")));
     assert!(map.style().sources().is_empty() && map.style().layers().len() == 0);
-}
-
-// gtest: Style.GlobalStatePropertyRequiresLoadedStyle
-#[test]
-fn global_state_property_requires_loaded_style() {
-    let (mut map, _run_loop) = map_with_style_response(|_| None);
-    let set = |map: &mut Map, value: bool| {
-        let value = mln_style::feature::Value::Bool(value);
-        map.edit_loaded_style(|style| style.apply(Edit::SetGlobalState { name: "showLabels".to_owned(), value }))
-    };
-    assert!(set(&mut map, false).is_err());
-    assert!(map.style().global_state().is_empty());
-
-    map.load_style_json(r#"{"version": 8, "state": {"showLabels": {"default": true}}, "sources": {}, "layers": []}"#);
-    assert!(map.style_document_loaded());
-    assert_eq!(mln_style::feature::Value::Bool(true), map.style().global_state()["showLabels"]);
-    set(&mut map, false).unwrap();
-    assert_eq!(mln_style::feature::Value::Bool(false), map.style().global_state()["showLabels"]);
 }
 
 #[test]

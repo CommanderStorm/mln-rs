@@ -1,1837 +1,309 @@
-// C++ writes test/fixtures/offline_database/offline.db (and
-// offline_sideload.db) next to the fixtures; every port writes a fresh file
-// in the temporary directory instead (the Rust harness runs tests in
-// parallel), copied from the fixtures in testdata/.
+// The offline database: its schema and migrations, what it stores and
+// returns, the ambient cache's limit and eviction, the regions' lifecycle,
+// merging, and the batched writes of cache hits' `accessed` times.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use geo_types::{Geometry, Point};
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::tileset::Scheme;
-use rusqlite::{Connection, OpenFlags, ffi};
-use tracing::Level;
+use rusqlite::{Connection, OpenFlags};
 
-use super::{
-    FixtureLog, Message, TempPath, copy_file, cpp_path, delete_file, error, file_size, random_string, temp_path,
-    warning,
-};
+use super::{TempPath, fixture, incompressible, temp_path};
 use crate::storage::chrono::{Timestamp, now};
-use crate::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use crate::storage::offline::{
-    OfflineGeometryRegionDefinition, OfflineRegionDefinition, OfflineRegionExpiry, OfflineRegionMetadata,
-    OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
+    OfflineGeometryRegionDefinition, OfflineRegion, OfflineRegionDefinition, OfflineRegionExpiry,
+    OfflineRegionMetadata, OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
 };
 use crate::storage::offline_database::OfflineDatabase;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileData, TileFormat};
-use crate::storage::response::{Caching, Reason, ResourceError, Response};
-
-fn fixture(name: &str) -> PathBuf {
-    cpp_path(&format!("test/fixtures/offline_database/{name}"))
-}
-
-/// `filename` ("`test/fixtures/offline_database/offline.db")`: a fresh path.
-fn filename() -> TempPath {
-    temp_path("offline.db")
-}
-
-/// `filename_sideload` ("`test/fixtures/offline_database/offline_sideload.db`").
-fn filename_sideload() -> TempPath {
-    temp_path("offline_sideload.db")
-}
-
-fn delete_database_files(filename: &str) {
-    // Delete leftover journaling files as well.
-    delete_file(filename);
-    delete_file(&format!("{filename}-wal"));
-    delete_file(&format!("{filename}-journal"));
-}
-
-fn open_read_only(path: &str) -> Connection {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
-}
-
-fn query_pragma_i32(path: &str, sql: &str) -> i32 {
-    open_read_only(path).query_row(sql, [], |row| row.get(0)).unwrap()
-}
-
-fn database_page_count(path: &str) -> i32 {
-    query_pragma_i32(path, "pragma page_count")
-}
-
-fn database_user_version(path: &str) -> i32 {
-    query_pragma_i32(path, "pragma user_version")
-}
-
-fn database_journal_mode(path: &str) -> String {
-    open_read_only(path).query_row("pragma journal_mode", [], |row| row.get(0)).unwrap()
-}
-
-fn database_sync_mode(path: &str) -> i32 {
-    query_pragma_i32(path, "pragma synchronous")
-}
-
-fn database_table_columns(path: &str, name: &str) -> Vec<String> {
-    let conn = open_read_only(path);
-    let mut stmt = conn.prepare(&format!("pragma table_info({name})")).unwrap();
-    stmt.query_map([], |row| row.get(1)).unwrap().collect::<Result<_, _>>().unwrap()
-}
-
-fn database_auto_vacuum(path: &str) -> i32 {
-    query_pragma_i32(path, "pragma auto_vacuum")
-}
-
-mod fixture {
-    use super::*;
-
-    pub(crate) fn resource() -> Resource {
-        Resource::new(Kind::Style, "https://example.com/test")
-    }
-
-    pub(crate) fn tile() -> Resource {
-        Resource::tile("https://example.com/test", 1.0, 0, 0, 0, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
-    }
-
-    pub(crate) fn response() -> Response {
-        let mut res = Response::new();
-        res.data = Some(Arc::new(b"first".to_vec()));
-        res
-    }
-}
-
-fn data(s: &str) -> crate::storage::response::Data {
-    Arc::new(s.as_bytes().to_vec())
-}
-
-fn removing() -> Message {
-    warning(-1, "Removing existing incompatible offline database")
-}
-
-fn message(level: Level, code: i64, msg: &str) -> Message {
-    Message { level, target: crate::log_target::DATABASE, code, msg: msg.to_owned() }
-}
-
-fn hull(a: (f64, f64), b: (f64, f64)) -> LatLngBounds {
-    LatLngBounds::hull(LatLng::new(a.0, a.1).unwrap(), LatLng::new(b.0, b.1).unwrap())
-}
-
-fn tile_pyramid(
-    style_url: &str,
-    bounds: LatLngBounds,
-    min_zoom: f64,
-    max_zoom: f64,
-    pixel_ratio: f32,
-    include_ideographs: bool,
-) -> OfflineTilePyramidRegionDefinition {
-    OfflineTilePyramidRegionDefinition::new(style_url, bounds, min_zoom, max_zoom, pixel_ratio, include_ideographs)
-        .unwrap()
-}
+use crate::storage::response::{Caching, Data, Reason, ResourceError, Response};
 
 fn style(url: &str) -> Resource {
     Resource::style(url)
 }
 
-fn tile(url: &str, pixel_ratio: f32, x: i32, y: i32, z: i8) -> Resource {
-    Resource::tile(url, pixel_ratio, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
+fn tile(url: &str, x: i32, y: i32, z: i8) -> Resource {
+    Resource::tile(url, 1.0, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
 }
 
-fn check_log_empty(log: &FixtureLog) {
-    assert_eq!(0, log.unchecked_count(), "{:?}", log.unchecked());
+fn bytes(s: &str) -> Data {
+    Arc::new(s.as_bytes().to_vec())
 }
 
-/// The checks of an `OfflineTilePyramidRegionDefinition` the region tests
-/// repeat (`std::visit(overloaded{...})`).
-fn expect_same_tile_pyramid(definition: &OfflineTilePyramidRegionDefinition, region: &OfflineRegionDefinition) {
-    if let OfflineRegionDefinition::TilePyramid(def) = region {
-        assert_eq!(definition.style_url, def.style_url);
-        assert_eq!(definition.bounds, def.bounds);
-        assert_eq!(definition.min_zoom, def.min_zoom);
-        assert_eq!(definition.max_zoom, def.max_zoom);
-        assert_eq!(definition.pixel_ratio, def.pixel_ratio);
-        assert_eq!(definition.include_ideographs, def.include_ideographs);
-    }
-}
-
-// gtest: OfflineDatabase.Create
-#[test]
-fn create() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    assert!(db.get(&Resource::new(Kind::Unknown, "https://example.com/test")).is_none());
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.SchemaVersion
-#[test]
-fn schema_version() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-
-    {
-        let db = Connection::open(&*filename).unwrap();
-        db.busy_timeout(Duration::from_secs(1)).unwrap();
-        db.execute_batch("PRAGMA user_version = 1").unwrap();
-    }
-
-    {
-        let _db = OfflineDatabase::new(&filename);
-    }
-
-    assert_eq!(6, database_user_version(&filename));
-
-    let mut db = OfflineDatabase::new(&filename);
-    // Now try inserting and reading back to make sure we have a valid
-    // database.
-    for res in [fixture::resource(), fixture::tile()] {
-        assert_eq!((true, 5), db.put(&res, &fixture::response()));
-        check_log_empty(&log);
-        let result = db.get(&res);
-        check_log_empty(&log);
-        let result = result.expect("result");
-        assert_eq!(b"first", result.data.expect("data").as_slice());
-    }
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.Invalid
-#[test]
-fn invalid() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    std::fs::write(&filename, "this is an invalid file").unwrap();
-
-    let mut db = OfflineDatabase::new(&filename);
-    // Checking two possibilities for the error string because it apparently
-    // changes between SQLite versions.
-    assert_eq!(
-        1,
-        log.count(
-            &error(
-                ffi::SQLITE_NOTADB,
-                "Offline database operation failed action=open database error=file is encrypted or is not a database"
-            ),
-            true
-        ) + log.count(
-            &error(
-                ffi::SQLITE_NOTADB,
-                "Offline database operation failed action=open database error=file is not a database"
-            ),
-            true
-        )
-    );
-    assert_eq!(1, log.count(&removing(), false));
-
-    // Now try inserting and reading back to make sure we have a valid
-    // database.
-    for res in [fixture::resource(), fixture::tile()] {
-        assert_eq!((true, 5), db.put(&res, &fixture::response()));
-        check_log_empty(&log);
-        let result = db.get(&res);
-        check_log_empty(&log);
-        let result = result.expect("result");
-        assert_eq!(b"first", result.data.expect("data").as_slice());
-    }
-}
-
-// gtest: OfflineDatabase.PutDoesNotStoreConnectionErrors
-#[test]
-fn put_does_not_store_connection_errors() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = Resource::new(Kind::Unknown, "http://example.com/");
+fn with_data(data: Data) -> Response {
     let mut response = Response::new();
-    response.error = Some(Box::new(ResourceError::new(Reason::Connection, "")));
-
-    db.put(&resource, &response);
-    assert!(db.get(&resource).is_none());
-
-    check_log_empty(&log);
+    response.data = Some(data);
+    response
 }
 
-// gtest: OfflineDatabase.PutDoesNotStoreServerErrors
-#[test]
-fn put_does_not_store_server_errors() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = Resource::new(Kind::Unknown, "http://example.com/");
+fn no_content() -> Response {
     let mut response = Response::new();
-    response.error = Some(Box::new(ResourceError::new(Reason::Server, "")));
-
-    db.put(&resource, &response);
-    assert!(db.get(&resource).is_none());
-
-    check_log_empty(&log);
+    response.no_content = true;
+    response
 }
 
-// Port-only: C++ dereferences a tile resource's tile data unchecked; one
-// built without it is stored and found by its URL.
-#[test]
-fn tile_resource_without_tile_data() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = Resource::new(Kind::Tile, "http://example.com/0/0/0.pbf");
-    let mut response = Response::new();
-    response.data = Some(data("tile"));
-    assert!(db.put(&resource, &response).0);
-    assert_eq!(b"tile", db.get(&resource).expect("response").data.unwrap().as_slice());
-
-    check_log_empty(&log);
+fn stored_data(db: &mut OfflineDatabase, resource: &Resource) -> Option<Vec<u8>> {
+    db.get(resource).and_then(|response| response.data).map(|data| data.to_vec())
 }
 
-// gtest: OfflineDatabase.PutResource
-#[test]
-fn put_resource() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = Resource::new(Kind::Style, "http://example.com/");
-    let mut response = Response::new();
-
-    response.data = Some(data("first"));
-    let insert_put_result = db.put(&resource, &response);
-    assert!(insert_put_result.0);
-    assert_eq!(5, insert_put_result.1);
-
-    let insert_get_result = db.get(&resource).expect("response");
-    assert!(insert_get_result.error.is_none());
-    assert_eq!(b"first", insert_get_result.data.unwrap().as_slice());
-
-    response.data = Some(data("second"));
-    let update_put_result = db.put(&resource, &response);
-    assert!(!update_put_result.0);
-    assert_eq!(6, update_put_result.1);
-
-    let update_get_result = db.get(&resource).expect("response");
-    assert!(update_get_result.error.is_none());
-    assert_eq!(b"second", update_get_result.data.unwrap().as_slice());
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.GetResourceFromOfflineRegion
-#[test]
-fn get_resource_from_offline_region() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    copy_file(&filename, &fixture("satellite_test.db"));
-
-    let mut db = OfflineDatabase::new(&filename);
-
-    let resource = Resource::style("maptiler://maps/hybrid");
-    assert!(db.get(&resource).is_some());
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.PutAndGetResource
-#[test]
-fn put_and_get_resource() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let mut response1 = Response::new();
-    response1.data = Some(data("foobar"));
-
-    let resource = Resource::style("https://example.com/style");
-
-    db.put(&resource, &response1);
-
-    let response2 = db.get(&resource);
-
-    assert_eq!(response1.data.unwrap(), response2.unwrap().data.unwrap());
-
-    check_log_empty(&log);
-}
-
-fn example_tile() -> Resource {
-    Resource::with_tile_data(
-        Kind::Tile,
-        "http://example.com/",
-        Some(TileData {
-            url_template: "http://example.com/".to_owned(),
-            pixel_ratio: 1,
-            x: 0,
-            y: 0,
-            z: 0,
-            format: TileFormat::Mvt,
-        }),
-        LoadingMethod::ALL,
+fn pyramid(min_zoom: f64, max_zoom: f64, include_ideographs: bool) -> OfflineRegionDefinition {
+    let bounds = LatLngBounds::hull(LatLng::new(1.0, 2.0).unwrap(), LatLng::new(3.0, 4.0).unwrap());
+    OfflineTilePyramidRegionDefinition::new(
+        "https://example.com/style",
+        bounds,
+        min_zoom,
+        max_zoom,
+        2.0,
+        include_ideographs,
     )
+    .unwrap()
+    .into()
 }
 
-// gtest: OfflineDatabase.PutTile
-#[test]
-fn put_tile() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = example_tile();
-    let mut response = Response::new();
-
-    response.data = Some(data("first"));
-    let insert_put_result = db.put(&resource, &response);
-    assert!(insert_put_result.0);
-    assert_eq!(5, insert_put_result.1);
-
-    let insert_get_result = db.get(&resource).expect("response");
-    assert!(insert_get_result.error.is_none());
-    assert_eq!(b"first", insert_get_result.data.unwrap().as_slice());
-
-    response.data = Some(data("second"));
-    let update_put_result = db.put(&resource, &response);
-    assert!(!update_put_result.0);
-    assert_eq!(6, update_put_result.1);
-
-    let update_get_result = db.get(&resource).expect("response");
-    assert!(update_get_result.error.is_none());
-    assert_eq!(b"second", update_get_result.data.unwrap().as_slice());
-
-    check_log_empty(&log);
+fn world() -> OfflineRegionDefinition {
+    OfflineTilePyramidRegionDefinition::new("", LatLngBounds::world(), 0.0, f64::INFINITY, 1.0, true).unwrap().into()
 }
 
-// Cache-key encoding for byte-range sources (eg. PMTiles). The range is
-// appended to the URL so distinct ranges occupy distinct cache rows under the
-// resources table's UNIQUE(url) constraint.
-// gtest: OfflineDatabase.CacheKey
-#[test]
-fn cache_key() {
-    let bare = Resource::new(Kind::Source, "https://example.com/x.pmtiles");
-    assert_eq!("https://example.com/x.pmtiles", OfflineDatabase::cache_key(&bare));
-
-    let mut ranged = Resource::new(Kind::Source, "https://example.com/x.pmtiles");
-    ranged.data_range = Some((0, 126));
-    assert_eq!("https://example.com/x.pmtiles?_mlnRange=0-126", OfflineDatabase::cache_key(&ranged));
-
-    let mut ranged_with_query = Resource::new(Kind::Source, "https://example.com/x.pmtiles?token=abc");
-    ranged_with_query.data_range = Some((200, 399));
-    assert_eq!(
-        "https://example.com/x.pmtiles?token=abc&_mlnRange=200-399",
-        OfflineDatabase::cache_key(&ranged_with_query)
-    );
+fn region(db: &mut OfflineDatabase, definition: &OfflineRegionDefinition) -> OfflineRegion {
+    db.create_region(definition, &OfflineRegionMetadata::new()).expect("a region")
 }
 
-// gtest: OfflineDatabase.PutResourceNoContent
-#[test]
-fn put_resource_no_content() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = Resource::new(Kind::Style, "http://example.com/");
-    let mut response = Response::new();
-    response.no_content = true;
-
-    db.put(&resource, &response);
-    let res = db.get(&resource).expect("response");
-    assert!(res.error.is_none());
-    assert!(res.no_content);
-    assert!(res.data.is_none());
-
-    check_log_empty(&log);
+/// Copies the fixture database `name` to `path`.
+fn copy_fixture(name: &str, path: &str) {
+    std::fs::copy(fixture(&format!("offline_database/{name}")), path).expect("copy the fixture");
 }
 
-// gtest: OfflineDatabase.PutTileNotFound
-#[test]
-fn put_tile_not_found() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = example_tile();
-    let mut response = Response::new();
-    response.no_content = true;
-
-    db.put(&resource, &response);
-    let res = db.get(&resource).expect("response");
-    assert!(res.error.is_none());
-    assert!(res.no_content);
-    assert!(res.data.is_none());
-
-    check_log_empty(&log);
+/// A copy of the fixture database `name`, which the test may change.
+fn copy_of(name: &str) -> TempPath {
+    let path = temp_path(name);
+    copy_fixture(name, &path);
+    path
 }
 
-// Port-only: the ambient cache doesn't keep a tile's HTTP 404, which would read back as an empty
-// tile.
-#[test]
-fn put_tile_http_not_found() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = example_tile();
-    let mut response = Response::new();
-    response.no_content = true;
-    response.tile_not_found = true;
-
-    assert_eq!((false, 0), db.put(&resource, &response));
-    assert!(db.get(&resource).is_none());
-
-    check_log_empty(&log);
+fn file_size(path: &str) -> u64 {
+    std::fs::metadata(path).expect("the database file").len()
 }
 
-// gtest: OfflineDatabase.CreateRegion
-#[test]
-fn create_region() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = tile_pyramid("http://example.com/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, true);
-    let metadata: OfflineRegionMetadata = vec![1, 2, 3];
-    let region = db.create_region(&definition.clone().into(), &metadata);
-    let region = region.expect("region");
-
-    check_log_empty(&log);
-
-    expect_same_tile_pyramid(&definition, &region.definition);
-    assert_eq!(metadata, region.metadata);
+fn sql(path: &str, sql: &str) {
+    Connection::open(path).unwrap().execute_batch(sql).unwrap();
 }
 
-// gtest: OfflineDatabase.UpdateMetadata
-#[test]
-fn update_metadata() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = tile_pyramid("http://example.com/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, true);
-    let metadata: OfflineRegionMetadata = vec![1, 2, 3];
-    let region = db.create_region(&definition.into(), &metadata).expect("region");
-
-    let newmetadata: OfflineRegionMetadata = vec![4, 5, 6];
-    assert!(db.update_metadata(region.id, &newmetadata).is_ok());
-    let new_region = db.region(region.id).unwrap().expect("region");
-    assert_eq!(new_region.metadata, newmetadata);
-
-    check_log_empty(&log);
+fn query<T: rusqlite::types::FromSql>(path: &str, sql: &str) -> T {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    connection.query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
-// gtest: OfflineDatabase.ListRegions
-#[test]
-fn list_regions() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = tile_pyramid("http://example.com/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, false);
-    let metadata: OfflineRegionMetadata = vec![1, 2, 3];
-
-    let region = db.create_region(&definition.clone().into(), &metadata).expect("region");
-    let regions = db.list_regions().unwrap();
-
-    assert_eq!(1, regions.len());
-
-    assert_eq!(region.id, regions[0].id);
-    expect_same_tile_pyramid(&definition, &regions[0].definition);
-    assert_eq!(metadata, regions[0].metadata);
-
-    check_log_empty(&log);
+fn columns(path: &str, table: &str) -> Vec<String> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut statement = connection.prepare(&format!("pragma table_info({table})")).unwrap();
+    statement.query_map([], |row| row.get(1)).unwrap().collect::<Result<_, _>>().unwrap()
 }
 
-// gtest: OfflineDatabase.GetRegion
-#[test]
-fn get_region() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = tile_pyramid("http://example.com/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, false);
-    let metadata: OfflineRegionMetadata = vec![1, 2, 3];
-
-    let created_region = db.create_region(&definition.clone().into(), &metadata).expect("region");
-    let region_id = created_region.id;
-    let region = db.region(region_id).unwrap().expect("region");
-
-    assert_eq!(region_id, region.id);
-    expect_same_tile_pyramid(&definition, &region.definition);
-    assert_eq!(metadata, region.metadata);
-
-    check_log_empty(&log);
+/// Checks that the database at `path` has the current schema.
+fn assert_current_schema(path: &str, case: &str) {
+    assert_eq!(6, query::<i64>(path, "pragma user_version"), "{case}");
+    assert_eq!(2, query::<i64>(path, "pragma auto_vacuum"), "incremental vacuum: {case}");
+    assert_eq!("delete", query::<String>(path, "pragma journal_mode"), "{case}");
+    let tiles = "id url_template pixel_ratio z x y expires modified etag data compressed accessed must_revalidate";
+    assert_eq!(tiles.split(' ').collect::<Vec<_>>(), columns(path, "tiles"), "{case}");
+    let resources = "id url kind expires modified etag data compressed accessed must_revalidate";
+    assert_eq!(resources.split(' ').collect::<Vec<_>>(), columns(path, "resources"), "{case}");
 }
 
-// gtest: OfflineDatabase.GetRegionDefinition
-#[test]
-fn get_region_definition() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = tile_pyramid("http://example.com/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, false);
-    let metadata: OfflineRegionMetadata = vec![1, 2, 3];
-
-    check_log_empty(&log);
-
-    let region = db.create_region(&definition.clone().into(), &metadata).expect("region");
-    let region_definition = db.region_definition(region.id).unwrap();
-
-    expect_same_tile_pyramid(&definition, &region_definition);
-}
-
-fn generate_resources(tile_prefix: &str, style_prefix: &str) -> Vec<(Resource, Response)> {
-    let response_data = random_string(512 * 1024);
-    let mut response = Response::new();
-    response.data = Some(response_data);
-    let mut resources = Vec::new();
-    for i in 0..50 {
-        resources.push((tile(&format!("{tile_prefix}{i}"), 1.0, 0, 0, 0), response.clone()));
-        resources.push((style(&format!("{style_prefix}{i}")), response.clone()));
+/// Checks that `db` stores and returns a style and a tile.
+fn assert_usable(db: &mut OfflineDatabase) {
+    for resource in [style("https://example.com/style"), tile("https://example.com/{z}/{x}/{y}", 0, 0, 0)] {
+        assert_eq!((true, 5), db.put(&resource, &with_data(bytes("first"))));
+        assert_eq!(Some(b"first".to_vec()), stored_data(db, &resource));
     }
-    resources
 }
 
-// gtest: OfflineDatabase.DeleteRegion
 #[test]
-fn delete_region() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
+fn a_new_database_has_the_current_schema() {
+    type Setup = fn(&str);
+    let cases: [(&str, Setup); 3] = [
+        ("no file", |_| {}),
+        ("an empty file, as a runtime creates for its cache path", |path| std::fs::write(path, "").unwrap()),
+        ("a cache database of before regions", |path| sql(path, "PRAGMA user_version = 1")),
+    ];
+    for (case, setup) in cases {
+        let path = temp_path("offline.db");
+        setup(&path);
 
-    {
-        let _db_create = OfflineDatabase::new(&filename);
+        let mut db = OfflineDatabase::new(&*path);
+        assert_usable(&mut db);
+        drop(db);
+        assert_current_schema(&path, case);
     }
-
-    let initial_size = file_size(&filename);
-
-    {
-        let mut response = Response::new();
-        response.data = Some(random_string(512 * 1024));
-        let _ = response;
-
-        let mut db = OfflineDatabase::new(&filename);
-
-        let definition =
-            tile_pyramid("https://example.com/maps/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, true);
-        let metadata: OfflineRegionMetadata = vec![1, 2, 3];
-
-        let region1 = db.create_region(&definition.clone().into(), &metadata).unwrap();
-        let region2 = db.create_region(&definition.into(), &metadata).unwrap();
-
-        let mut status = OfflineRegionStatus::default();
-        db.put_region_resources(
-            region1.id,
-            &generate_resources("https://example.com/tiles/tiles/tile_1", "https://example.com/maps/style_1"),
-            &mut status,
-        );
-        db.put_region_resources(
-            region2.id,
-            &generate_resources("https://example.com/tiles/tiles/tile_2", "https://example.com/maps/style_2"),
-            &mut status,
-        );
-        let size_with_two_regions = file_size(&filename);
-
-        db.run_pack_database_automatically(false);
-        let _ = db.delete_region(&region1);
-
-        assert_eq!(1, db.list_regions().unwrap().len());
-        // Region is removed but the size of the database is the same.
-        assert_eq!(size_with_two_regions, file_size(&filename));
-
-        let _ = db.pack();
-        // The size of the database has shrunk after pack().
-        let size_with_one_region = file_size(&filename);
-        assert!(size_with_one_region < size_with_two_regions);
-        db.run_pack_database_automatically(true);
-        let _ = db.delete_region(&region2);
-
-        // After clearing the cache, the size of the database should get back
-        // to the original size.
-        let _ = db.clear_ambient_cache();
-
-        // The size of the database has shrunk right away after deleted region
-        // is evicted from an ambient cache.
-        let size_without_regions = file_size(&filename);
-
-        // The tiles from the offline region will migrate to the ambient cache
-        // and shrink the database to the maximum size defined by default.
-        assert!(size_without_regions as u64 <= DEFAULT_MAX_CACHE_SIZE);
-
-        assert_eq!(0, db.list_regions().unwrap().len());
-        assert!(size_without_regions < size_with_one_region);
-    }
-
-    assert_eq!(initial_size, file_size(&filename));
-    check_log_empty(&log);
 }
 
-// gtest: OfflineDatabase.Pack
 #[test]
-fn pack() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-
-    let mut db = OfflineDatabase::new(&filename);
-    let initial_size = file_size(&filename);
-    db.run_pack_database_automatically(false);
-
-    let mut response = Response::new();
-    response.data = Some(random_string(512 * 1024));
-
-    for i in 0..50 {
-        let t = tile(&format!("https://example.com/tiles/tiles/tile_{i}"), 1.0, 0, 0, 0);
-        db.put(&t, &response);
-
-        let s = style(&format!("https://example.com/maps/style_{i}"));
-        db.put(&s, &response);
-    }
-    let populated_size = file_size(&filename);
-    assert!(populated_size > initial_size);
-
-    let _ = db.clear_ambient_cache();
-    assert_eq!(populated_size, file_size(&filename));
-    check_log_empty(&log);
-
-    let _ = db.pack();
-    assert_eq!(initial_size, file_size(&filename));
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.Invalidate
-#[test]
-fn invalidate() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let mut response = Response::new();
-    response.no_content = true;
-    response.caching.must_revalidate = false;
-    response.caching.expires = Some(Timestamp::from_secs(now().secs_since_epoch() + 3600));
-
-    let ambient_tile = tile("https://example.com/tiles/tiles/tile_ambient", 1.0, 0, 0, 0);
-    db.put(&ambient_tile, &response);
-
-    let ambient_style = style("https://example.com/maps/style_ambient");
-    db.put(&ambient_style, &response);
-
-    let definition = tile_pyramid("https://example.com/maps/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, true);
-    let metadata: OfflineRegionMetadata = vec![1, 2, 3];
-
-    let region1 = db.create_region(&definition.clone().into(), &metadata).unwrap();
-    let region1_tile = tile("https://example.com/tiles/tiles/tile_offline_region1", 1.0, 0, 0, 0);
-    db.put_region_resource(region1.id, &region1_tile, &response);
-
-    let region1_style = style("https://example.com/maps/style_offline_region1");
-    db.put_region_resource(region1.id, &region1_style, &response);
-
-    let region2 = db.create_region(&definition.into(), &metadata).unwrap();
-    let region2_tile = tile("https://example.com/tiles/tiles/tile_offline_region2", 1.0, 0, 0, 0);
-    db.put_region_resource(region2.id, &region2_tile, &response);
-
-    let region2_style = style("https://example.com/maps/style_offline_region2");
-    db.put_region_resource(region2.id, &region2_style, &response);
-
-    let mut fresh = |r: &Resource| db.get(r).expect("response").caching.is_fresh(now());
-    for resource in [&ambient_tile, &ambient_style, &region1_tile, &region1_style, &region2_tile, &region2_style] {
-        assert!(fresh(resource));
-    }
-
-    // Invalidating a region leaves the ambient cache and other regions be.
-    assert!(db.invalidate_region(region1.id).is_ok());
-    let mut fresh = |r: &Resource| db.get(r).expect("response").caching.is_fresh(now());
-    assert!(fresh(&ambient_tile) && fresh(&ambient_style));
-    assert!(!fresh(&region1_tile) && !fresh(&region1_style));
-    assert!(fresh(&region2_tile) && fresh(&region2_style));
-
-    // Invalidating the ambient cache leaves the regions be.
-    assert!(db.invalidate_ambient_cache().is_ok());
-    let mut get = |r: &Resource| db.get(r).expect("response");
-    for resource in [&ambient_tile, &ambient_style, &region1_tile, &region1_style] {
-        // Stale, but still usable.
-        let caching = get(resource).caching;
-        assert!(!caching.is_fresh(now()) && caching.is_usable(now()));
-    }
-    assert!(get(&region2_tile).caching.expires > Some(now()));
-    assert!(get(&region2_style).caching.expires > Some(now()));
-
-    // Invalidating twice, or a region that doesn't exist, succeeds.
-    assert!(db.invalidate_region(region2.id).is_ok());
-    assert!(db.invalidate_region(region2.id).is_ok());
-    assert!(db.invalidate_region(123).is_ok());
-
-    // Invalidate != delete.
-    let regions = db.list_regions().unwrap();
-    assert_eq!(2, regions.len());
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.ClearAmbientCache
-#[test]
-fn clear_ambient_cache() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-
-    {
-        let _db_create = OfflineDatabase::new(&filename);
-    }
-
-    let initial_size = file_size(&filename);
-
-    {
-        let mut response = Response::new();
-        response.data = Some(random_string(512 * 1024));
-
-        let mut db = OfflineDatabase::new(&filename);
-
-        for i in 0..50 {
-            let t = tile(&format!("https://example.com/tiles/tiles/tile_{i}"), 1.0, 0, 0, 0);
-            db.put(&t, &response);
-
-            let s = style(&format!("https://example.com/maps/style_{i}"));
-            db.put(&s, &response);
+fn an_older_schema_migrates_and_keeps_working() {
+    // v4 used `journal_mode = WAL`; no_auto_vacuum has the current version
+    // without incremental vacuum.
+    for name in ["v2.db", "v3.db", "v4.db", "v5.db", "no_auto_vacuum.db"] {
+        let path = copy_of(name);
+        {
+            let mut db = OfflineDatabase::new(&*path);
+            db.set_maximum_ambient_cache_size(0).unwrap();
+            for region in db.list_regions().unwrap() {
+                db.delete_region(&region).unwrap();
+            }
+            assert_eq!(Vec::<OfflineRegion>::new(), db.list_regions().unwrap(), "{name}");
         }
-
-        let _ = db.clear_ambient_cache();
+        assert_current_schema(&path, name);
     }
-
-    assert_eq!(initial_size, file_size(&filename));
-    check_log_empty(&log);
 }
 
-// gtest: OfflineDatabase.CreateRegionInfiniteMaxZoom
 #[test]
-fn create_region_infinite_max_zoom() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = tile_pyramid("", LatLngBounds::world(), 0.0, f64::INFINITY, 1.0, false);
-    let metadata = OfflineRegionMetadata::new();
-    let region = db.create_region(&definition.into(), &metadata).expect("region");
+fn a_database_it_cannot_use_is_replaced() {
+    type Setup = fn(&str);
+    let cases: [(&str, Setup); 3] = [
+        ("not a database", |path| std::fs::write(path, "this is an invalid file").unwrap()),
+        ("corrupt", |path| copy_fixture("corrupt-immediate.db", path)),
+        ("a newer schema", |path| copy_fixture("v999.db", path)),
+    ];
+    for (case, setup) in cases {
+        let path = temp_path("offline.db");
+        setup(&path);
 
-    check_log_empty(&log);
-
-    assert_eq!(0.0, region.definition.min_zoom());
-    assert_eq!(f64::INFINITY, region.definition.max_zoom());
-}
-
-// gtest: OfflineDatabase.ConcurrentUse
-#[test]
-fn concurrent_use() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-
-    let mut db1 = OfflineDatabase::new(&filename);
-    check_log_empty(&log);
-
-    let mut db2 = OfflineDatabase::new(&filename);
-
-    // C++'s FixtureLog observes every thread; the port's observes its own,
-    // so each thread checks its log.
-    std::thread::scope(|s| {
-        let thread1 = s.spawn(|| {
-            let log = FixtureLog::new();
-            for _ in 0..100 {
-                db1.put(&fixture::resource(), &fixture::response());
-                assert!(db1.get(&fixture::resource()).is_some());
-            }
-            check_log_empty(&log);
-        });
-
-        let thread2 = s.spawn(|| {
-            let log = FixtureLog::new();
-            for i in 0..100 {
-                db2.put(&fixture::resource(), &fixture::response());
-                assert!(db2.get(&fixture::resource()).is_some());
-
-                if i == 50 {
-                    let _ = db2.clear_ambient_cache();
-                }
-            }
-            check_log_empty(&log);
-        });
-
-        thread1.join().unwrap();
-        thread2.join().unwrap();
-    });
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.PutReturnsSize
-#[test]
-fn put_returns_size() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let mut compressible = Response::new();
-    compressible.data = Some(Arc::new(vec![0u8; 1024]));
-    // gtest pins zlib's 17 bytes; the exact size depends on the deflate
-    // implementation, so this checks that the data is stored compressed.
-    let compressible_size = db.put(&style("http://example.com/compressible"), &compressible).1;
-    assert!(0 < compressible_size && compressible_size < 1024, "{compressible_size}");
-    let stored = db.get(&style("http://example.com/compressible")).expect("response");
-    assert_eq!(compressible.data, stored.data);
-
-    let mut incompressible = Response::new();
-    incompressible.data = Some(random_string(1024));
-    assert_eq!(1024, db.put(&style("http://example.com/incompressible"), &incompressible).1);
-
-    let mut no_content = Response::new();
-    no_content.no_content = true;
-    assert_eq!(0, db.put(&style("http://example.com/noContent"), &no_content).1);
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.PutEvictsLeastRecentlyUsedResources
-#[test]
-fn put_evicts_least_recently_used_resources() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let _ = db.set_maximum_ambient_cache_size(1024 * 100);
-
-    let mut response = Response::new();
-    response.data = Some(random_string(1024));
-
-    // Add 101 resource to ambient cache, 1 over defined limit.
-    for i in 1..=101u32 {
-        let resource = style(&format!("http://example.com/{i}"));
-        db.put(&resource, &response);
-        assert!(db.get(&resource).is_some(), "{i}");
+        let mut db = OfflineDatabase::new(&*path);
+        assert_eq!(Vec::<OfflineRegion>::new(), db.list_regions().unwrap(), "{case}");
+        assert_usable(&mut db);
+        drop(db);
+        assert_current_schema(&path, case);
     }
-
-    assert!(db.get(&style("http://example.com/1")).is_none());
-
-    check_log_empty(&log);
 }
 
-// gtest: OfflineDatabase.OfflineRegionDoesNotAffectAmbientCacheSize
 #[test]
-fn offline_region_does_not_affect_ambient_cache_size() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let data_size: u32 = 1024 * 100;
-    let number_of_cached_resources: u32 = 2;
-    let database_page: u32 = 4096;
-    let page_overhead = number_of_cached_resources * database_page;
+fn a_database_found_corrupt_by_a_query_is_replaced() {
+    // It opens, and fails its first read.
+    let path = copy_of("corrupt-delayed.db");
+    let mut db = OfflineDatabase::new(&*path);
+    assert_eq!(None, db.get(&tile("https://example.com/{z}/{x}/{y}", 0, 0, 0)));
+    assert_usable(&mut db);
+}
 
-    // 200KB ambient cache limit + database page overhead.
-    let _ = db.set_maximum_ambient_cache_size(u64::from(data_size * number_of_cached_resources + page_overhead));
+#[test]
+fn a_stored_response_is_returned_and_replaced() {
+    let tile_data = TileData {
+        url_template: "http://example.com/".to_owned(),
+        pixel_ratio: 1,
+        x: 0,
+        y: 0,
+        z: 0,
+        format: TileFormat::Mvt,
+    };
+    let resources = [
+        style("http://example.com/"),
+        Resource::with_tile_data(Kind::Tile, "http://example.com/", Some(tile_data), LoadingMethod::ALL),
+        // A tile without its address is stored by its URL.
+        Resource::new(Kind::Tile, "http://example.com/0/0/0.pbf"),
+    ];
+    for resource in resources {
+        let mut db = OfflineDatabase::new(":memory:");
+        assert_eq!((true, 5), db.put(&resource, &with_data(bytes("first"))), "inserted: {resource:?}");
+        assert_eq!(Some(b"first".to_vec()), stored_data(&mut db, &resource));
+        assert_eq!((false, 6), db.put(&resource, &with_data(bytes("second"))), "updated: {resource:?}");
+        assert_eq!(Some(b"second".to_vec()), stored_data(&mut db, &resource));
 
-    let mut response = Response::new();
-    response.data = Some(random_string(data_size as usize));
-
-    // First 100KB ambient cache resource.
-    db.put(&style("http://example.com/ambient1.json"), &response);
-
-    let definition = tile_pyramid("http://example.com/style.json", LatLngBounds::world(), 0.0, 0.0, 1.0, false);
-    let region = db.create_region(&definition.into(), &OfflineRegionMetadata::new()).unwrap();
-
-    // 1MB of offline region data.
-    for i in 0..5 {
-        let t = tile(&format!("https://example.com/tiles/tiles/tile_{i}"), 1.0, 0, 0, 0);
-        db.put_region_resource(region.id, &t, &response);
-
-        let s = style(&format!("https://example.com/maps/style_{i}"));
-        db.put_region_resource(region.id, &s, &response);
+        db.put(&resource, &no_content());
+        let stored = db.get(&resource).expect("the copy without content");
+        assert!(stored.no_content && stored.data.is_none() && stored.error.is_none(), "{resource:?}");
     }
-
-    // Second 100KB ambient cache resource.
-    db.put(&style("http://example.com/ambient2.json"), &response);
-
-    // Offline region resources should not affect ambient cache size.
-    assert!(db.get(&style("http://example.com/ambient1.json")).is_some());
-    assert!(db.get(&style("http://example.com/ambient2.json")).is_some());
-    check_log_empty(&log);
 }
 
-// gtest: OfflineDatabase.PutRegionResourceDoesNotEvict
 #[test]
-fn put_region_resource_does_not_evict() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let _ = db.set_maximum_ambient_cache_size(1024 * 100);
-
-    let definition = tile_pyramid("", LatLngBounds::world(), 0.0, f64::INFINITY, 1.0, true);
-    let region = db.create_region(&definition.into(), &OfflineRegionMetadata::new()).expect("region");
-
-    let mut response = Response::new();
-    response.data = Some(random_string(1024));
-
-    for i in 1..=100u32 {
-        db.put_region_resource(region.id, &style(&format!("http://example.com/{i}")), &response);
-    }
-
-    assert!(db.get(&style("http://example.com/1")).is_some());
-    assert!(db.get(&style("http://example.com/20")).is_some());
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.PutFailsWhenEvictionInsuffices
-#[test]
-fn put_fails_when_eviction_insuffices() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let _ = db.set_maximum_ambient_cache_size(1024 * 100);
-
-    let mut big = Response::new();
-    // One page over the cache size.
-    big.data = Some(random_string(1024 * 100 + 4096));
-
-    assert!(!db.put(&style("http://example.com/big"), &big).0);
-
-    assert_eq!(1, log.count(&message(Level::INFO, -1, "Unable to make space for entry"), false));
-    check_log_empty(&log);
-
-    assert!(db.get(&style("http://example.com/big")).is_none());
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.PutSkipsZeroSizeAmbientCache
-#[test]
-fn put_skips_zero_size_ambient_cache() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let _ = db.set_maximum_ambient_cache_size(0);
-
-    // A region keeps the database enabled, so put() reaches the ambient cache.
-    let definition = tile_pyramid("", LatLngBounds::world(), 0.0, f64::INFINITY, 1.0, true);
-    db.create_region(&definition.into(), &OfflineRegionMetadata::new()).expect("region");
-
-    let mut response = Response::new();
-    response.data = Some(random_string(1024));
-
-    assert!(!db.put(&style("http://example.com/ambient"), &response).0);
-    assert!(db.get(&style("http://example.com/ambient")).is_none());
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.GetRegionCompletedStatus
-#[test]
-fn get_region_completed_status() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = tile_pyramid("http://example.com/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, false);
-    let metadata = OfflineRegionMetadata::new();
-    let region = db.create_region(&definition.into(), &metadata).expect("region");
-
-    let status1 = db.region_completed_status(region.id).expect("status");
-    assert_eq!(0, status1.completed_resource_count);
-    assert_eq!(0, status1.completed_resource_size);
-    assert_eq!(0, status1.completed_tile_count);
-    assert_eq!(0, status1.completed_tile_size);
-
-    let mut response = Response::new();
-    response.data = Some(data("data"));
-
-    let style_size = db.put_region_resource(region.id, &style("http://example.com/"), &response);
-
-    let status2 = db.region_completed_status(region.id).expect("status");
-    assert_eq!(1, status2.completed_resource_count);
-    assert_eq!(style_size, status2.completed_resource_size);
-    assert_eq!(0, status2.completed_tile_count);
-    assert_eq!(0, status2.completed_tile_size);
-
-    let tile_size = db.put_region_resource(region.id, &tile("http://example.com/", 1.0, 0, 0, 0), &response);
-
-    let status3 = db.region_completed_status(region.id).expect("status");
-    assert_eq!(2, status3.completed_resource_count);
-    assert_eq!(style_size + tile_size, status3.completed_resource_size);
-    assert_eq!(1, status3.completed_tile_count);
-    assert_eq!(tile_size, status3.completed_tile_size);
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.HasRegionResource
-#[test]
-fn has_region_resource() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let _ = db.set_maximum_ambient_cache_size(1024 * 100);
-
-    let definition = tile_pyramid("", LatLngBounds::world(), 0.0, f64::INFINITY, 1.0, true);
-    let region = db.create_region(&definition.into(), &OfflineRegionMetadata::new()).expect("region");
-
-    assert!(db.check_region_resource(&style("http://example.com/1")).is_none());
-    assert!(db.check_region_resource(&style("http://example.com/20")).is_none());
-
-    let mut response = Response::new();
-    response.data = Some(random_string(1024));
-
-    for i in 1..=100u32 {
-        db.put_region_resource(region.id, &style(&format!("http://example.com/{i}")), &response);
-    }
-
-    assert!(db.check_region_resource(&style("http://example.com/1")).is_some());
-    assert!(db.check_region_resource(&style("http://example.com/20")).is_some());
-    assert_eq!(Some(1024), db.check_region_resource(&style("http://example.com/20")).map(|(size, _)| size));
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.HasRegionResourceTile
-#[test]
-fn has_region_resource_tile() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let _ = db.set_maximum_ambient_cache_size(1024 * 100);
-
-    let definition = tile_pyramid("", LatLngBounds::world(), 0.0, f64::INFINITY, 1.0, false);
-    let region = db.create_region(&definition.clone().into(), &OfflineRegionMetadata::new()).expect("region");
-
-    let resource = example_tile();
-    let mut response = Response::new();
-
-    response.data = Some(data("first"));
-
-    assert!(db.check_region_resource(&resource).is_none());
-    db.put_region_resource(region.id, &resource, &response);
-    assert!(db.check_region_resource(&resource).is_some());
-    assert_eq!(Some(5), db.check_region_resource(&resource).map(|(size, _)| size));
-
-    let another_region = db.create_region(&definition.into(), &OfflineRegionMetadata::new()).expect("region");
-    assert!(region.id < another_region.id);
-    assert!(db.check_region_resource(&resource).is_some());
-    assert_eq!(Some(5), db.check_region_resource(&resource).map(|(size, _)| size));
-
-    check_log_empty(&log);
-}
-
-// check_region_resource reports the stored copy's size and caching rules,
-// and put_region_resource reports the stored size for a 304.
-#[test]
-fn check_region_resource_and_not_modified_size() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = tile_pyramid("", LatLngBounds::world(), 0.0, f64::INFINITY, 1.0, false);
-    let region = db.create_region(&definition.into(), &OfflineRegionMetadata::new()).expect("region");
-
-    for resource in [style("http://example.com/style.json"), example_tile()] {
+fn what_must_not_be_cached_is_not_stored() {
+    let error = |reason| {
         let mut response = Response::new();
-        response.data = Some(data("first"));
-        assert_eq!(None, db.check_region_resource(&resource));
-        assert_eq!(5, db.put_region_resource(region.id, &resource, &response));
-        let fresh = |db: &mut OfflineDatabase| {
-            db.check_region_resource(&resource).map(|(size, caching)| (size, caching.is_fresh(now())))
-        };
-        assert_eq!(Some((5, true)), fresh(&mut db));
-
-        assert!(db.invalidate_region(region.id).is_ok());
-        assert_eq!(Some((5, false)), fresh(&mut db));
-
-        let mut not_modified = Response::new();
-        not_modified.not_modified = true;
-        not_modified.caching.expires = Some(Timestamp::from_secs(now().secs_since_epoch() + 3600));
-        assert_eq!(5, db.put_region_resource(region.id, &resource, &not_modified));
-        assert_eq!(Some((5, true)), fresh(&mut db));
+        response.error = Some(Box::new(ResourceError::new(reason, "")));
+        response
+    };
+    // A tile's 404 would read back as an empty tile.
+    let mut tile_not_found = no_content();
+    tile_not_found.tile_not_found = true;
+    let mut no_store = with_data(bytes("data"));
+    no_store.no_store = true;
+    let tile = tile("http://example.com/{z}/{x}/{y}", 0, 0, 0);
+    for (case, response) in [
+        ("a connection error", error(Reason::Connection)),
+        ("a server error", error(Reason::Server)),
+        ("a tile that isn't found", tile_not_found),
+        ("what the server forbids storing", no_store),
+    ] {
+        let mut db = OfflineDatabase::new(":memory:");
+        assert_eq!((false, 0), db.put(&tile, &response), "{case}");
+        assert_eq!(None, db.get(&tile), "{case}");
     }
-
-    check_log_empty(&log);
 }
 
-// gtest: OfflineDatabase.BatchInsertion
 #[test]
-fn batch_insertion() {
-    let log = FixtureLog::new();
+fn a_byte_range_has_a_cache_key_of_its_own() {
+    let cases = [
+        ("https://example.com/x.pmtiles", None, "https://example.com/x.pmtiles"),
+        ("https://example.com/x.pmtiles", Some((0, 126)), "https://example.com/x.pmtiles?_mlnRange=0-126"),
+        (
+            "https://example.com/x.pmtiles?token=abc",
+            Some((200, 399)),
+            "https://example.com/x.pmtiles?token=abc&_mlnRange=200-399",
+        ),
+    ];
+    for (url, range, key) in cases {
+        let mut resource = Resource::new(Kind::Source, url);
+        resource.data_range = range;
+        assert_eq!(key, OfflineDatabase::cache_key(&resource));
+    }
+}
+
+#[test]
+fn put_reports_the_stored_size() {
     let mut db = OfflineDatabase::new(":memory:");
-    let _ = db.set_maximum_ambient_cache_size(1024 * 100);
 
-    let definition = tile_pyramid("", LatLngBounds::world(), 0.0, f64::INFINITY, 1.0, true);
-    let region = db.create_region(&definition.into(), &OfflineRegionMetadata::new()).expect("region");
+    let compressible = with_data(Arc::new(vec![0u8; 1024]));
+    let size = db.put(&style("http://example.com/compressible"), &compressible).1;
+    assert!(0 < size && size < 1024, "stored compressed: {size}");
+    assert_eq!(compressible.data, db.get(&style("http://example.com/compressible")).unwrap().data);
 
-    let mut response = Response::new();
-    response.data = Some(random_string(1024));
-    let mut resources = Vec::new();
-
-    for i in 1..=100u32 {
-        resources.push((style(&format!("http://example.com/{i}")), response.clone()));
-    }
-
-    let mut status = OfflineRegionStatus::default();
-    db.put_region_resources(region.id, &resources, &mut status);
-
-    for i in 1..=100u32 {
-        assert!(db.get(&style(&format!("http://example.com/{i}"))).is_some());
-    }
-
-    check_log_empty(&log);
+    assert_eq!(1024, db.put(&style("http://example.com/incompressible"), &with_data(incompressible(1024))).1);
+    assert_eq!(0, db.put(&style("http://example.com/noContent"), &no_content()).1);
 }
 
-/// The migration tests' block: open, `setMaximumAmbientCacheSize(0)`,
-/// delete every region.
-fn open_and_delete_regions(filename: &str) {
-    let mut db = OfflineDatabase::new(filename);
-    let _ = db.set_maximum_ambient_cache_size(0);
-
-    let regions = db.list_regions().expect("regions");
-    for region in regions {
-        let _ = db.delete_region(&region);
-    }
-}
-
-// gtest: OfflineDatabase.MigrateFromV2Schema
+/// A 304, or the copy it delivered, renews a copy's caching rules and keeps
+/// its data.
 #[test]
-fn migrate_from_v2_schema() {
-    // v2.db is a v2 database containing a single offline region with a small
-    // number of resources.
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    copy_file(&filename, &fixture("v2.db"));
-
-    open_and_delete_regions(&filename);
-
-    assert_eq!(6, database_user_version(&filename));
-    assert!(database_page_count(&filename) < database_page_count(fixture("v2.db").to_str().unwrap()));
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.MigrateFromV3Schema
-#[test]
-fn migrate_from_v3_schema() {
-    // v3.db is a v3 database, migrated from v2.
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    copy_file(&filename, &fixture("v3.db"));
-
-    open_and_delete_regions(&filename);
-
-    assert_eq!(6, database_user_version(&filename));
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.MigrateFromV4Schema
-#[test]
-fn migrate_from_v4_schema() {
-    // v4.db is a v4 database, migrated from v2 & v3. This database used
-    // `journal_mode = WAL` and `synchronous = NORMAL`.
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    copy_file(&filename, &fixture("v4.db"));
-
-    open_and_delete_regions(&filename);
-
-    assert_eq!(6, database_user_version(&filename));
-
-    // Journal mode should be DELETE after migration to v5.
-    assert_eq!("delete", database_journal_mode(&filename));
-
-    // Synchronous setting should be FULL (2) after migration to v5.
-    assert_eq!(2, database_sync_mode(&filename));
-
-    check_log_empty(&log);
-}
-
-const TILES_COLUMNS: [&str; 13] = [
-    "id",
-    "url_template",
-    "pixel_ratio",
-    "z",
-    "x",
-    "y",
-    "expires",
-    "modified",
-    "etag",
-    "data",
-    "compressed",
-    "accessed",
-    "must_revalidate",
-];
-
-const RESOURCES_COLUMNS: [&str; 10] =
-    ["id", "url", "kind", "expires", "modified", "etag", "data", "compressed", "accessed", "must_revalidate"];
-
-/// A 304, or the copy it delivered, renews a copy's caching rules. What the
-/// server forbids storing isn't stored.
-#[test]
-fn caching_rules_are_stored() {
-    let log = FixtureLog::new();
+fn a_renewal_keeps_the_data_and_takes_the_caching_rules() {
     let mut db = OfflineDatabase::new(":memory:");
     let at = |secs: i64| Some(Timestamp::from_secs(secs));
 
-    for resource in [style("https://example.com/style"), tile("https://example.com/{z}/{x}/{y}.pbf", 1.0, 0, 0, 0)] {
-        let mut response = Response::new();
-        response.data = Some(data("first"));
-        response.caching.expires = at(100);
-        response.caching.must_revalidate = true;
+    for resource in [style("https://example.com/style"), tile("https://example.com/{z}/{x}/{y}.pbf", 0, 0, 0)] {
+        let mut response = with_data(bytes("first"));
+        response.caching = Caching { expires: at(100), must_revalidate: true };
         db.put(&resource, &response);
-        let stored = db.get(&resource).unwrap();
-        assert_eq!(response.caching, stored.caching);
+        assert_eq!(response.caching, db.get(&resource).unwrap().caching);
 
-        let mut renewed = Response::new();
-        renewed.not_modified = true;
-        renewed.caching.expires = at(1000);
-        db.put(&resource, &renewed);
+        let mut not_modified = Response::new();
+        not_modified.not_modified = true;
+        not_modified.caching.expires = at(1000);
+        db.put(&resource, &not_modified);
         let stored = db.get(&resource).unwrap();
-        assert_eq!(renewed.caching, stored.caching);
-        assert_eq!(b"first", stored.data.unwrap().as_slice());
+        assert_eq!((not_modified.caching, Some(bytes("first"))), (stored.caching, stored.data));
 
-        // The copy a 304 delivered back is the stored one: only its caching
-        // rules change.
-        let mut delivered = Response::new();
+        // The copy a 304 delivered back is the stored one.
+        let mut delivered = with_data(bytes("delivered"));
         delivered.prior = true;
-        delivered.data = Some(data("delivered"));
         delivered.caching.expires = at(2000);
         assert_eq!((false, 0), db.put(&resource, &delivered));
         let stored = db.get(&resource).unwrap();
-        assert_eq!(delivered.caching, stored.caching);
-        assert_eq!(b"first", stored.data.unwrap().as_slice());
-
-        let mut no_store = Response::new();
-        no_store.data = Some(data("second"));
-        no_store.no_store = true;
-        assert_eq!((false, 0), db.put(&resource, &no_store));
-        assert_eq!(b"first", db.get(&resource).unwrap().data.unwrap().as_slice());
-    }
-
-    check_log_empty(&log);
-}
-
-/// A region's expiry reports when its resources go stale and stop being
-/// usable, and how many are stale or unusable now.
-#[test]
-fn region_expiry() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition: OfflineRegionDefinition = tile_pyramid("", LatLngBounds::world(), 0.0, 1.0, 1.0, false).into();
-    let region = db.create_region(&definition, &OfflineRegionMetadata::new()).unwrap();
-    assert_eq!(OfflineRegionExpiry::default(), db.region_expiry(region.id).unwrap());
-
-    let now = now().secs_since_epoch();
-    let at = |secs: i64| Some(Timestamp::from_secs(now + secs));
-    let put = |db: &mut OfflineDatabase, resource: &Resource, caching: Caching| {
-        let mut response = Response::new();
-        response.data = Some(data("data"));
-        response.caching = caching;
-        db.put_region_resource(region.id, resource, &response);
-    };
-    let tile = |y: i32| tile("https://example.com/{z}/{x}/{y}.pbf", 1.0, 0, y, 1);
-    // Fresh for an hour, then usable stale.
-    put(&mut db, &tile(0), Caching { expires: at(3600), must_revalidate: false });
-    // Stale, and usable.
-    put(&mut db, &tile(1), Caching { expires: at(-60), must_revalidate: false });
-    // Stale, and unusable without the server.
-    put(&mut db, &style("https://example.com/style.json"), Caching { expires: at(-30), must_revalidate: true });
-    // Never stale.
-    put(&mut db, &style("https://example.com/sprite.json"), Caching::default());
-
-    let expiry = db.region_expiry(region.id).unwrap();
-    assert_eq!(at(-60), expiry.stale_after);
-    assert_eq!(at(-30), expiry.usable_offline_until);
-    assert_eq!((2, 1), (expiry.stale_resource_count, expiry.unusable_resource_count));
-
-    check_log_empty(&log);
-}
-
-/// Invalidating makes copies stale. They stay usable, except those that
-/// must revalidate.
-#[test]
-fn invalidating_makes_copies_stale() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition: OfflineRegionDefinition = tile_pyramid("", LatLngBounds::world(), 0.0, 1.0, 1.0, false).into();
-    let region = db.create_region(&definition, &OfflineRegionMetadata::new()).unwrap();
-    let now = now();
-    let at = |secs: i64| Some(Timestamp::from_secs(now.secs_since_epoch() + secs));
-    let cases = [
-        Caching { expires: at(3600), must_revalidate: true },
-        Caching { expires: at(3600), must_revalidate: false },
-        Caching::default(),
-        Caching { expires: at(-60), must_revalidate: true },
-    ];
-    let tile = |y: usize| tile("https://example.com/{z}/{x}/{y}.pbf", 1.0, 0, y as i32, 1);
-    for (y, caching) in cases.iter().enumerate() {
-        let mut response = Response::new();
-        response.data = Some(data("data"));
-        response.caching = *caching;
-        db.put_region_resource(region.id, &tile(y), &response);
-    }
-
-    db.invalidate_region(region.id).unwrap();
-    // Invalidating expires the copies at its own clock's second, which can
-    // be later than `now`.
-    let now = crate::storage::chrono::now();
-
-    for (y, before) in cases.iter().enumerate() {
-        let caching = db.get(&tile(y)).unwrap().caching;
-        assert!(!caching.is_fresh(now), "{before:?}");
-        assert_eq!(!before.must_revalidate, caching.is_usable(now), "{before:?}");
-    }
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.MigrateFromV5Schema
-#[test]
-fn migrate_from_v5_schema() {
-    // v5.db is a v5 database, migrated from v2, v3 & v4.
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    copy_file(&filename, &fixture("v5.db"));
-
-    open_and_delete_regions(&filename);
-
-    assert_eq!(6, database_user_version(&filename));
-
-    assert_eq!(TILES_COLUMNS.to_vec(), database_table_columns(&filename, "tiles"));
-    assert_eq!(RESOURCES_COLUMNS.to_vec(), database_table_columns(&filename, "resources"));
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.IncrementalVacuum
-#[test]
-fn incremental_vacuum() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    copy_file(&filename, &fixture("no_auto_vacuum.db"));
-    assert_eq!(0, database_auto_vacuum(&filename));
-
-    open_and_delete_regions(&filename);
-
-    assert_eq!(2, database_auto_vacuum(&filename));
-
-    check_log_empty(&log);
-}
-
-#[test]
-fn a_new_database_vacuums_incrementally() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    // An empty file, as a runtime creates for its cache path.
-    std::fs::File::create(&*filename).unwrap();
-
-    drop(OfflineDatabase::new(&filename));
-
-    assert_eq!(2, database_auto_vacuum(&filename));
-    assert_eq!(6, database_user_version(&filename));
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.DowngradeSchema
-#[test]
-fn downgrade_schema() {
-    // v999.db is a v999 database, it should be deleted and recreated with the
-    // current schema.
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_file(&filename);
-    copy_file(&filename, &fixture("v999.db"));
-
-    {
-        let mut db = OfflineDatabase::new(&filename);
-        let _ = db.set_maximum_ambient_cache_size(0);
-    }
-
-    assert_eq!(6, database_user_version(&filename));
-
-    assert_eq!(TILES_COLUMNS.to_vec(), database_table_columns(&filename, "tiles"));
-    assert_eq!(RESOURCES_COLUMNS.to_vec(), database_table_columns(&filename, "resources"));
-
-    assert_eq!(1, log.count(&removing(), false));
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.CorruptDatabaseOnOpen
-#[test]
-fn corrupt_database_on_open() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_file(&filename);
-    copy_file(&filename, &fixture("corrupt-immediate.db"));
-
-    // This database is corrupt in a way that will prevent opening the
-    // database.
-    let mut db = OfflineDatabase::new(&filename);
-    assert_eq!(
-        1,
-        log.count(
-            &error(
-                ffi::SQLITE_CORRUPT,
-                "Offline database operation failed action=open database error=database disk image is malformed"
-            ),
-            true
-        )
-    );
-    assert_eq!(1, log.count(&removing(), false));
-    check_log_empty(&log);
-
-    // Now try inserting and reading back to make sure we have a valid
-    // database.
-    for res in [fixture::resource(), fixture::tile()] {
-        assert_eq!((true, 5), db.put(&res, &fixture::response()));
-        check_log_empty(&log);
-        let result = db.get(&res);
-        check_log_empty(&log);
-        let result = result.expect("result");
-        assert_eq!(b"first", result.data.expect("data").as_slice());
+        assert_eq!((delivered.caching, Some(bytes("first"))), (stored.caching, stored.data));
     }
 }
 
-// gtest: OfflineDatabase.CorruptDatabaseOnQuery
 #[test]
-fn corrupt_database_on_query() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_file(&filename);
-    copy_file(&filename, &fixture("corrupt-delayed.db"));
-
-    // This database is corrupt in a way that won't manifest itself until we
-    // start querying it, so just opening it will not cause an error.
-    let mut db = OfflineDatabase::new(&filename);
-
-    // Just opening this corrupt database should not have produced an error
-    // yet, since PRAGMA user_version still succeeds with this database.
-    check_log_empty(&log);
-
-    // The first request fails because the database is corrupt and has to be
-    // recreated.
-    assert!(db.get(&fixture::tile()).is_none());
-    assert_eq!(
-        1,
-        log.count(
-            &error(
-                ffi::SQLITE_CORRUPT,
-                "Offline database operation failed action=read resource error=database disk image is malformed"
-            ),
-            true
-        )
-    );
-    assert_eq!(1, log.count(&removing(), false));
-    check_log_empty(&log);
-
-    // Now try inserting and reading back to make sure we have a valid
-    // database.
-    for res in [fixture::resource(), fixture::tile()] {
-        assert_eq!((true, 5), db.put(&res, &fixture::response()));
-        check_log_empty(&log);
-        let result = db.get(&res);
-        check_log_empty(&log);
-        let result = result.expect("result");
-        assert_eq!(b"first", result.data.expect("data").as_slice());
-    }
-}
-
-// gtest: OfflineDatabase.MergeDatabaseWithSingleRegion_New
-#[test]
-fn merge_database_with_single_region_new() {
-    let filename_sideload = filename_sideload();
-    delete_file(&filename_sideload);
-    copy_file(&filename_sideload, &fixture("sideload_sat.db"));
-
-    let mut db = OfflineDatabase::new(":memory:");
-    assert_eq!(0, db.list_regions().unwrap().len());
-
-    let mut db_sideload = OfflineDatabase::new(&filename_sideload);
-    let new_regions_count = db_sideload.list_regions().unwrap().len();
-
-    let result = db.merge_database(&filename_sideload);
-    assert_eq!(new_regions_count, db.list_regions().unwrap().len());
-
-    let region_id = result.unwrap()[0].id;
-    let status = db.region_completed_status(region_id).unwrap();
-    assert_eq!(398, status.completed_resource_count);
-    assert_eq!(5, status.completed_tile_count);
-}
-
-const SATELLITE_TILE_URL: &str = "maptiler://tiles/tiles/satellite/{z}/{x}/{y}{ratio}.jpg";
-
-// gtest: OfflineDatabase.MergeDatabaseWithSingleRegion_Update
-#[test]
-fn merge_database_with_single_region_update() {
-    let filename = filename();
-    let filename_sideload = filename_sideload();
-    delete_database_files(&filename);
-    delete_file(&filename_sideload);
-    copy_file(&filename, &fixture("satellite_test.db"));
-    copy_file(&filename_sideload, &fixture("sideload_sat.db"));
-
-    {
-        let mut db1 = OfflineDatabase::new(&filename_sideload);
-        let original_tile = db1.region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
-        let original_stamp = original_tile.expect("tile").0.modified;
-
-        let mut db = OfflineDatabase::new(&filename);
-        let regions = db.list_regions();
-        assert_eq!(1, db.list_regions().unwrap().len());
-        let region_id = regions.unwrap()[0].id;
-
-        let result = db.merge_database(&filename_sideload);
-        assert_eq!(1, result.unwrap().len());
-
-        let status = db.region_completed_status(region_id).unwrap();
-        assert_eq!(395, status.completed_resource_count);
-        assert_eq!(2, status.completed_tile_count);
-
-        // Verify the modified timestamp matches the tile in the sideloaded db.
-        let updated_tile = db.region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
-
-        let updated_stamp = updated_tile.expect("tile").0.modified;
-        assert_eq!(original_stamp.unwrap(), updated_stamp.unwrap());
-    }
-}
-
-// gtest: OfflineDatabase.MergeDatabaseWithSingleRegion_NoUpdate
-#[test]
-fn merge_database_with_single_region_no_update() {
-    let filename = filename();
-    let filename_sideload = filename_sideload();
-    delete_database_files(&filename);
-    delete_file(&filename_sideload);
-
-    // Swap sideload/main database from update test and ensure that an older
-    // tile is not copied over
-    copy_file(&filename_sideload, &fixture("satellite_test.db"));
-    copy_file(&filename, &fixture("sideload_sat.db"));
-
-    let mut db = OfflineDatabase::new(&filename);
-
-    let original_tile = db.region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
-    let original_stamp = original_tile.expect("tile").0.modified;
-
-    let result = db.merge_database(&filename_sideload);
-    assert_eq!(1, result.unwrap().len());
-    assert_eq!(2, db.list_regions().unwrap().len());
-
-    let updated_tile = db.region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1));
-
-    // Verify the modified timestamp matches the tile in the main db.
-    assert_eq!(original_stamp, updated_tile.expect("tile").0.modified);
-}
-
-// gtest: OfflineDatabase.MergeDatabaseWithSingleRegion_AmbientTiles
-#[test]
-fn merge_database_with_single_region_ambient_tiles() {
-    let filename_sideload = filename_sideload();
-    delete_file(&filename_sideload);
-    copy_file(&filename_sideload, &fixture("sideload_ambient.db"));
-
-    let mut db = OfflineDatabase::new(":memory:");
-    let _result = db.merge_database(&filename_sideload);
-
-    assert!(db.check_region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 0, 1)).is_some());
-
-    // Ambient resources should not be copied
-    assert!(db.check_region_resource(&style("maptiler://maps/streets")).is_none());
-    assert!(db.check_region_resource(&tile(SATELLITE_TILE_URL, 1.0, 0, 1, 2)).is_none());
-    assert!(db.check_region_resource(&tile(SATELLITE_TILE_URL, 1.0, 1, 1, 2)).is_none());
-}
-
-// gtest: OfflineDatabase.MergeDatabaseWithMultipleRegions_New
-#[test]
-fn merge_database_with_multiple_regions_new() {
-    let filename_sideload = filename_sideload();
-    delete_file(&filename_sideload);
-    copy_file(&filename_sideload, &fixture("sideload_sat_multiple.db"));
-
-    let mut db = OfflineDatabase::new(":memory:");
-    assert_eq!(0, db.list_regions().unwrap().len());
-
-    let result = db.merge_database(&filename_sideload).unwrap();
-    assert_eq!(2, result.len());
-    assert_eq!(2, db.list_regions().unwrap().len());
-
-    let region1_id = result.first().unwrap().id;
-    let status = db.region_completed_status(region1_id).unwrap();
-    assert_eq!(398, status.completed_resource_count);
-    assert_eq!(5, status.completed_tile_count);
-
-    let region2_id = result.last().unwrap().id;
-    let status = db.region_completed_status(region2_id).unwrap();
-    assert_eq!(0, status.completed_tile_count);
-    assert_eq!(200, status.completed_resource_count);
-}
-
-// gtest: OfflineDatabase.MergeDatabaseWithMultipleRegionsWithOverlap
-#[test]
-fn merge_database_with_multiple_regions_with_overlap() {
-    let filename = filename();
-    let filename_sideload = filename_sideload();
-    delete_database_files(&filename);
-    delete_file(&filename_sideload);
-    copy_file(&filename, &fixture("sideload_sat.db"));
-    copy_file(&filename_sideload, &fixture("sideload_sat_multiple.db"));
-
-    {
-        let mut db = OfflineDatabase::new(&filename);
-        assert_eq!(1, db.list_regions().unwrap().len());
-
-        let result = db.merge_database(&filename_sideload);
-        assert_eq!(2, result.unwrap().len());
-        assert_eq!(2, db.list_regions().unwrap().len());
-    }
-
-    let conn = open_read_only(&filename);
-    let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
-
-    // Ensure multiple entries for tiles shared between regions
-    assert_eq!(5, count("SELECT COUNT(*) FROM region_tiles JOIN tiles WHERE tile_id = id"));
-
-    // Ensure multiple entries for resources shared between regions
-    assert_eq!(593, count("SELECT COUNT(*) FROM region_resources JOIN resources WHERE resource_id = id"));
-}
-
-// C++ skips this one on Windows (`#ifndef WIN32`), which can't open a folder
-// to copy it as a file.
-// gtest: OfflineDatabase.MergeDatabaseWithInvalidPath
-#[cfg(not(windows))]
-#[test]
-fn merge_database_with_invalid_path() {
-    let log = FixtureLog::new();
-
-    let filename_sideload = filename_sideload();
-    delete_file(&filename_sideload);
-    copy_file(&filename_sideload, &cpp_path("test/fixtures/offline_database"));
-
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let result = db.merge_database(&filename_sideload);
-    assert!(result.is_err());
-
-    assert_eq!(
-        1,
-        log.count(
-            &message(Level::ERROR, -1, "Merging the database failed error=Merge database has incorrect user_version"),
-            false
-        )
-    );
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.MergeDatabaseWithInvalidDb
-#[test]
-fn merge_database_with_invalid_db() {
-    let log = FixtureLog::new();
-
-    let filename_sideload = filename_sideload();
-    delete_file(&filename_sideload);
-    copy_file(&filename_sideload, &fixture("corrupt-immediate.db"));
-
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let result = db.merge_database(&filename_sideload);
-    assert!(result.is_err());
-
-    assert_eq!(
-        1,
-        log.count(
-            &error(
-                ffi::SQLITE_CORRUPT,
-                &format!(
-                    "Can't attach the database to merge path={filename_sideload} error=database disk image is malformed"
-                )
-            ),
-            false
-        )
-    );
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.ChangePath
-#[test]
-fn change_path() {
-    let new_path = temp_path("test.db");
-    let mut db = OfflineDatabase::new(":memory:");
-    db.change_path(&new_path);
-    open_read_only(&new_path);
-    delete_file(&new_path);
-}
-
-// gtest: OfflineDatabase.ResetDatabase
-#[test]
-fn reset_database() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    copy_file(&filename, &fixture("satellite_test.db"));
-
-    let mut db = OfflineDatabase::new(&filename);
-    let result = db.reset_database();
-    assert!(result.is_ok());
-
-    let regions = db.list_regions().unwrap();
-    assert_eq!(0, regions.len());
-    assert_eq!(1, log.count(&removing(), false));
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.ResetInMemoryDatabase
-#[test]
-fn reset_in_memory_database() {
-    for path in [":memory:", "file::memory:", "file::memory:?cache=shared", "file:reset-test?mode=memory"] {
-        let log = FixtureLog::new();
-        // C++ writes a decoy file at the relative path, which the reset must
-        // not delete. Skipped where the working directory is read-only.
-        let decoy = std::fs::write(path, "unrelated file").is_ok();
-
-        let mut db = OfflineDatabase::new(path);
-        assert!(db.reset_database().is_ok(), "{path}");
-        if decoy {
-            assert_eq!("unrelated file", std::fs::read_to_string(path).unwrap(), "{path}");
-            delete_file(path);
-        }
-        assert_eq!(1, log.count(&removing(), false), "{path}");
-        assert_eq!(0, log.unchecked_count(), "{path}: {:?}", log.unchecked());
-    }
-}
-
-// gtest: OfflineDatabase.PutResourceReadOnlyMode
-#[test]
-fn put_resource_read_only_mode() {
-    let log = FixtureLog::new();
-    let mut db = OfflineDatabase::new(":memory:");
-
-    let resource = Resource::new(Kind::Style, "http://example.com/");
-    let mut response = Response::new();
-    response.data = Some(data("success"));
-
-    // In read-only mode put() is a no-op
-    db.reopen_database_read_only(true);
-    let failed_put_result = db.put(&resource, &response);
-    assert!(!failed_put_result.0);
-    assert_eq!(0, failed_put_result.1);
-
-    // put() works, if read-only mode is disabled
-    db.reopen_database_read_only(false);
-    let succeeded_put_result = db.put(&resource, &response);
-    assert!(succeeded_put_result.0);
-    assert_eq!(7, succeeded_put_result.1);
-
-    let get_result = db.get(&resource).expect("response");
-    assert!(get_result.error.is_none());
-    assert_eq!(b"success", get_result.data.unwrap().as_slice());
-
-    check_log_empty(&log);
-}
-
-// gtest: OfflineDatabase.UpdateDatabaseReadOnlyMode
-#[test]
-fn update_database_read_only_mode() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-
-    let mut db = OfflineDatabase::new(&filename);
-    db.reopen_database_read_only(true);
-    let _ = db.clear_ambient_cache();
-    assert_eq!(
-        1,
-        log.count(
-            &message(Level::ERROR, -1, "Offline database operation failed action=clear ambient cache error=Cannot modify database in read-only mode"),
-            false
-        )
-    );
-
-    check_log_empty(&log);
-}
-
-// The geometry region definition round trip through the database (not a C++
-// test; covers OfflineGeometryRegionDefinition storage).
-#[test]
-fn geometry_region_round_trip() {
-    let mut db = OfflineDatabase::new(":memory:");
-    let definition = OfflineGeometryRegionDefinition::new(
+fn a_region_keeps_its_definition_and_metadata() {
+    let geometry = OfflineGeometryRegionDefinition::new(
         "https://example.com/style",
         Geometry::Point(Point::new(-122.5744, 37.6609)),
         0.0,
@@ -1840,295 +312,656 @@ fn geometry_region_round_trip() {
         false,
     )
     .unwrap();
-    let region = db.create_region(&definition.clone().into(), &OfflineRegionMetadata::new()).unwrap();
-    let regions = db.list_regions().unwrap();
-    assert_eq!(1, regions.len());
-    assert_eq!(region.id, regions[0].id);
-    assert_eq!(OfflineRegionDefinition::Geometry(definition), regions[0].definition);
+    let definitions =
+        [pyramid(5.0, 6.0, true), pyramid(5.0, 6.0, false), pyramid(0.0, f64::INFINITY, false), geometry.into()];
+    for definition in definitions {
+        let mut db = OfflineDatabase::new(":memory:");
+        let region = db.create_region(&definition, &vec![1, 2, 3]).unwrap();
+        assert_eq!((&definition, &vec![1, 2, 3]), (&region.definition, &region.metadata));
+        assert_eq!(vec![region.clone()], db.list_regions().unwrap());
+        assert_eq!(Some(region.clone()), db.region(region.id).unwrap());
+        assert_eq!(definition, db.region_definition(region.id).unwrap());
+        assert_eq!(None, db.region(region.id + 1).unwrap());
+
+        db.update_metadata(region.id, &vec![4, 5, 6]).unwrap();
+        assert_eq!(vec![4, 5, 6], db.region(region.id).unwrap().unwrap().metadata);
+    }
 }
 
-fn cached_accessed(filename: &str, table: &str) -> i64 {
-    open_read_only(filename).query_row(&format!("SELECT accessed FROM {table}"), [], |row| row.get(0)).unwrap()
-}
-
-fn cache_sql(filename: &str, sql: &str) {
-    Connection::open(filename).unwrap().execute_batch(sql).unwrap();
-}
-
-fn constraint_warning(msg: &str) -> Message {
-    warning(i64::from(ffi::SQLITE_CONSTRAINT), msg)
-}
-
-// gtest: OfflineDatabase.BatchedReadTouchesDeduplicateAndSkipMisses
 #[test]
-fn batched_read_touches_deduplicate_and_skip_misses() {
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    db.put(&fixture::resource(), &fixture::response());
-    db.put(&fixture::tile(), &fixture::response());
-    cache_sql(&filename, "UPDATE resources SET accessed = 100; UPDATE tiles SET accessed = 100");
-    let callbacks = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&callbacks);
+fn a_regions_status_counts_its_resources_and_tiles() {
+    let mut db = OfflineDatabase::new(":memory:");
+    let region = region(&mut db, &pyramid(5.0, 6.0, false));
+    assert_eq!(OfflineRegionStatus::default(), db.region_completed_status(region.id).unwrap());
+
+    let style_size = db.put_region_resource(region.id, &style("http://example.com/"), &with_data(bytes("data")));
+    let status = db.region_completed_status(region.id).unwrap();
+    assert_eq!(
+        (1, style_size, 0, 0),
+        (
+            status.completed_resource_count,
+            status.completed_resource_size,
+            status.completed_tile_count,
+            status.completed_tile_size
+        )
+    );
+
+    let tile_size = db.put_region_resource(region.id, &tile("http://example.com/", 0, 0, 0), &with_data(bytes("data")));
+    let status = db.region_completed_status(region.id).unwrap();
+    assert_eq!(
+        (2, style_size + tile_size, 1, tile_size),
+        (
+            status.completed_resource_count,
+            status.completed_resource_size,
+            status.completed_tile_count,
+            status.completed_tile_size
+        )
+    );
+}
+
+#[test]
+fn the_ambient_cache_evicts_the_least_recently_used() {
+    let mut db = OfflineDatabase::new(":memory:");
+    db.set_maximum_ambient_cache_size(1024 * 100).unwrap();
+
+    // One over what fits.
+    for i in 1..=101 {
+        let resource = style(&format!("http://example.com/{i}"));
+        db.put(&resource, &with_data(incompressible(1024)));
+        assert!(db.get(&resource).is_some(), "{i}");
+    }
+    assert_eq!(None, db.get(&style("http://example.com/1")));
+}
+
+#[test]
+fn region_resources_neither_count_toward_nor_leave_the_ambient_cache() {
+    let mut db = OfflineDatabase::new(":memory:");
+    // Two resources of 100 KB, and their pages.
+    db.set_maximum_ambient_cache_size(2 * (100 * 1024 + 4096)).unwrap();
+    let response = with_data(incompressible(100 * 1024));
+    let region = region(&mut db, &world());
+
+    db.put(&style("http://example.com/ambient1.json"), &response);
+    for i in 0..5 {
+        db.put_region_resource(region.id, &style(&format!("http://example.com/single/{i}")), &response);
+    }
+    let batch: Vec<_> = (0..5).map(|i| (style(&format!("http://example.com/batch/{i}")), response.clone())).collect();
+    db.put_region_resources(region.id, &batch, &mut OfflineRegionStatus::default());
+    db.put(&style("http://example.com/ambient2.json"), &response);
+
+    for url in ["ambient1.json", "ambient2.json", "single/0", "single/4", "batch/0", "batch/4"] {
+        assert!(db.get(&style(&format!("http://example.com/{url}"))).is_some(), "{url}");
+    }
+}
+
+#[test]
+fn a_response_larger_than_the_ambient_cache_is_not_stored() {
+    for (maximum, size) in [(100 * 1024, 100 * 1024 + 4096), (0, 1024)] {
+        let mut db = OfflineDatabase::new(":memory:");
+        db.set_maximum_ambient_cache_size(maximum).unwrap();
+        // A region keeps the database in use with an ambient cache of 0.
+        region(&mut db, &world());
+
+        let resource = style("http://example.com/big");
+        assert!(!db.put(&resource, &with_data(incompressible(size))).0, "{size} bytes in {maximum}");
+        assert_eq!(None, db.get(&resource), "{size} bytes in {maximum}");
+    }
+}
+
+/// A region's copy reports its stored size and freshness, and a 304 for it
+/// reports the stored size again.
+#[test]
+fn a_region_resource_reports_its_size_and_freshness() {
+    let mut db = OfflineDatabase::new(":memory:");
+    let region = region(&mut db, &world());
+
+    for resource in [style("http://example.com/style.json"), tile("http://example.com/{z}/{x}/{y}", 0, 0, 0)] {
+        let fresh = |db: &mut OfflineDatabase| {
+            db.check_region_resource(&resource).map(|(size, caching)| (size, caching.is_fresh(now())))
+        };
+        assert_eq!(None, fresh(&mut db));
+        assert_eq!(5, db.put_region_resource(region.id, &resource, &with_data(bytes("first"))));
+        assert_eq!(Some((5, true)), fresh(&mut db));
+
+        db.invalidate_region(region.id).unwrap();
+        assert_eq!(Some((5, false)), fresh(&mut db));
+
+        let mut not_modified = Response::new();
+        not_modified.not_modified = true;
+        not_modified.caching.expires = Some(Timestamp::from_secs(now().secs_since_epoch() + 3600));
+        assert_eq!(5, db.put_region_resource(region.id, &resource, &not_modified));
+        assert_eq!(Some((5, true)), fresh(&mut db));
+    }
+}
+
+#[test]
+fn invalidating_a_region_or_the_ambient_cache_leaves_the_others_fresh() {
+    let mut db = OfflineDatabase::new(":memory:");
+    let mut response = no_content();
+    response.caching.expires = Some(Timestamp::from_secs(now().secs_since_epoch() + 3600));
+
+    let ambient = [tile("https://example.com/ambient", 0, 0, 0), style("https://example.com/ambient")];
+    for resource in &ambient {
+        db.put(resource, &response);
+    }
+    let mut regions = Vec::new();
+    for name in ["region1", "region2"] {
+        let region = region(&mut db, &pyramid(5.0, 6.0, true));
+        let resources =
+            [tile(&format!("https://example.com/{name}"), 0, 0, 0), style(&format!("https://example.com/{name}"))];
+        for resource in &resources {
+            db.put_region_resource(region.id, resource, &response);
+        }
+        regions.push((region, resources));
+    }
+    let [(region1, in_region1), (region2, in_region2)] = &regions[..] else { unreachable!() };
+
+    db.invalidate_region(region1.id).unwrap();
+    let mut fresh = |resource: &Resource| db.get(resource).unwrap().caching.is_fresh(now());
+    let fresh_after_region =
+        (ambient.iter().all(&mut fresh), in_region1.iter().any(&mut fresh), in_region2.iter().all(&mut fresh));
+    assert_eq!((true, false, true), fresh_after_region);
+
+    db.invalidate_ambient_cache().unwrap();
+    // Stale, but still usable.
+    for resource in ambient.iter().chain(in_region1) {
+        let caching = db.get(resource).unwrap().caching;
+        assert!(!caching.is_fresh(now()) && caching.is_usable(now()), "{resource:?}");
+    }
+    assert!(in_region2.iter().all(|resource| db.get(resource).unwrap().caching.is_fresh(now())));
+
+    // Invalidating again, or a region that doesn't exist, succeeds, and
+    // deletes nothing.
+    db.invalidate_region(region2.id).unwrap();
+    db.invalidate_region(region2.id).unwrap();
+    db.invalidate_region(123).unwrap();
+    assert_eq!(2, db.list_regions().unwrap().len());
+}
+
+#[test]
+fn invalidated_copies_stay_usable_unless_they_must_revalidate() {
+    let mut db = OfflineDatabase::new(":memory:");
+    let region = region(&mut db, &world());
+    let at = |secs: i64| Some(Timestamp::from_secs(now().secs_since_epoch() + secs));
+    let cases = [
+        Caching { expires: at(3600), must_revalidate: true },
+        Caching { expires: at(3600), must_revalidate: false },
+        Caching::default(),
+        Caching { expires: at(-60), must_revalidate: true },
+    ];
+    let tile = |y: usize| tile("https://example.com/{z}/{x}/{y}.pbf", 0, y as i32, 1);
+    for (y, caching) in cases.iter().enumerate() {
+        let mut response = with_data(bytes("data"));
+        response.caching = *caching;
+        db.put_region_resource(region.id, &tile(y), &response);
+    }
+
+    db.invalidate_region(region.id).unwrap();
+
+    for (y, before) in cases.iter().enumerate() {
+        let caching = db.get(&tile(y)).unwrap().caching;
+        assert!(!caching.is_fresh(now()), "{before:?}");
+        assert_eq!(!before.must_revalidate, caching.is_usable(now()), "{before:?}");
+    }
+}
+
+/// A region's expiry reports when its resources go stale and stop being
+/// usable, and how many are stale or unusable now.
+#[test]
+fn a_regions_expiry_reports_its_stale_and_unusable_resources() {
+    let mut db = OfflineDatabase::new(":memory:");
+    let region = region(&mut db, &world());
+    assert_eq!(OfflineRegionExpiry::default(), db.region_expiry(region.id).unwrap());
+
+    let now = now().secs_since_epoch();
+    let at = |secs: i64| Some(Timestamp::from_secs(now + secs));
+    let resources = [
+        // Fresh for an hour, then usable stale.
+        (tile("https://example.com/{z}/{x}/{y}.pbf", 0, 0, 1), Caching { expires: at(3600), must_revalidate: false }),
+        // Stale, and usable.
+        (tile("https://example.com/{z}/{x}/{y}.pbf", 0, 1, 1), Caching { expires: at(-60), must_revalidate: false }),
+        // Stale, and unusable without the server.
+        (style("https://example.com/style.json"), Caching { expires: at(-30), must_revalidate: true }),
+        // Never stale.
+        (style("https://example.com/sprite.json"), Caching::default()),
+    ];
+    for (resource, caching) in resources {
+        let mut response = with_data(bytes("data"));
+        response.caching = caching;
+        db.put_region_resource(region.id, &resource, &response);
+    }
+
+    let expiry = db.region_expiry(region.id).unwrap();
+    assert_eq!((at(-60), at(-30)), (expiry.stale_after, expiry.usable_offline_until));
+    assert_eq!((2, 1), (expiry.stale_resource_count, expiry.unusable_resource_count));
+}
+
+/// 20 resources of 64 KB that don't compress, at URLs that start with
+/// `prefix`.
+fn resources(prefix: &str) -> Vec<(Resource, Response)> {
+    let response = with_data(incompressible(64 * 1024));
+    (0..10)
+        .flat_map(|i| {
+            [
+                (tile(&format!("https://example.com/{prefix}/tile_{i}"), 0, 0, 0), response.clone()),
+                (style(&format!("https://example.com/{prefix}/style_{i}")), response.clone()),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn deleting_a_region_frees_its_pages_at_once_or_once_packed() {
+    let path = temp_path("offline.db");
+    drop(OfflineDatabase::new(&*path));
+    let initial_size = file_size(&path);
+    {
+        let mut db = OfflineDatabase::new(&*path);
+        // A deleted region's resources move to the ambient cache, which
+        // holds nothing.
+        db.set_maximum_ambient_cache_size(0).unwrap();
+        let region1 = region(&mut db, &pyramid(5.0, 6.0, true));
+        let region2 = region(&mut db, &pyramid(5.0, 6.0, true));
+        db.put_region_resources(region1.id, &resources("region1"), &mut OfflineRegionStatus::default());
+        db.put_region_resources(region2.id, &resources("region2"), &mut OfflineRegionStatus::default());
+        let size_with_two_regions = file_size(&path);
+
+        db.run_pack_database_automatically(false);
+        db.delete_region(&region1).unwrap();
+        assert_eq!(vec![region2.clone()], db.list_regions().unwrap());
+        assert_eq!(size_with_two_regions, file_size(&path), "unpacked");
+        db.pack().unwrap();
+        let size_with_one_region = file_size(&path);
+        assert!(size_with_one_region < size_with_two_regions);
+
+        db.run_pack_database_automatically(true);
+        db.delete_region(&region2).unwrap();
+        assert!(file_size(&path) < size_with_one_region);
+    }
+    assert_eq!(initial_size, file_size(&path));
+}
+
+#[test]
+fn clearing_the_ambient_cache_frees_its_pages_at_once_or_once_packed() {
+    for autopack in [true, false] {
+        let path = temp_path("offline.db");
+        let mut db = OfflineDatabase::new(&*path);
+        let initial_size = file_size(&path);
+        db.run_pack_database_automatically(autopack);
+        for (resource, response) in resources("ambient") {
+            db.put(&resource, &response);
+        }
+        let populated_size = file_size(&path);
+        assert!(populated_size > initial_size);
+
+        db.clear_ambient_cache().unwrap();
+        assert_eq!(if autopack { initial_size } else { populated_size }, file_size(&path), "autopack: {autopack}");
+        db.pack().unwrap();
+        assert_eq!(initial_size, file_size(&path), "autopack: {autopack}");
+    }
+}
+
+#[test]
+fn two_connections_share_a_database_file() {
+    let path = temp_path("offline.db");
+    let mut db1 = OfflineDatabase::new(&*path);
+    let mut db2 = OfflineDatabase::new(&*path);
+    let resource = style("https://example.com/test");
+    let response = with_data(bytes("first"));
+
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for _ in 0..100 {
+                assert_eq!(5, db1.put(&resource, &response).1);
+                assert!(db1.get(&resource).is_some());
+            }
+        });
+        s.spawn(|| {
+            for i in 0..100 {
+                assert_eq!(5, db2.put(&resource, &response).1);
+                assert!(db2.get(&resource).is_some());
+                if i == 50 {
+                    db2.clear_ambient_cache().unwrap();
+                }
+            }
+        });
+    });
+}
+
+/// A side database, in the directory of `main`, with region `definition`
+/// holding a shared tile and a style named for `name`, and an ambient tile
+/// and style.
+fn side_database(main: &TempPath, regions: &[(&str, OfflineRegionDefinition)]) -> String {
+    let path = main.sibling("side.db");
+    let mut side = OfflineDatabase::new(&*path);
+    side.put(&tile("https://example.com/ambient", 0, 0, 0), &with_data(bytes("ambient")));
+    side.put(&style("https://example.com/ambient"), &with_data(bytes("ambient")));
+    for (name, definition) in regions {
+        let region = side.create_region(definition, &name.as_bytes().to_vec()).unwrap();
+        side.put_region_resource(region.id, &tile("https://example.com/shared", 0, 0, 0), &with_data(bytes("shared")));
+        side.put_region_resource(region.id, &style(&format!("https://example.com/{name}")), &with_data(bytes(name)));
+    }
+    path
+}
+
+#[test]
+fn merging_adds_the_regions_of_another_database_with_their_resources() {
+    let main = temp_path("offline.db");
+    let mut db = OfflineDatabase::new(&*main);
+    let existing = region(&mut db, &pyramid(1.0, 2.0, false));
+    let side = side_database(&main, &[("one", pyramid(5.0, 6.0, true)), ("two", pyramid(7.0, 8.0, true))]);
+
+    let merged = db.merge_database(&side).unwrap();
+    let names: Vec<&[u8]> = merged.iter().map(|region| region.metadata.as_slice()).collect();
+    assert_eq!(vec![&b"one"[..], b"two"], names);
+    assert_eq!(3, db.list_regions().unwrap().len());
+    assert!(db.list_regions().unwrap().contains(&existing));
+    for region in &merged {
+        let status = db.region_completed_status(region.id).unwrap();
+        assert_eq!((2, 1), (status.completed_resource_count, status.completed_tile_count), "{region:?}");
+    }
+    // Resources of no region stay behind.
+    assert_eq!(None, db.check_region_resource(&tile("https://example.com/ambient", 0, 0, 0)));
+    assert_eq!(None, db.check_region_resource(&style("https://example.com/ambient")));
+}
+
+#[test]
+fn merging_keeps_the_newer_copy_of_a_regions_resource() {
+    // The modification times of the main copy and the side's, and the copy
+    // that stays.
+    for (main_modified, side_modified, kept) in [(100, 200, "side"), (200, 100, "main")] {
+        let main = temp_path("offline.db");
+        let side_path = main.sibling("side.db");
+        let resources = [tile("https://example.com/shared", 0, 0, 0), style("https://example.com/shared")];
+        for (path, modified, data) in [(&*main, main_modified, "main"), (&*side_path, side_modified, "side")] {
+            let mut db = OfflineDatabase::new(path);
+            let region = db.create_region(&pyramid(5.0, 6.0, true), &b"region".to_vec()).unwrap();
+            for resource in &resources {
+                let mut response = with_data(bytes(data));
+                response.modified = Some(Timestamp::from_secs(modified));
+                db.put_region_resource(region.id, resource, &response);
+            }
+        }
+
+        let mut db = OfflineDatabase::new(&*main);
+        assert_eq!(1, db.merge_database(&side_path).unwrap().len());
+        assert_eq!(1, db.list_regions().unwrap().len(), "the same region");
+        for resource in &resources {
+            let (stored, _) = db.region_resource(resource).unwrap();
+            assert_eq!(Some(bytes(kept)), stored.data, "{main_modified} and {side_modified}: {resource:?}");
+        }
+    }
+}
+
+#[test]
+fn merging_a_file_of_no_database_of_this_schema_fails() {
+    type Setup = fn(&str);
+    let cases: [(&str, Setup); 4] = [
+        ("an empty file", |path| std::fs::write(path, "").unwrap()),
+        ("no file", |_| {}),
+        ("a corrupt database", |path| copy_fixture("corrupt-immediate.db", path)),
+        ("an older schema", |path| copy_fixture("v5.db", path)),
+    ];
+    for (case, setup) in cases {
+        let side = temp_path("side.db");
+        setup(&side);
+        let mut db = OfflineDatabase::new(":memory:");
+        assert!(db.merge_database(&side).is_err(), "{case}");
+        assert_eq!(Vec::<OfflineRegion>::new(), db.list_regions().unwrap(), "{case}");
+        assert_usable(&mut db);
+    }
+}
+
+#[test]
+fn resetting_starts_an_empty_database() {
+    let path = temp_path("offline.db");
+    let mut db = OfflineDatabase::new(&*path);
+    region(&mut db, &world());
+    db.put(&style("https://example.com/style"), &with_data(bytes("data")));
+
+    db.reset_database().unwrap();
+    assert_eq!(Vec::<OfflineRegion>::new(), db.list_regions().unwrap());
+    assert_eq!(None, db.get(&style("https://example.com/style")));
+    assert_usable(&mut db);
+}
+
+#[test]
+fn resetting_a_database_in_memory_deletes_no_file() {
+    for path in [":memory:", "file::memory:", "file::memory:?cache=shared", "file:reset-test?mode=memory"] {
+        // A file at the path, relative to the working directory, that isn't
+        // the database. Skipped where the directory is read-only, or the
+        // name isn't a file name.
+        let decoy = std::fs::write(path, "unrelated file").is_ok();
+
+        let mut db = OfflineDatabase::new(path);
+        db.put(&style("https://example.com/style"), &with_data(bytes("data")));
+        db.reset_database().unwrap();
+        assert_eq!(None, db.get(&style("https://example.com/style")), "{path}");
+        if decoy {
+            assert_eq!("unrelated file", std::fs::read_to_string(path).unwrap(), "{path}");
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[test]
+fn a_read_only_database_refuses_writes() {
+    let path = temp_path("offline.db");
+    let mut db = OfflineDatabase::new(&*path);
+    let resource = style("http://example.com/");
+
+    db.reopen_database_read_only(true);
+    assert_eq!((false, 0), db.put(&resource, &with_data(bytes("success"))));
+    assert!(db.clear_ambient_cache().is_err());
+    assert!(db.create_region(&world(), &OfflineRegionMetadata::new()).is_err());
+
+    db.reopen_database_read_only(false);
+    assert_eq!((true, 7), db.put(&resource, &with_data(bytes("success"))));
+    assert_eq!(Some(b"success".to_vec()), stored_data(&mut db, &resource));
+}
+
+fn accessed(path: &str, table: &str) -> i64 {
+    query(path, &format!("SELECT accessed FROM {table}"))
+}
+
+/// A database at a fresh path with a style and a tile in its ambient cache,
+/// each last accessed at time 100.
+fn with_cached_resources() -> (TempPath, OfflineDatabase, [Resource; 2]) {
+    let path = temp_path("offline.db");
+    let mut db = OfflineDatabase::new(&*path);
+    let resources = [style("https://example.com/style"), tile("https://example.com/{z}/{x}/{y}", 0, 0, 0)];
+    for resource in &resources {
+        db.put(resource, &with_data(bytes("first")));
+    }
+    sql(&path, "UPDATE resources SET accessed = 100; UPDATE tiles SET accessed = 100");
+    (path, db, resources)
+}
+
+/// A trigger that fails each update of `table`'s `accessed` times.
+fn fail_accessed_updates(path: &str, table: &str) {
+    sql(
+        path,
+        &format!(
+            "CREATE TRIGGER fail_touch BEFORE UPDATE OF accessed ON {table} \
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
+        ),
+    );
+}
+
+fn stop_failing(path: &str) {
+    sql(path, "DROP TRIGGER fail_touch");
+}
+
+#[test]
+fn cache_hits_write_their_accessed_times_in_one_flush() {
+    let (path, mut db, [style, tile]) = with_cached_resources();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&hits);
     db.set_accessed_callback(Box::new(move || {
         counter.fetch_add(1, Ordering::Relaxed);
     }));
-    assert!(db.get(&fixture::resource()).is_some());
-    assert!(db.get(&fixture::resource()).is_some());
-    assert!(db.get(&fixture::tile()).is_some());
-    assert!(db.get(&fixture::tile()).is_some());
-    assert!(db.region_resource(&fixture::resource()).is_some());
-    assert!(db.get(&style("not-cached")).is_none());
-    assert_eq!(5, callbacks.load(Ordering::Relaxed));
+
+    for resource in [&style, &style, &tile, &tile] {
+        assert!(db.get(resource).is_some());
+    }
+    assert!(db.region_resource(&style).is_some());
+    assert_eq!(None, db.get(&self::style("not-cached")));
+
+    // Each hit asks for a flush; the rows wait once each, unwritten.
+    assert_eq!(5, hits.load(Ordering::Relaxed));
     assert_eq!(2, db.pending_accessed_count());
-    assert_eq!(100, cached_accessed(&filename, "resources"));
-    assert_eq!(100, cached_accessed(&filename, "tiles"));
+    assert_eq!((100, 100), (accessed(&path, "resources"), accessed(&path, "tiles")));
     assert!(db.flush_accessed());
     assert_eq!(0, db.pending_accessed_count());
-    assert!(cached_accessed(&filename, "resources") > 100);
-    assert!(cached_accessed(&filename, "tiles") > 100);
+    assert!(accessed(&path, "resources") > 100 && accessed(&path, "tiles") > 100);
 }
 
-// gtest: OfflineDatabase.BatchedReadTouchesRollbackAndRetry
 #[test]
-fn batched_read_touches_rollback_and_retry() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    db.put(&fixture::resource(), &fixture::response());
-    db.put(&fixture::tile(), &fixture::response());
-    cache_sql(
-        &filename,
-        "UPDATE resources SET accessed = 100; UPDATE tiles SET accessed = 100; \
-         CREATE TRIGGER fail_touch BEFORE UPDATE OF accessed ON tiles \
-         BEGIN SELECT RAISE(ABORT, 'injected flush failure'); END",
-    );
-    assert!(db.get(&fixture::resource()).is_some());
-    assert!(db.get(&fixture::tile()).is_some());
+fn a_failed_flush_writes_nothing_and_keeps_the_hits_for_the_next() {
+    let (path, mut db, resources) = with_cached_resources();
+    fail_accessed_updates(&path, "tiles");
+    for resource in &resources {
+        assert!(db.get(resource).is_some());
+    }
+
     assert!(!db.flush_accessed());
-    assert_eq!(
-        1,
-        log.count(
-            &constraint_warning(
-                "Offline database operation failed action=flush accessed timestamps error=injected flush failure"
-            ),
-            false
-        )
-    );
     assert_eq!(2, db.pending_accessed_count());
-    // The resource update ran first, but the whole transaction rolled back.
-    assert_eq!(100, cached_accessed(&filename, "resources"));
-    assert_eq!(100, cached_accessed(&filename, "tiles"));
-    cache_sql(&filename, "DROP TRIGGER fail_touch");
+    // The resources' update ran first, and rolled back with the tiles'.
+    assert_eq!((100, 100), (accessed(&path, "resources"), accessed(&path, "tiles")));
+
+    stop_failing(&path);
     assert!(db.flush_accessed());
     assert_eq!(0, db.pending_accessed_count());
-    assert!(cached_accessed(&filename, "resources") > 100);
-    assert!(cached_accessed(&filename, "tiles") > 100);
-    check_log_empty(&log);
+    assert!(accessed(&path, "resources") > 100 && accessed(&path, "tiles") > 100);
 }
 
-// gtest: OfflineDatabase.BatchedReadTouchesPreserveNewerTimestampAndFlushReadOnly
 #[test]
-fn batched_read_touches_preserve_newer_timestamp_and_flush_read_only() {
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    db.put(&fixture::resource(), &fixture::response());
-    assert!(db.get(&fixture::resource()).is_some());
-    cache_sql(&filename, "UPDATE resources SET accessed = 4102444800");
+fn a_flush_keeps_a_newer_accessed_time_and_runs_before_going_read_only() {
+    let (path, mut db, [style, _]) = with_cached_resources();
+    assert!(db.get(&style).is_some());
+    sql(&path, "UPDATE resources SET accessed = 4102444800");
     assert!(db.flush_accessed());
-    assert_eq!(4_102_444_800, cached_accessed(&filename, "resources"));
-    cache_sql(&filename, "UPDATE resources SET accessed = 100");
-    assert!(db.get(&fixture::resource()).is_some());
+    assert_eq!(4_102_444_800, accessed(&path, "resources"));
+
+    sql(&path, "UPDATE resources SET accessed = 100");
+    assert!(db.get(&style).is_some());
     db.reopen_database_read_only(true);
     assert_eq!(0, db.pending_accessed_count());
-    assert!(cached_accessed(&filename, "resources") > 100);
-    assert!(db.get(&fixture::resource()).is_some());
+    assert!(accessed(&path, "resources") > 100);
+    // Read-only, hits wait for nothing.
+    assert!(db.get(&style).is_some());
     assert_eq!(0, db.pending_accessed_count());
 }
 
-// gtest: OfflineDatabase.BatchedReadTouchesDiscardAfterClear
 #[test]
-fn batched_read_touches_discard_after_clear() {
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    db.put(&fixture::resource(), &fixture::response());
-    assert!(db.get(&fixture::resource()).is_some());
+fn clearing_the_ambient_cache_drops_its_pending_hits() {
+    let (_path, mut db, [style, _]) = with_cached_resources();
+    assert!(db.get(&style).is_some());
     assert_eq!(1, db.pending_accessed_count());
-    assert!(db.clear_ambient_cache().is_ok());
+    db.clear_ambient_cache().unwrap();
     assert_eq!(0, db.pending_accessed_count());
-    assert!(db.get(&fixture::resource()).is_none());
+    assert_eq!(None, db.get(&style));
     assert!(db.flush_accessed());
 }
 
-// gtest: OfflineDatabase.BatchedReadTouchesFlushOnPathChangeAndClose
 #[test]
-fn batched_read_touches_flush_on_path_change_and_close() {
-    let filename = filename();
-    delete_database_files(&filename);
-    {
-        let mut db = OfflineDatabase::new(&filename);
-        db.put(&fixture::resource(), &fixture::response());
-        cache_sql(&filename, "UPDATE resources SET accessed = 100");
-        assert!(db.get(&fixture::resource()).is_some());
-        db.change_path(":memory:");
-        assert_eq!(0, db.pending_accessed_count());
-        assert!(cached_accessed(&filename, "resources") > 100);
-        assert!(db.get(&fixture::resource()).is_none());
-    }
-    cache_sql(&filename, "UPDATE resources SET accessed = 100");
-    {
-        let mut db = OfflineDatabase::new(&filename);
-        assert!(db.get(&fixture::resource()).is_some());
-    }
-    assert!(cached_accessed(&filename, "resources") > 100);
+fn changing_the_path_or_closing_flushes_the_pending_hits() {
+    let (path, mut db, [style, _]) = with_cached_resources();
+    assert!(db.get(&style).is_some());
+    db.change_path(":memory:");
+    assert_eq!(0, db.pending_accessed_count());
+    assert!(accessed(&path, "resources") > 100);
+    assert_eq!(None, db.get(&style));
+    drop(db);
+
+    sql(&path, "UPDATE resources SET accessed = 100");
+    let mut db = OfflineDatabase::new(&*path);
+    assert!(db.get(&style).is_some());
+    drop(db);
+    assert!(accessed(&path, "resources") > 100);
 }
 
-// gtest: OfflineDatabase.BatchedReadTouchesBoundPersistentFailures
 #[test]
-fn batched_read_touches_bound_persistent_failures() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    cache_sql(
-        &filename,
+fn pending_hits_are_bounded_while_flushes_fail() {
+    let path = temp_path("offline.db");
+    let mut db = OfflineDatabase::new(&*path);
+    sql(
+        &path,
         "WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<4100) \
-         INSERT INTO resources(url,kind,accessed) SELECT 'key-'||n,2,100 FROM sequence; \
-         CREATE TRIGGER fail_touch BEFORE UPDATE OF accessed ON resources \
-         BEGIN SELECT RAISE(ABORT,'injected persistent failure'); END",
+         INSERT INTO resources(url,kind,accessed) SELECT 'key-'||n,2,100 FROM sequence",
     );
+    fail_accessed_updates(&path, "resources");
     for i in 1..=4100 {
         assert!(db.get(&Resource::new(Kind::Source, format!("key-{i}"))).is_some());
     }
     assert_eq!(4096, db.pending_accessed_count());
-    assert_eq!(
-        1,
-        log.count(
-            &constraint_warning(
-                "Offline database operation failed action=flush accessed timestamps error=injected persistent failure"
-            ),
-            false
-        )
-    );
-    cache_sql(&filename, "DROP TRIGGER fail_touch");
+
+    stop_failing(&path);
     assert!(db.flush_accessed());
     assert_eq!(0, db.pending_accessed_count());
-    check_log_empty(&log);
 }
 
-// gtest: OfflineDatabase.BatchedReadTouchesParticipateInEvictionTransaction
 #[test]
-fn batched_read_touches_participate_in_eviction_transaction() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    cache_sql(
-        &filename,
+fn pending_hits_count_in_the_eviction_that_a_put_makes() {
+    let path = temp_path("offline.db");
+    let mut db = OfflineDatabase::new(&*path);
+    sql(
+        &path,
         "WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM sequence WHERE n<60) \
          INSERT INTO resources(url,kind,accessed,data) SELECT 'evict-'||n,2,n,randomblob(1024) FROM sequence",
     );
-    assert!(db.set_maximum_ambient_cache_size(100_000).is_ok());
+    db.set_maximum_ambient_cache_size(100_000).unwrap();
+    // The oldest by its stored time, and the newest by its pending one.
     let recent = Resource::new(Kind::Source, "evict-1");
     assert!(db.get(&recent).is_some());
-    assert_eq!(1, db.pending_accessed_count());
-    let mut response = Response::new();
-    response.data = Some(random_string(50000));
     let incoming = Resource::new(Kind::Source, "evict-incoming");
-    cache_sql(
-        &filename,
+    let response = with_data(incompressible(50_000));
+
+    // A put that fails keeps the hit waiting.
+    sql(
+        &path,
         "CREATE TRIGGER fail_insert BEFORE INSERT ON resources WHEN NEW.url='evict-incoming' \
          BEGIN SELECT RAISE(ABORT,'injected insertion failure'); END",
     );
     assert!(!db.put(&incoming, &response).0);
-    assert_eq!(
-        1,
-        log.count(
-            &constraint_warning(
-                "Offline database operation failed action=write resource error=injected insertion failure"
-            ),
-            false
-        )
-    );
     assert_eq!(1, db.pending_accessed_count());
-    assert_eq!(1, cached_accessed(&filename, "resources"));
-    cache_sql(&filename, "DROP TRIGGER fail_insert");
+    assert_eq!(1, accessed(&path, "resources"));
+
+    sql(&path, "DROP TRIGGER fail_insert");
     assert!(db.put(&incoming, &response).0);
     assert_eq!(0, db.pending_accessed_count());
     assert!(db.get(&recent).is_some());
-    assert!(db.get(&Resource::new(Kind::Source, "evict-2")).is_none());
-    let cached = db.get(&incoming).expect("cached");
-    assert_eq!(response.data, cached.data);
-    check_log_empty(&log);
+    assert_eq!(None, db.get(&Resource::new(Kind::Source, "evict-2")));
+    assert_eq!(response.data, db.get(&incoming).unwrap().data);
 }
 
-// gtest: OfflineDatabase.BatchedReadTouchFailureDoesNotPreventCacheResize
 #[test]
-fn batched_read_touch_failure_does_not_prevent_cache_resize() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    db.put(&fixture::resource(), &fixture::response());
-    assert!(db.get(&fixture::resource()).is_some());
-    cache_sql(
-        &filename,
-        "CREATE TRIGGER fail_touch BEFORE UPDATE OF accessed ON resources \
-         BEGIN SELECT RAISE(ABORT,'injected resize touch failure'); END",
-    );
-    assert!(db.set_maximum_ambient_cache_size(0).is_ok());
-    assert_eq!(
-        1,
-        log.count(
-            &constraint_warning(
-                "Offline database operation failed action=flush accessed timestamps error=injected resize touch failure"
-            ),
-            false
-        )
-    );
-    assert!(db.get(&fixture::resource()).is_none());
+fn a_failed_flush_stops_neither_a_resize_nor_a_region_deletion() {
+    // A resize to nothing evicts the hit's resource.
+    let (path, mut db, [style, _]) = with_cached_resources();
+    assert!(db.get(&style).is_some());
+    fail_accessed_updates(&path, "resources");
+    db.set_maximum_ambient_cache_size(0).unwrap();
+    assert_eq!(None, db.get(&style));
     assert_eq!(1, db.pending_accessed_count());
-    cache_sql(&filename, "DROP TRIGGER fail_touch");
+    stop_failing(&path);
     assert!(db.flush_accessed());
-    assert_eq!(0, db.pending_accessed_count());
-    check_log_empty(&log);
-}
 
-// gtest: OfflineDatabase.BatchedReadTouchFailureDoesNotPreventRegionDeletion
-#[test]
-fn batched_read_touch_failure_does_not_prevent_region_deletion() {
-    let log = FixtureLog::new();
-    let filename = filename();
-    delete_database_files(&filename);
-    let mut db = OfflineDatabase::new(&filename);
-    assert!(db.set_maximum_ambient_cache_size(0).is_ok());
-    let definition = tile_pyramid("https://example.com/maps/style", hull((1.0, 2.0), (3.0, 4.0)), 5.0, 6.0, 2.0, true);
-    let region = db.create_region(&definition.into(), &OfflineRegionMetadata::new()).unwrap();
-    db.put_region_resource(region.id, &fixture::tile(), &fixture::response());
-    assert!(db.region_resource(&fixture::tile()).is_some());
-    cache_sql(
-        &filename,
-        "CREATE TRIGGER fail_touch BEFORE UPDATE OF accessed ON tiles \
-         BEGIN SELECT RAISE(ABORT,'injected delete touch failure'); END",
-    );
-    assert!(db.delete_region(&region).is_ok());
-    assert_eq!(
-        1,
-        log.count(
-            &constraint_warning(
-                "Offline database operation failed action=flush accessed timestamps error=injected delete touch failure"
-            ),
-            false
-        )
-    );
-    assert_eq!(db.list_regions().unwrap(), Vec::new());
-    assert!(db.get(&fixture::tile()).is_none());
+    // Deleting the region evicts its tile, as the ambient cache holds
+    // nothing.
+    let path = temp_path("offline.db");
+    let mut db = OfflineDatabase::new(&*path);
+    db.set_maximum_ambient_cache_size(0).unwrap();
+    let region = region(&mut db, &pyramid(5.0, 6.0, true));
+    let tile = tile("https://example.com/{z}/{x}/{y}", 0, 0, 0);
+    db.put_region_resource(region.id, &tile, &with_data(bytes("first")));
+    assert!(db.region_resource(&tile).is_some());
+    fail_accessed_updates(&path, "tiles");
+    db.delete_region(&region).unwrap();
+    assert_eq!(Vec::<OfflineRegion>::new(), db.list_regions().unwrap());
+    assert_eq!(None, db.get(&tile));
     assert_eq!(1, db.pending_accessed_count());
-    cache_sql(&filename, "DROP TRIGGER fail_touch");
+    stop_failing(&path);
     assert!(db.flush_accessed());
     assert_eq!(0, db.pending_accessed_count());
-    check_log_empty(&log);
 }

@@ -67,3 +67,37 @@ pub fn convert_sky(value: &Convertible<'_>, functions: &Arc<Functions>, error: &
 
     Some(sky)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sky_that_doesnt_convert_says_why() {
+        // (sky, error)
+        let cases = [
+            ("[]", "sky must be an object"),
+            (r#"{"atmosphere-blend": "opaque"}"#, "value must be a number"),
+            (r#"{"sky-color": 5}"#, "value must be a string"),
+        ];
+        for (json, message) in cases {
+            let json: serde_json::Value = serde_json::from_str(json).expect("JSON");
+            let mut error = Error::default();
+            assert_eq!(None, convert_sky(&Convertible::from(&json), &Functions::with_builtins(), &mut error), "{json}");
+            assert_eq!(message, error.message, "{json}");
+        }
+    }
+
+    #[test]
+    fn a_sky_property_reads_its_transition() {
+        let json = serde_json::json!({
+            "sky-color": "#123456",
+            "sky-color-transition": {"duration": 1000, "delay": 20},
+        });
+        let mut error = Error::default();
+        let sky = convert_sky(&Convertible::from(&json), &Functions::with_builtins(), &mut error).expect("sky");
+        let options = &sky.properties.sky_color.options;
+        assert_eq!(Some(std::time::Duration::from_millis(1000)), options.duration);
+        assert_eq!(Some(std::time::Duration::from_millis(20)), options.delay);
+    }
+}

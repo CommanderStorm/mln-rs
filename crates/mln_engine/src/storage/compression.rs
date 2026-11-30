@@ -87,7 +87,7 @@ mod tests {
     }
 
     #[test]
-    fn round_trip() {
+    fn zlib_data_decompresses_to_what_was_compressed() {
         let raw = raw();
         let compressed = compress(&raw).unwrap();
         // zlib header for the default compression level.
@@ -104,7 +104,7 @@ mod tests {
     }
 
     #[test]
-    fn gzip() {
+    fn gzip_data_is_told_by_its_magic_bytes() {
         // gzip is detected by its magic bytes.
         assert_eq!(decompress(&GZIP).unwrap(), raw());
         assert!(decompress(&GZIP[..GZIP.len() - 4]).is_err());

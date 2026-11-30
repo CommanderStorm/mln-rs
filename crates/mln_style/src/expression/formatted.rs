@@ -91,3 +91,26 @@ pub fn convert_formatted(value: &Convertible<'_>, error: &mut Error) -> Option<F
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatted_text_is_empty_without_text_or_an_image() {
+        let text = |text: &str| FormattedSection::new(text.to_owned(), None, None, None);
+        let image = |name: &str| FormattedSection::from_image(Image::new(name));
+        // (sections, empty)
+        let cases = [
+            (vec![], true),
+            (vec![text("")], true),
+            (vec![text(""), text(""), text("")], true),
+            (vec![text(""), FormattedSection::from_image(Image::default()), text("")], true),
+            (vec![text(""), text("Formatted"), text("")], false),
+            (vec![text(""), image("Image")], false),
+        ];
+        for (sections, empty) in cases {
+            assert_eq!(Formatted::new(sections.clone()).is_empty(), empty, "{sections:?}");
+        }
+    }
+}

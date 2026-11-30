@@ -45,7 +45,7 @@ fn meridian(state: &TransformState) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// At high pitch the far plane ends the map at GL JS's horizon, below
+/// At high pitch the far plane ends the map at the flat map's horizon, below
 /// the top of the view: the ground drawn below the horizon is nearer
 /// than the far plane, and the ground drawn above it, up to the flat
 /// map's geometric horizon, is past it.
@@ -376,8 +376,7 @@ fn matrices_without_terrain_are_unchanged() {
 
 /// Meters scale as at the center, as the center's altitude does, so a point
 /// at the center's altitude draws at the center of the view, even where the
-/// camera is far from the center, over another latitude (GL JS's
-/// `pixelsPerMeter`).
+/// camera is far from the center, over another latitude.
 #[test]
 fn the_center_at_its_altitude_draws_at_the_center() {
     for (zoom, center_altitude) in [(0.0, 9000.0), (3.0, -4000.0), (14.0, 1200.0)] {
@@ -539,13 +538,11 @@ fn the_line_of_sight_runs_from_the_near_plane_to_the_far_plane() {
     assert!(far.z >= near.z, "{near} {far}");
 }
 
-/// With terrain, the near and far planes are GL JS's (`calculateNearFarZ`
-/// in `mercator_camera_math.ts`): the numbers come from that function run on
-/// the same cameras, with the WGS84 radius for the pixels per meter. With
-/// GL JS's radius, the camera below sea level gives GL JS's own test's far
-/// plane.
+/// With terrain, the near plane stays close to the camera and the far plane
+/// reaches the lowest ground the view can show, with heights scaled on the
+/// WGS84 radius: over ground above sea level and below it.
 #[test]
-fn terrain_planes_are_gl_js_planes() {
+fn terrain_near_and_far_planes_reach_the_lowest_ground() {
     struct Case {
         size: Size,
         center: (f64, f64),
@@ -568,7 +565,7 @@ fn terrain_planes_are_gl_js_planes() {
             near_z: 8.0,
             far_z: 1_952.317_066_220_289_5,
         },
-        // Ground below sea level: GL JS's own test of a negative floor.
+        // Ground below sea level.
         Case {
             size: Size::new(500, 500),
             center: (0.0, 0.0),
@@ -607,14 +604,12 @@ fn terrain_planes_are_gl_js_planes() {
     }
 }
 
-/// Without terrain the far plane is GL JS's too, with the ground at sea
-/// level: from a camera less than 100 m up it reaches the plane 100 m below
-/// the camera, and from higher up, sea level. The numbers come from GL JS's
-/// [`calculateNearFarZ`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_math.ts#L191-L230)
-/// run on the same cameras, with the WGS84 radius for the pixels per meter.
+/// Without terrain the far plane reaches the ground at sea level: from a
+/// camera less than 100 m up it reaches the plane 100 m below the camera,
+/// and from higher up, sea level, with heights scaled on the WGS84 radius.
 #[test]
-fn flat_far_planes_are_gl_js_planes() {
-    // Each view's size, latitude, zoom and pitch, and GL JS's far plane.
+fn a_flat_maps_far_plane_reaches_sea_level() {
+    // Each view's size, latitude, zoom and pitch, and its far plane.
     let cases = [
         // A street at pitch 85, the camera 12.6 m up.
         (Size::new(400, 600), 40.7265, 18.5, 85.0, 48_092.474_873_440_81),
@@ -645,13 +640,13 @@ fn flat_far_planes_are_gl_js_planes() {
     }
 }
 
-/// The camera's distance to sea level is GL JS's (`cameraToSeaLevelDistance`
-/// in `mercator_camera_math.ts`), at least half the distance to the center:
-/// for a center above, at and below sea level, and past the horizon's pitch.
+/// The camera's distance to sea level along its line of sight, at least half
+/// the distance to the center: for a center above, at and below sea level,
+/// and past the horizon's pitch.
 #[test]
-fn the_camera_to_sea_level_distance_is_gl_js_s() {
+fn the_camera_to_sea_level_distance_follows_the_line_of_sight() {
     let (latitude, zoom) = (46.5, 12.0);
-    // GL JS's `pixelsPerMeter`: the world's pixels over the circumference at
+    // The pixels per meter: the world's pixels over the circumference at
     // the latitude, on the WGS84 radius that heights scale on.
     let pixels_per_meter =
         512.0 * 2f64.powf(zoom) / (2.0 * std::f64::consts::PI * 6_378_137.0 * mln_style::math::deg2rad(latitude).cos());
@@ -935,8 +930,8 @@ fn raising_the_eye_keeps_its_place_and_the_center() {
 }
 
 /// An eye below sea level raised to it looks level at a center at sea
-/// level, from as far as it stood across the ground: GL JS's pitch 90 and
-/// zoom for the camera of `high-pitch/terrain-pitch95`.
+/// level, from as far as it stood across the ground: pitch 90 and the zoom
+/// that keeps that distance.
 #[test]
 fn an_eye_raised_level_with_the_center_looks_level() {
     let mut state = pitched(95.0);
@@ -1202,12 +1197,12 @@ fn rolled(width: u32, height: u32, pitch: f64, roll: f64, padding: crate::geo::E
 }
 
 /// The sea-level ground within a degree of the equator's center that
-/// `state` shows below GL JS's horizon: each point's depth from the camera
+/// `state` shows below the flat map's horizon: each point's depth from the camera
 /// in pixels and its clip z over w.
 fn visible_sea_level(state: &TransformState) -> Vec<(f64, f64)> {
     let view = state.view();
     let proj_matrix = view.projection_matrix();
-    // How far the ground at GL JS's horizon is from the camera along its
+    // How far the ground at the flat map's horizon is from the camera along its
     // line of sight: the far plane need not reach past it.
     let pitch = view.pitch();
     let camera_height = view.camera_to_center_distance() * pitch.cos();

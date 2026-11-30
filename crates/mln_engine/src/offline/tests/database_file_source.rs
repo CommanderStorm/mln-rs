@@ -1,6 +1,5 @@
-// The offline region API of DatabaseFileSource. C++ has no gtests for it;
-// these follow the region lifecycle that the C ABI suite drives through it
-// (tools/c-abi-test/testdata/tests/native/abi/resources/offline.c).
+// The offline region API of the database file source: a region's
+// lifecycle, from creation through downloads to deletion, and merging.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -8,7 +7,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use httpmock::MockServer;
 use mln_style::geo::{LatLng, LatLngBounds};
 
-use super::TempDir;
 use crate::offline::database_file_source::{DatabaseFileSourceExt, RegionDatabase, region_database};
 use crate::storage::file_source::FileSource;
 use crate::storage::offline::{
@@ -16,6 +14,7 @@ use crate::storage::offline::{
     OfflineTilePyramidRegionDefinition,
 };
 use crate::storage::offline_database::{DatabaseError, OfflineDatabase};
+use crate::storage::tests::{TempPath, temp_path};
 use crate::storage::{OnlineFileSource, Resource, Responder, Response};
 
 /// A style without subresources.
@@ -28,13 +27,9 @@ fn wait<T: Send + 'static>(operation: impl FnOnce(Box<dyn FnOnce(T) + Send>)) ->
     rx.recv().expect("callback")
 }
 
-/// A database file source with its database in `dir`.
-fn database_file_source(dir: &TempDir) -> RegionDatabase {
-    region_database(
-        &dir.path("cache.db"),
-        Some(Arc::new(OnlineFileSource::new(Arc::default()))),
-        crate::tests::registry(),
-    )
+/// A database file source with its database at `path`.
+fn database_file_source(path: &TempPath) -> RegionDatabase {
+    region_database(path, Some(Arc::new(OnlineFileSource::new(Arc::default()))), crate::tests::registry())
 }
 
 fn definition(style_url: &str) -> OfflineRegionDefinition {
@@ -92,8 +87,8 @@ fn wait_until_complete(statuses: &Receiver<OfflineRegionStatus>) -> OfflineRegio
 
 #[test]
 fn a_region_lives_from_creation_to_deletion() {
-    let dir = TempDir::new();
-    let source = database_file_source(&dir);
+    let path = temp_path("cache.db");
+    let source = database_file_source(&path);
     let server = style_server();
     let style_url = server.url("/style.json");
 
@@ -139,9 +134,9 @@ fn a_region_lives_from_creation_to_deletion() {
 
 #[test]
 fn a_deleted_region_stops_downloading() {
-    let dir = TempDir::new();
+    let path = temp_path("cache.db");
     let (network, requests) = channel();
-    let source = region_database(&dir.path("cache.db"), Some(Arc::new(HeldNetwork(network))), crate::tests::registry());
+    let source = region_database(&path, Some(Arc::new(HeldNetwork(network))), crate::tests::registry());
     let region =
         wait(|done| source.create_offline_region(&definition("http://example.com/style.json"), &Vec::new(), done))
             .unwrap();
@@ -162,13 +157,12 @@ fn a_deleted_region_stops_downloading() {
     assert!(requests.try_recv().is_err());
 }
 
-// The C ABI suite's a_download_refreshes_an_invalidated_region:
-// a download after invalidating the region revalidates the style with the
-// server, and a 304 keeps it.
+/// A download after invalidating the region revalidates the style with the
+/// server, and a 304 keeps it.
 #[test]
 fn a_download_refreshes_an_invalidated_region() {
-    let dir = TempDir::new();
-    let source = database_file_source(&dir);
+    let path = temp_path("cache.db");
+    let source = database_file_source(&path);
     let server = MockServer::start();
     let revalidated = server.mock(|when, then| {
         when.method("GET").path("/style.json").header("If-None-Match", "\"style-1\"");
@@ -196,12 +190,12 @@ fn a_download_refreshes_an_invalidated_region() {
 
 #[test]
 fn merging_copies_the_regions_of_another_database() {
-    let dir = TempDir::new();
-    let side_path = dir.path("side.db");
-    let side_region = OfflineDatabase::new(&side_path)
+    let path = temp_path("cache.db");
+    let side_path = path.sibling("side.db");
+    let side_region = OfflineDatabase::new(&*side_path)
         .create_region(&definition("http://example.com/style.json"), &b"side".to_vec())
         .unwrap();
-    let source = database_file_source(&dir);
+    let source = database_file_source(&path);
 
     let merged = wait(|done| source.merge_offline_regions(&side_path, done)).unwrap();
     assert_eq!(1, merged.len());
@@ -209,6 +203,6 @@ fn merging_copies_the_regions_of_another_database() {
     assert_eq!(b"side", merged[0].metadata.as_slice());
     assert_eq!(merged, wait(|done| source.list_offline_regions(done)).unwrap());
 
-    let missing = wait(|done| source.merge_offline_regions(&dir.path("missing.db"), done));
+    let missing = wait(|done| source.merge_offline_regions(&path.sibling("missing.db"), done));
     assert!(matches!(&missing, Err(DatabaseError::Failed(message)) if message.contains("user_version")), "{missing:?}");
 }

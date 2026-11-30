@@ -1002,3 +1002,7 @@ enum Source {
     /// Its device font is being chosen.
     Waits,
 }
+
+#[cfg(test)]
+#[path = "glyph_store_test.rs"]
+mod tests;

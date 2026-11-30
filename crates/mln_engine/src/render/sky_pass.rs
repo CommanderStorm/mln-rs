@@ -206,101 +206,27 @@ mod tests {
     use glam::Vec3;
     use mln_style::geo::LatLng;
     use mln_style::property::evaluated::Evaluated;
-    use mln_style::types::{Position, ProjectionDefinition};
+    use mln_style::types::Position;
 
     use super::*;
     use crate::camera::{NorthOrientation, TransformState};
 
-    fn light(anchor: LightAnchorType, position: [f32; 3]) -> EvaluatedLight {
-        EvaluatedLight {
-            light_anchor: Evaluated::Constant(anchor),
-            light_position: Evaluated::Constant(Position::new(position)),
+    /// A viewport light at [1.5, 90, 90] stays on the right of the view. With
+    /// north down, that is west of the center: seen from 0°N 0°E, over 0°N
+    /// 90°W, which is -x in the globe's frame (+x points to 0°N 90°E, +y to
+    /// the North Pole and +z to 0°N 0°E).
+    #[test]
+    fn a_viewport_light_turns_with_the_north_orientation() {
+        let light = EvaluatedLight {
+            light_anchor: Evaluated::Constant(LightAnchorType::Viewport),
+            light_position: Evaluated::Constant(Position::new([1.5, 90.0, 90.0])),
             ..EvaluatedLight::default()
-        }
-    }
-
-    fn camera(latitude: f64, longitude: f64, bearing: f64) -> TransformState {
+        };
         let mut state = TransformState::default();
         state.set_size(mln_style::size::Size::new(512, 512));
-        state.set_lat_lng_zoom(&LatLng::new(latitude, longitude).unwrap(), 1.0);
-        state.set_angle(bearing);
-        state
-    }
-
-    // In the globe's frame +x points to 0°N 90°E, +y to the North Pole and
-    // +z to 0°N 0°E.
-
-    // As the render test projection/globe/atmosphere/light-position-map
-    // shows: wherever the
-    // camera is, a map light at [1.5, 90, 90] stays over 0°N 90°E.
-    #[test]
-    fn map_light_stays_over_one_place() {
-        let light = light(LightAnchorType::Map, [1.5, 90.0, 90.0]);
-        for state in [camera(0.0, 0.0, 0.0), camera(0.0, 160.0, 0.0), camera(30.0, 160.0, 0.6)] {
-            assert_abs_diff_eq!(
-                Vec3::new(1.5, 0.0, 0.0),
-                Vec3::from_slice(&sun_position(&light, state.view(), 1.0)),
-                epsilon = 1e-5
-            );
-        }
-    }
-
-    // As the render test projection/globe/atmosphere/light-position-viewport
-    // shows: a
-    // viewport light at [1.5, 90, 90] stays on the right of the view, which
-    // is east of the center: over 0°N 90°E seen from 0°N 0°E, over 0°N 180°
-    // seen from 0°N 90°E.
-    #[test]
-    fn viewport_light_stays_on_screen() {
-        let light = light(LightAnchorType::Viewport, [1.5, 90.0, 90.0]);
-        assert_abs_diff_eq!(
-            Vec3::new(1.5, 0.0, 0.0),
-            Vec3::from_slice(&sun_position(&light, camera(0.0, 0.0, 0.0).view(), 1.0)),
-            epsilon = 1e-5
-        );
-        assert_abs_diff_eq!(
-            Vec3::new(0.0, 0.0, -1.5),
-            Vec3::from_slice(&sun_position(&light, camera(0.0, 90.0, 0.0).view(), 1.0)),
-            epsilon = 1e-5
-        );
-    }
-
-    #[test]
-    fn the_atmosphere_fades_out_as_the_camera_enters_it() {
-        let blend = |heights: f64| atmosphere_altitude_blend(heights * ATMOSPHERE_HEIGHT);
-        assert_eq!(0.0, blend(0.5));
-        assert_eq!(0.0, blend(1.0));
-        assert!((blend(5.5) - 0.5).abs() < 1e-12, "{}", blend(5.5));
-        assert_eq!(1.0, blend(10.0));
-        assert_eq!(1.0, blend(100.0));
-    }
-
-    // As the render test projection/globe/terrain/atmosphere/zoom shows: the
-    // atmosphere glows around the whole planet at zoom 1, and the camera is
-    // nearly inside it at zoom 8.
-    #[test]
-    fn the_atmosphere_fades_with_the_zoom() {
-        let altitude = |zoom: f64| {
-            let mut state = camera(0.0, 160.0, 0.0);
-            state.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
-            state.set_lat_lng_zoom(&LatLng::new(0.0, 160.0).unwrap(), zoom);
-            state.view().globe_camera_position().length() - 1.0
-        };
-        assert_eq!(1.0, atmosphere_altitude_blend(altitude(1.0)));
-        assert!(atmosphere_altitude_blend(altitude(8.0)) < 0.1, "{}", atmosphere_altitude_blend(altitude(8.0)));
-    }
-
-    // With north down, the right of the view is west of the center: the same
-    // viewport light is over 0°N 90°W seen from 0°N 0°E.
-    #[test]
-    fn viewport_light_turns_with_the_north_orientation() {
-        let light = light(LightAnchorType::Viewport, [1.5, 90.0, 90.0]);
-        let mut state = camera(0.0, 0.0, 0.0);
+        state.set_lat_lng_zoom(&LatLng::new(0.0, 0.0).unwrap(), 1.0);
         state.set_north_orientation(NorthOrientation::Downwards);
-        assert_abs_diff_eq!(
-            Vec3::new(-1.5, 0.0, 0.0),
-            Vec3::from_slice(&sun_position(&light, state.view(), 1.0)),
-            epsilon = 1e-5
-        );
+        let sun = Vec3::from_slice(&sun_position(&light, state.view(), 1.0));
+        assert_abs_diff_eq!(Vec3::new(-1.5, 0.0, 0.0), sun, epsilon = 1e-5);
     }
 }

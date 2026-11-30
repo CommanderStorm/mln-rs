@@ -65,21 +65,20 @@ fn plane(x: u32, y: u32) -> f32 {
     100.0 * (x as f32 - 1.0) + 10.0 * (y as f32 - 1.0)
 }
 
-/// GL JS's 'getElevation interpolates DEM cell centres': at uv 0 the
-/// sample is half a pixel before the first pixel's centre, between it and
-/// the border.
+/// Samples interpolate between cell centres: at uv 0 the sample is half a
+/// pixel before the first pixel's centre, between it and the border.
 #[test]
 fn samples_between_cell_centres() {
     let at = |uv| sample(2, DemCoords::OWN, uv, plane);
     assert_eq!(at([0.0, 0.0]), -55.0);
     assert_eq!(at([0.75, 0.25]), 100.0);
-    // GL JS's 110 is this with an exaggeration of 2, which the caller
-    // applies.
+    // The sample is the raw elevation; the caller applies exaggeration.
     assert_eq!(at([0.5, 0.5]), 55.0);
 }
 
-/// GL JS's 'getDEMElevation samples parent DEM cell centres': the centre of
-/// tile 2/3/3 in its parent 1/1/1's DEM of 4 pixels is at pixel 2.5.
+/// A tile samples the sub-rect of an ancestor's DEM that it covers: the
+/// centre of tile 2/3/3 in its parent 1/1/1's DEM of 4 pixels is at pixel
+/// 2.5.
 #[test]
 fn samples_an_ancestors_sub_rect() {
     let coords = DemCoords { scale: 0.5, offset: [0.5, 0.5] };

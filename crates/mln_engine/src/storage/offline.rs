@@ -357,3 +357,93 @@ pub struct OfflineRegion {
 
 #[cfg(feature = "sqlite")]
 pub(crate) type OfflineRegions = Vec<OfflineRegion>;
+
+#[cfg(test)]
+mod tests {
+    use geo_types::Point;
+
+    use super::*;
+
+    fn pyramid(max_zoom: f64) -> OfflineRegionDefinition {
+        let bounds =
+            LatLngBounds::hull(LatLng::new(37.6609, -122.5744).unwrap(), LatLng::new(37.8271, -122.3204).unwrap());
+        OfflineTilePyramidRegionDefinition::new("https://example.com/style", bounds, 0.0, max_zoom, 1.0, true)
+            .unwrap()
+            .into()
+    }
+
+    fn point(max_zoom: f64) -> OfflineRegionDefinition {
+        let point = Geometry::Point(Point::new(-122.5744, 37.6609));
+        OfflineGeometryRegionDefinition::new("https://example.com/style", point, 0.0, max_zoom, 2.0, false)
+            .unwrap()
+            .into()
+    }
+
+    /// A definition encodes as JSON, which decodes to it again. An infinite
+    /// max zoom is left out.
+    #[test]
+    fn a_definition_encodes_as_json_and_decodes_back() {
+        let cases = [
+            (
+                pyramid(20.0),
+                r#"{"style_url":"https://example.com/style","min_zoom":0.0,"max_zoom":20.0,"pixel_ratio":1.0,"include_ideographs":true,"bounds":[37.6609,-122.5744,37.8271,-122.3204]}"#,
+            ),
+            (
+                point(2.0),
+                r#"{"style_url":"https://example.com/style","min_zoom":0.0,"max_zoom":2.0,"pixel_ratio":2.0,"include_ideographs":false,"geometry":{"type":"Point","coordinates":[-122.5744,37.6609]}}"#,
+            ),
+            (
+                point(f64::INFINITY),
+                r#"{"style_url":"https://example.com/style","min_zoom":0.0,"pixel_ratio":2.0,"include_ideographs":false,"geometry":{"type":"Point","coordinates":[-122.5744,37.6609]}}"#,
+            ),
+        ];
+        for (definition, json) in cases {
+            assert_eq!(json, encode_offline_region_definition(&definition));
+            assert_eq!(definition, decode_offline_region_definition(json.as_bytes()).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_malformed_definition_fails_to_decode() {
+        for malformed in [
+            "",
+            "{}",
+            "[]",
+            r#"{"style_url":"s","min_zoom":"0","pixel_ratio":1.0,"bounds":[1.0,2.0,3.0,4.0]}"#,
+            r#"{"style_url":"s","min_zoom":0.0,"bounds":[1.0,2.0,3.0,4.0]}"#,
+            r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0}"#,
+            r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0,"geometry":null}"#,
+            r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0,"bounds":[1.0,2.0,3.0]}"#,
+            r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0,"bounds":[1.0,2.0,3.0,"4"]}"#,
+            r#"{"style_url":"s","min_zoom":0.0,"pixel_ratio":1.0,"bounds":[1.0,2.0,3.0,4.0],"include_ideographs":1}"#,
+        ] {
+            assert_eq!(
+                "Malformed offline region definition",
+                decode_offline_region_definition(malformed.as_bytes()).unwrap_err().message,
+                "{malformed}"
+            );
+        }
+    }
+
+    /// The max zoom and whether to include ideographs default to infinity
+    /// and true, and numbers may be integers.
+    #[test]
+    fn a_definition_decodes_with_defaults_and_integers() {
+        let decoded = decode_offline_region_definition(
+            br#"{"style_url":"s","min_zoom":1.0,"pixel_ratio":1.0,"bounds":[1.0,2.0,3.0,4.0]}"#,
+        )
+        .unwrap();
+        assert_eq!((f64::INFINITY, true), (decoded.max_zoom(), decoded.include_ideographs()));
+
+        let decoded = decode_offline_region_definition(
+            br#"{"style_url":"s","min_zoom":0,"max_zoom":14,"pixel_ratio":2,"bounds":[1,2,3,4]}"#,
+        )
+        .unwrap();
+        assert_eq!((0.0, 14.0, 2.0), (decoded.min_zoom(), decoded.max_zoom(), decoded.pixel_ratio()));
+        let OfflineRegionDefinition::TilePyramid(region) = decoded else { panic!("a tile pyramid") };
+        assert_eq!(
+            (1.0, 2.0, 3.0, 4.0),
+            (region.bounds.south(), region.bounds.west(), region.bounds.north(), region.bounds.east())
+        );
+    }
+}

@@ -1,18 +1,14 @@
-//! Release velocities, as maplibre-native-ffi's browser demo
-//! (`examples/browser/src/demo.ts`) and MapLibre GL JS's `HandlerInertia`
-//! estimate them: the motion over the last 100 ms, divided by the time it
-//! took. An average can't point against the motion it averages, and it can't
-//! read a short flick as faster than it moved, which a least-squares fit
-//! (Compose's `VelocityTracker1D` and Orbis's port of it) does when the
-//! pointer brakes or speeds up just before the release.
+//! Release velocities: the motion over the last 100 ms, divided by the time
+//! it took. An average can't point against the motion it averages, and it
+//! can't read a short flick as faster than it moved, which a least-squares
+//! fit does when the pointer brakes or speeds up just before the release.
 //!
-//! As Android's and Compose's trackers do, a release more than 40 ms after
-//! the last move has no velocity: the pointer held still.
+//! A release more than 40 ms after the last move has no velocity: the
+//! pointer held still.
 
-/// How far back the motion counts, in milliseconds (ffi's demo).
+/// How far back the motion counts, in milliseconds.
 const HORIZON_MS: f64 = 100.0;
-/// A release this long after the last move means the pointer stopped
-/// (Compose's `AssumePointerMoveStoppedMilliseconds`).
+/// A release this long after the last move means the pointer stopped.
 const STOPPED_MS: f64 = 40.0;
 
 /// One value's samples over time.
@@ -55,9 +51,9 @@ impl VelocityTracker {
 
     /// The value's rate of change per second at a release at `now`: its
     /// change since the window that ends at `now` starts, over the time
-    /// since then. ffi's demo divides by at most 100 ms, though its first
-    /// sample may be older, which reads sparse samples up to a sample's
-    /// worth fast; GL JS divides by the time the samples span, as here.
+    /// since then. The time is what the samples span, which may be more than
+    /// the window, so that sparse samples don't read up to a sample's worth
+    /// fast.
     pub(crate) fn velocity(&self, now: f64) -> f64 {
         let Some(&(newest, end)) = self.samples.last() else {
             return 0.0;
@@ -142,10 +138,14 @@ mod tests {
 
     #[test]
     fn samples_at_one_time_coalesce_and_earlier_ones_restart() {
-        let t = tracker(&[(0.0, 0.0), (8.0, 1.0), (8.0, 2.0), (16.0, 4.0)]);
-        assert_eq!(t.samples, [(0.0, 0.0), (8.0, 2.0), (16.0, 4.0)]);
-        let t = tracker(&[(0.0, 0.0), (8.0, 1.0), (4.0, 2.0)]);
-        assert_eq!(t.samples, [(4.0, 2.0)]);
+        // The later value at 8 ms counts: 2 px in 8 ms, not 1.
+        assert_abs_diff_eq!(tracker(&[(0.0, 0.0), (8.0, 1.0), (8.0, 2.0)]).velocity(8.0), 250.0, epsilon = 1e-6);
+        // A sample before the newest one starts over: alone, it has no
+        // velocity, and the next one moves from it, 2 px in 8 ms.
+        let mut t = tracker(&[(0.0, 0.0), (8.0, 1.0), (4.0, 2.0)]);
+        assert_eq!(t.velocity(4.0), 0.0);
+        t.add(12.0, 4.0);
+        assert_abs_diff_eq!(t.velocity(12.0), 250.0, epsilon = 1e-6);
     }
 
     #[test]

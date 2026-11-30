@@ -10,7 +10,6 @@ mod camera_momentum;
 mod elevation;
 mod frame_projection;
 mod ground;
-// gtests-core: MapProjection (test/map/map.test.cpp).
 pub(crate) mod map_projection;
 mod map_view;
 mod mode;

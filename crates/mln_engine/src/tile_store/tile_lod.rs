@@ -114,7 +114,29 @@ pub(crate) fn elevation_for_tile_culling(
 
 #[cfg(test)]
 mod tests {
-    use super::TileZoomFunction;
+    use approx::assert_abs_diff_eq;
+
+    use super::{TileZoomFunction, elevation_for_tile_culling};
+
+    /// The culling allowance is zero while the bottom of the view is well
+    /// above the horizon, grows as it nears the horizon, and reaches the
+    /// tallest feature's height there; it starts from the elevation under
+    /// the center, and content taller than the assumed feature raises it.
+    #[test]
+    fn the_culling_allowance_grows_toward_the_horizon() {
+        const FOV: f64 = 36.869_897_645_844_02;
+        let allowance = |pitch, center, content| elevation_for_tile_culling(pitch, FOV, center, content);
+        assert_abs_diff_eq!(allowance(0.0, 0.0, 0.0), 0.0);
+        assert_abs_diff_eq!(allowance(50.0, 0.0, 0.0), 0.0);
+        let rising = [60.0, 65.0, 70.0].map(|pitch| allowance(pitch, 0.0, 0.0));
+        assert!(0.0 < rising[0] && rising[0] < rising[1] && rising[1] < rising[2] && rising[2] < 500.0, "{rising:?}");
+        assert_abs_diff_eq!(allowance(85.0, 0.0, 0.0), 500.0);
+        assert_abs_diff_eq!(allowance(85.0, 0.0, 300.0), 500.0);
+
+        let at_70 = rising[2] / 500.0;
+        assert_abs_diff_eq!(allowance(70.0, 0.0, 900.0), 900.0 * at_70, epsilon = 1e-9);
+        assert_abs_diff_eq!(allowance(70.0, 1200.0, 800.0), 1200.0 + 800.0 * at_70, epsilon = 1e-9);
+    }
 
     #[test]
     fn level_camera_over_containing_tile_does_not_return_nan() {

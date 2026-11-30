@@ -175,7 +175,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parsing() {
+    fn cache_control_parses_max_age_and_must_revalidate() {
         let cases: &[(&str, Option<u64>, bool)] = &[
             ("", None, false),
             ("max-age=34", Some(34), false),
@@ -201,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn directives() {
+    fn cache_control_parses_no_store_and_no_cache() {
         let cc = CacheControl::parse("public,max-age=300,stale-if-error=86400, No-Store");
         assert_eq!(cc.max_age, Some(300));
         assert!(cc.no_store && !cc.no_cache);

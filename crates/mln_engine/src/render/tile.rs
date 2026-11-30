@@ -381,3 +381,63 @@ impl<'a, T: Layer> FrameTile<'a, T> {
         OverscaledTileID { wrap: self.wrap, ..self.id() }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use mln_style::constants::EXTENT;
+    use mln_style::tile_id::CanonicalTileID;
+
+    use super::*;
+
+    fn tile(wrap: i16, z: u8, x: u32, y: u32) -> UnwrappedTileID {
+        UnwrappedTileID::with_wrap(wrap, CanonicalTileID::new(z, x, y))
+    }
+
+    /// A box overlaps the tiles it covers part of, in its tile's world copy:
+    /// the neighbors it reaches into, but not those it only touches, and
+    /// coarser tiles that hold part of it and finer tiles it covers part of.
+    #[test]
+    fn a_box_overlaps_the_tiles_it_covers_part_of() {
+        let inside = [1000, 1000, 7000, 7000];
+        // From the tile's west half to a quarter into its eastern neighbor.
+        let east = [EXTENT / 2, 0, EXTENT + EXTENT / 4, EXTENT];
+        // West of its tile, in the next world copy's westernmost tile.
+        let west = [-EXTENT / 4, 0, EXTENT / 4, EXTENT];
+        // The tile's north-east quarter, and a sliver past its east edge.
+        let sliver = [EXTENT / 2, 0, EXTENT + 8, EXTENT / 2];
+        let cases = [
+            // Each world copy of a box overlaps the tiles of its own.
+            (tile(0, 3, 5, 2), inside, tile(0, 3, 5, 2), true),
+            (tile(0, 3, 5, 2), inside, tile(-1, 3, 5, 2), false),
+            (tile(-1, 3, 5, 2), inside, tile(-1, 3, 5, 2), true),
+            (tile(-1, 3, 5, 2), inside, tile(0, 3, 5, 2), false),
+            (tile(0, 3, 5, 2), east, tile(0, 3, 6, 2), true),
+            (tile(0, 3, 5, 2), east, tile(0, 3, 4, 2), false),
+            (tile(0, 3, 5, 2), east, tile(0, 3, 5, 3), false),
+            (tile(0, 3, 5, 2), east, tile(0, 3, 5, 1), false),
+            (tile(1, 3, 0, 2), west, tile(0, 3, 7, 2), true),
+            (tile(1, 3, 0, 2), west, tile(1, 3, 0, 2), true),
+            (tile(1, 3, 0, 2), west, tile(1, 3, 7, 2), false),
+            // The parent and the world hold the sliver's box, and so does
+            // the parent's eastern neighbor, which the sliver reaches.
+            (tile(0, 3, 5, 2), sliver, tile(0, 2, 2, 1), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 0, 0, 0), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 2, 3, 1), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 2, 2, 0), false),
+            // Of the tile's children only the north-east one, and of the
+            // eastern neighbor's only the north-west one.
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 11, 4), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 10, 4), false),
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 11, 5), false),
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 12, 4), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 12, 5), false),
+            // At zoom 10, the sliver is the first of eight columns of the
+            // eastern neighbor's tiles.
+            (tile(0, 3, 5, 2), sliver, tile(0, 10, 6 * 128, 2 * 128), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 10, 6 * 128 + 1, 2 * 128), false),
+        ];
+        for (tile, bounds, other, expected) in cases {
+            assert_eq!(expected, overlaps(&tile, bounds, &other), "{bounds:?} of {tile:?} over {other:?}");
+        }
+    }
+}

@@ -120,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn read_errors_fail() {
+    fn a_read_error_fails_the_read() {
         let failing = || Failing { cursor: Cursor::new(b"0123456789".to_vec()), good: 4 };
         assert_eq!("unreadable", read_range(failing(), None).unwrap_err().to_string());
         assert_eq!("unreadable", read_range(failing(), Some((2, 8))).unwrap_err().to_string());
@@ -128,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn ranges() {
+    fn a_range_reads_its_bytes_up_to_the_end() {
         let file = || Cursor::new(b"0123456789".to_vec());
         assert_eq!(b"0123456789", &read_range(file(), None).unwrap()[..]);
         assert_eq!(b"234", &read_range(file(), Some((2, 4))).unwrap()[..]);

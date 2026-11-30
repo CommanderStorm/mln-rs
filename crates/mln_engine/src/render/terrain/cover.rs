@@ -359,4 +359,26 @@ mod tests {
         assert_eq!(None, place_in(west, [0.5, 0.25]));
         assert_eq!(Some([0.0, 0.5]), place_in(east, [0.5, 0.25]));
     }
+
+    #[test]
+    fn a_tile_takes_the_range_of_the_dem_tile_it_reads_or_its_nearest_known_ancestor() {
+        let c = CanonicalTileID::new;
+        let mut ranges = ElevationRanges::default();
+        assert_eq!(None, ranges.range(c(3, 2, 2)));
+        ranges.insert(c(1, 0, 0), -10.0, 100.0);
+        ranges.insert(c(2, 1, 1), 5.0, 50.0);
+        // (tile, range)
+        let cases = [
+            (c(3, 2, 2), Some((5.0, 50.0))),
+            (c(4, 7, 7), Some((5.0, 50.0))),
+            (c(3, 0, 3), Some((-10.0, 100.0))),
+            // A tile reads the DEM a zoom coarser than its own.
+            (c(2, 1, 1), Some((-10.0, 100.0))),
+            (c(1, 1, 1), None),
+            (c(0, 0, 0), None),
+        ];
+        for (tile, range) in cases {
+            assert_eq!(range, ranges.range(tile), "{tile:?}");
+        }
+    }
 }

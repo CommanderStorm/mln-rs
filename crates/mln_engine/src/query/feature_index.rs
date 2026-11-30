@@ -825,16 +825,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn translate_query_geometry() {
+    fn a_translated_layer_queries_the_geometry_moved_against_its_translation() {
         let query: GeometryCoordinates = vec![Point::new(10, 10), Point::new(20, 20)];
-        assert_eq!(super::translate_query_geometry(&query, [0.0, 0.0], TranslateAnchorType::Map, 0.0, 8.0), None);
+        assert_eq!(translate_query_geometry(&query, [0.0, 0.0], TranslateAnchorType::Map, 0.0, 8.0), None);
         assert_eq!(
-            super::translate_query_geometry(&query, [1.0, -2.0], TranslateAnchorType::Map, 1.0, 8.0),
+            translate_query_geometry(&query, [1.0, -2.0], TranslateAnchorType::Map, 1.0, 8.0),
             Some(vec![Point::new(2, 26), Point::new(12, 36)])
         );
         // Viewport anchor: the translation is rotated by -bearing.
         assert_eq!(
-            super::translate_query_geometry(
+            translate_query_geometry(
                 &query,
                 [1.0, 0.0],
                 TranslateAnchorType::Viewport,

@@ -104,15 +104,14 @@ impl GlyphCache {
         Self::default()
     }
 
-    /// `intern(Glyph&&)`: the cached glyph equal to `glyph`, or `glyph`
-    /// cached.
+    /// The cached glyph equal to `glyph`, or `glyph` cached.
     pub(crate) fn intern_glyph(&self, glyph: Glyph) -> Arc<Glyph> {
         let hash = hash_glyph(&glyph);
         self.inner.lock().glyphs.intern(hash, glyph, |a, b| a == b)
     }
 
-    /// `intern(Range&&)`: the cached range that points to the same glyphs as
-    /// `range`, or `range` cached. Ranges are matched by the glyphs they
+    /// The cached range that points to the same glyphs as `range`, or
+    /// `range` cached. Ranges are matched by the glyphs they
     /// point to: intern the glyphs first.
     pub(crate) fn intern_range(&self, range: GlyphCacheRange) -> Arc<GlyphCacheRange> {
         let mut hasher = DefaultHasher::new();
@@ -132,3 +131,7 @@ impl GlyphCache {
         inner.glyphs.buckets.values().flatten().filter(|weak| weak.strong_count() > 0).count()
     }
 }
+
+#[cfg(test)]
+#[path = "glyph_cache_test.rs"]
+mod tests;

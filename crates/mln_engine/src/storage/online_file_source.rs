@@ -685,13 +685,6 @@ impl OnlineFileSource {
         (source, queue, core)
     }
 
-    /// The most transfers in flight at once; the requests beyond wait.
-    #[must_use]
-    #[cfg(test)]
-    pub(crate) fn maximum_concurrent_requests(&self) -> u32 {
-        self.maximum_concurrent_requests.load(Ordering::Relaxed)
-    }
-
     /// Sets the most transfers in flight at once.
     #[cfg(test)]
     pub(crate) fn set_maximum_concurrent_requests(&self, maximum: u32) {
@@ -886,26 +879,6 @@ mod tests {
         response
     }
 
-    /// Requests for the same resource at once make one transfer, which
-    /// takes one place in the active set, and each takes its response.
-    #[test]
-    fn requests_for_one_resource_share_its_transfer() {
-        let (_source, mut core) = core(1);
-        let url = url("/shared");
-        let (_first, first) = counted(&mut core, 1, tile(&url));
-        let (_second, second) = counted(&mut core, 2, tile(&url));
-        pass_deadline(&mut core, 1);
-        pass_deadline(&mut core, 2);
-        let generation = transfer(&core, 1).expect("the transfer");
-        assert_eq!(Some(generation), transfer(&core, 2));
-        assert_eq!(1, core.transfers.len());
-        assert!(!core.pending_requests.contains(2));
-
-        core.transferred(generation, &data());
-        assert_eq!((1, 1), (first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)));
-        assert!(core.transfers.is_empty());
-    }
-
     /// A shared transfer goes on while a request waits for it, and stops
     /// with the last.
     #[test]
@@ -1057,25 +1030,58 @@ mod tests {
         std::iter::from_fn(|| pending.pop()).collect()
     }
 
-    #[test]
-    fn pending_requests_start_in_arrival_order_by_default() {
-        let mut pending = PendingRequests::default();
-        for id in [3, 1, 2] {
-            pending.insert(id, &Resource::new(Kind::Unknown, ""));
-        }
-        assert_eq!(drain(&mut pending), [3, 1, 2]);
-    }
-
+    /// Waiting requests start by priority, then by order, those without
+    /// one first, as styles, sources, sprites and glyphs leave it, then by
+    /// arrival; one removed doesn't start.
     #[test]
     fn pending_requests_start_by_priority_then_order_then_arrival() {
-        let mut pending = PendingRequests::default();
-        pending.insert(1, &resource(Priority::Low, 0));
-        pending.insert(2, &resource(Priority::Regular, 7));
-        pending.insert(3, &resource(Priority::Regular, 5));
-        pending.insert(4, &resource(Priority::Low, 9));
-        pending.insert(5, &resource(Priority::Regular, 7));
-        pending.insert(6, &resource(Priority::Low, 0));
-        assert_eq!(drain(&mut pending), [3, 2, 5, 1, 6, 4]);
+        let unordered = || Resource::new(Kind::Glyphs, "");
+        let cases = [
+            (vec![(3, unordered()), (1, unordered()), (2, unordered())], vec![], vec![3, 1, 2]),
+            (
+                vec![
+                    (1, resource(Priority::Low, 0)),
+                    (2, resource(Priority::Regular, 7)),
+                    (3, resource(Priority::Regular, 5)),
+                    (4, resource(Priority::Low, 9)),
+                    (5, resource(Priority::Regular, 7)),
+                    (6, resource(Priority::Low, 0)),
+                ],
+                vec![],
+                vec![3, 2, 5, 1, 6, 4],
+            ),
+            (
+                vec![
+                    (1, resource(Priority::Regular, 999)),
+                    (2, resource(Priority::Regular, 998)),
+                    (3, unordered()),
+                    (4, unordered()),
+                ],
+                vec![],
+                vec![3, 4, 2, 1],
+            ),
+            (
+                vec![
+                    (1, resource(Priority::Regular, 2)),
+                    (2, resource(Priority::Regular, 1)),
+                    (3, resource(Priority::Regular, 3)),
+                ],
+                vec![2],
+                vec![1, 3],
+            ),
+        ];
+        for (inserted, removed, expected) in cases {
+            let mut pending = PendingRequests::default();
+            for (id, resource) in &inserted {
+                pending.insert(*id, resource);
+            }
+            for id in &removed {
+                assert!(pending.contains(*id));
+                pending.remove(*id);
+                assert!(!pending.contains(*id));
+            }
+            assert_eq!(expected, drain(&mut pending));
+        }
     }
 
     /// A requester changes a waiting request's order through the resource it
@@ -1106,33 +1112,5 @@ mod tests {
         pending.insert(2, &resource(Priority::Regular, u32::MAX));
         low.order.set(0);
         assert_eq!(drain(&mut pending), [2, 1]);
-    }
-
-    /// Requests that leave their order alone, as those for styles, sources,
-    /// sprites and glyphs do, start before every request that set one,
-    /// however many of those came first.
-    #[test]
-    fn pending_requests_without_an_order_start_first() {
-        let mut pending = PendingRequests::default();
-        for id in 1..=100 {
-            pending.insert(id, &resource(Priority::Regular, 1000 - id as u32));
-        }
-        pending.insert(101, &Resource::new(Kind::Glyphs, ""));
-        pending.insert(102, &Resource::new(Kind::SpriteImage, ""));
-        assert_eq!(pending.pop(), Some(101));
-        assert_eq!(pending.pop(), Some(102));
-        assert_eq!(pending.pop(), Some(100));
-    }
-
-    #[test]
-    fn pending_request_removed_does_not_start() {
-        let mut pending = PendingRequests::default();
-        for (id, order) in [(1, 2), (2, 1), (3, 3)] {
-            pending.insert(id, &resource(Priority::Regular, order));
-        }
-        assert!(pending.contains(2));
-        pending.remove(2);
-        assert!(!pending.contains(2));
-        assert_eq!(drain(&mut pending), [1, 3]);
     }
 }

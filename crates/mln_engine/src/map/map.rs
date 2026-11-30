@@ -185,8 +185,6 @@ impl Map {
         Self::with_file_source(loader, map_options, registry, pool)
     }
 
-    // gtests-core: the C++ tests' `MapAdapter` (test/include/mln/test/
-    // map_adapter.hpp): a map over a given file source.
     /// A map whose resources come from `file_source`, whose style parses
     /// against and whose sources load through `registry`, on `pool`.
     ///
@@ -1246,14 +1244,10 @@ impl Map {
         ))
     }
 
-    // gtests-core: cameraForLatLngBounds, cameraForLatLngs,
-    // latLngBoundsForCameraUnwrapped (test/map/map.test.cpp).
     /// The camera that fits `bounds` in the view: on the flat map, the box
     /// sampled in the world square as [`WorldMapping::lng_lat_box_samples`]
     /// samples it, at the bearing, grown by how far its edges curve between
-    /// samples, as GL JS's
-    /// [`cameraForBoxAndBearing`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_motions.ts#L69-L141)
-    /// fits it, since the corners alone miss most of a box whose edges
+    /// samples, since the corners alone miss most of a box whose edges
     /// curve, as a polar cap's do in a polar projection; on the globe, its
     /// corners, as [`camera_for_lat_lngs`](Self::camera_for_lat_lngs) fits
     /// them.
@@ -1535,7 +1529,6 @@ impl Map {
         }
     }
 
-    // gtests-core: projection and prefetch zoom delta (test/map, test/api).
     // MARK: - Projection
 
     /// The screen point of `lat_lng`, in the copy of the world nearest the
@@ -1884,10 +1877,10 @@ fn camera_for_pixels(
     })
 }
 
-/// GL JS `solveVectorScale`: how much to scale the globe for a surface point
-/// to land on `target` along one clip axis, or nothing when the equation
-/// degenerates. Zooming out also moves the camera along `to_center`, so the
-/// point solved for is `vector * t + to_center * (1 - t)`.
+/// How much to scale the globe for a surface point to land on `target` along
+/// one clip axis, or nothing when the equation degenerates. Zooming out also
+/// moves the camera along `to_center`, so the point solved for is `vector * t +
+/// to_center * (1 - t)`.
 fn globe_scale_for_clip_target(
     vector: DVec3,
     to_center: DVec3,
@@ -1927,9 +1920,9 @@ fn keep_smallest_scale(smallest: &mut f64, candidate: Option<f64>) {
     }
 }
 
-/// GL JS `VerticalPerspectiveCameraHelper.cameraForBoxAndBearing`: fit the
-/// flat world first, then scale the globe until every corner and edge
-/// midpoint of the bounds is inside the padded viewport, with no pitch.
+/// The camera that fits `lat_lngs` on the globe: fit the flat world first,
+/// then scale the globe until every corner and edge midpoint of their
+/// bounds is inside the padded viewport, with no pitch.
 /// Fails as `Map::camera_for_lat_lngs` does.
 fn camera_for_lat_lngs_on_globe(
     lat_lngs: &[LatLng],
@@ -2034,10 +2027,10 @@ fn corner_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
     Ok(bounds)
 }
 
-/// GL JS's globe bounds: the farthest of eight edge points on each side of
-/// the center, where points off the planet fall on its horizon, widened to
-/// every longitude when a pole is on screen.
-/// Fails as `Map::lat_lng_bounds_for_camera` does.
+/// The bounds the globe shows: the farthest of eight edge points on each side
+/// of the center, where points off the planet fall on its horizon, widened to
+/// every longitude when a pole is on screen. Fails as
+/// `Map::lat_lng_bounds_for_camera` does.
 fn globe_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
     let width = f64::from(transform.state().view().size().width);
     let height = f64::from(transform.state().view().size().height);
@@ -2072,8 +2065,7 @@ fn globe_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
     north += center.latitude();
 
     let on_screen = |pole: &LatLng| {
-        // In front of the camera and inside its depth range, as GL JS's
-        // isSurfacePointOnScreen asks.
+        // In front of the camera and inside its depth range.
         let (_, clip) =
             VerticalPerspectiveProjection::lat_lng_to_screen_coordinate(transform.state().view(), pole, 0.0);
         if clip[3] <= 0.0 || (clip[2] / clip[3]).abs() >= 1.0 {

@@ -70,4 +70,4 @@ pub use resource_options::ResourceOptions;
 pub use response::{Data, ResourceError, Response};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

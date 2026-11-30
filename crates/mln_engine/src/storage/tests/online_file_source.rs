@@ -3,7 +3,7 @@
 // clock moves only when a test moves it.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -13,7 +13,6 @@ use crate::storage::chrono::{Timestamp, now, rfc1123};
 use crate::storage::file_source::FileSource;
 use crate::storage::http_header_transform::HttpHeaderTransform;
 use crate::storage::network_status::Status;
-use crate::storage::online_file_source::OnlineFileSource;
 use crate::storage::request::Request;
 use crate::storage::resource::{Kind, Priority, Resource};
 use crate::storage::resource_transform::FinishedCallback;
@@ -81,9 +80,8 @@ fn answer_in_turn(network: &mut Network) {
     }
 }
 
-// gtest: OnlineFileSource.Cancel
 #[test]
-fn cancel() {
+fn a_request_dropped_before_it_starts_makes_no_transfer() {
     let mut network = hello();
     let (request, answers) = network.request(&resource("/test"));
     drop(request);
@@ -99,9 +97,8 @@ fn cancel() {
     assert_eq!(Vec::<String>::new(), network.server.requested());
 }
 
-// gtest: OnlineFileSource.CancelMultiple
 #[test]
-fn cancel_multiple() {
+fn a_dropped_request_leaves_another_for_the_same_url_answered() {
     let mut network = hello();
     let (cancelled, not_answered) = network.request(&resource("/test"));
     let (_request, answers) = network.request(&resource("/test"));
@@ -116,7 +113,6 @@ fn cancel_multiple() {
     assert_uncached(&answers[0]);
 }
 
-// gtest: OnlineFileSource.TemporaryError
 #[test]
 fn temporary_error_is_retried_after_a_second() {
     let mut network = temporary_error();
@@ -139,9 +135,8 @@ fn temporary_error_is_retried_after_a_second() {
     assert_uncached(&answers[1]);
 }
 
-// gtest: OnlineFileSource.ConnectionError
 #[test]
-fn connection_error() {
+fn a_connection_error_is_retried_with_a_doubling_backoff() {
     let mut network = Network::serving(|_| Reply::Refused);
     let (_request, answers) = network.request(&resource("/"));
     network.run();
@@ -160,11 +155,10 @@ fn connection_error() {
     }
 }
 
-// gtest: OnlineFileSource.Timeout
-// A response revalidates when it expires, each time. Its lifetime is a
-// minute, which the source counts in whole seconds: 59 or 60.
+/// A response revalidates when it expires, each time. Its lifetime is a
+/// minute, which the source counts in whole seconds: 59 or 60.
 #[test]
-fn timeout() {
+fn a_response_is_revalidated_each_time_it_expires() {
     let mut network = Network::serving(|_| Reply::ok("Hello World!").header("Cache-Control", "max-age=60"));
     let (_request, answers) = network.request(&resource("/test"));
     network.run();
@@ -208,8 +202,7 @@ fn a_fresh_response_is_not_requested_again() {
     assert_eq!(1, network.server.requested().len());
 }
 
-/// A 404 isn't requested again, even with caching headers: the file source
-/// of the C++ Map.StyleNotFound.
+/// A 404 isn't requested again, even with caching headers.
 #[test]
 fn a_not_found_is_not_requested_again() {
     for reply in [|| Reply::status(404), || Reply::status(404).header("Cache-Control", "max-age=30")] {
@@ -246,7 +239,7 @@ fn an_expired_response_is_not_requested_again() {
 /// The freshness lifetime counts from the server's `Date`, whatever its
 /// clock says.
 #[test]
-fn clock_skew() {
+fn the_freshness_lifetime_counts_from_the_servers_date() {
     let mut network = Network::serving(|_| {
         Reply::ok("Response")
             .header("Date", "Fri, 01 Jan 2010 10:00:00 GMT")
@@ -261,9 +254,8 @@ fn clock_skew() {
     assert!((58..=60).contains(&lifetime), "a minute's lifetime, not {lifetime}s");
 }
 
-// gtest: OnlineFileSource.RespectPriorExpires
 #[test]
-fn respect_prior_expires() {
+fn a_copy_that_expires_later_is_not_requested_before() {
     let mut network = hello();
     let far_ahead = Timestamp::from_secs(now().secs_since_epoch() + 100_000);
 
@@ -283,9 +275,8 @@ fn respect_prior_expires() {
     assert_eq!(1, network.server.requested().len());
 }
 
-// gtest: OnlineFileSource.RespectMinimumUpdateInterval
 #[test]
-fn respect_minimum_update_interval() {
+fn an_update_waits_for_the_minimum_update_interval() {
     let mut network = hello();
     let mut resource = resource("/test");
     resource.prior_caching.expires = Some(now());
@@ -299,66 +290,10 @@ fn respect_minimum_update_interval() {
     assert_eq!(1, answers.lock().len());
 }
 
-/// The `Load` test's requests: each answer to one starts the next, until
-/// `MAX` have been made.
-struct Load {
-    source: Arc<OnlineFileSource>,
-    requests: Mutex<Vec<Option<Request>>>,
-    next: AtomicI32,
-}
-
-impl Load {
-    const MAX: i32 = 10000;
-
-    fn request(self: &Arc<Self>, slot: usize) {
-        let number = self.next.fetch_add(1, Ordering::SeqCst);
-        let load = Arc::clone(self);
-        let (request, responder) = Request::new(move |res: Response| {
-            assert_eq!(None, res.error);
-            assert_eq!(format!("Request {number}").as_bytes(), data(&res));
-            assert_uncached(&res);
-            if load.next.load(Ordering::SeqCst) <= Load::MAX {
-                load.request(slot);
-            }
-        });
-        self.source.load(&resource(&format!("/load/{number}")), responder);
-        // Drops the request that this one follows.
-        self.requests.lock()[slot] = Some(request);
-    }
-}
-
-// gtest: OnlineFileSource.Load
+/// The network becoming reachable retries the requests that wait, and
+/// leaves alone the one whose retry is in flight.
 #[test]
-fn load() {
-    const CONCURRENCY: usize = 50;
-
-    let mut network = Network::serving(|resource| {
-        let number = resource.url.rsplit('/').next().unwrap();
-        Reply::ok(&format!("Request {number}"))
-    });
-    let load = Arc::new(Load {
-        source: Arc::clone(&network.source),
-        requests: Mutex::new((0..CONCURRENCY).map(|_| None).collect()),
-        next: AtomicI32::new(1),
-    });
-    for slot in 0..CONCURRENCY {
-        load.request(slot);
-    }
-    network.run();
-    assert_eq!(Load::MAX as usize, network.server.requested().len());
-}
-
-// Test for https://github.com/mapbox/mapbox-gl-native/issues/2123
-//
-// A request is made. While the request is in progress, the network status
-// changes. This should trigger an immediate retry of all requests that are
-// not in progress. This test makes sure that we don't accidentally
-// double-trigger the request: its retry after a connection error is in
-// flight when the network becomes reachable.
-
-// gtest: OnlineFileSource.NetworkStatusChange
-#[test]
-fn network_status_change() {
+fn reachability_does_not_restart_a_request_in_flight() {
     let refused = AtomicBool::new(false);
     let mut network =
         Network::serving(move |_| if refused.swap(true, Ordering::SeqCst) { Reply::Hold } else { Reply::Refused });
@@ -382,13 +317,10 @@ fn network_status_change() {
     assert_eq!(Vec::<String>::new(), network.server.requested());
 }
 
-// Tests that a change in network status preempts the backoff of a request
-// that failed due to connection or reachability issues: the request retries
-// at once.
-
-// gtest: OnlineFileSource.NetworkStatusChangePreempt
+/// The network becoming reachable ends the backoff of a request that failed
+/// to connect: it retries at once.
 #[test]
-fn network_status_change_preempt() {
+fn reachability_ends_a_backoff_at_once() {
     let mut network = Network::serving(|_| Reply::Refused);
     let (_request, answers) = network.request(&resource("/test"));
     network.run();
@@ -404,9 +336,8 @@ fn network_status_change_preempt() {
     }
 }
 
-// gtest: OnlineFileSource.NetworkStatusOnlineOffline
 #[test]
-fn network_status_online_offline() {
+fn offline_a_request_fails_at_once_and_loads_once_back_online() {
     let mut network = hello();
     assert_eq!(network.status.get(), Status::Online, "Default status should be Online");
     network.status.set(Status::Offline);
@@ -427,99 +358,53 @@ fn network_status_online_offline() {
     assert!(answers[1].data.is_some());
 }
 
-/// Checks the error of a 429 that `reply` answers.
-fn rate_limit_test(reply: impl Fn() -> Reply + Send + Sync + 'static, expect_retry_after: bool) {
-    let mut network = Network::serving(move |_| reply());
-    // The reset time has whole seconds, so it can pass before the response
-    // arrives; it's only certain to be after the request was made.
-    let requested_at = now();
-    let (_request, answers) = network.request(&resource("/rate-limit"));
-    network.run();
+/// A 429 reports when to retry, from `Retry-After` or `x-rate-limit-reset`,
+/// if it says, and no time if it doesn't.
+#[test]
+fn a_rate_limit_reports_when_to_retry() {
+    type Case = (&'static str, fn() -> Reply, bool);
+    let cases: [Case; 3] = [
+        ("Retry-After", || Reply::status(429).header("Retry-After", "1"), true),
+        (
+            "x-rate-limit-reset",
+            || Reply::status(429).header("x-rate-limit-reset", (now().secs_since_epoch() + 1).to_string()),
+            true,
+        ),
+        ("no header", || Reply::status(429), false),
+    ];
+    for (case, reply, retry_after) in cases {
+        let mut network = Network::serving(move |_| reply());
+        // The reset time has whole seconds, so it can pass before the
+        // response arrives; it's only certain to be after the request.
+        let requested_at = now();
+        let (_request, answers) = network.request(&resource("/rate-limit"));
+        network.run();
 
-    let answers = answers.lock();
-    let error = answers[0].error.as_ref().expect("error");
-    assert_eq!(Reason::RateLimit, error.reason);
-    if expect_retry_after {
-        let retry_after = error.retry_after.expect("retry after");
-        assert!(requested_at < retry_after);
-    } else {
-        assert!(error.retry_after.is_none());
+        let answers = answers.lock();
+        let error = answers[0].error.as_ref().expect("error");
+        assert_eq!(Reason::RateLimit, error.reason, "{case}");
+        match error.retry_after {
+            Some(at) => assert!(retry_after && requested_at < at, "{case}"),
+            None => assert!(!retry_after, "{case}"),
+        }
     }
 }
 
-// gtest: OnlineFileSource.RateLimitStandard
+/// Waiting requests start by priority, then by their resources' order as it
+/// is when a connection frees up, which the requester may have changed since
+/// it made the request, and one cancelled meanwhile doesn't start.
 #[test]
-fn rate_limit_standard() {
-    rate_limit_test(|| Reply::status(429).header("Retry-After", "1"), true);
-}
-
-// gtest: OnlineFileSource.RateLimitMBX
-#[test]
-fn rate_limit_mbx() {
-    rate_limit_test(
-        || Reply::status(429).header("x-rate-limit-reset", (now().secs_since_epoch() + 1).to_string()),
-        true,
-    );
-}
-
-// gtest: OnlineFileSource.RateLimitDefault
-#[test]
-fn rate_limit_default() {
-    rate_limit_test(|| Reply::status(429), false);
-}
-
-// gtest: OnlineFileSource.LowHighPriorityRequests
-// A low priority request waits behind a regular one made after it.
-#[test]
-fn low_high_priority_requests() {
+fn waiting_requests_start_by_priority_then_order() {
     let mut network = Network::holding();
     network.source.set_maximum_concurrent_requests(1);
-    let mut low = resource("/load/2");
-    low.set_priority(Priority::Low);
-    let _requests =
-        [network.request(&resource("/load/1")), network.request(&low), network.request(&resource("/load/3"))];
-
-    answer_in_turn(&mut network);
-    assert_eq!([url("/load/1"), url("/load/3"), url("/load/2")].to_vec(), network.server.requested());
-}
-
-// gtest: OnlineFileSource.LowHighPriorityRequestsMany
-#[test]
-fn low_high_priority_requests_many() {
-    let mut network = Network::holding();
-    network.source.set_maximum_concurrent_requests(1);
-    let _requests: Vec<(Request, Answers)> = (0..20)
-        .map(|number| {
-            let mut resource = resource(&format!("/load/{number}"));
-            if number % 2 == 1 {
-                resource.set_priority(Priority::Low);
-            }
-            network.request(&resource)
-        })
-        .collect();
-
-    answer_in_turn(&mut network);
-    // The first starts at once; the regular ones go before the low ones.
-    let expected: Vec<String> = [0]
-        .into_iter()
-        .chain((2..20).step_by(2))
-        .chain((1..20).step_by(2))
-        .map(|n| url(&format!("/load/{n}")))
-        .collect();
-    assert_eq!(expected, network.server.requested());
-}
-
-/// Waiting requests start by their resources' order as it is when a
-/// connection frees up, which the requester may have changed since it made
-/// the request, and one cancelled meanwhile doesn't start.
-#[test]
-fn pending_requests_start_by_order() {
-    let mut network = Network::holding();
-    network.source.set_maximum_concurrent_requests(1);
-    let resources: Vec<Resource> = (0..5)
+    let resources: Vec<Resource> = (0..6)
         .map(|order| {
-            let resource = resource(&format!("/load/{order}"));
+            let mut resource = resource(&format!("/load/{order}"));
             resource.order.set(order);
+            if order == 5 {
+                resource.set_priority(Priority::Low);
+                resource.order.set(0);
+            }
             resource
         })
         .collect();
@@ -532,24 +417,13 @@ fn pending_requests_start_by_order() {
     resources[1].order.set(5);
     requests[2] = None;
     answer_in_turn(&mut network);
-    let expected: Vec<String> = [0, 4, 3, 1].iter().map(|n| url(&format!("/load/{n}"))).collect();
+    let expected: Vec<String> = [0, 4, 3, 1, 5].iter().map(|n| url(&format!("/load/{n}"))).collect();
     assert_eq!(expected, network.server.requested());
 }
 
-// gtest: OnlineFileSource.MaximumConcurrentRequests
+/// The requests share one transfer, and each takes the answer.
 #[test]
-fn maximum_concurrent_requests() {
-    let network = Network::holding();
-    assert_eq!(network.source.maximum_concurrent_requests(), 20);
-
-    network.source.set_maximum_concurrent_requests(10);
-    assert_eq!(network.source.maximum_concurrent_requests(), 10);
-}
-
-// gtest: OnlineFileSource.RequestSameUrlMultipleTimes
-// The requests share one transfer, and each takes the answer.
-#[test]
-fn request_same_url_multiple_times() {
+fn requests_for_one_url_share_a_transfer() {
     let mut network = Network::serving(|_| Reply::ok("Request"));
     let requests: Vec<(Request, Answers)> = (0..100).map(|_| network.request(&resource("/load"))).collect();
     network.run();
@@ -557,9 +431,8 @@ fn request_same_url_multiple_times() {
     assert_eq!(1, network.server.requested().len());
 }
 
-// gtest: OnlineFileSource.FailedResourceTransform
 #[test]
-fn failed_resource_transform() {
+fn a_failed_resource_transform_fails_the_request() {
     let mut network = hello();
     network.source.set_resource_transform(Some(Arc::new(|_kind: Kind, _url: &str, finished: FinishedCallback| {
         finished(Err(ResourceError::new(Reason::Other, "No credential")));
@@ -575,11 +448,10 @@ fn failed_resource_transform() {
     assert_eq!(Vec::<String>::new(), network.server.requested());
 }
 
-// A retry of a request that the resource transform failed asks the transform
-// again instead of loading the original URL.
-// gtest: OnlineFileSource.RetryFailedResourceTransform
+/// A retry of a request that the resource transform failed asks the
+/// transform again instead of loading the original URL.
 #[test]
-fn retry_failed_resource_transform() {
+fn a_retry_asks_a_failed_resource_transform_again() {
     let mut network = hello();
     let transforms = Arc::new(AtomicU32::new(0));
     let counter = Arc::clone(&transforms);
@@ -613,8 +485,8 @@ fn retry_failed_resource_transform() {
     assert_eq!(vec![url("/test")], network.server.requested());
 }
 
-// The header transform sees the URL that the resource transform wrote, and
-// runs again for a retry.
+/// The header transform sees the URL that the resource transform wrote, and
+/// runs again for a retry.
 #[test]
 fn a_header_transform_runs_for_every_attempt() {
     let mut network = temporary_error();

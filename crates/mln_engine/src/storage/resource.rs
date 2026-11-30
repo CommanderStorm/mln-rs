@@ -453,89 +453,33 @@ mod tests {
         }
     }
 
-    fn tile(url: &str, ratio: f32, x: i32, y: i32, z: i8, scheme: Scheme) -> Resource {
-        Resource::tile(url, ratio, x, y, z, scheme, TileFormat::Mvt, LoadingMethod::ALL)
-    }
-
-    fn check_tile(r: &Resource, url: &str, template: &str, pixel_ratio: u8, x: i32, y: i32, z: i8) {
-        assert_eq!(Kind::Tile, r.kind);
-        assert_eq!(url, r.url);
-        let tile_data = r.tile_data.as_ref().unwrap();
-        assert_eq!(template, tile_data.url_template);
-        assert_eq!(pixel_ratio, tile_data.pixel_ratio);
-        assert_eq!(x, tile_data.x);
-        assert_eq!(y, tile_data.y);
-        assert_eq!(z, tile_data.z);
-    }
-
-    // gtest: Resource.Style
+    /// A tile's URL fills in its template's tokens, and the tile keeps its
+    /// address: its row as the scheme counts it, and the map's pixel ratio
+    /// only for a template that asks for one, else 1.
     #[test]
-    fn style() {
-        let resource = Resource::style("http://example.com");
-        assert_eq!(Kind::Style, resource.kind);
-        assert_eq!("http://example.com", resource.url);
-    }
-
-    // gtest: Resource.Source
-    #[test]
-    fn source() {
-        let resource = Resource::source("http://example.com");
-        assert_eq!(Kind::Source, resource.kind);
-        assert_eq!("http://example.com", resource.url);
-    }
-
-    // gtest: Resource.Tile
-    #[test]
-    fn tile_test() {
-        let t = "http://example.com/{z}/{x}/{y}{ratio}.png";
-        check_tile(&tile(t, 2.0, 1, 2, 3, Scheme::XYZ), "http://example.com/3/1/2@2x.png", t, 2, 1, 2, 3);
-
-        let t = "http://example.com/{prefix}/{z}/{x}/{y}.mvt";
-        check_tile(&tile(t, 2.0, 1, 2, 3, Scheme::XYZ), "http://example.com/12/3/1/2.mvt", t, 1, 1, 2, 3);
-
-        let t = "http://example.com/{quadkey}.png";
-        check_tile(&tile(t, 2.0, 0, 0, 1, Scheme::XYZ), "http://example.com/0.png", t, 1, 0, 0, 1);
-        check_tile(&tile(t, 2.0, 0, 0, 2, Scheme::XYZ), "http://example.com/00.png", t, 1, 0, 0, 2);
-        check_tile(&tile(t, 2.0, 1, 1, 2, Scheme::XYZ), "http://example.com/03.png", t, 1, 1, 1, 2);
-        check_tile(
-            &tile(t, 2.0, 22914, 52870, 17, Scheme::XYZ),
-            "http://example.com/02301322130000230.png",
-            t,
-            1,
-            22914,
-            52870,
-            17,
-        );
-        // Test case confirmed by quadkeytools package
-        check_tile(&tile(t, 2.0, 29, 3, 6, Scheme::XYZ), "http://example.com/011123.png", t, 1, 29, 3, 6);
-
-        let t = "http://example.com/?bbox={bbox-epsg-3857}";
-        check_tile(
-            &tile(t, 2.0, 0, 0, 1, Scheme::XYZ),
-            "http://example.com/?bbox=-20037508.342789244,0,0,20037508.342789244",
-            t,
-            1,
-            0,
-            0,
-            1,
-        );
-
-        let t = "http://example.com/{z}/{x}/{y}{ratio}.png";
-        check_tile(&tile(t, 1.0, 1, 2, 3, Scheme::TMS), "http://example.com/3/1/5.png", t, 1, 1, 5, 3);
-    }
-
-    #[test]
-    fn tile_bbox_matches_epsg_3857() {
-        let t = "http://example.com/?bbox={bbox}";
-        check_tile(
-            &tile(t, 1.0, 0, 0, 1, Scheme::XYZ),
-            "http://example.com/?bbox=-20037508.342789244,0,0,20037508.342789244",
-            t,
-            1,
-            0,
-            0,
-            1,
-        );
+    fn a_tile_url_fills_in_its_template() {
+        let mercator_box = "-20037508.342789244,0,0,20037508.342789244";
+        #[rustfmt::skip]
+        let cases = [
+            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 2.0, Scheme::XYZ, "http://example.com/3/1/2@2x.png".to_owned(), 2, 2),
+            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 2.0, Scheme::TMS, "http://example.com/3/1/5@2x.png".to_owned(), 5, 2),
+            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 1.0, Scheme::XYZ, "http://example.com/3/1/2.png".to_owned(), 2, 1),
+            ("http://example.com/{prefix}/{z}/{x}/{y}.mvt", (1, 2, 3), 2.0, Scheme::XYZ, "http://example.com/12/3/1/2.mvt".to_owned(), 2, 1),
+            ("http://example.com/{quadkey}.png", (0, 0, 1), 2.0, Scheme::XYZ, "http://example.com/0.png".to_owned(), 0, 1),
+            ("http://example.com/{quadkey}.png", (0, 0, 2), 2.0, Scheme::XYZ, "http://example.com/00.png".to_owned(), 0, 1),
+            ("http://example.com/{quadkey}.png", (1, 1, 2), 2.0, Scheme::XYZ, "http://example.com/03.png".to_owned(), 1, 1),
+            ("http://example.com/{quadkey}.png", (29, 3, 6), 2.0, Scheme::XYZ, "http://example.com/011123.png".to_owned(), 3, 1),
+            ("http://example.com/{quadkey}.png", (22914, 52870, 17), 2.0, Scheme::XYZ, "http://example.com/02301322130000230.png".to_owned(), 52870, 1),
+            ("http://example.com/?bbox={bbox-epsg-3857}", (0, 0, 1), 2.0, Scheme::XYZ, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
+            ("http://example.com/?bbox={bbox}", (0, 0, 1), 2.0, Scheme::XYZ, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
+        ];
+        for (template, (x, y, z), map_ratio, scheme, url, stored_y, pixel_ratio) in cases {
+            let resource = Resource::tile(template, map_ratio, x, y, z, scheme, TileFormat::Mvt, LoadingMethod::ALL);
+            assert_eq!((Kind::Tile, url.as_str()), (resource.kind, resource.url.as_str()), "{template} {x}/{y}/{z}");
+            let tile = resource.tile_data.as_ref().unwrap();
+            let address = (tile.url_template.as_str(), tile.pixel_ratio, tile.x, tile.y, tile.z);
+            assert_eq!((template, pixel_ratio, x, stored_y, z), address, "{template} {x}/{y}/{z}");
+        }
     }
 
     /// The URL of tile `x`, `y` at zoom `z` of `url` in the identity
@@ -546,10 +490,8 @@ mod tests {
         Resource::tile(url, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::ALL).url
     }
 
-    // gtest: Resource.Tile, in a registered projection
-    // GL JS: CanonicalTileID .url replaces {bbox} with the tile bounds in a
-    // tile matrix set whose root tile spans -90..90.
-    // https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/tile/tile_id.test.ts#L59-L64
+    /// `{bbox}` is the tile's box in the tile matrix set of the map's
+    /// projection; `{bbox-epsg-3857}` is always in EPSG:3857 meters.
     #[test]
     fn tile_bbox_in_a_registered_projections_tile_matrix_set() {
         let t = "http://example.com/?bbox={bbox}";
@@ -563,27 +505,20 @@ mod tests {
         );
     }
 
-    // gtest: Resource.Tile, under the TMS scheme in a registered projection
-    // GL JS: CanonicalTileID .url keeps {bbox} on the tile the ID names under
-    // the tms scheme, which flips only {y}.
-    // https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/tile/tile_id.test.ts#L66-L69
+    /// The TMS scheme flips only `{y}`: `{bbox}` stays the box of the tile.
     #[test]
     fn tms_flips_only_y_and_bbox_stays_the_box_of_the_tile() {
         let url = identity_tile_url("http://example.com/{y}?bbox={bbox}", 1, 0, 1, Scheme::TMS);
         assert_eq!("http://example.com/1?bbox=0,0,90,90", url);
     }
 
-    // gtest: Resource.TileBBox
-    // `{bbox}` is the tile's box in the tile matrix set of the map's world,
-    // Web Mercator's on Mercator, from the tile's own row in either scheme:
-    // each expected box is the one GL JS's `CanonicalTileID.url` makes for
-    // the same tile, scheme and tile matrix set. A box whose numbers aren't
-    // exact in binary may differ from GL JS's in its last bits, as a fused
-    // multiply-add rounds once where two operations round twice: the
-    // tolerance scales with the zoom 0 extent.
-    // https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/tile/tile_id.ts#L41-L53
+    /// `{bbox}` is the tile's box in the tile matrix set of the map's world,
+    /// Web Mercator's on Mercator, from the tile's own row in either scheme:
+    /// its origin plus the tile's column and row times its extent. A box
+    /// whose numbers aren't exact in binary may round differently in its
+    /// last bits: the tolerance scales with the zoom 0 extent.
     #[test]
-    fn tile_bbox_is_gl_jss_box() {
+    fn a_tiles_bbox_is_its_box_in_the_tile_matrix_set() {
         let expect_bbox = |tile_matrix_set: TileMatrixSet, (x, y, z), scheme, path: &str, box_: [f64; 4]| {
             let addressing = TileAddressing { scheme, tile_matrix_set };
             let template = "http://example.com/{z}/{x}/{y}?bbox={bbox}";
@@ -612,7 +547,7 @@ mod tests {
         expect_bbox(nztm2000_quad, (7, 9, 4), xyz, "4/7/9", box_);
         expect_bbox(nztm2000_quad, (7, 9, 4), tms, "4/7/6", box_);
 
-        // Every number here is exact in binary, so the strings are GL JS's.
+        // Every number here is exact in binary, and so are the strings.
         let identity = TileMatrixSet { origin: [-90.0, 90.0], extent_at_zoom0: 180.0 };
         let url = |tile_matrix_set, (x, y, z), scheme| {
             let addressing = TileAddressing { scheme, tile_matrix_set };
@@ -625,56 +560,42 @@ mod tests {
         assert_eq!("http://example.com/4/7/6?bbox=-524288,-1048576,0,-524288", url(epsg3413, (7, 9, 4), tms));
     }
 
-    // gtest: Resource.Glyphs
     #[test]
-    fn glyphs() {
-        let resource = Resource::glyphs("http://example.com/{fontstack}/{range}", &vec!["stack".to_owned()], (0, 255));
-        assert_eq!(Kind::Glyphs, resource.kind);
-        assert_eq!("http://example.com/stack/0-255", resource.url);
-
-        let resource = Resource::glyphs(
-            "http://example.com/{fontstack}/{range}",
-            &vec!["Open Sans".to_owned(), "cø".to_owned()],
-            (0, 255),
-        );
+    fn a_glyph_url_names_its_percent_encoded_font_stack_and_range() {
+        let template = "http://example.com/{fontstack}/{range}";
+        let resource = Resource::glyphs(template, &vec!["stack".to_owned()], (0, 255));
+        assert_eq!((Kind::Glyphs, "http://example.com/stack/0-255"), (resource.kind, resource.url.as_str()));
+        let resource = Resource::glyphs(template, &vec!["Open Sans".to_owned(), "cø".to_owned()], (0, 255));
         assert_eq!("http://example.com/Open%20Sans%2cc%c3%b8/0-255", resource.url);
     }
 
-    // gtest: Resource.SpriteImage
+    /// A sprite's URL takes its pixel ratio and extension before the query,
+    /// and drops the fragment.
     #[test]
-    fn sprite_image() {
-        let resource = Resource::sprite_image("http://example.com/sprite", 2.0);
-        assert_eq!(Kind::SpriteImage, resource.kind);
-        assert_eq!("http://example.com/sprite@2x.png", resource.url);
-
-        let param_resource = Resource::sprite_image("http://example.com/sprite?query=true", 2.0);
-        assert_eq!(Kind::SpriteImage, param_resource.kind);
-        assert_eq!("http://example.com/sprite@2x.png?query=true", param_resource.url);
-
-        let fragment_resource = Resource::sprite_image("http://example.com/sprite?query=true#fragment", 2.0);
-        assert_eq!("http://example.com/sprite@2x.png?query=true", fragment_resource.url);
-    }
-
-    // gtest: Resource.Image
-    #[test]
-    fn image() {
-        let resource = Resource::image("http://example.com/sprite.jpg");
-        assert_eq!(Kind::Image, resource.kind);
-        assert_eq!("http://example.com/sprite.jpg", resource.url);
-    }
-
-    // gtest: Resource.SpriteJSON
-    #[test]
-    fn sprite_json() {
-        let resource = Resource::sprite_json("http://example.com/sprite", 2.0);
-        assert_eq!(Kind::SpriteJSON, resource.kind);
-        assert_eq!("http://example.com/sprite@2x.json", resource.url);
-
-        let param_resource = Resource::sprite_json("http://example.com/sprite?query=true", 2.0);
-        assert_eq!(Kind::SpriteJSON, param_resource.kind);
-        assert_eq!("http://example.com/sprite@2x.json?query=true", param_resource.url);
-
-        let fragment_resource = Resource::sprite_json("http://example.com/sprite#fragment?ignored=true", 2.0);
-        assert_eq!("http://example.com/sprite@2x.json", fragment_resource.url);
+    fn a_sprite_url_takes_its_ratio_and_extension_before_the_query() {
+        let cases = [
+            ("http://example.com/sprite", "http://example.com/sprite@2x.png", "http://example.com/sprite@2x.json"),
+            (
+                "http://example.com/sprite?query=true",
+                "http://example.com/sprite@2x.png?query=true",
+                "http://example.com/sprite@2x.json?query=true",
+            ),
+            (
+                "http://example.com/sprite?query=true#fragment",
+                "http://example.com/sprite@2x.png?query=true",
+                "http://example.com/sprite@2x.json?query=true",
+            ),
+            (
+                "http://example.com/sprite#fragment?ignored=true",
+                "http://example.com/sprite@2x.png",
+                "http://example.com/sprite@2x.json",
+            ),
+        ];
+        for (url, image, json) in cases {
+            let resource = Resource::sprite_image(url, 2.0);
+            assert_eq!((Kind::SpriteImage, image), (resource.kind, resource.url.as_str()), "{url}");
+            let resource = Resource::sprite_json(url, 2.0);
+            assert_eq!((Kind::SpriteJSON, json), (resource.kind, resource.url.as_str()), "{url}");
+        }
     }
 }

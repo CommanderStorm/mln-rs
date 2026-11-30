@@ -247,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn contains_and_intersects() {
+    fn a_polygon_contains_and_intersects_the_geometry_it_touches() {
         let square = pts(&[(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)]);
         assert!(polygon_contains_point(&square, Point::new(5, 5)));
         assert!(!polygon_contains_point(&square, Point::new(15, 5)));

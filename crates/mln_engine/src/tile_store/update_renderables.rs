@@ -179,3 +179,7 @@ pub(crate) fn update_renderables<C: RenderablesContext>(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "update_renderables_test.rs"]
+mod tests;

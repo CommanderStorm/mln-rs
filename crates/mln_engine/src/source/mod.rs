@@ -148,6 +148,8 @@ pub(crate) mod render_image_source;
 pub(crate) mod render_source;
 pub(crate) mod render_tile_source;
 pub(crate) mod source_state;
+#[cfg(test)]
+mod tests;
 
 pub use loading::{Described, Fetch, Load, OfflineResources, Respond, SourceSummary};
 

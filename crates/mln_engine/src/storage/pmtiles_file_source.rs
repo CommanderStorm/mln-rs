@@ -818,7 +818,7 @@ mod tests {
     }
 
     fn path() -> std::path::PathBuf {
-        crate::storage::tests::cpp_path("test/fixtures/storage/pmtiles/geography-class-png.pmtiles")
+        crate::storage::tests::fixture("storage/pmtiles/geography-class-png.pmtiles")
     }
 
     type Answers = Arc<Mutex<Vec<Response>>>;

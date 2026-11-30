@@ -135,3 +135,7 @@ impl TileRange {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "tile_range_test.rs"]
+mod tests;

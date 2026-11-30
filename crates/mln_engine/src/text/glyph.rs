@@ -535,6 +535,16 @@ mod tests {
         assert_eq!(size_of::<GlyphID>(), 4);
     }
 
+    /// The offline download's estimate of a font stack's ranges counts those
+    /// that local fonts don't draw entirely.
+    #[test]
+    fn non_ideograph_ranges_are_the_ranges_local_fonts_dont_draw() {
+        let local = (0..GLYPH_RANGES_PER_FONT_STACK)
+            .filter(|i| mln_style::i18n::glyph_range_is_entirely_locally_generated((i * GLYPHS_PER_GLYPH_RANGE) as u16))
+            .count() as u32;
+        assert_eq!(GLYPH_RANGES_PER_FONT_STACK - local, NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK);
+    }
+
     #[test]
     fn face_types_are_stable_per_key() {
         let fs = "Noto Sans Regular";

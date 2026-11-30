@@ -53,7 +53,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn error_retry_timeouts() {
+    fn a_failure_waits_by_its_reason_and_count_before_a_retry() {
         let now = Timestamp::from_secs(1_000_000);
         let in_a_minute = Some(Timestamp::from_secs(1_000_060));
         let a_second_ago = Some(Timestamp::from_secs(999_999));

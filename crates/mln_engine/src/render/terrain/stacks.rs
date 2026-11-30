@@ -115,19 +115,6 @@ mod tests {
     const BLENDS: Option<Draped> = Some(Draped::Blends);
     const STANDS: Option<Draped> = None;
 
-    fn lit() -> Draped {
-        Draped::Lit(SurfaceLight::default())
-    }
-
-    /// The stacks of `layers`, each with whether it drapes: each stack a list
-    /// of style indexes.
-    fn stacks(layers: &[(u32, bool)]) -> Vec<Vec<u32>> {
-        let layers: Vec<_> = layers.iter().map(|&(index, drapes)| (index, PLAIN.filter(|_| drapes))).collect();
-        let (split, lit) = stacks_of(&layers);
-        assert!(lit.iter().all(|lit| !lit));
-        split
-    }
-
     /// The stacks of `layers`, each a list of style indexes, and whether the
     /// surface lights each.
     fn stacks_of(layers: &[(u32, Option<Draped>)]) -> (Vec<Vec<u32>>, Vec<bool>) {
@@ -140,69 +127,47 @@ mod tests {
         (split, lit)
     }
 
+    /// Consecutive layers that drape are one stack, which a layer that
+    /// stands splits; layers that stand at either end start or end none. The
+    /// frame's layers skip those it doesn't draw, which split no stack.
     #[test]
-    fn layers_that_all_drape_are_one_stack() {
-        assert_eq!(vec![vec![0, 1, 2]], stacks(&[(0, true), (1, true), (2, true)]));
-    }
-
-    #[test]
-    fn a_layer_that_stands_splits_a_stack_in_two() {
-        assert_eq!(vec![vec![0, 1], vec![3]], stacks(&[(0, true), (1, true), (2, false), (3, true)]));
-    }
-
-    #[test]
-    fn a_leading_layer_that_stands_starts_no_stack() {
-        assert_eq!(vec![vec![1, 2]], stacks(&[(0, false), (1, true), (2, true)]));
-    }
-
-    #[test]
-    fn a_trailing_layer_that_stands_ends_the_last_stack() {
-        assert_eq!(vec![vec![0, 1]], stacks(&[(0, true), (1, true), (2, false), (3, false)]));
-    }
-
-    #[test]
-    fn layers_that_stand_together_split_once() {
-        assert_eq!(vec![vec![0], vec![3]], stacks(&[(0, true), (1, false), (2, false), (3, true)]));
-    }
-
-    /// The frame's layers skip those it doesn't draw, which don't split a
-    /// stack.
-    #[test]
-    fn the_indexes_need_not_be_consecutive() {
-        assert_eq!(vec![vec![2, 5]], stacks(&[(2, true), (5, true)]));
-    }
-
-    #[test]
-    fn no_draped_layer_is_no_stack() {
-        let none: Vec<Vec<u32>> = Vec::new();
-        assert_eq!(none, stacks(&[(0, false), (1, false)]));
-        assert_eq!(none, stacks(&[]));
+    fn layers_that_stand_split_the_draped_layers_into_stacks() {
+        type Case = (&'static [(u32, bool)], &'static [&'static [u32]]);
+        let cases: [Case; 8] = [
+            (&[(0, true), (1, true), (2, true)], &[&[0, 1, 2]]),
+            (&[(0, true), (1, true), (2, false), (3, true)], &[&[0, 1], &[3]]),
+            (&[(0, false), (1, true), (2, true)], &[&[1, 2]]),
+            (&[(0, true), (1, true), (2, false), (3, false)], &[&[0, 1]]),
+            (&[(0, true), (1, false), (2, false), (3, true)], &[&[0], &[3]]),
+            (&[(2, true), (5, true)], &[&[2, 5]]),
+            (&[(0, false), (1, false)], &[]),
+            (&[], &[]),
+        ];
+        for (layers, expected) in cases {
+            let layers: Vec<_> = layers.iter().map(|&(index, drapes)| (index, PLAIN.filter(|_| drapes))).collect();
+            let (split, lit) = stacks_of(&layers);
+            assert_eq!(expected, split, "{layers:?}");
+            assert!(lit.iter().all(|lit| !lit), "{layers:?}");
+        }
     }
 
     /// A layer that the surface lights has a stack to itself, between the
-    /// layers under and over it.
+    /// layers under and over it, but a layer that blends over a lit one
+    /// blends over its colors, in one stack with it, which the surface
+    /// doesn't light. A blend under a lit layer, or past a layer that
+    /// stands, doesn't keep it in its stack.
     #[test]
-    fn a_lit_layer_stands_alone() {
-        let layers = [(0, PLAIN), (1, Some(lit())), (2, PLAIN), (3, PLAIN)];
-        assert_eq!((vec![vec![0], vec![1], vec![2, 3]], vec![false, true, false]), stacks_of(&layers));
-        let layers = [(0, Some(lit())), (1, Some(lit())), (2, STANDS), (3, Some(lit()))];
-        assert_eq!((vec![vec![0], vec![1], vec![3]], vec![true, true, true]), stacks_of(&layers));
-    }
-
-    /// A layer that blends over a lit one blends over its colors, in one
-    /// stack with it, which the surface doesn't light; a lit layer over it
-    /// still stands alone.
-    #[test]
-    fn a_blend_over_a_lit_layer_keeps_it_in_its_stack() {
-        let layers = [(0, PLAIN), (1, Some(lit())), (2, PLAIN), (3, BLENDS), (4, Some(lit()))];
-        assert_eq!((vec![vec![0, 1, 2, 3], vec![4]], vec![false, true]), stacks_of(&layers));
-    }
-
-    /// A blend under a lit layer, or past a layer that stands, doesn't keep
-    /// it in its stack.
-    #[test]
-    fn a_blend_elsewhere_lets_a_lit_layer_stand_alone() {
-        let layers = [(0, BLENDS), (1, Some(lit())), (2, STANDS), (3, BLENDS)];
-        assert_eq!((vec![vec![0], vec![1], vec![3]], vec![false, true, false]), stacks_of(&layers));
+    fn a_lit_layer_stands_alone_but_for_a_blend_over_it() {
+        type Case = (Vec<(u32, Option<Draped>)>, &'static [&'static [u32]], &'static [bool]);
+        let lit = || Some(Draped::Lit(SurfaceLight::default()));
+        let cases: [Case; 4] = [
+            (vec![(0, PLAIN), (1, lit()), (2, PLAIN), (3, PLAIN)], &[&[0], &[1], &[2, 3]], &[false, true, false]),
+            (vec![(0, lit()), (1, lit()), (2, STANDS), (3, lit())], &[&[0], &[1], &[3]], &[true, true, true]),
+            (vec![(0, PLAIN), (1, lit()), (2, PLAIN), (3, BLENDS), (4, lit())], &[&[0, 1, 2, 3], &[4]], &[false, true]),
+            (vec![(0, BLENDS), (1, lit()), (2, STANDS), (3, BLENDS)], &[&[0], &[1], &[3]], &[false, true, false]),
+        ];
+        for (layers, stacks, lit) in cases {
+            assert_eq!((stacks.iter().map(|stack| stack.to_vec()).collect(), lit.to_vec()), stacks_of(&layers));
+        }
     }
 }

@@ -257,6 +257,11 @@ fn ground_at_rest_emits_no_camera_events() {
     silent(&mut map, 500.0, "ground that loads");
     report(&mut map, ground_event(&flat(Some(800.0), 700.0)));
     silent(&mut map, 800.0, "ground that changes");
+    report(&mut map, ground_event(&flat(Some(0.0), 0.0)));
+    silent(&mut map, 0.0, "ground drawn flat");
+    assert_eq!(Some(0.0), ground(&map).1, "ground drawn flat floors the view at sea level");
+    report(&mut map, ground_event(&flat(Some(800.0), 700.0)));
+    silent(&mut map, 800.0, "ground that rises again");
     report(&mut map, ground_event(&flat(None, 0.0)));
     silent(&mut map, 800.0, "ground that loads again");
     map.set_center_clamped_to_ground(false);
@@ -321,17 +326,6 @@ fn an_unclamped_center_keeps_its_altitude() {
     // Clamping it again stands it on the ground.
     map.set_center_clamped_to_ground(true);
     assert_eq!((500.0, Some(300.0)), ground(&map));
-}
-
-/// Where the renderer draws the ground flat, as while its DEM loads, the
-/// center comes down to sea level: the camera stands on what is drawn.
-#[test]
-fn ground_drawn_flat_brings_the_center_to_sea_level() {
-    let run_loop = Queue::<()>::new();
-    let mut map = map(MapMode::Continuous, &run_loop);
-    report(&mut map, ground_event(&flat(Some(500.0), 300.0)));
-    report(&mut map, ground_event(&flat(Some(0.0), 0.0)));
-    assert_eq!((0.0, Some(0.0)), ground(&map));
 }
 
 /// Once terrain stops drawing, the planes fit the flat map and a clamped
@@ -529,8 +523,7 @@ fn a_pitch_animation_eases_onto_ground_that_lands() {
 
 /// A jump that would put the eye below sea level before the renderer drew
 /// any ground raises it to sea level by pitch and zoom, with the eye where
-/// it was across the ground and the center where the jump put it, as in GL
-/// JS: the style's camera of `high-pitch/terrain-pitch95`.
+/// it was across the ground and the center where the jump put it.
 #[test]
 fn a_jump_below_sea_level_before_any_ground_looks_from_sea_level() {
     let run_loop = Queue::<()>::new();

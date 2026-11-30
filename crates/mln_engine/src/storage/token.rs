@@ -40,10 +40,9 @@ pub(crate) fn replace_tokens(source: &str, lookup: impl Fn(&str) -> Option<Strin
 mod tests {
     use super::*;
 
-    // Ports test/util/token.test.cpp.
-    // gtest: Token.replaceTokens
+    /// Each `{token}` becomes its value, or stays when it has none.
     #[test]
-    fn replace_tokens_test() {
+    fn tokens_become_their_values() {
         let one = |key: &'static str, value: &'static str| {
             move |token: &str| Some(if token == key { value.to_owned() } else { String::new() })
         };

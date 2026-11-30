@@ -286,9 +286,8 @@ pub fn visual_runs(text: &[char]) -> Vec<BiDiRun> {
     runs
 }
 
-/// These tests mirror the unit tests in mapbox-gl-rtl-text's arabic.test.js.
 #[cfg(test)]
-mod bidi_test {
+mod tests {
     use super::*;
     use crate::text::arabic::shape_arabic;
 
@@ -304,84 +303,60 @@ mod bidi_test {
         StyledText { text, styles }
     }
 
-    // gtest: BiDi.ReverseArabic
+    const LIBRARY: &str = "مكتبة الإسكندرية\u{200E}\u{200E} Maktabat al-Iskandarīyah";
+
     #[test]
-    fn reverse_arabic() {
-        assert_eq!(reorder_lines(&shape_arabic(&u("سلام۳۹")), set(&[])), vec![u("۳۹ﻡﻼﺳ")]);
+    fn lines_come_out_in_visual_order() {
+        // (text, line breaks, lines)
+        let cases: [(&str, &[usize], &[&str]); 4] = [
+            ("سلام۳۹", &[], &["۳۹ﻡﻼﺳ"]),
+            (LIBRARY, &[], &[" Maktabat al-Iskandarīyahﺔﻳﺭﺪﻨﻜﺳﻹﺍ ﺔﺒﺘﻜﻣ"]),
+            (LIBRARY, &[18, 30], &[" ﺔﻳﺭﺪﻨﻜﺳﻹﺍ ﺔﺒﺘﻜﻣ", "Maktabat al-", "Iskandarīyah"]),
+            // Line breaks count characters, whatever their length in UTF-8.
+            ("é😀ab\nש😀", &[2], &["é😀", "ab\n", "😀ש"]),
+        ];
+        for (text, breaks, lines) in cases {
+            let lines: Vec<Vec<char>> = lines.iter().map(|line| u(line)).collect();
+            assert_eq!(reorder_lines(&shape_arabic(&u(text)), set(breaks)), lines, "{text:?} at {breaks:?}");
+        }
     }
 
-    // gtest: BiDi.ReverseMixed
     #[test]
-    fn reverse_mixed() {
-        assert_eq!(
-            reorder_lines(&shape_arabic(&u("مكتبة الإسكندرية\u{200E}\u{200E} Maktabat al-Iskandarīyah")), set(&[])),
-            vec![u(" Maktabat al-Iskandarīyahﺔﻳﺭﺪﻨﻜﺳﻹﺍ ﺔﺒﺘﻜﻣ")]
-        );
-    }
-
-    // gtest: BiDi.WithLineBreaks
-    #[test]
-    fn with_line_breaks() {
-        let expected = vec![u(" ﺔﻳﺭﺪﻨﻜﺳﻹﺍ ﺔﺒﺘﻜﻣ"), u("Maktabat al-"), u("Iskandarīyah")];
-        assert_eq!(
-            reorder_lines(
-                &shape_arabic(&u("مكتبة الإسكندرية\u{200E}\u{200E} Maktabat al-Iskandarīyah")),
-                set(&[18, 30])
-            ),
-            expected
-        );
-    }
-
-    // gtest: BiDi.StyledText
-    #[test]
-    fn styled_text() {
-        // This test uses line breaks that intentionally split/reorder/
-        // interleave styled blocks that are contiguous in the input
+    fn styled_lines_keep_each_character_s_style() {
+        // The line breaks split and interleave sections that are contiguous
+        // in the input.
         let input = styled(
-            shape_arabic(&u("مكتبة الإسكندرية\u{200E}\u{200E} Maktabat al-Iskandarīyah")).into_owned(),
+            shape_arabic(&u(LIBRARY)).into_owned(),
             vec![
                 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6,
                 6, 6, 6, 6, 6, 7, 7, 7,
             ],
         );
-
         let expected: Vec<StyledText> = vec![
             styled(u("ﺔﺒﺘﻜﻣ"), vec![0, 0, 0, 0, 0]),
             styled(u(" \u{200E}\u{200E}ﺔﻳﺭﺪﻨﻜﺳﻹﺍ "), vec![2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1]),
             styled(u("Maktabat al-"), vec![2, 3, 3, 3, 3, 3, 4, 5, 5, 5, 5, 6]),
             styled(u("Iskandarīyah"), vec![6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7]),
         ];
-        for line in &expected {
-            assert_eq!(line.text.len(), line.styles.len());
-        }
-
         assert_eq!(reorder_styled_lines(&input, set(&[5, 18, 30])), expected);
     }
 
-    // gtest: BiDi.VisualRuns
     #[test]
-    fn visual_runs_split_by_direction() {
-        let runs = visual_runs(&u("Erbil هەولێر"));
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].text, u("Erbil "));
-        assert!(!runs[0].rtl);
-        assert_eq!(runs[1].text, u("هەولێر"));
-        assert!(runs[1].rtl);
+    fn visual_runs_come_left_to_right_each_in_logical_order() {
+        // (text, runs as (text, right to left))
+        let cases = [
+            ("Erbil هەولێر", vec![("Erbil ", false), ("هەولێر", true)]),
+            ("هەولێر Erbil", vec![("Erbil", false), ("هەولێر ", true)]),
+            ("a😀 שלום x", vec![("a😀 ", false), ("שלום", true), (" x", false)]),
+        ];
+        for (text, expected) in cases {
+            let runs: Vec<(Vec<char>, bool)> =
+                visual_runs(&u(text)).into_iter().map(|run| (run.text, run.rtl)).collect();
+            let expected: Vec<(Vec<char>, bool)> = expected.into_iter().map(|(text, rtl)| (u(text), rtl)).collect();
+            assert_eq!(runs, expected, "{text:?}");
+        }
     }
 
-    // gtest: BiDi.VisualRunsRightToLeftParagraph
-    #[test]
-    fn visual_runs_right_to_left_paragraph() {
-        // The runs come in visual order, left to right, each in logical order.
-        let runs = visual_runs(&u("هەولێر Erbil"));
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].text, u("Erbil"));
-        assert!(!runs[0].rtl);
-        assert_eq!(runs[1].text, u("هەولێر "));
-        assert!(runs[1].rtl);
-    }
-
-    // gtest: BiDi.BlocksKeepTheirOrderInRightToLeftRuns
     #[test]
     fn blocks_keep_their_order_in_right_to_left_runs() {
         // "XY" stands for glyphs that a shaper already laid out right to
@@ -389,21 +364,16 @@ mod bidi_test {
         // reversing them.
         let input = styled(u("XY Erbil"), vec![0, 0, 1, 1, 1, 1, 1, 1]);
         let lines = reorder_styled_lines_with_blocks(&input, set(&[]), &u("אא Erbil"), &[true, false]);
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].text, u("Erbil XY"));
-        assert_eq!(lines[0].styles, vec![1, 1, 1, 1, 1, 1, 0, 0]);
+        assert_eq!(lines, [styled(u("Erbil XY"), vec![1, 1, 1, 1, 1, 1, 0, 0])]);
     }
 
-    // gtest: BiDi.BlockAtTheStartOfARunTakesOnlyItsOwnText
     #[test]
     fn block_at_the_start_of_a_run_takes_only_its_own_text() {
         // The run "-XY" reads right to left, and its first character, "-",
         // is not part of the block.
         let input = styled(u("-XY"), vec![0, 1, 1]);
         let lines = reorder_styled_lines_with_blocks(&input, set(&[]), &u("-אא"), &[false, true]);
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].text, u("XY-"));
-        assert_eq!(lines[0].styles, vec![1, 1, 0]);
+        assert_eq!(lines, [styled(u("XY-"), vec![1, 1, 0])]);
     }
 
     #[test]
@@ -417,46 +387,19 @@ mod bidi_test {
     }
 
     #[test]
-    fn mirrors_the_characters_unicode_mirrors() {
-        assert_eq!(mirror('('), ')');
-        assert_eq!(mirror('<'), '>');
-        assert_eq!(mirror('«'), '»');
-        assert_eq!(mirror('≤'), '≥');
-        assert_eq!(mirror('a'), 'a');
-        assert_eq!(mirror('\u{1E900}'), '\u{1E900}');
-    }
-
-    #[test]
-    fn writes_rtl_runs_mirrored() {
-        let mut out = Vec::new();
-        write_run(&u("א<ב(ג"), true, &mut out);
-        assert_eq!(out, u("ג)ב>א"));
-    }
-
-    #[test]
-    fn writes_runs_without_bidi_controls() {
-        let mut out = Vec::new();
-        write_run(&u("a\u{200D}b\u{202A}c\u{2069}(\u{200F}"), false, &mut out);
-        assert_eq!(out, u("abc("));
-    }
-
-    #[test]
-    fn reverses_rtl_runs_by_character() {
-        let mut out = Vec::new();
-        write_run(&u("א\u{1E900}ב"), true, &mut out);
-        assert_eq!(out, u("ב\u{1E900}א"));
-    }
-
-    #[test]
-    fn breaks_lines_by_character_beyond_ascii() {
-        // Line breaks and runs count characters, whatever their length in
-        // UTF-8.
-        assert_eq!(reorder_lines(&u("é😀ab\nש😀"), set(&[2])), vec![u("é😀"), u("ab\n"), u("😀ש")]);
-        let runs = visual_runs(&u("a😀 שלום x"));
-        assert_eq!(
-            runs.iter().map(|run| (run.text.clone(), run.rtl)).collect::<Vec<_>>(),
-            [(u("a😀 "), false), (u("שלום"), true), (u(" x"), false)]
-        );
+    fn runs_are_written_without_controls_and_rtl_runs_reversed_and_mirrored() {
+        // (run, right to left, written)
+        let cases = [
+            ("א<ב(ג", true, "ג)ב>א"),
+            ("א\u{1E900}ב", true, "ב\u{1E900}א"),
+            ("«≤a»", true, "«a≥»"),
+            ("a\u{200D}b\u{202A}c\u{2069}(\u{200F}", false, "abc("),
+        ];
+        for (run, rtl, expected) in cases {
+            let mut out = Vec::new();
+            write_run(&u(run), rtl, &mut out);
+            assert_eq!(out, u(expected), "{run:?}");
+        }
     }
 
     #[test]

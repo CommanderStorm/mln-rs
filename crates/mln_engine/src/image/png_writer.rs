@@ -64,59 +64,37 @@ pub fn encode_png(pre: &PremultipliedImage) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    // Ports the PNG cases of test/util/image.test.cpp that need no fixtures.
     use mln_style::size::Size;
 
     use super::*;
     use crate::image::image::decode_image;
+    use crate::image::premultiply::premultiply;
 
-    // TEST(Image, PNGRoundTrip)
-    // gtest: Image.PNGRoundTrip
+    /// An encoded image decodes as the image it was, up to the rounding of
+    /// unpremultiplying and premultiplying it again.
     #[test]
-    fn png_round_trip() {
-        let mut rgba = PremultipliedImage::new(Size::new(1, 1));
-        rgba.data.copy_from_slice(&[128, 0, 0, 255]);
-
-        let image = decode_image(&encode_png(&rgba)).unwrap();
-        assert_eq!(&image.data[..], &[128, 0, 0, 255]);
-    }
-
-    // TEST(Image, PNGRoundTripAlpha)
-    // gtest: Image.PNGRoundTripAlpha
-    #[test]
-    fn png_round_trip_alpha() {
-        let mut rgba = PremultipliedImage::new(Size::new(1, 1));
-        rgba.data.copy_from_slice(&[128, 0, 0, 128]);
-
-        let image = decode_image(&encode_png(&rgba)).unwrap();
-        assert_eq!(&image.data[..], &[128, 0, 0, 128]);
-    }
-
-    // A larger image with every alpha value survives encode -> decode as
-    // premultiply(unpremultiply(x)).
-    #[test]
-    fn png_round_trip_large() {
-        let size = Size::new(256, 3);
-        let mut data = Vec::new();
+    fn an_encoded_png_decodes_to_its_image() {
+        let mut every_alpha = Vec::new();
         for y in 0..3u32 {
             for x in 0..256u32 {
                 let a = x as u8;
-                let c = ((x * (y + 1)) % 256) as u8;
-                let c = c.min(a); // a valid premultiplied pixel
-                data.extend_from_slice(&[c, c / 2, 0, a]);
+                let c = (((x * (y + 1)) % 256) as u8).min(a);
+                every_alpha.extend_from_slice(&[c, c / 2, 0, a]);
             }
         }
-        let pre = PremultipliedImage::from_vec(size, data);
-        let png = encode_png(&pre);
-        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n']);
-        let decoded = decode_image(&png).unwrap();
-        assert_eq!(decoded.size, size);
-        let expected = crate::image::premultiply::premultiply(unpremultiply(pre));
-        assert_eq!(decoded, expected);
+        for image in [
+            PremultipliedImage::from_vec(Size::new(1, 1), vec![128, 0, 0, 255]),
+            PremultipliedImage::from_vec(Size::new(1, 1), vec![128, 0, 0, 128]),
+            PremultipliedImage::from_vec(Size::new(256, 3), every_alpha),
+        ] {
+            let png = encode_png(&image);
+            assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n']);
+            assert_eq!(decode_image(&png).unwrap(), premultiply(unpremultiply(image.clone())), "{:?}", image.size);
+        }
     }
 
     #[test]
-    fn png_reader_errors() {
+    fn a_truncated_png_fails_to_decode() {
         for data in [&b"\x89PNG"[..], b"\x89PNGxxxxxxxx"] {
             assert_eq!(
                 crate::image::png_reader::decode_png(data).unwrap_err().message,
@@ -125,32 +103,5 @@ mod tests {
         }
         let truncated = &encode_png(&PremultipliedImage::new(Size::new(4, 4)))[..40];
         assert!(crate::image::png_reader::decode_png(truncated).unwrap_err().message.starts_with("invalid PNG: "));
-    }
-
-    // Decodes every expected.png of the M1 render tests: they are 8-bit RGBA
-    // images of the declared size, and re-encoding them is lossless.
-    #[test]
-    fn render_test_expectations_round_trip() {
-        let base = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
-            .join("testdata/metrics/integration/render-tests");
-        for test in [
-            "background-color/default",
-            "background-color/literal",
-            "background-color/function",
-            "background-color/colorSpace-hcl",
-            "background-color/colorSpace-lab",
-            "background-color/transition",
-            "background-opacity/color",
-            "background-opacity/overlay",
-            "background-visibility/none",
-            "background-visibility/visible",
-        ] {
-            let bytes = std::fs::read(base.join(test).join("expected.png")).unwrap();
-            let image = decode_image(&bytes).unwrap_or_else(|e| panic!("{test}: {e}"));
-            assert!(image.valid(), "{test}");
-            let again = decode_image(&encode_png(&image)).unwrap();
-            assert_eq!(again.size, image.size, "{test}");
-            assert_eq!(again, crate::image::premultiply::premultiply(unpremultiply(image.clone())), "{test}");
-        }
     }
 }

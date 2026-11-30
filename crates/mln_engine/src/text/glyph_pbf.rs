@@ -141,11 +141,9 @@ mod tests {
         std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }
 
-    // gtest: GlyphPBF.Parsing
     #[test]
-    fn parsing() {
-        // The fake glyphs contain a number of invalid glyphs, which should
-        // be skipped by the parser.
+    fn parsing_skips_invalid_glyphs() {
+        // The fixture holds one valid glyph among invalid ones.
         let sdfs = parse_glyph_pbf(
             &GlyphRange::new(0, 255, GlyphIDType::FontPBF),
             &fixture("test/fixtures/resources/fake_glyphs-0-255.pbf"),

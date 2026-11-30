@@ -496,7 +496,7 @@ impl FileSource for HTTPFileSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::chrono::{Timestamp, now, rfc1123};
+    use crate::storage::chrono::{Timestamp, now};
 
     fn response(status: i64, headers: &[(&str, &str)], resource: &Resource) -> Response {
         let transfer = Transfer {
@@ -595,39 +595,26 @@ mod tests {
         assert_eq!(None, vector_tile_format("application/octet-stream"));
     }
 
-    /// The HTTP request messages logged while `responses` builds responses.
-    fn logged(responses: impl FnOnce()) -> Vec<String> {
-        let log = crate::storage::tests::FixtureLog::new();
-        responses();
-        let records = log.unchecked().into_iter();
-        records.filter(|record| record.target == log_target::HTTP_REQUEST).map(|record| record.msg).collect()
-    }
-
     #[test]
     fn a_vector_tile_of_the_other_format_warns_and_still_delivers() {
-        let mlt = tile_of(TileFormat::Mlt);
-        let messages = logged(|| {
-            let res = response(200, &[("Content-Type", "application/x-protobuf")], &mlt);
-            assert!(res.data.is_some() && res.error.is_none());
-        });
-        assert_eq!(
-            vec![
-                "The response's content type isn't the tileset's tile format url=https://example.com/0/0/0 expected=MLT actual=application/x-protobuf"
-            ],
-            messages
-        );
+        let log = crate::tests::fixture_log::FixtureLog::new();
+        let res = response(200, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Mlt));
+        assert!(res.data.is_some() && res.error.is_none());
+        let warning = "The response's content type isn't the tileset's tile format \
+                       url=https://example.com/0/0/0 expected=MLT actual=application/x-protobuf";
+        assert_eq!(1, log.count(tracing::Level::WARN, log_target::HTTP_REQUEST, warning));
+        assert_eq!(0, log.unchecked_count());
     }
 
     #[test]
     fn a_vector_tile_of_its_own_or_no_named_format_doesnt_warn() {
-        let messages = logged(|| {
-            response(200, &[("Content-Type", "application/vnd.maplibre-tile")], &tile_of(TileFormat::Mlt));
-            response(200, &[("Content-Type", "application/octet-stream")], &tile_of(TileFormat::Mlt));
-            response(200, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Mvt));
-            response(200, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Image));
-            response(404, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Mlt));
-        });
-        assert!(messages.is_empty(), "{messages:?}");
+        let log = crate::tests::fixture_log::FixtureLog::new();
+        response(200, &[("Content-Type", "application/vnd.maplibre-tile")], &tile_of(TileFormat::Mlt));
+        response(200, &[("Content-Type", "application/octet-stream")], &tile_of(TileFormat::Mlt));
+        response(200, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Mvt));
+        response(200, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Image));
+        response(404, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Mlt));
+        assert_eq!(0, log.unchecked_count());
     }
 
     /// Seconds from now until the response expires.
@@ -635,110 +622,47 @@ mod tests {
         res.caching.expires.expect("expires").secs_since_epoch() - now().secs_since_epoch()
     }
 
-    fn assert_about(expected: i64, actual: i64) {
-        assert!((actual - expected).abs() <= 1, "{actual}s, not about {expected}s");
-    }
-
-    // The servers' headers, as tile.openstreetmap.org, tiles.openfreemap.org
-    // and demotiles.maplibre.org sent them.
-
+    /// A response's caching rules come from its headers, as servers send
+    /// them, in any order and over several lines, and a 304 renews the
+    /// requester's copy: with a heuristic lifetime from its modification
+    /// date, unless it must revalidate. `None` is a response stale at once.
     #[test]
-    fn max_age_wins_over_an_expires_after_it_and_counts_from_the_age() {
-        let res = response(
-            200,
-            &[
-                ("ETag", "\"a6d2\""),
-                ("Cache-Control", "max-age=88823, stale-while-revalidate=604800, stale-if-error=604800"),
-                ("Expires", "Wed, 18 Nov 2026 02:37:39 GMT"),
-                ("Age", "67981"),
-            ],
-            &tile(),
-        );
-        assert_about(88823 - 67981, lifetime(&res));
-        assert!(!res.caching.must_revalidate);
-    }
-
-    #[test]
-    fn max_age_wins_over_an_expires_before_it() {
-        // NSURLSession's order on Apple platforms.
-        let res = response(
-            200,
-            &[("Cache-Control", "max-age=600"), ("Expires", "Fri, 20 Nov 2026 22:59:19 GMT"), ("Age", "530")],
-            &tile(),
-        );
-        assert_about(70, lifetime(&res));
-        let res = response(
-            200,
-            &[("Expires", "Fri, 20 Nov 2026 22:59:19 GMT"), ("Cache-Control", "max-age=600"), ("Age", "530")],
-            &tile(),
-        );
-        assert_about(70, lifetime(&res));
-    }
-
-    #[test]
-    fn cache_control_lines_are_one_list() {
-        let res = response(
-            200,
-            &[
-                ("Expires", "Sat, 21 Nov 2026 00:21:36 GMT"),
-                ("Cache-Control", "max-age=3600"),
-                ("cache-control", "public"),
-                ("Age", "1134"),
-            ],
-            &tile(),
-        );
-        assert_about(3600 - 1134, lifetime(&res));
+    fn caching_rules_come_from_the_headers() {
+        /// The status and headers, the copy's modification date and whether
+        /// it must revalidate, and the lifetime and whether it must
+        /// revalidate that the response gets.
+        type Case = (i64, &'static [(&'static str, &'static str)], Option<Timestamp>, bool, Option<i64>, bool);
+        let modified = Some(Timestamp::from_secs(now().secs_since_epoch() - 1000));
+        #[rustfmt::skip]
+        let cases: [Case; 8] = [
+            // NSURLSession's order on Apple platforms, and the other.
+            (200, &[("Cache-Control", "max-age=600"), ("Expires", "Fri, 20 Nov 2026 22:59:19 GMT"), ("Age", "530")], None, false, Some(70), false),
+            (200, &[("Expires", "Fri, 20 Nov 2026 22:59:19 GMT"), ("Cache-Control", "max-age=600"), ("Age", "530")], None, false, Some(70), false),
+            (200, &[("Expires", "Sat, 21 Nov 2026 00:21:36 GMT"), ("Cache-Control", "max-age=3600"), ("cache-control", "public"), ("Age", "1134")], None, false, Some(3600 - 1134), false),
+            (200, &[("Cache-Control", "max-age=600"), ("Age", "99999999999999999999999")], None, false, None, false),
+            (304, &[("Cache-Control", "public")], modified, false, Some(100), false),
+            (304, &[("ETag", "\"a\"")], modified, false, Some(100), false),
+            (304, &[("ETag", "\"a\"")], modified, true, None, true),
+            // A 200 without `Last-Modified` gets no heuristic from the copy's.
+            (200, &[("Cache-Control", "public")], modified, false, None, false),
+        ];
+        for (status, headers, prior_modified, prior_must_revalidate, expected, must_revalidate) in cases {
+            let mut resource = tile();
+            resource.prior_modified = prior_modified;
+            resource.prior_caching.must_revalidate = prior_must_revalidate;
+            let res = response(status, headers, &resource);
+            assert_eq!(status == 304, res.not_modified, "{headers:?}");
+            assert_eq!(must_revalidate, res.caching.must_revalidate, "{headers:?}");
+            match expected {
+                Some(expected) => assert!((lifetime(&res) - expected).abs() <= 1, "{headers:?}: {}s", lifetime(&res)),
+                None => assert!(lifetime(&res) <= 0, "{headers:?}: {}s", lifetime(&res)),
+            }
+        }
     }
 
     #[test]
-    fn expires_counts_from_the_date() {
-        let date = Timestamp::from_secs(1_000_000_000);
-        let expires = Timestamp::from_secs(1_000_000_300);
-        let res = response(200, &[("Date", &rfc1123(date)), ("Expires", &rfc1123(expires))], &tile());
-        assert_about(300, lifetime(&res));
-    }
-
-    #[test]
-    fn no_cache_must_revalidate_and_no_store_isnt_stored() {
-        let res = response(200, &[("Cache-Control", "no-cache, max-age=600")], &tile());
-        assert!(res.caching.must_revalidate && lifetime(&res) <= 0);
+    fn no_store_is_not_stored() {
         assert!(response(200, &[("Cache-Control", "no-store")], &tile()).no_store);
-    }
-
-    #[test]
-    fn a_304_renews_the_copy_with_a_heuristic_from_its_modified_date() {
-        let mut resource = tile();
-        resource.prior_modified = Some(Timestamp::from_secs(now().secs_since_epoch() - 1000));
-        let res = response(304, &[("Cache-Control", "public")], &resource);
-        assert!(res.not_modified);
-        assert_about(100, lifetime(&res));
-        // A 200 without `Last-Modified` gets no heuristic from the copy's.
-        assert!(lifetime(&response(200, &[("Cache-Control", "public")], &resource)) <= 0);
-    }
-
-    #[test]
-    fn a_304_without_caching_headers_keeps_must_revalidate_and_is_stale() {
-        let mut resource = tile();
-        resource.prior_modified = Some(Timestamp::from_secs(now().secs_since_epoch() - 1000));
-        resource.prior_caching.must_revalidate = true;
-        let res = response(304, &[("ETag", "\"a\"")], &resource);
-        assert!(res.caching.must_revalidate);
-        assert!(lifetime(&res) <= 0);
-    }
-
-    #[test]
-    fn a_304_without_caching_headers_gets_the_heuristic_lifetime() {
-        let mut resource = tile();
-        resource.prior_modified = Some(Timestamp::from_secs(now().secs_since_epoch() - 1000));
-        let res = response(304, &[("ETag", "\"a\"")], &resource);
-        assert!(!res.caching.must_revalidate);
-        assert_about(100, lifetime(&res));
-    }
-
-    #[test]
-    fn an_age_too_large_to_hold_is_as_old_as_can_be() {
-        let res = response(200, &[("Cache-Control", "max-age=600"), ("Age", "99999999999999999999999")], &tile());
-        assert!(lifetime(&res) <= 0);
     }
 
     #[test]

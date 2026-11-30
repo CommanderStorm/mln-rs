@@ -252,9 +252,8 @@ impl TaggedString {
 mod tests {
     use super::*;
 
-    // gtest: TaggedString.ImageSections
     #[test]
-    fn image_sections() {
+    fn images_take_private_use_characters_until_they_run_out() {
         let mut string = TaggedString::default();
         string.add_image_section("image_name", VerticalAlign::Bottom);
         assert_eq!(string.text(), ['\u{E000}']);
@@ -268,6 +267,18 @@ mod tests {
         assert_eq!(max_sections.sections().len(), 6400);
         assert_eq!(max_sections.text()[0], '\u{E000}');
         assert_eq!(max_sections.text()[6399], '\u{F8FF}');
+    }
+
+    #[test]
+    fn a_label_holds_more_than_256_sections() {
+        let face = crate::text::glyph::face_type("tagged-string-sections", "font", &[(0, 0xFFFF)]);
+        let mut text = TaggedString::default();
+        for i in 0..300 {
+            let type_ = if i % 2 == 0 { GlyphIDType::FontPBF } else { face };
+            text.add_text_section(&['a'], SectionOptions::new(1.0, vec![], type_, None));
+        }
+        assert_eq!(text.section_index(299), 299);
+        assert_eq!(text.section_of(299).type_, face);
     }
 
     #[test]

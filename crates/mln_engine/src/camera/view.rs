@@ -64,8 +64,7 @@ pub(crate) fn center_offset(world: &WorldMapping, center: &LatLng, scale: f64) -
 }
 
 /// How many pixels apart the places are whose ground distance gives a
-/// registered projection's ground scale: the span of GL JS's
-/// [geolocate control](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/ui/control/geolocate_control.ts#L585-L596).
+/// registered projection's ground scale.
 const SCALE_SPAN_PX: f64 = 100.0;
 
 /// The fractional part of `x`, with the sign of `x`.
@@ -331,9 +330,9 @@ impl View {
         self.params.center_altitude
     }
 
-    /// Meters per pixel at the zoom, as at the center (GL JS's
-    /// `pixelsPerMeter`, inverted): the scale of every height the matrices
-    /// place, so that a point at the center's altitude draws at the center.
+    /// Meters per pixel at the zoom, as at the center: the scale of every
+    /// height the matrices place, so that a point at the center's altitude
+    /// draws at the center.
     pub(crate) fn meters_per_pixel(&self) -> f64 {
         // At a zoom in the zoom range: the globe's zooms below it scale
         // heights as zoom 0 does.
@@ -342,15 +341,13 @@ impl View {
             / Projection::world_size(scale)
     }
 
-    /// How many meters on the ground a world unit spans at `lat_lng`,
-    /// whatever the pitch, as the map's world mapping measures them
+    /// How many meters on the ground a world unit spans at `lat_lng`, whatever
+    /// the pitch, as the map's world mapping measures them
     /// ([`WorldMapping::ground_meters_per_world_unit`]): Web Mercator's scale
     /// at its latitude, also on the globe; in a registered projection, along
-    /// the screen's x axis across 100 pixels of the flat map at the zoom, as
-    /// GL JS's
-    /// [geolocate control](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/ui/control/geolocate_control.ts#L585-L596)
-    /// measures them, but without the pitch's perspective. NaN where the
-    /// projection has no place there.
+    /// the screen's x axis across 100 pixels of the flat map at the zoom,
+    /// without the pitch's perspective. NaN where the projection has no place
+    /// there.
     #[must_use]
     pub fn ground_meters_per_world_unit_at(&self, lat_lng: &LatLng) -> f64 {
         self.ground_meters_per_world_unit_at_lng_lat([lat_lng.longitude(), lat_lng.latitude()])
@@ -414,13 +411,6 @@ impl View {
     #[must_use]
     pub fn integer_zoom(&self) -> u8 {
         f64::max(0.0, self.zoom()) as u8
-    }
-
-    /// The zoom's fractional part.
-    #[must_use]
-    #[cfg(test)]
-    pub(crate) fn zoom_fraction(&self) -> f64 {
-        self.zoom() - f64::from(self.integer_zoom())
     }
 
     /// 2 to the power of the zoom.
@@ -502,10 +492,10 @@ impl View {
         0.5 * f64::from(self.params.size.height) / (self.params.fov / 2.0).tan()
     }
 
-    /// GL JS's `getMercatorHorizon`: how far above the center of the view,
-    /// in pixels, the map ends and the sky starts. It is 0.85 of the way to
-    /// the flat map's geometric horizon, and never past 89.25 degrees from
-    /// straight down; at a pitch past that it is negative.
+    /// How far above the center of the view, in pixels, the map ends and the
+    /// sky starts. It is 0.85 of the way to the flat map's geometric horizon,
+    /// and never past 89.25 degrees from straight down; at a pitch past that it
+    /// is negative.
     #[must_use]
     pub(crate) fn mercator_horizon(&self) -> f64 {
         let pitch = self.params.pitch;
@@ -715,10 +705,10 @@ impl View {
         self.params.terrain_min_elevation
     }
 
-    /// The distance from the camera to the near plane of the projection
-    /// matrix, in pixels: 1, or a fiftieth of the view's height while
-    /// terrain draws, as in GL JS, for the depth precision raised ground
-    /// needs. The globe's matrix takes it while terrain draws too.
+    /// The distance from the camera to the near plane of the projection matrix,
+    /// in pixels: 1, or a fiftieth of the view's height while terrain draws,
+    /// for the depth precision raised ground needs. The globe's matrix takes it
+    /// while terrain draws too.
     #[must_use]
     pub(crate) fn near_z(&self) -> f64 {
         match self.params.terrain_min_elevation {
@@ -727,10 +717,9 @@ impl View {
         }
     }
 
-    /// GL JS's `cameraToSeaLevelDistance`, in pixels at the zoom: how far
-    /// the camera is from sea level along the view, past the center by its
-    /// altitude, at the pitch up to the horizon's limit, and at least half
-    /// the distance to the center.
+    /// In pixels at the zoom, how far the camera is from sea level along the
+    /// view, past the center by its altitude, at the pitch up to the horizon's
+    /// limit, and at least half the distance to the center.
     #[must_use]
     pub(crate) fn camera_to_sea_level_distance(&self) -> f64 {
         let camera_to_center_distance = self.camera_to_center_distance();
@@ -741,13 +730,12 @@ impl View {
         )
     }
 
-    /// The distance from the camera to the far plane of the projection
-    /// matrix, in pixels at the zoom, as GL JS's
-    /// [`calculateNearFarZ`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_math.ts#L191-L230)
-    /// places it: where the top of the view or the horizon, whichever is nearer,
-    /// meets the plane of the lowest of the center, the ground and 100 m
-    /// below the camera. The ground is sea level, or the terrain's lowest
-    /// ground while terrain draws. The frustum offset shortens it.
+    /// The distance from the camera to the far plane of the projection matrix,
+    /// in pixels at the zoom: where the top of the view or the horizon,
+    /// whichever is nearer, meets the plane of the lowest of the center, the
+    /// ground and 100 m below the camera. The ground is sea level, or the
+    /// terrain's lowest ground while terrain draws. The frustum offset shortens
+    /// it.
     #[must_use]
     pub(crate) fn far_z(&self) -> f64 {
         let params = &self.params;
@@ -804,13 +792,13 @@ impl View {
         reach / half_height * (params.fov / 2.0).tan()
     }
 
-    /// The angle from the center of the view, with the padding, up the map
-    /// to the horizon, where the map ends and the sky starts (GL JS's
-    /// `calculateNearFarZ`): at high pitch it is below the top of the view.
-    /// The sky draws the horizon [`mercator_horizon`](Self::mercator_horizon)
-    /// pixels up the map from the center of the view without the padding,
-    /// so the padding's offset up the map moves it, but never past 89.25
-    /// degrees from straight down, nor below the center.
+    /// The angle from the center of the view, with the padding, up the map to
+    /// the horizon, where the map ends and the sky starts: at high pitch it is
+    /// below the top of the view. The sky draws the horizon
+    /// [`mercator_horizon`](Self::mercator_horizon) pixels up the map from the
+    /// center of the view without the padding, so the padding's offset up the
+    /// map moves it, but never past 89.25 degrees from straight down, nor below
+    /// the center.
     fn fov_center_to_horizon(&self) -> f64 {
         let camera_to_center = self.camera_to_center_distance();
         let horizon = self.mercator_horizon();
@@ -1169,8 +1157,8 @@ impl View {
         if self.params.size.is_empty() {
             return 0.0;
         }
-        // The globe pads queries with the Mercator factor, as GL JS does, from
-        // the corner's unclamped Mercator position.
+        // The globe pads queries with the Mercator factor, from the corner's
+        // unclamped Mercator position.
         let corner = self.mercator_screen_coordinate_to_tile_coordinate(
             &ScreenCoordinate::new(0.0, f64::from(self.params.size.height)),
             0,

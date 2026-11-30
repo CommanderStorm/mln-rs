@@ -6,29 +6,8 @@ use glam::{DMat4, DVec3, DVec4, dvec3};
 
 use super::*;
 
-// gtest: BoundingVolumes.CreateAabb
 #[test]
-fn create_aabb() {
-    let aabb = Aabb::new(dvec3(0.0, 0.0, 0.0), dvec3(2.0, 4.0, 6.0));
-
-    assert_eq!(aabb.min, dvec3(0.0, 0.0, 0.0));
-    assert_eq!(aabb.max, dvec3(2.0, 4.0, 6.0));
-}
-
-// gtest: BoundingVolumes.AabbEquality
-#[test]
-fn aabb_equality() {
-    let aabb0 = Aabb::new(dvec3(-4.23, 1.01, 2.0), dvec3(-1.0, 1.02, 100.0));
-    let aabb1 = Aabb::new(dvec3(-4.23, 1.01, 2.0), dvec3(-1.0, 1.02, 100.0));
-    let aabb2 = Aabb::new(dvec3(-4.23, 1.01, 2.0), dvec3(-1.0, 1.03, 55.0));
-
-    assert_eq!(aabb0, aabb1);
-    assert_ne!(aabb0, aabb2);
-}
-
-// gtest: BoundingVolumes.CreateAabbQuadrants
-#[test]
-fn create_aabb_quadrants() {
+fn an_aabbs_quadrants_split_it_in_x_and_y() {
     let aabb = Aabb::new(dvec3(0.0, 0.0, 0.0), dvec3(2.0, 4.0, 16.0));
 
     let quadrant0 = Aabb::new(dvec3(0.0, 0.0, 0.0), dvec3(1.0, 2.0, 16.0));
@@ -42,9 +21,8 @@ fn create_aabb_quadrants() {
     assert_eq!(aabb.quadrant(3), quadrant3);
 }
 
-// gtest: BoundingVolumes.AabbDistanceToPoint
 #[test]
-fn aabb_distance_to_point() {
+fn the_distance_to_an_aabb_is_zero_inside_it() {
     let aabb = Aabb::new(dvec3(-1.0, -1.0, -1.0), dvec3(1.0, 1.0, 1.0));
 
     assert_eq!(aabb.distance_xyz(dvec3(0.5, -0.5, 0.5)), dvec3(0.0, 0.0, 0.0));
@@ -53,9 +31,8 @@ fn aabb_distance_to_point() {
     assert_eq!(aabb.distance_xyz(dvec3(-2.0, -2.0, -4.0)), dvec3(1.0, 1.0, 3.0));
 }
 
-// gtest: BoundingVolumes.AabbAabbIntersection
 #[test]
-fn aabb_aabb_intersection() {
+fn aabbs_intersect_where_they_overlap() {
     let aabb0 = Aabb::new(dvec3(1.0, 0.0, 0.0), dvec3(3.0, 2.0, 1.0));
     let aabb1 = Aabb::new(dvec3(2.5, 1.5, -1.0), dvec3(6.0, 2.5, 1.0));
     let aabb2 = Aabb::new(dvec3(3.5, -2.0, -2.0), dvec3(5.0, 1.0, -1.5));
@@ -69,9 +46,8 @@ fn aabb_aabb_intersection() {
     assert!(!aabb3.intersects(&aabb2));
 }
 
-// gtest: BoundingVolumes.CreateFrustumFromProjectionMatrix
 #[test]
-fn create_frustum_from_projection_matrix() {
+fn a_frustum_from_a_projection_matrix_has_its_corners_and_planes() {
     let inv_proj_matrix = perspective(PI / 2.0, 1.0, 0.1, 100.0).try_inverse().unwrap();
 
     let frustum = Frustum::from_inv_proj_matrix(&inv_proj_matrix, 1.0, 0.0, false, None);
@@ -96,7 +72,6 @@ fn create_frustum_from_projection_matrix() {
         DVec4::new(0.0, 0.0, -1.0, -100.0),
     ];
 
-    // C `round`: half away from zero, like f64::round.
     let actual_points = frustum.points().map(|v| (v * 10.0).round() / 10.0);
     let actual_planes = frustum.planes().map(|v| (v * 1000.0).round() / 1000.0);
 
@@ -114,34 +89,22 @@ fn create_test_frustum(fovy: f64, aspect_ratio: f64, z_near: f64, z_far: f64, el
     Frustum::from_inv_proj_matrix(&proj.try_inverse().unwrap(), 1.0, 0.0, false, None)
 }
 
-// gtest: BoundingVolumes.AabbFullyInsideFrustum
+/// Looking straight down from 5 units up, the frustum's footprint on the
+/// plane z = 0 spans ±5: boxes within it are contained, and boxes across its
+/// edge intersect it.
 #[test]
-fn aabb_fully_inside_frustum() {
+fn a_frustum_contains_or_intersects_boxes_on_its_footprint() {
     let frustum = create_test_frustum(PI / 2.0, 1.0, 0.1, 100.0, -5.0, 0.0);
-
-    let aabb_array: [Aabb; 3] = [
-        Aabb::new(dvec3(-1.0, -1.0, 0.0), dvec3(1.0, 1.0, 0.0)),
-        Aabb::new(dvec3(-5.0, -5.0, 0.0), dvec3(5.0, 5.0, 0.0)),
-        Aabb::new(dvec3(-5.0, -5.0, 0.0), dvec3(-4.0, -2.0, 0.0)),
-    ];
-
-    assert_eq!(frustum.intersects(&aabb_array[0]), IntersectionResult::Contains);
-    assert_eq!(frustum.intersects(&aabb_array[1]), IntersectionResult::Contains);
-    assert_eq!(frustum.intersects(&aabb_array[2]), IntersectionResult::Contains);
-}
-
-// gtest: BoundingVolumes.AabbIntersectsFrustum
-#[test]
-fn aabb_intersects_frustum() {
-    let frustum = create_test_frustum(PI / 2.0, 1.0, 0.1, 100.0, -5.0, 0.0);
-
-    let aabb_array: [Aabb; 2] = [
-        Aabb::new(dvec3(-6.0, -6.0, 0.0), dvec3(6.0, 6.0, 0.0)),
-        Aabb::new(dvec3(-6.0, -6.0, 0.0), dvec3(-4.5, -4.5, 0.0)),
-    ];
-
-    assert_eq!(frustum.intersects(&aabb_array[0]), IntersectionResult::Intersects);
-    assert_eq!(frustum.intersects(&aabb_array[1]), IntersectionResult::Intersects);
+    for ((min, max), expected) in [
+        (((-1.0, -1.0), (1.0, 1.0)), IntersectionResult::Contains),
+        (((-5.0, -5.0), (5.0, 5.0)), IntersectionResult::Contains),
+        (((-5.0, -5.0), (-4.0, -2.0)), IntersectionResult::Contains),
+        (((-6.0, -6.0), (6.0, 6.0)), IntersectionResult::Intersects),
+        (((-6.0, -6.0), (-4.5, -4.5)), IntersectionResult::Intersects),
+    ] {
+        let aabb = Aabb::new(dvec3(min.0, min.1, 0.0), dvec3(max.0, max.1, 0.0));
+        assert_eq!(expected, frustum.intersects(&aabb), "{aabb:?}");
+    }
 }
 
 #[test]
@@ -190,13 +153,12 @@ fn aabb_with_height_reaches_into_the_frustum() {
     assert_eq!(frustum.intersects(&within), IntersectionResult::Contains);
 }
 
-// gtest: BoundingVolumes.AabbIntersectsFrustumEdgeCase
+/// The quick test can report a box beside a turned frustum's corner as
+/// intersecting it; the precise one finds them separate.
 #[test]
-fn aabb_intersects_frustum_edge_case() {
+fn the_precise_test_separates_a_box_the_quick_one_cannot() {
     let frustum = create_test_frustum(PI / 2.0, 1.0, 0.1, 100.0, -5.0, PI / 4.0);
     let aabb = Aabb::new(dvec3(-10.0, 10.0, 0.0), dvec3(10.0, 12.0, 0.0));
-
-    // Intersection test should report intersection even though shapes are separate
     assert_eq!(frustum.intersects(&aabb), IntersectionResult::Intersects);
     assert_eq!(frustum.intersects_precise(&aabb, false), IntersectionResult::Separate);
 }

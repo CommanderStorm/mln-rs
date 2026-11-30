@@ -282,3 +282,7 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
     built.buckets.shrink_to_fit();
     Ok(built)
 }
+
+#[cfg(test)]
+#[path = "tile_layout_test.rs"]
+mod tests;

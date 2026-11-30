@@ -32,7 +32,4 @@ pub use tile_data::{Feature, FeatureGroups, GeoJsonFeature, TileData, TileLayer}
 pub use tile_id::{OverscaledTileID, UnwrappedTileID};
 
 #[cfg(test)]
-mod malformed_tile_test;
-
-#[cfg(test)]
-mod vector_tile_test;
+pub(crate) mod vector_tile_test;

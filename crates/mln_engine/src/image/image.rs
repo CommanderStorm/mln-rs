@@ -68,18 +68,8 @@ pub fn decode_image(data: &[u8]) -> Result<PremultipliedImage, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use mln_style::size::Size;
 
-    #[test]
-    fn unsupported() {
-        assert_eq!(decode_image(b"").unwrap_err(), Error::unsupported("unsupported image type"));
-        assert_eq!(decode_image(b"GIF89a").unwrap_err(), Error::unsupported("unsupported image type"));
-    }
-}
-
-#[cfg(test)]
-mod fixture_tests {
-    // Ports the fixture cases of test/util/image.test.cpp.
     use super::*;
 
     fn read_file(path: &str) -> Vec<u8> {
@@ -87,87 +77,46 @@ mod fixture_tests {
         std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }
 
-    // TEST(Image, PNGReadNoProfile)
-    // gtest: Image.PNGReadNoProfile
     #[test]
-    fn png_read_no_profile() {
-        let image = decode_image(&read_file("test/fixtures/image/no_profile.png")).unwrap();
-        assert_eq!(&image.data[..4], &[128, 0, 0, 255]);
+    fn pngs_decode_premultiplied_whatever_their_color_profile() {
+        // (fixture, first pixel)
+        let cases = [
+            ("no_profile.png", [128, 0, 0, 255]),
+            ("no_profile_alpha.png", [64, 0, 0, 128]),
+            ("profile.png", [128, 0, 0, 255]),
+            ("profile_alpha.png", [64, 0, 0, 128]),
+        ];
+        for (fixture, pixel) in cases {
+            let image = decode_image(&read_file(&format!("test/fixtures/image/{fixture}"))).unwrap();
+            assert_eq!(image.data[..4], pixel, "{fixture}");
+        }
     }
 
-    // TEST(Image, PNGReadNoProfileAlpha)
-    // gtest: Image.PNGReadNoProfileAlpha
     #[test]
-    fn png_read_no_profile_alpha() {
-        let image = decode_image(&read_file("test/fixtures/image/no_profile_alpha.png")).unwrap();
-        assert_eq!(&image.data[..4], &[64, 0, 0, 128]);
+    fn png_jpeg_and_webp_tiles_decode_at_their_size() {
+        for (fixture, size) in [
+            ("test/fixtures/image/tile.png", 256),
+            ("test/fixtures/image/tile.jpeg", 256),
+            ("test/fixtures/image/tile.webp", 256),
+            // Lossless (VP8L) and opaque.
+            ("metrics/integration/tiles/1-0-0.ocean.webp", 512),
+        ] {
+            let image = decode_image(&read_file(fixture)).unwrap();
+            assert_eq!(image.size, Size::new(size, size), "{fixture}");
+            if fixture.ends_with("ocean.webp") {
+                assert!(image.data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            }
+        }
     }
 
-    // TEST(Image, PNGReadProfile)
-    // gtest: Image.PNGReadProfile
     #[test]
-    fn png_read_profile() {
-        let image = decode_image(&read_file("test/fixtures/image/profile.png")).unwrap();
-        assert_eq!(&image.data[..4], &[128, 0, 0, 255]);
-    }
+    fn unsupported_and_corrupt_images_fail_to_decode() {
+        assert_eq!(decode_image(b"").unwrap_err(), Error::unsupported("unsupported image type"));
+        assert_eq!(decode_image(b"GIF89a").unwrap_err(), Error::unsupported("unsupported image type"));
 
-    // TEST(Image, PNGReadProfileAlpha)
-    // gtest: Image.PNGReadProfileAlpha
-    #[test]
-    fn png_read_profile_alpha() {
-        let image = decode_image(&read_file("test/fixtures/image/profile_alpha.png")).unwrap();
-        assert_eq!(&image.data[..4], &[64, 0, 0, 128]);
-    }
-
-    // TEST(Image, PNGTile)
-    // gtest: Image.PNGTile
-    #[test]
-    fn png_tile() {
-        let image = decode_image(&read_file("test/fixtures/image/tile.png")).unwrap();
-        assert_eq!(image.size.width, 256);
-        assert_eq!(image.size.height, 256);
-    }
-
-    // TEST(Image, JPEGTile)
-    // gtest: Image.JPEGTile
-    #[test]
-    fn jpeg_tile() {
-        let image = decode_image(&read_file("test/fixtures/image/tile.jpeg")).unwrap();
-        assert_eq!(image.size.width, 256);
-        assert_eq!(image.size.height, 256);
-    }
-
-    // TEST(Image, WebPTile)
-    // gtest: Image.WebPTile
-    #[test]
-    fn webp_tile() {
-        let image = decode_image(&read_file("test/fixtures/image/tile.webp")).unwrap();
-        assert_eq!(image.size.width, 256);
-        assert_eq!(image.size.height, 256);
-    }
-
-    // The lossless DEM tiles of the render tests
-    // (`tiles/{z}-{x}-{y}.ocean.webp`, VP8L) decode to their full size,
-    // opaque.
-    #[test]
-    fn webp_lossless_dem_tile() {
-        let db = metrics_file("integration/tiles/1-0-0.ocean.webp");
-        let image = decode_image(&db).unwrap();
-        assert_eq!(image.size.width, 512);
-        assert_eq!(image.size.height, 512);
-        assert!(image.data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-    }
-
-    fn metrics_file(path: &str) -> Vec<u8> {
-        read_file(&format!("metrics/{path}"))
-    }
-
-    // Corrupt WebP data fails to decode.
-    #[test]
-    fn webp_corrupt_fails() {
-        let mut data = b"RIFF\x10\x00\x00\x00WEBPVP8L".to_vec();
-        data.extend_from_slice(&[0u8; 8]);
-        let error = decode_image(&data).unwrap_err();
+        let mut webp = b"RIFF\x10\x00\x00\x00WEBPVP8L".to_vec();
+        webp.extend_from_slice(&[0u8; 8]);
+        let error = decode_image(&webp).unwrap_err();
         assert_eq!(error.kind, mln_style::error::ErrorKind::InvalidArgument);
         assert!(error.message.starts_with("invalid WebP: "), "{error}");
     }

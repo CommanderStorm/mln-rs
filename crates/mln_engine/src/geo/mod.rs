@@ -97,13 +97,6 @@ impl std::ops::Add for EdgeInsets {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg(test)]
-pub(crate) struct LatLngAltitude {
-    pub(crate) location: LatLng,
-    pub(crate) altitude: f64,
-}
-
 /// The latitudes of the north and the south edges of `id`, in degrees, by
 /// which the hillshade shader undoes Mercator's stretch of slopes: `[0, 0]`,
 /// no correction, in a registered projection's `world`, which doesn't wrap

@@ -10,8 +10,8 @@ use std::time::Duration;
 use mln_style::time::Instant;
 use parking_lot::Mutex;
 
-use super::TestLoop;
-use crate::storage::file_source::FileSource;
+use crate::exec::queue::Queue;
+use crate::storage::file_source::{FileSource, FileSourceExt};
 use crate::storage::network_status::NetworkStatus;
 use crate::storage::online_file_source::OnlineFileSource;
 use crate::storage::request::Request;
@@ -126,6 +126,9 @@ pub(crate) struct Network {
     pub(crate) server: Arc<Server>,
     pub(crate) clock: TestClock,
     driver: OnlineDriver,
+    /// Woken by the source and by answers, for [`run_until`](Self::run_until)
+    /// to park on.
+    turns: Queue<()>,
 }
 
 impl Network {
@@ -137,7 +140,7 @@ impl Network {
         let time: Clock = Arc::new(move || time.now());
         let status = Arc::new(NetworkStatus::new());
         let (source, driver) = online_file_source(&status, Arc::<Server>::clone(&server), time);
-        Network { source: Arc::new(source), status, server, clock, driver }
+        Network { source: Arc::new(source), status, server, clock, driver, turns: Queue::new() }
     }
 
     /// A network whose server holds every transfer for the test to answer.
@@ -157,25 +160,50 @@ impl Network {
         self.run();
     }
 
-    /// Requests `resource`, whose answers the returned list collects until
-    /// the returned request drops.
+    /// Requests `resource` from the network's source, whose answers the
+    /// returned list collects until the returned request drops.
     pub(crate) fn request(&self, resource: &Resource) -> (Request, Answers) {
+        self.request_from(&*self.source, resource)
+    }
+
+    /// Requests `resource` from `source`, which loads over this network, and
+    /// whose answers the returned list collects, from any thread, until the
+    /// returned request drops.
+    pub(crate) fn request_from(&self, source: &(impl FileSource + ?Sized), resource: &Resource) -> (Request, Answers) {
         let answers = Answers::default();
-        let collected = Arc::clone(&answers);
-        let (request, responder) = Request::new(move |response| collected.lock().push(response));
-        self.source.load(resource, responder);
+        let (collected, turns) = (Arc::clone(&answers), self.turns.clone());
+        let request = source.request(resource, move |response| {
+            collected.lock().push(response);
+            turns.wake();
+        });
         (request, answers)
     }
-}
 
-impl TestLoop {
-    /// [`run`](Self::run)s the loop, and `network` after each of its turns
-    /// and whenever the network's source has something to do.
-    pub(crate) fn run_with_network(&self, network: &mut Network) {
-        let queue = self.handle();
-        let waker = queue.clone();
-        network.driver.set_waker(Some(Arc::new(move || waker.wake())));
-        queue.run_with(&mut self.dispatcher(), |_| network.run());
-        network.driver.set_waker(None);
+    /// Runs the network on this thread until `answers` holds `count`.
+    pub(crate) fn run_until(&mut self, answers: &Answers, count: usize) {
+        let waker = self.turns.clone();
+        self.driver.set_waker(Some(Arc::new(move || waker.wake())));
+        loop {
+            self.driver.run();
+            if answers.lock().len() >= count {
+                break;
+            }
+            self.turns.park();
+        }
+        self.driver.set_waker(None);
+    }
+
+    /// The first `count` answers to `resource` from `source`, which loads
+    /// over this network.
+    pub(crate) fn answers(
+        &mut self,
+        source: &(impl FileSource + ?Sized),
+        resource: &Resource,
+        count: usize,
+    ) -> Vec<Response> {
+        let (request, answers) = self.request_from(source, resource);
+        self.run_until(&answers, count);
+        drop(request);
+        answers.lock().drain(..count).collect()
     }
 }

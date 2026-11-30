@@ -251,7 +251,7 @@ fn a_held_clock_brings_the_next_change_once_it_passes_it() {
     map.process_events();
     map.drain_events();
     // An hour ago: the system's clock is long past the change.
-    let held = Instant::now().checked_sub(Duration::from_secs(3600)).unwrap();
+    let held = crate::tests::start_time().checked_sub(Duration::from_secs(3600)).unwrap();
     let at = held + Duration::from_millis(300);
     map.frame_clock().hold(Some(held));
     let frame = |map: &Map| RendererEvent::RenderFrameFinished {

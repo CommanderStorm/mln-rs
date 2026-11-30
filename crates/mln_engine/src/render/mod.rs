@@ -21,3 +21,6 @@ pub(crate) mod terrain;
 pub(crate) mod tile;
 pub(crate) mod update_parameters;
 pub(crate) mod update_slot;
+
+#[cfg(test)]
+mod tests;

@@ -1268,30 +1268,5 @@ pub(crate) fn tile_count_geometry(geometry: &Geometry<f64>, z: u8) -> Result<u64
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Equally distant tiles keep the order they were found in.
-    #[test]
-    fn sort_by_distance_keeps_ties_in_order() {
-        // Found in order 0, 1, 2, …, with four exactly equal distances.
-        let distance = |i: u32| f64::from(3 - i % 4);
-        let mut tiles: Vec<u32> = (0..40).collect();
-        sort_by_distance(&mut tiles, |&i| distance(i));
-        let mut expected: Vec<u32> = (0..40).collect();
-        expected.sort_by_key(|&i| (3 - i % 4, i));
-        assert_eq!(expected, tiles);
-    }
-
-    /// `tile_count_geometry` streams the same cover as
-    /// `TileCover::new_from_geometry` (the line of `TileCover.GeomLineZ10`).
-    #[test]
-    fn tile_count_geometry_counts_the_cover() {
-        let line =
-            vec![(-121.493_682_861_328_12, 38.579_037_146_674_59), (-122.442_283_630_371_1, 37.773_157_169_570_695)];
-        let geom = Geometry::LineString(line.into());
-        assert_eq!(7, tile_count_geometry(&geom, 10).unwrap());
-        assert_eq!(7, tile_cover_geometry(&geom, 10).unwrap().len());
-        assert!(tile_count_geometry(&Geometry::Point(geo_types::Point::new(0.0, 97.0)), 2).is_err());
-    }
-}
+#[path = "tile_cover_test.rs"]
+mod tests;

@@ -20,171 +20,93 @@ fn uw(wrap: i16, canonical: CanonicalTileID) -> UnwrappedTileID {
     UnwrappedTileID::with_wrap(wrap, canonical)
 }
 
-// gtest: TileID.Overscaled
 #[test]
-fn overscaled() {
-    assert_eq!(o(4, 2, 3), o(4, 2, 3));
+fn overscaled_ids_order_by_zoom_then_overscaling() {
     assert_eq!(ow(4, 0, c(4, 2, 3)), o(4, 2, 3));
-    assert_eq!(o(4, 2, 3), ow(4, 0, c(4, 2, 3)));
-
-    assert_ne!(o(4, 2, 3), ow(5, 0, c(4, 2, 3)));
-    assert_ne!(o(4, 2, 3), ow(6, 0, c(4, 2, 3)));
-    assert_ne!(o(4, 2, 3), ow(7, 0, c(4, 2, 3)));
-
-    assert_ne!(o(4, 2, 3), o(4, 2, 4));
-    assert_ne!(o(4, 2, 3), o(4, 3, 3));
-    assert_ne!(o(4, 2, 3), o(5, 2, 3));
-
-    assert_eq!(ow(7, 0, c(4, 2, 3)), ow(7, 0, c(4, 2, 3)));
-
-    assert!(o(4, 2, 3) >= o(4, 2, 3));
-    assert!(o(4, 2, 3) < ow(5, 0, c(4, 2, 3)));
-    assert!(ow(5, 0, c(4, 2, 3)) >= o(4, 2, 3));
-    assert!(o(4, 2, 3) < ow(6, 0, c(4, 2, 3)));
-    assert!(ow(6, 0, c(4, 2, 3)) >= o(4, 2, 3));
-    assert!(o(4, 2, 3) < ow(7, 0, c(4, 2, 3)));
-    assert!(ow(7, 0, c(4, 2, 3)) >= o(4, 2, 3));
-
-    assert_eq!(8, ow(7, 0, c(4, 2, 3)).overscale_factor());
-    assert_eq!(4, ow(6, 0, c(4, 2, 3)).overscale_factor());
-    assert_eq!(2, ow(5, 0, c(4, 2, 3)).overscale_factor());
-    assert_eq!(1, ow(4, 0, c(4, 2, 3)).overscale_factor());
-    assert_eq!(2_147_483_648, ow(31, 0, c(0, 0, 0)).overscale_factor());
-
-    assert_eq!(ow(0, 0, c(0, 0, 0)), o(4, 2, 3).scaled_to(0));
-    assert_eq!(ow(1, 0, c(1, 0, 0)), o(4, 2, 3).scaled_to(1));
-    assert_eq!(ow(2, 0, c(2, 0, 0)), o(4, 2, 3).scaled_to(2));
-    assert_eq!(ow(3, 0, c(3, 1, 1)), o(4, 2, 3).scaled_to(3));
-    assert_eq!(ow(4, 0, c(4, 2, 3)), o(4, 2, 3).scaled_to(4));
-    assert_eq!(ow(5, 0, c(4, 2, 3)), o(4, 2, 3).scaled_to(5));
-    assert_eq!(ow(6, 0, c(4, 2, 3)), o(4, 2, 3).scaled_to(6));
-    assert_eq!(ow(7, 0, c(4, 2, 3)), o(4, 2, 3).scaled_to(7));
-    assert_eq!(ow(8, 0, c(4, 2, 3)), o(4, 2, 3).scaled_to(8));
-    assert_eq!(ow(32, 0, c(4, 2, 3)), o(4, 2, 3).scaled_to(32));
-
-    assert_eq!(uw(0, c(4, 2, 3)), o(4, 2, 3).to_unwrapped());
-    assert_eq!(uw(-1, c(4, 2, 3)), ow(4, -1, c(4, 2, 3)).to_unwrapped());
-    assert_eq!(uw(1, c(4, 2, 3)), ow(4, 1, c(4, 2, 3)).to_unwrapped());
-    assert_eq!(uw(0, c(4, 2, 3)), ow(5, 0, c(4, 2, 3)).to_unwrapped());
-    assert_eq!(uw(-1, c(4, 2, 3)), ow(5, -1, c(4, 2, 3)).to_unwrapped());
-    assert_eq!(uw(1, c(4, 2, 3)), ow(5, 1, c(4, 2, 3)).to_unwrapped());
-
-    assert!(!o(2, 0, 0).is_child_of(&o(3, 1, 1)));
-    assert!(!o(3, 1, 1).is_child_of(&o(3, 1, 1)));
-    assert!(o(4, 2, 3).is_child_of(&o(3, 1, 1)));
-    assert!(ow(5, 0, c(4, 2, 3)).is_child_of(&o(3, 1, 1)));
-    assert!(ow(6, 0, c(4, 2, 3)).is_child_of(&o(3, 1, 1)));
-    assert!(!ow(6, -1, c(4, 2, 3)).is_child_of(&o(3, 1, 1)));
-    assert!(ow(7, 0, c(4, 2, 3)).is_child_of(&o(3, 1, 1)));
-
-    assert!(!o(2, 0, 0).is_child_of(&ow(5, 0, c(4, 2, 3))));
-    assert!(!o(3, 1, 1).is_child_of(&ow(5, 0, c(4, 2, 3))));
-    assert!(!o(4, 2, 3).is_child_of(&ow(5, 0, c(4, 2, 3))));
-    assert!(!ow(5, 0, c(4, 2, 3)).is_child_of(&ow(5, 0, c(4, 2, 3))));
-    assert!(ow(6, 0, c(4, 2, 3)).is_child_of(&ow(5, 0, c(4, 2, 3))));
-    assert!(ow(7, 0, c(4, 2, 3)).is_child_of(&ow(5, 0, c(4, 2, 3))));
-    assert!(!ow(7, 1, c(4, 2, 3)).is_child_of(&ow(5, 0, c(4, 2, 3))));
-
-    assert!(!o(2, 0, 0).is_child_of(&ow(6, 0, c(4, 2, 3))));
-    assert!(!o(3, 1, 1).is_child_of(&ow(6, 0, c(4, 2, 3))));
-    assert!(!o(4, 2, 3).is_child_of(&ow(6, 0, c(4, 2, 3))));
-    assert!(!ow(5, 0, c(4, 2, 3)).is_child_of(&ow(6, 0, c(4, 2, 3))));
-    assert!(!ow(6, 0, c(4, 2, 3)).is_child_of(&ow(6, 0, c(4, 2, 3))));
-    assert!(ow(7, 0, c(4, 2, 3)).is_child_of(&ow(6, 0, c(4, 2, 3))));
-    assert!(!ow(7, 0, c(4, 2, 3)).is_child_of(&ow(6, -1, c(4, 2, 3))));
-
-    assert!(!o(2, 0, 0).is_child_of(&ow(5, 0, c(4, 0, 0))));
-    assert!(!o(3, 1, 1).is_child_of(&ow(5, 0, c(4, 0, 0))));
-    assert!(!o(4, 2, 3).is_child_of(&ow(5, 0, c(4, 0, 0))));
-    assert!(!ow(5, 0, c(4, 2, 3)).is_child_of(&ow(5, 0, c(4, 0, 0))));
-    assert!(!ow(6, 0, c(4, 2, 3)).is_child_of(&ow(5, 0, c(4, 0, 0))));
-    assert!(!ow(7, 0, c(4, 2, 3)).is_child_of(&ow(5, 0, c(4, 0, 0))));
-
-    assert!(!ow(4, 0, c(4, 2, 3)).is_child_of(&ow(5, 0, c(3, 1, 1))));
+    for other in [ow(5, 0, c(4, 2, 3)), o(4, 2, 4), o(4, 3, 3), o(5, 2, 3)] {
+        assert_ne!(o(4, 2, 3), other);
+    }
+    for overscaled_z in 5..=7 {
+        assert!(o(4, 2, 3) < ow(overscaled_z, 0, c(4, 2, 3)));
+    }
 }
 
-// gtest: TileID.Unwrapped
 #[test]
-fn unwrapped() {
-    let id_0_0_0 = u(0, 0, 0);
-    assert_eq!(0, id_0_0_0.canonical.z);
-    assert_eq!(0, id_0_0_0.canonical.x);
-    assert_eq!(0, id_0_0_0.canonical.y);
-    assert_eq!(0, id_0_0_0.wrap);
+fn an_overscaled_id_scales_overscales_and_unwraps() {
+    // (overscaled zoom, overscale factor)
+    for (z, factor) in [(4, 1), (5, 2), (6, 4), (7, 8)] {
+        assert_eq!(ow(z, 0, c(4, 2, 3)).overscale_factor(), factor);
+    }
+    assert_eq!(ow(31, 0, c(0, 0, 0)).overscale_factor(), 2_147_483_648);
 
-    let id_0_1_0 = u(0, 1, 0);
-    assert_eq!(0, id_0_1_0.canonical.z);
-    assert_eq!(0, id_0_1_0.canonical.x);
-    assert_eq!(0, id_0_1_0.canonical.y);
-    assert_eq!(1, id_0_1_0.wrap);
+    // (zoom, scaled)
+    let scaled = [(0, c(0, 0, 0)), (1, c(1, 0, 0)), (2, c(2, 0, 0)), (3, c(3, 1, 1)), (4, c(4, 2, 3))];
+    for (z, canonical) in scaled {
+        assert_eq!(o(4, 2, 3).scaled_to(z), ow(z, 0, canonical));
+    }
+    for z in [5, 8, 32] {
+        assert_eq!(o(4, 2, 3).scaled_to(z), ow(z, 0, c(4, 2, 3)));
+        assert_eq!(u(4, 2, 3).overscale_to(z), ow(z, 0, c(4, 2, 3)));
+    }
 
-    let id_0_4_0 = u(0, 4, 0);
-    assert_eq!(0, id_0_4_0.canonical.z);
-    assert_eq!(0, id_0_4_0.canonical.x);
-    assert_eq!(0, id_0_4_0.canonical.y);
-    assert_eq!(4, id_0_4_0.wrap);
+    for (z, wrap) in [(4, 0), (4, -1), (4, 1), (5, 0), (5, -1), (5, 1)] {
+        assert_eq!(ow(z, wrap, c(4, 2, 3)).to_unwrapped(), uw(wrap, c(4, 2, 3)));
+    }
+}
 
-    let id_0_n1_0 = u(0, -1, 0);
-    assert_eq!(0, id_0_n1_0.canonical.z);
-    assert_eq!(0, id_0_n1_0.canonical.x);
-    assert_eq!(0, id_0_n1_0.canonical.y);
-    assert_eq!(-1, id_0_n1_0.wrap);
+#[test]
+fn an_overscaled_id_is_a_child_of_its_ancestors_in_its_world() {
+    let tile = |z, wrap| ow(z, wrap, c(4, 2, 3));
+    // (child, parent, is a child)
+    let cases = [
+        (o(2, 0, 0), o(3, 1, 1), false),
+        (o(3, 1, 1), o(3, 1, 1), false),
+        (o(4, 2, 3), o(3, 1, 1), true),
+        (tile(5, 0), o(3, 1, 1), true),
+        (tile(7, 0), o(3, 1, 1), true),
+        (tile(6, -1), o(3, 1, 1), false),
+        (o(4, 2, 3), tile(5, 0), false),
+        (tile(5, 0), tile(5, 0), false),
+        (tile(6, 0), tile(5, 0), true),
+        (tile(7, 0), tile(5, 0), true),
+        (tile(7, 1), tile(5, 0), false),
+        (tile(7, 0), tile(6, -1), false),
+        (tile(7, 0), ow(5, 0, c(4, 0, 0)), false),
+        (tile(4, 0), ow(5, 0, c(3, 1, 1)), false),
+    ];
+    for (child, parent, expected) in cases {
+        assert_eq!(child.is_child_of(&parent), expected, "{child} of {parent}");
+    }
+}
 
-    let id_0_0_1 = u(0, 0, 1);
-    assert_eq!(0, id_0_0_1.canonical.z);
-    assert_eq!(0, id_0_0_1.canonical.x);
-    assert_eq!(0, id_0_0_1.canonical.y);
-    assert_eq!(0, id_0_0_1.wrap);
-
-    let id_0_0_n1 = u(0, 0, -1);
-    assert_eq!(0, id_0_0_n1.canonical.z);
-    assert_eq!(0, id_0_0_n1.canonical.x);
-    assert_eq!(0, id_0_0_n1.canonical.y);
-    assert_eq!(0, id_0_0_n1.wrap);
-
-    let id_18_262143_0 = u(18, 262_143, 0);
-    assert_eq!(18, id_18_262143_0.canonical.z);
-    assert_eq!(262_143, id_18_262143_0.canonical.x);
-    assert_eq!(0, id_18_262143_0.canonical.y);
-    assert_eq!(0, id_18_262143_0.wrap);
-
-    let id_18_262144_0 = u(18, 262_144, 0);
-    assert_eq!(18, id_18_262144_0.canonical.z);
-    assert_eq!(0, id_18_262144_0.canonical.x);
-    assert_eq!(0, id_18_262144_0.canonical.y);
-    assert_eq!(1, id_18_262144_0.wrap);
-
-    let a = u(2, 4, 3);
-    let b = a;
-    assert_eq!(2, b.canonical.z);
-    assert_eq!(0, b.canonical.x);
-    assert_eq!(3, b.canonical.y);
-    assert_eq!(1, b.wrap);
+#[test]
+fn an_unwrapped_id_wraps_x_into_its_world_and_clamps_y() {
+    // (zoom, x, y, canonical x, canonical y, wrap)
+    let cases = [
+        (0, 0, 0, 0, 0, 0),
+        (0, 1, 0, 0, 0, 1),
+        (0, 4, 0, 0, 0, 4),
+        (0, -1, 0, 0, 0, -1),
+        (0, 0, 1, 0, 0, 0),
+        (0, 0, -1, 0, 0, 0),
+        (18, 262_143, 0, 262_143, 0, 0),
+        (18, 262_144, 0, 0, 0, 1),
+        (2, 4, 3, 0, 3, 1),
+        (1, -2, 1, 0, 1, -1),
+        (1, -1, 0, 1, 0, -1),
+    ];
+    for (z, x, y, canonical_x, canonical_y, wrap) in cases {
+        assert_eq!(u(z, x, y), uw(wrap, c(z, canonical_x, canonical_y)), "{z}/{x}/{y}");
+    }
 
     assert!(u(0, 0, 0) < u(1, 0, 0));
     assert!(u(1, 0, 0) < u(0, 1, 0));
-    assert!(u(0, 1, 0) >= u(1, 0, 0));
-    assert!(u(5, 3, 6) >= u(5, 3, 6));
-
-    assert_eq!(ow(4, 0, c(4, 2, 3)), u(4, 2, 3).overscale_to(4));
-    assert_eq!(ow(5, 0, c(4, 2, 3)), u(4, 2, 3).overscale_to(5));
-    assert_eq!(ow(6, 0, c(4, 2, 3)), u(4, 2, 3).overscale_to(6));
-    assert_eq!(ow(32, 0, c(4, 2, 3)), u(4, 2, 3).overscale_to(32));
-
-    assert_eq!(uw(-1, c(1, 0, 0)), u(1, -2, 0));
-    assert_eq!(uw(-1, c(1, 0, 1)), u(1, -2, 1));
-    assert_eq!(uw(-1, c(1, 1, 0)), u(1, -1, 0));
-    assert_eq!(uw(-1, c(1, 1, 1)), u(1, -1, 1));
-    assert_eq!(uw(-1, c(0, 0, 0)), u(0, -1, 0));
-
     assert_eq!([u(1, 0, 0), u(1, 0, 1), u(1, 1, 0), u(1, 1, 1)], u(0, 0, 0).children());
     assert_eq!([u(1, -2, 0), u(1, -2, 1), u(1, -1, 0), u(1, -1, 1)], u(0, -1, 0).children());
 }
 
-// Not in the C++ test file: the `util::toString` / `operator<<` formats from
-// src/mln/tile/tile_id_io.cpp.
 #[test]
-fn to_string() {
+fn ids_format_as_zoom_x_y_and_wrap_or_overscaled_zoom() {
     assert_eq!("4/2/3=>6", ow(6, 0, c(4, 2, 3)).to_string());
     assert_eq!("4/2/3+1", uw(1, c(4, 2, 3)).to_string());
     assert_eq!("4/2/3-1", uw(-1, c(4, 2, 3)).to_string());

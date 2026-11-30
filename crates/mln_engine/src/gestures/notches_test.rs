@@ -1,6 +1,3 @@
-// Ported from MapLibre Compose's `BearingHapticDetectorTest`, with the same
-// rules for zoom and pitch.
-
 use super::*;
 
 /// A watch over the options' notches, fed camera values one axis at a time.

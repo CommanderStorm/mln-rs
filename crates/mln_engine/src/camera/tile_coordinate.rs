@@ -56,3 +56,7 @@ impl TileCoordinate {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "tile_coordinate_test.rs"]
+mod tests;

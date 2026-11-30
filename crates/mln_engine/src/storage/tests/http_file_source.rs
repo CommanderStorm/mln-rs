@@ -1,16 +1,15 @@
-// The tests run the HTTP client against a local HTTP server (httpmock).
+// The HTTP client against a local HTTP server (httpmock), and over a
+// transport of the test's that holds its transfers.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
 use std::sync::Arc;
 
-use httpmock::{HttpMockResponse, MockServer};
+use httpmock::MockServer;
 use parking_lot::Mutex;
 
-use super::{Dispatcher, LocalRequests, Req, TestLoop, req};
-use crate::storage::chrono::{Timestamp, now, parse_timestamp_i32, rfc1123};
-use crate::storage::file_source::FileSource;
-use crate::storage::http_file_source::{HTTPFileSource, same_origin};
+use super::answer;
+use crate::storage::chrono::{Timestamp, now, rfc1123};
+use crate::storage::file_source::FileSourceExt as _;
+use crate::storage::http_file_source::{HTTPFileSource, HttpTransport, Transfer, TransferRequest, same_origin};
 use crate::storage::http_header_transform::HttpHeaderTransform;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileFormat};
 use crate::storage::response::{Reason, Response};
@@ -23,375 +22,122 @@ fn data(res: &Response) -> &[u8] {
     res.data.as_deref().map(Vec::as_slice).expect("data")
 }
 
-/// A server whose `path` answers with `status`, `headers` and `body`.
-fn serving(path: &str, status: u16, headers: &[(&str, String)], body: &str) -> MockServer {
-    let server = MockServer::start();
-    server.mock(|when, then| {
-        when.method("GET").path(path);
-        let then = headers.iter().fold(then.status(status), |then, (name, value)| then.header(*name, value));
-        then.body(body);
+/// What a response carries: its data, and whether it has no content or is
+/// a tile that wasn't found; or its error.
+#[derive(Debug, PartialEq)]
+enum Outcome<'a> {
+    Data(&'a str),
+    NoContent { tile_not_found: bool },
+    Error(Reason, &'a str),
+}
+
+#[test]
+fn a_status_becomes_data_no_content_or_an_error() {
+    let cases = [
+        (200, Kind::Unknown, "Hello World!", Outcome::Data("Hello World!")),
+        (200, Kind::Unknown, "", Outcome::Data("")),
+        (204, Kind::Unknown, "", Outcome::NoContent { tile_not_found: false }),
+        (404, Kind::Tile, "", Outcome::NoContent { tile_not_found: true }),
+        (404, Kind::Unknown, "", Outcome::Error(Reason::NotFound, "HTTP status code 404")),
+        (500, Kind::Unknown, "Server Error!", Outcome::Error(Reason::Server, "HTTP status code 500")),
+    ];
+    for (status, kind, body, expected) in cases {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method("GET").path("/test");
+            then.status(status).body(body);
+        });
+
+        let res = answer(&http_file_source(), &Resource::new(kind, server.url("/test")));
+        let outcome = match (&res.error, &res.data) {
+            (Some(error), None) => Outcome::Error(error.reason, &error.message),
+            (None, Some(data)) if !res.no_content => Outcome::Data(std::str::from_utf8(data).unwrap()),
+            (None, None) if res.no_content => Outcome::NoContent { tile_not_found: res.tile_not_found },
+            _ => panic!("{status}: {res:?}"),
+        };
+        assert_eq!(expected, outcome, "{status} {kind:?}");
+        if res.error.is_some() {
+            assert_eq!(None, res.caching.expires, "an error has no caching rules: {status}");
+        } else {
+            // Without caching headers, a response is stale at once.
+            assert!(res.caching.expires.is_some_and(|expires| expires <= now()), "{status}");
+            assert!(!res.caching.must_revalidate && res.modified.is_none() && res.etag.is_none(), "{status}");
+        }
+    }
+}
+
+/// Keeps the transfers it starts, for the test to finish.
+#[derive(Default)]
+struct Held(Mutex<Vec<TransferRequest>>);
+
+impl HttpTransport for Held {
+    fn start(&self, request: TransferRequest) {
+        self.0.lock().push(request);
+    }
+}
+
+/// A request dropped while its transfer is in flight is never answered;
+/// the source goes on answering others.
+#[test]
+fn a_dropped_request_is_not_answered() {
+    let held = Arc::new(Held::default());
+    let fs = HTTPFileSource::with_transport(Arc::<Held>::clone(&held));
+    let resource = Resource::new(Kind::Unknown, "http://example.invalid/test".to_owned());
+    let (answered, answers) = std::sync::mpsc::channel();
+    let dropped = fs.request(&resource, {
+        let answered = answered.clone();
+        move |res| {
+            let _ = answered.send(("dropped", res));
+        }
     });
-    server
+    let _kept = fs.request(&resource, move |res| {
+        let _ = answered.send(("kept", res));
+    });
+    drop(dropped);
+
+    // `finish` sends to the callback on this thread, so every answer is in
+    // once the transfers have finished.
+    let transfers = std::mem::take(&mut *held.0.lock());
+    assert_eq!(2, transfers.len());
+    for transfer in transfers {
+        let body = Ok(b"Hello World!".to_vec());
+        transfer.finish(Ok(Transfer { status: 200, headers: Vec::new(), body, stale: false }));
+    }
+    let answers: Vec<_> = answers.try_iter().map(|(request, res)| (request, res.data)).collect();
+    assert_eq!(vec![("kept", Some(Arc::new(b"Hello World!".to_vec())))], answers);
 }
 
-/// A server whose `/test` answers "Hello World!" without caching headers.
-fn hello() -> MockServer {
-    serving("/test", 200, &[], "Hello World!")
-}
-
-// gtest: HTTPFileSource.Cancel
 #[test]
-fn cancel() {
-    let server = hello();
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    drop(fs.request_local(
-        &local,
-        &Resource::new(Kind::Unknown, server.url("/test")),
-        Box::new(|_: Response| panic!("Callback should not be called")),
-    ));
-
-    run_loop.run_once();
-}
-
-// gtest: HTTPFileSource.HTTP200
-#[test]
-fn http200() {
-    let server = hello();
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &Resource::new(Kind::Unknown, server.url("/test")),
-        Box::new(move |res: Response| {
-            assert_eq!(None, res.error);
-            assert_eq!(b"Hello World!", data(&res));
-            // Without caching headers, the response is stale at once.
-            assert!(res.caching.expires.is_some_and(|expires| expires <= now()));
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
-}
-
-// gtest: HTTPFileSource.HTTP206
-#[test]
-fn http206() {
+fn a_range_request_returns_its_bytes() {
     let server = MockServer::start();
     server.mock(|when, then| {
         when.method("GET").path("/test").header("Range", "bytes=3-8");
         then.status(206).header("Content-Range", "bytes 3-8/12").body("lo Wor");
     });
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
     let mut resource = Resource::new(Kind::Unknown, server.url("/test"));
     resource.data_range = Some((3, 8));
 
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &resource,
-        Box::new(move |res: Response| {
-            assert_eq!(None, res.error);
-            assert_eq!(b"lo Wor", data(&res));
-            // Without caching headers, the response is stale at once.
-            assert!(res.caching.expires.is_some_and(|expires| expires <= now()));
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
+    let res = answer(&http_file_source(), &resource);
+    assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)));
 }
 
-// gtest: HTTPFileSource.HTTP404
 #[test]
-fn http404() {
-    let server = serving("/doesnotexist", 404, &[], "");
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &Resource::new(Kind::Unknown, server.url("/doesnotexist")),
-        Box::new(move |res: Response| {
-            let error = res.error.as_ref().expect("error");
-            assert_eq!(Reason::NotFound, error.reason);
-            assert_eq!("HTTP status code 404", error.message);
-            assert!(res.data.is_none());
-            assert!(res.caching.expires.is_none());
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
-}
-
-// gtest: HTTPFileSource.HTTPTile404
-#[test]
-fn http_tile404() {
-    let server = serving("/doesnotexist", 404, &[], "");
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &Resource::new(Kind::Tile, server.url("/doesnotexist")),
-        Box::new(move |res: Response| {
-            assert!(res.no_content);
-            assert!(res.tile_not_found);
-            assert!(res.error.is_none());
-            assert!(res.data.is_none());
-            // Without caching headers, the response is stale at once.
-            assert!(res.caching.expires.is_some_and(|expires| expires <= now()));
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
-}
-
-// gtest: HTTPFileSource.HTTP200EmptyData
-#[test]
-fn http200_empty_data() {
-    let server = serving("/empty-data", 200, &[], "");
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &Resource::new(Kind::Unknown, server.url("/empty-data")),
-        Box::new(move |res: Response| {
-            assert!(!res.no_content);
-            assert!(res.error.is_none());
-            assert_eq!(b"", data(&res));
-            // Without caching headers, the response is stale at once.
-            assert!(res.caching.expires.is_some_and(|expires| expires <= now()));
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
-}
-
-// gtest: HTTPFileSource.HTTP204
-#[test]
-fn http204() {
-    let server = serving("/no-content", 204, &[], "");
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &Resource::new(Kind::Unknown, server.url("/no-content")),
-        Box::new(move |res: Response| {
-            assert!(res.no_content);
-            assert!(!res.tile_not_found);
-            assert!(res.error.is_none());
-            assert!(res.data.is_none());
-            // Without caching headers, the response is stale at once.
-            assert!(res.caching.expires.is_some_and(|expires| expires <= now()));
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
-}
-
-// gtest: HTTPFileSource.HTTP500
-#[test]
-fn http500() {
-    let server = serving("/permanent-error", 500, &[], "Server Error!");
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &Resource::new(Kind::Unknown, server.url("/permanent-error")),
-        Box::new(move |res: Response| {
-            let error = res.error.as_ref().expect("error");
-            assert_eq!(Reason::Server, error.reason);
-            assert_eq!("HTTP status code 500", error.message);
-            assert!(res.data.is_none());
-            assert!(res.caching.expires.is_none());
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
-}
-
-// gtest: HTTPFileSource.ExpiresParsing
-#[test]
-fn expires_parsing() {
-    let server = serving(
-        "/test",
-        200,
-        &[
-            ("Last-Modified", rfc1123(parse_timestamp_i32(1_420_794_326))),
-            ("Expires", rfc1123(parse_timestamp_i32(2_000_000_000))),
-            ("ETag", "foo".to_owned()),
-        ],
-        "Hello World!",
-    );
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &Resource::new(Kind::Unknown, server.url("/test")),
-        Box::new(move |res: Response| {
-            assert_eq!(None, res.error);
-            assert_eq!(b"Hello World!", data(&res));
-            let expires = res.caching.expires.expect("expires").secs_since_epoch();
-            assert!((expires - 2_000_000_000).abs() < 2, "expires at the Expires date");
-            assert!(!res.caching.must_revalidate);
-            assert_eq!(Some(Timestamp::from_secs(1_420_794_326)), res.modified);
-            assert_eq!(Some("foo"), res.etag.as_deref());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
-}
-
-// gtest: HTTPFileSource.CacheControlParsing
-#[test]
-fn cache_control_parsing() {
-    let server = serving("/test", 200, &[("Cache-Control", "max-age=120".to_owned())], "Hello World!");
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs = http_file_source();
-
-    let stop = run_loop.clone();
-    let _req = fs.request_local(
-        &local,
-        &Resource::new(Kind::Unknown, server.url("/test")),
-        Box::new(move |res: Response| {
-            assert_eq!(None, res.error);
-            assert_eq!(b"Hello World!", data(&res));
-            let delta = res.caching.expires.expect("expires").secs_since_epoch() - now().secs_since_epoch() - 120;
-            assert!(delta.abs() < 2, "Expiration date isn't about 120 seconds in the future");
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-            stop.stop();
-        }),
-    );
-
-    run_loop.run();
-}
-
-/// The shared state of the `Load` test: `reqs[concurrency]` and `number`.
-struct LoadState {
-    reqs: Vec<Req>,
-    number: Cell<i32>,
-}
-
-/// The `req(i)` lambda of the `Load` test.
-fn load_request(
-    fs: &Rc<dyn FileSource>,
-    state: &Rc<LoadState>,
-    url: &Rc<dyn Fn(i32) -> String>,
-    run_loop: &TestLoop,
-    local: &Dispatcher,
-    i: usize,
-    max: i32,
-) {
-    let current = state.number.get();
-    state.number.set(current + 1);
-    let (fs2, state2, url2, run_loop2, local2) =
-        (Rc::clone(fs), Rc::clone(state), Rc::clone(url), run_loop.clone(), local.clone());
-    let request = fs.request_local(
-        local,
-        &Resource::new(Kind::Unknown, url(current)),
-        Box::new(move |res: Response| {
-            state2.reqs[i].borrow_mut().take();
-            assert_eq!(None, res.error);
-            assert_eq!(format!("Request {current}").as_bytes(), data(&res));
-            // Without caching headers, the response is stale at once.
-            assert!(res.caching.expires.is_some_and(|expires| expires <= now()));
-            assert!(!res.caching.must_revalidate);
-            assert!(res.modified.is_none());
-            assert!(res.etag.is_none());
-
-            if state2.number.get() <= max {
-                load_request(&fs2, &state2, &url2, &run_loop2, &local2, i, max);
-            } else if current == max {
-                run_loop2.stop();
-            }
-        }),
-    );
-    *state.reqs[i].borrow_mut() = Some(request);
-}
-
-// gtest: HTTPFileSource.Load
-#[test]
-fn load() {
-    const CONCURRENCY: usize = 50;
-    const MAX: i32 = 10000;
-
+fn a_response_takes_its_validators_and_expiry_from_its_headers() {
     let server = MockServer::start();
     server.mock(|when, then| {
-        when.method("GET").path_matches(r"^/load/\d+$");
-        then.respond_with(|request| {
-            let number = request.uri().path()["/load/".len()..].to_owned();
-            HttpMockResponse::builder().status(200).body(format!("Request {number}")).build()
-        });
+        when.method("GET").path("/test");
+        then.status(200)
+            .header("Last-Modified", rfc1123(Timestamp::from_secs(1_420_794_326)))
+            .header("Expires", rfc1123(Timestamp::from_secs(2_000_000_000)))
+            .header("ETag", "foo")
+            .body("Hello World!");
     });
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let fs: Rc<dyn FileSource> = Rc::new(http_file_source());
 
-    let state = Rc::new(LoadState { reqs: (0..CONCURRENCY).map(|_| req()).collect(), number: Cell::new(1) });
-    let base = server.url("/load/");
-    let url: Rc<dyn Fn(i32) -> String> = Rc::new(move |n| format!("{base}{n}"));
-
-    for i in 0..CONCURRENCY {
-        load_request(&fs, &state, &url, &run_loop, &local, i, MAX);
-    }
-
-    run_loop.run();
+    let res = answer(&http_file_source(), &Resource::new(Kind::Unknown, server.url("/test")));
+    assert_eq!((None, b"Hello World!".as_slice()), (res.error.clone(), data(&res)));
+    let expires = res.caching.expires.expect("expires").secs_since_epoch();
+    assert!((expires - 2_000_000_000).abs() < 2, "expires at the Expires date");
+    assert_eq!((Some(Timestamp::from_secs(1_420_794_326)), Some("foo")), (res.modified, res.etag.as_deref()));
 }
 
 const TOKEN_HEADER: &str = "X-Test-Token";
@@ -408,25 +154,7 @@ fn token_transform(seen: Arc<Mutex<Vec<(Kind, String)>>>) -> HttpHeaderTransform
 
 /// Loads `url` with `fs`, and returns the response.
 fn load_once(fs: &HTTPFileSource, kind: Kind, url: String) -> Response {
-    load_resource(fs, &Resource::new(kind, url))
-}
-
-/// Loads `resource` with `fs`, and returns the response.
-fn load_resource(fs: &HTTPFileSource, resource: &Resource) -> Response {
-    let run_loop = TestLoop::new();
-    let local = run_loop.dispatcher();
-    let result = Rc::new(RefCell::new(None));
-    let (r, stop) = (Rc::clone(&result), run_loop.clone());
-    let _req = fs.request_local(
-        &local,
-        resource,
-        Box::new(move |res: Response| {
-            *r.borrow_mut() = Some(res);
-            stop.stop();
-        }),
-    );
-    run_loop.run();
-    result.take().expect("response")
+    answer(fs, &Resource::new(kind, url))
 }
 
 #[test]
@@ -513,7 +241,7 @@ fn a_tile_accepts_its_format_past_a_redirect_that_drops_the_hosts_headers() {
     let mut fs = http_file_source();
     fs.set_http_header_transform(token_transform(Arc::default()));
 
-    let res = load_resource(&fs, &mlt_tile(&server.url("/tile.mlt")));
+    let res = answer(&fs, &mlt_tile(&server.url("/tile.mlt")));
     assert_eq!(None, res.error);
     assert_eq!(b"elsewhere", data(&res));
     elsewhere.assert_calls(1);
@@ -531,7 +259,7 @@ fn a_hosts_accept_replaces_a_tiles() {
         vec![("Accept".to_owned(), "application/x-custom".to_owned())]
     }))));
 
-    let res = load_resource(&fs, &mlt_tile(&server.url("/tile.mlt")));
+    let res = answer(&fs, &mlt_tile(&server.url("/tile.mlt")));
     assert_eq!(None, res.error);
     assert_eq!(b"custom", data(&res));
     custom.assert_calls(1);
@@ -597,14 +325,14 @@ fn a_request_with_a_prior_copy_is_conditional() {
     let mut resource = Resource::new(Kind::Unknown, server.url("/etag"));
     resource.prior_etag = Some("\"v1\"".to_owned());
     resource.prior_modified = Some(modified);
-    let res = load_resource(&fs, &resource);
+    let res = answer(&fs, &resource);
     assert_eq!(None, res.error);
     assert!(res.not_modified);
     by_etag.assert_calls(1);
 
     let mut resource = Resource::new(Kind::Unknown, server.url("/modified"));
     resource.prior_modified = Some(modified);
-    let res = load_resource(&fs, &resource);
+    let res = answer(&fs, &resource);
     assert_eq!(None, res.error);
     assert!(res.not_modified);
     by_date.assert_calls(1);

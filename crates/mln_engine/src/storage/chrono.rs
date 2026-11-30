@@ -65,15 +65,6 @@ pub(crate) fn rfc1123(timestamp: Timestamp) -> String {
     format!("{}, {:02} {} {:4} {:02}:{:02}:{:02} GMT", WEEK[wday], mday, MONTHS[month], year, hour, min, sec)
 }
 
-/// Formats `timestamp` as an ISO 8601 date in UTC, e.g. "1994-11-06
-/// 08:49:37".
-#[must_use]
-#[cfg(test)]
-pub(crate) fn iso8601(timestamp: Timestamp) -> String {
-    let (_, mday, month, year, hour, min, sec) = gmtime(timestamp.secs_since_epoch());
-    format!("{year:04}-{:02}-{mday:02} {hour:02}:{min:02}:{sec:02}", month + 1)
-}
-
 /// An HTTP date (`Expires`, `Last-Modified`, `Retry-After`, ...) in any of
 /// the three formats RFC 9110 §5.6.7 has recipients accept: IMF-fixdate
 /// ("Sun, 06 Nov 1994 08:49:37 GMT"), RFC 850 and asctime. `None` when it is
@@ -85,18 +76,11 @@ pub(crate) fn parse_http_date(date: &str) -> Option<Timestamp> {
 }
 
 #[cfg(test)]
-#[must_use]
-pub(crate) fn parse_timestamp_i32(timestamp: i32) -> Timestamp {
-    Timestamp::from_secs(i64::from(timestamp))
-}
-
-#[cfg(test)]
-mod wall_clock_tests {
+mod tests {
     use super::*;
 
     #[test]
-    fn rfc1123_format() {
-        // test/util/timestamp... the C++ formats with gmtime_r + snprintf.
+    fn rfc1123_formats_and_parses_back() {
         assert_eq!(rfc1123(Timestamp::from_secs(784_111_777)), "Sun, 06 Nov 1994 08:49:37 GMT");
         assert_eq!(rfc1123(Timestamp::from_secs(0)), "Thu, 01 Jan 1970 00:00:00 GMT");
         assert_eq!(rfc1123(Timestamp::from_secs(951_782_400)), "Tue, 29 Feb 2000 00:00:00 GMT");
@@ -107,7 +91,7 @@ mod wall_clock_tests {
     }
 
     #[test]
-    fn http_dates() {
+    fn an_http_date_parses_in_each_of_its_formats() {
         let date = Some(Timestamp::from_secs(784_111_777));
         assert_eq!(parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT"), date);
         assert_eq!(parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT"), date);
@@ -117,12 +101,5 @@ mod wall_clock_tests {
         assert_eq!(parse_http_date("Sun, 06 Nov 1994 08:49:37 +0100"), None);
         assert_eq!(parse_http_date("0"), None);
         assert_eq!(parse_http_date(""), None);
-    }
-
-    #[test]
-    fn iso8601_format() {
-        assert_eq!(iso8601(Timestamp::from_secs(784_111_777)), "1994-11-06 08:49:37");
-        assert_eq!(iso8601(Timestamp::from_secs(0)), "1970-01-01 00:00:00");
-        assert_eq!(iso8601(Timestamp::from_secs(951_782_400)), "2000-02-29 00:00:00");
     }
 }

@@ -706,9 +706,8 @@ mod tests {
         s.chars().collect()
     }
 
-    // gtest: TaggedString.Trim
     #[test]
-    fn trims_lines() {
+    fn lines_trim_their_whitespace() {
         let options = || SectionOptions::new(1.0, vec![], GlyphIDType::FontPBF, None);
         let basic = TaggedString::new(u(" \t\ntrim that and not this  \n\t"), options());
         assert_eq!(trimmed(&basic), "trim that and not this");

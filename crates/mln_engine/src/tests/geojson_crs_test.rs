@@ -1,7 +1,6 @@
-//! GeoJSON moved from lng/lat to a registered projection's world square,
-//! with the cases of GL JS's
-//! [`src/util/geojson_reproject.test.ts`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/util/geojson_reproject.test.ts),
-//! over the renderer's mappings.
+//! GeoJSON moved from lng/lat to a registered projection's world square:
+//! what a position without a place drops, and how edges past a projection's
+//! limits keep in or out of the square.
 
 use std::sync::Arc;
 
@@ -83,14 +82,12 @@ fn polar() -> WorldMapping {
     mapping(polar_stereographic("test:polar"))
 }
 
-// gtest: ReprojectGeoJSONToWorld.MovesAnIdentityPositionToItsWorldCoordinates
 #[test]
 fn moves_an_identity_position_to_its_world_coordinates() {
     let point = geometry_to_world(geo_types::Point::new(45.0, 45.0), &identity());
     assert_eq!(Some(Geometry::Point(geo_types::Point::new(0.75, 0.25))), point);
 }
 
-// gtest: ReprojectGeoJSONToWorld.WalksFeaturesCollectionsAndGeometryCollections
 #[test]
 fn walks_features_collections_and_geometry_collections() {
     let properties: PropertyMap = [("name".to_owned(), Value::String("a".to_owned()))].into_iter().collect();
@@ -118,7 +115,6 @@ fn walks_features_collections_and_geometry_collections() {
     assert_eq!(None, result[2].geometry);
 }
 
-// gtest: ReprojectGeoJSONToWorld.LeavesOutPositionsWithoutAFinitePlace
 #[test]
 fn leaves_out_positions_without_a_finite_place() {
     let half_world = mapping(crs(
@@ -141,7 +137,6 @@ fn leaves_out_positions_without_a_finite_place() {
     assert_eq!(Some(line(&[(0.25, 0.5), (0.25, 0.25)]).into()), result[2].geometry);
 }
 
-// gtest: ReprojectGeoJSONToWorld.KeepsAPolygonWithAnEdgeAcrossTheFarPoleOutOfTheWorldSquare
 #[test]
 fn keeps_a_polygon_with_an_edge_across_the_far_pole_out_of_the_world_square() {
     let isea4h_south_pole_cell = polygon(&[
@@ -160,7 +155,6 @@ fn keeps_a_polygon_with_an_edge_across_the_far_pole_out_of_the_world_square() {
     assert!(!ring_contains(&ring, coord(0.5, 0.5)));
 }
 
-// gtest: ReprojectGeoJSONToWorld.KeepsALineAlongAParallelPastTheSouthernLimitOutOfTheWorldSquare
 #[test]
 fn keeps_a_line_along_a_parallel_past_the_southern_limit_out_of_the_world_square() {
     let Some(Geometry::LineString(line)) = geometry_to_world(line(&[(0.0, -80.0), (180.0, -80.0)]), &polar()) else {
@@ -186,7 +180,6 @@ fn an_edge_along_the_southern_limit_gets_the_positions_of_a_turn_at_most() {
     }
 }
 
-// gtest: ReprojectGeoJSONToWorld.FillsAnEdgeAlongTheSouthernLimitSoAPolygonOfTheWholeGlobeCoversTheWorldSquare
 #[test]
 fn fills_an_edge_along_the_southern_limit_so_a_polygon_of_the_whole_globe_covers_the_world_square() {
     let whole_globe = polygon(&[(-180.0, -90.0), (180.0, -90.0), (180.0, 90.0), (-180.0, 90.0), (-180.0, -90.0)]);
@@ -196,7 +189,6 @@ fn fills_an_edge_along_the_southern_limit_so_a_polygon_of_the_whole_globe_covers
     assert!(ring_contains(&ring, coord(0.75, 0.75)));
 }
 
-// gtest: ReprojectGeoJSONToWorld.KeepsAPolygonThatCoversASmallGridOverAllOfIt
 #[test]
 fn keeps_a_polygon_that_covers_a_small_grid_over_all_of_it() {
     let mut grid = polar_stereographic("test:grid");

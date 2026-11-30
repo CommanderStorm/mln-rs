@@ -348,13 +348,6 @@ impl<'a> TileMut<'a> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn apply_decode_now(&mut self, result: JobResult) {
-        let id = JobId { tile: self.source.tile_key(self.tile), generation: self.tile.pipeline.generation() };
-        assert!(matches!(self.tile.pipeline, Pipeline::Decode(_)), "a raster or raster-dem tile");
-        self.apply_result(id, result);
-    }
-
     pub(crate) fn action(&mut self, op: TileOperation) {
         self.store.action(&self.source.id, self.tile.id, op);
     }

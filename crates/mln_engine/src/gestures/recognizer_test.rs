@@ -289,7 +289,7 @@ fn dragging_pans_and_glides_on() {
     assert!(!rig.input.camera.is_gesture_in_progress());
     // 10 px every 32 ms, released a frame after the last move: the window
     // starts at the move 112 ms before the release, 30 px back, so
-    // 267.9 px/s, as ffi's demo averages it. The pan friction (half-life
+    // 267.9 px/s on average. The pan friction (half-life
     // 140 ms, stopping at 10 px/s) glides (267.9 − 10) / (ln 2 / 0.14 s) =
     // 52.1 px over ln(26.79) / (ln 2 / 0.14 s) = 664 ms.
     assert!((40..=43).contains(&frames), "momentum runs for a while: {frames}");
@@ -408,7 +408,7 @@ fn pinching_zooms_and_twisting_rotates_around_the_fingers() {
         rig.to(2, 400.0 + dx, 300.0 + dy);
         rig.frame();
     }
-    // The first 0.1 levels of spread only arm the zoom, as in GL JS.
+    // The first 0.1 levels of spread only arm the zoom.
     assert_abs_diff_eq!(rig.zoom(), zoom + 0.93, epsilon = 0.02);
     // Clockwise fingers turn the map clockwise: the bearing decreases, by
     // all but the 14 degrees (25 px of arc) that arm the rotation.
@@ -818,9 +818,8 @@ fn a_continuous_delta_moves_at_once_at_most_a_level_a_step() {
 
 #[test]
 fn continuous_and_discrete_deltas_mix() {
-    // GL JS classified a scroll by its first deltas, for 400 ms: a slow
-    // trackpad start read as a trackpad and zoomed twice as fast. Here each
-    // delta is what its host says.
+    // Each delta is what its host says, not classified by the first deltas
+    // of a scroll.
     let mut rig = Rig::new();
     let zoom = rig.zoom();
     for _ in 0..10 {
@@ -985,7 +984,7 @@ fn a_flick_that_catches_a_glide_carries_its_speed() {
     assert_abs_diff_eq!(alone, glide(625.0), epsilon = 0.01);
 
     // Caught 96 ms into its glide, which has slowed to 625 · 2^(−96/140)
-    // px/s, a flick the same way adds that speed, as Compose does.
+    // px/s, a flick the same way adds that speed.
     let mut rig = Rig::new();
     fling_and_glide(&mut rig, 100.0, 1.0, 6);
     let again = rig.fling(300.0, 10.0);
@@ -1013,7 +1012,7 @@ fn a_flick_that_catches_a_glide_carries_its_speed() {
     let after_cancel = rig.fling(300.0, 10.0);
     assert_abs_diff_eq!(after_cancel, alone, epsilon = 0.01);
 
-    // Off, each release glides at its own speed, as ffi's demo and GL JS do.
+    // Off, each release glides at its own speed.
     let mut rig = Rig::with(&GestureOptions { carry_caught_glide: false, ..GestureOptions::default() });
     fling_and_glide(&mut rig, 100.0, 1.0, 6);
     let own = rig.fling(300.0, 10.0);
@@ -1183,7 +1182,7 @@ fn pinch_and_tilt(options: &GestureOptions) -> (f64, f64) {
 
 #[test]
 fn zoom_and_pitch_settle_only_when_their_snaps_are_set() {
-    // Compose's defaults: zoom and pitch stay where the gesture left them.
+    // By default zoom and pitch stay where the gesture left them.
     let (zoom, pitch) = pinch_and_tilt(&GestureOptions::default());
     assert!((zoom - zoom.round()).abs() > 0.05, "{zoom}");
     assert!(pitch > 1.0, "{pitch}");
@@ -1293,7 +1292,8 @@ fn a_cancelled_pointer_stops_the_gesture_and_the_cameras_animations() {
 fn lifting_a_finger_out_of_a_pinch_doesnt_fling_the_map() {
     // Two fingers pan right at 625 px/s; one lifts, and the other jerks
     // 45 px down over the next 30 ms, then lifts. The jerk belongs to the
-    // lift (Compose ignores 100 ms of it), so the release is the pan's.
+    // lift (motion within 100 ms of a lift is ignored), so the release is
+    // the pan's.
     let mut rig = Rig::new();
     let ground = rig.unproject(p(400.0, 300.0));
     rig.down(1, PointerKind::Touch, 300.0, 300.0);
@@ -1363,9 +1363,9 @@ fn a_command_through_the_recognizer_stops_its_eases() {
     assert_abs_diff_eq!(rig.bearing(), 0.0, epsilon = 1e-9);
 }
 
-// Port-only: a mouse drag on the globe turns it around the cursor, as
-// Transform::move_by_with_anchor does with it (the C++ globe's
-// moveBy(offset, anchor)), and not around the view center.
+// A mouse drag on the globe turns it around the cursor, as
+// Transform::move_by_with_anchor does with it, and not around the view
+// center.
 #[test]
 fn a_drag_on_the_globe_turns_it_around_the_cursor() {
     let globe = |transform: &mut Transform| {
@@ -1450,7 +1450,7 @@ fn drag_drift(rig: &mut Rig, path: &[ScreenCoordinate]) -> f64 {
     drift
 }
 
-// Port-only: with the bearing held, each step of a drag on the globe loses
+// With the bearing held, each step of a drag on the globe loses
 // the turn its rotation would give the bearing. Left at that, the location
 // grabbed ends these drags tens to hundreds of pixels from the pointer at
 // zoom 2, and up to 50 px at zoom 6. The zoom follows the center's latitude
@@ -1491,7 +1491,7 @@ fn a_drag_on_the_globe_holds_the_location_it_grabbed() {
     assert_abs_diff_eq!(rig.zoom(), 2.0, epsilon = 1e-6);
 }
 
-// Port-only: where a drag on the globe can't hold its location (the pointer
+// Where a drag on the globe can't hold its location (the pointer
 // at the planet's edge or off it, the center near a pole, a location that
 // would turn the planet much faster than the pointer moves), it carries on
 // as a drag that doesn't, and takes hold again when it can. Neither change
@@ -1543,7 +1543,7 @@ fn a_drag_on_the_globe_changes_how_it_holds_without_a_jump() {
     }
 }
 
-// Port-only: a second finger landing, and the pinch that follows, take the
+// A second finger landing, and the pinch that follows, take the
 // drag's hold over without moving the map back to where the first finger
 // grabbed it.
 #[test]

@@ -180,31 +180,6 @@ impl<E: 'static> DatabaseFileSource<E> {
         self.queue.next_deadline().is_some()
     }
 
-    /// Switches to the database at `path`, creating it if needed. The
-    /// callback runs on the database thread.
-    #[cfg(test)]
-    pub(crate) fn set_database_path(&self, path: &str, callback: Option<Box<dyn FnOnce() + Send>>) {
-        let path = path.to_owned();
-        self.invoke(move |t| {
-            t.db.change_path(&path);
-            if let Some(callback) = callback {
-                callback();
-            }
-        });
-    }
-
-    /// Stores a response to `resource`, then runs `then` on the database
-    /// thread.
-    #[cfg(test)]
-    pub(crate) fn put_then(&self, resource: &Resource, response: &Response, then: Box<dyn FnOnce() + Send>) {
-        let resource = resource.clone();
-        let response = response.clone();
-        self.invoke(move |t| {
-            t.db.put(&resource, &response);
-            then();
-        });
-    }
-
     /// Deletes the database file and starts an empty one. The callback runs
     /// on the database thread.
     pub fn reset_database(&self, callback: impl FnOnce(Result<(), DatabaseError>) + Send + 'static) {

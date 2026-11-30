@@ -56,7 +56,7 @@ use std::sync::Arc;
 
 pub(crate) use cover::{ElevationRanges, TerrainCover};
 #[cfg(test)]
-pub(crate) use cover::{REMEMBERED_RANGES, TerrainTile, terrain_tile_size};
+pub(crate) use cover::{REMEMBERED_RANGES, TerrainTile};
 pub(crate) use drapes::Drapes;
 pub use elevation::{TerrainElevation, TileGround};
 pub(crate) use fog::terrain_fog;

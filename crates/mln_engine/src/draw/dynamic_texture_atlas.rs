@@ -526,3 +526,7 @@ impl DynamicTextureAtlas {
         self.pages.iter().find(|candidate| candidate.id == page).map(|page| page.texture.queued_uploads())
     }
 }
+
+#[cfg(test)]
+#[path = "dynamic_texture_atlas_test.rs"]
+mod tests;

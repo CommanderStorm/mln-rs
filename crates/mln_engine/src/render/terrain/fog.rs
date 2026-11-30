@@ -77,52 +77,42 @@ mod tests {
         state
     }
 
-    fn opacity(fog: &TerrainFog) -> f32 {
-        fog.horizon_color[3]
-    }
-
+    /// The fog fades in from 60° to 70° of pitch, and out as the view turns
+    /// to the globe; there is none without a sky.
     #[test]
-    fn the_fog_fades_in_from_60_to_70_degrees_of_pitch() {
-        for (pitch, expected) in [(59.0, 0.0), (60.0, 0.0), (65.0, 0.5), (70.0, 1.0), (85.0, 1.0)] {
-            let fog = terrain_fog(Some(&sky()), pitched(pitch).view());
-            assert_abs_diff_eq!(opacity(&fog), expected, epsilon = 1e-6);
+    fn the_fog_fades_in_with_the_pitch_and_out_toward_the_globe() {
+        let between = |transition| ProjectionDefinition::between_names("mercator", "vertical-perspective", transition);
+        let cases = [
+            (Some(sky()), 30.0, ProjectionDefinition::default(), None),
+            (Some(sky()), 60.0, ProjectionDefinition::default(), None),
+            (Some(sky()), 65.0, ProjectionDefinition::default(), Some(0.5)),
+            (Some(sky()), 70.0, ProjectionDefinition::default(), Some(1.0)),
+            (Some(sky()), 85.0, ProjectionDefinition::default(), Some(1.0)),
+            (Some(sky()), 85.0, between(0.25), Some(0.75)),
+            (Some(sky()), 85.0, ProjectionDefinition::from_name("vertical-perspective"), None),
+            (None, 85.0, ProjectionDefinition::default(), None),
+        ];
+        for (sky, pitch, projection, expected) in cases {
+            let mut state = pitched(pitch);
+            state.set_projection(projection.into());
+            let fog = terrain_fog(sky.as_ref(), state.view());
+            match expected {
+                Some(opacity) => assert_abs_diff_eq!(fog.horizon_color[3], opacity, epsilon = 1e-6),
+                None => assert_eq!(TerrainFog::NONE, fog, "pitch {pitch}, {projection:?}"),
+            }
         }
-        assert_eq!(TerrainFog::NONE, terrain_fog(Some(&sky()), pitched(30.0).view()));
     }
 
-    #[test]
-    fn there_is_no_fog_without_a_sky() {
-        assert_eq!(TerrainFog::NONE, terrain_fog(None, pitched(85.0).view()));
-    }
-
-    #[test]
-    fn the_fog_fades_out_as_the_view_turns_to_the_globe() {
-        let mut state = pitched(85.0);
-        state.set_projection(ProjectionDefinition::between_names("mercator", "vertical-perspective", 0.25).into());
-        assert_abs_diff_eq!(opacity(&terrain_fog(Some(&sky()), state.view())), 0.75, epsilon = 1e-6);
-        state.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
-        assert_eq!(TerrainFog::NONE, terrain_fog(Some(&sky()), state.view()));
-    }
-
-    #[test]
-    fn the_fog_takes_the_sky_s_colors_and_blends_and_the_view_s_depths() {
-        let state = pitched(75.0);
-        let view = state.view();
-        let fog = terrain_fog(Some(&sky()), view);
-        let linear = |c: f32| c.powf(2.2) * 0.5;
-        assert_eq!([linear(1.0), linear(0.5), 0.0, 0.5], fog.fog_color, "linear and premultiplied");
-        assert_eq!([0.0, 0.0, 1.0, 1.0], fog.horizon_color);
-        assert_eq!((0.5, 0.8), (fog.ground_blend, fog.horizon_blend));
-        assert_eq!([view.camera_to_sea_level_distance() as f32, view.far_z() as f32], fog.depth_range);
-        assert!(fog.depth_range[0] < fog.depth_range[1], "{:?}", fog.depth_range);
-    }
-
+    /// A transparent fog color has no color, rather than the NaNs of
+    /// unpremultiplying it.
     #[test]
     fn a_transparent_fog_color_has_no_color() {
         let sky = EvaluatedSky { sky_fog_color: Evaluated::Constant(Color::new(0.0, 0.0, 0.0, 0.0)), ..sky() };
         assert_eq!([0.0; 4], terrain_fog(Some(&sky), pitched(75.0).view()).fog_color);
     }
 
+    /// The blends are clamped to 0..=1, since the style's sky passes on
+    /// whatever its expressions evaluate to.
     #[test]
     fn the_blends_are_clamped_to_0_and_1() {
         let sky = EvaluatedSky {

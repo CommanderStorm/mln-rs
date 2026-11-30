@@ -44,26 +44,8 @@ mod tests {
 
     use super::*;
 
-    // Ports TEST(Image, Premultiply) from test/util/image.test.cpp.
-    // gtest: Image.Premultiply
     #[test]
-    fn premultiply_() {
-        let mut rgba = UnassociatedImage::new(Size::new(1, 1));
-        rgba.data.copy_from_slice(&[255, 254, 253, 128]);
-
-        let image = premultiply(std::mem::take(&mut rgba));
-        assert_eq!(image.data[0], 128);
-        assert_eq!(image.data[1], 127);
-        assert_eq!(image.data[2], 127);
-        assert_eq!(image.data[3], 128);
-        assert_eq!(image.size.width, 1);
-        assert_eq!(image.size.height, 1);
-        assert_eq!(rgba.size.width, 0);
-        assert_eq!(rgba.size.height, 0);
-    }
-
-    #[test]
-    fn unpremultiply_() {
+    fn unpremultiplying_saturates_and_leaves_transparent_colors() {
         let image =
             PremultipliedImage::from_vec(Size::new(3, 1), vec![128, 127, 127, 128, 10, 20, 30, 0, 200, 0, 0, 100]);
         let rgba = unpremultiply(image);
@@ -79,7 +61,7 @@ mod tests {
     // the rounded integer formulas: (c * a + 127) / 255 and
     // (255 * c + a / 2) / a.
     #[test]
-    fn exhaustive_against_formula() {
+    fn every_value_and_alpha_follows_the_rounded_formulas() {
         let mut data = Vec::with_capacity(256 * 256 * 4);
         for a in 0..=255u8 {
             for c in 0..=255u8 {

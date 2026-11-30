@@ -391,6 +391,10 @@ impl DiscoveryMemo {
     }
 }
 
+#[cfg(test)]
+#[path = "job_test.rs"]
+mod tests;
+
 /// What a worker's data cache keeps by default.
 pub(crate) const DEFAULT_DATA_CACHE_BYTES: usize = 32 << 20;
 

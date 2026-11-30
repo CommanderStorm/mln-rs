@@ -99,8 +99,6 @@ impl StubFileSource {
         self.state.lock().responders.insert(kind, Arc::new(responder));
     }
 
-    // gtests-core: assigning `response` in C++ (test/map/map.test.cpp
-    // DisabledSources, test/map/prefetch.test.cpp).
     /// Replaces the responder for all kinds.
     pub fn set_global_response(&self, responder: impl Fn(&Resource) -> Option<Response> + Send + Sync + 'static) {
         self.state.lock().response = Some(Arc::new(responder));

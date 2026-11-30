@@ -1,4 +1,4 @@
-// Port-only: the tile store keeps a tile's data, work and contents apart.
+// The tile store keeps a tile's data, work and contents apart.
 // Data events name their load and never the layout's generation; replies
 // apply only to the generation that asked; contents keep the data they were
 // built from while newer data lays out; and a tile that leaves and comes
@@ -16,7 +16,8 @@ use mln_style::tileset::{PartialTileset, Tileset};
 use parking_lot::Mutex;
 use serde_json::json;
 
-use super::tile_jobs_test::{Manual, icons, layer, points};
+use super::layer;
+use super::tile_jobs_test::{Manual, icons, points};
 use crate::exec::pool::TaskGroup;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
@@ -25,8 +26,7 @@ use crate::query::SourceQueryOptions;
 use crate::storage::chrono::Timestamp;
 use crate::storage::response::{Reason, ResourceError};
 use crate::storage::{FileSource, Resource, Responder, Response};
-use crate::tests::tile::{dem_png, png};
-use crate::tests::{OneTile, map_settings, origin_of, style, tile_store, tileset_tile};
+use crate::tests::{OneTile, dem_png, map_settings, origin_of, png, style, tile_store, tileset_tile};
 use crate::tile::dem_data::DEMData;
 use crate::tile::{OverscaledTileID, TileData};
 use crate::tile_store::contents::Contents;
@@ -190,7 +190,7 @@ fn job_style(run: &Run) -> &Arc<crate::worker::job::SourceStyle> {
 /// A style edit while a tile's data loads changes the layout's generation,
 /// not the load: the data still applies, and lays out with the newest style.
 #[test]
-fn a_style_edit_while_the_data_loads() {
+fn a_style_edit_while_the_data_loads_lays_the_data_out_in_the_new_style() {
     let test = Test::new();
     let file_source = Arc::new(Held::default());
     let manual = Manual::default();
@@ -293,7 +293,7 @@ fn failed_data_is_requested_again() {
 /// replies: the new tile's generation is another, so the old reply is
 /// dropped and the new tile shows only its own layout.
 #[test]
-fn eviction_and_revival_while_a_job_is_in_flight() {
+fn a_revived_tile_drops_the_reply_meant_for_the_one_before() {
     let test = Test::new();
     let manual = Manual::default();
     let mut tile = test.tile(Box::new(manual.clone()));
@@ -332,7 +332,7 @@ fn eviction_and_revival_while_a_job_is_in_flight() {
 /// and it comes back: it lays out its newest generation from the start,
 /// and the wait of the one before is gone with its leases.
 #[test]
-fn a_tile_leaving_the_cover_while_waiting_then_edited_then_revived() {
+fn a_tile_revived_after_an_edit_lays_out_its_newest_generation() {
     let test = Test::new();
     let manual = Manual::default();
     let mut tile = test.tile(Box::new(manual.clone()));
@@ -420,7 +420,7 @@ fn queries_and_feature_state_read_the_shown_contents() {
 /// since applies to no tile made in its place: the new tile's load is
 /// another.
 #[test]
-fn source_data_racing_eviction() {
+fn source_data_for_an_evicted_tile_reaches_no_tile_in_its_place() {
     let test = Test::new();
     let mut tile = test.tile(Box::new(InlineWorkers));
     let id = tile.id;
@@ -456,7 +456,7 @@ fn source_data_racing_eviction() {
 /// id added in its place, as when a style is replaced mid-load: what
 /// arrives for the old source's tiles reaches none of the new one's.
 #[test]
-fn style_replaced_mid_load() {
+fn a_replaced_source_takes_nothing_meant_for_the_old_one() {
     let test = Test::new();
     let file_source = Arc::new(Held::default());
     let manual = Manual::default();
@@ -512,7 +512,7 @@ fn style_replaced_mid_load() {
 /// neighbour, and theirs from it, whichever arrives first; a tile of the
 /// first and last row has no neighbours above and below it.
 #[test]
-fn dem_backfill_as_dems_arrive() {
+fn dems_fill_their_neighbours_borders_as_they_arrive() {
     let test = Test::new();
     let store = tile_store(&test.pool, Box::new(InlineWorkers));
     let (left, right) = (OverscaledTileID::from_zxy(1, 0, 0), OverscaledTileID::from_zxy(1, 1, 0));
@@ -812,7 +812,7 @@ fn a_tile_lays_out_again_once_a_failed_glyph_range_loads() {
     tiles.update();
     assert_eq!(file_source.pending(), 1, "the range's request again");
     let mut glyphs = Response::new();
-    glyphs.data = Some(Arc::new(crate::tests::text::read_file("test/fixtures/resources/glyphs.pbf")));
+    glyphs.data = Some(Arc::new(crate::tests::testdata("test/fixtures/resources/glyphs.pbf")));
     file_source.respond(glyphs);
     tiles.settle(&[first, second]);
     assert!(has_glyph(&tiles, &second));

@@ -129,47 +129,21 @@ mod tests {
         }
     }
 
-    // gtest: GeometryTileData.limitHoles1
     #[test]
-    fn limit_holes1() {
-        let mut polygon = collection(&[
-            &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)],
-            &[(30, 30), (32, 30), (32, 32), (30, 30)],
-            &[(10, 10), (20, 10), (20, 20), (10, 10)],
-        ]);
-
-        limit_holes(&mut polygon, 1);
-
-        // output: polygon 1 has 1 exterior, 1 interior
-        assert_eq!(polygon.len(), 2);
-
-        // ensure we've kept the right rings (ones with largest areas)
-        assert_eq!(polygon[0][0].x, 0);
-        assert_eq!(polygon[1][0].x, 10);
+    fn limit_holes_keeps_the_largest_holes_in_any_order() {
+        let outer: &[(i16, i16)] = &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)];
+        let small: &[(i16, i16)] = &[(30, 30), (32, 30), (32, 32), (30, 30)];
+        let large: &[(i16, i16)] = &[(10, 10), (20, 10), (20, 20), (10, 10)];
+        for rings in [[outer, small, large], [outer, large, small]] {
+            let mut polygon = collection(&rings);
+            limit_holes(&mut polygon, 1);
+            assert_eq!(polygon.len(), 2);
+            assert_eq!((polygon[0][0].x, polygon[1][0].x), (0, 10));
+        }
     }
 
-    // gtest: GeometryTileData.limitHoles2
     #[test]
-    fn limit_holes2() {
-        let mut polygon = collection(&[
-            &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)],
-            &[(10, 10), (20, 10), (20, 20), (10, 10)],
-            &[(30, 30), (32, 30), (32, 32), (30, 30)],
-        ]);
-
-        limit_holes(&mut polygon, 1);
-
-        // output: polygon 1 has 1 exterior, 1 interior
-        assert_eq!(polygon.len(), 2);
-
-        // ensure we've kept the right rings (ones with largest areas)
-        assert_eq!(polygon[0][0].x, 0);
-        assert_eq!(polygon[1][0].x, 10);
-    }
-
-    // gtest: GeometryTileData.limitHoles3
-    #[test]
-    fn limit_holes3() {
+    fn limit_holes_compares_the_areas_of_holes_wound_either_way() {
         // real world polygon with interior rings with negative areas
         // that need to be sorted in `limitHoles` by comparing absolute
         // area not signed
