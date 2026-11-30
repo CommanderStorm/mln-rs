@@ -452,7 +452,26 @@ impl ValueConverter for FeatureValue {
     }
 }
 
+/// A number property takes NaN as no value, so that it falls back to its
+/// default.
 impl ValueConverter for f32 {
+    fn expression_type() -> Type {
+        Type::Number
+    }
+    fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
+        f64::evaluate(expression, context).map(|n| n as f32)
+    }
+    fn to_expression_value(&self) -> Value {
+        Value::Number(f64::from(*self))
+    }
+    fn from_expression_value(value: &Value) -> Option<Self> {
+        f64::from_expression_value(value).map(|d| d as f32)
+    }
+}
+
+/// A number property takes NaN as no value, so that it falls back to its
+/// default.
+impl ValueConverter for f64 {
     fn expression_type() -> Type {
         Type::Number
     }
@@ -460,13 +479,13 @@ impl ValueConverter for f32 {
         if expression.type_() != Type::Number {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
-        expression.eval_num(context).ok().map(|n| n as f32)
+        expression.eval_num(context).ok().filter(|n| !n.is_nan())
     }
     fn to_expression_value(&self) -> Value {
-        Value::Number(f64::from(*self))
+        Value::Number(*self)
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        value.as_number().map(|d| d as f32)
+        value.as_number().filter(|n| !n.is_nan())
     }
 }
 
@@ -476,10 +495,6 @@ fn evaluate_as_value<T: ValueConverter>(expression: &Expr, context: &EvaluationC
 
 fn evaluate_bool(expression: &Expr, context: &EvaluationContext<'_>) -> Option<bool> {
     expression.eval_bool(context).ok()
-}
-
-fn evaluate_number(expression: &Expr, context: &EvaluationContext<'_>) -> Option<f64> {
-    expression.eval_num(context).ok()
 }
 
 fn evaluate_string(expression: &Expr, context: &EvaluationContext<'_>) -> Option<String> {
@@ -515,7 +530,6 @@ macro_rules! simple_value_converter {
 }
 
 simple_value_converter!(bool, Bool, Type::Boolean, evaluate_bool);
-simple_value_converter!(f64, Number, Type::Number, evaluate_number);
 simple_value_converter!(String, String, Type::String, evaluate_string);
 impl ValueConverter for Color {
     fn expression_type() -> Type {

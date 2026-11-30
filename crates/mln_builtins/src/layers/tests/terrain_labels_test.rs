@@ -118,7 +118,8 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
 
     // The glyphs as they draw, in the viewport.
     let alignment = LineLabelAlignment { pitch_with_map, rotate_with_map: true, keep_upright: false };
-    let size = SymbolSizeBinder::Constant { layout_size: 24.0, covering_ranges: None, expression: None };
+    let size =
+        SymbolSizeBinder::Constant { layout_size: 24.0, covering_ranges: None, expression: None, default_value: 16.0 };
     let mut vertices = Vec::new();
     reproject_line_labels(
         &mut vertices,

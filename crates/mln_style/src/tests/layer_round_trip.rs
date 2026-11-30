@@ -249,3 +249,12 @@ fn expressions_cross_as_data() {
         assert_eq!(decoded.serialize(), expression.serialize(), "{json}");
     }
 }
+
+/// A number property whose expression folds to NaN crosses, and serializes
+/// to null, since JSON has no NaN, which reads back as no value.
+#[test]
+fn nan_literal() {
+    let symbol = layer("symbol", "layout", r#"{"text-size": ["sqrt", -1]}"#);
+    let serialized = round_trip(&symbol);
+    assert_eq!(json(&property(&serialized, "layout", "text-size")), serde_json::Value::Null);
+}

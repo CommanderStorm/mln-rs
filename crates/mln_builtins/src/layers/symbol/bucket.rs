@@ -140,6 +140,7 @@ pub(crate) enum SymbolSizeBinder {
         layout_size: f32,
         covering_ranges: Option<(Range<f64>, Range<f32>)>,
         expression: Option<PropertyExpression<f32>>,
+        default_value: f32,
     },
     SourceFunction {
         expression: PropertyExpression<f32>,
@@ -162,6 +163,7 @@ impl SymbolSizeBinder {
                     layout_size: default_value,
                     covering_ranges: None,
                     expression: None,
+                    default_value,
                 };
             }
             PropertyValue::Constant(layout_size) => {
@@ -169,12 +171,13 @@ impl SymbolSizeBinder {
                     layout_size: *layout_size,
                     covering_ranges: None,
                     expression: None,
+                    default_value,
                 };
             }
             PropertyValue::Expression(expression) => expression.clone(),
         };
         if expression.is_feature_constant() {
-            let layout_size = expression.evaluate(&EvaluationContext::new(tile_zoom + 1.0), 0.0);
+            let layout_size = expression.evaluate(&EvaluationContext::new(tile_zoom + 1.0), default_value);
             // A feature-constant expression without a zoom dependency (e.g.
             // one that only depends on the global state) has no zoom curve.
             let covering_ranges = if expression.is_zoom_constant() {
@@ -184,12 +187,12 @@ impl SymbolSizeBinder {
                 Some((
                     zoom_levels,
                     Range {
-                        min: expression.evaluate(&EvaluationContext::new(zoom_levels.min), 0.0),
-                        max: expression.evaluate(&EvaluationContext::new(zoom_levels.max), 0.0),
+                        min: expression.evaluate(&EvaluationContext::new(zoom_levels.min), default_value),
+                        max: expression.evaluate(&EvaluationContext::new(zoom_levels.max), default_value),
                     },
                 ))
             };
-            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression: Some(expression) }
+            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression: Some(expression), default_value }
         } else if expression.is_zoom_constant() {
             SymbolSizeBinder::SourceFunction { expression, default_value }
         } else {
@@ -227,7 +230,7 @@ impl SymbolSizeBinder {
     pub(crate) fn evaluate_for_zoom(&self, current_zoom: f64) -> ZoomEvaluatedSize {
         let unused = 0.0_f32;
         match self {
-            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression } => {
+            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression, default_value } => {
                 let mut size = *layout_size;
                 let kind = if covering_ranges.is_some() || expression.is_some() {
                     SizeKind::Camera
@@ -248,7 +251,7 @@ impl SymbolSizeBinder {
                     );
                     size = size_levels.min + t * (size_levels.max - size_levels.min);
                 } else if let Some(expression) = expression {
-                    size = expression.evaluate(&EvaluationContext::new(current_zoom), 0.0);
+                    size = expression.evaluate(&EvaluationContext::new(current_zoom), *default_value);
                 }
                 ZoomEvaluatedSize { kind, size_t: unused, size, layout_size: *layout_size }
             }

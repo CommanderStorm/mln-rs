@@ -351,7 +351,43 @@ fn serialize() {
     assert_eq!(stringify_filter(json), json);
 }
 
-// gtest: Filter.ExpressionLegacyMix
+/// One expression child of `any` or `all` makes the whole filter an
+/// expression, in which a legacy-looking comparison compares its two
+/// literals.
+#[test]
+fn mixed_legacy_expression() {
+    let left = [("position", s("left"))];
+    let right = [("position", s("right"))];
+    let f = r#"["any", ["==", ["get", "position"], "left"], ["==", "position", "left"]]"#;
+    assert!(filter(f, &left));
+    assert!(!filter(f, &right));
+    let f = r#"["all", ["==", "position", "position"], ["==", ["get", "position"], "left"]]"#;
+    assert!(filter(f, &left));
+    assert!(!filter(f, &right));
+    // Nested: the inner `all` is an expression, so the outer `any` is too.
+    let f = r#"["any", ["==", "position", "position"], ["all", ["==", ["get", "position"], "left"]]]"#;
+    assert!(filter(f, &right));
+}
+
+/// A boolean or a two-member `has` reads alike in both syntaxes, so it leaves
+/// the filter it sits in to its other children.
+#[test]
+fn neutral_children() {
+    let legacy = r#"["all", true, ["has", "foo"], ["!in", "foo", 2]]"#;
+    assert!(filter(legacy, &[("foo", Value::Int(1))]));
+    assert!(!filter(legacy, &[("foo", Value::Int(2))]));
+    assert!(!filter(legacy, &[]));
+    let expression = r#"["all", true, ["has", "foo"], ["!", ["in", ["get", "foo"], ["literal", [2]]]]]"#;
+    assert!(filter(expression, &[("foo", Value::Int(1))]));
+    assert!(!filter(expression, &[("foo", Value::Int(2))]));
+    assert!(filter(r#"["any", false, ["has", "foo"]]"#, &[("foo", Value::Int(1))]));
+    // A legacy `in` of one scalar tests the property, not a substring.
+    assert!(filter(r#"["all", ["has", "foo"], ["in", "foo", "bar"]]"#, &[("foo", s("bar"))]));
+    assert!(!filter(r#"["all", ["has", "foo"], ["in", "foo", "bar"]]"#, &[("foo", s("barn"))]));
+}
+
+/// A mixed filter whose legacy child doesn't type check as an expression
+/// fails.
 #[test]
 fn expression_legacy_mix() {
     let mut error = Error::default();

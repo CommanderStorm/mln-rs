@@ -58,8 +58,9 @@ where
     } else if !expression.is_feature_constant() || !expression.is_zoom_constant() || !expression.is_runtime_constant() {
         Some(PropertyValue::Expression(expression))
     } else if let Some(literal) = expression.expression().literal_value() {
-        let constant = T::from_expression_value(literal)?;
-        Some(PropertyValue::Constant(constant))
+        // A literal with no value as `T`, such as NaN, stays an expression,
+        // which evaluates to the property's default.
+        Some(T::from_expression_value(literal).map_or(PropertyValue::Expression(expression), PropertyValue::Constant))
     } else {
         debug_assert!(false, "expected a literal expression");
         error.message = "expected a literal expression".to_owned();

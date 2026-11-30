@@ -25,6 +25,29 @@ fn property_value() {
     assert_eq!(*result.as_constant().unwrap(), expected);
 }
 
+/// A number expression that evaluates to NaN takes the property's default,
+/// whether it folds to a constant or reads the feature.
+#[test]
+fn nan_takes_default() {
+    let convert = |json: &str| {
+        let mut error = Error::default();
+        convert_property_value::<f32>(
+            &Convertible::from(&parse_json(json)),
+            &mut error,
+            true,
+            false,
+            &Functions::with_builtins(),
+        )
+        .unwrap_or_else(|| panic!("{json}: {}", error.message))
+    };
+    let feature = StubGeometryTileFeature::new(property_map(&[("x", Value::Double(-1.0))]));
+    let context = EvaluationContext::from_feature(Some(&feature));
+    for json in [r#"["sqrt", -1]"#, r#"["sqrt", ["get", "x"]]"#] {
+        let value = convert(json);
+        assert_eq!(value.as_expression().expect(json).evaluate(&context, 16.0), 16.0, "{json}");
+    }
+}
+
 // gtest: StyleConversion.SemiliteralOffsets
 #[test]
 fn semiliteral_offsets() {

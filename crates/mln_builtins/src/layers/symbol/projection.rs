@@ -901,7 +901,12 @@ mod tests {
         let anchor = Vec2::new(4100.0, 7200.0);
         let (symbol, pools) = line_label(anchor, &[Point::new(1000, 7200), Point::new(7000, 7200)], &[-40.0, 40.0]);
         let alignment = LineLabelAlignment { pitch_with_map: false, rotate_with_map: true, keep_upright: false };
-        let size = SymbolSizeBinder::Constant { layout_size: 24.0, covering_ranges: None, expression: None };
+        let size = SymbolSizeBinder::Constant {
+            layout_size: 24.0,
+            covering_ranges: None,
+            expression: None,
+            default_value: 16.0,
+        };
         let mut vertices = Vec::new();
         reproject_line_labels(
             &mut vertices,
