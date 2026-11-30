@@ -391,6 +391,8 @@ jobs:
 
   # Cross-compiled targets linted with clippy and tested on their simulator,
   # emulator, or virtual machine through devices-cli (`mise run ci:target`).
+  # iOS also checks that the C library imports only public symbols
+  # (`mise run check:ios-symbols`).
   target:
     needs: plan
     if:
@@ -434,6 +436,10 @@ jobs:
         run: >-
           mise run ci:target --clippy-targets "$CLIPPY_TARGETS" --test-target
           "$TEST_TARGET" --backend "$BACKEND"
+
+      - name: Check the iOS library's imports
+        if: matrix.target == 'ios'
+        run: mise run check:ios-symbols
 
       - name: Upload device logs
         if: failure() && matrix.device != ''

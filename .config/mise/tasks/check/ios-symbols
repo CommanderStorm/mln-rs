@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+#MISE description="Check that the C library for iOS devices imports only symbols the iOS SDK's headers declare"
+# App Store Connect refuses an app whose binaries import a non-public symbol,
+# one that no header of the SDK declares, even when the SDK's stubs (.tbd)
+# export it and the link succeeds. This builds the C library for iOS devices
+# and fails on each symbol it imports that no header of the iPhoneOS SDK
+# names. It checks names only: a symbol that some public header mentions
+# passes. Needs Xcode.
+set -euo pipefail
+
+sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+target=aarch64-apple-ios
+rustup target add "$target"
+# The SDK's own clang, which links for iOS whatever `cc` is first on PATH.
+linker_var="CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<<"$target")_LINKER"
+export "$linker_var=${!linker_var:-$(xcrun --sdk iphoneos --find clang)}"
+# The dylib that this build wrote, wherever Cargo's target directory is.
+dylib=$(cargo build -p mln-rs-c --lib --target "$target" --message-format=json-render-diagnostics |
+    grep -oE '"[^"]*/libmaplibre_native_c\.dylib"' | tr -d '"' | tail -n 1)
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# Every identifier in the SDK's headers. ICU's urename.h names its whole C
+# API in macros, the parts whose headers the SDK leaves out too.
+grep -rhoE --include='*.h' --exclude=urename.h '[A-Za-z_][A-Za-z0-9_]*' \
+    "$sdk/usr/include" "$sdk/System/Library/Frameworks" | sort -u > "$work/declared"
+
+# The symbols that the toolchain rather than a header calls for: the dynamic
+# linker's entry point that the linker binds lazy calls through for older iOS
+# versions, and the Objective-C runtime functions that clang calls for ARC and
+# for message sends it optimizes.
+cat >> "$work/declared" <<'EOF'
+dyld_stub_binder
+objc_alloc
+objc_alloc_init
+objc_autorelease
+objc_autoreleasePoolPop
+objc_autoreleasePoolPush
+objc_autoreleaseReturnValue
+objc_copyWeak
+objc_destroyWeak
+objc_initWeak
+objc_loadWeak
+objc_loadWeakRetained
+objc_moveWeak
+objc_opt_new
+objc_release
+objc_retain
+objc_retainAutorelease
+objc_retainAutoreleaseReturnValue
+objc_retainAutoreleasedReturnValue
+objc_retainBlock
+objc_storeStrong
+objc_storeWeak
+EOF
+
+# Each import as its C name (an Objective-C class as the class's name), the
+# symbol and the library it comes from.
+nm -um "$dylib" | sed -nE 's/^ *\(undefined\) (weak )?external ([^ ]+) \(from ([^)]+)\)$/\2 \3/p' |
+    awk '{ name = $1; sub(/^_/, "", name); sub(/^OBJC_(META)?CLASS_\$_/, "", name); print name, $1, $2 }' > "$work/imports"
+[[ -s $work/imports ]] || { echo "Found no imports in $dylib" >&2; exit 1; }
+
+undeclared=$(awk 'NR == FNR { declared[$1]; next } !($1 in declared) { print "  " $2 " from " $3 }' \
+    "$work/declared" "$work/imports")
+if [[ -n $undeclared ]]; then
+    echo "$dylib imports symbols that no header of the iPhoneOS SDK declares," >&2
+    echo "which App Store Connect refuses as non-public:" >&2
+    echo "$undeclared" >&2
+    exit 1
+fi
+echo "Every one of the $(wc -l < "$work/imports" | tr -d ' ') symbols that $dylib imports is public."

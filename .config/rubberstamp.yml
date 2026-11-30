@@ -95,9 +95,11 @@ ci:
     ios:
       covers: >-
         Apple mobile/spatial clippy across iOS, iOS Simulator, Mac Catalyst,
-        visionOS, and visionOS Simulator, and workspace and render tests on the
-        iOS simulator with Metal API validation. Catches Apple mobile/spatial
-        compilation, Metal backend, and `target-apple` CI issues.
+        visionOS, and visionOS Simulator, workspace and render tests on the iOS
+        simulator with Metal API validation, and a check that the C library for
+        iOS devices imports only symbols that the iOS SDK's headers declare.
+        Catches Apple mobile/spatial compilation, Metal backend, non-public
+        Apple API, and `target-apple` CI issues.
       rules:
         - if:
             files:
@@ -106,6 +108,7 @@ ci:
               - crates/mln_engine/src/conformance.rs
               - crates/mln_engine/src/conformance/**
               - .config/mise/*.target-apple.*
+              - .config/mise/tasks/check/ios-symbols
           then: apply
     ios-device-farm:
       covers: >-
