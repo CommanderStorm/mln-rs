@@ -15,6 +15,7 @@ use tracing::Level;
 
 use super::util::FixtureLog;
 use crate::color::Color;
+use crate::constants::DEFAULT_STYLE_TRANSITION_EASE;
 use crate::expression::Functions;
 use crate::layer::LayerStyle;
 use crate::layers::{Background, BackgroundPaintProperties};
@@ -24,6 +25,7 @@ use crate::registry::StyleRegistry;
 use crate::style::Style;
 use crate::time::Instant;
 use crate::types::VisibilityType;
+use crate::unitbezier::UnitBezier;
 
 fn render_tests_dir() -> PathBuf {
     std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
@@ -177,11 +179,12 @@ fn background_color_transition() {
     assert!(!Arc::ptr_eq(&background0, &background1));
 
     // What Transitioning::evaluate computes: the prior red->red transition
-    // started at t0, the red->white one at t1, both 1000 ms long, eased in
-    // and out.
+    // started at t0, the red->white one at t1, both 1000 ms long, eased with
+    // the default curve.
+    let [x1, y1, x2, y2] = DEFAULT_STYLE_TRANSITION_EASE;
     let ease = |start: Instant, now: Instant| {
-        let t = (now - start).div_duration_f32(Duration::from_millis(1000));
-        if t < 0.5 { 4.0 * t.powi(3) } else { 1.0 - 4.0 * (1.0 - t.min(1.0)).powi(3) }
+        let t = (now - start).div_duration_f64(Duration::from_millis(1000));
+        UnitBezier::new(x1, y1, x2, y2).solve(t.min(1.0), 1e-6) as f32
     };
     let red = Color::parse("red").unwrap();
     let white = Color::parse("white").unwrap();

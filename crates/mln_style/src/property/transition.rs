@@ -2,6 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::collections::VecSet;
+#[cfg(doc)]
+use crate::constants::DEFAULT_STYLE_TRANSITION_EASE;
 use crate::conversion::{Converter, Convertible, Error};
 use crate::expression::GlobalStateMap;
 use crate::feature::{Value, ValueObject};
@@ -11,6 +13,12 @@ use crate::time::Instant;
 pub struct TransitionOptions {
     pub duration: Option<Duration>,
     pub delay: Option<Duration>,
+    /// The control points (x1, y1, x2, y2) of the cubic Bézier that eases
+    /// the transition, with x1 and x2 between 0 and 1.
+    /// [`DEFAULT_STYLE_TRANSITION_EASE`] when no transition sets one.
+    ///
+    /// A style can't set it: the style spec has no such key.
+    pub easing: Option<[f64; 4]>,
     pub enable_placement_transitions: bool,
 }
 
@@ -23,7 +31,7 @@ impl Default for TransitionOptions {
 impl TransitionOptions {
     #[must_use]
     pub fn new(duration: Option<Duration>, delay: Option<Duration>, enable_placement_transitions: bool) -> Self {
-        TransitionOptions { duration, delay, enable_placement_transitions }
+        TransitionOptions { duration, delay, easing: None, enable_placement_transitions }
     }
 
     #[must_use]
@@ -32,12 +40,34 @@ impl TransitionOptions {
     }
 
     #[must_use]
-    pub(crate) fn reverse_merge(&self, defaults: &TransitionOptions) -> TransitionOptions {
-        TransitionOptions::new(
-            if self.duration.is_some() { self.duration } else { defaults.duration },
-            if self.delay.is_some() { self.delay } else { defaults.delay },
-            self.enable_placement_transitions,
-        )
+    pub(crate) fn is_defined(&self) -> bool {
+        self.duration.is_some() || self.delay.is_some()
+    }
+
+    #[must_use]
+    pub(crate) fn serialize(&self) -> Value {
+        PropertyTransition { duration: self.duration, delay: self.delay }.serialize()
+    }
+}
+
+/// A property's own transition, as a layer's `*-transition` sets it. The
+/// style's default transition fills in what it leaves unset, and holds what
+/// only the host sets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
+pub(crate) struct PropertyTransition {
+    pub(crate) duration: Option<Duration>,
+    pub(crate) delay: Option<Duration>,
+}
+
+impl PropertyTransition {
+    /// This transition, with the style's `defaults` for what it leaves unset.
+    #[must_use]
+    pub(crate) fn merged(&self, defaults: &TransitionOptions) -> TransitionOptions {
+        TransitionOptions {
+            duration: self.duration.or(defaults.duration),
+            delay: self.delay.or(defaults.delay),
+            ..*defaults
+        }
     }
 
     #[must_use]
@@ -98,12 +128,19 @@ fn whole_milliseconds(number: f32) -> Duration {
 
 impl Converter for TransitionOptions {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<TransitionOptions> {
+        let PropertyTransition { duration, delay } = PropertyTransition::convert(value, error)?;
+        Some(TransitionOptions::new(duration, delay, true))
+    }
+}
+
+impl Converter for PropertyTransition {
+    fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<PropertyTransition> {
         if !value.is_object() {
             error.message = "transition must be an object".to_owned();
             return None;
         }
 
-        let mut result = TransitionOptions::default();
+        let mut result = PropertyTransition::default();
 
         if let Some(duration) = value.object_member("duration") {
             let Some(number) = duration.to_number() else {

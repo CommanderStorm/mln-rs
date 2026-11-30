@@ -304,12 +304,15 @@ fn the_light_and_the_transition_change_and_reset() {
     style.set_root_property_json("light", r#"{"intensity":0.5,"anchor":"viewport"}"#).unwrap();
     assert_eq!(root_property(&style, "light").as_deref(), Some(r#"{"anchor":"viewport","intensity":0.5}"#));
 
-    let mut no_placement = style.transition_options();
-    no_placement.enable_placement_transitions = false;
-    style.apply(crate::Edit::SetTransition(no_placement)).unwrap();
+    // The host's settings, which the style can't set, outlast its edits.
+    let mut host = style.transition_options();
+    host.enable_placement_transitions = false;
+    host.easing = Some([0.0, 0.0, 0.25, 1.0]);
+    style.apply(crate::Edit::SetTransition(host)).unwrap();
     style.set_root_property_json("transition", r#"{"delay":50,"duration":300}"#).unwrap();
     assert_eq!(root_property(&style, "transition").as_deref(), Some(r#"{"duration":300,"delay":50}"#));
     assert!(!style.transition_options().enable_placement_transitions);
+    assert_eq!(style.transition_options().easing, host.easing);
     assert_fails(style.set_root_property_json("transition", "{"), ErrorKind::InvalidArgument, "not valid JSON");
 
     style.set_root_property_json("light", "null").unwrap();
@@ -317,6 +320,7 @@ fn the_light_and_the_transition_change_and_reset() {
     assert_eq!(root_property(&style, "light"), None);
     assert_eq!(root_property(&style, "transition").as_deref(), Some(r#"{"duration":300}"#));
     assert!(!style.transition_options().enable_placement_transitions);
+    assert_eq!(style.transition_options().easing, host.easing);
 }
 
 #[test]

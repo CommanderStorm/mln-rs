@@ -48,13 +48,14 @@ use crate::generated::types::{
     MLN_STYLE_SOURCE_TYPE_CUSTOM_VECTOR, MLN_STYLE_SOURCE_TYPE_GEO_JSON, MLN_STYLE_SOURCE_TYPE_IMAGE,
     MLN_STYLE_SOURCE_TYPE_RASTER, MLN_STYLE_SOURCE_TYPE_RASTER_DEM, MLN_STYLE_SOURCE_TYPE_VECTOR,
     MLN_STYLE_TILE_SCHEME_TMS, MLN_STYLE_TILE_SCHEME_XYZ, MLN_STYLE_TRANSITION_OPTION_DELAY,
-    MLN_STYLE_TRANSITION_OPTION_DURATION, MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS,
-    MLN_STYLE_VECTOR_TILE_ENCODING_MLT, MLN_STYLE_VECTOR_TILE_ENCODING_MVT, mln_buffer_view, mln_canonical_tile_id,
-    mln_completion, mln_custom_geometry_source_options, mln_custom_vector_source_options, mln_diagnostic,
-    mln_geo_json_source_options, mln_image_content, mln_image_stretch, mln_lat_lng, mln_lat_lng_bounds, mln_map,
-    mln_premultiplied_rgba8_image, mln_status, mln_style_image_info, mln_style_image_options, mln_style_image_text_fit,
-    mln_style_layer_info, mln_style_source_info, mln_style_source_tile_info, mln_style_source_type,
-    mln_style_transition_options, mln_style_vector_tile_encoding,
+    MLN_STYLE_TRANSITION_OPTION_DURATION, MLN_STYLE_TRANSITION_OPTION_EASING,
+    MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, MLN_STYLE_VECTOR_TILE_ENCODING_MLT,
+    MLN_STYLE_VECTOR_TILE_ENCODING_MVT, mln_buffer_view, mln_canonical_tile_id, mln_completion,
+    mln_custom_geometry_source_options, mln_custom_vector_source_options, mln_diagnostic, mln_geo_json_source_options,
+    mln_image_content, mln_image_stretch, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_premultiplied_rgba8_image,
+    mln_status, mln_style_image_info, mln_style_image_options, mln_style_image_text_fit, mln_style_layer_info,
+    mln_style_source_info, mln_style_source_tile_info, mln_style_source_type, mln_style_transition_options,
+    mln_style_vector_tile_encoding, mln_unit_bezier,
 };
 use crate::map::{self, command, query};
 use crate::{abi, buffer, geo, parse_thread};
@@ -2036,7 +2037,8 @@ fn transition_duration(milliseconds: f64, name: &str) -> Result<Duration, Error>
 fn transition_options(options: &mln_style_transition_options) -> Result<TransitionOptions, Error> {
     let known = MLN_STYLE_TRANSITION_OPTION_DURATION
         | MLN_STYLE_TRANSITION_OPTION_DELAY
-        | MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS;
+        | MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS
+        | MLN_STYLE_TRANSITION_OPTION_EASING;
     let fields = abi::Fields::new(options.fields, known, "mln_style_transition_options.fields")?;
     let duration = fields
         .get(MLN_STYLE_TRANSITION_OPTION_DURATION, options.duration_ms)
@@ -2049,7 +2051,19 @@ fn transition_options(options: &mln_style_transition_options) -> Result<Transiti
     let placement = fields
         .get(MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, options.enable_placement_transitions)
         .unwrap_or(true);
-    Ok(TransitionOptions::new(duration, delay, placement))
+    let easing = fields
+        .get(MLN_STYLE_TRANSITION_OPTION_EASING, options.easing)
+        .map(|easing| [easing.x1, easing.y1, easing.x2, easing.y2]);
+    if let Some([x1, y1, x2, y2]) = easing
+        && (![x1, y1, x2, y2].iter().all(|value| value.is_finite())
+            || !(0.0..=1.0).contains(&x1)
+            || !(0.0..=1.0).contains(&x2))
+    {
+        return Err(Error::invalid_argument(
+            "transition easing x values must be within [0, 1] and all easing values must be finite",
+        ));
+    }
+    Ok(TransitionOptions { easing, ..TransitionOptions::new(duration, delay, placement) })
 }
 
 fn from_transition_options(options: TransitionOptions) -> mln_style_transition_options {
@@ -2059,10 +2073,14 @@ fn from_transition_options(options: TransitionOptions) -> mln_style_transition_o
         // The style always holds whether placements fade.
         fields: MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS
             | options.duration.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DURATION)
-            | options.delay.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DELAY),
+            | options.delay.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DELAY)
+            | options.easing.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_EASING),
         duration_ms: options.duration.map_or(0.0, milliseconds),
         delay_ms: options.delay.map_or(0.0, milliseconds),
         enable_placement_transitions: options.enable_placement_transitions,
+        easing: options.easing.map_or(mln_unit_bezier { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0 }, |[x1, y1, x2, y2]| {
+            mln_unit_bezier { x1, y1, x2, y2 }
+        }),
     }
 }
 
@@ -2177,17 +2195,30 @@ mod tests {
     }
 
     #[test]
-    fn transitions_round_trip_in_milliseconds() {
+    fn transitions_round_trip_in_milliseconds_and_with_their_easing() {
         let options = mln_style_transition_options {
             size: size_of::<mln_style_transition_options>() as u32,
-            fields: MLN_STYLE_TRANSITION_OPTION_DURATION | MLN_STYLE_TRANSITION_OPTION_DELAY,
+            fields: MLN_STYLE_TRANSITION_OPTION_DURATION
+                | MLN_STYLE_TRANSITION_OPTION_DELAY
+                | MLN_STYLE_TRANSITION_OPTION_EASING,
             duration_ms: 250.0,
             delay_ms: 0.5,
             enable_placement_transitions: false,
+            easing: mln_unit_bezier { x1: 0.1, y1: -0.5, x2: 0.25, y2: 1.5 },
         };
         let read = from_transition_options(transition_options(&options).unwrap());
         assert_eq!((read.duration_ms, read.delay_ms, read.enable_placement_transitions), (250.0, 0.5, true));
+        let easing = read.easing;
+        assert_eq!([easing.x1, easing.y1, easing.x2, easing.y2], [0.1, -0.5, 0.25, 1.5]);
         assert_eq!(read.fields, options.fields | MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS);
+        for easing in [
+            mln_unit_bezier { x1: -0.1, ..options.easing },
+            mln_unit_bezier { x2: 1.1, ..options.easing },
+            mln_unit_bezier { y1: f64::NAN, ..options.easing },
+        ] {
+            let error = transition_options(&mln_style_transition_options { easing, ..options }).unwrap_err();
+            assert!(error.message().contains("easing"), "{error}");
+        }
         for (duration_ms, delay_ms, name) in
             [(-1.0, 0.0, "duration_ms"), (0.0, f64::INFINITY, "delay_ms"), (1e20, 0.0, "duration_ms")]
         {

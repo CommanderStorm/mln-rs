@@ -196,6 +196,7 @@ typedef enum MLN_BINDING(
   MLN_STYLE_TRANSITION_OPTION_DURATION = 1U << 0U,
   MLN_STYLE_TRANSITION_OPTION_DELAY = 1U << 1U,
   MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 2U,
+  MLN_STYLE_TRANSITION_OPTION_EASING = 1U << 3U,
 } mln_style_transition_option_field;
 
 /** A set of mln_style_transition_option_field bits. */
@@ -493,6 +494,13 @@ typedef struct mln_style_transition_options {
   bool enable_placement_transitions MLN_BINDING(
     "mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS"
   );
+  /**
+   * The share of the change that a transition shows over the share of its
+   * duration. Without it, transitions ease in and out with
+   * (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it.
+   */
+  mln_unit_bezier easing
+    MLN_BINDING("mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_EASING");
 } mln_style_transition_options;
 
 /**

@@ -6,7 +6,7 @@ use crate::geo::LatLng;
 use crate::padding::Padding;
 use crate::property::color_ramp::ColorRampPropertyValue;
 use crate::property::table::{Kind, StyleProperty};
-use crate::property::transition::TransitionOptions;
+use crate::property::transition::{PropertyTransition, TransitionOptions};
 use crate::property::value::PropertyValue;
 use crate::types::{Position, ProjectionDefinition, Rotation, VariableAnchorOffsetCollection};
 
@@ -178,11 +178,11 @@ pub(crate) fn make_style_property<T: ValueFactory>(value: &PropertyValue<T>) -> 
 }
 
 #[must_use]
-pub(crate) fn make_transition_style_property(value: &TransitionOptions) -> StyleProperty {
+pub(crate) fn make_transition_style_property(value: &PropertyTransition) -> StyleProperty {
     if !value.is_defined() {
         return StyleProperty::default();
     }
-    StyleProperty::new(make_value(value), Kind::Transition)
+    StyleProperty::new(value.serialize(), Kind::Transition)
 }
 
 #[must_use]

@@ -9,20 +9,22 @@
 use std::fmt::Debug;
 use std::time::Duration;
 
+use crate::constants::DEFAULT_STYLE_TRANSITION_EASE;
 use crate::expression::{Dependency, global_state_refs_intersect};
 use crate::interpolate::Interpolate;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
-use crate::property::transition::{GlobalStateChange, TransitionOptions, TransitionParameters};
+use crate::property::transition::{GlobalStateChange, PropertyTransition, TransitionOptions, TransitionParameters};
 use crate::property::value::StyleValue;
 use crate::time::Instant;
+use crate::unitbezier::UnitBezier;
 
 /// A value, and the values it transitions from.
 #[derive(Clone, Debug, Default)]
 pub struct Transitioning<V> {
     /// The value transitioned from, until the transition ends: evaluating
     /// after that drops it.
-    prior: Option<Box<Transitioning<V>>>,
+    prior: Option<Box<Prior<V>>>,
     /// When the transition from `prior` was set up; `None` without a clock,
     /// where it has already ended.
     start: Option<Instant>,
@@ -31,6 +33,13 @@ pub struct Transitioning<V> {
     /// How long it lasts once it has begun.
     duration: Duration,
     value: V,
+}
+
+/// The value a transition comes from, and how it eases from it.
+#[derive(Clone, Debug)]
+struct Prior<V> {
+    value: Transitioning<V>,
+    easing: UnitBezier,
 }
 
 /// Where a transition stands at a time.
@@ -57,7 +66,10 @@ impl<V: StyleValue> Transitioning<V> {
         now: Option<Instant>,
     ) -> Self {
         Transitioning {
-            prior: if transition.is_defined() { Some(Box::new(prior)) } else { None },
+            prior: transition.is_defined().then(|| {
+                let [x1, y1, x2, y2] = transition.easing.unwrap_or(DEFAULT_STYLE_TRANSITION_EASE);
+                Box::new(Prior { value: prior, easing: UnitBezier::new(x1, y1, x2, y2) })
+            }),
             start: now,
             delay: transition.delay.unwrap_or_default(),
             duration: transition.duration.unwrap_or_default(),
@@ -103,9 +115,9 @@ impl<V: StyleValue> Transitioning<V> {
             self.prior = None;
             return final_value;
         }
-        let prior_value = prior.evaluate(evaluation, parameters, default);
+        let prior_value = prior.value.evaluate(evaluation, parameters, default);
         match stage {
-            Stage::Running(t) => prior_value.interpolate(&final_value, ease_cubic_in_out(t)),
+            Stage::Running(t) => prior_value.interpolate(&final_value, prior.easing.solve(t, 1e-6)),
             Stage::Delayed | Stage::Ended => prior_value,
         }
     }
@@ -123,7 +135,7 @@ impl<V: StyleValue> Transitioning<V> {
     pub(crate) fn retain_prior_global_state(&mut self, change: &GlobalStateChange) {
         self.value.retain_prior_global_state(change);
         if let Some(prior) = &mut self.prior {
-            prior.retain_prior_global_state(change);
+            prior.value.retain_prior_global_state(change);
         }
     }
 
@@ -163,14 +175,14 @@ impl<V: StyleValue> Transitioning<V> {
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Transitionable<V> {
     pub value: V,
-    pub(crate) options: TransitionOptions,
+    pub(crate) options: PropertyTransition,
 }
 
 impl<V: StyleValue> Transitionable<V> {
     /// A value that transitions with the style's default transition.
     #[must_use]
     pub fn new(value: V) -> Self {
-        Transitionable { value, options: TransitionOptions::default() }
+        Transitionable { value, options: PropertyTransition::default() }
     }
 
     /// The value, in transition from `prior` as `params` and the value's
@@ -183,12 +195,7 @@ impl<V: StyleValue> Transitionable<V> {
                 return prior;
             }
         }
-        Transitioning::with_prior(
-            self.value.clone(),
-            prior,
-            &self.options.reverse_merge(&params.transition),
-            params.now,
-        )
+        Transitioning::with_prior(self.value.clone(), prior, &self.options.merged(&params.transition), params.now)
     }
 }
 
@@ -767,16 +774,5 @@ impl OverridableSection for crate::expression::formatted::FormattedSection {
 impl OverridableSection for crate::expression::forms::format::FormatExpressionSection {
     fn has_text_color(&self) -> bool {
         self.text_color.is_some()
-    }
-}
-
-/// How far a transition that has run `t` of its duration has come, as the
-/// style spec eases transitions: slow at both ends, halfway at the middle.
-fn ease_cubic_in_out(t: f64) -> f64 {
-    match t {
-        ..=0.0 => 0.0,
-        1.0.. => 1.0,
-        _ if t < 0.5 => 4.0 * t * t * t,
-        _ => 1.0 - 4.0 * (1.0 - t).powi(3),
     }
 }

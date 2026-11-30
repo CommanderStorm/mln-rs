@@ -416,7 +416,7 @@ impl Map {
                     self.emit(MapEvent::LoadingStarted);
                 }
                 LoadEvent::Parsed(style, font_faces) => {
-                    self.style = Arc::new(style);
+                    self.style = style;
                     self.font_faces = font_faces;
                     self.watch_sources();
                     // A style that loads takes every source's feature state

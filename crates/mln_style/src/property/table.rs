@@ -17,7 +17,7 @@ use crate::expression::Functions;
 use crate::feature::{Value, ValueObject};
 use crate::layer::PropertyScope;
 use crate::property::set::Transitionable;
-use crate::property::transition::TransitionOptions;
+use crate::property::transition::PropertyTransition;
 use crate::property::value::StyleValue;
 
 /// One property in a [`PropertyTable`].
@@ -390,7 +390,7 @@ fn changed_value<V: StyleValue>(
 enum PaintChange<V> {
     None,
     Value(V),
-    Options(TransitionOptions),
+    Options(PropertyTransition),
 }
 
 /// Sets `change` to what setting a paint property's value, or with
@@ -408,7 +408,7 @@ fn paint_change<V: StyleValue>(
 ) -> bool {
     if transition {
         let mut conversion_error = Error::default();
-        match <TransitionOptions as Converter>::convert(value, &mut conversion_error) {
+        match <PropertyTransition as Converter>::convert(value, &mut conversion_error) {
             Some(options) if current.options != options => *change = PaintChange::Options(options),
             Some(_) => {}
             None => *error = Some(conversion_error),

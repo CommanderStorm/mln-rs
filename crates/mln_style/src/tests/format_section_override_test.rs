@@ -28,7 +28,6 @@ use crate::property::evaluated::Evaluated;
 use crate::property::expression::PropertyExpression;
 use crate::property::set::{Transitionable, Transitioning};
 use crate::property::table::layout_properties_differ;
-use crate::property::transition::TransitionOptions;
 use crate::property::value::PropertyValue;
 
 /// `test/include/mln/test/stub_geometry_tile_feature.hpp` (the property-map
@@ -257,14 +256,11 @@ fn symbol_layer_overrides() {
         // overrides it.
         let mut current = LayerStyle::<Symbol>::new(String::new(), String::new());
         let mut updated = current.clone();
-        current.paint.text_color =
-            Transitionable { value: PropertyValue::Constant(Color::green()), options: TransitionOptions::default() };
-        updated.paint.text_color =
-            Transitionable { value: PropertyValue::Constant(Color::green()), options: TransitionOptions::default() };
+        current.paint.text_color = Transitionable::new(PropertyValue::Constant(Color::green()));
+        updated.paint.text_color = Transitionable::new(PropertyValue::Constant(Color::green()));
         assert!(!layout_properties_differ(&current, &updated, true));
 
-        current.paint.text_color =
-            Transitionable { value: PropertyValue::Constant(Color::red()), options: TransitionOptions::default() };
+        current.paint.text_color = Transitionable::new(PropertyValue::Constant(Color::red()));
         assert!(layout_properties_differ(&current, &updated, true));
         assert!(!layout_properties_differ(&current, &updated, false));
     }

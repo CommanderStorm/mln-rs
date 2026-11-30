@@ -37,7 +37,13 @@ pub const DEFAULT_PREFETCH_ZOOM_DELTA: u8 = 4;
 
 pub const DEFAULT_TRANSITION_DURATION: Duration = Duration::from_millis(300);
 
+/// The camera's default easing.
 pub const DEFAULT_TRANSITION_EASE: UnitBezier = UnitBezier::new(0.0, 0.0, 0.25, 1.0);
+
+/// The control points of the style's property transitions' default easing:
+/// slow at both ends and halfway at the middle, within 1% of the style spec's
+/// cubic ease in and out.
+pub const DEFAULT_STYLE_TRANSITION_EASE: [f64; 4] = [0.65, 0.0, 0.35, 1.0];
 
 /// The fonts of `text-font`'s default.
 pub const LAST_RESORT_ALPHABETIC_FONT: &str = "Open Sans Regular";

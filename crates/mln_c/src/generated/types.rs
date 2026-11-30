@@ -2828,6 +2828,7 @@ pub type mln_style_image_info_fields = u32;
 pub const MLN_STYLE_TRANSITION_OPTION_DURATION: mln_style_transition_option_field = 1;
 pub const MLN_STYLE_TRANSITION_OPTION_DELAY: mln_style_transition_option_field = 2;
 pub const MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_style_transition_option_field = 4;
+pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field = 8;
 /// The fields that mln_style_transition_options sets.
 pub type mln_style_transition_option_field = u32;
 /// A set of mln_style_transition_option_field bits.
@@ -3058,6 +3059,10 @@ pub struct mln_style_transition_options {
     pub delay_ms: f64,
     /// Whether symbols fade in and out as the map places them.
     pub enable_placement_transitions: bool,
+    /** The share of the change that a transition shows over the share of its
+ duration. Without it, transitions ease in and out with
+ (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it.*/
+    pub easing: mln_unit_bezier,
 }
 /** The frame that a custom layer draws into, as its callbacks get it.
 

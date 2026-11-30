@@ -152,6 +152,25 @@ fn transition_completes_and_drops_prior() {
     assert!(!t1.has_transition());
 }
 
+#[test]
+fn a_property_transition_eases_with_the_styles_curve() {
+    let style =
+        |easing| TransitionOptions { duration: Some(Duration::from_millis(1000)), easing, ..Default::default() };
+    // (the style's transition, progress after 250 ms)
+    let cases = [
+        // The default eases in: a quarter of the way in, it has come less than a quarter.
+        (style(None), 0.0708),
+        (style(Some([0.0, 0.0, 0.25, 1.0])), 0.5481),
+    ];
+    for (style, expected) in cases {
+        let property = Transitionable::new(PropertyValue::Constant(1.0_f32));
+        let prior = Transitioning::new(PropertyValue::Constant(0.0_f32));
+        let mut property = property.transition(&TransitionParameters::new(Some(start()), style), prior);
+        let progress = evaluate(&mut property, Duration::from_millis(250));
+        assert!((progress - expected).abs() < 1e-3, "{style:?}: {progress}");
+    }
+}
+
 /// `PossiblyEvaluated::evaluate::<P>(z, feature, ...)`, as the circle layer
 /// and the line bucket call it.
 #[test]
@@ -244,7 +263,7 @@ fn untransitioned() -> TransitionParameters {
 }
 
 fn width_transitionable() -> Transitionable<PropertyValue<f32>> {
-    Transitionable { value: global_state_value("width"), options: TransitionOptions::default() }
+    Transitionable::new(global_state_value("width"))
 }
 
 // gtest: TransitioningPropertyValue.GlobalStateChangeTransitionsFromPriorState
@@ -309,7 +328,7 @@ fn global_state_change_snaps_pattern_image() {
         &Functions::with_builtins(),
     )
     .unwrap_or_else(|| panic!("{}", error.message));
-    let value = Transitionable { value: pattern, options: TransitionOptions::default() };
+    let value = Transitionable::new(pattern);
     let mut property = value.transition(&untransitioned(), Transitioning::default());
 
     // Pattern images are laid out into tiles, not interpolated, so the state change applies at once.

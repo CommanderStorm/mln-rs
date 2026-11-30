@@ -12,7 +12,7 @@ use crate::geo::LatLng;
 use crate::property::convert::convert_property_value;
 use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
 use crate::property::set::Transitionable;
-use crate::property::transition::{TransitionOptions, TransitionParameters};
+use crate::property::transition::{PropertyTransition, TransitionOptions, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
 use crate::time::Instant;
 
@@ -33,7 +33,7 @@ fn lat_lng(lat: f64, lon: f64) -> LatLng {
     LatLng::new(lat, lon).unwrap()
 }
 
-fn set(position: LatLng, options: TransitionOptions) -> PositionProperties::Transitionable {
+fn set(position: LatLng, options: PropertyTransition) -> PositionProperties::Transitionable {
     PositionProperties::Transitionable {
         position: Transitionable { value: PropertyValue::Constant(position), options },
     }
@@ -70,7 +70,7 @@ fn converts_and_writes_longitude_first() {
 
 #[test]
 fn crosses_the_wire() {
-    let properties = set(lat_lng(-33.9, 151.2), TransitionOptions::default());
+    let properties = set(lat_lng(-33.9, 151.2), PropertyTransition::default());
     let decoded: PositionProperties::Transitionable =
         mln_wire::from_slice(&mln_wire::to_vec(&properties).unwrap()).unwrap();
     assert_eq!(decoded, properties);
@@ -85,8 +85,8 @@ fn transitions_across_the_antimeridian() {
         PropertyEvaluationParameters::with_zoom_history(zoom_history, Some(start + elapsed), Duration::ZERO)
     };
 
-    let from = set(lat_lng(0.0, 170.0), TransitionOptions::default());
-    let to = set(lat_lng(0.0, -170.0), TransitionOptions::new(Some(Duration::from_secs(1)), None, false));
+    let from = set(lat_lng(0.0, 170.0), PropertyTransition::default());
+    let to = set(lat_lng(0.0, -170.0), PropertyTransition { duration: Some(Duration::from_secs(1)), delay: None });
     let mut unevaluated =
         to.transitioned(&TransitionParameters::new(Some(start), TransitionOptions::default()), from.untransitioned());
 

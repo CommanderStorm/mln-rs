@@ -243,14 +243,16 @@ impl Style {
                 self.apply(Edit::SetGlobalStateDefaults(defaults))?;
             }
             "transition" => {
-                let placement = self.transition_options().enable_placement_transitions;
+                let current = self.transition_options();
                 let mut transition = if value.is_null() {
                     TransitionOptions::with_duration(DEFAULT_TRANSITION_DURATION)
                 } else {
                     TransitionOptions::convert(&convertible, &mut error)
                         .ok_or_else(|| conversion_error(&context, &error))?
                 };
-                transition.enable_placement_transitions = placement;
+                // The host's settings, which a style can't set, stay.
+                transition.enable_placement_transitions = current.enable_placement_transitions;
+                transition.easing = current.easing;
                 self.apply(Edit::SetTransition(transition))?;
             }
             _ => return Err(Error::unsupported(format!("{context} can't change while the style is loaded"))),

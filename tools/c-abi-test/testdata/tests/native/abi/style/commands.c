@@ -340,6 +340,38 @@ static void transition_options_report_the_fields_the_style_sets(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static void transition_easing_reads_back_until_a_style_loads(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_styled_map(runtime);
+
+  mln_style_transition_options native = {
+    .size = sizeof(mln_style_transition_options)
+  };
+  native.fields = MLN_STYLE_TRANSITION_OPTION_EASING;
+  native.easing = (mln_unit_bezier){.x1 = 0, .y1 = 0, .x2 = 0.25, .y2 = 1};
+  set_transition_options(map, &native);
+  mln_style_transition_options read = read_transition_options(map);
+  TEST_ASSERT_BITS_HIGH(MLN_STYLE_TRANSITION_OPTION_EASING, read.fields);
+  TEST_ASSERT_EQUAL_DOUBLE(0.25, read.easing.x2);
+  TEST_ASSERT_EQUAL_DOUBLE(1.0, read.easing.y2);
+
+  mln_style_transition_options rejected = native;
+  rejected.easing.x1 = 1.5;
+  MLN_TEST_EXPECT_COMMAND_FAILED(
+    MLN_STATUS_INVALID_ARGUMENT, "easing",
+    mln_map_set_style_transition_options(
+      map, &rejected, &completion.descriptor, NULL
+    )
+  );
+
+  mln_test_load_style_and_wait(map, mln_test_empty_style_json);
+  read = read_transition_options(map);
+  TEST_ASSERT_BITS_LOW(MLN_STYLE_TRANSITION_OPTION_EASING, read.fields);
+
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 // Raw callers can hand the transition setter a struct no binding would build.
 static void style_transition_options_reject_unsafe_raw_input(void) {
   mln_runtime runtime = mln_test_create_runtime();
@@ -756,6 +788,7 @@ MLN_TEST_GROUP {
   RUN_TEST(global_state_reads_back_defaults_and_set_properties);
   RUN_TEST(the_loaded_style_document_reads_back_as_loaded);
   RUN_TEST(transition_options_report_the_fields_the_style_sets);
+  RUN_TEST(transition_easing_reads_back_until_a_style_loads);
   RUN_TEST(style_transition_options_reject_unsafe_raw_input);
   RUN_TEST(the_style_light_round_trips_through_json);
   RUN_TEST(root_properties_change_the_light_and_the_transition);
