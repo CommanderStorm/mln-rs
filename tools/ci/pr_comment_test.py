@@ -495,6 +495,24 @@ class RenderExpectationsTest(unittest.TestCase):
             {"static/a": ["linux-gl linux-opengl", "macos-metal macos-metal"]},
         )
 
+    def test_parse_unneeded_expectations_keeps_images_a_run_needs(self) -> None:
+        results = {
+            "macos-metal macos-metal": [
+                {"id": "static/a", "status": "Passed", "unneeded_expectations": True},
+                {"id": "static/b", "status": "Passed", "unneeded_expectations": True},
+            ],
+            "linux-gl linux-opengl": [
+                # Passes only with its extra images: they stay.
+                {"id": "static/a", "status": "Passed"},
+                # Fails either way: its extra images don't help it.
+                {"id": "static/b", "status": "Failed"},
+            ],
+        }
+        self.assertEqual(
+            parse_unneeded_expectations(results),
+            {"static/b": ["macos-metal macos-metal"]},
+        )
+
     def test_sanitize_raw_url(self) -> None:
         good = "https://raw.githubusercontent.com/maplibre/mln-rs/abc/a%23b/expected.png"
         self.assertEqual(sanitize_raw_url(good), good)

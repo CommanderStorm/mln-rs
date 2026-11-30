@@ -248,19 +248,28 @@ def expectation_changes(changed_files: list[dict]) -> dict[str, str]:
 
 
 def parse_unneeded_expectations(results: dict[str, object]) -> dict[str, list[str]]:
-    """The test ids that the render runs' results mark as passing without
-    their extra images, each with the runs that did, from each run's name and
-    its results JSON."""
+    """The test ids whose extra images no render run needs, each with the runs
+    that passed it without them, from each run's name and its results JSON.
+
+    The extra images are shared by every backend, so a run that passes the
+    test only with them keeps them, even if other runs pass it without."""
     unneeded: dict[str, list[str]] = {}
+    needed: set[str] = set()
     for run, payload in sorted(results.items()):
         if not isinstance(payload, list):
             continue
         for result in payload:
-            if isinstance(result, dict) and result.get("unneeded_expectations") is True:
-                test_id = result.get("id")
-                if isinstance(test_id, str) and run not in unneeded.setdefault(test_id, []):
+            if not isinstance(result, dict):
+                continue
+            test_id = result.get("id")
+            if not isinstance(test_id, str):
+                continue
+            if result.get("unneeded_expectations") is True:
+                if run not in unneeded.setdefault(test_id, []):
                     unneeded[test_id].append(run)
-    return unneeded
+            elif result.get("status") == "Passed":
+                needed.add(test_id)
+    return {test_id: runs for test_id, runs in unneeded.items() if test_id not in needed}
 
 
 def normalize_source_path(raw: str, repo_name: str = "mln-rs") -> str:
@@ -967,8 +976,8 @@ def _render_expectations_row(expectations: RenderExpectations) -> tuple[str, str
         lines.append("")
     if expectations.unneeded:
         lines.append(
-            "These tests passed on their own images alone, without their extra images, in the runs listed. "
-            "An extra image that no backend needs can go."
+            "These tests passed on their own images alone in every run that passed them, "
+            "so no backend needs their extra images and they can go."
         )
         lines.append("")
         for test_id, runs in sorted(expectations.unneeded.items()):
