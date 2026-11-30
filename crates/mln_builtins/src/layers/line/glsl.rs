@@ -80,7 +80,6 @@ void main() {
     const float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
 
     vec2 a_extrude = in_data.xy - 128.0;
-    float a_direction = mod(in_data.z, 4.0) - 1.0;
     vec2 pos = floor(in_pos_normal * 0.5);
 
     // x is 1 if it's a round cap, 0 otherwise
@@ -100,13 +99,9 @@ void main() {
     // of this vertex.
     vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    float u = 0.5 * a_direction;
-    float t = 1.0 - abs(u);
-    vec2 offset2 = offset * a_extrude * LINE_NORMAL_SCALE * frag_normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    vec2 offset2 = offset * vec2(in_offset_normal) * LINE_NORMAL_SCALE * frag_normal.y;
 
 #ifdef PROJECTION_GLOBE
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector.elements[constant.ubo_index]);
@@ -248,7 +243,6 @@ void main() {
     const float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
 
     vec2 a_extrude = in_data.xy - 128.0;
-    float a_direction = mod(in_data.z, 4.0) - 1.0;
     vec2 pos = floor(in_pos_normal * 0.5);
     frag_lineprogress = (floor(in_data.z / 4.0) + in_data.w * 64.0) * 2.0 / MAX_LINE_DISTANCE;
 
@@ -269,13 +263,9 @@ void main() {
     // of this vertex.
     vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    float u = 0.5 * a_direction;
-    float t = 1.0 - abs(u);
-    vec2 offset2 = offset * a_extrude * LINE_NORMAL_SCALE * frag_normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    vec2 offset2 = offset * vec2(in_offset_normal) * LINE_NORMAL_SCALE * frag_normal.y;
 
 #ifdef PROJECTION_GLOBE
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector.elements[constant.ubo_index]);
@@ -435,7 +425,6 @@ void main() {
     const float LINE_DISTANCE_SCALE = 2.0;
 
     vec2 a_extrude = in_data.xy - 128.0;
-    float a_direction = mod(in_data.z, 4.0) - 1.0;
     vec2 pos = floor(in_pos_normal * 0.5);
 
     // x is 1 if it's a round cap, 0 otherwise
@@ -455,13 +444,9 @@ void main() {
     // of this vertex.
     vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    float u = 0.5 * a_direction;
-    float t = 1.0 - abs(u);
-    vec2 offset2 = offset * a_extrude * LINE_NORMAL_SCALE * frag_normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    vec2 offset2 = offset * vec2(in_offset_normal) * LINE_NORMAL_SCALE * frag_normal.y;
 
 #ifdef PROJECTION_GLOBE
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector.elements[constant.ubo_index]);
@@ -691,7 +676,6 @@ void main() {
     const float LINE_DISTANCE_SCALE = 2.0;
 
     vec2 a_extrude = in_data.xy - 128.0;
-    float a_direction = mod(in_data.z, 4.0) - 1.0;
     float linesofar = (floor(in_data.z / 4.0) + in_data.w * 64.0) * LINE_DISTANCE_SCALE;
     vec2 pos = floor(in_pos_normal * 0.5);
 
@@ -712,13 +696,9 @@ void main() {
     // of this vertex.
     vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    float u = 0.5 * a_direction;
-    float t = 1.0 - abs(u);
-    vec2 offset2 = offset * a_extrude * LINE_NORMAL_SCALE * frag_normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    vec2 offset2 = offset * vec2(in_offset_normal) * LINE_NORMAL_SCALE * frag_normal.y;
 
 #ifdef PROJECTION_GLOBE
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector.elements[constant.ubo_index]);
@@ -921,7 +901,6 @@ void main() {
     const float LINE_DISTANCE_SCALE = 2.0;
 
     vec2 a_extrude = in_data.xy - 128.0;
-    float a_direction = mod(in_data.z, 4.0) - 1.0;
     float linesofar = (floor(in_data.z / 4.0) + in_data.w * 64.0) * LINE_DISTANCE_SCALE;
     frag_lineprogress = (floor(in_data.z / 4.0) + in_data.w * 64.0) * 2.0 / MAX_LINE_DISTANCE;
     vec2 pos = floor(in_pos_normal * 0.5);
@@ -943,13 +922,9 @@ void main() {
     // of this vertex.
     vec2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    float u = 0.5 * a_direction;
-    float t = 1.0 - abs(u);
-    vec2 offset2 = offset * a_extrude * LINE_NORMAL_SCALE * frag_normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    vec2 offset2 = offset * vec2(in_offset_normal) * LINE_NORMAL_SCALE * frag_normal.y;
 
 #ifdef PROJECTION_GLOBE
     const float adjustedThickness = projectLineThickness(pos.y, projectionVector.elements[constant.ubo_index]);

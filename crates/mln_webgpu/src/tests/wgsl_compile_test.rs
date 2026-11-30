@@ -51,7 +51,8 @@ fn every_program_declares_the_properties_its_wgsl_reads_from_uniforms() {
 }
 
 /// A vertex buffer for each step of `program`'s attributes, of all of
-/// those that step by it, in their declared formats.
+/// those that step by it, in their declared formats, each at a multiple of
+/// the 4 bytes WebGPU aligns vertex attributes and strides to.
 fn vertex_layouts(program: &Program) -> Vec<VertexBufferLayout> {
     [VertexStep::Vertex, VertexStep::Instance]
         .into_iter()
@@ -62,7 +63,7 @@ fn vertex_layouts(program: &Program) -> Vec<VertexBufferLayout> {
                 .filter(|&(_, at, _)| at == step)
                 .map(|(location, _, attribute)| {
                     let offset = stride;
-                    stride += attribute.format.stride() as u32;
+                    stride += (attribute.format.stride() as u32).next_multiple_of(4);
                     VertexAttribute { location: location as u32, format: attribute.format, offset }
                 })
                 .collect();

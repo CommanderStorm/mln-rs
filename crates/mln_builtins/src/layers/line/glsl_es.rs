@@ -169,7 +169,6 @@ lowp float floorwidth = u_floorwidth;
     float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
 
     vec2 a_extrude = a_data.xy - 128.0;
-    float a_direction = mod(a_data.z, 4.0) - 1.0;
     float a_linesofar = (floor(a_data.z / 4.0) + a_data.w * 64.0) * LINE_DISTANCE_SCALE;
     v_lineprogress = (floor(a_data.z / 4.0) + a_data.w * 64.0) * 2.0 / MAX_LINE_DISTANCE;
 
@@ -195,13 +194,9 @@ lowp float floorwidth = u_floorwidth;
     // of this vertex.
     mediump vec2 dist =outset * a_extrude * scale;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    mediump float u = 0.5 * a_direction;
-    mediump float t = 1.0 - abs(u);
-    mediump vec2 offset2 = offset * a_extrude * scale * normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    mediump vec2 offset2 = offset * a_offset_normal * scale * normal.y;
 
 #ifdef PROJECTION_GLOBE
     float adjustedThickness = projectLineThickness(pos.y);
@@ -375,7 +370,6 @@ mediump float width = u_width;
     float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
 
     vec2 a_extrude = a_data.xy - 128.0;
-    float a_direction = mod(a_data.z, 4.0) - 1.0;
 
     v_lineprogress = (floor(a_data.z / 4.0) + a_data.w * 64.0) * 2.0 / MAX_LINE_DISTANCE;
 
@@ -401,13 +395,9 @@ mediump float width = u_width;
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * scale;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    mediump float u = 0.5 * a_direction;
-    mediump float t = 1.0 - abs(u);
-    mediump vec2 offset2 = offset * a_extrude * scale * normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    mediump vec2 offset2 = offset * a_offset_normal * scale * normal.y;
 
 #ifdef PROJECTION_GLOBE
     float adjustedThickness = projectLineThickness(pos.y);
@@ -557,7 +547,6 @@ pattern_to = a_pattern_to;
     float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
 
     vec2 a_extrude = a_data.xy - 128.0;
-    float a_direction = mod(a_data.z, 4.0) - 1.0;
     float a_linesofar = (floor(a_data.z / 4.0) + a_data.w * 64.0) * LINE_DISTANCE_SCALE;
     // float tileRatio = u_scale.y;
     vec2 pos = floor(a_pos_normal * 0.5);
@@ -582,13 +571,9 @@ pattern_to = a_pattern_to;
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * scale;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    mediump float u = 0.5 * a_direction;
-    mediump float t = 1.0 - abs(u);
-    mediump vec2 offset2 = offset * a_extrude * scale * normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    mediump vec2 offset2 = offset * a_offset_normal * scale * normal.y;
 
 #ifdef PROJECTION_GLOBE
     float adjustedThickness = projectLineThickness(pos.y);
@@ -798,7 +783,6 @@ lowp float floorwidth = u_floorwidth;
     float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
 
     vec2 a_extrude = a_data.xy - 128.0;
-    float a_direction = mod(a_data.z, 4.0) - 1.0;
     float a_linesofar = (floor(a_data.z / 4.0) + a_data.w * 64.0) * LINE_DISTANCE_SCALE;
 
     vec2 pos = floor(a_pos_normal * 0.5);
@@ -823,13 +807,9 @@ lowp float floorwidth = u_floorwidth;
     // of this vertex.
     mediump vec2 dist =outset * a_extrude * scale;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    mediump float u = 0.5 * a_direction;
-    mediump float t = 1.0 - abs(u);
-    mediump vec2 offset2 = offset * a_extrude * scale * normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    mediump vec2 offset2 = offset * a_offset_normal * scale * normal.y;
 
 #ifdef PROJECTION_GLOBE
     float adjustedThickness = projectLineThickness(pos.y);
@@ -1008,7 +988,6 @@ mediump float width = u_width;
     float ANTIALIASING = 1.0 / DEVICE_PIXEL_RATIO / 2.0;
 
     vec2 a_extrude = a_data.xy - 128.0;
-    float a_direction = mod(a_data.z, 4.0) - 1.0;
 
     v_linesofar = (floor(a_data.z / 4.0) + a_data.w * 64.0) * 2.0;
 
@@ -1034,13 +1013,9 @@ mediump float width = u_width;
     // of this vertex.
     mediump vec2 dist = outset * a_extrude * scale;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line.
-    // We do this by creating a vector that points towards the extrude, but rotate
-    // it when we're drawing round end points (a_direction = -1 or 1) since their
-    // extrude vector points in another direction.
-    mediump float u = 0.5 * a_direction;
-    mediump float t = 1.0 - abs(u);
-    mediump vec2 offset2 = offset * a_extrude * scale * normal.y * mat2(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    mediump vec2 offset2 = offset * a_offset_normal * scale * normal.y;
 
 #ifdef PROJECTION_GLOBE
     float adjustedThickness = projectLineThickness(pos.y);

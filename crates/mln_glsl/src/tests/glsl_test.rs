@@ -399,7 +399,7 @@ fn buffers_are_the_renderers() {
 /// `data_type`: the integer formats as integers of their signedness.
 fn input_type(data_type: AttributeDataType) -> (ScalarKind, u32) {
     match data_type {
-        AttributeDataType::Short2 => (ScalarKind::Sint, 2),
+        AttributeDataType::Byte2 | AttributeDataType::Short2 => (ScalarKind::Sint, 2),
         AttributeDataType::Short4 => (ScalarKind::Sint, 4),
         AttributeDataType::UShort2 => (ScalarKind::Uint, 2),
         AttributeDataType::UByte4 | AttributeDataType::UShort4 => (ScalarKind::Uint, 4),

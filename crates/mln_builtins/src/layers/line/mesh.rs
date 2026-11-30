@@ -1,6 +1,6 @@
 //! Line meshes: a strip of triangles along a line, whose vertices hold the
-//! direction to extrude them in, so that the line shaders draw one mesh at
-//! any line width, gap width and offset.
+//! directions to extrude and offset them in, so that the line shaders draw
+//! one mesh at any line width, gap width and offset.
 
 use geometry::Point;
 use glam::DVec2;
@@ -36,35 +36,44 @@ impl From<VertexSide> for bool {
 }
 
 /// A vertex of a line mesh: its position, doubled, with the round and up
-/// flags in the low bits, then its extrusion and distance along the line.
+/// flags in the low bits, then its extrusion and distance along the line,
+/// and the direction `line-offset` moves it in. The last two bytes pad the
+/// vertex to the 4-byte stride that vertex buffers take.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub(crate) struct LineLayoutVertex {
     pub(crate) a1: [i16; 2],
     pub(crate) a2: [u8; 4],
+    pub(crate) a3: [i8; 2],
+    padding: [u8; 2],
 }
 
-mln_engine::vertex_attributes!(LineLayoutVertex { a1 => "pos_normal": Short2, a2 => "data": UByte4 });
+mln_engine::vertex_attributes!(LineLayoutVertex {
+    a1 => "pos_normal": Short2,
+    a2 => "data": UByte4,
+    a3 => "offset_normal": Byte2,
+});
 
 impl LineLayoutVertex {
     /// The vertex at `at` that the shader moves by `extrude` times half the
-    /// line's width. `round` marks a round cap or join, `side` distinguishes
-    /// the two vertices at this point, and the sign of `end` indicates which
-    /// way the vertex is moved along the line. `distance` is in the buffer's
-    /// units, [`LINE_DISTANCE_SCALE`] of the distance along the line.
-    fn new(at: Point<i16>, extrude: DVec2, round: VertexRound, side: VertexSide, end: f64, distance: u32) -> Self {
-        // The direction, -1, 0 or 1, plus 1.
-        let dir = u8::from(end >= 0.0) + u8::from(end > 0.0);
-        // A byte with 128 for 0, in units of 1/63.
-        let byte = |v: f64| ((v * 63.0).round() + 128.0).clamp(0.0, 255.0) as u8;
+    /// line's width, and by `offset` times its offset. `round` marks a round
+    /// cap or join, and `side` distinguishes the two vertices at this point.
+    /// `distance` is in the buffer's units, [`LINE_DISTANCE_SCALE`] of the
+    /// distance along the line.
+    fn new(at: Point<i16>, extrude: DVec2, offset: DVec2, round: VertexRound, side: VertexSide, distance: u32) -> Self {
+        // In units of 1/63.
+        let scale = |v: f64| (v * 63.0).round().clamp(-128.0, 127.0);
+        let byte = |v: f64| (scale(v) + 128.0) as u8;
         LineLayoutVertex {
             a1: [
                 at.x.wrapping_mul(2) | i16::from(bool::from(round)),
                 at.y.wrapping_mul(2) | i16::from(bool::from(side)),
             ],
-            // The direction in the low two bits, then the distance's low 6
-            // bits, and its high 8 bits.
-            a2: [byte(extrude.x), byte(extrude.y), dir | ((distance & 0x3F) << 2) as u8, (distance >> 6) as u8],
+            // The distance's low 6 bits above two unused ones, then its high
+            // 8 bits.
+            a2: [byte(extrude.x), byte(extrude.y), ((distance & 0x3F) << 2) as u8, (distance >> 6) as u8],
+            a3: [scale(offset.x) as i8, scale(offset.y) as i8],
+            padding: [0; 2],
         }
     }
 }
@@ -89,6 +98,16 @@ const SHARP_CORNER_OFFSET: f64 = 15.0;
 
 /// The angle each pie slice of a fake round join spans.
 const DEGREES_PER_SLICE: f64 = 20.0;
+
+/// The longest miter vector that `line-offset` moves a join along, as a
+/// multiple of the offset: the longest that the offset's bytes hold.
+const MAX_OFFSET_MITER_LENGTH: f64 = 2.0;
+
+/// The miter lengths over which `line-offset` eases from a join's miter
+/// vector to its vertices' own normals. The bisector of a turn this sharp
+/// points along the line rather than across it, so a join offset along it
+/// would move forward past its neighbors instead of to the side.
+const OFFSET_FALLBACK: (f64, f64) = (3.0, 8.0);
 
 /// How a line is meshed: the shape of its joins and caps, from its layout
 /// properties.
@@ -196,6 +215,42 @@ impl Turn {
     fn turns_left(&self) -> bool {
         self.prev_normal.perp_dot(self.next_normal) > 0.0
     }
+
+    /// The direction `line-offset` moves the left vertex at this turn whose
+    /// own normal is `normal`. The two offset segments meet on the bisector,
+    /// a miter length out, so every vertex of a join moves there, up to
+    /// [`MAX_OFFSET_MITER_LENGTH`] and easing back to `normal` past
+    /// [`OFFSET_FALLBACK`]. Where the line goes straight on, or ends, that's
+    /// the segment's normal.
+    fn offset(&self, normal: DVec2) -> DVec2 {
+        if self.miter_length <= OFFSET_FALLBACK.0 {
+            return self.miter_offset();
+        }
+        self.miter_offset().lerp(normal, self.offset_fallback())
+    }
+
+    fn miter_offset(&self) -> DVec2 {
+        self.join_normal * self.miter_length.min(MAX_OFFSET_MITER_LENGTH)
+    }
+
+    /// How far, from 0 to 1, [`OFFSET_FALLBACK`] eases this turn's offsets
+    /// back to their vertices' normals.
+    fn offset_fallback(&self) -> f64 {
+        let (start, end) = OFFSET_FALLBACK;
+        ((self.miter_length - start) / (end - start)).clamp(0.0, 1.0)
+    }
+
+    /// The direction `line-offset` moves the left vertex near this turn on
+    /// the segment of `normal`, which [`Turn::offset`] would otherwise move
+    /// past it, folding the line back on itself where it turns: across the
+    /// segment by one offset, as any vertex of the segment, and along it as
+    /// far as the join moves, up to what the offset's bytes hold.
+    fn offset_near(&self, normal: DVec2) -> DVec2 {
+        let miter = self.miter_offset();
+        let max_along = (MAX_OFFSET_MITER_LENGTH * MAX_OFFSET_MITER_LENGTH - 1.0).sqrt();
+        let along = (miter - normal * miter.dot(normal)).clamp_length_max(max_along);
+        (normal + along).lerp(normal, self.offset_fallback())
+    }
 }
 
 /// What a vertex of a line draws: a join of the segments on either side of
@@ -281,14 +336,16 @@ impl Strip<'_> {
             let turn = Turn::new(prev_normal, next_normal);
             let join = prev.is_some() && next.is_some();
             let corner = Corner::new(options, join, &turn);
-            let sharp = join && turn.cos_half_angle < COS_HALF_SHARP_CORNER;
+            // Past 16× overscaling a sharp corner gets no points around it,
+            // which would land on the corner, offset apart from it.
+            let sharp = join && turn.cos_half_angle < COS_HALF_SHARP_CORNER && sharp_corner_offset > 0.0;
 
             if let Some(mut from) = prev {
                 // A ring's first corner leaves this to its last.
                 if sharp && i > 0 && distance(from, at) > 2.0 * sharp_corner_offset {
                     let before = toward(at, from, sharp_corner_offset);
                     self.distance += distance(from, before);
-                    self.add_pair(before, prev_normal, 0.0, 0.0, VertexRound::Sharp);
+                    self.add_pair(before, prev_normal, turn.offset_near(prev_normal), 0.0, 0.0, VertexRound::Sharp);
                     from = before;
                 }
                 self.distance += distance(from, at);
@@ -305,7 +362,7 @@ impl Strip<'_> {
             {
                 let after = toward(at, next, sharp_corner_offset);
                 self.distance += distance(at, after);
-                self.add_pair(after, next_normal, 0.0, 0.0, VertexRound::Sharp);
+                self.add_pair(after, next_normal, turn.offset_near(next_normal), 0.0, 0.0, VertexRound::Sharp);
                 prev = Some(after);
             }
             prev_normal = next_normal;
@@ -318,7 +375,10 @@ impl Strip<'_> {
     fn add_corner(&mut self, corner: Corner, at: Point<i16>, ends: bool, starts: bool, turn: &Turn) {
         let Turn { prev_normal, next_normal, join_normal, miter_length, .. } = *turn;
         match corner {
-            Corner::Miter => self.add_pair(at, join_normal * miter_length, 0.0, 0.0, VertexRound::Sharp),
+            Corner::Miter => {
+                let normal = join_normal * miter_length;
+                self.add_pair(at, normal, turn.offset(normal), 0.0, 0.0, VertexRound::Sharp);
+            }
             Corner::FlipBevel => {
                 let normal = if miter_length > 100.0 {
                     // The segments are almost parallel.
@@ -329,38 +389,40 @@ impl Strip<'_> {
                         miter_length * (prev_normal + next_normal).length() / (prev_normal - next_normal).length();
                     join_normal.perp() * bevel_length * direction
                 };
-                self.add_pair(at, normal, 0.0, 0.0, VertexRound::Sharp);
-                self.add_pair(at, -normal, 0.0, 0.0, VertexRound::Sharp);
+                self.add_pair(at, normal, turn.offset(normal), 0.0, 0.0, VertexRound::Sharp);
+                self.add_pair(at, -normal, turn.offset(-normal), 0.0, 0.0, VertexRound::Sharp);
             }
             Corner::Bevel | Corner::FakeRound => {
                 let turns_left = turn.turns_left();
                 let offset = -(miter_length * miter_length - 1.0).sqrt();
                 let (left, right) = if turns_left { (offset, 0.0) } else { (0.0, offset) };
                 if ends {
-                    self.add_pair(at, prev_normal, left, right, VertexRound::Sharp);
+                    self.add_pair(at, prev_normal, turn.offset(prev_normal), left, right, VertexRound::Sharp);
                 }
                 if corner == Corner::FakeRound {
                     self.add_pie_slices(at, turn);
                 }
-                self.add_pair(at, next_normal, -left, -right, VertexRound::Sharp);
+                self.add_pair(at, next_normal, turn.offset(next_normal), -left, -right, VertexRound::Sharp);
             }
             Corner::Butt | Corner::Square | Corner::Round => {
                 let round = if corner == Corner::Round { VertexRound::Round } else { VertexRound::Sharp };
                 let end = if corner == Corner::Butt { 0.0 } else { 1.0 };
                 if ends {
+                    let offset = turn.offset(prev_normal);
                     if round == VertexRound::Round {
-                        self.add_pair(at, prev_normal, 0.0, 0.0, VertexRound::Sharp);
+                        self.add_pair(at, prev_normal, offset, 0.0, 0.0, VertexRound::Sharp);
                     }
-                    self.add_pair(at, prev_normal, end, end, round);
+                    self.add_pair(at, prev_normal, offset, end, end, round);
                     if end != 0.0 {
                         // The cap ends this strip.
                         self.last = [None; 2];
                     }
                 }
                 if starts {
-                    self.add_pair(at, next_normal, -end, -end, round);
+                    let offset = turn.offset(next_normal);
+                    self.add_pair(at, next_normal, offset, -end, -end, round);
                     if round == VertexRound::Round {
-                        self.add_pair(at, next_normal, 0.0, 0.0, VertexRound::Sharp);
+                        self.add_pair(at, next_normal, offset, 0.0, 0.0, VertexRound::Sharp);
                     }
                 }
             }
@@ -375,6 +437,8 @@ impl Strip<'_> {
         let cos_angle = turn.prev_normal.dot(turn.next_normal);
         let turns_left = turn.turns_left();
         let (side, sign) = if turns_left { (VertexSide::Right, -1.0) } else { (VertexSide::Left, 1.0) };
+        // A fake round join is never sharp enough to ease its offset back.
+        let offset = turn.miter_offset() * sign;
         for m in 1..slices {
             let mut t = f64::from(m) / f64::from(slices);
             if t != 0.5 {
@@ -386,7 +450,7 @@ impl Strip<'_> {
                 t += t * t2 * (t - 1.0) * (a * t2 * t2 + b);
             }
             let normal = turn.prev_normal.lerp(turn.next_normal, t).normalize();
-            let slice = self.push(at, normal * sign, VertexRound::Sharp, side, 0.0);
+            let slice = self.push(at, normal * sign, offset, VertexRound::Sharp, side);
             // Each slice fans out from the vertex on the inside of the turn.
             self.last[usize::from(turns_left)] = Some(slice);
         }
@@ -394,14 +458,23 @@ impl Strip<'_> {
 
     /// Adds a vertex on each side of the line at `at`, extruded along
     /// `normal`, and moved back along the line by `end_left` and `end_right`
-    /// times the extrusion: forward for a negative one.
-    fn add_pair(&mut self, at: Point<i16>, normal: DVec2, end_left: f64, end_right: f64, round: VertexRound) {
+    /// times the extrusion: forward for a negative one. `line-offset` moves
+    /// the left vertex along `offset` and the right one along its opposite.
+    fn add_pair(
+        &mut self,
+        at: Point<i16>,
+        normal: DVec2,
+        offset: DVec2,
+        end_left: f64,
+        end_right: f64,
+        round: VertexRound,
+    ) {
         let along = normal.perp();
-        for (extrude, side, end) in [
-            (normal - along * end_left, VertexSide::Left, end_left),
-            (-normal - along * end_right, VertexSide::Right, -end_right),
+        for (extrude, offset, side) in [
+            (normal - along * end_left, offset, VertexSide::Left),
+            (-normal - along * end_right, -offset, VertexSide::Right),
         ] {
-            let vertex = self.push(at, extrude, round, side, end);
+            let vertex = self.push(at, extrude, offset, round, side);
             self.last = [self.last[1], Some(vertex)];
         }
 
@@ -409,13 +482,13 @@ impl Strip<'_> {
         // at zero, at a pair of vertices of its own.
         if self.clip.is_none() && self.distance > MAX_LINE_DISTANCE / 2.0 {
             self.distance = 0.0;
-            self.add_pair(at, normal, end_left, end_right, round);
+            self.add_pair(at, normal, offset, end_left, end_right, round);
         }
     }
 
     /// Pushes a vertex, makes a triangle of it and the strip's last two,
     /// and returns its index in the line.
-    fn push(&mut self, at: Point<i16>, extrude: DVec2, round: VertexRound, side: VertexSide, end: f64) -> u32 {
+    fn push(&mut self, at: Point<i16>, extrude: DVec2, offset: DVec2, round: VertexRound, side: VertexSide) -> u32 {
         let distance = match self.clip {
             // The fraction of the whole line, in the buffer's range.
             Some(clip) => {
@@ -427,9 +500,9 @@ impl Strip<'_> {
         self.vertices.push(LineLayoutVertex::new(
             at,
             extrude,
+            offset,
             round,
             side,
-            end,
             (distance * LINE_DISTANCE_SCALE) as u32,
         ));
         let vertex = (self.vertices.len() - 1 - self.first) as u32;
@@ -458,4 +531,40 @@ fn normal(a: Point<i16>, b: Point<i16>) -> DVec2 {
 fn toward(from: Point<i16>, to: Point<i16>, distance: f64) -> Point<i16> {
     let step = ((vec(to) - vec(from)) * (distance / vec(from).distance(vec(to)))).round();
     Point::new(from.x + step.x as i16, from.y + step.y as i16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where the shader moves the vertices of `line` on `side` for an offset
+    /// of `offset` tile units, in the order the mesh adds them.
+    fn offset_vertices(line: &[Point<i16>], offset: f64, side: VertexSide) -> Vec<DVec2> {
+        let (mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new());
+        let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
+        add_line(&mut vertices, &mut triangles, &mut LineScratch::default(), line, &LineOptions::default());
+        // The right vertices' offsets are the opposite of the left ones'.
+        let sign = if side == VertexSide::Left { 1.0 } else { -1.0 };
+        vertices
+            .iter()
+            .filter(|v| (v.a1[1] & 1 == 1) == bool::from(side))
+            .map(|v| {
+                let at = DVec2::new(f64::from(v.a1[0] >> 1), f64::from(v.a1[1] >> 1));
+                at + DVec2::new(f64::from(v.a3[0]), f64::from(v.a3[1])) / 63.0 * offset * sign
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_offset_line_turns_where_its_offset_segments_meet() {
+        // A right angle: its sharp corner adds a vertex 240 units before and
+        // after it, which an offset of 512 moves past the corner on the
+        // inside of the turn unless they move along the line with it.
+        let line = [Point::new(0, 0), Point::new(1000, 0), Point::new(1000, 1000)];
+        let expected = [(0.0, 512.0), (248.0, 512.0), (488.0, 512.0), (488.0, 752.0), (488.0, 1000.0)];
+        for side in [VertexSide::Left, VertexSide::Right] {
+            let vertices = offset_vertices(&line, 512.0, side);
+            assert_eq!(vertices, expected.map(|(x, y)| DVec2::new(x, y)), "{side:?}");
+        }
+    }
 }
