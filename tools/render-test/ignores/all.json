@@ -195,7 +195,6 @@
   "static/mlt/render-layers/render-roads": "The `debug` tile borders, a debug overlay that mln-rs doesn't draw",
   "static/mlt/render-layers/render-water": "The `debug` tile borders, a debug overlay that mln-rs doesn't draw",
   "static/pixel-ratio/veryhigh": "GL JS caps its canvas at the GPU's largest size, which this 8960 px wide render passes, so the corner it reads holds another part of the map",
-  "static/projection/global-state": "The projection's type is evaluated without global state, so global-state falls back to mercator (#593)",
   "static/projection/globe/atmosphere/atmosphere-blend/base": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels",
   "static/projection/globe/atmosphere/base": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels",
   "static/projection/globe/atmosphere/light-position-map": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels",

@@ -55,6 +55,10 @@
     "allowed": 0.0033,
     "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
   },
+  "static/projection/global-state": {
+    "allowed": 0.0003,
+    "reason": "The coastlines' edges and the planet's limb, which differ from GL JS's by single pixels."
+  },
   "static/projection/globe/terrain/atmosphere/base": {
     "allowed": 0.0006,
     "reason": "The planet's limb is the chords of the surface's grid, which differ from GL JS's by single pixels."

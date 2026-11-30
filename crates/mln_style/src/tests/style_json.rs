@@ -2,6 +2,8 @@
 //! style ABI tests (`tests/native/abi/style`), which reach them through the C
 //! layer.
 
+use std::sync::Arc;
+
 use crate::StyleRegistry;
 use crate::error::{Error, ErrorKind};
 use crate::style::Style;
@@ -363,6 +365,39 @@ fn a_registered_projection_reads_back_by_its_name() {
     style.set_root_property_json("projection", r#"{"type":"mercator"}"#).unwrap();
     assert_eq!(root_property(&style, "projection").as_deref(), Some(r#"{"type":"mercator"}"#));
     assert_eq!(style.projection().registered_name(), None);
+}
+
+#[test]
+fn the_projection_reads_the_global_state() {
+    use crate::types::{ProjectionDefinition, ProjectionType};
+    let globe = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
+    let mercator = ProjectionDefinition::new(ProjectionType::Mercator);
+    let mut style = Style::new(StyleRegistry::with_builtins());
+    style.load_json(
+        r#"{"version":8,"sources":{},"layers":[],
+            "state":{"projectionType":{"default":"vertical-perspective"},"theme":{"default":"light"}},
+            "projection":{"type":["global-state","projectionType"]}}"#,
+    );
+    assert_eq!(style.projection().evaluate(0.0), globe);
+
+    let before = Arc::clone(style.projection());
+    style.set_global_state_property_json("projectionType", r#""mercator""#).unwrap();
+    assert_eq!(style.projection().evaluate(0.0), mercator);
+    assert!(!Arc::ptr_eq(&before, style.projection()), "a new projection, for the map to notice");
+
+    let before = Arc::clone(style.projection());
+    style.set_global_state_property_json("theme", r#""dark""#).unwrap();
+    assert!(Arc::ptr_eq(&before, style.projection()), "a property the projection doesn't read");
+
+    style.set_global_state_property_json("projectionType", "null").unwrap();
+    assert_eq!(style.projection().evaluate(0.0), globe);
+
+    style.set_global_state_property_json("projectionType", r#""mercator""#).unwrap();
+    style.set_root_property_json("projection", r#"{"type":["global-state","projectionType"]}"#).unwrap();
+    assert_eq!(style.projection().evaluate(0.0), mercator);
+
+    style.set_root_property_json("state", r#"{"projectionType":{"default":"vertical-perspective"}}"#).unwrap();
+    assert_eq!(style.projection().evaluate(0.0), globe);
 }
 
 #[test]

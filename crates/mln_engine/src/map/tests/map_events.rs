@@ -157,6 +157,24 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
 }
 
 #[test]
+fn a_global_state_change_reaches_the_transform_through_the_projection() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(512, 1024), ..Default::default() }, &run_loop);
+    map.load_style_json(
+        r#"{"version": 8, "sources": {}, "layers": [],
+            "state": {"projectionType": {"default": "vertical-perspective"}},
+            "projection": {"type": ["global-state", "projectionType"]}}"#,
+    );
+    assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
+
+    map.edit_style(|style| style.set_global_state_property_json("projectionType", r#""mercator""#)).unwrap();
+    assert!(lowest_jump(&mut map) >= 1.0);
+
+    map.edit_style(|style| style.set_global_state_property_json("projectionType", "null")).unwrap();
+    assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
+}
+
+#[test]
 fn the_waker_runs_when_the_map_has_events() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions::default(), &run_loop);

@@ -213,6 +213,7 @@ impl Style {
             })
             .map(Arc::new);
         style.projection = Arc::new(std::mem::take(&mut parser.projection));
+        style.capture_projection_global_state(None);
         style.members = Arc::new(std::mem::take(&mut parser.members));
 
         style.sprites = Arc::from(std::mem::take(&mut parser.sprites));
@@ -442,7 +443,10 @@ impl Style {
                     self.terrain = terrain.map(Arc::new);
                 }
             }
-            Edit::SetProjection(projection) => self.projection = Arc::new(projection),
+            Edit::SetProjection(projection) => {
+                self.projection = Arc::new(projection);
+                self.capture_projection_global_state(None);
+            }
             Edit::SetMember { name, value } => {
                 let value = self
                     .registry
@@ -458,6 +462,7 @@ impl Style {
                 self.global_state_defaults = Arc::new(defaults);
                 self.global_state = Arc::clone(&self.global_state_defaults);
                 self.reevaluate_layer_visibilities();
+                self.capture_projection_global_state(None);
             }
             Edit::AddImage(image) => {
                 let images = Arc::make_mut(&mut self.images);
@@ -579,6 +584,16 @@ impl Style {
         }
         Arc::make_mut(&mut self.global_state).insert(property.to_owned(), new_value.clone());
         self.reevaluate_layer_visibilities();
+        self.capture_projection_global_state(Some(property));
+    }
+
+    /// Gives the projection the current global state if it reads the
+    /// property `changed` (any property when `None`), as a new `Arc` so the
+    /// map shares it with the transform again.
+    fn capture_projection_global_state(&mut self, changed: Option<&str>) {
+        if self.projection.reads_global_state(changed) {
+            Arc::make_mut(&mut self.projection).capture_global_state(&self.global_state);
+        }
     }
 
     /// Re-evaluates the visibility expressions of all layers against the

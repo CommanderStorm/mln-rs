@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::conversion::to_value::make_style_property;
 use crate::conversion::{Convertible, Error};
-use crate::expression::{EvaluationContext, Functions};
+use crate::expression::{EvaluationContext, Functions, GlobalStateMap};
 use crate::feature::Value;
 use crate::property::convert::convert_property_value;
 use crate::property::table::{Kind, StyleProperty};
@@ -114,6 +114,26 @@ impl Projection {
         Ok(())
     }
 
+    /// Whether the type reads the global state property `name`, or any
+    /// global state property when `name` is `None`.
+    #[must_use]
+    pub(crate) fn reads_global_state(&self, name: Option<&str>) -> bool {
+        let refs = self.type_.as_expression().and_then(|expression| expression.global_state_refs());
+        match (refs, name) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(refs), Some(name)) => refs.contains(name),
+        }
+    }
+
+    /// Makes [`evaluate`](Self::evaluate) read `global-state` from
+    /// `global_state`.
+    pub(crate) fn capture_global_state(&mut self, global_state: &Arc<GlobalStateMap>) {
+        if let Some(expression) = self.type_.as_expression_mut() {
+            expression.capture_global_state(Some(Arc::clone(global_state)));
+        }
+    }
+
     /// How finely tiles are subdivided for this projection, for the life of
     /// the style: anything that can render a globe at some zoom gets the
     /// globe granularity, so the Mercator hand-off at high zoom reuses the
@@ -128,8 +148,9 @@ impl Projection {
         SubdivisionGranularitySetting::globe()
     }
 
-    /// The definition at a zoom level, with `globe` resolved; `mercator`
-    /// when the style does not set one, and for a registered projection.
+    /// The definition at a zoom level and the style's global state, with
+    /// `globe` resolved; `mercator` when the style does not set one, and for
+    /// a registered projection.
     #[must_use]
     pub fn evaluate(&self, zoom: f64) -> ProjectionDefinition {
         let definition = match &self.type_ {
