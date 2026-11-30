@@ -61,6 +61,36 @@ A benchmark scenario answers a lasting question about a stage or an operation
 (tools/bench/README.md); don't add one to prove one pull request's claim. An
 exact expectation, such as "an idle map draws no frames", belongs in a test.
 
+## Tests
+
+A test states one of mln-rs's contracts and fails when it breaks. Each layer of
+the suite owns its own contracts:
+
+- The render and expression suites own what the style spec decides: how a style
+  draws and what an expression evaluates to. A unit test doesn't check again
+  what a render test pins, such as a bucket's vertices or the layout of a styled
+  feature.
+- A crate's unit tests own what a render can't show: parsing and its errors,
+  caches and their eviction, the offline database, tile cover, and bad input
+  that must become an error rather than a panic. They sit beside the module they
+  test; a package's `tests/` holds the tests that cross its modules or go
+  through its public API.
+- `mln_runtime`'s tests own threads, sessions, frame pacing and teardown, and
+  `mln_c`'s own the C API's contract.
+
+A test:
+
+- is named for the behavior it checks;
+- checks results, not the calls or internal counts that produce them, unless
+  those are the contract;
+- reads time from a held clock and waits on events, never on the wall clock or a
+  sleep: nextest ends a test that hangs (tools/ratchet counts the wall-clock
+  reads and sleeps left in tests);
+- folds cases that differ only in their inputs into one table;
+- answers to mln-rs's contracts, not to the shape of another renderer's suite:
+  no mocks copied from another codebase, and no names or markers from its tests
+  (tools/ratchet counts the traces left).
+
 ## Other targets
 
 The mise environments `target-apple`, `target-android`, `target-ohos`,

@@ -195,7 +195,7 @@ description = "Check every dependency's license against .cargo/deny.toml"
 run = "cargo deny --locked check licenses"
 
 [tasks.ratchet]
-description = "Check that no file gains panics or RefCell borrows (tools/ratchet); `--update` lowers the counts"
+description = "Check that no file gains library panics or RefCell borrows, or wall-clock reads or C++ port traces in tests (tools/ratchet); `--update` lowers the counts"
 usage = 'arg "[args]..." var=#true help="Arguments to tools/ratchet, such as `--update`"'
 run = 'eval "set -- ${usage_args:-}"; cargo run -q -p mln-rs-ratchet -- "$@"'
 # As for docs: cmd has no eval.
