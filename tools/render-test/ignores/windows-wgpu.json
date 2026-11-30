@@ -1,3 +1,0 @@
-{
-  "placement/runtime-styling/set-style-glyphs": "skip - on Windows, WebGPU on Lavapipe sometimes keeps the runner's thread in the render session's work after the still image completed, until the test's time limit (about 1 run in 15)"
-}

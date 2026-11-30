@@ -9,8 +9,7 @@
 // and the Metal backend some others (ignores/metal.json). Android's Vulkan
 // manifest adds what Mali GPUs draw differently (ignores/mali.json), as the
 // Pixel 9 that CI tests on has, and OpenHarmony's what the emulator's Mesa
-// llvmpipe draws differently (ignores/ohos-llvmpipe.json). WebGPU on Windows
-// adds what hangs there (ignores/windows-wgpu.json).
+// llvmpipe draws differently (ignores/ohos-llvmpipe.json).
 //
 // The tests run in worker processes of the package's render-test binary
 // (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the
@@ -32,7 +31,6 @@ pub(crate) fn manifest() -> PathBuf {
         Ok("vulkan") if cfg!(target_os = "android") => "android-vulkan",
         Ok("vulkan") => "linux-vulkan",
         Ok("d3d12") => "windows-d3d12",
-        _ if cfg!(windows) => "windows-wgpu",
         _ => "linux-wgpu",
     };
     render_test::package_dir(env!("CARGO_MANIFEST_DIR")).join(format!("manifests/{name}.json"))
