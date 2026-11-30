@@ -897,11 +897,23 @@ pub fn tile_cover(
     debug_assert!(state.tile_lod_min_radius >= 1.0);
     let radius_of_max_lvl_lod_in_tiles = f64::max(1.0, state.tile_lod_min_radius);
 
+    // Near the horizon, the boxes reach up to the tallest feature a tile might
+    // hold, so a building near the camera is kept while its roof is on screen.
+    // The frustum's z is in meters scaled as its x and y are.
+    let culling_elevation = elevation_for_tile_culling(
+        transform.pitch().to_degrees(),
+        transform.fov().to_degrees(),
+        transform.center_altitude(),
+        state.max_content_elevation,
+    ) / world_size
+        * num_tiles;
+    let (min_z, max_z) = (f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation));
+
     let new_root_tile = |wrap: i16| -> Node {
         Node {
             aabb: Aabb::new(
-                DVec3::new(f64::from(wrap) * num_tiles, 0.0, 0.0),
-                DVec3::new(f64::from(i32::from(wrap) + 1) * num_tiles, num_tiles, 0.0),
+                DVec3::new(f64::from(wrap) * num_tiles, 0.0, min_z),
+                DVec3::new(f64::from(i32::from(wrap) + 1) * num_tiles, num_tiles, max_z),
             ),
             zoom: 0,
             x: 0,
@@ -940,7 +952,10 @@ pub fn tile_cover(
         }
 
         let should_split_tile = if state.tile_lod_mode == TileLodMode::Distance {
-            let cam_to_tile_mercator = node.aabb.distance_xyz(camera_coord) / world_size;
+            // The camera's z is in other units than the box's, so a tile's
+            // detail goes by its ground footprint.
+            let ground = Aabb::new(node.aabb.min.with_z(0.0), node.aabb.max.with_z(0.0));
+            let cam_to_tile_mercator = ground.distance_xyz(camera_coord) / world_size;
             let distance_to_tile_mercator = cam_to_tile_mercator.length();
             let cos_pitch_to_tile = f64::max(0.0, cam_to_tile_mercator.z / distance_to_tile_mercator);
             let pitch_exponent = 0.5; // 0: constant screen width, 1/2: constant screen area, 1: constant screen height

@@ -198,4 +198,38 @@ mod tests {
         }
         assert!(past > 0);
     }
+
+    #[test]
+    fn a_steep_view_keeps_the_roofs_nearest_it() {
+        let view = MapView {
+            camera: Camera {
+                center: LatLng::new(0.0, 0.0).unwrap(),
+                center_altitude: 0.0,
+                padding: EdgeInsets::default(),
+                zoom: 14.0,
+                bearing: 0.0,
+                pitch: 80.0,
+                roll: 0.0,
+                fov: 36.87,
+            },
+            extent: LogicalExtent::new(Size::new(512, 512), 1.0),
+            projection_mode: ProjectionMode::default(),
+            viewport: Viewport::default(),
+            projection: ProjectionDefinition::default().into(),
+        };
+        let transform = TransformParameters::new(&view.to_view().unwrap());
+        let eye = transform.view.eye_position();
+        assert!(eye.z > 600.0, "{eye}");
+        // The roof of a 500 m building 300 m north of the eye, which the
+        // bottom of the view looks down on.
+        let meters_per_world = Projection::meters_per_pixel_at_latitude(0.0, 0.0) * Projection::world_size(1.0);
+        let roof = [eye.x, eye.y - 300.0 / meters_per_world, 500.0];
+        let world_size = Projection::world_size(transform.view.scale());
+        let layer = transform.near_clipped_proj_matrix * DMat4::from_scale(DVec3::new(world_size, world_size, 1.0));
+        // In the lower half of the view, and past the plane where clip z is
+        // 0, nearer than which the 3D layers drop what they draw.
+        let clip = layer.project_point3(DVec3::from_array(roof));
+        assert!((-1.0..0.0).contains(&clip.y), "{clip}");
+        assert!((0.0..1.0).contains(&clip.z), "{clip}");
+    }
 }

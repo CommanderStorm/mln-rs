@@ -214,6 +214,28 @@ mod tile_cover {
         );
     }
 
+    #[test]
+    fn steep_pitch_keeps_the_tiles_whose_buildings_stand_in_view() {
+        let mut transform = transform(512, 512);
+        transform
+            .set_limits(CameraLimits { max_pitch: mln_style::math::deg2rad(90.0), ..*transform.state().limits() })
+            .unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(ll(0.0, 0.0)),
+            zoom: Some(14.0),
+            pitch: Some(80.0),
+            ..Default::default()
+        });
+
+        // The camera is over the tiles of row 8193. The bottom of the view
+        // meets the ground north of them, but tall buildings on them stand
+        // in it.
+        let cover = tile_cover(&params(&transform), 14, ZOOM_RANGE, None);
+        for tile in [os(14, 8191, 8193), os(14, 8192, 8193)] {
+            assert!(cover.contains(&tile), "{tile:?} in {cover:?}");
+        }
+    }
+
     // gtest: TileCover.PitchOverAllowedByContentInsets
     #[test]
     fn pitch_with_top_padding() {

@@ -82,12 +82,11 @@ impl TransformParameters {
         // grid, taking into account odd viewport sizes.
         let aligned_proj_matrix = state.projection_matrix_with(state.near_z(), true);
 
-        // Calculate a second projection matrix with the near plane moved
-        // further, to a tenth of the far value, so as not to waste depth
-        // buffer precision on very close empty space, for layer types
-        // (fill-extrusion) that use the depth buffer to emulate real-world
-        // space.
-        let near_clipped_near_z = f64::from((0.1 * state.camera_to_center_distance()) as u16);
+        // A second projection matrix for the layers that test depth as
+        // space (fill-extrusion), with the near plane farther out for depth
+        // precision: a fiftieth of the view's height, as GL JS's flat map
+        // draws. Any farther, and a steep view clips the roofs nearest it.
+        let near_clipped_near_z = f64::from(state.size().height) / 50.0;
         let near_clipped_proj_matrix = state.projection_matrix_with(near_clipped_near_z, false);
 
         TransformParameters {

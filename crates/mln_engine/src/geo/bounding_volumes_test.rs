@@ -174,6 +174,22 @@ fn aabb_one_pixel_inside_the_frustum_far_from_the_origin_intersects_it() {
     assert_eq!(frustum.intersects(&touching), IntersectionResult::Separate);
 }
 
+#[test]
+fn aabb_with_height_reaches_into_the_frustum() {
+    // Looking straight down from 5 units up, the frustum's footprint on the
+    // plane z = 0 spans ±5, and widens below it.
+    let frustum = create_test_frustum(PI / 2.0, 1.0, 0.1, 100.0, -5.0, 0.0);
+
+    let flat = Aabb::new(dvec3(6.0, -1.0, 0.0), dvec3(7.0, 1.0, 0.0));
+    let deep = Aabb::new(dvec3(6.0, -1.0, -10.0), dvec3(7.0, 1.0, 0.0));
+    assert_eq!(frustum.intersects(&flat), IntersectionResult::Separate);
+    assert_eq!(frustum.intersects(&deep), IntersectionResult::Intersects);
+    assert_eq!(frustum.intersects_precise(&deep, false), IntersectionResult::Intersects);
+
+    let within = Aabb::new(dvec3(-1.0, -1.0, -10.0), dvec3(1.0, 1.0, 0.0));
+    assert_eq!(frustum.intersects(&within), IntersectionResult::Contains);
+}
+
 // gtest: BoundingVolumes.AabbIntersectsFrustumEdgeCase
 #[test]
 fn aabb_intersects_frustum_edge_case() {
