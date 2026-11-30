@@ -485,3 +485,11 @@ fn fences_order_the_share_groups_commands() {
     gpu.wait_sync(host);
     gpu.flush(true).unwrap();
 }
+
+#[test]
+fn reads_mesa_versions_from_gl_version_strings() {
+    use crate::gpu::mesa_version;
+    assert_eq!(mesa_version("Mesa 22.2.5"), Some((22, 2)));
+    assert_eq!(mesa_version("(Core Profile) Mesa 26.1.0-devel (git-1234abcd)"), Some((26, 1)));
+    assert_eq!(mesa_version("NVIDIA 580.65.06"), None);
+}

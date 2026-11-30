@@ -413,6 +413,14 @@ fn buffer_target(usage: BufferUsage) -> u32 {
     }
 }
 
+/// The major and minor version of the Mesa that `vendor_info`, what
+/// `GL_VERSION` says after its version number, names, as in
+/// `(Core Profile) Mesa 25.1.0`.
+pub(crate) fn mesa_version(vendor_info: &str) -> Option<(u32, u32)> {
+    let mut numbers = vendor_info.split_once("Mesa ")?.1.split(|c: char| !c.is_ascii_digit());
+    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
+}
+
 /// Logs `renderer`, the GPU that a `GlGpu` renders on, once per process. A
 /// `GlGpu` logs it at its first pass or flush: the first time it draws or
 /// waits on the GPU.
@@ -444,8 +452,8 @@ pub struct GlGpu {
     renderer: String,
     desktop: bool,
     caps: Caps,
-    /// The most anisotropy that samplers filter with, 1 without
-    /// `EXT_texture_filter_anisotropic`.
+    /// The most anisotropy that samplers filter with: 1 without
+    /// `EXT_texture_filter_anisotropic`, or where it blurs.
     max_anisotropy: f32,
     /// The widths that lines may be drawn at.
     line_widths: RangeInclusive<f32>,
@@ -501,7 +509,15 @@ impl GlGpu {
             let max_texture_size = gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE);
             let extensions = gl.supported_extensions();
             let has = |name: &str| extensions.contains(name) || extensions.contains(&format!("GL_{name}"));
-            let max_anisotropy = if has("EXT_texture_filter_anisotropic") {
+            // Mesa's software rasterizers, also under zink, whose renderer
+            // names the Vulkan device it runs on.
+            let renderer = gl.get_parameter_string(glow::RENDERER);
+            // Before Mesa 25.1, llvmpipe picks too coarse a mip when it
+            // samples anisotropically, which blurs even a texture drawn at
+            // its own size, so its samplers take no anisotropy.
+            let coarse_anisotropy = renderer.contains("llvmpipe")
+                && mesa_version(&gl.version().vendor_info).is_some_and(|version| version < (25, 1));
+            let max_anisotropy = if has("EXT_texture_filter_anisotropic") && !coarse_anisotropy {
                 gl.get_parameter_f32(MAX_TEXTURE_MAX_ANISOTROPY).max(1.0)
             } else {
                 1.0
@@ -515,9 +531,6 @@ impl GlGpu {
             let forward_compatible = desktop
                 && gl.get_parameter_i32(glow::CONTEXT_FLAGS) as u32 & glow::CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT != 0;
             let max_line_width = if forward_compatible { 1.0 } else { line_widths[1].max(1.0) };
-            // Mesa's software rasterizers, also under zink, whose renderer
-            // names the Vulkan device it runs on.
-            let renderer = gl.get_parameter_string(glow::RENDERER);
             let caps = Caps {
                 buffer_offset_alignment: alignment.max(1) as u32,
                 max_texture_size: max_texture_size.max(0) as u32,
