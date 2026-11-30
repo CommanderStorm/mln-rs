@@ -64,140 +64,53 @@ pub(super) fn with_device<T>(make: impl FnOnce(&Device) -> Result<T, mln_gfx::Er
     }
 }
 
+/// A conformance check of a backend alone.
+type Check = fn(&mut GlGpu) -> Result<(), GpuError>;
+
+/// The conformance checks that take a backend alone, by name.
+const CHECKS: [(&str, Check); 16] = [
+    ("clip_mask_and_background", clip_mask_and_background),
+    ("invalid_calls", invalid_calls),
+    ("transparent_replace", transparent_replace),
+    ("topologies", topologies),
+    ("depth_only", depth_only),
+    ("written_vertex_texels", written_vertex_texels),
+    ("drawn_vertex_texels", drawn_vertex_texels),
+    ("terrain_heights", terrain_heights),
+    ("mipmapped_targets", mipmapped_targets),
+    ("mipmapped_writes", mipmapped_writes),
+    ("vertex_layouts", vertex_layouts),
+    ("readbacks", readbacks),
+    ("resources_in_use", resources_in_use),
+    ("instanced_walls", instanced_walls),
+    ("wall_quads", wall_quads),
+    ("pulled_walls", pulled_walls),
+];
+
+/// Each check passes on a backend of its own.
 #[test]
-fn clip_mask_and_background_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    clip_mask_and_background(&mut gpu).expect("the frame");
+fn the_backend_passes_the_conformance_checks() {
+    let mut failures = Vec::new();
+    for (index, (name, check)) in CHECKS.iter().enumerate() {
+        // Each check gets a fresh device. No device at all skips the test, but
+        // losing it partway must not hide the failures already recorded.
+        let Some(mut gpu) = gpu() else {
+            assert_eq!(index, 0, "no device for {name} after earlier checks had one: {failures:#?}");
+            return;
+        };
+        if let Err(error) = check(&mut gpu) {
+            failures.push(format!("{name}: {error}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-fn depth_only_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    depth_only(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn written_vertex_texels_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    written_vertex_texels(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn drawn_vertex_texels_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    drawn_vertex_texels(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn terrain_heights_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    terrain_heights(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn mipmapped_targets_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    mipmapped_targets(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn mipmapped_writes_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    mipmapped_writes(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn foreign_ids_through_gpu() {
+fn a_backend_rejects_another_backends_ids() {
     let (Some(mut first), Some(mut second)) = (gpu(), gpu()) else {
         return;
     };
     foreign_ids(&mut first, &mut second).expect("the valid calls");
-}
-
-#[test]
-fn invalid_calls_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    invalid_calls(&mut gpu).expect("the valid calls");
-}
-
-#[test]
-fn transparent_replace_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    transparent_replace(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn topologies_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    topologies(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn readbacks_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    readbacks(&mut gpu).expect("the readbacks");
-}
-
-#[test]
-fn resources_in_use_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    resources_in_use(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn vertex_layouts_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    vertex_layouts(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn instanced_walls_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    instanced_walls(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn wall_quads_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    wall_quads(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn pulled_walls_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    pulled_walls(&mut gpu).expect("the bindings");
 }
 
 fn buffer(gpu: &mut GlGpu, usage: BufferUsage, data: &[u8]) -> BufferId {
@@ -359,7 +272,7 @@ fn draws_read_only_what_is_bound() {
 }
 
 #[test]
-fn custom_layers_through_gpu() {
+fn custom_layers_get_the_backends_encoder_and_pass() {
     let Some(mut gpu) = gpu() else {
         return;
     };
@@ -379,7 +292,7 @@ fn custom_layers_through_gpu() {
 }
 
 #[test]
-fn imported_textures_through_gpu() {
+fn imported_textures_draw_like_the_backends_own() {
     let Some(mut gpu) = gpu() else {
         return;
     };

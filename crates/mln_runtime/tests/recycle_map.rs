@@ -22,9 +22,8 @@ fn style_image(id: &str, path: &str) -> mln_style::image::StyleImage {
     .expect("a style image")
 }
 
-// gtest: API.RecycleMapUpdateImages
 #[test]
-fn recycle_map_update_images() {
+fn each_style_draws_the_image_added_to_it() {
     let map = StillMap::still();
 
     // Loads an empty style, and adds to it a point that shows the marker

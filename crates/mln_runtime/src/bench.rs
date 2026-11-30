@@ -53,17 +53,3 @@ pub fn finish_gpu_work(session: &RenderSession) -> Result<Completion<()>, Error>
         finished.map_err(|error| Error::failed(format!("the GPU failed to finish its work: {error}")))
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_geojson_as_a_source_takes_it() {
-        assert!(matches!(
-            parse_geojson(r#"{"type":"FeatureCollection","features":[]}"#),
-            Ok(GeoJson::FeatureCollection(_))
-        ));
-        assert!(parse_geojson("{").is_err());
-    }
-}

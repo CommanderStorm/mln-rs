@@ -15,18 +15,41 @@ fn gpu() -> D3d12Gpu {
     D3d12Gpu::new(&device).expect("D3d12Gpu")
 }
 
+/// A conformance check of a backend alone.
+type Check = fn(&mut D3d12Gpu) -> Result<(), GpuError>;
+
+/// The conformance checks that take a backend alone, by name.
+const CHECKS: [(&str, Check); 16] = [
+    ("clip_mask_and_background", clip_mask_and_background),
+    ("invalid_calls", invalid_calls),
+    ("transparent_replace", transparent_replace),
+    ("topologies", topologies),
+    ("depth_only", depth_only),
+    ("written_vertex_texels", written_vertex_texels),
+    ("drawn_vertex_texels", drawn_vertex_texels),
+    ("terrain_heights", terrain_heights),
+    ("mipmapped_targets", mipmapped_targets),
+    ("mipmapped_writes", mipmapped_writes),
+    ("vertex_layouts", vertex_layouts),
+    ("readbacks", readbacks),
+    ("resources_in_use", resources_in_use),
+    ("instanced_walls", instanced_walls),
+    ("wall_quads", wall_quads),
+    ("pulled_walls", pulled_walls),
+];
+
+/// Each check passes on a backend of its own.
 #[test]
-fn clip_mask_and_background_through_gpu() {
-    clip_mask_and_background(&mut gpu()).expect("the frame");
+fn the_backend_passes_the_conformance_checks() {
+    let failures: Vec<String> = CHECKS
+        .into_iter()
+        .filter_map(|(name, check)| check(&mut gpu()).err().map(|error| format!("{name}: {error}")))
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-fn invalid_calls_through_gpu() {
-    invalid_calls(&mut gpu()).expect("the valid calls");
-}
-
-#[test]
-fn foreign_ids_through_gpu() {
+fn a_backend_rejects_another_backends_ids() {
     let device = Device::new(None).expect("a D3D12 device");
     let mut first = D3d12Gpu::new(&device).expect("D3d12Gpu");
     let mut second = D3d12Gpu::new(&device).expect("D3d12Gpu");
@@ -34,77 +57,7 @@ fn foreign_ids_through_gpu() {
 }
 
 #[test]
-fn transparent_replace_through_gpu() {
-    transparent_replace(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn topologies_through_gpu() {
-    topologies(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn vertex_layouts_through_gpu() {
-    vertex_layouts(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn readbacks_through_gpu() {
-    readbacks(&mut gpu()).expect("the readbacks");
-}
-
-#[test]
-fn resources_in_use_through_gpu() {
-    resources_in_use(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn instanced_walls_through_gpu() {
-    instanced_walls(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn wall_quads_through_gpu() {
-    wall_quads(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn pulled_walls_through_gpu() {
-    pulled_walls(&mut gpu()).expect("the bindings");
-}
-
-#[test]
-fn depth_only_through_gpu() {
-    depth_only(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn written_vertex_texels_through_gpu() {
-    written_vertex_texels(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn drawn_vertex_texels_through_gpu() {
-    drawn_vertex_texels(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn terrain_heights_through_gpu() {
-    terrain_heights(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn mipmapped_targets_through_gpu() {
-    mipmapped_targets(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn mipmapped_writes_through_gpu() {
-    mipmapped_writes(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn custom_layers_through_gpu() {
+fn custom_layers_get_the_backends_encoder_and_pass() {
     custom_layers(
         &mut gpu(),
         |lent| assert!(lent.is::<crate::CustomLayerEncoder>()),
@@ -118,7 +71,7 @@ fn custom_layers_through_gpu() {
 }
 
 #[test]
-fn imported_textures_through_gpu() {
+fn imported_textures_draw_like_the_backends_own() {
     imported_textures(&mut gpu(), |gpu, texture| {
         let (resource, state) = gpu.native_texture(texture).ok_or(GpuError::UnknownId("texture"))?;
         let resource = resource.clone();

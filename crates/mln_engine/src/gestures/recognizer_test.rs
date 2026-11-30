@@ -15,7 +15,7 @@ use mln_style::types::ProjectionDefinition;
 
 use super::*;
 use crate::camera::transform::{CameraCommandId, Transform, TransformEvent};
-use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap};
+use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap, ViewProjection};
 use crate::gestures::{Axis, InvalidGestureOptions, Modes, NextTick, Notch, TapDragAnchor};
 use crate::map::{CameraChange, CameraParts};
 
@@ -1811,4 +1811,58 @@ fn the_next_tick_is_every_frame_only_while_something_moves() {
     // A discrete one asks for frames while it eases.
     rig.send(detents(p(400.0, 300.0), -1.0));
     assert_eq!(rig.input.next_tick(), Some(NextTick::Frame));
+}
+
+/// A rig whose camera is a 256 pixel square view of the identity's world
+/// square at zoom 0, centered on the square's north edge, so that the top of
+/// the view is north of the square, where no location is.
+fn north_of_the_identity_square() -> Rig {
+    let mut rig = Rig::new();
+    let camera = &mut rig.input.camera;
+    camera.set_projection(ViewProjection::Registered(crate::tests::crs::identity()));
+    camera.resize(Size::new(256, 256)).unwrap();
+    camera.jump_to(&CameraOptions {
+        center: Some(LatLng::new(90.0, 0.0).unwrap()),
+        zoom: Some(0.0),
+        ..Default::default()
+    });
+    camera.take_events();
+    rig
+}
+
+/// A drag that starts where no location is moves the map as far as the
+/// pointer, rather than holding the square's edge under it.
+#[test]
+fn a_drag_from_north_of_the_identity_square_pans_by_the_distance_dragged() {
+    let mut rig = north_of_the_identity_square();
+    let pole = LatLng::new(90.0, 0.0).unwrap();
+    assert_abs_diff_eq!(128.0, rig.project(pole).y, epsilon = 1e-6);
+
+    rig.down(1, PointerKind::Mouse, 128.0, 40.0);
+    rig.now += 16.0;
+    rig.to(1, 128.0, 30.0);
+    // Held still past the release window, so no glide follows.
+    rig.now += 1000.0;
+    rig.up(1, 128.0, 30.0);
+    rig.settle();
+
+    // At zoom 0 the identity's 180 degrees are 512 pixels.
+    let center = rig.input.camera.camera().center.unwrap();
+    assert_abs_diff_eq!(90.0 - 10.0 * 180.0 / 512.0, center.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(118.0, rig.project(pole).y, epsilon = 1e-6);
+}
+
+/// A zoom around a point where no location is zooms around the center,
+/// rather than holding the square's edge, which would slide along under the
+/// point as the map zooms.
+#[test]
+fn a_zoom_from_north_of_the_identity_square_zooms_around_the_center() {
+    let mut rig = north_of_the_identity_square();
+    rig.send(zoom_delta(p(200.0, 40.0), false, 1.0));
+
+    let camera = rig.input.camera.camera();
+    assert_abs_diff_eq!(1.0, camera.zoom.unwrap(), epsilon = 1e-6);
+    let center = camera.center.unwrap();
+    assert_abs_diff_eq!(90.0, center.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(0.0, center.longitude(), epsilon = 1e-6);
 }

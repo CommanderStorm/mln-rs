@@ -85,6 +85,10 @@ fn a_style_load_applies_in_the_call_that_loads_it() {
     let loading = events.iter().position(|event| matches!(event, MapEvent::LoadingStarted));
     let loaded = events.iter().position(|event| matches!(event, MapEvent::StyleLoaded));
     assert!(loading.is_some() && loading < loaded, "{events:?}");
+
+    // Only the first style moves the camera.
+    map.load_style_json(r#"{"version": 8, "zoom": 6, "sources": {}, "layers": []}"#);
+    assert_eq!(CameraOptions::from(map.snapshot().view.camera).zoom, Some(3.0));
 }
 
 #[test]

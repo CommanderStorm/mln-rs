@@ -370,10 +370,10 @@ static void creation_rejects_invalid_views(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// A view whose style projection draws a globe, alone or blending into
-// Mercator, projects when the library can project a globe, and is unsupported
-// when it can't. A globe centered on the null island hides its antipode.
-static void a_globe_view_projects_where_the_library_has_a_globe(void) {
+// A view whose style projection draws a globe, alone or halfway from
+// Mercator, projects. Centered on the null island, it shows the center and
+// hides the antipode.
+static void a_globe_view_hides_the_far_side(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
@@ -382,45 +382,36 @@ static void a_globe_view_projects_where_the_library_has_a_globe(void) {
   static const struct {
     const char* label;
     void (*mutate)(void* call);
-    bool whole_globe;
   } views[] = {
-    {"halfway to the globe", halfway_to_the_globe, false},
-    {"globe projection", globe_projection, true},
+    {"halfway to the globe", halfway_to_the_globe},
+    {"globe projection", globe_projection},
   };
   for (size_t index = 0; index < sizeof(views) / sizeof(views[0]); index += 1) {
     projection_call call = {.view = snapshot.view};
     call.view.camera.center = (mln_lat_lng){0.0, 0.0};
     views[index].mutate(&call);
     mln_map_projection projection = MLN_HANDLE_NULL;
-    mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
-    const mln_status status =
-      mln_map_projection_create(map, &call.view, &projection, &diagnostic);
-    if (status == MLN_STATUS_UNSUPPORTED) {
-      TEST_ASSERT_NOT_NULL_MESSAGE(
-        strstr(diagnostic.message, "globe"), views[index].label
-      );
-      TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, projection);
-      continue;
-    }
-    TEST_ASSERT_EQUAL_INT_MESSAGE(MLN_STATUS_OK, status, views[index].label);
-    if (views[index].whole_globe) {
-      bool occluded = true;
-      MLN_TEST_OK(mln_map_projection_is_location_occluded(
-        projection, (mln_lat_lng){0.0, 0.0}, &occluded, NULL
-      ));
-      TEST_ASSERT_FALSE(occluded);
-      MLN_TEST_OK(mln_map_projection_is_location_occluded(
-        projection, (mln_lat_lng){0.0, 180.0}, &occluded, NULL
-      ));
-      TEST_ASSERT_TRUE(occluded);
-    }
+    TEST_ASSERT_EQUAL_INT_MESSAGE(
+      MLN_STATUS_OK,
+      mln_map_projection_create(map, &call.view, &projection, NULL),
+      views[index].label
+    );
+    bool occluded = true;
+    MLN_TEST_OK(mln_map_projection_is_location_occluded(
+      projection, (mln_lat_lng){0.0, 0.0}, &occluded, NULL
+    ));
+    TEST_ASSERT_FALSE_MESSAGE(occluded, views[index].label);
+    MLN_TEST_OK(mln_map_projection_is_location_occluded(
+      projection, (mln_lat_lng){0.0, 180.0}, &occluded, NULL
+    ));
+    TEST_ASSERT_TRUE_MESSAGE(occluded, views[index].label);
     mln_map_projection_release(projection);
   }
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 
-// MapLibre Native draws only Mercator, which hides no location.
+// A Mercator view hides no location.
 static void a_mercator_view_hides_no_location(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
@@ -954,7 +945,7 @@ MLN_TEST_GROUP {
   RUN_TEST(projection_follows_committed_extent_viewport_and_mode);
   RUN_TEST(a_projection_without_a_view_converts_for_the_maps_view);
   RUN_TEST(creation_rejects_invalid_views);
-  RUN_TEST(a_globe_view_projects_where_the_library_has_a_globe);
+  RUN_TEST(a_globe_view_hides_the_far_side);
   RUN_TEST(a_mercator_view_hides_no_location);
   RUN_TEST(a_view_projection_ignores_the_maps_constraints);
   RUN_TEST(setters_apply_before_return);

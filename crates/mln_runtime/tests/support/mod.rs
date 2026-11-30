@@ -1,15 +1,14 @@
-#![expect(dead_code, reason = "each test binary uses some of the shared helpers")]
-
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
 
 use mln_engine::map::MapMode;
 use mln_engine::storage::Response;
 use mln_runtime::{
-    AttachOptions, Completion, DemandMode, DriverWork, Error, FrameDemand, FrameResult, Map, MapOptions, RenderSession,
-    RenderTarget, ResourceRequest, Runtime, RuntimeEvent, RuntimeOptions, Wake,
+    AttachOptions, BackendType, Completion, DemandMode, Device, DeviceOptions, Error, ErrorKind, FrameDemand,
+    FrameResult, Map, MapOptions, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeEvent, RuntimeOptions,
+    Wake,
 };
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
@@ -71,6 +70,51 @@ pub(crate) fn map(runtime: &Runtime) -> Map {
     let (map, created) = runtime.create_map(map_options()).unwrap();
     created.wait().unwrap();
     map
+}
+
+/// A style of one background of `color`, whose changes don't transition.
+pub(crate) fn solid_style(color: &str) -> String {
+    format!(
+        r#"{{"version":8,"transition":{{"duration":0,"delay":0}},"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
+    )
+}
+
+/// A 256 by 256 map of `mode` that draws [`solid_style`]'s `color`. A
+/// session that attaches sizes it to its target.
+pub(crate) fn solid_map(runtime: &Runtime, mode: MapMode, color: &str) -> Map {
+    let options = MapOptions {
+        map: mln_engine::map::MapOptions { size: Size::new(256, 256), map_mode: mode, ..Default::default() },
+        ..Default::default()
+    };
+    let (map, created) = runtime.create_map(options).unwrap();
+    result_of(created).unwrap();
+    wait(map.set_style_json(solid_style(color)));
+    map
+}
+
+/// A device of `backend`, or `None` where this build or machine has none.
+pub(crate) fn device_of(backend: BackendType) -> Option<Device> {
+    device_with(backend, DeviceOptions::default())
+}
+
+/// A device of `backend` made with `options`, or `None` where this build or
+/// machine has none.
+pub(crate) fn device_with(backend: BackendType, options: DeviceOptions) -> Option<Device> {
+    match Device::with_backend(backend, options) {
+        Ok(device) => Some(device),
+        Err(error) if error.kind == ErrorKind::Unsupported => {
+            eprintln!("skipped: no {backend:?} device with {options:?}: {error}");
+            None
+        }
+        Err(error) => panic!("a {backend:?} device with {options:?}: {error}"),
+    }
+}
+
+/// The premultiplied RGBA of the center pixel of the frame that `session`
+/// rendered last.
+#[track_caller]
+pub(crate) fn drawn_center(session: &RenderSession) -> [u8; 4] {
+    still::center_pixel(&wait(session.read_texture()))
 }
 
 /// A style centered on 10° N, 20° E at zoom 12 and pitch 60, over the
@@ -200,29 +244,15 @@ pub(crate) fn until(count: &Count, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// Services `driver` until `done` holds, waiting between services for
-/// `wakes` to grow: the session's driver work wake and whatever else changes
-/// what `done` checks.
-pub(crate) fn service_until(driver: &DriverWork, wakes: &Count, mut done: impl FnMut() -> bool) {
-    loop {
-        let seen = wakes.get();
-        if done() {
-            return;
-        }
-        driver.service().unwrap();
-        if done() {
-            return;
-        }
-        wakes.wait_for(seen + 1);
-    }
-}
-
 /// A render session whose frame wake counts its calls, so that a test can
 /// wait for its frame results.
 pub(crate) struct Session {
     pub(crate) session: RenderSession,
     /// The calls of the frame wake.
     pub(crate) frame_wakes: Count,
+    /// The token of the next frame that [`next_frame`](Self::next_frame)
+    /// demands, above those that tests pick.
+    next_token: AtomicU64,
 }
 
 impl std::fmt::Debug for Session {
@@ -250,7 +280,7 @@ impl Session {
         let frame_wakes = Count::default();
         options.frame_wake = Some(frame_wakes.wake_after(options.frame_wake.take()));
         let (session, attached) = map.attach(target, options)?;
-        Ok((Session { session, frame_wakes }, attached))
+        Ok((Session { session, frame_wakes, next_token: AtomicU64::new(1 << 32) }, attached))
     }
 
     /// Waits until the session has `count` frame results, and takes them,
@@ -287,18 +317,31 @@ impl Session {
         results.into_iter().find(|result| result.token == Some(token)).unwrap()
     }
 
-    /// Demands frames until `done` takes the result of one: a frame drawn
-    /// even if nothing changed first, for a map whose last frame may have
-    /// shown everything already, then one for each update of the map.
+    /// Demands a frame in `mode`, with a token of the session's own, and
+    /// waits for its result.
     #[track_caller]
-    pub(crate) fn frames_until<T>(&self, mut done: impl FnMut(FrameResult) -> Option<T>) -> T {
-        let mut mode = DemandMode::Force;
+    pub(crate) fn next_frame(&self, mode: DemandMode) -> FrameResult {
+        self.frame(mode, self.next_token.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Demands frames until `done` takes the result of one: the first in
+    /// `mode`, then one for each update of the map.
+    #[track_caller]
+    pub(crate) fn frames_from<T>(&self, mut mode: DemandMode, mut done: impl FnMut(FrameResult) -> Option<T>) -> T {
         loop {
-            if let Some(value) = done(self.frame(mode, 0)) {
+            if let Some(value) = done(self.next_frame(mode)) {
                 return value;
             }
             mode = DemandMode::WaitForUpdate;
         }
+    }
+
+    /// [`frames_from`](Self::frames_from), starting with a frame drawn even
+    /// if nothing changed: for a map whose last frame may have shown
+    /// everything already.
+    #[track_caller]
+    pub(crate) fn frames_until<T>(&self, done: impl FnMut(FrameResult) -> Option<T>) -> T {
+        self.frames_from(DemandMode::Force, done)
     }
 
     /// Draws frames, as [`frames_until`](Self::frames_until) does, until one
@@ -306,7 +349,13 @@ impl Session {
     /// frame's result.
     #[track_caller]
     pub(crate) fn settle(&self) -> FrameResult {
-        self.frames_until(|result| {
+        self.settle_from(DemandMode::Force)
+    }
+
+    /// [`settle`](Self::settle), starting with a frame in `mode`.
+    #[track_caller]
+    pub(crate) fn settle_from(&self, mode: DemandMode) -> FrameResult {
+        self.frames_from(mode, |result| {
             (result.mode == mln_engine::RenderMode::Full && !result.needs_repaint).then_some(result)
         })
     }

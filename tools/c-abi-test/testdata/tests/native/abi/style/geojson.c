@@ -103,7 +103,7 @@ static void cluster_properties_not_json(mln_geo_json_source_options* options) {
   options->cluster_properties = MLN_BUFFER_LITERAL("{\"total\":NaN}");
 }
 // Cluster properties are expressions, so a JSON object of plain values fails
-// MapLibre Native's conversion.
+// their conversion.
 static void plain_cluster_properties(mln_geo_json_source_options* options) {
   every_option(options);
   options->cluster_properties = MLN_BUFFER_LITERAL("{\"total\":5}");
@@ -271,7 +271,7 @@ typedef struct geojson_data_case {
   const char* fragments[3];
 } geojson_data_case;
 
-// Supercluster reads every feature geometry as a point, and MapLibre Native
+// Supercluster reads every feature geometry as a point, and the library
 // clusters feature collections only, so a clustered source refuses anything
 // else up front, naming the feature and the constraint.
 static const geojson_data_case geojson_data_cases[] = {

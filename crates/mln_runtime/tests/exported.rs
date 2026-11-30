@@ -8,13 +8,13 @@
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AcquiredFrame, AttachOptions, BackendType, ConsumerSync, DemandMode, Device, DeviceOptions, DmaBufFormat,
-    ErrorKind, ExportKind, ExportKinds, ExportedImage, ExportedRing, FrameDisposition, FrameTextureKind, GpuSync,
-    LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, Runtime, SyncKind, SyncKinds,
+    AcquiredFrame, AttachOptions, BackendType, ConsumerSync, DemandMode, Device, DmaBufFormat, ErrorKind, ExportKind,
+    ExportKinds, ExportedImage, ExportedRing, FrameDisposition, FrameTextureKind, GpuSync, LogicalExtent, Map,
+    RenderSession, RenderTarget, Runtime, SyncKind, SyncKinds,
 };
 use mln_style::size::Size;
 
-use crate::support::{Session, runtime, wait};
+use crate::support::{Session, device_of, runtime, solid_map, wait};
 
 const SIZE: Size = Size { width: 64, height: 48 };
 const DEPTH: usize = 3;
@@ -22,21 +22,8 @@ const ABGR8888: u32 = u32::from_le_bytes(*b"AB24");
 const LINEAR: u64 = 0;
 const EVERY_KIND: [ExportKind; 5] = ExportKind::BY_PREFERENCE;
 
-fn style(color: &str) -> String {
-    format!(
-        r#"{{"version":8,"transition":{{"duration":0,"delay":0}},"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
-    )
-}
-
 fn red_map(runtime: &Runtime) -> Map {
-    let options = MapOptions {
-        map: mln_engine::map::MapOptions { size: SIZE, map_mode: MapMode::Continuous, ..Default::default() },
-        ..Default::default()
-    };
-    let (map, created) = runtime.create_map(options).unwrap();
-    created.wait().unwrap();
-    wait(map.set_style_json(style("#ff0000")));
-    map
+    solid_map(runtime, MapMode::Continuous, "#ff0000")
 }
 
 fn ring(kinds: &[ExportKind]) -> ExportedRing {
@@ -68,20 +55,11 @@ fn render_and_acquire(session: &Session, token: u64) -> AcquiredFrame {
     session.acquire_frame().unwrap().expect("the rendered frame waits for the host")
 }
 
-/// Renders frames, the first forced and each later one with the map's next
-/// update, until one shows the map loaded with nothing left to draw, and
-/// acquires it.
+/// Renders frames until one shows the map loaded with nothing left to draw,
+/// and acquires it.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn render_loaded_and_acquire(session: &Session) -> AcquiredFrame {
-    let mut mode = DemandMode::Force;
-    for token in 1.. {
-        let result = session.frame(mode, token);
-        assert_eq!(FrameDisposition::Rendered, result.disposition);
-        if result.mode == mln_engine::RenderMode::Full && !result.needs_repaint {
-            break;
-        }
-        mode = DemandMode::WaitForUpdate;
-    }
+    assert_eq!(FrameDisposition::Rendered, session.settle().disposition);
     session.acquire_frame().unwrap().expect("the rendered frame waits for the host")
 }
 
@@ -89,18 +67,6 @@ fn render_loaded_and_acquire(session: &Session) -> AcquiredFrame {
 #[expect(clippy::needless_pass_by_value, reason = "a detached session is done with")]
 fn detach(session: Session) {
     wait(session.detach());
-}
-
-/// A device of `backend`, or `None` where this build or machine has none.
-fn device_of(backend: BackendType) -> Option<Device> {
-    match Device::with_backend(backend, DeviceOptions::default()) {
-        Ok(device) => Some(device),
-        Err(error) if error.kind == ErrorKind::Unsupported => {
-            eprintln!("skipped: no {backend:?} device: {error}");
-            None
-        }
-        Err(error) => panic!("a {backend:?} device: {error}"),
-    }
 }
 
 /// The backends, in the order that `Device::new` tries them.
@@ -492,7 +458,7 @@ mod linux {
     }
 
     fn session_map(runtime: &Runtime, style: &str) -> Map {
-        let options = MapOptions {
+        let options = mln_runtime::MapOptions {
             map: mln_engine::map::MapOptions { size: SIZE, map_mode: MapMode::Continuous, ..Default::default() },
             ..Default::default()
         };
@@ -1037,7 +1003,7 @@ mod android {
             eprintln!("skipped: the {backend:?} device exports no hardware buffers");
             return None;
         }
-        let options = MapOptions {
+        let options = mln_runtime::MapOptions {
             map: mln_engine::map::MapOptions { size: SIZE, map_mode: MapMode::Continuous, ..Default::default() },
             ..Default::default()
         };
@@ -1107,7 +1073,9 @@ mod android {
         for backend in EXPORTING {
             let runtime = runtime();
             let producer = SyncKinds::of(&[SyncKind::SyncFd, SyncKind::CpuComplete]);
-            let Some(session) = session(&runtime, backend, &style("#ff0000"), producer) else { continue };
+            let Some(session) = session(&runtime, backend, &crate::support::solid_style("#ff0000"), producer) else {
+                continue;
+            };
             let capabilities = session.capabilities().unwrap();
             assert_eq!(Some(ExportKind::AndroidHardwareBuffer), capabilities.export_kind, "{backend:?}");
             eprintln!(

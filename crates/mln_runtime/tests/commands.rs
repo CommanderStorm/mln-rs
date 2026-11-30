@@ -1,7 +1,4 @@
-// Command order, completions and the lifecycle of runtimes and maps. They
-// follow the C ABI suite (tools/c-abi-test/testdata/tests/native/abi/runtime/
-// lifecycle.c, completion/completion.c and map/command_groups.c) where it
-// tests the same rules.
+// Command order, completions and the lifecycle of runtimes and maps.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, TryRecvError, channel};
@@ -227,33 +224,27 @@ impl mln_runtime::ResourceProvider for DropSignal {
     }
 }
 
+/// A runtime that is disposed, or whose handles all drop, shuts down once
+/// its last map goes, which lets go of its provider.
 #[test]
-fn a_disposed_runtime_shuts_down_after_its_last_map() {
-    let runtime = runtime();
-    let (held, dropped) = channel();
-    wait(runtime.set_resource_provider(DropSignal(held)));
-    let map = map(&runtime);
-    runtime.dispose().unwrap();
-    assert_eq!(ErrorKind::InvalidState, runtime.clear_resource_provider().unwrap_err().kind);
-
-    wait(map.request_repaint());
-    assert_eq!(Err(TryRecvError::Empty), dropped.try_recv());
-    drop(map);
-    assert!(dropped.recv().is_err(), "the provider drops");
-}
-
-#[test]
-fn a_runtime_whose_handles_all_drop_shuts_down() {
-    // Not the tests' runtime, whose drop waits for the runtime's maps.
-    let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
-    let (held, dropped) = channel();
-    wait(runtime.set_resource_provider(DropSignal(held)));
-    let map = map(&runtime);
-    drop(runtime);
-    wait(map.request_repaint());
-    assert_eq!(Err(TryRecvError::Empty), dropped.try_recv());
-    drop(map);
-    assert!(dropped.recv().is_err(), "the provider drops");
+fn a_runtime_disposed_or_dropped_shuts_down_after_its_last_map() {
+    for dispose in [true, false] {
+        // Not the tests' runtime, whose drop waits for the runtime's maps.
+        let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+        let (held, dropped) = channel();
+        wait(runtime.set_resource_provider(DropSignal(held)));
+        let map = map(&runtime);
+        if dispose {
+            runtime.dispose().unwrap();
+            assert_eq!(ErrorKind::InvalidState, runtime.clear_resource_provider().unwrap_err().kind);
+        } else {
+            drop(runtime);
+        }
+        wait(map.request_repaint());
+        assert_eq!(Err(TryRecvError::Empty), dropped.try_recv(), "dispose {dispose}");
+        drop(map);
+        assert!(dropped.recv().is_err(), "dispose {dispose}: the provider drops");
+    }
 }
 
 #[test]
@@ -346,52 +337,42 @@ fn a_handle_that_discards_results_passes_on_only_failures() {
     assert_eq!(vec![ErrorKind::InvalidState], *FAILURES.lock());
 }
 
+/// The camera query and `with_core` see the commands sent before them.
 #[test]
-fn the_camera_query_sees_the_commands_before_it() {
+fn reads_see_the_commands_sent_before_them() {
     let runtime = runtime();
     let map = map(&runtime);
     let moved = map.update_camera(CameraUpdate {
         camera: CameraOptions { zoom: Some(5.0), bearing: Some(30.0), ..Default::default() },
         ..CameraUpdate::default()
     });
+    drop(map.resize(extent(128, 64)).unwrap());
     let camera = wait(map.camera());
     assert_eq!(5.0, camera.camera.zoom);
     assert_abs_diff_eq!(camera.camera.bearing, 30.0, epsilon = 1e-9);
     assert!(camera.generation >= wait(moved).generation);
-}
-
-#[test]
-fn with_core_runs_on_the_map_in_its_place() {
-    let runtime = runtime();
-    let map = map(&runtime);
-    drop(map.resize(extent(128, 64)).unwrap());
     let size = wait(map.with_core(|core| core.transform_state().view().size()));
     assert_eq!(Size::new(128, 64), size);
 }
 
+/// A resize sets the map's size and scale factor, and one to the extent
+/// that the map has renders nothing new. An empty size or a scale factor
+/// that isn't positive is refused, and leaves the map as it was.
 #[test]
-fn a_resize_to_the_same_size_renders_nothing() {
+fn a_resize_sets_the_extent_and_rejects_a_bad_one() {
     let runtime = runtime();
     let map = map(&runtime);
-    assert_eq!(ErrorKind::InvalidArgument, map.resize(extent(0, 64)).unwrap_err().kind);
-    let resized = wait(map.resize(extent(128, 64)));
-    let again = wait(map.resize(extent(128, 64)));
+    let resized = wait(map.resize(LogicalExtent::new(Size::new(128, 64), 2.0)));
+    let again = wait(map.resize(LogicalExtent::new(Size::new(128, 64), 2.0)));
     assert_eq!(resized.render_update_generation, again.render_update_generation);
-    assert_eq!(Size::new(128, 64), map.snapshot().unwrap().view.extent.size);
-}
-
-#[test]
-fn a_resize_sets_the_scale_factor_and_rejects_one_that_isnt_positive() {
-    let runtime = runtime();
-    let map = map(&runtime);
-    wait(map.resize(LogicalExtent::new(Size::new(128, 64), 2.0)));
+    assert_eq!(LogicalExtent::new(Size::new(128, 64), 2.0), map.snapshot().unwrap().view.extent);
     assert_eq!(2.0, map.scale_factor());
-    assert_eq!(2.0, wait(map.with_core(|core| core.snapshot().view.extent.scale_factor)));
     for scale_factor in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let rejected = map.resize(LogicalExtent::new(Size::new(128, 64), scale_factor));
-        assert_eq!(ErrorKind::InvalidArgument, rejected.unwrap_err().kind);
+        assert_eq!(ErrorKind::InvalidArgument, rejected.unwrap_err().kind, "{scale_factor}");
     }
-    assert_eq!(2.0, map.scale_factor());
+    assert_eq!(ErrorKind::InvalidArgument, map.resize(extent(0, 64)).unwrap_err().kind);
+    assert_eq!(LogicalExtent::new(Size::new(128, 64), 2.0), map.snapshot().unwrap().view.extent);
 }
 
 #[test]

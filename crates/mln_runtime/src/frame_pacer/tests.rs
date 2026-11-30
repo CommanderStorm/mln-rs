@@ -21,16 +21,20 @@ fn admitted(limit: Option<u32>, display_rate: u32, seconds: u32, jitter: Duratio
         .count() as u32
 }
 
+/// Without a limit, or with one at or above the display's rate, every
+/// refresh calls back, however it jitters.
 #[test]
-fn without_a_limit_every_refresh_calls_back() {
-    assert_eq!(admitted(None, 60, 10, Duration::ZERO), 600);
-    assert_eq!(admitted(None, 240, 10, Duration::from_millis(1)), 2400);
-}
-
-#[test]
-fn a_limit_at_the_display_rate_takes_every_jittery_refresh() {
-    assert_eq!(admitted(Some(60), 60, 10, Duration::from_micros(500)), 600);
-    assert_eq!(admitted(Some(120), 120, 10, Duration::from_micros(300)), 1200);
+fn a_limit_at_or_above_the_display_rate_takes_every_refresh() {
+    for (limit, display_rate, jitter) in [
+        (None, 60, Duration::ZERO),
+        (None, 240, Duration::from_millis(1)),
+        (Some(60), 60, Duration::from_micros(500)),
+        (Some(120), 120, Duration::from_micros(300)),
+        (Some(120), 60, Duration::from_micros(500)),
+    ] {
+        let frames = admitted(limit, display_rate, 10, jitter);
+        assert_eq!(frames, display_rate * 10, "{limit:?} on a {display_rate} Hz display");
+    }
 }
 
 #[test]
@@ -43,11 +47,6 @@ fn a_limit_below_the_display_rate_calls_back_up_to_its_rate() {
         assert!(frames <= limit * 10 + 1, "{frames} frames at {limit} on a {display_rate} Hz display");
         assert!(frames >= floor * 10, "{frames} frames at {limit} on a {display_rate} Hz display");
     }
-}
-
-#[test]
-fn a_limit_above_the_display_rate_takes_every_refresh() {
-    assert_eq!(admitted(Some(120), 60, 10, Duration::from_micros(500)), 600);
 }
 
 #[test]

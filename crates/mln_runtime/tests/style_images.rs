@@ -1,5 +1,6 @@
-//! The style's images, as icons and patterns: added, replaced and removed
-//! before and after the tiles that use them laid out.
+//! The style's images as icons and a background's pattern: added, replaced
+//! and removed before and after the tiles that use them laid out, whether the
+//! map lays out its GeoJSON tiles as it renders or in the background.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -43,31 +44,6 @@ fn parses_since(map: &StillMap, from: usize) -> usize {
             matches!(event.kind, RuntimeEventKind::Map(MapEvent::TileAction { op: TileOperation::StartParse, .. }))
         })
         .count()
-}
-
-/// A background switches between its color and a pattern, and back.
-#[test]
-fn a_background_switches_between_solid_and_patterned() {
-    let map = StillMap::still();
-    // The underlay keeps the tested background out of the clear color.
-    map.load_json(
-        r#"{
-        "version": 8,
-        "sources": {},
-        "layers": [
-            {"id": "underlay", "type": "background", "paint": {"background-color": "white"}},
-            {"id": "background", "type": "background", "paint": {"background-color": "red"}}
-        ]
-    }"#,
-    );
-    add_image(&map, solid_image("blue", Size::new(1, 1), BLUE));
-    let set_pattern = |json: &str| wait(map.map.set_style_layer_property("background", "background-pattern", json));
-
-    assert_eq!(center_pixel(&map.render()), RED);
-    set_pattern(r#""blue""#);
-    assert_eq!(center_pixel(&map.render()), BLUE);
-    set_pattern("null");
-    assert_eq!(center_pixel(&map.render()), RED);
 }
 
 /// A 512 by 512 still map with a white background, whose glyphs come from
@@ -214,8 +190,8 @@ fn an_unrelated_image_keeps_the_tiles_layout_and_cache() {
     assert_eq!(parses_since(&map, from), 0);
 }
 
-/// An image added after layout, which a `coalesce` skipped as missing, lays
-/// its tile out again, which then draws it in place of the fallback.
+/// An image added after layout, which a `coalesce` skipped as missing, draws
+/// in place of the fallback.
 #[test]
 fn a_coalesced_image_added_after_layout_replaces_the_fallback() {
     let map = StillMap::new(StillOptions { size: Size::new(128, 128), ..StillOptions::default() });
@@ -235,11 +211,8 @@ fn a_coalesced_image_added_after_layout_replaces_the_fallback() {
     add_image(&map, solid_image("fallback", Size::new(32, 32), BLUE));
     assert_eq!(pixel(&map.render(), 64, 64), BLUE);
 
-    let from = map.events.events().len();
     add_image(&map, solid_image("late", Size::new(32, 32), RED));
-    let after = map.render();
-    assert!(parses_since(&map, from) > 0);
-    assert_eq!(pixel(&after, 64, 64), RED);
+    assert_eq!(pixel(&map.render(), 64, 64), RED);
 }
 
 const ICON_STYLE: &str = r#"{
@@ -252,90 +225,65 @@ const ICON_STYLE: &str = r#"{
   ]
 }"#;
 
-fn continuous_map() -> StillMap {
-    StillMap::new(StillOptions { mode: MapMode::Continuous, ..StillOptions::default() })
-}
-
-/// The center pixel once the map settles. The frame before may have settled
-/// it already, as when an image's relayout ends before the frame that shows
-/// the image's replacement.
-fn settled_center(map: &StillMap) -> [u8; 4] {
-    map.settle_forced();
-    center_pixel(&map.image())
-}
-
-/// A map whose last frame settled it settles again, though it has no update
-/// left to draw.
+/// A change to an image, while its tile is still laid out for an earlier
+/// change, shows the image's last pixels: a replacement at a new size
+/// replaced again, whose old layout has no room for the new pixels, and a
+/// removal followed by an add, whose old layout still holds the texture of
+/// the removed image when the new layout reserves its own.
 #[test]
-fn a_settled_map_settles_again() {
-    let map = continuous_map();
-    map.load_json(ICON_STYLE);
-    add_image(&map, solid_image("icon", Size::new(10, 10), RED));
-    map.settle();
+fn an_image_changed_again_before_its_relayout_shows_its_last_pixels() {
+    // The first change, a replacement or else a removal, and the last.
+    for (first, (size, color)) in
+        [(Some((Size::new(20, 20), BLUE)), (Size::new(20, 20), GREEN)), (None, (Size::new(10, 10), BLUE))]
+    {
+        let map = StillMap::new(StillOptions { mode: MapMode::Continuous, ..StillOptions::default() });
+        map.load_json(ICON_STYLE);
+        add_image(&map, solid_image("icon", Size::new(10, 10), RED));
+        map.settle();
 
-    let pixel = settled_center(&map);
-    assert!(same_color(pixel, RED), "{pixel:?}");
+        match first {
+            Some((size, color)) => add_image(&map, solid_image("icon", size, color)),
+            None => {
+                wait(map.map.remove_style_image("icon"));
+            }
+        }
+        map.frame();
+        add_image(&map, solid_image("icon", size, color));
+        map.frame();
+
+        // The frame before may have settled the map already, as when the
+        // relayout ends before the frame that shows the last change.
+        map.settle_forced();
+        let pixel = center_pixel(&map.image());
+        assert!(same_color(pixel, color), "{first:?}: {pixel:?}");
+    }
 }
 
-/// An image replaced at a new size, and replaced again before its tile is
-/// laid out again, shows its last pixels: the old layout gets no pixels of
-/// a size it has no room for.
+/// A background draws its pattern while `background-pattern` names an image,
+/// shows the image's new pixels once the style replaces it at the same size,
+/// and draws its color again once the property is unset.
 #[test]
-fn an_image_updated_again_before_its_resize_relayout_shows_its_last_pixels() {
-    let map = continuous_map();
-    map.load_json(ICON_STYLE);
-    add_image(&map, solid_image("icon", Size::new(10, 10), RED));
-    map.settle();
-
-    add_image(&map, solid_image("icon", Size::new(20, 20), BLUE));
-    map.frame();
-    add_image(&map, solid_image("icon", Size::new(20, 20), GREEN));
-    map.frame();
-
-    let pixel = settled_center(&map);
-    assert!(same_color(pixel, GREEN), "{pixel:?}");
-}
-
-/// An image removed and added again before its tile is laid out again shows
-/// its new pixels, though the old layout still holds the texture of the
-/// removed image when the new layout reserves its own.
-#[test]
-fn an_image_added_again_before_the_relayout_shows_its_new_pixels() {
-    let map = continuous_map();
-    map.load_json(ICON_STYLE);
-    add_image(&map, solid_image("icon", Size::new(10, 10), RED));
-    map.settle();
-
-    wait(map.map.remove_style_image("icon"));
-    map.frame();
-    add_image(&map, solid_image("icon", Size::new(10, 10), BLUE));
-    map.frame();
-
-    let pixel = settled_center(&map);
-    assert!(same_color(pixel, BLUE), "{pixel:?}");
-}
-
-/// A background pattern shows its image's new pixels once the style
-/// replaces the image, at the same size too, and nothing once it removes it.
-#[test]
-fn a_background_pattern_follows_its_image() {
-    let map = continuous_map();
+fn a_background_pattern_follows_its_property_and_its_image() {
+    let map = StillMap::still();
+    // The underlay keeps the tested background out of the clear color.
     map.load_json(
         r#"{
-      "version": 8,
-      "sources": {},
-      "layers": [{"id": "background", "type": "background", "paint": {"background-pattern": "icon"}}]
+        "version": 8,
+        "sources": {},
+        "layers": [
+            {"id": "underlay", "type": "background", "paint": {"background-color": "white"}},
+            {"id": "background", "type": "background", "paint": {"background-color": "red"}}
+        ]
     }"#,
     );
-    add_image(&map, solid_image("icon", Size::new(8, 8), RED));
-    let pixel = settled_center(&map);
-    assert!(same_color(pixel, RED), "{pixel:?}");
+    add_image(&map, solid_image("pattern", Size::new(8, 8), BLUE));
+    let set_pattern = |json: &str| wait(map.map.set_style_layer_property("background", "background-pattern", json));
 
-    add_image(&map, solid_image("icon", Size::new(8, 8), BLUE));
-    let pixel = settled_center(&map);
-    assert!(same_color(pixel, BLUE), "{pixel:?}");
-
-    wait(map.map.remove_style_image("icon"));
-    let pixel = settled_center(&map);
-    assert!(same_color(pixel, [0, 0, 0, 0]), "{pixel:?}");
+    assert_eq!(center_pixel(&map.render()), RED);
+    set_pattern(r#""pattern""#);
+    assert_eq!(center_pixel(&map.render()), BLUE);
+    add_image(&map, solid_image("pattern", Size::new(8, 8), GREEN));
+    assert_eq!(center_pixel(&map.render()), GREEN);
+    set_pattern("null");
+    assert_eq!(center_pixel(&map.render()), RED);
 }

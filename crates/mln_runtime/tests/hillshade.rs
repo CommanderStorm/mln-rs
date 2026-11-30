@@ -135,9 +135,8 @@ fn frame(map: &StillMap, mode: DemandMode) -> (FrameResult, Option<RenderFrameSt
 }
 
 /// A hillshade prepares each DEM tile's slopes once: the frames after the
-/// one that prepared them draw the same image without the prepare draws.
-/// C++ draws still images, whose draw calls the runtime doesn't report:
-/// here a continuous map draws frames instead.
+/// one that prepared them draw the same image without the prepare draws. A
+/// continuous map draws the frames, whose draw calls the map reports.
 #[test]
 fn a_hillshade_prepares_its_slopes_once() {
     let map = eastward_slope_map(MapMode::Continuous);

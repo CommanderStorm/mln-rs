@@ -168,10 +168,26 @@ fn bounds_that_cross_the_current_limits_change_nothing() {
     assert_eq!((2.0, 10.0), (bounds.min_zoom, bounds.max_zoom));
     assert_eq!(generation, map.generation());
 
-    // Both at once move the range.
+    // Both at once move the range, which lifts the zoom to its new minimum.
     map.set_bounds(&BoundOptions { min_zoom: Some(12.0), max_zoom: Some(14.0), ..Default::default() }).unwrap();
     let bounds = map.snapshot().bounds;
     assert_eq!((12.0, 14.0), (bounds.min_zoom, bounds.max_zoom));
+    assert_abs_diff_eq!(12.0, map.snapshot().view.camera.zoom, epsilon = 1e-9);
+}
+
+/// A minimum zoom on the globe keeps a lower zoom that the center's latitude
+/// allows, where the globe shows more of the world at each zoom.
+#[test]
+fn a_globes_minimum_zoom_keeps_a_lower_zoom_its_latitude_allows() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(256, 256), ..Default::default() }, &run_loop);
+    map.load_style_json(r#"{"version":8,"projection":{"type":"vertical-perspective"},"sources":{},"layers":[]}"#);
+    map.process_events();
+    map.jump_to(&CameraOptions { center: Some(ll(70.0, 0.0)), zoom: Some(-1.5), ..Default::default() });
+    assert_abs_diff_eq!(-1.5, map.snapshot().view.camera.zoom, epsilon = 1e-9);
+
+    map.set_bounds(&BoundOptions { min_zoom: Some(0.0), ..Default::default() }).unwrap();
+    assert_abs_diff_eq!(-1.5, map.snapshot().view.camera.zoom, epsilon = 1e-9);
 }
 
 #[test]

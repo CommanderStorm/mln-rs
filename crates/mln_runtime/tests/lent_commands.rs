@@ -5,166 +5,18 @@
 // that drew hears that the renderer stopped through the work the layer
 // queues for after the GPU.
 
-use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use mln_engine::camera::FrameProjection;
 use mln_engine::map::MapMode;
-use mln_runtime::{
-    AttachOptions, BackendType, Device, DeviceOptions, ErrorKind, Map, MapOptions, RenderSession, RenderTarget,
-    Runtime, RuntimeOptions,
-};
+use mln_runtime::{AttachOptions, BackendType, Map, MapOptions, RenderSession, RenderTarget, Runtime};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-use crate::support::{TestRuntime, result_of, wait};
-
-/// The tests' `lends` layer type, whose layers lend the frame's commands
-/// to a host before the frame's passes and in its translucent pass.
-mod lends {
-    use std::sync::{Arc, LazyLock};
-
-    use mln_engine::draw::{AfterGpu, Draws, GpuEnd, LendAt, Lent};
-    use mln_engine::layer::{EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, PrepareCx};
-    use mln_engine::{Registry, RegistryBuilder};
-    use mln_style::layer::{Layer as StyleLayer, LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
-    use mln_style::property::table::{PropertyTable, PropertyVisitor};
-
-    use super::{Frame, LendingHost, PrerenderParameters, RenderParameters};
-
-    /// The built-ins and the `lends` layer type.
-    pub(super) fn registry() -> Arc<Registry> {
-        static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
-            let mut builder = RegistryBuilder::new();
-            mln_builtins::register_builtins(&mut builder).unwrap();
-            builder.add_layer_type::<Lending>().unwrap();
-            builder.build()
-        });
-        Arc::clone(&REGISTRY)
-    }
-
-    /// A layer named `id` that `host` draws.
-    pub(super) fn layer(id: &str, host: Arc<dyn LendingHost>) -> StyleLayer {
-        let mut style = LayerStyle::<Lends>::new(id.to_owned(), String::new());
-        style.extra = Some(host);
-        StyleLayer::from_style(Arc::new(style), Arc::clone(registry().functions()))
-    }
-
-    pub(super) struct Lends;
-
-    static PROPERTIES: PropertyTable = PropertyTable::new(&[], &[]);
-
-    impl StyleLayerType for Lends {
-        const INFO: LayerTypeInfo = LayerTypeInfo { name: "lends", source: SourceKind::None, from_json: false };
-        const PROPERTIES: &'static PropertyTable = &PROPERTIES;
-
-        type LayoutProperties = NoProperties;
-        type PaintProperties = NoProperties;
-        type Extra = Option<Arc<dyn LendingHost>>;
-
-        fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
-            None
-        }
-    }
-
-    /// A layer of the type, whose host, once it drew, ends once the GPU is
-    /// done with what it drew: as the layer drops, or as the style gives the
-    /// layer's id a new host.
-    struct Lending {
-        host: Option<Arc<dyn LendingHost>>,
-        drew: Option<AfterGpu>,
-    }
-
-    impl Lending {
-        fn end(&mut self) {
-            if let (Some(host), Some(after_gpu)) = (self.host.take(), self.drew.take()) {
-                after_gpu.push(move |end| match end {
-                    GpuEnd::Finished => host.deinitialize(),
-                    GpuEnd::Lost => host.context_lost(),
-                });
-            }
-        }
-    }
-
-    impl Drop for Lending {
-        fn drop(&mut self) {
-            self.end();
-        }
-    }
-
-    impl Layer for Lending {
-        type Style = Lends;
-        type Input = NoTiles;
-        type Tile = ();
-
-        fn new(values: &LayerValues<Lends>) -> Self {
-            Lending { host: values.style.extra.clone(), drew: None }
-        }
-
-        fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
-            let host = &cx.values.style.extra;
-            let same = matches!((&self.host, host), (Some(drawn), Some(host)) if Arc::ptr_eq(drawn, host));
-            if !same {
-                self.end();
-                self.host.clone_from(host);
-            }
-            Evaluation::TRANSLUCENT
-        }
-
-        fn prepare(&mut self, _cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], out: &mut Draws) {
-            out.lend(LendAt::BeforePasses).lend(LendAt::Pass);
-        }
-
-        fn lend(&mut self, _at: LendAt, lent: Lent<'_>) {
-            let Some(host) = &self.host else { return };
-            let Lent { raw, frame, projection, layer_depth, after_gpu } = lent;
-            let frame = &Frame { width: frame.size().width, height: frame.size().height, projection: *projection };
-            match layer_depth {
-                None => host.prerender(&mut PrerenderParameters { encoder: raw, frame }),
-                Some(layer_depth) => host.render(&mut RenderParameters { pass: raw, frame, layer_depth }),
-            }
-            self.drew.get_or_insert_with(|| after_gpu.clone());
-        }
-    }
-}
-
-/// What a `lends` layer's host draws with, on the thread that renders the
-/// map: a `prerender` before the frame's passes, a `render` in its pass, and
-/// once the renderer stopped after the host drew, a `deinitialize`, or a
-/// `context_lost` where its graphics objects may be gone.
-trait LendingHost: Send + Sync {
-    fn prerender(&self, _parameters: &mut PrerenderParameters<'_>) {}
-
-    fn render(&self, _parameters: &mut RenderParameters<'_>) {}
-
-    fn deinitialize(&self) {}
-
-    fn context_lost(&self) {}
-}
-
-/// The frame that a host draws into.
-struct Frame {
-    width: u32,
-    height: u32,
-    projection: FrameProjection,
-}
-
-/// The frame's commands outside its passes, as the backend's
-/// `CustomLayerEncoder`.
-struct PrerenderParameters<'a> {
-    encoder: &'a mut dyn Any,
-    frame: &'a Frame,
-}
-
-/// The frame's pass, as the backend's `CustomLayerPass`, and the depth of
-/// the map's 2D layers at the layer's place.
-struct RenderParameters<'a> {
-    pass: &'a mut dyn Any,
-    frame: &'a Frame,
-    layer_depth: f64,
-}
+use crate::support::lends::{self, LendingHost, PrerenderParameters, RenderParameters, runtime};
+use crate::support::still::pixel;
+use crate::support::{device_of, result_of, wait};
 
 const SIDE: u32 = 64;
 
@@ -221,23 +73,6 @@ impl Calls {
     }
 }
 
-/// A runtime whose maps can have `lends` layers.
-fn runtime() -> TestRuntime {
-    TestRuntime(Runtime::with_registry(&RuntimeOptions::default(), lends::registry()).unwrap())
-}
-
-/// A device of `backend`; `None` where the machine has none, such as no EGL.
-fn device(backend: BackendType) -> Option<Device> {
-    match Device::with_backend(backend, DeviceOptions::default()) {
-        Ok(device) => Some(device),
-        Err(error) if error.kind == ErrorKind::Unsupported => {
-            eprintln!("skipped: no {backend:?} device: {error}");
-            None
-        }
-        Err(error) => panic!("a {backend:?} device: {error}"),
-    }
-}
-
 /// A static map of the style on `runtime`, with `host`'s layer below the
 /// layer named `before`, or above every layer, and an offscreen session that
 /// draws it on `backend`. `None` where the machine has no device of
@@ -248,7 +83,7 @@ fn session(
     host: Arc<dyn LendingHost>,
     before: Option<&str>,
 ) -> Option<(Map, RenderSession)> {
-    let device = device(backend)?;
+    let device = device_of(backend)?;
     let size = Size::new(SIDE, SIDE);
     let options = MapOptions {
         map: mln_engine::map::MapOptions { map_mode: MapMode::Static, size, pixel_ratio: 1.0, ..Default::default() },
@@ -280,11 +115,6 @@ fn render(backend: BackendType, host: Arc<dyn LendingHost>, before: Option<&str>
     wait(session.release());
     wait(map.release());
     Some(image)
-}
-
-fn pixel(image: &PremultipliedImage, x: u32, y: u32) -> [u8; 4] {
-    let start = ((y * image.size.width + x) * 4) as usize;
-    image.data[start..start + 4].try_into().unwrap()
 }
 
 fn assert_near(actual: [u8; 4], expected: [u8; 4], what: &str) {
@@ -645,47 +475,34 @@ void main() { color = vec4(0.0, 1.0, 0.0, 1.0); }
         });
     }
 
-    /// Draws a still with the host's layer, lets go of the layer with
-    /// `end`, and checks that the host deinitialized with the context it
-    /// drew on current.
-    fn check_end(end: impl FnOnce(&Map, &RenderSession)) {
+    #[test]
+    fn a_host_deinitializes_on_its_context_however_its_layer_goes() {
+        type LetGo<'a> = &'a dyn Fn(&Map, &RenderSession);
+        let ends: [(&str, LetGo<'_>); 4] = [
+            ("a removed layer", &|map, session| {
+                wait(map.remove_style_layer("quad"));
+                still(map, session);
+            }),
+            ("a replaced host", &|map, session| {
+                wait(map.remove_style_layer("quad"));
+                wait(map.add_style_layer(lends::layer("quad", Arc::new(Host::default())), None));
+                still(map, session);
+            }),
+            ("cleared data", &|_, session| wait(session.clear_data())),
+            ("a released session", &|_, session| wait(session.release())),
+        ];
         let runtime = runtime();
-        let host = Arc::new(Host::default());
-        let Some((map, session)) = session(&runtime, BackendType::OpenGL, Arc::<Host>::clone(&host), None) else {
-            return;
-        };
-        still(&map, &session);
-        assert_eq!(host.calls.renders.load(Ordering::Relaxed), 1);
-        end(&map, &session);
-        assert_eq!(host.calls.deinitializations.load(Ordering::Relaxed), 1);
-        assert_eq!(*host.deinitialized_on_its_context.lock(), Some(true), "the context was current");
-    }
-
-    #[test]
-    fn a_removed_layer_deinitializes_on_its_context() {
-        check_end(|map, session| {
-            wait(map.remove_style_layer("quad"));
-            still(map, session);
-        });
-    }
-
-    #[test]
-    fn a_replaced_host_deinitializes_on_its_context() {
-        check_end(|map, session| {
-            wait(map.remove_style_layer("quad"));
-            wait(map.add_style_layer(lends::layer("quad", Arc::new(Host::default())), None));
-            still(map, session);
-        });
-    }
-
-    #[test]
-    fn clearing_the_data_deinitializes_on_its_context() {
-        check_end(|_, session| wait(session.clear_data()));
-    }
-
-    #[test]
-    fn dropping_the_renderer_deinitializes_on_its_context() {
-        check_end(|_, session| wait(session.release()));
+        for (end, let_go) in ends {
+            let host = Arc::new(Host::default());
+            let Some((map, session)) = session(&runtime, BackendType::OpenGL, Arc::<Host>::clone(&host), None) else {
+                return;
+            };
+            still(&map, &session);
+            assert_eq!(host.calls.renders.load(Ordering::Relaxed), 1, "{end}");
+            let_go(&map, &session);
+            assert_eq!(host.calls.deinitializations.load(Ordering::Relaxed), 1, "{end}");
+            assert_eq!(*host.deinitialized_on_its_context.lock(), Some(true), "{end}: the context was current");
+        }
     }
 }
 

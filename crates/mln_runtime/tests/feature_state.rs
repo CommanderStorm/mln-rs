@@ -1,7 +1,5 @@
-// The feature state that a map keeps, and its way to the frames of a render
-// session. They follow the C ABI suite (tools/c-abi-test/testdata/tests/
-// native/abi/style/feature_state.c and render/invalidation.c) where it tests
-// the same rules.
+//! The feature state that a map keeps, and its way to the frames and the
+//! rendered queries of a render session.
 
 use mln_engine::geo::ScreenCoordinate;
 use mln_runtime::{
@@ -128,29 +126,6 @@ fn a_kept_source_loses_the_state_of_a_removed_one() {
     assert_eq!(RED, center_pixel(&session));
 }
 
-#[test]
-fn only_a_change_of_state_publishes_a_render_update() {
-    // The state needs no style, and without one nothing else publishes an
-    // update while the test runs.
-    let runtime = runtime();
-    let map = map(&runtime);
-    let mut generation = wait(map.with_core(|core| core.pending_update_generation()));
-    let mut publishes = |completion| {
-        let applied: mln_runtime::Applied = wait(completion);
-        let published = applied.render_update_generation > generation;
-        generation = applied.render_update_generation;
-        published
-    };
-    assert!(publishes(map.set_feature_state(&point(1), selected())));
-    assert!(!publishes(map.set_feature_state(&point(1), selected())));
-    assert!(!publishes(map.set_feature_state(&point(1), FeatureState::new())));
-    assert!(publishes(map.set_feature_state(&point(1), state(&[("selected", Value::Bool(false))]))));
-    assert!(!publishes(map.remove_feature_state(&point(1).with_state_key("hover"))));
-    assert!(!publishes(map.remove_feature_state(&point(2))));
-    assert!(publishes(map.remove_feature_state(&point(1))));
-    assert!(!publishes(map.remove_feature_state(&point(1))));
-}
-
 fn state(entries: &[(&str, Value)]) -> FeatureState {
     entries.iter().map(|(key, value)| ((*key).to_owned(), value.clone())).collect()
 }
@@ -173,10 +148,6 @@ fn state_merges_on_set_and_needs_no_style() {
 
     wait(map.remove_feature_state(&feature("a").with_state_key("hover")));
     assert_eq!(state(&[("count", Value::Uint(4))]), wait(map.feature_state(&feature("a"))));
-    // A number names the feature of its text.
-    let seven = FeatureStateSelector::feature("points", Identifier::Uint(7));
-    wait(map.set_feature_state(&seven, state(&[("n", Value::Uint(1))])));
-    assert!(!wait(map.feature_state(&feature("7"))).is_empty());
     let source = FeatureStateSelector { feature_id: None, ..feature("") };
     wait(map.remove_feature_state(&source));
     assert!(wait(map.feature_state(&feature("a"))).is_empty());

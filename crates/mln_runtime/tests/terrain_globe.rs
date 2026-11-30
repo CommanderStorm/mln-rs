@@ -22,7 +22,8 @@ const SIDE: u32 = 256;
 /// The view's center, on level ground at sea level.
 const CENTER: (f64, f64) = (10.0, 20.0);
 
-/// Meters a degree of latitude spans on GL JS's sphere.
+/// Meters a degree of latitude spans on the globe's sphere, of the Earth's
+/// mean radius.
 const METERS_PER_DEGREE: f64 = 6_371_008.8 * PI / 180.0;
 
 /// The longitude and latitude at the middle of the pixel at `column` and

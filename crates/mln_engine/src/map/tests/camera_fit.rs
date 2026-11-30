@@ -1,11 +1,14 @@
-//! `Map::camera_for_lat_lngs`: which padding a fit keeps, and how its margin
-//! and maximum zoom frame the area.
+//! The cameras that fit an area in the map's view: which padding a fit
+//! keeps, how its margin, maximum zoom and pitch limits frame the area, and
+//! the area that a camera shows.
 
 use approx::assert_abs_diff_eq;
+use geo_types::{Geometry, GeometryCollection, LineString, MultiPoint, Point, Polygon};
+use mln_style::error::ErrorKind;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::size::Size;
 
-use crate::camera::{CameraFitOptions, CameraOptions};
+use crate::camera::{BoundOptions, CameraFitOptions, CameraOptions};
 use crate::exec::queue::Queue;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::{Map, MapOptions};
@@ -117,4 +120,81 @@ fn a_fit_of_one_point_stops_at_the_maximum_zoom() {
     let below = CameraFitOptions { max_zoom: Some(-5.0), ..CameraFitOptions::default() };
     let zoom = map.camera_for_lat_lngs(&point, &below).unwrap().zoom.unwrap();
     assert_eq!(zoom, map.transform_state().min_zoom());
+}
+
+/// A fit at a pitch outside the map's pitch limits is the fit at the nearest
+/// limit.
+#[test]
+fn a_fit_takes_the_pitch_within_the_maps_limits() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    for ((min, max), asked, limit) in [((0.0, 0.0), 45.0, 0.0), ((20.0, 60.0), 0.0, 20.0)] {
+        map.set_bounds(&BoundOptions { min_pitch: Some(min), max_pitch: Some(max), ..Default::default() }).unwrap();
+        let fit = |pitch| CameraFitOptions { pitch: Some(pitch), ..CameraFitOptions::default() };
+        let camera = map.camera_for_lat_lng_bounds(&route(), &fit(asked)).unwrap();
+        assert_eq!(camera.pitch, Some(limit));
+        assert_eq!(camera, map.camera_for_lat_lng_bounds(&route(), &fit(limit)).unwrap());
+    }
+}
+
+/// A geometry fits as its points do, wherever they sit in it, and one with a
+/// point past the pole fits nowhere.
+#[test]
+fn a_geometry_fits_as_its_points() {
+    let run_loop = Queue::<()>::new();
+    let map = map(&run_loop);
+    let points = [ll(40.7, 74.0), ll(15.7, 73.5), ll(30.8, 83.4)];
+    let line: LineString<f64> = points.iter().map(|point| (point.longitude(), point.latitude())).collect();
+    let geometry = Geometry::GeometryCollection(GeometryCollection(vec![
+        Geometry::Point(line.0[0].into()),
+        Geometry::Polygon(Polygon::new(LineString(vec![line.0[1], line.0[2], line.0[1]]), vec![])),
+        Geometry::GeometryCollection(GeometryCollection(Vec::new())),
+    ]));
+    let options = CameraFitOptions { bearing: Some(23.0), pitch: Some(20.0), ..CameraFitOptions::default() };
+    assert_eq!(
+        map.camera_for_lat_lngs(&points, &options).unwrap(),
+        map.camera_for_geometry(&geometry, &options).unwrap()
+    );
+
+    let past_the_pole = Geometry::MultiPoint(MultiPoint(vec![Point::new(0.0, 0.0), Point::new(0.0, 91.0)]));
+    assert_eq!(ErrorKind::InvalidArgument, map.camera_for_geometry(&past_the_pole, &options).unwrap_err().kind);
+}
+
+/// The area that a globe's camera shows, near the poles too, and looking
+/// away from a pole behind the camera with the top of the view in the sky.
+#[test]
+fn the_globe_gives_the_area_a_camera_shows() {
+    // The center's longitude and latitude, the zoom, bearing and pitch, and
+    // the west, south, east and north of the area.
+    let cases: [[f64; 9]; 9] = [
+        [0.0, 0.0, 1.0, 0.0, 0.0, -79.917_960, -79.917_960, 79.917_960, 79.917_960],
+        [30.0, 20.0, 1.5, 30.0, 30.0, -56.805_976, -56.895_025, 94.307_727, 73.433_065],
+        [0.0, 75.0, 1.0, 0.0, 0.0, -180.0, 32.709_225, 180.0, 90.0],
+        [0.0, 75.0, 2.5, 0.0, 0.0, -54.890_623, 64.728_839, 54.890_623, 83.474_994],
+        [10.0, 10.0, 3.0, 0.0, 0.0, -25.902_645, -19.587_774, 45.902_645, 36.437_840],
+        [170.0, -10.0, 2.0, 45.0, 40.0, 90.751_539, -71.205_726, 267.178_009, 42.321_226],
+        [0.0, 80.0, 3.0, 180.0, 75.0, -27.136_825, 69.572_707, 27.136_825, 86.227_340],
+        [0.0, 84.5, 5.0, 180.0, 84.0, -9.769_091, 81.424_541, 9.769_091, 85.708_481],
+        [0.0, 85.0, 6.0, 180.0, 85.0, -7.124_132, 82.925_903, 7.124_132, 85.578_001],
+    ];
+
+    let run_loop = Queue::<()>::new();
+    let mut map = map(&run_loop);
+    map.set_bounds(&BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+    map.load_style_json(r#"{"version":8,"projection":{"type":"vertical-perspective"},"sources":{},"layers":[]}"#);
+    map.process_events();
+    for [lng, lat, zoom, bearing, pitch, west, south, east, north] in cases {
+        let camera = CameraOptions {
+            center: Some(ll(lat, lng)),
+            zoom: Some(zoom),
+            bearing: Some(bearing),
+            pitch: Some(pitch),
+            ..Default::default()
+        };
+        let area = map.lat_lng_bounds_for_camera_unwrapped(&camera).unwrap();
+        assert_abs_diff_eq!(west, area.west(), epsilon = 1e-5);
+        assert_abs_diff_eq!(south, area.south(), epsilon = 1e-5);
+        assert_abs_diff_eq!(east, area.east(), epsilon = 1e-5);
+        assert_abs_diff_eq!(north, area.north(), epsilon = 1e-5);
+    }
 }

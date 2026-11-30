@@ -16,7 +16,6 @@ const MILLIMETER: f64 = 1e-3;
 /// that.
 const GUIDE_ANGLE_TOLERANCE: f64 = 0.00005 / 3600.0;
 
-// gtest: NationalGrid.ProjectsTheGuidesTransverseMercatorExample
 #[test]
 fn projects_the_guides_transverse_mercator_example() {
     let [easting, northing] =
@@ -25,7 +24,6 @@ fn projects_the_guides_transverse_mercator_example() {
     assert_abs_diff_eq!(313_177.270, northing, epsilon = MILLIMETER);
 }
 
-// gtest: NationalGrid.UnprojectsTheGuidesTransverseMercatorExample
 #[test]
 fn unprojects_the_guides_transverse_mercator_example() {
     let [latitude, longitude] = NATIONAL_GRID_PROJECTION.inverse(651_409.903, 313_177.270);
@@ -37,7 +35,6 @@ fn unprojects_the_guides_transverse_mercator_example() {
     assert_abs_diff_eq!(313_177.270, northing, epsilon = MILLIMETER);
 }
 
-// gtest: NationalGrid.TransformsTheGuidesHelmertExample
 #[test]
 fn transforms_the_guides_helmert_example() {
     let position = LatLngHeight {
@@ -65,7 +62,6 @@ fn transforms_the_guides_helmert_example() {
     assert_abs_diff_eq!(412_878.741, northing, epsilon = MILLIMETER);
 }
 
-// gtest: NationalGrid.RegisteredProjectionConvertsTheHelmertExampleAtSeaLevel
 // The example's point is 299.8 m up, and the registered projection converts
 // at sea level, which moves the point 6 mm.
 #[test]
@@ -86,7 +82,6 @@ fn the_registered_projection_converts_the_helmert_example_at_sea_level() {
     assert_abs_diff_eq!(position[0][1], again[0][1], epsilon = centimeter);
 }
 
-// gtest: NationalGrid.RegisteredProjectionsInverseUndoesItsForward
 // A camera move takes its anchor to lat/lng and back on every step, so any
 // gap between the two adds up over a pinch: both round trips meet within a
 // micrometer over Great Britain on the grid, every 50 km.

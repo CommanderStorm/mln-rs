@@ -17,145 +17,53 @@ use mln_gfx::{Rgba, Size};
 
 use crate::{ImportedImage, VulkanGpu};
 
+/// A conformance check of a backend alone.
+type Check = fn(&mut VulkanGpu) -> Result<(), GpuError>;
+
+/// The conformance checks that take a backend alone, by name.
+const CHECKS: [(&str, Check); 16] = [
+    ("clip_mask_and_background", clip_mask_and_background),
+    ("invalid_calls", invalid_calls),
+    ("transparent_replace", transparent_replace),
+    ("topologies", topologies),
+    ("depth_only", depth_only),
+    ("written_vertex_texels", written_vertex_texels),
+    ("drawn_vertex_texels", drawn_vertex_texels),
+    ("terrain_heights", terrain_heights),
+    ("mipmapped_targets", mipmapped_targets),
+    ("mipmapped_writes", mipmapped_writes),
+    ("vertex_layouts", vertex_layouts),
+    ("readbacks", readbacks),
+    ("resources_in_use", resources_in_use),
+    ("instanced_walls", instanced_walls),
+    ("wall_quads", wall_quads),
+    ("pulled_walls", pulled_walls),
+];
+
+/// Each check passes on a backend of its own.
 #[test]
-fn clip_mask_and_background_through_gpu() {
+fn the_backend_passes_the_conformance_checks() {
     let Some(device) = super::device() else {
         return;
     };
-    clip_mask_and_background(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frame");
+    let failures: Vec<String> = CHECKS
+        .into_iter()
+        .filter_map(|(name, check)| {
+            let mut gpu = VulkanGpu::new(&device).expect("VulkanGpu");
+            check(&mut gpu).err().map(|error| format!("{name}: {error}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-fn resources_in_use_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    resources_in_use(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
-}
-
-#[test]
-fn invalid_calls_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    invalid_calls(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the valid calls");
-}
-
-#[test]
-fn foreign_ids_through_gpu() {
+fn a_backend_rejects_another_backends_ids() {
     let Some(device) = super::device() else {
         return;
     };
     let mut first = VulkanGpu::new(&device).expect("VulkanGpu");
     let mut second = VulkanGpu::new(&device).expect("VulkanGpu");
     foreign_ids(&mut first, &mut second).expect("the valid calls");
-}
-
-#[test]
-fn transparent_replace_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    transparent_replace(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frame");
-}
-
-#[test]
-fn topologies_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    topologies(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
-}
-
-#[test]
-fn vertex_layouts_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    vertex_layouts(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
-}
-
-#[test]
-fn readbacks_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    readbacks(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the readbacks");
-}
-
-#[test]
-fn instanced_walls_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    let mut gpu = VulkanGpu::new(&device).expect("VulkanGpu");
-    instanced_walls(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn wall_quads_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    let mut gpu = VulkanGpu::new(&device).expect("VulkanGpu");
-    wall_quads(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn pulled_walls_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    let mut gpu = VulkanGpu::new(&device).expect("VulkanGpu");
-    pulled_walls(&mut gpu).expect("the bindings");
-}
-
-#[test]
-fn depth_only_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    depth_only(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frame");
-}
-
-#[test]
-fn written_vertex_texels_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    written_vertex_texels(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frame");
-}
-
-#[test]
-fn drawn_vertex_texels_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    drawn_vertex_texels(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
-}
-
-#[test]
-fn terrain_heights_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    terrain_heights(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
-}
-
-#[test]
-fn mipmapped_targets_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    mipmapped_targets(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
-}
-
-#[test]
-fn mipmapped_writes_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    mipmapped_writes(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
 }
 
 // What `destroy_later` destroys waits for the next flush, or goes with the
@@ -203,7 +111,7 @@ fn every_program_compiles_for_gpu() {
 }
 
 #[test]
-fn custom_layers_through_gpu() {
+fn custom_layers_get_the_backends_encoder_and_pass() {
     let Some(device) = super::device() else {
         return;
     };
@@ -220,7 +128,7 @@ fn custom_layers_through_gpu() {
 }
 
 #[test]
-fn imported_textures_through_gpu() {
+fn imported_textures_draw_like_the_backends_own() {
     let Some(device) = super::device() else {
         return;
     };

@@ -445,16 +445,10 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use std::thread::ThreadId;
 
-    use parking_lot::{Condvar, MutexGuard};
+    use parking_lot::MutexGuard;
 
     use super::*;
-    use crate::delivery::tests::queue;
-    use crate::delivery::{mln_delivery_queue_dispatch, mln_delivery_queue_release};
-    use crate::diagnostic::tests::{diagnostic, message};
-    use crate::generated::types::{
-        MLN_LOG_SEVERITY_FLAG_ERROR, MLN_LOG_SEVERITY_FLAG_INFO, MLN_LOG_SEVERITY_FLAG_WARNING,
-        MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK, mln_delivery_queue,
-    };
+    use crate::generated::types::{MLN_LOG_SEVERITY_FLAG_ERROR, MLN_LOG_SEVERITY_FLAG_INFO, MLN_STATUS_OK};
     use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_release};
 
     const NULL_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -489,42 +483,20 @@ pub(crate) mod tests {
         pub(crate) thread: ThreadId,
     }
 
-    /// What a handler saw: the records with this test's marker, the releases,
-    /// and the status of a call back into the library, if it made one.
+    /// What a handler saw: the records with this test's marker.
     #[derive(Default)]
     pub(crate) struct Probe {
         marker: String,
         records: Mutex<Vec<Seen>>,
-        /// Signalled when a record arrives.
-        recorded: Condvar,
-        releases: AtomicU32,
-        reentry: Mutex<Option<(mln_status, String)>>,
-        call_back: bool,
     }
 
     impl Probe {
-        pub(crate) fn new(marker: &str, call_back: bool) -> Arc<Self> {
-            Arc::new(Self { marker: marker.to_owned(), call_back, ..Self::default() })
+        pub(crate) fn new(marker: &str) -> Arc<Self> {
+            Arc::new(Self { marker: marker.to_owned(), ..Self::default() })
         }
 
         pub(crate) fn records(&self) -> Vec<Seen> {
             self.records.lock().clone()
-        }
-
-        /// The records, once there are `count`.
-        fn wait_for(&self, count: usize) -> Vec<Seen> {
-            let mut records = self.records.lock();
-            while records.len() < count {
-                self.recorded.wait(&mut records);
-            }
-            records.clone()
-        }
-
-        fn clear_from_callback() -> (mln_status, String) {
-            let mut out = diagnostic();
-            // SAFETY: a local diagnostic.
-            let status = unsafe { mln_log_clear_callback(&raw mut *out) };
-            (status, message(&out).to_owned())
         }
     }
 
@@ -535,39 +507,30 @@ pub(crate) mod tests {
         code: i64,
         message: mln_buffer_view,
     ) {
-        // SAFETY: every test's user data is a `Probe` from `handler`, which
-        // it leaks.
+        // SAFETY: every test's user data is a `Probe` from `handler`.
         let probe = unsafe { &*user_data.cast::<Probe>() };
         // SAFETY: the library's message lives until the callback returns.
         let bytes = unsafe { core::slice::from_raw_parts(message.data.cast::<u8>(), message.size) };
         let message = String::from_utf8_lossy(bytes).into_owned();
-        if !message.contains(&probe.marker) {
-            return;
+        if message.contains(&probe.marker) {
+            let thread = std::thread::current().id();
+            probe.records.lock().push(Seen { severity, event, code, message, thread });
         }
-        if probe.call_back {
-            *probe.reentry.lock() = Some(Probe::clear_from_callback());
-        }
-        let thread = std::thread::current().id();
-        probe.records.lock().push(Seen { severity, event, code, message, thread });
-        probe.recorded.notify_all();
     }
 
     unsafe extern "C" fn release(user_data: *mut c_void) {
-        // SAFETY: as in `record`.
-        let probe = unsafe { &*user_data.cast::<Probe>() };
-        probe.releases.fetch_add(1, Ordering::SeqCst);
-        if probe.call_back {
-            *probe.reentry.lock() = Some(Probe::clear_from_callback());
-        }
+        // SAFETY: the `Arc` that `handler` leaked, released once.
+        drop(unsafe { Arc::from_raw(user_data.cast_const().cast::<Probe>()) });
     }
 
-    pub(crate) fn handler(probe: &Arc<Probe>, queue: mln_delivery_queue) -> mln_log_handler {
+    /// A handler that records into `probe` on the logging thread.
+    pub(crate) fn handler(probe: &Arc<Probe>) -> mln_log_handler {
         mln_log_handler {
             size: size_of::<mln_log_handler>() as u32,
             callback: Some(record),
             user_data: Arc::into_raw(Arc::clone(probe)).cast_mut().cast(),
             release_user_data: Some(release),
-            queue,
+            queue: 0,
             platform_severities: 0,
         }
     }
@@ -588,171 +551,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_handler_releases_its_user_data_once_when_replaced_or_cleared() {
-        let _state = LogState::take();
-        let (first, second) = (Probe::new("release", false), Probe::new("release", false));
-        assert_eq!(set(&handler(&first, 0)), MLN_STATUS_OK);
-        assert_eq!(first.releases.load(Ordering::SeqCst), 0);
-        assert_eq!(set(&handler(&second, 0)), MLN_STATUS_OK);
-        assert_eq!(first.releases.load(Ordering::SeqCst), 1);
-        assert_eq!(clear(), MLN_STATUS_OK);
-        assert_eq!(clear(), MLN_STATUS_OK);
-        assert_eq!(second.releases.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn a_rejected_handler_keeps_the_installed_one() {
-        let _state = LogState::take();
-        let (installed, rejected) = (Probe::new("kept", false), Probe::new("kept", false));
-        assert_eq!(set(&handler(&installed, 0)), MLN_STATUS_OK);
-        // SAFETY: a null handler and diagnostic.
-        assert_eq!(unsafe { mln_log_set_callback(core::ptr::null(), NULL_DIAGNOSTIC) }, MLN_STATUS_INVALID_ARGUMENT);
-        let small = mln_log_handler { size: size_of::<mln_log_handler>() as u32 - 1, ..handler(&rejected, 0) };
-        let silent = mln_log_handler { callback: None, ..handler(&rejected, 0) };
-        let unknown = mln_log_handler { platform_severities: 1, ..handler(&rejected, 0) };
-        let past = mln_log_handler { platform_severities: 1 << 4, ..handler(&rejected, 0) };
-        for rejected in [small, silent, unknown, past] {
-            assert_eq!(set(&rejected), MLN_STATUS_INVALID_ARGUMENT);
-        }
-        tracing::warn!(target: "mln_c::general", "kept");
-        assert_eq!(installed.wait_for(1).len(), 1);
-        assert_eq!(rejected.releases.load(Ordering::SeqCst), 0);
-        assert_eq!(clear(), MLN_STATUS_OK);
-        assert_eq!(installed.releases.load(Ordering::SeqCst), 1);
-        assert_eq!(rejected.releases.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn the_async_mask_accepts_only_severity_bits() {
-        let _state = LogState::take();
-        assert_eq!(set_async(MLN_LOG_SEVERITY_FLAG_ALL), MLN_STATUS_OK);
-        assert_eq!(set_async(0), MLN_STATUS_OK);
-        for mask in [1, 1 << 4] {
-            let mut out = diagnostic();
-            // SAFETY: a local diagnostic.
-            assert_eq!(unsafe { mln_log_set_async_severity_mask(mask, &raw mut *out) }, MLN_STATUS_INVALID_ARGUMENT);
-            assert!(message(&out).contains("unknown bits"), "{}", message(&out));
-        }
-    }
-
-    #[test]
-    fn records_arrive_on_the_logging_thread_or_in_order_on_the_log_thread() {
-        let _state = LogState::take();
-        let probe = Probe::new("threads", false);
-        assert_eq!(set_async(MLN_LOG_SEVERITY_FLAG_WARNING), MLN_STATUS_OK);
-        assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
-        tracing::info!(target: "mln_c::timing", "threads: info");
-        tracing::warn!(target: "mln_c::general", "threads: first");
-        tracing::warn!(target: "mln_c::general", "threads: second");
-        tracing::error!(target: "mln_c::general", "threads: error");
-        let records = probe.wait_for(4);
-        let here = std::thread::current().id();
-        let sync: Vec<_> = records.iter().filter(|seen| seen.thread == here).collect();
-        assert_eq!(
-            sync.iter().map(|seen| seen.severity).collect::<Vec<_>>(),
-            [MLN_LOG_SEVERITY_INFO, MLN_LOG_SEVERITY_ERROR]
-        );
-        assert_eq!(
-            (sync[0].event, sync[0].code, sync[0].message.as_str()),
-            (MLN_LOG_EVENT_TIMING, -1, "threads: info")
-        );
-        let later: Vec<_> = records.iter().filter(|seen| seen.thread != here).collect();
-        assert_eq!(
-            later.iter().map(|seen| seen.message.as_str()).collect::<Vec<_>>(),
-            ["threads: first", "threads: second"]
-        );
-        assert_eq!(later[0].thread, later[1].thread);
-        assert_eq!((later[0].severity, later[0].event), (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_GENERAL));
-    }
-
-    #[test]
-    fn a_map_command_without_a_completion_logs_its_failure() {
-        let _state = LogState::take();
-        assert_eq!(set_async(0), MLN_STATUS_OK);
-        let probe = Probe::new("discarded command failed", false);
-        assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
-        let runtime = crate::runtime::tests::create();
-        let map = crate::map::tests::create_map(runtime, &crate::map::tests::options(1.0));
-        // SAFETY: a null completion and diagnostic.
-        let status = unsafe { crate::map::mln_map_end_command_group(map, core::ptr::null(), NULL_DIAGNOSTIC) };
-        assert_eq!(status, MLN_STATUS_OK);
-        let records = probe.wait_for(1);
-        crate::map::tests::release_map(map);
-        crate::runtime::tests::release(runtime);
-        assert_eq!(
-            records.iter().map(|seen| (seen.severity, seen.message.as_str())).collect::<Vec<_>>(),
-            [(
-                MLN_LOG_SEVERITY_WARNING,
-                format!(
-                    "discarded command failed status={MLN_STATUS_INVALID_STATE} error=the map has no open command group"
-                )
-                .as_str()
-            )]
-        );
-    }
-
-    #[test]
-    fn a_log_callback_and_its_release_cannot_call_back_into_the_library() {
-        let _state = LogState::take();
-        assert_eq!(set_async(0), MLN_STATUS_OK);
-        let probe = Probe::new("reentry", true);
-        assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
-        tracing::warn!(target: "mln_c::general", "reentry");
-        let (status, text) = probe.reentry.lock().take().unwrap();
-        assert_eq!(status, MLN_STATUS_INVALID_STATE);
-        assert!(text.contains("log callback"), "{text}");
-        // The callback's call changed nothing.
-        tracing::warn!(target: "mln_c::general", "reentry again");
-        assert_eq!(probe.records().len(), 2);
-
-        assert_eq!(clear(), MLN_STATUS_OK);
-        assert_eq!(probe.releases.load(Ordering::SeqCst), 1);
-        assert_eq!(probe.reentry.lock().take().map(|(status, _)| status), Some(MLN_STATUS_INVALID_STATE));
-    }
-
-    #[test]
-    fn a_cleared_handler_receives_no_more_records() {
-        let _state = LogState::take();
-        let probe = Probe::new("cleared", false);
-        assert_eq!(set_async(MLN_LOG_SEVERITY_FLAG_ALL), MLN_STATUS_OK);
-        assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
-        tracing::error!(target: "mln_c::general", "cleared: before");
-        assert_eq!(probe.wait_for(1).len(), 1);
-        assert_eq!(clear(), MLN_STATUS_OK);
-        tracing::error!(target: "mln_c::general", "cleared: after");
-        // The log thread delivers in order, so once another handler sees a
-        // later record, the cleared one would have seen this one.
-        let next = Probe::new("cleared", false);
-        assert_eq!(set(&handler(&next, 0)), MLN_STATUS_OK);
-        tracing::error!(target: "mln_c::general", "cleared: next");
-        assert_eq!(next.wait_for(1).len(), 1);
-        assert_eq!(probe.records().len(), 1);
-    }
-
-    #[test]
-    fn a_queued_handler_receives_records_in_dispatch() {
-        let _state = LogState::take();
-        assert_eq!(set_async(0), MLN_STATUS_OK);
-        let queue = queue();
-        let probe = Probe::new("queued", true);
-        assert_eq!(set(&handler(&probe, queue)), MLN_STATUS_OK);
-        tracing::info!(target: "mln_c::general", "queued");
-        assert_eq!(probe.records(), Vec::<Seen>::new());
-        // SAFETY: a null diagnostic.
-        assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NULL_DIAGNOSTIC) }, MLN_STATUS_OK);
-        assert_eq!(probe.records().len(), 1);
-        // From the queue's dispatch, the callback may call the library.
-        assert_eq!(probe.reentry.lock().take().map(|(status, _)| status), Some(MLN_STATUS_OK));
-        mln_delivery_queue_release(queue);
-    }
-
-    #[test]
     fn the_platform_severities_go_to_the_platform_log_too() {
         let _state = LogState::take();
         assert_eq!(set_async(0), MLN_STATUS_OK);
-        let probe = Probe::new("platform", false);
+        let probe = Probe::new("platform");
         let platform = MLN_LOG_SEVERITY_FLAG_ERROR | MLN_LOG_SEVERITY_FLAG_INFO;
-        assert_eq!(set(&mln_log_handler { platform_severities: platform, ..handler(&probe, 0) }), MLN_STATUS_OK);
+        assert_eq!(set(&mln_log_handler { platform_severities: platform, ..handler(&probe) }), MLN_STATUS_OK);
         // The bridge prints the records that `forward` doesn't keep out.
         let kept_out = |severity| forward(severity, MLN_LOG_EVENT_GENERAL, -1, "platform");
         assert!(!kept_out(MLN_LOG_SEVERITY_INFO));
@@ -767,8 +571,8 @@ pub(crate) mod tests {
     fn log_records_arrive_under_the_event_their_target_names() {
         let _state = LogState::take();
         assert_eq!(set_async(0), MLN_STATUS_OK);
-        let probe = Probe::new("bridge", false);
-        assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
+        let probe = Probe::new("bridge");
+        assert_eq!(set(&handler(&probe)), MLN_STATUS_OK);
         tracing::info!(target: "mln_gl::render", "bridge: render");
         tracing::error!(target: "mln_gl::graphics_backend", kind = "backend", "bridge");
         tracing::warn!(target: "mln_style::parse_style", "bridge: style");
@@ -926,8 +730,8 @@ pub(crate) mod tests {
     fn a_library_device_logs_the_gpu_it_is_on() {
         let _state = LogState::take();
         assert_eq!(set_async(0), MLN_STATUS_OK);
-        let probe = Probe::new("graphics device uses ", false);
-        assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
+        let probe = Probe::new("graphics device uses ");
+        assert_eq!(set(&handler(&probe)), MLN_STATUS_OK);
         let mut device = 0;
         // SAFETY: null options, a local handle and a null diagnostic.
         if unsafe { mln_gpu_device_create(core::ptr::null(), &raw mut device, NULL_DIAGNOSTIC) } != MLN_STATUS_OK {

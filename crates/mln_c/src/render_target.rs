@@ -1197,37 +1197,7 @@ pub(crate) extern "C" fn mln_open_gl_supported_context_provider_mask() -> mln_op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK};
-
-    fn call(width: u32, height: u32, scale_factor: f64) -> (mln_status, u32, u32) {
-        let (mut out_width, mut out_height) = (7, 7);
-        let extent = mln_logical_extent { width, height, scale_factor };
-        // SAFETY: local outputs and a null diagnostic.
-        let status = unsafe {
-            mln_logical_extent_physical_size(extent, &raw mut out_width, &raw mut out_height, core::ptr::null_mut())
-        };
-        (status, out_width, out_height)
-    }
-
-    #[test]
-    fn physical_sizes_round_and_reject_overflow() {
-        assert_eq!(call(3, 5, 1.5), (MLN_STATUS_OK, 5, 8));
-        // Android's 2.625 density: 1076.25 and 1918.875 pixels.
-        assert_eq!(call(410, 731, 2.625), (MLN_STATUS_OK, 1076, 1919));
-        assert_eq!(call(1, 3, 0.25), (MLN_STATUS_OK, 0, 1));
-        assert_eq!(call(u32::MAX, 1, 1.0), (MLN_STATUS_OK, u32::MAX, 1));
-        // A failed call leaves the outputs alone.
-        assert_eq!(call(0x8000_0000, 1, 2.0), (MLN_STATUS_INVALID_ARGUMENT, 7, 7));
-        assert_eq!(call(1, 1, f64::NAN), (MLN_STATUS_INVALID_ARGUMENT, 7, 7));
-        assert_eq!(call(0, 1, 1.0), (MLN_STATUS_INVALID_ARGUMENT, 7, 7));
-        let mut height = 0;
-        let extent = mln_logical_extent { width: 1, height: 1, scale_factor: 1.0 };
-        // SAFETY: a null output, a local one, and a null diagnostic.
-        let status = unsafe {
-            mln_logical_extent_physical_size(extent, core::ptr::null_mut(), &raw mut height, core::ptr::null_mut())
-        };
-        assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
-    }
+    use crate::generated::types::MLN_STATUS_INVALID_ARGUMENT;
 
     fn target(kind: u32, data: crate::generated::types::mln_render_target_data) -> mln_render_target {
         mln_render_target { size: size_of::<mln_render_target>() as u32, kind, data }
@@ -1345,8 +1315,8 @@ mod tests {
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
             MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
-            MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, mln_gpu_device_capabilities, mln_gpu_device_options,
-            mln_render_session_capabilities,
+            MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, MLN_STATUS_OK, mln_gpu_device_capabilities,
+            mln_gpu_device_options, mln_render_session_capabilities,
         };
         use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
         use crate::map::mln_map_set_style_json;
@@ -1620,7 +1590,8 @@ mod tests {
 
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
-            MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, mln_gpu_device_options, mln_render_session_capabilities,
+            MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
+            mln_render_session_capabilities,
         };
         use crate::gpu_device::mln_gpu_device_create;
         use crate::map::mln_map_set_style_json;

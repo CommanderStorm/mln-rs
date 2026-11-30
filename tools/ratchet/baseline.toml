@@ -45,19 +45,3 @@
 "examples/desktop/src/pacing.rs" = 1
 
 [port]
-"crates/mln_c/src/custom_source/provider.rs" = 7
-"crates/mln_gl/tests/log_test.rs" = 1
-"crates/mln_runtime/tests/camera_fit.rs" = 1
-"crates/mln_runtime/tests/content_insets.rs" = 3
-"crates/mln_runtime/tests/hillshade.rs" = 1
-"crates/mln_runtime/tests/prefetch.rs" = 1
-"crates/mln_runtime/tests/recycle_map.rs" = 1
-"crates/mln_runtime/tests/registered_projection_geojson.rs" = 4
-"crates/mln_runtime/tests/sessions.rs" = 1
-"crates/mln_runtime/tests/style_loading.rs" = 3
-"crates/mln_runtime/tests/support/still.rs" = 1
-"crates/mln_runtime/tests/tile_lod.rs" = 8
-"crates/mln_runtime/tests/tile_release.rs" = 1
-"crates/mln_webgpu/src/tests/shader_group_preprocessor.rs" = 18
-"examples/desktop/tests/liberty_style_test.rs" = 1
-"tools/render-test/src/national_grid/tests.rs" = 5

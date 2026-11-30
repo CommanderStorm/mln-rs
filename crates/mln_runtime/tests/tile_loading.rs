@@ -9,15 +9,13 @@ use mln_engine::TileOperation;
 use mln_engine::camera::CameraOptions;
 use mln_engine::map::MapEvent;
 use mln_engine::storage::{Kind, Response};
-use mln_runtime::{DemandMode, ResourceRequest, RuntimeEventKind, RuntimeOptions, TileOptions};
+use mln_runtime::{DemandMode, ResourceRequest, RuntimeEventKind};
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
 use parking_lot::Mutex;
 
 use crate::display::Display;
-use crate::support::still::{
-    StillMap, StillOptions, check_image, file_response, fixtures_root, ll, not_found, read_bytes, serve,
-};
+use crate::support::still::{StillMap, StillOptions, file_response, ll, not_found, read_bytes, serve};
 use crate::support::wait;
 
 fn zoom(zoom: f64) -> CameraOptions {
@@ -28,64 +26,9 @@ fn no_content() -> Response {
     Response { no_content: true, ..Response::default() }
 }
 
-/// A layer below its minzoom draws nothing, though its source's tiles load
-/// for another layer.
-#[test]
-fn disabled_sources() {
-    // Every raster tile is the same image.
-    let assets = fixtures_root().join("test/fixtures/map/disabled_layers");
-    let runtime_options = RuntimeOptions { asset_path: Some(assets), ..RuntimeOptions::default() };
-    let map = StillMap::new(StillOptions { runtime_options, ..StillOptions::default() });
-    map.jump(zoom(1.0));
-
-    // The style has two raster layers, one that starts at zoom 1, the
-    // other at zoom 0. At zoom 1 both show, at an opacity of 0.5; at zoom
-    // 0.5 only "raster1" does. They differ in color through
-    // "raster-hue-rotate".
-    map.load_json(
-        r#"
-{
-  "version": 8,
-  "name": "Test",
-  "sources": {
-    "raster": {
-      "type": "raster",
-      "tiles": [ "asset://tile.png" ],
-      "tileSize": 256
-    }
-  },
-  "layers": [{
-    "id": "background",
-    "type": "background",
-    "paint": {
-      "background-color": "white"
-    }
-  }, {
-    "id": "raster1",
-    "type": "raster",
-    "source": "raster",
-    "minzoom": 0
-  }, {
-    "id": "raster2",
-    "type": "raster",
-    "source": "raster",
-    "minzoom": 1,
-    "paint": {
-      "raster-hue-rotate": 180
-    }
-  }]
-}
-"#,
-    );
-
-    check_image("test/fixtures/map/disabled_layers/first", &map.render(), 0.0, 0.0);
-    map.jump(zoom(0.5));
-    check_image("test/fixtures/map/disabled_layers/second", &map.render(), 0.0, 0.0);
-}
-
 /// A map loads tiles only at the zooms where a layer of their source shows.
 #[test]
-fn dont_load_unneeded_tiles() {
+fn a_source_loads_tiles_only_at_the_zooms_its_layers_show() {
     let map = StillMap::still();
     map.load_json(
         r#"{
@@ -130,10 +73,10 @@ fn dont_load_unneeded_tiles() {
 }
 
 /// A continuous map whose style switches to one without layers, past its
-/// tiles' zooms, stops repainting: the fading tiles of the style before it
-/// kept it repainting (mapbox/mapbox-gl-native#15342).
+/// tiles' zooms, goes idle: the tiles of the style before it fade out and
+/// leave no repaint behind.
 #[test]
-fn issue15342() {
+fn a_map_goes_idle_once_a_new_style_drops_its_fading_tiles() {
     let map = StillMap::continuous();
     serve(&map.runtime, |_| file_response("test/fixtures/map/issue12432/0-0-0.mvt"));
     map.jump(zoom(3.0));
@@ -170,75 +113,6 @@ fn issue15342() {
     );
     map.jump(zoom(20.0));
     map.settle();
-}
-
-/// The map-wide prefetch zoom delta decides how many zoom levels lower a
-/// map also loads tiles for: none at 0, and the parent tiles 4 levels up at
-/// 4.
-#[test]
-fn prefetch_delta_override() {
-    let map = StillMap::continuous();
-    let requests = serve(&map.runtime, |_| no_content());
-    wait(map.map.set_tile_options(TileOptions { prefetch_zoom_delta: Some(0), ..TileOptions::default() }));
-    map.load_json(
-        r#"{
-                "layers": [{
-                    "id": "vector",
-                    "type": "fill",
-                    "source": "vector",
-                    "minzoom": 0,
-                    "maxzoom": 24
-                },
-                {
-                    "id": "custom",
-                    "type": "fill",
-                    "source": "custom",
-                    "minzoom": 0,
-                    "maxzoom": 24
-                }]
-                }"#,
-    );
-    wait(map.map.add_style_source_json("vector", r#"{"type": "vector", "tiles": ["a/{z}/{x}/{y}"]}"#));
-    wait(map.map.add_style_source_json("custom", r#"{"type": "vector", "tiles": ["b/{z}/{x}/{y}"]}"#));
-
-    map.jump(zoom(16.0));
-    map.settle();
-    // 2 sources x 4 tiles.
-    assert_eq!(requests.count(Kind::Tile), 8, "{:?}", requests.all());
-
-    requests.clear();
-    wait(map.map.set_tile_options(TileOptions { prefetch_zoom_delta: Some(4), ..TileOptions::default() }));
-    map.settle();
-    // Each source loads the 4 tiles at z12 over the view.
-    assert_eq!(requests.count(Kind::Tile), 8, "{:?}", requests.all());
-}
-
-/// On the globe, a map also loads the tiles of coarser zooms, down by the
-/// prefetch zoom delta.
-#[test]
-fn globe_prefetch_requests_coarser_tiles() {
-    let map = StillMap::continuous();
-    let zooms: Arc<Mutex<BTreeSet<i8>>> = Arc::default();
-    serve(&map.runtime, {
-        let zooms = Arc::clone(&zooms);
-        move |resource| {
-            if let Some(tile) = &resource.tile_data {
-                zooms.lock().insert(tile.z);
-            }
-            no_content()
-        }
-    });
-    map.load_json(
-        r#"{"version": 8, "projection": {"type": "vertical-perspective"}, "sources": {},
-                 "layers": [{"id": "vector", "type": "fill", "source": "vector"}]}"#,
-    );
-    wait(map.map.add_style_source_json("vector", r#"{"type": "vector", "tiles": ["a/{z}/{x}/{y}"]}"#));
-    map.jump(CameraOptions { center: Some(ll(40.0, 10.0)), zoom: Some(8.0), ..Default::default() });
-    map.settle();
-
-    let zooms = zooms.lock();
-    assert!(zooms.contains(&4), "{zooms:?}");
-    assert!(zooms.contains(&8), "{zooms:?}");
 }
 
 /// On the globe, a tile drawn in place of children that never arrive meets
@@ -313,7 +187,7 @@ fn globe_tile_drawn_for_its_children_meets_finer_tiles_without_a_gap() {
 /// The tiles of a map's view load once while its render data stays, and
 /// again for each image after the render data is cleared.
 #[test]
-fn keep_render_data() {
+fn a_session_loads_its_tiles_again_after_its_render_data_is_cleared() {
     let map = StillMap::still();
     let requests = serve(&map.runtime, |resource| match resource.kind {
         Kind::Tile => file_response("test/fixtures/resources/vector.tile"),

@@ -5,113 +5,62 @@ use mln_builtins::conformance::{
     written_vertex_texels,
 };
 use mln_gfx::Size;
-use mln_gfx::gpu::{Gpu, TextureDesc, TextureFormat, TextureRegion, TextureUsage};
+use mln_gfx::gpu::{Gpu, GpuError, TextureDesc, TextureFormat, TextureRegion, TextureUsage};
 
 use crate::{CustomLayerEncoder, CustomLayerPass, Device, WebGpu};
 
+/// A conformance check of a backend alone.
+type Check = fn(&mut WebGpu) -> Result<(), GpuError>;
+
+/// The conformance checks that take a backend alone, by name.
+const CHECKS: [(&str, Check); 17] = [
+    ("clip_mask_and_background", clip_mask_and_background),
+    ("invalid_calls", invalid_calls),
+    ("transparent_replace", transparent_replace),
+    ("topologies", topologies),
+    ("depth_only", depth_only),
+    ("written_vertex_texels", written_vertex_texels),
+    ("drawn_vertex_texels", drawn_vertex_texels),
+    ("terrain_heights", terrain_heights),
+    ("mipmapped_targets", mipmapped_targets),
+    ("mipmapped_writes", mipmapped_writes),
+    ("vertex_layouts", vertex_layouts),
+    ("readbacks", readbacks),
+    ("resources_in_use", resources_in_use),
+    ("instanced_walls", instanced_walls),
+    ("wall_quads", wall_quads),
+    ("pulled_walls", pulled_walls),
+    ("mipmapped_targets of a format that shaders can't write, whose levels a pass draws", |gpu| {
+        mipmapped_targets_of(gpu, TextureFormat::Bgra8Unorm)
+    }),
+];
+
+/// Each check passes on a backend of its own.
 #[test]
-fn clip_mask_and_background_through_gpu() {
+fn the_backend_passes_the_conformance_checks() {
     let Some(device) = super::device() else {
         return;
     };
-    clip_mask_and_background(&mut WebGpu::new(&device)).expect("the frame");
+    let failures: Vec<String> = CHECKS
+        .into_iter()
+        .filter_map(|(name, check)| check(&mut WebGpu::new(&device)).err().map(|error| format!("{name}: {error}")))
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-fn invalid_calls_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    invalid_calls(&mut WebGpu::new(&device)).expect("the valid calls");
-}
-
-#[test]
-fn foreign_ids_through_gpu() {
+fn a_backend_rejects_another_backends_ids() {
     let Some(device) = super::device() else {
         return;
     };
     foreign_ids(&mut WebGpu::new(&device), &mut WebGpu::new(&device)).expect("the valid calls");
 }
 
-#[test]
-fn transparent_replace_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    transparent_replace(&mut WebGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn topologies_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    topologies(&mut WebGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn depth_only_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    depth_only(&mut WebGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn written_vertex_texels_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    written_vertex_texels(&mut WebGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn drawn_vertex_texels_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    drawn_vertex_texels(&mut WebGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn terrain_heights_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    terrain_heights(&mut WebGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn mipmapped_targets_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    mipmapped_targets(&mut WebGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn mipmapped_writes_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    mipmapped_writes(&mut WebGpu::new(&device)).expect("the frames");
-}
-
-/// The mips of a format that shaders can't write, which a compute pass
-/// can't make: a pass draws each level.
-#[test]
-fn mipmapped_targets_of_a_format_shaders_cannot_write_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    mipmapped_targets_of(&mut WebGpu::new(&device), TextureFormat::Bgra8Unorm).expect("the frames");
-}
-
 /// The mips of a device without storage textures, where a compute pass
 /// can't write them: a pass draws each level. The host's device keeps
 /// wgpu's handler, which panics on a validation error.
 #[test]
-fn mipmapped_targets_without_storage_textures_through_gpu() {
+fn a_device_without_storage_textures_draws_each_mip_level() {
     let Some(host) = super::device() else {
         return;
     };
@@ -126,30 +75,6 @@ fn mipmapped_targets_without_storage_textures_through_gpu() {
     let device = Device::from_wgpu(host.instance().cloned(), device, queue, None);
     mipmapped_targets(&mut WebGpu::new(&device)).expect("the frames");
     mipmapped_writes(&mut WebGpu::new(&device)).expect("the written texture's frames");
-}
-
-#[test]
-fn vertex_layouts_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    vertex_layouts(&mut WebGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn readbacks_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    readbacks(&mut WebGpu::new(&device)).expect("the readbacks");
-}
-
-#[test]
-fn resources_in_use_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    resources_in_use(&mut WebGpu::new(&device)).expect("the frames");
 }
 
 // A frame read back each time copies into the buffer of the readback
@@ -182,34 +107,7 @@ fn a_readback_copies_into_the_last_ones_buffer() {
 }
 
 #[test]
-fn instanced_walls_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    let mut gpu = WebGpu::new(&device);
-    instanced_walls(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn wall_quads_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    let mut gpu = WebGpu::new(&device);
-    wall_quads(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn pulled_walls_through_gpu() {
-    let Some(device) = super::device() else {
-        return;
-    };
-    let mut gpu = WebGpu::new(&device);
-    pulled_walls(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn custom_layers_through_gpu() {
+fn custom_layers_get_the_backends_encoder_and_pass() {
     let Some(device) = super::device() else {
         return;
     };
@@ -225,7 +123,7 @@ fn custom_layers_through_gpu() {
 }
 
 #[test]
-fn imported_textures_through_gpu() {
+fn imported_textures_draw_like_the_backends_own() {
     let Some(device) = super::device() else {
         return;
     };

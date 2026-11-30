@@ -3,11 +3,9 @@ mod borrowed_target_test;
 // calls on purpose.
 mod gpu_failure_test;
 mod gpu_test;
-mod shader_group_preprocessor;
 mod shared_device_test;
 mod wgsl_compile_test;
-// A library device logs the adapter it is on, as maplibre-native-ffi's
-// graphics devices log theirs.
+// A library device logs the adapter it is on.
 mod log_test;
 
 /// Whether `MLN_RENDER_BACKEND` asks for WebGPU.

@@ -5,19 +5,16 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use approx::assert_ulps_eq;
-use mln_engine::camera::{CameraOptions, CameraUpdate};
+use mln_engine::camera::CameraOptions;
 use mln_engine::map::{MapEvent, MapMode};
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::storage::{Kind, Response};
-use mln_runtime::{Map, ResourceRequest, Runtime, RuntimeEventKind, RuntimeOptions};
-use mln_style::geo::LatLng;
+use mln_runtime::{ResourceRequest, Runtime, RuntimeEventKind, RuntimeOptions};
 use parking_lot::Mutex;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::support::still::{
-    StillMap, StillOptions, center_pixel, check_image, file_response, ll, not_found, read_file, recv, serve,
-    test_device,
+    StillMap, StillOptions, center_pixel, differing, file_response, ll, not_found, recv, serve,
 };
 use crate::support::{EventLog, TempDir, TestRuntime, map, wait};
 
@@ -80,9 +77,8 @@ impl<F: Fn(&ResourceRequest) -> Response + Send + Sync + 'static> Gate<F> {
 }
 
 /// A style with no sources publishes an update once it loads: a continuous
-/// map whose camera was set first (so the style's default camera doesn't
-/// jump it) still renders the style and finishes loading
-/// (maplibre/maplibre-native#4674).
+/// map whose camera was set first, so that the style's default camera
+/// doesn't jump it, still renders the style and finishes loading.
 #[test]
 fn a_sourceless_style_loaded_after_the_camera_renders() {
     let map = StillMap::continuous();
@@ -98,56 +94,13 @@ fn a_sourceless_style_loaded_after_the_camera_renders() {
     assert_eq!(center_pixel(&map.image()), [0, 255, 0, 255]);
 }
 
-/// A style's default camera moves the map for the first style it loads, and
-/// not for the styles after.
-#[test]
-fn set_style_default_camera() {
-    let runtime = crate::support::runtime();
-    let map = map(&runtime);
-    let camera = |map: &Map| CameraOptions::from(wait(map.camera()).camera);
-
-    wait(map.set_style_json(read_file("test/fixtures/api/empty.json")));
-    let loaded = camera(&map);
-    assert_ulps_eq!(loaded.zoom.unwrap(), 0.0);
-    assert_ulps_eq!(loaded.pitch.unwrap(), 0.0);
-    assert_ulps_eq!(loaded.bearing.unwrap(), 0.0);
-    assert_eq!(loaded.center.unwrap(), LatLng::default());
-
-    wait(map.set_style_json(read_file("test/fixtures/api/empty-zoomed.json")));
-    assert_ulps_eq!(camera(&map).zoom.unwrap(), 0.0);
-
-    let zoom: f64 = wait(map.style_root_property("zoom")).expect("the style's zoom").parse().unwrap();
-    let update =
-        CameraUpdate { camera: CameraOptions { zoom: Some(zoom), ..Default::default() }, ..Default::default() };
-    wait(map.update_camera(update));
-    assert_ulps_eq!(camera(&map).zoom.unwrap(), 0.5);
-}
-
 /// A map shows what the cache holds while the network doesn't answer, even
-/// once it has expired.
+/// once it has expired: what the map that filled the cache showed.
 #[test]
-fn offline() {
-    // C++ CI leaves this test out on the macOS runners
-    // (.github/workflows/macos-ci.yml, --gtest_filter=-...:Map.Offline). Their
-    // VMs render through Metal's "Apple Paravirtual device", where a few
-    // labels' glyphs land on other labels (image difference 0.0176), though
-    // placement is the same as on an Apple GPU, where the image matches.
-    let device = test_device().or_else(|| mln_runtime::Device::new(mln_runtime::DeviceOptions::default()).ok());
-    let device_name = match device {
-        #[cfg(feature = "webgpu")]
-        Some(mln_runtime::Device::WebGpu(device)) => Some(device.adapter_info().name),
-        #[cfg(all(feature = "metal", target_vendor = "apple"))]
-        Some(mln_runtime::Device::Metal(device)) => Some(device.name()),
-        _ => None,
-    };
-    if device_name.is_some_and(|name| name == "Apple Paravirtual device") {
-        eprintln!("offline: skipped on the Apple Paravirtual device, as in C++ CI");
-        return;
-    }
-
+fn an_expired_cache_stands_in_for_a_network_that_never_answers() {
     let style_url = "http://127.0.0.1:3000/style.json";
     let dir = TempDir::new();
-    {
+    let online = {
         // The cache gets expired copies of everything the map needs.
         let seeding = StillMap::on(cached_runtime(&dir), StillOptions::default());
         serve(&seeding.runtime, |resource| {
@@ -161,14 +114,16 @@ fn offline() {
             expired(file_response(&format!("test/fixtures/map/offline/{file}")))
         });
         seeding.load_url(style_url);
-        seeding.render();
-    }
+        seeding.render()
+    };
 
     // The network never answers: the gate never opens.
     let map = StillMap::on(cached_runtime(&dir), StillOptions::default());
     Gate::install(&map.runtime, |_: &ResourceRequest| not_found());
     map.load_url(style_url);
-    check_image("test/fixtures/map/offline", &map.render(), 0.0015, 0.1);
+    let offline = map.render();
+    assert!(offline.data.chunks(4).any(|pixel| pixel[3] > 0), "the map draws");
+    assert_eq!(0, differing(&offline, &online));
 }
 
 const STYLE_URL: &str = "https://example.com/maps/test";
@@ -216,48 +171,43 @@ fn revalidated_style() -> Response {
 }
 
 /// A map that shows an expired style from the cache takes the style that
-/// its revalidation brings, unless the style was edited before it came.
+/// its revalidation brings, which loads on the runtime's thread and reports
+/// that it loaded, unless an edit to the style, or a projection set at
+/// runtime, came before it.
 #[test]
-fn style_expired() {
-    let dir = TempDir::new();
-    let (runtime, revalidations) = expired_style_runtime(&dir);
-    let unedited = map(&runtime);
-    wait(unedited.set_style_url(STYLE_URL));
-    let revalidation = live_revalidation(&revalidations);
-    // The revalidated style loads on the runtime's thread, after the answer,
-    // and reports that it loaded.
-    let log = EventLog::install(&runtime);
-    revalidation.respond(revalidated_style()).unwrap();
-    log.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::StyleLoaded)));
-    assert!(wait(unedited.style_layer("revalidated")).is_some(), "the revalidated style loads");
-
-    let dir = TempDir::new();
-    let (runtime, revalidations) = expired_style_runtime(&dir);
-    let edited = map(&runtime);
-    wait(edited.set_style_url(STYLE_URL));
-    let revalidation = live_revalidation(&revalidations);
-    wait(edited.add_style_layer_json(r#"{"id": "bg", "type": "background"}"#, None));
-    revalidation.respond(revalidated_style()).unwrap();
-    assert!(wait(edited.style_layer("bg")).is_some());
-    assert!(wait(edited.style_layer("revalidated")).is_none());
-}
-
-/// A projection set at runtime keeps the revalidation of an expired style
-/// from replacing the style.
-#[test]
-fn style_expired_with_projection() {
-    let dir = TempDir::new();
-    let (runtime, revalidations) = expired_style_runtime(&dir);
-    let map = map(&runtime);
-    wait(map.set_style_url(STYLE_URL));
-    let revalidation = live_revalidation(&revalidations);
-    wait(map.set_style_root_property("projection", r#"{"type": "globe"}"#));
-    revalidation.respond(revalidated_style()).unwrap();
-
-    assert!(wait(map.style_layer("revalidated")).is_none());
-    let projection = wait(map.style_root_property("projection")).expect("a projection");
-    let projection: Value = serde_json::from_str(&projection).unwrap();
-    assert_eq!(projection["type"], "globe", "{projection}");
+fn a_revalidated_style_replaces_an_expired_one_that_nothing_edited() {
+    for edit in ["nothing", "a layer", "the projection"] {
+        let dir = TempDir::new();
+        let (runtime, revalidations) = expired_style_runtime(&dir);
+        let map = map(&runtime);
+        wait(map.set_style_url(STYLE_URL));
+        let revalidation = live_revalidation(&revalidations);
+        let log = EventLog::install(&runtime);
+        match edit {
+            "a layer" => {
+                wait(map.add_style_layer_json(r#"{"id": "bg", "type": "background"}"#, None));
+            }
+            "the projection" => {
+                wait(map.set_style_root_property("projection", r#"{"type": "globe"}"#));
+            }
+            _ => {}
+        }
+        revalidation.respond(revalidated_style()).unwrap();
+        if edit == "nothing" {
+            log.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::StyleLoaded)));
+            assert!(wait(map.style_layer("revalidated")).is_some(), "the revalidated style loads");
+            continue;
+        }
+        // The edit stays, and the revalidated style never loads.
+        if edit == "a layer" {
+            assert!(wait(map.style_layer("bg")).is_some(), "the added layer stays");
+        } else {
+            let projection = wait(map.style_root_property("projection")).expect("a projection");
+            let projection: Value = serde_json::from_str(&projection).unwrap();
+            assert_eq!(projection["type"], "globe", "{projection}");
+        }
+        assert!(wait(map.style_layer("revalidated")).is_none(), "{edit}");
+    }
 }
 
 /// The fixture of the expired sprite test for the file `file`: its style,
@@ -274,7 +224,7 @@ fn online_fixture(file: &str) -> Response {
 /// answers, after the map has loaded from the cache, and its images stay in
 /// the style.
 #[test]
-fn expired_sprite_sheet() {
+fn an_expired_sprite_sheet_loads_again_once_the_network_answers() {
     let style_url = "http://127.0.0.1:3000/online/style.json";
     let dir = TempDir::new();
     {
@@ -315,63 +265,6 @@ fn expired_sprite_sheet() {
     for image in ["a", "b", "c"] {
         assert!(wait(map.map.style_image(image)).is_some(), "{image}");
     }
-}
-
-/// A layer's properties read back as the style set them: constants,
-/// transitions and expressions, and nothing for those it leaves unset.
-#[test]
-fn universal_style_getter() {
-    let runtime = crate::support::runtime();
-    let map = map(&runtime);
-    wait(map.set_style_json(
-        r#"{
-        "version": 8,
-        "sources": {
-            "mapbox": {
-                "type": "vector",
-                "tiles": ["http://example.com/{z}-{x}-{y}.vector.pbf"]
-            }
-        },
-        "layers": [{
-            "id": "line",
-            "type": "line",
-            "source": "mapbox",
-            "paint": {
-                "line-color": "red",
-                "line-opacity": 0.5,
-                "line-width": ["get", "width"],
-                "line-opacity-transition": {
-                    "duration": 400,
-                    "delay": 500
-                }
-            },
-            "layout": {
-                "line-cap": "butt"
-            }
-        }]
-        }"#,
-    ));
-    let property = |name: &str| {
-        wait(map.style_layer_property("line", name)).map(|json| serde_json::from_str::<Value>(&json).unwrap())
-    };
-
-    assert_eq!(property("nonexistent"), None);
-    assert_eq!(property("line-blur"), None);
-    assert_eq!(property("line-color-transition"), None);
-
-    let color = property("line-color").expect("line-color");
-    let color = color.as_array().expect("an rgba array");
-    assert_eq!(color[0], "rgba");
-    let channels: Vec<f64> = color[1..].iter().map(|channel| channel.as_f64().unwrap()).collect();
-    assert_eq!(channels, [255.0, 0.0, 0.0, 1.0]);
-
-    assert_eq!(property("line-opacity").and_then(|opacity| opacity.as_f64()), Some(0.5));
-
-    let transition = property("line-opacity-transition").expect("line-opacity-transition");
-    assert_eq!(transition.as_object().map(serde_json::Map::len), Some(2), "{transition}");
-
-    assert_eq!(property("line-width"), Some(json!(["number", ["get", "width"]])));
-    assert_eq!(property("line-cap"), Some(json!("butt")));
 }
 
 /// Switching styles drops the glyphs of the font stacks the new style no

@@ -1,7 +1,5 @@
 // Render sessions that the host's thread drives: the driver work, its wake,
-// and the session's lifecycle without a thread of its own. They follow
-// the C ABI suite (tools/c-abi-test/testdata/tests/native/abi/render/
-// driver.c) where it tests the same rules for a caller driver.
+// and the session's lifecycle without a thread of its own.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -9,36 +7,18 @@ use std::sync::{Arc, OnceLock};
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AttachOptions, BackendType, Completion, DemandMode, Device, DeviceOptions, Driver, DriverWork, ErrorKind,
-    FrameDemand, FrameDisposition, FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState,
-    RenderTarget, Runtime, Wake,
+    AttachOptions, BackendType, Completion, DemandMode, Driver, DriverWork, ErrorKind, FrameDemand, FrameDisposition,
+    FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget, Runtime, Wake,
 };
 use mln_style::size::Size;
 
-use crate::support::{Count, runtime, until, wait};
+use crate::support::{Count, device_of, runtime, solid_map, solid_style, until, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 
-fn style(color: &str) -> String {
-    format!(
-        r#"{{"version":8,"transition":{{"duration":0,"delay":0}},"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
-    )
-}
-
 /// A continuous map with a style of one color.
 fn map_of(runtime: &Runtime, color: &str) -> Map {
-    let options = MapOptions {
-        map: mln_engine::map::MapOptions {
-            size: Size::new(256, 256),
-            map_mode: MapMode::Continuous,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let (map, created) = runtime.create_map(options).unwrap();
-    created.wait().unwrap();
-    wait(map.set_style_json(style(color)));
-    map
+    solid_map(runtime, MapMode::Continuous, color)
 }
 
 fn offscreen() -> RenderTarget {
@@ -68,9 +48,15 @@ impl Driven {
         self.driver.service()
     }
 
-    /// Services the session until `done` holds.
-    fn service_until(&self, done: impl FnMut() -> bool) {
-        crate::support::service_until(&self.driver, &self.wakes, done);
+    /// Services the session until `done` holds, and not once it does: a
+    /// service after the session's end fails.
+    fn service_until(&self, mut done: impl FnMut() -> bool) {
+        until(&self.wakes, || {
+            done() || {
+                self.driver.service().unwrap();
+                done()
+            }
+        });
     }
 
     /// Services the session until `completion` completes, and returns its
@@ -102,9 +88,7 @@ impl Driven {
     }
 
     fn center_pixel(&self, session: &RenderSession) -> [u8; 4] {
-        let image = self.serviced(session.read_texture().unwrap()).unwrap();
-        let offset = ((SIZE.height / 2 * SIZE.width + SIZE.width / 2) * 4) as usize;
-        image.data[offset..offset + 4].try_into().unwrap()
+        crate::support::still::center_pixel(&self.serviced(session.read_texture().unwrap()).unwrap())
     }
 
     /// Releases `session`, servicing it until the release completes.
@@ -389,19 +373,6 @@ fn a_map_release_abandons_a_released_session_that_waits_for_a_service() {
     assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
 }
 
-/// A library device of `backend`, or `None` where this build or machine has
-/// none.
-fn device_of(backend: BackendType) -> Option<Device> {
-    match Device::with_backend(backend, DeviceOptions::default()) {
-        Ok(device) => Some(device),
-        Err(error) if error.kind == ErrorKind::Unsupported => {
-            eprintln!("skipped: no {backend:?} device: {error}");
-            None
-        }
-        Err(error) => panic!("a {backend:?} device: {error}"),
-    }
-}
-
 #[test]
 fn an_abandon_on_the_drivers_thread_keeps_only_open_gl_objects() {
     let runtime = runtime();
@@ -466,7 +437,7 @@ fn a_caller_driven_session_asks_for_a_redraw_before_a_service() {
     let before = redraws.get();
     // The host hears of the change from the map's thread, and services the
     // session only once it demands the frame.
-    wait(map.set_style_json(style("#0000ff")));
+    wait(map.set_style_json(solid_style("#0000ff")));
     redraws.wait_for(before + 1);
     session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 2)).unwrap();
     assert_eq!(FrameDisposition::Rendered, driven.take_one(&session).disposition);

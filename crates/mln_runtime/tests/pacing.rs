@@ -14,20 +14,14 @@ use mln_runtime::{
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
 
-use crate::support::{Count, Session, map, result_of, runtime, until, wait};
+use crate::support::{Count, Session, map, result_of, runtime, solid_style, until, wait};
 
 const SIZE: Size = Size { width: 16, height: 16 };
-
-fn style(color: &str) -> String {
-    format!(
-        r#"{{"version":8,"transition":{{"duration":0,"delay":0}},"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
-    )
-}
 
 /// Gives the map a background of `color`, and returns the map update
 /// generation of the frames that show it.
 fn paint(map: &Map, color: &str) -> u64 {
-    wait(map.set_style_json(style(color))).render_update_generation
+    wait(map.set_style_json(solid_style(color))).render_update_generation
 }
 
 // MARK: - A fake display
@@ -197,11 +191,13 @@ fn a_demand_answers_what_the_session_had_to_draw() {
     session.set_frame_pacer(Some(display.pacer())).unwrap();
     paint(&map, "red");
     display.wait_until_scheduled();
-    // The host's demand answers the redraw, so the refresh demands nothing.
     session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 5)).unwrap();
-    assert!(display.refresh());
     wait(session.barrier());
     assert_eq!(tokens(&drain(&session)), [Some(5)]);
+    // The host's demand answered the redraw, so the refresh demands nothing.
+    assert!(display.refresh());
+    wait(session.barrier());
+    assert_eq!(tokens(&drain(&session)), []);
 }
 
 #[test]

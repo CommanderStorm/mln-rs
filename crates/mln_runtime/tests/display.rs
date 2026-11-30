@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use mln_engine::camera::FrameClock;
 use mln_engine::map::{MapEvent, MapMode, RenderFrameStatus};
-use mln_runtime::{DemandMode, FrameDisposition, FrameResult, Map, RenderTarget, RuntimeEvent, RuntimeEventKind};
+use mln_runtime::{DemandMode, FrameDisposition, FrameResult, RuntimeEvent, RuntimeEventKind};
 
 use crate::support::still::{StillMap, StillOptions};
-use crate::support::{TestRuntime, until, wait};
+use crate::support::{until, wait};
 
 /// How far the clock moves on after a frame that animates.
 const FRAME: Duration = Duration::from_millis(16);
@@ -47,11 +47,12 @@ impl Display {
 
     /// `map`, a continuous map of `runtime`, drawn into `target`, with the
     /// runtime's events from now on recorded.
-    #[cfg_attr(
-        not(all(feature = "webgpu", not(target_family = "wasm"))),
-        expect(dead_code, reason = "only the WebGPU tests draw a map they made")
-    )]
-    pub(crate) fn of(runtime: TestRuntime, map: Map, target: RenderTarget) -> Display {
+    #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+    pub(crate) fn of(
+        runtime: crate::support::TestRuntime,
+        map: mln_runtime::Map,
+        target: mln_runtime::RenderTarget,
+    ) -> Display {
         Display::held(StillMap::of(runtime, map, target))
     }
 

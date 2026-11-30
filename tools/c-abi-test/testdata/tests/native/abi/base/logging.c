@@ -180,7 +180,7 @@ LOG_STATE_CASE(a_failed_discarded_command_logs_one_warning) {
 }
 
 // What a log callback and its release saw when they called back into the
-// logging API, which MapLibre Native runs under a mutex that is not recursive.
+// logging API, which refuses calls from inside a log callback or its release.
 typedef struct reentry_probe {
   atomic_int callback_status;
   atomic_int release_status;

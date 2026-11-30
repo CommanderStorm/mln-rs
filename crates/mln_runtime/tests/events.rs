@@ -1,6 +1,4 @@
-// Events, snapshots and style loads. They follow the C ABI suite
-// (tools/c-abi-test/testdata/tests/native/abi/runtime/events.c and
-// event_generations.c) where it tests the same rules.
+// Events, snapshots and style loads.
 
 use std::sync::Arc;
 
@@ -196,7 +194,7 @@ fn a_new_style_load_cancels_the_one_in_progress() {
 }
 
 #[test]
-fn style_commands_report_ffis_error_kinds() {
+fn style_commands_fail_with_the_kind_of_their_error() {
     let runtime = runtime();
     let map = map(&runtime);
     let source = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"#;

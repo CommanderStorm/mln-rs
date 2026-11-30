@@ -714,16 +714,9 @@ pub(crate) unsafe extern "C" fn mln_map_remove_feature_state(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use core::ffi::c_void;
-    use std::sync::mpsc;
-
     use super::*;
-    use crate::diagnostic::tests::{diagnostic, message};
-    use crate::generated::types::{
-        MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK, mln_completion_result, mln_feature_id,
-        mln_feature_id_data, mln_logical_extent,
-    };
-    use crate::runtime::tests::{Waiter, channel_completion, create, release};
+    use crate::generated::types::{MLN_STATUS_OK, mln_logical_extent};
+    use crate::runtime::tests::Waiter;
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
@@ -754,159 +747,8 @@ pub(crate) mod tests {
         assert_eq!(waiter.status(), MLN_STATUS_OK);
     }
 
-    fn snapshot(map: mln_map) -> mln_map_snapshot {
-        // SAFETY: zeros are a valid snapshot to overwrite.
-        let mut snapshot: mln_map_snapshot = unsafe { core::mem::zeroed() };
-        snapshot.size = size_of::<mln_map_snapshot>() as u32;
-        // SAFETY: a local snapshot.
-        assert_eq!(unsafe { mln_map_get_snapshot(map, &raw mut snapshot, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        snapshot
-    }
-
     pub(crate) fn view(text: &str) -> mln_buffer_view {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
-    }
-
-    fn selector(source: &'static str, id: Option<mln_feature_id>) -> mln_feature_state_selector {
-        mln_feature_state_selector {
-            size: size_of::<mln_feature_state_selector>() as u32,
-            fields: if id.is_some() { MLN_FEATURE_STATE_SELECTOR_FEATURE_ID } else { 0 },
-            source_id: view(source),
-            source_layer_id: view(""),
-            feature_id: id.unwrap_or(mln_feature_id { type_: 0, data: mln_feature_id_data { uint_value: 0 } }),
-            state_key: view(""),
-        }
-    }
-
-    unsafe extern "C" fn send_text(user_data: *mut c_void, result: *const mln_completion_result) {
-        // SAFETY: the sender that `channel_completion` boxed, and the
-        // library's result with one lent text.
-        unsafe {
-            let sender = &*user_data.cast::<mpsc::Sender<String>>();
-            let text = *(*result).value.cast::<mln_buffer_view>();
-            let bytes = core::slice::from_raw_parts(text.data.cast::<u8>(), text.size);
-            let _ = sender.send(String::from_utf8(bytes.to_vec()).unwrap());
-        }
-    }
-
-    fn read_state(map: mln_map, selector: &mln_feature_state_selector) -> String {
-        let (completion, receiver) = channel_completion::<String>(send_text);
-        // SAFETY: local arguments, and a completion whose sender the library
-        // releases after its call.
-        assert_eq!(
-            unsafe { mln_map_get_feature_state(map, selector, &raw const completion, NO_DIAGNOSTIC) },
-            MLN_STATUS_OK
-        );
-        receiver.recv().unwrap()
-    }
-
-    #[test]
-    fn a_snapshot_keeps_the_callers_scale_factor() {
-        let runtime = create();
-        let map = create_map(runtime, &options(1.1));
-        let snapshot = snapshot(map);
-        assert_eq!((snapshot.view.extent.width, snapshot.view.extent.height), (64, 32));
-        assert_eq!(snapshot.view.extent.scale_factor, 1.1);
-        assert!(snapshot.bounds.unbounded);
-        assert_eq!(snapshot.event_mask, EventMask::ALL.bits());
-        release_map(map);
-        let mut out = diagnostic();
-        // SAFETY: a null snapshot.
-        assert_eq!(
-            unsafe { mln_map_get_snapshot(map, core::ptr::null_mut(), &raw mut *out) },
-            MLN_STATUS_INVALID_ARGUMENT
-        );
-        let mut stale = snapshot;
-        // SAFETY: a local snapshot.
-        assert_eq!(unsafe { mln_map_get_snapshot(map, &raw mut stale, &raw mut *out) }, MLN_STATUS_INVALID_STATE);
-        release(runtime);
-    }
-
-    /// The viewport's clamp is on and its free bearing off by default, and
-    /// each changes only with its bit.
-    #[test]
-    fn the_viewports_flags_change_only_with_their_bits() {
-        let runtime = create();
-        let map = create_map(runtime, &options(1.0));
-        let before = snapshot(map).view.viewport;
-        assert!(before.center_clamped_to_ground);
-        assert!(!before.globe_free_bearing);
-        let set = |fields, value| {
-            let options = crate::generated::types::mln_map_viewport_options {
-                size: size_of::<crate::generated::types::mln_map_viewport_options>() as u32,
-                fields,
-                center_clamped_to_ground: value,
-                globe_free_bearing: value,
-                // SAFETY: zeros are valid for the members without bits.
-                ..unsafe { core::mem::zeroed() }
-            };
-            let waiter = Waiter::new();
-            // SAFETY: local options and completion.
-            let status = unsafe {
-                crate::camera::mln_map_set_viewport_options(
-                    map,
-                    &raw const options,
-                    &raw const waiter.descriptor,
-                    NO_DIAGNOSTIC,
-                )
-            };
-            assert_eq!(status, MLN_STATUS_OK);
-            assert_eq!(waiter.status(), MLN_STATUS_OK);
-            snapshot(map).view.viewport
-        };
-        let bit = crate::generated::types::MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND;
-        let off = set(bit, false);
-        assert!(!off.center_clamped_to_ground);
-        assert_eq!(off.constrain_mode, before.constrain_mode);
-        assert_eq!(off.north_orientation, before.north_orientation);
-        assert!(!off.globe_free_bearing);
-        assert!(!set(0, true).center_clamped_to_ground);
-        let on = set(bit, true);
-        assert!(on.center_clamped_to_ground && !on.globe_free_bearing);
-        let free = set(crate::generated::types::MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING, true);
-        assert!(free.globe_free_bearing && free.center_clamped_to_ground);
-        release_map(map);
-        release(runtime);
-    }
-
-    #[test]
-    fn map_options_are_checked_before_the_map_is_made() {
-        let runtime = create();
-        let mut out = diagnostic();
-        let mut map = 0;
-        let waiter = Waiter::new();
-        for (options, expected) in [
-            (mln_map_options { map_mode: 9, ..options(1.0) }, "map_mode"),
-            (options(f64::NAN), "initial extent"),
-            (mln_map_options { fields: 1 << 9, ..options(1.0) }, "mln_map_options.fields"),
-            (mln_map_options { fields: MLN_MAP_OPTION_EVENT_MASK, event_mask: 1, ..options(1.0) }, "event_mask"),
-            (mln_map_options { fallback_font_faces: view("{}"), ..options(1.0) }, "fallback_font_faces is invalid"),
-            (
-                mln_map_options {
-                    fields: MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH,
-                    terrain_skirt_length: 9,
-                    ..options(1.0)
-                },
-                "terrain_skirt_length",
-            ),
-        ] {
-            // SAFETY: local arguments.
-            let status = unsafe {
-                mln_runtime_create_map(
-                    runtime,
-                    &raw const options,
-                    &raw mut map,
-                    &raw const waiter.descriptor,
-                    &raw mut *out,
-                )
-            };
-            assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
-            assert!(message(&out).contains(expected), "{}", message(&out));
-            assert_eq!(map, 0);
-        }
-        // SAFETY: the rejected calls left the user data with the caller.
-        unsafe { (waiter.descriptor.release_user_data.unwrap())(waiter.descriptor.user_data) };
-        release(runtime);
     }
 
     /// Each terrain option is read only with its bit, and otherwise takes
@@ -930,75 +772,34 @@ pub(crate) mod tests {
         assert_eq!(read(set), expected);
     }
 
+    /// System fonts and local ideographs are on unless their bit is set
+    /// with the setting off.
     #[test]
-    fn system_fonts_are_on_unless_the_options_turn_them_off() {
-        let read = |options: mln_map_options| {
+    fn font_settings_are_on_unless_the_options_turn_them_off() {
+        type Setting = (u32, fn(&mut mln_map_options), fn(&MapOptions) -> bool);
+        let settings: [Setting; 2] = [
+            (
+                MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED,
+                |options| options.system_fonts_enabled = true,
+                |options| options.system_fonts,
+            ),
+            (
+                MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED,
+                |options| options.local_ideographs_enabled = true,
+                |options| options.local_ideographs,
+            ),
+        ];
+        let read = |options: mln_map_options, setting: fn(&MapOptions) -> bool| {
             // SAFETY: local options without views.
             let (options, _) = unsafe { map_options(&raw const options) }.unwrap();
-            options.system_fonts
+            setting(&options)
         };
-        assert!(read(options(1.0)));
-        let off = mln_map_options { fields: MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED, ..options(1.0) };
-        assert!(!read(off));
-        assert!(read(mln_map_options { system_fonts_enabled: true, ..off }));
-    }
-
-    #[test]
-    fn local_ideographs_are_on_unless_the_options_turn_them_off() {
-        let read = |options: mln_map_options| {
-            // SAFETY: local options without views.
-            let (options, _) = unsafe { map_options(&raw const options) }.unwrap();
-            options.local_ideographs
-        };
-        assert!(read(options(1.0)));
-        let off = mln_map_options { fields: MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, ..options(1.0) };
-        assert!(!read(off));
-        assert!(read(mln_map_options { local_ideographs_enabled: true, ..off }));
-    }
-
-    #[test]
-    fn feature_state_round_trips_as_json() {
-        let runtime = create();
-        let map = create_map(runtime, &options(1.0));
-        let id = mln_feature_id { type_: MLN_FEATURE_ID_TYPE_UINT, data: mln_feature_id_data { uint_value: 7 } };
-        let numbered = selector("points", Some(id));
-        let named = selector(
-            "points",
-            Some(mln_feature_id {
-                type_: MLN_FEATURE_ID_TYPE_STRING,
-                data: mln_feature_id_data { string_value: view("7") },
-            }),
-        );
-        // Keys come back sorted.
-        let state = r#"{"depth":-2.5,"hover":true,"tags":["a",1]}"#;
-        // SAFETY: local arguments.
-        unsafe {
-            assert_eq!(
-                mln_map_set_feature_state(map, &raw const numbered, view(state), core::ptr::null(), NO_DIAGNOSTIC),
-                MLN_STATUS_OK
-            );
+        for (bit, enable, setting) in settings {
+            assert!(read(options(1.0), setting), "{bit:#x}");
+            let mut off = mln_map_options { fields: bit, ..options(1.0) };
+            assert!(!read(off, setting), "{bit:#x}");
+            enable(&mut off);
+            assert!(read(off, setting), "{bit:#x}");
         }
-        assert_eq!(read_state(map, &named), state);
-
-        let mut out = diagnostic();
-        // SAFETY: local arguments.
-        unsafe {
-            let array =
-                mln_map_set_feature_state(map, &raw const numbered, view("[1]"), core::ptr::null(), &raw mut *out);
-            assert_eq!(array, MLN_STATUS_INVALID_ARGUMENT);
-            assert!(message(&out).contains("must be a JSON object"));
-            let source = selector("points", None);
-            let state =
-                mln_map_set_feature_state(map, &raw const source, view(state), core::ptr::null(), &raw mut *out);
-            assert_eq!(state, MLN_STATUS_INVALID_ARGUMENT);
-            assert!(message(&out).contains("requires feature_id"));
-            assert_eq!(
-                mln_map_remove_feature_state(map, &raw const source, core::ptr::null(), NO_DIAGNOSTIC),
-                MLN_STATUS_OK
-            );
-        }
-        assert_eq!(read_state(map, &named), "{}");
-        release_map(map);
-        release(runtime);
     }
 }

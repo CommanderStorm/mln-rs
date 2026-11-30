@@ -61,13 +61,17 @@ fn a_source_in_use_is_not_removed() {
     assert_eq!(["sourceId"], *record_ids(&map));
 }
 
+/// Sources list in the order the style gives them, not by id: a loaded
+/// style's in the order of its document, then those added after in the order
+/// they were added.
 #[test]
 fn sources_are_listed_in_the_order_they_were_added() {
     let mut map = loaded_map();
+    map.load_style_json(&format!(
+        r#"{{"version":8,"sources":{{"c":{EMPTY_GEOJSON_SOURCE},"b":{EMPTY_GEOJSON_SOURCE}}},"layers":[]}}"#
+    ));
     let updates = map.update_generation();
-    for id in ["c", "b", "a"] {
-        map.add_source(vector_source(id)).unwrap();
-    }
+    map.add_source(vector_source("a")).unwrap();
     assert!(map.update_generation() > updates);
     let listed: Vec<_> = map.sources().map(mln_style::Source::id).collect();
     assert_eq!(["c", "b", "a"], *listed);

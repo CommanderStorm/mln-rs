@@ -6,23 +6,21 @@
 
 #![cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 
-use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mln_engine::RenderMode;
-use mln_engine::draw::LendAt;
 use mln_engine::map::{MapEvent, MapMode};
 use mln_runtime::{
-    AttachOptions, BackendType, DemandMode, Device, DeviceOptions, ErrorKind, FrameDisposition, FrameResult,
-    LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, Runtime, RuntimeEventKind,
+    AttachOptions, BackendType, DemandMode, ErrorKind, FrameDisposition, FrameResult, LogicalExtent, Map, MapOptions,
+    RenderSession, RenderTarget, Runtime, RuntimeEventKind,
 };
-use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
 use crate::display::{Display, is_idle};
-use crate::support::lends::{self, LendingHost, runtime};
-use crate::support::{EventLog, result_of, wait};
+use crate::support::lends::{self, LendingHost, RenderParameters, runtime};
+use crate::support::still::center_pixel;
+use crate::support::{EventLog, device_of, drawn_center, result_of, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 
@@ -37,10 +35,9 @@ struct Breaking {
 }
 
 impl LendingHost for Breaking {
-    fn lend(&self, at: LendAt, raw: &mut dyn Any) {
-        if at == LendAt::Pass
-            && self.broken.load(Ordering::SeqCst)
-            && let Some(lent) = raw.downcast_mut::<mln_webgpu::CustomLayerPass>()
+    fn render(&self, parameters: &mut RenderParameters<'_>) {
+        if self.broken.load(Ordering::SeqCst)
+            && let Some(lent) = parameters.pass.downcast_mut::<mln_webgpu::CustomLayerPass>()
         {
             lent.pass.draw(0..3, 0..1);
         }
@@ -73,15 +70,7 @@ fn red_map(runtime: &Runtime, mode: MapMode, size: Size) -> Map {
 /// An offscreen target of `size` on a WebGPU device; `None` where the
 /// machine has no WebGPU device.
 fn offscreen_target(size: Size) -> Option<RenderTarget> {
-    let device = match Device::with_backend(BackendType::WebGPU, DeviceOptions::default()) {
-        Ok(device) => device,
-        Err(error) if error.kind == ErrorKind::Unsupported => {
-            eprintln!("skipped: no WebGPU device: {error}");
-            return None;
-        }
-        Err(error) => panic!("a WebGPU device: {error}"),
-    };
-    Some(RenderTarget::Offscreen { size, device: Some(device) })
+    Some(RenderTarget::Offscreen { size, device: Some(device_of(BackendType::WebGPU)?) })
 }
 
 /// An offscreen session of `map`, of `size`, on a WebGPU device; `None`
@@ -103,15 +92,6 @@ fn broken_display() -> Option<(Display, Arc<AtomicBool>)> {
     Some((Display::of(runtime, map, offscreen_target(SIZE)?), broken))
 }
 
-fn center_pixel(session: &RenderSession) -> [u8; 4] {
-    center(&wait(session.read_texture()))
-}
-
-fn center(image: &PremultipliedImage) -> [u8; 4] {
-    let offset = ((SIZE.height / 2 * SIZE.width + SIZE.width / 2) * 4) as usize;
-    image.data[offset..offset + 4].try_into().unwrap()
-}
-
 /// The render errors the map reported so far.
 fn render_errors(log: &EventLog) -> Vec<String> {
     let errors = log.events().into_iter().filter_map(|event| match event.kind {
@@ -130,7 +110,7 @@ fn a_still_image_whose_frame_fails_ends_with_the_error() {
     let log = EventLog::install(&runtime);
     let Some((map, session, broken)) = broken_map(&runtime, MapMode::Static) else { return };
     wait(map.request_still_image());
-    assert_eq!(RED, center_pixel(&session));
+    assert_eq!(RED, drawn_center(&session));
     session.drain_frame_results().unwrap();
 
     broken.store(true, Ordering::SeqCst);
@@ -147,7 +127,7 @@ fn a_still_image_whose_frame_fails_ends_with_the_error() {
 
     broken.store(false, Ordering::SeqCst);
     wait(map.request_still_image());
-    assert_eq!(RED, center_pixel(&session));
+    assert_eq!(RED, drawn_center(&session));
 }
 
 /// A still image whose frames always fail ends with the GPU's error each
@@ -266,6 +246,6 @@ fn a_continuous_map_whose_frames_fail_reports_once_and_draws_again_once() {
     let (_, recovered) = display.frame(DemandMode::WaitForUpdate);
     let recovered = recovered.expect("a frame once the device works again");
     assert_eq!(recovered.mode, RenderMode::Full, "{recovered:?}");
-    assert_eq!(RED, center(&display.image()));
+    assert_eq!(RED, center_pixel(&display.image()));
     assert_eq!(1, render_errors(&display.events).len());
 }

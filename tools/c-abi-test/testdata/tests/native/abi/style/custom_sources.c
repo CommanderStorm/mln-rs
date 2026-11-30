@@ -1202,7 +1202,6 @@ static bool one_feature_at_point(void* context) {
   return list.status == MLN_STATUS_OK && list.count == 1;
 }
 
-// gtest: CustomGeometrySource.InARegisteredProjection
 // On a map drawn in a registered projection, the host's GeoJSON is cut in the
 // projection's world square. The view is centered on 10 E, 30 N, inside the
 // box in the identity projection; cut in Mercator's square, the whole box

@@ -206,10 +206,7 @@ pub(crate) unsafe extern "C" fn mln_binding_dart_wake_create(
 
 #[cfg(test)]
 mod tests {
-    use parking_lot::Mutex;
-
     use super::*;
-    use crate::diagnostic::tests::{diagnostic, message};
     use crate::generated::types::{
         MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE,
         MLN_STATUS_OK,
@@ -218,62 +215,11 @@ mod tests {
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
-    /// The messages that `record_post` took, by port.
-    static POSTED: Mutex<Vec<(i64, i32, i64)>> = Mutex::new(Vec::new());
-
-    unsafe extern "C" fn record_post(port: i64, message: *mut DartIntegerMessage) -> bool {
-        // SAFETY: the library's integer message, live for the call.
-        let message = unsafe { &*message };
-        // SAFETY: an integer message's value is its `as_int64`.
-        let value = unsafe { message.value.as_int64 };
-        POSTED.lock().push((port, message.kind, value));
-        false
-    }
-
-    #[test]
-    fn a_dart_wake_posts_zero_per_wake_and_one_on_release() {
-        let post: DartPost = record_post;
-        let post = post as *mut c_void;
-        let mut wake = mln_wake { callback: None, user_data: core::ptr::null_mut(), release_user_data: None, queue: 0 };
-        let mut out = diagnostic();
-        // SAFETY: each pointer is null or to a local.
-        unsafe {
-            let status = mln_binding_dart_wake_create(post, 0, &raw mut wake, &raw mut *out);
-            assert_eq!((status, message(&out)), (MLN_STATUS_INVALID_ARGUMENT, "port must not be zero"));
-            let null = mln_binding_dart_wake_create(core::ptr::null_mut(), 41, &raw mut wake, NO_DIAGNOSTIC);
-            assert_eq!(null, MLN_STATUS_INVALID_ARGUMENT);
-            let no_out = mln_binding_dart_wake_create(post, 41, core::ptr::null_mut(), NO_DIAGNOSTIC);
-            assert_eq!(no_out, MLN_STATUS_INVALID_ARGUMENT);
-
-            assert_eq!(mln_binding_dart_wake_create(post, 41, &raw mut wake, NO_DIAGNOSTIC), MLN_STATUS_OK);
-            assert_eq!(wake.queue, handles::NULL);
-            wake.callback.unwrap()(wake.user_data);
-            wake.release_user_data.unwrap()(wake.user_data);
-        }
-        let posted: Vec<_> = POSTED.lock().iter().copied().filter(|(port, ..)| *port == 41).collect();
-        assert_eq!(posted, [(41, DART_INT64, 0), (41, DART_INT64, 1)]);
-    }
-
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn the_integer_message_has_dart_s_layout() {
         assert_eq!(core::mem::offset_of!(DartIntegerMessage, value), 8);
         assert_eq!(size_of::<DartIntegerMessage>(), 48);
-    }
-
-    #[test]
-    fn a_token_disposes_of_its_owner_only_when_finalized() {
-        let runtime = runtime::tests::create();
-        let destroyed = runtime::tests::create();
-        // SAFETY: tokens from `mln_binding_owner_token_create`, each used once.
-        unsafe {
-            mln_binding_owner_token_destroy(mln_binding_owner_token_create(destroyed));
-            mln_binding_owner_finalize(mln_binding_owner_token_create(runtime));
-            mln_binding_owner_token_destroy(core::ptr::null_mut());
-            mln_binding_owner_finalize(core::ptr::null_mut());
-        }
-        assert!(runtime::dispose(destroyed).is_ok());
-        assert_eq!(runtime::dispose(runtime).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
     }
 
     #[test]

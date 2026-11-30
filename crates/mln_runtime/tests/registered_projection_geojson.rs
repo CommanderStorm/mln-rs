@@ -118,10 +118,9 @@ fn style(projection: &str, sources: &[(&str, &str)]) -> String {
     )
 }
 
-// gtest: Map.GeoJSONTiledForAnotherProjectionIsNotDrawn
-// A host's data is tiled for another projection than its style's once the
-// projection changes after it was set in Mercator, which keeps no GeoJSON
-// to tile again.
+/// A host's data is tiled for another projection than its style's once the
+/// projection changes after it was set in Mercator, which keeps no GeoJSON
+/// to tile again.
 #[test]
 fn geojson_tiled_for_another_projection_is_not_drawn() {
     let id = "tiled-in-mercator";
@@ -138,11 +137,8 @@ fn geojson_tiled_for_another_projection_is_not_drawn() {
     assert_eq!(vec![draws_nothing(id)], warnings_about(&[id]));
 }
 
-// gtest: Map.GeoJSONIsTiledAgainWhenTheProjectionChanges
-// The style's GeoJSON and a URL's are tiled again; the data set on a source
-// isn't kept. GL JS's guide lists a change of projection after the sources
-// load as unsupported:
-// https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/docs/guides/custom-crs.md?plain=1#L221
+/// The style's GeoJSON and a URL's are tiled again; the data set on a
+/// source isn't kept.
 #[test]
 fn geojson_is_tiled_again_when_the_projection_changes() {
     let (inline, set, url) = ("inline-tiled-again", "set-tiled-again", "url-tiled-again");
@@ -157,7 +153,8 @@ fn geojson_is_tiled_again_when_the_projection_changes() {
     assert_eq!(vec![draws_nothing(set)], warnings_about(&[inline, set, url]));
 }
 
-// gtest: Map.GeoJSONFromAURLIsTiledInTheProjectionSetWhileItLoads
+/// GeoJSON from a URL that loads while the projection changes is tiled in
+/// the new projection.
 #[test]
 fn geojson_from_a_url_is_tiled_in_the_projection_set_while_it_loads() {
     let id = "url-while-loading";
@@ -169,9 +166,9 @@ fn geojson_from_a_url_is_tiled_in_the_projection_set_while_it_loads() {
     assert_eq!(Vec::<String>::new(), warnings_about(&[id]));
 }
 
-// GeoJSON set on a source isn't kept in any projection, and its data draws
-// again in the projection it was tiled in. The style's GeoJSON is the style's
-// own, kept in any projection, so it is tiled again and draws.
+/// GeoJSON set on a source isn't kept in any projection, and its data draws
+/// again in the projection it was tiled in. The style's GeoJSON is the
+/// style's own, kept in any projection, so it is tiled again and draws.
 #[test]
 fn geojson_set_on_a_source_is_kept_in_no_projection() {
     let (inline, set) = ("style-geojson", "set-on-the-source");
@@ -190,7 +187,8 @@ fn geojson_set_on_a_source_is_kept_in_no_projection() {
     assert_eq!(vec![draws_nothing(set), draws_nothing(set)], warnings_about(&[inline, set]));
 }
 
-// gtest: Map.GeoJSONThatCannotBeTiledAgainWarnsOnce
+/// A source whose data can't be tiled again warns once, however many times
+/// the projection changes, and draws again once its data is set again.
 #[test]
 fn geojson_that_cannot_be_tiled_again_warns_once() {
     let (given, url) = ("given-in-mercator", "url-in-any-projection");
@@ -209,9 +207,9 @@ fn geojson_that_cannot_be_tiled_again_warns_once() {
     assert_eq!(vec![draws_nothing(given)], warnings_about(&[given, url]));
 }
 
-// `within` and `distance` take a feature's tile coordinates to lng/lat
-// through the map's projection, so the point is inside a square around it,
-// and near itself, in a registered projection as in Mercator.
+/// `within` and `distance` take a feature's tile coordinates to lng/lat
+/// through the map's projection, so the point is inside a square around it,
+/// and near itself, in a registered projection as in Mercator.
 #[test]
 fn geometry_filters_place_features_in_the_projection() {
     let square = r#"{"type": "Polygon", "coordinates": [[[44, 44], [46, 44], [46, 46], [44, 46], [44, 44]]]}"#;

@@ -4,11 +4,10 @@ mod spirv_test;
 // through the swapchain, resizes, the overlay, readback, two frames in
 // flight.
 mod surface_test;
-// mln_engine::conformance's frame through `VulkanGpu`, and its shaders
-// and texture writes.
+// mln_builtins::conformance's checks through `VulkanGpu`, and its shaders
+// and synchronization.
 mod gpu_test;
-// A library device logs the GPU it is on, as maplibre-native-ffi's graphics
-// devices do.
+// A library device logs the GPU it is on.
 mod log_test;
 // A borrowed ring's checks of its images, and what its construction leaves
 // behind when it fails.

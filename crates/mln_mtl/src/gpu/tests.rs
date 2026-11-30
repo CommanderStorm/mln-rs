@@ -14,100 +14,43 @@ use objc2_metal::MTLSharedEvent as _;
 
 use super::*;
 
+/// A conformance check of a backend alone.
+type Check = fn(&mut MetalGpu) -> Result<(), GpuError>;
+
+/// The conformance checks that take a backend alone, by name.
+const CHECKS: [(&str, Check); 15] = [
+    ("clip_mask_and_background", clip_mask_and_background),
+    ("invalid_calls", invalid_calls),
+    ("transparent_replace", transparent_replace),
+    ("topologies", topologies),
+    ("readbacks", readbacks),
+    ("resources_in_use", resources_in_use),
+    ("depth_only", depth_only),
+    ("written_vertex_texels", written_vertex_texels),
+    ("drawn_vertex_texels", drawn_vertex_texels),
+    ("terrain_heights", terrain_heights),
+    ("mipmapped_targets", mipmapped_targets),
+    ("mipmapped_writes", mipmapped_writes),
+    ("vertex_layouts", vertex_layouts),
+    ("instanced_walls", instanced_walls),
+    ("pulled_walls", pulled_walls),
+];
+
+/// Each check passes on a backend of its own.
 #[test]
-fn clip_mask_and_background_through_gpu() {
+fn the_backend_passes_the_conformance_checks() {
     let device = Device::new(None).expect("Metal device");
-    clip_mask_and_background(&mut MetalGpu::new(&device)).expect("the frame");
+    let failures: Vec<String> = CHECKS
+        .into_iter()
+        .filter_map(|(name, check)| check(&mut MetalGpu::new(&device)).err().map(|error| format!("{name}: {error}")))
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
-fn invalid_calls_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    invalid_calls(&mut MetalGpu::new(&device)).expect("the valid calls");
-}
-
-#[test]
-fn foreign_ids_through_gpu() {
+fn a_backend_rejects_another_backends_ids() {
     let device = Device::new(None).expect("Metal device");
     foreign_ids(&mut MetalGpu::new(&device), &mut MetalGpu::new(&device)).expect("the valid calls");
-}
-
-#[test]
-fn transparent_replace_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    transparent_replace(&mut MetalGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn topologies_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    topologies(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn readbacks_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    readbacks(&mut MetalGpu::new(&device)).expect("the readbacks");
-}
-
-#[test]
-fn resources_in_use_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    resources_in_use(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn depth_only_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    depth_only(&mut MetalGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn written_vertex_texels_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    written_vertex_texels(&mut MetalGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn drawn_vertex_texels_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    drawn_vertex_texels(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn terrain_heights_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    terrain_heights(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn mipmapped_targets_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    mipmapped_targets(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn mipmapped_writes_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    mipmapped_writes(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn vertex_layouts_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    vertex_layouts(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn instanced_walls_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    instanced_walls(&mut MetalGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn pulled_walls_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    pulled_walls(&mut MetalGpu::new(&device)).expect("the frame");
 }
 
 #[test]
@@ -233,7 +176,7 @@ fn a_flush_finishes_once_its_completed_handlers_run() {
 }
 
 #[test]
-fn custom_layers_through_gpu() {
+fn custom_layers_get_the_backends_encoder_and_pass() {
     let device = Device::new(None).expect("Metal device");
     custom_layers(
         &mut MetalGpu::new(&device),
@@ -248,7 +191,7 @@ fn custom_layers_through_gpu() {
 }
 
 #[test]
-fn imported_textures_through_gpu() {
+fn imported_textures_draw_like_the_backends_own() {
     let device = Device::new(None).expect("Metal device");
     imported_textures(&mut MetalGpu::new(&device), |gpu, texture| {
         let Texture { texture, format, .. } = gpu.texture(texture)?;

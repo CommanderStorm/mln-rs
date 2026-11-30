@@ -16,12 +16,10 @@ use mln_style::size::Size;
 use crate::support::still::{StillMap, not_found, serve};
 use crate::support::wait;
 
-fn red_image(width: u32, height: u32) -> PremultipliedImage {
-    PremultipliedImage::from_vec(Size::new(width, height), [255, 0, 0, 255].repeat((width * height) as usize))
-}
-
-fn style_image(id: &str, image: PremultipliedImage) -> mln_style::image::StyleImage {
-    mln_style::image::StyleImage::new(id.to_owned(), image, 1.0, false, Vec::new(), Vec::new(), None, None, None)
+/// An image `id` of `side` by `side` red pixels, at pixel ratio 1.
+fn red_image(id: &str, side: u32) -> mln_style::image::StyleImage {
+    let pixels = PremultipliedImage::from_vec(Size::new(side, side), [255, 0, 0, 255].repeat((side * side) as usize));
+    mln_style::image::StyleImage::new(id.to_owned(), pixels, 1.0, false, Vec::new(), Vec::new(), None, None, None)
         .expect("a style image")
 }
 
@@ -46,8 +44,8 @@ fn rendering_trims_unused_requested_images_past_the_cache_limit() {
     );
     map.render();
     // Together more than the limit of 819200 bytes.
-    wait(map.map.set_style_image(style_image("used-icon", red_image(330, 330))));
-    wait(map.map.set_style_image(style_image("unused-icon", red_image(330, 330))));
+    wait(map.map.set_style_image(red_image("used-icon", 330)));
+    wait(map.map.set_style_image(red_image("unused-icon", 330)));
     map.render();
     let images = || ["used-icon", "unused-icon"].map(|id| wait(map.map.style_image(id)).is_some());
     assert_eq!(images(), [true, true]);

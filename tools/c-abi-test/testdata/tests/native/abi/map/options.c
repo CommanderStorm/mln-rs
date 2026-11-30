@@ -122,7 +122,7 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     );
     TEST_ASSERT_EQUAL(clamped, snapshot.view.viewport.center_clamped_to_ground);
     TEST_ASSERT_EQUAL(pass != 0, snapshot.view.viewport.globe_free_bearing);
-    // MapLibre Native has no globe, so the setting changes only the snapshot.
+    // The map draws Mercator, so the setting changes only the snapshot.
     flags.fields = MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING;
     flags.center_clamped_to_ground = !clamped;
     flags.globe_free_bearing = pass == 0;

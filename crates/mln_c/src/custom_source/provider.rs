@@ -555,8 +555,6 @@ mod tests {
         HostCall::Cancel(id.canonical)
     }
 
-    // gtest: CustomGeometryTile.InvokeFetchTile, InvokeCancelTile and
-    // FetchCancelledTileAgain
     #[test]
     fn a_tile_fetches_cancels_and_fetches_again() {
         let pool = Pool::local();
@@ -568,8 +566,6 @@ mod tests {
         assert_eq!(*calls.lock(), [fetch(root()), cancel(root()), fetch(root())]);
     }
 
-    // gtest: CustomGeometryTile.InvalidateFailedTile and
-    // CustomVectorTile.InvalidateFailedTile
     #[test]
     fn an_invalidated_failed_tile_is_fetched_again() {
         let pool = Pool::local();
@@ -587,7 +583,6 @@ mod tests {
         assert_eq!(*calls.lock(), [fetch(root()), fetch(root())]);
     }
 
-    // gtest: CustomVectorTile.FetchFailedTileAgain
     // A tile that still shows older data doesn't cancel when it leaves the
     // view, so the next request for it asks the host again.
     #[test]
@@ -601,7 +596,6 @@ mod tests {
         assert_eq!(*calls.lock(), [fetch(root()), fetch(root())]);
     }
 
-    // gtest: CustomGeometryTile.CancelOneCopy and CustomVectorTile.CancelOneCopy
     // Tiles of one canonical tile, such as its copies in two worlds, share
     // one fetch, which is cancelled only once none of them needs it, and
     // the copy still needed is still invalidated.
@@ -625,7 +619,6 @@ mod tests {
         assert_eq!(*calls.lock(), [fetch(root()), cancel(root())]);
     }
 
-    // gtest: CustomGeometryTile.CancelledTileDropsCachedData
     // Data that arrives as its tile leaves goes with the last tile that
     // wanted it: the next tile asks the host again.
     #[test]
@@ -641,8 +634,6 @@ mod tests {
         assert_eq!(*calls.lock(), [fetch(root()), fetch(root())]);
     }
 
-    // gtest: CustomGeometryTile.CancellationDiscardsQueuedInvalidation and
-    // CancellationDiscardsLateInvalidation
     #[test]
     fn a_removed_tile_hears_no_invalidation() {
         let pool = Pool::local();
@@ -655,7 +646,6 @@ mod tests {
         assert_eq!(*got.lock(), []);
     }
 
-    // gtest: CustomVectorTile.InvalidateRegion
     #[test]
     fn a_region_invalidates_the_tiles_it_intersects() {
         let pool = Pool::local();

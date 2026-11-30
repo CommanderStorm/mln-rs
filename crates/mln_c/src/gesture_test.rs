@@ -57,10 +57,6 @@ fn handle(
     (status, result)
 }
 
-fn events(result: &mln_gesture_result) -> &[mln_gesture_event] {
-    &result.events[..result.event_count]
-}
-
 fn create_recognizer(map: mln_map, options: Option<&mln_gesture_options>) -> Result<mln_gesture_recognizer, String> {
     let mut recognizer = 0;
     let mut out = diagnostic();
@@ -80,7 +76,7 @@ fn held(recognizer: mln_gesture_recognizer) -> GestureOptions {
 }
 
 #[test]
-fn a_drag_moves_the_map_and_taps_come_back_as_events() {
+fn a_drag_moves_the_recognizers_map() {
     let runtime = create();
     let map = create_map(runtime, &map_options(1.0));
     let recognizer = create_recognizer(map, None).unwrap();
@@ -99,25 +95,53 @@ fn a_drag_moves_the_map_and_taps_come_back_as_events() {
     let camera = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera;
     assert!(camera.center.longitude() < 0.0, "{:?}", camera.center);
 
-    // Two taps: a tap, then a tap and a double tap.
-    handle(recognizer, &down(2, 30.0, 16.0, 0), 2000.0);
-    let (_, result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 30.0, 16.0), 2050.0);
-    assert_eq!(events(&result).iter().map(|event| event.type_).collect::<Vec<_>>(), [MLN_GESTURE_EVENT_TAP]);
-    handle(recognizer, &down(2, 30.0, 16.0, 0), 2100.0);
-    let (_, result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 30.0, 16.0), 2150.0);
-    let types: Vec<_> = events(&result).iter().map(|event| event.type_).collect();
-    assert_eq!(types, [MLN_GESTURE_EVENT_TAP, MLN_GESTURE_EVENT_DOUBLE_TAP]);
-    // SAFETY: the event is a double tap.
-    let tap = unsafe { events(&result)[1].data.double_tap };
-    assert_eq!((tap.id, tap.position.x, tap.position.y), (2, 30.0, 16.0));
+    mln_gesture_recognizer_release(recognizer);
+    release_map(map);
+    release(runtime);
+}
 
-    // A box-zoom drag reports its box while it is drawn, and a cancel drops it.
-    handle(recognizer, &down(3, 10.0, 10.0, MLN_GESTURE_MODE_BOX_ZOOM), 3000.0);
-    let (_, result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 3, 30.0, 20.0), 3016.0);
-    assert!(result.box_zoom_active);
-    assert_eq!((result.box_zoom.min.x, result.box_zoom.max.x), (10.0, 30.0));
-    let (_, result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_CANCEL, 3, 0.0, 0.0), 3032.0);
-    assert!(!result.box_zoom_active);
+fn tick(recognizer: mln_gesture_recognizer, time: f64) -> mln_gesture_result {
+    let mut result = empty_result();
+    // SAFETY: local arguments.
+    let status = unsafe { mln_gesture_recognizer_tick(recognizer, time, &raw mut result, NO_DIAGNOSTIC) };
+    assert_eq!(status, MLN_STATUS_OK);
+    result
+}
+
+fn zoom(map: mln_map) -> f64 {
+    map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera.zoom
+}
+
+/// A result asks for a tick every frame while something moves, at a time
+/// in the caller's milliseconds while a press waits to become a long press,
+/// and for none once the recognizer idles. The delta's zoom reaches the map,
+/// and the tick at the asked time reports the long press.
+#[test]
+fn a_result_says_when_the_recognizer_next_needs_a_tick() {
+    let runtime = create();
+    let map = create_map(runtime, &map_options(1.0));
+    let recognizer = create_recognizer(map, None).unwrap();
+
+    let delta = mln_gesture_delta { position: point(32.0, 16.0), discrete: true, zoom: 1.0, ..zeroed() };
+    let (status, result) = handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta }), 0.0);
+    assert_eq!((status, result.handled, result.next_tick), (MLN_STATUS_OK, true, MLN_GESTURE_NEXT_TICK_FRAME));
+    let mut time = 0.0;
+    while tick(recognizer, time).next_tick != MLN_GESTURE_NEXT_TICK_NONE {
+        time += 16.0;
+        assert!(time < 2000.0, "the delta idles");
+    }
+    assert_abs_diff_eq!(zoom(map), 1.0, epsilon = 1e-6);
+
+    let time = time + 1000.0;
+    let (_, result) = handle(recognizer, &down(2, 30.0, 16.0, 0), time);
+    assert_eq!((result.next_tick, result.next_tick_ms), (MLN_GESTURE_NEXT_TICK_AT, time + 500.0));
+    let result = tick(recognizer, result.next_tick_ms);
+    assert_eq!(result.event_count, 1);
+    let event = result.events[0];
+    assert_eq!(event.type_, MLN_GESTURE_EVENT_LONG_PRESS);
+    // SAFETY: a long press event carries its `long_press` member.
+    let long_press = unsafe { event.data.long_press };
+    assert_eq!((long_press.id, long_press.position.x, long_press.position.y), (2, 30.0, 16.0));
 
     mln_gesture_recognizer_release(recognizer);
     release_map(map);
@@ -125,34 +149,17 @@ fn a_drag_moves_the_map_and_taps_come_back_as_events() {
 }
 
 #[test]
-fn a_discrete_delta_asks_for_ticks_until_it_idles() {
-    let runtime = create();
-    let map = create_map(runtime, &map_options(1.0));
-    let recognizer = create_recognizer(map, None).unwrap();
-    let delta = mln_gesture_delta { position: point(32.0, 16.0), discrete: true, zoom: 1.0, ..zeroed() };
-    let (status, result) = handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta }), 0.0);
-    assert_eq!(status, MLN_STATUS_OK);
-    assert!(result.handled);
-    assert_eq!(result.next_tick, MLN_GESTURE_NEXT_TICK_FRAME);
-    let mut time = 0.0;
-    loop {
-        time += 16.0;
-        let mut result = empty_result();
-        // SAFETY: local arguments.
-        assert_eq!(
-            unsafe { mln_gesture_recognizer_tick(recognizer, time, &raw mut result, NO_DIAGNOSTIC) },
-            MLN_STATUS_OK
-        );
-        if result.next_tick == MLN_GESTURE_NEXT_TICK_NONE {
-            break;
-        }
-        assert!(time < 2000.0, "the delta idles");
+fn each_mode_bit_sets_only_its_own_mode() {
+    // invalid_inputs_fail checks that an unknown bit fails.
+    let none = Modes::default();
+    for (bits, expected) in [
+        (0, none),
+        (MLN_GESTURE_MODE_ROTATE, Modes { rotate: true, ..none }),
+        (MLN_GESTURE_MODE_BOX_ZOOM, Modes { box_zoom: true, ..none }),
+        (MLN_GESTURE_MODE_ZOOM_OUT, Modes { zoom_out: true, ..none }),
+    ] {
+        assert_eq!(modes(bits).unwrap(), expected, "bits {bits:#x}");
     }
-    let camera = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera;
-    assert_abs_diff_eq!(camera.zoom, 1.0, epsilon = 1e-6);
-    mln_gesture_recognizer_release(recognizer);
-    release_map(map);
-    release(runtime);
 }
 
 #[test]
@@ -185,8 +192,18 @@ fn deltas_end_with_the_platforms_fling_or_cancel() {
 fn options_change_only_what_their_bits_set() {
     let runtime = create();
     let map = create_map(runtime, &map_options(1.0));
-    let recognizer = create_recognizer(map, None).unwrap();
-    assert_eq!(held(recognizer), GestureOptions::default());
+    let defaults = create_recognizer(map, None).unwrap();
+    assert_eq!(held(defaults), GestureOptions::default());
+    mln_gesture_recognizer_release(defaults);
+
+    // The options a recognizer is created with are read the same way.
+    let mut created = options();
+    created.fields = MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM;
+    created.double_tap_zoom = 2.0;
+    let recognizer = create_recognizer(map, Some(&created)).unwrap();
+    let mut expected = GestureOptions::default();
+    expected.double_tap_zoom = 2.0;
+    assert_eq!(held(recognizer), expected);
 
     // A new model starts from its defaults: a curve from Android's fling.
     let mut next = options();
@@ -217,7 +234,7 @@ fn options_change_only_what_their_bits_set() {
     assert_eq!(held.bearing.snap, Some(MomentumSnap::BEARING));
     assert_eq!(held.pitch, GestureOptions::default().pitch);
     assert_eq!((held.tap_drag_zoom, held.tap_drag_anchor), (-0.01, TapDragAnchor::Press));
-    assert_eq!(held.double_tap_zoom, GestureOptions::default().double_tap_zoom);
+    assert_eq!(held.double_tap_zoom, 2.0);
 
     // Settings of the other model, and settings out of range, fail and
     // change nothing.
@@ -266,98 +283,17 @@ fn invalid_inputs_fail() {
     let runtime = create();
     let map = create_map(runtime, &map_options(1.0));
     let recognizer = create_recognizer(map, None).unwrap();
-    assert_eq!(handle(recognizer, &input(9, zeroed()), 0.0).0, MLN_STATUS_INVALID_ARGUMENT);
-    assert_eq!(
-        handle(recognizer, &input(MLN_GESTURE_INPUT_MODES, mln_gesture_input_data { modes: 8 }), 0.0).0,
-        MLN_STATUS_INVALID_ARGUMENT
-    );
-    let delta = mln_gesture_delta { zoom: f64::NAN, ..zeroed() };
-    assert_eq!(
-        handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta }), 0.0).0,
-        MLN_STATUS_INVALID_ARGUMENT
-    );
-    assert_eq!(handle(recognizer, &down(1, f64::INFINITY, 0.0, 0), 0.0).0, MLN_STATUS_INVALID_ARGUMENT);
-    let delta_end = mln_gesture_delta_end { has_fling: true, fling: mln_gesture_fling { zoom: f64::NAN, ..zeroed() } };
-    assert_eq!(
-        handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA_END, mln_gesture_input_data { delta_end }), 0.0).0,
-        MLN_STATUS_INVALID_ARGUMENT
-    );
-    mln_gesture_recognizer_release(recognizer);
-    release_map(map);
-    release(runtime);
-}
-
-/// Runs frames from `from` until the recognizer needs none; the events they
-/// reported and the time it stopped at.
-fn frames(recognizer: mln_gesture_recognizer, from: f64) -> (Vec<u32>, f64) {
-    let mut types = Vec::new();
-    let mut time = from;
-    loop {
-        time += 16.0;
-        let mut result = empty_result();
-        // SAFETY: local arguments.
-        assert_eq!(
-            unsafe { mln_gesture_recognizer_tick(recognizer, time, &raw mut result, NO_DIAGNOSTIC) },
-            MLN_STATUS_OK
-        );
-        types.extend(events(&result).iter().map(|event| event.type_));
-        if result.next_tick == MLN_GESTURE_NEXT_TICK_NONE {
-            return (types, time);
-        }
-        assert!(time - from < 2000.0, "the recognizer settles");
+    let nan_delta = mln_gesture_delta { zoom: f64::NAN, ..zeroed() };
+    let nan_fling = mln_gesture_delta_end { has_fling: true, fling: mln_gesture_fling { zoom: f64::NAN, ..zeroed() } };
+    for invalid in [
+        input(9, zeroed()),
+        input(MLN_GESTURE_INPUT_MODES, mln_gesture_input_data { modes: 8 }),
+        input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_delta }),
+        down(1, f64::INFINITY, 0.0, 0),
+        input(MLN_GESTURE_INPUT_DELTA_END, mln_gesture_input_data { delta_end: nan_fling }),
+    ] {
+        assert_eq!(handle(recognizer, &invalid, 0.0).0, MLN_STATUS_INVALID_ARGUMENT, "input {}", invalid.type_);
     }
-}
-
-fn zoom(map: mln_map) -> f64 {
-    map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera.zoom
-}
-
-#[test]
-fn taps_zoom_as_the_options_and_modes_say_and_a_held_press_is_a_long_press() {
-    let runtime = create();
-    let map = create_map(runtime, &map_options(1.0));
-    let mut options = options();
-    options.fields = MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM;
-    options.double_tap_zoom = 2.0;
-    let recognizer = create_recognizer(map, Some(&options)).unwrap();
-    assert_eq!(held(recognizer).double_tap_zoom, 2.0);
-    assert_eq!(held(recognizer).two_finger_tap_zoom, -1.0);
-
-    // A double tap zooms in its two levels, and one with the zoom-out mode
-    // back out.
-    let start = zoom(map);
-    let mut time = 0.0;
-    for (modes, expected) in [(0, start + 2.0), (MLN_GESTURE_MODE_ZOOM_OUT, start)] {
-        for _ in 0..2 {
-            handle(recognizer, &down(1, 30.0, 16.0, modes), time);
-            handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 30.0, 16.0), time + 30.0);
-            time += 100.0;
-        }
-        time = frames(recognizer, time).1 + 1000.0;
-        assert_abs_diff_eq!(zoom(map), expected, epsilon = 1e-6);
-    }
-
-    // A press held still: frames time it, and its lift makes no tap.
-    let time = time + 1000.0;
-    let (status, result) = handle(recognizer, &down(2, 30.0, 16.0, 0), time);
-    assert_eq!(status, MLN_STATUS_OK);
-    assert_eq!((result.next_tick, result.next_tick_ms), (MLN_GESTURE_NEXT_TICK_AT, time + 500.0), "the press is timed");
-    let mut long_pressed = false;
-    let mut now = time;
-    while !long_pressed {
-        now += 16.0;
-        let mut result = empty_result();
-        // SAFETY: local arguments.
-        assert_eq!(
-            unsafe { mln_gesture_recognizer_tick(recognizer, now, &raw mut result, NO_DIAGNOSTIC) },
-            MLN_STATUS_OK
-        );
-        long_pressed = events(&result).iter().any(|event| event.type_ == MLN_GESTURE_EVENT_LONG_PRESS);
-        assert!(now - time < 600.0, "a long press by 500 ms");
-    }
-    let (_, result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 30.0, 16.0), now + 16.0);
-    assert_eq!(result.event_count, 0);
-
     mln_gesture_recognizer_release(recognizer);
     release_map(map);
     release(runtime);

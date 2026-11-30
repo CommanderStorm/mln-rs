@@ -1,7 +1,6 @@
 #![cfg(target_vendor = "apple")]
 
-// A library device logs the GPU it is on, as maplibre-native-ffi's graphics
-// devices do.
+// A library device logs the GPU it is on.
 
 use std::fmt::{self, Write as _};
 use std::sync::Arc;

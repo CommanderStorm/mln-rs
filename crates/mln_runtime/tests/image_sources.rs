@@ -7,7 +7,7 @@ use mln_runtime::RuntimeEventKind;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
-use crate::support::still::{StillMap, center_pixel, decode_image, file_response, ll, read_file, serve};
+use crate::support::still::{StillMap, center_pixel, file_response, ll, serve};
 use crate::support::{EMPTY_STYLE, wait};
 
 fn add_raster_layer(map: &StillMap, id: &str, source: &str) {
@@ -15,49 +15,33 @@ fn add_raster_layer(map: &StillMap, id: &str, source: &str) {
     wait(map.map.add_style_layer_json(layer, None));
 }
 
-/// A raster layer over an image source whose corners are all one point
-/// draws (mapbox/mapbox-gl-native#15216).
+/// A raster layer draws over an image source at the edges of what it can
+/// show: corners that are all one point, corners wholly beyond the latitudes
+/// Web Mercator shows, whose tile cover is empty, and the globe zoomed out
+/// below zoom 0.
 #[test]
-fn issue15216() {
-    let map = StillMap::continuous();
-    map.load_json(EMPTY_STYLE);
-    let source = r#"{"type": "image", "coordinates": [[0, 0], [0, 0], [0, 0], [0, 0]]}"#;
-    wait(map.map.add_style_source_json("ImageSource", source));
-    add_raster_layer(&map, "RasterLayer", "ImageSource");
-    map.frame();
-}
-
-/// A still image of the globe below zoom 0 with an image source finishes: the
-/// source's tile cover at zoom -1.5 was cast to an unsigned tile zoom, and the
-/// render never returned.
-#[test]
-fn globe_image_source_below_zoom_zero() {
-    let map = StillMap::still();
-    map.load_json(&read_file("test/fixtures/api/empty.json"));
-    wait(map.map.set_style_root_property("projection", r#"{"type": "vertical-perspective"}"#));
-    let coordinates = [ll(60.0, -10.0), ll(60.0, 10.0), ll(50.0, 10.0), ll(50.0, -10.0)];
-    wait(map.map.add_image_source("image", coordinates, decode_image("test/fixtures/image/no_profile.png")));
-    add_raster_layer(&map, "raster", "image");
-    // The camera takes the style's projection at the map's next update: on
-    // the globe, a zoom below 0 stays.
-    map.render();
-    assert!(map.map.snapshot().unwrap().globe_rendering);
-    map.jump(CameraOptions { center: Some(ll(80.0, 0.0)), zoom: Some(-1.5), ..Default::default() });
-    let camera = CameraOptions::from(wait(map.map.camera()).camera);
-    assert_abs_diff_eq!(-1.5, camera.zoom.unwrap(), epsilon = 1e-9);
-    assert_eq!(256, map.render().size.width);
-}
-
-/// A frame with an image source wholly beyond the latitudes Web Mercator can
-/// show, whose tile cover is empty, draws (maplibre/maplibre-native#4753).
-#[test]
-fn image_source_beyond_mercator_latitudes() {
-    let map = StillMap::continuous();
-    map.load_json(&read_file("test/fixtures/api/empty.json"));
-    let coordinates = [ll(88.0, -10.0), ll(88.0, 10.0), ll(86.0, 10.0), ll(86.0, -10.0)];
-    wait(map.map.add_image_source("image", coordinates, PremultipliedImage::new(Size::new(4, 4))));
-    add_raster_layer(&map, "image", "image");
-    map.frame();
+fn an_image_source_draws_at_the_edges_of_what_it_shows() {
+    let one_point = [ll(0.0, 0.0); 4];
+    let beyond_mercator = [ll(88.0, -10.0), ll(88.0, 10.0), ll(86.0, 10.0), ll(86.0, -10.0)];
+    let near_the_pole = [ll(60.0, -10.0), ll(60.0, 10.0), ll(50.0, 10.0), ll(50.0, -10.0)];
+    for (corners, globe) in [(one_point, false), (beyond_mercator, false), (near_the_pole, true)] {
+        let map = StillMap::still();
+        map.load_json(EMPTY_STYLE);
+        if globe {
+            wait(map.map.set_style_root_property("projection", r#"{"type": "vertical-perspective"}"#));
+        }
+        wait(map.map.add_image_source("image", corners, PremultipliedImage::new(Size::new(4, 4))));
+        add_raster_layer(&map, "raster", "image");
+        if globe {
+            // The camera takes the style's projection at the map's next
+            // update: on the globe, a zoom below 0 stays.
+            map.render();
+            map.jump(CameraOptions { center: Some(ll(80.0, 0.0)), zoom: Some(-1.5), ..Default::default() });
+            let camera = CameraOptions::from(wait(map.map.camera()).camera);
+            assert_abs_diff_eq!(-1.5, camera.zoom.unwrap(), epsilon = 1e-9);
+        }
+        assert_eq!(256, map.render().size.width, "{corners:?}");
+    }
 }
 
 /// An image source without a url starts empty: it requests nothing and draws

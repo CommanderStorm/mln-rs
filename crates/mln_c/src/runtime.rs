@@ -321,37 +321,9 @@ pub(crate) mod tests {
     use core::ffi::c_void;
 
     use super::*;
-    use crate::delivery::tests::Log;
-    use crate::diagnostic::tests::{diagnostic, message};
-    use crate::generated::types::{
-        MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK, mln_completion_result,
-    };
+    use crate::generated::types::{MLN_STATUS_OK, mln_completion_result};
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
-
-    fn current() -> mln_network_status {
-        let mut status = 0;
-        // SAFETY: a local output and a null diagnostic.
-        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
-        status
-    }
-
-    #[test]
-    fn the_network_status_changes_and_rejects_a_value_that_names_no_status() {
-        // SAFETY: local and null diagnostics, and a null output.
-        unsafe {
-            assert_eq!(mln_network_set_status(MLN_NETWORK_STATUS_OFFLINE, NO_DIAGNOSTIC), MLN_STATUS_OK);
-            assert_eq!(current(), MLN_NETWORK_STATUS_OFFLINE);
-            let mut out = diagnostic();
-            assert_eq!(mln_network_set_status(0, &raw mut *out), MLN_STATUS_INVALID_ARGUMENT);
-            assert!(message(&out).contains("network status"));
-            assert_eq!(current(), MLN_NETWORK_STATUS_OFFLINE);
-            assert_eq!(mln_network_get_status(core::ptr::null_mut(), &raw mut *out), MLN_STATUS_INVALID_ARGUMENT);
-            assert!(message(&out).contains("out_status"));
-            assert_eq!(mln_network_set_status(MLN_NETWORK_STATUS_ONLINE, NO_DIAGNOSTIC), MLN_STATUS_OK);
-            assert_eq!(current(), MLN_NETWORK_STATUS_ONLINE);
-        }
-    }
 
     /// A completion whose status a channel receives.
     pub(crate) struct Waiter {
@@ -425,81 +397,5 @@ pub(crate) mod tests {
         // SAFETY: a local completion and a null diagnostic.
         assert_eq!(unsafe { mln_runtime_release(runtime, &raw const waiter.descriptor, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         assert_eq!(waiter.status(), MLN_STATUS_OK);
-    }
-
-    #[test]
-    fn a_runtime_is_created_and_released_once() {
-        let runtime = create();
-        release(runtime);
-        let waiter = Waiter::new();
-        let mut out = diagnostic();
-        // SAFETY: local arguments.
-        unsafe {
-            assert_eq!(
-                mln_runtime_release(runtime, &raw const waiter.descriptor, &raw mut *out),
-                MLN_STATUS_INVALID_STATE
-            );
-            assert!(message(&out).contains("stale"), "{}", message(&out));
-            assert_eq!(mln_runtime_dispose(runtime, NO_DIAGNOSTIC), MLN_STATUS_INVALID_STATE);
-            // The rejected release left the user data with the caller.
-            drop_sender::<mln_status>(waiter.descriptor.user_data);
-        }
-    }
-
-    #[test]
-    fn creation_checks_its_options_and_output() {
-        let options = mln_runtime_options { size: 4, ..unsafe { core::mem::zeroed::<mln_runtime_options>() } };
-        let mut runtime = 0;
-        let mut out = diagnostic();
-        // SAFETY: local arguments.
-        unsafe {
-            assert_eq!(
-                mln_runtime_create(&raw const options, &raw mut runtime, &raw mut *out),
-                MLN_STATUS_INVALID_ARGUMENT
-            );
-            assert!(message(&out).contains("size"));
-            let mut occupied = 7;
-            assert_eq!(
-                mln_runtime_create(core::ptr::null(), &raw mut occupied, &raw mut *out),
-                MLN_STATUS_INVALID_ARGUMENT
-            );
-            assert_eq!(occupied, 7);
-            assert_eq!(runtime, 0);
-        }
-    }
-
-    unsafe extern "C" fn ignore_events(_: *mut c_void, _: *const crate::generated::types::mln_event_batch_view) {}
-
-    #[test]
-    fn a_handler_releases_its_user_data_once_it_is_replaced() {
-        let runtime = create();
-        let log = Log::new();
-        let handler = mln_runtime_event_handler {
-            size: size_of::<mln_runtime_event_handler>() as u32,
-            callback: Some(ignore_events),
-            user_data: log.pointer('h'),
-            release_user_data: Some(Log::release),
-            queue: 0,
-        };
-        let waiter = Waiter::new();
-        // SAFETY: local arguments.
-        unsafe {
-            let rejected = mln_runtime_event_handler { callback: None, ..handler };
-            assert_eq!(
-                mln_runtime_set_event_handler(runtime, &raw const rejected, core::ptr::null(), NO_DIAGNOSTIC),
-                MLN_STATUS_INVALID_ARGUMENT
-            );
-            assert_eq!(
-                mln_runtime_set_event_handler(runtime, &raw const handler, core::ptr::null(), NO_DIAGNOSTIC),
-                MLN_STATUS_OK
-            );
-            assert_eq!(
-                mln_runtime_clear_event_handler(runtime, &raw const waiter.descriptor, NO_DIAGNOSTIC),
-                MLN_STATUS_OK
-            );
-        }
-        assert_eq!(waiter.status(), MLN_STATUS_OK);
-        assert_eq!(log.take(), "hr");
-        release(runtime);
     }
 }

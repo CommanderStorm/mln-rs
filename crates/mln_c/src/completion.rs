@@ -400,8 +400,8 @@ pub(crate) mod tests {
         use crate::logging::tests::{LogState, Probe, handler, set, set_async};
         let _state = LogState::take();
         assert_eq!(set_async(0), MLN_STATUS_OK);
-        let probe = Probe::new("discarded command failed", false);
-        assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
+        let probe = Probe::new("discarded command failed");
+        assert_eq!(set(&handler(&probe)), MLN_STATUS_OK);
         body();
         let here = std::thread::current().id();
         let records = probe.records().into_iter().filter(|seen| seen.thread == here);

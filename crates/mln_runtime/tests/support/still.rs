@@ -11,20 +11,20 @@ use mln_engine::map::{MapEvent, MapMode, RenderFrameStatus};
 use mln_engine::storage::{Kind, Resource, Response};
 use mln_engine::tile::feature::Feature;
 use mln_runtime::{
-    AttachOptions, BackendType, DemandMode, Device, DeviceOptions, Error, FrameDemand, FrameResult, GlApi, Map,
-    MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions, ResourceRequest, Runtime,
-    RuntimeEventKind, RuntimeOptions, SourceQueryOptions,
+    AttachOptions, BackendType, DemandMode, Device, DeviceOptions, Error, FrameResult, GlApi, Map, MapOptions,
+    RenderTarget, RenderedQueryGeometry, RenderedQueryOptions, ResourceRequest, Runtime, RuntimeEventKind,
+    RuntimeOptions, SourceQueryOptions,
 };
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-use super::{Count, EventLog, TestRuntime, result_of, until, wait};
+use super::{Count, EventLog, Session, TestRuntime, result_of, wait};
 
 // MARK: - Fixtures
 
-/// `testdata/`, the files these tests read: a copy of the C++ repository's
-/// test fixtures at their paths there ("test/fixtures/api/empty.json").
+/// `testdata/`, the fixtures that these tests read, such as
+/// "test/fixtures/api/empty.json".
 pub(crate) fn fixtures_root() -> PathBuf {
     PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")).join("testdata")
 }
@@ -112,13 +112,6 @@ pub(crate) fn image_diff(base: &str, actual: &PremultipliedImage, pixel_threshol
 pub(crate) fn check_image(base: &str, actual: &PremultipliedImage, image_threshold: f64, pixel_threshold: f64) {
     let diff = image_diff(base, actual, pixel_threshold);
     assert!(diff <= image_threshold, "{base}: image difference {diff} > {image_threshold}");
-}
-
-/// Asserts that `actual` matches the expected image of one of `bases`.
-#[track_caller]
-pub(crate) fn check_images(bases: &[&str], actual: &PremultipliedImage, image_threshold: f64, pixel_threshold: f64) {
-    let diffs: Vec<f64> = bases.iter().map(|base| image_diff(base, actual, pixel_threshold)).collect();
-    assert!(diffs.iter().any(|diff| *diff <= image_threshold), "{bases:?}: image differences {diffs:?}");
 }
 
 /// How many pixels of `a` differ from those of `b`, an image of the same
@@ -212,18 +205,6 @@ pub(crate) fn serve(runtime: &Runtime, answer: impl Fn(&Resource) -> Response + 
     requests
 }
 
-/// Serves each request of `runtime` from the fixture whose path `path`
-/// makes of its URL, and a not-found error where it makes none.
-pub(crate) fn serve_fixtures(
-    runtime: &Runtime,
-    path: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
-) -> Requests {
-    serve(runtime, move |resource| match path(&resource.url) {
-        Some(path) if fixtures_root().join(&path).is_file() => file_response(&path),
-        _ => not_found(),
-    })
-}
-
 // MARK: - Maps
 
 /// How [`StillMap::new`] makes its map.
@@ -256,7 +237,7 @@ impl Default for StillOptions {
 /// map, with the runtime's events recorded.
 pub(crate) struct StillMap {
     // The session before the map, and the map before the runtime.
-    pub(crate) session: RenderSession,
+    pub(crate) session: Session,
     pub(crate) map: Map,
     pub(crate) events: EventLog,
     pub(crate) runtime: TestRuntime,
@@ -265,11 +246,6 @@ pub(crate) struct StillMap {
     /// Grows after each call of the session's redraw wake and each batch of
     /// the runtime's events.
     pub(crate) signals: Count,
-    next_token: std::cell::Cell<u64>,
-    /// The calls of the session's frame wake.
-    frame_wakes: Count,
-    /// The results drained that no frame took yet.
-    results: std::cell::RefCell<Vec<FrameResult>>,
 }
 
 /// Sets the runtime's event handler to one that records the events, and
@@ -322,32 +298,22 @@ impl StillMap {
 
     /// `map`, a map of `runtime`, drawn into `target`, with the runtime's
     /// events from now on recorded.
+    #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
     pub(crate) fn of(runtime: TestRuntime, map: Map, target: RenderTarget) -> StillMap {
         let (events, signals) = record_events(&runtime);
         StillMap::attached(runtime, map, target, events, signals)
     }
 
     fn attached(runtime: TestRuntime, map: Map, target: RenderTarget, events: EventLog, signals: Count) -> StillMap {
-        let (frame_wakes, redraws) = (Count::default(), Count::default());
+        let redraws = Count::default();
         let attach = AttachOptions {
-            frame_wake: Some(frame_wakes.wake()),
             // The redraw count grows before the signal that wakes a wait.
             redraw_wake: Some(signals.wake_after(Some(redraws.wake()))),
             ..AttachOptions::default()
         };
-        let (session, attached) = map.attach(target, attach).expect("a render session");
+        let (session, attached) = Session::attach(&map, target, attach).expect("a render session");
         result_of(attached).expect("the session attaches");
-        StillMap {
-            session,
-            map,
-            events,
-            runtime,
-            redraws,
-            signals,
-            next_token: std::cell::Cell::new(1),
-            frame_wakes,
-            results: std::cell::RefCell::default(),
-        }
+        StillMap { session, map, events, runtime, redraws, signals }
     }
 
     /// Loads the style from JSON text, and waits until it has parsed.
@@ -392,16 +358,7 @@ impl StillMap {
     /// result.
     #[track_caller]
     pub(crate) fn frame_with(&self, mode: DemandMode) -> FrameResult {
-        let token = self.next_token.get();
-        self.next_token.set(token + 1);
-        self.session.demand_frame(FrameDemand::new(mode, token)).expect("a frame demand");
-        let mut results = self.results.borrow_mut();
-        until(&self.frame_wakes, || {
-            results.extend(self.session.drain_frame_results().expect("the frame results"));
-            results.iter().any(|result| result.token == Some(token))
-        });
-        let index = results.iter().position(|result| result.token == Some(token)).unwrap();
-        results.remove(index)
+        self.session.next_frame(mode)
     }
 
     /// The status that the map reported for the frame of `result`, which
@@ -433,7 +390,7 @@ impl StillMap {
     /// nothing changed since. Returns that frame's result.
     #[track_caller]
     pub(crate) fn settle(&self) -> FrameResult {
-        self.settle_from(DemandMode::WaitForUpdate)
+        self.session.settle_from(DemandMode::WaitForUpdate)
     }
 
     /// [`settle`](Self::settle), starting with a frame drawn even if nothing
@@ -441,19 +398,7 @@ impl StillMap {
     /// has no update left to wait for.
     #[track_caller]
     pub(crate) fn settle_forced(&self) -> FrameResult {
-        self.settle_from(DemandMode::Force)
-    }
-
-    #[track_caller]
-    fn settle_from(&self, mut mode: DemandMode) -> FrameResult {
-        for _ in 0..10_000 {
-            let result = self.frame_with(mode);
-            if result.mode == mln_engine::RenderMode::Full && !result.needs_repaint {
-                return result;
-            }
-            mode = DemandMode::WaitForUpdate;
-        }
-        panic!("the map didn't settle");
+        self.session.settle()
     }
 
     /// The features drawn in `geometry` in the last frame.

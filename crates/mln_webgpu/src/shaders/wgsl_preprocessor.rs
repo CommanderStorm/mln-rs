@@ -9,7 +9,7 @@ pub(crate) fn is_space(b: u8) -> bool {
 }
 
 #[must_use]
-pub(crate) fn is_directive(line: &str, directive: &str) -> bool {
+fn is_directive(line: &str, directive: &str) -> bool {
     let b = line.as_bytes();
     let mut pos = 0;
     while pos < b.len() && is_space(b[pos]) {
@@ -30,7 +30,7 @@ pub(crate) fn is_directive(line: &str, directive: &str) -> bool {
 }
 
 #[must_use]
-pub(crate) fn directive_argument(line: &str) -> String {
+fn directive_argument(line: &str) -> String {
     let Some(hash) = line.find('#') else {
         return String::new();
     };
@@ -116,13 +116,36 @@ pub(crate) fn preprocess_wgsl(source: &str, defines: &HashMap<String, bool>) -> 
 mod tests {
     use super::*;
 
+    /// Each case: the source, its defines, and the lines kept.
     #[test]
-    fn conditionals() {
-        let mut defines = HashMap::default();
-        defines.insert("A".to_owned(), true);
-        let src = "x\n#ifdef A\na\n#else\nnot_a\n#endif\n#ifndef B\nno_b\n#endif\n  #  ifdef  B  \nb\n#endif\ny";
-        assert_eq!(preprocess_wgsl(src, &defines), "x\na\nno_b\ny\n");
-        assert_eq!(directive_argument("#ifdef   HAS_UNIFORM_u_color  "), "HAS_UNIFORM_u_color");
-        assert!(!is_directive("#ifdefX", "ifdef"));
+    fn blocks_keep_their_lines_by_the_defines() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            ("", &[], ""),
+            ("a\nb", &[], "a\nb\n"),
+            ("a\n#ifdef A\nb\n#endif\nc\n", &["A"], "a\nb\nc\n"),
+            ("a\n#ifdef A\nb\n#endif\nc\n", &[], "a\nc\n"),
+            ("a\n#ifndef A\nb\n#endif\nc\n", &[], "a\nb\nc\n"),
+            ("a\n#ifndef A\nb\n#endif\nc\n", &["A"], "a\nc\n"),
+            ("#ifdef A\na\n#else\nnot_a\n#endif\n", &["A"], "a\n"),
+            ("#ifdef A\na\n#else\nnot_a\n#endif\n", &[], "not_a\n"),
+            // A second `#else` ends the block's kept lines.
+            ("#ifdef A\na\n#else\nnot_a\n#else\nagain\n#endif\n", &[], "not_a\n"),
+            ("#ifdef A\na\n#ifdef B\nb\n#else\nnot_b\n#endif\na2\n#endif\nc\n", &["A", "B"], "a\nb\na2\nc\n"),
+            ("#ifdef A\na\n#ifdef B\nb\n#else\nnot_b\n#endif\na2\n#endif\nc\n", &["A"], "a\nnot_b\na2\nc\n"),
+            // An inner `#else` stays dropped inside a dropped block.
+            ("#ifdef A\na\n#ifdef B\nb\n#else\nnot_b\n#endif\na2\n#endif\nc\n", &["B"], "c\n"),
+            // White space around the `#`, the directive and its argument.
+            ("  #  ifdef\tA  \na\n\t#endif\n", &["A"], "a\n"),
+            // Only the first word names the define.
+            ("#ifdef A B\na\n#endif\n", &["A"], "a\n"),
+            // A directive is a whole word, and only at the start of a line.
+            ("#ifdefA\n// #ifdef A\n#endif\n", &[], "#ifdefA\n// #ifdef A\n"),
+            // An `#else` or `#endif` outside a block is dropped.
+            ("a\n#endif\n#else\nb\n", &[], "a\nb\n"),
+        ];
+        for &(source, keys, kept) in cases {
+            let defines = keys.iter().map(|key| ((*key).to_owned(), true)).collect();
+            assert_eq!(preprocess_wgsl(source, &defines), kept, "{source:?} with {keys:?}");
+        }
     }
 }

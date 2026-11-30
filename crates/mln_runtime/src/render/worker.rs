@@ -1792,22 +1792,22 @@ mod tests {
         still_image_request_id
     }
 
-    /// A frame that failed ends the still it was drawn for, whether or not
-    /// a surface dropped it, so that the still fails rather than waits.
+    /// A frame of the still's update ends it once handed over, and once it
+    /// failed whether or not a surface dropped it, so that the still fails
+    /// rather than waits. A dropped frame that drew ends no still, which is
+    /// drawn again, and a frame for a host's demand ends none.
     #[test]
-    fn a_failed_frame_of_the_still_ends_it_whatever_its_handoff() {
-        assert_eq!(7, still_ended(true, FrameOutcome::Handed));
-        assert_eq!(7, still_ended(true, FrameOutcome::Dropped));
-    }
-
-    /// A dropped frame that drew ends no still, which is drawn again, and a
-    /// frame for a host's demand ends none, failed or not.
-    #[test]
-    fn a_dropped_frame_that_drew_or_a_frame_for_a_demand_ends_no_still() {
-        assert_eq!(7, still_ended(false, FrameOutcome::Handed));
-        assert_eq!(0, still_ended(false, FrameOutcome::Dropped));
-        for failed in [false, true] {
-            assert_eq!(0, still_ended(failed, FrameOutcome::ForDemand), "failed {failed}");
+    fn a_frame_ends_its_still_when_handed_over_or_failed_but_not_for_a_demand() {
+        for (failed, outcome, ended) in [
+            (false, FrameOutcome::Handed, true),
+            (true, FrameOutcome::Handed, true),
+            (true, FrameOutcome::Dropped, true),
+            (false, FrameOutcome::Dropped, false),
+            (false, FrameOutcome::ForDemand, false),
+            (true, FrameOutcome::ForDemand, false),
+        ] {
+            let still = if ended { 7 } else { 0 };
+            assert_eq!(still, still_ended(failed, outcome), "failed {failed}, {outcome:?}");
         }
     }
 }

@@ -1,9 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-// A library device logs the platform it is on, as maplibre-native-ffi's
-// graphics devices do, and the process's first context logs the GPU, as C++'s
-// does. A test binary of its own, since a context of any other test would
-// have logged the GPU first.
+// A library device logs the platform it is on, and the process's first
+// context logs the GPU. A test binary of its own, since a context of any
+// other test would have logged the GPU first.
 
 use std::fmt::{self, Write as _};
 use std::sync::Arc;

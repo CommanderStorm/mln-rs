@@ -1,4 +1,4 @@
-// Loads OpenFreeMap Liberty (main.cpp's default style) over HTTPS through
+// Loads OpenFreeMap Liberty (the app's default style) over HTTPS through
 // the path mln-desktop uses: a runtime's map, whose resource loader goes
 // through the online file source to the platform's HTTP transport, and the
 // style's parser. Then the projections the controls offer, and the

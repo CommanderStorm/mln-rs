@@ -46,9 +46,8 @@ fn rendering_stats_count_the_draws_of_each_frame() {
 }
 
 /// Layers without a source draw what they drew before once they return to
-/// their zoom range. A second background, which isn't drawn as the clear
-/// color, stands in for the C++ test's location indicator layer, a type
-/// that mln-rs doesn't have.
+/// their zoom range: a background, which draws as the clear color, and a
+/// second one over it, which draws as a layer.
 #[test]
 fn sourceless_layers_draw_again_once_they_return_to_their_zoom_range() {
     let map = StillMap::still();
@@ -196,7 +195,7 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
             } else {
                 // The tileset has no other tiles (HTTP 404), so a parent is
                 // drawn in their place. An empty raster tile (HTTP 204)
-                // would draw nothing, as in GL JS.
+                // would draw nothing.
                 Response { no_content: true, tile_not_found: true, ..Response::default() }
             }
         }

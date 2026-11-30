@@ -1,7 +1,5 @@
 // Resource providers, URL and header transforms, the cache database and
-// offline regions. They follow the C ABI suite (tools/c-abi-test/testdata/
-// tests/native/abi/resources/{provider,transforms,ambient_cache,offline}.c)
-// where it tests the same rules.
+// offline regions.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

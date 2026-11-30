@@ -1,7 +1,7 @@
-// The map handle's style commands. They follow the C ABI suite
-// (tools/c-abi-test/testdata/tests/native/abi/style/{sources,custom_sources,
-// geojson,layers}.c) where it tests the same rules: the C API's custom
-// sources keep their callbacks as values held for their sources.
+//! The map handle's style commands: what the runtime reports of the style's
+//! sources, layers and images, the checks it makes of GeoJSON sources and
+//! their data, the values it holds for sources, and the render updates its
+//! commands name.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -61,32 +61,6 @@ fn a_source_reports_its_url_attribution_and_tiles() {
 
     assert_eq!(wait(map.style_source("geojson")).unwrap().url.as_deref(), Some("fixture://second.geojson"));
     assert!(wait(map.style_source("missing")).is_none());
-}
-
-#[test]
-fn sources_list_in_style_order() {
-    let (_runtime, map) = styled_map();
-    let style = format!(
-        r#"{{"version":8,"sources":{{"first":{EMPTY_GEOJSON_SOURCE},"second":{EMPTY_GEOJSON_SOURCE}}},"layers":[]}}"#
-    );
-    wait(map.set_style_json(style));
-    wait(map.add_style_source_json("third", r#"{"type":"vector","tiles":["fixture://tiles/{z}/{x}/{y}"]}"#));
-    wait(map.remove_style_source("first"));
-    let sources = wait(map.style_sources());
-    let listed: Vec<_> = sources.iter().map(|source| (source.id.as_str(), source.source_type)).collect();
-    assert_eq!(listed, [("second", "geojson"), ("third", "vector")]);
-}
-
-#[test]
-fn sources_list_in_the_order_they_were_added_not_by_id() {
-    let (_runtime, map) = styled_map();
-    let style =
-        format!(r#"{{"version":8,"sources":{{"c":{EMPTY_GEOJSON_SOURCE},"b":{EMPTY_GEOJSON_SOURCE}}},"layers":[]}}"#);
-    wait(map.set_style_json(style));
-    wait(map.add_style_source_json("a", EMPTY_GEOJSON_SOURCE));
-    let sources = wait(map.style_sources());
-    let listed: Vec<_> = sources.iter().map(|source| source.id.as_str()).collect();
-    assert_eq!(listed, ["c", "b", "a"]);
 }
 
 #[test]

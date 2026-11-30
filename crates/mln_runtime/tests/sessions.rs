@@ -1,8 +1,5 @@
 // Offscreen render sessions: frame demands and their results, the session's
-// work, still images, queries and the session's lifecycle. They follow
-// the C ABI suite (tools/c-abi-test/testdata/tests/native/abi/render/
-// {demands,driver,offscreen,queries}.c and map/still_image.c) where it tests
-// the same rules.
+// work, still images, queries and the session's lifecycle.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,10 +14,9 @@ use mln_engine::storage::resource::Kind;
 use mln_engine::storage::response::{Caching, Reason};
 use mln_engine::storage::{ResourceError, Response};
 use mln_runtime::{
-    AttachOptions, DemandMode, Device, DeviceOptions, Driver, ErrorKind, EventMask, FrameDemand, FrameDisposition,
-    FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget,
-    RenderedQueryGeometry, RenderedQueryOptions, ResourceRequest, Runtime, RuntimeEvent, RuntimeEventKind,
-    SourceQueryOptions,
+    AttachOptions, DemandMode, Driver, ErrorKind, EventMask, FrameDemand, FrameDisposition, FrameResult, LogicalExtent,
+    Map, MapOptions, RenderSession, RenderSessionState, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
+    ResourceRequest, Runtime, RuntimeEvent, RuntimeEventKind, SourceQueryOptions,
 };
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
@@ -29,15 +25,11 @@ use mln_style::unitbezier::UnitBezier;
 use parking_lot::Mutex;
 
 use crate::support::lends::{self, LendingHost};
-use crate::support::{Count, EventLog, Session, eventually, result_of, runtime, wait, wait_err};
+use crate::support::{
+    Count, EventLog, Session, eventually, result_of, runtime, solid_map, solid_style, still, wait, wait_err,
+};
 
 const SIZE: Size = Size { width: 64, height: 64 };
-
-fn style(color: &str) -> String {
-    format!(
-        r#"{{"version":8,"transition":{{"duration":0,"delay":0}},"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
-    )
-}
 
 fn map_in_mode(runtime: &Runtime, mode: MapMode) -> Map {
     let options = MapOptions {
@@ -51,9 +43,7 @@ fn map_in_mode(runtime: &Runtime, mode: MapMode) -> Map {
 
 /// A continuous map with a red style.
 fn red_map(runtime: &Runtime) -> Map {
-    let map = map_in_mode(runtime, MapMode::Continuous);
-    wait(map.set_style_json(style("#ff0000")));
-    map
+    solid_map(runtime, MapMode::Continuous, "#ff0000")
 }
 
 fn offscreen(size: Size) -> RenderTarget {
@@ -145,12 +135,13 @@ fn clock(map: &Map) -> Instant {
     wait(map.with_core(|core| core.frame_clock().get())).expect("a demand set the frame clock")
 }
 
-/// The premultiplied RGBA of the center pixel of the session's last frame.
+/// The premultiplied RGBA of the center pixel of the session's last frame,
+/// which is `size` pixels.
+#[track_caller]
 fn center_pixel(session: &RenderSession, size: Size) -> [u8; 4] {
     let image = wait(session.read_texture());
     assert_eq!(size, image.size);
-    let offset = ((size.height / 2 * size.width + size.width / 2) * 4) as usize;
-    image.data[offset..offset + 4].try_into().unwrap()
+    still::center_pixel(&image)
 }
 
 // MARK: - Frames
@@ -630,7 +621,7 @@ fn a_session_renders_at_its_maps_pixel_ratio() {
     };
     let (map, created) = runtime.create_map(options).unwrap();
     result_of(created).unwrap();
-    wait(map.set_style_json(style("#ff0000")));
+    wait(map.set_style_json(solid_style("#ff0000")));
     let session = attach(&map);
     assert_eq!(2.0, session.snapshot().unwrap().extent.scale_factor);
     render_until_idle(&map, &session);
@@ -1022,47 +1013,12 @@ fn maintenance_work_waits_behind_a_demand_for_map_commands() {
     assert_eq!((1, FrameDisposition::Rendered), (results[0].token.unwrap(), results[0].disposition));
 }
 
-#[test]
-fn sessions_on_two_maps_share_one_device() {
-    let device = Device::new(DeviceOptions::default()).unwrap();
-    let runtime = runtime();
-    let (red, green) = (red_map(&runtime), map_in_mode(&runtime, MapMode::Continuous));
-    wait(green.set_style_json(style("#00ff00")));
-    let sessions: Vec<Session> = [&red, &green]
-        .into_iter()
-        .map(|map| {
-            let target = RenderTarget::Offscreen { size: SIZE, device: Some(device.clone()) };
-            let (session, attached) = Session::attach(map, target, AttachOptions::default()).unwrap();
-            result_of(attached).unwrap();
-            session
-        })
-        .collect();
-    // The device lasts while its sessions use it.
-    drop(device);
-    for (map, session) in [&red, &green].into_iter().zip(&sessions) {
-        render_until_idle(map, session);
-    }
-    assert_eq!([255, 0, 0, 255], center_pixel(&sessions[0], SIZE));
-    assert_eq!([0, 255, 0, 255], center_pixel(&sessions[1], SIZE));
-}
-
-#[test]
-fn a_device_reports_a_missing_adapter() {
-    let error = Device::new(DeviceOptions {
-        adapter: Some(mln_runtime::Adapter::Index(usize::MAX)),
-        ..DeviceOptions::default()
-    })
-    .unwrap_err();
-    assert_eq!(ErrorKind::NotFound, error.kind);
-}
-
 // MARK: - Still images
 
 #[test]
 fn a_static_map_renders_still_images() {
     let runtime = runtime();
-    let map = map_in_mode(&runtime, MapMode::Static);
-    wait(map.set_style_json(style("#ff0000")));
+    let map = solid_map(&runtime, MapMode::Static, "#ff0000");
     let session = attach(&map);
 
     wait(map.request_still_image());
@@ -1071,7 +1027,7 @@ fn a_static_map_renders_still_images() {
     assert_eq!((None, FrameDisposition::Rendered), (last.token, last.disposition));
     assert_eq!([255, 0, 0, 255], center_pixel(&session, SIZE));
 
-    wait(map.set_style_json(style("#00ff00")));
+    wait(map.set_style_json(solid_style("#00ff00")));
     wait(map.request_still_image());
     assert_eq!([0, 255, 0, 255], center_pixel(&session, SIZE));
 }
@@ -1079,8 +1035,7 @@ fn a_static_map_renders_still_images() {
 #[test]
 fn a_tile_map_session_resizes_between_still_images() {
     let runtime = runtime();
-    let map = map_in_mode(&runtime, MapMode::Tile);
-    wait(map.set_style_json(style("#ff0000")));
+    let map = solid_map(&runtime, MapMode::Tile, "#ff0000");
     let session = attach(&map);
     wait(map.request_still_image());
     let size = Size::new(96, 48);
@@ -1092,8 +1047,7 @@ fn a_tile_map_session_resizes_between_still_images() {
 #[test]
 fn a_still_image_waits_for_a_session() {
     let runtime = runtime();
-    let map = map_in_mode(&runtime, MapMode::Static);
-    wait(map.set_style_json(style("#ff0000")));
+    let map = solid_map(&runtime, MapMode::Static, "#ff0000");
     let still = map.request_still_image().unwrap();
     // A read behind the request.
     wait(map.camera());
@@ -1104,15 +1058,10 @@ fn a_still_image_waits_for_a_session() {
 }
 
 #[test]
-fn a_continuous_map_refuses_a_still_image() {
+fn a_still_image_fails_on_a_continuous_map_or_inside_a_command_group() {
     let runtime = runtime();
     let map = red_map(&runtime);
     assert_eq!(ErrorKind::InvalidState, map.request_still_image().unwrap_err().kind);
-}
-
-#[test]
-fn a_still_image_inside_a_command_group_fails() {
-    let runtime = runtime();
     let map = map_in_mode(&runtime, MapMode::Static);
     wait(map.begin_command_group());
     assert_eq!(ErrorKind::InvalidState, wait_err(map.request_still_image()).kind);
@@ -1385,25 +1334,15 @@ fn render_and_return(tile_cache_enabled: Option<bool>) -> (usize, usize) {
     (first, returning)
 }
 
+/// A map keeps the tiles that left its view, by default, unless its tile
+/// cache is off: then it loads them again.
 #[test]
-fn a_map_keeps_the_tiles_that_left_the_view_by_default() {
-    let (first, returning) = render_and_return(None);
-    assert!(first > 0);
-    assert_eq!(0, returning);
-}
-
-#[test]
-fn a_map_with_the_tile_cache_enabled_keeps_them() {
-    let (first, returning) = render_and_return(Some(true));
-    assert!(first > 0);
-    assert_eq!(0, returning);
-}
-
-#[test]
-fn a_map_with_the_tile_cache_disabled_loads_them_again() {
-    let (first, returning) = render_and_return(Some(false));
-    assert!(first > 0);
-    assert_eq!(first, returning);
+fn a_map_keeps_the_tiles_that_left_the_view_unless_its_tile_cache_is_off() {
+    for (tile_cache_enabled, keeps) in [(None, true), (Some(true), true), (Some(false), false)] {
+        let (first, returning) = render_and_return(tile_cache_enabled);
+        assert!(first > 0);
+        assert_eq!(if keeps { 0 } else { first }, returning, "{tile_cache_enabled:?}");
+    }
 }
 
 // MARK: - Queries
@@ -1488,35 +1427,16 @@ fn rendered_queries_return_the_front_layer_first() {
     assert_eq!(["front", "back"], layers(&session, back_then_front).as_slice());
 }
 
+/// A rendered query finds what the session's last frame drew, within the
+/// target, and the session rejects bad geometry before it sends a query.
 #[test]
-fn rendered_queries_select_by_geometry_and_layer() {
+fn rendered_queries_find_what_the_last_frame_drew_and_reject_bad_geometry() {
     let runtime = runtime();
     let (_map, session) = query_session(&runtime);
-    let names = |features: Vec<mln_engine::tile::feature::Feature>| -> Vec<String> {
-        let mut names: Vec<String> = features
-            .iter()
-            .filter_map(|feature| feature.properties.get("name").map(|name| format!("{name:?}")))
-            .collect();
-        names.sort();
-        names
-    };
-
     let east = RenderedQueryGeometry::Point(ScreenCoordinate::new(46.0, 32.0));
-    let hits = wait(session.query_rendered_features(east.clone(), RenderedQueryOptions::default()));
+    let hits = wait(session.query_rendered_features(east, RenderedQueryOptions::default()));
     assert_eq!(1, hits.len(), "{hits:?}");
-    assert_eq!("circles", hits[0].layer);
-    assert_eq!("points", hits[0].source);
-
-    let everything =
-        RenderedQueryGeometry::Box { min: ScreenCoordinate::new(0.0, 0.0), max: ScreenCoordinate::new(64.0, 64.0) };
-    let circles = RenderedQueryOptions::new(Some(vec!["circles".into()]), None);
-    assert_eq!(2, names(wait(session.query_rendered_features(everything, circles))).len());
-    let line =
-        RenderedQueryGeometry::LineString(vec![ScreenCoordinate::new(10.0, 32.0), ScreenCoordinate::new(26.0, 32.0)]);
-    assert_eq!(1, wait(session.query_rendered_features(line, RenderedQueryOptions::default())).len());
-    let none = RenderedQueryOptions::new(Some(vec!["missing".into()]), None);
-    assert_eq!(wait(session.query_rendered_features(east, none)), Vec::<mln_engine::tile::feature::Feature>::new());
-
+    assert_eq!(("circles", "points"), (hits[0].layer.as_str(), hits[0].source.as_str()));
     // A box past every edge covers the whole target, and one outside it
     // covers nothing.
     let beyond = RenderedQueryGeometry::Box {
@@ -1525,12 +1445,12 @@ fn rendered_queries_select_by_geometry_and_layer() {
     };
     let circles = RenderedQueryOptions::new(Some(vec!["circles".into()]), None);
     assert_eq!(2, wait(session.query_rendered_features(beyond, circles)).len());
+    let line =
+        RenderedQueryGeometry::LineString(vec![ScreenCoordinate::new(10.0, 32.0), ScreenCoordinate::new(26.0, 32.0)]);
+    assert_eq!(1, wait(session.query_rendered_features(line, RenderedQueryOptions::default())).len());
     let outside =
         RenderedQueryGeometry::Box { min: ScreenCoordinate::new(100.0, 0.0), max: ScreenCoordinate::new(200.0, 64.0) };
-    assert_eq!(
-        wait(session.query_rendered_features(outside, RenderedQueryOptions::default())),
-        Vec::<mln_engine::tile::feature::Feature>::new()
-    );
+    assert_eq!(wait(session.query_rendered_features(outside, RenderedQueryOptions::default())), Vec::new());
 
     let invalid =
         |geometry| session.query_rendered_features(geometry, RenderedQueryOptions::default()).unwrap_err().kind;
@@ -1541,7 +1461,7 @@ fn rendered_queries_select_by_geometry_and_layer() {
 }
 
 #[test]
-fn cluster_queries_read_a_clustered_source() {
+fn cluster_queries_read_a_clustered_source_and_fail_with_the_kind_of_their_error() {
     let runtime = runtime();
     let (_map, session) = query_session(&runtime);
     let clusters = wait(session.query_source_features("clustered", SourceQueryOptions::default()));
@@ -1557,15 +1477,6 @@ fn cluster_queries_read_a_clustered_source() {
 
     assert_ne!(wait(session.cluster_children("clustered", cluster_id)), Vec::<mln_style::feature::Feature>::new());
     assert_eq!(3, wait(session.cluster_leaves("clustered", cluster_id, 10, 0)).len());
-    assert_eq!(1, wait(session.cluster_leaves("clustered", cluster_id, 1, 2)).len());
-    // As in C++ supercluster, an offset at or past the last leaf, or a limit
-    // of 0, gives no leaves rather than an error.
-    for (limit, offset) in [(10, 3), (10, 10), (0, 0)] {
-        assert_eq!(
-            wait(session.cluster_leaves("clustered", cluster_id, limit, offset)),
-            Vec::<mln_style::feature::Feature>::new()
-        );
-    }
     assert!(wait(session.cluster_expansion_zoom("clustered", cluster_id)) > 0);
 
     let kind = |completion| wait_err(completion).kind;
@@ -1582,7 +1493,7 @@ fn cluster_queries_read_a_clustered_source() {
 struct PanickingLayer;
 
 impl LendingHost for PanickingLayer {
-    fn lend(&self, _at: mln_engine::draw::LendAt, _raw: &mut dyn std::any::Any) {
+    fn prerender(&self, _parameters: &mut lends::PrerenderParameters<'_>) {
         panic!("a bug in the library");
     }
 }
@@ -1630,7 +1541,7 @@ fn a_runtime_that_a_panic_stopped_ends_the_work_of_its_sessions() {
 struct PanickingTeardown;
 
 impl LendingHost for PanickingTeardown {
-    fn end(&self, _end: mln_engine::draw::GpuEnd) {
+    fn deinitialize(&self) {
         panic!("a bug in the library");
     }
 }

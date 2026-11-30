@@ -767,6 +767,7 @@ typedef struct physical_row {
 
 static void physical_sizes_round_and_reject_overflow(void) {
   const physical_row rows[] = {
+    {"a half pixel rounds up", EXTENT(3, 5, 1.5), MLN_STATUS_OK, 5, 8},
     {"a fractional product rounds to the nearest pixel",
      EXTENT(410, 731, 2.625), MLN_STATUS_OK, 1076, 1919},
     {"under half a pixel has none", EXTENT(1, 3, 0.25), MLN_STATUS_OK, 0, 1},
@@ -776,6 +777,7 @@ static void physical_sizes_round_and_reject_overflow(void) {
      MLN_STATUS_INVALID_ARGUMENT, 0, 0},
     {"a scale that is not a number", EXTENT(1, 1, (double)NAN),
      MLN_STATUS_INVALID_ARGUMENT, 0, 0},
+    {"a zero width", EXTENT(0, 1, 1.0), MLN_STATUS_INVALID_ARGUMENT, 0, 0},
   };
   for (size_t index = 0; index < sizeof(rows) / sizeof(rows[0]); index += 1) {
     const physical_row* row = &rows[index];

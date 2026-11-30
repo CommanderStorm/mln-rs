@@ -1128,10 +1128,7 @@ pub(crate) unsafe extern "C" fn mln_camera_for_tile(
 
 #[cfg(test)]
 mod tests {
-    use approx::assert_abs_diff_eq;
-
     use super::*;
-    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK};
 
     fn options(fields: u32) -> mln_camera_options {
         mln_camera_options {
@@ -1260,46 +1257,5 @@ mod tests {
         options.fields = MLN_BOUND_OPTION_MIN_PITCH | MLN_BOUND_OPTION_MAX_PITCH;
         options.min_pitch = 30.0;
         assert!(bound_options(&options).unwrap_err().message().starts_with("min_pitch"));
-    }
-
-    fn call(tile: (u32, u32, u32), side: (u32, u32), out: &mut mln_camera_options) -> mln_status {
-        let tile = mln_canonical_tile_id { z: tile.0, x: tile.1, y: tile.2 };
-        // SAFETY: a local out-parameter and a null diagnostic.
-        unsafe {
-            mln_camera_for_tile(tile, mln_logical_size { width: side.0, height: side.1 }, out, core::ptr::null_mut())
-        }
-    }
-
-    #[test]
-    fn a_tile_camera_centers_the_tile_at_its_zoom() {
-        let mut camera = options(0);
-        assert_eq!(call((0, 0, 0), (512, 512), &mut camera), MLN_STATUS_OK);
-        assert_abs_diff_eq!(camera.center.latitude, 0.0, epsilon = 1e-9);
-        assert_abs_diff_eq!(camera.center.longitude, 0.0, epsilon = 1e-9);
-        assert_abs_diff_eq!(camera.zoom, TILE_EDGE_MARGIN_ZOOM, epsilon = 1e-12);
-        assert_eq!(camera.padding.top, 0.0);
-
-        assert_eq!(call((11, 1205, 1539), (256, 256), &mut camera), MLN_STATUS_OK);
-        assert_abs_diff_eq!(camera.zoom, 10.0 + TILE_EDGE_MARGIN_ZOOM, epsilon = 1e-12);
-        assert_abs_diff_eq!(camera.center.longitude, (1205.5 / 2048.0) * 360.0 - 180.0, epsilon = 1e-9);
-    }
-
-    #[test]
-    fn a_tile_camera_rejects_a_tile_the_map_cannot_fill() {
-        let mut camera = options(0);
-        for (tile, side) in [
-            ((2, 1, 3), (512, 256)),
-            ((2, 1, 3), (0, 0)),
-            ((2, 1, 3), (1024, 1024)),
-            ((2, 4, 3), (512, 512)),
-            ((0, 0, 0), (256, 256)),
-            ((26, 0, 0), (512, 512)),
-            ((u32::MAX, 0, 0), (512, 512)),
-        ] {
-            assert_eq!(call(tile, side, &mut camera), MLN_STATUS_INVALID_ARGUMENT, "{tile:?} {side:?}");
-        }
-        assert_eq!(camera.zoom, 3.0);
-        assert_eq!(call((25, 33_554_431, 33_554_431), (512, 512), &mut camera), MLN_STATUS_OK);
-        assert_eq!(call((9, 0, 0), (1, 1), &mut camera), MLN_STATUS_OK);
     }
 }

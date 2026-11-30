@@ -11,13 +11,13 @@ use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_engine::geo::EdgeInsets;
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AcquiredFrame, AttachOptions, ClipDepthRange, Device, DeviceOptions, ErrorKind, FrameDisposition, FrameProjection,
-    FrameResult, Map, MapOptions, RenderTarget, Runtime, SyncKind, SyncKinds,
+    AcquiredFrame, AttachOptions, ClipDepthRange, Device, FrameDisposition, FrameProjection, FrameResult, Map,
+    MapOptions, RenderTarget, Runtime, SyncKind, SyncKinds,
 };
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 
-use crate::support::{Session, serve_level_dem, wait};
+use crate::support::{Session, device_of, serve_level_dem, wait};
 
 const SIZE: Size = Size { width: 64, height: 48 };
 /// The size of the host\'s textures, which the backends take as gfx\'s.
@@ -28,6 +28,7 @@ const WALL: f64 = -74.0;
 const HEIGHT: f64 = 4.0;
 /// The height of [`serve_level_dem`]'s ground, in meters, which the
 /// extrusion stands on over terrain.
+#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 const LEVEL_GROUND: f64 = 1000.0;
 
 /// An opaque fill, the ground, under a fill extrusion that covers the map
@@ -173,18 +174,6 @@ fn check_depth(backend: &str, projection: &FrameProjection, terrain: Option<f64>
         }
     }
     assert!(roof > 10 && ground > 10, "{backend}: {roof} roof and {ground} ground pixels");
-}
-
-/// A device of `backend`, or `None` where this build or machine has none.
-fn device_of(backend: mln_runtime::BackendType) -> Option<Device> {
-    match Device::with_backend(backend, DeviceOptions::default()) {
-        Ok(device) => Some(device),
-        Err(error) if error.kind == ErrorKind::Unsupported => {
-            eprintln!("skipped: no {backend:?} device: {error}");
-            None
-        }
-        Err(error) => panic!("a {backend:?} device: {error}"),
-    }
 }
 
 #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]

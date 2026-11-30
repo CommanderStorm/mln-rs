@@ -9,6 +9,7 @@ mod image;
 mod requests;
 mod responses;
 mod retention;
+mod tile_options;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

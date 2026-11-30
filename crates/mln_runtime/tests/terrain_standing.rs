@@ -176,18 +176,28 @@ fn ridge(_: f64, lat: f64) -> f64 {
 /// The camera at the equator at zoom 12, pitched 75°, looking north.
 const RIDGE_CAMERA: [f64; 4] = [0.0, 0.0, 12.0, 75.0];
 
-/// A circle north of a ridge hides behind it, where without the ridge it
-/// shows; one south of it, in front, shows either way.
+/// A circle or an icon north of a ridge hides behind it, where without the
+/// ridge it shows; one south of it, in front, shows either way. A rendered
+/// query finds each where it draws, and not behind the ridge.
 #[test]
-fn a_circle_hides_behind_a_ridge() {
-    let behind = [[0.0, 0.016]];
-    let in_front = [[0.0, -0.002]];
-    let hidden = render(&style(true, "mercator", RIDGE_CAMERA, &behind, CIRCLES), ridge);
-    let shown = render(&style(true, "mercator", RIDGE_CAMERA, &behind, CIRCLES), |_, _| 0.0);
-    let front = render(&style(true, "mercator", RIDGE_CAMERA, &in_front, CIRCLES), ridge);
-    assert!(lime(&shown) > 16, "the circle north of flat ground: {} px", lime(&shown));
-    assert_eq!(0, lime(&hidden), "the circle behind the ridge");
-    assert!(lime(&front) > 16, "the circle in front of the ridge: {} px", lime(&front));
+fn circles_and_icons_hide_behind_a_ridge() {
+    for (layer, json) in [("circles", CIRCLES), ("icons", ICONS)] {
+        for (points, hides) in [([[0.0, 0.016]], true), ([[0.0, -0.002]], false)] {
+            let case = format!("the {layer} at {points:?}");
+            let style = style(true, "mercator", RIDGE_CAMERA, &points, json);
+            let (flat_image, flat) = still(&style, |_, _| 0.0);
+            let (count, Some((x, y))) = lime_center(&flat_image) else {
+                panic!("{case} show over flat ground");
+            };
+            assert!(count > 16, "{case} over flat ground: {count} px");
+            assert_eq!(1, found(&flat, layer, x, y), "{case} over flat ground, at {x}, {y}");
+
+            let (image, map) = still(&style, ridge);
+            let shown = lime(&image);
+            assert!(if hides { shown == 0 } else { shown > 16 }, "{case} with the ridge: {shown} px");
+            assert_eq!(usize::from(!hides), found(&map, layer, x, y), "{case} with the ridge, at {x}, {y}");
+        }
+    }
 }
 
 /// A circle a terrain tile north of a ridge hides behind it, as it does in
@@ -207,23 +217,6 @@ fn a_circle_hides_behind_a_ridge_in_a_nearer_tile() {
     assert_eq!(0, lime(&hidden), "the circle behind the ridge");
 }
 
-/// A rendered query finds a circle north of a ridge where it draws over
-/// flat ground, and not with the ridge in front, where it hides; one south
-/// of it, in front, it finds either way.
-#[test]
-fn a_rendered_query_finds_no_circle_behind_a_ridge() {
-    for (points, hides) in [([[0.0, 0.016]], true), ([[0.0, -0.002]], false)] {
-        let (image, flat) = still(&style(true, "mercator", RIDGE_CAMERA, &points, CIRCLES), |_, _| 0.0);
-        let (_, Some((x, y))) = lime_center(&image) else {
-            panic!("the circle at {points:?} shows over flat ground");
-        };
-        assert_eq!(1, found(&flat, "circles", x, y), "the circle at {points:?} over flat ground, at {x}, {y}");
-        let (_, map) = still(&style(true, "mercator", RIDGE_CAMERA, &points, CIRCLES), ridge);
-        let expected = usize::from(!hides);
-        assert_eq!(expected, found(&map, "circles", x, y), "the circle at {points:?} with the ridge, at {x}, {y}");
-    }
-}
-
 /// A rendered query finds a circle just behind the ridge's crest, which
 /// the ground in front hides at its center but not just above it, so that
 /// it draws at half its opacity.
@@ -240,8 +233,8 @@ fn a_rendered_query_finds_a_circle_half_hidden_behind_a_ridge() {
     assert_eq!(1, found(&map, "circles", x, y), "the circle at {x}, {y}");
 }
 
-/// A heatmap's kernel north of a ridge shows over it, as GL JS's does: a
-/// heatmap's density adds up on the screen, which the ground doesn't hide.
+/// A heatmap's kernel north of a ridge shows over it: a heatmap's density
+/// adds up on the screen, which the ground doesn't hide.
 #[test]
 fn a_heatmap_kernel_shows_behind_a_ridge() {
     let behind = [[0.0, 0.016]];
@@ -299,37 +292,6 @@ fn circles_keep_their_order_across_terrain_tiles() {
     assert!(red(&flat) > 400, "the red circle, whole, on top: {} px", red(&flat));
     let differing = differing(&standing, &flat);
     assert!(differing <= 64, "{differing} pixels differ from the map without terrain");
-}
-
-/// An icon north of a ridge hides behind it, where without the ridge it
-/// shows; one south of it, in front, shows either way.
-#[test]
-fn an_icon_hides_behind_a_ridge() {
-    let behind = [[0.0, 0.016]];
-    let in_front = [[0.0, -0.002]];
-    let hidden = render(&style(true, "mercator", RIDGE_CAMERA, &behind, ICONS), ridge);
-    let shown = render(&style(true, "mercator", RIDGE_CAMERA, &behind, ICONS), |_, _| 0.0);
-    let front = render(&style(true, "mercator", RIDGE_CAMERA, &in_front, ICONS), ridge);
-    assert!(lime(&shown) > 16, "the icon north of flat ground: {} px", lime(&shown));
-    assert_eq!(0, lime(&hidden), "the icon behind the ridge");
-    assert!(lime(&front) > 16, "the icon in front of the ridge: {} px", lime(&front));
-}
-
-/// A rendered query finds an icon north of a ridge where it draws over
-/// flat ground, and not with the ridge in front, where it hides; one south
-/// of it, in front, it finds either way.
-#[test]
-fn a_rendered_query_finds_no_icon_behind_a_ridge() {
-    for (points, hides) in [([[0.0, 0.016]], true), ([[0.0, -0.002]], false)] {
-        let (image, flat) = still(&style(true, "mercator", RIDGE_CAMERA, &points, ICONS), |_, _| 0.0);
-        let (_, Some((x, y))) = lime_center(&image) else {
-            panic!("the icon at {points:?} shows over flat ground");
-        };
-        assert_eq!(1, found(&flat, "icons", x, y), "the icon at {points:?} over flat ground, at {x}, {y}");
-        let (_, map) = still(&style(true, "mercator", RIDGE_CAMERA, &points, ICONS), ridge);
-        let expected = usize::from(!hides);
-        assert_eq!(expected, found(&map, "icons", x, y), "the icon at {points:?} with the ridge, at {x}, {y}");
-    }
 }
 
 /// The lime pixels of `image`, and their center, `None` for none.
@@ -441,8 +403,8 @@ fn lime_blobs(image: &PremultipliedImage) -> usize {
 }
 
 /// An icon on a block of high ground, moved by `icon-translate` off the
-/// block in the view, stands at the height of the ground under its anchor,
-/// as GL JS draws it: a rendered query finds it where it draws.
+/// block in the view, stands at the height of the ground under its anchor:
+/// a rendered query finds it where it draws.
 #[test]
 fn a_rendered_query_finds_a_translated_icon_where_it_draws() {
     let camera = [0.0, 0.0, 12.0, 60.0];
