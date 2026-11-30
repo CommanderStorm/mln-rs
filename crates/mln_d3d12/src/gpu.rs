@@ -28,7 +28,7 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_BOX, D3D12_CLEAR_FLAG_DEPTH, D3D12_CLEAR_FLAG_STENCIL, D3D12_CLEAR_VALUE, D3D12_CLEAR_VALUE_0,
     D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT, D3D12_CPU_DESCRIPTOR_HANDLE,
     D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, D3D12_DEPTH_STENCIL_VALUE, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-    D3D12_DESCRIPTOR_HEAP_TYPE_DSV, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, D3D12_FENCE_FLAG_NONE,
+    D3D12_DESCRIPTOR_HEAP_TYPE_DSV, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, D3D12_DISCARD_REGION, D3D12_FENCE_FLAG_NONE,
     D3D12_GRAPHICS_PIPELINE_STATE_DESC, D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED, D3D12_INDEX_BUFFER_VIEW,
     D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, D3D12_INPUT_ELEMENT_DESC,
     D3D12_INPUT_LAYOUT_DESC, D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_PRIMITIVE_TOPOLOGY_TYPE, D3D12_RANGE,
@@ -700,7 +700,9 @@ impl D3d12Gpu {
     /// Clears the new render target `texture` to zeros in the copy list, as
     /// new memory holds: D3D12 can't use a placed render target until a
     /// discard, clear or copy, and the renderer reads a depth it didn't
-    /// clear in `fill-extrusion-multiple/stencil-wrap`.
+    /// clear in `fill-extrusion-multiple/stencil-wrap`. A texture that only
+    /// the generation of its mips draws into has its mips cleared and its
+    /// level 0, which its writes fill, discarded.
     fn clear_new_target(&mut self, texture: TextureId, depth: bool) -> Result<(), GpuError> {
         let list = self.copy_list()?;
         let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
@@ -724,7 +726,15 @@ impl D3d12Gpu {
                     }
                     list.ClearDepthStencilView(dsv.handle, flags, 0.0, 0, None);
                 }
-                (None, None) => {}
+                (None, None) => {
+                    let level = D3D12_DISCARD_REGION {
+                        NumRects: 0,
+                        pRects: std::ptr::null(),
+                        FirstSubresource: 0,
+                        NumSubresources: 1,
+                    };
+                    list.DiscardResource(resource, Some(&raw const level));
+                }
             }
             if rest != target {
                 list.ResourceBarrier(&[transition(resource, target, rest)]);
@@ -1066,6 +1076,10 @@ impl Gpu for D3d12Gpu {
             flags |=
                 if depth { D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL } else { D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET };
         }
+        // `generate_mipmaps` draws each level from the one before.
+        if desc.mipmapped {
+            flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        }
         if depth && !desc.usage.sampled {
             flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
         }
@@ -1086,7 +1100,7 @@ impl Gpu for D3d12Gpu {
         let bytes = u64::from(width) * u64::from(height) * u64::from(desc.format.bytes_per_texel().unwrap_or(8));
         let memory = self.memory.texture(self.device.device(), &resource_desc, bytes, rest)?;
         let id = self.insert_texture(memory, format, info, rest, desc.mipmapped)?;
-        if desc.usage.render_target
+        if (desc.usage.render_target || desc.mipmapped)
             && let Err(error) = self.clear_new_target(id, depth)
         {
             destroy_unused(self, [ResourceId::Texture(id)]);

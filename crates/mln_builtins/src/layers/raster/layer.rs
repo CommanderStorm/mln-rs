@@ -1,7 +1,11 @@
 // A tile's draw, with the quads of the tile's mask, stays until the tile's
 // mask, or an image source's mesh, changes, and is then built again. The
 // tile's value keeps the texture of its image, in the context's store, which
-// the tile's next value takes while the image is the same.
+// the tile's next value takes while the image is the same. A raster tile's
+// texture has mips whatever the layer's resampling, which only a linear
+// sampler reads, so that a change of resampling keeps it. An image source's
+// has none: its render tests expect the sharpness of its full-size texels,
+// which mips blur.
 
 use std::rc::Rc;
 
@@ -33,6 +37,10 @@ use crate::layers::raster::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
 const IMAGE0_SLOT: usize = programs::RASTER.texture_slot("image0");
 const IMAGE1_SLOT: usize = programs::RASTER.texture_slot("image1");
 
+/// The most samples that the layer's linear sampler takes along a pixel's
+/// footprint, as many as most devices allow.
+const MAX_ANISOTROPY: u8 = 16;
+
 /// The tile extent's geometry, which a tile draws that its mask keeps
 /// whole.
 struct StaticGeometry {
@@ -53,19 +61,21 @@ pub(crate) struct RenderRasterLayer {
 }
 
 /// What the layer keeps of a tile: the draw of its image, and the image's
-/// texture, with the image's id.
+/// texture, with the image's id and whether the texture has mips.
 pub(crate) struct ImageDraw {
     mesh: Mesh,
     image: ImageId,
     texture: Texture,
+    mipmapped: bool,
 }
 
 impl RenderRasterLayer {
-    /// The texture of `data`'s image, with `sampler`: `previous`'s, if that
-    /// is of the same image, or a new one.
+    /// The texture of `data`'s image, with mips if `mipmapped`, and with
+    /// `sampler`: `previous`'s, if that is of the same image, or a new one.
     fn texture(
         previous: Option<ImageDraw>,
         sampler: SamplerState,
+        mipmapped: bool,
         res: &mut Resources<'_>,
         data: RasterTile<'_>,
     ) -> Texture {
@@ -74,7 +84,10 @@ impl RenderRasterLayer {
                 res.set_sampler(&previous.texture, sampler);
                 previous.texture
             }
-            _ => res.image_texture(Rc::new(data.image().clone()), sampler),
+            _ => {
+                let image = Rc::new(data.image().clone());
+                if mipmapped { res.mipmapped_image_texture(image, sampler) } else { res.image_texture(image, sampler) }
+            }
         }
     }
 
@@ -86,8 +99,12 @@ impl RenderRasterLayer {
     }
 
     /// The sampler of the layer's tile textures for the evaluated
-    /// properties of `values`.
-    fn sampler_state(values: &LayerValues<Raster>) -> SamplerState {
+    /// properties of `values`, of textures with mips if `mipmapped`. A
+    /// linear one reads their mips, anisotropically, so that a tile seen at a
+    /// pitch, or smaller than its texture, doesn't alias. A nearest one reads
+    /// their first level only, as a sampler's one filter is its minifying
+    /// one too.
+    fn sampler_state(values: &LayerValues<Raster>, mipmapped: bool) -> SamplerState {
         let evaluated = &values.evaluated.paint;
         // Either property asking for Nearest draws Nearest.
         let nearest = *evaluated.raster_resampling.uniform() == RasterResamplingType::Nearest
@@ -96,7 +113,8 @@ impl RenderRasterLayer {
             filter: if nearest { TextureFilterType::Nearest } else { TextureFilterType::Linear },
             wrap_u: TextureWrapType::Clamp,
             wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
+            max_anisotropy: MAX_ANISOTROPY,
+            mipmapped: mipmapped && !nearest,
         }
     }
 }
@@ -227,7 +245,8 @@ impl Layer for RenderRasterLayer {
         data: TileData<'_, RenderRasterLayer>,
         previous: Option<ImageDraw>,
     ) -> Option<ImageDraw> {
-        let sampler = Self::sampler_state(cx.values);
+        let mipmapped = matches!(data, RasterTile::Tile(_));
+        let sampler = Self::sampler_state(cx.values, mipmapped);
         let res = &mut cx.res;
         let raster_shader = res.shader_key(&programs::RASTER, Uniforms::default(), cx.base.projection_variant);
         let static_geometry = self.static_geometry.get_or_insert_with(|| StaticGeometry::new(res));
@@ -274,10 +293,10 @@ impl Layer for RenderRasterLayer {
                 }
             }
         };
-        let texture = Self::texture(previous, sampler, res, data);
+        let texture = Self::texture(previous, sampler, mipmapped, res, data);
         let color_mode = ColorMode::alpha_blended();
         let mesh = new_mesh(res, &raster_shader, color_mode, draw_geometry, &texture);
-        Some(ImageDraw { mesh, image: data.id(), texture })
+        Some(ImageDraw { mesh, image: data.id(), texture, mipmapped })
     }
 
     /// Pushes the frame's draws of the layer, one of each of its tiles,
@@ -291,13 +310,12 @@ impl Layer for RenderRasterLayer {
         if cx.base.projection_variant == ProjectionVariant::Mercator {
             self.globe_meshes.clear();
         }
-        let sampler = Self::sampler_state(cx.values);
         for tile in render_tiles {
             let kept = cx.tiles.get_mut(&tile.id()).map(|kept| &*kept);
             // Kept draws keep their textures, so a changed filter is applied
             // to the textures themselves.
             if let Some(kept) = kept {
-                cx.res.set_sampler(&kept.texture, sampler);
+                cx.res.set_sampler(&kept.texture, Self::sampler_state(cx.values, kept.mipmapped));
             }
             raster_draw(kept.map(|kept| &kept.mesh), tile.draw_id(), cx.frame, out.main());
         }

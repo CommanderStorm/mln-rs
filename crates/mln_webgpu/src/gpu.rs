@@ -674,12 +674,16 @@ impl Gpu for WebGpu {
         }
         let format = texture_format(desc.format);
         // A compute pass writes the mips of a texture that shaders can write,
-        // on a device that runs it (`generate_mipmaps`).
-        if desc.mipmapped
-            && format == wgpu::TextureFormat::Rgba8Unorm
-            && crate::mipmaps::computes(&self.device.device().limits())
-        {
-            usage |= wgpu::TextureUsages::STORAGE_BINDING;
+        // on a device that runs it, and a render pass for each level those of
+        // another (`generate_mipmaps`).
+        if desc.mipmapped {
+            usage |= if format == wgpu::TextureFormat::Rgba8Unorm
+                && crate::mipmaps::computes(&self.device.device().limits())
+            {
+                wgpu::TextureUsages::STORAGE_BINDING
+            } else {
+                wgpu::TextureUsages::RENDER_ATTACHMENT
+            };
         }
         let required = format.required_features();
         if !self.device.device().features().contains(required) {

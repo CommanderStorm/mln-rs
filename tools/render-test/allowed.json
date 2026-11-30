@@ -19,6 +19,10 @@
     "allowed": 0.001,
     "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
   },
+  "runtime/debug/padding/ease-to-right-distort": {
+    "allowed": 0.0004,
+    "reason": "The antialiased edges of the pitched lines, which D3D12 in CI draws a fraction of a pixel from the expected image's."
+  },
   "runtime/projection/globe/zoom-transition": {
     "allowed": 0.00075,
     "reason": "The globe's edge during the transition to Mercator, which mln-rs's copy of the test allowed before the style spec's suite."
@@ -30,6 +34,14 @@
   "runtime/terrain/fog-sky-blend-globe": {
     "allowed": 0.0012,
     "reason": "The ridges, raised twice their height, and the edges of the number tiles land a fraction of a pixel from GL JS's."
+  },
+  "runtime/tile-lod/distance-based-pitch-threshold": {
+    "allowed": 0.0035,
+    "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that CPU rasterizers pick furthest from the expected image."
+  },
+  "runtime/tile-lod/pitch-threshold": {
+    "allowed": 0.0035,
+    "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that CPU rasterizers pick furthest from the expected image."
   },
   "static/line-gradient-dasharray/color-interpolation-hcl-lab": {
     "allowed": 0.00046,
@@ -102,6 +114,18 @@
   "static/projection/identity/tiles": {
     "allowed": 0.0006,
     "reason": "GL JS's copy of this test allows 0.0006, which the style spec's copy dropped: the tiles' fill edges land differently on CPU rasterizers (lavapipe, llvmpipe)."
+  },
+  "static/projection/national-grid/crosshairs": {
+    "allowed": 0.0005,
+    "reason": "The one-pixel crosshairs in its raster tiles, which CPU rasterizers sample a little into the tiles' mips."
+  },
+  "static/raster-contrast/function": {
+    "allowed": 0.0012,
+    "reason": "Single texels of the imagery, which CPU rasterizers sample a little into the tiles' mips."
+  },
+  "static/raster-npot-mipmap/pitch-60": {
+    "allowed": 0.03,
+    "reason": "The checkerboard's texels where its mips take over towards the horizon, sampled with mips and anisotropy, whose level of detail isn't specified and which CPU rasterizers pick furthest from the expected image."
   },
   "static/regressions/maplibre-gl-js#7704-dasharray": {
     "allowed": 0.001,

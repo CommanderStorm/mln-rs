@@ -683,6 +683,51 @@ pub fn mipmapped_targets_of(gpu: &mut impl Gpu, format: TextureFormat) -> Result
     Ok(())
 }
 
+/// Checks that the mips of a texture that writes fill, which no pass draws
+/// into, are made of what the writes left in level 0, as
+/// [`mipmapped_targets`] checks a render target's: a 4×4 texture written
+/// as [`columns`] draws one, sampled at a quarter of its size by
+/// `minified`, reads as the average of its texels through a trilinear,
+/// anisotropic sampler, and as the texels at its center through one without
+/// mips. A second write and generation replace the mips with those of the
+/// second write's texels. Returns the error of a call that should succeed.
+///
+/// # Panics
+///
+/// Where a check doesn't hold.
+pub fn mipmapped_writes(gpu: &mut impl Gpu) -> Result<(), GpuError> {
+    let size = Size::new(4, 4);
+    let texture = gpu.create_texture(&TextureDesc {
+        label: "written columns",
+        size,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsage { sampled: true, ..TextureUsage::default() },
+        mipmapped: true,
+    })?;
+    let (red, green, blue) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
+    let columns: Vec<u8> = (0..16).flat_map(|index| if index % 4 == 0 { red } else { blue }).collect();
+    gpu.write_texture(texture, TextureRegion::whole(size), &columns)?;
+    gpu.generate_mipmaps(texture)?;
+
+    let trilinear = SamplerState {
+        filter: TextureFilterType::Linear,
+        max_anisotropy: 16,
+        mipmapped: true,
+        ..SamplerState::default()
+    };
+    let bilinear = SamplerState { filter: TextureFilterType::Linear, ..SamplerState::default() };
+    // A quarter red and three quarters blue, each rounded at two levels.
+    let near = |pixel: [u8; 4], expected: [u8; 4]| pixel.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 3);
+    let average = minified(gpu, texture, trilinear)?;
+    assert!(near(average, [64, 0, 191, 255]), "the mips' average, {average:?}");
+    assert_eq!(minified(gpu, texture, bilinear)?, blue, "level 0 through a sampler without mips");
+
+    gpu.write_texture(texture, TextureRegion::whole(size), &green.repeat(16))?;
+    gpu.generate_mipmaps(texture)?;
+    assert_eq!(minified(gpu, texture, trilinear)?, green, "the mips of the second write");
+    Ok(())
+}
+
 /// A 4×4 texture of `format`, with mips if `mipmapped`, that a pass clears
 /// to blue and draws red into the left column of. (A backend may store what
 /// a pass draws bottom row first, so the rows are alike.)

@@ -1,7 +1,8 @@
 use mln_builtins::conformance::{
     clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, mipmapped_targets_of, pulled_walls, readbacks, resources_in_use,
-    terrain_heights, topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
+    instanced_walls, invalid_calls, mipmapped_targets, mipmapped_targets_of, mipmapped_writes, pulled_walls, readbacks,
+    resources_in_use, terrain_heights, topologies, transparent_replace, vertex_layouts, wall_quads,
+    written_vertex_texels,
 };
 use mln_gfx::Size;
 use mln_gfx::gpu::{Gpu, TextureDesc, TextureFormat, TextureRegion, TextureUsage};
@@ -88,6 +89,14 @@ fn mipmapped_targets_through_gpu() {
     mipmapped_targets(&mut WebGpu::new(&device)).expect("the frames");
 }
 
+#[test]
+fn mipmapped_writes_through_gpu() {
+    let Some(device) = super::device() else {
+        return;
+    };
+    mipmapped_writes(&mut WebGpu::new(&device)).expect("the frames");
+}
+
 /// The mips of a format that shaders can't write, which a compute pass
 /// can't make: a pass draws each level.
 #[test]
@@ -116,6 +125,7 @@ fn mipmapped_targets_without_storage_textures_through_gpu() {
     .expect("device");
     let device = Device::from_wgpu(host.instance().cloned(), device, queue, None);
     mipmapped_targets(&mut WebGpu::new(&device)).expect("the frames");
+    mipmapped_writes(&mut WebGpu::new(&device)).expect("the written texture's frames");
 }
 
 #[test]

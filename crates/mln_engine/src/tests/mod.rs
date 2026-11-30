@@ -42,6 +42,8 @@ mod drop_on_workers_test;
 mod malformed_tile_test;
 // The context destroys what it released after what was made of it.
 mod release_test;
+// Port-only: textures with mips make them from what they upload.
+mod texture_mips_test;
 // Port-only: a tile drives its layout jobs.
 mod tile_jobs_test;
 // Port-only: a tile's layout in two stages, and the worker over them.

@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use mln_builtins::conformance::{
     clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, pulled_walls, readbacks, resources_in_use, terrain_heights,
-    topologies, transparent_replace, vertex_layouts, written_vertex_texels,
+    instanced_walls, invalid_calls, mipmapped_targets, mipmapped_writes, pulled_walls, readbacks, resources_in_use,
+    terrain_heights, topologies, transparent_replace, vertex_layouts, written_vertex_texels,
 };
 use mln_builtins::layers::fill_extrusion::programs::FILL_EXTRUSION_INSTANCED;
 use mln_gfx::Rgba;
@@ -85,6 +85,12 @@ fn terrain_heights_through_gpu() {
 fn mipmapped_targets_through_gpu() {
     let device = Device::new(None).expect("Metal device");
     mipmapped_targets(&mut MetalGpu::new(&device)).expect("the frames");
+}
+
+#[test]
+fn mipmapped_writes_through_gpu() {
+    let device = Device::new(None).expect("Metal device");
+    mipmapped_writes(&mut MetalGpu::new(&device)).expect("the frames");
 }
 
 #[test]

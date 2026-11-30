@@ -1,7 +1,7 @@
 use mln_builtins::conformance::{
     clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, pulled_walls, readbacks, resources_in_use, terrain_heights,
-    topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
+    instanced_walls, invalid_calls, mipmapped_targets, mipmapped_writes, pulled_walls, readbacks, resources_in_use,
+    terrain_heights, topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
 };
 use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gpu::{Gpu as _, GpuError};
@@ -96,6 +96,11 @@ fn terrain_heights_through_gpu() {
 #[test]
 fn mipmapped_targets_through_gpu() {
     mipmapped_targets(&mut gpu()).expect("the frames");
+}
+
+#[test]
+fn mipmapped_writes_through_gpu() {
+    mipmapped_writes(&mut gpu()).expect("the frames");
 }
 
 #[test]

@@ -4,8 +4,8 @@ use std::rc::Rc;
 use ash::vk;
 use mln_builtins::conformance::{
     clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, pulled_walls, readbacks, resources_in_use, terrain_heights,
-    topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
+    instanced_walls, invalid_calls, mipmapped_targets, mipmapped_writes, pulled_walls, readbacks, resources_in_use,
+    terrain_heights, topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
 };
 use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gpu::{
@@ -148,6 +148,14 @@ fn mipmapped_targets_through_gpu() {
         return;
     };
     mipmapped_targets(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
+}
+
+#[test]
+fn mipmapped_writes_through_gpu() {
+    let Some(device) = super::device() else {
+        return;
+    };
+    mipmapped_writes(&mut VulkanGpu::new(&device).expect("VulkanGpu")).expect("the frames");
 }
 
 // What `destroy_later` destroys waits for the next flush, or goes with the

@@ -15,7 +15,8 @@
 //! [`written_vertex_texels`] and [`drawn_vertex_texels`] draw each quarter of
 //! the target in the color of a texel that the vertex stage reads, of a
 //! texture written or drawn into just before. [`mipmapped_targets`] samples
-//! the mips of a texture drawn into, minified. The other cases draw one color
+//! the mips of a texture drawn into, minified, and [`mipmapped_writes`]
+//! those of a texture written. The other cases draw one color
 //! over the whole target, as [`transparent_replace`] does to check that
 //! `Replace` doesn't blend. On wasm, `host_writes` checks writes from JS
 //! arrays, and `memory_growth` writes and a read while the instance's
