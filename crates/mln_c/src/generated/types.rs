@@ -3625,10 +3625,18 @@ pub struct mln_gesture_axis_options {
 }
 pub const MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM: mln_gesture_option_field = 1;
 pub const MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM: mln_gesture_option_field = 2;
+pub const MLN_GESTURE_OPTION_TAP_DRAG_ZOOM: mln_gesture_option_field = 4;
+pub const MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR: mln_gesture_option_field = 8;
 /// The fields that mln_gesture_options sets.
 pub type mln_gesture_option_field = u32;
 /// A set of mln_gesture_option_field bits.
 pub type mln_gesture_option_fields = u32;
+/// The camera's center, which the viewport's padding offsets.
+pub const MLN_GESTURE_TAP_DRAG_ANCHOR_CENTER: mln_gesture_tap_drag_anchor = 0;
+/// Where the second tap pressed.
+pub const MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS: mln_gesture_tap_drag_anchor = 1;
+/// The point that a touch's double-tap drag zooms around.
+pub type mln_gesture_tap_drag_anchor = u32;
 /** How a gesture recognizer moves each part of the camera.
 
  Settings whose bits aren't set keep their values. A new
@@ -3645,7 +3653,9 @@ pub type mln_gesture_option_fields = u32;
  - Pitch stops at 1 degree per second and needs a release of at least 5. Its
    snap, when on, settles flat within 7 degrees.
 
- Snaps take 300 ms. A double tap zooms in a level and a two-finger tap out.*/
+ Snaps take 300 ms. A double tap zooms in a level and a two-finger tap out.
+ A touch's double-tap drag zooms in a level every 128 logical pixels down,
+ around the camera's center.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_options {
@@ -3662,6 +3672,10 @@ pub struct mln_gesture_options {
     pub zoom: mln_gesture_axis_options,
     pub bearing: mln_gesture_axis_options,
     pub pitch: mln_gesture_axis_options,
+    /** Zoom levels per logical pixel that a touch's double-tap drag zooms in as
+ it moves down; negative zooms in as it moves up. Finite.*/
+    pub tap_drag_zoom: f64,
+    pub tap_drag_anchor: mln_gesture_tap_drag_anchor,
 }
 pub const MLN_POINTER_KIND_MOUSE: mln_pointer_kind = 0;
 /// Two touches pinch, twist, and tilt, and a held second tap zooms.

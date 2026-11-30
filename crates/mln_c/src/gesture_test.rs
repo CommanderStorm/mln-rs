@@ -201,6 +201,9 @@ fn options_change_only_what_their_bits_set() {
     next.bearing.notches = notches.as_ptr();
     next.bearing.notch_count = notches.len();
     next.bearing.glides = false;
+    next.fields = MLN_GESTURE_OPTION_TAP_DRAG_ZOOM | MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR;
+    next.tap_drag_zoom = -0.01;
+    next.tap_drag_anchor = MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS;
     // SAFETY: local arguments.
     assert_eq!(
         unsafe { mln_gesture_recognizer_set_options(recognizer, &raw const next, NO_DIAGNOSTIC) },
@@ -213,6 +216,8 @@ fn options_change_only_what_their_bits_set() {
     assert_eq!(held.bearing.momentum, None);
     assert_eq!(held.bearing.snap, Some(MomentumSnap::BEARING));
     assert_eq!(held.pitch, GestureOptions::default().pitch);
+    assert_eq!((held.tap_drag_zoom, held.tap_drag_anchor), (-0.01, TapDragAnchor::Press));
+    assert_eq!(held.double_tap_zoom, GestureOptions::default().double_tap_zoom);
 
     // Settings of the other model, and settings out of range, fail and
     // change nothing.
@@ -227,6 +232,17 @@ fn options_change_only_what_their_bits_set() {
         MLN_STATUS_INVALID_ARGUMENT
     );
     assert_eq!(message(&out), "the momentum of pan sets a setting of friction on a curve");
+    let mut bad = options();
+    bad.fields = MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR;
+    bad.tap_drag_anchor = 2;
+    assert_eq!(create_recognizer(map, Some(&bad)).unwrap_err(), "tap_drag_anchor 2 is out of range");
+    let mut bad = options();
+    bad.fields = MLN_GESTURE_OPTION_TAP_DRAG_ZOOM;
+    bad.tap_drag_zoom = f64::INFINITY;
+    assert_eq!(
+        create_recognizer(map, Some(&bad)).unwrap_err(),
+        "the zooms of taps and double-tap drags must be finite"
+    );
     let mut bad = options();
     let zero = [mln_gesture_notch { spacing: 0.0, offset: 0.0, kind: 0 }];
     bad.zoom.fields = MLN_GESTURE_AXIS_OPTION_NOTCHES;

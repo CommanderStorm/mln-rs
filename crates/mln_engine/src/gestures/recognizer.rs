@@ -15,7 +15,7 @@ use crate::geo::ScreenCoordinate;
 use crate::gestures::camera::{GestureCamera, PendingEnd};
 use crate::gestures::input::{Fling, GestureEvent, Input, Modes, PointerKind};
 use crate::gestures::notches::NotchWatch;
-use crate::gestures::options::{AxisOptions, GestureOptions, InvalidGestureOptions};
+use crate::gestures::options::{AxisOptions, GestureOptions, InvalidGestureOptions, TapDragAnchor};
 use crate::gestures::velocity::VelocityTracker;
 
 /// The ease of a box zoom (GL JS).
@@ -865,10 +865,17 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 *moved = *moved || position.distance(origin) > self.options.click_tolerance;
                 if *moved && self.options.zoom.enabled {
                     let zoom = dy * self.options.tap_drag_zoom;
-                    let delta =
-                        CameraDelta { scale: Some(zoom.exp2()), anchor: Some(origin.into()), ..CameraDelta::default() };
+                    let around = match self.options.tap_drag_anchor {
+                        TapDragAnchor::Center => None,
+                        TapDragAnchor::Press => Some(origin),
+                    };
+                    let delta = CameraDelta {
+                        scale: Some(zoom.exp2()),
+                        anchor: around.map(Into::into),
+                        ..CameraDelta::default()
+                    };
                     self.update(&delta);
-                    self.tracking.record(now, Step { zoom, around: Some(origin), ..Step::default() });
+                    self.tracking.record(now, Step { zoom, around, ..Step::default() });
                 }
             }
             Mode::Pinch(_) if self.pointers.len() < 2 => {

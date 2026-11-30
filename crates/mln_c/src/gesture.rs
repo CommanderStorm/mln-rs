@@ -11,6 +11,7 @@ use ::mln_engine::camera::{MomentumDecay, MomentumDecayModel, MomentumEasing, Mo
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{
     AxisOptions, Fling, GestureEvent, GestureOptions, GestureRecognizer, Input, Modes, NextTick, Notch, PointerKind,
+    TapDragAnchor,
 };
 use parking_lot::Mutex;
 
@@ -26,17 +27,18 @@ use crate::generated::types::{
     MLN_GESTURE_INPUT_POINTER_CANCEL, MLN_GESTURE_INPUT_POINTER_DOWN, MLN_GESTURE_INPUT_POINTER_MOVE,
     MLN_GESTURE_INPUT_POINTER_UP, MLN_GESTURE_MODE_BOX_ZOOM, MLN_GESTURE_MODE_ROTATE, MLN_GESTURE_MODE_ZOOM_OUT,
     MLN_GESTURE_NEXT_TICK_AT, MLN_GESTURE_NEXT_TICK_FRAME, MLN_GESTURE_NEXT_TICK_NONE,
-    MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM, MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM, MLN_GESTURE_PAN_OPTION_ENABLED,
-    MLN_GESTURE_PAN_OPTION_GLIDES, MLN_GESTURE_PAN_OPTION_MOMENTUM, MLN_GESTURE_RESULT_EVENT_CAPACITY,
-    MLN_MOMENTUM_DECAY_DURATION_EXPONENT, MLN_MOMENTUM_DECAY_DURATION_MS, MLN_MOMENTUM_DECAY_EASING,
-    MLN_MOMENTUM_DECAY_HALF_LIFE_MS, MLN_MOMENTUM_DECAY_MAX_DISTANCE, MLN_MOMENTUM_DECAY_MAX_SPEED,
-    MLN_MOMENTUM_DECAY_MIN_SPEED, MLN_MOMENTUM_DECAY_MODEL, MLN_MOMENTUM_DECAY_MODEL_CURVE,
-    MLN_MOMENTUM_DECAY_MODEL_FRICTION, MLN_MOMENTUM_DECAY_REFERENCE_SPEED, MLN_MOMENTUM_DECAY_STOP_SPEED,
-    MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING, MLN_MOMENTUM_SNAP_TOLERANCE,
-    MLN_POINTER_KIND_MOUSE, MLN_POINTER_KIND_PEN, MLN_POINTER_KIND_TOUCH, mln_diagnostic, mln_gesture_axis_options,
-    mln_gesture_event, mln_gesture_event_data, mln_gesture_input, mln_gesture_notch, mln_gesture_notch_event,
-    mln_gesture_options, mln_gesture_pan_options, mln_gesture_recognizer, mln_gesture_result, mln_gesture_tap, mln_map,
-    mln_momentum_decay, mln_momentum_snap, mln_screen_box, mln_status,
+    MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM, MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR, MLN_GESTURE_OPTION_TAP_DRAG_ZOOM,
+    MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM, MLN_GESTURE_PAN_OPTION_ENABLED, MLN_GESTURE_PAN_OPTION_GLIDES,
+    MLN_GESTURE_PAN_OPTION_MOMENTUM, MLN_GESTURE_RESULT_EVENT_CAPACITY, MLN_GESTURE_TAP_DRAG_ANCHOR_CENTER,
+    MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS, MLN_MOMENTUM_DECAY_DURATION_EXPONENT, MLN_MOMENTUM_DECAY_DURATION_MS,
+    MLN_MOMENTUM_DECAY_EASING, MLN_MOMENTUM_DECAY_HALF_LIFE_MS, MLN_MOMENTUM_DECAY_MAX_DISTANCE,
+    MLN_MOMENTUM_DECAY_MAX_SPEED, MLN_MOMENTUM_DECAY_MIN_SPEED, MLN_MOMENTUM_DECAY_MODEL,
+    MLN_MOMENTUM_DECAY_MODEL_CURVE, MLN_MOMENTUM_DECAY_MODEL_FRICTION, MLN_MOMENTUM_DECAY_REFERENCE_SPEED,
+    MLN_MOMENTUM_DECAY_STOP_SPEED, MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING,
+    MLN_MOMENTUM_SNAP_TOLERANCE, MLN_POINTER_KIND_MOUSE, MLN_POINTER_KIND_PEN, MLN_POINTER_KIND_TOUCH, mln_diagnostic,
+    mln_gesture_axis_options, mln_gesture_event, mln_gesture_event_data, mln_gesture_input, mln_gesture_notch,
+    mln_gesture_notch_event, mln_gesture_options, mln_gesture_pan_options, mln_gesture_recognizer, mln_gesture_result,
+    mln_gesture_tap, mln_map, mln_momentum_decay, mln_momentum_snap, mln_screen_box, mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{geo, map};
@@ -59,7 +61,10 @@ fn options(options: &mln_gesture_options, current: &GestureOptions) -> Result<Ge
     let mut next = current.clone();
     let fields = Fields::new(
         options.fields,
-        MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM | MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM,
+        MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM
+            | MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM
+            | MLN_GESTURE_OPTION_TAP_DRAG_ZOOM
+            | MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR,
         "mln_gesture_options.fields",
     )?;
     if let Some(levels) = fields.get(MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM, options.double_tap_zoom) {
@@ -67,6 +72,16 @@ fn options(options: &mln_gesture_options, current: &GestureOptions) -> Result<Ge
     }
     if let Some(levels) = fields.get(MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM, options.two_finger_tap_zoom) {
         next.two_finger_tap_zoom = levels;
+    }
+    if let Some(levels) = fields.get(MLN_GESTURE_OPTION_TAP_DRAG_ZOOM, options.tap_drag_zoom) {
+        next.tap_drag_zoom = levels;
+    }
+    if let Some(anchor) = fields.get(MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR, options.tap_drag_anchor) {
+        let range = MLN_GESTURE_TAP_DRAG_ANCHOR_CENTER..=MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS;
+        next.tap_drag_anchor = match abi::enum_value(anchor, range, "tap_drag_anchor")? {
+            MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS => TapDragAnchor::Press,
+            _ => TapDragAnchor::Center,
+        };
     }
     pan(&options.pan, &mut next)?;
     let parts = [

@@ -146,6 +146,17 @@ static void options_out_of_range_are_rejected(void) {
   options.pan.momentum.fields = MLN_MOMENTUM_DECAY_MODEL;
   MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
 
+  options = (mln_gesture_options){.size = sizeof(mln_gesture_options)};
+  options.fields =
+    MLN_GESTURE_OPTION_TAP_DRAG_ZOOM | MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR;
+  options.tap_drag_zoom = -1.0 / 128.0;
+  options.tap_drag_anchor = (mln_gesture_tap_drag_anchor)2;
+  MLN_TEST_INVALID(
+    mln_gesture_recognizer_set_options(recognizer, &options, NULL)
+  );
+  options.tap_drag_anchor = MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS;
+  MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
+
   mln_gesture_recognizer_release(recognizer);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);

@@ -60,6 +60,16 @@ pub enum Axis {
     Pitch,
 }
 
+/// The point a double-tap drag zooms around.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TapDragAnchor {
+    /// The camera's center, which the viewport's padding offsets.
+    #[default]
+    Center,
+    /// Where the second tap pressed.
+    Press,
+}
+
 /// Why [`GestureOptions`] are out of range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidGestureOptions {
@@ -69,7 +79,7 @@ pub enum InvalidGestureOptions {
     Snap(&'static str, InvalidMomentum),
     #[error("a notch of {0} needs a positive spacing and a finite offset")]
     Notch(&'static str),
-    #[error("a tap's zoom must be finite")]
+    #[error("the zooms of taps and double-tap drags must be finite")]
     TapZoom,
 }
 
@@ -78,8 +88,9 @@ pub enum InvalidGestureOptions {
 /// rest); the bearing settles on north within 7° and notches there; zoom and
 /// pitch stay where gestures leave them, without notches
 /// ([`MomentumSnap::ZOOM`] and [`MomentumSnap::PITCH`] settle them on a whole
-/// level and flat); and a double tap zooms in a level and a two-finger tap
-/// out.
+/// level and flat); a double tap zooms in a level and a two-finger tap out;
+/// and a double-tap drag zooms in a level every 128 pixels down, around the
+/// camera's center.
 ///
 /// Distances are in logical pixels, and times in milliseconds (`_ms`).
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +105,10 @@ pub struct GestureOptions {
     /// Zoom levels that a two-finger tap zooms, eased; negative zooms out.
     /// 0 leaves two-finger taps to the host.
     pub two_finger_tap_zoom: f64,
+    /// Zoom levels per logical pixel that a double-tap drag zooms in as it
+    /// moves down; negative zooms in as it moves up.
+    pub tap_drag_zoom: f64,
+    pub tap_drag_anchor: TapDragAnchor,
 
     /// How far a press may move and still be a tap; drags start past it.
     pub(crate) click_tolerance: f64,
@@ -110,8 +125,6 @@ pub struct GestureOptions {
     /// Degrees of pitch per pixel of an upward rotate drag or two-finger
     /// drag.
     pub(crate) drag_pitch: f64,
-    /// Zoom levels per pixel of a double-tap drag downward.
-    pub(crate) tap_drag_zoom: f64,
     /// Zoom levels a pinch spreads or closes before it zooms.
     pub(crate) pinch_zoom_threshold: f64,
     /// Pixels along the fingers' circle a twist travels before it rotates.
@@ -152,9 +165,10 @@ impl GestureOptions {
         }
     }
 
-    /// Checks every part's momentum, snap and notches, and the taps' zooms.
+    /// Checks every part's momentum, snap and notches, and the zooms of taps
+    /// and double-tap drags.
     pub fn validate(&self) -> Result<(), InvalidGestureOptions> {
-        if !self.double_tap_zoom.is_finite() || !self.two_finger_tap_zoom.is_finite() {
+        if ![self.double_tap_zoom, self.two_finger_tap_zoom, self.tap_drag_zoom].iter().all(|zoom| zoom.is_finite()) {
             return Err(InvalidGestureOptions::TapZoom);
         }
         let momentum = |name, momentum: Option<MomentumDecay>| {
@@ -191,13 +205,14 @@ impl Default for GestureOptions {
             pitch: axis(MomentumDecay::PITCH, None, Vec::new()),
             double_tap_zoom: 1.0,
             two_finger_tap_zoom: -1.0,
+            tap_drag_zoom: 1.0 / 128.0,
+            tap_drag_anchor: TapDragAnchor::Center,
             click_tolerance: 3.0,
             tap_tolerance: 30.0,
             tap_interval_ms: 500.0,
             long_press_ms: 500.0,
             drag_rotate: 0.5,
             drag_pitch: 0.5,
-            tap_drag_zoom: 1.0 / 128.0,
             pinch_zoom_threshold: 0.1,
             rotate_threshold: 25.0,
             step_duration_ms: 200.0,

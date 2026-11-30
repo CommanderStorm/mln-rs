@@ -17,7 +17,7 @@ use mln_style::types::ProjectionDefinition;
 use super::*;
 use crate::camera::transform::{CameraCommandId, Transform, TransformEvent};
 use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap};
-use crate::gestures::{Axis, InvalidGestureOptions, Modes, NextTick, Notch};
+use crate::gestures::{Axis, InvalidGestureOptions, Modes, NextTick, Notch, TapDragAnchor};
 use crate::map::CameraChangeSource;
 
 /// A transform as the recognizer's camera. It sets its releases' commands'
@@ -626,20 +626,67 @@ fn a_double_tap_zooms_in_and_a_two_finger_tap_out_unless_their_zoom_is_0() {
     assert_eq!(rig.zoom(), 12.0);
 }
 
+/// Taps at `x, y`, presses there again and drags `dy` down in 16 px moves a
+/// frame apart, then holds still before lifting, or lifts at once to glide.
+fn tap_drag(rig: &mut Rig, x: f64, y: f64, dy: f64, glide: bool) {
+    rig.down(1, PointerKind::Touch, x, y);
+    rig.up(1, x, y);
+    rig.now += 150.0;
+    rig.down(1, PointerKind::Touch, x, y);
+    let mut at = y;
+    while (at - y).abs() < dy.abs() {
+        rig.now += 16.0;
+        at += 16.0 * dy.signum();
+        rig.to(1, x, at);
+        rig.frame();
+    }
+    if !glide {
+        rig.now += 300.0;
+    }
+    rig.up(1, x, at);
+    rig.settle();
+}
+
 #[test]
-fn tap_and_drag_zooms() {
+fn tap_and_drag_zooms_around_the_center() {
     let mut rig = Rig::new();
     let zoom = rig.zoom();
-    rig.down(1, PointerKind::Touch, 300.0, 300.0);
-    rig.up(1, 300.0, 300.0);
-    rig.now += 150.0;
-    rig.down(1, PointerKind::Touch, 300.0, 300.0);
-    rig.now += 16.0;
-    rig.to(1, 300.0, 428.0);
-    rig.now += 300.0;
-    rig.up(1, 300.0, 428.0);
-    rig.settle();
+    let center = p(400.0, 300.0);
+    let ground = rig.unproject(center);
+    tap_drag(&mut rig, 200.0, 200.0, 128.0, false);
     assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
+    let under = rig.project(ground);
+    assert!(distance(under, center) < 1e-6, "{under:?}");
+
+    // The glide of a release zooms on around the center too.
+    tap_drag(&mut rig, 200.0, 200.0, 128.0, true);
+    assert!(rig.zoom() > zoom + 2.0, "{}", rig.zoom());
+    let under = rig.project(ground);
+    assert!(distance(under, center) < 1e-6, "{under:?}");
+}
+
+#[test]
+fn a_negative_tap_drag_zoom_zooms_in_as_the_drag_moves_up() {
+    let options = GestureOptions { tap_drag_zoom: -1.0 / 128.0, ..GestureOptions::default() };
+    let mut rig = Rig::with(&options);
+    let zoom = rig.zoom();
+    tap_drag(&mut rig, 300.0, 300.0, -128.0, false);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
+    tap_drag(&mut rig, 300.0, 300.0, 256.0, false);
+    assert_abs_diff_eq!(rig.zoom(), zoom - 1.0, epsilon = 1e-9);
+}
+
+#[test]
+fn a_tap_drag_anchored_on_its_press_holds_the_ground_there() {
+    let options = GestureOptions { tap_drag_anchor: TapDragAnchor::Press, ..GestureOptions::default() };
+    let mut rig = Rig::with(&options);
+    let zoom = rig.zoom();
+    let press = p(200.0, 200.0);
+    let ground = rig.unproject(press);
+    tap_drag(&mut rig, press.x, press.y, 128.0, true);
+    assert!(rig.zoom() > zoom + 1.0, "{}", rig.zoom());
+    let under = rig.project(ground);
+    assert!(distance(under, press) < 1e-6, "{under:?}");
 }
 
 #[test]
@@ -1613,6 +1660,8 @@ fn options_out_of_range_are_rejected() {
     decay.max_speed = -1.0;
     options.pan.momentum = Some(decay);
     assert!(matches!(rig.input.set_options(options), Err(InvalidGestureOptions::Momentum("pan", _))));
+    let options = GestureOptions { tap_drag_zoom: f64::NAN, ..GestureOptions::default() };
+    assert_eq!(rig.input.set_options(options), Err(InvalidGestureOptions::TapZoom));
     // The recognizer keeps the options it had.
     assert_eq!(rig.input.options(), &GestureOptions::default());
 }

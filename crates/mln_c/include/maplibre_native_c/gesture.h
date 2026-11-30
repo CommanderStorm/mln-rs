@@ -234,10 +234,20 @@ typedef struct mln_gesture_axis_options {
 typedef enum MLN_BINDING("kind=bitmask") mln_gesture_option_field : uint32_t {
   MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM = 1U << 0U,
   MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM = 1U << 1U,
+  MLN_GESTURE_OPTION_TAP_DRAG_ZOOM = 1U << 2U,
+  MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR = 1U << 3U,
 } mln_gesture_option_field;
 
 /** A set of mln_gesture_option_field bits. */
 typedef uint32_t mln_gesture_option_fields;
+
+/** The point that a touch's double-tap drag zooms around. */
+typedef enum mln_gesture_tap_drag_anchor : uint32_t {
+  /** The camera's center, which the viewport's padding offsets. */
+  MLN_GESTURE_TAP_DRAG_ANCHOR_CENTER = 0,
+  /** Where the second tap pressed. */
+  MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS = 1,
+} mln_gesture_tap_drag_anchor;
 
 /**
  * How a gesture recognizer moves each part of the camera.
@@ -257,6 +267,8 @@ typedef uint32_t mln_gesture_option_fields;
  *   snap, when on, settles flat within 7 degrees.
  *
  * Snaps take 300 ms. A double tap zooms in a level and a two-finger tap out.
+ * A touch's double-tap drag zooms in a level every 128 logical pixels down,
+ * around the camera's center.
  */
 typedef struct mln_gesture_options {
   uint32_t size;
@@ -278,6 +290,14 @@ typedef struct mln_gesture_options {
   mln_gesture_axis_options zoom;
   mln_gesture_axis_options bearing;
   mln_gesture_axis_options pitch;
+  /**
+   * Zoom levels per logical pixel that a touch's double-tap drag zooms in as
+   * it moves down; negative zooms in as it moves up. Finite.
+   */
+  double tap_drag_zoom
+    MLN_BINDING("mask=fields;bit=MLN_GESTURE_OPTION_TAP_DRAG_ZOOM");
+  mln_gesture_tap_drag_anchor tap_drag_anchor
+    MLN_BINDING("mask=fields;bit=MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR");
 } mln_gesture_options;
 
 /** What kind of device a pointer is. */
