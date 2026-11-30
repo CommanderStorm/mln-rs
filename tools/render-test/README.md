@@ -11,9 +11,10 @@ suites, each a directory of tests in `tests/` and the files they load in
 
 - `testdata/style-spec`: the style spec's suite, which GL JS and MapLibre Native
   share. It isn't checked in: `mise run` and `mise exec` download it at the
-  commit that `.config/mise/tasks/deps/style-spec-tests` pins, and again when
-  the pin changes, as `mise deps install` does. Bump the pin to test against
-  another commit; don't edit the copy.
+  commit that `.config/mise/tasks/deps/style-spec` pins, and again when the pin
+  changes, as `mise deps install` does. The pin also sets the spec that
+  style-codegen generates from: bump it to move to another commit, then run
+  `mise run generate:style`; don't edit the copy.
 - `testdata/mln-rs`: mln-rs's own tests, and the files only they load. A test
   moves there once the style spec's suite has it.
 

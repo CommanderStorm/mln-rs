@@ -222,7 +222,7 @@ fn a_manifest_lists_its_suites_tests() {
     assert!(load(&manifest).unwrap_err().contains("unknown field"));
     std::fs::remove_dir_all(suite.path("other")).unwrap();
     write_manifest("");
-    assert!(load(&manifest).unwrap_err().contains("is missing: `mise deps install --force style-spec-tests`"));
+    assert!(load(&manifest).unwrap_err().contains("is missing: `mise deps install --force style-spec`"));
 }
 
 #[test]

@@ -63,7 +63,7 @@ pub fn run(suites: &[PathBuf], filter: Option<&str>, verbose: bool) -> TestStats
         // The style spec's suite is downloaded, not checked in.
         assert!(
             !paths.is_empty(),
-            "no tests in {}: `mise deps install --force style-spec-tests` downloads the style spec's tests",
+            "no tests in {}: `mise deps install --force style-spec` downloads the style spec's tests",
             root.display()
         );
         for path in paths {

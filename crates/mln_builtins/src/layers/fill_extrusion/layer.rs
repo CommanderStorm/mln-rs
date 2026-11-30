@@ -28,7 +28,7 @@
 // that extrusion's opacity. Where the layer composite's texture can draw
 // with the frame's depth, the layer draws into it once, unblended, so that
 // the nearest surface's color replaces those behind it, and composites at
-// its layer opacity. Elsewhere, and with a pattern, whose texels may be
+// the opacity its extrusions share. Elsewhere, and with a pattern, whose texels may be
 // translucent themselves, it draws into the frame's depth first and then in
 // color where that depth is its own. An extrusion at opacity 0 draws
 // nothing, so it hides nothing behind it.
@@ -330,11 +330,11 @@ pub(crate) struct RenderFillExtrusionLayer {
     wall_indices: Option<IndexBuffer>,
 }
 
-/// The opacity every extrusion of the layer draws at: its layer opacity
-/// times a constant `fill-extrusion-opacity`, or times 1 where each
-/// extrusion has its own, which its draws then apply as well.
+/// The opacity every extrusion of the layer draws at: a constant
+/// `fill-extrusion-opacity`, or 1 where each extrusion has its own, which
+/// its draws then apply.
 fn opacity(evaluated: &EvaluatedLayer<FillExtrusion>) -> f32 {
-    evaluated.paint.fill_extrusion_layer_opacity.uniform() * evaluated.paint.fill_extrusion_opacity.constant_or(&1.0)
+    evaluated.paint.fill_extrusion_opacity.constant_or(&1.0)
 }
 
 /// Whether the layer may draw translucent surfaces: its opacity is below 1
@@ -344,9 +344,9 @@ fn translucent(evaluated: &EvaluatedLayer<FillExtrusion>) -> bool {
 }
 
 /// The composite the layer of the values `evaluated`, with or without a
-/// pattern, draws into in `frame`: one at its layer opacity, times a
-/// constant `fill-extrusion-opacity`, where it is translucent without a
-/// pattern and the composite's texture can draw with the frame's depth.
+/// pattern, draws into in `frame`: one at a constant
+/// `fill-extrusion-opacity`, where it is translucent without a pattern and
+/// the composite's texture can draw with the frame's depth.
 fn composite(
     evaluated: &EvaluatedLayer<FillExtrusion>,
     has_pattern: bool,

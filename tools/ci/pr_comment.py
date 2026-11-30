@@ -31,9 +31,9 @@ MAX_EXPECTATION_TESTS = 20
 # (tools/render-test/README.md).
 EXPECTATIONS_DIR = "tools/render-test/expectations/"
 EXPECTATION_REASONS = EXPECTATIONS_DIR + "reasons.json"
-# The script that pins the style spec's tests, and the tests' path in the
-# style spec's repository.
-STYLE_SPEC_PIN = ".config/mise/tasks/deps/style-spec-tests"
+# The script that pins the style spec and its tests, and the tests' path in
+# the style spec's repository.
+STYLE_SPEC_PIN = ".config/mise/tasks/deps/style-spec"
 STYLE_SPEC_REPO = "maplibre/maplibre-style-spec"
 STYLE_SPEC_TESTS = "test/integration/render/tests/"
 RAW_HOST = "raw.githubusercontent.com"

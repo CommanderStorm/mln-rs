@@ -204,7 +204,7 @@
     },
     "glyphs": {
       "type": "string",
-      "doc": "A URL template for loading signed-distance-field glyph sets in PBF format.\n\nIf this property is set, any text in the [`text-field`](layers/#text-field) layout property is displayed in the font stack named by the [`text-font`](layers/#text-font) layout property based on glyphs located at the URL specified by this property. Otherwise, font faces will be determined by the `text-font` property based on the local environment.\n\nThe URL must include:\n\n - `{fontstack}` - When requesting glyphs, this token is replaced with a comma separated list of fonts from a font stack specified in the `text-font` property of a symbol layer. \n\n - `{range}` - When requesting glyphs, this token is replaced with a range of 256 Unicode code points. For example, to load glyphs for the Unicode Basic Latin and Basic Latin-1 Supplement blocks, the range would be 0-255. The actual ranges that are loaded are determined at runtime based on what text needs to be displayed.\n\nThe URL must be absolute, containing the [scheme, authority and path components](https://en.wikipedia.org/wiki/URL#Syntax).",
+      "doc": "A URL template for loading signed-distance-field glyph sets in [PBF format](https://github.com/maplibre/maplibre-native/blob/b1232a79ddb6ce73eb022034cd69ed6ea1989397/misc/proto/glyphs.proto).\n\nIf this property is set, any text in the [`text-field`](layers/#text-field) layout property is displayed in the font stack named by the [`text-font`](layers/#text-font) layout property based on glyphs located at the URL specified by this property. Otherwise, font faces will be determined by the `text-font` property based on the local environment.\n\nThe URL must include:\n\n - `{fontstack}` - When requesting glyphs, this token is replaced with a comma separated list of fonts from a font stack specified in the `text-font` property of a symbol layer. \n\n - `{range}` - When requesting glyphs, this token is replaced with a range of 256 Unicode code points. For example, to load glyphs for the Unicode Basic Latin and Basic Latin-1 Supplement blocks, the range would be 0-255. The actual ranges that are loaded are determined at runtime based on what text needs to be displayed.\n\nThe URL must be absolute, containing the [scheme, authority and path components](https://en.wikipedia.org/wiki/URL#Syntax).",
       "example": "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
       "sdk-support": {
         "basic functionality": {
@@ -953,7 +953,7 @@
     },
     "filter": {
       "type": "filter",
-      "doc": "A expression specifying conditions on source features. Only features that match the filter are displayed. Zoom expressions in filters are only evaluated at integer zoom levels. The [`feature-state`](expressions/#feature-state) expression is not supported in filter expressions."
+      "doc": "A expression specifying conditions on source features. Only features that match the filter are displayed. Zoom expressions in filters are only evaluated at integer zoom levels. The [`feature-state`](expressions/#feature-state) expression is not supported in filter expressions. The [`pitch`](expressions/#pitch) and [`bearing`](expressions/#bearing) expressions are supported only in the filters of `symbol` layers."
     },
     "layout": {
       "type": "layout",
@@ -3300,7 +3300,9 @@
       "interpolated": false,
       "parameters": [
         "zoom",
-        "feature"
+        "feature",
+        "pitch",
+        "bearing"
       ]
     },
     "property-type": "data-driven"
@@ -4973,6 +4975,61 @@
             "js": "0.41.0",
             "android": "6.0.0",
             "ios": "4.0.0"
+          }
+        }
+      },
+      "pitch": {
+        "doc": "Returns the current pitch of the map in degrees. It can be used only in the filter of a symbol layer, where it is evaluated each time symbols are placed.",
+        "syntax": {
+          "overloads": [
+            {
+              "parameters": [],
+              "output-type": "number"
+            }
+          ]
+        },
+        "example": [
+          ">",
+          [
+            "pitch"
+          ],
+          45
+        ],
+        "group": "Camera",
+        "sdk-support": {
+          "basic functionality": {
+            "js": "https://github.com/maplibre/maplibre-gl-js/issues/8671",
+            "android": "https://github.com/maplibre/maplibre-native/issues/4077",
+            "ios": "https://github.com/maplibre/maplibre-native/issues/4077"
+          }
+        }
+      },
+      "bearing": {
+        "doc": "Returns the current bearing of the map in degrees. It can be used only in the filter of a symbol layer, where it is evaluated each time symbols are placed.",
+        "syntax": {
+          "overloads": [
+            {
+              "parameters": [],
+              "output-type": "number"
+            }
+          ]
+        },
+        "example": [
+          "<",
+          [
+            "abs",
+            [
+              "bearing"
+            ]
+          ],
+          90
+        ],
+        "group": "Camera",
+        "sdk-support": {
+          "basic functionality": {
+            "js": "https://github.com/maplibre/maplibre-gl-js/issues/8671",
+            "android": "https://github.com/maplibre/maplibre-native/issues/4077",
+            "ios": "https://github.com/maplibre/maplibre-native/issues/4077"
           }
         }
       },
@@ -6721,6 +6778,36 @@
         },
         "overlay": {
           "doc": "[Overlay](https://www.w3.org/TR/compositing-1/#blendingoverlay) blending. Multiplies or screens colors depending on the colors underneath, preserving highlights and shadows while adding contrast."
+        },
+        "difference": {
+          "doc": "[Difference](https://www.w3.org/TR/compositing-1/#blendingdifference) blending. Subtracts the darker of the layer color and the color underneath from the lighter one. Identical colors give black. Useful for spotting changes between two images of the same place."
+        },
+        "exclusion": {
+          "doc": "[Exclusion](https://www.w3.org/TR/compositing-1/#blendingexclusion) blending. Similar to `difference`, with lower contrast in the mid-tones."
+        },
+        "soft-light": {
+          "doc": "[Soft-light](https://www.w3.org/TR/compositing-1/#blendingsoftlight) blending. Darkens or lightens the colors underneath depending on the layer color, like a diffused spotlight. A gentler `hard-light`. Useful for shading imagery with a hillshade."
+        },
+        "hard-light": {
+          "doc": "[Hard-light](https://www.w3.org/TR/compositing-1/#blendinghardlight) blending. Multiplies or screens colors depending on the layer color, like a harsh spotlight. The same as `overlay` with the layer and the content underneath swapped."
+        },
+        "darken": {
+          "doc": "[Darken](https://www.w3.org/TR/compositing-1/#blendingdarken) blending. Keeps the darker of the layer color and the color underneath, per channel. Useful for combining two images so that bright areas such as clouds drop out."
+        },
+        "lighten": {
+          "doc": "[Lighten](https://www.w3.org/TR/compositing-1/#blendinglighten) blending. Keeps the lighter of the layer color and the color underneath, per channel. Useful for combining two images so that dark areas such as shadows drop out."
+        },
+        "color-dodge": {
+          "doc": "[Color-dodge](https://www.w3.org/TR/compositing-1/#blendingcolordodge) blending. Brightens the colors underneath to reflect the layer color. Black in the layer leaves them unchanged."
+        },
+        "color-burn": {
+          "doc": "[Color-burn](https://www.w3.org/TR/compositing-1/#blendingcolorburn) blending. Darkens the colors underneath to reflect the layer color. White in the layer leaves them unchanged."
+        },
+        "hue": {
+          "doc": "[Hue](https://www.w3.org/TR/compositing-1/#blendinghue) blending. Creates a color with the hue of the layer and the saturation and luminosity of the content underneath. Gray content underneath stays gray."
+        },
+        "saturation": {
+          "doc": "[Saturation](https://www.w3.org/TR/compositing-1/#blendingsaturation) blending. Creates a color with the saturation of the layer and the hue and luminosity of the content underneath. A gray layer turns the content underneath gray."
         }
       },
       "default": "normal",
@@ -6906,6 +6993,27 @@
         ]
       },
       "property-type": "cross-faded-data-driven"
+    },
+    "fill-rounded-corner-distance": {
+      "type": "number",
+      "default": 0,
+      "minimum": 0,
+      "units": "meters",
+      "doc": "The distance from each fill corner, measured along the adjacent edges, that is replaced by a rounded corner. A value of `0` disables rounded corners.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "https://github.com/maplibre/maplibre-gl-js/issues/9122",
+          "android": "https://github.com/maplibre/maplibre-native/issues/4670",
+          "ios": "https://github.com/maplibre/maplibre-native/issues/4670"
+        }
+      },
+      "expression": {
+        "interpolated": true,
+        "parameters": [
+          "zoom"
+        ]
+      },
+      "property-type": "data-constant"
     }
   },
   "paint_fill-extrusion": {
@@ -6914,7 +7022,7 @@
       "default": 1,
       "minimum": 0,
       "maximum": 1,
-      "doc": "The opacity of each extrusion. Extrusions at `1` show through the others. Where several extrusions below `1` overlap on screen, only the surface closest to the camera is drawn, so they don't show through each other. Use [`fill-extrusion-layer-opacity`](layers/#fill-extrusion-layer-opacity) to fade the layer as a whole.\n\n![fill-extrusion-opacity vs. fill-extrusion-layer-opacity](assets/fill-extrusion-opacity.svg)",
+      "doc": "The opacity of each extrusion. Where several extrusions overlap on screen, only the surface closest to the camera is drawn, so they don't show through each other.\n\n![fill-extrusion-opacity](assets/fill-extrusion-opacity.svg)",
       "transition": true,
       "sdk-support": {
         "basic functionality": {
@@ -6942,34 +7050,6 @@
         ]
       },
       "property-type": "data-driven"
-    },
-    "fill-extrusion-layer-opacity": {
-      "type": "number",
-      "default": 1,
-      "minimum": 0,
-      "maximum": 1,
-      "doc": "Opacity applied to the layer as a whole, multiplied with [`fill-extrusion-opacity`](layers/#fill-extrusion-opacity). The extrusions at a `fill-extrusion-opacity` of `1` appear as a single surface at the given opacity and still show through the others. This property affects only the layer it is set on.\n\n![fill-extrusion-opacity vs. fill-extrusion-layer-opacity](assets/fill-extrusion-opacity.svg)",
-      "transition": true,
-      "sdk-support": {
-        "basic functionality": {
-          "js": "https://github.com/maplibre/maplibre-gl-js/issues/4492",
-          "android": "https://github.com/maplibre/maplibre-native/issues/5047",
-          "ios": "https://github.com/maplibre/maplibre-native/issues/5047"
-        },
-        "[`global-state`](expressions/#global-state) expression": {
-          "js": "https://github.com/maplibre/maplibre-gl-js/issues/4492",
-          "android": "https://github.com/maplibre/maplibre-native/issues/5047",
-          "ios": "https://github.com/maplibre/maplibre-native/issues/5047"
-        }
-      },
-      "expression": {
-        "interpolated": true,
-        "parameters": [
-          "zoom",
-          "global-state"
-        ]
-      },
-      "property-type": "data-constant"
     },
     "fill-extrusion-color": {
       "type": "color",
@@ -7301,6 +7381,36 @@
         },
         "overlay": {
           "doc": "[Overlay](https://www.w3.org/TR/compositing-1/#blendingoverlay) blending. Multiplies or screens colors depending on the colors underneath, preserving highlights and shadows while adding contrast."
+        },
+        "difference": {
+          "doc": "[Difference](https://www.w3.org/TR/compositing-1/#blendingdifference) blending. Subtracts the darker of the layer color and the color underneath from the lighter one. Identical colors give black. Useful for spotting changes between two images of the same place."
+        },
+        "exclusion": {
+          "doc": "[Exclusion](https://www.w3.org/TR/compositing-1/#blendingexclusion) blending. Similar to `difference`, with lower contrast in the mid-tones."
+        },
+        "soft-light": {
+          "doc": "[Soft-light](https://www.w3.org/TR/compositing-1/#blendingsoftlight) blending. Darkens or lightens the colors underneath depending on the layer color, like a diffused spotlight. A gentler `hard-light`. Useful for shading imagery with a hillshade."
+        },
+        "hard-light": {
+          "doc": "[Hard-light](https://www.w3.org/TR/compositing-1/#blendinghardlight) blending. Multiplies or screens colors depending on the layer color, like a harsh spotlight. The same as `overlay` with the layer and the content underneath swapped."
+        },
+        "darken": {
+          "doc": "[Darken](https://www.w3.org/TR/compositing-1/#blendingdarken) blending. Keeps the darker of the layer color and the color underneath, per channel. Useful for combining two images so that bright areas such as clouds drop out."
+        },
+        "lighten": {
+          "doc": "[Lighten](https://www.w3.org/TR/compositing-1/#blendinglighten) blending. Keeps the lighter of the layer color and the color underneath, per channel. Useful for combining two images so that dark areas such as shadows drop out."
+        },
+        "color-dodge": {
+          "doc": "[Color-dodge](https://www.w3.org/TR/compositing-1/#blendingcolordodge) blending. Brightens the colors underneath to reflect the layer color. Black in the layer leaves them unchanged."
+        },
+        "color-burn": {
+          "doc": "[Color-burn](https://www.w3.org/TR/compositing-1/#blendingcolorburn) blending. Darkens the colors underneath to reflect the layer color. White in the layer leaves them unchanged."
+        },
+        "hue": {
+          "doc": "[Hue](https://www.w3.org/TR/compositing-1/#blendinghue) blending. Creates a color with the hue of the layer and the saturation and luminosity of the content underneath. Gray content underneath stays gray."
+        },
+        "saturation": {
+          "doc": "[Saturation](https://www.w3.org/TR/compositing-1/#blendingsaturation) blending. Creates a color with the saturation of the layer and the hue and luminosity of the content underneath. A gray layer turns the content underneath gray."
         }
       },
       "default": "normal",
@@ -8749,6 +8859,36 @@
         },
         "overlay": {
           "doc": "[Overlay](https://www.w3.org/TR/compositing-1/#blendingoverlay) blending. Multiplies or screens colors depending on the colors underneath, preserving highlights and shadows while adding contrast."
+        },
+        "difference": {
+          "doc": "[Difference](https://www.w3.org/TR/compositing-1/#blendingdifference) blending. Subtracts the darker of the layer color and the color underneath from the lighter one. Identical colors give black. Useful for spotting changes between two images of the same place."
+        },
+        "exclusion": {
+          "doc": "[Exclusion](https://www.w3.org/TR/compositing-1/#blendingexclusion) blending. Similar to `difference`, with lower contrast in the mid-tones."
+        },
+        "soft-light": {
+          "doc": "[Soft-light](https://www.w3.org/TR/compositing-1/#blendingsoftlight) blending. Darkens or lightens the colors underneath depending on the layer color, like a diffused spotlight. A gentler `hard-light`. Useful for shading imagery with a hillshade."
+        },
+        "hard-light": {
+          "doc": "[Hard-light](https://www.w3.org/TR/compositing-1/#blendinghardlight) blending. Multiplies or screens colors depending on the layer color, like a harsh spotlight. The same as `overlay` with the layer and the content underneath swapped."
+        },
+        "darken": {
+          "doc": "[Darken](https://www.w3.org/TR/compositing-1/#blendingdarken) blending. Keeps the darker of the layer color and the color underneath, per channel. Useful for combining two images so that bright areas such as clouds drop out."
+        },
+        "lighten": {
+          "doc": "[Lighten](https://www.w3.org/TR/compositing-1/#blendinglighten) blending. Keeps the lighter of the layer color and the color underneath, per channel. Useful for combining two images so that dark areas such as shadows drop out."
+        },
+        "color-dodge": {
+          "doc": "[Color-dodge](https://www.w3.org/TR/compositing-1/#blendingcolordodge) blending. Brightens the colors underneath to reflect the layer color. Black in the layer leaves them unchanged."
+        },
+        "color-burn": {
+          "doc": "[Color-burn](https://www.w3.org/TR/compositing-1/#blendingcolorburn) blending. Darkens the colors underneath to reflect the layer color. White in the layer leaves them unchanged."
+        },
+        "hue": {
+          "doc": "[Hue](https://www.w3.org/TR/compositing-1/#blendinghue) blending. Creates a color with the hue of the layer and the saturation and luminosity of the content underneath. Gray content underneath stays gray."
+        },
+        "saturation": {
+          "doc": "[Saturation](https://www.w3.org/TR/compositing-1/#blendingsaturation) blending. Creates a color with the saturation of the layer and the hue and luminosity of the content underneath. A gray layer turns the content underneath gray."
         }
       },
       "default": "normal",

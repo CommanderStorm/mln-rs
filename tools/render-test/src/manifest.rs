@@ -119,7 +119,7 @@ pub fn load(path: &Path) -> Result<Vec<TestCase>, String> {
         if !root.is_dir() {
             // The style spec's suite is downloaded, not checked in.
             return Err(format!(
-                "{} is missing: `mise deps install --force style-spec-tests` downloads the style spec's tests",
+                "{} is missing: `mise deps install --force style-spec` downloads the style spec's tests",
                 root.display()
             ));
         }

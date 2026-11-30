@@ -15,11 +15,12 @@ enum values. Judge each feature against its spec text and its render tests.
 
 ## Start from the latest spec
 
-`mise run update:style-spec <sha>` with maplibre-style-spec's latest `main`
-commit, then `mise run generate:style`. Pin the shared tests to the same commit
-in `.config/mise/tasks/deps/style-spec-tests`: the next `mise run` downloads
-them. Read the whole diff of `tools/style-codegen/v8.json`, including changes to
-`doc` text: a property's meaning can change while its name stays the same.
+Pin maplibre-style-spec's latest `main` commit in
+`.config/mise/tasks/deps/style-spec`, then `mise run generate:style`: the
+`mise run` downloads the spec to `tools/style-codegen/v8.json` and the shared
+tests at that commit. Read the whole diff of `tools/style-codegen/v8.json`,
+including changes to `doc` text: a property's meaning can change while its name
+stays the same.
 
 ## Where things live
 

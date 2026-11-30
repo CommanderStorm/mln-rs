@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-#MISE description="Download the MapLibre Style Spec's shared render and expression tests at the pinned commit"
-# The deps.style-spec-tests provider (.config/mise/config.toml) runs this when
-# the commit below changes or the copy is missing: bump `commit` to test
-# against another of the spec's commits.
+#MISE description="Download the MapLibre Style Spec and its shared render and expression tests at the pinned commit"
+# The deps.style-spec provider (.config/mise/config.toml) runs this when the
+# commit below changes or the copy of the tests is missing: bump `commit` to
+# move mln-rs to another of the spec's commits, then run
+# `mise run generate:style`.
 #
-# Replaces tools/render-test/testdata/style-spec with the style spec's
-# test/integration/render at the commit: the tests, the assets they load and
-# the spec's README of their format; and
+# Writes the spec's src/reference/v8.json to tools/style-codegen/v8.json, which
+# is checked in: the generated style code and mln_style's tests are built from
+# it without mise. Replaces tools/render-test/testdata/style-spec with the
+# style spec's test/integration/render at the commit: the tests, the assets
+# they load and the spec's README of their format; and
 # tools/expression-test/testdata/style-spec with its expression tests. Git
-# ignores both. Their COMMIT files, the provider's outputs, name the commit.
+# ignores both. Their COMMIT files, the provider's outputs, name the commit,
+# and the render tests' SPEC file the Git hash of the v8.json written with
+# them: a v8.json that another commit's replaced downloads again.
 set -euo pipefail
 # The environment of a git hook that runs mise, such as its GIT_INDEX_FILE,
 # would turn the commands on the download's checkout to this repository.
@@ -16,11 +21,12 @@ for var in $(git rev-parse --local-env-vars); do
     unset "$var"
 done
 
-commit=25d61cf8502f63d3633a339d0b81a889743bb7a2
+commit=979879f16c894270eb26bf913ab5711914dc28a1
 render=tools/render-test/testdata/style-spec
 expression=tools/expression-test/testdata/style-spec
 checkout="$(mktemp -d)"
-lock=tools/render-test/testdata/.style-spec-tests.lock
+spec=tools/style-codegen/v8.json
+lock=tools/render-test/testdata/.style-spec.lock
 trap 'rm -rf "$checkout"' EXIT
 trap 'exit 1' INT TERM
 
@@ -35,7 +41,7 @@ until mkdir "$lock" 2>/dev/null; do
         continue
     fi
     if ((SECONDS > 600)); then
-        echo "Another download of the style spec's tests holds $lock; remove it if none runs" >&2
+        echo "Another download of the style spec holds $lock; remove it if none runs" >&2
         exit 1
     fi
     sleep 1
@@ -45,14 +51,15 @@ trap 'rm -rf "$checkout" "$lock"' EXIT
 current() {
     [[ -d $1/tests && $(cat "$1/COMMIT" 2>/dev/null) == "$commit" ]]
 }
-if current "$render" && current "$expression"; then
+if current "$render" && current "$expression" &&
+    [[ -s $render/SPEC && $(git hash-object --no-filters "$spec" 2>/dev/null) == $(cat "$render/SPEC") ]]; then
     touch "$render/COMMIT" "$expression/COMMIT"
     exit 0
 fi
 
 git -C "$checkout" init -q
 git -C "$checkout" remote add origin https://github.com/maplibre/maplibre-style-spec
-git -C "$checkout" sparse-checkout set test/integration/render test/integration/expression/tests
+git -C "$checkout" sparse-checkout set src/reference test/integration/render test/integration/expression/tests
 git -C "$checkout" fetch -q --depth 1 --filter=blob:none origin "$commit"
 git -C "$checkout" checkout -q FETCH_HEAD
 for dir in render expression; do
@@ -63,9 +70,11 @@ rm -rf "$render" "$expression"
 mkdir -p "$(dirname "$render")" "$expression"
 cp -R "$checkout/test/integration/render" "$render"
 cp -R "$checkout/test/integration/expression/"{tests,LICENSE.txt} "$expression"
+git -C "$checkout" show FETCH_HEAD:src/reference/v8.json >"$spec"
+git -C "$checkout" rev-parse FETCH_HEAD:src/reference/v8.json >"$render/SPEC"
 # Last, so that a copy cut short has none and downloads again.
 echo "$commit" >"$render/COMMIT"
 echo "$commit" >"$expression/COMMIT"
-echo "downloaded maplibre-style-spec@$commit:" \
+echo "downloaded maplibre-style-spec@$commit: v8.json," \
     "$(find "$render/tests" -name style.json | wc -l | tr -d ' ') render tests," \
     "$(find "$expression/tests" -name test.json | wc -l | tr -d ' ') expression tests"
