@@ -11,14 +11,13 @@ use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_engine::geo::EdgeInsets;
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AcquiredFrame, AttachOptions, ClipDepthRange, DemandMode, Device, DeviceOptions, ErrorKind, FrameDemand,
-    FrameDisposition, FrameProjection, FrameResult, Map, MapOptions, RenderSession, RenderTarget, Runtime, SyncKind,
-    SyncKinds,
+    AcquiredFrame, AttachOptions, ClipDepthRange, Device, DeviceOptions, ErrorKind, FrameDisposition, FrameProjection,
+    FrameResult, Map, MapOptions, RenderTarget, Runtime, SyncKind, SyncKinds,
 };
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 
-use crate::support::{eventually, serve_level_dem, wait};
+use crate::support::{Session, serve_level_dem, wait};
 
 const SIZE: Size = Size { width: 64, height: 48 };
 /// The size of the host\'s textures, which the backends take as gfx\'s.
@@ -83,33 +82,22 @@ fn map_of(runtime: &Runtime, terrain: bool) -> Map {
     map
 }
 
-fn attach(map: &Map, target: RenderTarget, options: AttachOptions) -> RenderSession {
-    let options = AttachOptions { producer_sync_kinds: SyncKinds::of(&[SyncKind::CpuComplete]), ..options };
-    let (session, attached) = map.attach(target, options).unwrap();
+fn attach(map: &Map, target: RenderTarget) -> Session {
+    let options = AttachOptions { producer_sync_kinds: SyncKinds::of(&[SyncKind::CpuComplete]), ..Default::default() };
+    let (session, attached) = Session::attach(map, target, options).unwrap();
     attached.wait().unwrap();
     session
 }
 
 /// Renders frames until one shows everything loaded, and acquires it. The
 /// frames before it go back to the session.
-fn loaded_frame(session: &RenderSession) -> (AcquiredFrame, FrameResult) {
-    let mut loaded = None;
-    assert!(eventually(|| {
-        session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-        let mut results = Vec::new();
-        while results.is_empty() {
-            results.extend(session.drain_frame_results().unwrap());
-        }
-        let Some(frame) = session.acquire_frame().unwrap() else { return false };
+fn loaded_frame(session: &Session) -> (AcquiredFrame, FrameResult) {
+    session.frames_until(|_| {
+        let frame = session.acquire_frame().unwrap()?;
         let result = frame.result().clone();
-        if result.disposition == FrameDisposition::Rendered && result.mode == mln_engine::RenderMode::Full {
-            loaded = Some((frame, result));
-            return true;
-        }
-        drop(frame);
-        false
-    }));
-    loaded.unwrap()
+        (result.disposition == FrameDisposition::Rendered && result.mode == mln_engine::RenderMode::Full)
+            .then_some((frame, result))
+    })
 }
 
 /// A point of the world, x and y in Web Mercator's 0 to 1, z in meters.
@@ -446,7 +434,7 @@ mod vulkan {
         let runtime = runtime();
         let map = map_of(&runtime, false);
         let target = RenderTarget::Borrowed { size: SIZE, ring, device };
-        let session = attach(&map, target, AttachOptions::default());
+        let session = attach(&map, target);
         let (frame, result) = loaded_frame(&session);
         let projection = result.projection.expect("a rendered frame has its projection");
         assert_eq!(ClipDepthRange::ZeroToOne, projection.clip_depth_range);
@@ -481,7 +469,7 @@ mod vulkan {
         let runtime = runtime();
         let map = map_of(&runtime, false);
         let target = RenderTarget::Exported { size: SIZE, ring, device: Some(device) };
-        let session = attach(&map, target, AttachOptions::default());
+        let session = attach(&map, target);
         let (frame, result) = loaded_frame(&session);
         let projection = result.projection.unwrap();
         let texture = frame.texture().unwrap();
@@ -519,7 +507,7 @@ mod vulkan {
         let runtime = runtime();
         let map = map_of(&runtime, false);
         let target = RenderTarget::Exported { size: SIZE, ring, device: Some(device) };
-        let session = attach(&map, target, AttachOptions::default());
+        let session = attach(&map, target);
         let (frame, _) = loaded_frame(&session);
         let texture = frame.texture().unwrap();
         assert_eq!(None, texture.depth);
@@ -580,7 +568,7 @@ fn webgpu_ring_depth(terrain: bool) {
     let runtime = runtime();
     let map = map_of(&runtime, terrain);
     let target = RenderTarget::Borrowed { size: SIZE, ring, device: device.clone() };
-    let session = attach(&map, target, AttachOptions::default());
+    let session = attach(&map, target);
     let (frame, result) = loaded_frame(&session);
     let projection = result.projection.unwrap();
     assert_eq!(ClipDepthRange::ZeroToOne, projection.clip_depth_range);
@@ -839,7 +827,7 @@ mod gl {
         let runtime = runtime();
         let map = map_of(&runtime, false);
         let target = RenderTarget::Borrowed { size: SIZE, ring, device: host.device() };
-        let session = attach(&map, target, AttachOptions::default());
+        let session = attach(&map, target);
         let (frame, result) = loaded_frame(&session);
         let projection = result.projection.unwrap();
         assert_eq!(ClipDepthRange::NegativeOneToOne, projection.clip_depth_range);
@@ -880,7 +868,7 @@ mod gl {
         let runtime = runtime();
         let map = map_of(&runtime, false);
         let target = RenderTarget::Exported { size: SIZE, ring, device: Some(device) };
-        let session = attach(&map, target, AttachOptions::default());
+        let session = attach(&map, target);
         let (frame, result) = loaded_frame(&session);
         let projection = result.projection.unwrap();
         let texture = frame.texture().unwrap();

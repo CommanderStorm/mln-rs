@@ -444,9 +444,8 @@ pub(crate) mod tests {
     use core::ffi::c_void;
     use std::sync::Arc;
     use std::thread::ThreadId;
-    use std::time::{Duration, Instant};
 
-    use parking_lot::MutexGuard;
+    use parking_lot::{Condvar, MutexGuard};
 
     use super::*;
     use crate::delivery::tests::queue;
@@ -496,6 +495,8 @@ pub(crate) mod tests {
     pub(crate) struct Probe {
         marker: String,
         records: Mutex<Vec<Seen>>,
+        /// Signalled when a record arrives.
+        recorded: Condvar,
         releases: AtomicU32,
         reentry: Mutex<Option<(mln_status, String)>>,
         call_back: bool,
@@ -510,12 +511,13 @@ pub(crate) mod tests {
             self.records.lock().clone()
         }
 
+        /// The records, once there are `count`.
         fn wait_for(&self, count: usize) -> Vec<Seen> {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while self.records().len() < count && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(1));
+            let mut records = self.records.lock();
+            while records.len() < count {
+                self.recorded.wait(&mut records);
             }
-            self.records()
+            records.clone()
         }
 
         fn clear_from_callback() -> (mln_status, String) {
@@ -547,6 +549,7 @@ pub(crate) mod tests {
         }
         let thread = std::thread::current().id();
         probe.records.lock().push(Seen { severity, event, code, message, thread });
+        probe.recorded.notify_all();
     }
 
     unsafe extern "C" fn release(user_data: *mut c_void) {

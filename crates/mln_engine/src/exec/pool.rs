@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::ThreadId;
 
-use mln_style::time::Instant;
 use parking_lot::{Condvar, Mutex};
 
 #[cfg(not(target_family = "wasm"))]
@@ -176,16 +175,16 @@ impl Pool {
     }
 
     /// Runs queued tasks on this thread, one from each lane in turn, until
-    /// none are left or `deadline` has passed (checked after each task).
-    /// Returns whether tasks remain.
-    #[must_use = "tasks may remain once the deadline passed"]
-    pub fn run_until(&self, deadline: Option<Instant>) -> bool {
+    /// none are left or `stop` returns true (asked after each task), as a
+    /// host whose time slice is over does. Returns whether tasks remain.
+    #[must_use = "tasks may remain once `stop` stopped the run"]
+    pub fn run_until(&self, mut stop: impl FnMut() -> bool) -> bool {
         let shared = &self.workers.shared;
         loop {
             let next = shared.next(&mut shared.ring.lock());
             let Some((lane, task)) = next else { return false };
             shared.run(&lane, task);
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            if stop() {
                 return !shared.ring.lock().lanes.is_empty();
             }
         }
@@ -194,7 +193,7 @@ impl Pool {
     /// Runs queued tasks on this thread until none are left, including
     /// those they spawn.
     pub fn run_all(&self) {
-        let _ = self.run_until(None);
+        let _ = self.run_until(|| false);
     }
 
     /// Whether this thread is one of the pool's workers.
@@ -520,24 +519,42 @@ impl Drop for Workers {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use super::*;
 
     #[test]
-    fn a_group_waits_for_its_tasks() {
+    fn a_group_waits_for_its_tasks_on_the_workers() {
         let pool = Pool::new(4);
         let group = TaskGroup::new(&pool);
-        let count = Arc::new(AtomicUsize::new(0));
-        for _ in 0..50 {
-            let count = Arc::clone(&count);
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let (running, run) = mpsc::channel();
+        let ended = Arc::new(AtomicUsize::new(0));
+        for _ in 0..8 {
+            let (gate, running, ended) = (Arc::clone(&gate), running.clone(), Arc::clone(&ended));
             group.spawn(move || {
-                std::thread::sleep(Duration::from_millis(1));
-                count.fetch_add(1, Ordering::SeqCst);
+                running.send(()).unwrap();
+                let (open, opened) = &*gate;
+                let mut open = open.lock();
+                while !*open {
+                    opened.wait(&mut open);
+                }
+                ended.fetch_add(1, Ordering::SeqCst);
             });
         }
+        // Every worker runs a task, and four more wait in the queue, for the
+        // workers or for the waiting thread.
+        for _ in 0..4 {
+            run.recv().unwrap();
+        }
+        // The gate opens while the wait waits, or before it begins: either
+        // way, the wait returns after every task ends.
+        let opener = Arc::clone(&gate);
+        std::thread::spawn(move || {
+            *opener.0.lock() = true;
+            opener.1.notify_all();
+        });
         group.wait();
-        assert_eq!(count.load(Ordering::SeqCst), 50);
+        assert_eq!(ended.load(Ordering::SeqCst), 8);
     }
 
     #[test]
@@ -560,7 +577,7 @@ mod tests {
             });
         }
         for _ in 0..3 {
-            run.recv_timeout(Duration::from_secs(10)).unwrap();
+            run.recv().unwrap();
         }
         assert_eq!(started(), 3);
         *gate.0.lock() = true;
@@ -576,9 +593,7 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let (inner, counter) = (group.clone(), Arc::clone(&count));
         group.spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
             inner.spawn(move || {
-                std::thread::sleep(Duration::from_millis(20));
                 counter.fetch_add(1, Ordering::SeqCst);
             });
         });
@@ -638,10 +653,10 @@ mod tests {
         }
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
         assert_eq!(count.load(Ordering::SeqCst), 0);
-        // A past deadline stops after the first task.
-        assert!(pool.run_until(Some(Instant::now())));
+        // A run that stops after each task runs one.
+        assert!(pool.run_until(|| true));
         assert_eq!(count.load(Ordering::SeqCst), 1);
-        assert!(!pool.run_until(None));
+        assert!(!pool.run_until(|| false));
         assert_eq!(count.load(Ordering::SeqCst), 3);
         pool.spawn(|| {});
         assert_eq!(wakes.load(Ordering::SeqCst), 2);
@@ -676,7 +691,7 @@ mod tests {
         group.spawn(|| panic!("a task panicked"));
         let (done, finished) = mpsc::channel();
         group.spawn(move || done.send(()).unwrap());
-        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        finished.recv().unwrap();
         group.wait();
     }
 
@@ -686,7 +701,7 @@ mod tests {
         let (report, reported) = mpsc::channel();
         pool.set_panic_handler(Some(Arc::new(move |message| report.send(message).unwrap())));
         pool.spawn(|| panic!("a task panicked"));
-        assert_eq!(reported.recv_timeout(Duration::from_secs(10)).unwrap(), "a task panicked");
+        assert_eq!(reported.recv().unwrap(), "a task panicked");
     }
 
     #[test]
@@ -702,7 +717,7 @@ mod tests {
         group.spawn(|| panic!("another task panicked"));
         group.wait();
         assert_eq!(ran.load(Ordering::SeqCst), 1);
-        assert!(!pool.run_until(None));
+        assert!(!pool.run_until(|| false));
     }
 
     /// The last owner of a pool may be one of its own tasks.
@@ -718,7 +733,7 @@ mod tests {
             done.send(()).unwrap();
         });
         drop(spawner);
-        dropped.recv_timeout(Duration::from_secs(10)).unwrap();
+        dropped.recv().unwrap();
     }
 
     #[test]
@@ -733,14 +748,13 @@ mod tests {
             started.send(()).unwrap();
             let _ = open.recv();
         });
-        start.recv_timeout(Duration::from_secs(10)).unwrap();
+        start.recv().unwrap();
         for value in 0..40 {
             let (active, overlapped, order) = (Arc::clone(&active), Arc::clone(&overlapped), Arc::clone(&order));
             group.spawn(move || {
                 if active.fetch_add(1, Ordering::SeqCst) > 0 {
                     overlapped.fetch_add(1, Ordering::SeqCst);
                 }
-                std::thread::sleep(Duration::from_micros(200));
                 order.lock().push(value);
                 active.fetch_sub(1, Ordering::SeqCst);
                 // It ends as any other: the next task still runs.
@@ -754,7 +768,7 @@ mod tests {
         drop(gate);
         let (done, finished) = mpsc::channel();
         group.spawn(move || done.send(()).unwrap());
-        finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        finished.recv().unwrap();
         assert_eq!(*order.lock(), (0..40).collect::<Vec<_>>());
         assert_eq!(overlapped.load(Ordering::SeqCst), 0);
     }
@@ -768,7 +782,6 @@ mod tests {
         group.spawn(move || {
             let o2 = Arc::clone(&o);
             inner.spawn(move || o2.lock().push(2));
-            std::thread::sleep(Duration::from_millis(20));
             o.lock().push(1);
         });
         group.wait();
@@ -781,13 +794,14 @@ mod tests {
         let group = TaskGroup::serial(&pool);
         let ended = Arc::new(AtomicUsize::new(0));
         let (started, start) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
         let e = Arc::clone(&ended);
         group.spawn(move || {
             started.send(()).unwrap();
-            std::thread::sleep(Duration::from_millis(50));
+            let _ = released.recv();
             e.fetch_add(1, Ordering::SeqCst);
         });
-        start.recv_timeout(Duration::from_secs(10)).unwrap();
+        start.recv().unwrap();
         let saw = Arc::new(Mutex::new(Vec::new()));
         for _ in 0..3 {
             let (e, saw) = (Arc::clone(&ended), Arc::clone(&saw));
@@ -797,6 +811,8 @@ mod tests {
                 e.fetch_add(1, Ordering::SeqCst);
             });
         }
+        // The first task ends while the wait waits, or before it begins.
+        std::thread::spawn(move || drop(release));
         group.wait();
         assert_eq!(*saw.lock(), vec![1, 2, 3]);
     }
@@ -820,11 +836,11 @@ mod tests {
             let o = Arc::clone(&order);
             group.spawn(move || o.lock().push(value));
         }
-        assert!(pool.run_until(Some(Instant::now())));
+        assert!(pool.run_until(|| true));
         assert_eq!(*order.lock(), vec![1, 2]);
         group.wait();
         assert_eq!(*order.lock(), vec![1, 2, 3, 4, 5]);
-        assert!(!pool.run_until(None));
+        assert!(!pool.run_until(|| false));
     }
 
     #[test]
@@ -832,7 +848,7 @@ mod tests {
         let pool = Pool::new(2);
         let (ran, first) = mpsc::channel();
         pool.spawn(move || ran.send(()).unwrap());
-        first.recv_timeout(Duration::from_secs(10)).unwrap();
+        first.recv().unwrap();
         let worker = pool.workers.shared.threads.lock().joined.len();
         assert_eq!(worker, 1);
         // As a renderer forgotten with its graphics holds its pool.
@@ -841,7 +857,8 @@ mod tests {
         assert!(pool.workers.shared.threads.lock().joined.is_empty());
         let (later, dropped) = mpsc::channel::<()>();
         pool.spawn(move || later.send(()).unwrap());
-        assert!(dropped.recv_timeout(Duration::from_secs(1)).is_err(), "a task ran after the shutdown");
+        // The task drops at once, unrun.
+        assert!(dropped.recv().is_err(), "a task ran after the shutdown");
     }
 
     #[test]
@@ -854,7 +871,7 @@ mod tests {
             started.send(()).unwrap();
             let _ = blocked.recv();
         });
-        start.recv_timeout(Duration::from_secs(10)).unwrap();
+        start.recv().unwrap();
         let ran = Arc::new(AtomicUsize::new(0));
         let r = Arc::clone(&ran);
         group.spawn(move || {
@@ -879,6 +896,6 @@ mod tests {
             let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.wait()));
             result.send(waited.is_err()).unwrap();
         });
-        assert!(outcome.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert!(outcome.recv().unwrap());
     }
 }

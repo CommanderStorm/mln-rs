@@ -34,12 +34,12 @@ fn test_map(file_source: Arc<dyn FileSource>, options: MapOptions) -> Map {
     map
 }
 
-/// Holds `map`'s clock at now: its animations, fades and scheduled changes
+/// Holds `map`'s clock: its animations, fades and scheduled changes
 /// move only when the test moves the clock ([`set_time`]), however slowly
 /// the test runs. A test of how the map follows the system's clock and its
 /// host's frame times lets go of it with `map.frame_clock().hold(None)`.
 fn hold_clock(map: &Map) {
-    map.frame_clock().hold(Some(Instant::now()));
+    crate::tests::hold_clock(&map.frame_clock());
 }
 
 /// Moves `map`'s held clock to `time`, and updates the map for a frame at

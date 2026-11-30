@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use tracing::Level;
 
-use super::util::FixtureLog;
+use super::util::{FixtureLog, start};
 use crate::color::Color;
 use crate::constants::DEFAULT_STYLE_TRANSITION_EASE;
 use crate::expression::Functions;
@@ -75,7 +75,7 @@ fn evaluate_static(style: &Style, id: &str) -> BackgroundPaintProperties::Possib
         unevaluated,
         &mut zoom_history,
         zoom,
-        Instant::now(),
+        start(),
         TransitionOptions::default(),
     );
     evaluated
@@ -155,7 +155,7 @@ fn background_color_transition() {
     let mut style = load("background-color/transition");
     let zoom = 0.0_f64;
     let mut zoom_history = ZoomHistory::default();
-    let t0 = Instant::now();
+    let t0 = start();
 
     let background0 = background_style(&style, "background");
     let (unevaluated, evaluated) = transition_and_evaluate(

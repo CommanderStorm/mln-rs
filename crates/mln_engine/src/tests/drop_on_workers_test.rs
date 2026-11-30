@@ -1,25 +1,18 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::ThreadId;
-use std::time::Duration;
-
-use parking_lot::Mutex;
+use std::sync::{Arc, mpsc};
+use std::thread;
 
 use crate::exec::pool::Pool;
 use crate::render::orchestrator::RenderOrchestrator;
 
-/// Records the thread it drops on, after a delay that a drop on the caller's
-/// thread or an orchestrator that didn't wait would show.
-struct Recorder {
-    dropped_on: Arc<Mutex<Option<ThreadId>>>,
-    done: Arc<AtomicBool>,
-}
+/// Calls its function as it drops.
+struct OnDrop<F: FnOnce()>(Option<F>);
 
-impl Drop for Recorder {
+impl<F: FnOnce()> Drop for OnDrop<F> {
     fn drop(&mut self) {
-        std::thread::sleep(Duration::from_millis(20));
-        *self.dropped_on.lock() = Some(std::thread::current().id());
-        self.done.store(true, Ordering::SeqCst);
+        if let Some(f) = self.0.take() {
+            f();
+        }
     }
 }
 
@@ -35,37 +28,38 @@ fn orchestrator(pool: &Pool) -> RenderOrchestrator {
     )
 }
 
-fn recorder() -> (Recorder, Arc<Mutex<Option<ThreadId>>>, Arc<AtomicBool>) {
-    let dropped_on = Arc::new(Mutex::new(None));
-    let done = Arc::new(AtomicBool::new(false));
-    (Recorder { dropped_on: Arc::clone(&dropped_on), done: Arc::clone(&done) }, dropped_on, done)
-}
-
 #[test]
 fn drops_on_a_worker() {
     let orchestrator = orchestrator(&crate::tests::pool());
-    let (recorder, dropped_on, done) = recorder();
-    orchestrator.drop_on_workers(recorder);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !done.load(Ordering::SeqCst) {
-        assert!(std::time::Instant::now() < deadline, "the value didn't drop");
-        std::thread::yield_now();
-    }
-    let thread = dropped_on.lock().expect("the value dropped");
-    assert_ne!(thread, std::thread::current().id());
+    let (sender, dropped_on) = mpsc::channel();
+    orchestrator.drop_on_workers(OnDrop(Some(move || sender.send(thread::current().id()).unwrap())));
+    assert_ne!(dropped_on.recv().unwrap(), thread::current().id());
 }
 
 /// The drop waits for a value that a worker drops, and drops one that no
 /// worker took yet itself.
 #[test]
 fn the_orchestrator_waits_for_what_it_drops_on_workers() {
-    let orchestrator = orchestrator(&crate::tests::pool());
-    let values: Vec<_> = (0..8).map(|_| recorder()).collect();
-    let mut done = Vec::new();
-    for (recorder, _, value_done) in values {
-        orchestrator.drop_on_workers(recorder);
-        done.push(value_done);
-    }
+    let orchestrator = orchestrator(&Pool::new(1));
+    // The pool's one worker drops the first value, which waits for the
+    // second to drop.
+    let (started, worker_started) = mpsc::channel();
+    let (open, gate) = mpsc::channel();
+    let worker_done = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&worker_done);
+    orchestrator.drop_on_workers(OnDrop(Some(move || {
+        started.send(()).unwrap();
+        gate.recv().unwrap();
+        done.store(true, Ordering::SeqCst);
+    })));
+    worker_started.recv().unwrap();
+    let (sender, queued_dropped_on) = mpsc::channel();
+    orchestrator.drop_on_workers(OnDrop(Some(move || {
+        sender.send(thread::current().id()).unwrap();
+        open.send(()).unwrap();
+    })));
+
     drop(orchestrator);
-    assert!(done.iter().all(|done| done.load(Ordering::SeqCst)), "the orchestrator's drop waits for the values'");
+    assert_eq!(queued_dropped_on.recv().unwrap(), thread::current().id(), "the drop dropped the queued value");
+    assert!(worker_done.load(Ordering::SeqCst), "the drop waited for the worker's");
 }

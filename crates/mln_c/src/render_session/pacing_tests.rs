@@ -1,18 +1,28 @@
-//! `mln_render_session_set_frame_pacing()`: its options and its session, and
-//! on the platforms with a display to follow, the frames it demands. The
-//! runtime's tests cover how a pacer demands frames, and `mln_runtime::frame_pacer`'s
-//! each platform's source.
+//! `mln_render_session_set_frame_pacing()`: its options and its session, that
+//! null options stop a pacer that the test refreshes, and on the platforms
+//! with a display to follow, the frames it demands. The runtime's tests cover
+//! how a pacer demands frames, and `mln_runtime::frame_pacer`'s each
+//! platform's source.
 
 use core::ffi::c_void;
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::Duration;
 
-use super::tests::{attach_options, demand, offscreen_target, release_session, rendered_session, sized};
+use ::mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
+
+use super::tests::{
+    attach_options, demand, frame_wakes, offscreen_target, release_session, rendered_session, sized,
+    wait_for_frame_wake,
+};
 use super::*;
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_UNSUPPORTED, mln_map, mln_runtime,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map,
+    mln_runtime,
 };
-use crate::map::tests::{create_map, options, release_map};
+use crate::map::mln_map_set_style_json;
+use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_target::mln_map_attach;
-use crate::runtime::tests::{Waiter, create as create_runtime, release as release_runtime};
+use crate::runtime::tests::{Waiter, channel_completion, create as create_runtime, release as release_runtime};
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
@@ -150,61 +160,115 @@ fn set_frame_pacing_checks_its_session() {
     end(runtime, map, session);
 }
 
+// MARK: - Paced frames
+
+unsafe extern "C" fn send_update_generation(user_data: *mut c_void, result: *const mln_completion_result) {
+    // SAFETY: the sender that `channel_completion` boxed, and the library's
+    // result.
+    unsafe {
+        let sender = &*user_data.cast::<mpsc::Sender<(mln_status, u64)>>();
+        let _ = sender.send(((*result).status, (*result).render_update_generation));
+    }
+}
+
+/// Gives `map` a background of `color`, and returns the map update
+/// generation of the frames that show it.
+fn paint(map: mln_map, color: &str) -> u64 {
+    let style = format!(
+        r#"{{"version":8,"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
+    );
+    let (completion, receiver) = channel_completion::<(mln_status, u64)>(send_update_generation);
+    // SAFETY: local arguments, and a completion whose sender the library
+    // releases after its call.
+    let status = unsafe { mln_map_set_style_json(map, view(&style), &raw const completion, NO_DIAGNOSTIC) };
+    assert_eq!(status, MLN_STATUS_OK);
+    let (status, generation) = receiver.recv().unwrap();
+    assert_eq!(status, MLN_STATUS_OK);
+    generation
+}
+
+/// Waits for a frame that the pacing demanded and that shows the map update
+/// `generation`, skipping the frames before it.
+fn wait_for_paced_frame(session: mln_render_session, generation: u64) {
+    loop {
+        let seen = frame_wakes();
+        for result in drain(session) {
+            assert_eq!(result.token, 0, "only the pacing demands frames");
+            if result.disposition == MLN_RENDER_RESULT_RENDERED && result.map_update_generation >= generation {
+                return;
+            }
+        }
+        wait_for_frame_wake(seen);
+    }
+}
+
+/// A display that the test refreshes: each refresh that its pacer schedules
+/// arrives on `scheduled`, and `refresh` sends one.
+struct FakeDisplay {
+    vsyncs: Arc<OnceLock<Vsyncs>>,
+    scheduled: mpsc::Receiver<()>,
+    refreshes: u32,
+}
+
+struct FakeSource(mpsc::Sender<()>);
+
+impl VsyncSource for FakeSource {
+    fn schedule(&self) {
+        let _ = self.0.send(());
+    }
+}
+
+impl FakeDisplay {
+    fn pacer() -> (Self, Arc<FramePacer>) {
+        let (schedule, scheduled) = mpsc::channel();
+        let vsyncs = Arc::new(OnceLock::new());
+        let pacer = FramePacer::with_source(None, |sent, _| {
+            let _ = vsyncs.set(sent);
+            Ok::<_, Error>(FakeSource(schedule))
+        })
+        .unwrap();
+        (Self { vsyncs, scheduled, refreshes: 0 }, pacer)
+    }
+
+    /// Reports a refresh, whether or not the pacer scheduled one.
+    fn refresh(&mut self) {
+        self.refreshes += 1;
+        self.vsyncs.get().unwrap().vsync(Duration::from_millis(16) * self.refreshes);
+    }
+}
+
+/// Null options stop a session's pacing: a refresh of the pacer it had
+/// demands nothing.
+#[test]
+fn null_options_stop_pacing() {
+    let (runtime, map, session) = settled_session();
+    let (mut display, pacer) = FakeDisplay::pacer();
+    resolve(session).unwrap().session.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
+    let generation = paint(map, "red");
+    display.scheduled.recv().unwrap();
+    display.refresh();
+    wait_for_paced_frame(session, generation);
+
+    assert_eq!(set_pacing(session, None), MLN_STATUS_OK);
+    barrier(session);
+    drain(session);
+    // The map's redraw has reached the session by the barrier, so a pacer
+    // that the session still followed would answer this refresh with a frame.
+    // The test holds the pacer, so the refresh reaches it.
+    paint(map, "green");
+    barrier(session);
+    display.refresh();
+    barrier(session);
+    assert!(drain(session).is_empty());
+    end(runtime, map, session);
+}
+
 // MARK: - The display's frames
 
 /// The platforms with a display to follow from any thread.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_env = "ohos"))]
 mod display {
-    use std::time::{Duration, Instant};
-
     use super::*;
-    use crate::generated::types::mln_completion_result;
-    use crate::map::mln_map_set_style_json;
-    use crate::map::tests::view;
-    use crate::runtime::tests::channel_completion;
-
-    const TIMEOUT: Duration = Duration::from_secs(30);
-
-    unsafe extern "C" fn send_update_generation(user_data: *mut c_void, result: *const mln_completion_result) {
-        // SAFETY: the sender that `channel_completion` boxed, and the library's
-        // result.
-        unsafe {
-            let sender = &*user_data.cast::<std::sync::mpsc::Sender<(mln_status, u64)>>();
-            let _ = sender.send(((*result).status, (*result).render_update_generation));
-        }
-    }
-
-    /// Gives `map` a background of `color`, and returns the map update
-    /// generation of the frames that show it.
-    fn paint(map: mln_map, color: &str) -> u64 {
-        let style = format!(
-            r#"{{"version":8,"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
-        );
-        let (completion, receiver) = channel_completion::<(mln_status, u64)>(send_update_generation);
-        // SAFETY: local arguments, and a completion whose sender the library
-        // releases after its call.
-        let status = unsafe { mln_map_set_style_json(map, view(&style), &raw const completion, NO_DIAGNOSTIC) };
-        assert_eq!(status, MLN_STATUS_OK);
-        let (status, generation) = receiver.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(status, MLN_STATUS_OK);
-        generation
-    }
-
-    /// Waits for a frame that the pacing demanded and that shows the map update
-    /// `generation`, skipping the frames before it.
-    fn wait_for_paced_frame(session: mln_render_session, generation: u64) {
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
-            for result in drain(session) {
-                assert_eq!(result.token, 0, "only the pacing demands frames");
-                if result.disposition == MLN_RENDER_RESULT_RENDERED && result.map_update_generation >= generation {
-                    return;
-                }
-            }
-            assert!(Instant::now() < deadline, "no paced frame showed update {generation}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
 
     /// The display paces a session, and a call that fails leaves its pacing.
     #[test]
@@ -219,14 +283,6 @@ mod display {
             let invalid = pacing(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, 0, core::ptr::null_mut());
             assert_eq!(set_pacing(session, Some(&invalid)), MLN_STATUS_INVALID_ARGUMENT);
             wait_for_paced_frame(session, paint(map, "blue"));
-            // Without pacing, nothing demands a frame.
-            assert_eq!(set_pacing(session, None), MLN_STATUS_OK);
-            barrier(session);
-            drain(session);
-            paint(map, "green");
-            barrier(session);
-            std::thread::sleep(Duration::from_millis(100));
-            assert!(drain(session).is_empty());
             end(runtime, map, session);
         }
     }

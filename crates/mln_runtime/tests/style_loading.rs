@@ -19,7 +19,7 @@ use crate::support::still::{
     StillMap, StillOptions, center_pixel, check_image, file_response, ll, not_found, read_file, recv, serve,
     test_device,
 };
-use crate::support::{TempDir, TestRuntime, eventually, map, wait};
+use crate::support::{EventLog, TempDir, TestRuntime, map, wait};
 
 /// A runtime that keeps its cache in `dir`.
 fn cached_runtime(dir: &TempDir) -> TestRuntime {
@@ -94,8 +94,7 @@ fn a_sourceless_style_loaded_after_the_camera_renders() {
     );
 
     map.settle();
-    let finished = map.events.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::LoadingFinished)));
-    assert!(finished.is_some(), "the map never finished loading");
+    map.events.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::LoadingFinished)));
     assert_eq!(center_pixel(&map.image()), [0, 255, 0, 255]);
 }
 
@@ -225,9 +224,12 @@ fn style_expired() {
     let unedited = map(&runtime);
     wait(unedited.set_style_url(STYLE_URL));
     let revalidation = live_revalidation(&revalidations);
+    // The revalidated style loads on the runtime's thread, after the answer,
+    // and reports that it loaded.
+    let log = EventLog::install(&runtime);
     revalidation.respond(revalidated_style()).unwrap();
-    // The revalidated style loads on the runtime's thread, after the answer.
-    assert!(eventually(|| wait(unedited.style_layer("revalidated")).is_some()), "the revalidated style loads");
+    log.wait_for(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::StyleLoaded)));
+    assert!(wait(unedited.style_layer("revalidated")).is_some(), "the revalidated style loads");
 
     let dir = TempDir::new();
     let (runtime, revalidations) = expired_style_runtime(&dir);

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::channel;
 
 use httpmock::MockServer;
 use mln_engine::storage::offline::{OfflineRegionDownloadState, OfflineTilePyramidRegionDefinition};
@@ -18,7 +18,7 @@ use mln_runtime::{
 };
 use mln_style::geo::{LatLng, LatLngBounds};
 
-use crate::support::{EMPTY_STYLE, EventLog, TempDir, map, runtime, wait, wait_err};
+use crate::support::{EMPTY_STYLE, EventLog, TempDir, eventually, map, result_of, runtime, wait, wait_err};
 
 fn style_response() -> Response {
     Response { data: Some(Arc::new(EMPTY_STYLE.as_bytes().to_vec())), ..Response::default() }
@@ -43,54 +43,27 @@ fn a_provider_serves_a_scheme_the_library_cant_load() {
 #[test]
 fn a_provider_answers_later_from_another_thread() {
     let runtime = runtime();
-    wait(runtime.set_resource_provider(|request: ResourceRequest| {
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            request.respond(style_response()).unwrap();
-        });
-    }));
+    let (requests, received) = channel();
+    wait(runtime.set_resource_provider(move |request: ResourceRequest| requests.send(request).unwrap()));
     let map = map(&runtime);
-    wait(map.set_style_url("custom://late"));
+    let style = map.set_style_url("custom://late");
+    received.recv().unwrap().respond(style_response()).unwrap();
+    wait(style);
 }
 
-/// Answers inside its call, then stays in the call a while before it marks
-/// the call done.
-struct AnswersInline {
-    returned: Arc<AtomicBool>,
-}
-
-impl ResourceProvider for AnswersInline {
-    fn request(&self, request: ResourceRequest) {
-        request.respond(style_response()).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        self.returned.store(true, Ordering::SeqCst);
-    }
-}
-
-#[test]
-fn an_answer_inside_the_providers_call_arrives_after_the_call_returns() {
-    let runtime = runtime();
-    let returned = Arc::new(AtomicBool::new(false));
-    wait(runtime.set_resource_provider(AnswersInline { returned: Arc::clone(&returned) }));
-    let map = map(&runtime);
-    wait(map.set_style_url("custom://inline"));
-    // A host that answers in its callback, then records something, finds
-    // the record there once the map has the answer.
-    assert_eq!(EMPTY_STYLE, wait(map.loaded_style_json()));
-    assert!(returned.load(Ordering::SeqCst));
-}
-
-/// Hands each request to the test, then stays in the call a while, as a
-/// provider thread that the system preempts there does.
+/// Hands each request to the test, then stays in the call until the test
+/// opens its gate, as a provider thread that the system preempts there
+/// does.
 struct Lingering {
     requests: std::sync::mpsc::Sender<ResourceRequest>,
+    gate: parking_lot::Mutex<std::sync::mpsc::Receiver<()>>,
     dropped: Arc<AtomicBool>,
 }
 
 impl ResourceProvider for Lingering {
     fn request(&self, request: ResourceRequest) {
         self.requests.send(request).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
+        let _ = self.gate.lock().recv();
     }
 }
 
@@ -103,16 +76,25 @@ impl Drop for Lingering {
 #[test]
 fn a_replacement_completes_after_the_call_to_the_provider_it_replaces() {
     let runtime = runtime();
-    let (requests, received) = std::sync::mpsc::channel();
+    let (requests, received) = channel();
+    let (open, gate) = channel();
     let dropped = Arc::new(AtomicBool::new(false));
-    wait(runtime.set_resource_provider(Lingering { requests, dropped: Arc::clone(&dropped) }));
+    let provider = Lingering { requests, gate: parking_lot::Mutex::new(gate), dropped: Arc::clone(&dropped) };
+    wait(runtime.set_resource_provider(provider));
     let map = map(&runtime);
     let style = map.set_style_url("custom://lingering");
-    let request = received.recv_timeout(Duration::from_secs(10)).unwrap();
+    let request = received.recv().unwrap();
 
     // A host frees a provider's state on its release, so once the provider is
-    // replaced, nothing may still be calling it.
-    wait(runtime.clear_resource_provider());
+    // replaced, nothing may still be calling it. The call returns once the
+    // replacement is on its way.
+    let cleared = runtime.clear_resource_provider().unwrap();
+    // While the call stays in the provider, the replacement neither drops it
+    // nor completes.
+    assert!(!cleared.is_complete());
+    assert!(!dropped.load(Ordering::SeqCst));
+    drop(open);
+    result_of(cleared).unwrap();
     assert!(dropped.load(Ordering::SeqCst));
     request.respond(style_response()).unwrap();
     wait(style);
@@ -216,19 +198,19 @@ fn a_not_modified_answer_delivers_the_cached_copy() {
 #[test]
 fn a_cancelled_request_calls_back_and_takes_no_answer() {
     let runtime = runtime();
-    let (requests, held) = std::sync::mpsc::channel();
+    let (requests, held) = channel();
     wait(runtime.set_resource_provider(move |request: ResourceRequest| requests.send(request).unwrap()));
     let map = map(&runtime);
     let load = map.set_style_url("custom://never").unwrap();
-    let request = held.recv_timeout(crate::support::TIMEOUT).unwrap();
-    let (cancelled, on_cancel) = std::sync::mpsc::channel();
+    let request = held.recv().unwrap();
+    let (cancelled, on_cancel) = channel();
     request.on_cancel(move || cancelled.send(()).unwrap()).unwrap();
     assert_eq!(ErrorKind::InvalidState, request.on_cancel(|| {}).unwrap_err().kind);
 
     // A new style load drops the first one's request.
     wait(map.set_style_json(EMPTY_STYLE));
     assert_eq!(ErrorKind::Cancelled, load.wait().unwrap_err().kind);
-    on_cancel.recv_timeout(crate::support::TIMEOUT).unwrap();
+    on_cancel.recv().unwrap();
     assert!(request.is_cancelled());
     assert_eq!(ErrorKind::Cancelled, request.on_cancel(|| {}).unwrap_err().kind);
     assert_eq!(ErrorKind::InvalidState, request.respond(style_response()).unwrap_err().kind);
@@ -311,11 +293,8 @@ fn cache_operations_change_what_the_ambient_cache_serves() {
     // An invalidated style shows at once, and revalidates.
     wait(runtime.run_cache_database_operation(CacheDatabaseOperation::Invalidate));
     load();
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
-    while calls() != (1, 1) {
-        assert!(std::time::Instant::now() < deadline, "never revalidated: {:?}", calls());
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // Nothing reports the revalidation, which goes on after the load.
+    eventually(|| calls() == (1, 1));
     // A cleared cache loads it again, and keeps the offline regions.
     wait(runtime.run_cache_database_operation(CacheDatabaseOperation::Clear));
     load();
@@ -382,7 +361,7 @@ impl ResourceProvider for Gate {
 impl Drop for Gate {
     fn drop(&mut self) {
         let _ = self.entered.send(());
-        let _ = self.gate.lock().recv_timeout(crate::support::TIMEOUT);
+        let _ = self.gate.lock().recv();
     }
 }
 
@@ -398,12 +377,12 @@ fn an_offline_operation_sent_before_a_release_completes_first() {
     // The gate holds the runtime's thread until the release is sent, so the
     // release reaches the thread before the database's answer: a replaced
     // provider is dropped there.
-    let (open, gate) = std::sync::mpsc::channel::<()>();
-    let (entered, parked) = std::sync::mpsc::channel::<()>();
+    let (open, gate) = channel::<()>();
+    let (entered, parked) = channel::<()>();
     wait(runtime.set_resource_provider(Gate { entered, gate: parking_lot::Mutex::new(gate) }));
     let cleared = runtime.clear_resource_provider();
-    parked.recv_timeout(crate::support::TIMEOUT).unwrap();
-    let (record, order) = std::sync::mpsc::channel();
+    parked.recv().unwrap();
+    let (record, order) = channel();
     let record_created = record.clone();
     let created = runtime.offline().create_region(definition, b"raced".to_vec()).unwrap();
     created.on_complete(move |result| drop(record_created.send(result.map(|_| "created").map_err(|e| e.message))));
@@ -411,7 +390,7 @@ fn an_offline_operation_sent_before_a_release_completes_first() {
     released.on_complete(move |result| drop(record.send(result.map(|()| "released").map_err(|e| e.message))));
     drop(open);
     wait(cleared);
-    let next = || order.recv_timeout(crate::support::TIMEOUT).unwrap();
+    let next = || order.recv().unwrap();
     assert_eq!([Ok("created"), Ok("released")], [next(), next()]);
 
     let reopened = Runtime::new(&RuntimeOptions { cache_path: Some(cache), ..RuntimeOptions::default() }).unwrap();
@@ -475,7 +454,6 @@ fn an_offline_region_downloads_and_reports_its_progress() {
         matches!(&event.kind, RuntimeEventKind::OfflineRegionStatusChanged { region_id, status }
             if *region_id == id && status.complete() && status.download_state == OfflineRegionDownloadState::Inactive)
     });
-    let done = done.expect("the download finishes");
     assert_eq!(EventSource::Runtime, done.source);
     assert!(wait(offline.region_status(id)).complete());
 

@@ -4,21 +4,18 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
-use std::time::{Duration, Instant};
 
 use mln_engine::map::MapMode;
 use mln_engine::storage::Response;
 use mln_runtime::{
-    AttachOptions, Completion, Error, Map, MapOptions, RenderSession, RenderTarget, ResourceRequest, Runtime,
-    RuntimeEvent, RuntimeOptions,
+    AttachOptions, Completion, DemandMode, DriverWork, Error, FrameDemand, FrameResult, Map, MapOptions, RenderSession,
+    RenderTarget, ResourceRequest, Runtime, RuntimeEvent, RuntimeOptions, Wake,
 };
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
 
 pub(crate) mod lends;
 pub(crate) mod still;
-
-pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) const EMPTY_STYLE: &str = r#"{"version":8,"sources":{},"layers":[]}"#;
 
@@ -45,7 +42,6 @@ impl Drop for TestRuntime {
         if std::thread::panicking() {
             return;
         }
-        let deadline = Instant::now() + TIMEOUT;
         loop {
             match self.0.release() {
                 Ok(released) => {
@@ -53,12 +49,10 @@ impl Drop for TestRuntime {
                     return;
                 }
                 // Refused while a map, or a session holding one, hasn't
-                // let go yet.
-                Err(error) if error.message.contains("maps first") && Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                // Released by the test already, or a map outlived the
-                // deadline, which the test that leaked it shows.
+                // let go yet, which nothing reports: a test that leaks one
+                // hangs here.
+                Err(error) if error.message.contains("maps first") => std::thread::yield_now(),
+                // Released by the test already.
                 Err(_) => return,
             }
         }
@@ -120,23 +114,15 @@ pub(crate) fn level_terrain_map(runtime: &Runtime) -> (Map, RenderSession) {
     (map, session)
 }
 
-/// How long a test waits for a completion before it fails, which is far
-/// longer than any command takes.
-pub(crate) const COMPLETION_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// Waits for the result of `completion`. A result that doesn't arrive within
-/// [`COMPLETION_TIMEOUT`] fails the test at the caller's line, instead of
-/// hanging it.
+/// Waits for the result of `completion`, on any thread but the one that
+/// resolves it.
 #[track_caller]
 pub(crate) fn result_of<T: Send + 'static>(completion: Completion<T>) -> Result<T, Error> {
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     completion.on_complete(move |result| {
         let _ = sender.send(result);
     });
-    let Ok(result) = receiver.recv_timeout(COMPLETION_TIMEOUT) else {
-        panic!("the completion waited for here didn't complete within {COMPLETION_TIMEOUT:?}");
-    };
-    result
+    receiver.recv().expect("the completion completes")
 }
 
 /// The result of a command that was sent.
@@ -151,16 +137,179 @@ pub(crate) fn wait_err<T: Send + 'static + std::fmt::Debug>(completion: Result<C
     result_of(completion.unwrap()).unwrap_err()
 }
 
-/// Waits until `done` holds, polling.
-pub(crate) fn eventually(mut done: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
-        if done() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(5));
+/// Waits until `done` holds, polling it between other threads' turns, for a
+/// state that no event reports. It has no deadline: nextest ends a test that
+/// hangs.
+pub(crate) fn eventually(mut done: impl FnMut() -> bool) {
+    while !done() {
+        std::thread::yield_now();
     }
-    done()
+}
+
+/// A count that callbacks add to and tests wait on, such as the calls of a
+/// wake.
+#[derive(Clone, Default)]
+pub(crate) struct Count(Arc<(Mutex<usize>, Condvar)>);
+
+impl Count {
+    pub(crate) fn add(&self) {
+        let (count, changed) = &*self.0;
+        *count.lock() += 1;
+        changed.notify_all();
+    }
+
+    pub(crate) fn get(&self) -> usize {
+        *self.0.0.lock()
+    }
+
+    /// Waits until the count reaches `count`.
+    pub(crate) fn wait_for(&self, count: usize) {
+        let (counted, changed) = &*self.0;
+        let mut counted = counted.lock();
+        while *counted < count {
+            changed.wait(&mut counted);
+        }
+    }
+
+    /// A wake that adds to the count, after it calls `inner`.
+    pub(crate) fn wake_after(&self, inner: Option<Wake>) -> Wake {
+        let count = self.clone();
+        Arc::new(move || {
+            if let Some(inner) = &inner {
+                inner();
+            }
+            count.add();
+        })
+    }
+
+    /// A wake that adds to the count.
+    pub(crate) fn wake(&self) -> Wake {
+        self.wake_after(None)
+    }
+}
+
+/// Waits until `done` holds, checking it again each time `count` grows: for
+/// a state that only the events that `count` counts change.
+pub(crate) fn until(count: &Count, mut done: impl FnMut() -> bool) {
+    loop {
+        let seen = count.get();
+        if done() {
+            return;
+        }
+        count.wait_for(seen + 1);
+    }
+}
+
+/// Services `driver` until `done` holds, waiting between services for
+/// `wakes` to grow: the session's driver work wake and whatever else changes
+/// what `done` checks.
+pub(crate) fn service_until(driver: &DriverWork, wakes: &Count, mut done: impl FnMut() -> bool) {
+    loop {
+        let seen = wakes.get();
+        if done() {
+            return;
+        }
+        driver.service().unwrap();
+        if done() {
+            return;
+        }
+        wakes.wait_for(seen + 1);
+    }
+}
+
+/// A render session whose frame wake counts its calls, so that a test can
+/// wait for its frame results.
+pub(crate) struct Session {
+    pub(crate) session: RenderSession,
+    /// The calls of the frame wake.
+    pub(crate) frame_wakes: Count,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session").field("session", &self.session).finish_non_exhaustive()
+    }
+}
+
+impl std::ops::Deref for Session {
+    type Target = RenderSession;
+
+    fn deref(&self) -> &RenderSession {
+        &self.session
+    }
+}
+
+impl Session {
+    /// Attaches a session to `map` as [`Map::attach`] does, whose frame wake
+    /// counts its calls after it calls the one of `options`.
+    pub(crate) fn attach(
+        map: &Map,
+        target: RenderTarget,
+        mut options: AttachOptions,
+    ) -> Result<(Session, Completion<()>), Error> {
+        let frame_wakes = Count::default();
+        options.frame_wake = Some(frame_wakes.wake_after(options.frame_wake.take()));
+        let (session, attached) = map.attach(target, options)?;
+        Ok((Session { session, frame_wakes }, attached))
+    }
+
+    /// Waits until the session has `count` frame results, and takes them,
+    /// and any that came with them.
+    #[track_caller]
+    pub(crate) fn take_results(&self, count: usize) -> Vec<FrameResult> {
+        let mut results = Vec::new();
+        until(&self.frame_wakes, || {
+            results.extend(self.drain_frame_results().unwrap());
+            results.len() >= count
+        });
+        results
+    }
+
+    /// Waits for the session's next frame result, and takes it, which must
+    /// be the only one.
+    #[track_caller]
+    pub(crate) fn take_one(&self) -> FrameResult {
+        let mut results = self.take_results(1);
+        assert_eq!(1, results.len(), "{results:?}");
+        results.swap_remove(0)
+    }
+
+    /// Demands a frame in `mode` with `token`, and waits for its result,
+    /// taking the results before it.
+    #[track_caller]
+    pub(crate) fn frame(&self, mode: DemandMode, token: u64) -> FrameResult {
+        self.demand_frame(FrameDemand::new(mode, token)).unwrap();
+        let mut results = Vec::new();
+        until(&self.frame_wakes, || {
+            results.extend(self.drain_frame_results().unwrap());
+            results.iter().any(|result| result.token == Some(token))
+        });
+        results.into_iter().find(|result| result.token == Some(token)).unwrap()
+    }
+
+    /// Demands frames until `done` takes the result of one: a frame drawn
+    /// even if nothing changed first, for a map whose last frame may have
+    /// shown everything already, then one for each update of the map.
+    #[track_caller]
+    pub(crate) fn frames_until<T>(&self, mut done: impl FnMut(FrameResult) -> Option<T>) -> T {
+        let mut mode = DemandMode::Force;
+        loop {
+            if let Some(value) = done(self.frame(mode, 0)) {
+                return value;
+            }
+            mode = DemandMode::WaitForUpdate;
+        }
+    }
+
+    /// Draws frames, as [`frames_until`](Self::frames_until) does, until one
+    /// shows everything loaded with nothing left to animate. Returns that
+    /// frame's result.
+    #[track_caller]
+    pub(crate) fn settle(&self) -> FrameResult {
+        self.frames_until(|result| {
+            (result.mode == mln_engine::RenderMode::Full && !result.needs_repaint).then_some(result)
+        })
+    }
 }
 
 /// The warnings logged so far in the test's process, from any thread, each
@@ -236,22 +385,23 @@ impl EventLog {
         self.shared.0.lock().clone()
     }
 
-    /// Waits until the events hold an event that `wanted` accepts, or gives
-    /// `None` after [`COMPLETION_TIMEOUT`]. An event can wait on what a
-    /// command waits on, such as the network, so it gets as long.
-    pub(crate) fn wait_for(&self, mut wanted: impl FnMut(&RuntimeEvent) -> bool) -> Option<RuntimeEvent> {
+    /// Waits until the events hold an event that `wanted` accepts, and
+    /// returns it.
+    pub(crate) fn wait_for(&self, mut wanted: impl FnMut(&RuntimeEvent) -> bool) -> RuntimeEvent {
+        let mut found = None;
+        self.wait_until(|events| {
+            found = events.iter().find(|event| wanted(event)).cloned();
+            found.is_some()
+        });
+        found.unwrap()
+    }
+
+    /// Waits until `done` holds for the events so far.
+    pub(crate) fn wait_until(&self, mut done: impl FnMut(&[RuntimeEvent]) -> bool) {
         let (events, changed) = &*self.shared;
-        let deadline = Instant::now() + COMPLETION_TIMEOUT;
         let mut events = events.lock();
-        loop {
-            if let Some(event) = events.iter().find(|event| wanted(event)) {
-                return Some(event.clone());
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return None;
-            }
-            changed.wait_for(&mut events, deadline - now);
+        while !done(&events) {
+            changed.wait(&mut events);
         }
     }
 }

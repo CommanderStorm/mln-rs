@@ -696,12 +696,12 @@ mod tests {
         assert_eq!(calls, expected);
     }
 
-    /// A tile that records the data it receives.
-    struct Recorder(Arc<Mutex<Vec<u32>>>);
+    /// A tile that sends the data it receives.
+    struct Recorder(std::sync::mpsc::Sender<u32>);
 
     impl CustomTileSubscriber<u32> for Recorder {
         fn set_tile_data(&self, data: u32) {
-            self.0.lock().push(data);
+            let _ = self.0.send(data);
         }
         fn set_tile_error(&self, _error: Error) {}
         fn invalidate_tile_data(&self) {}
@@ -724,24 +724,20 @@ mod tests {
             (Some(fetch), None)
         });
 
-        let received: Arc<Mutex<Vec<u32>>> = Arc::default();
+        let (answers, received) = std::sync::mpsc::channel();
         let tiles: Vec<_> = (0..8).map(|x| CanonicalTileID::new(3, x, 0)).collect();
         for (key, tile) in tiles.iter().enumerate() {
             let id = OverscaledTileID::new(3, 0, *tile);
-            provider.fetch_tile(id, key as SubscriberKey, Box::new(Recorder(Arc::clone(&received))));
+            provider.fetch_tile(id, key as SubscriberKey, Box::new(Recorder(answers.clone())));
         }
-        // Each fetch answers before the next, so the last answer comes last.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while received.lock().len() < tiles.len() {
-            assert!(std::time::Instant::now() < deadline, "the host's answers didn't arrive");
-            std::thread::yield_now();
-        }
+        let received: Vec<u32> = received.iter().take(tiles.len()).collect();
 
+        // Each fetch answers before the next, so the last answer comes last.
         let fetches = fetches.lock();
         assert_eq!(tiles, fetches.iter().map(|(_, tile)| *tile).collect::<Vec<_>>());
         let caller = std::thread::current().id();
         assert!(fetches.iter().all(|(thread, _)| *thread != caller));
-        assert_eq!((0..8).collect::<Vec<u32>>(), *received.lock());
+        assert_eq!((0..8).collect::<Vec<u32>>(), received);
     }
 
     /// A tile that records when its data goes stale.

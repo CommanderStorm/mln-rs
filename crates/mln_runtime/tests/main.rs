@@ -16,6 +16,8 @@ mod concave_image;
 // The padding of cameras, which moves the center that maps draw around.
 mod content_insets;
 mod devices;
+// Continuous maps that the tests draw as a display does, on a held clock.
+mod display;
 mod driver;
 // Tiles that are empty or that their tilesets don't have.
 mod empty_tiles;
@@ -49,6 +51,8 @@ mod large_bucket;
 mod layer_updates;
 // A layer that draws with the backend's own commands, which the frame lends it.
 mod lent_commands;
+// Sessions that a frame pacer demands frames of.
+mod pacing;
 // Maps whose scale factor changes.
 mod pixel_ratio;
 mod placement;

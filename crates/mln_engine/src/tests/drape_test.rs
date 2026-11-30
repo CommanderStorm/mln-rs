@@ -4,7 +4,6 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use approx::assert_abs_diff_eq;
 use glam::DVec4;
@@ -23,6 +22,7 @@ use super::fake_gpu::FakeGpu;
 use super::with_context;
 use crate::camera::transform::Transform;
 use crate::camera::{CameraOptions, ConstrainMode, Elevation, View};
+use crate::exec::pool::Pool;
 use crate::layer::render_layer::FrameSourceTiles;
 use crate::map::{MapMode, TerrainOptions};
 use crate::render::clip_masks::ClipMasks;
@@ -318,7 +318,8 @@ fn drapes_of<R>(style: &str, read: impl FnOnce(&Drapes) -> R) -> R {
     let size = Size::new(256, 256);
     let mut gpu = FakeGpu::default();
     let mut target = OffscreenTarget::<FakeGpu>::new(mln_gfx::Size::new(size.width, size.height));
-    let pool = crate::tests::pool();
+    // The renderer's background work runs between its frames.
+    let pool = Pool::local();
     let mut renderer = Renderer::new(
         &gpu,
         1.0,
@@ -386,7 +387,7 @@ fn drapes_of<R>(style: &str, read: impl FnOnce(&Drapes) -> R) -> R {
         if complete {
             break;
         }
-        std::thread::sleep(Duration::from_millis(1));
+        pool.run_all();
     }
     assert!(complete, "no frame was complete");
     let read = read(renderer.terrain().drapes());

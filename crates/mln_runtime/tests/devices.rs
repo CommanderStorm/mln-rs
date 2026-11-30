@@ -12,7 +12,7 @@ use mln_runtime::{
 };
 use mln_style::size::Size;
 
-use crate::support::{eventually, runtime, wait};
+use crate::support::{Session, eventually, runtime, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 /// The size of the host\'s textures, which the backends take as gfx\'s.
@@ -35,22 +35,17 @@ fn map_of(runtime: &Runtime, color: &str) -> Map {
     map
 }
 
-fn attach(map: &Map, target: RenderTarget, producer_sync_kinds: SyncKinds) -> RenderSession {
+fn attach(map: &Map, target: RenderTarget, producer_sync_kinds: SyncKinds) -> Session {
     let options = AttachOptions { producer_sync_kinds, ..AttachOptions::default() };
-    let (session, attached) = map.attach(target, options).unwrap();
+    let (session, attached) = Session::attach(map, target, options).unwrap();
     attached.wait().unwrap();
     session
 }
 
 /// Renders a forced frame and returns how it finished.
-fn render(session: &RenderSession) -> FrameDisposition {
+fn render(session: &Session) -> FrameDisposition {
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    let mut results = Vec::new();
-    assert!(eventually(|| {
-        results.extend(session.drain_frame_results().unwrap());
-        !results.is_empty()
-    }));
-    results[0].disposition
+    session.take_one().disposition
 }
 
 fn center_pixel(session: &RenderSession) -> [u8; 4] {
@@ -127,11 +122,10 @@ fn a_session_fails_once_its_web_gpu_device_is_lost() {
     let Device::WebGpu(webgpu) = &device else { unreachable!("a WebGPU device") };
     webgpu.device().destroy();
     // wgpu runs the device-lost callback as it polls the device.
-    let reported = eventually(|| {
+    eventually(|| {
         let _ = webgpu.device().poll(wgpu::PollType::Poll);
         webgpu.lost().is_some()
     });
-    assert!(reported, "the device reports its loss");
     assert_eq!(FrameDisposition::Failed, render(&session));
     let failure = session.snapshot().unwrap().failure.expect("a failure");
     assert_eq!(failure.kind, ErrorKind::TargetLost);
@@ -258,7 +252,12 @@ mod vulkan {
         let runtime = runtime();
         let map = map_of(&runtime, "#ff0000");
         let target = RenderTarget::Offscreen { size: SIZE, device: Some(wrap) };
-        let options = AttachOptions { driver: mln_runtime::Driver::CallerThread, ..AttachOptions::default() };
+        let wakes = crate::support::Count::default();
+        let options = AttachOptions {
+            driver: mln_runtime::Driver::CallerThread,
+            driver_work_wake: Some(wakes.wake()),
+            ..AttachOptions::default()
+        };
         let (session, attached) = map.attach(target, options).unwrap();
         // The host's graphics thread, which renders a frame, then stops
         // servicing the session and keeps its driver work until the abandon.
@@ -267,13 +266,13 @@ mod vulkan {
         std::thread::scope(|scope| {
             // Dropped as the scope unwinds, before it joins the thread.
             let abandoned_sender = abandoned_sender;
-            let (session, attached) = (&session, &attached);
+            let (session, attached, wakes) = (&session, &attached, &wakes);
             scope.spawn(move || {
                 let driver = session.take_driver_work().unwrap();
-                service_until(&driver, || attached.is_complete());
+                service_until(&driver, wakes, || attached.is_complete());
                 session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
                 let mut results = Vec::new();
-                service_until(&driver, || {
+                service_until(&driver, wakes, || {
                     results.extend(session.drain_frame_results().unwrap());
                     !results.is_empty()
                 });
@@ -593,16 +592,15 @@ mod vulkan {
         assert_eq!(FrameDisposition::Rendered, render(&session));
         let frame = session.acquire_frame().unwrap().expect("a frame");
         let (producer, value) = produced(&frame);
-        assert!(eventually(|| host.counter(producer) >= value));
+        eventually(|| host.counter(producer) >= value);
         frame.release(timeline_sync(timeline, 1)).unwrap();
         wait(session.set_ring(Size::new(SIZE.width / 2, SIZE.height / 2), Host::ring(&images)));
         assert_eq!(FrameDisposition::Rendered, render(&session));
         let frame = session.acquire_frame().unwrap().expect("a frame");
         let (_, value) = produced(&frame);
-        std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(host.counter(producer) < value, "the frame didn't wait for the host's timeline");
         host.signal(timeline, 1);
-        assert!(eventually(|| host.counter(producer) >= value));
+        eventually(|| host.counter(producer) >= value);
         drop(frame);
         wait(session.detach());
     }
@@ -633,7 +631,7 @@ mod vulkan {
             assert_eq!(FrameDisposition::Rendered, render(&session));
             let frame = session.acquire_frame().unwrap().expect("a frame");
             let (producer, produced) = timeline_of(&frame);
-            assert!(eventually(|| host.counter(producer) >= produced));
+            eventually(|| host.counter(producer) >= produced);
             frame.release(timeline_sync(timeline, value)).unwrap();
             // The next frame waits for the host's timeline on the device.
             assert_eq!(FrameDisposition::Rendered, render(&session));
@@ -646,22 +644,14 @@ mod vulkan {
             let ended = vk::Semaphore::from_raw(sync.handle);
             assert!(host.counter(ended) < sync.value, "the frame ran before the host's timeline");
             host.signal(timeline, value);
-            assert!(eventually(|| host.counter(ended) >= sync.value));
+            eventually(|| host.counter(ended) >= sync.value);
         }
         // Without images, a release lets go of none.
         assert_eq!(Some(GpuSync::of(SyncKind::CpuComplete)), wait(session.release_target()));
         wait(session.detach());
     }
 
-    /// Services `driver` until `done` holds.
-    fn service_until(driver: &mln_runtime::DriverWork, mut done: impl FnMut() -> bool) {
-        let deadline = std::time::Instant::now() + crate::support::TIMEOUT;
-        while !done() {
-            assert!(std::time::Instant::now() < deadline, "the driver never got there");
-            driver.service().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    }
+    use crate::support::service_until;
 
     // The host reads each frame on the queue that it shares with the
     // session, and gives it back in queue order: the next frame waits for
@@ -1002,14 +992,13 @@ mod d3d12_ring {
         let frame = session.acquire_frame().unwrap().expect("a frame");
         let sync = frame.producer_sync();
         let fence = host.open(sync.handle);
-        std::thread::sleep(std::time::Duration::from_millis(200));
         // SAFETY: plain calls of live fences.
         unsafe {
             assert!(fence.GetCompletedValue() < sync.value, "the frame didn't wait for the host's fence");
             host.reads.Signal(value + 1).unwrap();
         }
         // SAFETY: as above.
-        assert!(eventually(|| unsafe { fence.GetCompletedValue() } >= sync.value));
+        eventually(|| unsafe { fence.GetCompletedValue() } >= sync.value);
         drop(frame);
         wait(session.detach());
         // SAFETY: the test's handle, which the detached session let go of.
@@ -1050,7 +1039,7 @@ mod d3d12_ring {
                 host.reads.Signal(value).unwrap();
             }
             // SAFETY: as above.
-            assert!(eventually(|| unsafe { ended.GetCompletedValue() } >= sync.value));
+            eventually(|| unsafe { ended.GetCompletedValue() } >= sync.value);
         }
         wait(session.detach());
         // SAFETY: the test's handle, which the detached session let go of.
@@ -1253,7 +1242,7 @@ fn webgpu_texture(device: &Device) -> wgpu::Texture {
 }
 
 #[cfg(feature = "webgpu")]
-fn webgpu_session(map: &Map, device: &Device, textures: &[wgpu::Texture], options: AttachOptions) -> RenderSession {
+fn webgpu_session(map: &Map, device: &Device, textures: &[wgpu::Texture], options: AttachOptions) -> Session {
     let ring = BorrowedRing::webgpu(mln_webgpu::BorrowedTextures {
         textures: textures.to_vec(),
         size: TEXTURE_SIZE,
@@ -1261,7 +1250,7 @@ fn webgpu_session(map: &Map, device: &Device, textures: &[wgpu::Texture], option
     });
     let target = RenderTarget::Borrowed { size: SIZE, ring, device: device.clone() };
     let options = AttachOptions { producer_sync_kinds: SyncKinds::of(&[SyncKind::QueueOrder]), ..options };
-    let (session, attached) = map.attach(target, options).unwrap();
+    let (session, attached) = Session::attach(map, target, options).unwrap();
     attached.wait().unwrap();
     session
 }
@@ -1272,8 +1261,18 @@ fn webgpu_session(map: &Map, device: &Device, textures: &[wgpu::Texture], option
 #[test]
 fn no_frame_renders_into_a_texture_that_the_host_holds() {
     const DEMANDS: u64 = 10_000;
+    /// How many times the host checks the session while it holds a frame.
+    const CHECKS: usize = 1_000;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::{Duration, Instant};
+
+    /// Wakes the test thread as the host's thread ends, even when it fails.
+    struct Ended<'a>(&'a crate::support::Count);
+
+    impl Drop for Ended<'_> {
+        fn drop(&mut self) {
+            self.0.add();
+        }
+    }
 
     let Some((device, textures)) = webgpu_ring(1) else { return };
     let runtime = runtime();
@@ -1282,6 +1281,7 @@ fn no_frame_renders_into_a_texture_that_the_host_holds() {
     let done = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let host = scope.spawn(|| {
+            let _ended = Ended(&session.frame_wakes);
             let mut held = 0u64;
             while !done.load(Ordering::SeqCst) {
                 let Some(frame) = session.acquire_frame().unwrap() else {
@@ -1290,8 +1290,7 @@ fn no_frame_renders_into_a_texture_that_the_host_holds() {
                 };
                 // A frame that rendered meanwhile would count past it.
                 let generation = frame.result().frame_generation;
-                let until = Instant::now() + Duration::from_millis(1);
-                while Instant::now() < until {
+                for _ in 0..CHECKS {
                     assert_eq!(
                         generation,
                         session.snapshot().unwrap().frame_generation,
@@ -1307,11 +1306,10 @@ fn no_frame_renders_into_a_texture_that_the_host_holds() {
             session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
         }
         let mut finished = 0;
-        let deadline = Instant::now() + Duration::from_secs(600);
-        while finished < DEMANDS && !host.is_finished() && Instant::now() < deadline {
+        crate::support::until(&session.frame_wakes, || {
             finished += session.drain_frame_results().unwrap().len() as u64;
-            std::thread::sleep(Duration::from_millis(1));
-        }
+            finished >= DEMANDS || host.is_finished()
+        });
         done.store(true, Ordering::SeqCst);
         assert!(host.join().unwrap() > 0);
         assert_eq!(DEMANDS, finished);
@@ -1334,8 +1332,10 @@ fn no_frame_is_acquired_while_a_release_of_the_ring_is_on_its_way() {
     // release back.
     let (block, blocked) = mpsc::channel::<mpsc::Receiver<()>>();
     let blocked = parking_lot::Mutex::new(blocked);
+    let (entered, held) = mpsc::channel();
     let frame_wake: mln_runtime::Wake = Arc::new(move || {
         if let Ok(unblock) = blocked.lock().try_recv() {
+            let _ = entered.send(());
             let _ = unblock.recv();
         }
     });
@@ -1346,7 +1346,8 @@ fn no_frame_is_acquired_while_a_release_of_the_ring_is_on_its_way() {
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
     // The frame is in its texture once its result is, and the wake that
     // follows holds the session's thread.
-    assert!(eventually(|| session.snapshot().unwrap().frame_generation == 1));
+    held.recv().unwrap();
+    assert_eq!(1, session.snapshot().unwrap().frame_generation);
     let released = session.release_target().unwrap();
     assert!(session.acquire_frame().unwrap().is_none());
     unblock.send(()).unwrap();
@@ -1372,7 +1373,7 @@ fn a_texture_that_the_host_gave_up_stays_quarantined_in_a_new_ring() {
             .demand_frame(FrameDemand::new(DemandMode::Force, 2))
             .is_err_and(|error| error.kind == ErrorKind::InvalidState)
     };
-    assert!(eventually(|| quarantined(&session)));
+    assert!(quarantined(&session));
 
     let ring = BorrowedRing::webgpu(mln_webgpu::BorrowedTextures {
         textures: textures.clone(),
@@ -1405,11 +1406,8 @@ fn a_released_ring_forgets_the_textures_that_the_host_gave_up() {
     let session = webgpu_session(&map, &device, &textures, AttachOptions::default());
     assert_eq!(FrameDisposition::Rendered, render(&session));
     session.acquire_frame().unwrap().expect("a frame").discard();
-    assert!(eventually(|| {
-        session
-            .demand_frame(FrameDemand::new(DemandMode::Force, 2))
-            .is_err_and(|error| error.kind == ErrorKind::InvalidState)
-    }));
+    let quarantined = session.demand_frame(FrameDemand::new(DemandMode::Force, 2));
+    assert!(quarantined.is_err_and(|error| error.kind == ErrorKind::InvalidState));
 
     wait(session.release_target());
     let ring = BorrowedRing::webgpu(mln_webgpu::BorrowedTextures {
@@ -1620,10 +1618,10 @@ mod gl {
         session.dispose().unwrap();
         drop(session);
         // The session ends once its thread let go of what it could.
-        assert!(eventually(|| !frame.session_live()));
+        eventually(|| !frame.session_live());
         assert!(is_fence(), "the dispose deleted the fence of a frame that a view holds");
         drop(view);
-        assert!(eventually(|| !is_fence()));
+        eventually(|| !is_fence());
         drop(frame);
     }
 
@@ -1769,7 +1767,7 @@ mod metal {
             // frame goes back.
             let event: Retained<ProtocolObject<dyn MTLSharedEvent>> =
                 unsafe { Retained::retain(sync.handle as usize as *mut ProtocolObject<dyn MTLSharedEvent>) }.unwrap();
-            assert!(eventually(|| event.signaledValue() >= sync.value));
+            eventually(|| event.signaledValue() >= sync.value);
             assert_eq!(expected, read(&textures[frame.slot()]));
             frame.release(ConsumerSync::of(GpuSync::of(SyncKind::CpuComplete))).unwrap();
         }
@@ -1817,7 +1815,7 @@ mod metal {
                 unsafe { Retained::retain(sync.handle as usize as *mut ProtocolObject<dyn MTLSharedEvent>) }.unwrap();
             assert!(event.signaledValue() < sync.value, "the frame ran before the host's event");
             host.setSignaledValue(value);
-            assert!(eventually(|| event.signaledValue() >= sync.value));
+            eventually(|| event.signaledValue() >= sync.value);
         }
         // Without textures, a release or a new ring lets go of none.
         assert_eq!(Some(GpuSync::of(SyncKind::CpuComplete)), wait(session.release_target()));
@@ -1854,7 +1852,6 @@ fn a_still_image_renders_into_a_new_ring_after_a_release() {
         depth_textures: Vec::new(),
     });
     wait(session.set_ring(SIZE, ring));
-    assert!(eventually(|| still.is_complete()), "the still image never rendered into the new ring");
     still.wait().unwrap();
     let frame = session.acquire_frame().unwrap().expect("the still image's frame");
     drop(frame);

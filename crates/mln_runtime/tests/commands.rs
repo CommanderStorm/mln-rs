@@ -4,8 +4,7 @@
 // tests the same rules.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, TryRecvError, channel};
 
 use approx::assert_abs_diff_eq;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
@@ -13,7 +12,7 @@ use mln_runtime::{ErrorKind, LogicalExtent, MapOptions, ResourceRequest, Runtime
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-use crate::support::{EMPTY_STYLE, TIMEOUT, TempDir, eventually, map, map_options, runtime, wait, wait_err};
+use crate::support::{EMPTY_STYLE, TempDir, map, map_options, runtime, wait, wait_err};
 
 /// `width` by `height` logical pixels at a scale factor of 1.
 fn extent(width: u32, height: u32) -> LogicalExtent {
@@ -27,7 +26,7 @@ fn commands_run_in_the_order_each_thread_sent_them() {
     // The gate holds the runtime's thread until every command is sent, so
     // each completion's callback runs there, in the order they apply.
     let (open, gate) = channel::<()>();
-    drop(map.with_core(move |_| gate.recv_timeout(TIMEOUT)).unwrap());
+    drop(map.with_core(move |_| gate.recv()).unwrap());
     let ran = Arc::new(Mutex::new(Vec::new()));
     let applied = Arc::new(Mutex::new(Vec::new()));
     let senders: Vec<_> = (0..4)
@@ -103,14 +102,14 @@ fn waiting_on_the_runtimes_thread_fails_instead_of_hanging() {
     // The gate holds the runtime's thread until the callback is registered,
     // so the callback runs there.
     let (open, gate) = channel::<()>();
-    drop(map.with_core(move |_| gate.recv_timeout(TIMEOUT)).unwrap());
+    drop(map.with_core(move |_| gate.recv()).unwrap());
     let (tx, rx) = channel();
     let inner = map.clone();
     map.request_repaint().unwrap().on_complete(move |_| {
         let _ = tx.send(inner.request_repaint().unwrap().wait());
     });
     open.send(()).unwrap();
-    assert_eq!(ErrorKind::InvalidState, rx.recv_timeout(TIMEOUT).unwrap().unwrap_err().kind);
+    assert_eq!(ErrorKind::InvalidState, rx.recv().unwrap().unwrap_err().kind);
 }
 
 #[test]
@@ -133,8 +132,8 @@ fn host_code_can_call_back_into_the_library() {
         let _ = inner.snapshot();
         let _ = done.send(inner.request_repaint().is_ok());
     });
-    rx.recv_timeout(TIMEOUT).unwrap();
-    assert!(finished.recv_timeout(TIMEOUT).unwrap());
+    rx.recv().unwrap();
+    assert!(finished.recv().unwrap());
     wait(runtime.clear_event_handler());
     wait(map.release());
 }
@@ -218,47 +217,43 @@ fn a_runtime_and_map_outlive_the_thread_that_made_them() {
     wait(runtime.release());
 }
 
-/// A provider that reports when it drops.
-struct DropFlag(Arc<AtomicBool>);
+/// A provider that holds a sender, whose receiver disconnects once the
+/// provider drops.
+struct DropSignal(#[expect(dead_code, reason = "held for its drop")] Sender<()>);
 
-impl mln_runtime::ResourceProvider for DropFlag {
+impl mln_runtime::ResourceProvider for DropSignal {
     fn request(&self, request: ResourceRequest) {
         let _ = request.pass_through();
-    }
-}
-
-impl Drop for DropFlag {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
     }
 }
 
 #[test]
 fn a_disposed_runtime_shuts_down_after_its_last_map() {
     let runtime = runtime();
-    let dropped = Arc::new(AtomicBool::new(false));
-    wait(runtime.set_resource_provider(DropFlag(Arc::clone(&dropped))));
+    let (held, dropped) = channel();
+    wait(runtime.set_resource_provider(DropSignal(held)));
     let map = map(&runtime);
     runtime.dispose().unwrap();
     assert_eq!(ErrorKind::InvalidState, runtime.clear_resource_provider().unwrap_err().kind);
 
     wait(map.request_repaint());
-    assert!(!dropped.load(Ordering::SeqCst));
+    assert_eq!(Err(TryRecvError::Empty), dropped.try_recv());
     drop(map);
-    assert!(eventually(|| dropped.load(Ordering::SeqCst)));
+    assert!(dropped.recv().is_err(), "the provider drops");
 }
 
 #[test]
 fn a_runtime_whose_handles_all_drop_shuts_down() {
-    let runtime = runtime();
-    let dropped = Arc::new(AtomicBool::new(false));
-    wait(runtime.set_resource_provider(DropFlag(Arc::clone(&dropped))));
+    // Not the tests' runtime, whose drop waits for the runtime's maps.
+    let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+    let (held, dropped) = channel();
+    wait(runtime.set_resource_provider(DropSignal(held)));
     let map = map(&runtime);
     drop(runtime);
     wait(map.request_repaint());
-    assert!(!dropped.load(Ordering::SeqCst));
+    assert_eq!(Err(TryRecvError::Empty), dropped.try_recv());
     drop(map);
-    assert!(eventually(|| dropped.load(Ordering::SeqCst)));
+    assert!(dropped.recv().is_err(), "the provider drops");
 }
 
 #[test]
@@ -430,7 +425,7 @@ fn a_panic_on_the_runtimes_thread_stops_the_runtime() {
     // The gate holds the runtime's thread until the commands after the panic
     // are sent, so they wait behind it.
     let (open, gate) = channel::<()>();
-    drop(map.with_core(move |_| gate.recv_timeout(TIMEOUT)).unwrap());
+    drop(map.with_core(move |_| gate.recv()).unwrap());
     let panicked = map.with_core(|_| panic!("a bug in the library")).unwrap();
     let waited = map.request_repaint().unwrap();
     open.send(()).unwrap();
@@ -452,8 +447,13 @@ fn a_panic_on_the_runtimes_thread_stops_the_runtime() {
 fn a_panic_in_a_pool_task_stops_the_runtime() {
     let runtime = runtime();
     let map = map(&runtime);
+    // The runtime lets go of its event handler as it stops.
+    let (held, stopped) = channel::<()>();
+    wait(runtime.set_event_handler(move |_| {
+        let _ = &held;
+    }));
     wait(map.with_core(|core| core.pool().spawn(|| panic!("a bug in the library"))));
-    assert!(eventually(|| map.request_repaint().is_err()));
+    assert!(stopped.recv().is_err(), "the runtime stops");
     let error = map.request_repaint().unwrap_err();
     assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("a bug in the library"), "{error:?}");

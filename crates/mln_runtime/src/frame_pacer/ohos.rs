@@ -115,7 +115,7 @@ mod tests {
         let mut last = Duration::ZERO;
         for _ in 0..3 {
             pacer.request(&waiter);
-            let time = refreshes.recv_timeout(Duration::from_secs(10)).expect("the pacer called back");
+            let time = refreshes.recv().expect("the pacer calls back");
             assert!(time > last);
             last = time;
         }

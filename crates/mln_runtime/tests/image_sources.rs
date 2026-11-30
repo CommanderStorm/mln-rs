@@ -8,7 +8,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
 use crate::support::still::{StillMap, center_pixel, decode_image, file_response, ll, read_file, serve};
-use crate::support::{EMPTY_STYLE, eventually, wait};
+use crate::support::{EMPTY_STYLE, wait};
 
 fn add_raster_layer(map: &StillMap, id: &str, source: &str) {
     let layer = format!(r#"{{"id": "{id}", "type": "raster", "source": "{source}"}}"#);
@@ -85,7 +85,9 @@ fn an_image_source_without_a_url_draws_once_it_has_an_image() {
     assert_eq!(center_pixel(&map.render()), [255, 0, 0, 255]);
 
     wait(map.map.set_image_source_url("image", "fixture://image.png"));
-    assert!(eventually(|| requests.len() == 1), "{:?}", requests.all());
+    // A still image waits for the image it draws.
+    map.render();
+    assert_eq!(requests.len(), 1, "{:?}", requests.all());
     assert_eq!(requests.urls(Kind::Image), ["fixture://image.png"]);
     let errors: Vec<_> = map
         .events

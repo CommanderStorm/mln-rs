@@ -5,9 +5,10 @@
 // picker's Satellite 3D and Liberty 3D, which add Mapterhorn's terrain to
 // VersaTiles' Satellite and to Liberty. Needs network access.
 
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
 
-use mln_runtime::{Completion, MapOptions, Runtime, RuntimeOptions};
+use mln_engine::map::MapEvent;
+use mln_runtime::{Completion, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions};
 use mln_style::size::Size;
 
 // The app's styles and the edits it makes to them (src/styles.rs).
@@ -84,7 +85,17 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
     let terrain = satellite_3d.terrain.unwrap();
     assert_eq!(None, terrain.hillshade);
 
-    let (_runtime, map) = map();
+    let (runtime, map) = map();
+    // The sources whose descriptions change, as when a TileJSON loads.
+    let (changed, changes) = mpsc::channel();
+    let handler = move |events: &[mln_runtime::RuntimeEvent]| {
+        for event in events {
+            if let RuntimeEventKind::Map(MapEvent::SourceChanged { source_id }) = &event.kind {
+                let _ = changed.send(source_id.clone());
+            }
+        }
+    };
+    runtime.set_event_handler(handler).unwrap().wait().unwrap();
     map.set_style_url(&url).unwrap().wait().unwrap();
     let layers = || -> Vec<String> {
         map.style_layers().and_then(Completion::wait).unwrap().into_iter().map(|layer| layer.id).collect()
@@ -102,7 +113,7 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
     assert!((1.0..=2.0).contains(&set["exaggeration"].as_f64().unwrap()), "{set}");
     assert_eq!(before, layers());
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // The credit comes with the TileJSON, which changes the source.
     loop {
         let attribution = map
             .with_core(|map| {
@@ -114,8 +125,7 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
             assert!(attribution.contains("Mapterhorn"), "{attribution}");
             break;
         }
-        assert!(Instant::now() < deadline, "Mapterhorn's TileJSON didn't load");
-        std::thread::sleep(Duration::from_millis(100));
+        while changes.recv().unwrap() != styles::TERRAIN_SOURCE {}
     }
 }
 

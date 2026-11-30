@@ -7,7 +7,6 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use mln_gfx::frame::FrameTarget;
 use mln_gfx::offscreen_target::OffscreenTarget;
@@ -184,13 +183,20 @@ struct DrapedMap {
     /// The terrain options the updates carry.
     terrain: TerrainOptions,
     work: TileWork,
-    _pool: crate::exec::pool::Pool,
+    /// The pool of the renderer's background work, which runs between its
+    /// frames.
+    pool: crate::exec::pool::Pool,
+    /// Set as a task arrives for the pool.
+    queued: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DrapedMap {
     fn new(tiles: Tiles) -> Self {
         let gpu = FakeGpu::default();
-        let pool = crate::tests::pool();
+        let pool = crate::exec::pool::Pool::local();
+        let queued = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let arrived = Arc::clone(&queued);
+        pool.set_waker(Some(Arc::new(move || arrived.store(true, std::sync::atomic::Ordering::SeqCst))));
         let mut renderer = Renderer::new(
             &gpu,
             1.0,
@@ -219,7 +225,8 @@ impl DrapedMap {
             elevation: None,
             terrain: TerrainOptions::default(),
             work: TileWork::default(),
-            _pool: pool,
+            pool,
+            queued,
         }
     }
 
@@ -285,18 +292,19 @@ impl DrapedMap {
         (full, drawn.into_iter().collect())
     }
 
-    /// Draws frames until the renderer waits for nothing but the held tile,
-    /// and then one more. Returns the tiles and stacks of the drapes they
-    /// drew.
+    /// Draws frames, and runs the background work they start between them,
+    /// until the renderer waits for nothing but the held tile, and then one
+    /// more. Returns the tiles and stacks of the drapes they drew.
     fn settle(&mut self) -> BTreeSet<(OverscaledTileID, usize)> {
         let mut drawn = BTreeSet::new();
         for _ in 0..1000 {
             drawn.extend(self.frame().1);
-            if self.work.idle(self.tiles.waiting.lock().len()) {
+            let worked = self.queued.swap(false, std::sync::atomic::Ordering::SeqCst);
+            self.pool.run_all();
+            if !worked && self.work.idle(self.tiles.waiting.lock().len()) {
                 drawn.extend(self.frame().1);
                 return drawn;
             }
-            std::thread::sleep(Duration::from_millis(1));
         }
         panic!("the map never settled");
     }
@@ -427,15 +435,9 @@ fn new_data_draws_the_drapes_whose_tiles_changed_again() {
     .unwrap();
     let data = crate::tests::types::geojson::create_geojson_data(geojson, &GeoJSONOptions::default_options()).unwrap();
     map.edit(crate::tests::types::geojson::set_data("shapes", Some(data)));
-    // The source indexes its new data on the workers before its tiles lay
-    // out again.
-    let mut drawn = BTreeSet::new();
-    for _ in 0..1000 {
-        drawn = map.settle();
-        if !drawn.is_empty() {
-            break;
-        }
-    }
+    // The source indexes its new data in the background before its tiles
+    // lay out again.
+    let mut drawn = map.settle();
     drawn.extend(map.settle());
     assert_eq!(BTreeSet::from([(north_west(), 0)]), drawn, "only the north-west tile shows the polygon");
 }

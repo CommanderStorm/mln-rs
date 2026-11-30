@@ -260,19 +260,14 @@ fn rendered(session: mln_render_session, token: u64) -> u32 {
     disposition
 }
 
-/// The center of the window's front buffer once a frame of the session's
-/// shows there: the system maps a new window after a while, and a frame
-/// that presents before shows nowhere.
-fn presented(session: mln_render_session, host: &HostContext, token: u64) -> [u8; 4] {
-    for token in token..token + 50 {
-        let pixel = host.front_center();
-        if pixel == RED {
-            return pixel;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+/// Draws frames of the session, from `token` on, until the window's front
+/// buffer shows red at its center: the system maps a new window after a
+/// while, and a frame that presents before shows nowhere.
+fn wait_until_presented(session: mln_render_session, host: &HostContext, mut token: u64) {
+    while host.front_center() != RED {
         assert_eq!(rendered(session, token), MLN_RENDER_RESULT_RENDERED);
+        token += 1;
     }
-    host.front_center()
 }
 
 /// A library device of OpenGL with `client_api`, or the status of its
@@ -349,7 +344,7 @@ fn a_win32_window_target_presents_on_a_wgl_device() {
     let host = HostContext::new(window.0);
     // SAFETY: the window's device context.
     assert_ne!(unsafe { GetPixelFormat(host.dc) }, 0);
-    assert_eq!(presented(session, &host, 10), RED);
+    wait_until_presented(session, &host, 10);
 
     // SAFETY: the live window.
     unsafe { ShowWindow(window.0, SW_MINIMIZE) };
@@ -478,7 +473,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     let session = attach(map, &target, device);
     assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
     assert_eq!(rendered(session, 3), MLN_RENDER_RESULT_RENDERED);
-    assert_eq!(presented(session, &host, 4), RED);
+    wait_until_presented(session, &host, 4);
     release_session(session);
 
     host.with(|| {

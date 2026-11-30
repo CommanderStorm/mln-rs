@@ -87,25 +87,68 @@ pub(crate) fn pool() -> crate::exec::pool::Pool {
     crate::exec::pool::Pool::new(4)
 }
 
+/// The time a test's clock starts at, from which the test moves it. Any
+/// time does, so it's the system's, read once: what the test checks then
+/// happens at the times it gives, however slowly it runs.
+pub(crate) fn start_time() -> mln_style::time::Instant {
+    mln_style::time::Instant::now()
+}
+
+/// Holds `clock` at [`start_time`], which it returns: the animations,
+/// fades and scheduled changes on it move only as the test moves it.
+pub(crate) fn hold_clock(clock: &crate::camera::FrameClock) -> mln_style::time::Instant {
+    let start = start_time();
+    clock.hold(Some(start));
+    start
+}
+
 /// Port-only: a tile store whose jobs run on `workers` and which frees and
 /// parses glyphs on `pool`, with no images and no sprite loaded.
 pub(crate) fn tile_store(
     pool: &crate::exec::pool::TaskGroup,
     workers: Box<dyn crate::worker::tile_workers::TileWorkers>,
 ) -> crate::tile_store::store::TileStore {
+    waking_store(pool, workers, std::sync::Arc::new(|| {}))
+}
+
+/// A [`tile_store`] that calls `wake` whenever a reply or glyphs arrive for
+/// it, for a test that waits for them.
+pub(crate) fn waking_store(
+    pool: &crate::exec::pool::TaskGroup,
+    workers: Box<dyn crate::worker::tile_workers::TileWorkers>,
+    wake: crate::tile_store::inbox::Waker,
+) -> crate::tile_store::store::TileStore {
     let glyphs = crate::text::glyph_store::GlyphStore::new(
         crate::text::local_fonts::LocalGlyphs::default(),
         std::sync::Arc::default(),
         pool.clone(),
         crate::text::font_face_engine::default_engine(),
-        std::sync::Arc::new(|| {}),
+        std::sync::Arc::clone(&wake),
     );
     crate::tile_store::store::TileStore::new(
         workers,
         glyphs,
         crate::image::image_store::ImageStore::default(),
         pool.clone(),
-        std::sync::Arc::new(|| {}),
+        wake,
+    )
+}
+
+/// A [`waking_store`] whose jobs run on `pool`, which wakes `run_loop`: a
+/// test that runs the loop parks it until a task or a reply arrives.
+pub(crate) fn pool_store_waking(
+    pool: &crate::exec::pool::TaskGroup,
+    run_loop: &crate::exec::queue::Queue<()>,
+) -> crate::tile_store::store::TileStore {
+    let run_loop = run_loop.downgrade();
+    waking_store(
+        pool,
+        Box::new(crate::worker::tile_workers::PoolWorkers::new(pool.clone(), 8)),
+        std::sync::Arc::new(move || {
+            if let Some(run_loop) = run_loop.upgrade() {
+                run_loop.wake();
+            }
+        }),
     )
 }
 
@@ -399,18 +442,12 @@ impl OneTile {
 
     /// Updates the store until the tiles `ids` are all complete, updating at
     /// least once.
-    ///
-    /// # Panics
-    ///
-    /// If they don't complete within 30 seconds.
     pub(crate) fn settle(&mut self, ids: &[crate::tile::OverscaledTileID]) {
-        let deadline = mln_style::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             self.update();
             if ids.iter().all(|id| self.tile_at(id).is_complete()) {
                 return;
             }
-            assert!(mln_style::time::Instant::now() < deadline, "the tiles didn't complete");
             std::thread::yield_now();
         }
     }

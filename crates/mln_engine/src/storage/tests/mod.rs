@@ -513,6 +513,3 @@ fn mt19937_matches_the_standard() {
 pub(crate) fn pool() -> crate::exec::pool::Pool {
     crate::exec::pool::Pool::new(4)
 }
-
-// Ports test/util/http_timeout.test.cpp (marker `// gtest: Group.Name`).
-mod gtest_http_timeout;

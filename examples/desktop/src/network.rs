@@ -166,21 +166,22 @@ impl Throttle {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::{Link, Network};
+    use crate::pacing::tests::start;
 
     #[test]
     fn an_answer_takes_a_round_trip_and_its_bytes() {
         let link = Link::new(100, 8); // 1,000 bytes per second
-        let sent = Instant::now();
+        let sent = start();
         assert_eq!(link.arrival(sent, sent, 500), sent + Duration::from_millis(600));
     }
 
     #[test]
     fn answers_in_flight_together_share_the_link() {
         let link = Link::new(100, 8);
-        let sent = Instant::now();
+        let sent = start();
         let first = link.arrival(sent, sent, 500);
         assert_eq!(link.arrival(sent, first, 500), sent + Duration::from_millis(1_100));
         // A request sent after the link is free again waits only for its

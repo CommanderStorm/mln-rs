@@ -444,8 +444,6 @@ pub(crate) mod choreographer {
         use super::*;
         use crate::frame_pacer::{FramePacer, RefreshWaiter};
 
-        const TIMEOUT: Duration = Duration::from_secs(10);
-
         unsafe extern "C" {
             fn ALooper_prepare(options: c_int) -> *mut ALooper;
             fn ALooper_pollOnce(
@@ -515,7 +513,7 @@ pub(crate) mod choreographer {
             let mut last = Duration::ZERO;
             for _ in 0..3 {
                 pacer.request(&waiter);
-                let time = refreshes.recv_timeout(TIMEOUT).expect("the pacer called back");
+                let time = refreshes.recv().expect("the pacer calls back");
                 assert!(time > last);
                 last = time;
             }

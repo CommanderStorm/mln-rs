@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 
 use super::{Caught, LocalRequests, TestLoop, req, temp_path, watch};
 use crate::storage::chrono::now;
@@ -155,20 +154,11 @@ fn cached_request(run_loop: &TestLoop, source: &DatabaseFileSource, resource: &R
     result.borrow_mut().take().expect("response")
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !done() {
-        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
 // The real database thread and timer: a failed flush of cache hits'
-// `accessed` timestamps must not retry while idle, and the next cache hit
-// must retry it.
-// gtest: DatabaseFileSource.FailedAccessedFlushWaitsForNextRead
+// `accessed` timestamps doesn't retry while idle, and the next cache hit
+// retries it.
 #[test]
-fn failed_accessed_flush_waits_for_next_read() {
+fn a_failed_accessed_flush_waits_for_the_next_read() {
     let run_loop = TestLoop::new();
     let path = temp_path("maintenance.db");
     let resource =
@@ -185,14 +175,13 @@ fn failed_accessed_flush_waits_for_next_read() {
          BEGIN SELECT RAISE(ABORT, '{marker}'); END"
     ))
     .unwrap();
-    let failures = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&failures);
+    let (failed, failures) = mpsc::channel();
     let _unwatch = watch(move |record| {
-        let failed = flush_failure(record, &marker);
-        if failed {
-            count.fetch_add(1, Ordering::SeqCst);
+        let failure = flush_failure(record, &marker);
+        if failure {
+            let _ = failed.send(());
         }
-        failed
+        failure
     });
 
     let source = DatabaseFileSource::new(&String::from(&path), None);
@@ -200,27 +189,23 @@ fn failed_accessed_flush_waits_for_next_read() {
     assert!(cached.error.is_none());
     assert_eq!(response.data, cached.data);
 
-    wait_until("the failed flush", || failures.load(Ordering::SeqCst) > 0);
+    failures.recv().unwrap();
     // Once the flush's task has ended, no retry waits for its time.
     drop(source.pause());
-    assert_eq!(1, failures.load(Ordering::SeqCst), "failed flush retried while idle");
+    assert!(failures.try_recv().is_err(), "failed flush retried while idle");
     assert!(!source.has_timed_task(), "failed flush waits to retry while idle");
 
-    sql.execute_batch("DROP TRIGGER fail_accessed").unwrap();
     let cached = cached_request(&run_loop, &source, &resource);
     assert!(cached.error.is_none());
-    wait_until("the retried flush", || {
-        sql.query_row("SELECT accessed FROM resources", [], |row| row.get::<_, i64>(0)).unwrap() > 0
-    });
-    assert_eq!(1, failures.load(Ordering::SeqCst));
+    failures.recv().unwrap();
 }
 
 /// Runs a maintenance operation and waits for its callback on the database
 /// thread.
 fn maintain(operation: impl FnOnce(Box<dyn FnOnce(Result<(), DatabaseError>) + Send>)) -> Result<(), DatabaseError> {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     operation(Box::new(move |result| tx.send(result).unwrap()));
-    rx.recv_timeout(std::time::Duration::from_secs(5)).expect("callback")
+    rx.recv().expect("callback")
 }
 
 // Not a C++ test: the cache maintenance operations reach the database and

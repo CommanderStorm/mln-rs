@@ -399,7 +399,7 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn status(self) -> mln_status {
-            self.receiver.recv_timeout(std::time::Duration::from_secs(30)).expect("the completion ran")
+            self.receiver.recv().expect("the completion ran")
         }
 
         /// Checks that the library neither ran the completion nor released

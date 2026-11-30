@@ -14,7 +14,6 @@ use mln_style::property::table::Kind;
 use mln_style::property::transition::TransitionOptions;
 use mln_style::property::value::PropertyValue;
 use mln_style::sky::{Sky, convert_sky};
-use mln_style::time::Instant;
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 use serde_json::json;
 
@@ -115,7 +114,7 @@ fn sky_constants_and_transitions() {
     let mut transitioning = RenderSky::new(Arc::new(transition_source));
     changed.properties.sky_atmosphere_blend.value = PropertyValue::Constant(0.9);
     transitioning.sky = Arc::new(changed);
-    let start = Instant::now();
+    let start = crate::tests::start_time();
     transitioning.transition(&TransitionParameters::new(
         Some(start),
         TransitionOptions { duration: Some(Duration::from_millis(100)), ..TransitionOptions::default() },

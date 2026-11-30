@@ -312,8 +312,6 @@ pub(crate) unsafe extern "C" fn mln_delivery_queue_dispatch(
 pub(crate) mod tests {
     use core::ffi::c_void;
     use std::sync::atomic::AtomicUsize;
-    use std::sync::mpsc;
-    use std::time::Duration;
 
     use super::*;
     use crate::generated::types::{
@@ -409,18 +407,6 @@ pub(crate) mod tests {
 
     fn push(queue: mln_delivery_queue, call: impl FnOnce() + Send + 'static) {
         assert!(resolve(queue).unwrap().push(Call::new(call)).is_ok());
-    }
-
-    /// Runs `f` on another thread and fails the test when it doesn't finish,
-    /// such as when it deadlocks.
-    fn within_deadline(f: impl FnOnce() + Send + 'static) {
-        let (done, finished) = mpsc::channel();
-        let thread = std::thread::spawn(move || {
-            f();
-            let _ = done.send(());
-        });
-        assert!(finished.recv_timeout(Duration::from_secs(10)).is_ok(), "the calls deadlocked");
-        thread.join().unwrap();
     }
 
     #[test]
@@ -613,27 +599,25 @@ pub(crate) mod tests {
 
     #[test]
     fn callbacks_may_call_the_library_without_deadlocking() {
-        within_deadline(|| {
-            let log = Log::new();
-            let (queue, _) = queue_with_abandon(Some(Log::abandon));
-            let other = tests::queue();
-            let tag = log.user_data('c');
-            push(queue, move || {
-                // Push to, dispatch and release queues from inside a call.
-                push(queue, move || Log::record(tag, 'n'));
-                push(other, move || Log::record(tag, 'o'));
-                assert_eq!(dispatch(other), MLN_STATUS_OK);
-                mln_delivery_queue_release(other);
-                let _ = tests::queue();
-                Log::record(tag, 'c');
-            });
-            assert_eq!(dispatch(queue), MLN_STATUS_OK);
-            assert_eq!(log.take(), "cocc");
-            // A call queued during a dispatch waits for the next one.
-            assert_eq!(dispatch(queue), MLN_STATUS_OK);
-            assert_eq!(log.take(), "cn");
-            mln_delivery_queue_release(queue);
+        let log = Log::new();
+        let (queue, _) = queue_with_abandon(Some(Log::abandon));
+        let other = tests::queue();
+        let tag = log.user_data('c');
+        push(queue, move || {
+            // Push to, dispatch and release queues from inside a call.
+            push(queue, move || Log::record(tag, 'n'));
+            push(other, move || Log::record(tag, 'o'));
+            assert_eq!(dispatch(other), MLN_STATUS_OK);
+            mln_delivery_queue_release(other);
+            let _ = tests::queue();
+            Log::record(tag, 'c');
         });
+        assert_eq!(dispatch(queue), MLN_STATUS_OK);
+        assert_eq!(log.take(), "cocc");
+        // A call queued during a dispatch waits for the next one.
+        assert_eq!(dispatch(queue), MLN_STATUS_OK);
+        assert_eq!(log.take(), "cn");
+        mln_delivery_queue_release(queue);
     }
 
     #[test]
@@ -654,33 +638,30 @@ pub(crate) mod tests {
             // SAFETY: as above.
             unsafe { &*user_data.cast::<Releasing>() }.releases.fetch_add(1, Ordering::SeqCst);
         }
-        within_deadline(|| {
-            let state: &'static Releasing = Box::leak(Box::new(Releasing {
-                queue: std::sync::atomic::AtomicU64::new(0),
-                calls: AtomicUsize::new(0),
-                releases: AtomicUsize::new(0),
-            }));
-            let options = mln_delivery_queue_options {
-                size: size_of::<mln_delivery_queue_options>() as u32,
-                wake: mln_wake {
-                    callback: Some(release_from_wake),
-                    user_data: core::ptr::from_ref(state).cast_mut().cast(),
-                    release_user_data: Some(count_release),
-                    queue: 0,
-                },
-                release_abandoned_user_data: None,
-            };
-            let mut queue = 0;
-            // SAFETY: local options and out-handle, and a null diagnostic.
-            let status =
-                unsafe { mln_delivery_queue_create(&raw const options, &raw mut queue, core::ptr::null_mut()) };
-            assert_eq!(status, MLN_STATUS_OK);
-            state.queue.store(queue, Ordering::SeqCst);
-            let shared = resolve(queue).unwrap();
-            assert!(shared.push(Call::new(|| {})).is_ok());
-            assert_eq!(state.releases.load(Ordering::SeqCst), 1);
-            assert!(shared.push(Call::new(|| {})).is_err());
-            assert_eq!(state.calls.load(Ordering::SeqCst), 1);
-        });
+        let state: &'static Releasing = Box::leak(Box::new(Releasing {
+            queue: std::sync::atomic::AtomicU64::new(0),
+            calls: AtomicUsize::new(0),
+            releases: AtomicUsize::new(0),
+        }));
+        let options = mln_delivery_queue_options {
+            size: size_of::<mln_delivery_queue_options>() as u32,
+            wake: mln_wake {
+                callback: Some(release_from_wake),
+                user_data: core::ptr::from_ref(state).cast_mut().cast(),
+                release_user_data: Some(count_release),
+                queue: 0,
+            },
+            release_abandoned_user_data: None,
+        };
+        let mut queue = 0;
+        // SAFETY: local options and out-handle, and a null diagnostic.
+        let status = unsafe { mln_delivery_queue_create(&raw const options, &raw mut queue, core::ptr::null_mut()) };
+        assert_eq!(status, MLN_STATUS_OK);
+        state.queue.store(queue, Ordering::SeqCst);
+        let shared = resolve(queue).unwrap();
+        assert!(shared.push(Call::new(|| {})).is_ok());
+        assert_eq!(state.releases.load(Ordering::SeqCst), 1);
+        assert!(shared.push(Call::new(|| {})).is_err());
+        assert_eq!(state.calls.load(Ordering::SeqCst), 1);
     }
 }

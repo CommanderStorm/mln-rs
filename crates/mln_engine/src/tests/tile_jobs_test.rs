@@ -566,7 +566,10 @@ impl ErasedEvaluatedLayer for Mistyped {
 fn a_panicking_native_job_fails() {
     let pool = TaskGroup::new(&crate::tests::pool());
     let mut workers = PoolWorkers::new(pool, 1);
-    let inbox = Inbox::new(Arc::new(|| {}));
+    let (wake, woken) = std::sync::mpsc::channel();
+    let inbox = Inbox::new(Arc::new(move || {
+        let _ = wake.send(());
+    }));
     let circles = layer(json!({"id": "dots", "type": "circle"}));
     let mistyped: Arc<dyn ErasedEvaluatedLayer> = Arc::new(Mistyped(circles.shared_style()));
     let id = JobId {
@@ -590,14 +593,8 @@ fn a_panicking_native_job_fails() {
         resolved: Arc::default(),
     };
     workers.submit(Lane(0), Run { id, job: Job::Layout(job), superseded: Arc::default() }, inbox.sender());
-    let deadline = mln_style::time::Instant::now() + std::time::Duration::from_secs(10);
-    let event = loop {
-        if let Some(event) = inbox.next() {
-            break event;
-        }
-        assert!(mln_style::time::Instant::now() < deadline, "no reply");
-        std::thread::yield_now();
-    };
+    woken.recv().unwrap();
+    let event = inbox.next().expect("a reply");
     let TileEvent::Reply { id: replied, body: ReplyBody::Result(JobResult::Failed(error)), .. } = event else {
         panic!("expected a failure");
     };

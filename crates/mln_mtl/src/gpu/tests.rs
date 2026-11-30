@@ -1,5 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::Barrier;
 
 use mln_builtins::conformance::{
     clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
@@ -201,20 +200,21 @@ fn a_flush_finishes_once_its_completed_handlers_run() {
     // Holds up the completed handlers of the next flush's command buffer,
     // after it reports that it completed, with a handler of Metal's own
     // command buffer under API validation's wrappers, which runs before
-    // theirs.
-    let held = Arc::new(AtomicBool::new(true));
+    // theirs. The handler meets the test at `gate` as it starts, and waits
+    // there again until the test has looked.
+    let gate = Arc::new(Barrier::new(2));
     gpu.before_commit = Some(Box::new({
-        let held = Arc::clone(&held);
+        let gate = Arc::clone(&gate);
         move |command_buffer| {
             let mut inner = command_buffer.retain();
             while inner.respondsToSelector(sel!(baseObject)) {
                 // SAFETY: API validation's wrappers wrap a command buffer.
                 inner = unsafe { msg_send![&*inner, baseObject] };
             }
-            let held = Arc::clone(&held);
+            let gate = Arc::clone(&gate);
             let hold = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-                std::thread::sleep(Duration::from_millis(100));
-                held.store(false, Ordering::SeqCst);
+                gate.wait();
+                gate.wait();
             });
             // SAFETY: the block is valid, and Metal copies it.
             unsafe { inner.addCompletedHandler(RcBlock::as_ptr(&hold)) };
@@ -224,12 +224,12 @@ fn a_flush_finishes_once_its_completed_handlers_run() {
     gpu.write_buffer(buffer, 0, &[1; 1008]).unwrap();
     gpu.flush(false).unwrap();
     gpu.before_commit = None;
-    while !gpu.in_flight.is_empty() {
-        gpu.retire();
-        assert!(!gpu.in_flight.is_empty() || !held.load(Ordering::SeqCst), "finished before the completed handlers");
-    }
-    assert!(!held.load(Ordering::SeqCst));
+    gate.wait();
+    gpu.retire();
+    assert!(!gpu.in_flight.is_empty(), "finished before the completed handlers");
+    gate.wait();
     gpu.flush(true).unwrap();
+    assert!(gpu.in_flight.is_empty());
 }
 
 #[test]

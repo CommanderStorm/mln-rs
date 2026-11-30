@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::util::parse_json;
+use super::util::{parse_json, start};
 use crate::conversion::{Convertible, Error};
 use crate::expression::{EvaluationContext, Functions};
 use crate::feature::Value;
@@ -14,7 +14,6 @@ use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
 use crate::property::set::Transitionable;
 use crate::property::transition::{PropertyTransition, TransitionOptions, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
-use crate::time::Instant;
 
 crate::properties!(
     #[expect(
@@ -79,7 +78,7 @@ fn crosses_the_wire() {
 
 #[test]
 fn transitions_across_the_antimeridian() {
-    let start = Instant::now();
+    let start = start();
     let parameters = |elapsed: Duration| {
         let mut zoom_history = ZoomHistory::default();
         zoom_history.update(0.0, Some(start + elapsed));

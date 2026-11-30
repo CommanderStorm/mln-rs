@@ -1339,7 +1339,8 @@ mod tests {
     #[test]
     fn an_ohos_window_target_holds_its_window_and_presents_on_each_backend() {
         use std::os::fd::FromRawFd as _;
-        use std::time::{Duration, Instant};
+
+        use parking_lot::{Condvar, Mutex};
 
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
@@ -1364,6 +1365,12 @@ mod tests {
             usage: i32,
             stride: i32,
         }
+        /// `OH_OnFrameAvailableListener`.
+        #[repr(C)]
+        struct FrameListener {
+            context: *mut c_void,
+            on_frame_available: unsafe extern "C" fn(context: *mut c_void),
+        }
         #[repr(C)]
         struct PollFd {
             fd: i32,
@@ -1374,6 +1381,7 @@ mod tests {
         unsafe extern "C" {
             fn OH_ConsumerSurface_Create() -> *mut c_void;
             fn OH_ConsumerSurface_SetDefaultUsage(image: *mut c_void, usage: u64) -> i32;
+            fn OH_NativeImage_SetOnFrameAvailableListener(image: *mut c_void, listener: FrameListener) -> i32;
             fn OH_NativeImage_AcquireNativeWindow(image: *mut c_void) -> *mut c_void;
             fn OH_NativeImage_AcquireNativeWindowBuffer(
                 image: *mut c_void,
@@ -1402,24 +1410,36 @@ mod tests {
         const BGRX_8888: i32 = 19;
         const BGRA_8888: i32 = 20;
 
+        /// How many frames the consumer surfaces got, which their listener
+        /// counts.
+        static FRAMES: Mutex<u64> = Mutex::new(0);
+        static FRAME_ARRIVED: Condvar = Condvar::new();
+        unsafe extern "C" fn count_frame(_context: *mut c_void) {
+            *FRAMES.lock() += 1;
+            FRAME_ARRIVED.notify_all();
+        }
+
         /// The size and the center pixel, as RGB, of the newest frame that
-        /// `image` has, which comes within a few seconds of its present.
+        /// `image` has, once it has one.
         ///
         /// # Safety
         ///
-        /// `image` is a live consumer surface.
+        /// `image` is a live consumer surface, whose listener counts its
+        /// frames into `FRAMES`.
         unsafe fn newest_frame(image: *mut c_void) -> ((i32, i32), [u8; 3]) {
-            let deadline = Instant::now() + Duration::from_secs(10);
             let mut newest = None;
-            while newest.is_none() || Instant::now() < deadline {
+            loop {
+                let seen = *FRAMES.lock();
                 let (mut buffer, mut fence) = (core::ptr::null_mut(), -1);
                 // SAFETY: the live image, and local outputs.
                 if unsafe { OH_NativeImage_AcquireNativeWindowBuffer(image, &raw mut buffer, &raw mut fence) } != 0 {
                     if newest.is_some() {
                         break;
                     }
-                    assert!(Instant::now() < deadline, "the consumer got no frame");
-                    std::thread::sleep(Duration::from_millis(10));
+                    let mut frames = FRAMES.lock();
+                    while *frames == seen {
+                        FRAME_ARRIVED.wait(&mut frames);
+                    }
                     continue;
                 }
                 if fence >= 0 {
@@ -1507,9 +1527,12 @@ mod tests {
             // SAFETY: OpenHarmony's calls, whose image the test destroys.
             let mut image = unsafe { OH_ConsumerSurface_Create() };
             assert!(!image.is_null(), "a consumer surface");
-            // SAFETY: as above, of the live image.
+            // SAFETY: as above, of the live image, which it destroys with
+            // its listener.
             let window = unsafe {
                 assert_eq!(OH_ConsumerSurface_SetDefaultUsage(image, USAGE_CPU_READ | USAGE_HW_RENDER), 0);
+                let listener = FrameListener { context: core::ptr::null_mut(), on_frame_available: count_frame };
+                assert_eq!(OH_NativeImage_SetOnFrameAvailableListener(image, listener), 0);
                 OH_NativeImage_AcquireNativeWindow(image)
             };
             assert!(!window.is_null(), "the consumer surface's window");

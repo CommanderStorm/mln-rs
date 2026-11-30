@@ -248,6 +248,7 @@ fn small_readbacks_waiting_at_once_read_their_rows() {
 fn a_textures_wait_holds_back_only_its_passes() {
     use mln_gfx::Size;
     use mln_gfx::gpu::{ColorAttachment, LoadOp, PassDesc, TextureDesc, TextureFormat, TextureUsage};
+    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Graphics::Direct3D12::{D3D12_FENCE_FLAG_NONE, ID3D12Fence};
 
     let mut gpu = gpu();
@@ -272,28 +273,39 @@ fn a_textures_wait_holds_back_only_its_passes() {
         gpu.end_pass().unwrap();
         gpu.flush(false).unwrap();
     };
-    // Whether the work submitted so far finishes within a second.
-    let finishes = |gpu: &D3d12Gpu| {
+    // Waits until the work submitted so far finishes: a pass held back for
+    // the host never does.
+    let finish = |gpu: &D3d12Gpu| {
         let (fence, value) = gpu.last_submit();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        // SAFETY: a plain query.
-        while unsafe { fence.GetCompletedValue() } < value {
-            if std::time::Instant::now() > deadline {
+        // SAFETY: a plain call, which without an event returns once the
+        // fence reaches the value.
+        unsafe { fence.SetEventOnCompletion(value, HANDLE::default()) }.unwrap();
+    };
+    // Whether the work submitted so far is still unfinished a second on. A
+    // pass held back for the host is, however slowly the GPU runs.
+    let held_back = |gpu: &D3d12Gpu| {
+        let (fence, value) = gpu.last_submit();
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(1) {
+            // SAFETY: a plain query.
+            if unsafe { fence.GetCompletedValue() } >= value {
                 return false;
             }
             std::thread::yield_now();
         }
         true
     };
+    // A pass into another texture, and one after the wait is forgotten,
+    // don't wait for the host.
     clear(&mut gpu, free);
-    assert!(finishes(&gpu), "a pass into another texture waited for the host");
+    finish(&gpu);
     gpu.forget_waits(held);
     clear(&mut gpu, held);
-    assert!(finishes(&gpu), "a forgotten wait held the pass back");
+    finish(&gpu);
     gpu.wait_before_using(held, host.clone(), 1);
     clear(&mut gpu, held);
-    assert!(!finishes(&gpu), "the pass didn't wait for the host");
+    assert!(held_back(&gpu), "the pass didn't wait for the host");
     // SAFETY: a plain call of the live fence.
     unsafe { host.Signal(1) }.unwrap();
-    assert!(finishes(&gpu));
+    finish(&gpu);
 }

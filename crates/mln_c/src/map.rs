@@ -797,7 +797,7 @@ pub(crate) mod tests {
             unsafe { mln_map_get_feature_state(map, selector, &raw const completion, NO_DIAGNOSTIC) },
             MLN_STATUS_OK
         );
-        receiver.recv_timeout(std::time::Duration::from_secs(30)).unwrap()
+        receiver.recv().unwrap()
     }
 
     #[test]

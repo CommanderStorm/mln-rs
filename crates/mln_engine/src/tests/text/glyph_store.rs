@@ -10,7 +10,6 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 use std::thread::ThreadId;
-use std::time::{Duration, Instant};
 
 use mln_style::bitmap::AlphaImage;
 use mln_style::collections::{VecMap, VecSet};
@@ -358,11 +357,9 @@ impl GlyphStoreTest {
 
     /// Runs the test's queue until `done`, as answers arrive from the pool.
     fn run_until(&self, done: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
         while !done() {
-            assert!(Instant::now() < deadline, "no answer in 10 s");
             if !self.run_loop.run_once(&mut self.local()) {
-                std::thread::sleep(Duration::from_millis(1));
+                self.run_loop.park();
             }
         }
     }
@@ -564,9 +561,6 @@ fn loading_fail_requests_the_range_again() {
         }
     }));
 
-    let run_loop = test.run_loop.clone();
-    test.run_loop.post_after(Duration::from_millis(1000), move |_| run_loop.stop());
-
     test.run("test/fixtures/resources/glyphs.pbf", dependencies(&['a']));
 
     assert_eq!(requests.load(Ordering::SeqCst), 2);
@@ -669,9 +663,6 @@ fn loading_fail_still_answers_with_the_other_ranges() {
         run_loop.stop();
     }));
 
-    let run_loop = test.run_loop.clone();
-    test.run_loop.post_after(Duration::from_millis(1000), move |_| run_loop.stop());
-
     test.run("test/fixtures/resources/glyphs-{range}.pbf", dependencies(&['a', 'ở']));
 
     assert!(answered.get());
@@ -762,8 +753,6 @@ fn a_wait_requests_the_font_stacks_evicted_while_it_waits_again() {
     // The renderer's update asks the waiting tiles again after an eviction.
     test.store.answer();
 
-    let run_loop = test.run_loop.clone();
-    test.run_loop.post_after(Duration::from_millis(1000), move |_| run_loop.stop());
     test.run_loop.run(&mut test.local());
 
     let answer = answer.borrow();

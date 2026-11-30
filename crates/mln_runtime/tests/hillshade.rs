@@ -128,8 +128,8 @@ fn frame(map: &StillMap, mode: DemandMode) -> (FrameResult, Option<RenderFrameSt
         matches!(&event.kind, RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status))
             if u64::try_from(status.rendering_stats.num_frames) == Ok(result.frame_generation))
     });
-    let Some(RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status))) = event.map(|event| event.kind) else {
-        panic!("no status for frame {}", result.frame_generation);
+    let RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status)) = event.kind else {
+        unreachable!("the event is the frame's status");
     };
     (result, Some(status))
 }

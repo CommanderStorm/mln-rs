@@ -6,7 +6,7 @@
 // shader fails draws flat.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mln_engine::exec::pool::Pool;
 use mln_engine::map::{Map, MapEvent, MapMode, MapOptions};
@@ -23,10 +23,14 @@ use mln_gfx::gpu::{
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::{Error, ErrorKind};
 use mln_style::size::Size;
+use mln_style::time::Instant;
 
 use crate::{OffscreenTarget, RendererBackend};
 
 const SIDE: u32 = 256;
+
+/// How far a frame moves the map's clock.
+const FRAME: Duration = Duration::from_millis(16);
 
 /// A DEM tile of sea level everywhere, in the Mapbox encoding: (1 · 65536 +
 /// 134 · 256 + 160) · 0.1 − 10000 = 0 m.
@@ -213,6 +217,11 @@ impl Gpu for Failing<'_> {
 /// says in the next `failing` frames it draws. It repaints the map when the
 /// map asks to be ([`Map::repaint_at`]), and keeps the pixels of the last
 /// frame, as a surface shows them.
+///
+/// The map's clock is held, and each frame moves it on by [`FRAME`]. The
+/// map's and the renderer's background work runs on the test's thread
+/// before each frame, so a frame sees all the work that the ones before
+/// it started, however slowly the test runs.
 struct FailingMap {
     map: Map,
     backend: RendererBackend,
@@ -224,7 +233,9 @@ struct FailingMap {
     failing: usize,
     /// The pixels of the last frame.
     shown: Option<Vec<u8>>,
-    _pool: Pool,
+    pool: Pool,
+    /// The time the map's clock is held at.
+    clock: Instant,
 }
 
 impl FailingMap {
@@ -235,7 +246,7 @@ impl FailingMap {
     fn with_style(mode: MapMode, style: &str, fail: Fail) -> Option<Self> {
         let device = super::device()?;
         let mut backend = RendererBackend::new(&device);
-        let pool = Pool::new(4);
+        let pool = Pool::local();
         let size = Size::new(SIDE, SIDE);
         let file_source = Arc::new(StubFileSource::new(ResponseType::Synchronous));
         let dem = Arc::new(sea_level_png());
@@ -246,6 +257,8 @@ impl FailingMap {
         });
         let options = MapOptions { map_mode: mode, size, ..Default::default() };
         let mut map = Map::with_file_source(file_source, options, mln_builtins::registry(), &pool).unwrap();
+        let clock = Instant::now();
+        map.frame_clock().hold(Some(clock));
         let events = map.renderer_events();
         let invalidate = events.clone();
         let mut renderer = Renderer::with_glyph_cache(
@@ -262,19 +275,20 @@ impl FailingMap {
         let camera = mln_engine::map::style_camera(map.style());
         map.jump_to(&camera);
         let target = OffscreenTarget::new(mln_gfx::Size::new(size.width, size.height));
-        Some(FailingMap { map, backend, target, renderer, drawn: 0, fail, failing: 0, shown: None, _pool: pool })
+        Some(FailingMap { map, backend, target, renderer, drawn: 0, fail, failing: 0, shown: None, pool, clock })
     }
 
-    /// Takes in the renderer's reports, repaints the map if its time came,
-    /// then draws the map's latest update unless it drew it already, and
-    /// returns whether it did. A still that hasn't loaded draws no frame.
-    fn draw(&mut self) -> bool {
+    /// Runs the background work, takes in the renderer's reports, repaints
+    /// the map if its time came, then draws the map's latest update unless
+    /// it drew it already. A still that hasn't loaded draws no frame.
+    fn draw(&mut self) {
+        self.pool.run_all();
         self.map.process_events();
-        if self.map.repaint_at().is_some_and(|at| Instant::now() >= at) {
+        if self.map.repaint_at().is_some_and(|at| self.clock >= at) {
             self.map.trigger_repaint();
         }
         let Some(update) = self.map.update_reader().latest().filter(|update| update.generation != self.drawn) else {
-            return false;
+            return;
         };
         self.drawn = update.generation;
         let gpu = self.backend.gpu();
@@ -300,42 +314,48 @@ impl FailingMap {
             self.shown = Some(self.target.read_image(gpu).expect("the frame's pixels").data);
             self.renderer.finish_frame(gpu, drawn, handoff);
         }
-        true
+    }
+
+    /// Moves the map's clock on by a frame.
+    fn tick(&mut self) {
+        self.clock += FRAME;
+        self.map.frame_clock().hold(Some(self.clock));
+        self.map.sample_frame();
     }
 
     /// Asks for a still and draws the map's updates until it ends, with its
-    /// pixels, or gives up after a while: `None` for a still that never
-    /// ends.
+    /// pixels: `None` for a still that doesn't end in a few thousand turns
+    /// of the map's work, which is all the work there is.
     fn still(&mut self) -> Option<Result<Vec<u8>, Error>> {
+        self.pool.run_all();
         self.map.process_events();
         self.map.render_still().unwrap();
         for _ in 0..2_000 {
+            self.pool.run_all();
             self.map.process_events();
             if let Some(ended) = self.map.take_still_image() {
                 return Some(
                     ended.map(|()| self.target.read_image(self.backend.gpu()).expect("the frame's pixels").data),
                 );
             }
-            if !self.draw() {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            self.draw();
         }
         None
     }
 
-    /// Draws until `done` says so of the map's events, or `within` passed,
-    /// and returns the events and whether `done` said so.
+    /// Draws a frame at a time until `done` says so of the map's events, or
+    /// `within` passed on the map's clock, and returns the events and
+    /// whether `done` said so.
     fn run(&mut self, within: Duration, mut done: impl FnMut(&[MapEvent]) -> bool) -> (Vec<MapEvent>, bool) {
         let mut events = Vec::new();
-        let start = Instant::now();
-        while start.elapsed() < within {
-            if !self.draw() {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+        let end = self.clock + within;
+        while self.clock < end {
+            self.draw();
             events.extend(self.map.drain_events());
             if done(&events) {
                 return (events, true);
             }
+            self.tick();
         }
         (events, false)
     }

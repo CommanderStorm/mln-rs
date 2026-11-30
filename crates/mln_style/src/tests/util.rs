@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use parking_lot::Mutex;
 use tracing::Level;
@@ -135,6 +135,13 @@ impl FixtureLog {
     pub(crate) fn messages(&self) -> Vec<LogMessage> {
         self.messages.lock().iter().map(|(m, _)| m.clone()).collect()
     }
+}
+
+/// The time the tests' transitions start at: a fixed instant, which each
+/// test moves on from by hand.
+pub(crate) fn start() -> crate::time::Instant {
+    static START: LazyLock<crate::time::Instant> = LazyLock::new(crate::time::Instant::now);
+    *START
 }
 
 /// Reads a file of testdata/, the copy of the C++ repository's files that

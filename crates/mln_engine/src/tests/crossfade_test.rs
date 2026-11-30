@@ -48,7 +48,7 @@ fn a_cross_fade_asks_for_frames_until_it_ends() {
     renderer.set_event_queue(Some(events.clone()));
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(64, 64)).unwrap();
-    let start = Instant::now();
+    let start = crate::tests::start_time();
     let fade = Duration::from_secs(1);
     // Draws a frame at `zoom` and `time`: whether it asks for another.
     let mut frame = |zoom: f64, time: Instant| {

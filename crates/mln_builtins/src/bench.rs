@@ -142,7 +142,6 @@ mod tests {
     use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
     use mln_style::geo::LatLng;
     use mln_style::size::Size;
-    use mln_style::time::Instant;
 
     use super::*;
 
@@ -195,7 +194,7 @@ mod tests {
             style_loaded: true,
             mode: MapMode::Continuous,
             pixel_ratio: 1.0,
-            time_point: Some(Instant::now()),
+            time_point: None,
             view: state.view().clone(),
             min_zoom: state.min_zoom(),
             max_zoom: state.limits().max_zoom,

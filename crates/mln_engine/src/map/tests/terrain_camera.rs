@@ -243,8 +243,7 @@ fn an_anchored_ease_on_a_steep_slope_ends_at_rest() {
     limits.max_pitch = 85f64.to_radians();
     transform.set_limits(limits).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(&ground)), clamped: true }));
-    let clock = Instant::now();
-    transform.frame_clock().hold(Some(clock));
+    let clock = crate::tests::hold_clock(&transform.frame_clock());
     transform.jump_to(&CameraOptions {
         center: Some(start()),
         zoom: Some(12.0),

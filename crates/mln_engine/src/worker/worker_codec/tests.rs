@@ -526,11 +526,10 @@ fn properties_cross_while_a_paint_property_transitions() {
     use std::time::Duration;
 
     use mln_style::property::evaluation::ZoomHistory;
-    use mln_style::time::Instant;
 
     let constant = FILL.replace(r#"["case", ["has", "class"], "red", "rgba(0, 0, 255, 0.678)"]"#, r#""red""#);
     let mut render_layer = crate::tests::render_layer(convert(FILL).style());
-    let start = Instant::now();
+    let start = crate::tests::start_time();
     let at = |now| PropertyEvaluationParameters::with_zoom_history(ZoomHistory::default(), Some(now), Duration::ZERO);
     render_layer.transition(&TransitionParameters::new(Some(start), TransitionOptions::default()));
     render_layer.evaluate(&at(start));

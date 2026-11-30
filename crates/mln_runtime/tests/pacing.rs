@@ -1,18 +1,20 @@
 // Render sessions that a frame pacer demands frames of: a fake display that
 // the tests refresh, and the platform's display where it has a pacer.
 
-mod support;
-
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use mln_runtime::frame_pacer::{FramePacer, Limit, VsyncSource, Vsyncs};
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+use mln_runtime::frame_pacer::Limit;
+use mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
 use mln_runtime::{
-    AttachOptions, DemandMode, ErrorKind, FrameDemand, FrameDisposition, FrameResult, Map, RenderSession, RenderTarget,
+    AttachOptions, DemandMode, ErrorKind, FrameDemand, FrameDisposition, FrameResult, Map, RenderTarget,
 };
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
-use support::{TIMEOUT, map, result_of, runtime, wait};
+
+use crate::support::{Count, Session, map, result_of, runtime, until, wait};
 
 const SIZE: Size = Size { width: 16, height: 16 };
 
@@ -30,13 +32,19 @@ fn paint(map: &Map, color: &str) -> u64 {
 
 // MARK: - A fake display
 
-/// A display that the test refreshes.
+/// A display that the test refreshes, at a refresh interval of 16 ms on a
+/// clock of its own.
 #[derive(Default)]
 struct FakeDisplay {
     vsyncs: OnceLock<Vsyncs>,
+    /// How many refreshes the test sent.
+    refreshes: AtomicU64,
     /// How many refreshes the pacer scheduled that the test hasn't sent.
     scheduled: Mutex<u32>,
     changed: Condvar,
+    /// A count that each scheduled refresh adds to, for a test that waits
+    /// for a frame or a refresh to send.
+    schedules: Mutex<Option<Count>>,
     dropped: Mutex<bool>,
 }
 
@@ -46,6 +54,9 @@ impl VsyncSource for FakeSource {
     fn schedule(&self) {
         *self.0.scheduled.lock() += 1;
         self.0.changed.notify_all();
+        if let Some(count) = &*self.0.schedules.lock() {
+            count.add();
+        }
     }
 }
 
@@ -57,8 +68,8 @@ impl Drop for FakeSource {
 
 impl FakeDisplay {
     /// A pacer on the display.
-    fn pacer(self: &Arc<Self>, limit: Option<Limit>) -> Arc<FramePacer> {
-        FramePacer::with_source(limit, |vsyncs, _| {
+    fn pacer(self: &Arc<Self>) -> Arc<FramePacer> {
+        FramePacer::with_source(None, |vsyncs, _| {
             let _ = self.vsyncs.set(vsyncs);
             Ok::<_, mln_style::error::Error>(FakeSource(Arc::clone(self)))
         })
@@ -75,17 +86,16 @@ impl FakeDisplay {
             }
             *scheduled -= 1;
         }
-        self.vsyncs.get().unwrap().vsync(now());
+        let refresh = self.refreshes.fetch_add(1, Ordering::SeqCst) + 1;
+        self.vsyncs.get().unwrap().vsync(Duration::from_secs(1) + Duration::from_millis(16) * refresh as u32);
         true
     }
 
     /// Waits until the pacer schedules a refresh.
     fn wait_until_scheduled(&self) {
-        let deadline = Instant::now() + TIMEOUT;
         let mut scheduled = self.scheduled.lock();
         while *scheduled == 0 {
-            let left = deadline.checked_duration_since(Instant::now()).expect("the pacer scheduled a refresh");
-            self.changed.wait_for(&mut scheduled, left);
+            self.changed.wait(&mut scheduled);
         }
     }
 
@@ -95,24 +105,23 @@ impl FakeDisplay {
         assert!(self.refresh());
     }
 
+    /// Adds to `count` at each refresh that the pacer schedules from now on.
+    fn count_schedules(&self, count: &Count) {
+        *self.schedules.lock() = Some(count.clone());
+    }
+
     fn scheduled(&self) -> u32 {
         *self.scheduled.lock()
     }
-}
-
-/// The time of a refresh now, on the fake refreshes' monotonic clock.
-fn now() -> Duration {
-    static START: OnceLock<Instant> = OnceLock::new();
-    Duration::from_secs(1) + START.get_or_init(Instant::now).elapsed()
 }
 
 // MARK: - Sessions
 
 /// An offscreen session without a redraw wake that has drawn its map, with
 /// no frame result waiting, so that it has nothing new to draw.
-fn settled_session(map: &Map) -> RenderSession {
+fn settled_session(map: &Map) -> Session {
     let (session, attached) =
-        map.attach(RenderTarget::Offscreen { size: SIZE, device: None }, AttachOptions::default()).unwrap();
+        Session::attach(map, RenderTarget::Offscreen { size: SIZE, device: None }, AttachOptions::default()).unwrap();
     result_of(attached).unwrap();
     // The redraw that the new session's map asks for comes before the
     // barrier, so the demand after answers it.
@@ -123,7 +132,7 @@ fn settled_session(map: &Map) -> RenderSession {
     session
 }
 
-fn drain(session: &RenderSession) -> Vec<FrameResult> {
+fn drain(session: &Session) -> Vec<FrameResult> {
     session.drain_frame_results().unwrap()
 }
 
@@ -131,21 +140,17 @@ fn tokens(results: &[FrameResult]) -> Vec<Option<u64>> {
     results.iter().map(|result| result.token).collect()
 }
 
-/// Runs `poll` until `session` has a frame that the pacer demanded and that
-/// shows the map update `generation`, skipping the pacer's frames before it.
-fn poll_for_paced_frame(session: &RenderSession, generation: u64, mut poll: impl FnMut()) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+/// Waits until `session` has a frame that the pacer demanded and that shows
+/// the map update `generation`, skipping the pacer's frames before it, and
+/// runs `poll` each time it looks.
+fn poll_for_paced_frame(session: &Session, generation: u64, mut poll: impl FnMut()) {
+    until(&session.frame_wakes, || {
         poll();
-        for result in drain(session) {
+        drain(session).iter().any(|result| {
             assert_eq!(result.token, Some(0), "only the pacer demands frames");
-            if result.disposition == FrameDisposition::Rendered && result.map_update_generation >= generation {
-                return;
-            }
-        }
-        assert!(Instant::now() < deadline, "no paced frame showed update {generation}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+            result.disposition == FrameDisposition::Rendered && result.map_update_generation >= generation
+        })
+    });
 }
 
 #[test]
@@ -154,7 +159,7 @@ fn a_paced_session_draws_each_change_at_the_next_refresh() {
     let map = map(&runtime);
     let display = Arc::new(FakeDisplay::default());
     let session = settled_session(&map);
-    session.set_frame_pacer(Some(display.pacer(None))).unwrap();
+    session.set_frame_pacer(Some(display.pacer())).unwrap();
     wait(session.barrier());
     assert_eq!(display.scheduled(), 0, "the session had nothing new to draw");
 
@@ -177,7 +182,7 @@ fn a_new_pacer_draws_what_the_session_had_to_draw() {
     let session = settled_session(&map);
     let generation = paint(&map, "red");
     wait(session.barrier());
-    session.set_frame_pacer(Some(display.pacer(None))).unwrap();
+    session.set_frame_pacer(Some(display.pacer())).unwrap();
     assert_eq!(display.scheduled(), 1);
     assert!(display.refresh());
     poll_for_paced_frame(&session, generation, || {});
@@ -189,7 +194,7 @@ fn a_demand_answers_what_the_session_had_to_draw() {
     let map = map(&runtime);
     let display = Arc::new(FakeDisplay::default());
     let session = settled_session(&map);
-    session.set_frame_pacer(Some(display.pacer(None))).unwrap();
+    session.set_frame_pacer(Some(display.pacer())).unwrap();
     paint(&map, "red");
     display.wait_until_scheduled();
     // The host's demand answers the redraw, so the refresh demands nothing.
@@ -204,13 +209,13 @@ fn a_refresh_that_an_earlier_pacer_asked_for_demands_nothing() {
     let runtime = runtime();
     let map = map(&runtime);
     let (first, second) = (Arc::new(FakeDisplay::default()), Arc::new(FakeDisplay::default()));
-    let first_pacer = first.pacer(None);
+    let first_pacer = first.pacer();
     let session = settled_session(&map);
     session.set_frame_pacer(Some(Arc::clone(&first_pacer))).unwrap();
     let generation = paint(&map, "red");
     first.wait_until_scheduled();
     // The new pacer asks at once for what the session has to draw.
-    session.set_frame_pacer(Some(second.pacer(None))).unwrap();
+    session.set_frame_pacer(Some(second.pacer())).unwrap();
     assert_eq!(second.scheduled(), 1);
     assert!(first.refresh());
     wait(session.barrier());
@@ -224,7 +229,7 @@ fn one_pacer_serves_many_sessions_and_none_stops_one() {
     let runtime = runtime();
     let (stopped_map, paced_map) = (map(&runtime), map(&runtime));
     let display = Arc::new(FakeDisplay::default());
-    let pacer = display.pacer(None);
+    let pacer = display.pacer();
     let (stopped, paced) = (settled_session(&stopped_map), settled_session(&paced_map));
     stopped.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
     paced.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
@@ -243,7 +248,8 @@ fn one_pacer_serves_many_sessions_and_none_stops_one() {
     let generation = paint(&paced_map, "blue");
     // The first frames can leave a refresh scheduled, which goes out before
     // the paced session's next redraw reaches the pacer. That redraw then
-    // schedules one of its own.
+    // schedules one of its own, which the test sends once it is scheduled.
+    display.count_schedules(&paced.frame_wakes);
     poll_for_paced_frame(&paced, generation, || {
         display.refresh();
     });
@@ -257,7 +263,7 @@ fn a_released_session_lets_go_of_its_pacer() {
     let map = map(&runtime);
     let display = Arc::new(FakeDisplay::default());
     let session = settled_session(&map);
-    session.set_frame_pacer(Some(display.pacer(None))).unwrap();
+    session.set_frame_pacer(Some(display.pacer())).unwrap();
     assert!(!*display.dropped.lock());
     let copy = session.clone();
     wait(session.release());
@@ -272,7 +278,7 @@ fn a_session_with_a_redraw_wake_takes_no_pacer() {
     let options = AttachOptions { redraw_wake: Some(Arc::new(|| {})), ..AttachOptions::default() };
     let (session, attached) = map.attach(RenderTarget::Offscreen { size: SIZE, device: None }, options).unwrap();
     result_of(attached).unwrap();
-    let pacer = Arc::new(FakeDisplay::default()).pacer(None);
+    let pacer = Arc::new(FakeDisplay::default()).pacer();
     assert_eq!(session.set_frame_pacer(Some(pacer)).unwrap_err().kind, ErrorKind::InvalidState);
     assert_eq!(session.set_frame_pacer(None).unwrap_err().kind, ErrorKind::InvalidState);
 }

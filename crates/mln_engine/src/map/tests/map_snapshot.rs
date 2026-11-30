@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use approx::assert_abs_diff_eq;
 use mln_style::error::ErrorKind;
@@ -218,15 +218,20 @@ fn generation_grows_with_each_change() {
 fn a_source_that_reloads_its_description_changes_the_generation() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions { size: Size::new(256, 256), ..Default::default() }, &run_loop);
+    let waker_loop = run_loop.downgrade();
+    map.set_waker(Some(Arc::new(move || {
+        if let Some(run_loop) = waker_loop.upgrade() {
+            run_loop.wake();
+        }
+    })));
     map.load_style_json(
         r#"{"version":8,"sources":{"points":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[]}"#,
     );
     // The source indexes its GeoJSON in the background.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    map.process_events();
     while !map.style_loaded() {
-        assert!(Instant::now() < deadline, "the style didn't load");
+        run_loop.park();
         map.process_events();
-        std::thread::yield_now();
     }
     let generation = map.generation();
 

@@ -4,8 +4,8 @@
 // the call that ended it. The checks of the C++ frame callbacks run after
 // each `update_transitions` that leaves the command running.
 //
-// Commands start at the frame time that `start_clock` sets, so a test steps
-// them from a start it knows.
+// Commands start at the time that `start_clock` holds the transform's clock
+// at, so a test steps them from a start it knows.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -129,12 +129,10 @@ fn euler(x: f64, y: f64, z: f64) -> DQuat {
     DQuat::from_euler(EulerRot::ZYX, z, y, x)
 }
 
-/// Starts the commands made after it at the returned time: a frame time an
-/// hour ahead of the clock, which stays fresh.
+/// Starts the commands made after it at the returned time, at which it
+/// holds the transform's clock.
 fn start_clock(transform: &mut Transform) -> Instant {
-    let start = Instant::now() + Duration::from_secs(3600);
-    transform.set_frame_time(Some(start));
-    start
+    crate::tests::hold_clock(&transform.frame_clock())
 }
 
 /// Finds the ends of the commands with one transition id among what the
@@ -6070,10 +6068,15 @@ fn an_update_with_a_phase_reports_a_gesture_and_begin_cancels_animations() {
     assert_abs_diff_eq!(pitch_degrees(&transform), 10.0, epsilon = 1e-9);
 }
 
+// The tests of the host's frame times compare them with the system's clock,
+// which the transform reads while its clock isn't held. Their frame times
+// lie ahead of it or well behind, so that how long the test takes can't
+// make one fresh or stale.
+
 #[test]
 fn with_a_frame_time_commands_start_at_the_latest_frame() {
     let mut transform = outcome_transform();
-    let frame = Instant::now();
+    let frame = Instant::now() + Duration::from_secs(3600);
     transform.set_frame_time(Some(frame));
     // Made between frames, the ease starts at the latest frame's time, so
     // the next frame shows it one frame in.
@@ -6089,9 +6092,10 @@ fn with_a_frame_time_commands_start_at_the_latest_frame() {
     transform.update_transitions(Some(frame + Duration::from_millis(16)));
     assert_abs_diff_eq!(transform.view().zoom(), 8.1, epsilon = 1e-4);
 
-    // A momentum starts there too: from a frame an hour ahead, it still
-    // glides one frame after that frame.
-    let frame = start_clock(&mut transform);
+    // A momentum starts there too: it still glides one frame after the
+    // latest frame.
+    let frame = frame + Duration::from_secs(1);
+    transform.set_frame_time(Some(frame));
     transform.start_momentum(&panning(sc(1000.0, 0.0), MomentumDecay::PAN), &AnimationOptions::default());
     transform.update_transitions(Some(frame + Duration::from_millis(16)));
     assert!(transform.in_transition());
@@ -6118,7 +6122,7 @@ fn a_held_clock_never_goes_stale() {
     let mut transform = outcome_transform();
     let held = Instant::now().checked_sub(Duration::from_secs(3600)).unwrap();
     transform.frame_clock().hold(Some(held));
-    transform.set_frame_time(Some(Instant::now()));
+    transform.set_frame_time(Some(held + Duration::from_secs(3600)));
     assert_eq!(transform.frame_time(), Some(held));
     assert_eq!(transform.clock_now(), held);
     transform.ease_to(
@@ -6152,7 +6156,7 @@ fn a_stale_frame_time_doesnt_start_commands_in_the_past() {
     assert!(transform.view().zoom() < 9.0);
 
     // A fresh one is used, from a future frame too.
-    let fresh = Instant::now() + Duration::from_millis(5);
+    let fresh = Instant::now() + Duration::from_secs(3600);
     transform.set_frame_time(Some(fresh));
     assert_eq!(transform.frame_time(), Some(fresh));
 }
@@ -6258,8 +6262,7 @@ fn mercator_answers() -> Vec<(String, f64)> {
             ..CameraOptions::default()
         };
         let second = AnimationOptions::new(Duration::from_secs(1));
-        let start = Instant::now() + Duration::from_secs(3600);
-        transform.set_frame_time(Some(start));
+        let start = start_clock(&mut transform);
         transform.ease_to(&target, &second);
         transform.update_transitions(Some(start + Duration::from_millis(500)));
         add("eased latitude", transform.view().center(WrapMode::Unwrapped).latitude());
@@ -6269,7 +6272,7 @@ fn mercator_answers() -> Vec<(String, f64)> {
 
         transform.jump_to(&options);
         let start = start + Duration::from_secs(10);
-        transform.set_frame_time(Some(start));
+        transform.frame_clock().hold(Some(start));
         transform.fly_to(&target, &second, false);
         transform.update_transitions(Some(start + Duration::from_millis(500)));
         add("flown latitude", transform.view().center(WrapMode::Unwrapped).latitude());

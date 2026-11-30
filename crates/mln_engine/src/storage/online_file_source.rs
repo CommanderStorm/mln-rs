@@ -181,14 +181,15 @@ impl OnlineRequest {
     /// response that came stale, as one without a freshness lifetime,
     /// isn't asked for again until it is requested anew.
     fn update_interval(&self, response: &Response) -> Option<Duration> {
+        let now = now();
         if response.error.is_some() {
-            return error_retry_timeout(self.failed_request_reason, self.failed_requests, self.retry_after);
+            return error_retry_timeout(self.failed_request_reason, self.failed_requests, self.retry_after, now);
         }
         response
             .caching
             .expires
-            .filter(|&expires| expires > now())
-            .map(|expires| until(expires).max(self.resource.minimum_update_interval))
+            .filter(|&expires| expires > now)
+            .map(|expires| until(expires, now).max(self.resource.minimum_update_interval))
     }
 }
 
@@ -462,7 +463,7 @@ impl OnlineCore {
         // A copy that is still fresh is revalidated once it expires, and not
         // before the resource's minimum update interval; anything else at once.
         let timeout = match req.resource.prior_caching.expires {
-            Some(prior_expires) => until(prior_expires).max(req.resource.minimum_update_interval),
+            Some(prior_expires) => until(prior_expires, now()).max(req.resource.minimum_update_interval),
             None => Duration::ZERO,
         };
         self.schedule(id, Some(timeout));
@@ -1042,7 +1043,7 @@ mod tests {
             drop(source);
             dropped.send(()).unwrap();
         });
-        done.recv_timeout(Duration::from_secs(10)).expect("the drop returns");
+        done.recv().expect("the drop returns");
     }
 
     fn resource(priority: Priority, order: u32) -> Resource {

@@ -294,7 +294,7 @@ fn a_display_link_calls_back_at_refreshes() {
         let mut last = Duration::ZERO;
         for _ in 0..3 {
             pacer.request(&waiter);
-            let time = refreshes.recv_timeout(Duration::from_secs(10)).expect("the display link called back");
+            let time = refreshes.recv().expect("the display link calls back");
             assert!(time > last);
             last = time;
         }

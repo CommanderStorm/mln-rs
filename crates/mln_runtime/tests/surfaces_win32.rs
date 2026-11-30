@@ -8,7 +8,6 @@
 
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
-use std::time::Instant;
 
 use mln_engine::map::MapMode;
 use mln_gfx::window::raw_window_handle::{
@@ -17,7 +16,7 @@ use mln_gfx::window::raw_window_handle::{
 };
 use mln_runtime::{
     AttachOptions, BackendType, DemandMode, Device, DeviceOptions, ErrorKind, FrameDemand, FrameDisposition,
-    FrameResult, Map, MapOptions, RenderSession, RenderTarget, Runtime, Surface,
+    FrameResult, Map, MapOptions, RenderTarget, Runtime, Surface,
 };
 use mln_style::size::Size;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -29,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-use crate::support::{TIMEOUT, eventually, runtime, wait};
+use crate::support::{Session, eventually, runtime, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 /// The size of the windows' surfaces, which the backends take as gfx's.
@@ -113,7 +112,7 @@ impl TestWindow {
         let command = if minimized { SW_SHOWMINNOACTIVE } else { SW_SHOWNOACTIVATE };
         // SAFETY: the live window, whose thread handles the messages.
         let _ = unsafe { ShowWindow(self.handle(), command) };
-        assert!(eventually(|| self.is_minimized() == minimized), "the window minimized: {minimized}");
+        eventually(|| self.is_minimized() == minimized);
     }
 }
 
@@ -157,19 +156,12 @@ fn map(runtime: &Runtime) -> Map {
     map
 }
 
-/// Demands a forced frame, and takes its result.
-fn frame(session: &RenderSession, token: u64) -> FrameResult {
+/// Demands a forced frame, and takes its result, the only one.
+fn frame(session: &Session, token: u64) -> FrameResult {
     session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
-    let mut results = Vec::new();
-    let deadline = Instant::now() + TIMEOUT;
-    while results.is_empty() {
-        assert!(Instant::now() < deadline, "no frame result");
-        results.extend(session.drain_frame_results().unwrap());
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    assert_eq!(1, results.len(), "{results:?}");
-    assert_eq!(Some(token), results[0].token);
-    results.swap_remove(0)
+    let result = session.take_one();
+    assert_eq!(Some(token), result.token);
+    result
 }
 
 fn device_of(backend: BackendType) -> Option<Device> {
@@ -214,7 +206,7 @@ fn a_minimized_window_takes_no_session_and_no_frames_on_each_backend() {
         assert_eq!(ErrorKind::InvalidState, refused.kind, "{backend:?}: {refused:?}");
 
         let target = RenderTarget::Surface { size: SIZE, surface: surface(&shown), device: Some(device) };
-        let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+        let (session, attached) = Session::attach(&map, target, AttachOptions::default()).unwrap();
         if let Err(error) = attached.wait() {
             if error.kind == ErrorKind::Unsupported || is_headless_session(&error.message) {
                 eprintln!("skipped: {backend:?} cannot present to a Win32 HWND in this session: {error}");
@@ -371,7 +363,7 @@ fn a_d3d12_session_presents_to_a_direct_composition_visual() {
     // SAFETY: the visual lives until the session is released.
     let surface = Surface::d3d12_composition(unsafe { mln_d3d12::Composition::from_visual(visual.as_raw()) }.unwrap());
     let target = RenderTarget::Surface { size: SIZE, surface, device: Some(device) };
-    let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+    let (session, attached) = Session::attach(&map, target, AttachOptions::default()).unwrap();
     attached.wait().unwrap();
     // SAFETY: a plain call.
     unsafe { composition.Commit() }.unwrap();
@@ -382,7 +374,7 @@ fn a_d3d12_session_presents_to_a_direct_composition_visual() {
     // SAFETY: as above.
     let surface = Surface::d3d12_composition(unsafe { mln_d3d12::Composition::from_visual(visual.as_raw()) }.unwrap());
     let target = RenderTarget::Surface { size: SIZE, surface, device: None };
-    let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+    let (session, attached) = Session::attach(&map, target, AttachOptions::default()).unwrap();
     attached.wait().unwrap();
     assert_eq!(FrameDisposition::Rendered, frame(&session, 3).disposition);
     session.release().unwrap().wait().unwrap();

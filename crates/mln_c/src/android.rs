@@ -131,7 +131,8 @@ mod window {
 #[cfg(all(test, target_os = "android"))]
 mod tests {
     use core::ffi::{c_int, c_void};
-    use std::time::{Duration, Instant};
+
+    use parking_lot::{Condvar, Mutex};
 
     use crate::acquired_frame::{
         mln_acquired_frame_get_android_hardware_buffer, mln_acquired_frame_get_dma_buf,
@@ -169,6 +170,7 @@ mod tests {
             reader: *mut *mut c_void,
         ) -> c_int;
         fn AImageReader_getWindow(reader: *mut c_void, window: *mut *mut c_void) -> c_int;
+        fn AImageReader_setImageListener(reader: *mut c_void, listener: *const ImageListener) -> c_int;
         fn AImageReader_acquireLatestImage(reader: *mut c_void, image: *mut *mut c_void) -> c_int;
         fn AImageReader_delete(reader: *mut c_void);
         fn AImage_getWidth(image: *const c_void, width: *mut i32) -> c_int;
@@ -212,9 +214,35 @@ mod tests {
     const CPU_READ_OFTEN: u64 = 3;
     const NO_DIAGNOSTIC: *mut crate::generated::types::mln_diagnostic = core::ptr::null_mut();
 
+    /// `AImageReader_ImageListener`.
+    #[repr(C)]
+    struct ImageListener {
+        context: *mut c_void,
+        on_image_available: unsafe extern "C" fn(context: *mut c_void, reader: *mut c_void),
+    }
+
+    /// How many images a reader's window presented.
+    #[derive(Default)]
+    struct Images {
+        count: Mutex<u64>,
+        arrived: Condvar,
+    }
+
+    unsafe extern "C" fn count_image(context: *mut c_void, _reader: *mut c_void) {
+        // SAFETY: the reader's `Images`, which outlive its listener.
+        let images = unsafe { &*context.cast::<Images>() };
+        *images.count.lock() += 1;
+        images.arrived.notify_all();
+    }
+
     /// An image reader, whose window a session presents to, and which reads
     /// back what it presented.
-    struct Reader(*mut c_void);
+    struct Reader {
+        reader: *mut c_void,
+        /// The images that the reader's listener counts, on the reader's
+        /// own thread.
+        images: Box<Images>,
+    }
 
     impl Reader {
         fn new(width: i32, height: i32) -> Reader {
@@ -223,26 +251,39 @@ mod tests {
             let status =
                 unsafe { AImageReader_newWithUsage(width, height, RGBA_8888, CPU_READ_OFTEN, 4, &raw mut reader) };
             assert_eq!(status, 0, "an image reader");
-            Reader(reader)
+            let images = Box::<Images>::default();
+            let listener = ImageListener {
+                context: core::ptr::from_ref(&*images).cast_mut().cast(),
+                on_image_available: count_image,
+            };
+            // SAFETY: the live reader, and a listener that it copies, whose
+            // context the reader outlives.
+            assert_eq!(unsafe { AImageReader_setImageListener(reader, &raw const listener) }, 0);
+            Reader { reader, images }
         }
 
         /// The reader's window, which it keeps.
         fn window(&self) -> *mut c_void {
             let mut window = core::ptr::null_mut();
             // SAFETY: the live reader and a local output.
-            assert_eq!(unsafe { AImageReader_getWindow(self.0, &raw mut window) }, 0);
+            assert_eq!(unsafe { AImageReader_getWindow(self.reader, &raw mut window) }, 0);
             window
         }
 
         /// The size and center pixel of the latest image that the window
-        /// presented.
+        /// presented, once it presented one.
         fn center(&self) -> (i32, i32, [u8; 4]) {
-            let deadline = Instant::now() + Duration::from_secs(10);
             let mut image = core::ptr::null_mut();
-            // SAFETY: the live reader and a local output.
-            while unsafe { AImageReader_acquireLatestImage(self.0, &raw mut image) } != 0 {
-                assert!(Instant::now() < deadline, "the window presented no image");
-                std::thread::sleep(Duration::from_millis(10));
+            loop {
+                let seen = *self.images.count.lock();
+                // SAFETY: the live reader and a local output.
+                if unsafe { AImageReader_acquireLatestImage(self.reader, &raw mut image) } == 0 {
+                    break;
+                }
+                let mut count = self.images.count.lock();
+                while *count == seen {
+                    self.images.arrived.wait(&mut count);
+                }
             }
             // SAFETY: the reader's image, deleted below, whose one plane has
             // `stride` bytes a row.
@@ -264,8 +305,9 @@ mod tests {
 
     impl Drop for Reader {
         fn drop(&mut self) {
-            // SAFETY: the reader is this one's.
-            unsafe { AImageReader_delete(self.0) };
+            // SAFETY: the reader is this one's, and its listener ends with
+            // it, before its `Images` drop.
+            unsafe { AImageReader_delete(self.reader) };
         }
     }
 

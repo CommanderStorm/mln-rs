@@ -932,7 +932,8 @@ mod pacing_tests;
 pub(crate) mod tests {
     use core::ffi::c_void;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+
+    use parking_lot::Condvar;
 
     use super::*;
     use crate::completion::tests::discard_warnings;
@@ -961,8 +962,40 @@ pub(crate) mod tests {
         value
     }
 
+    /// How many times the frame wakes of the sessions that `attach_options`
+    /// made have run. Each session's wake counts here: one of another
+    /// session costs a waiter only a drain that finds nothing.
+    static FRAME_WAKES: Mutex<u64> = Mutex::new(0);
+    static FRAME_WOKEN: Condvar = Condvar::new();
+
+    unsafe extern "C" fn count_frame_wake(_user_data: *mut c_void) {
+        *FRAME_WAKES.lock() += 1;
+        FRAME_WOKEN.notify_all();
+    }
+
+    /// The frame wakes so far, for [`wait_for_frame_wake`].
+    pub(crate) fn frame_wakes() -> u64 {
+        *FRAME_WAKES.lock()
+    }
+
+    /// Waits until a frame wake runs after the `seen`th.
+    pub(crate) fn wait_for_frame_wake(seen: u64) {
+        let mut wakes = FRAME_WAKES.lock();
+        while *wakes == seen {
+            FRAME_WOKEN.wait(&mut wakes);
+        }
+    }
+
+    /// The options of a session on a core worker, whose frame wake
+    /// [`wait_for_frame_wake`] waits for.
     pub(crate) fn attach_options() -> mln_render_session_attach_options {
-        mln_render_session_attach_options { driver: MLN_RENDER_DRIVER_CORE_WORKER, ..sized() }
+        let frame_wake = mln_wake {
+            callback: Some(count_frame_wake),
+            user_data: core::ptr::null_mut(),
+            release_user_data: None,
+            queue: 0,
+        };
+        mln_render_session_attach_options { driver: MLN_RENDER_DRIVER_CORE_WORKER, frame_wake, ..sized() }
     }
 
     pub(crate) fn snapshot(session: mln_render_session) -> Result<mln_render_session_snapshot, mln_status> {
@@ -974,10 +1007,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// Drains until a result arrives.
+    /// Drains until a result arrives, waiting for the frame wake between
+    /// drains.
     pub(crate) fn wait_for_result(session: mln_render_session) -> mln_render_frame_result {
-        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
+            let seen = frame_wakes();
             let mut batch = 0;
             let mut view = sized::<mln_render_frame_batch_view>();
             // SAFETY: local outputs.
@@ -993,8 +1027,7 @@ pub(crate) mod tests {
                 return result;
             }
             assert!(view.results.is_null());
-            assert!(Instant::now() < deadline, "no frame result arrived");
-            std::thread::sleep(Duration::from_millis(5));
+            wait_for_frame_wake(seen);
         }
     }
 
@@ -1024,7 +1057,7 @@ pub(crate) mod tests {
             unsafe { mln_render_session_read_texture(session, &raw const completion, NO_DIAGNOSTIC) },
             MLN_STATUS_OK
         );
-        receiver.recv_timeout(Duration::from_secs(30)).unwrap()
+        receiver.recv().unwrap()
     }
 
     pub(crate) fn demand(session: mln_render_session, flags: u32, token: u64) -> mln_status {
@@ -1245,8 +1278,8 @@ pub(crate) mod tests {
 #[cfg(test)]
 mod driver_tests {
     use core::ffi::c_void;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
+
+    use parking_lot::Condvar;
 
     use super::tests::{attach_options, demand, offscreen_target, sized, snapshot, wait_for_result};
     use super::*;
@@ -1260,33 +1293,61 @@ mod driver_tests {
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
+    /// What a caller-driven session told its host: how many times its
+    /// driver-work wake ran, and whether its attach completed.
+    #[derive(Default)]
+    struct Told {
+        wakes: usize,
+        attached: bool,
+    }
+
+    /// The host of a caller-driven session, which hears what it's told.
+    #[derive(Default)]
+    struct Host {
+        told: Mutex<Told>,
+        changed: Condvar,
+    }
+
+    impl Host {
+        fn tell(&self, change: impl FnOnce(&mut Told)) {
+            change(&mut self.told.lock());
+            self.changed.notify_all();
+        }
+
+        fn wakes(&self) -> usize {
+            self.told.lock().wakes
+        }
+
+        /// Waits until `done` holds of what the session told.
+        fn wait_until(&self, done: impl Fn(&Told) -> bool) {
+            let mut told = self.told.lock();
+            while !done(&told) {
+                self.changed.wait(&mut told);
+            }
+        }
+
+        /// Services `session` whenever its wake asks to, until its attach
+        /// completes.
+        fn service_until_attached(&self, session: mln_render_session) {
+            loop {
+                let seen = self.wakes();
+                if self.told.lock().attached {
+                    return;
+                }
+                assert_eq!(service(session), MLN_STATUS_OK);
+                self.wait_until(|told| told.wakes > seen || told.attached);
+            }
+        }
+    }
+
     unsafe extern "C" fn count(user_data: *mut c_void) {
-        // SAFETY: the test's counter, which outlives the session.
-        unsafe { &*user_data.cast::<AtomicUsize>() }.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: the test's host, which `attach_caller_driven` leaked.
+        unsafe { &*user_data.cast::<Host>() }.tell(|told| told.wakes += 1);
     }
 
     fn service(session: mln_render_session) -> mln_status {
         // SAFETY: a null diagnostic.
         unsafe { mln_render_session_service_driver_work(session, NO_DIAGNOSTIC) }
-    }
-
-    /// Waits until `done` holds.
-    fn until(mut done: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !done() {
-            assert!(Instant::now() < deadline, "it never happened");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    /// Services `session` until `done` holds.
-    fn service_until(session: mln_render_session, mut done: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !done() {
-            assert_eq!(service(session), MLN_STATUS_OK);
-            assert!(Instant::now() < deadline, "the session never got there");
-            std::thread::sleep(Duration::from_millis(1));
-        }
     }
 
     /// The status and message of a service of `session` on another thread.
@@ -1301,17 +1362,15 @@ mod driver_tests {
         .unwrap()
     }
 
-    /// A caller-driven offscreen session of `map`, whose driver-work wake
-    /// counts into `wakes`. The C API drives an offscreen session on a core
-    /// worker only, so this attaches it as `mln_map_attach()` does past that
-    /// check.
-    fn attach_caller_driven(
-        map: mln_map,
-        wakes: &'static AtomicUsize,
-    ) -> (mln_render_session, ::mln_runtime::Completion<()>) {
+    /// A caller-driven offscreen session of `map`, and its host, which
+    /// hears its driver-work wake and its attach's completion. The C API
+    /// drives an offscreen session on a core worker only, so this attaches
+    /// it as `mln_map_attach()` does past that check.
+    fn attach_caller_driven(map: mln_map) -> (mln_render_session, &'static Host) {
+        let host: &'static Host = Box::leak(Box::default());
         let wake = mln_wake {
             callback: Some(count),
-            user_data: core::ptr::from_ref(wakes).cast_mut().cast(),
+            user_data: core::ptr::from_ref(host).cast_mut().cast(),
             release_user_data: None,
             queue: 0,
         };
@@ -1325,25 +1384,26 @@ mod driver_tests {
         let target = RenderTarget::Offscreen { size: Size::new(16, 16), device: None };
         let mut attached = None;
         attach(&map::resolve(map).unwrap(), target, request, |session, completion| {
-            attached = Some((session, completion));
+            completion.on_complete(|_| host.tell(|told| told.attached = true));
+            attached = Some(session);
         })
         .unwrap();
-        attached.unwrap()
+        (attached.unwrap(), host)
     }
 
     #[test]
     fn a_caller_driven_session_runs_on_the_thread_that_services_it() {
-        static WAKES: AtomicUsize = AtomicUsize::new(0);
         let runtime = create();
         let map = create_map(runtime, &options(1.0));
-        let (session, attached) = attach_caller_driven(map, &WAKES);
+        let (session, host) = attach_caller_driven(map);
         // The attach waits for a service, and the host hears of it once: from
         // the attach, or from the runtime's thread if the map's first update
         // reached the session first, which can be just after the attach
         // returns.
         assert_eq!(snapshot(session).unwrap().state, MLN_RENDER_SESSION_STATE_ATTACHING);
-        until(|| WAKES.load(Ordering::SeqCst) == 1);
-        service_until(session, || attached.is_complete());
+        host.wait_until(|told| told.wakes > 0);
+        assert_eq!(host.wakes(), 1);
+        host.service_until_attached(session);
         assert_eq!(snapshot(session).unwrap().state, MLN_RENDER_SESSION_STATE_ATTACHED);
         let mut capabilities = sized::<mln_render_session_capabilities>();
         // SAFETY: local capabilities.
@@ -1376,11 +1436,10 @@ mod driver_tests {
 
     #[test]
     fn a_detached_caller_driven_session_has_no_work_until_it_is_released() {
-        static WAKES: AtomicUsize = AtomicUsize::new(0);
         let runtime = create();
         let map = create_map(runtime, &options(1.0));
-        let (session, attached) = attach_caller_driven(map, &WAKES);
-        service_until(session, || attached.is_complete());
+        let (session, host) = attach_caller_driven(map);
+        host.service_until_attached(session);
 
         // The detach runs at the next service, and the services after find
         // nothing to do.
@@ -1401,11 +1460,10 @@ mod driver_tests {
 
     #[test]
     fn an_abandon_reports_the_graphics_objects_that_a_caller_driven_session_keeps() {
-        static WAKES: AtomicUsize = AtomicUsize::new(0);
         let runtime = create();
         let map = create_map(runtime, &options(1.0));
-        let (session, attached) = attach_caller_driven(map, &WAKES);
-        service_until(session, || attached.is_complete());
+        let (session, host) = attach_caller_driven(map);
+        host.service_until_attached(session);
         assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
         assert_eq!(service(session), MLN_STATUS_OK);
         wait_for_result(session);

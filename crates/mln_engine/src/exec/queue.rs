@@ -428,28 +428,29 @@ mod tests {
         assert_eq!(count, 2);
     }
 
+    /// Long enough that no timed task posted for it falls due while a test
+    /// runs.
+    const HOUR: Duration = Duration::from_secs(3600);
+
     #[test]
     fn timed_tasks_run_once_due_earliest_first_before_the_turns_tasks() {
         let queue = Queue::<Vec<&str>>::new();
-        let now = Instant::now();
-        let later = now + Duration::from_secs(3600);
-        queue.post_at(later, |state| state.push("later"));
-        queue.post_at(now, |state| state.push("due"));
-        queue.post_at(now, |state| state.push("due too"));
+        queue.post_after(3 * HOUR, |state| state.push("last"));
+        queue.post_after(2 * HOUR, |state| state.push("second"));
+        queue.post_after(HOUR, |state| state.push("first"));
         queue.post(|state| state.push("task"));
+        let first = queue.next_deadline().expect("the first's deadline");
+        // Of the tasks due at once, the first posted runs first.
+        queue.post_at(first, |state| state.push("first too"));
         let mut state = Vec::new();
         queue.run_once(&mut state);
-        assert_eq!(state, ["due", "due too", "task"]);
-        assert_eq!(queue.next_deadline(), Some(later));
-        let soon = Instant::now() + Duration::from_millis(20);
-        queue.post_at(soon, |state| state.push("soon"));
-        queue.park();
-        // The posts signalled the queue, so the first park returns at once.
-        queue.park();
-        assert!(Instant::now() >= soon);
-        queue.run_once(&mut state);
-        assert_eq!(state, ["due", "due too", "task", "soon"]);
-        assert_eq!(queue.next_deadline(), Some(later));
+        assert_eq!(state, ["task"]);
+        queue.post(|state| state.push("task"));
+        // An hour after the first is due, the second is too, and the last
+        // isn't.
+        queue.run_once_at(&mut state, first + HOUR);
+        assert_eq!(state, ["task", "first", "first too", "second", "task"]);
+        assert!(queue.next_deadline().is_some_and(|last| last > first + HOUR));
     }
 
     #[test]
@@ -462,13 +463,12 @@ mod tests {
         }
         let dropped = Arc::new(AtomicUsize::new(0));
         let queue = Queue::<Vec<&str>>::new();
-        let now = Instant::now();
         let counted = Counted(Arc::clone(&dropped));
-        let cancelled = queue.post_at(now, move |state| {
+        let cancelled = queue.post_after(Duration::ZERO, move |state| {
             drop(counted);
             state.push("cancelled");
         });
-        let kept = queue.post_at(now, |state| state.push("kept"));
+        let kept = queue.post_after(Duration::ZERO, |state| state.push("kept"));
         queue.cancel(cancelled);
         assert_eq!(dropped.load(Ordering::SeqCst), 1, "the cancel drops the task");
         let mut state = Vec::new();
@@ -481,58 +481,54 @@ mod tests {
     }
 
     #[test]
-    fn next_deadline_and_park_skip_cancelled_tasks() {
+    fn next_deadline_and_has_pending_skip_cancelled_tasks() {
         let queue = Queue::<()>::new();
-        let now = Instant::now();
-        let soon = queue.post_at(now + Duration::from_millis(5), |()| {});
-        let later = now + Duration::from_secs(60);
-        queue.post_at(later, |()| {});
-        assert_eq!(queue.next_deadline(), Some(now + Duration::from_millis(5)));
-        queue.cancel(soon);
-        assert_eq!(queue.next_deadline(), Some(later));
+        queue.post_after(HOUR, |()| {});
+        let later = queue.next_deadline();
+        // A delay past what an `Instant` holds never comes.
+        queue.post_after(Duration::MAX, |()| {});
+        assert_eq!(queue.next_deadline(), later);
+        let due = queue.post_after(Duration::ZERO, |()| {});
+        assert!(queue.has_pending());
+        queue.cancel(due);
+        assert_eq!(queue.next_deadline(), later);
         assert!(!queue.has_pending());
-        // The posts signalled the queue; the second park waits for the
-        // cancelled task's deadline no more, only for the bound.
-        queue.park();
-        let bound = Instant::now() + Duration::from_millis(30);
-        queue.park_until(Some(bound));
-        assert!(Instant::now() >= bound);
         assert!(!queue.run_once(&mut ()));
     }
 
-    /// A parked thread whose earliest timed task is cancelled waits for the
-    /// next one instead.
+    /// A park waits on the platform's clock until the next live timed task
+    /// is due: on a slow machine it returns later, never sooner.
     #[test]
-    fn a_cancel_moves_a_parked_threads_deadline() {
+    fn a_park_returns_once_the_next_live_timed_task_is_due() {
         let queue = Queue::<()>::new();
-        let now = Instant::now();
-        let due = now + Duration::from_millis(100);
-        let bound = now + Duration::from_millis(150);
-        let first = queue.post_at(due, |()| {});
-        let parked = queue.clone();
-        let thread = std::thread::spawn(move || {
-            // The post signalled the queue, so the first park returns at once.
-            parked.park();
-            parked.park_until(Some(bound));
-            Instant::now()
-        });
-        std::thread::sleep(Duration::from_millis(10));
-        queue.cancel(first);
-        // A busy machine can keep this thread from cancelling until after
-        // the task fell due, and then the parked thread rightly returns at
-        // its deadline. Only a cancel that ends before it moves the deadline.
-        let cancelled_in_time = Instant::now() < due;
-        let returned = thread.join().unwrap();
-        assert!(returned >= if cancelled_in_time { bound } else { due });
+        let cancelled = queue.post_after(Duration::ZERO, |()| {});
+        queue.cancel(cancelled);
+        queue.post_after(Duration::from_millis(10), |()| {});
+        // The posts signalled the queue, so the first park returns at once.
+        queue.park();
+        queue.park();
+        assert!(queue.has_pending());
+    }
+
+    #[test]
+    fn a_park_returns_at_its_bound_before_the_next_timed_task() {
+        let queue = Queue::<()>::new();
+        // The deadline of a task that ran: a time that has passed.
+        queue.post_after(Duration::ZERO, |()| {});
+        let passed = queue.next_deadline();
+        queue.run_once(&mut ());
+        queue.post_after(HOUR, |()| {});
+        queue.park();
+        queue.park_until(passed);
+        assert!(!queue.has_pending());
     }
 
     #[test]
     fn cancelled_deadlines_stay_bounded_by_the_waiting_tasks() {
         let queue = Queue::<()>::new();
-        let far = Instant::now() + Duration::from_secs(3600);
-        let kept: Vec<_> = (0..10).map(|_| queue.post_at(far, |()| {})).collect();
+        let kept: Vec<_> = (0..10).map(|_| queue.post_after(HOUR, |()| {})).collect();
         for _ in 0..10_000 {
-            let task = queue.post_at(far, |()| {});
+            let task = queue.post_after(HOUR, |()| {});
             queue.cancel(task);
         }
         let state = queue.inner.state.lock();
@@ -589,12 +585,14 @@ mod tests {
         // Each task holds a handle to its own queue.
         let own = queue.clone();
         queue.post(move |()| drop((waiting, own)));
-        queue.post_after(Duration::from_secs(60), move |()| drop(timed));
+        queue.post_after(HOUR, move |()| drop(timed));
         queue.close();
         assert_eq!(dropped.load(Ordering::SeqCst), 2);
-        let late = Counted(Arc::clone(&dropped));
+        let (late, late_timed) = (Counted(Arc::clone(&dropped)), Counted(Arc::clone(&dropped)));
         queue.post(move |()| drop(late));
-        assert_eq!(dropped.load(Ordering::SeqCst), 3);
+        queue.post_after(Duration::ZERO, move |()| drop(late_timed));
+        assert_eq!(dropped.load(Ordering::SeqCst), 4);
+        assert_eq!(queue.next_deadline(), None);
         assert!(!queue.run_once(&mut ()));
         let weak = queue.downgrade();
         drop(queue);

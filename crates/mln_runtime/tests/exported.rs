@@ -9,12 +9,12 @@
 use mln_engine::map::MapMode;
 use mln_runtime::{
     AcquiredFrame, AttachOptions, BackendType, ConsumerSync, DemandMode, Device, DeviceOptions, DmaBufFormat,
-    ErrorKind, ExportKind, ExportKinds, ExportedImage, ExportedRing, FrameDemand, FrameDisposition, FrameTextureKind,
-    GpuSync, LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, Runtime, SyncKind, SyncKinds,
+    ErrorKind, ExportKind, ExportKinds, ExportedImage, ExportedRing, FrameDisposition, FrameTextureKind, GpuSync,
+    LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, Runtime, SyncKind, SyncKinds,
 };
 use mln_style::size::Size;
 
-use crate::support::{eventually, runtime, wait};
+use crate::support::{Session, runtime, wait};
 
 const SIZE: Size = Size { width: 64, height: 48 };
 const DEPTH: usize = 3;
@@ -54,29 +54,40 @@ fn attach(
     ring: ExportedRing,
     device: Option<Device>,
     producer_sync_kinds: SyncKinds,
-) -> Result<RenderSession, mln_runtime::Error> {
+) -> Result<Session, mln_runtime::Error> {
     let options = AttachOptions { producer_sync_kinds, ..AttachOptions::default() };
-    let (session, attached) = map.attach(RenderTarget::Exported { size: SIZE, ring, device }, options)?;
+    let (session, attached) = Session::attach(map, RenderTarget::Exported { size: SIZE, ring, device }, options)?;
     attached.wait()?;
     Ok(session)
 }
 
 /// Renders a forced frame and acquires it.
-fn render_and_acquire(session: &RenderSession, token: u64) -> AcquiredFrame {
-    session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
-    let mut results = Vec::new();
-    assert!(eventually(|| {
-        results.extend(session.drain_frame_results().unwrap());
-        results.iter().any(|result| result.token == Some(token))
-    }));
-    let result = results.iter().find(|result| result.token == Some(token)).unwrap();
+fn render_and_acquire(session: &Session, token: u64) -> AcquiredFrame {
+    let result = session.frame(DemandMode::Force, token);
     assert_eq!(FrameDisposition::Rendered, result.disposition);
+    session.acquire_frame().unwrap().expect("the rendered frame waits for the host")
+}
+
+/// Renders frames, the first forced and each later one with the map's next
+/// update, until one shows the map loaded with nothing left to draw, and
+/// acquires it.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn render_loaded_and_acquire(session: &Session) -> AcquiredFrame {
+    let mut mode = DemandMode::Force;
+    for token in 1.. {
+        let result = session.frame(mode, token);
+        assert_eq!(FrameDisposition::Rendered, result.disposition);
+        if result.mode == mln_engine::RenderMode::Full && !result.needs_repaint {
+            break;
+        }
+        mode = DemandMode::WaitForUpdate;
+    }
     session.acquire_frame().unwrap().expect("the rendered frame waits for the host")
 }
 
 /// Detaches `session`, so that its map takes another.
 #[expect(clippy::needless_pass_by_value, reason = "a detached session is done with")]
-fn detach(session: RenderSession) {
+fn detach(session: Session) {
     wait(session.detach());
 }
 
@@ -185,7 +196,7 @@ fn an_exported_ring_rejects_what_it_cannot_take() {
 
 /// Sessions of red maps whose devices export `kind`, one for each backend
 /// that does.
-fn sessions_exporting(runtime: &Runtime, kind: ExportKind, producer: SyncKinds) -> Vec<(BackendType, RenderSession)> {
+fn sessions_exporting(runtime: &Runtime, kind: ExportKind, producer: SyncKinds) -> Vec<(BackendType, Session)> {
     BACKENDS
         .into_iter()
         .filter_map(device_of)
@@ -473,16 +484,8 @@ mod linux {
             drop(session);
             let device = device_of(backend).unwrap();
             let session = attach(&map, ring(&[ExportKind::DmaBuf]), Some(device), SyncKinds::NONE).unwrap();
-            let mut frame = render_and_acquire(&session, 1);
             // The fill loads after the first frame.
-            for token in 2..50 {
-                if dma_buf_pixel(&frame, SIZE.width / 2, SIZE.height / 4) != RED {
-                    break;
-                }
-                drop(frame);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                frame = render_and_acquire(&session, token);
-            }
+            let frame = render_loaded_and_acquire(&session);
             assert_eq!([0, 0, 255, 255], dma_buf_pixel(&frame, SIZE.width / 2, SIZE.height / 4), "{backend:?}");
             assert_eq!(RED, dma_buf_pixel(&frame, SIZE.width / 2, SIZE.height * 3 / 4), "{backend:?}");
         }
@@ -1028,7 +1031,7 @@ mod android {
     /// A session of a map of `style` on a device of `backend`, whose ring of
     /// hardware buffers the CPU reads, or `None` where the device exports
     /// none.
-    fn session(runtime: &Runtime, backend: BackendType, style: &str, producer: SyncKinds) -> Option<RenderSession> {
+    fn session(runtime: &Runtime, backend: BackendType, style: &str, producer: SyncKinds) -> Option<Session> {
         let device = device_of(backend)?;
         if !device.export_kinds().contains(ExportKind::AndroidHardwareBuffer) {
             eprintln!("skipped: the {backend:?} device exports no hardware buffers");
@@ -1131,16 +1134,8 @@ mod android {
         for backend in EXPORTING {
             let runtime = runtime();
             let Some(session) = session(&runtime, backend, north, SyncKinds::NONE) else { continue };
-            let mut frame = render_and_acquire(&session, 1);
             // The fill loads after the first frame.
-            for token in 2..50 {
-                if pixel(&frame, SIZE.width / 2, SIZE.height / 4) != RED {
-                    break;
-                }
-                drop(frame);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                frame = render_and_acquire(&session, token);
-            }
+            let frame = render_loaded_and_acquire(&session);
             assert_eq!([0, 0, 255, 255], pixel(&frame, SIZE.width / 2, SIZE.height / 4), "{backend:?}");
             assert_eq!(RED, pixel(&frame, SIZE.width / 2, SIZE.height * 3 / 4), "{backend:?}");
             drop(frame);

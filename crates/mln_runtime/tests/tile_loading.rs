@@ -4,21 +4,21 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
 use mln_engine::TileOperation;
 use mln_engine::camera::CameraOptions;
-use mln_engine::map::{MapEvent, MapMode};
+use mln_engine::map::MapEvent;
 use mln_engine::storage::{Kind, Response};
-use mln_runtime::{ResourceRequest, RuntimeEventKind, RuntimeOptions, TileOptions};
+use mln_runtime::{DemandMode, ResourceRequest, RuntimeEventKind, RuntimeOptions, TileOptions};
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
 use parking_lot::Mutex;
 
+use crate::display::Display;
 use crate::support::still::{
     StillMap, StillOptions, check_image, file_response, fixtures_root, ll, not_found, read_bytes, serve,
 };
-use crate::support::{COMPLETION_TIMEOUT, wait};
+use crate::support::wait;
 
 fn zoom(zoom: f64) -> CameraOptions {
     CameraOptions { zoom: Some(zoom), ..Default::default() }
@@ -246,8 +246,7 @@ fn globe_prefetch_requests_coarser_tiles() {
 /// chord and the neighbor as two.
 #[test]
 fn globe_tile_drawn_for_its_children_meets_finer_tiles_without_a_gap() {
-    let map =
-        StillMap::new(StillOptions { size: Size::new(512, 512), mode: MapMode::Continuous, ..StillOptions::default() });
+    let map = Display::new(StillOptions { size: Size::new(512, 512), ..StillOptions::default() });
     let ocean = Arc::new(read_bytes("test/fixtures/map/globe_tile_masks/ocean.mvt"));
     let hold_children = Arc::new(AtomicBool::new(false));
     let served: Arc<Mutex<BTreeSet<CanonicalTileID>>> = Arc::default();
@@ -284,24 +283,26 @@ fn globe_tile_drawn_for_its_children_meets_finer_tiles_without_a_gap() {
     served.lock().clear();
     let events_before = map.events.events().len();
     map.jump(zoom(8.2));
-    // Frames until one draws after every tile served has parsed.
-    let deadline = Instant::now() + COMPLETION_TIMEOUT;
-    let mut all_parsed = false;
-    while !all_parsed {
-        map.frame();
-        let parsed: BTreeSet<CanonicalTileID> = map.events.events()[events_before..]
-            .iter()
-            .filter_map(|event| match &event.kind {
-                RuntimeEventKind::Map(MapEvent::TileAction { op: TileOperation::EndParse, id, .. }) => {
-                    Some(id.canonical)
-                }
-                _ => None,
-            })
-            .collect();
-        let served = served.lock();
-        all_parsed = !served.is_empty() && served.is_subset(&parsed);
-        assert!(Instant::now() < deadline, "served {served:?}, parsed {parsed:?}");
-    }
+    // The frames the map asks for until every tile served has parsed, and
+    // one after.
+    map.frames_until(
+        events_before,
+        |events| {
+            let parsed: BTreeSet<CanonicalTileID> = events
+                .iter()
+                .filter_map(|event| match &event.kind {
+                    RuntimeEventKind::Map(MapEvent::TileAction { op: TileOperation::EndParse, id, .. }) => {
+                        Some(id.canonical)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let served = served.lock();
+            !served.is_empty() && served.is_subset(&parsed)
+        },
+        |_| false,
+    );
+    map.frame(DemandMode::Force);
     let image = map.image();
 
     assert!(!held.lock().is_empty());

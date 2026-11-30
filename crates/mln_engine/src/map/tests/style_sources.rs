@@ -133,19 +133,15 @@ fn map_over(file_source: &Arc<StubFileSource>) -> Map {
 }
 
 /// Runs `map`'s pool and `run_loop`, and handles `map`'s reports, until
-/// `done` holds.
+/// `done` holds. The map's work all runs on this thread, there.
 fn run_until(map: &mut Map, run_loop: &Queue<()>, mut done: impl FnMut(&Map) -> bool) {
-    let deadline = mln_style::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         map.process_events();
         if done(map) {
             return;
         }
-        assert!(mln_style::time::Instant::now() < deadline, "timed out");
         map.pool().run_all();
-        if !run_loop.run_once(&mut ()) {
-            std::thread::yield_now();
-        }
+        run_loop.run_once(&mut ());
     }
 }
 

@@ -1,9 +1,9 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use approx::assert_ulps_eq;
 
-use super::util::parse_json;
+use super::util::{parse_json, start};
 use crate::collections::VecSet;
 use crate::conversion::{Convertible, Error};
 use crate::expression::{EvaluationContext, Functions, GlobalStateMap, Image, dsl};
@@ -16,14 +16,6 @@ use crate::property::expression::PropertyExpression;
 use crate::property::set::{Transitionable, Transitioning};
 use crate::property::transition::{GlobalStateChange, TransitionOptions, TransitionParameters};
 use crate::property::value::PropertyValue;
-use crate::time::Instant;
-
-/// The time the tests' transitions start at.
-fn start() -> Instant {
-    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-    *START
-}
-
 fn evaluate(property: &mut Transitioning<PropertyValue<f32>>, delta: Duration) -> f32 {
     let mut zoom_history = ZoomHistory::default();
     zoom_history.update(0.0, Some(start() + delta));

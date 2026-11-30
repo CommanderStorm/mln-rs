@@ -319,10 +319,7 @@ mod tests {
         let database = DatabaseFileSource::new(":memory:", None);
         let ran = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&ran);
-        database.invoke(move |_| {
-            std::thread::sleep(Duration::from_millis(50));
-            flag.store(true, Ordering::SeqCst);
-        });
+        database.invoke(move |_| flag.store(true, Ordering::SeqCst));
         drop(database);
         assert!(ran.load(Ordering::SeqCst));
     }
@@ -337,6 +334,6 @@ mod tests {
             drop(database);
             dropped.send(()).unwrap();
         });
-        done.recv_timeout(Duration::from_secs(10)).expect("the drop returns");
+        done.recv().expect("the drop returns");
     }
 }

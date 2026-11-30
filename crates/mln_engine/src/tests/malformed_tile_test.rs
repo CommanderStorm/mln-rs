@@ -2,7 +2,6 @@
 // (`onTileError`), and never panics the tile worker.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, Error as ConversionError};
@@ -112,9 +111,9 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
         },
     );
 
-    // What the renderer's updates do, until the tile shows its layout or
-    // fails.
-    let deadline = mln_style::time::Instant::now() + Duration::from_secs(30);
+    // What the renderer's updates do, frame after frame, until the tile
+    // shows its layout or fails. A frame takes in what arrived, and answers
+    // the icons the last one asked for, which no reply announces.
     let outcome = loop {
         run_loop.run_once(&mut ());
         crate::tests::update(&mut store);
@@ -126,10 +125,7 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
         if let Some(outcome) = outcome {
             break outcome;
         }
-        if mln_style::time::Instant::now() > deadline {
-            break Outcome::Error("timeout".to_owned());
-        }
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::yield_now();
     };
     drop(render_source);
     drop(store);
@@ -317,12 +313,11 @@ fn mutate(data: &[u8], mutation: &Mutation) -> Vec<u8> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    // Every mutation loads or errors the tile; a panic on the worker would
-    // leave it pending (the timeout).
+    // Every mutation loads or errors the tile, and none panics its job.
     #[test]
     fn mutated_tiles_load_or_error(mutation in mutation()) {
         let outcome = load(mutate(&valid_tile(), &mutation), &all_layers());
-        prop_assert_ne!(outcome, Outcome::Error("timeout".to_owned()));
+        prop_assert_ne!(outcome, Outcome::Error("the tile's job panicked".to_owned()));
     }
 }
 

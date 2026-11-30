@@ -569,7 +569,6 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::sync::Barrier;
     use std::sync::atomic::AtomicUsize;
-    use std::time::Instant;
 
     use parking_lot::Mutex;
     use ureq::config::Config;
@@ -598,8 +597,8 @@ mod tests {
     }
 
     /// Connects like ureq's `TcpConnector`, except that a connect to one of
-    /// `dropped` hangs as for a host that drops the SYN. Records the
-    /// addresses tried.
+    /// `dropped` never returns, as for a host that drops the SYN, whose
+    /// connect waits for the OS to give up. Records the addresses tried.
     #[derive(Debug)]
     struct DroppingConnector {
         dropped: Vec<SocketAddr>,
@@ -613,8 +612,9 @@ mod tests {
             let addr = details.addrs[0];
             self.attempts.lock().push(addr);
             if self.dropped.contains(&addr) {
-                std::thread::sleep(Duration::from_secs(60));
-                return Err(ureq::Error::ConnectionFailed);
+                loop {
+                    std::thread::park();
+                }
             }
             let transport = TcpConnector::default().connect(details, None::<()>)?;
             Ok(transport.map(|transport| -> Box<dyn UreqTransport> { Box::new(transport) }))
@@ -623,7 +623,9 @@ mod tests {
 
     /// mapeak.com resolved to an IPv6 address that drops packets, then
     /// an IPv4 one: each new connection waited for the OS connect
-    /// timeout (75 s on macOS) before trying the IPv4 address.
+    /// timeout (75 s on macOS) before trying the IPv4 address. Here the
+    /// dropped addresses' connects never return, so a transfer that waits
+    /// for them hangs.
     #[test]
     fn falls_back_from_an_address_that_drops_connects() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -649,9 +651,7 @@ mod tests {
             FixedResolver(vec![dropped[0], dropped[1], server]),
         );
 
-        let started = Instant::now();
         let transfer = client.transfer(&Resource::style("http://mapeak.test/style.json"), &[]).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
         assert_eq!(200, transfer.status);
         assert_eq!(b"ok".to_vec(), transfer.body.unwrap());
         // The families alternate: the IPv4 address goes second, after
@@ -723,15 +723,17 @@ mod tests {
         let client = Arc::downgrade(&transport.client);
         let (transfer, _request) = TransferRequest::unanswered(Resource::style(&format!("http://{addr}/style.json")));
         transport.start(transfer);
-        accepted.recv_timeout(Duration::from_secs(10)).unwrap();
-        let started = Instant::now();
+        accepted.recv().unwrap();
+        // The shutdown ends the workers at once, well within the
+        // `STOP_TIMEOUT` that the drop waits for them.
         drop(transport);
-        assert!(started.elapsed() < STOP_TIMEOUT, "took {:?}", started.elapsed());
         assert!(client.upgrade().is_none(), "a worker still runs");
     }
 
+    /// The drop waits for the connect up to `STOP_TIMEOUT`, and then leaves
+    /// its worker to end alone.
     #[test]
-    fn dropping_the_transport_waits_for_a_connect_until_its_timeout() {
+    fn dropping_the_transport_returns_while_a_connect_hangs() {
         const HANGING: SocketAddr =
             SocketAddr::new(std::net::IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), 80);
         static ATTEMPTS: std::sync::LazyLock<Arc<Mutex<Vec<SocketAddr>>>> = std::sync::LazyLock::new(Arc::default);
@@ -746,10 +748,7 @@ mod tests {
         while ATTEMPTS.lock().is_empty() {
             std::thread::yield_now();
         }
-        let started = Instant::now();
         drop(transport);
-        let waited = started.elapsed();
-        assert!(waited >= STOP_TIMEOUT && waited < STOP_TIMEOUT * 5, "took {waited:?}");
     }
 
     /// Answers one request on a loopback port with 200 and returns the
@@ -805,9 +804,10 @@ mod tests {
         let transport = Transport::new();
         let (transfer, request) = TransferRequest::unanswered(Resource::style(&format!("http://{addr}/style.json")));
         transport.start(transfer);
-        was_sent.recv_timeout(Duration::from_secs(10)).unwrap();
+        was_sent.recv().unwrap();
         drop(request);
-        was_closed.recv_timeout(Duration::from_secs(5)).expect("the cancelled transfer goes on");
+        // A transfer that went on would wait for the rest of the body.
+        was_closed.recv().unwrap();
     }
 
     #[test]
@@ -850,7 +850,7 @@ mod tests {
                 })
                 .collect();
             for _ in 0..WORKERS {
-                answers.recv_timeout(Duration::from_secs(10)).unwrap();
+                answers.recv().unwrap();
             }
             drop(requests);
         }

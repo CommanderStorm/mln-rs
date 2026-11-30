@@ -404,7 +404,7 @@ mod tests {
     /// fades, what shows shows at once, on the same schedule.
     #[test]
     fn the_maps_fade_duration_times_the_fade_and_the_next_placement() {
-        let start = Instant::now();
+        let start = crate::tests::start_time();
         let fade_at_50ms = |fade_duration, fades| {
             let mut controller = PlacementController::new();
             let prev = controller.take_placement();
@@ -433,7 +433,7 @@ mod tests {
     fn a_placement_is_stale_until_one_after_its_fade() {
         let mut controller = PlacementController::new();
         assert!(controller.is_stale(&inputs()), "the empty placement");
-        let start = Instant::now();
+        let start = crate::tests::start_time();
         let fading = Placed { changed: true, settled: false };
         place(&mut controller, start, fading);
         assert!(controller.is_stale(&inputs()), "fading in");

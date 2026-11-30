@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -100,9 +101,19 @@ impl SourceTest {
         tile_parameters(self.transform.state(), map_mode, file_source)
     }
 
-    /// A tile store whose jobs run on the thread pool.
+    /// A tile store whose jobs run on the thread pool, and whose replies wake
+    /// the test's loop.
     fn store(&self) -> TileStore {
-        crate::tests::pool_store(&self.thread_pool)
+        crate::tests::pool_store_waking(&self.thread_pool, &self.run_loop)
+    }
+
+    /// Waits for a task for the test's loop or a reply for `store`, a store
+    /// of [`store`](Self::store), then runs the loop's tasks and `store`'s
+    /// update, as the renderer's.
+    fn turn(&self, store: &mut TileStore) {
+        self.run_loop.park();
+        self.run_loop.run_once(&mut ());
+        crate::tests::update(store);
     }
 
     /// Ends the test; usable from `'static` callbacks.
@@ -118,15 +129,16 @@ impl SourceTest {
     /// Runs the loop, and `store`'s updates as the renderer's, until the
     /// test ends; `on_event` gets what the store reports.
     fn run_with(&self, store: &mut TileStore, mut on_event: impl FnMut(&mut TileStore, StoreEvent)) {
-        let deadline = mln_style::time::Instant::now() + Duration::from_secs(30);
-        while !self.ended.load(Ordering::SeqCst) {
-            assert!(mln_style::time::Instant::now() < deadline, "the test didn't end");
-            self.run_loop.run_once(&mut ());
-            crate::tests::update(store);
+        self.run_loop.run_once(&mut ());
+        crate::tests::update(store);
+        loop {
             for event in store.take_events() {
                 on_event(store, event);
             }
-            std::thread::yield_now();
+            if self.ended.load(Ordering::SeqCst) {
+                return;
+            }
+            self.turn(store);
         }
     }
 
@@ -512,11 +524,8 @@ fn view_tiles_loaded_before_their_prefetched_parent_keep_their_requests() {
 
     // The view's tiles load; their parent doesn't yet.
     file_source.answer_zoom(1);
-    let deadline = mln_style::time::Instant::now() + Duration::from_secs(30);
     while !ideal_renderable(&store) {
-        assert!(mln_style::time::Instant::now() < deadline, "the view's tiles didn't load");
-        crate::tests::update(&mut store);
-        std::thread::yield_now();
+        test.turn(&mut store);
     }
     update(&test, &mut store, false);
 
@@ -733,15 +742,11 @@ fn tile_attribution(kind: Tiled, attribution: &'static str) {
         let _ = sender.send(response);
     });
     // The stub answers in the turns of the test's loop.
-    let deadline = mln_style::time::Instant::now() + Duration::from_secs(30);
     let response = loop {
         if let Ok(response) = responses.try_recv() {
             break response;
         }
-        assert!(mln_style::time::Instant::now() < deadline, "the TileJSON didn't load");
-        test.run_loop.run_once(&mut ());
-        crate::tests::update(&mut store);
-        std::thread::yield_now();
+        test.turn(&mut store);
     };
     let (sender, receiver) = std::sync::mpsc::channel();
     source_type.describe_job(&source, &mln_style::crs::WorldMapping::default(), response.data)(Box::new(
@@ -928,9 +933,7 @@ fn geojson_source_synchronous_update_override_applies_to_existing_tiles() {
     asynchronous.update(&test);
     assert!(!asynchronous.is_loaded());
     while !asynchronous.is_loaded() {
-        test.run_loop.run_once(&mut ());
-        crate::tests::update(&mut asynchronous.store);
-        std::thread::yield_now();
+        test.turn(&mut asynchronous.store);
     }
     asynchronous.source = edited(&asynchronous.source, synchronous_update(true));
     asynchronous.update(&test);
@@ -991,19 +994,11 @@ fn set_max_parent_overscale_factor() {
     let log = FixtureLog::new();
 
     let file_source = StubFileSource::on_queue(&test.run_loop, ResponseType::Asynchronous);
+    let requested_zooms = Arc::new(Mutex::new(BTreeSet::new()));
     {
-        let end = test.end_handle();
+        let requested_zooms = Arc::clone(&requested_zooms);
         file_source.set_response(Kind::Tile, move |res| {
-            let z = res.tile_data.as_ref().unwrap().z;
-            if z == 5 {
-                let end = end.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(10));
-                    end();
-                });
-            }
-            // No tiles above zoom level 5 should be requested.
-            assert!(5 <= i32::from(z), "requested z{z}");
+            requested_zooms.lock().insert(res.tile_data.as_ref().unwrap().z);
             // The tileset has no tiles (HTTP 404), so the source requests parents in their place.
             // An empty raster tile (HTTP 204) would be drawn, empty, instead.
             let mut response = Response::new();
@@ -1026,13 +1021,20 @@ fn set_max_parent_overscale_factor() {
     let parameters = test.tile_parameters_with(MapMode::Continuous, Some(Arc::clone(&fs)));
     render_source.update(&mut store, style_source.clone(), &layers, true, true, &parameters);
 
-    // Each tile that changes updates the source again.
+    // Each tile that changes updates the source again, until no tile it
+    // wants loads.
+    let end = test.end_handle();
     test.run_with(&mut store, |store, event| {
         if matches!(event, StoreEvent::Changed) {
             render_source.update(store, style_source.clone(), &layers, true, true, &parameters);
+            if render_source.is_loaded(store) {
+                end();
+            }
         }
     });
 
+    // The parents stop three levels up.
+    assert_eq!(BTreeSet::from([5, 6, 7, 8]), *requested_zooms.lock());
     assert_eq!(
         1,
         log.count(
@@ -1357,7 +1359,7 @@ fn a_tile_the_view_leaves_is_held_for_two_placements() {
 #[test]
 fn a_raster_tile_fades_in_from_its_loaded_parent() {
     let mut turned = TurningSource::of(Tiled::Raster, "mercator", Size::new(512, 512), 0);
-    let start = mln_style::time::Instant::now();
+    let start = crate::tests::start_time();
     turned.time = Some(start);
     turned.load(0.0, 2.0);
     let parents = turned.tiles_at(2);
@@ -1399,7 +1401,7 @@ fn a_raster_tile_fades_in_from_its_loaded_parent() {
 #[test]
 fn zooming_back_out_fades_to_the_parents_again() {
     let mut turned = TurningSource::of(Tiled::Raster, "mercator", Size::new(512, 512), 0);
-    let start = mln_style::time::Instant::now();
+    let start = crate::tests::start_time();
     turned.time = Some(start);
     turned.load(0.0, 2.0);
     turned.time = Some(start + Duration::from_secs(1));
@@ -1587,7 +1589,6 @@ fn raster_dem_borders_across_a_world_wrap() {
     let mut store = test.store();
     let mut render_source = crate::tests::create_render_source(&source, &mut store);
     let fs: Arc<dyn FileSource> = file_source;
-    let deadline = mln_style::time::Instant::now() + Duration::from_secs(30);
     let mut relayout = true;
     loop {
         // The store backfills the tiles as their DEMs arrive.
@@ -1598,10 +1599,7 @@ fn raster_dem_borders_across_a_world_wrap() {
         if store.source(key).is_some_and(|source| source.slots().next().is_some()) && render_source.is_loaded(&store) {
             break;
         }
-        assert!(mln_style::time::Instant::now() < deadline, "the tiles didn't load");
-        test.run_loop.run_once(&mut ());
-        crate::tests::update(&mut store);
-        std::thread::yield_now();
+        test.turn(&mut store);
     }
 
     let source = render_source.tiles().and_then(|key| store.source(key)).expect("the source's tiles");
@@ -1659,7 +1657,6 @@ fn raster_dem_tiles_past_the_maxzoom_stay_at_their_zoom() {
             zoom: Some(zoom),
             ..Default::default()
         });
-        let deadline = mln_style::time::Instant::now() + Duration::from_secs(30);
         loop {
             let mut parameters = test.tile_parameters_with(MapMode::Continuous, Some(Arc::clone(&fs)));
             parameters.prefetch_zoom_delta = 0;
@@ -1668,10 +1665,7 @@ fn raster_dem_tiles_past_the_maxzoom_stay_at_their_zoom() {
             if render_source.is_loaded(&store) {
                 break;
             }
-            assert!(mln_style::time::Instant::now() < deadline, "the tiles didn't load at zoom {zoom}");
-            test.run_loop.run_once(&mut ());
-            crate::tests::update(&mut store);
-            std::thread::yield_now();
+            test.turn(&mut store);
         }
         let tiles = render_source.tiles().and_then(|key| store.source(key)).expect("the source's tiles");
         let cover: Vec<OverscaledTileID> = tiles.cover().map(|tile| tile.id).collect();

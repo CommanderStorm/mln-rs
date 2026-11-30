@@ -8,7 +8,6 @@ use mln_style::crs::{Crs, CrsConverter, TileMatrixSet, WorldMapping};
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::range::Range;
 use mln_style::size::Size;
-use mln_style::time::Instant;
 use parking_lot::Mutex;
 
 use super::Transform;
@@ -242,8 +241,7 @@ fn a_flight_goes_past_the_antimeridian_without_wrapping() {
     let mut transform = transform_in(mapping(wide), 512, 512);
     transform.jump_to(&camera(0.0, 170.0, 4.0));
 
-    let start = Instant::now() + Duration::from_secs(3600);
-    transform.set_frame_time(Some(start));
+    let start = crate::tests::hold_clock(&transform.frame_clock());
     let target = CameraOptions { center: Some(ll(0.0, 200.0)), ..CameraOptions::default() };
     transform.fly_to(&target, &AnimationOptions::new(Duration::from_secs(1)), false);
     transform.update_transitions(Some(start + Duration::from_millis(500)));

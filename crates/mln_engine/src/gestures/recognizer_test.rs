@@ -1,7 +1,6 @@
-// The rig runs the transform on its own frame clock, as a host does with
-// `set_frame_time`: each frame samples the animations 16 ms after the one
-// before, and commands start at the latest frame's time. The clock runs an
-// hour ahead of `Instant::now()`, so its frame time never goes stale. The
+// The rig holds the transform's clock and moves it a frame at a time: each
+// frame samples the animations 16 ms after the one before, and commands
+// start at the latest frame's time, however slowly the test runs. The
 // rig's camera is a bare transform (`TestCamera`), which needs no renderer.
 
 use std::ops::{Deref, DerefMut};
@@ -159,9 +158,8 @@ impl Rig {
     }
 
     fn with(options: &GestureOptions) -> Self {
-        let time = Instant::now() + Duration::from_secs(3600);
         let mut camera = transform();
-        camera.set_frame_time(Some(time));
+        let time = crate::tests::hold_clock(&camera.frame_clock());
         camera.drain_events().for_each(drop);
         let camera = TestCamera { transform: camera, ends: HashMap::default(), changes: Vec::new() };
         Rig { input: GestureRecognizer::with_options(camera, options.clone()).unwrap(), now: 1000.0, time }
@@ -237,7 +235,7 @@ impl Rig {
         let gesture = self.input.deltas.is_some() || matches!(next, Some(NextTick::At(_)));
         self.time += Duration::from_millis(16);
         self.input.camera.update_transitions(Some(self.time));
-        self.input.camera.set_frame_time(Some(self.time));
+        self.input.camera.frame_clock().hold(Some(self.time));
         self.input.camera.take_events();
         gesture || self.input.camera.in_transition()
     }

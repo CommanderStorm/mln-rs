@@ -164,11 +164,13 @@ impl Owned {
 
     /// Waits until the ring's timeline that `sync` names reaches its value.
     fn wait_for(&self, sync: mln_gfx::GpuSync) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !self.reached(sync) {
-            assert!(std::time::Instant::now() < deadline, "the ring's work never finished");
-            std::thread::yield_now();
-        }
+        use ash::vk::Handle as _;
+        assert_eq!(SyncKind::VulkanTimelineSemaphore, sync.kind);
+        let (semaphores, values) = ([vk::Semaphore::from_raw(sync.handle)], [sync.value]);
+        let wait = vk::SemaphoreWaitInfo::default().semaphores(&semaphores).values(&values);
+        // SAFETY: the ring's timeline, as in `reached`, which a submit
+        // signals to the value.
+        unsafe { self.device.shared.device().wait_semaphores(&wait, u64::MAX) }.unwrap();
     }
 }
 

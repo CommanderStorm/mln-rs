@@ -153,8 +153,7 @@ fn transform_over(ground: &Arc<dyn Elevation>, pitch: f64) -> (Transform, Instan
     limits.max_pitch = 85f64.to_radians();
     transform.set_limits(limits).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(ground)), clamped: true }));
-    let clock = Instant::now();
-    transform.frame_clock().hold(Some(clock));
+    let clock = crate::tests::hold_clock(&transform.frame_clock());
     transform.jump_to(&CameraOptions {
         center: Some(start()),
         zoom: Some(12.0),
@@ -503,8 +502,7 @@ fn an_anchored_zoom_up_an_escarpment_comes_to_rest_without_a_jump() {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(&ground)), clamped: true }));
-    let clock = Instant::now();
-    transform.frame_clock().hold(Some(clock));
+    let clock = crate::tests::hold_clock(&transform.frame_clock());
     transform.jump_to(&CameraOptions {
         center: Some(start()),
         zoom: Some(12.0),
@@ -581,7 +579,7 @@ fn transform_under_screen_bounds(ground: &Arc<dyn Elevation>) -> Transform {
     );
     transform.set_limits(CameraLimits { bounds, ..*transform.state().limits() }).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(ground)), clamped: true }));
-    transform.frame_clock().hold(Some(Instant::now()));
+    crate::tests::hold_clock(&transform.frame_clock());
     transform.jump_to(&CameraOptions {
         center: Some(start()),
         zoom: Some(13.0),
@@ -728,8 +726,7 @@ fn a_second_gesture_during_a_command_holds_the_altitude_while_its_fingers_are_do
 fn terrain_that_goes_before_any_ground_takes_a_clamped_center_to_sea_level() {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
-    let clock = Instant::now();
-    transform.frame_clock().hold(Some(clock));
+    let clock = crate::tests::hold_clock(&transform.frame_clock());
     let camera = CameraOptions {
         center: Some(start()),
         zoom: Some(12.0),

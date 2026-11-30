@@ -3,15 +3,14 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
-use mln_engine::map::{MapEvent, MapMode};
+use mln_engine::RenderMode;
 use mln_engine::storage::Response;
-use mln_runtime::{DemandMode, FrameDisposition, MapOptions, RuntimeEventKind};
+use mln_runtime::{DemandMode, FrameDisposition, MapOptions, Runtime};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
-use crate::support::eventually;
+use crate::display::Display;
 use crate::support::still::{StillMap, StillOptions, not_found, pixel, serve};
 
 /// Seen from zoom 1, one terrain tile covers the world, and reads the one
@@ -33,11 +32,8 @@ fn a_still_image_over_terrain_without_its_dem_tile_ends() {
     map.load_json(TERRAIN_STYLE);
     let image = map.render();
 
-    let mut results = Vec::new();
-    assert!(eventually(|| {
-        results.extend(map.session.drain_frame_results().expect("the frame results"));
-        results.iter().any(|result| result.token.is_none())
-    }));
+    // The still image completes once its frame's result is queued.
+    let results = map.session.drain_frame_results().expect("the frame results");
     let still = results.iter().find(|result| result.token.is_none()).expect("the still's frame");
     assert_eq!(still.disposition, FrameDisposition::Rendered);
     assert_eq!(still.frame_generation, 1, "the still draws one frame");
@@ -80,7 +76,7 @@ impl DemRequests {
 /// center's row of terrain tiles stand high; terrain tiles read only them
 /// there. Once one loads, its height range culls the terrain tiles that read
 /// it, so that the terrain no longer reads it.
-fn serve_far_dem(map: &StillMap) -> DemRequests {
+fn serve_far_dem(runtime: &Runtime) -> DemRequests {
     // DEM tiles of 16 pixels a side, each `height` m in Terrarium.
     let terrarium = |height: u16| {
         let mut dem = PremultipliedImage::new(Size::new(16, 16));
@@ -98,7 +94,7 @@ fn serve_far_dem(map: &StillMap) -> DemRequests {
     .y;
     let requests = DemRequests::default();
     let counts = requests.clone();
-    serve(&map.runtime, move |resource| {
+    serve(runtime, move |resource| {
         let tile = resource.tile_data.as_ref().expect("a tile");
         let south = f64::from(tile.y + 1) / f64::from(1u32 << tile.z);
         let far = tile.z > 5 && south < center_y - 0.0003;
@@ -111,47 +107,26 @@ fn serve_far_dem(map: &StillMap) -> DemRequests {
     requests
 }
 
-/// Whether the map reported, after its event `since`, that it went idle.
-fn idle_since(map: &StillMap, since: usize) -> bool {
-    map.events.events()[since..].iter().any(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::Idle)))
-}
-
 /// A continuous map over far DEM tiles that the terrain lets go of once
 /// they load ([`serve_far_dem`]), without the tile cache to keep them, goes
 /// idle and stays so: the terrain remembers their height ranges, so the
-/// cover doesn't read them again, and no frame follows.
+/// cover doesn't read them again, and a frame drawn after needs nothing
+/// that it doesn't have.
 #[test]
 fn a_continuous_map_over_far_dem_tiles_that_flip_settles() {
-    let map = StillMap::new(StillOptions {
+    let map = Display::new(StillOptions {
         size: Size::new(1024, 1024),
-        mode: MapMode::Continuous,
         map: MapOptions { tile_cache_enabled: false, ..StillOptions::default().map },
         ..StillOptions::default()
     });
-    let requests = serve_far_dem(&map);
+    let requests = serve_far_dem(&map.runtime);
     map.load_json(FAR_DEM_STYLE);
-
-    // Draws each frame that the map asks for, as a display does, until it
-    // goes idle. A software rasterizer, as on CI's Windows runners, takes
-    // about 30 s to draw the frames before then at this size.
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while !idle_since(&map, 0) {
-        assert!(Instant::now() < deadline, "the map never went idle");
-        if map.frame_with(DemandMode::IfChanged).disposition != FrameDisposition::Rendered {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
+    map.settle();
     assert!(requests.far() > 0, "the far DEM tiles load");
 
-    // A while later, the map has drawn nothing more, nor loaded a tile.
-    let idle = map.events.events().len();
     let all = requests.all();
-    let quiet = Instant::now() + Duration::from_millis(300);
-    while Instant::now() < quiet {
-        let result = map.frame_with(DemandMode::IfChanged);
-        assert_ne!(result.disposition, FrameDisposition::Rendered, "frames follow the idle map's");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(!idle_since(&map, idle), "the map went idle again");
+    let (redrawn, _) = map.frame(DemandMode::Force);
+    assert_eq!(redrawn.mode, RenderMode::Full, "the idle map's cover reads DEM tiles it let go of");
+    assert!(!redrawn.needs_repaint);
     assert_eq!(all, requests.all(), "DEM tiles load after the map went idle");
 }

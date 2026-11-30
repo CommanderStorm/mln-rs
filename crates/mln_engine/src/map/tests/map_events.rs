@@ -286,8 +286,11 @@ fn a_held_clock_brings_the_next_change_once_it_passes_it() {
 fn a_frame_report_adds_no_update_while_the_frame_clock_samples_an_animation() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions { map_mode: MapMode::Continuous, ..Default::default() }, &run_loop);
-    // The host's frame times, which a held clock ignores.
+    // The host's frame times, which a held clock ignores. One ahead of the
+    // system's clock stays fresh however slowly the test runs.
     map.frame_clock().hold(None);
+    let frame = Instant::now() + Duration::from_secs(3600);
+    map.set_frame_time(Some(frame));
     map.load_style_json(STYLE);
     map.update_camera(&CameraUpdate {
         mode: CameraUpdateMode::Ease,
@@ -300,7 +303,7 @@ fn a_frame_report_adds_no_update_while_the_frame_clock_samples_an_animation() {
 
     // The frame's sample updates the map once.
     let updates = map.update_generation();
-    map.set_frame_time(Some(Instant::now()));
+    map.set_frame_time(Some(frame + Duration::from_millis(16)));
     assert_eq!(map.update_generation(), updates + 1);
     map.process_events();
     map.drain_events();
