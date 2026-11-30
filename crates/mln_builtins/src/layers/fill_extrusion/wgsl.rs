@@ -95,8 +95,8 @@ struct VertexOutput {
 };
 
 // The color of a surface facing `normal`, at `t` (0 at the base, 1 at the
-// top) of a wall.
-fn lit_color(in_color: vec4<f32>, normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> vec4<f32> {
+// top) of a wall, at `opacity`.
+fn lit_color(in_color: vec4<f32>, normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32, opacity: f32) -> vec4<f32> {
     // The surface's own luminance, before the ambient light that keeps it
     // from going black.
     let luminance = dot(in_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -119,7 +119,7 @@ fn lit_color(in_color: vec4<f32>, normal: vec3<f32>, t: f32, baseValue: f32, hei
 
     var vcolor = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     vcolor += vec4<f32>(lit, 0.0);
-    return vcolor * props.opacity;
+    return vcolor * opacity;
 }
 "#
     };
@@ -143,8 +143,8 @@ struct VertexOutput {
 };
 
 // The lighting of a surface facing `normal`, at `t` (0 at the base, 1 at the
-// top) of a wall.
-fn lighting_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> vec4<f32> {
+// top) of a wall, at `opacity`.
+fn lighting_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32, opacity: f32) -> vec4<f32> {
     var lighting = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     var directional = clamp(dot(normal, props.light_position), 0.0, 1.0);
     directional = mix(1.0 - props.light_intensity, max(0.5 + props.light_intensity, 1.0), directional);
@@ -160,7 +160,7 @@ fn lighting_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> v
                     mix(vec3<f32>(0.0), vec3<f32>(0.3), 1.0 - lightColor),
                     vec3<f32>(1.0));
     lighting = vec4<f32>(lighting.rgb + lit, lighting.a);
-    return lighting * props.opacity;
+    return lighting * opacity;
 }
 
 // Sets the output's pattern positions and data-driven patterns for the point
@@ -209,6 +209,24 @@ macro_rules! base_and_height {
     let heightValue = max(unpack_mix_float(in.height, drawable.height_t), 0.0);
 #else
     let heightValue = max(props.height, 0.0);
+#endif
+"#
+    };
+}
+
+/// `opacity`, the extrusion's opacity times the props', of the attributes or
+/// the props. Returns `out` for an extrusion at 0, which draws nothing, so
+/// that it hides nothing behind it.
+macro_rules! opacity {
+    () => {
+        r#"
+#ifndef HAS_UNIFORM_u_opacity
+    let opacity = clamp(unpack_mix_float(in.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    if (opacity <= 0.0) {
+        return out;
+    }
+#else
+    let opacity = props.opacity;
 #endif
 "#
     };
@@ -317,6 +335,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[globalIndex.value];
 "#,
         base_and_height!(),
+        opacity!(),
         stand!(),
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
@@ -326,7 +345,7 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     let color = props.color;
 #endif
-    out.color = lit_color(color, vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue);
+    out.color = lit_color(color, vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue, opacity);
     return out;
 }
 "#
@@ -349,6 +368,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[globalIndex.value];
 "#,
         base_and_height!(),
+        opacity!(),
         stand!(),
         wall!(),
         r#"
@@ -358,7 +378,7 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     let color = props.color;
 #endif
-    out.color = lit_color(color, normal, t, baseValue, heightValue);
+    out.color = lit_color(color, normal, t, baseValue, heightValue, opacity);
     return out;
 }
 "#
@@ -386,6 +406,9 @@ struct VertexInput {
 #endif
 #ifndef HAS_UNIFORM_u_height
     height: vec2<f32>,
+#endif
+#ifndef HAS_UNIFORM_u_opacity
+    opacity: vec2<f32>,
 #endif
 #ifdef TERRAIN
     ground_height: f32,
@@ -426,22 +449,27 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 
     // The wall's paint values are its outline vertex's.
     let paint_layout = drawable.paint_layout;
-    let paint = wall * (paint_layout & 0xffu);
+    let paint = wall * (paint_layout & 0x3fu);
 #ifndef HAS_UNIFORM_u_base
-    let base_at = paint + ((paint_layout >> 8u) & 0xffu);
+    let base_at = paint + ((paint_layout >> 6u) & 0x3fu);
     in.base = vec2<f32>(wallPaint[base_at], wallPaint[base_at + 1u]);
 #endif
 #ifndef HAS_UNIFORM_u_height
-    let height_at = paint + ((paint_layout >> 16u) & 0xffu);
+    let height_at = paint + ((paint_layout >> 12u) & 0x3fu);
     in.height = vec2<f32>(wallPaint[height_at], wallPaint[height_at + 1u]);
 #endif
 #ifndef HAS_UNIFORM_u_color
-    let color_at = paint + (paint_layout >> 24u);
+    let color_at = paint + ((paint_layout >> 18u) & 0x3fu);
     in.color = vec4<f32>(wallPaint[color_at], wallPaint[color_at + 1u],
                          wallPaint[color_at + 2u], wallPaint[color_at + 3u]);
 #endif
+#ifndef HAS_UNIFORM_u_opacity
+    let opacity_at = paint + ((paint_layout >> 24u) & 0x3fu);
+    in.opacity = vec2<f32>(wallPaint[opacity_at], wallPaint[opacity_at + 1u]);
+#endif
 "#,
         base_and_height!(),
+        opacity!(),
         stand!(),
         wall!(),
         r#"
@@ -451,7 +479,7 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 #else
     let color = props.color;
 #endif
-    out.color = lit_color(color, normal, t, baseValue, heightValue);
+    out.color = lit_color(color, normal, t, baseValue, heightValue, opacity);
     return out;
 }
 "#
@@ -474,12 +502,13 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[globalIndex.value];
 "#,
         base_and_height!(),
+        opacity!(),
         patterns!(),
         stand!(),
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
-    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue);
+    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue, opacity);
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
     return out;
 }
@@ -504,6 +533,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[globalIndex.value];
 "#,
         base_and_height!(),
+        opacity!(),
         patterns!(),
         stand!(),
         wall!(),
@@ -512,7 +542,7 @@ fn main(in: VertexInput) -> VertexOutput {
     // edge distance.
     let edgedistance = f32(select(in.decimals_ed.y, in.next_decimals_ed.y, in.pos.x == 0));
 
-    out.lighting = lighting_of(normal, t, baseValue, heightValue);
+    out.lighting = lighting_of(normal, t, baseValue, heightValue, opacity);
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(edgedistance, z * drawable.height_factor));
     return out;
 }

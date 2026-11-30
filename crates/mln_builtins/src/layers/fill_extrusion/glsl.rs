@@ -45,6 +45,17 @@ void main() {
     const float height = max(unpack_mix_float(in_height, drawable.height_t), 0.0);
 #endif
 
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(in_opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
+#endif
+
 #if defined(HAS_UNIFORM_u_color)
     vec4 color = props.color;
 #else
@@ -99,7 +110,7 @@ void main() {
     const vec3 minLight = mix(vec3(0.0), vec3(0.3), 1.0 - light_color.rgb);
     vcolor += vec4(clamp(color.rgb * directional * light_color.rgb, minLight, vec3(1.0)), 0.0);
 
-    frag_color = vcolor * props.opacity;
+    frag_color = vcolor * opacity;
 }
 ",
     fragment: r"
@@ -116,7 +127,8 @@ void main() {
 /// The body of the fill extrusion walls' vertex stages, which reads its
 /// wall's corner, outline vertices and paint values from `in_pos`,
 /// `in_outline_pos`, `in_decimals_ed`, `in_next_outline_pos`,
-/// `in_next_decimals_ed`, `in_color`, `in_base` and `in_height`.
+/// `in_next_decimals_ed`, `in_color`, `in_base`, `in_height` and
+/// `in_opacity`.
 macro_rules! fill_extrusion_wall_main {
     () => {
         r"
@@ -136,6 +148,17 @@ macro_rules! fill_extrusion_wall_main {
     const float height = max(props.height, 0.0);
 #else
     const float height = max(unpack_mix_float(in_height, drawable.height_t), 0.0);
+#endif
+
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(in_opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
 #endif
 
 #if defined(HAS_UNIFORM_u_color)
@@ -207,7 +230,7 @@ macro_rules! fill_extrusion_wall_main {
     const vec3 minLight = mix(vec3(0.0), vec3(0.3), 1.0 - light_color.rgb);
     vcolor += vec4(clamp(color.rgb * directional * light_color.rgb, minLight, vec3(1.0)), 0.0);
 
-    frag_color = vcolor * props.opacity;
+    frag_color = vcolor * opacity;
 "
     };
 }
@@ -273,19 +296,23 @@ void main() {
 
     // The wall's paint values are its outline vertex's.
     const uint paint_layout = drawableVector.elements[constant.ubo_index].paint_layout;
-    const uint paint = wall * (paint_layout & 0xffu);
+    const uint paint = wall * (paint_layout & 0x3fu);
 #if !defined(HAS_UNIFORM_u_base)
-    const uint base_at = paint + ((paint_layout >> 8u) & 0xffu);
+    const uint base_at = paint + ((paint_layout >> 6u) & 0x3fu);
     const vec2 in_base = vec2(wallPaint.words[base_at], wallPaint.words[base_at + 1u]);
 #endif
 #if !defined(HAS_UNIFORM_u_height)
-    const uint height_at = paint + ((paint_layout >> 16u) & 0xffu);
+    const uint height_at = paint + ((paint_layout >> 12u) & 0x3fu);
     const vec2 in_height = vec2(wallPaint.words[height_at], wallPaint.words[height_at + 1u]);
 #endif
 #if !defined(HAS_UNIFORM_u_color)
-    const uint color_at = paint + (paint_layout >> 24u);
+    const uint color_at = paint + ((paint_layout >> 18u) & 0x3fu);
     const vec4 in_color = vec4(wallPaint.words[color_at], wallPaint.words[color_at + 1u],
                                wallPaint.words[color_at + 2u], wallPaint.words[color_at + 3u]);
+#endif
+#if !defined(HAS_UNIFORM_u_opacity)
+    const uint opacity_at = paint + ((paint_layout >> 24u) & 0x3fu);
+    const vec2 in_opacity = vec2(wallPaint.words[opacity_at], wallPaint.words[opacity_at + 1u]);
 #endif
 ",
         fill_extrusion_wall_main!(),
@@ -327,6 +354,17 @@ void main() {
     const float height = max(props.height, 0.0);
 #else
     const float height = max(unpack_mix_float(in_height, drawable.height_t), 0.0);
+#endif
+
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(in_opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
 #endif
 
     const vec3 normal = vec3(0.0, 0.0, 1.0);
@@ -391,7 +429,7 @@ void main() {
         directional *= (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);    }
 
     lighting.rgb += clamp(directional * props.light_color, mix(vec3(0.0), vec3(0.3), 1.0 - props.light_color), vec3(1.0));
-    lighting *= props.opacity;
+    lighting *= opacity;
 
     frag_lighting = lighting;
     frag_pos_a = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, pos);
@@ -499,6 +537,17 @@ void main() {
 #else
     const float height = max(unpack_mix_float(in_height, drawable.height_t), 0.0);
 #endif
+
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(in_opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
+#endif
     bool isDiscarded = mod(instanceDecimalsEd.x, 2.0) > 0.0;
     if (isDiscarded) {
         gl_Position = vec4(0.0);
@@ -578,7 +627,7 @@ void main() {
     }
 
     lighting.rgb += clamp(directional * props.light_color, mix(vec3(0.0), vec3(0.3), 1.0 - props.light_color), vec3(1.0));
-    lighting *= props.opacity;
+    lighting *= opacity;
 
     frag_lighting = lighting;
     frag_pos_a = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, pos);

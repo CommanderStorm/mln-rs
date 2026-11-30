@@ -36,6 +36,8 @@ const FILL_EXTRUSION_COLOR: Attribute = Attribute::new("color", Float4);
 
 const FILL_EXTRUSION_HEIGHT: Attribute = Attribute::new("height", Float2);
 
+const FILL_EXTRUSION_OPACITY: Attribute = Attribute::new("opacity", Float2);
+
 const FILL_EXTRUSION_PATTERN_FROM: Attribute = Attribute::new("pattern_from", UShort4);
 
 const FILL_EXTRUSION_PATTERN_TO: Attribute = Attribute::new("pattern_to", UShort4);
@@ -52,11 +54,12 @@ const FILL_EXTRUSION_NEXT_OUTLINE_POS: Attribute = Attribute::new("next_outline_
 const FILL_EXTRUSION_NEXT_DECIMALS_ED: Attribute = Attribute::new("next_decimals_ed", UShort2);
 
 const FILL_EXTRUSION_PROPERTIES: &[Property] =
-    &[Property::new("base"), Property::new("color"), Property::new("height")];
+    &[Property::new("base"), Property::new("color"), Property::new("height"), Property::new("opacity")];
 
 const FILL_EXTRUSION_PATTERN_PROPERTIES: &[Property] = &[
     Property::new("base"),
     Property::new("height"),
+    Property::new("opacity"),
     Property::new("pattern_from"),
     Property::new("pattern_to"),
     Property::new("pattern_pixel_ratio"),
@@ -73,6 +76,7 @@ pub static FILL_EXTRUSION: Program = Program {
         FILL_EXTRUSION_COLOR,
         FILL_EXTRUSION_BASE,
         FILL_EXTRUSION_HEIGHT,
+        FILL_EXTRUSION_OPACITY,
         GROUND_HEIGHT,
     ],
     instance_attributes: &[],
@@ -97,6 +101,7 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
         FILL_EXTRUSION_COLOR,
         FILL_EXTRUSION_BASE,
         FILL_EXTRUSION_HEIGHT,
+        FILL_EXTRUSION_OPACITY,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,
@@ -124,6 +129,7 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
         FILL_EXTRUSION_COLOR,
         FILL_EXTRUSION_BASE,
         FILL_EXTRUSION_HEIGHT,
+        FILL_EXTRUSION_OPACITY,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,
@@ -174,6 +180,7 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
         FILL_EXTRUSION_DECIMALS_ED,
         FILL_EXTRUSION_BASE,
         FILL_EXTRUSION_HEIGHT,
+        FILL_EXTRUSION_OPACITY,
         FILL_EXTRUSION_PATTERN_FROM,
         FILL_EXTRUSION_PATTERN_TO,
         FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
@@ -200,6 +207,7 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
         FILL_EXTRUSION_DECIMALS_ED,
         FILL_EXTRUSION_BASE,
         FILL_EXTRUSION_HEIGHT,
+        FILL_EXTRUSION_OPACITY,
         FILL_EXTRUSION_PATTERN_FROM,
         FILL_EXTRUSION_PATTERN_TO,
         FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
@@ -228,6 +236,7 @@ pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
         FILL_EXTRUSION_DECIMALS_ED,
         FILL_EXTRUSION_BASE,
         FILL_EXTRUSION_HEIGHT,
+        FILL_EXTRUSION_OPACITY,
         FILL_EXTRUSION_PATTERN_FROM,
         FILL_EXTRUSION_PATTERN_TO,
         FILL_EXTRUSION_PATTERN_PIXEL_RATIO,

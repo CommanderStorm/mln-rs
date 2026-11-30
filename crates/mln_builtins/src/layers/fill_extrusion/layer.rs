@@ -24,11 +24,14 @@
 // which the roofs and instanced walls read as an attribute, the walls'
 // quads in a copy four times over, and the pulled walls by index.
 //
-// A translucent layer blends only its nearest surface over each pixel. Where
-// the layer composite's texture can draw with the frame's depth, the layer
-// draws into it once, opaque, and composites at its opacity. Elsewhere, and
-// with a pattern, whose texels may be translucent themselves, it draws into
-// the frame's depth first and then in color where that depth is its own.
+// A translucent layer blends only its nearest surface over each pixel, at
+// that extrusion's opacity. Where the layer composite's texture can draw
+// with the frame's depth, the layer draws into it once, unblended, so that
+// the nearest surface's color replaces those behind it, and composites at
+// its layer opacity. Elsewhere, and with a pattern, whose texels may be
+// translucent themselves, it draws into the frame's depth first and then in
+// color where that depth is its own. An extrusion at opacity 0 draws
+// nothing, so it hides nothing behind it.
 
 use std::mem::offset_of;
 
@@ -219,13 +222,13 @@ impl Walls {
 /// the vertices that `paint`, the paint attributes, reads
 /// (`FillExtrusionDrawableUBO::paint_layout`).
 pub(crate) fn paint_layout(paint: Option<&VertexBinding>) -> u32 {
-    let (base, height, color) = ("base", "height", "color");
+    let (base, height, color, opacity) = ("base", "height", "color", "opacity");
     let attribute = |name: &str| paint.and_then(|paint| paint.attribute(name));
-    let words = |bytes: u32| (bytes / 4) & 0xff;
+    let words = |bytes: u32| (bytes / 4) & 0x3f;
     let offset = |name: &str| attribute(name).map_or(0, |attribute| words(attribute.offset));
-    let reads = [base, height, color].into_iter().any(|name| attribute(name).is_some());
+    let reads = [base, height, color, opacity].into_iter().any(|name| attribute(name).is_some());
     let stride = paint.filter(|_| reads).map_or(0, |paint| words(paint.stride));
-    stride | offset(base) << 8 | offset(height) << 16 | offset(color) << 24
+    stride | offset(base) << 6 | offset(height) << 12 | offset(color) << 18 | offset(opacity) << 24
 }
 
 /// `paint`, the paint attributes of the bucket's vertices, read from
@@ -327,24 +330,30 @@ pub(crate) struct RenderFillExtrusionLayer {
     wall_indices: Option<IndexBuffer>,
 }
 
-/// The layer's opacity: as `fill-extrusion-opacity` is the same for every
-/// extrusion, both opacities apply to the layer drawn as one surface.
+/// The opacity every extrusion of the layer draws at: its layer opacity
+/// times a constant `fill-extrusion-opacity`, or times 1 where each
+/// extrusion has its own, which its draws then apply as well.
 fn opacity(evaluated: &EvaluatedLayer<FillExtrusion>) -> f32 {
-    evaluated.paint.fill_extrusion_layer_opacity.uniform() * evaluated.paint.fill_extrusion_opacity.uniform()
+    evaluated.paint.fill_extrusion_layer_opacity.uniform() * evaluated.paint.fill_extrusion_opacity.constant_or(&1.0)
+}
+
+/// Whether the layer may draw translucent surfaces: its opacity is below 1
+/// or each extrusion has its own.
+fn translucent(evaluated: &EvaluatedLayer<FillExtrusion>) -> bool {
+    opacity(evaluated) < 1.0 || !evaluated.paint.fill_extrusion_opacity.is_constant()
 }
 
 /// The composite the layer of the values `evaluated`, with or without a
-/// pattern, draws into in `frame`: one at its opacity where it is
-/// translucent without a pattern and the composite's texture can draw with
-/// the frame's depth.
+/// pattern, draws into in `frame`: one at its layer opacity, times a
+/// constant `fill-extrusion-opacity`, where it is translucent without a
+/// pattern and the composite's texture can draw with the frame's depth.
 fn composite(
     evaluated: &EvaluatedLayer<FillExtrusion>,
     has_pattern: bool,
     frame: &LayerFrame<'_>,
 ) -> Option<Composite> {
-    let opacity = opacity(evaluated);
-    (opacity < 1.0 && !has_pattern && frame.composites_with_frame_depth).then_some(Composite {
-        opacity,
+    (translucent(evaluated) && !has_pattern && frame.composites_with_frame_depth).then_some(Composite {
+        opacity: opacity(evaluated),
         blend: LayerBlendType::Normal,
         frame_depth: true,
     })
@@ -396,7 +405,6 @@ impl Layer for RenderFillExtrusionLayer {
         };
 
         let layer = &*cx.values.evaluated;
-        let opacity = opacity(layer);
         let composite = composite(layer, has_pattern, cx.frame);
 
         let res = &mut cx.res;
@@ -420,7 +428,8 @@ impl Layer for RenderFillExtrusionLayer {
             has_pattern,
             // The layer draws into depth before it draws in color where it
             // is translucent or has a pattern, unless it composites.
-            depth_pass: composite.is_none() && (opacity < 1.0 || has_pattern),
+            depth_pass: composite.is_none() && (translucent(layer) || has_pattern),
+            composites: composite.is_some(),
         };
         Some(builder.build(res, render_data, binders, &layer.paint))
     }
@@ -491,8 +500,8 @@ impl Layer for RenderFillExtrusionLayer {
         }
 
         let (light, state) = (cx.frame.light, cx.frame.view);
-        // The draws that composite draw opaque: the composite has the
-        // layer's opacity.
+        // The composite has the opacity every extrusion shares, so the
+        // draws into it leave it out.
         let opacity = if composite.is_some() { 1.0 } else { opacity };
         out.main().composite(composite).block(&Self::props(layer, light, state, opacity));
     }
@@ -537,6 +546,9 @@ struct TileBuilder<'a> {
     has_pattern: bool,
     /// Whether the layer draws into depth before it draws in color.
     depth_pass: bool,
+    /// Whether the layer draws into its composite, where the nearest
+    /// surface's color replaces the others rather than blends over them.
+    composites: bool,
 }
 
 impl TileBuilder<'_> {
@@ -608,7 +620,7 @@ impl TileBuilder<'_> {
 
         let shader = res.shader_key(self.program, uniforms, self.projection_variant);
         let wall_shader = res.shader_key(self.wall_program, uniforms, self.projection_variant);
-        let color = Some(ColorMode::alpha_blended());
+        let color = Some(if self.composites { ColorMode::unblended() } else { ColorMode::alpha_blended() });
 
         let roof_vertices: Vec<VertexBinding> =
             paint_binding.iter().cloned().chain([VertexBinding::of::<FillExtrusionLayoutVertex>(&vertices)]).collect();
@@ -799,9 +811,12 @@ impl RenderFillExtrusionLayer {
             base_t: binders.fill_extrusion_base.interpolation_factor(zoom),
             height_t: binders.fill_extrusion_height.interpolation_factor(zoom),
             color_t: binders.fill_extrusion_color.interpolation_factor(zoom),
+            opacity_t: binders.fill_extrusion_opacity.interpolation_factor(zoom),
             pattern_from_t: pattern_t,
             pattern_to_t: pattern_t,
             paint_layout,
+            pad1: 0.0,
+            pad2: [0.0; 2],
         };
         let tile_props = FillExtrusionTilePropsUBO {
             pattern_from: tlbr(pattern.from.id()),
@@ -814,7 +829,7 @@ impl RenderFillExtrusionLayer {
     }
 
     /// The block of the layer's values that its draws share, which draw at
-    /// `opacity`.
+    /// `opacity`, times each extrusion's own where it has one.
     fn props(
         layer: &EvaluatedLayer<FillExtrusion>,
         light: &EvaluatedLight,

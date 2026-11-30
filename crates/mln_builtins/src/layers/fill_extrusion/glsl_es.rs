@@ -48,6 +48,16 @@ highp float height = unpack_mix_vec2(a_height, u_height_t);
 #else
 highp float height = u_height;
 #endif
+    #ifndef HAS_UNIFORM_u_opacity
+highp float opacity = clamp(unpack_mix_vec2(a_opacity, u_opacity_t), 0.0, 1.0) * u_opacity;
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
+#else
+highp float opacity = u_opacity;
+#endif
     #ifndef HAS_UNIFORM_u_color
 highp vec4 color = unpack_mix_color(a_color, u_color_t);
 #else
@@ -108,7 +118,7 @@ highp vec4 color = u_color;
     v_color.r += clamp(color.r * directional * u_light_color.r, mix(0.0, 0.3, 1.0 - u_light_color.r), 1.0);
     v_color.g += clamp(color.g * directional * u_light_color.g, mix(0.0, 0.3, 1.0 - u_light_color.g), 1.0);
     v_color.b += clamp(color.b * directional * u_light_color.b, mix(0.0, 0.3, 1.0 - u_light_color.b), 1.0);
-    v_color *= u_opacity;
+    v_color *= opacity;
 }
 ",
     ),
@@ -160,6 +170,16 @@ highp float base = u_base;
 height = unpack_mix_vec2(a_height, u_height_t);
 #else
 highp float height = u_height;
+#endif
+    #ifndef HAS_UNIFORM_u_opacity
+highp float opacity = clamp(unpack_mix_vec2(a_opacity, u_opacity_t), 0.0, 1.0) * u_opacity;
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
+#else
+highp float opacity = u_opacity;
 #endif
     #ifndef HAS_UNIFORM_u_pattern_from
 pattern_from = a_pattern_from;
@@ -232,7 +252,7 @@ highp vec4 pattern_to = u_pattern_to;
     }
 
     v_lighting.rgb += clamp(directional * u_light_color, mix(vec3(0.0), vec3(0.3), 1.0 - u_light_color), vec3(1.0));
-    v_lighting *= u_opacity;
+    v_lighting *= opacity;
 }
 ",
     ),
@@ -331,6 +351,16 @@ height = unpack_mix_vec2(a_height, u_height_t);
 #else
 highp float height = u_height;
 #endif
+    #ifndef HAS_UNIFORM_u_opacity
+highp float opacity = clamp(unpack_mix_vec2(a_opacity, u_opacity_t), 0.0, 1.0) * u_opacity;
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
+#else
+highp float opacity = u_opacity;
+#endif
     #ifndef HAS_UNIFORM_u_pattern_from
 pattern_from = a_pattern_from;
 #else
@@ -395,7 +425,7 @@ highp vec4 pattern_to = u_pattern_to;
     }
 
     v_lighting.rgb += clamp(directional * u_light_color, mix(vec3(0.0), vec3(0.3), 1.0 - u_light_color), vec3(1.0));
-    v_lighting *= u_opacity;
+    v_lighting *= opacity;
 }
 ",
     ),
@@ -477,6 +507,16 @@ highp float height = unpack_mix_vec2(a_height, u_height_t);
 #else
 highp float height = u_height;
 #endif
+    #ifndef HAS_UNIFORM_u_opacity
+highp float opacity = clamp(unpack_mix_vec2(a_opacity, u_opacity_t), 0.0, 1.0) * u_opacity;
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    if (opacity <= 0.0) {
+        gl_Position = vec4(0.0);
+        return;
+    }
+#else
+highp float opacity = u_opacity;
+#endif
     #ifndef HAS_UNIFORM_u_color
 highp vec4 color = unpack_mix_color(a_color, u_color_t);
 #else
@@ -530,7 +570,7 @@ highp vec4 color = u_color;
     v_color.r += clamp(color.r * directional * u_light_color.r, mix(0.0, 0.3, 1.0 - u_light_color.r), 1.0);
     v_color.g += clamp(color.g * directional * u_light_color.g, mix(0.0, 0.3, 1.0 - u_light_color.g), 1.0);
     v_color.b += clamp(color.b * directional * u_light_color.b, mix(0.0, 0.3, 1.0 - u_light_color.b), 1.0);
-    v_color *= u_opacity;
+    v_color *= opacity;
 }
 ",
     fragment: r"in vec4 v_color;

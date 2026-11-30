@@ -76,7 +76,7 @@
       "source": "source",
       "source-layer": "layer",
       "paint": {
-        "fill-extrusion-opacity": ["get", "opacity"]
+        "fill-extrusion-layer-opacity": ["get", "opacity"]
       }
     },
     {

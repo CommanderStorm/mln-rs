@@ -723,12 +723,15 @@ fn the_paint_layout_of_pulled_walls_is_the_paint_attributes() {
     with_resources(|res| {
         assert_eq!(paint_layout(None), 0, "every property a uniform");
 
-        // A vertex's base, its color's four floats, then its height.
-        let paint = res.vertices(&[[0f32; 6]]);
-        let attributes = [("base", Float, 0), ("color", Float4, 4), ("height", Float, 20)]
+        // A vertex's base, its color's four floats, its height, then its
+        // opacity.
+        let paint = res.vertices(&[[0f32; 7]]);
+        let attributes = [("base", Float, 0), ("color", Float4, 4), ("height", Float, 20), ("opacity", Float, 24)]
             .map(|(name, format, offset)| VertexAttribute { name, format, offset });
-        // Six words a vertex: the base at 0, the height at 5, the color at 1.
-        assert_eq!(paint_layout(Some(&VertexBinding::new(&paint, 24, attributes.to_vec()))), 0x0105_0006);
+        // Seven words a vertex, six bits each: the base at 0, the height at
+        // 5, the color at 1, the opacity at 6.
+        let layout = 7 | 5 << 12 | 1 << 18 | 6 << 24;
+        assert_eq!(paint_layout(Some(&VertexBinding::new(&paint, 28, attributes.to_vec()))), layout);
     });
 }
 

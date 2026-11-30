@@ -37,6 +37,7 @@ mln_engine::paint_property_binders!(
         fill_extrusion_base: PaintPropertyBinder<f32> => ["base"],
         fill_extrusion_color: PaintPropertyBinder<Color> => ["color"],
         fill_extrusion_height: PaintPropertyBinder<f32> => ["height"],
+        fill_extrusion_opacity: PaintPropertyBinder<f32> => ["opacity"],
         fill_extrusion_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
     }
 );

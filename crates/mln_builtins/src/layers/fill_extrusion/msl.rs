@@ -63,6 +63,11 @@ FragmentStage wall(thread const Vertex& vertx,
 #else
     const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
 #endif
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+#endif
 
     const float2 p1 = float2(vertx.outline_pos);
     const float2 p2 = float2(vertx.next_outline_pos);
@@ -81,7 +86,8 @@ FragmentStage wall(thread const Vertex& vertx,
     const float z = (t != 0.0) ? height : base;
 #endif
 
-    const float4 position = projectTileFor3D(vertx.pos.x == 0.0 ? p1 : p2, z, projection);
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    const float4 position = opacity > 0.0 ? projectTileFor3D(vertx.pos.x == 0.0 ? p1 : p2, z, projection) : float4(0.0);
 
 #if defined(HAS_UNIFORM_u_color)
     auto color = props.color;
@@ -126,7 +132,7 @@ FragmentStage wall(thread const Vertex& vertx,
 
     return {
         .position = position,
-        .color    = half4(vcolor * props.opacity),
+        .color    = half4(vcolor * opacity),
     };
 }
 
@@ -190,6 +196,9 @@ struct WallVertex {
 #if !defined(HAS_UNIFORM_u_height)
     float2 height;
 #endif
+#if !defined(HAS_UNIFORM_u_opacity)
+    float2 opacity;
+#endif
 #if defined(TERRAIN)
     float ground_height;
 #endif
@@ -217,19 +226,22 @@ FragmentStage vertex vertexMain(uint vertex_id [[vertex_id]], uint instance_id [
 
     // The wall's paint values are its outline vertex's, where the drawable's
     // `paint_layout` says: the floats a vertex takes, then the offsets of
-    // base, height and color, a byte each from the lowest.
-#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height)
+    // base, height, color and opacity, six bits each from the lowest.
+#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity)
     const uint paint_layout = drawable.paint_layout;
-    device const float* paint = wallPaint + wall_index * (paint_layout & 0xff);
+    device const float* paint = wallPaint + wall_index * (paint_layout & 0x3f);
 #endif
 #if !defined(HAS_UNIFORM_u_base)
-    vertx.base = float2(*(device const packed_float2*)(paint + ((paint_layout >> 8) & 0xff)));
+    vertx.base = float2(*(device const packed_float2*)(paint + ((paint_layout >> 6) & 0x3f)));
 #endif
 #if !defined(HAS_UNIFORM_u_height)
-    vertx.height = float2(*(device const packed_float2*)(paint + ((paint_layout >> 16) & 0xff)));
+    vertx.height = float2(*(device const packed_float2*)(paint + ((paint_layout >> 12) & 0x3f)));
 #endif
 #if !defined(HAS_UNIFORM_u_color)
-    vertx.color = float4(*(device const packed_float4*)(paint + (paint_layout >> 24)));
+    vertx.color = float4(*(device const packed_float4*)(paint + ((paint_layout >> 18) & 0x3f)));
+#endif
+#if !defined(HAS_UNIFORM_u_opacity)
+    vertx.opacity = float2(*(device const packed_float2*)(paint + ((paint_layout >> 24) & 0x3f)));
 #endif
 #if defined(TERRAIN)
     vertx.ground_height = wallHeights[wall_index];
@@ -301,6 +313,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #else
     const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
 #endif
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+#endif
 
     const float2 p1 = float2(vertx.outline_pos);
     const float2 p2 = float2(vertx.next_outline_pos);
@@ -320,7 +337,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float z = (t != 0.0) ? height : base;
 #endif
 
-    const float4 position = projectTileFor3D(vertx.pos.x == 0.0 ? p1 : p2, z, projectionVector[uboIndex]);
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    const float4 position = opacity > 0.0 ? projectTileFor3D(vertx.pos.x == 0.0 ? p1 : p2, z, projectionVector[uboIndex]) : float4(0.0);
 
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = tileProps.pattern_from;
@@ -369,7 +387,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     }
 
     lighting.rgb += clamp(directional * float3(props.light_color), mix(float3(0.0), float3(0.3), 1.0 - float3(props.light_color)), float3(1.0));
-    lighting *= props.opacity;
+    lighting *= opacity;
 
     return {
         .position       = position,
@@ -467,6 +485,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #else
     const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
 #endif
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+#endif
 
     const float3 normal = float3(0.0, 0.0, 1.0);
     const float t = 1.0;
@@ -479,7 +502,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #else
     const float z = (t != 0.0) ? height : base;
 #endif
-    const float4 position = projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]);
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    const float4 position = opacity > 0.0 ? projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]) : float4(0.0);
 
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = tileProps.pattern_from;
@@ -528,7 +552,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     }
 
     lighting.rgb += clamp(directional * float3(props.light_color), mix(float3(0.0), float3(0.3), 1.0 - float3(props.light_color)), float3(1.0));
-    lighting *= props.opacity;
+    lighting *= opacity;
 
     return {
         .position       = position,
@@ -613,6 +637,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #else
     const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
 #endif
+#if defined(HAS_UNIFORM_u_opacity)
+    const float opacity = props.opacity;
+#else
+    const float opacity = clamp(unpack_mix_float(vertx.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+#endif
 
     const float3 normal = float3(0.0, 0.0, 1.0);
     const float t = 1.0;
@@ -625,7 +654,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #else
     const float z = (t != 0.0) ? height : base;
 #endif
-    const float4 position = projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]);
+    // An extrusion at 0 draws nothing, so it hides nothing behind it.
+    const float4 position = opacity > 0.0 ? projectTileFor3D(float2(vertx.pos), z, projectionVector[uboIndex]) : float4(0.0);
 
 #if defined(HAS_UNIFORM_u_color)
     auto color = props.color;
@@ -670,7 +700,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     return {
         .position = position,
-        .color    = half4(vcolor * props.opacity),
+        .color    = half4(vcolor * opacity),
     };
 }
 

@@ -15,13 +15,16 @@ uniform_block! {
         pub base_t: f32,
         pub height_t: f32,
         pub color_t: f32,
+        pub opacity_t: f32,
         pub pattern_from_t: f32,
         pub pattern_to_t: f32,
         /// Where `FillExtrusionPulledShader` finds a vertex's paint values in
-        /// the buffer it reads them from, in words, a byte each from the
+        /// the buffer it reads them from, in words, six bits each from the
         /// lowest: how many a vertex takes, then the offset in them of its
-        /// base, its height and its color.
+        /// base, its height, its color and its opacity.
         pub paint_layout: u32,
+        pub pad1: f32,
+        pub pad2: [f32; 2],
     }
 }
 
@@ -39,7 +42,9 @@ uniform_block! {
 
 uniform_block! {
     /// Evaluated properties that do not depend on the tile. `color`
-    /// is the premultiplied color as r, g, b, a floats.
+    /// is the premultiplied color as r, g, b, a floats. `opacity` is what
+    /// the draws multiply their color by, besides each extrusion's own
+    /// opacity where it has one.
     pub struct FillExtrusionPropsUBO {
         pub color: [f32; 4],
         pub light_color: [f32; 3],

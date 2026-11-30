@@ -71,10 +71,6 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
     // Symbol layout and drawing take one icon rotation alignment per layer.
     zoom_only(&mut spec, "layout_symbol", "icon-rotation-alignment", "data-constant")?;
 
-    // Each extrusion's own opacity needs translucent extrusions sorted or
-    // resolved per pixel; one opacity for the layer is drawn as one surface.
-    zoom_only(&mut spec, "paint_fill-extrusion", "fill-extrusion-opacity", "data-constant")?;
-
     // internal use
     spec["layout_symbol"]["symbol-screen-space"] = json!({
         "type": "boolean",
