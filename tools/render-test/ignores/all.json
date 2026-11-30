@@ -138,7 +138,6 @@
   "runtime/real-world/bangkok": "https://github.com/mapbox/mapbox-gl-native/issues/10412",
   "runtime/real-world/chicago": "https://github.com/mapbox/mapbox-gl-native/issues/10412",
   "runtime/real-world/sanfrancisco": "https://github.com/mapbox/mapbox-gl-native/issues/10412",
-  "runtime/regressions/mapbox-gl-js#2467": "raster-fade-duration doesn't fade raster tiles: zoom 0 has no tile, and GL JS keeps the zoom 1 tiles fading out where mln-rs draws nothing",
   "runtime/regressions/mapbox-gl-js#5740": "The fill pattern lacks the partial circles along the image's left and right edges, in columns 1 and 62",
   "runtime/regressions/mapbox-gl-js#6655": "skip - port https://github.com/mapbox/mapbox-gl-js/pull/6263 - needs issue",
   "runtime/regressions/mapbox-gl-js#7708": "skip - js specific",

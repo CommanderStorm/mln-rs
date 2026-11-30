@@ -63,6 +63,7 @@ fn tile_parameters(
         max_zoom: state.limits().max_zoom,
         file_source,
         mode: map_mode,
+        time: None,
         prefetch_zoom_delta: 0,
         tile_lod_min_radius: 3.0,
         tile_lod_scale: 1.0,
@@ -202,7 +203,10 @@ impl Tiled {
         let properties: Arc<dyn ErasedEvaluatedLayer> = match self {
             Tiled::Raster => {
                 let layer = Layer::new(crate::tests::registry().style(), "raster", "id", "source").unwrap();
-                Arc::new(EvaluatedLayer::<Raster>::registered(LayerStyle::recover(layer.style()).unwrap()))
+                let mut layer = EvaluatedLayer::<Raster>::registered(LayerStyle::recover(layer.style()).unwrap());
+                // The style's default, which the layer's evaluation gives.
+                layer.paint.raster_fade_duration = mln_style::property::evaluated::Evaluated::Constant(300.0);
+                Arc::new(layer)
             }
             Tiled::RasterDEM => {
                 let layer = Layer::new(crate::tests::registry().style(), "hillshade", "id", "source").unwrap();
@@ -1100,6 +1104,8 @@ struct TurningSource {
     latitude: f64,
     /// The placements committed before the next update.
     placement_commits: u64,
+    /// The time of the next update.
+    time: Option<mln_style::time::Instant>,
 }
 
 impl TurningSource {
@@ -1110,6 +1116,11 @@ impl TurningSource {
     }
 
     fn new(projection: &str, size: Size, min_zoom: u8) -> Self {
+        Self::of(Tiled::Vector, projection, size, min_zoom)
+    }
+
+    /// A source of `kind`, as [`new`](Self::new) makes.
+    fn of(kind: Tiled, projection: &str, size: Size, min_zoom: u8) -> Self {
         let mut test = SourceTest::new();
         test.transform.resize(size).unwrap();
         test.transform.set_projection(ProjectionDefinition::from_name(projection).into());
@@ -1124,7 +1135,7 @@ impl TurningSource {
                 Some(response)
             });
         }
-        let source = Tiled::Vector.source(
+        let source = kind.source(
             None,
             PartialTileset {
                 tiles: Some(vec!["tiles".to_owned()]),
@@ -1144,10 +1155,11 @@ impl TurningSource {
             source,
             store,
             render_source,
-            layers: Tiled::Vector.layers(),
+            layers: kind.layers(),
             prefetch_zoom_delta: 0,
             latitude: 0.0,
             placement_commits: 0,
+            time: None,
         }
     }
 
@@ -1172,6 +1184,7 @@ impl TurningSource {
         let mut parameters = self.test.tile_parameters_with(MapMode::Continuous, Some(file_source));
         parameters.prefetch_zoom_delta = self.prefetch_zoom_delta;
         parameters.placement_commits = self.placement_commits;
+        parameters.time = self.time;
         let (store, source, layers) = (&mut self.store, self.source.clone(), &self.layers);
         self.render_source.update(store, source, layers, needs_rendering, false, &parameters);
     }
@@ -1336,6 +1349,71 @@ fn a_tile_the_view_leaves_is_held_for_two_placements() {
     turned.placement_commits += 1;
     turned.update(120.0, 3.0);
     assert!(!turned.store.has_fading_tiles(), "dropped after two");
+}
+
+/// A raster tile fades in for its layers' fade duration from the update
+/// that first shows it: from its nearest loaded parent, which stays in the
+/// cover until the fade ends, or from nothing.
+#[test]
+fn a_raster_tile_fades_in_from_its_loaded_parent() {
+    let mut turned = TurningSource::of(Tiled::Raster, "mercator", Size::new(512, 512), 0);
+    let start = mln_style::time::Instant::now();
+    turned.time = Some(start);
+    turned.load(0.0, 2.0);
+    let parents = turned.tiles_at(2);
+    assert_eq!(4, parents.len(), "the view's tiles at zoom 2");
+    for tile in turned.pyramid().rendered() {
+        let fade = tile.fade.expect("a tile that just showed fades");
+        assert!(fade.fade_in && fade.parent.is_none(), "{}: {fade:?}, with no parent loaded", tile.tile.id);
+    }
+    turned.time = Some(start + Duration::from_secs(1));
+    turned.update(0.0, 2.0);
+    assert!(!turned.store.has_tile_fades(), "faded in");
+
+    let zoomed = start + Duration::from_secs(2);
+    turned.time = Some(zoomed);
+    turned.load(0.0, 3.0);
+    let fades = |turned: &TurningSource| -> Vec<_> {
+        turned.pyramid().rendered().map(|tile| (tile.tile.id, tile.fade.expect("a fading tile"))).collect()
+    };
+    for (id, fade) in fades(&turned) {
+        assert_eq!(3, id.canonical.z);
+        assert!(fade.fade_in, "{id}");
+        assert_eq!(Duration::ZERO, fade.elapsed, "{id}");
+        assert!(fade.parent.is_some_and(|parent| id.is_child_of(&parent)), "{id} fades from {:?}", fade.parent);
+    }
+
+    turned.time = Some(zoomed + Duration::from_millis(100));
+    turned.update(0.0, 3.0);
+    assert!(fades(&turned).iter().all(|(_, fade)| fade.elapsed == Duration::from_millis(100)));
+    assert_eq!(parents, turned.tiles_at(2), "the parents stay while their children fade in");
+
+    turned.time = Some(zoomed + Duration::from_millis(300));
+    turned.update(0.0, 3.0);
+    assert!(!turned.store.has_tile_fades(), "faded in");
+    assert_eq!(Vec::<CanonicalTileID>::new(), turned.tiles_at(2), "the parents leave the cover");
+}
+
+/// Zoomed back out to tiles that have faded in before, the raster tiles
+/// rendered meanwhile fade out to them again as they fade back in.
+#[test]
+fn zooming_back_out_fades_to_the_parents_again() {
+    let mut turned = TurningSource::of(Tiled::Raster, "mercator", Size::new(512, 512), 0);
+    let start = mln_style::time::Instant::now();
+    turned.time = Some(start);
+    turned.load(0.0, 2.0);
+    turned.time = Some(start + Duration::from_secs(1));
+    turned.load(0.0, 3.0);
+    turned.time = Some(start + Duration::from_secs(2));
+    turned.update(0.0, 3.0);
+    assert!(!turned.store.has_tile_fades(), "faded in");
+
+    turned.time = Some(start + Duration::from_secs(3));
+    turned.load(0.0, 2.0);
+    for tile in turned.pyramid().rendered() {
+        let fade = tile.fade.unwrap_or_else(|| panic!("{} snapped", tile.tile.id));
+        assert_eq!(tile.tile.id.canonical.z == 2, fade.fade_in, "{}: {fade:?}", tile.tile.id);
+    }
 }
 
 /// A globe turned to its far side before any tile there has loaded draws the

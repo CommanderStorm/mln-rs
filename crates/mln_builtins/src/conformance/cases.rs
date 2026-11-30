@@ -790,11 +790,15 @@ fn raster_draw(
     let shader = gpu.create_shader(&ShaderKey::new(&RASTER, []))?;
     let sampler = gpu.create_sampler(&state)?;
     let projection = [ProjectionUBO { matrix: tile_matrix(1.0), ..ProjectionUBO::default() }];
-    let drawable = [RasterDrawableUBO { matrix: tile_matrix(1.0) }];
+    let drawable = [RasterDrawableUBO {
+        matrix: tile_matrix(1.0),
+        scale_parent: 1.0,
+        fade_opacity: 1.0,
+        ..RasterDrawableUBO::default()
+    }];
     // Each texture's color as it is.
     let props = RasterEvaluatedPropsUBO {
         spin_weights: [1.0, 0.0, 0.0, 0.0],
-        scale_parent: 1.0,
         buffer_scale: 1.0,
         opacity: 1.0,
         brightness_high: 1.0,

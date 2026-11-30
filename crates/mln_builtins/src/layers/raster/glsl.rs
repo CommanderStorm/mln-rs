@@ -7,6 +7,8 @@ pub(crate) const RASTER: GlslSource = GlslSource {
 
 layout(location = 0) out vec3 frag_position0;
 layout(location = 1) out vec3 frag_position1;
+// How much of the parent's image shows, and the fading opacity.
+layout(location = 2) out vec2 frag_fade;
 
 void main() {
     const RasterDrawableUBO drawable = drawableVector.elements[constant.ubo_index];
@@ -33,18 +35,20 @@ void main() {
     // This is also the same value as the EXTENT we are using for our tile buffer pos coordinates,
     // so math for modifying either is consistent.
     vec2 position0 = (((in_texture_pos / 8192.0) - 0.5) / props.buffer_scale ) + 0.5;
-    vec2 position1 = (position0 * props.scale_parent) + props.tl_parent;
+    vec2 position1 = (position0 * drawable.scale_parent) + drawable.tl_parent;
     // The texture coordinates weighted by the reciprocal of the
     // denominator, blended as the position is, interpolate projectively.
     float weight = mix(1.0 / denominator, 1.0, props.image_warp.z);
     frag_position0 = vec3(position0 * weight, weight);
     frag_position1 = vec3(position1 * weight, weight);
+    frag_fade = vec2(drawable.fade_t, drawable.fade_opacity);
 }
 ",
     fragment: r"
 
 layout(location = 0) in vec3 frag_position0;
 layout(location = 1) in vec3 frag_position1;
+layout(location = 2) in vec2 frag_fade;
 
 layout(location = 0) out vec4 out_color;
 
@@ -53,14 +57,12 @@ void main() {
     // read and cross-fade colors from the main and parent tiles
     vec4 color0 = texture(sampler2D(image0_texture, image0_sampler), frag_position0.xy / frag_position0.z);
     vec4 color1 = texture(sampler2D(image1_texture, image1_sampler), frag_position1.xy / frag_position1.z);
-    if (color0.a > 0.0) {
-        color0.rgb = color0.rgb / color0.a;
+    // Premultiplied colors blend, and the blend's color is then unpremultiplied.
+    vec4 color = mix(color0, color1, frag_fade.x);
+    if (color.a > 0.0) {
+        color.rgb = color.rgb / color.a;
     }
-    if (color1.a > 0.0) {
-        color1.rgb = color1.rgb / color1.a;
-    }
-    vec4 color = mix(color0, color1, props.fade_t);
-    color.a *= props.opacity;
+    color.a *= props.opacity * frag_fade.y;
     vec3 rgb = color.rgb;
 
     // spin

@@ -821,6 +821,7 @@ impl RenderOrchestrator {
             max_zoom: update_parameters.max_zoom,
             file_source: update_parameters.file_source.clone(),
             mode: update_parameters.mode,
+            time: update_parameters.time_point,
             prefetch_zoom_delta: update_parameters.prefetch_zoom_delta,
             tile_lod_min_radius: update_parameters.tile_lod_min_radius,
             tile_lod_scale: update_parameters.tile_lod_scale,
@@ -1001,7 +1002,7 @@ impl RenderOrchestrator {
             return true;
         }
 
-        self.tile_store.has_fading_tiles()
+        self.tile_store.has_fading_tiles() || self.tile_store.has_tile_fades()
     }
 
     pub(crate) fn is_loaded(&self) -> bool {

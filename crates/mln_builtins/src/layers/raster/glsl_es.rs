@@ -5,6 +5,8 @@ use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource};
 pub(crate) const RASTER: GlslEsSource = GlslEsSource {
     vertex: r"out vec3 v_pos0;
 out vec3 v_pos1;
+// How much of the parent's image shows, and the fading opacity.
+out vec2 v_fade;
 
 void main() {
     // The vertices span the unit square, which the warp puts on the quad
@@ -34,24 +36,24 @@ void main() {
     float weight = mix(1.0 / denominator, 1.0, u_image_warp.z);
     v_pos0 = vec3(pos0 * weight, weight);
     v_pos1 = vec3(pos1 * weight, weight);
+    v_fade = vec2(u_fade_t, u_fade_opacity);
 }
 ",
     fragment: r"in highp vec3 v_pos0;
 in highp vec3 v_pos1;
+in vec2 v_fade;
 
 void main() {
 
     // read and cross-fade colors from the main and parent tiles
     vec4 color0 = texture(u_image0, v_pos0.xy / v_pos0.z);
     vec4 color1 = texture(u_image1, v_pos1.xy / v_pos1.z);
-    if (color0.a > 0.0) {
-        color0.rgb = color0.rgb / color0.a;
+    // Premultiplied colors blend, and the blend's color is then unpremultiplied.
+    vec4 color = mix(color0, color1, v_fade.x);
+    if (color.a > 0.0) {
+        color.rgb = color.rgb / color.a;
     }
-    if (color1.a > 0.0) {
-        color1.rgb = color1.rgb / color1.a;
-    }
-    vec4 color = mix(color0, color1, u_fade_t);
-    float alpha = color.a * u_opacity;
+    float alpha = color.a * u_opacity * v_fade.y;
     vec3 rgb = color.rgb;
 
     // spin

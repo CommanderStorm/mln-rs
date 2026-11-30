@@ -96,6 +96,7 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
             max_zoom: transform.state().limits().max_zoom,
             file_source: Some(file_source),
             mode: MapMode::Continuous,
+            time: None,
             prefetch_zoom_delta: 0,
             tile_lod_min_radius: 3.0,
             tile_lod_scale: 1.0,

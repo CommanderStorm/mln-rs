@@ -286,6 +286,7 @@ impl Scene {
             max_zoom: self.transform.state().limits().max_zoom,
             file_source: Some(file_source),
             mode: MapMode::Continuous,
+            time: None,
             // The map's default.
             prefetch_zoom_delta: 4,
             tile_lod_min_radius: 3.0,

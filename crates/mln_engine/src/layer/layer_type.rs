@@ -8,6 +8,7 @@
 use std::any::Any;
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::time::Duration;
 
 use mln_style::CrossfadeParameters;
 use mln_style::collections::VecSet;
@@ -167,6 +168,9 @@ pub trait ErasedLayerType: Sync {
     /// See [`Layer::PLACES`].
     fn places(&self) -> bool;
 
+    /// [`Layer::tile_fade`] of `layer`; zero for a layer of another type.
+    fn tile_fade(&self, layer: &Arc<dyn ErasedEvaluatedLayer>) -> Duration;
+
     /// The render layer that draws the layer `style`, or `None` if `style`
     /// is another type's.
     fn create_render_layer(&self, style: &Arc<dyn ErasedLayerStyle>) -> Option<Box<dyn RenderLayer>>;
@@ -216,6 +220,10 @@ impl<L: Layer> ErasedLayerType for LayerEntry<L> {
 
     fn places(&self) -> bool {
         L::PLACES
+    }
+
+    fn tile_fade(&self, layer: &Arc<dyn ErasedEvaluatedLayer>) -> Duration {
+        EvaluatedLayer::<L::Style>::recover(layer).map_or(Duration::ZERO, |layer| L::tile_fade(&layer))
     }
 
     fn create_render_layer(&self, style: &Arc<dyn ErasedLayerStyle>) -> Option<Box<dyn RenderLayer>> {

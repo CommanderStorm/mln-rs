@@ -11,6 +11,8 @@ struct FragmentStage {
     float4 position [[position, invariant]];
     float3 pos0;
     float3 pos1;
+    // How much of the parent's image shows, and the fading opacity.
+    float2 fade;
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -39,7 +41,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     // This is also the same value as the EXTENT we are using for our tile buffer pos coordinates,
     // so math for modifying either is consistent.
     const float2 pos0 = (((float2(vertx.texture_pos) / 8192.0) - 0.5) / props.buffer_scale ) + 0.5;
-    const float2 pos1 = (pos0 * props.scale_parent) + props.tl_parent;
+    const float2 pos1 = (pos0 * drawable.scale_parent) + drawable.tl_parent;
     // The texture coordinates weighted by the reciprocal of the
     // denominator, blended as the position is, interpolate projectively.
     const float weight = mix(1.0 / denominator, 1.0, props.image_warp.z);
@@ -48,6 +50,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .position    = position,
         .pos0        = float3(pos0 * weight, weight),
         .pos1        = float3(pos1 * weight, weight),
+        .fade        = float2(drawable.fade_t, drawable.fade_opacity),
     };
 }
 
@@ -55,14 +58,12 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // read and cross-fade colors from the main and parent tiles
     float4 color0 = image0.sample(image0_sampler, in.pos0.xy / in.pos0.z);
     float4 color1 = image1.sample(image1_sampler, in.pos1.xy / in.pos1.z);
-    if (color0.a > 0.0) {
-        color0.rgb = color0.rgb / color0.a;
+    // Premultiplied colors blend, and the blend's color is then unpremultiplied.
+    float4 color = mix(color0, color1, in.fade.x);
+    if (color.a > 0.0) {
+        color.rgb = color.rgb / color.a;
     }
-    if (color1.a > 0.0) {
-        color1.rgb = color1.rgb / color1.a;
-    }
-    float4 color = mix(color0, color1, props.fade_t);
-    color.a *= props.opacity;
+    color.a *= props.opacity * in.fade.y;
     float3 rgb = color.rgb;
 
     // spin

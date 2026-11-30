@@ -449,6 +449,11 @@ impl Layer for TestRaster {
         TestRaster
     }
 
+    /// The style's `raster-fade-duration`, as the raster layer type fades.
+    fn tile_fade(values: &EvaluatedLayer<Raster>) -> std::time::Duration {
+        std::time::Duration::from_secs_f64(f64::from(values.paint.raster_fade_duration.uniform().max(0.0)) / 1000.0)
+    }
+
     fn tile(
         &mut self,
         cx: &mut TileCx<'_, '_, Self>,

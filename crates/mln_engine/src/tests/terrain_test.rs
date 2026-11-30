@@ -376,6 +376,7 @@ impl TerrainLoad {
             max_zoom: 22.0,
             file_source: Some(file_source),
             mode: MapMode::Static,
+            time: None,
             prefetch_zoom_delta: 0,
             tile_lod_min_radius: 3.0,
             tile_lod_scale: 1.0,

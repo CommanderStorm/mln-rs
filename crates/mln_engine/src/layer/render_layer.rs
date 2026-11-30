@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use mln_gfx::gpu::Gpu;
 use mln_gfx::projection_variant::ProjectionVariant;
@@ -34,7 +35,7 @@ use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::RenderPass;
 use crate::render::shared_targets::SharedTargets;
 use crate::render::terrain::{SurfaceLight, TerrainElevation, TileGround};
-use crate::render::tile::{FoundTile, FrameTile, RenderTile, TILE_BOUNDS, TileContent, TileStamp, overlaps};
+use crate::render::tile::{FoundTile, FrameTile, RenderTile, TILE_BOUNDS, TileContent, TileFade, TileStamp, overlaps};
 use crate::render::update_parameters::UpdateParameters;
 use crate::source::render_source::{RenderSource, TileOrder};
 use crate::tile::feature::Feature;
@@ -92,7 +93,7 @@ impl<'a> FrameSourceTiles<'a> {
         for &index in order {
             let Some(tile) = self.tiles.get(index) else { continue };
             let (frame_tile, view) = FrameTile::find(tile, self.content(index), layer_id);
-            tiles.push(frame_tile);
+            tiles.push(frame_tile.with_fade(self.fade(tile, layer_id)));
             found.push(FoundTile { tile: index, view });
         }
         tiles
@@ -115,9 +116,23 @@ impl<'a> FrameSourceTiles<'a> {
             .filter_map(|&FoundTile { tile, view }| {
                 let render_tile = self.tiles.get(tile);
                 debug_assert!(render_tile.is_some(), "a tile found past the frame's render tiles");
-                Some(FrameTile::at(render_tile?, self.content(tile), layer_id, view))
+                let render_tile = render_tile?;
+                let fade = self.fade(render_tile, layer_id);
+                Some(FrameTile::at(render_tile, self.content(tile), layer_id, view).with_fade(fade))
             })
             .collect()
+    }
+
+    /// How `tile` fades for the layer `layer_id` of the type `L`, with what
+    /// its parent holds for the layer.
+    fn fade<L: Layer>(self, tile: &RenderTile, layer_id: &str) -> Option<TileFade<'a, L>> {
+        let fade = tile.fade?;
+        let parent = fade.parent.and_then(|index| {
+            let parent = self.tiles.get(index)?;
+            let (parent_tile, _) = FrameTile::<L>::find(parent, self.content(index), layer_id);
+            Some((*parent.overscaled_tile_id(), parent_tile.data()?))
+        });
+        Some(TileFade::new(parent, fade.elapsed, fade.fade_in))
     }
 
     /// The tiles of the found tiles at `found`, as [`at`](Self::at) gives
@@ -539,6 +554,14 @@ pub trait Layer: Sized + 'static {
     /// Whether the type's layers draw on the tiles that are fading out
     /// while a placement fades their marks out.
     const FADES_TILES: bool = false;
+
+    /// How long a tile that a layer of `values` draws takes to fade in once
+    /// it can draw, from the tile it replaces or from nothing, and a tile it
+    /// replaces takes to fade out (`FrameTile::fade`); zero for none, the
+    /// default. A source's tiles fade for the longest of its layers'.
+    fn tile_fade(_values: &EvaluatedLayer<Self::Style>) -> Duration {
+        Duration::ZERO
+    }
 
     /// Whether the type's layers place their marks, with a participant in
     /// placement ([`Placement`](crate::placement::Placement)) that registers

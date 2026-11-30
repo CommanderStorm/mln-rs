@@ -6,6 +6,18 @@ uniform_block! {
     /// The raster shader's per-drawable uniform block.
     pub struct RasterDrawableUBO {
         pub matrix: [f32; 4 * 4],
+        /// Where the tile is in the parent whose image it blends with: the
+        /// parent's texture coordinates of its top left corner, and its size
+        /// in them.
+        pub tl_parent: [f32; 2],
+        pub scale_parent: f32,
+        /// How much of the parent's image the tile shows, from 0 to 1.
+        pub fade_t: f32,
+        /// The opacity of a tile that fades in over what is under it.
+        pub fade_opacity: f32,
+        pub pad1: f32,
+        pub pad2: f32,
+        pub pad3: f32,
     }
 }
 
@@ -14,10 +26,7 @@ uniform_block! {
     /// vertices' unit square (0 to 8192 on both axes) draws on.
     pub struct RasterEvaluatedPropsUBO {
         pub spin_weights: [f32; 4],
-        pub tl_parent: [f32; 2],
-        pub scale_parent: f32,
         pub buffer_scale: f32,
-        pub fade_t: f32,
         pub opacity: f32,
         pub brightness_low: f32,
         pub brightness_high: f32,

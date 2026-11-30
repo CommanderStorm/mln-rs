@@ -5,9 +5,12 @@
 // texture has mips whatever the layer's resampling, which only a linear
 // sampler reads, so that a change of resampling keeps it. An image source's
 // has none: its render tests expect the sharpness of its full-size texels,
-// which mips blur.
+// which mips blur. While a tile fades with its parent's image, its value
+// also keeps a draw of the same geometry that binds that image as the
+// second.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
@@ -15,8 +18,8 @@ use mln_engine::draw::{
     Uniforms, VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::{
-    EvaluateCx, Evaluation, FrameTile, ImageId, ImageQuad, Layer, LayerValues, OnTerrain, PrepareCx,
-    RasterLayoutVertex, RasterTile, TileCx, TileData,
+    EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, ImageQuad, Layer, LayerValues, OnTerrain, PrepareCx,
+    RasterLayoutVertex, RasterTile, TileCx, TileData, TileFade,
 };
 use mln_engine::source::RasterTiles;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
@@ -26,6 +29,7 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
+use mln_style::hash::HashMap;
 use mln_style::layers::Raster;
 use mln_style::types::{RasterResamplingType, ResamplingType};
 
@@ -58,6 +62,9 @@ impl StaticGeometry {
 pub(crate) struct RenderRasterLayer {
     static_geometry: Option<StaticGeometry>,
     globe_meshes: GlobeTileMeshCache<RasterLayoutVertex>,
+    /// The textures of the images that the frame's tiles fade with, of
+    /// parents that the layer doesn't draw, by image.
+    parent_textures: HashMap<ImageId, Texture>,
 }
 
 /// What the layer keeps of a tile: the draw of its image, and the image's
@@ -67,6 +74,13 @@ pub(crate) struct ImageDraw {
     image: ImageId,
     texture: Texture,
     mipmapped: bool,
+    /// The draw's program and geometry, which the draw that fades with a
+    /// parent's image draws too.
+    shader: ShaderKey,
+    geometry: RasterGeometry,
+    /// While the tile fades with a parent's image, the draw that blends with
+    /// it, with the image's id.
+    faded: Option<(ImageId, Mesh)>,
 }
 
 impl RenderRasterLayer {
@@ -120,14 +134,46 @@ impl RenderRasterLayer {
 }
 
 impl RenderRasterLayer {
-    /// The block and the projection of a draw of `tile_id`.
-    fn uniforms(tile_id: &UnwrappedTileID, frame: &LayerFrame<'_>) -> (RasterDrawableUBO, ProjectionUBO) {
+    /// The block and the projection of a draw of `tile_id`, which fades as
+    /// `fade` says.
+    fn uniforms(tile_id: &UnwrappedTileID, fade: Fade, frame: &LayerFrame<'_>) -> (RasterDrawableUBO, ProjectionUBO) {
         let projection = tile_projection(
             tile_id,
             frame,
             TileTransform { pixel_aligned: !frame.camera_moving, ..TileTransform::NONE },
         );
-        (RasterDrawableUBO { matrix: projection.fallback_matrix.as_mat4().to_cols_array() }, projection.ubo())
+        let drawable = RasterDrawableUBO {
+            matrix: projection.fallback_matrix.as_mat4().to_cols_array(),
+            tl_parent: fade.tl_parent,
+            scale_parent: fade.scale_parent,
+            fade_t: fade.fade_t,
+            fade_opacity: fade.opacity,
+            ..Default::default()
+        };
+        (drawable, projection.ubo())
+    }
+
+    /// The texture of `image`, the image of the tile `parent` that a tile
+    /// fades with: the layer's own of the tile, if it keeps one of the
+    /// image, or one it keeps for the frame's fades.
+    fn parent_texture(
+        &mut self,
+        cx: &mut PrepareCx<'_, '_, Self>,
+        parent: OverscaledTileID,
+        image: RasterTile<'_>,
+    ) -> Texture {
+        if let Some(kept) = cx.tiles.get_mut(&parent).filter(|kept| kept.image == image.id()) {
+            return kept.texture.clone();
+        }
+        let mipmapped = matches!(image, RasterTile::Tile(_));
+        let sampler = Self::sampler_state(cx.values, mipmapped);
+        let texture = self
+            .parent_textures
+            .entry(image.id())
+            .or_insert_with(|| Self::texture(None, sampler, mipmapped, &mut cx.res, image))
+            .clone();
+        cx.res.set_sampler(&texture, sampler);
+        texture
     }
 
     /// Gives the frame's draws of the layer of `values`, in `group`, what
@@ -138,10 +184,7 @@ impl RenderRasterLayer {
         let evaluated = &values.evaluated.paint;
         let props = RasterEvaluatedPropsUBO {
             spin_weights: spin_weights(*evaluated.raster_hue_rotate.uniform()),
-            tl_parent: [0.0, 0.0],
-            scale_parent: 1.0,
             buffer_scale: 1.0,
-            fade_t: 1.0,
             opacity: *evaluated.raster_opacity.uniform(),
             brightness_low: *evaluated.raster_brightness_min.uniform(),
             brightness_high: *evaluated.raster_brightness_max.uniform(),
@@ -158,13 +201,44 @@ impl RenderRasterLayer {
     }
 }
 
-/// Pushes the frame's draw of the tile `tile_id`, from what the layer keeps
-/// of it, if anything, into `group`.
-fn raster_draw(kept: Option<&Mesh>, tile_id: OverscaledTileID, frame: &LayerFrame<'_>, group: &mut Group) {
-    if let Some(kept) = kept {
-        let draw = Draw { order: kept.seq(), ..Draw::DEFAULT };
-        let (drawable, projection) = RenderRasterLayer::uniforms(&tile_id.to_unwrapped(), frame);
-        group.push_at(kept, tile_id, &projection, draw, drawable);
+/// Pushes the frame's draw of the tile `tile_id` with `mesh`, a draw the
+/// layer keeps of it, which fades as `fade` says, into `group`.
+fn raster_draw(mesh: &Mesh, tile_id: OverscaledTileID, fade: Fade, frame: &LayerFrame<'_>, group: &mut Group) {
+    let draw = Draw { order: mesh.seq(), ..Draw::DEFAULT };
+    let (drawable, projection) = RenderRasterLayer::uniforms(&tile_id.to_unwrapped(), fade, frame);
+    group.push_at(mesh, tile_id, &projection, draw, drawable);
+}
+
+/// How a draw of a tile fades: how much of its parent's image it shows,
+/// where the tile is in the parent's texture, and its opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fade {
+    fade_t: f32,
+    tl_parent: [f32; 2],
+    scale_parent: f32,
+    opacity: f32,
+}
+
+impl Fade {
+    /// A draw that shows only its tile's image.
+    const NONE: Fade = Fade { fade_t: 0.0, tl_parent: [0.0, 0.0], scale_parent: 1.0, opacity: 1.0 };
+
+    /// The fade of `tile` that shows `shown` of it: blended with `parent`'s
+    /// image, or as its opacity without a parent.
+    fn new(tile: &OverscaledTileID, parent: Option<&OverscaledTileID>, shown: f32) -> Fade {
+        let Some(parent) = parent else {
+            return Fade { opacity: shown, ..Fade::NONE };
+        };
+        let (tile, parent) = (&tile.canonical, &parent.canonical);
+        let levels = u32::from(tile.z.saturating_sub(parent.z));
+        let scale = 0.5f32.powi(levels as i32);
+        let corner = |at: u32, parent_at: u32| at.saturating_sub(parent_at << levels) as f32 * scale;
+        Fade {
+            fade_t: 1.0 - shown,
+            tl_parent: [corner(tile.x, parent.x), corner(tile.y, parent.y)],
+            scale_parent: scale,
+            opacity: 1.0,
+        }
     }
 }
 
@@ -186,6 +260,7 @@ fn contrast_factor(contrast: f32) -> f32 {
 
 /// The geometry of a raster draw: `vertex_count` vertices of `vertices`,
 /// and `ranges` of `indexes`.
+#[derive(Clone)]
 struct RasterGeometry {
     vertices: VertexBuffer,
     vertex_count: usize,
@@ -194,21 +269,22 @@ struct RasterGeometry {
 }
 
 /// The mesh of a raster draw of `geometry` with `shader`, which binds
-/// `texture` as both of its images.
+/// `texture` as its first image and `parent`, the image it fades with, as
+/// its second.
 fn new_mesh(
     res: &mut Resources<'_>,
     shader: &ShaderKey,
-    color_mode: ColorMode,
-    geometry: RasterGeometry,
+    geometry: &RasterGeometry,
     texture: &Texture,
+    parent: &Texture,
 ) -> Mesh {
     let mut textures = Textures::default();
     textures[IMAGE0_SLOT] = Some(texture.clone());
-    textures[IMAGE1_SLOT] = Some(texture.clone());
-    let RasterGeometry { vertices, vertex_count, indexes, ranges } = geometry;
+    textures[IMAGE1_SLOT] = Some(parent.clone());
+    let RasterGeometry { vertices, vertex_count, indexes, ranges } = geometry.clone();
     res.mesh(MeshDesc {
         shader: shader.clone(),
-        color_mode,
+        color_mode: ColorMode::alpha_blended(),
         cull_face_mode: CullFaceMode::disabled(),
         mode: DrawMode::Triangles(),
         vertices: vec![VertexBinding::of::<RasterLayoutVertex>(&vertices)],
@@ -227,7 +303,16 @@ impl Layer for RenderRasterLayer {
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
     fn new(_values: &LayerValues<Raster>) -> Self {
-        RenderRasterLayer { static_geometry: None, globe_meshes: GlobeTileMeshCache::new() }
+        RenderRasterLayer {
+            static_geometry: None,
+            globe_meshes: GlobeTileMeshCache::new(),
+            parent_textures: HashMap::default(),
+        }
+    }
+
+    fn tile_fade(values: &EvaluatedLayer<Raster>) -> Duration {
+        let milliseconds = f64::from(values.paint.raster_fade_duration.uniform().max(0.0));
+        Duration::try_from_secs_f64(milliseconds / 1000.0).unwrap_or(Duration::MAX)
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
@@ -294,9 +379,16 @@ impl Layer for RenderRasterLayer {
             }
         };
         let texture = Self::texture(previous, sampler, mipmapped, res, data);
-        let color_mode = ColorMode::alpha_blended();
-        let mesh = new_mesh(res, &raster_shader, color_mode, draw_geometry, &texture);
-        Some(ImageDraw { mesh, image: data.id(), texture, mipmapped })
+        let mesh = new_mesh(res, &raster_shader, &draw_geometry, &texture, &texture);
+        Some(ImageDraw {
+            mesh,
+            image: data.id(),
+            texture,
+            mipmapped,
+            shader: raster_shader,
+            geometry: draw_geometry,
+            faded: None,
+        })
     }
 
     /// Pushes the frame's draws of the layer, one of each of its tiles,
@@ -310,15 +402,40 @@ impl Layer for RenderRasterLayer {
         if cx.base.projection_variant == ProjectionVariant::Mercator {
             self.globe_meshes.clear();
         }
+        let duration = Self::tile_fade(&cx.values.evaluated);
+        let mut parent_images = Vec::new();
         for tile in render_tiles {
-            let kept = cx.tiles.get_mut(&tile.id()).map(|kept| &*kept);
+            let fade = tile.fade();
+            let parent = fade.and_then(TileFade::parent).map(|(id, data)| {
+                parent_images.push(data.id());
+                (id, data.id(), self.parent_texture(cx, id, data))
+            });
+            let Some(kept) = cx.tiles.get_mut(&tile.id()) else {
+                continue;
+            };
             // Kept draws keep their textures, so a changed filter is applied
             // to the textures themselves.
-            if let Some(kept) = kept {
-                cx.res.set_sampler(&kept.texture, Self::sampler_state(cx.values, kept.mipmapped));
-            }
-            raster_draw(kept.map(|kept| &kept.mesh), tile.draw_id(), cx.frame, out.main());
+            cx.res.set_sampler(&kept.texture, Self::sampler_state(cx.values, kept.mipmapped));
+            let fade = fade.map_or(Fade::NONE, |fade| {
+                Fade::new(&tile.id(), parent.as_ref().map(|(id, ..)| id), fade.shown(duration))
+            });
+            let mesh = match parent {
+                Some((_, image, texture)) if fade.fade_t > 0.0 => {
+                    if kept.faded.as_ref().is_some_and(|(faded, _)| *faded != image) {
+                        kept.faded = None;
+                    }
+                    let res = &mut cx.res;
+                    let (shader, geometry, own) = (&kept.shader, &kept.geometry, &kept.texture);
+                    &kept.faded.get_or_insert_with(|| (image, new_mesh(res, shader, geometry, own, &texture))).1
+                }
+                _ => {
+                    kept.faded = None;
+                    &kept.mesh
+                }
+            };
+            raster_draw(mesh, tile.draw_id(), fade, cx.frame, out.main());
         }
+        self.parent_textures.retain(|image, _| parent_images.contains(image));
 
         let quad = render_tiles.iter().find_map(|tile| tile.data()).map_or(ImageQuad::TILE, RasterTile::quad);
         Self::share_frame_draws(cx.values, out.main(), &quad);
