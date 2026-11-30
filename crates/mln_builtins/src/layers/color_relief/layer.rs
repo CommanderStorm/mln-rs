@@ -36,7 +36,9 @@ use mln_style::types::ResamplingType;
 
 use crate::layers::color_relief::programs;
 use crate::layers::color_relief::ubo::{ColorReliefDrawableUBO, ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
-use crate::layers::quads::{GlobeTileMeshCache, QUAD_RANGE, StoredQuads, quad_triangle_indices, raster_vertices};
+use crate::layers::quads::{
+    GlobeTileMeshCache, MaskQuads, QUAD_RANGE, StoredQuads, quad_triangle_indices, raster_vertices,
+};
 
 /// The slots of the programs' textures that the draws bind.
 const COLOR_STOPS_SLOT: usize = programs::COLOR_RELIEF.texture_slot("color_stops");
@@ -338,7 +340,8 @@ impl Layer for RenderColorReliefLayer {
         let dem_texture = dem_texture(previous.map(|previous| previous.dem), res, dem);
 
         // The tile's geometry: the globe's mesh of its mask, the mask's
-        // quads, or the whole tile's quad.
+        // quads, the whole tile's quad, or nothing for a tile that better
+        // tiles cover.
         let (vertices, vertex_count, indices, ranges): (VertexBuffer, usize, IndexBuffer, Vec<DrawRange>) =
             if cx.base.projection_variant == ProjectionVariant::Globe {
                 let globe_mesh = globe_meshes.get(res, &tile_id.canonical, masking.mask(), RasterLayoutVertex::new);
@@ -348,10 +351,16 @@ impl Layer for RenderColorReliefLayer {
                     globe_mesh.indexes.clone(),
                     globe_mesh.ranges.clone(),
                 )
-            } else if let Some(quads) = StoredQuads::of_mask(res, masking.mask()) {
-                (quads.vertices.clone(), quads.vertices.count(), quads.indexes.clone(), quads.ranges)
             } else {
-                (static_data_shared_vertices.clone(), 4, static_data_indices.clone(), vec![QUAD_RANGE])
+                let static_quad =
+                    |ranges| (static_data_shared_vertices.clone(), 4, static_data_indices.clone(), ranges);
+                match StoredQuads::of_mask(res, masking.mask()) {
+                    MaskQuads::Quads(quads) => {
+                        (quads.vertices.clone(), quads.vertices.count(), quads.indexes.clone(), quads.ranges)
+                    }
+                    MaskQuads::Whole => static_quad(vec![QUAD_RANGE]),
+                    MaskQuads::Nothing => static_quad(Vec::new()),
+                }
             };
         let mut draw_textures = Textures::default();
         draw_textures[IMAGE_SLOT] = Some(dem_texture.texture.clone());

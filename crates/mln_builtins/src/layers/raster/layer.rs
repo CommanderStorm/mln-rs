@@ -33,7 +33,9 @@ use mln_style::hash::HashMap;
 use mln_style::layers::Raster;
 use mln_style::types::{RasterResamplingType, ResamplingType};
 
-use crate::layers::quads::{GlobeTileMeshCache, QUAD_RANGE, StoredQuads, quad_triangle_indices, raster_vertices};
+use crate::layers::quads::{
+    GlobeTileMeshCache, MaskQuads, QUAD_RANGE, StoredQuads, quad_triangle_indices, raster_vertices,
+};
 use crate::layers::raster::programs;
 use crate::layers::raster::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
 
@@ -347,7 +349,7 @@ impl Layer for RenderRasterLayer {
                     ranges: vec![mesh.range],
                 }
             }
-            // Only a masked tile has quads; any other tile is drawn with the
+            // A masked tile draws its mask's quads, and a whole one the
             // static quad over the tile's extent. On the globe, the draw is
             // the pole-capped grid of what the mask keeps.
             RasterTile::Tile(raster) => {
@@ -360,20 +362,25 @@ impl Layer for RenderRasterLayer {
                         indexes: globe_mesh.indexes.clone(),
                         ranges: globe_mesh.ranges.clone(),
                     }
-                } else if let Some(quads) = StoredQuads::of_mask(res, mask) {
-                    let vertex_count = quads.vertices.count();
-                    RasterGeometry {
-                        vertices: quads.vertices,
-                        vertex_count,
-                        indexes: quads.indexes,
-                        ranges: quads.ranges,
-                    }
                 } else {
-                    RasterGeometry {
+                    let static_quad = |vertex_count, ranges| RasterGeometry {
                         vertices: static_geometry.vertices.clone(),
-                        vertex_count: 4,
+                        vertex_count,
                         indexes: static_geometry.indexes.clone(),
-                        ranges: vec![QUAD_RANGE],
+                        ranges,
+                    };
+                    match StoredQuads::of_mask(res, mask) {
+                        MaskQuads::Quads(quads) => {
+                            let vertex_count = quads.vertices.count();
+                            RasterGeometry {
+                                vertices: quads.vertices,
+                                vertex_count,
+                                indexes: quads.indexes,
+                                ranges: quads.ranges,
+                            }
+                        }
+                        MaskQuads::Whole => static_quad(4, vec![QUAD_RANGE]),
+                        MaskQuads::Nothing => static_quad(0, Vec::new()),
                     }
                 }
             }

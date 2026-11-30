@@ -96,12 +96,27 @@ pub(crate) struct StoredQuads {
     pub(crate) ranges: Vec<DrawRange>,
 }
 
+/// What a raster or raster-dem tile draws of its extent, by its mask.
+pub(crate) enum MaskQuads {
+    /// The whole tile, which draws the tile's quad.
+    Whole,
+    /// Nothing: better tiles cover all of it.
+    Nothing,
+    /// The quads of the parts it keeps.
+    Quads(StoredQuads),
+}
+
 impl StoredQuads {
-    /// The quads of `mask`, made through `res`; `None` where it keeps
-    /// the whole tile, which draws its quad, or nothing.
-    pub(crate) fn of_mask(res: &mut Resources<'_>, mask: &TileMask) -> Option<StoredQuads> {
+    /// What a tile of `mask` draws, with its quads made through `res`.
+    pub(crate) fn of_mask(res: &mut Resources<'_>, mask: &TileMask) -> MaskQuads {
+        if mask.is_empty() {
+            return MaskQuads::Nothing;
+        }
         let (vertices, indices, segments) = mask_quads(mask);
-        (!vertices.is_empty()).then(|| StoredQuads {
+        if vertices.is_empty() {
+            return MaskQuads::Whole;
+        }
+        MaskQuads::Quads(StoredQuads {
             vertices: res.vertices(&vertices),
             indexes: res.indexes(&indices),
             ranges: segments.iter().map(SegmentBase::range).collect(),

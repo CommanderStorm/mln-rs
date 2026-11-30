@@ -42,7 +42,9 @@ use mln_style::types::{HillshadeIlluminationAnchorType, HillshadeMethodType, Res
 
 use crate::layers::hillshade::programs;
 use crate::layers::hillshade::ubo::{HillshadeDrawableUBO, HillshadePrepareDrawableUBO, HillshadePrepareTilePropsUBO};
-use crate::layers::quads::{GlobeTileMeshCache, QUAD_RANGE, StoredQuads, quad_triangle_indices, raster_vertices};
+use crate::layers::quads::{
+    GlobeTileMeshCache, MaskQuads, QUAD_RANGE, StoredQuads, quad_triangle_indices, raster_vertices,
+};
 
 /// The slots of the programs' textures that the draws bind.
 const IMAGE_SLOT: usize = programs::HILLSHADE.texture_slot("image");
@@ -340,7 +342,8 @@ impl Layer for RenderHillshadeLayer {
 
         let masking = &dem.masking;
         // The tile's geometry: the globe's mesh of its mask, the mask's
-        // quads, or the whole tile's quad.
+        // quads, the whole tile's quad, or nothing for a tile that better
+        // tiles cover.
         let (vertices, vertex_count, indexes, ranges): (VertexBuffer, usize, IndexBuffer, Vec<DrawRange>) =
             if cx.base.projection_variant == ProjectionVariant::Globe {
                 let globe_mesh = globe_meshes.get(res, &tile_id.canonical, masking.mask(), RasterLayoutVertex::new);
@@ -350,11 +353,15 @@ impl Layer for RenderHillshadeLayer {
                     globe_mesh.indexes.clone(),
                     globe_mesh.ranges.clone(),
                 )
-            } else if let Some(quads) = StoredQuads::of_mask(res, masking.mask()) {
-                (quads.vertices.clone(), quads.vertices.count(), quads.indexes.clone(), quads.ranges)
             } else {
                 let (vertices, indexes) = quad;
-                (vertices.clone(), 4, indexes.clone(), vec![QUAD_RANGE])
+                match StoredQuads::of_mask(res, masking.mask()) {
+                    MaskQuads::Quads(quads) => {
+                        (quads.vertices.clone(), quads.vertices.count(), quads.indexes.clone(), quads.ranges)
+                    }
+                    MaskQuads::Whole => (vertices.clone(), 4, indexes.clone(), vec![QUAD_RANGE]),
+                    MaskQuads::Nothing => (vertices.clone(), 4, indexes.clone(), Vec::new()),
+                }
             };
         let vertex_count = if ranges.is_empty() { 0 } else { vertex_count };
         let color_mode = ColorMode::alpha_blended();
