@@ -22,13 +22,7 @@ use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{Kind, Response};
 
 fn map(options: MapOptions, run_loop: &Queue<()>) -> Map {
-    Map::with_file_source(
-        StubFileSource::on_queue(run_loop, ResponseType::Asynchronous),
-        options,
-        crate::tests::registry(),
-        &crate::map::tests::pool(),
-    )
-    .expect("map")
+    super::test_map(StubFileSource::on_queue(run_loop, ResponseType::Asynchronous), options)
 }
 
 /// Reports `event` to the map as its renderer would.
@@ -130,8 +124,7 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
         Some(response)
     });
     let options = MapOptions { size: Size::new(512, 1024), ..Default::default() };
-    let mut map =
-        Map::with_file_source(file_source, options, crate::tests::registry(), &crate::map::tests::pool()).expect("map");
+    let mut map = super::test_map(file_source, options);
     assert!(lowest_jump(&mut map) >= 1.0);
 
     // A style load.
@@ -201,6 +194,8 @@ fn the_waker_runs_when_the_map_has_events() {
 fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions { map_mode: MapMode::Continuous, ..Default::default() }, &run_loop);
+    // The host's frame times, which a held clock ignores.
+    map.frame_clock().hold(None);
     map.load_style_json(STYLE);
     map.process_events();
     map.drain_events();
@@ -287,6 +282,8 @@ fn a_held_clock_brings_the_next_change_once_it_passes_it() {
 fn a_frame_report_adds_no_update_while_the_frame_clock_samples_an_animation() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions { map_mode: MapMode::Continuous, ..Default::default() }, &run_loop);
+    // The host's frame times, which a held clock ignores.
+    map.frame_clock().hold(None);
     map.load_style_json(STYLE);
     map.update_camera(&CameraUpdate {
         mode: CameraUpdateMode::Ease,
@@ -532,7 +529,7 @@ fn a_continuous_map_reports_a_run_of_failures_once_and_retries_once() {
     map.drain_events();
     let idle = |events: &[MapEvent]| events.iter().any(|event| matches!(event, MapEvent::Idle));
     let fail = |map: &mut Map, message| {
-        let before = Instant::now();
+        let before = map.frame_clock().get().unwrap();
         report(map, failed_frame(map, 0, Some(message)));
         map.process_events();
         let events = map.drain_events();

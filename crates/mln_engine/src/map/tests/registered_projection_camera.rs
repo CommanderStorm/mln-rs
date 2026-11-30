@@ -22,13 +22,15 @@ fn map(size: u32, extra: Vec<mln_style::crs::Crs>, run_loop: &Queue<()>) -> Map 
     for crs in extra {
         builder.add_projection(crs).unwrap();
     }
-    Map::with_file_source(
+    let map = Map::with_file_source(
         StubFileSource::on_queue(run_loop, ResponseType::Asynchronous),
         MapOptions { size: Size::new(size, size), ..Default::default() },
         builder.build(),
-        &crate::map::tests::pool(),
+        &super::pool(),
     )
-    .expect("map")
+    .expect("map");
+    super::hold_clock(&map);
+    map
 }
 
 /// A style without sources in the projection `projection`, centered on
@@ -336,13 +338,7 @@ fn max_bounds_inside_the_identity_keep_the_center_or_with_screen_the_view() {
     for (mode, corner) in [(ConstrainMode::HeightOnly, 10.0), (ConstrainMode::Screen, 10.0 - 100.0 * 180.0 / 8192.0)] {
         let run_loop = Queue::<()>::new();
         let options = MapOptions { size: Size::new(200, 200), constrain_mode: mode, ..Default::default() };
-        let mut map = Map::with_file_source(
-            StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous),
-            options,
-            crate::tests::registry(),
-            &crate::map::tests::pool(),
-        )
-        .unwrap();
+        let mut map = super::test_map(StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous), options);
         map.load_style_json(&style("identity", [0.0, 0.0], 4.0));
         let bounds = LatLngBounds::hull(ll(-10.0, -10.0), ll(10.0, 10.0));
         map.set_bounds(&BoundOptions { bounds: Some(bounds), ..BoundOptions::default() }).unwrap();

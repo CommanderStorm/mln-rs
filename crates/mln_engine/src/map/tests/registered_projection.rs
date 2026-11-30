@@ -16,13 +16,15 @@ use crate::tests::fixture_log::FixtureLog;
 use crate::tests::{crs, registry, registry_builder};
 
 fn map(registry: &Arc<Registry>, run_loop: &Queue<()>) -> Map {
-    Map::with_file_source(
+    let map = Map::with_file_source(
         StubFileSource::on_queue(run_loop, ResponseType::Asynchronous),
         MapOptions { size: Size::new(512, 512), ..Default::default() },
         Arc::clone(registry),
-        &crate::map::tests::pool(),
+        &super::pool(),
     )
-    .expect("map")
+    .expect("map");
+    super::hold_clock(&map);
+    map
 }
 
 /// A style without sources in the projection `projection`, centered on

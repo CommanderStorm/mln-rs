@@ -26,13 +26,7 @@ use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::tile_store::TileLodMode;
 
 fn map(options: MapOptions, run_loop: &Queue<()>) -> Map {
-    Map::with_file_source(
-        StubFileSource::on_queue(run_loop, ResponseType::Asynchronous),
-        options,
-        crate::tests::registry(),
-        &crate::map::tests::pool(),
-    )
-    .expect("map")
+    super::test_map(StubFileSource::on_queue(run_loop, ResponseType::Asynchronous), options)
 }
 
 fn ll(lat: f64, lon: f64) -> LatLng {
@@ -100,11 +94,8 @@ fn snapshot_reports_every_member() {
         ..Default::default()
     };
     map.jump_to(&camera);
-    // With a frame time, the ease starts and is sampled at the same instant,
-    // so the snapshot shows its start. Without one it starts at one
-    // `Instant::now()` and is sampled at a later one, which on a slow run
-    // moves the zoom off 6.
-    map.set_frame_time(Some(Instant::now()));
+    // On the held clock, the ease starts and is sampled at the same time, so
+    // the snapshot shows its start.
     map.update_camera(&CameraUpdate {
         mode: CameraUpdateMode::Ease,
         camera: CameraOptions { zoom: Some(7.0), ..Default::default() },

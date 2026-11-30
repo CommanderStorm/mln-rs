@@ -145,7 +145,7 @@ fn steep() -> Arc<dyn Elevation> {
 }
 
 /// A transform 512 by 512 over `ground`, which clamps its center, at rest at
-/// the start at zoom 12, pitched `pitch`, its frame clock an hour ahead.
+/// the start at zoom 12, pitched `pitch`, its clock held.
 fn transform_over(ground: &Arc<dyn Elevation>, pitch: f64) -> (Transform, Instant) {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
@@ -153,8 +153,8 @@ fn transform_over(ground: &Arc<dyn Elevation>, pitch: f64) -> (Transform, Instan
     limits.max_pitch = 85f64.to_radians();
     transform.set_limits(limits).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(ground)), clamped: true }));
-    let clock = Instant::now() + Duration::from_secs(3600);
-    transform.set_frame_time(Some(clock));
+    let clock = Instant::now();
+    transform.frame_clock().hold(Some(clock));
     transform.jump_to(&CameraOptions {
         center: Some(start()),
         zoom: Some(12.0),
@@ -178,7 +178,7 @@ fn transform_frames(
     let mut now = from;
     while now < until {
         now = (now + FRAME).min(until);
-        transform.set_frame_time(Some(now));
+        transform.frame_clock().hold(Some(now));
         each(transform, now);
         transform.update_transitions(Some(now));
         if transform.in_transition() {
@@ -235,14 +235,14 @@ fn an_anchor_dropped_on_the_last_frame_ends_on_the_ground() {
         &eased(),
     );
     let center = transform.view().center(WrapMode::Unwrapped);
-    transform.set_frame_time(Some(clock + FRAME));
+    transform.frame_clock().hold(Some(clock + FRAME));
     transform.update_transitions(Some(clock + FRAME));
     transform.follow_terrain();
     assert_ne!(center, transform.view().center(WrapMode::Unwrapped), "the first frame holds the anchor");
     transform.drain_events().for_each(drop);
 
     let end = clock + Duration::from_secs(1);
-    transform.set_frame_time(Some(end));
+    transform.frame_clock().hold(Some(end));
     transform.update_transitions(Some(end));
     assert!(!transform.in_transition());
     let view = transform.view().clone();
@@ -503,8 +503,8 @@ fn an_anchored_zoom_up_an_escarpment_comes_to_rest_without_a_jump() {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(&ground)), clamped: true }));
-    let clock = Instant::now() + Duration::from_secs(3600);
-    transform.set_frame_time(Some(clock));
+    let clock = Instant::now();
+    transform.frame_clock().hold(Some(clock));
     transform.jump_to(&CameraOptions {
         center: Some(start()),
         zoom: Some(12.0),
@@ -581,7 +581,7 @@ fn transform_under_screen_bounds(ground: &Arc<dyn Elevation>) -> Transform {
     );
     transform.set_limits(CameraLimits { bounds, ..*transform.state().limits() }).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(ground)), clamped: true }));
-    transform.set_frame_time(Some(Instant::now() + Duration::from_secs(3600)));
+    transform.frame_clock().hold(Some(Instant::now()));
     transform.jump_to(&CameraOptions {
         center: Some(start()),
         zoom: Some(13.0),
@@ -672,7 +672,7 @@ fn a_second_gesture_during_a_command_holds_the_altitude_while_its_fingers_are_do
         map.apply_camera_delta(&CameraDelta { momentum: Some(momentum), ..step(GesturePhase::End, None, None) })
             .unwrap();
         let started = clock + Duration::from_millis(96);
-        map.set_frame_time(Some(started));
+        super::set_time(&mut map, started);
         map.update_camera(&CameraUpdate {
             mode: CameraUpdateMode::Ease,
             camera: CameraOptions { center: Some(destination), ..Default::default() },
@@ -700,7 +700,7 @@ fn a_second_gesture_during_a_command_holds_the_altitude_while_its_fingers_are_do
 
         // The command's last millisecond.
         let before = Picture::of(map.transform_state().view(), &*ground);
-        map.set_frame_time(Some(started + Duration::from_secs(1)));
+        super::set_time(&mut map, started + Duration::from_secs(1));
         assert!(!map.snapshot().transition_in_progress);
         if lifted < Duration::from_secs(1) {
             before.assert_kept_by(map.transform_state().view(), &*ground, 0.05, 0.05, "the command's end");
@@ -709,7 +709,7 @@ fn a_second_gesture_during_a_command_holds_the_altitude_while_its_fingers_are_do
             assert_abs_diff_eq!(center.latitude(), destination.latitude(), epsilon = 1e-9);
         } else {
             assert_eq!(held, map.transform_state().view().center_altitude(), "the fingers are down");
-            map.set_frame_time(Some(started + lifted));
+            super::set_time(&mut map, started + lifted);
             map.apply_camera_delta(&step(GesturePhase::End, None, None)).unwrap();
             // As for a cancel, a few centimeters of the eye are what the move
             // along the view leaves for the altitude.
@@ -728,8 +728,8 @@ fn a_second_gesture_during_a_command_holds_the_altitude_while_its_fingers_are_do
 fn terrain_that_goes_before_any_ground_takes_a_clamped_center_to_sea_level() {
     let mut transform = Transform::new(ConstrainMode::HeightOnly);
     transform.resize(Size::new(512, 512)).unwrap();
-    let clock = Instant::now() + Duration::from_secs(3600);
-    transform.set_frame_time(Some(clock));
+    let clock = Instant::now();
+    transform.frame_clock().hold(Some(clock));
     let camera = CameraOptions {
         center: Some(start()),
         zoom: Some(12.0),

@@ -28,6 +28,7 @@ fn loaded_map(run_loop: &Queue<()>) -> Map {
     let file_source = StubFileSource::on_queue(run_loop, ResponseType::Asynchronous);
     let mut map = Map::with_file_source(file_source, MapOptions::default(), crate::tests::registry(), &Pool::local())
         .expect("map");
+    super::hold_clock(&map);
     map.load_style_json(r#"{"version":8,"sources":{},"layers":[]}"#);
     map
 }
@@ -112,6 +113,7 @@ fn a_source_json_needs_a_loaded_style() {
     let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
     let mut map = Map::with_file_source(file_source, MapOptions::default(), crate::tests::registry(), &Pool::local())
         .expect("map");
+    super::hold_clock(&map);
     let error = map.add_source_json("points", EMPTY_GEOJSON_SOURCE).unwrap_err();
     assert_eq!(ErrorKind::InvalidState, error.kind);
     assert_eq!("style is not loaded", error.message);
@@ -125,6 +127,7 @@ fn map_over(file_source: &Arc<StubFileSource>) -> Map {
     let file_source: Arc<dyn crate::storage::FileSource> = Arc::<StubFileSource>::clone(file_source);
     let mut map = Map::with_file_source(file_source, MapOptions::default(), crate::tests::registry(), &Pool::local())
         .expect("map");
+    super::hold_clock(&map);
     map.load_style_json(r#"{"version":8,"sources":{},"layers":[]}"#);
     map
 }

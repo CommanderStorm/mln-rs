@@ -40,12 +40,11 @@ fn slope() -> Arc<dyn Elevation> {
 }
 
 /// A 512 by 512 map over terrain, at rest at the start, zoom 12, pitched
-/// 40 degrees, with `ground` drawn if any, and its frame clock an hour
-/// ahead so that the test steps it.
+/// 40 degrees, with `ground` drawn if any, and its clock held so
+/// that the test steps it.
 pub(super) fn map_over(ground: Option<&Arc<dyn Elevation>>, run_loop: &Queue<()>) -> (Map, Instant) {
     let mut map = pitchable(STYLE, run_loop);
-    let clock = Instant::now() + Duration::from_secs(3600);
-    map.set_frame_time(Some(clock));
+    let clock = map.frame_clock().get().unwrap();
     map.jump_to(&CameraOptions { center: Some(start()), zoom: Some(12.0), pitch: Some(40.0), ..Default::default() });
     if let Some(ground) = ground {
         report(&mut map, ground_event(ground));
@@ -85,7 +84,7 @@ pub(super) fn frames(map: &mut Map, clock: Instant, until: Duration, mut each: i
     let mut elapsed = Duration::ZERO;
     while elapsed < until {
         elapsed = (elapsed + FRAME).min(until);
-        map.set_frame_time(Some(clock + elapsed));
+        super::set_time(map, clock + elapsed);
         each(map, elapsed);
     }
 }
@@ -244,8 +243,8 @@ fn an_anchored_ease_on_a_steep_slope_ends_at_rest() {
     limits.max_pitch = 85f64.to_radians();
     transform.set_limits(limits).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(&ground)), clamped: true }));
-    let clock = Instant::now() + Duration::from_secs(3600);
-    transform.set_frame_time(Some(clock));
+    let clock = Instant::now();
+    transform.frame_clock().hold(Some(clock));
     transform.jump_to(&CameraOptions {
         center: Some(start()),
         zoom: Some(12.0),
@@ -280,7 +279,7 @@ fn an_anchored_ease_on_a_steep_slope_ends_at_rest() {
         let mut moves = [0.0; 2];
         while now < end {
             now = (now + FRAME).min(end);
-            transform.set_frame_time(Some(now));
+            transform.frame_clock().hold(Some(now));
             if rises && now + DURATION / 2 >= end && !Arc::ptr_eq(&ground, &risen) {
                 ground = Arc::clone(&risen);
                 transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(&ground)), clamped: true }));
@@ -398,8 +397,7 @@ fn a_flight_on_the_globe_eases_onto_the_ground() {
     let style = STYLE.replace(r#""layers": []"#, r#""layers": [], "projection": {"type": "vertical-perspective"}"#);
     let run_loop = Queue::<()>::new();
     let mut map = pitchable(&style, &run_loop);
-    let clock = Instant::now() + Duration::from_secs(3600);
-    map.set_frame_time(Some(clock));
+    let clock = map.frame_clock().get().unwrap();
     map.jump_to(&CameraOptions { center: Some(start()), zoom: Some(14.0), pitch: Some(40.0), ..Default::default() });
     let ground = slope();
     report(&mut map, ground_event(&ground));

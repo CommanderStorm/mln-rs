@@ -500,14 +500,14 @@ fn a_glide_end_comes_to_rest_without_moving_the_picture() {
     assert!(map.snapshot().gesture_in_progress);
 
     // A tenth of a millisecond before the end, the glide has all but stopped.
-    map.set_frame_time(Some(clock + Duration::from_micros(999_900)));
+    super::set_time(&mut map, clock + Duration::from_micros(999_900));
     assert_eq!(0.0, map.transform_state().view().center_altitude(), "the glide holds the altitude");
     let view = map.transform_state().view();
     let eye = view.eye_position();
     let points = picture_points(view, &*ground);
     let pixels: Vec<_> = points.iter().map(|point| drawn(view, point)).collect();
     camera_events(&mut map);
-    map.set_frame_time(Some(clock + Duration::from_secs(1)));
+    super::set_time(&mut map, clock + Duration::from_secs(1));
     let snapshot = map.snapshot();
     assert!(!snapshot.transition_in_progress && !snapshot.gesture_in_progress);
     let altitude = map.transform_state().view().center_altitude();
@@ -575,7 +575,7 @@ fn a_command_that_takes_the_center_from_a_glide_ends_on_the_ground() {
         };
         map.apply_camera_delta(&CameraDelta { momentum: Some(momentum), ..step(GesturePhase::End, None, None) })
             .unwrap();
-        map.set_frame_time(Some(clock + Duration::from_millis(96)));
+        super::set_time(&mut map, clock + Duration::from_millis(96));
         let from = map.transform_state().view().center_altitude();
         map.update_camera(&CameraUpdate {
             mode: CameraUpdateMode::Ease,
@@ -599,7 +599,7 @@ fn a_command_that_takes_the_center_from_a_glide_ends_on_the_ground() {
         let ended = map.transform_state().camera_options(None);
         assert_eq!(Some(end), ended.center_altitude, "turns {turns}: the command ends on the ground");
         assert_eq!(turns, map.snapshot().gesture_in_progress, "turns {turns}");
-        map.set_frame_time(Some(clock + Duration::from_secs(5)));
+        super::set_time(&mut map, clock + Duration::from_secs(5));
         map.trigger_repaint();
         assert!(!map.snapshot().gesture_in_progress);
         let rest = map.transform_state().camera_options(None);

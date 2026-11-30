@@ -14,7 +14,7 @@ use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 fn map(run_loop: &Queue<()>) -> Map {
     let file_source = StubFileSource::on_queue(run_loop, ResponseType::Asynchronous);
     let options = MapOptions { size: Size::new(512, 512), ..Default::default() };
-    Map::with_file_source(file_source, options, crate::tests::registry(), &crate::map::tests::pool()).expect("map")
+    super::test_map(file_source, options)
 }
 
 fn ll(lat: f64, lon: f64) -> LatLng {
