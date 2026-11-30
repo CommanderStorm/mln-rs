@@ -18,15 +18,15 @@ use super::*;
 use crate::camera::transform::{CameraCommandId, Transform, TransformEvent};
 use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap};
 use crate::gestures::{Axis, InvalidGestureOptions, Modes, NextTick, Notch, TapDragAnchor};
-use crate::map::CameraChangeSource;
+use crate::map::{CameraChange, CameraParts};
 
 /// A transform as the recognizer's camera. It sets its releases' commands'
-/// ends, and keeps the source of each camera change that started.
+/// ends, and keeps each camera change that started.
 struct TestCamera {
     transform: Transform,
     /// Where the end of each release's command goes, until it ends.
     ends: HashMap<CameraCommandId, PendingEnd>,
-    sources: Vec<CameraChangeSource>,
+    changes: Vec<CameraChange>,
 }
 
 impl TestCamera {
@@ -39,7 +39,7 @@ impl TestCamera {
                         pending.set(end.end);
                     }
                 }
-                TransformEvent::CameraWillChange(change) => self.sources.push(change.source),
+                TransformEvent::CameraWillChange(change) => self.changes.push(change),
                 _ => {}
             }
         }
@@ -163,7 +163,7 @@ impl Rig {
         let mut camera = transform();
         camera.set_frame_time(Some(time));
         camera.drain_events().for_each(drop);
-        let camera = TestCamera { transform: camera, ends: HashMap::default(), sources: Vec::new() };
+        let camera = TestCamera { transform: camera, ends: HashMap::default(), changes: Vec::new() };
         Rig { input: GestureRecognizer::with_options(camera, options.clone()).unwrap(), now: 1000.0, time }
     }
 
@@ -504,7 +504,7 @@ fn a_fling_releases_the_deltas_under_way_at_its_speed() {
     rig.settle();
     assert_abs_diff_eq!(rig.project(ground).x - 480.0, glide(1000.0), epsilon = 0.01);
     // One gesture, then its glide.
-    let seen = std::mem::take(&mut rig.input.camera.sources);
+    let seen: Vec<_> = std::mem::take(&mut rig.input.camera.changes).into_iter().map(|change| change.source).collect();
     assert!(seen[..seen.len() - 1].iter().all(|&s| s == Gesture), "{seen:?}");
     assert_eq!(seen.last(), Some(&Momentum));
 
@@ -1202,7 +1202,9 @@ fn zoom_and_pitch_settle_only_when_their_snaps_are_set() {
 fn gestures_and_their_steps_report_themselves_as_gestures() {
     use crate::map::CameraChangeSource::{Gesture, Momentum};
     let mut rig = Rig::new();
-    let take = |rig: &mut Rig| std::mem::take(&mut rig.input.camera.sources);
+    let take = |rig: &mut Rig| {
+        std::mem::take(&mut rig.input.camera.changes).into_iter().map(|change| change.source).collect::<Vec<_>>()
+    };
 
     // A drag and its glide.
     rig.fling(100.0, 10.0);
@@ -1216,6 +1218,61 @@ fn gestures_and_their_steps_report_themselves_as_gestures() {
     rig.settle();
     assert!(!rig.input.camera.is_gesture_in_progress());
     assert!(take(&mut rig).iter().all(|&s| s == Gesture));
+}
+
+#[test]
+fn gestures_report_the_parts_of_the_camera_they_move() {
+    let mut rig = Rig::new();
+    let take = |rig: &mut Rig| {
+        std::mem::take(&mut rig.input.camera.changes)
+            .into_iter()
+            .fold(CameraParts::default(), |parts, change| parts | change.parts)
+    };
+
+    // A drag and its glide pan.
+    rig.fling(100.0, 10.0);
+    assert_eq!(take(&mut rig), CameraParts { pan: true, ..CameraParts::default() });
+
+    // A double tap zooms about where it is, which doesn't pan.
+    rig.now += 1000.0;
+    for _ in 0..2 {
+        rig.now += 100.0;
+        rig.down(1, PointerKind::Mouse, 201.0, 200.0);
+        rig.up(1, 201.0, 200.0);
+    }
+    rig.settle();
+    assert_eq!(take(&mut rig), CameraParts { zoom: true, ..CameraParts::default() });
+
+    // A platform pinch zooms and turns about its center, and glides on.
+    for _ in 0..10 {
+        rig.now += 16.0;
+        rig.pinch(2f64.powf(0.05), -2.0);
+    }
+    rig.delta_end(None);
+    rig.settle();
+    assert_eq!(take(&mut rig), CameraParts { zoom: true, bearing: true, ..CameraParts::default() });
+
+    // Two fingers that move apart and turn pan too, as their midpoint moves.
+    rig.now += 1000.0;
+    rig.down(1, PointerKind::Touch, 300.0, 300.0);
+    rig.down(2, PointerKind::Touch, 500.0, 300.0);
+    for i in 1..=10 {
+        let t = f64::from(i) / 10.0;
+        rig.now += 16.0;
+        rig.to(1, 300.0 - 50.0 * t, 300.0 - 50.0 * t);
+        rig.to(2, 500.0 + 50.0 * t, 300.0 + 50.0 * t);
+        rig.frame();
+    }
+    rig.now += 500.0;
+    rig.up(1, 250.0, 250.0);
+    rig.up(2, 550.0, 350.0);
+    rig.settle();
+    assert_eq!(take(&mut rig), CameraParts { pan: true, zoom: true, bearing: true, pitch: false });
+
+    // A key tilts.
+    rig.send(key(p(0.0, 0.0), 0.0, 5.0));
+    rig.settle();
+    assert_eq!(take(&mut rig), CameraParts { pitch: true, ..CameraParts::default() });
 }
 
 #[test]
@@ -1653,7 +1710,7 @@ fn options_out_of_range_are_rejected() {
     let mut options = GestureOptions::default();
     options.bearing.notches = vec![Notch { spacing: 0.0, offset: 0.0, kind: 0 }];
     assert_eq!(rig.input.set_options(options.clone()), Err(InvalidGestureOptions::Notch("bearing")));
-    let camera = TestCamera { transform: transform(), ends: HashMap::default(), sources: Vec::new() };
+    let camera = TestCamera { transform: transform(), ends: HashMap::default(), changes: Vec::new() };
     assert!(GestureRecognizer::with_options(camera, options).is_err());
     let mut options = GestureOptions::default();
     let mut decay = MomentumDecay::ANDROID_FLING;

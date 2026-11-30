@@ -10,7 +10,7 @@ pub(crate) mod options;
 pub(crate) mod snapshot;
 pub(crate) mod style_loader;
 
-pub use events::{CameraChange, CameraChangeMode, CameraChangeSource, MapEvent, RenderFrameStatus};
+pub use events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts, MapEvent, RenderFrameStatus};
 pub use map::{Map, style_camera};
 pub use options::{MapMode, MapOptions, TerrainOptions, TerrainSkirtLength};
 pub use snapshot::{CameraBounds, FreeCamera, MapSnapshot, TileSettings};

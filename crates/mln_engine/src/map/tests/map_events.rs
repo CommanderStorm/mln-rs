@@ -58,7 +58,11 @@ fn camera_commands_report_their_changes_in_order() {
     map.drain_events();
 
     map.jump_to(&CameraOptions { zoom: Some(2.0), ..Default::default() });
-    let change = CameraChange { mode: CameraChangeMode::Immediate, source: CameraChangeSource::Command };
+    let change = CameraChange {
+        mode: CameraChangeMode::Immediate,
+        source: CameraChangeSource::Command,
+        ..CameraChange::default()
+    };
     let events = map.drain_events();
     assert!(
         matches!(events.as_slice(), [MapEvent::CameraWillChange(will), MapEvent::CameraDidChange(did)] if *will == change && *did == change),

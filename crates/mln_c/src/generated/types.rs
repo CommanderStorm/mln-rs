@@ -343,6 +343,23 @@ pub const MLN_CAMERA_CHANGE_SOURCE_GESTURE: mln_camera_change_source = 1;
 pub const MLN_CAMERA_CHANGE_SOURCE_MOMENTUM: mln_camera_change_source = 2;
 /// What moved the camera.
 pub type mln_camera_change_source = u32;
+/// The center moves with the map's content, as a drag moves it.
+pub const MLN_CAMERA_CHANGE_PART_PAN: mln_camera_change_part_flag = 1;
+/// The center moves with the map's content, as a drag moves it.
+pub const MLN_CAMERA_CHANGE_PART_ZOOM: mln_camera_change_part_flag = 2;
+/// The center moves with the map's content, as a drag moves it.
+pub const MLN_CAMERA_CHANGE_PART_BEARING: mln_camera_change_part_flag = 4;
+/// The center moves with the map's content, as a drag moves it.
+pub const MLN_CAMERA_CHANGE_PART_PITCH: mln_camera_change_part_flag = 8;
+/** A part of the camera that a gesture moves, as mln_gesture_options names it.
+
+ A part that a limit holds, such as the zoom at its maximum, still reports
+ that the gesture moves it. A zoom, a rotation, or a tilt about a screen
+ point also moves the center to keep the point in place, but reports only its
+ own part.*/
+pub type mln_camera_change_part_flag = u32;
+/// A set of mln_camera_change_part_flag bits.
+pub type mln_camera_change_part_flags = u32;
 pub const MLN_MAP_LOAD_ERROR_UNKNOWN: mln_map_load_error = 0;
 /// The style document isn't a valid style.
 pub const MLN_MAP_LOAD_ERROR_STYLE_PARSE: mln_map_load_error = 1;
@@ -460,6 +477,9 @@ pub struct mln_runtime_event_render_frame {
 pub struct mln_runtime_event_camera_change {
     pub mode: mln_camera_change_mode,
     pub source: mln_camera_change_source,
+    /** The parts of the camera that a gesture or its momentum moves. Empty for
+ MLN_CAMERA_CHANGE_SOURCE_COMMAND.*/
+    pub parts: mln_camera_change_part_flags,
 }
 /// The details of MLN_RUNTIME_EVENT_MAP_LOADING_FAILED.
 #[repr(C)]

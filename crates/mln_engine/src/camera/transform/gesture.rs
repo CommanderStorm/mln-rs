@@ -5,7 +5,7 @@ use crate::camera::{
     AnimationOptions, CameraDelta, CameraError, CameraMomentum, CameraOptions, CameraUpdate, CameraUpdateMode,
     GesturePhase, TransitionOutcome,
 };
-use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource};
+use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
 
 /// The gesture that camera deltas and updates with a phase make.
 #[derive(Clone, Copy, Debug, Default)]
@@ -25,9 +25,10 @@ pub(super) struct GestureState {
 
 impl GestureState {
     /// Records the fields a gesture's change moves.
-    fn change(&mut self, zoom: bool, bearing: bool, pitch: bool) {
-        self.changed |=
-            (if zoom { ZOOM } else { 0 }) | (if bearing { BEARING } else { 0 }) | (if pitch { PITCH } else { 0 });
+    fn change(&mut self, parts: CameraParts) {
+        self.changed |= (if parts.zoom { ZOOM } else { 0 })
+            | (if parts.bearing { BEARING } else { 0 })
+            | (if parts.pitch { PITCH } else { 0 });
     }
 
     /// Drops the snaps of the parts the gesture didn't change: only what it
@@ -58,6 +59,18 @@ impl Transform {
 
     fn apply_camera_delta_now(&mut self, delta: &CameraDelta) {
         let source = gesture_source(delta.phase);
+        // A command reports no parts.
+        let gesture = delta.phase != GesturePhase::None;
+        let pan = CameraParts {
+            pan: gesture && delta.offset.is_some_and(|o| o.x != 0.0 || o.y != 0.0),
+            ..CameraParts::default()
+        };
+        let ease = CameraParts {
+            zoom: gesture && delta.scale.is_some_and(|scale| scale != 1.0),
+            bearing: gesture && delta.bearing.is_some_and(|bearing| bearing != 0.0),
+            pitch: gesture && delta.pitch.is_some_and(|pitch| pitch != 0.0),
+            ..CameraParts::default()
+        };
         let pans = delta.offset.is_some();
         let eases = delta.scale.is_some() || delta.bearing.is_some() || delta.pitch.is_some();
         // With momentum, the command's end is the momentum's, and the delta's
@@ -70,19 +83,15 @@ impl Transform {
         self.silent = delta.momentum.is_some();
         self.join_ends(u32::from(pans) + u32::from(eases));
         self.gesture_phase_before(delta.phase);
-        if delta.phase != GesturePhase::None {
-            self.gesture.change(
-                delta.scale.is_some_and(|scale| scale != 1.0),
-                delta.bearing.is_some_and(|bearing| bearing != 0.0),
-                delta.pitch.is_some_and(|pitch| pitch != 0.0),
-            );
-        }
+        self.gesture.change(ease);
         self.with_source(source, |transform| {
             if let Some(offset) = delta.offset {
                 // Validation keeps the offset finite, so it has a LatLng. The
                 // anchor is the point the drag holds, which the globe keeps
                 // under it.
-                let _ = transform.move_by_with_anchor(&offset, delta.anchor, &parts);
+                transform.with_parts(pan, |transform| {
+                    let _ = transform.move_by_with_anchor(&offset, delta.anchor, &parts);
+                });
             }
             if eases {
                 let current = transform.camera_options(None);
@@ -93,7 +102,7 @@ impl Transform {
                     anchor: delta.anchor,
                     ..CameraOptions::default()
                 };
-                transform.ease_to(&target, &parts);
+                transform.with_parts(ease, |transform| transform.ease_to(&target, &parts));
             }
         });
         self.silent = false;
@@ -123,22 +132,27 @@ impl Transform {
 
     fn update_camera_now(&mut self, update: &CameraUpdate) {
         self.gesture_phase_before(update.phase);
+        let mut parts = CameraParts::default();
         if update.phase != GesturePhase::None {
             // A gesture's update can repeat a field it doesn't change.
             let current = self.camera_options(None);
             let changes = |value: Option<f64>, now: Option<f64>| value.is_some() && value != now;
-            self.gesture.change(
-                changes(update.camera.zoom, current.zoom),
-                changes(update.camera.bearing, current.bearing),
-                changes(update.camera.pitch, current.pitch),
-            );
+            parts = CameraParts {
+                pan: update.camera.center.is_some() && update.camera.center != current.center,
+                zoom: changes(update.camera.zoom, current.zoom),
+                bearing: changes(update.camera.bearing, current.bearing),
+                pitch: changes(update.camera.pitch, current.pitch),
+            };
+            self.gesture.change(parts);
         }
-        self.with_source(gesture_source(update.phase), |transform| match update.mode {
-            CameraUpdateMode::Jump => {
-                transform.ease(&update.camera, &AnimationOptions { duration: None, ..update.animation });
-            }
-            CameraUpdateMode::Ease => transform.ease(&update.camera, &update.animation),
-            CameraUpdateMode::Fly => transform.fly(&update.camera, &update.animation, false),
+        self.with_source(gesture_source(update.phase), |transform| {
+            transform.with_parts(parts, |transform| match update.mode {
+                CameraUpdateMode::Jump => {
+                    transform.ease(&update.camera, &AnimationOptions { duration: None, ..update.animation });
+                }
+                CameraUpdateMode::Ease => transform.ease(&update.camera, &update.animation),
+                CameraUpdateMode::Fly => transform.fly(&update.camera, &update.animation, false),
+            });
         });
         self.gesture_phase_after(update.phase, false);
     }
@@ -175,13 +189,26 @@ impl Transform {
             if !momentum {
                 self.gesture_in_progress = false;
                 if self.come_to_rest() {
-                    let change =
-                        CameraChange { mode: CameraChangeMode::Immediate, source: CameraChangeSource::Gesture };
+                    // Coming to rest moves no part.
+                    let change = CameraChange {
+                        mode: CameraChangeMode::Immediate,
+                        source: CameraChangeSource::Gesture,
+                        parts: CameraParts::default(),
+                    };
                     self.emit(TransformEvent::CameraWillChange(change));
                     self.emit(TransformEvent::CameraDidChange(change));
                 }
             }
         }
+    }
+
+    /// Runs `start` with the commands it starts reporting `parts` as what
+    /// they move.
+    fn with_parts<R>(&mut self, parts: CameraParts, start: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = std::mem::replace(&mut self.parts, parts);
+        let result = start(self);
+        self.parts = previous;
+        result
     }
 
     /// The end of a gesture's momentum ends the gesture, unless another

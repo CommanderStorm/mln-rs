@@ -1,7 +1,7 @@
 // A gesture recognizer's calls and the structs they pass: taps come back as
-// events of the input that made them, a box-zoom drag reports its box, deltas
-// end with the platform's fling or a cancel, and options out of range are
-// rejected.
+// events of the input that made them, a box-zoom drag reports its box, a
+// drag's camera events report the parts it moves, deltas end with the
+// platform's fling or a cancel, and options out of range are rejected.
 
 #include <math.h>
 
@@ -86,6 +86,40 @@ static void taps_and_box_zooms_come_back_in_results(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static bool is_gesture_change(const mln_runtime_event* event, void* context) {
+  mln_runtime_event* out = context;
+  if (
+    event->type != MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE ||
+    event->payload.camera_change.source != MLN_CAMERA_CHANGE_SOURCE_GESTURE
+  ) {
+    return false;
+  }
+  *out = *event;
+  return true;
+}
+
+static void a_drag_reports_that_it_pans(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_gesture_recognizer recognizer = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_gesture_recognizer_create(map, NULL, &recognizer, NULL));
+  mln_test_drain_all(runtime);
+
+  handle(recognizer, pointer_down(1, 20, 20), 0);
+  handle(recognizer, pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 60, 20), 16);
+  mln_runtime_event change = {0};
+  TEST_ASSERT_TRUE(mln_test_await_event_matching(
+    runtime, is_gesture_change, &change, mln_test_deadline_default()
+  ));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_CAMERA_CHANGE_PART_PAN, change.payload.camera_change.parts
+  );
+
+  mln_gesture_recognizer_release(recognizer);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 static void deltas_end_with_a_fling_or_a_cancel(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
@@ -164,6 +198,7 @@ static void options_out_of_range_are_rejected(void) {
 
 MLN_TEST_GROUP {
   RUN_TEST(taps_and_box_zooms_come_back_in_results);
+  RUN_TEST(a_drag_reports_that_it_pans);
   RUN_TEST(deltas_end_with_a_fling_or_a_cancel);
   RUN_TEST(options_out_of_range_are_rejected);
 }

@@ -35,7 +35,43 @@ pub enum CameraChangeSource {
     Momentum,
 }
 
-/// A camera change: whether it jumps or animates, and what made it.
+/// The parts of the camera that a gesture, or its momentum, moves, as
+/// [`GestureOptions`](crate::gestures::GestureOptions) names them. A part
+/// that a limit holds, such as the zoom at its maximum, still reports that
+/// the gesture moves it. A zoom, a rotation or a tilt about an anchor also
+/// moves the center to keep the anchor in place, but reports only its own
+/// part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CameraParts {
+    /// The center moves with the map's content, as a drag does.
+    pub pan: bool,
+    pub zoom: bool,
+    pub bearing: bool,
+    pub pitch: bool,
+}
+
+impl CameraParts {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == CameraParts::default()
+    }
+}
+
+impl std::ops::BitOr for CameraParts {
+    type Output = CameraParts;
+
+    fn bitor(self, other: CameraParts) -> CameraParts {
+        CameraParts {
+            pan: self.pan || other.pan,
+            zoom: self.zoom || other.zoom,
+            bearing: self.bearing || other.bearing,
+            pitch: self.pitch || other.pitch,
+        }
+    }
+}
+
+/// A camera change: whether it jumps or animates, what made it, and for a
+/// gesture or a momentum, what it moves.
 ///
 /// [`MapEvent::CameraWillChange`] reports the command that starts. Each
 /// [`MapEvent::CameraDidChange`] ends one command and reports that command's
@@ -45,6 +81,8 @@ pub enum CameraChangeSource {
 pub struct CameraChange {
     pub mode: CameraChangeMode,
     pub source: CameraChangeSource,
+    /// Empty for [`CameraChangeSource::Command`].
+    pub parts: CameraParts,
 }
 
 #[derive(Clone, Debug, PartialEq)]

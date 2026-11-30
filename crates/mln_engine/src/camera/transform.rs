@@ -43,7 +43,7 @@ use gesture::GestureState;
 pub(crate) use terrain::{TerrainGround, lowest_ground};
 use transition::{FrameFn, JointEnd, Transition};
 
-use crate::map::events::{CameraChange, CameraChangeSource};
+use crate::map::events::{CameraChange, CameraChangeSource, CameraParts};
 
 /// A frame time older than this is stale, and counts as unset (see
 /// `Transform::set_frame_time`): longer than a frame at 10 fps, so any host
@@ -225,6 +225,9 @@ pub struct Transform {
     /// What the commands being started come from: a command unless a gesture
     /// or a momentum starts them (see [`Self::with_source`]).
     source: CameraChangeSource,
+    /// The parts of the camera that the gesture's commands being started
+    /// move (see [`Self::with_parts`]).
+    parts: CameraParts,
     gesture: GestureState,
     /// From a gesture's first change until it ends, its momentum included.
     /// Over terrain, a gesture holds the altitude, and comes to rest on the
@@ -278,6 +281,7 @@ impl Transform {
             next_command: 0,
             joint_ends: Vec::new(),
             source: CameraChangeSource::Command,
+            parts: CameraParts::default(),
             gesture: GestureState::default(),
             gesture_in_progress: false,
             moving: 0,

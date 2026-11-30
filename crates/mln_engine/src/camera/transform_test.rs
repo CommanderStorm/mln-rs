@@ -30,7 +30,7 @@ use crate::camera::{
     TransitionOutcome,
 };
 use crate::geo::projection::Projection;
-use crate::map::events::CameraChangeMode;
+use crate::map::events::{CameraChangeMode, CameraParts};
 use crate::tile::UnwrappedTileID;
 
 fn new_transform() -> Transform {
@@ -5225,8 +5225,14 @@ fn closing_the_transform_closes_its_commands() {
 }
 
 fn change(mode: CameraChangeMode, source: CameraChangeSource) -> CameraChange {
-    CameraChange { mode, source }
+    CameraChange { mode, source, parts: CameraParts::default() }
 }
+
+fn moving(mode: CameraChangeMode, source: CameraChangeSource, parts: CameraParts) -> CameraChange {
+    CameraChange { mode, source, parts }
+}
+
+const PAN: CameraParts = CameraParts { pan: true, zoom: false, bearing: false, pitch: false };
 
 #[test]
 fn camera_changes_report_whether_a_command_or_a_momentum_made_them() {
@@ -5253,11 +5259,76 @@ fn camera_changes_report_whether_a_command_or_a_momentum_made_them() {
         &panning(sc(10_000.0, 0.0), MomentumDecay::PAN),
         &AnimationOptions::default(),
     );
-    assert_eq!(take_changes(&mut transform), [('w', change(Animated, Command)), ('w', change(Animated, Momentum))]);
+    assert_eq!(
+        take_changes(&mut transform),
+        [('w', change(Animated, Command)), ('w', moving(Animated, Momentum, PAN))]
+    );
     transform.update_transitions(Some(ease_start + Duration::from_secs(1)));
     assert_eq!(take_changes(&mut transform), [('d', change(Animated, Command))]);
     transform.update_transitions(None);
-    assert_eq!(take_changes(&mut transform), [('d', change(Animated, Momentum))]);
+    assert_eq!(take_changes(&mut transform), [('d', moving(Animated, Momentum, PAN))]);
+}
+
+#[test]
+fn a_gesture_reports_the_parts_it_moves_and_not_the_center_an_anchor_holds() {
+    use CameraChangeMode::{Animated, Immediate};
+    use CameraChangeSource::{Gesture, Momentum};
+    let mut transform = new_transform();
+    transform.resize(Size::new(1000, 1000)).unwrap();
+    transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(8.0), ..Default::default() });
+    take_changes(&mut transform);
+
+    // A pinch that moves, zooms and turns about a point: its pan and its
+    // anchored ease, which repeats a pitch it doesn't change.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            offset: Some(sc(10.0, 0.0)),
+            scale: Some(2.0),
+            bearing: Some(5.0),
+            pitch: Some(0.0),
+            anchor: Some(sc(300.0, 300.0)),
+            ..delta(GesturePhase::Begin)
+        })
+        .unwrap();
+    let zoom_bearing = CameraParts { zoom: true, bearing: true, ..CameraParts::default() };
+    assert_eq!(
+        take_changes(&mut transform),
+        [
+            ('w', moving(Immediate, Gesture, PAN)),
+            ('d', moving(Immediate, Gesture, PAN)),
+            ('w', moving(Immediate, Gesture, zoom_bearing)),
+            ('d', moving(Immediate, Gesture, zoom_bearing)),
+        ]
+    );
+
+    // A zoom about a point alone doesn't pan.
+    transform
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(0.5),
+            anchor: Some(sc(300.0, 300.0)),
+            ..delta(GesturePhase::Update)
+        })
+        .unwrap();
+    let zoom = CameraParts { zoom: true, ..CameraParts::default() };
+    assert_eq!(
+        take_changes(&mut transform),
+        [('w', moving(Immediate, Gesture, zoom)), ('d', moving(Immediate, Gesture, zoom))]
+    );
+
+    // The glide pans and zooms, and the bearing, which the gesture turned,
+    // snaps to north.
+    let mut momentum = panning(sc(2000.0, 0.0), MomentumDecay::PAN);
+    momentum.zoom.glide = Some(glide(1.0, MomentumDecay::ZOOM));
+    momentum.bearing.snap = Some(MomentumSnap::BEARING);
+    transform.apply_camera_delta(&CameraDelta { momentum: Some(momentum), ..delta(GesturePhase::End) }).unwrap();
+    let glide = CameraParts { pan: true, zoom: true, bearing: true, pitch: false };
+    assert_eq!(take_changes(&mut transform), [('w', moving(Animated, Momentum, glide))]);
+    transform.update_transitions(None);
+    assert_eq!(take_changes(&mut transform), [('d', moving(Animated, Momentum, glide))]);
+
+    // A command reports no parts.
+    transform.jump_to(&CameraOptions { zoom: Some(9.0), ..Default::default() });
+    assert!(take_changes(&mut transform).iter().all(|(_, change)| change.parts.is_empty()));
 }
 
 fn delta(phase: GesturePhase) -> CameraDelta {
@@ -5280,10 +5351,10 @@ fn a_gesture_reports_gesture_then_momentum_and_lasts_until_its_glide_ends() {
     assert_eq!(
         take_changes(&mut transform),
         [
-            ('w', change(Immediate, Gesture)),
-            ('d', change(Immediate, Gesture)),
-            ('w', change(Immediate, Gesture)),
-            ('d', change(Immediate, Gesture)),
+            ('w', moving(Immediate, Gesture, PAN)),
+            ('d', moving(Immediate, Gesture, PAN)),
+            ('w', moving(Immediate, Gesture, PAN)),
+            ('d', moving(Immediate, Gesture, PAN)),
         ]
     );
 
@@ -5295,11 +5366,11 @@ fn a_gesture_reports_gesture_then_momentum_and_lasts_until_its_glide_ends() {
             ..delta(GesturePhase::End)
         })
         .unwrap();
-    assert_eq!(take_changes(&mut transform), [('w', change(Animated, Momentum))]);
+    assert_eq!(take_changes(&mut transform), [('w', moving(Animated, Momentum, PAN))]);
     // The gesture's input ended, but it lasts until its momentum does.
     assert!(transform.is_gesture_in_progress());
     transform.update_transitions(None);
-    assert_eq!(take_changes(&mut transform), [('d', change(Animated, Momentum))]);
+    assert_eq!(take_changes(&mut transform), [('d', moving(Animated, Momentum, PAN))]);
     assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Completed));
     assert!(!transform.is_gesture_in_progress());
 }
@@ -5985,7 +6056,8 @@ fn an_update_with_a_phase_reports_a_gesture_and_begin_cancels_animations() {
     });
     assert_eq!(outcome(&transform, &ended), None);
     assert!(!transform.is_gesture_in_progress());
-    assert_eq!(take_changes(&mut transform).last().map(|(_, c)| c.source), Some(Gesture));
+    let bearing = CameraParts { bearing: true, ..CameraParts::default() };
+    assert_eq!(take_changes(&mut transform).last().map(|(_, c)| (c.source, c.parts)), Some((Gesture, bearing)));
 
     // Begin cancels it.
     transform.update_camera(&CameraUpdate {

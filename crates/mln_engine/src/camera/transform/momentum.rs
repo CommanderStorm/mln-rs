@@ -18,7 +18,7 @@ use crate::camera::{
 };
 use crate::geo::ScreenCoordinate;
 use crate::log_target;
-use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource};
+use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
 
 /// How far one part of a momentum moves, over how long, and along which
 /// curve.
@@ -289,7 +289,11 @@ impl Transform {
         animation: &AnimationOptions,
         gesture: Option<u64>,
     ) {
-        let momentum_change = |mode: CameraChangeMode| CameraChange { mode, source: CameraChangeSource::Momentum };
+        let momentum_change = |mode: CameraChangeMode, parts: CameraParts| CameraChange {
+            mode,
+            source: CameraChangeSource::Momentum,
+            parts,
+        };
         let mut momentum = MomentumState {
             options: *options,
             pan_total: ScreenCoordinate::new(0.0, 0.0),
@@ -301,10 +305,14 @@ impl Transform {
         };
         let mut moving = 0;
         let mut settling = 0;
+        // The camera's parts that glide, and those that snap.
+        let mut moving_parts = CameraParts::default();
+        let mut settling_parts = CameraParts::default();
         let mut motion = Duration::ZERO;
         if let Some((glide, total)) = options.pan.as_ref().and_then(GlidePlan::pan) {
             momentum.pan = MomentumPart { fields: CENTER, glide, moving: true, ..Default::default() };
             moving |= CENTER;
+            moving_parts.pan = true;
             motion = glide.duration;
             momentum.pan_total = total;
         }
@@ -312,11 +320,18 @@ impl Transform {
         for (i, field) in [ZOOM, BEARING, PITCH].into_iter().enumerate() {
             let AnchoredMomentum { glide, anchor, snap } = *scalar_momentum(options, i);
             let part = &mut momentum.scalars[i];
+            let camera_part = CameraParts {
+                zoom: i == MOMENTUM_ZOOM,
+                bearing: i == MOMENTUM_BEARING,
+                pitch: i == MOMENTUM_PITCH,
+                ..CameraParts::default()
+            };
             part.fields = field | if anchor.is_some() { CENTER } else { 0 };
             if let Some((glide, total)) = glide.as_ref().and_then(GlidePlan::scalar) {
                 part.glide = glide;
                 part.moving = true;
                 moving |= part.fields;
+                moving_parts = moving_parts | camera_part;
                 motion = motion.max(glide.duration);
                 momentum.scalar_totals[i] = total;
             }
@@ -327,6 +342,7 @@ impl Transform {
             });
             if part.snap_pending {
                 settling |= part.fields;
+                settling_parts = settling_parts | camera_part;
                 if snap.is_some_and(|snap| snap.duration != Duration::ZERO) {
                     instant = false;
                 }
@@ -342,7 +358,10 @@ impl Transform {
                 let finished = self.release_fields(settling);
                 self.update_movement_flags();
                 self.finish_transitions(finished);
-                self.emit(TransformEvent::CameraWillChange(momentum_change(CameraChangeMode::Immediate)));
+                self.emit(TransformEvent::CameraWillChange(momentum_change(
+                    CameraChangeMode::Immediate,
+                    settling_parts,
+                )));
                 for i in 0..momentum.scalars.len() {
                     let part = &mut momentum.scalars[i];
                     let Some(snap) = part.snap.filter(|_| part.snap_pending) else { continue };
@@ -355,17 +374,25 @@ impl Transform {
             self.end_gesture_momentum(gesture);
             // The end of the gesture can bring the camera onto the ground.
             let rests = self.come_to_rest();
+            // Coming to rest moves no part.
             if settling == 0 && rests {
-                self.emit(TransformEvent::CameraWillChange(momentum_change(CameraChangeMode::Immediate)));
+                self.emit(TransformEvent::CameraWillChange(momentum_change(
+                    CameraChangeMode::Immediate,
+                    CameraParts::default(),
+                )));
             }
             self.end_unstarted(animation, TransitionOutcome::Completed);
             if settling != 0 || rests {
-                self.emit(TransformEvent::CameraDidChange(momentum_change(CameraChangeMode::Immediate)));
+                self.emit(TransformEvent::CameraDidChange(momentum_change(
+                    CameraChangeMode::Immediate,
+                    settling_parts,
+                )));
             }
             return;
         }
 
         let fields = moving | settling;
+        let parts = moving_parts | settling_parts;
         let mut transition = Transition::new(
             fields,
             moving,
@@ -375,6 +402,7 @@ impl Transform {
             Box::new(|_, _| CameraOptions::default()),
             CameraChangeSource::Momentum,
         );
+        transition.parts = parts;
         transition.momentum = Some(momentum);
         transition.gesture = gesture;
         transition.command = self.reporting();
@@ -382,7 +410,7 @@ impl Transform {
         self.transitions.push(transition);
         self.update_movement_flags();
         self.finish_transitions(finished);
-        self.emit(TransformEvent::CameraWillChange(momentum_change(CameraChangeMode::Animated)));
+        self.emit(TransformEvent::CameraWillChange(momentum_change(CameraChangeMode::Animated, parts)));
     }
 
     /// Runs `start` with the commands it starts attributed to `source`.

@@ -20,7 +20,7 @@ use crate::camera::{
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
-use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource};
+use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
 
 /// A command's camera at an eased progress: every field set, except a
 /// center or padding the frame could not compute (logged), which keeps the
@@ -62,8 +62,10 @@ pub(super) struct Transition {
     /// `Cancelled`, or `Replaced` when later commands took all its fields.
     /// Set through [`Transition::ended_by`], where cancellation wins.
     stopped: Option<TransitionOutcome>,
-    /// What started the command, which the change that ends it reports.
+    /// What started the command, and the parts of the camera a gesture's
+    /// command moves, which the change that ends it reports.
     source: CameraChangeSource,
+    pub(super) parts: CameraParts,
     /// The command whose end this transition's end reports, if any.
     pub(super) command: Option<CameraCommandId>,
     /// For a gesture's momentum, the gesture's serial: its end ends the
@@ -72,8 +74,8 @@ pub(super) struct Transition {
 }
 
 impl Transition {
-    /// A command without coupled fields, anchor, momentum, end to report or
-    /// gesture.
+    /// A command without coupled fields, anchor, momentum, end to report,
+    /// gesture or parts.
     pub(super) fn new(
         fields: u16,
         moving_fields: u16,
@@ -98,6 +100,7 @@ impl Transition {
             momentum: None,
             stopped: None,
             source,
+            parts: CameraParts::default(),
             command: None,
             gesture: None,
         }
@@ -379,6 +382,7 @@ impl Transform {
             anchor_lat_lng,
             anchor_height,
             command: self.reporting(),
+            parts: self.parts,
             ..Transition::new(fields, moving_fields, start, duration, animation, frame, self.source)
         };
         let mode = transition.mode();
@@ -388,7 +392,7 @@ impl Transform {
         self.update_movement_flags();
         self.finish_transitions(finished);
 
-        self.emit(TransformEvent::CameraWillChange(CameraChange { mode, source: self.source }));
+        self.emit(TransformEvent::CameraWillChange(CameraChange { mode, source: self.source, parts: self.parts }));
 
         if duration == Duration::ZERO {
             let index = self.transitions.len() - 1;
@@ -526,7 +530,7 @@ impl Transform {
             self.report_end(transition.command, transition.animation.transition_id, transition.end());
             // This notification ends a command, not necessarily all camera
             // motion.
-            let change = CameraChange { mode: transition.mode(), source: transition.source };
+            let change = CameraChange { mode: transition.mode(), source: transition.source, parts: transition.parts };
             self.emit(TransformEvent::CameraDidChange(change));
         }
     }
