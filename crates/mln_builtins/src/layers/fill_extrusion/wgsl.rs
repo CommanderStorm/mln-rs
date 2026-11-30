@@ -164,9 +164,11 @@ fn lighting_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> v
 }
 
 // Sets the output's pattern positions and data-driven patterns for the point
-// `patternPos` of the pattern's plane.
+// `patternPos` of the pattern's plane, with the from and to images' pixel
+// ratios `pixelRatios`.
 fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawableUBO,
-               patternFrom: vec4<f32>, patternTo: vec4<f32>, patternPos: vec2<f32>) {
+               patternFrom: vec4<f32>, patternTo: vec4<f32>, pixelRatios: vec2<f32>,
+               patternPos: vec2<f32>) {
 #ifndef HAS_UNIFORM_u_pattern_from
     (*out).pattern_from = patternFrom;
 #endif
@@ -174,11 +176,8 @@ fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawable
     (*out).pattern_to = patternTo;
 #endif
 
-    let pixelRatio = paintParams.pixel_ratio;
-    let display_size_a = vec2<f32>((patternFrom.z - patternFrom.x) / pixelRatio,
-                                   (patternFrom.w - patternFrom.y) / pixelRatio);
-    let display_size_b = vec2<f32>((patternTo.z - patternTo.x) / pixelRatio,
-                                   (patternTo.w - patternTo.y) / pixelRatio);
+    let display_size_a = (patternFrom.zw - patternFrom.xy) / pixelRatios.x;
+    let display_size_b = (patternTo.zw - patternTo.xy) / pixelRatios.y;
 
     (*out).pos_a = get_pattern_pos(drawable.pixel_coord_upper,
                                    drawable.pixel_coord_lower,
@@ -235,7 +234,8 @@ macro_rules! stand {
     };
 }
 
-/// The pattern positions in the atlas, of the attributes or the tile props.
+/// The pattern positions in the atlas and the images' pixel ratios, of the
+/// attributes or the tile props.
 macro_rules! patterns {
     () => {
         r#"
@@ -249,6 +249,13 @@ macro_rules! patterns {
     let patternTo = tilePropsVector[globalIndex.value].pattern_to;
 #else
     let patternTo = vec4<f32>(in.pattern_to);
+#endif
+
+#ifdef HAS_UNIFORM_u_pattern_pixel_ratio
+    let patternPixelRatios = vec2<f32>(tilePropsVector[globalIndex.value].pixel_ratio_from,
+                                       tilePropsVector[globalIndex.value].pixel_ratio_to);
+#else
+    let patternPixelRatios = vec2<f32>(in.pattern_pixel_ratio.x);
 #endif
 "#
     };
@@ -473,7 +480,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
     out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue);
-    set_pattern(&out, drawable, patternFrom, patternTo, vec2<f32>(in.pos));
+    set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
     return out;
 }
 "#
@@ -506,7 +513,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let edgedistance = f32(select(in.decimals_ed.y, in.next_decimals_ed.y, in.pos.x == 0));
 
     out.lighting = lighting_of(normal, t, baseValue, heightValue);
-    set_pattern(&out, drawable, patternFrom, patternTo, vec2<f32>(edgedistance, z * drawable.height_factor));
+    set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(edgedistance, z * drawable.height_factor));
     return out;
 }
 "#

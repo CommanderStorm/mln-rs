@@ -178,13 +178,19 @@ void main() {
     const vec2 pattern_tl_b = frag_pattern_to.xy;
     const vec2 pattern_br_b = frag_pattern_to.zw;
 
-    const float pixelRatio = paintParams.pixel_ratio;
+#if defined(HAS_UNIFORM_u_pattern_pixel_ratio)
+    const float pixel_ratio_a = tileProps.pixel_ratio_from;
+    const float pixel_ratio_b = tileProps.pixel_ratio_to;
+#else
+    const float pixel_ratio_a = in_pattern_pixel_ratio.x;
+    const float pixel_ratio_b = in_pattern_pixel_ratio.x;
+#endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
     const float toScale = props.to_scale;
 
-    const vec2 display_size_a = vec2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
-    const vec2 display_size_b = vec2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
+    const vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
+    const vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
     frag_pos_a = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, in_pos),
     frag_pos_b = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, in_pos),
@@ -331,13 +337,19 @@ void main() {
     const vec2 pattern_tl_b = frag_pattern_to.xy;
     const vec2 pattern_br_b = frag_pattern_to.zw;
 
-    const float pixelRatio = paintParams.pixel_ratio;
+#if defined(HAS_UNIFORM_u_pattern_pixel_ratio)
+    const float pixel_ratio_a = tileProps.pixel_ratio_from;
+    const float pixel_ratio_b = tileProps.pixel_ratio_to;
+#else
+    const float pixel_ratio_a = in_pattern_pixel_ratio.x;
+    const float pixel_ratio_b = in_pattern_pixel_ratio.x;
+#endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
     const float toScale = props.to_scale;
 
-    const vec2 display_size_a = vec2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
-    const vec2 display_size_b = vec2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
+    const vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
+    const vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
     const vec2 position2 = in_pos.xy;
     gl_Position = projectTile(vec2(in_pos), vec2(in_pos), projectionVector.elements[constant.ubo_index]);
@@ -586,8 +598,15 @@ void main() {
     frag_opacity = unpack_mix_float(in_opacity, drawable.opacity_t);
 #endif
 
-    const vec2 display_size_a = (frag_pattern_from.zw - frag_pattern_from.xy) / paintParams.pixel_ratio;
-    const vec2 display_size_b = (frag_pattern_to.zw - frag_pattern_to.xy) / paintParams.pixel_ratio;
+#if defined(HAS_UNIFORM_u_pattern_pixel_ratio)
+    const float pixel_ratio_a = tileProps.pixel_ratio_from;
+    const float pixel_ratio_b = tileProps.pixel_ratio_to;
+#else
+    const float pixel_ratio_a = in_pattern_pixel_ratio.x;
+    const float pixel_ratio_b = in_pattern_pixel_ratio.x;
+#endif
+    const vec2 display_size_a = (frag_pattern_from.zw - frag_pattern_from.xy) / pixel_ratio_a;
+    const vec2 display_size_b = (frag_pattern_to.zw - frag_pattern_to.xy) / pixel_ratio_b;
 
     const ProjectionUBO projection = projectionVector.elements[constant.ubo_index];
     const vec2 start = vec2(in_outline_pos);

@@ -361,13 +361,19 @@ void main() {
     const vec2 pattern_tl_b = pattern_to.xy;
     const vec2 pattern_br_b = pattern_to.zw;
 
-    const float pixelRatio = paintParams.pixel_ratio;
+#if defined(HAS_UNIFORM_u_pattern_pixel_ratio)
+    const float pixel_ratio_a = tileProps.pixel_ratio_from;
+    const float pixel_ratio_b = tileProps.pixel_ratio_to;
+#else
+    const float pixel_ratio_a = in_pattern_pixel_ratio.x;
+    const float pixel_ratio_b = in_pattern_pixel_ratio.x;
+#endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
     const float toScale = props.to_scale;
 
-    const vec2 display_size_a = vec2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
-    const vec2 display_size_b = vec2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
+    const vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
+    const vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
     const vec2 pos = vec2(in_pos); // extrusion top
 
@@ -541,13 +547,19 @@ void main() {
     const vec2 pattern_tl_b = pattern_to.xy;
     const vec2 pattern_br_b = pattern_to.zw;
 
-    const float pixelRatio = paintParams.pixel_ratio;
+#if defined(HAS_UNIFORM_u_pattern_pixel_ratio)
+    const float pixel_ratio_a = tileProps.pixel_ratio_from;
+    const float pixel_ratio_b = tileProps.pixel_ratio_to;
+#else
+    const float pixel_ratio_a = in_pattern_pixel_ratio.x;
+    const float pixel_ratio_b = in_pattern_pixel_ratio.x;
+#endif
     const float tileZoomRatio = drawable.tile_ratio;
     const float fromScale = props.from_scale;
     const float toScale = props.to_scale;
 
-    const vec2 display_size_a = vec2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
-    const vec2 display_size_b = vec2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
+    const vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
+    const vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
     const vec2 pos = vec2(edgedistance, z * drawable.height_factor); // extrusion side
 

@@ -489,6 +489,7 @@ impl RenderFillLayer {
 
         let faded = evaluated.fill_pattern.faded();
         let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| position.tlbr().map(f32::from));
+        let pixel_ratio = |id: &str| tile_bucket.pattern(id).map_or(1.0, |position| position.pixel_ratio);
         let texture_size =
             draw.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
         // A pattern has nothing to sample before its tile has an atlas, and
@@ -501,7 +502,11 @@ impl RenderFillLayer {
             pattern_to: tlbr(faded.to.id()),
             texsize: [texture_size.width as f32, texture_size.height as f32],
             sdf: if tile_bucket.bucket.is_sdf_pattern(layer_id) { 1.0 } else { 0.0 },
+            pixel_ratio_from: pixel_ratio(faded.from.id()),
+            pixel_ratio_to: pixel_ratio(faded.to.id()),
+            pad1: 0.0,
             pad2: 0.0,
+            pad3: 0.0,
         };
         Some((FillBlocks::Pattern(drawable, tile_props), projection))
     }

@@ -23,6 +23,10 @@
     "allowed": 0.0004,
     "reason": "The antialiased edges of the pitched lines, which D3D12 in CI draws a fraction of a pixel from the expected image's."
   },
+  "runtime/fill-extrusion-pattern/2x-on-1x-add-image-dds": {
+    "allowed": 0.0015,
+    "reason": "The pattern on its roof samples its texels a fraction of a pixel apart from GL JS's, as on static/terrain/fill-extrusion-vertical-gradient-pattern's roof: the dots' edges differ, the walls match."
+  },
   "runtime/projection/globe/zoom-transition": {
     "allowed": 0.00075,
     "reason": "The globe's edge during the transition to Mercator, which mln-rs's copy of the test allowed before the style spec's suite."

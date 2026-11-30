@@ -20,7 +20,7 @@ mln_engine::paint_property_binders!(
         fill_color: PaintPropertyBinder<Color> => ["color"],
         fill_opacity: PaintPropertyBinder<f32> => ["opacity"],
         fill_outline_color: PaintPropertyBinder<Color> => ["outline_color"],
-        fill_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to"],
+        fill_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
     }
 );
 

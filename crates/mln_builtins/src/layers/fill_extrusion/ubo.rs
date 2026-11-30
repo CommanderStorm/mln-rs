@@ -31,8 +31,9 @@ uniform_block! {
         pub pattern_from: [f32; 4],
         pub pattern_to: [f32; 4],
         pub texsize: [f32; 2],
-        pub pad1: f32,
-        pub pad2: f32,
+        /// The pixel ratios of the from and to images.
+        pub pixel_ratio_from: f32,
+        pub pixel_ratio_to: f32,
     }
 }
 

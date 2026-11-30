@@ -177,7 +177,13 @@ highp vec4 pattern_to = u_pattern_to;
     vec2 pattern_tl_b = pattern_to.xy;
     vec2 pattern_br_b = pattern_to.zw;
 
-    float pixelRatio = u_pixel_ratio;
+#ifdef HAS_UNIFORM_u_pattern_pixel_ratio
+    float pixel_ratio_a = u_pixel_ratio_from;
+    float pixel_ratio_b = u_pixel_ratio_to;
+#else
+    float pixel_ratio_a = a_pattern_pixel_ratio.x;
+    float pixel_ratio_b = a_pattern_pixel_ratio.x;
+#endif
     float tileRatio = u_tile_ratio;
     float fromScale = u_from_scale;
     float toScale = u_to_scale;
@@ -189,8 +195,8 @@ highp vec4 pattern_to = u_pattern_to;
     vec3 normal = vec3(a_pos.x == 0.0 ? wall_normal(a_decimals_ed.x, own) : wall_normal(a_next_decimals_ed.x, own), 0.0);
     float edgedistance = a_pos.x == 0.0 ? a_next_decimals_ed.y : a_decimals_ed.y;
 
-    vec2 display_size_a = vec2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
-    vec2 display_size_b = vec2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
+    vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
+    vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
     base = max(0.0, base);
     height = max(0.0, height);
@@ -341,7 +347,13 @@ highp vec4 pattern_to = u_pattern_to;
     vec2 pattern_tl_b = pattern_to.xy;
     vec2 pattern_br_b = pattern_to.zw;
 
-    float pixelRatio = u_pixel_ratio;
+#ifdef HAS_UNIFORM_u_pattern_pixel_ratio
+    float pixel_ratio_a = u_pixel_ratio_from;
+    float pixel_ratio_b = u_pixel_ratio_to;
+#else
+    float pixel_ratio_a = a_pattern_pixel_ratio.x;
+    float pixel_ratio_b = a_pattern_pixel_ratio.x;
+#endif
     float tileRatio = u_tile_ratio;
     float fromScale = u_from_scale;
     float toScale = u_to_scale;
@@ -350,8 +362,8 @@ highp vec4 pattern_to = u_pattern_to;
     vec3 normal = vec3(0.0, 0.0, 1.0);
     float edgedistance = a_decimals_ed.y;
 
-    vec2 display_size_a = vec2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
-    vec2 display_size_b = vec2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
+    vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
+    vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
     base = max(0.0, base);
     height = max(0.0, height);

@@ -40,6 +40,10 @@ const FILL_EXTRUSION_PATTERN_FROM: Attribute = Attribute::new("pattern_from", US
 
 const FILL_EXTRUSION_PATTERN_TO: Attribute = Attribute::new("pattern_to", UShort4);
 
+/// The pixel ratio of a feature's pattern image, in the first of two floats as
+/// the other float properties' attributes are.
+const FILL_EXTRUSION_PATTERN_PIXEL_RATIO: Attribute = Attribute::new("pattern_pixel_ratio", Float2);
+
 /// A wall instance's outline vertex, and the outline vertex after it.
 const FILL_EXTRUSION_OUTLINE_POS: Attribute = Attribute::new("outline_pos", Short2);
 
@@ -50,8 +54,13 @@ const FILL_EXTRUSION_NEXT_DECIMALS_ED: Attribute = Attribute::new("next_decimals
 const FILL_EXTRUSION_PROPERTIES: &[Property] =
     &[Property::new("base"), Property::new("color"), Property::new("height")];
 
-const FILL_EXTRUSION_PATTERN_PROPERTIES: &[Property] =
-    &[Property::new("base"), Property::new("height"), Property::new("pattern_from"), Property::new("pattern_to")];
+const FILL_EXTRUSION_PATTERN_PROPERTIES: &[Property] = &[
+    Property::new("base"),
+    Property::new("height"),
+    Property::new("pattern_from"),
+    Property::new("pattern_to"),
+    Property::new("pattern_pixel_ratio"),
+];
 
 pub static FILL_EXTRUSION: Program = Program {
     name: "FillExtrusionShader",
@@ -158,7 +167,7 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
 pub static FILL_EXTRUSION_PATTERN: Program = Program {
     name: "FillExtrusionPatternShader",
     buffers: FILL_EXTRUSION_PATTERN_BUFFERS,
-    paint_params: Some(Stages::Vertex),
+    paint_params: None,
     projection: Projection::PerDraw,
     attributes: &[
         POS,
@@ -167,6 +176,7 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
         FILL_EXTRUSION_HEIGHT,
         FILL_EXTRUSION_PATTERN_FROM,
         FILL_EXTRUSION_PATTERN_TO,
+        FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
         GROUND_HEIGHT,
     ],
     instance_attributes: &[],
@@ -182,7 +192,7 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
 pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
     name: "FillExtrusionPatternInstancedShader",
     buffers: FILL_EXTRUSION_PATTERN_BUFFERS,
-    paint_params: Some(Stages::Vertex),
+    paint_params: None,
     projection: Projection::PerDraw,
     attributes: &[POS],
     instance_attributes: &[
@@ -192,6 +202,7 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
         FILL_EXTRUSION_HEIGHT,
         FILL_EXTRUSION_PATTERN_FROM,
         FILL_EXTRUSION_PATTERN_TO,
+        FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,
@@ -209,7 +220,7 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
 pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
     name: "FillExtrusionPatternWallShader",
     buffers: FILL_EXTRUSION_PATTERN_BUFFERS,
-    paint_params: Some(Stages::Vertex),
+    paint_params: None,
     projection: Projection::PerDraw,
     attributes: &[
         POS,
@@ -219,6 +230,7 @@ pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
         FILL_EXTRUSION_HEIGHT,
         FILL_EXTRUSION_PATTERN_FROM,
         FILL_EXTRUSION_PATTERN_TO,
+        FILL_EXTRUSION_PATTERN_PIXEL_RATIO,
         FILL_EXTRUSION_NEXT_OUTLINE_POS,
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,

@@ -153,7 +153,7 @@ impl PaintPropertyBinderBase for DashArrayBinder {
         if self.vertex_offset().is_some() { buffer.vertex_count } else { 0 }
     }
 
-    fn attribute(&self, _buffer: &InterleavedVertexBuffer) -> Option<(AttributeDataType, u32)> {
+    fn attribute(&self, _buffer: &InterleavedVertexBuffer, _index: usize) -> Option<(AttributeDataType, u32)> {
         Some((AttributeDataType::Float4, self.vertex_offset()? as u32))
     }
 }

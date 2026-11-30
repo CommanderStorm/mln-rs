@@ -787,6 +787,7 @@ impl RenderFillExtrusionLayer {
             draw.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
         let pattern = evaluated.fill_extrusion_pattern.faded();
         let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| position.tlbr().map(f32::from));
+        let pixel_ratio = |id: &str| tile_bucket.pattern(id).map_or(1.0, |position| position.pixel_ratio);
 
         let pattern_t = binders.fill_extrusion_pattern.interpolation_factor(zoom).0;
         let drawable = FillExtrusionDrawableUBO {
@@ -806,8 +807,8 @@ impl RenderFillExtrusionLayer {
             pattern_from: tlbr(pattern.from.id()),
             pattern_to: tlbr(pattern.to.id()),
             texsize: [texture_size.width as f32, texture_size.height as f32],
-            pad1: 0.0,
-            pad2: 0.0,
+            pixel_ratio_from: pixel_ratio(pattern.from.id()),
+            pixel_ratio_to: pixel_ratio(pattern.to.id()),
         };
         (drawable, tile_props, projection.ubo())
     }

@@ -125,8 +125,6 @@
   "runtime/custom-layer-js/uniform-buffer-bindings": "skip - a custom layer is GL JS JavaScript",
   "runtime/debug/padding/ease-to-top-distort": "With 100 px of top padding, the pitched map's perspective differs from GL JS's: GL JS's ground ends 18 px below the top of the image, and its horizontal lines sit closer together",
   "runtime/field-of-view/field-of-view-150": "mln-rs draws a 150° vertical field of view narrower than GL JS does: the ground reaches less far to the sides",
-  "runtime/fill-extrusion-pattern/2x-on-1x-add-image-dds": "Patterns are sized by the map's pixel ratio instead of the image's (#593)",
-  "runtime/fill-pattern/3x-on-2x-add-image": "Patterns are sized by the map's pixel ratio instead of the image's (#593)",
   "runtime/fill-pattern/update-feature-state": "https://github.com/mapbox/mapbox-gl-native/issues/15895",
   "runtime/high-pitch/pitch95": "The horizon lands a pixel row from GL JS's",
   "runtime/map-mode/tile-avoid-edges": "skip - debug's tile borders and collisionDebug's collision boxes and circles, debug overlays that mln-rs doesn't draw",

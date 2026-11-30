@@ -45,6 +45,10 @@ const FILL_PATTERN_FROM: Attribute = Attribute::new("pattern_from", UShort4);
 
 const FILL_PATTERN_TO: Attribute = Attribute::new("pattern_to", UShort4);
 
+/// The pixel ratio of a feature's pattern image, in the first of two floats as
+/// the other float properties' attributes are.
+const FILL_PATTERN_PIXEL_RATIO: Attribute = Attribute::new("pattern_pixel_ratio", Float2);
+
 /// An outline instance's vertex, and where its segment of the outline ends.
 const FILL_OUTLINE_POS: Attribute = Attribute::new("outline_pos", Short2);
 
@@ -54,8 +58,13 @@ const FILL_PROPERTIES: &[Property] = &[Property::new("color"), Property::new("op
 
 const FILL_OUTLINE_PROPERTIES: &[Property] = &[Property::new("opacity"), Property::new("outline_color")];
 
-const FILL_PATTERN_PROPERTIES: &[Property] =
-    &[Property::new("color"), Property::new("opacity"), Property::new("pattern_from"), Property::new("pattern_to")];
+const FILL_PATTERN_PROPERTIES: &[Property] = &[
+    Property::new("color"),
+    Property::new("opacity"),
+    Property::new("pattern_from"),
+    Property::new("pattern_to"),
+    Property::new("pattern_pixel_ratio"),
+];
 
 pub static FILL: Program = Program {
     name: "FillShader",
@@ -86,9 +95,9 @@ pub static FILL_OUTLINE: Program = Program {
 pub static FILL_PATTERN: Program = Program {
     name: "FillPatternShader",
     buffers: FILL_PATTERN_BUFFERS,
-    paint_params: Some(Stages::Vertex),
+    paint_params: None,
     projection: Projection::PerDraw,
-    attributes: &[POS, FILL_COLOR, FILL_PATTERN_FROM, FILL_PATTERN_TO, FILL_OPACITY],
+    attributes: &[POS, FILL_COLOR, FILL_PATTERN_FROM, FILL_PATTERN_TO, FILL_PATTERN_PIXEL_RATIO, FILL_OPACITY],
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: FILL_PATTERN_PROPERTIES,
@@ -104,7 +113,7 @@ pub static FILL_OUTLINE_PATTERN: Program = Program {
     buffers: FILL_PATTERN_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
-    attributes: &[POS, FILL_COLOR, FILL_PATTERN_FROM, FILL_PATTERN_TO, FILL_OPACITY],
+    attributes: &[POS, FILL_COLOR, FILL_PATTERN_FROM, FILL_PATTERN_TO, FILL_PATTERN_PIXEL_RATIO, FILL_OPACITY],
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: FILL_PATTERN_PROPERTIES,
@@ -166,6 +175,7 @@ pub static FILL_OUTLINE_PATTERN_INSTANCED: Program = Program {
         FILL_COLOR,
         FILL_PATTERN_FROM,
         FILL_PATTERN_TO,
+        FILL_PATTERN_PIXEL_RATIO,
         FILL_OPACITY,
         FILL_OUTLINE_POS,
         FILL_OUTLINE_END,
