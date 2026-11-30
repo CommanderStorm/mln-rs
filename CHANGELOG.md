@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.0.21](https://github.com/maplibre/mln-rs/compare/v0.0.20...v0.0.21) - 2026-11-30
+
+- fix(builtins): skip extruding lines and follow the spec for pattern layers ([#1164](https://github.com/maplibre/mln-rs/pull/1164))
+- feat(geojson): read the source's filter option ([#1162](https://github.com/maplibre/mln-rs/pull/1162))
+- fix(engine): keep map-aligned circles' size through the globe transition ([#1171](https://github.com/maplibre/mln-rs/pull/1171))
+- fix(style): close three expression gaps the style spec's tests found ([#1160](https://github.com/maplibre/mln-rs/pull/1160))
+- fix(engine): wrap point labels at every break when text-max-width is 0 ([#1155](https://github.com/maplibre/mln-rs/pull/1155))
+- docs(style): say why collators use sort order, not search collation ([#1170](https://github.com/maplibre/mln-rs/pull/1170))
+- fix(style): use every feature of a GeoJSON collection in within and distance ([#1161](https://github.com/maplibre/mln-rs/pull/1161))
+- fix(builtins): scale a stretchable icon's fixed parts with icon-size ([#1165](https://github.com/maplibre/mln-rs/pull/1165))
+- test(render-test): run timed waits and fades on a held clock ([#1147](https://github.com/maplibre/mln-rs/pull/1147))
+- fix(style): ease property transitions in and out, as the style spec does ([#1145](https://github.com/maplibre/mln-rs/pull/1145))
+- feat(engine): set how long symbols and patterns fade, apart from the style ([#1146](https://github.com/maplibre/mln-rs/pull/1146))
+- test(render-test): run the style spec's shared render suite ([#1133](https://github.com/maplibre/mln-rs/pull/1133))
+- test(expression-test): run the style spec's expression tests ([#1134](https://github.com/maplibre/mln-rs/pull/1134))
+- fix(engine): make a held frame clock the map's only clock ([#1144](https://github.com/maplibre/mln-rs/pull/1144))
+- fix(hillshade): take the bottom tile row's south edge from the world ([#1152](https://github.com/maplibre/mln-rs/pull/1152))
+- fix(engine): keep a relayout that comes before a source's cover ([#1151](https://github.com/maplibre/mln-rs/pull/1151))
+- refactor: log with structured fields ([#1140](https://github.com/maplibre/mln-rs/pull/1140))
+- refactor!: log through `tracing` instead of `log` ([#1139](https://github.com/maplibre/mln-rs/pull/1139))
+- feat!: draw maps in a registered projection ([#1066](https://github.com/maplibre/mln-rs/pull/1066))
+- ci: report WASM and native C library size deltas on PRs ([#1128](https://github.com/maplibre/mln-rs/pull/1128))
+- fix(engine): keep the camera out of terrain at rest ([#1126](https://github.com/maplibre/mln-rs/pull/1126))
+- test(runtime): settle image tests whose last frame may have settled ([#1136](https://github.com/maplibre/mln-rs/pull/1136))
+- refactor!: describe mln-rs in its own terms, not as a C++ port ([#1125](https://github.com/maplibre/mln-rs/pull/1125))
+- fix(engine)!: find fill extrusions by their walls and roofs, nearest first ([#1120](https://github.com/maplibre/mln-rs/pull/1120))
+- fix(engine): return a feature once across a flat map's world copies ([#1117](https://github.com/maplibre/mln-rs/pull/1117))
+- fix: size the canvas by one physical-size rule at fractional scales ([#1118](https://github.com/maplibre/mln-rs/pull/1118))
+- feat(vector): read the promoteId source option ([#1123](https://github.com/maplibre/mln-rs/pull/1123))
+- feat(geojson): read the promoteId and generateId source options ([#1122](https://github.com/maplibre/mln-rs/pull/1122))
+- fix(style)!: blend straight colors when interpolating in RGB ([#1119](https://github.com/maplibre/mln-rs/pull/1119))
+- perf(webgpu): create devices without wgpu's indirect-call validation ([#1116](https://github.com/maplibre/mln-rs/pull/1116))
+- fix(engine): draw the sky on the globe ([#1109](https://github.com/maplibre/mln-rs/pull/1109))
+
 ## [0.0.20](https://github.com/maplibre/mln-rs/compare/v0.0.19...v0.0.20) - 2026-11-29
 
 - fix(engine): fade the globe's atmosphere out as the camera enters it ([#1108](https://github.com/maplibre/mln-rs/pull/1108))
