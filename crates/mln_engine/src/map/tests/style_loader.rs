@@ -416,7 +416,6 @@ fn edits_fail_while_the_style_is_not_loaded() {
     not_loaded(map.edit_loaded_style(|style| style.add_layer_json(DOTS, None)));
     not_loaded(map.edit_loaded_style(|style| style.set_layer_property_json("dots", "circle-radius", "4")));
     not_loaded(map.edit_loaded_style(|style| style.set_root_property_json("light", r#"{"intensity":0.5}"#)));
-    not_loaded(map.edit_loaded_style(|style| style.set_light_property_json("intensity", "0.5")));
     not_loaded(map.edit_loaded_style(|style| style.set_global_state_property_json("theme", "true")));
     assert!(map.style().sources().is_empty() && map.style().layers().len() == 0);
 }

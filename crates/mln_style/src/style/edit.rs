@@ -59,11 +59,6 @@ pub enum Edit {
         visibility: VisibilityType,
     },
     SetLight(Light),
-    /// Sets a property of the light from a style JSON value; null resets it.
-    SetLightProperty {
-        name: String,
-        value: serde_json::Value,
-    },
     /// Sets the sky; `None` removes it.
     SetSky(Option<Sky>),
     /// Sets the terrain; `None` removes it. Fails with `InvalidArgument` if

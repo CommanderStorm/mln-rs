@@ -405,12 +405,6 @@ const _: unsafe extern "C" fn(
     mln_buffer_view,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_get_style_light_property;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_get_style_root_property;
 const _: unsafe extern "C" fn(
     mln_map,
@@ -734,13 +728,6 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::style::mln_map_set_style_layer_property;
-const _: unsafe extern "C" fn(
-    mln_map,
-    mln_buffer_view,
-    mln_buffer_view,
-    *const mln_completion,
-    *mut mln_diagnostic,
-) -> mln_status = crate::style::mln_map_set_style_light_property;
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,

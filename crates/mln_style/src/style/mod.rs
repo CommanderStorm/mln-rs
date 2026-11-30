@@ -423,17 +423,6 @@ impl Style {
                 })?;
             }
             Edit::SetLight(light) => self.light = Arc::new(light),
-            Edit::SetLightProperty { name, value } => {
-                let functions = Arc::clone(self.registry.functions());
-                let mut light = Arc::clone(&self.light);
-                if let Some(error) =
-                    Light::set_shared_property(&mut light, &name, &Convertible::from(&value), &functions)
-                {
-                    let context = format!("style light property \"{name}\"");
-                    return Err(Error::invalid_argument(format!("{context}: {}", error.message)));
-                }
-                self.light = light;
-            }
             Edit::SetSky(sky) => self.sky = sky.map(Arc::new),
             Edit::SetTerrain(terrain) => {
                 if let Some(terrain) = &terrain {

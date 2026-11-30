@@ -210,8 +210,6 @@ fn style_commands_report_ffis_error_kinds() {
 
     wait(map.set_style_layer_property("dots", "circle-radius", "4.5"));
     assert_eq!(Some("4.5".to_owned()), wait(map.style_layer_property("dots", "circle-radius")));
-    wait(map.set_style_light_property("intensity", "0.25"));
-    assert_eq!(Some("0.25".to_owned()), wait(map.style_light_property("intensity")));
 
     wait(map.remove_style_layer("dots"));
     assert_eq!(None, wait(map.style_layer_json("dots")));

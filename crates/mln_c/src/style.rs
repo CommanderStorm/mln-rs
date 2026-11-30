@@ -1976,49 +1976,6 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_root_property(
     })
 }
 
-/// `mln_map_set_style_light_property()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_style_light_property(
-    map: mln_map,
-    property_name: mln_buffer_view,
-    value: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (name, value) = unsafe { (required_text(property_name, "property_name")?, required_text(value, "value")?) };
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.set_style_light_property(name, value)) }
-    })
-}
-
-/// `mln_map_get_style_light_property()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_get_style_light_property(
-    map: mln_map,
-    property_name: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let name = unsafe { required_text(property_name, "property_name") }?;
-        // SAFETY: the caller's contract.
-        unsafe {
-            query(map, completion, |map| map.style_light_property(name), |text| optional_text_value(text.as_deref()))
-        }
-    })
-}
-
 // MARK: - Transitions
 
 /// A transition's milliseconds as a duration: finite, not negative, and

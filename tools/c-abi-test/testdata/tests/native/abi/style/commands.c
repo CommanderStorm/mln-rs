@@ -448,60 +448,6 @@ static void style_transition_options_reject_unsafe_raw_input(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// Expects one light property's JSON, or "" when it is undefined.
-#define EXPECT_LIGHT_PROPERTY(expected, map, name)                    \
-  do {                                                                \
-    mln_test_completion light = mln_test_completion_buffer_view();    \
-    MLN_TEST_OK(mln_map_get_style_light_property(                     \
-      (map), MLN_BUFFER_LITERAL(name), &light.descriptor, NULL        \
-    ));                                                               \
-    char value[64];                                                   \
-    MLN_TEST_OK(mln_test_style_finish_text(&light, value, 64, NULL)); \
-    TEST_ASSERT_EQUAL_STRING((expected), value);                      \
-  } while (false)
-
-// The light has no ID to miss, so every bad input is an INVALID_ARGUMENT.
-static void the_style_light_round_trips_through_json(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_map(runtime);
-  mln_test_load_style_and_wait(map, mln_test_empty_style_json);
-  const mln_buffer_view intensity = MLN_BUFFER_LITERAL("intensity");
-
-  MLN_TEST_AWAIT_OK(mln_map_set_style_root_property(
-    map, MLN_BUFFER_LITERAL("light"),
-    MLN_BUFFER_LITERAL("{\"anchor\":\"viewport\",\"intensity\":0.5}"),
-    &completion.descriptor, NULL
-  ));
-  EXPECT_LIGHT_PROPERTY("\"viewport\"", map, "anchor");
-  EXPECT_LIGHT_PROPERTY("0.5", map, "intensity");
-
-  MLN_TEST_AWAIT_OK(mln_map_set_style_light_property(
-    map, intensity, MLN_BUFFER_LITERAL("0.75"), &completion.descriptor, NULL
-  ));
-  EXPECT_LIGHT_PROPERTY("0.75", map, "intensity");
-
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_INVALID_ARGUMENT, "style light property",
-    mln_map_set_style_light_property(
-      map, intensity, MLN_BUFFER_LITERAL("\"bright\""), &completion.descriptor,
-      NULL
-    )
-  );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_INVALID_ARGUMENT, "style root property",
-    mln_map_set_style_root_property(
-      map, MLN_BUFFER_LITERAL("light"), MLN_BUFFER_LITERAL("{\"anchor\":7}"),
-      &completion.descriptor, NULL
-    )
-  );
-  EXPECT_LIGHT_PROPERTY("0.75", map, "intensity");
-  EXPECT_LIGHT_PROPERTY("\"viewport\"", map, "anchor");
-  EXPECT_LIGHT_PROPERTY("", map, "brightness");
-
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
-}
-
 // Expects one root property's JSON, or "" when the style doesn't set it.
 #define EXPECT_ROOT_PROPERTY(expected, map, name)                     \
   do {                                                                \
@@ -530,7 +476,6 @@ static void root_properties_change_the_light_and_the_transition(void) {
   EXPECT_ROOT_PROPERTY(
     "{\"anchor\":\"viewport\",\"intensity\":0.5}", map, "light"
   );
-  EXPECT_LIGHT_PROPERTY("0.5", map, "intensity");
 
   MLN_TEST_AWAIT_OK(mln_map_set_style_root_property(
     map, MLN_BUFFER_LITERAL("transition"),
@@ -740,7 +685,7 @@ static void the_terrain_changes_and_reads_back(void) {
 // The projection and the sky change while the style is loaded, and read back
 // as set, where the library can change them. Where it can't, they read back as
 // the style loaded them.
-static void the_projection_and_the_sky_change_where_the_library_can(void) {
+static void the_projection_and_the_sky_change(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(
@@ -750,32 +695,28 @@ static void the_projection_and_the_sky_change_where_the_library_can(void) {
          )
   );
 
-  if (
-    set_root_property(map, "projection", "{\"type\":\"mercator\"}") ==
-    MLN_STATUS_OK
-  ) {
-    EXPECT_ROOT_PROPERTY("{\"type\":\"mercator\"}", map, "projection");
-    TEST_ASSERT_EQUAL_INT(
-      MLN_STATUS_OK, set_root_property(map, "projection", "null")
-    );
-    EXPECT_ROOT_PROPERTY("", map, "projection");
-  } else {
-    EXPECT_ROOT_PROPERTY("{\"type\":\"globe\"}", map, "projection");
-  }
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_OK,
+    set_root_property(map, "projection", "{\"type\":\"mercator\"}")
+  );
+  EXPECT_ROOT_PROPERTY("{\"type\":\"mercator\"}", map, "projection");
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_OK, set_root_property(map, "projection", "null")
+  );
+  EXPECT_ROOT_PROPERTY("", map, "projection");
 
-  if (
-    set_root_property(map, "sky", "{\"sky-color\":\"#ff0000\"}") ==
-    MLN_STATUS_OK
-  ) {
-    mln_test_completion root = mln_test_completion_buffer_view();
-    MLN_TEST_OK(mln_map_get_style_root_property(
-      map, MLN_BUFFER_LITERAL("sky"), &root.descriptor, NULL
-    ));
-    char value[128];
-    MLN_TEST_OK(mln_test_style_finish_text(&root, value, sizeof(value), NULL));
-    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(value, "\"sky-color\""), value);
-    TEST_ASSERT_EQUAL_INT(MLN_STATUS_OK, set_root_property(map, "sky", "null"));
-  }
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_OK,
+    set_root_property(map, "sky", "{\"sky-color\":\"#ff0000\"}")
+  );
+  mln_test_completion root = mln_test_completion_buffer_view();
+  MLN_TEST_OK(mln_map_get_style_root_property(
+    map, MLN_BUFFER_LITERAL("sky"), &root.descriptor, NULL
+  ));
+  char value[128];
+  MLN_TEST_OK(mln_test_style_finish_text(&root, value, sizeof(value), NULL));
+  TEST_ASSERT_NOT_NULL_MESSAGE(strstr(value, "\"sky-color\""), value);
+  TEST_ASSERT_EQUAL_INT(MLN_STATUS_OK, set_root_property(map, "sky", "null"));
   EXPECT_ROOT_PROPERTY("", map, "sky");
 
   mln_test_destroy_map(map);
@@ -790,9 +731,8 @@ MLN_TEST_GROUP {
   RUN_TEST(transition_options_report_the_fields_the_style_sets);
   RUN_TEST(transition_easing_reads_back_until_a_style_loads);
   RUN_TEST(style_transition_options_reject_unsafe_raw_input);
-  RUN_TEST(the_style_light_round_trips_through_json);
   RUN_TEST(root_properties_change_the_light_and_the_transition);
   RUN_TEST(other_root_properties_read_back_as_loaded_and_reject_changes);
-  RUN_TEST(the_projection_and_the_sky_change_where_the_library_can);
+  RUN_TEST(the_projection_and_the_sky_change);
   RUN_TEST(the_terrain_changes_and_reads_back);
 }

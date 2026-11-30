@@ -1499,37 +1499,6 @@ MLN_API mln_status mln_map_get_style_root_property(
 ) MLN_NOEXCEPT;
 
 /**
- * Sets a property of the light of the map's style.
- *
- * Completes with:
- * - MLN_STATUS_INVALID_STATE while the style isn't loaded, as
- *   mln_map_set_style_url() describes.
- */
-MLN_BINDING("execution=command")
-MLN_API mln_status mln_map_set_style_light_property(
-  mln_map map, mln_buffer_view property_name,
-  mln_buffer_view value MLN_BINDING("encoding=json"),
-  const mln_completion* completion, mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
- * Reads a property of the light of the map's style.
- *
- * The value can differ in form from the value that was set: a color set as
- * `"#ff0000"` reads back as `["rgba", 255, 0, 0, 1]`.
- *
- * Completes with no value when the light doesn't set the property.
- */
-MLN_BINDING(
-  "execution=query;result=mln_buffer_view;nullable=true;"
-  "encoding=json"
-)
-MLN_API mln_status mln_map_get_style_light_property(
-  mln_map map, mln_buffer_view property_name, const mln_completion* completion,
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
-
-/**
  * Sets the default transition of the map's style.
  *
  * Completes with:

@@ -1275,23 +1275,6 @@ impl Map {
         self.query(move |map| map.style().root_property_json(&name))
     }
 
-    /// Sets a property of the style's light to a JSON value.
-    pub fn set_style_light_property(
-        &self,
-        name: impl Into<String>,
-        json: impl Into<String>,
-    ) -> Result<Completion<Applied>, Error> {
-        let (name, json) = (name.into(), json.into());
-        self.command(move |map| map.edit_loaded_style(|style| style.set_light_property_json(&name, &json)))
-    }
-
-    /// A property of the style's light as JSON, or `None` when the light
-    /// doesn't set it.
-    pub fn style_light_property(&self, name: impl Into<String>) -> Result<Completion<Option<String>>, Error> {
-        let name = name.into();
-        self.query(move |map| Ok(map.style().light_property_json(&name)))
-    }
-
     // MARK: - Camera
 
     /// A command that moves the camera: `apply` starts a camera command,

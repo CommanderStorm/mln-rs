@@ -36,8 +36,6 @@ extern "C" {
  * Returns:
  * - MLN_STATUS_INVALID_STATE until mln_runtime_create_map() completes with
  *   MLN_STATUS_OK.
- * - MLN_STATUS_UNSUPPORTED when the view's style projection draws a globe and
- *   the library can't project one.
  */
 MLN_BINDING("execution=snapshot")
 MLN_API mln_status mln_map_projection_create(

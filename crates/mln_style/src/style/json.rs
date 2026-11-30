@@ -311,27 +311,6 @@ impl Style {
         Ok(value.map(|value| value.to_string()))
     }
 
-    /// Sets the property `name` of the style's light to the JSON value
-    /// `json`. A `null` resets it to its default.
-    ///
-    /// Fails with [`ErrorKind::InvalidArgument`](crate::error::ErrorKind) if `json` isn't valid
-    /// JSON, the light has no property `name` or the value doesn't fit it.
-    pub fn set_light_property_json(&mut self, name: &str, json: &str) -> Result<(), Error> {
-        let context = format!("style light property {}", quote(name));
-        let value = parse_value(json, &context)?;
-        self.apply(Edit::SetLightProperty { name: name.to_owned(), value })
-    }
-
-    /// The JSON value of the property `name` of the style's light, or `None`
-    /// if the light doesn't set it. The value can differ in form from the
-    /// value that was set, as with
-    /// [`layer_property_json`](Self::layer_property_json).
-    #[must_use]
-    pub fn light_property_json(&self, name: &str) -> Option<String> {
-        let property = self.light().property(name);
-        (property.kind() != Kind::Undefined).then(|| json_text(property.value()))
-    }
-
     /// Sets the value `name` that the style's `global-state` expressions
     /// read to the JSON value `json`. A `null` resets it to the default that
     /// the style's `state` gives it.

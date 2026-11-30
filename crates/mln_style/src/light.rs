@@ -33,17 +33,6 @@ impl Light {
         set_property(&mut InPlace(self), name, value, functions)
     }
 
-    /// As [`set_property`](Self::set_property), on a shared light, which is
-    /// copied only if the value changes it.
-    pub fn set_shared_property(
-        light: &mut Arc<Light>,
-        name: &str,
-        value: &Convertible<'_>,
-        functions: &Arc<Functions>,
-    ) -> Option<Error> {
-        set_property(light, name, value, functions)
-    }
-
     #[must_use]
     pub fn property(&self, name: &str) -> StyleProperty {
         table::property(self, name)

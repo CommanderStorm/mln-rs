@@ -238,38 +238,27 @@ fn source_bindings_change_only_on_layers_that_take_a_source() {
     assert_eq!(property(&style, "paper", "source-layer"), None);
 }
 
-// The light has no ID to miss, so every bad input is an invalid argument.
 #[test]
 fn the_style_light_round_trips_through_json() {
     let mut style = loaded_style();
-    style.set_root_property_json("light", r#"{"anchor":"viewport","intensity":0.5}"#).unwrap();
-    assert_eq!(style.light_property_json("anchor").as_deref(), Some("\"viewport\""));
-    assert_eq!(style.light_property_json("intensity").as_deref(), Some("0.5"));
+    let light = r#"{"anchor":"viewport","intensity":0.5}"#;
+    style.set_root_property_json("light", light).unwrap();
+    assert_eq!(style.root_property_json("light").unwrap().as_deref(), Some(light));
 
-    style.set_light_property_json("intensity", "0.75").unwrap();
-    assert_eq!(style.light_property_json("intensity").as_deref(), Some("0.75"));
-
-    assert_fails(
-        style.set_light_property_json("intensity", r#""bright""#),
-        ErrorKind::InvalidArgument,
-        r#"style light property "intensity""#,
-    );
-    assert_fails(
-        style.set_light_property_json("intensity", "{"),
-        ErrorKind::InvalidArgument,
-        r#"style light property "intensity" is not valid JSON"#,
-    );
     assert_fails(
         style.set_root_property_json("light", r#"{"anchor":7}"#),
         ErrorKind::InvalidArgument,
         r#"style root property "light""#,
     );
-    assert_eq!(style.light_property_json("intensity").as_deref(), Some("0.75"));
-    assert_eq!(style.light_property_json("anchor").as_deref(), Some("\"viewport\""));
-    assert_eq!(style.light_property_json("color"), None);
+    assert_fails(
+        style.set_root_property_json("light", "{"),
+        ErrorKind::InvalidArgument,
+        r#"style root property "light" is not valid JSON"#,
+    );
+    assert_eq!(style.root_property_json("light").unwrap().as_deref(), Some(light));
 
-    style.set_light_property_json("intensity", "null").unwrap();
-    assert_eq!(style.light_property_json("intensity"), None);
+    style.set_root_property_json("light", "null").unwrap();
+    assert_eq!(style.root_property_json("light").unwrap(), None);
 }
 
 #[test]
