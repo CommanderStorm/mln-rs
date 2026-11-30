@@ -462,6 +462,7 @@ impl DrawObjects {
             let updated = upload::update_attribute_bindings(
                 gpu,
                 context,
+                &self.shader,
                 program.attributes,
                 &mut self.vertex_attributes,
                 &mut self.vertex_slots_of,
@@ -485,6 +486,7 @@ impl DrawObjects {
             let updated = upload::update_attribute_bindings(
                 gpu,
                 context,
+                &self.shader,
                 program.instance_attributes,
                 attrs,
                 &mut self.instance_slots_of,
@@ -973,7 +975,8 @@ fn fixed_state(variant: PipelineVariant, color_mode: &ColorMode, cull: CullFaceM
 }
 
 /// The vertex buffers of a draw's attribute and instance bindings, which
-/// hold an attribute for each of the shader's in the shader's order.
+/// hold an attribute for each of those the shader reads, in the program's
+/// order.
 /// Attributes that read one buffer with one stride from one offset share a
 /// slot; attributes of a buffer at different vertex offsets (a fill
 /// extrusion wall's outline vertex and the next one) read it through slots
@@ -990,6 +993,7 @@ fn vertex_slots(
             VertexStep::Instance => (program.instance_attributes.len(), program.attributes.len()),
         };
         for (index, binding) in bindings.iter().enumerate().take(count) {
+            let Some(binding) = binding else { continue };
             let buffer = &binding.buffer;
             let offset = u64::from(binding.vertex_offset) * u64::from(binding.vertex_stride);
             let attribute = GpuVertexAttribute {

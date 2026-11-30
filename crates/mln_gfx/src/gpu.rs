@@ -33,7 +33,7 @@ use crate::cull_face_mode::CullFaceMode;
 use crate::depth_mode::DepthMode;
 use crate::gfx_types::{AttributeDataType, DrawModeType};
 use crate::log_target;
-use crate::shaders::program::Program;
+use crate::shaders::program::{Attribute, Program, TERRAIN_DEFINE, Variants};
 use crate::size::Size;
 use crate::stencil_mode::{StencilMode, Test};
 use crate::texture2d::SamplerState;
@@ -337,6 +337,39 @@ impl ShaderKey {
     /// Each define's name and value, `""` for one without a value.
     pub fn define_values(&self) -> impl Iterator<Item = (&str, &str)> {
         self.defines.iter().map(|define| define.split_once('=').unwrap_or((define, "")))
+    }
+
+    fn defines_name(&self, name: &str) -> bool {
+        self.define_values().any(|(define, _)| define == name)
+    }
+
+    /// Whether the variant reads the program's property `name` from its
+    /// uniform (`HAS_UNIFORM_u_<name>`).
+    #[must_use]
+    pub fn reads_uniform(&self, name: &str) -> bool {
+        self.define_values().any(|(define, _)| define.strip_prefix("HAS_UNIFORM_u_") == Some(name))
+    }
+
+    /// Whether the variant is one of `variants`.
+    #[must_use]
+    pub fn includes(&self, variants: Variants) -> bool {
+        match variants {
+            Variants::All => true,
+            Variants::Standing => self.defines_name(TERRAIN_DEFINE),
+            Variants::PerVertex => {
+                self.program.properties.is_empty()
+                    || self.program.properties.iter().any(|property| !self.reads_uniform(property.name))
+            }
+        }
+    }
+
+    /// Whether the variant's shaders declare the program's `attribute`: not
+    /// where it reads the property of the attribute's name from its uniform,
+    /// nor outside the attribute's variants.
+    #[must_use]
+    pub fn reads(&self, attribute: &Attribute) -> bool {
+        let property = self.program.properties.iter().any(|property| property.name == attribute.name);
+        self.includes(attribute.variants) && !(property && self.reads_uniform(attribute.name))
     }
 }
 
