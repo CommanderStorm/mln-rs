@@ -38,17 +38,23 @@ unicode-properties.workspace = true
 web-time.workspace = true
 
 # The locale services of the locale-sensitive expressions
-# (src/expression/locale): the platform's where it has them (Foundation and
-# the system ICU on Apple platforms, android.icu through JNI on Android, the
-# browser's Intl on wasm), else ICU4X with the CLDR data it compiles in.
+# (src/expression/locale): the platform's where it has them (Foundation on
+# Apple platforms, android.icu through JNI on Android, the browser's Intl on
+# wasm), else ICU4X with the CLDR data it compiles in.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2.workspace = true
 objc2-foundation = { workspace = true, features = [
   "NSArray",
+  "NSFormatter",
   "NSLocale",
+  "NSMeasurement",
+  "NSMeasurementFormatter",
+  "NSNumberFormatter",
   "NSObjCRuntime",
   "NSRange",
   "NSString",
+  "NSUnit",
+  "NSValue",
 ] }
 
 # android: the Java VM of the crates' Android services, which the locale

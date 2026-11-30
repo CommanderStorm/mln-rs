@@ -299,13 +299,21 @@ mod tests {
 
     #[test]
     #[cfg(target_vendor = "apple")]
-    fn the_system_icu_formats_every_unit() {
+    fn foundation_formats_its_units() {
         assert_eq!(format_unit(1234.567, "en-US", "celsius", None, None), "1,234.567°C");
         assert_eq!(format_unit(1234.567, "en-US", "kilobyte", None, None), "1,234.567 kB");
         assert_eq!(format_unit(1234.567, "de-DE", "kilometer-per-hour", None, None), "1.234,567 km/h");
-        assert_eq!(format_unit(1.0, "en-US", "day", None, None), "1 day");
-        assert_eq!(format_unit(2.5, "en-US", "year", None, None), "2.5 yrs");
         assert_eq!(format_unit(12.5, "en-US", "liter-per-kilometer", None, None), "12.5 L/km");
+        assert_eq!(format_unit(1.5, "en-US", "liter-per-hour", None, None), "1.5 L/hr");
+        assert_eq!(format_unit(f64::NEG_INFINITY, "en-US", "percent", None, None), "-∞%");
+    }
+
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn calendar_durations_fail_without_a_foundation_unit() {
+        for unit in ["day", "week", "month", "year", "kilometer-per-day"] {
+            assert!(format_number(1.0, "en-US", "", unit, None, None).is_err(), "{unit}");
+        }
     }
 
     #[test]

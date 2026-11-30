@@ -3,7 +3,7 @@
 //! the platform's where it has them, else a crate:
 //!
 //! - Apple platforms: Foundation's localized string comparison and
-//!   `NSLocale`, and the system ICU's number formatter.
+//!   `NSLocale`, and its number and measurement formatters.
 //! - Android: the framework's ICU (`android.icu`), through JNI.
 //! - wasm (the browser build): the browser's `Intl.Collator` and
 //!   `Intl.NumberFormat`.
