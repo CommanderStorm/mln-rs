@@ -408,8 +408,12 @@ impl Layer for RenderLineLayer {
 
     /// Adds the dash patterns of the tiles' buckets to the layer's dash
     /// textures, then the layer's own, which the encode draws a dashed tile
-    /// with when its bucket has no per-feature patterns.
+    /// with when its bucket has no per-feature patterns. A layer with a
+    /// `line-pattern` draws no dashes.
     fn update(&mut self, cx: UpdateCx<'_, '_, Self>, tiles: &[FrameTile<'_, RenderLineLayer>]) {
+        if !cx.values.unevaluated.line_pattern.is_undefined() {
+            return;
+        }
         for tile in tiles {
             let Some(bucket) = tile.data() else {
                 continue;
@@ -504,12 +508,17 @@ impl RenderLineLayer {
         let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
         let paint = binders.paint(evaluated, paint.as_ref());
 
-        let has_dasharray =
-            !evaluated.line_dasharray.is_constant() || !evaluated.line_dasharray.faded().from.is_empty();
+        // A pattern disables the dash array.
+        let has_pattern = !cx.values.unevaluated.line_pattern.is_undefined();
+        let has_dasharray = !has_pattern
+            && (!evaluated.line_dasharray.is_constant() || !evaluated.line_dasharray.faded().from.is_empty());
         // A constant dash array's texture is the layer's, bound with the
         // draw's uniforms.
-        let dash_texture =
-            if evaluated.line_dasharray.is_constant() { None } else { Some(dash_atlas_texture(res, binders)?) };
+        let dash_texture = if has_dasharray && !evaluated.line_dasharray.is_constant() {
+            Some(dash_atlas_texture(res, binders)?)
+        } else {
+            None
+        };
         let has_gradient = !cx.values.unevaluated.line_gradient.value().is_undefined();
 
         let mut textures = Textures::default();
@@ -521,7 +530,7 @@ impl RenderLineLayer {
         } else if has_dasharray {
             textures[IMAGE_SLOT] = dash_texture;
             (LineType::Sdf, &programs::LINE_SDF)
-        } else if !cx.values.unevaluated.line_pattern.is_undefined() {
+        } else if has_pattern {
             let icons = Some(tile_bucket.atlas_textures()).filter(|atlases| atlases.icon().is_some())?;
             atlases = Some(AtlasBinding::new(
                 icons,

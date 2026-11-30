@@ -53,6 +53,12 @@ pub(crate) trait PatternLayoutSpec: Send + Sized + 'static {
 
     fn evaluate_layout(layer: &EvaluatedLayer<Self::Type>, parameters: &PropertyEvaluationParameters) -> Self::Layout;
     fn pattern_property(layer: &EvaluatedLayer<Self::Type>) -> &Evaluated<Image>;
+    /// Whether the layer type draws `feature`'s kind of geometry. A feature
+    /// it doesn't draw stays out of the bucket and the feature index. The
+    /// default draws every feature.
+    fn draws(_feature: &dyn GeometryTileFeature) -> bool {
+        true
+    }
     /// Whether the layout of a group led by `leader` sorts its features by
     /// key (see the file comment).
     fn sorted(leader: &EvaluatedLayer<Self::Type>) -> bool;
@@ -133,7 +139,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                 continue;
             }
             let feature = tile_layer.feature(i)?;
-            if !selection.selects(&feature) {
+            if !S::draws(&feature) || !selection.selects(&feature) {
                 continue;
             }
             let mut pattern_dependency_map = PatternLayerMap::default();

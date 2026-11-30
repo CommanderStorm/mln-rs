@@ -17,6 +17,7 @@ use mln_style::constants::EXTENT;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::Image;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, classify_rings};
+use mln_style::geometry::FeatureType;
 use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::{FillExtrusionLayoutProperties, FillExtrusionPaintProperties};
 use mln_style::property::evaluated::Evaluated;
@@ -425,6 +426,11 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
 
     fn pattern_property(layer: &EvaluatedLayer<FillExtrusion>) -> &Evaluated<Image> {
         &layer.paint.fill_extrusion_pattern
+    }
+
+    fn draws(feature: &dyn GeometryTileFeature) -> bool {
+        // Only polygons have an area to extrude.
+        feature.feature_type() == FeatureType::Polygon
     }
 
     fn sorted(_leader: &EvaluatedLayer<FillExtrusion>) -> bool {
