@@ -143,10 +143,9 @@ impl BoxSamples {
 /// with y growing down. The world is a bounded plane, with no world copies,
 /// no wrapping and no latitude limit.
 ///
-/// A place without an answer of its own falls back as GL JS's
-/// [`CRSWorldCoordinateHelper.lngLatFromWorld`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/projection/crs.ts#L112-L120)
-/// does: the nearest place inside the square, then the edge of the answers on
-/// the line to its center, then the converter's own finite answer.
+/// A place without an answer of its own falls back to the nearest place
+/// inside the square, then the edge of the answers on the line to its center,
+/// then the converter's own finite answer.
 #[derive(Debug)]
 pub(crate) struct CrsMapping {
     crs: Arc<Crs>,

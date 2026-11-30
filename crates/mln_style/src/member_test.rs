@@ -12,7 +12,7 @@ use crate::diff::{LayerChange, LayerChanges};
 use crate::error::ErrorKind;
 use crate::member::{ErasedMember, Member};
 use crate::style::Style;
-use crate::tests::util::FixtureLog;
+use crate::tests::util::LogCapture;
 
 #[derive(Debug, PartialEq)]
 struct Theme(String);
@@ -57,7 +57,7 @@ fn root_member(style: &Style, name: &str) -> Option<String> {
 
 #[test]
 fn a_style_keeps_its_members_and_writes_them_back() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     let style = style();
     assert_eq!(Some(&Theme("night".to_owned())), style.members().get(&THEME));
     let paper = style.layer("paper").unwrap();
@@ -82,7 +82,7 @@ fn a_style_keeps_its_members_and_writes_them_back() {
 
 #[test]
 fn a_registered_member_refuses_what_it_doesnt_parse() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     let json =
         r#"{"version":8,"test:theme":1,"sources":{},"layers":[{"id":"paper","type":"background","test:group":2}]}"#;
     let mut style = Style::from_json(&registry(), json).unwrap();
@@ -105,7 +105,7 @@ fn a_registered_member_refuses_what_it_doesnt_parse() {
 
 #[test]
 fn the_set_calls_edit_members() {
-    let _log = FixtureLog::new();
+    let _log = LogCapture::new();
     let mut style = style();
 
     style.set_layer_property_json("paper", "test:group", r#""top""#).unwrap();

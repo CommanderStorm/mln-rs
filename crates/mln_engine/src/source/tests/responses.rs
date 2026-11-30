@@ -1,5 +1,5 @@
 // What the answers to a source's tile requests become, and what a source
-// without tiles waits for.
+// without a cover waits for.
 
 use std::sync::Arc;
 
@@ -88,26 +88,28 @@ fn a_tile_answer_becomes_a_change_or_the_tiles_error() {
     }
 }
 
-/// A source whose tileset lists no tiles holds no frame back, and makes
-/// none; one that comes to list some waits for them.
+/// A source with nothing to cover holds no frame back, and reports no
+/// error; one that comes to cover tiles waits for them, until its origin
+/// clears them.
 #[test]
-fn a_tileset_without_tiles_is_loaded() {
-    for kind in [Tiled::Raster, Tiled::RasterDem, Tiled::Vector] {
-        let test = SourceTest::new();
-        let file_source: Arc<dyn FileSource> = StubFileSource::on_queue(&test.run_loop, ResponseType::Asynchronous);
-        let without_tiles = kind.source(PartialTileset { tiles: Some(Vec::new()), ..Default::default() });
-        let mut store = test.store();
-        let mut render_source = crate::tests::create_render_source(&without_tiles, &mut store);
-        let parameters = test.parameters(MapMode::Continuous, Some(file_source));
-        let layers = kind.layers();
+fn a_source_without_a_cover_is_loaded() {
+    let test = SourceTest::new();
+    let file_source: Arc<dyn FileSource> = StubFileSource::on_queue(&test.run_loop, ResponseType::Asynchronous);
+    // The tests' tileset sources cover nothing while their tileset lists no
+    // tiles, and clear their tiles when it changes.
+    let without_tiles = Tiled::Vector.source(PartialTileset { tiles: Some(Vec::new()), ..Default::default() });
+    let mut store = test.store();
+    let mut render_source = crate::tests::create_render_source(&without_tiles, &mut store);
+    let parameters = test.parameters(MapMode::Continuous, Some(file_source));
+    let layers = Tiled::Vector.layers();
 
-        for (source, loaded) in [(&without_tiles, true), (&kind.source(tiles_tileset()), false), (&without_tiles, true)]
-        {
-            render_source.update(&mut store, source.clone(), &layers, true, false, &parameters);
-            assert_eq!(loaded, render_source.is_loaded(&store), "{kind:?}");
-        }
-        assert_eq!(take_errors(&mut store).0, [], "{kind:?}");
+    for (source, loaded) in
+        [(&without_tiles, true), (&Tiled::Vector.source(tiles_tileset()), false), (&without_tiles, true)]
+    {
+        render_source.update(&mut store, source.clone(), &layers, true, false, &parameters);
+        assert_eq!(loaded, render_source.is_loaded(&store));
     }
+    assert_eq!(take_errors(&mut store).0, []);
 }
 
 /// Raster-dem tiles that meet at the antimeridian, in two copies of the

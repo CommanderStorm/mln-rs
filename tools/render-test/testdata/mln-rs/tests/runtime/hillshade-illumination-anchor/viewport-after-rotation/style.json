@@ -1,0 +1,44 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A hillshade lit from the viewport, as by default, turns its light with the map: after the map turns 90 degrees, a slope rising east draws as on a map that starts turned.",
+      "width": 64,
+      "height": 64,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setBearing",
+          90
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "zoom": 10,
+  "bearing": 0,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "encoding": "terrarium",
+      "tiles": [
+        "local://tiles/eastward-slope.terrarium.png"
+      ],
+      "maxzoom": 10
+    }
+  },
+  "layers": [
+    {
+      "id": "hillshade",
+      "type": "hillshade",
+      "source": "dem",
+      "paint": {
+        "hillshade-exaggeration": 1
+      }
+    }
+  ]
+}

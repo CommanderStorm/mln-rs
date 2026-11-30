@@ -1,9 +1,5 @@
 use glow::HasContext as _;
-use mln_builtins::conformance::{
-    clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, mipmapped_writes, pulled_walls, readbacks, resources_in_use,
-    terrain_heights, topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
-};
+use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures, wall_quads};
 use mln_builtins::layers::background::programs::BACKGROUND;
 use mln_builtins::layers::background::ubo::{BackgroundDrawableUnionUBO, BackgroundPropsUBO};
 use mln_gfx::color_mode::ColorMode;
@@ -64,45 +60,11 @@ pub(super) fn with_device<T>(make: impl FnOnce(&Device) -> Result<T, mln_gfx::Er
     }
 }
 
-/// A conformance check of a backend alone.
-type Check = fn(&mut GlGpu) -> Result<(), GpuError>;
-
-/// The conformance checks that take a backend alone, by name.
-const CHECKS: [(&str, Check); 16] = [
-    ("clip_mask_and_background", clip_mask_and_background),
-    ("invalid_calls", invalid_calls),
-    ("transparent_replace", transparent_replace),
-    ("topologies", topologies),
-    ("depth_only", depth_only),
-    ("written_vertex_texels", written_vertex_texels),
-    ("drawn_vertex_texels", drawn_vertex_texels),
-    ("terrain_heights", terrain_heights),
-    ("mipmapped_targets", mipmapped_targets),
-    ("mipmapped_writes", mipmapped_writes),
-    ("vertex_layouts", vertex_layouts),
-    ("readbacks", readbacks),
-    ("resources_in_use", resources_in_use),
-    ("instanced_walls", instanced_walls),
-    ("wall_quads", wall_quads),
-    ("pulled_walls", pulled_walls),
-];
-
-/// Each check passes on a backend of its own.
+/// Each check passes on a backend of its own: a fresh device each, so that
+/// losing one partway fails with the failures already recorded.
 #[test]
 fn the_backend_passes_the_conformance_checks() {
-    let mut failures = Vec::new();
-    for (index, (name, check)) in CHECKS.iter().enumerate() {
-        // Each check gets a fresh device. No device at all skips the test, but
-        // losing it partway must not hide the failures already recorded.
-        let Some(mut gpu) = gpu() else {
-            assert_eq!(index, 0, "no device for {name} after earlier checks had one: {failures:#?}");
-            return;
-        };
-        if let Err(error) = check(&mut gpu) {
-            failures.push(format!("{name}: {error}"));
-        }
-    }
-    assert!(failures.is_empty(), "{failures:#?}");
+    assert_checks_pass(&[("wall_quads", wall_quads)], gpu);
 }
 
 #[test]

@@ -233,7 +233,7 @@ pub struct TileCoverParameters {
     pub tile_lod_mode: TileLodMode,
     /// The zoom the source loads at the center of the view, shifted for its
     /// tile size and not yet clamped to its zoom range; the level of detail
-    /// of the globe and of terrain falls off from it, as GL JS's does.
+    /// of the globe and of terrain falls off from it.
     pub requested_zoom: Option<f64>,
     /// Whether the source rounds zooms to whole tiles, as raster sources do,
     /// instead of flooring them.
@@ -270,8 +270,7 @@ pub(crate) fn covering_zoom_level(zoom: f64, round_zoom: bool, size: u16) -> i32
     if round_zoom { zoom.round() as i32 } else { zoom.floor() as i32 }
 }
 
-/// The globe tile cover: a port of GL JS `coveringTiles` with
-/// `GlobeCoveringTilesDetailsProvider`. Tiles are tested against the camera
+/// The globe tile cover. Tiles are tested against the camera
 /// frustum in unit-sphere space with a convex bounding volume each, and
 /// against the horizon plane, so the far side of the planet loads nothing.
 mod globe {
@@ -585,8 +584,8 @@ mod globe {
 
     /// The tiles of the globe view of `state`, each culled by the volume
     /// over the elevation range of the ground under it in `ranges`, while
-    /// terrain draws, up to GL JS's flat allowance at least, or else over
-    /// that allowance.
+    /// terrain draws, up to the flat culling allowance at least, or else
+    /// over that allowance.
     pub(super) fn tile_cover(
         state: &TileCoverParameters,
         z: u8,
@@ -624,8 +623,7 @@ mod globe {
         // level. A point raised to radius r, in planet radii, stays in view
         // up to acos(1/r) past the sea-level horizon and sqrt(r^2 - 1)
         // farther away, so for a tile whose ground and content reach
-        // `elevation` meters both move back by as much (GL JS
-        // `coveringTiles`).
+        // `elevation` meters both move back by as much.
         let normal_length = horizon.xyz().length();
         let camera = transform.globe_camera_position();
         let culling_limits = |elevation: f64| {
@@ -655,18 +653,16 @@ mod globe {
         let center_lat_lng = transform.center(mln_style::geo::WrapMode::Unwrapped);
         let center = Projection::project(&center_lat_lng, 1.0 / constants::TILE_SIZE_D);
         // Over terrain, the center at its altitude, where the camera stands
-        // it on the ground, as GL JS's `worldFromLngLat(center, elevation)`.
-        // Without terrain the ground is at sea level, as Mercator's cover
-        // measures it.
+        // it on the ground. Without terrain the ground is at sea level, as
+        // Mercator's cover measures it.
         let center_altitude = if ranges.is_some() { transform.center_altitude() } else { 0.0 };
         let meters_per_world = Projection::meters_per_pixel_at_latitude(center_lat_lng.latitude(), transform.zoom())
             * Projection::world_size(transform.scale());
         let center_coord = DVec3::new(center.x, center.y, center_altitude / meters_per_world);
-        // The globe keeps its center on whichever world copy it has reached,
-        // where GL JS keeps it on the first. Wraps, sort keys and tile
-        // distances are taken against the center brought back to the first
-        // copy, as GL JS takes them, and the wraps moved into the center's
-        // copy.
+        // The globe keeps its center on whichever world copy it has reached.
+        // Wraps, sort keys and tile distances are taken against the center
+        // brought back to the first copy, so that a cover is the same on
+        // every copy, and the wraps moved into the center's copy.
         let center_world = center_coord[0].floor();
         let first_copy_center_x = center_coord[0] - center_world;
         let camera_position = transform.free_camera_options().position;
@@ -674,8 +670,8 @@ mod globe {
         let Some(camera_position) = camera_position else {
             return Vec::new();
         };
-        // Past the Mercator range there are no tiles, so as GL JS does, they
-        // are chosen around the center brought back to the edge of the range,
+        // Past the Mercator range there are no tiles, so they are chosen
+        // around the center brought back to the edge of the range,
         // and the camera moves with it.
         let mut camera_coord = camera_position;
         let latitude = transform.center(mln_style::geo::WrapMode::Unwrapped).latitude();
@@ -687,11 +683,7 @@ mod globe {
         let distance_z = (center_coord[2] - camera_coord[2]).abs();
         let distance_to_center_3d = distance_to_center_2d.hypot(distance_z);
         let fov_degrees = transform.fov() * 180.0 / PI;
-        let tile_zoom = TileZoomFunction::new(
-            fov_degrees,
-            TileZoomFunction::DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN,
-            TileZoomFunction::DEFAULT_TILE_COUNT_MAX_MIN_RATIO,
-        );
+        let tile_zoom = TileZoomFunction::new(fov_degrees);
         let culling_elevation = elevation_for_tile_culling(
             transform.pitch() * 180.0 / PI,
             fov_degrees,
@@ -707,7 +699,7 @@ mod globe {
         while let Some(mut node) = stack.pop() {
             let tile = CanonicalTileID::new(node.zoom, node.x, node.y);
             // A volume reaches up to the allowance, and so to sea level, at
-            // least, as GL JS's does: the horizon plane is the sea-level
+            // least: the horizon plane is the sea-level
             // sphere's, which ground wholly below sea level under a camera
             // near the surface can lie behind.
             let range = ranges.and_then(|ranges| ranges.range(tile));
@@ -742,8 +734,8 @@ mod globe {
                     continue;
                 }
                 node.wrap = (f64::from(wrap_for(first_copy_center_x, &tile)) + center_world) as i16;
-                // GL JS's sort key: the tile's own x/y against the center at
-                // the nominal zoom.
+                // The sort key: the tile's own x/y against the center at the
+                // nominal zoom.
                 let dx = num_tiles * first_copy_center_x - 0.5 - f64::from(node.x);
                 let dy = num_tiles * center_coord[1] - 0.5 - f64::from(node.y);
                 result.push(ResultTile {
@@ -769,8 +761,8 @@ mod globe {
             }
         }
 
-        // GL JS's sort is stable: equally distant tiles, as around a pole,
-        // keep the order they were found in.
+        // The sort is stable: equally distant tiles, as around a pole, keep
+        // the order they were found in.
         result.sort_by(|a, b| {
             if a.sqr_dist < b.sqr_dist {
                 Ordering::Less
@@ -1018,59 +1010,22 @@ pub fn tile_cover(
 }
 
 /// The cover of a view over terrain, and of every source while terrain
-/// draws: GL JS `coveringTiles` with a terrain. On Mercator, with
-/// `MercatorCoveringTilesDetailsProvider`, each tile's zoom falls off with
-/// its distance from the camera at any pitch, and each tile is culled by a box
-/// that spans its elevation range in `ranges`, or GL JS's flat allowance
-/// where the range isn't known. On the globe, the globe's cover, each tile
-/// culled by the volume over its range in the same way.
+/// draws. On Mercator, each tile's zoom falls off with its distance from
+/// the camera at any pitch, and each tile is culled by a box that spans its
+/// elevation range in `ranges`, or the flat culling allowance where the
+/// range isn't known. On the globe, the globe's cover, each tile culled by
+/// the volume over its range in the same way.
 ///
 /// `z` is the cover's nominal zoom, at most `zoom_range.max`. A tile at the
 /// range's maximum takes the overscaled zoom it would load at,
 /// `overscaled_z` being the nominal zoom before the clamp, for a source that
-/// cuts overscaled tiles (GL JS `reparseOverscaled`); `None` keeps every
-/// tile at its own zoom.
+/// cuts overscaled tiles; `None` keeps every tile at its own zoom.
 pub(crate) fn terrain_tile_cover(
     state: &TileCoverParameters,
     z: u8,
     zoom_range: Range<u8>,
     overscaled_z: Option<u8>,
     ranges: &ElevationRanges,
-) -> Vec<OverscaledTileID> {
-    if state.view.is_globe() {
-        return globe::tile_cover(state, z, zoom_range, overscaled_z, Some(ranges));
-    }
-    let fov_degrees = state.view.fov() * 180.0 / std::f64::consts::PI;
-    let tile_zoom = TileZoomFunction::new(
-        fov_degrees,
-        TileZoomFunction::DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN,
-        TileZoomFunction::DEFAULT_TILE_COUNT_MAX_MIN_RATIO,
-    );
-    mercator_covering_tiles(
-        state,
-        z,
-        zoom_range,
-        overscaled_z,
-        ranges,
-        Some(&|requested, d2, dz, d3| tile_zoom.zoom_for(requested, d2, dz, d3)),
-    )
-}
-
-/// A tile's zoom by its distance from the camera, GL JS's
-/// `CalculateTileZoomFunction`: the requested center zoom and the distances
-/// from the camera to the tile in 2D and along z, and to the center in 3D,
-/// in Mercator units.
-pub(crate) type VariableZoom<'a> = dyn Fn(f64, f64, f64, f64) -> f64 + 'a;
-
-/// GL JS `coveringTiles` over Mercator, which picks each tile's zoom with
-/// `variable_zoom` if there is one, and keeps them all at `z` otherwise.
-pub(crate) fn mercator_covering_tiles(
-    state: &TileCoverParameters,
-    z: u8,
-    zoom_range: Range<u8>,
-    overscaled_z: Option<u8>,
-    ranges: &ElevationRanges,
-    variable_zoom: Option<&VariableZoom<'_>>,
 ) -> Vec<OverscaledTileID> {
     #[derive(Clone, Copy, Debug)]
     struct Node {
@@ -1081,7 +1036,11 @@ pub(crate) fn mercator_covering_tiles(
         fully_visible: bool,
     }
 
+    if state.view.is_globe() {
+        return globe::tile_cover(state, z, zoom_range, overscaled_z, Some(ranges));
+    }
     let transform = &state.view;
+    let tile_zoom = TileZoomFunction::new(transform.fov() * 180.0 / std::f64::consts::PI);
     let world_size = Projection::world_size(transform.scale());
     // x and y in units of the world's width, z in meters, as the boxes are.
     let frustum = Frustum::from_inv_proj_matrix_metres(&transform.inverse_projection_matrix(), world_size, 0.0);
@@ -1147,14 +1106,14 @@ pub(crate) fn mercator_covering_tiles(
             node.fully_visible = intersection == IntersectionResult::Contains;
         }
 
-        let desired_z = match variable_zoom {
-            Some(variable_zoom) => {
-                let distance = aabb.distance_xyz(camera_coord);
-                let distance_to_tile_2d = distance.x.hypot(distance.y);
-                whole_zoom(variable_zoom(requested_center_zoom, distance_to_tile_2d, distance_z, distance_to_center_3d))
-            }
-            None => f64::from(overscaled_z.unwrap_or(z)),
-        };
+        let distance = aabb.distance_xyz(camera_coord);
+        let distance_to_tile_2d = distance.x.hypot(distance.y);
+        let desired_z = whole_zoom(tile_zoom.zoom_for(
+            requested_center_zoom,
+            distance_to_tile_2d,
+            distance_z,
+            distance_to_center_3d,
+        ));
         let desired_z = f64::max(0.0, desired_z);
         let target_zoom = f64::min(desired_z, f64::from(max_zoom)) as u8;
 
@@ -1167,7 +1126,7 @@ pub(crate) fn mercator_covering_tiles(
             } else {
                 node.zoom
             };
-            // GL JS's sort key: the tile's own x and y, whatever its zoom and
+            // The sort key: the tile's own x and y, whatever its zoom and
             // world copy, against the center at the nominal zoom.
             let dx = center_point.x - 0.5 - f64::from(node.x);
             let dy = center_point.y - 0.5 - f64::from(node.y);
@@ -1192,8 +1151,8 @@ pub(crate) fn mercator_covering_tiles(
     result.into_iter().map(|tile| tile.0).collect()
 }
 
-/// Sorts `tiles` nearest first by `sqr_dist`. As in GL JS, the sort is
-/// stable: equally distant tiles keep the order they were found in.
+/// Sorts `tiles` nearest first by `sqr_dist`. The sort is stable: equally
+/// distant tiles keep the order they were found in.
 fn sort_by_distance<T>(tiles: &mut [T], sqr_dist: impl Fn(&T) -> f64) {
     tiles.sort_by(|a, b| sqr_dist(a).total_cmp(&sqr_dist(b)));
 }

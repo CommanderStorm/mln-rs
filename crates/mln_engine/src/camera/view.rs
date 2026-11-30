@@ -1006,8 +1006,7 @@ impl View {
         self.globe_clipping_plane().dot(surface.extend(1.0)) < 0.0
     }
 
-    /// The tile coordinate under a screen point (y up) at `at_zoom`, as GL
-    /// JS's `pointCoordinate`.
+    /// The tile coordinate under a screen point (y up) at `at_zoom`.
     #[must_use]
     pub(crate) fn screen_coordinate_to_tile_coordinate(&self, point: &ScreenCoordinate, at_zoom: u8) -> TileCoordinate {
         if self.params.size.is_empty() {

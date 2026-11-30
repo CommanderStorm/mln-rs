@@ -1,0 +1,71 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Circles over a plateau 2000 m high stand on it: the camera stands on it too, so the map looks as it does without terrain. At sea level, they would show elsewhere, or hide under the plateau.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12,
+  "pitch": 60,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/plateau-2000.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            0.01,
+            0.01
+          ],
+          [
+            -0.01,
+            0.005
+          ],
+          [
+            0.005,
+            -0.005
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "points",
+      "paint": {
+        "circle-color": "lime",
+        "circle-radius": 6
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

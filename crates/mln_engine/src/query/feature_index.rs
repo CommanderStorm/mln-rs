@@ -845,17 +845,23 @@ mod tests {
         );
     }
 
+    /// A feature is indexed by the box of each of its rings that reaches
+    /// into the tile; a ring outside the tile or without points adds none.
     #[test]
-    fn insert_records_leaders_and_skips_rings_outside_the_tile() {
+    fn insert_indexes_the_rings_that_reach_into_the_tile() {
         let mut builder = FeatureIndexBuilder::new(None);
         builder.set_bucket_layer_ids("a", &["a".to_owned(), "b".to_owned()]);
-        let inside = GeometryCollection::from(vec![vec![Point::new(10, 10)]]);
-        let outside = GeometryCollection::from(vec![vec![Point::new(9000, 10)]]);
-        builder.insert(&inside, 0, "layer", "a");
-        builder.insert(&outside, 1, "layer", "a");
+        let inside = vec![Point::new(10, 10), Point::new(20, 30)];
+        let outside = vec![Point::new(9000, 10)];
+        builder.insert(&GeometryCollection::from(vec![inside.clone()]), 0, "layer", "a");
+        builder.insert(&GeometryCollection::from(vec![outside]), 1, "layer", "a");
+        builder.insert(&GeometryCollection::from(vec![Vec::new()]), 2, "layer", "a");
+        builder.insert(&GeometryCollection::from(vec![Vec::new(), inside]), 3, "layer", "a");
         let index = builder.finish();
         assert_eq!(index.bucket_layer_ids()["a"], vec!["a".to_owned(), "b".to_owned()]);
-        assert_eq!(index.leaders(), ["a"]);
+        assert_eq!(index.leaders(), ["a", "a"]);
+        assert_eq!(index.entries.iter().map(|entry| entry.index).collect::<Vec<_>>(), [0, 3]);
+        assert_eq!(index.boxes, [[10, 10, 20, 30], [10, 10, 20, 30]]);
     }
 
     #[test]

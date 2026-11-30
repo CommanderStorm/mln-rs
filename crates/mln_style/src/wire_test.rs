@@ -126,7 +126,7 @@ fn a_cleared_filter_crosses() {
 /// Every layer of the style parser's fixtures that converts crosses.
 #[test]
 fn the_style_parser_fixtures_layers_cross() {
-    let dir = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/test/fixtures/style_parser");
+    let dir = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/style_parser");
     let mut count = 0;
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();

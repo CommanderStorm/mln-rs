@@ -12,7 +12,7 @@ use crate::size::Size;
 use crate::source::SourceData;
 use crate::sources::geojson::{GeoJSONOptions, GeoJsonSourceType, geojson_source};
 use crate::sources::tileset::{VectorSourceType, vector_source as tileset_vector_source};
-use crate::tests::util::{FixtureLog, new_layer, parse_json};
+use crate::tests::util::{LogCapture, new_layer, parse_json};
 use crate::tileset::{PartialTileset, Tileset};
 use crate::types::{ProjectionDefinition, VisibilityType};
 
@@ -307,7 +307,7 @@ fn an_equal_number_is_no_global_state_change() {
 
 #[test]
 fn a_visibility_expression_follows_the_global_state() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
 
     let mut style = stub_style();
 
@@ -348,7 +348,7 @@ fn a_visibility_expression_follows_the_global_state() {
 
 #[test]
 fn a_visibility_expression_set_later_reads_the_current_state() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
 
     let mut style = stub_style();
 
@@ -540,7 +540,7 @@ fn a_terrains_exaggeration_is_finite_and_at_least_zero() {
 fn a_parsed_terrain_that_doesnt_fit_is_dropped() {
     let mut style = stub_style();
 
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     style.load_json(&terrain_style(r#"{"source":"points"}"#));
     assert!(style.terrain().is_none());
     assert!(log.messages().iter().any(|message| message.msg.contains("not a raster-dem source")));

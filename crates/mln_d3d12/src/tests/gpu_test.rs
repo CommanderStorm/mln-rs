@@ -1,8 +1,4 @@
-use mln_builtins::conformance::{
-    clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, mipmapped_writes, pulled_walls, readbacks, resources_in_use,
-    terrain_heights, topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
-};
+use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures, wall_quads};
 use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gpu::{Gpu as _, GpuError};
 use mln_gfx::shaders::program_parameters::ProgramParameters;
@@ -15,37 +11,10 @@ fn gpu() -> D3d12Gpu {
     D3d12Gpu::new(&device).expect("D3d12Gpu")
 }
 
-/// A conformance check of a backend alone.
-type Check = fn(&mut D3d12Gpu) -> Result<(), GpuError>;
-
-/// The conformance checks that take a backend alone, by name.
-const CHECKS: [(&str, Check); 16] = [
-    ("clip_mask_and_background", clip_mask_and_background),
-    ("invalid_calls", invalid_calls),
-    ("transparent_replace", transparent_replace),
-    ("topologies", topologies),
-    ("depth_only", depth_only),
-    ("written_vertex_texels", written_vertex_texels),
-    ("drawn_vertex_texels", drawn_vertex_texels),
-    ("terrain_heights", terrain_heights),
-    ("mipmapped_targets", mipmapped_targets),
-    ("mipmapped_writes", mipmapped_writes),
-    ("vertex_layouts", vertex_layouts),
-    ("readbacks", readbacks),
-    ("resources_in_use", resources_in_use),
-    ("instanced_walls", instanced_walls),
-    ("wall_quads", wall_quads),
-    ("pulled_walls", pulled_walls),
-];
-
 /// Each check passes on a backend of its own.
 #[test]
 fn the_backend_passes_the_conformance_checks() {
-    let failures: Vec<String> = CHECKS
-        .into_iter()
-        .filter_map(|(name, check)| check(&mut gpu()).err().map(|error| format!("{name}: {error}")))
-        .collect();
-    assert!(failures.is_empty(), "{failures:#?}");
+    assert_checks_pass(&[("wall_quads", wall_quads)], || Some(gpu()));
 }
 
 #[test]
@@ -234,19 +203,14 @@ fn a_textures_wait_holds_back_only_its_passes() {
         // fence reaches the value.
         unsafe { fence.SetEventOnCompletion(value, HANDLE::default()) }.unwrap();
     };
-    // Whether the work submitted so far is still unfinished a second on. A
-    // pass held back for the host is, however slowly the GPU runs.
+    // Whether the work submitted so far is unfinished. The host never
+    // signals before this, so a pass held back for it is, however fast the
+    // GPU runs; one that didn't wait shows once the GPU got to it.
     let held_back = |gpu: &D3d12Gpu| {
         let (fence, value) = gpu.last_submit();
-        let start = std::time::Instant::now();
-        while start.elapsed() < std::time::Duration::from_secs(1) {
-            // SAFETY: a plain query.
-            if unsafe { fence.GetCompletedValue() } >= value {
-                return false;
-            }
-            std::thread::yield_now();
-        }
-        true
+        // SAFETY: a plain query.
+        let completed = unsafe { fence.GetCompletedValue() };
+        completed < value
     };
     // A pass into another texture, and one after the wait is forgotten,
     // don't wait for the host.

@@ -32,7 +32,7 @@ font-face-shaper = []
 # SQLite: OfflineDatabase, the Database file source (the ambient cache and
 # offline regions, under ResourceOptions::cache_path), the MBTiles file
 # source and offline downloads (`offline`). examples/web leaves it out and
-# relies on the browser's HTTP cache, like MapLibre GL JS. Without it, the
+# relies on the browser's HTTP cache. Without it, the
 # ResourceLoader has neither file source, so it serves no cache-only
 # requests and no mbtiles:// URLs.
 sqlite = ["dep:rusqlite"]

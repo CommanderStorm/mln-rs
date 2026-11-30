@@ -37,8 +37,7 @@
 //   in the pattern and symbol shaders, and the pattern rectangles and the
 //   symbols' atlas origins reach the fragment shaders `flat`.
 // - The symbol shaders read `a_tex_origin`, the atlas origin of a quad's
-//   image, and `a_height_offset`, the symbol's `symbol-height-offset`, as
-//   GL JS's do.
+//   image, and `a_height_offset`, the symbol's `symbol-height-offset`.
 // - On the globe, the symbol shaders drop a screen-aligned label whose anchor
 //   is behind the horizon, unless the label is raised.
 // - The fill extrusion shaders declare `gl_Position` invariant. Their vertex
@@ -48,7 +47,7 @@
 //   draws no 2 px lines: a quad per segment, two pixels wide as a wide line
 //   is, with the line shaders' fragment shaders.
 // - The fill, fill outline, fill extrusion and line pattern fragment shaders
-//   set `precision highp float` on GL ES, as GL JS's do: overzoomed past a
+//   set `precision highp float` on GL ES: overzoomed past a
 //   source's maxzoom, their pattern positions outgrow a 16-bit mediump
 //   float. The background pattern draws at the current zoom, so its
 //   positions stay small.

@@ -82,12 +82,10 @@ impl TileRange {
     }
 
     /// The tiles from `min_zoom` to `max_zoom` that a rectangle in the world
-    /// square covers part of, as GL JS's
-    /// [`TileBounds`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/tile/tile_bounds.ts#L7-L37)
-    /// counts them: a tile that the rectangle only touches at its edge doesn't
-    /// count. A rectangle as thin as a line covers the tiles it lies in, east
-    /// and south of a tile edge it lies on, and one outside the square covers
-    /// none.
+    /// square covers part of: a tile that the rectangle only touches at its
+    /// edge doesn't count. A rectangle as thin as a line covers the tiles it
+    /// lies in, east and south of a tile edge it lies on, and one outside the
+    /// square covers none.
     #[must_use]
     pub fn from_world_box(world_box: &WorldBox, mut min_zoom: u8, mut max_zoom: u8) -> TileRange {
         if min_zoom > max_zoom {

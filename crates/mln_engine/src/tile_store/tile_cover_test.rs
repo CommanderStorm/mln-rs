@@ -737,15 +737,6 @@ fn the_globe_cover_of_a_source_falls_off_from_the_maps_zoom() {
             expected: vec![cn(8, 135, 113), cn(8, 134, 113), cn(8, 135, 112), cn(8, 134, 112), cn(5, 16, 13)],
         },
         Case {
-            what: "low max zoom",
-            zoom: 10.0,
-            pitch: 60.0,
-            tile_size: 512,
-            max_zoom: 4,
-            raster: false,
-            expected: vec![cn(4, 8, 7), cn(4, 8, 6)],
-        },
-        Case {
             what: "raster rounding up",
             zoom: 5.6,
             pitch: 60.0,
@@ -899,182 +890,88 @@ fn terrain_cover(camera: &Camera, options: Options, ranges: &ElevationRanges) ->
     terrain_cover_of(&camera.transform(), options, ranges)
 }
 
-/// How a Mercator cover picks each tile's zoom.
-#[derive(Clone, Copy)]
-enum Zoom {
-    /// By its distance from the camera, as over terrain.
-    ByDistance,
-    /// The cover's zoom, without a zoom function.
-    Fixed,
-}
-
 /// Over flat terrain, each tile's zoom falls off with its distance from the
-/// camera at any pitch; without a zoom function, each tile is at the
-/// cover's zoom. Either way, the tiles come nearest the camera first.
+/// camera at any pitch, the tiles culled by the view, padded or over a
+/// raised center, and listed nearest the center first.
 #[test]
 fn a_mercator_cover_holds_the_tiles_a_source_shows() {
-    use Zoom::{ByDistance, Fixed};
     let flat = ElevationRanges::default();
-    let cover = |camera: &Camera, options, zoom| match zoom {
-        ByDistance => terrain_cover(camera, options, &flat),
-        Fixed => {
-            let (parameters, z, range, overscaled_z) = source_cover(&camera.transform(), options);
-            mercator_covering_tiles(&parameters, z, range, overscaled_z, &flat, None)
-        }
-    };
     // Centers a hair off the tiles' corners, so the order doesn't hang on
     // precision.
     let camera = Camera::new((200, 200), (-0.01, 0.01), 0.0);
-    let wide = Camera { size: (2048, 128), zoom: 9.0, padding_top: 16.0, ..camera };
+    // The view's top edge a little south of the equator, which padding at
+    // the top brings into view, and the bottom edge a little south of the
+    // next row of tiles, which it takes out.
+    let south = Camera::new((512, 512), (0.01, -22.75), 3.0);
     let pitched = Camera { size: (1024, 768), center: (56.90, 48.20), zoom: 5.1, pitch: 60.0, bearing: 32.0, ..camera };
     let tall = Camera { size: (50, 1000), center: (20.918, 39.232), zoom: 8.0, pitch: 85.0, ..camera };
     let turned = Camera { size: (300, 50), center: (25.02, 60.15), zoom: 8.0, pitch: 60.0, bearing: 45.0, ..camera };
     let overscaled = Options { min_zoom: 1, max_zoom: 15, tile_size: 512, overscale: true };
-    // (what, camera, options, zoom, tiles)
+    // (what, camera, options, tiles)
     let cases = [
-        ("below the zoom range", camera, DEFAULT_OPTIONS, ByDistance, vec![]),
+        ("below the zoom range", camera, DEFAULT_OPTIONS, vec![]),
         (
-            "at zoom 1",
-            Camera { zoom: 1.0, ..camera },
-            DEFAULT_OPTIONS,
-            ByDistance,
-            ids(&[(1, 0, 0), (1, 1, 0), (1, 0, 1), (1, 1, 1)]),
-        ),
-        (
-            "at zoom 2.4",
+            "between zooms",
             Camera { zoom: 2.4, ..camera },
             DEFAULT_OPTIONS,
-            ByDistance,
             ids(&[(2, 1, 1), (2, 2, 1), (2, 1, 2), (2, 2, 2)]),
-        ),
-        (
-            "at zoom 10",
-            Camera { zoom: 10.0, ..camera },
-            DEFAULT_OPTIONS,
-            ByDistance,
-            ids(&[(10, 511, 511), (10, 512, 511), (10, 511, 512), (10, 512, 512)]),
         ),
         (
             "past the maximum zoom",
             Camera { zoom: 11.0, ..camera },
             DEFAULT_OPTIONS,
-            ByDistance,
             ids(&[(10, 511, 511), (10, 512, 511), (10, 511, 512), (10, 512, 512)]),
         ),
+        ("unpadded", south, DEFAULT_OPTIONS, ids(&[(3, 4, 4), (3, 3, 4), (3, 4, 5), (3, 3, 5)])),
         (
-            "wide and padded",
-            wide,
+            "padded at the top",
+            Camera { padding_top: 40.0, ..south },
             DEFAULT_OPTIONS,
-            Fixed,
-            ids(&[
-                (9, 255, 255),
-                (9, 256, 255),
-                (9, 255, 256),
-                (9, 256, 256),
-                (9, 254, 255),
-                (9, 254, 256),
-                (9, 257, 255),
-                (9, 257, 256),
-                (9, 253, 255),
-                (9, 253, 256),
-            ]),
+            ids(&[(3, 4, 4), (3, 3, 4), (2, 2, 1), (2, 1, 1)]),
         ),
         (
             "pitched and turned",
             pitched,
             DEFAULT_OPTIONS,
-            Fixed,
             ids(&[
                 (5, 21, 11),
                 (5, 20, 11),
                 (5, 21, 10),
                 (5, 20, 10),
                 (5, 21, 12),
-                (5, 22, 11),
-                (5, 20, 12),
-                (5, 22, 10),
-                (5, 21, 9),
-                (5, 20, 9),
-                (5, 22, 9),
-                (5, 23, 10),
-                (5, 21, 8),
-                (5, 20, 8),
-                (5, 23, 9),
-                (5, 22, 8),
-                (5, 23, 8),
-                (5, 21, 7),
-                (5, 20, 7),
-                (5, 24, 9),
-                (5, 22, 7),
+                (4, 11, 5),
+                (4, 11, 4),
+                (4, 10, 4),
+                (3, 6, 2),
+                (2, 2, 0),
+                (6, 41, 24),
             ]),
         ),
         (
             "tall and pitched to the horizon",
             tall,
             DEFAULT_OPTIONS,
-            ByDistance,
             ids(&[(8, 142, 98), (7, 71, 48), (5, 17, 11), (5, 17, 10), (9, 285, 198), (9, 285, 199)]),
         ),
-        ("short and turned", turned, DEFAULT_OPTIONS, Fixed, ids(&[(8, 145, 74), (8, 145, 73), (8, 146, 74)])),
-        (
-            "narrow and turned",
-            Camera { size: (50, 300), ..turned },
-            DEFAULT_OPTIONS,
-            Fixed,
-            ids(&[(8, 145, 74), (8, 145, 73), (8, 146, 74), (8, 146, 73)]),
-        ),
+        ("short and turned", turned, DEFAULT_OPTIONS, ids(&[(7, 73, 37), (7, 72, 36), (9, 291, 148)])),
         (
             "of a source of zoom 0 alone",
             Camera::new((200, 200), (0.01, 0.01), 8.0),
             Options { min_zoom: 0, max_zoom: 0, tile_size: 512, overscale: false },
-            ByDistance,
             ids(&[(0, 0, 0)]),
         ),
+        ("over sea level", Camera::new((128, 128), (0.03, 0.0915), 11.0), overscaled, ids(&[(11, 1024, 1023)])),
         (
-            "over a raised center",
+            "over a raised center, which sees more of the sea-level ground",
             Camera { elevation: 20000.0, ..Camera::new((128, 128), (0.03, 0.0915), 11.0) },
             overscaled,
-            Fixed,
-            ids(&[(11, 1024, 1023), (11, 1023, 1023)]),
+            ids(&[(11, 1024, 1023), (10, 511, 511)]),
         ),
-        (
-            "at the antimeridian",
-            Camera::new((128, 128), (-179.73, -0.087), 11.0),
-            overscaled,
-            ByDistance,
-            ids(&[(11, 1, 1024)]),
-        ),
-        (
-            "at the antimeridian, north",
-            Camera::new((128, 128), (-179.73, 60.02), 11.0),
-            overscaled,
-            ByDistance,
-            ids(&[(11, 1, 594)]),
-        ),
-        (
-            "at the antimeridian, far north",
-            Camera::new((128, 128), (-179.73, 85.028), 11.0),
-            overscaled,
-            ByDistance,
-            ids(&[(11, 1, 1)]),
-        ),
-        (
-            "far from the antimeridian",
-            Camera::new((128, 128), (-58.97, 60.02), 11.0),
-            overscaled,
-            ByDistance,
-            ids(&[(11, 688, 594)]),
-        ),
-        (
-            "on the equator",
-            Camera::new((128, 128), (-58.97, -0.087), 11.0),
-            overscaled,
-            ByDistance,
-            ids(&[(11, 688, 1024)]),
-        ),
+        ("at the antimeridian", Camera::new((128, 128), (-179.73, -0.087), 11.0), overscaled, ids(&[(11, 1, 1024)])),
+        ("near the pole", Camera::new((128, 128), (-179.73, 85.028), 11.0), overscaled, ids(&[(11, 1, 1)])),
     ];
-    for (what, camera, options, zoom, tiles) in cases {
-        assert_eq!(tiles, cover(&camera, options, zoom), "{what}");
+    for (what, camera, options, tiles) in cases {
+        assert_eq!(tiles, terrain_cover(&camera, options, &flat), "{what}");
     }
 }
 

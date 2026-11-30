@@ -1,0 +1,102 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Over a 400 m ridge, on the globe, a rendered query finds a fill draped on the crest at the pixels where it draws.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        127.5,
+        37
+      ]
+    }
+  },
+  "center": [
+    10.0,
+    20.0
+  ],
+  "zoom": 14,
+  "pitch": 55,
+  "terrain": {
+    "source": "dem"
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/ridge-14/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 15
+    },
+    "square": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              9.999617185303435,
+              20.001259048509215
+            ],
+            [
+              10.000382814696565,
+              20.001259048509215
+            ],
+            [
+              10.000382814696565,
+              20.001978504800196
+            ],
+            [
+              9.999617185303435,
+              20.001978504800196
+            ],
+            [
+              9.999617185303435,
+              20.001259048509215
+            ]
+          ]
+        ]
+      }
+    },
+    "circle": {
+      "type": "geojson",
+      "data": {
+        "type": "Point",
+        "coordinates": [
+          10.0,
+          19.998651019454414
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "square",
+      "type": "fill",
+      "source": "square",
+      "paint": {
+        "fill-color": "#ff0000"
+      }
+    },
+    {
+      "id": "circle",
+      "type": "circle",
+      "source": "circle",
+      "paint": {
+        "circle-color": "#0000ff",
+        "circle-radius": 6
+      }
+    }
+  ],
+  "projection": {
+    "type": "vertical-perspective"
+  }
+}

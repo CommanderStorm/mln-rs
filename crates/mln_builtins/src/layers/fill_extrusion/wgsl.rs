@@ -234,9 +234,8 @@ macro_rules! opacity {
 
 /// The heights the extrusion's base and roof stand at, `baseZ` and
 /// `heightZ`: over terrain, raised by `in.ground_height`, the ground's under
-/// its polygon's centroid, as GL JS raises them, and its base 10 m lower
-/// where it is at the ground, so that it meets a slope; else `baseValue` and
-/// `heightValue`.
+/// its polygon's centroid, and its base 10 m lower where it is at the ground,
+/// so that it meets a slope; else `baseValue` and `heightValue`.
 macro_rules! stand {
     () => {
         r#"

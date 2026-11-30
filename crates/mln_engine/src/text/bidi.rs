@@ -226,8 +226,8 @@ pub(crate) fn reorder_styled_lines_with_blocks(
                 while i >= logical_start {
                     if current_style_index != style_indices[i] || i == logical_start {
                         // The run's first character joins the chunk
-                        // after it even when its style differs, as GL JS
-                        // lays it out, except next to a block, which
+                        // after it even when its style differs, except
+                        // next to a block, which
                         // holds only its own text.
                         let split_first = i == logical_start
                             && current_style_index != style_indices[i]

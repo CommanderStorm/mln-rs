@@ -54,9 +54,8 @@ pub trait LocalGlyphRasterizer: Send + Sync {
 pub struct LocalGlyphs {
     /// Whether CJK ideographs, kana and hangul
     /// (`i18n::allows_fixed_width_glyph_generation`) come from local fonts
-    /// before glyph PBFs, as MapLibre GL JS's `localIdeographFontFamily`
-    /// draws them: a map with such labels downloads a glyph PBF for every
-    /// few characters otherwise.
+    /// before glyph PBFs: a map with such labels downloads a glyph PBF for
+    /// every few characters otherwise.
     pub ideographs: bool,
     /// The device's fonts, after the style's fallback faces: they shape
     /// [`FontFace::system`] text and draw local glyphs.

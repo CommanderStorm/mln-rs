@@ -140,9 +140,8 @@ impl WorldMapping {
     /// the equator. A registered projection's place that has no answer of its
     /// own takes the nearest one inside the world square, or else the last
     /// one with an answer on the line to the square's center, or else the
-    /// converter's own finite answer there, as GL JS's
-    /// [`CRSWorldCoordinateHelper.lngLatFromWorld`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/projection/crs.ts#L112-L120)
-    /// does; NaN where there is none of these.
+    /// converter's own finite answer there; NaN where there is none of
+    /// these.
     pub fn lng_lats_from_world(&self, world: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
         match &self.0 {
             Plane::Mercator => {
@@ -273,9 +272,8 @@ impl WorldMapping {
     /// from its place: on Mercator, the scale at its latitude, the same in
     /// every direction; in a registered projection, whose scale can change
     /// with the direction, the ground distance from `lng_lat` to the location
-    /// at the step's end, on the sphere of GL JS's
-    /// [`LngLat.distanceTo`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/lng_lat.ts#L133-L140),
-    /// over the step's length. NaN where the projection has no place for
+    /// at the step's end, on a sphere of the earth's mean radius, over the
+    /// step's length. NaN where the projection has no place for
     /// `lng_lat`.
     #[must_use]
     pub fn ground_meters_per_world_unit(&self, lng_lat: [f64; 2], step: [f64; 2]) -> f64 {
@@ -338,17 +336,14 @@ impl Wire for WorldMapping {
     }
 }
 
-/// The earth's mean radius in meters, GL JS's
-/// [`earthRadius`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/lng_lat.ts#L8),
-/// on which its `LngLat.distanceTo` measures.
+/// The earth's mean radius in meters, the IUGG's, on which ground distances
+/// measure.
 const MEAN_EARTH_RADIUS_M: f64 = 6_371_008.8;
 
-/// The ground distance in meters between two lng/lats in degrees, on the
-/// sphere of GL JS's
-/// [`LngLat.distanceTo`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/geo/lng_lat.ts#L133-L140):
-/// by the haversine formula, which keeps the centimeters across a few pixels
-/// at the highest zooms, where the spherical law of cosines of
-/// `distanceTo` rounds them to nothing.
+/// The ground distance in meters between two lng/lats in degrees, on a
+/// sphere of the earth's mean radius: by the haversine formula, which keeps
+/// the centimeters across a few pixels at the highest zooms, where the
+/// spherical law of cosines rounds them to nothing.
 fn ground_distance([lng_a, lat_a]: [f64; 2], [lng_b, lat_b]: [f64; 2]) -> f64 {
     let (lat_a, lat_b) = (lat_a.to_radians(), lat_b.to_radians());
     let (half_latitude, half_longitude) = ((lat_b - lat_a) / 2.0, (lng_b - lng_a).to_radians() / 2.0);

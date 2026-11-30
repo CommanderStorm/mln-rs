@@ -49,7 +49,7 @@ impl Default for ImageWarp {
 }
 
 /// The cells across a side of the grid that draws a warp blended towards
-/// the bilinear one, GL JS's `SUBDIVIDED_QUAD_GRANULARITY`.
+/// the bilinear one.
 const BLENDED_WARP_CELLS: u32 = 16;
 
 fn is_parallelogram(corners: &GeometryCoordinates) -> bool {
@@ -530,8 +530,8 @@ impl RenderSource for RenderImageSource {
         }
 
         // The corners in the units of the cover's first tile, rounded to the
-        // nearest unit as GL JS rounds them, so that an edge falls on the
-        // pixels GL JS draws it on.
+        // nearest unit, so that an edge falls on the pixels the render
+        // tests' expected images draw it on.
         let tile = tile_cover_ids[0];
         let scale = 2.0f64.powi(i32::from(tile.canonical.z));
         let extent = f64::from(constants::EXTENT);

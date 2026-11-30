@@ -5,10 +5,10 @@ use tracing::Level;
 use super::*;
 use crate::feature::Value;
 use crate::property::table::Kind;
-use crate::tests::util::FixtureLog;
+use crate::tests::util::LogCapture;
 
 fn fixtures_dir() -> PathBuf {
-    std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/test/fixtures/style_parser")
+    std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata/style_parser")
 }
 
 /// The name of every `<name>.info.json` in the fixture directory.
@@ -51,7 +51,7 @@ fn fixture_target(event: &str) -> String {
 /// `.info.json`. Returns the failure, if any.
 fn parse_style_fixture(name: &str) -> Result<(), String> {
     let base = fixtures_dir().join(name);
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
 
     let info_doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(base.with_extension("info.json")).unwrap()).unwrap();
@@ -268,7 +268,7 @@ fn deepest_admitted_style_parses_on_a_1_mib_stack() {
 /// refers to another with `ref` too.
 #[test]
 fn invalid_properties_are_skipped() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     let mut parser = Parser::new(&StyleRegistry::with_builtins());
     parser
         .parse(

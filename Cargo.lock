@@ -2862,7 +2862,6 @@ dependencies = [
  "parking_lot",
  "raw-window-handle",
  "tracing",
- "tracing-subscriber",
  "wasm-bindgen",
  "web-sys",
  "windows-sys 0.61.2",
@@ -2938,7 +2937,6 @@ dependencies = [
  "parking_lot",
  "raw-window-metal",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -2958,7 +2956,6 @@ dependencies = [
  "approx",
  "bytemuck",
  "glam",
- "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-geometry",
  "mln-rs-gfx",
@@ -3108,7 +3105,6 @@ dependencies = [
  "naga",
  "parking_lot",
  "tracing",
- "tracing-subscriber",
  "windows",
 ]
 
@@ -3166,7 +3162,6 @@ dependencies = [
  "parking_lot",
  "pollster",
  "tracing",
- "tracing-subscriber",
  "web-time",
  "wgpu",
 ]

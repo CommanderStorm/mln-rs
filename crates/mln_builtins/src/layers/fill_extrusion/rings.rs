@@ -64,8 +64,8 @@ fn round_ring(ring: &GeometryCoordinates, corner_distance: f64) -> GeometryCoord
         previous_is_boundary = next_is_boundary;
     }
 
-    // Halves round up, as in GL JS. The arcs lie within the corners they
-    // replace, so they fit an i16.
+    // Halves round up. The arcs lie within the corners they replace, so they
+    // fit an i16.
     let snap = |v: f64| (v + 0.5).floor() as i16;
     let mut snapped = GeometryCoordinates::with_capacity(rounded.len() + 1);
     for p in rounded {

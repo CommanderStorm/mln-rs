@@ -24,7 +24,8 @@ impl<'a> TileProjector<'a> {
         TileProjector { view, tile_id: *tile_id, data }
     }
 
-    /// GL JS's `projectTileCoordinates`, for queries and label placement.
+    /// Where `point` of the tile, `elevation` meters up, falls on the
+    /// screen, for queries and label placement.
     #[must_use]
     pub fn project(&self, point: &Point<f64>, elevation: f64) -> ProjectedTilePoint {
         self.view.projection().project_tile_point(&self.data, &self.tile_id, point, elevation)

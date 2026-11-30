@@ -58,9 +58,8 @@ pub fn tile_mesh(
     })
 }
 
-/// A grid mesh covering one tile, optionally with borders and pole caps, as
-/// GL JS's `util/create_tile_mesh.ts` makes it. Triangles are
-/// counter-clockwise in tile space.
+/// A grid mesh covering one tile, optionally with borders and pole caps.
+/// Triangles are counter-clockwise in tile space.
 #[must_use]
 pub(crate) fn create_tile_mesh(options: TileMeshOptions) -> TileMesh {
     let extra_quads_x: i32 = if options.generate_borders { 2 } else { 0 };

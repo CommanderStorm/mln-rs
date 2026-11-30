@@ -115,8 +115,8 @@ unsafe fn read_expected_type(options: *const mln_style_expression_options) -> Re
 
 fn parse(json: &str, expected: Option<Type>) -> Result<Expr, Error> {
     let document = parse_json(json, "expression")?;
-    // GL JS's createExpression() coerces a result that must be a string
-    // rather than asserting it, as a string layer property does.
+    // A result that must be a string is coerced rather than asserted, as a
+    // string layer property's is.
     let annotation = (expected == Some(Type::String)).then_some(TypeAnnotationOption::Coerce);
     // Standalone expressions belong to no map, so to no runtime's
     // registrations.

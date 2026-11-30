@@ -53,7 +53,7 @@ impl Transform {
             // A plain timed ease flies without the zoom-out. The flight's
             // ground speed rises and falls along its path even at a constant
             // zoom, so an ease given an easing interpolates instead, and
-            // moves as that easing says, as GL JS's easeTo does.
+            // moves as that easing says.
             self.fly_to(&camera, animation, true);
             return;
         }
@@ -74,7 +74,7 @@ impl Transform {
         let mut start_lat_lng = self.view().center(WrapMode::Unwrapped);
         let unwrapped_lat_lng = camera.center.unwrap_or(start_lat_lng);
         // On the globe the ease heads for the center the zoom it was given
-        // allows, or else the zoom it starts from, as GL JS's does; its last
+        // allows, or else the zoom it starts from; its last
         // frame is bounded by the zoom it ends on.
         let lat_lng_end = self.state.constrained_center(
             &if self.state.limits().bounds == LatLngBounds::default() {
@@ -154,9 +154,9 @@ impl Transform {
         let start_edge_insets = self.state.view().padding();
 
         // On the globe the zoom is eased in equator terms so the planet holds
-        // its size as the latitude changes, and the center moves the way GL
-        // JS moves it: longitude paced at 1 / cos(latitude), sped up ahead of
-        // a zoom in.
+        // its size as the latitude changes, and the center's longitude is
+        // paced at 1 / cos(latitude), since a degree of longitude spans that
+        // much less of the planet there, sped up ahead of a zoom in.
         let normalized_start_zoom = if globe {
             start_zoom + VerticalPerspectiveProjection::zoom_adjustment(start_lat_lng.latitude(), 0.0)
         } else {
@@ -414,7 +414,7 @@ impl Transform {
         // V<sub>RMS</sub>. A value of 1 produces a circular motion.
         let mut rho = 1.42;
         if globe {
-            // GL JS: the arc may not dip below the map's or the flight's
+            // The arc may not dip below the map's or the flight's
             // minimum zoom, and that only ever lowers ρ.
             let floor_zoom = f64::max(animation.min_zoom.unwrap_or(self.state.min_zoom()), self.state.min_zoom());
             let normalized_floor_zoom = f64::min(

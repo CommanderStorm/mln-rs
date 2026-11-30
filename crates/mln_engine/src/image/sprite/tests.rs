@@ -4,7 +4,7 @@ use tracing::Level;
 
 use crate::image::decode_image;
 use crate::image::sprite::sprite_parser::{create_style_image, parse_sprite};
-use crate::tests::fixture_log::FixtureLog;
+use crate::tests::log_capture::LogCapture;
 
 fn read_file(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
@@ -26,11 +26,11 @@ fn create(image: &PremultipliedImage, x: i32, y: i32, w: i32, h: i32, ratio: f64
     create_style_image("test", image, x, y, w, h, ratio, false, Vec::new(), Vec::new(), None, None, None)
 }
 
-fn sprite_error(log: &FixtureLog, msg: &str) -> usize {
+fn sprite_error(log: &LogCapture, msg: &str) -> usize {
     log.count(Level::ERROR, crate::log_target::SPRITE, msg)
 }
 
-fn sprite_warning(log: &FixtureLog, msg: &str) -> usize {
+fn sprite_warning(log: &LogCapture, msg: &str) -> usize {
     log.count(Level::WARN, crate::log_target::SPRITE, msg)
 }
 
@@ -43,7 +43,7 @@ fn interstate(extra: &str) -> Vec<u8> {
 
 #[test]
 fn an_image_outside_its_sheet_or_of_invalid_metrics_is_an_error() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     let sheet = emerald();
     // (x, y, width, height, ratio)
     let cases: [(i32, i32, i32, i32, f64); 13] = [
@@ -165,7 +165,7 @@ fn a_member_of_the_wrong_kind_is_left_out_with_a_warning() {
         (r#""textFitWidth": "invalid""#, "value of 'textFitWidth' is an invalid value 'invalid'"),
     ];
     for (member, message) in cases {
-        let log = FixtureLog::new();
+        let log = LogCapture::new();
         parse_sprite("default", &sheet, &interstate(member)).unwrap();
         let message = format!("Invalid sprite image name=interstate_1 error={message}");
         assert_eq!(1, sprite_warning(&log, &message), "{member}");
@@ -200,7 +200,7 @@ fn an_entry_without_valid_metrics_is_left_out() {
         (r#"{ "width": -1, "height": 32 }"#, 0, Some(width), Some("width=0 height=32 x=0 y=0")),
     ];
     for (entry, count, warning, rejected) in cases {
-        let log = FixtureLog::new();
+        let log = LogCapture::new();
         let images = parse_sprite("default", &emerald(), format!(r#"{{ "image": {entry} }}"#).as_bytes()).unwrap();
         assert_eq!(images.len(), count, "{entry}");
         if let Some(warning) = warning {
@@ -215,7 +215,7 @@ fn an_entry_without_valid_metrics_is_left_out() {
         assert_eq!(0, log.unchecked_count(), "{entry}");
     }
 
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     let images = parse_sprite("default", &emerald(), br#"{ "image": { "width": 32, "height": 32, "pixelRatio": 0 } }"#);
     assert!(images.unwrap().is_empty());
     let error = "Can't create an image with invalid metrics width=32 height=32 x=0 y=0 image_width=200 image_height=299 ratio=0";
@@ -224,7 +224,7 @@ fn an_entry_without_valid_metrics_is_left_out() {
 
 #[test]
 fn a_lenient_entry_keeps_its_valid_members() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     let json = interstate(r#""sdf": "yes", "stretchX": [[2, 4], [6], [8.5, 10]], "content": [1, 2, 3, 4.25]"#);
     let images = parse_sprite("default", &emerald(), &json).unwrap();
     let image = &images[0];
@@ -242,7 +242,7 @@ fn a_lenient_entry_keeps_its_valid_members() {
 
 #[test]
 fn entries_that_arent_objects_are_skipped() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     let json = br#"{ "a": 1, "b": [], "c": null, "image": { "width": 16, "height": 16 } }"#;
     let images = parse_sprite("default", &emerald(), json).unwrap();
     assert_eq!(images.iter().map(|image| image.id.as_str()).collect::<Vec<_>>(), ["image"]);

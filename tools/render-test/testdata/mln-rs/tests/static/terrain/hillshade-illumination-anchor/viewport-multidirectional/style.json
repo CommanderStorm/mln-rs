@@ -1,0 +1,50 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A multidirectional hillshade over terrain lit from the viewport at 300 degrees, on a map turned 100 degrees, shades the hill as one lit from the map at 40 degrees does.",
+      "width": 128,
+      "height": 128
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 11,
+  "bearing": 100,
+  "terrain": {
+    "source": "dem"
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/hill/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "minzoom": 11,
+      "maxzoom": 11
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "hillshade",
+      "type": "hillshade",
+      "source": "dem",
+      "paint": {
+        "hillshade-exaggeration": 1,
+        "hillshade-illumination-anchor": "viewport",
+        "hillshade-illumination-direction": 300,
+        "hillshade-method": "multidirectional"
+      }
+    }
+  ]
+}

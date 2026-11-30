@@ -1,0 +1,85 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Seen from straight above, on Mercator, a box query over uneven terrain finds a small fill drawn inside the box, near the middle of its east edge, though blocks 1000 m high under the box's corners meet the corners' lines of sight nearer the center than the sea level beside them.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        [
+          8,
+          8
+        ],
+        [
+          248,
+          248
+        ]
+      ]
+    }
+  },
+  "center": [
+    10.0,
+    20.0
+  ],
+  "zoom": 14,
+  "terrain": {
+    "source": "dem"
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/corner-blocks-14/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 15
+    },
+    "square": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              10.004593776358771,
+              19.999820135927255
+            ],
+            [
+              10.004976591055335,
+              19.999820135927255
+            ],
+            [
+              10.004976591055335,
+              20.000179864072745
+            ],
+            [
+              10.004593776358771,
+              20.000179864072745
+            ],
+            [
+              10.004593776358771,
+              19.999820135927255
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "square",
+      "type": "fill",
+      "source": "square",
+      "paint": {
+        "fill-color": "#ff0000"
+      }
+    }
+  ]
+}

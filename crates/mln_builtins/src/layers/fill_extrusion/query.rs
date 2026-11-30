@@ -1,6 +1,5 @@
-//! Where a query's lines of sight meet the extrusions, as GL JS's
-//! `checkIntersection` finds it: against the roofs and walls projected into
-//! the view.
+//! Where a query's lines of sight meet the extrusions: against the roofs and
+//! walls projected into the view.
 
 use geometry::Point;
 use glam::Vec2;

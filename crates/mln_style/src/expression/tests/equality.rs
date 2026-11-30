@@ -1,6 +1,6 @@
 //! Expressions compare equal when they parse from the same JSON, and unequal
 //! when any part of them differs: each `<name>.a.json` and `<name>.b.json`
-//! in `testdata/test/fixtures/expression_equality` differ in one place.
+//! in `testdata/expression_equality` differ in one place.
 
 use std::path::PathBuf;
 
@@ -10,7 +10,7 @@ use crate::expression::{Expr, dsl};
 
 fn fixtures() -> PathBuf {
     let package = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-    PathBuf::from(package).join("testdata/test/fixtures/expression_equality")
+    PathBuf::from(package).join("testdata/expression_equality")
 }
 
 fn parse_file(name: &str) -> Result<Expr, String> {

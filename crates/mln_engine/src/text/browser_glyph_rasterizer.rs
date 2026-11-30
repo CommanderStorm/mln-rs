@@ -1,7 +1,5 @@
 //! The browser's local glyph rasterizer: draws a glyph with an
-//! `OffscreenCanvas` 2D context, as MapLibre GL JS draws CJK glyphs in its
-//! `localIdeographFontFamily` (with TinySDF, which `GlyphStore` applies
-//! here).
+//! `OffscreenCanvas` 2D context, which `GlyphStore` turns into an SDF.
 //!
 //! A glyph is a 24px em drawn at 2x into a 60 × 60 bitmap, with a 3px
 //! border, and the glyph's top measured per character. The font is each family of the font stack's

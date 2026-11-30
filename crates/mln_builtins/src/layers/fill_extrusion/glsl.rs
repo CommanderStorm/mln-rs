@@ -65,8 +65,8 @@ void main() {
     const vec3 normal = vec3(0.0, 0.0, 1.0);
     const float t = 1.0;
     // Over terrain, the extrusion stands on the ground under its polygon's
-    // centroid, as GL JS raises it, its base 10 m lower where it is at the
-    // ground, so that it meets a slope.
+    // centroid, its base 10 m lower where it is at the ground, so that it
+    // meets a slope.
 #ifdef TERRAIN
     const float ele = in_ground_height;
     const float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
@@ -184,8 +184,8 @@ macro_rules! fill_extrusion_wall_main {
     const vec3 normal = vec3(in_pos.x == 0.0 ? wall_normal(in_decimals_ed.x, own) : wall_normal(in_next_decimals_ed.x, own), 0.0);
     const float t = float(in_pos.y);
     // Over terrain, the extrusion stands on the ground under its polygon's
-    // centroid, as GL JS raises it, its base 10 m lower where it is at the
-    // ground, so that it meets a slope.
+    // centroid, its base 10 m lower where it is at the ground, so that it
+    // meets a slope.
 #ifdef TERRAIN
     const float ele = in_ground_height;
     const float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
@@ -370,8 +370,8 @@ void main() {
     const vec3 normal = vec3(0.0, 0.0, 1.0);
     const float t = 1.0;
     // Over terrain, the extrusion stands on the ground under its polygon's
-    // centroid, as GL JS raises it, its base 10 m lower where it is at the
-    // ground, so that it meets a slope.
+    // centroid, its base 10 m lower where it is at the ground, so that it
+    // meets a slope.
 #ifdef TERRAIN
     const float ele = in_ground_height;
     const float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
@@ -566,8 +566,8 @@ void main() {
     const float edgedistance = in_pos.x == 0.0 ? nextInstanceDecimalsEd.y : instanceDecimalsEd.y;
     const float t = float(in_pos.y);
     // Over terrain, the extrusion stands on the ground under its polygon's
-    // centroid, as GL JS raises it, its base 10 m lower where it is at the
-    // ground, so that it meets a slope.
+    // centroid, its base 10 m lower where it is at the ground, so that it
+    // meets a slope.
 #ifdef TERRAIN
     const float ele = in_ground_height;
     const float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);

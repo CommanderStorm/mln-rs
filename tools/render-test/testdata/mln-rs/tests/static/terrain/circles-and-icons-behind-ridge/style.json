@@ -1,0 +1,134 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A circle and an icon north of a ridge 2000 m high, which a camera pitched 60 degrees looks over, hide behind it; a circle and an icon south of it, in front, show.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12,
+  "pitch": 60,
+  "sprite": "local://sprites/lime",
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/ridge-north/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "both": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "circle"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -0.003,
+                0.016
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "circle"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -0.003,
+                -0.002
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "icon"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.003,
+                0.016
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "icon"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.003,
+                -0.002
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "both",
+      "paint": {
+        "circle-color": "lime",
+        "circle-radius": 6
+      },
+      "filter": [
+        "==",
+        [
+          "get",
+          "kind"
+        ],
+        "circle"
+      ]
+    },
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "both",
+      "layout": {
+        "icon-image": "lime",
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true
+      },
+      "filter": [
+        "==",
+        [
+          "get",
+          "kind"
+        ],
+        "icon"
+      ]
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

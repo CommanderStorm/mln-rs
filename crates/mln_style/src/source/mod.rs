@@ -328,3 +328,47 @@ impl<T: StyleSourceType> ErasedStyleSourceType for SourceTypeEntry<T> {
 pub const fn style_source_entry<T: StyleSourceType>() -> &'static dyn ErasedStyleSourceType {
     SourceTypeEntry::<T>::INSTANCE
 }
+
+#[cfg(test)]
+mod tests {
+    use tracing::Level;
+
+    use super::*;
+    use crate::tests::util::LogCapture;
+
+    struct Plain;
+
+    impl StyleSourceType for Plain {
+        const INFO: SourceTypeInfo =
+            SourceTypeInfo { name: "test:plain", layer_kind: SourceKind::Raster, from_json: false };
+        type Options = ();
+    }
+
+    /// A source whose overscale factor is below its prefetch delta, the
+    /// default delta or its own when that is larger, logs that the factor
+    /// caps it.
+    #[test]
+    fn an_overscale_factor_below_the_prefetch_delta_is_logged() {
+        // (max overscale factor, prefetch zoom delta, whether it warns)
+        let cases = [
+            (None, None, false),
+            (Some(3), None, true),
+            (Some(constants::DEFAULT_PREFETCH_ZOOM_DELTA), None, false),
+            (Some(3), Some(2), true),
+            (Some(5), Some(6), true),
+            (Some(6), Some(6), false),
+        ];
+        for (max_overscale_factor, prefetch_zoom_delta, warns) in cases {
+            let log = LogCapture::new();
+            let common = SourceCommon { prefetch_zoom_delta, max_overscale_factor, ..SourceCommon::default() };
+            let _ = Source::new("source", SourceData::<Plain>::new(())).with_common(common);
+            let warning = format!(
+                "Parent tile overscale factor caps the prefetch delta delta={}",
+                max_overscale_factor.unwrap_or_default()
+            );
+            let case = (max_overscale_factor, prefetch_zoom_delta);
+            assert_eq!(usize::from(warns), log.count(Level::WARN, log_target::STYLE, &warning), "{case:?}");
+            assert!(log.unchecked().is_empty(), "{case:?}: {:?}", log.unchecked());
+        }
+    }
+}

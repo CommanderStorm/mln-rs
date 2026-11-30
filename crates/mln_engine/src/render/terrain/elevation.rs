@@ -353,7 +353,7 @@ impl<'a> TileGround<'a> {
     /// the shaders' `ground_visibility` fades it: 1 where it doesn't show,
     /// where no ground nearer the camera shows at its screen point, or where
     /// that point is outside the view, down to 0 where the nearest ground
-    /// there is in front of it by GL JS's ramp of depth; where that leaves
+    /// there is in front of it by their ramp of depth; where that leaves
     /// less than 0.95, averaged with the same test of the screen point 0.01
     /// clip units above. The line of sight is sampled every 4 pixels across
     /// the ground, at most 512 times, and the ground it first passes under
@@ -441,8 +441,8 @@ impl<'a> TileGround<'a> {
         let (ground, ray) = at(below);
         let ground = projector.project_as_drawn(&Point::new(ground[0], ground[1]), ray);
 
-        // GL JS's `depthOpacity` against the ground `distance` from the
-        // camera, with its ramp's scale.
+        // The shaders' `ground_depth_opacity` against the ground `distance`
+        // from the camera, with its ramp's scale.
         let depth_opacity = |distance: f64| {
             let d = view_height / 25.0 * (1.0 / drawn.signed_distance_from_camera - 1.0 / distance) + 0.0001;
             1.0 - (-500.0 * d).clamp(0.0, 1.0)

@@ -1,16 +1,25 @@
-//! A map that loads one style after another draws each with what it added
-//! to that style.
+//! A map that loads one style after another draws each as a map that loaded
+//! only that style does: nothing of the style before stays.
 
+use mln_style::bitmap::PremultipliedImage;
+use mln_style::size::Size;
 use serde_json::json;
 
-use crate::support::still::{StillMap, check_image, decode_image, read_file};
+use crate::support::still::StillMap;
 use crate::support::wait;
 
-/// The style image `id` of the image file at `path`.
-fn style_image(id: &str, path: &str) -> mln_style::image::StyleImage {
-    mln_style::image::StyleImage::new(
-        id.to_owned(),
-        decode_image(path),
+/// Loads into `map` an empty style, then adds to it the style image `marker`
+/// of 16 px a side, all `rgba`, and a point at the center that shows it.
+fn load_style(map: &StillMap, rgba: [u8; 4]) {
+    map.load_json(r#"{"version": 8, "sources": {}, "layers": []}"#);
+    let source = json!({"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}});
+    wait(map.map.add_style_source_json("point", source.to_string()));
+    let layer = json!({"id": "marker", "type": "symbol", "source": "point", "layout": {"icon-image": "marker"}});
+    wait(map.map.add_style_layer_json(layer.to_string(), None));
+    let image = PremultipliedImage::from_vec(Size::new(16, 16), rgba.repeat(16 * 16));
+    let image = mln_style::image::StyleImage::new(
+        "marker".to_owned(),
+        image,
         1.0,
         false,
         Vec::new(),
@@ -18,28 +27,29 @@ fn style_image(id: &str, path: &str) -> mln_style::image::StyleImage {
         None,
         None,
         None,
-    )
-    .expect("a style image")
+    );
+    wait(map.map.set_style_image(image.expect("a style image")));
 }
 
-#[test]
-fn each_style_draws_the_image_added_to_it() {
+/// The still image of a fresh map that loaded the style of `rgba`'s marker.
+fn fresh(rgba: [u8; 4]) -> PremultipliedImage {
     let map = StillMap::still();
+    load_style(&map, rgba);
+    map.render()
+}
 
-    // Loads an empty style, and adds to it a point that shows the marker
-    // `name` of the image file at `path`.
-    let load_style = |name: &str, path: &str| {
-        map.load_json(&read_file("test/fixtures/api/empty.json"));
-        let source = json!({"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}});
-        wait(map.map.add_style_source_json("geometry", source.to_string()));
-        let layer = json!({"id": "geometry", "type": "symbol", "source": "geometry", "layout": {"icon-image": name}});
-        wait(map.map.add_style_layer_json(layer.to_string(), None));
-        wait(map.map.set_style_image(style_image(name, path)));
-    };
-
-    load_style("default_marker", "test/fixtures/sprites/default_marker.png");
-    check_image("test/fixtures/recycle_map/default_marker", &map.render(), 0.0006, 0.1);
-
-    load_style("flipped_marker", "test/fixtures/sprites/flipped_marker.png");
-    check_image("test/fixtures/recycle_map/flipped_marker", &map.render(), 0.0006, 0.1);
+/// Each style of a map that loads a red marker's, then a blue one's under
+/// the same ids, draws as a fresh map of that style: the second draws its own
+/// marker, not the first style's.
+#[test]
+fn each_style_of_a_recycled_map_draws_as_a_fresh_map_of_it() {
+    let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    let map = StillMap::still();
+    load_style(&map, red);
+    let first = map.render();
+    assert!(first == fresh(red), "the first style draws otherwise than a fresh map of it");
+    load_style(&map, blue);
+    let second = map.render();
+    assert!(second != first, "the second style draws the first style's marker");
+    assert!(second == fresh(blue), "the second style draws otherwise than a fresh map of it");
 }

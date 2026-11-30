@@ -26,8 +26,8 @@ fn strip_number(num: f64) -> f64 {
     (first_strip * multiplier).floor() / multiplier
 }
 
-/// Strip precision for numbers, so that we can compare evaluated results with
-/// fixtures. Copied from JS expression harness.
+/// `value` with its numbers truncated to 6 significant figures, as the
+/// suite's expected outputs hold them, so that results compare with them.
 pub(crate) fn strip_precision(value: &Value) -> Value {
     if let Some(num) = numeric_value(value) {
         if num == 0.0 {

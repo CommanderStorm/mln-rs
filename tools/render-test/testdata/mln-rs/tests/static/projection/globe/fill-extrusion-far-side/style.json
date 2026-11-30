@@ -1,0 +1,132 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "On the globe, a tall extrusion drawn before a half transparent image shows on the near side of the planet, under the image, and one on the far side, in a tile that reaches over the horizon, stays hidden behind the planet.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 0.5,
+  "projection": {
+    "type": "vertical-perspective"
+  },
+  "sources": {
+    "extrusions": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    20,
+                    -20
+                  ],
+                  [
+                    50,
+                    -20
+                  ],
+                  [
+                    50,
+                    20
+                  ],
+                  [
+                    20,
+                    20
+                  ],
+                  [
+                    20,
+                    -20
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    120,
+                    -20
+                  ],
+                  [
+                    150,
+                    -20
+                  ],
+                  [
+                    150,
+                    20
+                  ],
+                  [
+                    120,
+                    20
+                  ],
+                  [
+                    120,
+                    -20
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "red": {
+      "type": "image",
+      "url": "local://image/red.png",
+      "coordinates": [
+        [
+          -85,
+          60
+        ],
+        [
+          85,
+          60
+        ],
+        [
+          85,
+          -60
+        ],
+        [
+          -85,
+          -60
+        ]
+      ]
+    }
+  },
+  "layers": [
+    {
+      "id": "extrusions",
+      "type": "fill-extrusion",
+      "source": "extrusions",
+      "paint": {
+        "fill-extrusion-color": "lime",
+        "fill-extrusion-height": 300000
+      }
+    },
+    {
+      "id": "red",
+      "type": "raster",
+      "source": "red",
+      "paint": {
+        "raster-fade-duration": 0,
+        "raster-opacity": 0.5
+      }
+    }
+  ]
+}

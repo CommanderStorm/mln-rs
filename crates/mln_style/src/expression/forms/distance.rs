@@ -1414,7 +1414,7 @@ mod tests {
     /// GeoJSON as written, or the fixture of `geometry_data/` it names.
     fn geojson(source: &str) -> String {
         if source.ends_with(".geojson") {
-            crate::tests::util::read_file(&format!("test/fixtures/geometry_data/{source}"))
+            crate::tests::util::read_file(&format!("geometry_data/{source}"))
         } else {
             source.to_owned()
         }

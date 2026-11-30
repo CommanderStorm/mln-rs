@@ -10,8 +10,7 @@ use crate::tile::UnwrappedTileID;
 pub(crate) type TileCoordinatePoint = Point<f64>;
 
 /// Has floating point x/y coordinates. Used for computing the tiles that
-/// need to be visible in the viewport. In mapbox-gl-js, this is named
-/// `MercatorCoordinate`.
+/// need to be visible in the viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileCoordinate {
     pub p: TileCoordinatePoint,

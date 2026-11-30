@@ -1,18 +1,18 @@
-//! curl through ureq: blocking transfers, each on one of the transport's
+//! HTTP through ureq: blocking transfers, each on one of the transport's
 //! worker threads.
 //!
 //! ureq connects to a host's addresses one after the other and waits for
-//! each, so a host whose first (IPv6) address drops packets stalls every new
-//! connection until the OS gives up (75 s on macOS). curl races them (Happy
-//! Eyeballs), so the agent's TCP step does too: see `HappyEyeballsConnector`.
+//! each, so a host whose first (IPv6) address drops packets would stall every
+//! new connection until the OS gives up (75 s on macOS). The agent's TCP step
+//! races them instead (Happy Eyeballs): see `HappyEyeballsConnector`.
 //!
 //! A request for a byte range asks for the identity encoding, since a range
 //! of a compressed body isn't a range of the resource.
 //!
 //! TLS checks certificates against the system's trust store (rustls with
-//! rustls-platform-verifier; `SChannel` through native-tls on Windows), as curl
-//! does with the system's CA bundle. A proxy comes from the environment
-//! (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, ...), as for curl.
+//! rustls-platform-verifier; `SChannel` through native-tls on Windows), so a
+//! certificate the system trusts is trusted here. A proxy comes from the
+//! environment (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, ...).
 //!
 //! ureq follows redirects with every header it was given, so a request with
 //! the host's headers follows them here instead, and drops those headers
@@ -51,7 +51,8 @@ use crate::storage::redirect::redirect_url;
 use crate::storage::resource::Resource;
 use crate::storage::response::{Reason, ResourceError};
 
-/// curl's default `CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS`.
+/// How long a connection attempt to one address runs alone before the next
+/// address is tried alongside it.
 const HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(200);
 
 /// The transport's worker threads: as many as the online file source's
@@ -421,7 +422,8 @@ struct Client {
     agent: ureq::Agent,
 }
 
-/// The curl error codes `handleResult` maps to `Reason::Connection`.
+/// The ureq errors that are connection failures (`Reason::Connection`): the
+/// host wasn't found, the connection failed or timed out, or I/O failed.
 fn is_connection_error(error: &ureq::Error) -> bool {
     matches!(
         error,

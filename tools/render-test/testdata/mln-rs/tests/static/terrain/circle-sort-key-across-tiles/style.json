@@ -1,0 +1,93 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Circles keep the order their sort keys give them over a plateau 2000 m high, where the red one west of the edge between two terrain tiles at zoom 13, sorted above the blue one east of it, stands on a terrain tile that reads other DEM tiles: the map looks as it does without terrain.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0.04,
+    -0.001
+  ],
+  "zoom": 13,
+  "pitch": 0,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/plateau-2000.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "sorted": {
+      "type": "geojson",
+      "maxzoom": 10,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.0431453125,
+                -0.001
+              ]
+            },
+            "properties": {
+              "key": 2,
+              "color": "red"
+            }
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.0447453125,
+                -0.001
+              ]
+            },
+            "properties": {
+              "key": 1,
+              "color": "blue"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "sorted",
+      "layout": {
+        "circle-sort-key": [
+          "get",
+          "key"
+        ]
+      },
+      "paint": {
+        "circle-color": [
+          "get",
+          "color"
+        ],
+        "circle-radius": 16
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

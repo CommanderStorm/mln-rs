@@ -45,9 +45,8 @@ fn string_to_number(s: &str) -> f64 {
     u64::from_str_radix(&s[2..], radix).map_or(f64::NAN, |n| n as f64)
 }
 
-/// JS `Number(value)`, as GL JS's `to-number` applies it: null and booleans
-/// convert, and a value that gives NaN, or isn't a string, number, boolean or
-/// null, fails.
+/// The style spec's `to-number` of one value: null and booleans convert, and
+/// a value that gives NaN, or isn't a string, number, boolean or null, fails.
 ///
 /// The style spec defines `to-number` on a string as ECMAScript's `ToNumber`
 /// (<https://maplibre.org/maplibre-style-spec/expressions/#to-number>,
@@ -473,7 +472,7 @@ mod tests {
     use super::*;
     use crate::expression::value::Value;
 
-    /// Strings `ToNumber` reads, with the values JS gives.
+    /// Strings `ToNumber` reads, with the values it gives.
     #[test]
     fn strings_convert_as_to_number() {
         let cases = [
@@ -502,7 +501,8 @@ mod tests {
         }
     }
 
-    /// Strings JS rejects but `str::parse` reads, which are accepted.
+    /// Strings `ToNumber` rejects but `str::parse` reads, which are
+    /// accepted.
     #[test]
     fn strings_beyond_to_number_are_accepted() {
         let cases = [("inf", f64::INFINITY), ("-INFINITY", f64::NEG_INFINITY), ("\u{85}1", 1.0)];

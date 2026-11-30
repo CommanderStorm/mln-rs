@@ -7,10 +7,10 @@ use serde::Deserialize;
 use crate::operations::{Operation, parse_operations};
 
 /// The fraction of a test's pixels that may differ from its expected image
-/// unless the test says otherwise, as in GL JS.
+/// unless the test says otherwise: the suite's default.
 const DEFAULT_ALLOWED: f64 = 0.00025;
 /// The color difference, from 0 to 1, past which a pixel differs unless the
-/// test says otherwise, as in GL JS.
+/// test says otherwise: the suite's default.
 const DEFAULT_THRESHOLD: f64 = 0.1285;
 
 /// How the map of a test renders.

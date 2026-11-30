@@ -62,7 +62,6 @@ mln_builtins = { package = "mln-rs-builtins", path = "../mln_builtins", features
   "gpu-conformance",
 ] }
 mln_engine = { package = "mln-rs-engine", path = "../mln_engine" }
-tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

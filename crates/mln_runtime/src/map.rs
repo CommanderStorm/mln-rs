@@ -61,11 +61,10 @@ pub struct MapOptions {
     /// uses them waits for the platform's font matcher to load. In the
     /// browser, which has no font files to read, the browser draws each
     /// glyph of that text in the font stack's families, then its sans-serif
-    /// font, as MapLibre GL JS does, unshaped.
+    /// font, unshaped.
     pub system_fonts: bool,
     /// Whether CJK ideographs, kana and hangul come from local fonts (the
-    /// fallback font faces, then the system's) before glyph PBFs, as
-    /// MapLibre GL JS's `localIdeographFontFamily` draws them, rather than
+    /// fallback font faces, then the system's) before glyph PBFs, rather than
     /// downloading a glyph PBF for every few characters. On by default.
     pub local_ideographs: bool,
     /// Whether the map's render sessions keep tiles in memory after they
@@ -839,8 +838,7 @@ impl Map {
     /// How the map's renderers draw glyphs from local fonts: with system
     /// fonts, from the fonts the system chooses, or in the browser, which
     /// has no font files, from the browser's canvas, falling back to its
-    /// sans-serif font as MapLibre GL JS's `localIdeographFontFamily`
-    /// defaults to.
+    /// sans-serif font.
     pub(crate) fn local_glyphs(&self) -> LocalGlyphs {
         let mut local = LocalGlyphs { ideographs: self.shared.local_ideographs, ..LocalGlyphs::default() };
         if self.shared.system_fonts {

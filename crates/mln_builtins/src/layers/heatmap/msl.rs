@@ -67,7 +67,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     device const ProjectionUBO& projection = projectionVector[uboIndex];
     // Over terrain, the kernel lies flat at the height of the ground under
     // its center. The ground in front of it doesn't hide it: its density
-    // adds up in screen space, as GL JS's does.
+    // adds up in screen space.
 #if defined(TERRAIN)
     const float ele = vertx.ground_height;
 #else

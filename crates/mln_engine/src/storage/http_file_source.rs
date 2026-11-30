@@ -105,9 +105,8 @@ impl TransferRequest {
 
     /// Finishes the request with the transfer's result (a transfer that
     /// failed before a response, such as a connection error, is an `Err`):
-    /// builds the response, as the header callback and
-    /// `handleResult(CURLcode)` do, and sends it to the request's callback,
-    /// unless the request was dropped. Any thread may call it.
+    /// builds the response ([`build_response`]) and sends it to the request's
+    /// callback, unless the request was dropped. Any thread may call it.
     pub(crate) fn finish(self, transfer: Result<Transfer, Box<ResourceError>>) {
         self.responder.on_cancel(|| {});
         if !self.is_cancelled() {
@@ -162,8 +161,8 @@ fn default_transport() -> Arc<dyn HttpTransport> {
     Arc::new(crate::storage::ureq_transport::Transport::new())
 }
 
-/// The response half of `HTTPRequest`, from a finished transfer: the header
-/// callback and `handleResult(CURLcode)`.
+/// The response to `resource` from a finished transfer: its status, headers
+/// and body, or the transfer's error.
 fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceError>>) -> Response {
     let mut response = Response::new();
     let transfer = match transfer {
@@ -249,7 +248,8 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
     if response_code == 200 || response_code == 206 {
         match transfer.body {
             Ok(data) => response.data = Some(Arc::new(data)),
-            // curl reports a failed transfer as an error code, not a status.
+            // A body that failed to arrive after a success status is the
+            // transfer's error, not a status.
             Err(error) => response.error = Some(error),
         }
     } else if response_code == 204 {
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn a_vector_tile_of_the_other_format_warns_and_still_delivers() {
-        let log = crate::tests::fixture_log::FixtureLog::new();
+        let log = crate::tests::log_capture::LogCapture::new();
         let res = response(200, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Mlt));
         assert!(res.data.is_some() && res.error.is_none());
         let warning = "The response's content type isn't the tileset's tile format \
@@ -608,7 +608,7 @@ mod tests {
 
     #[test]
     fn a_vector_tile_of_its_own_or_no_named_format_doesnt_warn() {
-        let log = crate::tests::fixture_log::FixtureLog::new();
+        let log = crate::tests::log_capture::LogCapture::new();
         response(200, &[("Content-Type", "application/vnd.maplibre-tile")], &tile_of(TileFormat::Mlt));
         response(200, &[("Content-Type", "application/octet-stream")], &tile_of(TileFormat::Mlt));
         response(200, &[("Content-Type", "application/x-protobuf")], &tile_of(TileFormat::Mvt));

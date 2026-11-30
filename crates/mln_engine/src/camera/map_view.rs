@@ -109,8 +109,8 @@ pub struct Viewport {
     pub center_clamped_to_ground: bool,
     /// Whether drags and zooms around a point on the globe turn the bearing,
     /// so the planet keeps its orientation, and a drag can carry the camera
-    /// over a pole. Off by default: they keep the bearing, as MapLibre GL JS
-    /// does. It changes nothing while the map draws Mercator.
+    /// over a pole. Off by default: they keep the bearing, as they do on
+    /// Mercator. It changes nothing while the map draws Mercator.
     pub globe_free_bearing: bool,
 }
 

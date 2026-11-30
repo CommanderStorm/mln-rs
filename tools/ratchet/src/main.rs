@@ -13,21 +13,28 @@
 //!   file that names the `Borrow` or `BorrowMut` trait and never `RefCell` counts
 //!   none: its calls are the trait's.
 //!
-//! Two more in the workspace's test code (`#[cfg(test)]` items, the files of
-//! their modules, and the files under a package's `tests/`), outside `patches/`
-//! and this tool, whose tests name the patterns:
+//! Two more outside `patches/` and this tool, whose tests name the patterns:
 //!
-//! - `clock`: `Instant::now`, `SystemTime::now`, `thread::sleep` (or a `sleep`
-//!   imported from `std::thread`), `recv_timeout`, `wait_timeout` and
-//!   `park_timeout`. A test that reads the wall clock or waits out a timeout
-//!   passes or fails with its machine's speed; read time from a held clock and
-//!   wait on events instead.
-//! - `port`: lines that trace a test to the C++ suite it was ported from, such
-//!   as a `// gtest:` marker, a `.cpp` or `.hpp` file, `Port-only`, or a
-//!   mention of `C++`, `gtest` or `gtests` (also as part of a name, such as
-//!   `gtest_sky`) or `mbgl`, and once more for a test file whose path names
-//!   `gtest` or `gtests`. A test answers to mln-rs's contracts, and its name
-//!   says which.
+//! - `clock`, in the workspace's test code (`#[cfg(test)]` items, the files of
+//!   their modules, and the files under a package's `tests/`): `Instant::now`,
+//!   `SystemTime::now`, `.elapsed()`, `thread::sleep` (or a `sleep` imported
+//!   from `std::thread`), `recv_timeout`, `wait_timeout` and `park_timeout`. A
+//!   test that reads the wall clock or waits out a timeout passes or fails
+//!   with its machine's speed; read time from a held clock and wait on events
+//!   instead.
+//! - `port`, in all code but the libraries that `vendor/` keeps from
+//!   third-party code, which credit their sources: lines that trace code to
+//!   the C++ suite it was ported from, such as a `// gtest:` marker, a `.cpp`
+//!   or `.hpp` file, `Port-only`, or a mention of `C++`, `gtest` or `gtests`
+//!   (also as part of a name, such as `gtest_sky`) or `mbgl`, and once more for
+//!   a test file whose path names `gtest` or `gtests`. Code answers to
+//!   mln-rs's contracts, and a test's name says which.
+//!
+//! The scan reads text, not Rust. It ends a `#[cfg(test)]` item at its closing
+//! brace by counting braces, and it reads strings and block comments as code,
+//! so a rare form can miscount, such as a brace in a string or a clock call in
+//! a comment. It nudges rather than proves: review raises or lowers a count it
+//! gets wrong by hand.
 //!
 //! `tools/ratchet/baseline.toml` records the counts. A file absent from it allows
 //! none, and a count above its baseline fails. A count below its baseline also
@@ -78,9 +85,13 @@ static BORROW_TRAIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bBorrow(?:
 static REF_CELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bRefCell\b").unwrap());
 static TEST_DIRECTORY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:(?:crates|vendor|examples|tools)/[^/]+/)?tests/").unwrap());
-static UNSCANNED_TESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:patches|tools/ratchet)/").unwrap());
+static UNSCANNED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:patches|tools/ratchet)/").unwrap());
+static THIRD_PARTY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^vendor/").unwrap());
 static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:Instant::now|SystemTime::now|thread::sleep|recv_timeout|wait_timeout\w*|park_timeout)\b").unwrap()
+    Regex::new(
+        r"\b(?:Instant::now|SystemTime::now|thread::sleep|recv_timeout|wait_timeout\w*|park_timeout)\b|\.elapsed\(\)",
+    )
+    .unwrap()
 });
 static SLEEP_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bthread::(?:sleep\b|\{[^}]*\bsleep\b)").unwrap());
 static SLEEP_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^\w.:])sleep\s*\(").unwrap());
@@ -218,10 +229,11 @@ impl<'a> Source<'a> {
     }
 
     /// The counts, in `RULES`' order: the library rules' over its code outside
-    /// tests, and the test rules' over its tests.
+    /// tests, the clock's over its tests, and the port's over all of it.
     fn counts(&self) -> [usize; RULES.len()] {
         let [panic, borrow] = if LIBRARY_SOURCE.is_match(self.path) { self.library_counts() } else { [0, 0] };
-        let [clock, port] = if UNSCANNED_TESTS.is_match(self.path) { [0, 0] } else { self.test_counts() };
+        let [clock, port] =
+            if UNSCANNED.is_match(self.path) { [0, 0] } else { [self.clock_count(), self.port_count()] };
         [panic, borrow, clock, port]
     }
 
@@ -235,13 +247,11 @@ impl<'a> Source<'a> {
         [panic, borrow]
     }
 
-    fn test_counts(&self) -> [usize; 2] {
-        let lines: Vec<&str> =
-            self.lines.iter().zip(&self.tests).filter(|(_, test)| **test).map(|(line, _)| *line).collect();
-        let code: Vec<&str> = lines.iter().map(|line| code_part(line)).collect();
+    fn clock_count(&self) -> usize {
+        let code: Vec<&str> =
+            self.lines.iter().zip(&self.tests).filter(|(_, test)| **test).map(|(line, _)| code_part(line)).collect();
         let imports_sleep = code.iter().any(|line| SLEEP_IMPORT.is_match(line));
-        let clock = code
-            .iter()
+        code.iter()
             // An import names a clock without reading it.
             .filter(|line| !line.trim_start().starts_with("use "))
             .map(|line| {
@@ -252,11 +262,17 @@ impl<'a> Source<'a> {
                 };
                 CLOCK.find_iter(line).count() + sleeps
             })
-            .sum();
+            .sum()
+    }
+
+    /// The lines that trace code to the C++ suite, but in a library that
+    /// keeps third-party code, and once more for a test file named for it.
+    fn port_count(&self) -> usize {
+        let third_party = THIRD_PARTY.is_match(self.path);
+        let lines = self.lines.iter().zip(&self.tests).filter(|(_, test)| **test || !third_party);
         let whole_file = !self.tests.contains(&false);
         let ported_name = whole_file && PORTED_PATH.is_match(self.path);
-        let port = lines.iter().filter(|line| PORT.is_match(line)).count() + usize::from(ported_name);
-        [clock, port]
+        lines.filter(|(line, _)| PORT.is_match(line)).count() + usize::from(ported_name)
     }
 
     /// Path prefixes of the files of the `#[cfg(test)] mod name;` modules.

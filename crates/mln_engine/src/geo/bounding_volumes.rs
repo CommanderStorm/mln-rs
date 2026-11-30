@@ -54,8 +54,7 @@ fn ideal_near_far_plane_distance(horizon_plane: DVec4, near_plane: DVec4) -> f64
 }
 
 /// Moves the far corners in along the frustum's edges until the far plane
-/// reaches no further than the horizon, as GL JS's
-/// `adjustFarPlaneByHorizonPlane` does. The near corners are the first four.
+/// reaches no further than the horizon. The near corners are the first four.
 fn adjust_far_plane_by_horizon_plane(corners: &mut [DVec3; 8], near_plane_indices: [usize; 3], horizon_plane: DVec4) {
     const NEAR_OFFSET: usize = 0;
     const FAR_OFFSET: usize = 4;
@@ -262,7 +261,7 @@ impl Frustum {
 
     /// The frustum that `inv_proj` takes clip space's cube to, with x and y
     /// in the tile units of `zoom` and z left in the units `inv_proj` gives
-    /// it, meters for a map's projection matrix (GL JS `createFrustum`). Boxes
+    /// it, meters for a map's projection matrix. Boxes
     /// tested against it with [`intersects_box`](Self::intersects_box) take
     /// the same units.
     #[must_use]
@@ -385,17 +384,16 @@ impl Frustum {
         IntersectionResult::Intersects
     }
 
-    /// A conservative intersection test of a box of any height, as GL JS's
-    /// `Aabb.intersectsFrustum`: the box is separate if all of it is behind
-    /// one plane, or outside the frustum's bounds along an axis. It may
-    /// report an intersection where there is none. A box that only touches a
-    /// plane from outside intersects it.
+    /// A conservative intersection test of a box of any height: the box is
+    /// separate if all of it is behind one plane, or outside the frustum's
+    /// bounds along an axis. It may report an intersection where there is
+    /// none. A box that only touches a plane from outside intersects it.
     #[must_use]
     pub(crate) fn intersects_box(&self, aabb: &Aabb) -> IntersectionResult {
         let mut fully_inside = true;
         for plane in &self.planes {
             // The plane's distance to the box's corners nearest and farthest
-            // along its normal, summed in GL JS's order.
+            // along its normal, from the plane's offset, summed x, y, then z.
             let mut distance_min = plane.w;
             let mut distance_max = plane.w;
             for axis in 0..3 {
@@ -430,9 +428,9 @@ impl Frustum {
         &self.planes
     }
 
-    /// This frustum with its far plane `distance` farther from `camera`, GL
-    /// JS's `pushFrustumFarPlane`. Each far corner moves along its ray from
-    /// the camera to the moved plane, so the frustum stays a pyramid.
+    /// This frustum with its far plane `distance` farther from `camera`. Each
+    /// far corner moves along its ray from the camera to the moved plane, so
+    /// the frustum stays a pyramid.
     #[must_use]
     pub(crate) fn with_far_plane_pushed(&self, distance: f64, camera: DVec3) -> Frustum {
         const FAR: usize = 5;

@@ -13,10 +13,10 @@ macro_rules! terrain_msl_ground_visibility {
     () => {
         r#"
 #if defined(TERRAIN)
-// GL JS's `depthOpacity`: 1 where a point `w` from the eye, at `ndc`, is in
-// front of the ground drawn there, fading to 0 behind it over GL JS's ramp
-// of its NDC depth, which `depth_factor` scales; 1 where no ground is drawn
-// there or `ndc` is outside the view. The texels' rows run from the top.
+// 1 where a point `w` from the eye, at `ndc`, is in front of the ground drawn
+// there, fading to 0 behind it over a short ramp of its NDC depth, which
+// `depth_factor` scales; 1 where no ground is drawn there or `ndc` is outside
+// the view. The texels' rows run from the top.
 static float ground_depth_opacity(float2 ndc, float w, float depth_factor, texture2d<float, access::read> depth) {
     if (any(abs(ndc) > float2(1.0))) {
         return 1.0;
@@ -33,11 +33,11 @@ static float ground_depth_opacity(float2 ndc, float w, float depth_factor, textu
     return 1.0 - clamp(-500.0 * d, 0.0, 1.0);
 }
 
-// GL JS's `calculate_visibility` of the point at `clip`: 1 where the ground
-// drawn in front doesn't hide it, 0 where it does, averaged with the point
-// 0.01 NDC above it where it is partly hidden. The ramp's scale is GL JS's:
-// `2n` of a near plane `n` a fiftieth of the view's height, in pixels, a
-// `GlobalPaintParamsUBO`'s `world_size.y / pixel_ratio`.
+// The visibility of the point at `clip`: 1 where the ground drawn in front
+// doesn't hide it, 0 where it does, averaged with the point 0.01 NDC above it
+// where it is partly hidden. The ramp's scale is `2n` of a near plane `n` a
+// fiftieth of the view's height, in pixels, a `GlobalPaintParamsUBO`'s
+// `world_size.y / pixel_ratio`.
 static float ground_visibility(float4 clip, float view_height, texture2d<float, access::read> depth) {
     if (clip.w <= 0.0) {
         return 1.0;
@@ -289,10 +289,10 @@ static float surface_height(float2 pos, float4 dem_coords, texture2d<float, acce
     return ground_height(pos, dem_coords, dem, props);
 }
 
-// `color`, premultiplied, of the surface `view_depth` pixels along the
-// view, covered by `fog`, as GL JS's terrain is: mixed in linear components
-// toward the fog's color by the square of how far past the ground blend the
-// fog's depth is. The fog's alpha weighs its color; the coverage stays.
+// `color`, premultiplied, of the surface `view_depth` pixels along the view,
+// covered by `fog`: mixed in linear components toward the fog's color by the
+// square of how far past the ground blend the fog's depth is. The fog's alpha
+// weighs its color; the coverage stays.
 static float4 fogged(float4 color, float view_depth, device const TerrainSurfaceUBO& fog) {
     const float near = fog.depth_range.x;
     const float far = fog.depth_range.y;

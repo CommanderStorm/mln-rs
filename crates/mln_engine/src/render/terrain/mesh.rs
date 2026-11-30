@@ -4,21 +4,20 @@
 
 use mln_style::constants::EXTENT;
 
-/// The quads along each side of a tile's grid (GL JS's terrain `meshSize`).
+/// The quads along each side of a tile's grid.
 pub(crate) const MESH_SIZE: u16 = 128;
 
 /// The y of a vertex at the north pole, which the globe's projection puts
-/// there (GL JS's `NORTH_POLE_Y`).
+/// there.
 pub(crate) const NORTH_POLE_Y: i16 = i16::MIN;
-/// The y of a vertex at the south pole (GL JS's `SOUTH_POLE_Y`).
+/// The y of a vertex at the south pole.
 pub(crate) const SOUTH_POLE_Y: i16 = i16::MAX;
 
 /// A vertex of the grid: x and y in tile units, 1 on a skirt's lower edge
 /// and 0 elsewhere, and 0.
 pub(crate) type TerrainVertex = [i16; 4];
 
-/// The grid of a terrain tile: `MESH_SIZE`² quads over the tile, as GL JS's
-/// `getTerrainMesh` makes them, in its vertex and index order, with or
+/// The grid of a terrain tile: `MESH_SIZE`² quads over the tile, with or
 /// without skirts on its four edges, and with caps from its north or south
 /// edge to the pole for a tile of the first or last row on the globe.
 pub(crate) struct TerrainMesh {
@@ -47,7 +46,7 @@ impl TerrainMesh {
                 mesh.indices.extend([i, i + row + 1, i + 1]);
             }
         }
-        // GL JS's caps are its north and south skirts moved to the poles.
+        // The caps are the north and south skirts moved to the poles.
         let [north, south] = poles;
         let extent = EXTENT as i16;
         let north = if north { Some([NORTH_POLE_Y, 0]) } else { skirts.then_some([0, 1]) };
@@ -59,7 +58,7 @@ impl TerrainMesh {
         mesh
     }
 
-    /// GL JS's `_buildSkirts`' north and south walls: from the grid's first
+    /// The north and south walls: from the grid's first
     /// and last rows to the vertices at `north` and `south`, each a y and a
     /// skirt flag (1 for a skirt, whose lower vertices the vertex stage
     /// lowers, 0 for a cap to a pole); none for `None`.
@@ -86,7 +85,7 @@ impl TerrainMesh {
         }
     }
 
-    /// GL JS's `_buildSkirts`' west and east walls.
+    /// The west and east skirts.
     fn add_side_skirts(&mut self, delta: i16) {
         let size = MESH_SIZE;
         let row = size + 1;

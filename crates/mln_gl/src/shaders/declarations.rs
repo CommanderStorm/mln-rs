@@ -4,12 +4,12 @@
 // read each, at the precisions of `precision`, which the program's GL ES
 // declarations (`GlslEsDeclarations`) give.
 //
-// - A block is anonymous, as GL JS's are, so that its members are the
-//   program's uniforms, `u_<member>`, but where the program's GL ES
-//   declarations name them otherwise, and
-//   a pad `<buffer>_<pad>`. The engine's projection, which every vertex
-//   stage declares for its prelude, is the instance `projection` instead:
-//   the programs' own blocks have its members' names (`matrix`).
+// - A block is anonymous, so that its members are the program's uniforms,
+//   `u_<member>`, but where the program's GL ES declarations name them
+//   otherwise, and a pad `<buffer>_<pad>`. The engine's projection, which
+//   every vertex stage declares for its prelude, is the instance
+//   `projection` instead: the programs' own blocks have its members' names
+//   (`matrix`).
 // - A storage buffer's block is the element of it that a draw binds.
 // - The blocks that both stages read come first, in both stages: SwiftShader
 //   misreads a fragment stage whose blocks shared with the vertex stage

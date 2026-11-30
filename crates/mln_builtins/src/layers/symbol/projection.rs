@@ -172,7 +172,7 @@ impl<'a> SymbolHeights<'a> {
     /// The height above sea level, in meters, of a symbol `height_offset`
     /// meters up from its anchor at `point`, in tile units, before
     /// `*-translate`: the translation moves a symbol on screen, not over the
-    /// ground, as GL JS's shaders draw it.
+    /// ground.
     #[must_use]
     pub(crate) fn at(&self, point: Vec2, height_offset: f32) -> f32 {
         self.ground.map_or(0.0, |ground| ground.height(point)) + height_offset

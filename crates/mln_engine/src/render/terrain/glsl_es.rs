@@ -25,10 +25,10 @@ macro_rules! terrain_glsl_es_ground_visibility {
     () => {
         r"#ifdef TERRAIN
 
-// GL JS's `depthOpacity`: 1 where a point `w` from the eye, at `ndc`, is in
-// front of the ground drawn there, fading to 0 behind it over GL JS's ramp
-// of its NDC depth, which `depth_factor` scales; 1 where no ground is drawn
-// there or `ndc` is outside the view. GL stores the rows from the bottom.
+// 1 where a point `w` from the eye, at `ndc`, is in front of the ground drawn
+// there, fading to 0 behind it over a short ramp of its NDC depth, which
+// `depth_factor` scales; 1 where no ground is drawn there or `ndc` is outside
+// the view. GL stores the rows from the bottom.
 highp float ground_depth_opacity(highp vec2 ndc, highp float w, highp float depth_factor) {
     if (any(greaterThan(abs(ndc), vec2(1.0)))) {
         return 1.0;
@@ -45,11 +45,10 @@ highp float ground_depth_opacity(highp vec2 ndc, highp float w, highp float dept
     return 1.0 - clamp(-500.0 * d, 0.0, 1.0);
 }
 
-// GL JS's `calculate_visibility` of the point at `clip`: 1 where the ground
-// drawn in front doesn't hide it, 0 where it does, averaged with the point
-// 0.01 NDC above it where it is partly hidden. The ramp's scale is GL JS's:
-// `2n` of a near plane `n` a fiftieth of the view's height, in pixels,
-// `u_world_size.y / u_pixel_ratio`.
+// The visibility of the point at `clip`: 1 where the ground drawn in front
+// doesn't hide it, 0 where it does, averaged with the point 0.01 NDC above it
+// where it is partly hidden. The ramp's scale is `2n` of a near plane `n` a
+// fiftieth of the view's height, in pixels, `u_world_size.y / u_pixel_ratio`.
 highp float ground_visibility(highp vec4 clip, highp float view_height) {
     if (clip.w <= 0.0) {
         return 1.0;
@@ -333,11 +332,10 @@ void main() {
         r"in vec2 v_drape_pos;
 in highp float v_view_depth;
 
-// `color`, premultiplied, of the surface `view_depth` pixels along the
-// view, covered by the fog, as GL JS's terrain is: mixed in linear
-// components toward the fog's color by the square of how far past the
-// ground blend the fog's depth is. The fog's alpha weighs its color; the
-// coverage stays.
+// `color`, premultiplied, of the surface `view_depth` pixels along the view,
+// covered by the fog: mixed in linear components toward the fog's color by the
+// square of how far past the ground blend the fog's depth is. The fog's alpha
+// weighs its color; the coverage stays.
 highp vec4 fogged(highp vec4 color, highp float view_depth) {
     highp float near = u_depth_range.x;
     highp float far = u_depth_range.y;

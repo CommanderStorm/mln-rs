@@ -8,8 +8,8 @@ use crate::render::terrain::ubo::TerrainFog;
 
 /// The fog over the surface in `view` under `sky`, or none without a sky.
 ///
-/// The fog's depth runs, as GL JS's does, from the camera's distance to sea
-/// level to the far plane, which the view fits to its horizon. A view
+/// The fog's depth runs from the camera's distance to sea level to the far
+/// plane, which the view fits to its horizon. A view
 /// pitched less than 60° shows no horizon, and its far plane is just past
 /// the top of the view, so the fog fades in from 60° to 70°. It fades out
 /// as the view turns to the globe, whose atmosphere covers its limb.

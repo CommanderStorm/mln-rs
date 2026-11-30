@@ -1,10 +1,6 @@
 use std::sync::Barrier;
 
-use mln_builtins::conformance::{
-    clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, mipmapped_writes, pulled_walls, readbacks, resources_in_use,
-    terrain_heights, topologies, transparent_replace, vertex_layouts, written_vertex_texels,
-};
+use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures};
 use mln_builtins::layers::fill_extrusion::programs::FILL_EXTRUSION_INSTANCED;
 use mln_gfx::Rgba;
 use mln_gfx::gpu::{BufferUsage, ColorAttachment};
@@ -14,37 +10,13 @@ use objc2_metal::MTLSharedEvent as _;
 
 use super::*;
 
-/// A conformance check of a backend alone.
-type Check = fn(&mut MetalGpu) -> Result<(), GpuError>;
-
-/// The conformance checks that take a backend alone, by name.
-const CHECKS: [(&str, Check); 15] = [
-    ("clip_mask_and_background", clip_mask_and_background),
-    ("invalid_calls", invalid_calls),
-    ("transparent_replace", transparent_replace),
-    ("topologies", topologies),
-    ("readbacks", readbacks),
-    ("resources_in_use", resources_in_use),
-    ("depth_only", depth_only),
-    ("written_vertex_texels", written_vertex_texels),
-    ("drawn_vertex_texels", drawn_vertex_texels),
-    ("terrain_heights", terrain_heights),
-    ("mipmapped_targets", mipmapped_targets),
-    ("mipmapped_writes", mipmapped_writes),
-    ("vertex_layouts", vertex_layouts),
-    ("instanced_walls", instanced_walls),
-    ("pulled_walls", pulled_walls),
-];
-
-/// Each check passes on a backend of its own.
+/// Each check passes on a backend of its own. Metal runs none of its own,
+/// and not `wall_quads`: its devices never rasterize on the CPU
+/// (`Caps::cpu_rasterizer`), so the program of wall quads has no MSL.
 #[test]
 fn the_backend_passes_the_conformance_checks() {
     let device = Device::new(None).expect("Metal device");
-    let failures: Vec<String> = CHECKS
-        .into_iter()
-        .filter_map(|(name, check)| check(&mut MetalGpu::new(&device)).err().map(|error| format!("{name}: {error}")))
-        .collect();
-    assert!(failures.is_empty(), "{failures:#?}");
+    assert_checks_pass(&[], || Some(MetalGpu::new(&device)));
 }
 
 #[test]

@@ -351,7 +351,7 @@ impl LineContentSize {
     }
 
     /// How far below the line's top a section `size` tall starts. A vertical
-    /// glyph ignores `vertical_align`, as in GL JS.
+    /// glyph ignores `vertical_align`.
     fn baseline_offset(&self, size: f32, vertical: bool, vertical_align: VerticalAlign) -> f32 {
         if vertical {
             return self.vertical_width - size;

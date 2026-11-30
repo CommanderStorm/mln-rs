@@ -39,7 +39,7 @@ pub struct MapOptions {
     pub fast_pfor_enabled: bool,
     /// How long a continuous map's symbols fade in and out as placement
     /// changes what shows, and its patterns cross-fade as the zoom crosses
-    /// an integer, as MapLibre GL JS's `fadeDuration`: placement runs again
+    /// an integer: placement runs again
     /// once a fade has had this long, sooner while the map zooms out. By
     /// default, the style's transition duration, with placement waiting at
     /// least the default transition's 300 ms. Either way, nothing fades

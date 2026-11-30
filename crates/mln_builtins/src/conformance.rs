@@ -22,12 +22,18 @@
 //! arrays, and `memory_growth` writes and a read while the instance's
 //! memory grows. [`terrain_heights`] reads back the heights that the terrain's
 //! height rule reads on the GPU, against the CPU's.
+//!
+//! [`checks`] lists the checks that take a backend alone, and
+//! [`assert_checks_pass`] runs them with a backend's own. [`logs`] catches
+//! what a backend logs.
 
 mod cases;
 #[rustfmt::skip]
 mod glsl;
 #[rustfmt::skip]
 mod glsl_es;
+#[cfg(not(target_family = "wasm"))]
+pub mod logs;
 #[rustfmt::skip]
 mod msl;
 pub mod programs;
@@ -56,6 +62,56 @@ pub use self::cases::*;
 pub use self::terrain::terrain_heights;
 use crate::layers::background::programs::BACKGROUND;
 use crate::layers::background::ubo::{BackgroundDrawableUnionUBO, BackgroundPropsUBO};
+
+/// A conformance check of a backend alone.
+pub type Check<G> = fn(&mut G) -> Result<(), GpuError>;
+
+/// The checks that take a backend alone and that every backend passes, by
+/// name. [`wall_quads`] is not one: its program draws the walls of devices
+/// that rasterize on the CPU (`Caps::cpu_rasterizer`), which Metal never
+/// does, so it has no MSL; each other backend runs it as its own.
+#[must_use]
+pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 15] {
+    [
+        ("clip_mask_and_background", clip_mask_and_background),
+        ("invalid_calls", invalid_calls),
+        ("transparent_replace", transparent_replace),
+        ("topologies", topologies),
+        ("depth_only", depth_only),
+        ("written_vertex_texels", written_vertex_texels),
+        ("drawn_vertex_texels", drawn_vertex_texels),
+        ("terrain_heights", terrain_heights),
+        ("mipmapped_targets", mipmapped_targets),
+        ("mipmapped_writes", mipmapped_writes),
+        ("vertex_layouts", vertex_layouts),
+        ("readbacks", readbacks),
+        ("resources_in_use", resources_in_use),
+        ("instanced_walls", instanced_walls),
+        ("pulled_walls", pulled_walls),
+    ]
+}
+
+/// Runs [`checks`] and then `own`, each on a backend that `new` makes for
+/// it, and panics with every check that returned an error. `None` for the
+/// first check skips them all, where the machine has no device; `None` for
+/// a later one fails with the errors so far.
+///
+/// # Panics
+///
+/// Where a check fails, or a device that the first check had goes.
+pub fn assert_checks_pass<G: Gpu>(own: &[(&'static str, Check<G>)], mut new: impl FnMut() -> Option<G>) {
+    let mut failures = Vec::new();
+    for (index, (name, check)) in checks().iter().chain(own).enumerate() {
+        let Some(mut gpu) = new() else {
+            assert_eq!(index, 0, "no device for {name} after earlier checks had one: {failures:#?}");
+            return;
+        };
+        if let Err(error) = check(&mut gpu) {
+            failures.push(format!("{name}: {error}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
 
 /// The size of the frame's color texture.
 pub const SIZE: Size = Size { width: 64, height: 32 };

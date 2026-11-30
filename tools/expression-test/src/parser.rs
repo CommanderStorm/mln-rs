@@ -352,8 +352,8 @@ fn to_display_json(value: &Value) -> serde_json::Value {
 }
 
 /// The JSON document the round trip re-parses: the serialized expression as
-/// a style's JSON text writes it (GL JS's `JSON.stringify`, so NaN and the
-/// infinities become null), read back.
+/// a style's JSON text writes it (ECMAScript's `JSON.stringify`, so NaN and
+/// the infinities become null), read back.
 #[must_use]
 pub(crate) fn to_document(value: &Value) -> serde_json::Value {
     let text = mln_style::expression::value::stringify(&mln_style::expression::value::from_feature_value(value));

@@ -1,0 +1,15 @@
+[
+  {
+    "type": "Feature",
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        0.0,
+        0.4998715882588853
+      ]
+    },
+    "properties": {},
+    "source": "points",
+    "state": {}
+  }
+]

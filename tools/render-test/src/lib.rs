@@ -27,6 +27,7 @@ use std::sync::Arc;
 pub use cli::{Arguments, Command, parse_arguments, usage};
 pub use map::harness_device;
 use mln_engine::{Registry, RegistryBuilder};
+use mln_style::expression::functions::RegisterError;
 pub use report::{Statistics, Status, TestResult};
 pub use runner::{RunResult, run};
 
@@ -40,6 +41,35 @@ pub fn registry() -> Arc<Registry> {
         .and_then(|()| builder.add_projection(national_grid::national_grid("EPSG:27700")));
     debug_assert_eq!(registered, Ok(()), "the built-ins and the National Grid register into an empty builder");
     builder.build()
+}
+
+/// Whether the render tests of a crate's own types pass: the tests of its
+/// `render-tests/manifest.json`, on maps of the built-ins and the types that
+/// `register` adds, with the tile workers in `tile_worker_codec` workers
+/// behind the worker codec (0: on the map's thread pool). `built` and
+/// `target_tmpdir` are the test's `CARGO_MANIFEST_DIR` and
+/// `CARGO_TARGET_TMPDIR` where it was built ([`package_dir`],
+/// [`test_output_dir`]), and the report and each test's images go in `name`
+/// in the test output directory.
+///
+/// # Panics
+///
+/// Where `register` fails, or the manifest doesn't load.
+#[must_use]
+pub fn crate_tests_pass(
+    built: &str,
+    target_tmpdir: &str,
+    name: &str,
+    tile_worker_codec: usize,
+    register: fn(&mut RegistryBuilder) -> Result<(), RegisterError>,
+) -> bool {
+    let manifest = package_dir(built).join("render-tests/manifest.json");
+    let mut arguments = Arguments::new(manifest, test_output_dir(target_tmpdir).join(name));
+    arguments.tile_worker_codec = tile_worker_codec;
+    let mut builder = RegistryBuilder::new();
+    mln_builtins::register_builtins(&mut builder).unwrap();
+    register(&mut builder).unwrap();
+    run(&arguments, Some(map::factory(builder.build()))).unwrap().passed()
 }
 
 /// Runs the command line `args`, without the program name, and returns the

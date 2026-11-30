@@ -116,11 +116,80 @@ fn a_device_names_its_gpu_by_index() {
     assert_eq!(ErrorKind::NotFound, Device::with_backend(BackendType::OpenGL, past(1)).unwrap_err().kind);
 }
 
+/// A host of a ring of its own textures, which hands frames back with a
+/// sync object of its own, of [`SyncingHost::KIND`], and takes the
+/// session's of the same kind.
+#[cfg(any(
+    all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
+    all(feature = "d3d12", windows),
+    all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
+))]
+trait SyncingHost {
+    const KIND: SyncKind;
+    type Texture: Clone;
+
+    /// A new texture of the ring's size.
+    fn texture(&mut self) -> Self::Texture;
+    fn ring(&self, textures: &[Self::Texture]) -> BorrowedRing;
+    /// The host's sync object at `value`, which only [`signal`](Self::signal)
+    /// reaches.
+    fn sync(&self, value: u64) -> GpuSync;
+    fn signal(&self, value: u64);
+    /// Whether the session's `sync` has reached its value.
+    fn reached(&self, sync: GpuSync) -> bool;
+}
+
+/// A replacement or a release completes without waiting for the frames
+/// drawn into the textures that it lets go of: it hands over the session's
+/// sync at the value that their work signals. Each time, a frame drawn into
+/// a texture that the host gave back waits for the host's sync, which the
+/// host signals only after the completion. Without textures, a release or a
+/// new ring lets go of none.
+///
+/// The caller holds `device` past the end, so that `host` destroys its
+/// objects before the device goes.
+#[cfg(any(
+    all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
+    all(feature = "d3d12", windows),
+    all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
+))]
+fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames<H: SyncingHost>(device: &Device, mut host: H) {
+    let (old, new) = ([host.texture()], [host.texture()]);
+    let runtime = runtime();
+    let map = map_of(&runtime, "#ff0000");
+    let target = RenderTarget::Borrowed { size: SIZE, ring: host.ring(&old), device: device.clone() };
+    let session = attach(&map, target, SyncKinds::of(&[H::KIND]));
+    for value in [1, 2] {
+        assert_eq!(FrameDisposition::Rendered, render(&session));
+        let frame = session.acquire_frame().unwrap().expect("a frame");
+        let produced = frame.producer_sync();
+        assert_eq!(H::KIND, produced.kind);
+        eventually(|| host.reached(produced));
+        frame.release(ConsumerSync::of(host.sync(value))).unwrap();
+        // The next frame waits for the host's sync on the GPU.
+        assert_eq!(FrameDisposition::Rendered, render(&session));
+        let ended = if value == 1 {
+            wait(session.set_ring(SIZE, host.ring(&new))).1
+        } else {
+            wait(session.release_target()).expect("a ring's sync")
+        };
+        assert_eq!(H::KIND, ended.kind);
+        assert!(!host.reached(ended), "the frame ran before the host's sync");
+        host.signal(value);
+        eventually(|| host.reached(ended));
+    }
+    assert_eq!(Some(GpuSync::of(SyncKind::CpuComplete)), wait(session.release_target()));
+    assert_eq!(GpuSync::of(SyncKind::CpuComplete), wait(session.set_ring(SIZE, host.ring(&old))).1);
+    assert_eq!(FrameDisposition::Rendered, render(&session));
+    wait(session.detach());
+}
+
 #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
 mod vulkan {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use mln_vulkan::ash::vk::Handle as _;
     use mln_vulkan::ash::{self, vk};
 
     use super::*;
@@ -500,7 +569,6 @@ mod vulkan {
     }
 
     fn timeline_sync(semaphore: vk::Semaphore, value: u64) -> ConsumerSync {
-        use vk::Handle as _;
         ConsumerSync::of(GpuSync { kind: SyncKind::VulkanTimelineSemaphore, handle: semaphore.as_raw(), value })
     }
 
@@ -566,49 +634,44 @@ mod vulkan {
     }
 
     fn timeline_of(frame: &mln_runtime::AcquiredFrame) -> (vk::Semaphore, u64) {
-        use vk::Handle as _;
         let sync = frame.producer_sync();
         assert_eq!(SyncKind::VulkanTimelineSemaphore, sync.kind);
         (vk::Semaphore::from_raw(sync.handle), sync.value)
     }
 
-    // A replacement or a release completes without waiting for the frames
-    // drawn into the images that it lets go of: it hands over the timeline
-    // value that their work signals. Each time, a frame drawn into an image
-    // that the host gave back waits for the host's timeline, which the host
-    // signals only after the completion.
+    /// The host and its timeline.
+    struct TimelineHost(Host, vk::Semaphore);
+
+    impl SyncingHost for TimelineHost {
+        const KIND: SyncKind = SyncKind::VulkanTimelineSemaphore;
+        type Texture = mln_vulkan::BorrowedImage;
+
+        fn texture(&mut self) -> mln_vulkan::BorrowedImage {
+            self.0.image()
+        }
+
+        fn ring(&self, images: &[mln_vulkan::BorrowedImage]) -> BorrowedRing {
+            Host::ring(images)
+        }
+
+        fn sync(&self, value: u64) -> GpuSync {
+            GpuSync { kind: Self::KIND, handle: self.1.as_raw(), value }
+        }
+
+        fn signal(&self, value: u64) {
+            self.0.signal(self.1, value);
+        }
+
+        fn reached(&self, sync: GpuSync) -> bool {
+            self.0.counter(vk::Semaphore::from_raw(sync.handle)) >= sync.value
+        }
+    }
+
     #[test]
     fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames() {
-        use vk::Handle as _;
         let Some((device, mut host)) = with_timelines() else { return };
-        let (old, new) = ([host.image()], [host.image()]);
         let timeline = host.timeline();
-        let runtime = runtime();
-        let map = map_of(&runtime, "#ff0000");
-        let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&old), device: device.clone() };
-        let session = attach(&map, target, SyncKinds::of(&[SyncKind::VulkanTimelineSemaphore]));
-        for value in [1, 2] {
-            assert_eq!(FrameDisposition::Rendered, render(&session));
-            let frame = session.acquire_frame().unwrap().expect("a frame");
-            let (producer, produced) = timeline_of(&frame);
-            eventually(|| host.counter(producer) >= produced);
-            frame.release(timeline_sync(timeline, value)).unwrap();
-            // The next frame waits for the host's timeline on the device.
-            assert_eq!(FrameDisposition::Rendered, render(&session));
-            let sync = if value == 1 {
-                wait(session.set_ring(SIZE, Host::ring(&new))).1
-            } else {
-                wait(session.release_target()).expect("a ring's sync")
-            };
-            assert_eq!(SyncKind::VulkanTimelineSemaphore, sync.kind);
-            let ended = vk::Semaphore::from_raw(sync.handle);
-            assert!(host.counter(ended) < sync.value, "the frame ran before the host's timeline");
-            host.signal(timeline, value);
-            eventually(|| host.counter(ended) >= sync.value);
-        }
-        // Without images, a release lets go of none.
-        assert_eq!(Some(GpuSync::of(SyncKind::CpuComplete)), wait(session.release_target()));
-        wait(session.detach());
+        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(&device, TimelineHost(host, timeline));
     }
 
     // The host reads each frame on the queue that it shares with the
@@ -635,7 +698,6 @@ mod vulkan {
 
     #[test]
     fn a_session_presents_to_the_hosts_surface() {
-        use vk::Handle as _;
         let Some(device) = device_of(BackendType::Vulkan) else { return };
         let Device::Vulkan(vulkan) = &device else { unreachable!() };
         if !vulkan.presents() {
@@ -928,80 +990,49 @@ mod d3d12_ring {
         unsafe { CloseHandle(reads_handle).unwrap() };
     }
 
-    // A frame into a texture that the host released with a fence waits for
-    // the fence to reach the release's value before it signals its own.
-    #[test]
-    fn a_d3d12_ring_waits_for_the_hosts_fence() {
-        let Some((device, mut host)) = Host::new() else { return };
-        let textures = [host.color()];
-        let runtime = runtime();
-        let map = map_of(&runtime, "#ff0000");
-        let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&textures, &[]), device };
-        let session = attach(&map, target, SyncKinds::of(&[SyncKind::D3d12Fence]));
-        let reads_handle = host.share_reads();
-        assert_eq!(FrameDisposition::Rendered, render(&session));
-        let frame = session.acquire_frame().unwrap().expect("a frame");
-        let (_, value) =
-            host.read(&textures[0], Some((&host.open(frame.producer_sync().handle), frame.producer_sync().value)));
-        // The host's reads reach `value + 1` only when the test signals it.
-        let held = GpuSync { kind: SyncKind::D3d12Fence, handle: reads_handle.0 as usize as u64, value: value + 1 };
-        frame.release(ConsumerSync::of(held)).unwrap();
-        assert_eq!(FrameDisposition::Rendered, render(&session));
-        let frame = session.acquire_frame().unwrap().expect("a frame");
-        let sync = frame.producer_sync();
-        let fence = host.open(sync.handle);
-        // SAFETY: plain calls of live fences.
-        unsafe {
-            assert!(fence.GetCompletedValue() < sync.value, "the frame didn't wait for the host's fence");
-            host.reads.Signal(value + 1).unwrap();
+    /// The host and the NT handle of its reads fence.
+    struct FenceHost(Host, HANDLE);
+
+    impl Drop for FenceHost {
+        fn drop(&mut self) {
+            // SAFETY: the test's handle, which the session, detached before
+            // the host goes, let go of.
+            unsafe { CloseHandle(self.1).unwrap() };
         }
-        // SAFETY: as above.
-        eventually(|| unsafe { fence.GetCompletedValue() } >= sync.value);
-        drop(frame);
-        wait(session.detach());
-        // SAFETY: the test's handle, which the detached session let go of.
-        unsafe { CloseHandle(reads_handle).unwrap() };
     }
 
-    // A replacement or a release completes without waiting for the frames
-    // drawn into the textures that it lets go of: it hands over the
-    // session's fence at the value that their work signals. Each time, a
-    // frame drawn into a texture that the host gave back waits for the
-    // host's fence, which the host signals only after the completion.
+    impl SyncingHost for FenceHost {
+        const KIND: SyncKind = SyncKind::D3d12Fence;
+        type Texture = ID3D12Resource;
+
+        fn texture(&mut self) -> ID3D12Resource {
+            self.0.color()
+        }
+
+        fn ring(&self, textures: &[ID3D12Resource]) -> BorrowedRing {
+            Host::ring(textures, &[])
+        }
+
+        fn sync(&self, value: u64) -> GpuSync {
+            GpuSync { kind: Self::KIND, handle: self.1.0 as usize as u64, value }
+        }
+
+        fn signal(&self, value: u64) {
+            // SAFETY: a plain call of the live fence.
+            unsafe { self.0.reads.Signal(value) }.unwrap();
+        }
+
+        fn reached(&self, sync: GpuSync) -> bool {
+            // SAFETY: a plain query of the session's live fence.
+            unsafe { self.0.open(sync.handle).GetCompletedValue() >= sync.value }
+        }
+    }
+
     #[test]
     fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames() {
         let Some((device, host)) = Host::new() else { return };
-        let (old, new) = ([host.color()], [host.color()]);
-        let runtime = runtime();
-        let map = map_of(&runtime, "#ff0000");
-        let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&old, &[]), device };
-        let session = attach(&map, target, SyncKinds::of(&[SyncKind::D3d12Fence]));
         let reads_handle = host.share_reads();
-        for value in [1, 2] {
-            assert_eq!(FrameDisposition::Rendered, render(&session));
-            let frame = session.acquire_frame().unwrap().expect("a frame");
-            let held = GpuSync { kind: SyncKind::D3d12Fence, handle: reads_handle.0 as usize as u64, value };
-            frame.release(ConsumerSync::of(held)).unwrap();
-            // The next frame waits for the host's fence on the device.
-            assert_eq!(FrameDisposition::Rendered, render(&session));
-            let sync = if value == 1 {
-                wait(session.set_ring(SIZE, Host::ring(&new, &[]))).1
-            } else {
-                wait(session.release_target()).expect("a ring's sync")
-            };
-            assert_eq!(SyncKind::D3d12Fence, sync.kind);
-            let ended = host.open(sync.handle);
-            // SAFETY: plain calls of live fences.
-            unsafe {
-                assert!(ended.GetCompletedValue() < sync.value, "the frame ran before the host's fence");
-                host.reads.Signal(value).unwrap();
-            }
-            // SAFETY: as above.
-            eventually(|| unsafe { ended.GetCompletedValue() } >= sync.value);
-        }
-        wait(session.detach());
-        // SAFETY: the test's handle, which the detached session let go of.
-        unsafe { CloseHandle(reads_handle).unwrap() };
+        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(&device, FenceHost(host, reads_handle));
     }
 
     // A host that submits its reads to the device's queue needs no fence,
@@ -1702,54 +1733,49 @@ mod metal {
         wait(session.detach());
     }
 
-    // A replacement or a release completes without waiting for the frames
-    // drawn into the textures that it lets go of: it hands over the sync
-    // that their work signals. Each time, a frame drawn into a texture that
-    // the host gave back waits for the host's event, which the host signals
-    // only after the completion.
+    /// The host's device and shared event.
+    struct EventHost(mln_mtl::Device, Retained<ProtocolObject<dyn MTLSharedEvent>>);
+
+    impl SyncingHost for EventHost {
+        const KIND: SyncKind = SyncKind::MetalSharedEvent;
+        type Texture = Texture;
+
+        fn texture(&mut self) -> Texture {
+            texture(&self.0)
+        }
+
+        fn ring(&self, textures: &[Texture]) -> BorrowedRing {
+            BorrowedRing::metal(mln_mtl::BorrowedTextures {
+                textures: textures.to_vec(),
+                size: TEXTURE_SIZE,
+                depth_textures: Vec::new(),
+            })
+        }
+
+        fn sync(&self, value: u64) -> GpuSync {
+            GpuSync { kind: Self::KIND, handle: Retained::as_ptr(&self.1) as usize as u64, value }
+        }
+
+        fn signal(&self, value: u64) {
+            self.1.setSignaledValue(value);
+        }
+
+        fn reached(&self, sync: GpuSync) -> bool {
+            // SAFETY: the session's shared event, which stays valid until the
+            // frame goes back, or until the next release or replacement that
+            // handed it over.
+            let event: Retained<ProtocolObject<dyn MTLSharedEvent>> =
+                unsafe { Retained::retain(sync.handle as usize as *mut ProtocolObject<dyn MTLSharedEvent>) }.unwrap();
+            event.signaledValue() >= sync.value
+        }
+    }
+
     #[test]
     fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames() {
         let Some(device) = device_of(BackendType::Metal) else { return };
         let Device::Metal(metal) = &device else { unreachable!() };
-        let ring = |texture: &Texture| {
-            BorrowedRing::metal(mln_mtl::BorrowedTextures {
-                textures: vec![texture.clone()],
-                size: TEXTURE_SIZE,
-                depth_textures: Vec::new(),
-            })
-        };
-        let (old, new) = (texture(metal), texture(metal));
-        let runtime = runtime();
-        let map = map_of(&runtime, "#ff0000");
-        let target = RenderTarget::Borrowed { size: SIZE, ring: ring(&old), device: device.clone() };
-        let session = attach(&map, target, SyncKinds::of(&[SyncKind::MetalSharedEvent]));
-        let host = metal.device().newSharedEvent().unwrap();
-        let handle = Retained::as_ptr(&host) as usize as u64;
-        for value in [1, 2] {
-            assert_eq!(FrameDisposition::Rendered, render(&session));
-            let frame = session.acquire_frame().unwrap().expect("a frame");
-            frame.release(ConsumerSync::of(GpuSync { kind: SyncKind::MetalSharedEvent, handle, value })).unwrap();
-            // The next frame waits for the host's event on the GPU.
-            assert_eq!(FrameDisposition::Rendered, render(&session));
-            let sync = if value == 1 {
-                wait(session.set_ring(SIZE, ring(&new))).1
-            } else {
-                wait(session.release_target()).expect("a ring's sync")
-            };
-            assert_eq!(SyncKind::MetalSharedEvent, sync.kind);
-            // SAFETY: the session's shared event, which stays valid until its
-            // next release or replacement.
-            let event: Retained<ProtocolObject<dyn MTLSharedEvent>> =
-                unsafe { Retained::retain(sync.handle as usize as *mut ProtocolObject<dyn MTLSharedEvent>) }.unwrap();
-            assert!(event.signaledValue() < sync.value, "the frame ran before the host's event");
-            host.setSignaledValue(value);
-            eventually(|| event.signaledValue() >= sync.value);
-        }
-        // Without textures, a release or a new ring lets go of none.
-        assert_eq!(Some(GpuSync::of(SyncKind::CpuComplete)), wait(session.release_target()));
-        assert_eq!(GpuSync::of(SyncKind::CpuComplete), wait(session.set_ring(SIZE, ring(&old))).1);
-        assert_eq!(FrameDisposition::Rendered, render(&session));
-        wait(session.detach());
+        let host = EventHost(metal.clone(), metal.device().newSharedEvent().unwrap());
+        super::a_new_ring_or_a_release_hands_over_the_sync_after_its_frames(&device, host);
     }
 }
 

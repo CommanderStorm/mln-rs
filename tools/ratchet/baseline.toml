@@ -1,4 +1,4 @@
-# Library panic sites and RefCell borrows, and tests' wall-clock reads and
+# Library panic sites and RefCell borrows, tests' wall-clock reads, and
 # traces of the C++ port, per file (tools/ratchet).
 # Counts only fall: `mise run ratchet --update` lowers them. Raise one by hand
 # in the change that needs it.
@@ -35,7 +35,6 @@
 "crates/mln_wire/src/host_bytes.rs" = 3
 
 [clock]
-"crates/mln_d3d12/src/tests/gpu_test.rs" = 1
 "crates/mln_engine/src/camera/transform/tests/commands.rs" = 7
 "crates/mln_engine/src/map/tests/map_events.rs" = 2
 "crates/mln_engine/src/storage/tests/network.rs" = 1

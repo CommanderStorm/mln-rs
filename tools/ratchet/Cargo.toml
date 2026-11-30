@@ -6,8 +6,8 @@ rust-version.workspace = true
 description.workspace = true
 license.workspace = true
 repository.workspace = true
-# Counts the libraries' panic sites and RefCell borrows, and the tests'
-# wall-clock reads and C++ port traces (`mise run ratchet`); never released.
+# Counts the libraries' panic sites and RefCell borrows, the tests' wall-clock
+# reads, and C++ port traces (`mise run ratchet`); never released.
 publish = false
 
 [[bin]]

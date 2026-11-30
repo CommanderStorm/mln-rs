@@ -240,9 +240,10 @@ pub fn type_of(value: &Value) -> Type {
     }
 }
 
-/// Converts a value to a string as GL JS `toString(value)` does: strings,
-/// numbers and booleans as `String(value)`, colors as `rgba(...)`, `null` as
-/// `""`, and every other value as [`stringify()`] writes it.
+/// Converts a value to a string as the style spec's `to-string` does:
+/// strings, numbers and booleans as ECMAScript's `String(value)`, colors as
+/// `rgba(...)`, `null` as `""`, and every other value as [`stringify()`]
+/// writes it.
 #[must_use]
 pub(crate) fn to_string(value: &Value) -> String {
     match value {
@@ -301,8 +302,9 @@ impl serde_json::ser::Formatter for JsNumbers {
     }
 }
 
-/// `value` as GL JS's `JSON.stringify(value)` writes it: compact, with
-/// JavaScript's number formatting, and `null` for NaN and infinities.
+/// `value` as ECMAScript's `JSON.stringify(value)` writes it, which the style
+/// spec's `to-string` names: compact, with ECMAScript's number formatting,
+/// and `null` for NaN and infinities.
 #[must_use]
 pub fn stringify(value: &Value) -> String {
     let mut json = Vec::new();
@@ -722,8 +724,8 @@ mod tests {
         assert!(!Value::is_safe_integer_i64(i64::MIN));
     }
 
-    /// `to-string` follows GL JS: `String(n)` for a number, and
-    /// `JSON.stringify` for an array or object.
+    /// `to-string` writes a number as ECMAScript's `String(n)`, and an array
+    /// or object as its `JSON.stringify`, as the style spec says.
     #[test]
     fn to_string_formats_numbers_as_javascript() {
         let n = Value::Number;

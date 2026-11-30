@@ -1,5 +1,5 @@
-// The block tables cover the Basic Multilingual Plane, as Mapbox GL's do: a
-// character beyond it is in none of them.
+// The block tables cover the Basic Multilingual Plane: a character beyond it
+// is in none of them.
 
 use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 
@@ -188,9 +188,8 @@ pub fn allows_letter_spacing(string: &[char]) -> bool {
 /// and advances.
 #[must_use]
 pub fn allows_fixed_width_glyph_generation(chr: char) -> bool {
-    // Mirrors the BMP ranges in GL JS's codePointUsesLocalIdeographFontFamily.
-    // Astral-plane ranges are not included because glyph PBFs, and so the
-    // glyphs generated in their place, only cover the BMP.
+    // Ranges in the BMP alone: glyph PBFs, and so the glyphs generated in
+    // their place, cover only the BMP.
     // Bopomofo tone marks.
     is_in_range(chr, 0x02EA, 0x02EB)
         // Hangul Jamo.
@@ -356,9 +355,6 @@ pub fn has_upright_vertical_orientation(chr: char) -> bool {
     {
         return true;
     }
-
-    // https://github.com/mapbox/mapbox-gl/issues/29 (astral blocks not
-    // supported).
 
     false
 }

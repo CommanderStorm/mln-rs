@@ -84,9 +84,8 @@ impl CollisionFeature {
 
     /// The collision feature of a shaped icon: a box around `anchor`, also
     /// for icons that follow a line or the map's rotation, on the grounds
-    /// that most icons are close enough to square
-    /// (<https://github.com/mapbox/mapbox-gl-js/issues/4861>). An icon fitted
-    /// to its text collides with its fitted size.
+    /// that most icons are close enough to square. An icon fitted to its text
+    /// collides with its fitted size.
     #[must_use]
     pub(crate) fn new_icon(
         anchor: &Anchor,

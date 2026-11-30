@@ -1,0 +1,70 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "On the globe, centered on 120 degrees east, an image whose quad crosses the antimeridian drapes over flat terrain on both sides of it, as it draws without terrain but for its edges, which the surface filters.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    120,
+    0
+  ],
+  "zoom": 1,
+  "projection": {
+    "type": "vertical-perspective"
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/sea-level.terrain.png"
+      ],
+      "tileSize": 512,
+      "maxzoom": 15
+    },
+    "image": {
+      "type": "image",
+      "url": "local://image/blue.png",
+      "coordinates": [
+        [
+          -210,
+          40
+        ],
+        [
+          -100,
+          40
+        ],
+        [
+          -100,
+          -40
+        ],
+        [
+          -210,
+          -40
+        ]
+      ]
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "image",
+      "type": "raster",
+      "source": "image",
+      "paint": {
+        "raster-fade-duration": 0
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

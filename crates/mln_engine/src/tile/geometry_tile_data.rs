@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn limit_holes_compares_the_areas_of_holes_wound_either_way() {
         // real world polygon with interior rings with negative areas
-        // that need to be sorted in `limitHoles` by comparing absolute
+        // that need to be sorted in `limit_holes` by comparing absolute
         // area not signed
         let mut polygon = collection(&[
             &[

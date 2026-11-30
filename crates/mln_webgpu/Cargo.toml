@@ -47,7 +47,6 @@ mln_engine = { package = "mln-rs-engine", path = "../mln_engine", features = [
   "stub-file-source",
 ] }
 mln_style = { package = "mln-rs-style", path = "../mln_style" }
-tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

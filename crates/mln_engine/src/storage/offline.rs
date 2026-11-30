@@ -283,24 +283,23 @@ pub struct OfflineRegionStatus {
     pub completed_resource_size: u64,
 
     /// The number of tiles that are known to be required for this region.
-    /// This is a subset of `completedResourceCount`.
+    /// This is a subset of [`Self::completed_resource_count`].
     pub completed_tile_count: u64,
 
     /// The number of tiles that are known to be required for this region.
     pub required_tile_count: u64,
 
     /// The cumulative size, in bytes, of all tiles that have been fully
-    /// downloaded. This is a subset of `completedResourceSize`.
+    /// downloaded. This is a subset of [`Self::completed_resource_size`].
     pub completed_tile_size: u64,
 
     /// The number of resources that are known to be required for this
-    /// region. See the documentation for `requiredResourceCountIsPrecise`
-    /// for an important caveat about this number.
+    /// region. See [`Self::required_resource_count_is_precise`] for an
+    /// important caveat about this number.
     pub required_resource_count: u64,
 
-    /// This property is true when the value of requiredResourceCount is a
-    /// precise count of the number of required resources, and false when it
-    /// is merely a lower bound.
+    /// True when [`Self::required_resource_count`] is a precise count of the
+    /// required resources, and false when it is merely a lower bound.
     pub required_resource_count_is_precise: bool,
 }
 

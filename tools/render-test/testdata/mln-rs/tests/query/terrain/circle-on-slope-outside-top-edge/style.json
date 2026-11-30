@@ -1,0 +1,65 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A rendered query over ground rising 200 m north every 0.01 degrees finds nothing 3 px past the top edge of a circle aligned with the map: the circle lies flat at the height of the ground under its center, where the query's lines of sight meet its plane, not the slope.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        128,
+        111
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 14,
+  "pitch": 60,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/slope-north/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "points",
+      "paint": {
+        "circle-color": "lime",
+        "circle-radius": 30,
+        "circle-pitch-alignment": "map",
+        "circle-pitch-scale": "map"
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

@@ -53,9 +53,9 @@ pub(crate) struct FillExtrusionLayoutVertex {
 
 mln_engine::vertex_attributes!(FillExtrusionLayoutVertex { a1 => "pos": Short2, a2 => "decimals_ed": UShort2 });
 
-/// The point an extrusion of `polygon` stands on over terrain, as GL JS
-/// takes it: the floored mean of the vertices of its rings, holes too, each
-/// ring's closing vertex left out.
+/// The point an extrusion of `polygon` stands on over terrain: the floored
+/// mean of the vertices of its rings, holes too, each ring's closing vertex
+/// left out.
 pub(crate) fn polygon_centroid<R: AsRef<[Point<i16>]>>(polygon: &[R]) -> [i16; 2] {
     let (mut x, mut y, mut count) = (0i64, 0i64, 0i64);
     for ring in polygon {
@@ -139,13 +139,12 @@ pub(crate) fn tile_units_per_meter(tile: &CanonicalTileID) -> f64 {
 }
 
 /// The direction of the normal each vertex of `ring` gives the walls on
-/// either side of it, for lighting that blends across a rounded corner as
-/// GL JS's does. Where the ring turns by under 35°, the walls share a wall's
-/// own normal if it is at least twice as long as the other, and otherwise
-/// the sum of both walls' normals weighted by their lengths. At a sharper
-/// turn, or next to an edge that `has_wall` rejects, each wall keeps its own
-/// (`None`). A closed ring's first and last vertex join its last and first
-/// wall.
+/// either side of it, for lighting that blends across a rounded corner. Where
+/// the ring turns by under 35°, the walls share a wall's own normal if it is
+/// at least twice as long as the other, and otherwise the sum of both walls'
+/// normals weighted by their lengths. At a sharper turn, or next to an edge
+/// that `has_wall` rejects, each wall keeps its own (`None`). A closed ring's
+/// first and last vertex join its last and first wall.
 fn shared_wall_normals(
     ring: &[Point<i16>],
     has_wall: impl Fn(Point<i16>, Point<i16>) -> bool,

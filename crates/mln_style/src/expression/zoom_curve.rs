@@ -104,11 +104,11 @@ mod tests {
     use super::*;
     use crate::expression::dsl::*;
     use crate::expression::value::Value;
-    use crate::tests::util::FixtureLog;
+    use crate::tests::util::LogCapture;
 
     #[test]
     fn a_zoom_curve_below_the_top_level_is_logged() {
-        let log = FixtureLog::new();
+        let log = LogCapture::new();
         let one = || literal(Value::Number(1.0));
         let expression = eq(step(zoom(), one(), 5.0, literal(Value::Number(2.0))), one());
         assert!(find_zoom_curve_checked(&expression).is_none());

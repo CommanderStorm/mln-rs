@@ -73,11 +73,10 @@ pub struct AnimationOptions {
     /// Zero-based zoom level at the peak of a [`CameraUpdateMode::Fly`]
     /// transition's flight path.
     pub min_zoom: Option<f64>,
-    /// The longest a [`CameraUpdateMode::Fly`] transition may take, as GL
-    /// JS's `maxDuration`: a flight whose duration, set or derived from the
-    /// velocity, exceeds it jumps instead. `None` caps nothing beyond what [`Duration`] holds: a
-    /// derived duration it can't hold jumps too. Other camera commands
-    /// ignore it.
+    /// The longest a [`CameraUpdateMode::Fly`] transition may take: a flight
+    /// whose duration, set or derived from the velocity, exceeds it jumps
+    /// instead. `None` caps nothing beyond what [`Duration`] holds: a derived
+    /// duration it can't hold jumps too. Other camera commands ignore it.
     pub max_duration: Option<Duration>,
     /// The easing timing curve of the transition.
     pub easing: Option<UnitBezier>,

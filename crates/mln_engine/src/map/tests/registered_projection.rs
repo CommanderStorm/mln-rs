@@ -13,7 +13,7 @@ use crate::geo::ScreenCoordinate;
 use crate::geo::projection::Projection;
 use crate::map::{Map, MapOptions};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
-use crate::tests::fixture_log::FixtureLog;
+use crate::tests::log_capture::LogCapture;
 use crate::tests::{crs, registry_builder};
 
 /// A map of `size` pixels square whose registry has the built-in projections
@@ -133,7 +133,7 @@ fn a_style_draws_in_the_registered_projection_it_names() {
 /// Mercator, and the map warns once.
 #[test]
 fn an_unregistered_projection_draws_mercator_with_a_warning() {
-    let log = FixtureLog::new();
+    let log = LogCapture::new();
     let run_loop = Queue::<()>::new();
     let mut map = map(512, Vec::new(), &run_loop);
     map.load_style_json(&style("test:unknown", [10.0, 60.0], 3.0));

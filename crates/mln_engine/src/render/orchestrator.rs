@@ -993,7 +993,7 @@ impl RenderOrchestrator {
         }
 
         // What cross-fades follows the zoom history rather than a property's
-        // transition: the map draws until the fade ends, as GL JS does.
+        // transition: the map draws until the fade ends.
         if self.zoom_history.cross_fading(time_point, self.cross_fade_duration) {
             return true;
         }
@@ -1633,10 +1633,9 @@ impl RenderOrchestrator {
         }
 
         // The results go from the topmost style layer down, except that the
-        // 3D layers' features go nearest the camera first, as GL JS orders
-        // them: at each 3D layer's place go those of it and the 3D layers
-        // above it, nearest first, until the nearest left is of a 3D layer
-        // below it.
+        // 3D layers' features go nearest the camera first: at each 3D layer's
+        // place go those of it and the 3D layers above it, nearest first, until
+        // the nearest left is of a 3D layer below it.
         let layers = self.style.as_ref().map(|style| Arc::clone(style.layer_list())).unwrap_or_default();
         let is_volume = |id: &str| filtered_layers.get(id).is_some_and(|layer| layer.volume());
         // The 3D layers' features, by their layer's place, nearest first;

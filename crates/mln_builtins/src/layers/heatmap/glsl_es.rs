@@ -68,7 +68,7 @@ mediump float radius = u_radius;
     vec2 circle_center = floor(a_pos * 0.5);
     // Over terrain, the kernel lies flat at the height of the ground under
     // its center. The ground in front of it doesn't hide it: its density
-    // adds up in screen space, as GL JS's does.
+    // adds up in screen space.
 #ifdef TERRAIN
     highp float ele = a_ground_height;
 #else

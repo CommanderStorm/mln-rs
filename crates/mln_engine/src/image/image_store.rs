@@ -13,9 +13,10 @@ use mln_style::image::StyleImage;
 use crate::log_target;
 use crate::render::events::RendererEvent;
 
-/// Default `ImageManager`'s cache size for images added via
-/// onStyleImageMissing API. Average sprite size with 1.0 pixel ratio is
-/// ~2kB, 8kB for pixel ratio of 2.0.
+/// How many bytes of the images an app adds for
+/// [`RendererEvent::StyleImageMissing`] the store holds before it asks for
+/// unused ones to go. An average sprite image is about 2 kB at pixel ratio
+/// 1, and 8 kB at 2.
 pub(crate) const DEFAULT_ON_DEMAND_IMAGES_CACHE_SIZE: usize = 100 * 8192;
 
 /// What a layout uses an image as.
@@ -123,7 +124,7 @@ impl ImageStore {
     }
 
     pub(crate) fn dump_debug_logs(&self) {
-        tracing::info!(target: log_target::GENERAL, "ImageManager::loaded: {}", if self.is_loaded() { "1" } else { "0" });
+        tracing::info!(target: log_target::GENERAL, "Images: loaded {}", self.is_loaded());
     }
 
     #[must_use]

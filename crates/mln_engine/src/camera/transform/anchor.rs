@@ -16,12 +16,11 @@ use crate::camera::{VerticalPerspectiveProjection, View};
 use crate::geo::ScreenCoordinate;
 
 /// How near the view's center, in squared pixels, an anchor stands at it:
-/// a move around it leaves the center where it is (GL JS's).
+/// a move around it leaves the center where it is.
 const NEAR_CENTER: f64 = 1e-2;
 
 /// How far up from the center to the eye, as a share of the way, the plane
-/// a move holds its grabbed ground on can stand (GL JS's
-/// `TERRAIN_ANCHOR_MAX_CAMERA_ALTITUDE_FRACTION`). Ground higher up is so
+/// a move holds its grabbed ground on can stand. Ground higher up is so
 /// near the eye that a pointer's move holding it would carry the camera
 /// only a sliver as far, and a drag into a hill would all but stop.
 const MAX_ANCHOR_RISE: f64 = 0.9;
@@ -87,12 +86,10 @@ impl Transform {
 /// whether the point's line of sight starts above the plane and descends to
 /// meet it before the far plane, which the view fits to the horizon, at a
 /// place with a location of its own ([`View::has_lat_lng_at`]), which past a
-/// registered projection's edge it hasn't, as GL JS's
-/// [`isPointOnMapSurface`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/camera/mercator_camera_math.ts#L523-L533)
-/// has it. It asks the line itself, which a roll turns away from the
-/// screen's rows. On the globe the plane is the sphere at that height, which
-/// the eye must be above and the line must meet. Never while the view shows
-/// nothing.
+/// registered projection's edge it hasn't. It asks the line itself, which a
+/// roll turns away from the screen's rows. On the globe the plane is the sphere
+/// at that height, which the eye must be above and the line must meet. Never
+/// while the view shows nothing.
 pub(super) fn sees_plane(view: &View, point: &ScreenCoordinate, height: f64) -> bool {
     if view.is_globe() {
         let above =

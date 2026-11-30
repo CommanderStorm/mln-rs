@@ -12,10 +12,10 @@ macro_rules! terrain_wgsl_ground_visibility {
     () => {
         r"
 #ifdef TERRAIN
-// GL JS's `depthOpacity`: 1 where a point `w` from the eye, at `ndc`, is in
-// front of the ground drawn there, fading to 0 behind it over GL JS's ramp
-// of its NDC depth, which `depth_factor` scales; 1 where no ground is drawn
-// there or `ndc` is outside the view.
+// 1 where a point `w` from the eye, at `ndc`, is in front of the ground drawn
+// there, fading to 0 behind it over a short ramp of its NDC depth, which
+// `depth_factor` scales; 1 where no ground is drawn there or `ndc` is outside
+// the view.
 fn ground_depth_opacity(ndc: vec2<f32>, w: f32, depth_factor: f32) -> f32 {
     if (any(abs(ndc) > vec2<f32>(1.0))) {
         return 1.0;
@@ -33,11 +33,11 @@ fn ground_depth_opacity(ndc: vec2<f32>, w: f32, depth_factor: f32) -> f32 {
     return 1.0 - clamp(-500.0 * d, 0.0, 1.0);
 }
 
-// GL JS's `calculate_visibility` of the point at `clip`: 1 where the ground
-// drawn in front doesn't hide it, 0 where it does, averaged with the point
-// 0.01 NDC above it where it is partly hidden. The ramp's scale is GL JS's:
-// `2n` of a near plane `n` a fiftieth of the view's height, in pixels, a
-// `GlobalPaintParamsUBO`'s `world_size.y / pixel_ratio`.
+// The visibility of the point at `clip`: 1 where the ground drawn in front
+// doesn't hide it, 0 where it does, averaged with the point 0.01 NDC above it
+// where it is partly hidden. The ramp's scale is `2n` of a near plane `n` a
+// fiftieth of the view's height, in pixels, a `GlobalPaintParamsUBO`'s
+// `world_size.y / pixel_ratio`.
 fn ground_visibility(clip: vec4<f32>, view_height: f32) -> f32 {
     if (clip.w <= 0.0) {
         return 1.0;
@@ -340,10 +340,10 @@ pub const TERRAIN_PRELUDE: &str = concat!(
 // How the terrain's DEM decodes, its exaggeration and its skirts' length,
 // then the fog over the surface.
 
-// `color`, premultiplied, of the surface `view_depth` pixels along the
-// view, covered by `fog`, as GL JS's terrain is: mixed in linear components
-// toward the fog's color by the square of how far past the ground blend the
-// fog's depth is. The fog's alpha weighs its color; the coverage stays.
+// `color`, premultiplied, of the surface `view_depth` pixels along the view,
+// covered by `fog`: mixed in linear components toward the fog's color by the
+// square of how far past the ground blend the fog's depth is. The fog's alpha
+// weighs its color; the coverage stays.
 fn fogged(color: vec4<f32>, view_depth: f32, fog: TerrainSurfaceUBO) -> vec4<f32> {
     let near = fog.depth_range.x;
     let far = fog.depth_range.y;

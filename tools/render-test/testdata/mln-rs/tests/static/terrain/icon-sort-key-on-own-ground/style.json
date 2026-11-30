@@ -1,0 +1,90 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Icons that sort by symbol-sort-key into segments of their own, one on a block of ground 2000 m high and one beside it, each stand on the ground under their own anchor: the map looks as it does with the icons in one segment.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12,
+  "pitch": 60,
+  "sprite": "local://sprites/lime",
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/block-north/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "keyed": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "k": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.002,
+                0.01
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "k": 1
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.008,
+                0.002
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "keyed",
+      "layout": {
+        "icon-image": "lime",
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true,
+        "symbol-sort-key": [
+          "-",
+          [
+            "get",
+            "k"
+          ]
+        ]
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

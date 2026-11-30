@@ -458,7 +458,7 @@ fn cluster_properties(id: ClusterId, num_points: u32, aggregated: Option<&Proper
     properties
 }
 
-/// `count` for a label, as GL JS gives it: the number below 1,000, then
+/// `count` for a label, `point_count_abbreviated`: the number below 1,000, then
 /// text such as "1.2k" and, from 10,000 on, "12k".
 fn abbreviate(count: u32) -> Value {
     let thousands = f64::from(count) / 1000.0;

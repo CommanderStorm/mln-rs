@@ -39,15 +39,14 @@ pub struct Color {
     pub straight: Option<[f32; 3]>,
 }
 
-// Below these chromas a hue is missing: GL JS's for HCL, which rounds the
-// chroma to four decimals, and CSS Color 4's for OKLCH
+// Below these chromas a hue is missing: for HCL, a chroma that rounds to 0
+// at four decimals, and CSS Color 4's for OKLCH
 // (https://drafts.csswg.org/css-color-4/#powerless). The conversions give
 // grays a tiny chroma and some hue.
 const HCL_POWERLESS_CHROMA: f64 = 0.000_05;
 const OKLCH_POWERLESS_CHROMA: f64 = 0.000_004;
 
-// Conversions between sRGB, Oklab and Display P3, as the style spec's
-// color_spaces.ts makes them: CSS Color 4's matrices
+// Conversions between sRGB, Oklab and Display P3: CSS Color 4's matrices
 // (https://drafts.csswg.org/css-color-4/#color-conversion-code) in f64, and
 // sRGB's transfer function odd about 0, so a color outside sRGB converts
 // with its channels outside 0..1, and back.
@@ -253,8 +252,8 @@ fn to_oklch(color: &Color) -> [f64; 4] {
     if c <= OKLCH_POWERLESS_CHROMA { [l, 0.0, f64::NAN, alpha] } else { [l, c, b.atan2(a), alpha] }
 }
 
-// GL JS's interpolateHcl: a missing hue takes the other's, and so does the
-// chroma when the other is black or white.
+// In HCL, a missing hue takes the other color's, and so does the chroma when
+// the color missing it is black or white.
 fn interpolate_hcl(from: &Color, to: &Color, t: f64) -> Color {
     let [l1, c1, h1, alpha1] = to_hcl(from);
     let [l2, c2, h2, alpha2] = to_hcl(to);
@@ -441,7 +440,7 @@ impl Color {
 
     #[must_use]
     pub fn stringify(&self) -> String {
-        // Match GL JS's Color.toString: whole channels, alpha as is.
+        // The style spec's `rgba(r,g,b,a)`: whole channels, alpha as is.
         let array = self.to_array();
         let channel = |value: f64| to_string_double((value + 0.5).floor());
         format!(

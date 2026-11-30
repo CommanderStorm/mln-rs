@@ -32,8 +32,8 @@
 //! ([`View::ground_under`]).
 //!
 //! The terrain moves a camera at rest, as ground loads or changes under it,
-//! the clamp turns on or the terrain goes, without camera events, as in GL
-//! JS: the map's snapshots show those moves. What the terrain does to a
+//! the clamp turns on or the terrain goes, without camera events: the map's
+//! snapshots show those moves. What the terrain does to a
 //! command's or a gesture's camera happens within it, before the
 //! `CameraDidChange` that ends it.
 
@@ -277,8 +277,7 @@ impl Transform {
     /// the running commands, over terrain that clamps the center: from the
     /// altitude the camera has, toward the ground under where the commands
     /// leave the center, by this frame's share of what is left of the way of
-    /// the command that ends last, so that it arrives as they end (GL JS's
-    /// `_startElevationEasing`, turned toward its target each frame). Where
+    /// the command that ends last, so that it arrives as they end. Where
     /// they leave the center is where the command that owns it ends it, or
     /// else where it is. Ground that lands, or a command that starts, ends
     /// or hands the center over, turns the next frame toward the new target
@@ -322,7 +321,7 @@ impl Transform {
     /// gesture or command moves it. A center off the drawn ground under it,
     /// as a cancel or a gesture leaves it, moves along the view onto the
     /// ground its line of sight meets, with the eye where it is
-    /// ([`TransformState::recenter_on`], GL JS's `recenterOnTerrain`); what
+    /// ([`TransformState::recenter_on`]); what
     /// that leaves off the ground, or all of it where the view meets no
     /// drawn ground or the limits refuse the move, the center takes up in
     /// altitude. The caller reports the change. Returns whether the camera
@@ -351,9 +350,9 @@ impl Transform {
     /// where the eye, or the near plane over drawn ground, would be below
     /// the ground, a gesture that holds the altitude lifts it
     /// ([`Self::lift`]), and anything else raises the eye by pitch and zoom,
-    /// keeping its place and the center it looks at (GL JS's
-    /// `_raiseCameraByPitchAndZoom`). Before the renderer drew any ground,
-    /// the eye stays above sea level. Without terrain it does nothing.
+    /// keeping its place and the center it looks at. Before the renderer drew
+    /// any ground, the eye stays above sea level. Without terrain it does
+    /// nothing.
     pub(super) fn keep_clear_of_ground(&mut self) {
         let Some(terrain) = &self.terrain else { return };
         let elevation = terrain.elevation.clone();
@@ -372,8 +371,7 @@ impl Transform {
 
     /// Where the eye, or the near plane over drawn ground, is below the
     /// ground's `heights`, raises the eye by pitch and zoom, keeping its
-    /// place and the center it looks at (GL JS's
-    /// `_raiseCameraByPitchAndZoom`), up to [`MAX_EYE_RAISES`] times.
+    /// place and the center it looks at, up to [`MAX_EYE_RAISES`] times.
     /// Without `elevation`, the eye stays above sea level.
     ///
     /// Ground less than a thousandth of a pixel at the zoom above them

@@ -90,7 +90,7 @@ impl VariableAnchorOffsetCollection {
 }
 
 /// The collection as JSON, an array of anchor names each followed by its
-/// offset, with JavaScript's number formatting (GL JS's `toString()`).
+/// offset, with ECMAScript's number formatting, as `to-string` writes it.
 impl std::fmt::Display for VariableAnchorOffsetCollection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("[")?;

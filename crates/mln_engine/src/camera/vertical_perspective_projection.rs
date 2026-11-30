@@ -15,8 +15,7 @@ use crate::geo::projection::Projection;
 use crate::tile::UnwrappedTileID;
 
 /// How far from the polar axis a unit-sphere point can be and still be on its
-/// pole, with no longitude of its own: GL JS
-/// `sphereSurfacePointToCoordinates` gives it longitude 0.
+/// pole, with no longitude of its own: such a point takes longitude 0.
 const POLE_AXIS_DISTANCE: f64 = 1e-6;
 
 fn rotate_x(v: DVec3, rad: f64) -> DVec3 {
@@ -31,9 +30,8 @@ fn rotate_z(v: DVec3, rad: f64) -> DVec3 {
     DMat3::from_rotation_z(rad) * v
 }
 
-/// GL JS `VerticalPerspectiveTransform._isLineOfSightBlocked`: whether the
-/// planet stands between the camera and a point, both on the unit sphere's
-/// scale.
+/// Whether the planet stands between the camera and a point, both on the unit
+/// sphere's scale.
 fn line_of_sight_blocked(camera: DVec3, point: DVec3) -> bool {
     let to_point = point - camera;
     let length_sq = to_point.length_squared();
@@ -45,7 +43,8 @@ fn line_of_sight_blocked(camera: DVec3, point: DVec3) -> bool {
 }
 
 /// The distance along a ray to where it first meets the unit sphere at the
-/// origin, by GL JS's numerically stable `raySphereIntersection`.
+/// origin, solved in a form that stays precise for rays that barely graze
+/// it.
 fn ray_sphere_intersection(origin: DVec3, direction: DVec3) -> Option<f64> {
     let origin_dot_direction = origin.dot(direction);
     let inner = origin - direction * origin_dot_direction;
@@ -111,7 +110,7 @@ fn sign(value: f64) -> i32 {
 }
 
 /// The globe: tile geometry projected onto a unit sphere, viewed with a
-/// vertical perspective camera. Port of MapLibre GL JS
+/// vertical perspective camera. Derived from MapLibre GL JS's
 /// `vertical_perspective_transform.ts`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VerticalPerspectiveProjection;
@@ -123,7 +122,8 @@ pub struct CenterAndBearing {
     pub(crate) bearing: f64,
 }
 
-// GL JS vertical_perspective_camera_helper constants.
+// How a zoom around a point near the horizon eases from the exact solution
+// to the damped one.
 const RAY_SURFACE_DISTANCE_FOR_SLOWING_START: f64 = 0.3;
 const SLOWING_MULTIPLIER: f64 = 0.5;
 const INTERPOLATE_TO_HEURISTIC_START_LNG: f64 = 45.0;
@@ -134,8 +134,8 @@ const INTERPOLATE_TO_HEURISTIC_END_HORIZON: f64 = 0.999;
 const SLOWING_RADIUS_START: f64 = 0.9;
 const SLOWING_RADIUS_STOP: f64 = 0.5;
 const SLOWING_RADIUS_SLOW_FACTOR: f64 = 0.25;
-// GL JS vertical_perspective_transform: how many times the view the area past
-// the Mercator range has grown to when the center is back on its edge.
+// How many times the view the area past the Mercator range has grown to when
+// the center is back on its edge.
 const POLE_AREA_FADE_SCALE: f64 = 4.0;
 
 fn remap_saturate(value: f64, old_min: f64, old_max: f64, new_min: f64, new_max: f64) -> f64 {
@@ -144,7 +144,7 @@ fn remap_saturate(value: f64, old_min: f64, old_max: f64, new_min: f64, new_max:
 }
 
 impl VerticalPerspectiveProjection {
-    /// GL JS `earthRadius`, `GLOBE_RADIUS` in the shaders: the meters an
+    /// The planet's radius, `GLOBE_RADIUS` in the shaders: the meters an
     /// elevation is measured against.
     pub const GLOBE_RADIUS_METERS: f64 = 6_371_008.8;
 
@@ -155,9 +155,9 @@ impl VerticalPerspectiveProjection {
         world_size / (2.0 * PI) / Self::planet_scale(center_latitude)
     }
 
-    /// GL JS `planetScaleAtLatitude`: the cosine of the center latitude the
-    /// globe radius is divided by. Mercator ends at the edge of its range, so
-    /// past it the globe keeps its size there.
+    /// The cosine of the center latitude the globe radius is divided by.
+    /// Mercator ends at the edge of its range, so past it the globe keeps its
+    /// size there.
     #[must_use]
     pub(crate) fn planet_scale(center_latitude: f64) -> f64 {
         mln_style::math::deg2rad(f64::min(center_latitude.abs(), LATITUDE_MAX)).cos()
@@ -385,11 +385,10 @@ impl VerticalPerspectiveProjection {
         anchor: &ScreenCoordinate,
         height: f64,
     ) -> Option<LatLng> {
-        // GL JS `setLocationAtPoint`: solve the rotation that carries the
-        // surface point under the pixel onto the target. Turning the planet
-        // carries every sphere about its center with it, so the solve takes
-        // the direction of the point under the pixel on the sphere at
-        // `height`.
+        // Solve the rotation that carries the surface point under the pixel
+        // onto the target. Turning the planet carries every sphere about its
+        // center with it, so the solve takes the direction of the point under
+        // the pixel on the sphere at `height`.
         const LIMIT: f64 = PI * 0.5;
         let center = view.center(WrapMode::Unwrapped);
         let vec_to_pixel_current = Self::screen_coordinate_to_surface(view, anchor, height);
@@ -453,17 +452,16 @@ impl VerticalPerspectiveProjection {
         ))
     }
 
-    /// GL JS `handleMapControlsRollPitchBearingZoom`: after the zoom changed
-    /// by `zoom_delta`, move the center so that `zoom_location` stays under
-    /// `anchor`, exactly where that is well posed and by a damped heuristic
-    /// near the horizon, where a pixel is worth degrees of arc and the exact
-    /// solution jumps or does not exist. With `free_bearing` the planet turns
-    /// as one body instead and the bearing follows it, so near a pole, where
-    /// the longitude of the center swings, the view does not spin: the exact
-    /// part is the rotation that brings `zoom_location` back under `anchor`,
-    /// the heuristic part moves the center along the great circle towards
-    /// it. `zoom_location` stands on the sphere `height` meters above sea
-    /// level, which the exact part solves on.
+    /// After the zoom changed by `zoom_delta`, move the center so that
+    /// `zoom_location` stays under `anchor`, exactly where that is well posed
+    /// and by a damped heuristic near the horizon, where a pixel is worth
+    /// degrees of arc and the exact solution jumps or does not exist. With
+    /// `free_bearing` the planet turns as one body instead and the bearing
+    /// follows it, so near a pole, where the longitude of the center swings,
+    /// the view does not spin: the exact part is the rotation that brings
+    /// `zoom_location` back under `anchor`, the heuristic part moves the center
+    /// along the great circle towards it. `zoom_location` stands on the sphere
+    /// `height` meters above sea level, which the exact part solves on.
     pub(crate) fn zoom_around_point(
         state: &mut TransformState,
         anchor: &ScreenCoordinate,
@@ -564,7 +562,7 @@ impl VerticalPerspectiveProjection {
         (Self::planet_scale(to_latitude) / Self::planet_scale(from_latitude)).log2()
     }
 
-    /// GL JS `_getMaxLatitude`: how close to a pole the center can be at the
+    /// How close to a pole the center can be at the
     /// given zoom. Past the Mercator range there are no tiles, so the center
     /// reaches the pole only while that area fits in the view, and eases back
     /// to the edge of the range as the area outgrows the view.
@@ -579,14 +577,14 @@ impl VerticalPerspectiveProjection {
         LATITUDE_MAX + mln_style::math::rad2deg(area_radians * center_pixels / area_pixels)
     }
 
-    /// GL JS `computeGlobePanCenter`: the center after a pan of `offset`
+    /// The center after a pan of `offset`
     /// pixels, turning the planet by degrees per pixel at the center's
     /// latitude. The longitude is unwrapped and the latitude clamped to the
     /// poles.
     #[must_use]
     pub(crate) fn pan_center(view: &View, offset: &ScreenCoordinate) -> LatLng {
-        // GL JS turns the pan by its bearing, which is the view's angle with the
-        // sign flipped.
+        // The pan turns by the bearing, which is the view's angle with the sign
+        // flipped.
         let bearing = -view.angle();
         let x = offset.x * bearing.cos() - offset.y * bearing.sin();
         let y = offset.x * bearing.sin() + offset.y * bearing.cos();
@@ -596,7 +594,8 @@ impl VerticalPerspectiveProjection {
         let inverse_scale = |lat: f64| 1.0 / Self::planet_scale(lat);
         // Longitude speeds up towards the poles, where the planet is
         // narrower, but as the globe zooms out from 7 to 3 the latitude it
-        // speeds up for is capped at 60°: GL JS's numbers.
+        // speeds up for is capped at 60°, so that a pan far out stays
+        // steady near the poles.
         let zoomed_out = ((7.0 - (view.zoom() + Self::zoom_adjustment(latitude, 0.0))) / 4.0).clamp(0.0, 1.0);
         let longitude_speed =
             interpolate(&inverse_scale(latitude), &inverse_scale(f64::min(latitude.abs(), 60.0)), zoomed_out);
@@ -609,13 +608,12 @@ impl VerticalPerspectiveProjection {
         )
     }
 
-    /// GL JS `versorSetLocationAtPoint` without the fixed bearing: the whole
-    /// rotation that brings the location under `point - pan_delta` under
-    /// `point` (both y up), so the grabbed location tracks the cursor exactly
-    /// and the bearing turns with the planet, over the poles too. The
-    /// location is on the sphere `height` meters above sea level. The
-    /// longitude stays unwrapped around the current center, the latitude is
-    /// not yet constrained.
+    /// The whole rotation that brings the location under `point - pan_delta`
+    /// under `point` (both y up), so the grabbed location tracks the cursor
+    /// exactly and the bearing turns with the planet, over the poles too. The
+    /// location is on the sphere `height` meters above sea level. The longitude
+    /// stays unwrapped around the current center, the latitude is not yet
+    /// constrained.
     #[must_use]
     pub(crate) fn drag_camera(
         view: &View,
@@ -635,7 +633,7 @@ impl VerticalPerspectiveProjection {
 
     /// Where a fling of `offset` pixels (y up) ends with the bearing free:
     /// the planet turns about the axis a drag in that direction at `center`
-    /// (y up) turns it about, by GL JS's degrees per pixel at the center's
+    /// (y up) turns it about, by a pan's degrees per pixel at the center's
     /// latitude and short of half a turn, the orientation carried along. Its
     /// axis is the sea-level sphere's, as its pace is.
     #[must_use]
@@ -668,13 +666,12 @@ impl VerticalPerspectiveProjection {
         )
     }
 
-    /// GL JS `versorSetLocationAtPoint` with the bearing held, as a drag uses
-    /// it: the center after the one rotation that brings the location under
-    /// `point - pan_delta` back under `point` (both y up), on the sphere
-    /// `height` meters above sea level. Within 12 degrees of the pole's edge
-    /// the cursor turns a dial around the pole, and a swing over a pole stops
-    /// on it. The longitude stays unwrapped around the current center, the
-    /// latitude is not yet constrained.
+    /// With the bearing held, as a drag holds it: the center after the one
+    /// rotation that brings the location under `point - pan_delta` back under
+    /// `point` (both y up), on the sphere `height` meters above sea level.
+    /// Within 12 degrees of the pole's edge the cursor turns a dial around the
+    /// pole, and a swing over a pole stops on it. The longitude stays unwrapped
+    /// around the current center, the latitude is not yet constrained.
     #[must_use]
     pub(crate) fn drag_center(
         view: &View,
@@ -683,7 +680,7 @@ impl VerticalPerspectiveProjection {
         height: f64,
     ) -> LatLng {
         let center = view.center(WrapMode::Unwrapped);
-        // GL JS's bearing is the view's angle with the sign flipped.
+        // The bearing is the view's angle with the sign flipped.
         let bearing = -mln_style::math::rad2deg(view.angle());
         let swung = orientation_to_lat_lng_bearing(turned(
             camera_orientation(view),
@@ -704,7 +701,7 @@ impl VerticalPerspectiveProjection {
         // The swing's longitude is ill-conditioned near the pole, so within
         // the last 12 degrees before the pole's edge the cursor turns a dial
         // around the pole instead, blended in with a smoothstep and in full
-        // from the edge on. GL JS takes the sweep from the screen with y down.
+        // from the edge on. The sweep is taken on the screen with y down.
         let pole_latitude = if center.latitude() >= 0.0 { 90.0 } else { -90.0 };
         let (pole, _) = Self::lat_lng_to_screen_coordinate(
             view,
@@ -821,7 +818,8 @@ impl VerticalPerspectiveProjection {
     }
 }
 
-// GL JS globe_utils drag constants.
+// How a drag eases off past the planet's silhouette and turns into a dial
+// around a pole.
 const PAN_FALLOFF_BAND: f64 = 0.1;
 const DIAL_MIN_RADIUS_PIXELS: f64 = 20.0;
 const DIAL_RAMP_DEGREES: f64 = 12.0;
@@ -831,8 +829,8 @@ const PAN_MAX_ANGLE: f64 = PI * 0.98;
 /// location at the center, before the drag stops holding it exactly.
 const DRAG_HOLD_MAX_GAIN: f64 = 2.5;
 
-/// GL JS `orientationFromLngLatBearing`: the rotation by `-longitude` about
-/// x, then `-latitude` about y, then the bearing (in GL JS's sign) about z.
+/// The rotation by `-longitude` about x, then `-latitude` about y, then
+/// `bearing_degrees` (the view's angle with the sign flipped) about z.
 fn orientation_from_lat_lng_bearing(center: &LatLng, bearing_degrees: f64) -> DQuat {
     DQuat::from_euler(
         EulerRot::ZYX,
@@ -848,7 +846,8 @@ struct Orientation {
     bearing: f64,
 }
 
-/// GL JS `lngLatBearingFromOrientation`.
+/// The center and bearing of the rotation
+/// [`orientation_from_lat_lng_bearing`] makes.
 fn orientation_to_lat_lng_bearing(q: DQuat) -> Orientation {
     Orientation {
         latitude: -mln_style::math::rad2deg((2.0 * (q.w * q.y - q.z * q.x)).clamp(-1.0, 1.0).asin()),
@@ -906,7 +905,7 @@ fn pan_falloff(view: &View, point: &ScreenCoordinate, height: f64) -> Option<Pan
     })
 }
 
-/// GL JS `panSurfaceLocation`: the direction of the point on the sphere
+/// The direction of the point on the sphere
 /// `height` meters above sea level that a drag towards `point` aims at. Exact
 /// while the ray is well inside the silhouette, then eased off along a
 /// hyperbola that matches it in value and slope and saturates short of the
@@ -935,14 +934,14 @@ fn camera_over_sphere(view: &View, height: f64) -> DVec3 {
     view.globe_camera_position() / (1.0 + height / VerticalPerspectiveProjection::GLOBE_RADIUS_METERS)
 }
 
-/// The globe camera's orientation; GL JS's bearing is the view's angle with the
-/// sign flipped.
+/// The globe camera's orientation, whose bearing is the view's angle with
+/// the sign flipped.
 fn camera_orientation(view: &View) -> DQuat {
     orientation_from_lat_lng_bearing(&view.center(WrapMode::Unwrapped), -mln_style::math::rad2deg(view.angle()))
 }
 
-/// The rotation about `axis` by `angle`, composed as GL JS's drag composes
-/// it: the axis is in the surface-vector frame and the orientation in the
+/// The rotation about `axis` by `angle`, as a drag composes it: the axis is
+/// in the surface-vector frame and the orientation in the
 /// Euler frame, hence the swizzle.
 fn rotation(axis: DVec3, angle: f64) -> DQuat {
     let l = axis.length();
@@ -987,10 +986,10 @@ fn center_and_bearing(orientation: DQuat, center: &LatLng) -> CenterAndBearing {
 /// `zoom_around_point` with the bearing free. The exact part is the rotation
 /// that brings the zoom location back under the anchor; the heuristic part
 /// moves the center a `factor` of the way along the great circle towards it,
-/// the orientation carried along. They blend by GL JS's horizon factor alone:
-/// GL JS also blends by how far the location's longitude is from the
-/// center's, which the bearing-held solution needs near a pole and a rotation
-/// does not.
+/// the orientation carried along. They blend by the horizon factor alone:
+/// the bearing-held solution also blends by how far the location's
+/// longitude is from the center's, which it needs near a pole and a
+/// rotation does not.
 fn zoom_turning_the_planet(
     state: &mut TransformState,
     anchor: &ScreenCoordinate,
@@ -1045,8 +1044,8 @@ impl VerticalPerspectiveProjection {
         let height_scale = 1.0 + elevation / Self::GLOBE_RADIUS_METERS;
         let sphere = surface * height_scale;
         let pos = data.main_matrix * sphere.extend(1.0);
-        // GL JS: the horizon plane hides a point on the surface, and only the
-        // planet itself hides a raised one.
+        // The horizon plane hides a point on the surface, and only the planet
+        // itself hides a raised one.
         let occluded = if height_scale <= 1.0 {
             point_plane_signed_distance(data.clipping_plane, surface) < 0.0
         } else {

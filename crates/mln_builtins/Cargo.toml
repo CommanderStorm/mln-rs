@@ -17,8 +17,9 @@ doctest = false
 
 [features]
 # `conformance`, the frames that the backends' tests draw through their
-# `Gpu`, with the built-in layer types' programs and the engine's.
-gpu-conformance = []
+# `Gpu`, with the built-in layer types' programs and the engine's, and
+# natively the catcher of the events that they log.
+gpu-conformance = ["dep:tracing-subscriber"]
 # `bench`, the entry points to the built-in layer types' stages that the
 # benchmarks (tools/bench) measure, over the engine's. Not API: hidden from
 # the documentation.
@@ -47,6 +48,10 @@ thiserror.workspace = true
 # `conformance::host_writes`'s bytes in a JS array.
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
+
+# `conformance::logs`.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
 approx.workspace = true

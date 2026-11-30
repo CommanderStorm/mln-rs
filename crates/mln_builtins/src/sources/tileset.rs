@@ -244,7 +244,7 @@ impl<K: TilesetTilesKind> DataOrigin for TilesetOrigin<K> {
 
 /// How many zooms, up to the map's last, draw a vector tileset's tiles
 /// scaled up. The zooms between the tileset's last and these have tiles cut
-/// from its tiles, as in GL JS.
+/// from its tiles.
 const OVERSCALED_ZOOMS: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -661,8 +661,8 @@ impl TilesetData {
     /// Delivers what response `res` to a request of `url` for one of the
     /// `tiles` brought, from the network or only the cache. A 404, unlike
     /// an empty response (204, or no tile in an archive), says the tileset
-    /// has no tile here: a vector tile is then empty, as in GL JS, and a
-    /// raster tile missing. A sparse tileset's empty tiles are missing.
+    /// has no tile here: a vector tile is then empty, and a raster tile
+    /// missing. A sparse tileset's empty tiles are missing.
     /// Returns the data at the tileset's last zoom that the tile holds for
     /// the tiles cut from it, if it delivered that data.
     fn deliver(

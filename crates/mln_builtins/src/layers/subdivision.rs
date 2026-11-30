@@ -1,6 +1,6 @@
 //! Subdivision for the globe: polygons and lines split where they cross a
 //! grid of cells over the tile, so that they bend with the sphere. The
-//! algorithm is GL JS's `render/subdivision.ts`.
+//! algorithm derives from MapLibre GL JS's.
 
 use geometry::Point;
 use glam::DVec2;

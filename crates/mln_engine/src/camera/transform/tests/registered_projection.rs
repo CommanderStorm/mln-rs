@@ -17,7 +17,7 @@ use crate::camera::{AnimationOptions, CameraLimits, CameraOptions, ConstrainMode
 use crate::render::terrain::ElevationRanges;
 use crate::tests::crs::{self, identity, mapping};
 use crate::tile::OverscaledTileID;
-use crate::tile_store::tile_cover::{TileCoverParameters, mercator_covering_tiles, tile_cover};
+use crate::tile_store::tile_cover::{TileCoverParameters, terrain_tile_cover, tile_cover};
 
 /// A transform of `width` by `height` pixels in `world`.
 fn transform_in(world: WorldMapping, width: u32, height: u32) -> Transform {
@@ -175,7 +175,7 @@ fn the_cover_over_terrain_is_nearest_first_to_a_center_without_a_location_of_its
     // The view sees four tiles, the first the one under the center, as at a
     // center with a location of its own.
     let parameters = TileCoverParameters::new(transform.view().clone());
-    let cover = mercator_covering_tiles(&parameters, 3, Range::new(0, 22), None, &ElevationRanges::default(), None);
+    let cover = terrain_tile_cover(&parameters, 3, Range::new(0, 22), None, &ElevationRanges::default());
     assert_eq!(4, cover.len(), "{cover:?}");
     assert_eq!(OverscaledTileID::from_zxy(3, 0, 0), cover[0]);
     assert_eq!(OverscaledTileID::from_zxy(3, 1, 1), cover[3]);

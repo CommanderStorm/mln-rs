@@ -218,8 +218,7 @@ impl RenderHeatmapLayer {
                 binders.paint(evaluated, paint.as_ref()).vertices
             });
             // Over terrain, the kernels stand on the frame's ground. They
-            // don't hide behind it: their density adds up on the screen, as
-            // GL JS's does.
+            // don't hide behind it: their density adds up on the screen.
             let ground = frame.ground.as_deref();
             let centers = &bucket.centers;
             draw.stand(res, ground, tile_id.to_unwrapped(), "ground_height", centers);

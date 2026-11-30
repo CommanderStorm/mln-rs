@@ -84,16 +84,16 @@ impl<S: tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Catcher {
 }
 
 /// Records this thread's log messages while alive.
-pub(crate) struct FixtureLog {
+pub(crate) struct LogCapture {
     messages: Messages,
     _guard: DefaultGuard,
 }
 
-impl FixtureLog {
+impl LogCapture {
     pub(crate) fn new() -> Self {
         let messages = Messages::default();
         let guard = tracing::subscriber::set_default(Registry::default().with(Catcher(Arc::clone(&messages))));
-        FixtureLog { messages, _guard: guard }
+        LogCapture { messages, _guard: guard }
     }
 
     /// The number of messages at `level` to `target` that read `msg`, which

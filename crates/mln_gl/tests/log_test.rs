@@ -4,70 +4,10 @@
 // context logs the GPU. A test binary of its own, since a context of any
 // other test would have logged the GPU first.
 
-use std::fmt::{self, Write as _};
-use std::sync::Arc;
-
+use mln_builtins::conformance::logs::capture;
 use mln_gfx::RendererBackend as _;
 use mln_gfx::gpu::Gpu as _;
 use mln_gl::{Device, DeviceOptions, RendererBackend};
-use parking_lot::Mutex;
-use tracing::field::{Field, Visit};
-use tracing_subscriber::layer::{Context, SubscriberExt as _};
-use tracing_subscriber::{Layer, registry};
-
-/// A record that the test subscriber caught: its level, target and rendered line.
-type Caught = (tracing::Level, String, String);
-
-/// Collects the events of one crate.
-struct Catcher {
-    krate: &'static str,
-    records: Arc<Mutex<Vec<Caught>>>,
-}
-
-impl<S: tracing::Subscriber> Layer<S> for Catcher {
-    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
-        let metadata = event.metadata();
-        if metadata.target().split("::").next() != Some(self.krate) {
-            return;
-        }
-        let mut line = Line::default();
-        event.record(&mut line);
-        self.records.lock().push((*metadata.level(), metadata.target().to_owned(), line.message + &line.fields));
-    }
-}
-
-/// An event's message, followed by its other fields as ` name=value`, as the
-/// C API's log callback renders them.
-#[derive(Default)]
-struct Line {
-    message: String,
-    fields: String,
-}
-
-impl Visit for Line {
-    fn record_str(&mut self, field: &Field, value: &str) {
-        self.record_debug(field, &format_args!("{value}"));
-    }
-
-    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        if field.name() == "message" {
-            self.message = format!("{value:?}");
-        } else {
-            let _ = write!(self.fields, " {}={value:?}", field.name());
-        }
-    }
-}
-
-/// Runs `f` and returns its result with the events of `krate` that it
-/// logged on this thread.
-fn capture<T>(krate: &'static str, f: impl FnOnce() -> T) -> (T, Vec<Caught>) {
-    let records = Arc::new(Mutex::new(Vec::new()));
-    let guard = tracing::subscriber::set_default(registry().with(Catcher { krate, records: Arc::clone(&records) }));
-    let result = f();
-    drop(guard);
-    let records = std::mem::take(&mut *records.lock());
-    (result, records)
-}
 
 /// What a library device logs, by the platform it is on.
 const PLATFORMS: [&str; 3] = [

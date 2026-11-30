@@ -1,6 +1,4 @@
-//! Coordinate reference systems for the tests of registered projections,
-//! some of them GL JS's
-//! ([`src/util/test/util.ts`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/util/test/util.ts#L483-L583)).
+//! Coordinate reference systems for the tests of registered projections.
 
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -79,10 +77,8 @@ pub(crate) fn north_polar_stereographic(name: &str) -> Crs {
     )
 }
 
-/// GL JS's
-/// [test polar stereographic projection](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/util/test/util.ts#L565-L583):
-/// EPSG:3413's true scale at 70 N and central meridian at 45 W, on a sphere,
-/// with EPSG:3413's tile matrix set.
+/// A polar stereographic projection with EPSG:3413's true scale at 70 N and
+/// central meridian at 45 W, on a sphere, with EPSG:3413's tile matrix set.
 pub(crate) fn polar_stereographic(name: &str) -> Crs {
     const DEGREES: f64 = 180.0 / PI;
     const CENTRAL_LONGITUDE: f64 = -45.0;

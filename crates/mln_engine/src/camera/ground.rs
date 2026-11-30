@@ -13,7 +13,7 @@ use crate::geo::ScreenCoordinate;
 use crate::geo::projection::Projection;
 
 /// How far apart, in pixels at the zoom across the ground, a ray samples the
-/// ground, and the most samples it takes (GL JS's `raycastTerrain`).
+/// ground, and the most samples it takes.
 const STEP_PX: f64 = 4.0;
 const MAX_SAMPLES: u32 = 512;
 
@@ -59,7 +59,7 @@ impl View {
     /// Where the line of sight through `point`, measured from the bottom
     /// edge (y up), first enters `ground` from above, between the near and
     /// far planes; a line that starts under the ground finds where it next
-    /// enters it (GL JS's `raycastTerrain`). It samples the surface the
+    /// enters it. It samples the surface the
     /// frame drew ([`Elevation::surface_at`]) every 4 pixels across the
     /// ground within the band of its heights, at most 512 times, which a
     /// long line spaces closer near the eye, and bisects the first step

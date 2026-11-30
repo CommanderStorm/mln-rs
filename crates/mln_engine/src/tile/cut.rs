@@ -2,8 +2,7 @@
 //!
 //! The tiles cut from one tile share its data as an [`Ancestor`], which
 //! decodes each layer they read once, and keeps where each feature lies, so
-//! that a cut tile clips only the features that reach it ([`CutData`]), as in
-//! GL JS.
+//! that a cut tile clips only the features that reach it ([`CutData`]).
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -24,7 +23,7 @@ use crate::tile::tile_data::{TileData, TileLayer};
 
 /// How far a cut tile's geometry reaches past its edges, in its units, for
 /// a source layer of `extent` units across: 128 of these, and no less than 16
-/// pixels of a 512-pixel tile, as in GL JS, so that the ends that clipping
+/// pixels of a 512-pixel tile, so that the ends that clipping
 /// makes of lines stay off screen.
 fn buffer(extent: u32) -> i64 {
     let extent = i64::from(extent.max(1));
@@ -66,10 +65,10 @@ impl Cut {
 
     /// `geometry` of the source tile, as a feature of `kind` of a layer of
     /// `extent` units across, in the cut tile's units, clipped to the cut
-    /// tile and its buffer as GL JS clips it: each point of a multipoint, each piece of a line that leaves and
-    /// comes back, and each ring are geometries of their own, and a ring
-    /// that leaves runs along the edge it left by. Empty if nothing is
-    /// left.
+    /// tile and its buffer: each point of a multipoint, each piece of a line
+    /// that leaves and comes back, and each ring are geometries of their own,
+    /// and a ring that leaves runs along the edge it left by. Empty if nothing
+    /// is left.
     #[must_use]
     pub(crate) fn geometry(&self, kind: FeatureType, geometry: &GeometryCollection, extent: u32) -> GeometryCollection {
         let scale = (1u64 << self.dz) as f64;

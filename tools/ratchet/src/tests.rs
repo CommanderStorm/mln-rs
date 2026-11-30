@@ -20,6 +20,7 @@ fn counts_wall_clock_reads_and_waits_in_tests() {
     let cases = [
         ("let start = Instant::now();", 1),
         ("let now = std::time::SystemTime::now();", 1),
+        ("assert!(start.elapsed() < LIMIT);", 1),
         ("std::thread::sleep(Duration::from_millis(5));", 1),
         ("thread::sleep(delay); thread::park_timeout(delay);", 2),
         ("let value = receiver.recv_timeout(delay).unwrap();", 1),
@@ -77,10 +78,11 @@ fn counts_a_test_file_named_for_gtest_once() {
 }
 
 #[test]
-fn counts_neither_clock_nor_port_outside_test_code() {
+fn counts_the_clock_in_tests_and_port_traces_in_all_first_party_code() {
     let text = "// Ported from the C++ core's gtest suite.\nfn wait() {\n    let start = Instant::now();\n    \
                 std::thread::sleep(DELAY);\n}\n";
-    assert_eq!(counts("crates/a/src/lib.rs", text, false)[2..], [0, 0]);
+    assert_eq!(counts("crates/a/src/lib.rs", text, false)[2..], [0, 1]);
+    assert_eq!(counts("vendor/a/src/lib.rs", text, false)[2..], [0, 0], "vendor credits its sources");
     assert_eq!(counts("patches/a/src/lib.rs", text, true)[2..], [0, 0], "patches are upstream's");
     assert_eq!(counts("tools/ratchet/src/tests.rs", text, true)[2..], [0, 0], "the tool's tests name the patterns");
     assert_eq!(counts("crates/a/tests/wait.rs", text, true)[2..], [2, 1]);

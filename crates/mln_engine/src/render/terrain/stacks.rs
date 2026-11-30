@@ -20,12 +20,11 @@ pub(crate) enum Draped {
     Lit(SurfaceLight),
 }
 
-/// A frame's stacks of draped layers, as GL JS's `getRenderStacks` splits
-/// them: each a run of consecutive frame layers that drape, ended by a frame
-/// layer that doesn't. A layer that the surface can light ([`Draped::Lit`])
-/// has a stack to itself, which the surface lights, unless a layer above it
-/// in its run blends with what is under it, whose drapes then hold its
-/// colors. Stacks are numbered bottom up from 0.
+/// A frame's stacks of draped layers: each a run of consecutive frame layers
+/// that drape, ended by a frame layer that doesn't. A layer that the surface
+/// can light ([`Draped::Lit`]) has a stack to itself, which the surface lights,
+/// unless a layer above it in its run blends with what is under it, whose
+/// drapes then hold its colors. Stacks are numbered bottom up from 0.
 #[derive(Default)]
 pub(crate) struct DrapeStacks {
     /// The draped layers' style indexes, stack after stack, each stack in

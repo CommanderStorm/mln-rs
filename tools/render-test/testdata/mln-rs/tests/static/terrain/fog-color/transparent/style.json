@@ -1,0 +1,62 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A fog color's alpha is how strongly it tints the ground: a transparent fog leaves the ground as no fog does.",
+      "width": 256,
+      "height": 256,
+      "maxPitch": 85
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 4,
+  "pitch": 75,
+  "terrain": {
+    "source": "dem"
+  },
+  "sky": {
+    "fog-color": "transparent",
+    "fog-ground-blend": 0,
+    "horizon-fog-blend": 1
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/sea-level.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 10
+    },
+    "point": {
+      "type": "geojson",
+      "data": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          -4
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circle",
+      "type": "circle",
+      "source": "point",
+      "paint": {
+        "circle-color": "lime"
+      }
+    }
+  ]
+}

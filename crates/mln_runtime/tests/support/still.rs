@@ -1,7 +1,7 @@
 //! Maps that tests render and query through the runtime's public API: a
 //! runtime, a map and its offscreen render session, the fixtures in
-//! `testdata/`, resource providers that serve them, and comparisons of the
-//! images the session renders with expected ones.
+//! `testdata/`, resource providers that serve them, and the pixels of the
+//! images the session renders.
 
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
@@ -60,64 +60,18 @@ pub(crate) fn not_found() -> Response {
 
 // MARK: - Images
 
-/// The directory that a test writes its images to: the one that
-/// `MLN_TEST_OUTPUT` names, a temporary directory on devices whose tests run
-/// from a copy of their package (Android and `OpenHarmony`), or else the
-/// test's `CARGO_TARGET_TMPDIR`.
-pub(crate) fn test_output_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("MLN_TEST_OUTPUT") {
-        return dir.into();
-    }
-    if cfg!(any(target_os = "android", target_env = "ohos")) {
-        let base = std::env::var_os("TMPDIR")
-            .filter(|dir| !dir.is_empty())
-            .map_or_else(|| PathBuf::from("/data/local/tmp"), PathBuf::from);
-        return base.join("mln-test-output");
-    }
-    env!("CARGO_TARGET_TMPDIR").into()
-}
-
-fn write_output(base: &str, name: &str, image: &PremultipliedImage) {
-    let dir = test_output_dir().join(base);
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(dir.join(name), mln_engine::image::encode_png(image));
-    }
-}
-
-/// The share of `actual`'s pixels that differ from `<base>/expected.png` by
-/// more than `pixel_threshold`, 1 for an image of another size. The actual
-/// and diff images go to [`test_output_dir`]`/<base>`.
-pub(crate) fn image_diff(base: &str, actual: &PremultipliedImage, pixel_threshold: f64) -> f64 {
-    let expected = decode_image(&format!("{base}/expected.png"));
-    let mut diff = PremultipliedImage::new(expected.size);
-    write_output(base, "actual.png", actual);
-    if expected.size != actual.size {
-        return 1.0;
-    }
-    let pixels = image_diff::differing_pixels(
-        &actual.data,
-        &expected.data,
-        expected.size.width,
-        expected.size.height,
-        pixel_threshold,
-        Some(&mut diff.data),
-    );
-    write_output(base, "diff.png", &diff);
-    pixels as f64 / (f64::from(expected.size.width) * f64::from(expected.size.height))
-}
-
-/// Asserts that `actual` differs from `<base>/expected.png` in at most
-/// `image_threshold` of its pixels.
-#[track_caller]
-pub(crate) fn check_image(base: &str, actual: &PremultipliedImage, image_threshold: f64, pixel_threshold: f64) {
-    let diff = image_diff(base, actual, pixel_threshold);
-    assert!(diff <= image_threshold, "{base}: image difference {diff} > {image_threshold}");
-}
-
 /// How many pixels of `a` differ from those of `b`, an image of the same
 /// size, by more than a small threshold, which antialiasing stays within.
 pub(crate) fn differing(a: &PremultipliedImage, b: &PremultipliedImage) -> u64 {
     image_diff::differing_pixels(&a.data, &b.data, a.size.width, a.size.height, 0.1285, None)
+}
+
+/// Asserts that `actual` has the size and every pixel of `expected`.
+#[track_caller]
+pub(crate) fn assert_same(actual: &PremultipliedImage, expected: &PremultipliedImage) {
+    assert_eq!(actual.size, expected.size);
+    let differing = actual.data.chunks(4).zip(expected.data.chunks(4)).filter(|(a, b)| a != b).count();
+    assert_eq!(differing, 0, "{differing} pixels differ");
 }
 
 /// The pixel at `x`, `y`.

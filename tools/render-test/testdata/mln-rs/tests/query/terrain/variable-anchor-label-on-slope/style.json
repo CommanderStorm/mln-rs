@@ -1,0 +1,79 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A rendered query finds a label at a variable anchor, aligned with the viewport and turned with the map, on ground that climbs steeply east through its anchor, where it draws: east of its anchor, where the shaders turn it and placement turns its box.",
+      "width": 384,
+      "height": 256,
+      "queryGeometry": [
+        286,
+        128
+      ]
+    }
+  },
+  "center": [
+    0.0105,
+    0.004
+  ],
+  "zoom": 12,
+  "pitch": 60,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/slope-east/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0.0105,
+            0.004
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "labels",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": "WWWW",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 24,
+        "text-variable-anchor": [
+          "left"
+        ],
+        "text-radial-offset": 2,
+        "text-rotation-alignment": "map",
+        "text-pitch-alignment": "viewport",
+        "text-allow-overlap": true,
+        "text-ignore-placement": true
+      },
+      "paint": {
+        "text-color": "lime"
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  },
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf"
+}

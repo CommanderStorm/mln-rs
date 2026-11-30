@@ -17,7 +17,7 @@ use mln_runtime::{
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 
-use crate::support::{Session, device_of, serve_level_dem, wait};
+use crate::support::{Session, device_of, runtime, serve_level_dem, wait};
 
 const SIZE: Size = Size { width: 64, height: 48 };
 /// The size of the host\'s textures, which the backends take as gfx\'s.
@@ -176,6 +176,29 @@ fn check_depth(backend: &str, projection: &FrameProjection, terrain: Option<f64>
     assert!(roof > 10 && ground > 10, "{backend}: {roof} roof and {ground} ground pixels");
 }
 
+/// Renders the map, over [`serve_level_dem`]'s terrain level at `terrain`
+/// meters if any, into `target` until a frame shows it loaded, and checks
+/// the depth that `read` reads of the frame, row by row from the top,
+/// against the frame's projection, which has the depth range `clip`.
+fn check_frame_depth(
+    target_name: &str,
+    target: RenderTarget,
+    clip: ClipDepthRange,
+    terrain: Option<f64>,
+    read: impl FnOnce(&AcquiredFrame) -> Vec<f64>,
+) {
+    let runtime = runtime();
+    let map = map_of(&runtime, terrain.is_some());
+    let session = attach(&map, target);
+    let (frame, result) = loaded_frame(&session);
+    let projection = result.projection.expect("a rendered frame has its projection");
+    assert_eq!(clip, projection.clip_depth_range, "{target_name}");
+    let depth = read(&frame);
+    check_depth(target_name, &projection, terrain, |x, y| depth[(y * SIZE.width + x) as usize]);
+    drop(frame);
+    wait(session.detach());
+}
+
 #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
 #[expect(unsafe_code, reason = "the tests make the host's images and read back their depth through ash")]
 mod vulkan {
@@ -184,7 +207,6 @@ mod vulkan {
     use mln_vulkan::ash::{self, vk};
 
     use super::*;
-    use crate::support::runtime;
 
     const COLOR: vk::Format = vk::Format::R8G8B8A8_UNORM;
 
@@ -420,22 +442,15 @@ mod vulkan {
                 final_layout: vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
             }),
         });
-        let runtime = runtime();
-        let map = map_of(&runtime, false);
         let target = RenderTarget::Borrowed { size: SIZE, ring, device };
-        let session = attach(&map, target);
-        let (frame, result) = loaded_frame(&session);
-        let projection = result.projection.expect("a rendered frame has its projection");
-        assert_eq!(ClipDepthRange::ZeroToOne, projection.clip_depth_range);
-        let texture = frame.texture().unwrap();
-        let Some(NativeTexture::Vulkan { image, .. }) = texture.depth.as_ref().map(|depth| depth.texture) else {
-            panic!("the frame has no depth image: {texture:?}");
-        };
-        assert_eq!(depths[frame.slot()].image.as_raw(), image);
-        let depth = host.read_depth(depths[frame.slot()].image, format, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, false);
-        check_depth("a Vulkan ring", &projection, None, |x, y| depth[(y * SIZE.width + x) as usize]);
-        drop(frame);
-        wait(session.detach());
+        check_frame_depth("a Vulkan ring", target, ClipDepthRange::ZeroToOne, None, |frame| {
+            let texture = frame.texture().unwrap();
+            let Some(NativeTexture::Vulkan { image, .. }) = texture.depth.as_ref().map(|depth| depth.texture) else {
+                panic!("the frame has no depth image: {texture:?}");
+            };
+            assert_eq!(depths[frame.slot()].image.as_raw(), image);
+            host.read_depth(depths[frame.slot()].image, format, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, false)
+        });
     }
 
     // An exported ring that keeps depth hands out each frame's depth image
@@ -455,27 +470,19 @@ mod vulkan {
             android_hardware_buffer_usage: 0,
             keep_depth: true,
         };
-        let runtime = runtime();
-        let map = map_of(&runtime, false);
         let target = RenderTarget::Exported { size: SIZE, ring, device: Some(device) };
-        let session = attach(&map, target);
-        let (frame, result) = loaded_frame(&session);
-        let projection = result.projection.unwrap();
-        let texture = frame.texture().unwrap();
-        let depth = texture.depth.clone().expect("the frame keeps its depth");
-        let Some(ExportedImage::OpaqueFd { fd, allocation_size, dedicated: true, .. }) = depth.export else {
-            panic!("the frame shares no depth memory: {depth:?}");
-        };
-        assert!(fd >= 0 && allocation_size > 0);
-        let NativeTexture::Vulkan { image, format, layout, .. } = depth.texture else {
-            panic!("the frame has no depth image on the device: {depth:?}");
-        };
-        assert_eq!(vk::ImageLayout::GENERAL.as_raw(), layout);
-        let depth =
-            host.read_depth(vk::Image::from_raw(image), vk::Format::from_raw(format), vk::ImageLayout::GENERAL, true);
-        check_depth("a Vulkan exported ring", &projection, None, |x, y| depth[(y * SIZE.width + x) as usize]);
-        drop(frame);
-        wait(session.detach());
+        check_frame_depth("a Vulkan exported ring", target, ClipDepthRange::ZeroToOne, None, |frame| {
+            let depth = frame.texture().unwrap().depth.clone().expect("the frame keeps its depth");
+            let Some(ExportedImage::OpaqueFd { fd, allocation_size, dedicated: true, .. }) = depth.export else {
+                panic!("the frame shares no depth memory: {depth:?}");
+            };
+            assert!(fd >= 0 && allocation_size > 0);
+            let NativeTexture::Vulkan { image, format, layout, .. } = depth.texture else {
+                panic!("the frame has no depth image on the device: {depth:?}");
+            };
+            assert_eq!(vk::ImageLayout::GENERAL.as_raw(), layout);
+            host.read_depth(vk::Image::from_raw(image), vk::Format::from_raw(format), vk::ImageLayout::GENERAL, true)
+        });
     }
 
     // An exported ring keeps no depth unless it is asked to.
@@ -525,8 +532,6 @@ fn a_webgpu_rings_depth_over_terrain_holds_the_frames_depth() {
 /// [`serve_level_dem`]'s terrain if `terrain`.
 #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 fn webgpu_ring_depth(terrain: bool) {
-    use crate::support::runtime;
-
     let Some(device) = device_of(mln_runtime::BackendType::WebGPU) else { return };
     let Device::WebGpu(webgpu) = &device else { unreachable!() };
     let (wgpu_device, queue) = (webgpu.device().clone(), webgpu.queue().clone());
@@ -554,14 +559,18 @@ fn webgpu_ring_depth(terrain: bool) {
         size: TEXTURE_SIZE,
         depth_textures: depths.clone(),
     });
-    let runtime = runtime();
-    let map = map_of(&runtime, terrain);
     let target = RenderTarget::Borrowed { size: SIZE, ring, device: device.clone() };
-    let session = attach(&map, target);
-    let (frame, result) = loaded_frame(&session);
-    let projection = result.projection.unwrap();
-    assert_eq!(ClipDepthRange::ZeroToOne, projection.clip_depth_range);
-    assert!(frame.texture().unwrap().depth.is_some());
+    let ground = terrain.then_some(LEVEL_GROUND);
+    check_frame_depth("a WebGPU ring", target, ClipDepthRange::ZeroToOne, ground, |frame| {
+        assert!(frame.texture().unwrap().depth.is_some());
+        read_webgpu_depth(&wgpu_device, &queue, &depths[frame.slot()])
+    });
+}
+
+/// The depth of a WebGPU depth texture of the ring's size at each pixel, row
+/// by row from the top.
+#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+fn read_webgpu_depth(wgpu_device: &wgpu::Device, queue: &wgpu::Queue, depth: &wgpu::Texture) -> Vec<f64> {
     // 64 pixels of 4 bytes, a row of the 256 bytes that copies align to.
     let bytes_per_row = SIZE.width * 4;
     let buffer = wgpu_device.create_buffer(&wgpu::BufferDescriptor {
@@ -571,7 +580,6 @@ fn webgpu_ring_depth(terrain: bool) {
         mapped_at_creation: false,
     });
     let mut encoder = wgpu_device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let depth = &depths[frame.slot()];
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture: depth,
@@ -589,12 +597,7 @@ fn webgpu_ring_depth(terrain: bool) {
     buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
     wgpu_device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
     let data = buffer.slice(..).get_mapped_range().unwrap();
-    let depth: Vec<f64> = data.as_chunks::<4>().0.iter().map(|bytes| f64::from(f32::from_le_bytes(*bytes))).collect();
-    drop(data);
-    let ground = terrain.then_some(LEVEL_GROUND);
-    check_depth("a WebGPU ring", &projection, ground, |x, y| depth[(y * SIZE.width + x) as usize]);
-    drop(frame);
-    wait(session.detach());
+    data.as_chunks::<4>().0.iter().map(|bytes| f64::from(f32::from_le_bytes(*bytes))).collect()
 }
 
 #[cfg(all(feature = "gl", target_os = "linux"))]
@@ -606,7 +609,6 @@ mod gl {
     use khronos_egl as egl;
 
     use super::*;
-    use crate::support::runtime;
 
     type Egl = egl::DynamicInstance<egl::EGL1_4>;
 
@@ -813,22 +815,14 @@ mod gl {
             size: TEXTURE_SIZE,
             depth_textures: depths.iter().map(|texture| texture.0.get()).collect(),
         });
-        let runtime = runtime();
-        let map = map_of(&runtime, false);
         let target = RenderTarget::Borrowed { size: SIZE, ring, device: host.device() };
-        let session = attach(&map, target);
-        let (frame, result) = loaded_frame(&session);
-        let projection = result.projection.unwrap();
-        assert_eq!(ClipDepthRange::NegativeOneToOne, projection.clip_depth_range);
-        // The host samples the texture in its own context, as a host that
-        // reads the frame's depth does.
-        let depth = host.read_depth(depths[frame.slot()]);
-        // OpenGL's rows start at the bottom.
-        check_depth("an OpenGL ring", &projection, None, |x, y| {
-            depth[((SIZE.height - 1 - y) * SIZE.width + x) as usize]
+        check_frame_depth("an OpenGL ring", target, ClipDepthRange::NegativeOneToOne, None, |frame| {
+            // The host samples the texture in its own context, as a host that
+            // reads the frame's depth does. OpenGL's rows start at the
+            // bottom.
+            let depth = host.read_depth(depths[frame.slot()]);
+            depth.chunks(SIZE.width as usize).rev().flatten().copied().collect()
         });
-        drop(frame);
-        wait(session.detach());
     }
 
     // An OpenGL device's exported ring that keeps depth copies each frame's
@@ -854,23 +848,17 @@ mod gl {
             android_hardware_buffer_usage: 0,
             keep_depth: true,
         };
-        let runtime = runtime();
-        let map = map_of(&runtime, false);
         let target = RenderTarget::Exported { size: SIZE, ring, device: Some(device) };
-        let session = attach(&map, target);
-        let (frame, result) = loaded_frame(&session);
-        let projection = result.projection.unwrap();
-        let texture = frame.texture().unwrap();
-        assert!(matches!(texture.native_kind(), Some(mln_runtime::FrameTextureKind::OpenGl { .. })));
-        let Some(NativeTexture::OpenGl { texture: name, internal_format, .. }) =
-            texture.depth.as_ref().map(|depth| depth.texture)
-        else {
-            panic!("the frame keeps no depth texture: {texture:?}");
-        };
-        assert_eq!(glow::DEPTH24_STENCIL8, internal_format);
-        let depth = host.read_depth(glow::NativeTexture(std::num::NonZeroU32::new(name).unwrap()));
-        check_depth("an OpenGL exported ring", &projection, None, |x, y| depth[(y * SIZE.width + x) as usize]);
-        drop(frame);
-        wait(session.detach());
+        check_frame_depth("an OpenGL exported ring", target, ClipDepthRange::NegativeOneToOne, None, |frame| {
+            let texture = frame.texture().unwrap();
+            assert!(matches!(texture.native_kind(), Some(mln_runtime::FrameTextureKind::OpenGl { .. })));
+            let Some(NativeTexture::OpenGl { texture: name, internal_format, .. }) =
+                texture.depth.as_ref().map(|depth| depth.texture)
+            else {
+                panic!("the frame keeps no depth texture: {texture:?}");
+            };
+            assert_eq!(glow::DEPTH24_STENCIL8, internal_format);
+            host.read_depth(glow::NativeTexture(std::num::NonZeroU32::new(name).unwrap()))
+        });
     }
 }

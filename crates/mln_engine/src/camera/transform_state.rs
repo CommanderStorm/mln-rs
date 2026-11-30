@@ -112,7 +112,7 @@ impl TransformState {
             self.set_lat_lng_zoom(&center, zoom);
             return;
         }
-        // As GL JS's `migrateProjection` does: the globe allows lower zooms,
+        // The globe allows lower zooms,
         // latitudes past Mercator's and a center on another world copy, so
         // Mercator's limits and its wrapped center apply again.
         let leaves_globe = self.view.projection_transition() == 0.0 && previous_transition > 0.0;
@@ -706,8 +706,8 @@ impl TransformState {
             return Ok(());
         }
         let center = self.center_for_lat_lng_at(lat_lng, anchor, height)?;
-        // Wrapped, as easeTo and GL JS's setLocationAtPoint leave it, unless
-        // bounds keep it in their range.
+        // Wrapped, as an ease leaves it, unless bounds keep it in their
+        // range.
         let target =
             if self.limits.bounds == LatLngBounds::default() { self.view.world().wrap(center) } else { center };
         let zoom = self.view.zoom();
@@ -719,7 +719,7 @@ impl TransformState {
     /// `lat_lng`, `height` meters above sea level, at `anchor` (y up) on a
     /// Mercator view: the current center moved across the ground by as far
     /// as `lat_lng` is from the location the line of sight through `anchor`
-    /// meets at that height (GL JS's `getCameraForLocationAtPoint`). On the
+    /// meets at that height. On the
     /// globe it is the center that holds `lat_lng` on the sphere at that
     /// height, or fails where none does; before the globe has a size, its
     /// points are Mercator's, as
@@ -841,13 +841,12 @@ impl TransformState {
 
     /// Raises the eye by `lift` meters straight up, still looking at the
     /// center at its altitude: keeps the center, its altitude, the bearing
-    /// and the roll, and solves the pitch and the zoom that put the eye there
-    /// (GL JS's `calculateCameraOptionsFromTo`, from the raised eye to the
-    /// center), within the limits. Heights convert to pixels at the center's
-    /// latitude. On the globe it solves in the plane of the center's
-    /// vertical, which the eye is near wherever it can come near the
-    /// ground. Returns whether the view changed; while the view shows
-    /// nothing, it doesn't.
+    /// and the roll, and solves the pitch and the zoom that put the eye there,
+    /// looking from the raised eye to the center, within the limits. Heights
+    /// convert to pixels at the center's latitude. On the globe it solves in
+    /// the plane of the center's vertical, which the eye is near wherever it
+    /// can come near the ground. Returns whether the view changed; while the
+    /// view shows nothing, it doesn't.
     pub(crate) fn raise_eye(&mut self, lift: f64) -> bool {
         let view = &self.view;
         if !lift.is_finite() || !view.is_valid() {
@@ -874,8 +873,8 @@ impl TransformState {
     /// Moves the center along the view onto `hit`, the ground its line of
     /// sight meets, with the eye, the pitch and the bearing kept: the center
     /// stands as far along the view as `hit` is from the eye, at the height
-    /// the view reaches there, and the zoom follows from that distance (GL
-    /// JS's `moveCenterToElevation`, orbis's `recenter_on`). Distances across
+    /// the view reaches there, and the zoom follows from that distance.
+    /// Distances across
     /// the ground convert to meters at `hit`'s latitude, so where the
     /// center's latitude was another, the center lands off `hit` by that
     /// share of the distance between the latitudes' scales.
@@ -883,8 +882,8 @@ impl TransformState {
     /// On the globe the center moves along the line from the eye through
     /// the center at its altitude, as far as `hit`, raised along its
     /// vertical, is from the eye along it; it stands that far above the
-    /// sea-level sphere, and the zoom puts the eye that far from it (GL
-    /// JS's `calculateCameraOptionsFromTo`). The pitch and the bearing are
+    /// sea-level sphere, and the zoom puts the eye that far from it. The
+    /// pitch and the bearing are
     /// kept, which turns the eye about the new center by the angle between
     /// the centers' verticals: under a meter where the camera is low enough
     /// to meet terrain.

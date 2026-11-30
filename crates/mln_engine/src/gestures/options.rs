@@ -119,8 +119,7 @@ pub struct GestureOptions {
     /// How long a press stays still to be a long press (Android's and iOS's
     /// 500 ms).
     pub(crate) long_press_ms: f64,
-    /// Degrees of bearing per pixel of a sideways rotate drag: ffi's demo's
-    /// 0.5 (GL JS, Compose and Orbis turn 0.8).
+    /// Degrees of bearing per pixel of a sideways rotate drag.
     pub(crate) drag_rotate: f64,
     /// Degrees of pitch per pixel of an upward rotate drag or two-finger
     /// drag.
@@ -129,25 +128,22 @@ pub struct GestureOptions {
     pub(crate) pinch_zoom_threshold: f64,
     /// Pixels along the fingers' circle a twist travels before it rotates.
     pub(crate) rotate_threshold: f64,
-    /// How long a discrete delta eases (GL JS's wheel's 200 ms).
+    /// How long a discrete delta eases.
     pub(crate) step_duration_ms: f64,
-    /// The most a delta zooms in one step, in levels: GL JS's
-    /// `maxScalePerFrame` of 2. A discrete delta carries the rest to later
-    /// frames.
+    /// The most a delta zooms in one step, in levels. A discrete delta
+    /// carries the rest to later frames.
     pub(crate) max_step_zoom: f64,
     /// Deltas are one gesture until this long after their last input and
-    /// ease (Compose's and GL JS's 200 ms for scrolls).
+    /// ease.
     pub(crate) delta_idle_ms: f64,
 
     /// Whether a release that catches the recognizer's last glide (a flick
     /// that interrupts a glide going its way) adds that glide's speed, as
     /// `UIScrollView`, Android's scroll flywheel and Compose do. Each part's
-    /// decay still caps the speed. No map app measured in
-    /// maplibre-native-ffi#1705 does it (Apple Maps, Google Maps), nor do GL
-    /// JS and ffi's demo.
+    /// decay still caps the speed.
     pub(crate) carry_caught_glide: bool,
-    /// Whether a press stops every camera animation, as GL JS and the
-    /// MapLibre Native SDKs do, or only the recognizer's own.
+    /// Whether a press stops every camera animation, so that the map holds
+    /// still under it, or only the recognizer's own.
     pub(crate) interrupt_animations: bool,
     /// The [`AnimationOptions::transition_id`](crate::camera::AnimationOptions::transition_id)
     /// of the eases and momentum the recognizer starts.

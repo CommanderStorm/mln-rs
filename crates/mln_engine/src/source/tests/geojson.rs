@@ -36,27 +36,28 @@ fn data(text: &str, options: &GeoJSONOptions) -> Arc<TestGeoJson> {
 const POINT: &str =
     r#"{"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [1.1, 1.1]}}"#;
 
-/// Clearing a GeoJSON source's data keeps its tiles, still loading, on a
-/// continuous map, and drops them on a static one.
+/// A source with nothing to make tiles from keeps the tiles it has, still
+/// loading, until its origin clears them, and is then loaded.
 #[test]
-fn cleared_geojson_data_keeps_the_tiles_of_a_continuous_map_only() {
+fn a_source_without_data_keeps_its_tiles_until_they_are_cleared() {
     let test = SourceTest::new();
     let geojson = data(POINT, &GeoJSONOptions::default());
     let mut source = edited(&geojson_source("source", GeoJSONOptions::default_options()), set_data("source", None));
     let mut store = test.store();
     let mut render_source = crate::tests::create_render_source(&source, &mut store);
     let layers = circle_layers();
+    let parameters = test.parameters(MapMode::Continuous, None);
 
-    for (data, mode, loaded) in [
-        (Some(Arc::clone(&geojson)), MapMode::Continuous, false),
-        (None, MapMode::Continuous, false),
-        (Some(geojson), MapMode::Continuous, false),
-        (None, MapMode::Static, true),
+    // The tests' GeoJSON sources have no cover without data, and clear their
+    // tiles when their synchronous updates turn on or off.
+    for (edit, loaded) in [
+        (set_data("source", Some(geojson)), false),
+        (set_data("source", None), false),
+        (GeoJsonSourceType::set_synchronous("source", true), true),
     ] {
-        let has_data = data.is_some();
-        source = edited(&source, set_data("source", data));
-        render_source.update(&mut store, source.clone(), &layers, true, true, &test.parameters(mode, None));
-        assert_eq!(loaded, render_source.is_loaded(&store), "data: {has_data}, {mode:?}");
+        source = edited(&source, edit);
+        render_source.update(&mut store, source.clone(), &layers, true, true, &parameters);
+        assert_eq!(loaded, render_source.is_loaded(&store), "{source:?}");
     }
 }
 
@@ -182,7 +183,8 @@ fn evaluated_circle_layer() -> Arc<dyn ErasedEvaluatedLayer> {
 
 /// A GeoJSON source's tiles that take new data keep showing what they laid
 /// out until the new data lays out, so that nothing flickers, whether their
-/// jobs run on a pool or in worker instances through the worker codec.
+/// jobs run on a pool or in worker instances through the worker codec; one
+/// reloaded for a relayout also waits for a style again.
 #[test]
 fn geojson_tiles_keep_their_layout_until_new_data_lays_out() {
     let point =
@@ -218,6 +220,20 @@ fn geojson_tiles_keep_their_layout_until_new_data_lays_out() {
             tiles.update();
         }
         assert!(tiles.tile_at(&ids[0]).is_renderable(), "on {on}");
+        assert!(shows_layout(&mut tiles, &ids[0]), "on {on}");
+
+        // A reload for a relayout drops a tile's style with its data: the
+        // tile lays out anew only once it has a style again, and shows its
+        // layout until then.
+        let (source, ctx) = tiles.store.source_mut(tiles.key).expect("the source");
+        source.update_origin(&source_of(point()), ctx, &map_settings(MapMode::Continuous, None), true);
+        tiles.update();
+        thread_pool.wait();
+        tiles.update();
+        assert!(!tiles.tile_at(&ids[0]).is_complete(), "on {on}");
+        assert!(shows_layout(&mut tiles, &ids[0]), "on {on}");
+        tiles.with_at(&ids[0], |tile| tile.set_style(&style, 1.0, SubdivisionGranularitySetting::none()));
+        tiles.settle(&ids[..1]);
         assert!(shows_layout(&mut tiles, &ids[0]), "on {on}");
     }
     thread_pool.wait();

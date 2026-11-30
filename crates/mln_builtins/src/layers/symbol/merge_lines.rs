@@ -57,8 +57,8 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) {
     let mut by_end: HashMap<End, usize> = HashMap::default();
 
     for (k, text) in text_ids.into_iter().enumerate() {
-        // TODO: Key should include formatting options (see
-        // https://github.com/mapbox/mapbox-gl-js/issues/3645)
+        // TODO: the key should include the text's formatting, so that lines
+        // whose text is formatted differently don't merge.
         let Some(text) = text else { continue };
         let Some(line) = features[k].geometry.first() else { continue };
         let (Some(&first), Some(&last)) = (line.first(), line.last()) else { continue };

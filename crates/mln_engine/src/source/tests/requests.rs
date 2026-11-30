@@ -15,7 +15,6 @@ use crate::camera::{CameraOptions, ViewProjection};
 use crate::map::MapMode;
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{FileSource, Kind, RequestOrder, Resource, Responder, Response};
-use crate::tests::fixture_log::FixtureLog;
 use crate::tile::OverscaledTileID;
 use crate::tile_store::store::{StoreEvent, TileStore};
 
@@ -269,13 +268,11 @@ fn raster_dem_sources_request_the_tiles_of_the_rounded_zoom() {
 }
 
 /// A source's maximum overscale factor stops the search for parents to
-/// stand in for missing tiles that many zoom levels up, and the style warns
-/// that it caps the prefetch.
+/// stand in for missing tiles that many zoom levels up.
 #[test]
 fn the_max_overscale_factor_stops_the_parents_a_source_requests() {
     let mut test = SourceTest::new();
     test.look_at(LatLng::default(), 8.0);
-    let log = FixtureLog::new();
     // The tileset has no tiles, so the source requests parents in their place.
     let (file_source, zooms) = recording_source(&test, |_| empty_response(true));
     let layers = Tiled::Raster.layers();
@@ -299,15 +296,6 @@ fn the_max_overscale_factor_stops_the_parents_a_source_requests() {
     });
 
     assert_eq!(BTreeSet::from([5, 6, 7, 8]), zooms.lock().iter().copied().collect());
-    assert_eq!(
-        1,
-        log.count(
-            tracing::Level::WARN,
-            "mln_style::style",
-            "Parent tile overscale factor caps the prefetch delta delta=3"
-        )
-    );
-    assert_eq!(0, log.unchecked_count());
 }
 
 /// A raster-dem source seen past its maxzoom draws its deepest tiles

@@ -86,9 +86,7 @@ use crate::tile::dem::DemUnpack;
 use crate::tile_store::source_tiles::SourceTiles;
 
 /// How far the skirts of terrain tiles reach down at `zoom` in `world`, in
-/// meters, or `None` for no skirts. `Auto` is a fifth of a tile's width, as
-/// GL JS's
-/// [`getSkirtLength`](https://github.com/maplibre/maplibre-gl-js/blob/8a0091c64a25265a5c3883aeedcea96687c00d52/src/render/terrain.ts#L475-L478):
+/// meters, or `None` for no skirts. `Auto` is a fifth of a tile's width,
 /// of a tile of the world's tile matrix set, its units taken as meters,
 /// which for Mercator is the tile's width at the equator.
 fn skirt_length(length: TerrainSkirtLength, zoom: f64, world: &WorldMapping) -> Option<f64> {

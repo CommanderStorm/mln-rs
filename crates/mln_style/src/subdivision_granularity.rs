@@ -1,5 +1,5 @@
 /// How finely tile geometry is split so the vertex shader can bend it onto
-/// the globe; port of GL JS `subdivision_granularity_settings.ts`.
+/// the globe. Derived from MapLibre GL JS's subdivision granularity settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
 pub struct SubdivisionGranularityExpression {
     base_zoom_granularity: u32,
@@ -62,7 +62,7 @@ impl SubdivisionGranularitySetting {
         }
     }
 
-    /// GL JS's globe values.
+    /// The granularities that the globe draws with.
     #[must_use]
     pub const fn globe() -> Self {
         SubdivisionGranularitySetting {
