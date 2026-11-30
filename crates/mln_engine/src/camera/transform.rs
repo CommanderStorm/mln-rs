@@ -848,25 +848,6 @@ fn nanos_from_secs(seconds: f64) -> Option<Duration> {
     (seconds >= 0.0 && seconds * 1e9 < u64::MAX as f64).then(|| Duration::from_nanos((seconds * 1e9) as u64))
 }
 
-/// The most pitch that `insets` allow without showing the horizon above the
-/// padded area's center.
-fn max_pitch_for_padding(state: &TransformState, insets: &EdgeInsets) -> f64 {
-    // As `View::center_offset`.
-    let center_offset_y = 0.5 * (insets.top - insets.bottom);
-    if center_offset_y == 0.0 {
-        return state.limits().max_pitch;
-    }
-
-    let height = state.view().size().height;
-    debug_assert!(height != 0);
-    let field_of_view = state.view().fov();
-    // Half of fov is the field of view above perspective center.
-    let tangent_of_fov_above_center_angle =
-        (0.5 + center_offset_y / f64::from(height)) * 2.0 * (field_of_view / 2.0).tan();
-    let fov_above_center = tangent_of_fov_above_center_angle.atan();
-    f64::max(state.limits().min_pitch, state.limits().max_pitch + field_of_view / 2.0 - fov_above_center)
-}
-
 #[cfg(test)]
 #[path = "transform_test.rs"]
 mod transform_test;

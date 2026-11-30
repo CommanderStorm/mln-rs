@@ -12,7 +12,7 @@ use super::anchor::sees_plane;
 use super::momentum::MomentumState;
 use super::{
     ALTITUDE, BEARING, CENTER, CameraCommandId, CommandEnd, FOV, PADDING, PITCH, ROLL, Transform, TransformEvent, ZOOM,
-    camera_fields, max_pitch_for_padding,
+    camera_fields,
 };
 use crate::camera::{
     AnimationOptions, CameraOptions, CameraVelocity, Elevation, TransformState, TransitionEnd, TransitionOutcome,
@@ -231,9 +231,8 @@ fn compose(camera: &mut CameraOptions, value: &CameraOptions, fields: u16) {
 }
 
 /// Puts `camera`, composed over `current`, the camera of `state`, on
-/// `state` within its limits. In particular, padding and field of view
-/// determine the pitch limit, and center and zoom jointly determine the
-/// geographic bounds, which constrain `camera`.
+/// `state` within its limits. In particular, center and zoom jointly
+/// determine the geographic bounds, which constrain `camera`.
 ///
 /// The angles no command changed stay as they are, so that converting
 /// them to degrees and back doesn't move them.
@@ -253,7 +252,7 @@ fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut Camer
         Some(pitch) => mln_style::math::deg2rad(pitch),
         None => state.view().pitch(),
     };
-    state.set_pitch(f64::min(max_pitch_for_padding(state, &padding), pitch));
+    state.set_pitch(f64::min(state.limits().max_pitch, pitch));
     // Before the center, so that an anchor holds at the new altitude.
     state.set_center_altitude(camera.center_altitude.unwrap_or_default());
     let mut zoom = camera.zoom.unwrap_or_default();

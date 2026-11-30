@@ -10,7 +10,7 @@ use mln_style::unitbezier::UnitBezier;
 
 use super::anchor::sees_plane;
 use super::transition::Transition;
-use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, max_pitch_for_padding, nanos_from_secs};
+use super::{BEARING, CENTER, PITCH, Transform, TransformEvent, ZOOM, nanos_from_secs};
 use crate::camera::{
     AnchoredMomentum, AnimationOptions, CameraMomentum, CameraOptions, CameraVelocity, MomentumDecay,
     MomentumDecayModel, MomentumEasing, MomentumGlide, MomentumSnap, TransformState, TransitionOutcome,
@@ -640,11 +640,10 @@ impl Transform {
     fn step_pitch(&mut self, pitch: f64, anchor: Option<ScreenCoordinate>) -> bool {
         let anchor = self.momentum_anchor(anchor);
         let before = self.state.view().pitch();
-        let max_pitch = max_pitch_for_padding(&self.state, &self.state.view().padding());
         self.state.set_pitch(mln_style::math::clamp_f64(
             before + mln_style::math::deg2rad(pitch),
             self.state.limits().min_pitch,
-            max_pitch,
+            self.state.limits().max_pitch,
         ));
         if self.state.view().pitch() == before {
             return false;

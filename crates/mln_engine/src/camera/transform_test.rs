@@ -4412,10 +4412,7 @@ fn compose_padding_pitch_and_field_of_view() {
     transform.update_transitions(Some(end));
     assert_eq!(transform.state().view().padding(), insets(300.0, 20.0, 0.0, 0.0));
     assert_abs_diff_eq!(mln_style::math::rad2deg(transform.view().fov()), 45.0, epsilon = 1e-5);
-    let max_pitch =
-        transform.state().limits().max_pitch + deg2rad(45.0) / 2.0 - (1.3 * (deg2rad(45.0) / 2.0).tan()).atan();
-    assert!(max_pitch < deg2rad(60.0));
-    assert_abs_diff_eq!(transform.view().pitch(), max_pitch, epsilon = 1e-5);
+    assert_abs_diff_eq!(transform.view().pitch(), deg2rad(60.0), epsilon = 1e-5);
     assert!(!transform.in_transition());
 }
 
@@ -4985,6 +4982,27 @@ fn momentum_stops_a_part_that_limits_hold() {
     assert!(!transform.in_transition());
     assert_eq!(ended.get(&transform).expect("the momentum ended").velocity.zoom, 0.0);
     assert_abs_diff_eq!(transform.view().zoom(), 10.0, epsilon = 1e-9);
+}
+
+/// Momentum pitches a padded map up to the pitch limit, as a command can:
+/// padding that moves the center down the view doesn't lower the limit.
+#[test]
+fn momentum_pitches_a_padded_map_to_the_limit() {
+    let mut transform = new_transform();
+    transform.resize(Size::new(1000, 1000)).unwrap();
+    transform.jump_to(&CameraOptions {
+        zoom: Some(8.0),
+        pitch: Some(40.0),
+        padding: Some(insets(400.0, 0.0, 0.0, 0.0)),
+        ..Default::default()
+    });
+    let mut momentum = CameraMomentum::default();
+    momentum.pitch.glide = Some(plain(200.0));
+    let start = start_clock(&mut transform);
+    transform.start_momentum(&momentum, &AnimationOptions::default());
+    transform.update_transitions(Some(start + Duration::from_secs(3)));
+    assert!(!transform.in_transition());
+    assert_abs_diff_eq!(transform.view().pitch(), transform.state().limits().max_pitch, epsilon = 1e-12);
 }
 
 // From Orbis's orb-camera (momentum/tests.rs,

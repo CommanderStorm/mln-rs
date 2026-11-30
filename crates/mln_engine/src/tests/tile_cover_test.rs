@@ -216,7 +216,7 @@ mod tile_cover {
 
     // gtest: TileCover.PitchOverAllowedByContentInsets
     #[test]
-    fn pitch_over_allowed_by_content_insets() {
+    fn pitch_with_top_padding() {
         let mut transform = transform(512, 512);
 
         transform.jump_to(&CameraOptions {
@@ -227,17 +227,20 @@ mod tile_cover {
             pitch: Some(60.0),
             ..Default::default()
         });
-        // Top padding of 376 leads to capped pitch. See Transform::getMaxPitchForEdgeInsets.
-        assert!(transform.view().pitch() + 0.001 <= mln_style::math::deg2rad(60.0));
+        // The padding moves the center down the view, and keeps the pitch.
+        assert_abs_diff_eq!(transform.view().pitch(), mln_style::math::deg2rad(60.0), epsilon = 1e-12);
 
         assert_eq!(
-            vec![os(3, 4, 3), os(3, 3, 3), os(3, 4, 4), os(3, 3, 4)],
+            vec![os(3, 4, 3), os(3, 3, 3), os(3, 4, 4), os(3, 3, 4), os(3, 4, 2), os(3, 5, 3), os(3, 5, 2)],
             tile_cover(&params(&transform), 3, ZOOM_RANGE, None)
         );
 
         let mut params = params(&transform);
         params.tile_lod_mode = TileLodMode::Distance;
-        assert_eq!(vec![os(3, 3, 4), os(3, 3, 3), os(3, 4, 4), os(3, 4, 3)], tile_cover(&params, 3, ZOOM_RANGE, None));
+        assert_eq!(
+            vec![os(3, 3, 4), os(3, 3, 3), os(3, 4, 4), os(3, 4, 3), os(3, 4, 2), os(3, 5, 3), os(3, 5, 2)],
+            tile_cover(&params, 3, ZOOM_RANGE, None)
+        );
     }
 
     // gtest: TileCover.PitchWithLargerResultSet
@@ -264,17 +267,17 @@ mod tile_cover {
                 os(5, 15, 16),
                 os(5, 15, 17),
                 os(5, 14, 16),
-                os(5, 16, 16),
-                os(5, 15, 15),
                 os(5, 14, 17),
+                os(5, 16, 16),
                 os(5, 16, 17),
+                os(5, 15, 15),
                 os(5, 14, 15),
-                os(5, 16, 15),
                 os(5, 15, 18),
-                os(5, 13, 16),
                 os(5, 14, 18),
-                os(5, 16, 18),
+                os(5, 16, 15),
+                os(5, 13, 16),
                 os(5, 13, 17),
+                os(5, 16, 18),
                 os(5, 13, 18),
                 os(5, 15, 19),
             ],
