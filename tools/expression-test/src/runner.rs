@@ -180,7 +180,7 @@ pub(crate) fn run_expression_test(data: &mut TestData, id: &str) -> TestRunOutpu
 
     // GL JS compares every number to 6 significant figures; colors here also
     // absorb the rounding of mln-rs's f32 channels (`color_output_equal`).
-    let is_color = data.expected.compiled.serialized_type == "color";
+    let is_color = matches!(data.expected.compiled.serialized_type.as_str(), "color" | "colorArray");
     let compile_ok = data.result.compiled == data.expected.compiled;
     let eval_diff = differing_inputs(data.result.outputs.as_ref(), data.expected.outputs.as_ref(), is_color);
     let eval_ok = compile_ok && eval_diff.as_ref().is_some_and(Vec::is_empty);

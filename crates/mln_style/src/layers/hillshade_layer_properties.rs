@@ -11,28 +11,28 @@ crate::properties!(
     pub mod HillshadePaintProperties: paint {
         hillshade_accent_color: constant Color = Color::black(),
         hillshade_exaggeration: constant f32 = 0.5_f32,
-        hillshade_highlight_color: constant Vec<Color> = vec![Color::white()],
-        hillshade_illumination_altitude: constant Vec<f32> = vec![45.0_f32],
+        hillshade_highlight_color: constant ColorArray = ColorArray::new(vec![Color::white()]),
+        hillshade_illumination_altitude: constant NumberArray = NumberArray::new(vec![45.0_f32]),
         hillshade_illumination_anchor: constant HillshadeIlluminationAnchorType = HillshadeIlluminationAnchorType::Viewport,
-        hillshade_illumination_direction: constant Vec<f32> = vec![335.0_f32],
+        hillshade_illumination_direction: constant NumberArray = NumberArray::new(vec![335.0_f32]),
         hillshade_method: constant HillshadeMethodType = HillshadeMethodType::Standard,
-        hillshade_shadow_color: constant Vec<Color> = vec![Color::black()],
+        hillshade_shadow_color: constant ColorArray = ColorArray::new(vec![Color::black()]),
         resampling: constant ResamplingType = ResamplingType::Linear,
     }
-    use crate::color::Color, crate::types::HillshadeIlluminationAnchorType, crate::types::HillshadeMethodType, crate::types::ResamplingType;
+    use crate::color::Color, crate::types::ColorArray, crate::types::HillshadeIlluminationAnchorType, crate::types::HillshadeMethodType, crate::types::NumberArray, crate::types::ResamplingType;
 );
 
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("hillshade-accent-color"),
-        PropertyInfo::paint("hillshade-exaggeration"),
-        PropertyInfo::paint("hillshade-highlight-color"),
-        PropertyInfo::paint("hillshade-illumination-altitude"),
+        PropertyInfo::paint("hillshade-accent-color").interpolated(),
+        PropertyInfo::paint("hillshade-exaggeration").interpolated(),
+        PropertyInfo::paint("hillshade-highlight-color").interpolated(),
+        PropertyInfo::paint("hillshade-illumination-altitude").interpolated(),
         PropertyInfo::paint("hillshade-illumination-anchor"),
-        PropertyInfo::paint("hillshade-illumination-direction"),
+        PropertyInfo::paint("hillshade-illumination-direction").interpolated(),
         PropertyInfo::paint("hillshade-method"),
-        PropertyInfo::paint("hillshade-shadow-color"),
+        PropertyInfo::paint("hillshade-shadow-color").interpolated(),
         PropertyInfo::paint("resampling"),
     ],
     &[0, 1, 2, 3, 4, 5, 6, 7, 8],

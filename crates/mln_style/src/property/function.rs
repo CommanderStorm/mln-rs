@@ -125,21 +125,6 @@ enum Kind {
     Categorical,
 }
 
-fn interpolatable(type_: &Type) -> bool {
-    match type_ {
-        Type::Number
-        | Type::Color
-        | Type::Padding
-        | Type::ProjectionDefinition
-        | Type::VariableAnchorOffsetCollection => true,
-        // A fixed number of numbers, but not a dash array: its patterns
-        // don't blend.
-        Type::Array(array) if array.item_type == Type::Number => array.n.is_some(),
-        Type::Array(array) => interpolatable(&array.item_type),
-        _ => false,
-    }
-}
-
 fn fail<T>(error: &mut Error, message: &str) -> Option<T> {
     error.message = message.to_owned();
     None
@@ -220,11 +205,12 @@ impl Curve {
             },
         };
         let color_space = function.object_member("colorSpace").and_then(|c| c.to_string());
+        let is_color = matches!(type_, Type::Color | Type::ColorArray);
         let operator = match color_space.as_deref() {
-            Some("lab") if *type_ == Type::Color => "interpolate-lab",
-            Some("hcl") if *type_ == Type::Color => "interpolate-hcl",
-            Some("oklch") if *type_ == Type::Color => "interpolate-oklch",
-            Some("oklab") if *type_ == Type::Color => "interpolate-oklab",
+            Some("lab") if is_color => "interpolate-lab",
+            Some("hcl") if is_color => "interpolate-hcl",
+            Some("oklch") if is_color => "interpolate-oklch",
+            Some("oklab") if is_color => "interpolate-oklab",
             _ => "interpolate",
         };
         Some(Curve { operator, base })
@@ -318,17 +304,24 @@ fn identity(type_: &Type, property: &str, default: Option<Value>) -> Value {
 }
 
 /// `function`, a legacy function, as the expression it stands for, whose
-/// output is `type_`. With `convert_tokens`, the `{token}`s of a zoom
-/// function's string outputs read the feature's properties. The expression
-/// parses against `functions`.
+/// output is `type_`. `interpolated` is whether the property's stops may
+/// interpolate. With `convert_tokens`, the `{token}`s of a zoom function's
+/// string outputs read the feature's properties. The expression parses against
+/// `functions`.
 pub fn parse_function(
     function: &Convertible<'_>,
     type_: &Type,
+    interpolated: bool,
     convert_tokens: bool,
     functions: &Arc<Functions>,
     error: &mut Error,
 ) -> Option<Expr> {
-    parse_converted(&function_expression(function, type_, convert_tokens, error)?, type_, functions, error)
+    parse_converted(
+        &function_expression(function, type_, interpolated, convert_tokens, error)?,
+        type_,
+        functions,
+        error,
+    )
 }
 
 /// Parses `expression`, which a conversion wrote, as a property's
@@ -350,6 +343,7 @@ pub(crate) fn parse_converted(
 fn function_expression(
     function: &Convertible<'_>,
     type_: &Type,
+    interpolated: bool,
     convert_tokens: bool,
     error: &mut Error,
 ) -> Option<Value> {
@@ -359,10 +353,10 @@ fn function_expression(
 
     // None for an identity function.
     let kind = match function.object_member("type").map(|t| t.to_string()) {
-        None if interpolatable(type_) => Some(Kind::Exponential),
+        None if interpolated => Some(Kind::Exponential),
         None => Some(Kind::Interval),
         Some(Some(t)) if t == "interval" => Some(Kind::Interval),
-        Some(Some(t)) if t == "exponential" && interpolatable(type_) => Some(Kind::Exponential),
+        Some(Some(t)) if t == "exponential" && interpolated => Some(Kind::Exponential),
         Some(Some(t)) if t == "categorical" => Some(Kind::Categorical),
         Some(Some(t)) if t == "identity" => None,
         Some(_) => return fail(error, "unsupported function type"),
@@ -430,7 +424,7 @@ fn function_expression(
     let zoom_stops =
         zooms.into_iter().map(|(zoom, stops)| Some((zoom, by_property(stops, error)?))).collect::<Option<Vec<_>>>()?;
     let zoom = op("zoom", []);
-    Some(if interpolatable(type_) {
+    Some(if interpolated {
         Curve { operator: curve.operator, base: 1.0 }.interpolate(zoom, zoom_stops)
     } else {
         step(zoom, zoom_stops)

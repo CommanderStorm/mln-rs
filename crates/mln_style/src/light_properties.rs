@@ -8,9 +8,9 @@ use crate::property::table::{Properties, PropertyInfo, PropertyTable, PropertyVi
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
         PropertyInfo::paint("anchor"),
-        PropertyInfo::paint("position"),
-        PropertyInfo::paint("color"),
-        PropertyInfo::paint("intensity"),
+        PropertyInfo::paint("position").interpolated(),
+        PropertyInfo::paint("color").interpolated(),
+        PropertyInfo::paint("intensity").interpolated(),
     ],
     &[0, 2, 3, 1],
 );

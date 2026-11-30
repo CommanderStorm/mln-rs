@@ -13,10 +13,12 @@ use crate::types::{EvaluatedType, camelize, evaluated_type};
 pub(crate) fn default_expr(property: &Property) -> String {
     let t = evaluated_type(property);
     let Some(value) = property.default() else { return value_initialized(&t) };
-    let expr = match (&t, property.type_()) {
-        // Single-valued array types: the default is the one element.
-        (EvaluatedType::Vector(element), "numberArray" | "colorArray") => {
-            value_expr(value, element).map(|e| format!("vec![{e}]"))
+    let expr = match &t {
+        EvaluatedType::NumberArray => {
+            value_expr(value, &EvaluatedType::Float).map(|e| format!("NumberArray::new(vec![{e}])"))
+        }
+        EvaluatedType::ColorArray => {
+            value_expr(value, &EvaluatedType::Color).map(|e| format!("ColorArray::new(vec![{e}])"))
         }
         _ => value_expr(value, &t),
     };
@@ -59,7 +61,7 @@ fn value_expr(value: &Value, t: &EvaluatedType) -> Option<String> {
                 _ => return None,
             }
         }
-        EvaluatedType::Position => return None,
+        EvaluatedType::Position | EvaluatedType::NumberArray | EvaluatedType::ColorArray => return None,
         EvaluatedType::Array(element, n) => {
             let items = value.as_array().filter(|items| items.len() == *n)?;
             format!("[{}]", items.iter().map(|item| value_expr(item, element)).collect::<Option<Vec<_>>>()?.join(", "))

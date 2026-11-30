@@ -64,24 +64,12 @@ fn every_layer_crosses() {
     assert!(failures.is_empty(), "{} of {} layers don't cross:\n{}", failures.len(), layers.len(), failures.join("\n"));
 }
 
-/// Styles whose layers don't parse back. A zoom function of a color array
-/// property serializes as an expression of single colors, and an expression
-/// can't make a color array from a single color: the expression types have no
-/// `colorArray`.
-const NOT_REPARSED: [&str; 2] = [
-    "static/hillshade-highlight-color/zoom-function/style.json",
-    "static/hillshade-shadow-color/zoom-function/style.json",
-];
-
 #[test]
 fn every_layer_reparses() {
     let registry = Arc::clone(mln_builtins::registry().style());
     let layers = every_layer(&registry);
     let mut failures = Vec::new();
     for (path, layer) in &layers {
-        if NOT_REPARSED.iter().any(|style| path.ends_with(style)) {
-            continue;
-        }
         let serialized = layer.serialize();
         let mut error = Error::default();
         match convert_layer(&registry, &Convertible::from(&serialized), &mut error) {

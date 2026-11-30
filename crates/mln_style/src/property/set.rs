@@ -302,6 +302,16 @@ macro_rules! properties {
                 })+)?
             }
 
+            #[doc(hidden)]
+            pub struct __Interpolated;
+
+            impl __Interpolated {
+                $(#[must_use]
+                pub const fn $field() -> bool {
+                    <$t as $crate::expression::ValueConverter>::INTERPOLATED
+                })+
+            }
+
             #[derive(Clone, Debug, Default, PartialEq, $crate::__private::mln_wire::Wire)]
             #[wire(crate = $crate::__private::mln_wire, default)]
             pub struct Transitionable {
@@ -485,6 +495,16 @@ macro_rules! properties {
                 })+
             }
 
+            #[doc(hidden)]
+            pub struct __Interpolated;
+
+            impl __Interpolated {
+                $(#[must_use]
+                pub const fn $field() -> bool {
+                    <$t as $crate::expression::ValueConverter>::INTERPOLATED
+                })+
+            }
+
             #[derive(Clone, Debug, Default, PartialEq, $crate::__private::mln_wire::Wire)]
             #[wire(crate = $crate::__private::mln_wire, default)]
             pub struct Unevaluated {
@@ -655,8 +675,8 @@ macro_rules! __property_table {
             const COUNT: usize =
                 <[&str]>::len(&[$($(::core::stringify!($pfield),)+)? $($(::core::stringify!($lfield),)+)?]);
             static INFO: [$crate::property::table::PropertyInfo; COUNT] = [
-                $($($crate::__property_info!(paint $pfield $pkind),)+)?
-                $($($crate::__property_info!(layout $lfield $lkind),)+)?
+                $($($crate::__property_info!(paint $paint $pfield $pkind),)+)?
+                $($($crate::__property_info!(layout $layout $lfield $lkind),)+)?
             ];
             static BY_NAME: [u8; COUNT] = $crate::__private::slots_by_name(&INFO);
             $crate::property::table::PropertyTable::new(&INFO, &BY_NAME)
@@ -695,7 +715,7 @@ macro_rules! __property_table {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __property_info {
-    ($scope:ident $field:ident $kind:ident) => {{
+    ($scope:ident $module:ident $field:ident $kind:ident) => {{
         const FIELD: &str = ::core::stringify!($field);
         const NAME: [u8; FIELD.len()] = $crate::__private::property_name(FIELD);
         const INFO: $crate::property::table::PropertyInfo =
@@ -704,7 +724,8 @@ macro_rules! __property_info {
                 ::core::result::Result::Ok(name) => name,
                 ::core::result::Result::Err(_) => FIELD,
             });
-        $crate::__property_info!(@flags INFO $kind)
+        let info = $crate::__property_info!(@flags INFO $kind);
+        if $module::__Interpolated::$field() { info.interpolated() } else { info }
     }};
     (@flags $info:ident data_driven) => {
         $info.data_driven()

@@ -40,6 +40,7 @@ pub(crate) struct PropertySpec {
     pub(crate) value: String,
     pub(crate) length: usize,
     pub(crate) is_data_driven: bool,
+    pub(crate) interpolated: bool,
     pub(crate) expression: Option<Value>,
 }
 
@@ -91,10 +92,8 @@ fn string_to_type(t: &str) -> Type {
         "padding" => Type::Padding,
         "projectionDefinition" => Type::ProjectionDefinition,
         "variableAnchorOffsetCollection" => Type::VariableAnchorOffsetCollection,
-        // The style spec's own array types, which mln-rs's expressions type
-        // as arrays.
-        "colorArray" => Type::array(Type::Color),
-        "numberArray" => Type::array(Type::Number),
+        "colorArray" => Type::ColorArray,
+        "numberArray" => Type::NumberArray,
         _ => {
             // Should not reach.
             debug_assert!(false, "unknown type {t}");
@@ -202,6 +201,7 @@ fn parse_property_spec(property_spec: &serde_json::Value, data: &mut TestData) {
     }
 
     if let Some(v) = property_spec.get("expression") {
+        spec.interpolated = v.get("interpolated").and_then(serde_json::Value::as_bool) == Some(true);
         spec.expression = json_to_value(v);
     }
 
@@ -429,6 +429,25 @@ pub(crate) fn expression_value_to_value(expr_value: &mln_style::expression::Valu
             object.insert("values".to_owned(), collection.serialize());
             Value::Object(object)
         }
+        mln_style::expression::Value::NumberArray(numbers) => {
+            let mut object = ValueObject::new();
+            object.insert("values".to_owned(), numbers.serialize());
+            Value::Object(object)
+        }
+        mln_style::expression::Value::ColorArray(colors) => {
+            let values = colors
+                .iter()
+                .map(|c| {
+                    let channels = [("r", c.r), ("g", c.g), ("b", c.b), ("a", c.a)];
+                    Value::Object(
+                        channels.into_iter().map(|(k, v)| (k.to_owned(), Value::Double(f64::from(v)))).collect(),
+                    )
+                })
+                .collect();
+            let mut object = ValueObject::new();
+            object.insert("values".to_owned(), Value::Array(values));
+            Value::Object(object)
+        }
         mln_style::expression::Value::Array(values) => Value::Array(values.iter().map(to_feature_value).collect()),
         mln_style::expression::Value::Object(value_map) => {
             Value::Object(value_map.iter().map(|(k, v)| (k.clone(), to_feature_value(v))).collect())
@@ -468,7 +487,15 @@ pub(crate) fn parse_expression(
         && let Some(expected) = &expected
     {
         let mut error = mln_style::conversion::Error::default();
-        parsed = mln_style::property::function::parse_function(&convertible, expected, false, &functions, &mut error);
+        let interpolated = spec.is_some_and(|spec| spec.interpolated);
+        parsed = mln_style::property::function::parse_function(
+            &convertible,
+            expected,
+            interpolated,
+            false,
+            &functions,
+            &mut error,
+        );
         // TODO: should the error message be checked for function conversion?
     } else {
         parsed = ctx.parse_layer_property_expression(&convertible);

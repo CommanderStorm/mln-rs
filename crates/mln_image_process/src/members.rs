@@ -167,7 +167,7 @@ fn param<T: Converter + ValueConverter + Clone>(
 ) -> Result<Option<PropertyValue<T>>, Error> {
     let Some(member) = object.object_member(name) else { return Ok(None) };
     let mut error = Error::default();
-    match convert_property_value(&member, &mut error, false, false, functions) {
+    match convert_property_value::<T>(&member, &mut error, false, false, T::INTERPOLATED, functions) {
         Some(PropertyValue::Undefined) => Ok(None),
         Some(value) => Ok(Some(value)),
         None => Err(Error::new(format!("{name}: {}", error.message))),

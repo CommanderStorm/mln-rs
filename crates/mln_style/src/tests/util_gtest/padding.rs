@@ -72,6 +72,7 @@ fn function() {
             &mut error,
             true,
             false,
+            true,
             &Functions::with_builtins(),
         )
         .unwrap_or_else(|| panic!("{json}: {}", error.message));

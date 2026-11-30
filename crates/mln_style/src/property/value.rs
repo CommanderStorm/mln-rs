@@ -148,7 +148,8 @@ where
 
     fn convert(value: &Convertible<'_>, info: &PropertyInfo, functions: &Arc<Functions>) -> Result<Self, Error> {
         let mut error = Error::default();
-        convert_property_value::<T>(value, &mut error, info.data_driven, info.tokens, functions).ok_or(error)
+        convert_property_value::<T>(value, &mut error, info.data_driven, info.tokens, info.interpolated, functions)
+            .ok_or(error)
     }
 
     fn style_property(&self) -> StyleProperty {

@@ -425,6 +425,10 @@ impl ParsingContext {
             } else if ((expected == Type::Color || expected == Type::Formatted || expected == Type::Image)
                 && (actual == Type::Value || actual == Type::String))
                 || (expected == Type::Padding && (actual == Type::Value || actual == Type::Number || actual.is_array()))
+                || (expected == Type::NumberArray
+                    && (actual == Type::Value || actual == Type::Number || actual.is_array()))
+                || (expected == Type::ColorArray
+                    && (actual == Type::Value || actual == Type::Color || actual == Type::String || actual.is_array()))
                 || (expected == Type::ProjectionDefinition
                     && (actual == Type::Value || actual == Type::String || actual.is_array()))
                 || (expected == Type::VariableAnchorOffsetCollection && (actual == Type::Value || actual.is_array()))

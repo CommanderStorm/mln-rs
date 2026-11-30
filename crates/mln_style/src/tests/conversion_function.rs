@@ -17,6 +17,7 @@ where
         error,
         allow_data_expressions,
         false,
+        T::INTERPOLATED,
         &Functions::with_builtins(),
     )
 }
@@ -144,5 +145,114 @@ fn function_color_space() {
             panic!("{color_space}: not an expression array");
         };
         assert_eq!(serialized[0], crate::feature::Value::String(operator.to_owned()), "{color_space}");
+
+        let color_array =
+            convert_json::<crate::types::ColorArray>(&json, &mut error, false).expect("colorArray function");
+        let crate::feature::Value::Array(serialized) = color_array.as_expression().unwrap().expression().serialize()
+        else {
+            panic!("{color_space} colorArray: not an expression array");
+        };
+        assert_eq!(serialized[0], crate::feature::Value::String(operator.to_owned()), "{color_space} colorArray");
     }
+}
+
+/// Per-property `interpolated` decides whether legacy zoom functions blend or
+/// step, and scalar coercion applies to `numberArray`/`colorArray` rather than
+/// `line-dasharray`.
+#[test]
+fn array_property_interpolation_and_coercion() {
+    use super::util::{new_layer, style_of};
+    use crate::expression::EvaluationContext;
+    use crate::layer::Layer;
+    use crate::layers::{Hillshade, Line};
+    use crate::types::{ColorArray, NumberArray};
+
+    let set = |layer: &mut Layer, name: &str, json: &str| {
+        let value = parse_json(json);
+        layer.set_property(name, &Convertible::from(&value), None)
+    };
+
+    // Hillshade numberArray and colorArray coerce scalars and interpolate.
+    let mut hillshade = new_layer("hillshade", "h", "dem");
+    for (prop, json) in [
+        ("hillshade-illumination-direction", "180"),
+        ("hillshade-illumination-altitude", r#"["interpolate", ["linear"], ["zoom"], 0, 10, 10, 50]"#),
+        ("hillshade-highlight-color", r##""#ff0000""##),
+        ("hillshade-shadow-color", r#"{"stops": [[0, ["black", "white"]], [10, ["white", "black"]]]}"#),
+    ] {
+        assert!(set(&mut hillshade, prop, json).is_none(), "{prop}: {json}");
+    }
+    let hs = style_of::<Hillshade>(&hillshade);
+    assert_eq!(hs.paint.hillshade_illumination_direction.value.as_constant(), Some(&NumberArray::new(vec![180.0])));
+    assert_eq!(
+        hs.paint
+            .hillshade_illumination_altitude
+            .value
+            .as_expression()
+            .unwrap()
+            .evaluate(&EvaluationContext::new(5.0), NumberArray::default()),
+        NumberArray::new(vec![30.0])
+    );
+    let gray = crate::color::Color::new(0.5, 0.5, 0.5, 1.0);
+    assert_eq!(
+        hs.paint
+            .hillshade_shadow_color
+            .value
+            .as_expression()
+            .unwrap()
+            .evaluate(&EvaluationContext::new(5.0), ColorArray::default()),
+        ColorArray::new(vec![gray, gray])
+    );
+
+    // Non-interpolated properties step for implicit zoom functions and reject
+    // `"type": "exponential"`, and `line-dasharray` rejects a bare number.
+    let mut line = new_layer("line", "l", "src");
+    assert!(set(&mut line, "line-dasharray", "2").is_some());
+    for (prop, stops) in [("line-dasharray", r"[[0, [1, 1]], [10, [4, 4]]]"), ("line-sort-key", "[[0, 0], [10, 10]]")] {
+        assert!(
+            set(&mut line, prop, &format!(r#"{{"type": "exponential", "stops": {stops}}}"#)).is_some(),
+            "{prop} should reject exponential"
+        );
+        assert!(
+            set(&mut line, prop, &format!(r#"{{"stops": {stops}}}"#)).is_none(),
+            "{prop} should accept implicit step"
+        );
+    }
+    let ln = style_of::<Line>(&line);
+    assert_eq!(
+        ln.paint.line_dasharray.value.as_expression().unwrap().evaluate(&EvaluationContext::new(5.0), Vec::new()),
+        vec![1.0, 1.0]
+    );
+    assert_eq!(ln.layout.line_sort_key.as_expression().unwrap().evaluate(&EvaluationContext::new(5.0), -1.0), 0.0);
+
+    // Implicit array coercions expose stable operator names and preserve exact
+    // colors across serialize + reparse.
+    let mut error = Error::default();
+    let num_global =
+        convert_json::<NumberArray>(r#"["global-state", "altitude"]"#, &mut error, false).expect("numberArray");
+    assert_eq!(num_global.as_expression().unwrap().expression().operator(), "to-number-array");
+    let color_global =
+        convert_json::<ColorArray>(r#"["global-state", "highlight"]"#, &mut error, false).expect("colorArray");
+    assert_eq!(color_global.as_expression().unwrap().expression().operator(), "to-color-array");
+
+    let interp_expr = convert_json::<ColorArray>(
+        r#"["interpolate", ["linear"], ["zoom"], 0, ["rgba", 127.5, 127.5, 127.5, 1], 10, "white"]"#,
+        &mut error,
+        false,
+    )
+    .expect("interpolated colorArray");
+    let before = interp_expr.as_expression().unwrap().evaluate(&EvaluationContext::new(0.0), ColorArray::default());
+    let serialized = interp_expr.as_expression().unwrap().expression().serialize();
+    let reparsed = convert_property_value::<ColorArray>(
+        &Convertible::from(&serialized),
+        &mut error,
+        false,
+        false,
+        true,
+        &Functions::with_builtins(),
+    )
+    .expect("reparsed colorArray");
+    let after = reparsed.as_expression().unwrap().evaluate(&EvaluationContext::new(0.0), ColorArray::default());
+    assert_eq!(before, ColorArray::new(vec![gray]));
+    assert_eq!(after, before);
 }

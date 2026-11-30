@@ -34,13 +34,13 @@ crate::properties!(
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
         PropertyInfo::paint("fill-antialias"),
-        PropertyInfo::paint("fill-color").data_driven(),
+        PropertyInfo::paint("fill-color").data_driven().interpolated(),
         PropertyInfo::paint("fill-layer-blend"),
-        PropertyInfo::paint("fill-layer-opacity"),
-        PropertyInfo::paint("fill-opacity").data_driven(),
-        PropertyInfo::paint("fill-outline-color").data_driven(),
+        PropertyInfo::paint("fill-layer-opacity").interpolated(),
+        PropertyInfo::paint("fill-opacity").data_driven().interpolated(),
+        PropertyInfo::paint("fill-outline-color").data_driven().interpolated(),
         PropertyInfo::paint("fill-pattern").data_driven().cross_faded(),
-        PropertyInfo::paint("fill-translate"),
+        PropertyInfo::paint("fill-translate").interpolated(),
         PropertyInfo::paint("fill-translate-anchor"),
         PropertyInfo::layout("fill-sort-key").data_driven(),
     ],

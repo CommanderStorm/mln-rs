@@ -5,11 +5,12 @@ use crate::color::Color;
 use crate::padding::Padding;
 use crate::projection::is_registered_projection_name;
 use crate::types::{
-    AlignmentType, AnchorOffsetPair, CirclePitchScaleType, HillshadeIlluminationAnchorType, HillshadeMethodType,
-    IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType, ProjectionDefinition,
-    RasterResamplingType, ResamplingType, SymbolAnchorType, SymbolHeightAnchorType, SymbolPlacementType,
-    SymbolZOrderType, TextJustifyType, TextRotationAlignmentType, TextTransformType, TextWritingModeType,
-    TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType, projection_type_from_name,
+    AlignmentType, AnchorOffsetPair, CirclePitchScaleType, ColorArray, HillshadeIlluminationAnchorType,
+    HillshadeMethodType, IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType,
+    NumberArray, ProjectionDefinition, RasterResamplingType, ResamplingType, SymbolAnchorType, SymbolHeightAnchorType,
+    SymbolPlacementType, SymbolZOrderType, TextJustifyType, TextRotationAlignmentType, TextTransformType,
+    TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
+    projection_type_from_name,
 };
 
 impl Converter for bool {
@@ -150,23 +151,42 @@ impl Converter for Color {
     }
 }
 
-impl Converter for Vec<Color> {
+impl Converter for ColorArray {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<Self> {
         if !value.is_array() {
-            // Try single color
             let color = convert::<Color>(value, error)?;
-            return Some(vec![color]);
+            return Some(ColorArray::new(vec![color]));
         }
 
         let length = value.array_length();
         let mut result = Vec::with_capacity(length);
-
         for i in 0..length {
-            let color = convert::<Color>(&value.array_member(i), error)?;
-            result.push(color);
+            result.push(convert::<Color>(&value.array_member(i), error)?);
+        }
+        Some(ColorArray::new(result))
+    }
+}
+
+impl Converter for NumberArray {
+    fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<Self> {
+        if let Some(number) = value.to_number() {
+            return Some(NumberArray::new(vec![number]));
         }
 
-        Some(result)
+        if !value.is_array() {
+            error.message = "value must be a number or an array of numbers".to_owned();
+            return None;
+        }
+
+        let mut result = Vec::with_capacity(value.array_length());
+        for i in 0..value.array_length() {
+            let Some(number) = value.array_member(i).to_number() else {
+                error.message = "value must be an array of numbers".to_owned();
+                return None;
+            };
+            result.push(number);
+        }
+        Some(NumberArray::new(result))
     }
 }
 
@@ -321,13 +341,8 @@ impl<const N: usize> Converter for [f64; N] {
 
 impl Converter for Vec<f32> {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<Self> {
-        // Allow single number to be converted to a single-element array
-        if let Some(number) = value.to_number() {
-            return Some(vec![number]);
-        }
-
         if !value.is_array() {
-            error.message = "value must be a number or an array of numbers".to_owned();
+            error.message = "value must be an array".to_owned();
             return None;
         }
 

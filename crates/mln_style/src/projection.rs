@@ -175,7 +175,7 @@ impl Projection {
             self.registered_name = Some(name);
             return Some(());
         }
-        let type_ = convert_property_value::<ProjectionDefinition>(value, error, false, false, functions)?;
+        let type_ = convert_property_value::<ProjectionDefinition>(value, error, false, false, true, functions)?;
         self.set_type(type_);
         Some(())
     }

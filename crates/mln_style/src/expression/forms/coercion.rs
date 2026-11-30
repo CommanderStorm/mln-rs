@@ -12,7 +12,8 @@ use crate::feature::{Value as FeatureValue, ValueObject};
 use crate::padding::Padding;
 use crate::string::to_string_double;
 use crate::types::{
-    AnchorOffsetPair, ProjectionDefinition, SymbolAnchorType, VariableAnchorOffsetCollection, projection_type_from_name,
+    AnchorOffsetPair, ColorArray, NumberArray, ProjectionDefinition, SymbolAnchorType, VariableAnchorOffsetCollection,
+    projection_type_from_name,
 };
 
 type CoerceFunction = fn(&Value) -> EvaluationResult;
@@ -117,6 +118,57 @@ fn to_projection_definition(value: &Value) -> EvaluationResult {
     }
 }
 
+fn unquoted(value: &Value) -> Cow<'_, str> {
+    match value {
+        Value::String(s) => Cow::Borrowed(s),
+        _ => Cow::Owned(stringify(value)),
+    }
+}
+
+fn to_number_array(value: &Value) -> EvaluationResult {
+    let error = || Err(EvaluationError::new(format!("Could not parse numberArray from value '{}'", unquoted(value))));
+    match value {
+        Value::NumberArray(numbers) => Ok(Value::NumberArray(numbers.clone())),
+        Value::Number(number) => Ok(Value::NumberArray(NumberArray::new(vec![*number as f32]))),
+        Value::Array(components) => {
+            let Some(numbers) = components.iter().map(|c| c.as_number().map(|n| n as f32)).collect::<Option<Vec<_>>>()
+            else {
+                return error();
+            };
+            Ok(Value::NumberArray(NumberArray::new(numbers)))
+        }
+        _ => error(),
+    }
+}
+
+fn to_color_array(value: &Value) -> EvaluationResult {
+    let error = || Err(EvaluationError::new(format!("Could not parse colorArray from value '{}'", unquoted(value))));
+    match value {
+        Value::ColorArray(colors) => Ok(Value::ColorArray(colors.clone())),
+        Value::Color(color) => Ok(Value::ColorArray(ColorArray::new(vec![*color]))),
+        Value::String(color_string) => match Color::parse(color_string) {
+            Some(color) => Ok(Value::ColorArray(ColorArray::new(vec![color]))),
+            None => error(),
+        },
+        Value::Array(components) => {
+            let mut colors = Vec::with_capacity(components.len());
+            for item in components {
+                let color = match item {
+                    Value::Color(color) => Some(*color),
+                    Value::String(s) => Color::parse(s),
+                    _ => None,
+                };
+                let Some(color) = color else {
+                    return error();
+                };
+                colors.push(color);
+            }
+            Ok(Value::ColorArray(ColorArray::new(colors)))
+        }
+        _ => error(),
+    }
+}
+
 fn to_padding(padding_value: &Value) -> EvaluationResult {
     match padding_value {
         Value::Padding(padding) => Ok(Value::Padding(*padding)),
@@ -208,6 +260,8 @@ fn coerce_function(t: &Type) -> CoerceFunction {
     match t {
         Type::Boolean => |v| Ok(Value::Bool(to_boolean(v))),
         Type::Color => |v| to_color(v).map(Value::Color),
+        Type::NumberArray => to_number_array,
+        Type::ColorArray => to_color_array,
         Type::Padding => to_padding,
         Type::ProjectionDefinition => to_projection_definition,
         Type::VariableAnchorOffsetCollection => to_variable_anchor_offset,
@@ -353,7 +407,12 @@ impl Coercion {
             // makes the coercion implicitly where one is expected and the
             // input is an array or a value (or a string, for a projection
             // definition), so the input alone parses back to it.
-            Type::ProjectionDefinition | Type::VariableAnchorOffsetCollection if self.inputs.len() == 1 => {
+            Type::ProjectionDefinition
+            | Type::VariableAnchorOffsetCollection
+            | Type::NumberArray
+            | Type::ColorArray
+                if self.inputs.len() == 1 =>
+            {
                 self.inputs[0].serialize()
             }
             _ => {
@@ -368,6 +427,8 @@ impl Coercion {
         match &self.type_ {
             Type::Boolean => "to-boolean",
             Type::Color => "to-color",
+            Type::NumberArray => "to-number-array",
+            Type::ColorArray => "to-color-array",
             Type::Padding => "to-padding",
             Type::ProjectionDefinition => "to-projection-definition",
             Type::Number => "to-number",

@@ -35,6 +35,8 @@ pub(crate) enum EvaluatedType {
     Double,
     String,
     Color,
+    NumberArray,
+    ColorArray,
     Padding,
     Image,
     Formatted,
@@ -56,6 +58,8 @@ impl EvaluatedType {
             EvaluatedType::Double => "f64".into(),
             EvaluatedType::String => "String".into(),
             EvaluatedType::Color => "Color".into(),
+            EvaluatedType::NumberArray => "NumberArray".into(),
+            EvaluatedType::ColorArray => "ColorArray".into(),
             EvaluatedType::Padding => "Padding".into(),
             EvaluatedType::Image => "Image".into(),
             EvaluatedType::Formatted => "Formatted".into(),
@@ -127,8 +131,8 @@ fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
             }
             if name.ends_with("location") { EvaluatedType::Double } else { EvaluatedType::Float }
         }
-        "numberArray" => EvaluatedType::Vector(Box::new(EvaluatedType::Float)),
-        "colorArray" => EvaluatedType::Vector(Box::new(EvaluatedType::Color)),
+        "numberArray" => EvaluatedType::NumberArray,
+        "colorArray" => EvaluatedType::ColorArray,
         "resolvedImage" => EvaluatedType::Image,
         "formatted" => EvaluatedType::Formatted,
         "string" => EvaluatedType::String,

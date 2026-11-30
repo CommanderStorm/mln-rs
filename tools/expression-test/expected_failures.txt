@@ -91,14 +91,6 @@ filter/bearing
 filter/pitch
 filter/pitch-with-global-state
 
-# Expressions of colorArray and numberArray properties (#593).
-interpolate-hcl/linear-color-array
-interpolate-lab/linear-color-array
-interpolate-oklab/linear-color-array
-interpolate-oklch/linear-color-array
-interpolate/linear-color-array
-interpolate/linear-number-array
-
 # step doesn't take projection definitions.
 step/projection/step-array
 
@@ -122,12 +114,8 @@ legacy/categorical/boolean
 legacy/categorical/color
 legacy/categorical/number
 legacy/categorical/string
-legacy/identity/color_array
 legacy/identity/enum-default
-legacy/identity/number_array
 legacy/identity/padding
-legacy/interval/composite
-legacy/interval/composite-default
 legacy/interval/tokens-zoom
 
 # GL JS's right-to-left text plugin behavior.

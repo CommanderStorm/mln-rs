@@ -105,17 +105,19 @@ pub(crate) fn deep_equal(a: &Value, b: &Value) -> bool {
 /// step, 1/255, is far outside the tolerance.
 pub(crate) const COLOR_CHANNEL_TOLERANCE: f64 = 1e-5;
 
-/// `deep_equal` for an output of a color expression, an `[r, g, b, a]` array
-/// or an error, except that channels within `COLOR_CHANNEL_TOLERANCE` of each
-/// other are equal.
+/// `deep_equal` for an output of a color or colorArray expression, except that
+/// numeric channels within `COLOR_CHANNEL_TOLERANCE` of each other are equal.
 #[must_use]
 pub(crate) fn color_output_equal(a: &Value, b: &Value) -> bool {
-    let close = |x: &Value, y: &Value| {
-        numeric_value(x).zip(numeric_value(y)).is_some_and(|(x, y)| (x - y).abs() <= COLOR_CHANNEL_TOLERANCE)
-    };
+    if let (Some(x), Some(y)) = (numeric_value(a), numeric_value(b)) {
+        return deep_equal(a, b) || (x - y).abs() <= COLOR_CHANNEL_TOLERANCE;
+    }
     match (a, b) {
         (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| deep_equal(x, y) || close(x, y))
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| color_output_equal(x, y))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|other| color_output_equal(v, other)))
         }
         _ => deep_equal(a, b),
     }

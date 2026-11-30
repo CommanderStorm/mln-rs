@@ -9,13 +9,15 @@ use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Evaluati
 use crate::feature::Value as FeatureValue;
 use crate::padding::Padding;
 use crate::range::Range;
-use crate::types::VariableAnchorOffsetCollection;
+use crate::types::{ColorArray, NumberArray, VariableAnchorOffsetCollection};
 
 /// The type of an interpolation's outputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
 enum InterpolateOutput {
     Number,
     Color,
+    NumberArray,
+    ColorArray,
     Padding,
     ProjectionDefinition,
     VariableAnchorOffsetCollection,
@@ -27,6 +29,8 @@ impl InterpolateOutput {
         match self {
             InterpolateOutput::Number => Type::Number,
             InterpolateOutput::Color => Type::Color,
+            InterpolateOutput::NumberArray => Type::NumberArray,
+            InterpolateOutput::ColorArray => Type::ColorArray,
             InterpolateOutput::Padding => Type::Padding,
             InterpolateOutput::ProjectionDefinition => Type::ProjectionDefinition,
             InterpolateOutput::VariableAnchorOffsetCollection => Type::VariableAnchorOffsetCollection,
@@ -39,6 +43,8 @@ impl InterpolateOutput {
             (self, v),
             (InterpolateOutput::Number, Value::Number(_))
                 | (InterpolateOutput::Color, Value::Color(_))
+                | (InterpolateOutput::NumberArray, Value::NumberArray(_))
+                | (InterpolateOutput::ColorArray, Value::ColorArray(_))
                 | (InterpolateOutput::Padding, Value::Padding(_))
                 | (InterpolateOutput::ProjectionDefinition, Value::ProjectionDefinition(_))
                 | (InterpolateOutput::VariableAnchorOffsetCollection, Value::VariableAnchorOffsetCollection(_))
@@ -200,6 +206,16 @@ impl Interpolate {
         Ok(match (lower, upper) {
             (Value::Number(a), Value::Number(b)) => Value::Number(interpolate_double(*a, *b, t)),
             (Value::Color(a), Value::Color(b)) => Value::Color(Color::interpolate(a, b, t, self.color_space)),
+            (Value::NumberArray(a), Value::NumberArray(b)) => match NumberArray::interpolate_checked(a, b, t) {
+                Ok(v) => Value::NumberArray(v),
+                Err(e) => return Err(EvaluationError::new(e)),
+            },
+            (Value::ColorArray(a), Value::ColorArray(b)) => {
+                match ColorArray::interpolate_in_space(a, b, t, self.color_space) {
+                    Ok(v) => Value::ColorArray(v),
+                    Err(e) => return Err(EvaluationError::new(e)),
+                }
+            }
             (Value::Padding(a), Value::Padding(b)) => Value::Padding(Padding::new(
                 interpolate_float(a.top, b.top, t),
                 interpolate_float(a.right, b.right, t),
@@ -356,7 +372,7 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
     let mut stops = Stops::new();
     let mut output_type: Option<Type> = None;
     if color_space != ColorSpace::Rgb {
-        output_type = Some(Type::Color);
+        output_type = Some(if ctx.expected() == Some(Type::ColorArray) { Type::ColorArray } else { Type::Color });
     } else if let Some(expected) = ctx.expected()
         && expected != Type::Value
     {
@@ -411,10 +427,12 @@ pub(crate) fn create_interpolate(
     stops: Stops,
     ctx: &mut ParsingContext,
 ) -> ParseResult {
-    debug_assert!(color_space == ColorSpace::Rgb || type_ == Type::Color);
+    debug_assert!(color_space == ColorSpace::Rgb || matches!(type_, Type::Color | Type::ColorArray));
     let output = match &type_ {
         Type::Number => InterpolateOutput::Number,
         Type::Color => InterpolateOutput::Color,
+        Type::NumberArray => InterpolateOutput::NumberArray,
+        Type::ColorArray => InterpolateOutput::ColorArray,
         Type::Padding => InterpolateOutput::Padding,
         Type::ProjectionDefinition => InterpolateOutput::ProjectionDefinition,
         Type::VariableAnchorOffsetCollection => InterpolateOutput::VariableAnchorOffsetCollection,

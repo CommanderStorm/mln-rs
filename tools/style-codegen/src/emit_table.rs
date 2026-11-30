@@ -31,6 +31,9 @@ impl Entry<'_> {
         if self.property.property_type() == Some("cross-faded-data-driven") {
             info.push_str(".cross_faded()");
         }
+        if self.property.interpolated() {
+            info.push_str(".interpolated()");
+        }
         info
     }
 }

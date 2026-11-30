@@ -453,6 +453,29 @@ impl Color {
         )
     }
 
+    /// The `[r, g, b, a]` values that [`Self::serialize`] and
+    /// [`Self::serialize_string`] write: `to_array` when it reproduces this
+    /// color, otherwise `exact_array`.
+    fn serialize_array(&self) -> [f64; 4] {
+        let mut array = self.to_array();
+        if !self.is_made_by(array) {
+            let exact = self.exact_array();
+            if self.is_made_by(exact) {
+                array = exact;
+            }
+        }
+        array
+    }
+
+    /// `rgba(r,g,b,a)` with the same precision as [`Self::serialize`], so
+    /// [`Self::parse`] recovers this color without rounding channels to whole
+    /// numbers.
+    #[must_use]
+    pub(crate) fn serialize_string(&self) -> String {
+        let [r, g, b, a] = self.serialize_array();
+        format!("rgba({},{},{},{})", to_string_double(r), to_string_double(g), to_string_double(b), to_string_double(a))
+    }
+
     /// Emit as an rgba expression array for expression serialization (avoids
     /// "Bare objects invalid" parse errors in expression round trips).
     ///
@@ -463,13 +486,7 @@ impl Color {
     /// their colors into its buckets.
     #[must_use]
     pub fn serialize(&self) -> Value {
-        let mut array = self.to_array();
-        if !self.is_made_by(array) {
-            let exact = self.exact_array();
-            if self.is_made_by(exact) {
-                array = exact;
-            }
-        }
+        let array = self.serialize_array();
         Value::Array(vec![
             Value::String("rgba".to_owned()),
             Value::Double(array[0]),

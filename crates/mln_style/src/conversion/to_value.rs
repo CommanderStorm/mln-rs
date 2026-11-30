@@ -8,7 +8,7 @@ use crate::property::color_ramp::ColorRampPropertyValue;
 use crate::property::table::{Kind, StyleProperty};
 use crate::property::transition::{PropertyTransition, TransitionOptions};
 use crate::property::value::PropertyValue;
-use crate::types::{Position, ProjectionDefinition, Rotation, VariableAnchorOffsetCollection};
+use crate::types::{ColorArray, NumberArray, Position, ProjectionDefinition, Rotation, VariableAnchorOffsetCollection};
 
 /// Makes a `Value` from a style value.
 pub(crate) trait ValueFactory {
@@ -51,6 +51,18 @@ impl ValueFactory for ProjectionDefinition {
 }
 
 impl ValueFactory for VariableAnchorOffsetCollection {
+    fn make_value(&self) -> Value {
+        self.serialize()
+    }
+}
+
+impl ValueFactory for NumberArray {
+    fn make_value(&self) -> Value {
+        self.serialize()
+    }
+}
+
+impl ValueFactory for ColorArray {
     fn make_value(&self) -> Value {
         self.serialize()
     }

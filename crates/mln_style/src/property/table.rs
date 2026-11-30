@@ -37,6 +37,9 @@ pub struct PropertyInfo {
     /// values (patterns and dash arrays) are dependencies of the layout, so
     /// any change to one lays the layer out again.
     pub(crate) cross_faded: bool,
+    /// Whether a legacy function for this property may interpolate between
+    /// stops.
+    pub(crate) interpolated: bool,
 }
 
 impl PropertyInfo {
@@ -49,6 +52,7 @@ impl PropertyInfo {
             tokens: false,
             overridable: false,
             cross_faded: false,
+            interpolated: false,
         }
     }
 
@@ -61,6 +65,7 @@ impl PropertyInfo {
             tokens: false,
             overridable: false,
             cross_faded: false,
+            interpolated: false,
         }
     }
 
@@ -82,6 +87,11 @@ impl PropertyInfo {
     #[must_use]
     pub const fn cross_faded(self) -> Self {
         PropertyInfo { cross_faded: true, ..self }
+    }
+
+    #[must_use]
+    pub const fn interpolated(self) -> Self {
+        PropertyInfo { interpolated: true, ..self }
     }
 }
 

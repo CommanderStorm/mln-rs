@@ -111,7 +111,11 @@ pub(crate) fn imports_for<'a>(properties: impl Iterator<Item = &'a Property>, wi
             color_ramp = true;
             continue;
         }
-        evaluated_type(p).named_types(&mut names);
+        let t = evaluated_type(p);
+        if matches!(t, crate::types::EvaluatedType::ColorArray) && p.default().is_some() {
+            names.push("Color".into());
+        }
+        t.named_types(&mut names);
     }
     let mut paths = Vec::new();
     for name in names {

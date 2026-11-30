@@ -24,11 +24,11 @@ crate::properties!(
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("heatmap-color"),
-        PropertyInfo::paint("heatmap-intensity"),
-        PropertyInfo::paint("heatmap-opacity"),
-        PropertyInfo::paint("heatmap-radius").data_driven(),
-        PropertyInfo::paint("heatmap-weight").data_driven(),
+        PropertyInfo::paint("heatmap-color").interpolated(),
+        PropertyInfo::paint("heatmap-intensity").interpolated(),
+        PropertyInfo::paint("heatmap-opacity").interpolated(),
+        PropertyInfo::paint("heatmap-radius").data_driven().interpolated(),
+        PropertyInfo::paint("heatmap-weight").data_driven().interpolated(),
     ],
     &[0, 1, 2, 3, 4],
 );

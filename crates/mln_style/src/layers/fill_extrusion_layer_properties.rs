@@ -32,12 +32,12 @@ crate::properties!(
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("fill-extrusion-base").data_driven(),
-        PropertyInfo::paint("fill-extrusion-color").data_driven(),
-        PropertyInfo::paint("fill-extrusion-height").data_driven(),
-        PropertyInfo::paint("fill-extrusion-opacity").data_driven(),
+        PropertyInfo::paint("fill-extrusion-base").data_driven().interpolated(),
+        PropertyInfo::paint("fill-extrusion-color").data_driven().interpolated(),
+        PropertyInfo::paint("fill-extrusion-height").data_driven().interpolated(),
+        PropertyInfo::paint("fill-extrusion-opacity").data_driven().interpolated(),
         PropertyInfo::paint("fill-extrusion-pattern").data_driven().cross_faded(),
-        PropertyInfo::paint("fill-extrusion-translate"),
+        PropertyInfo::paint("fill-extrusion-translate").interpolated(),
         PropertyInfo::paint("fill-extrusion-translate-anchor"),
         PropertyInfo::paint("fill-extrusion-vertical-gradient"),
         PropertyInfo::layout("fill-extrusion-rounded-corner-distance"),

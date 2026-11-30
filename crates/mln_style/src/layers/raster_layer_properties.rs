@@ -26,15 +26,15 @@ crate::properties!(
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("raster-brightness-max"),
-        PropertyInfo::paint("raster-brightness-min"),
-        PropertyInfo::paint("raster-contrast"),
-        PropertyInfo::paint("raster-fade-duration"),
-        PropertyInfo::paint("raster-hue-rotate"),
+        PropertyInfo::paint("raster-brightness-max").interpolated(),
+        PropertyInfo::paint("raster-brightness-min").interpolated(),
+        PropertyInfo::paint("raster-contrast").interpolated(),
+        PropertyInfo::paint("raster-fade-duration").interpolated(),
+        PropertyInfo::paint("raster-hue-rotate").interpolated(),
         PropertyInfo::paint("raster-layer-blend"),
-        PropertyInfo::paint("raster-opacity"),
+        PropertyInfo::paint("raster-opacity").interpolated(),
         PropertyInfo::paint("raster-resampling"),
-        PropertyInfo::paint("raster-saturation"),
+        PropertyInfo::paint("raster-saturation").interpolated(),
         PropertyInfo::paint("resampling"),
     ],
     &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9],

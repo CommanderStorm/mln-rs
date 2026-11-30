@@ -105,7 +105,12 @@ impl Literal {
         if let Value::Image(image) = &self.value {
             return FeatureValue::String(image.id().to_owned());
         }
-        if self.type_.is_array() || self.type_ == Type::Object || self.type_ == Type::VariableAnchorOffsetCollection {
+        if self.type_.is_array()
+            || matches!(
+                self.type_,
+                Type::Object | Type::VariableAnchorOffsetCollection | Type::NumberArray | Type::ColorArray
+            )
+        {
             FeatureValue::Array(vec![FeatureValue::String("literal".to_owned()), to_feature_value(&self.value)])
         } else {
             to_feature_value(&self.value)

@@ -116,10 +116,10 @@ fn pad_array<T: Clone + Default>(arr: &mut Vec<T>, max_length: usize) {
 /// Convert style properties to illumination properties
 fn illumination_properties(evaluated: &HillshadePaintProperties::PossiblyEvaluated) -> IlluminationProperties {
     // Get the values from evaluated properties (these are now vectors)
-    let mut directions: Vec<f32> = evaluated.hillshade_illumination_direction.uniform().clone();
-    let mut altitudes: Vec<f32> = evaluated.hillshade_illumination_altitude.uniform().clone();
-    let mut highlights: Vec<Color> = evaluated.hillshade_highlight_color.uniform().clone();
-    let mut shadows: Vec<Color> = evaluated.hillshade_shadow_color.uniform().clone();
+    let mut directions: Vec<f32> = evaluated.hillshade_illumination_direction.uniform().to_vec();
+    let mut altitudes: Vec<f32> = evaluated.hillshade_illumination_altitude.uniform().to_vec();
+    let mut highlights: Vec<Color> = evaluated.hillshade_highlight_color.uniform().to_vec();
+    let mut shadows: Vec<Color> = evaluated.hillshade_shadow_color.uniform().to_vec();
 
     // Find the maximum length to ensure all arrays are the same size
     let mut max_length = directions.len().max(altitudes.len()).max(highlights.len()).max(shadows.len());

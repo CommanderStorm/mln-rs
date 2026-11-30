@@ -37,5 +37,16 @@ mod line {
 
 #[test]
 fn a_declared_table_is_the_one_codegen_writes() {
-    assert_eq!(format!("{:?}", line_layer_properties::PROPERTIES), format!("{:?}", line::PROPERTIES));
+    // `layer_properties!` derives `interpolated` from each property's type and
+    // kind; `line-sort-key` is the one line property where the spec overrides
+    // `f32`'s default to `false`.
+    let codegen = format!("{:?}", line_layer_properties::PROPERTIES);
+    let declared = format!("{:?}", line::PROPERTIES);
+    let expected = codegen.replacen(
+        r#"name: "line-sort-key", scope: Layout, data_driven: true, tokens: false, overridable: false, cross_faded: false, interpolated: false"#,
+        r#"name: "line-sort-key", scope: Layout, data_driven: true, tokens: false, overridable: false, cross_faded: false, interpolated: true"#,
+        1,
+    );
+    assert_ne!(codegen, expected);
+    assert_eq!(expected, declared);
 }

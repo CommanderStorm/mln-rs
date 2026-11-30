@@ -46,6 +46,7 @@ fn convert(json: &str) -> Result<PropertyValue<LatLng>, Error> {
         &mut error,
         false,
         false,
+        true,
         &Functions::with_builtins(),
     )
     .ok_or(error)

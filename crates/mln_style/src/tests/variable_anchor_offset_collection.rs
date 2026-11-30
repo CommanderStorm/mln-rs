@@ -116,6 +116,7 @@ fn expression() {
             error,
             true,
             false,
+            true,
             &Functions::with_builtins(),
         )
     };

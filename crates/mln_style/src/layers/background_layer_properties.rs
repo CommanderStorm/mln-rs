@@ -19,8 +19,8 @@ crate::properties!(
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("background-color"),
-        PropertyInfo::paint("background-opacity"),
+        PropertyInfo::paint("background-color").interpolated(),
+        PropertyInfo::paint("background-opacity").interpolated(),
         PropertyInfo::paint("background-pattern"),
     ],
     &[0, 1, 2],

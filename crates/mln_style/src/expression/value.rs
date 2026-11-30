@@ -14,11 +14,11 @@ use crate::geo::LatLng;
 use crate::padding::Padding;
 use crate::string::to_string_double;
 use crate::types::{
-    AlignmentType, CirclePitchScaleType, HillshadeIlluminationAnchorType, HillshadeMethodType, IconOverlapType,
-    IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType, Position, ProjectionDefinition,
-    RasterResamplingType, ResamplingType, RotateAnchorType, Rotation, SymbolAnchorType, SymbolHeightAnchorType,
-    SymbolPlacementType, SymbolZOrderType, TextJustifyType, TextRotationAlignmentType, TextTransformType,
-    TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
+    AlignmentType, CirclePitchScaleType, ColorArray, HillshadeIlluminationAnchorType, HillshadeMethodType,
+    IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType, NumberArray,
+    Position, ProjectionDefinition, RasterResamplingType, ResamplingType, RotateAnchorType, Rotation, SymbolAnchorType,
+    SymbolHeightAnchorType, SymbolPlacementType, SymbolZOrderType, TextJustifyType, TextRotationAlignmentType,
+    TextTransformType, TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
 };
 
 /// The object alternative of [`Value`], which iterates in key order.
@@ -33,6 +33,8 @@ pub enum Value {
     Number(f64),
     String(String),
     Color(Color),
+    NumberArray(NumberArray),
+    ColorArray(ColorArray),
     VariableAnchorOffsetCollection(VariableAnchorOffsetCollection),
     /// Only made while evaluating, so never part of an expression's data.
     Collator(#[wire(with = "no_collator")] Collator),
@@ -131,6 +133,16 @@ impl From<Color> for Value {
         Value::Color(v)
     }
 }
+impl From<NumberArray> for Value {
+    fn from(v: NumberArray) -> Self {
+        Value::NumberArray(v)
+    }
+}
+impl From<ColorArray> for Value {
+    fn from(v: ColorArray) -> Self {
+        Value::ColorArray(v)
+    }
+}
 impl From<Padding> for Value {
     fn from(v: Padding) -> Self {
         Value::Padding(v)
@@ -199,6 +211,8 @@ pub fn type_of(value: &Value) -> Type {
         Value::Number(_) => Type::Number,
         Value::String(_) => Type::String,
         Value::Color(_) => Type::Color,
+        Value::NumberArray(_) => Type::NumberArray,
+        Value::ColorArray(_) => Type::ColorArray,
         Value::Padding(_) => Type::Padding,
         Value::ProjectionDefinition(_) => Type::ProjectionDefinition,
         Value::VariableAnchorOffsetCollection(_) => Type::VariableAnchorOffsetCollection,
@@ -257,6 +271,8 @@ fn to_json(value: &Value) -> serde_json::Value {
         Value::Number(n) => json_number(*n),
         Value::String(s) => Json::String(s.clone()),
         Value::Color(c) => Json::String(c.stringify()),
+        Value::NumberArray(v) => value_to_json(&v.serialize()),
+        Value::ColorArray(v) => value_to_json(&v.serialize()),
         // `toArray()`: top, right, bottom, left.
         Value::Padding(p) => Json::Array([p.top, p.right, p.bottom, p.left].map(|v| json_number(v.into())).into()),
         Value::ProjectionDefinition(p) => value_to_json(&p.serialize()),
@@ -324,6 +340,8 @@ pub(crate) fn from_feature_value_owned(value: FeatureValue) -> Value {
 pub fn to_feature_value(value: &Value) -> FeatureValue {
     match value {
         Value::Color(color) => color.serialize(),
+        Value::NumberArray(numbers) => numbers.serialize(),
+        Value::ColorArray(colors) => colors.serialize(),
         Value::Padding(padding) => padding.serialize(),
         Value::ProjectionDefinition(projection) => projection.serialize(),
         Value::VariableAnchorOffsetCollection(anchor_offset) => anchor_offset.serialize(),
@@ -399,21 +417,16 @@ pub trait ValueConverter: Sized {
     fn to_expression_value(&self) -> Value;
     fn from_expression_value(value: &Value) -> Option<Self>;
 
+    /// Whether values of this type can interpolate between stops, used as the
+    /// default for properties declared by [`crate::layer_properties!`].
+    const INTERPOLATED: bool = false;
+
     /// Evaluates `expression`, of this type, to a `Self`: `None` when it
     /// fails or gives another type. The types that typed evaluation covers
     /// skip building a [`Value`].
     #[must_use]
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
         Self::from_expression_value(&expression.evaluate(context).ok()?)
-    }
-
-    /// Converts an array element-wise. The `Color` implementation also wraps a
-    /// single color.
-    fn vec_from_expression_value(value: &Value) -> Option<Vec<Self>> {
-        match value {
-            Value::Array(v) => v.iter().map(Self::from_expression_value).collect(),
-            _ => None,
-        }
     }
 }
 
@@ -455,6 +468,7 @@ impl ValueConverter for FeatureValue {
 /// A number property takes NaN as no value, so that it falls back to its
 /// default.
 impl ValueConverter for f32 {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::Number
     }
@@ -472,6 +486,7 @@ impl ValueConverter for f32 {
 /// A number property takes NaN as no value, so that it falls back to its
 /// default.
 impl ValueConverter for f64 {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::Number
     }
@@ -503,10 +518,14 @@ fn evaluate_string(expression: &Expr, context: &EvaluationContext<'_>) -> Option
 
 macro_rules! simple_value_converter {
     ($t:ty, $variant:ident, $type_:expr) => {
-        simple_value_converter!($t, $variant, $type_, evaluate_as_value);
+        simple_value_converter!($t, $variant, $type_, false, evaluate_as_value);
     };
-    ($t:ty, $variant:ident, $type_:expr, $evaluate:path) => {
+    ($t:ty, $variant:ident, $type_:expr, interpolated) => {
+        simple_value_converter!($t, $variant, $type_, true, evaluate_as_value);
+    };
+    ($t:ty, $variant:ident, $type_:expr, $interpolated:expr, $evaluate:path) => {
         impl ValueConverter for $t {
+            const INTERPOLATED: bool = $interpolated;
             fn expression_type() -> Type {
                 $type_
             }
@@ -529,9 +548,10 @@ macro_rules! simple_value_converter {
     };
 }
 
-simple_value_converter!(bool, Bool, Type::Boolean, evaluate_bool);
-simple_value_converter!(String, String, Type::String, evaluate_string);
+simple_value_converter!(bool, Bool, Type::Boolean, false, evaluate_bool);
+simple_value_converter!(String, String, Type::String, false, evaluate_string);
 impl ValueConverter for Color {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::Color
     }
@@ -550,29 +570,16 @@ impl ValueConverter for Color {
             _ => None,
         }
     }
-
-    /// An array converts element-wise; a single color is wrapped in a
-    /// one-element vector.
-    fn vec_from_expression_value(value: &Value) -> Option<Vec<Self>> {
-        if let Value::Array(values) = value {
-            let mut result = Vec::with_capacity(values.len());
-            for v in values {
-                result.push(Color::from_expression_value(v)?);
-            }
-            return Some(result);
-        }
-
-        // Handle single color - wrap in array
-        let color = Color::from_expression_value(value)?;
-        Some(vec![color])
-    }
 }
-simple_value_converter!(Padding, Padding, Type::Padding);
-simple_value_converter!(ProjectionDefinition, ProjectionDefinition, Type::ProjectionDefinition);
+simple_value_converter!(NumberArray, NumberArray, Type::NumberArray, interpolated);
+simple_value_converter!(ColorArray, ColorArray, Type::ColorArray, interpolated);
+simple_value_converter!(Padding, Padding, Type::Padding, interpolated);
+simple_value_converter!(ProjectionDefinition, ProjectionDefinition, Type::ProjectionDefinition, interpolated);
 simple_value_converter!(
     VariableAnchorOffsetCollection,
     VariableAnchorOffsetCollection,
-    Type::VariableAnchorOffsetCollection
+    Type::VariableAnchorOffsetCollection,
+    interpolated
 );
 simple_value_converter!(Collator, Collator, Type::Collator);
 simple_value_converter!(Formatted, Formatted, Type::Formatted);
@@ -587,11 +594,15 @@ impl<T: ValueConverter> ValueConverter for Vec<T> {
         Value::Array(self.iter().map(T::to_expression_value).collect())
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        T::vec_from_expression_value(value)
+        match value {
+            Value::Array(v) => v.iter().map(T::from_expression_value).collect(),
+            _ => None,
+        }
     }
 }
 
 impl<T: ValueConverter, const N: usize> ValueConverter for [T; N] {
+    const INTERPOLATED: bool = T::INTERPOLATED;
     fn expression_type() -> Type {
         Type::array_n(T::expression_type(), N)
     }
@@ -613,6 +624,7 @@ impl<T: ValueConverter, const N: usize> ValueConverter for [T; N] {
 }
 
 impl ValueConverter for Position {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::array_n(Type::Number, 3)
     }
@@ -625,6 +637,7 @@ impl ValueConverter for Position {
 }
 
 impl ValueConverter for Rotation {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::Number
     }
@@ -638,6 +651,7 @@ impl ValueConverter for Rotation {
 
 /// `[longitude, latitude]`, as the style spec writes a coordinate.
 impl ValueConverter for LatLng {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::array_n(Type::Number, 2)
     }

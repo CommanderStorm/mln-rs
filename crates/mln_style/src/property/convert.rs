@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
-use crate::color::Color;
 use crate::conversion::{Converter, Convertible, Error, convert};
-use crate::expression::{Functions, ParsingContext, Type, ValueConverter, is_expression};
+use crate::expression::{Functions, ParsingContext, ValueConverter, is_expression};
 use crate::property::expression::PropertyExpression;
 use crate::property::function::{has_tokens, parse_converted, parse_function, token_string_expression};
 use crate::property::value::PropertyValue;
@@ -15,6 +14,7 @@ pub fn convert_property_value<T>(
     error: &mut Error,
     allow_data_expressions: bool,
     convert_tokens: bool,
+    interpolated: bool,
     functions: &Arc<Functions>,
 ) -> Option<PropertyValue<T>>
 where
@@ -33,11 +33,6 @@ where
         }
         parsed?
     } else if value.is_object() {
-        // A function of a color array, a hillshade's, takes single colors.
-        let type_ = match T::expression_type() {
-            Type::Array(array) if array.item_type == Type::Color => Color::expression_type(),
-            type_ => type_,
-        };
         if let Some(default) = value.object_member("default") {
             let Some(default) = convert::<T>(&default, error) else {
                 error.message = format!(r#"wrong type for "default": {}"#, error.message);
@@ -45,7 +40,7 @@ where
             };
             default_value = Some(default);
         }
-        parse_function(value, &type_, convert_tokens, functions, error)?
+        parse_function(value, &T::expression_type(), interpolated, convert_tokens, functions, error)?
     } else if let Some(string) = value.to_string().filter(|s| convert_tokens && has_tokens(s)) {
         parse_converted(&token_string_expression(&string), &T::expression_type(), functions, error)?
     } else {

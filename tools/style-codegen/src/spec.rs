@@ -36,6 +36,12 @@ impl Property {
         self.spec.get(key).and_then(Value::as_bool) == Some(true)
     }
 
+    /// Whether `expression.interpolated` is true in the spec.
+    #[must_use]
+    pub(crate) fn interpolated(&self) -> bool {
+        self.spec.get("expression").and_then(|e| e.get("interpolated")).and_then(Value::as_bool) == Some(true)
+    }
+
     /// The spec's default, if it has one.
     #[must_use]
     pub(crate) fn default(&self) -> Option<&Value> {

@@ -69,8 +69,14 @@ fn property_value_conversion_keeps_expression() {
     let json = parse_json(r#"["to-number", ["global-state", "width"]]"#);
 
     let mut error = Error::default();
-    let converted =
-        convert_property_value::<f32>(&Convertible::from(&json), &mut error, true, false, &Functions::with_builtins());
+    let converted = convert_property_value::<f32>(
+        &Convertible::from(&json),
+        &mut error,
+        true,
+        false,
+        true,
+        &Functions::with_builtins(),
+    );
     let converted = converted.unwrap_or_else(|| panic!("{}", error.message));
     // The property value must keep the expression rather than folding it into
     // a constant, so that changes to the global state can be picked up.

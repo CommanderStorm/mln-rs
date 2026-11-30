@@ -216,8 +216,14 @@ fn possibly_evaluated_evaluate_per_feature() {
 fn global_state_value(key: &str) -> PropertyValue<f32> {
     let json = parse_json(&format!(r#"["global-state", "{key}"]"#));
     let mut error = Error::default();
-    let value =
-        convert_property_value::<f32>(&Convertible::from(&json), &mut error, false, false, &Functions::with_builtins());
+    let value = convert_property_value::<f32>(
+        &Convertible::from(&json),
+        &mut error,
+        false,
+        false,
+        true,
+        &Functions::with_builtins(),
+    );
     value.unwrap_or_else(|| panic!("{}", error.message))
 }
 
@@ -324,6 +330,7 @@ fn global_state_change_snaps_pattern_image() {
         &Convertible::from(&json),
         &mut error,
         true,
+        false,
         false,
         &Functions::with_builtins(),
     )

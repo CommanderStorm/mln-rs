@@ -18,6 +18,7 @@ fn property_value() {
         &mut error,
         false,
         false,
+        true,
         &Functions::with_builtins(),
     );
     let result = result.expect("constant expression");
@@ -36,6 +37,7 @@ fn nan_takes_default() {
             &mut error,
             true,
             false,
+            true,
             &Functions::with_builtins(),
         )
         .unwrap_or_else(|| panic!("{json}: {}", error.message))
@@ -58,6 +60,7 @@ fn semiliteral_offsets() {
         &mut error,
         true,
         false,
+        true,
         &Functions::with_builtins(),
     );
     let result = result.unwrap_or_else(|| panic!("{}", error.message));
@@ -76,6 +79,7 @@ fn semiliteral_offsets() {
         &mut error,
         true,
         false,
+        true,
         &Functions::with_builtins(),
     );
     let anchors = anchors.unwrap_or_else(|| panic!("{}", error.message));
