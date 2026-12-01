@@ -10,7 +10,8 @@ uniform_block! {
         pub aspect_ratio: f32,
         pub pixel_ratio: f32,
         pub map_zoom: f32,
-        pub pad1: f32,
+        /// Non-zero when a flat map ends at a horizon inside the view.
+        pub shows_horizon: i32,
         pub pad2: f32,
         pub pad3: f32,
     }

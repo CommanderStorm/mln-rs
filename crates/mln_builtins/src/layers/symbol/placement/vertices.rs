@@ -288,6 +288,13 @@ impl Shown<'_> {
             } else {
                 label_plane.project(tile_anchor)
             };
+            if !pitch_with_map
+                && (projected.occluded
+                    || projected.camera_distance <= 0.0
+                    || tile_projector.is_past_mercator_horizon(f64::from(projected.camera_distance)))
+            {
+                return None;
+            }
             let projected_anchor = projected.point;
             let perspective_ratio = 0.5 + 0.5 * (view.camera_to_center_distance() as f32 / projected.camera_distance);
             let mut size = evaluate_size_for_feature(&text_size, run) * perspective_ratio / ONE_EM;
@@ -296,7 +303,7 @@ impl Shown<'_> {
                 size *= bucket.tile_pixel_ratio / tile_scale;
             }
             let shift = offset.render_shift(size);
-            if pitch_with_map {
+            Some(if pitch_with_map {
                 // Pitched text shifts in tile units before it projects.
                 let correction = tile_projector.map_aligned_scale_at(&Point::new(
                     f64::from(tile_anchor.x + translation.x),
@@ -313,7 +320,7 @@ impl Shown<'_> {
                 projected_anchor + Vec2::from_angle(angle).rotate(shift)
             } else {
                 projected_anchor + shift
-            }
+            })
         };
 
         let allow_vertical = bucket.allow_vertical_placement;
@@ -347,7 +354,10 @@ impl Shown<'_> {
                     continue;
                 };
                 placed_any = true;
-                let anchor = shifted_anchor(offset, run);
+                let Some(anchor) = shifted_anchor(offset, run) else {
+                    hide_glyphs(glyphs, positions);
+                    continue;
+                };
                 if let Some(icon_anchor) = icon_anchors.get_mut(index) {
                     icon_anchor[orientation as usize].get_or_insert(anchor);
                 }

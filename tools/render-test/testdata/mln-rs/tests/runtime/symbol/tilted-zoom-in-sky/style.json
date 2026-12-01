@@ -1,0 +1,69 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Zooming in steeply at 85° pitch drops viewport-aligned labels once their anchors move behind the camera or past the horizon, instead of drawing them in the sky.",
+      "width": 256,
+      "height": 256,
+      "maxPitch": 85,
+      "fadeDuration": 300,
+      "operations": [
+        ["idle"],
+        ["setZoom", 15.5],
+        ["wait", 50]
+      ]
+    }
+  },
+  "center": [0.01, -0.01],
+  "zoom": 13,
+  "pitch": 85,
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "maxzoom": 13,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": { "name": "CENTER" },
+            "geometry": { "type": "Point", "coordinates": [0.01, -0.01] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "BEHIND" },
+            "geometry": { "type": "Point", "coordinates": [0.01, -0.031458] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "HORIZON" },
+            "geometry": { "type": "Point", "coordinates": [0.02, 0.12] }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8e0d8"
+      }
+    },
+    {
+      "id": "labels",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "text-field": ["get", "name"],
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-size": 16
+      },
+      "paint": {
+        "text-color": "#000000"
+      }
+    }
+  ]
+}

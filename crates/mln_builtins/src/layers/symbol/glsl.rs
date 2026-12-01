@@ -78,18 +78,24 @@ void main() {
 
     const vec2 translated_a_pos = a_pos + drawable.translation;
     const vec4 projectedPoint = projectTileWithElevation(translated_a_pos, in_height_offset, projection);
+    if (drawable.pitch_with_map == 0) {
+        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
+        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
+        // or behind the camera (negative W would invert them into the sky), and
+        // anchors past the horizon: on the globe, sea-level anchors past the
+        // horizon plane (raised labels are left to placement's line-of-sight
+        // test); on a flat map, anchors past the far plane once the horizon is
+        // in view.
 #ifdef PROJECTION_GLOBE
-    // A screen-aligned label whose anchor is behind the horizon goes at
-    // once, rather than fading out once placement next finds it occluded:
-    // its clip Z is 0, so the horizon never clips it. A pitched label's
-    // vertices go through the globe projection, which clips them.
-    // A raised label is left to placement, which hides it once the planet
-    // blocks the line of sight to it.
-    if (drawable.pitch_with_map == 0 && in_height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
-        return;
-    }
+        const bool past_horizon = in_height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        const bool past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
+            return;
+        }
+    }
     const float camera_to_anchor_distance = projectedPoint.w;
     // See comments in symbol_sdf.vertex
     const float distance_ratio = drawable.pitch_with_map != 0 ?
@@ -258,18 +264,24 @@ void main() {
 
     const vec2 translated_a_pos = a_pos + drawable.translation;
     const vec4 projectedPoint = projectTileWithElevation(translated_a_pos, in_height_offset, projection);
+    if (drawable.pitch_with_map == 0) {
+        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
+        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
+        // or behind the camera (negative W would invert them into the sky), and
+        // anchors past the horizon: on the globe, sea-level anchors past the
+        // horizon plane (raised labels are left to placement's line-of-sight
+        // test); on a flat map, anchors past the far plane once the horizon is
+        // in view.
 #ifdef PROJECTION_GLOBE
-    // A screen-aligned label whose anchor is behind the horizon goes at
-    // once, rather than fading out once placement next finds it occluded:
-    // its clip Z is 0, so the horizon never clips it. A pitched label's
-    // vertices go through the globe projection, which clips them.
-    // A raised label is left to placement, which hides it once the planet
-    // blocks the line of sight to it.
-    if (drawable.pitch_with_map == 0 && in_height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
-        return;
-    }
+        const bool past_horizon = in_height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        const bool past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
+            return;
+        }
+    }
     const float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
@@ -507,18 +519,24 @@ void main() {
 
     const vec2 translated_a_pos = a_pos + drawable.translation;
     const vec4 projectedPoint = projectTileWithElevation(translated_a_pos, in_height_offset, projection);
+    if (drawable.pitch_with_map == 0) {
+        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
+        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
+        // or behind the camera (negative W would invert them into the sky), and
+        // anchors past the horizon: on the globe, sea-level anchors past the
+        // horizon plane (raised labels are left to placement's line-of-sight
+        // test); on a flat map, anchors past the far plane once the horizon is
+        // in view.
 #ifdef PROJECTION_GLOBE
-    // A screen-aligned label whose anchor is behind the horizon goes at
-    // once, rather than fading out once placement next finds it occluded:
-    // its clip Z is 0, so the horizon never clips it. A pitched label's
-    // vertices go through the globe projection, which clips them.
-    // A raised label is left to placement, which hides it once the planet
-    // blocks the line of sight to it.
-    if (drawable.pitch_with_map == 0 && in_height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
-        return;
-    }
+        const bool past_horizon = in_height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        const bool past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            gl_Position = vec4(-2.0, -2.0, -2.0, 1.0);
+            return;
+        }
+    }
     const float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.

@@ -723,8 +723,20 @@ pub(crate) fn reproject_line_labels(
         }
 
         let tile_anchor = tile_point_f64(symbol.anchor_point);
-        let anchor = tile_projector.project(&tile_anchor, f64::from(heights.at(symbol.anchor_point, 0.0)));
-        if anchor.occluded || !DVec2::new(anchor.point.x, anchor.point.y).abs().cmple(clip_extent).all() {
+        let elevation = f64::from(heights.at(symbol.anchor_point, 0.0));
+        let anchor = tile_projector.project(&tile_anchor, elevation);
+        let viewport_clipped = !alignment.pitch_with_map && {
+            let drawn = if translation == Vec2::ZERO {
+                anchor
+            } else {
+                tile_projector.project(&tile_point_f64(symbol.anchor_point + translation), elevation)
+            };
+            tile_projector.is_behind_camera_or_horizon(&drawn)
+        };
+        if (alignment.pitch_with_map && anchor.occluded)
+            || viewport_clipped
+            || !DVec2::new(anchor.point.x, anchor.point.y).abs().cmple(clip_extent).all()
+        {
             hide_glyphs(glyph_count, vertices);
             continue;
         }
@@ -853,5 +865,53 @@ mod tests {
         let drawn = 24.0 * (0.5 + 0.5 / camera_to_anchor) as f32;
         assert_relative_eq!(font_size, drawn, max_relative = 1e-3);
         assert!(camera_to_anchor < 0.8, "{camera_to_anchor} of the camera's distance to the center");
+    }
+
+    #[test]
+    fn line_label_behind_the_camera_is_hidden() {
+        let tile = OverscaledTileID::new(17, 0, CanonicalTileID::new(14, 8192, 8192));
+        let mut state = TransformState::default();
+        state.set_size(Size::new(512, 512));
+        state
+            .set_limits(mln_engine::camera::CameraLimits {
+                max_pitch: 85f64.to_radians(),
+                ..mln_engine::camera::CameraLimits::default()
+            })
+            .unwrap();
+        // Look north at 85° tilt from the center of tile 14/8192/8192.
+        let n = std::f64::consts::PI * (1.0 - 2.0 * 8192.5 / 16384.0);
+        let center = LatLng::new(n.sinh().atan().to_degrees(), 8192.5 / 16384.0 * 360.0 - 180.0).unwrap();
+        state.set_lat_lng_zoom(&center, 17.5);
+        state.set_pitch(85f64.to_radians());
+        let view = state.view();
+        let projector = TileProjector::new(view, &tile.to_unwrapped());
+
+        // South of the camera at zoom 17.5: negative w, inverted clip coords land in the sky.
+        let anchor = Vec2::new(4096.0, 7500.0);
+        let projected = projector.project(&Point::new(f64::from(anchor.x), f64::from(anchor.y)), 0.0);
+        assert!(projected.signed_distance_from_camera < 0.0, "expected behind camera: {projected:?}");
+        assert!(projected.point.x.abs() < 1.0 && projected.point.y.abs() < 1.0, "inverted into sky: {projected:?}");
+
+        let (symbol, pools) = line_label(anchor, &[Point::new(2000, 7500), Point::new(6000, 7500)], &[-20.0, 20.0]);
+        let alignment = LineLabelAlignment { pitch_with_map: false, rotate_with_map: true, keep_upright: false };
+        let size = SymbolSizeBinder::Constant {
+            layout_size: 24.0,
+            covering_ranges: None,
+            expression: None,
+            default_value: 16.0,
+        };
+        let mut vertices = Vec::new();
+        reproject_line_labels(
+            &mut vertices,
+            std::slice::from_ref(&symbol),
+            |_| true,
+            &pools,
+            &projector,
+            SymbolHeights::default(),
+            &size,
+            Vec2::ZERO,
+            alignment,
+        );
+        assert!(vertices.iter().all(|v| !v.a1[0].is_finite() && !v.a1[1].is_finite()), "glyphs should be hidden");
     }
 }

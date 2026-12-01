@@ -90,20 +90,26 @@ fn main(in: VertexInput) -> VertexOutput {
     let projection = projectionVector[globalIndex.value];
     let translated_a_pos = a_pos + drawable.translation;
     let projectedPoint = projectTileWithElevation(translated_a_pos, in.height_offset, projection);
+    if (drawable.pitch_with_map == 0) {
+        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
+        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
+        // or behind the camera (negative W would invert them into the sky), and
+        // anchors past the horizon: on the globe, sea-level anchors past the
+        // horizon plane (raised labels are left to placement's line-of-sight
+        // test); on a flat map, anchors past the far plane once the horizon is
+        // in view.
 #ifdef PROJECTION_GLOBE
-    // A screen-aligned label whose anchor is behind the horizon goes at
-    // once, rather than fading out once placement next finds it occluded:
-    // its clip Z is 0, so the horizon never clips it. A pitched label's
-    // vertices go through the globe projection, which clips them.
-    // A raised label is left to placement, which hides it once the planet
-    // blocks the line of sight to it.
-    if (drawable.pitch_with_map == 0 && in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location, 1.0);
-        return out;
-    }
+        let past_horizon = in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        let past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
+                                     c_offscreen_degenerate_triangle_location,
+                                     c_offscreen_degenerate_triangle_location, 1.0);
+            return out;
+        }
+    }
     let camera_to_anchor_distance = projectedPoint.w;
     let pitch_with_map = drawable.pitch_with_map != 0;
     let distance_ratio = select(
@@ -282,20 +288,26 @@ fn main(in: VertexInput) -> VertexOutput {
     let projection = projectionVector[globalIndex.value];
     let translated_a_pos = a_pos + drawable.translation;
     let projectedPoint = projectTileWithElevation(translated_a_pos, in.height_offset, projection);
+    if (drawable.pitch_with_map == 0) {
+        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
+        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
+        // or behind the camera (negative W would invert them into the sky), and
+        // anchors past the horizon: on the globe, sea-level anchors past the
+        // horizon plane (raised labels are left to placement's line-of-sight
+        // test); on a flat map, anchors past the far plane once the horizon is
+        // in view.
 #ifdef PROJECTION_GLOBE
-    // A screen-aligned label whose anchor is behind the horizon goes at
-    // once, rather than fading out once placement next finds it occluded:
-    // its clip Z is 0, so the horizon never clips it. A pitched label's
-    // vertices go through the globe projection, which clips them.
-    // A raised label is left to placement, which hides it once the planet
-    // blocks the line of sight to it.
-    if (drawable.pitch_with_map == 0 && in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location, 1.0);
-        return out;
-    }
+        let past_horizon = in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        let past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
+                                     c_offscreen_degenerate_triangle_location,
+                                     c_offscreen_degenerate_triangle_location, 1.0);
+            return out;
+        }
+    }
     let camera_to_anchor_distance = projectedPoint.w;
     let pitch_with_map = drawable.pitch_with_map != 0;
     let distance_ratio = select(
@@ -540,20 +552,26 @@ fn main(in: VertexInput) -> VertexOutput {
     let projection = projectionVector[globalIndex.value];
     let translated_a_pos = a_pos + drawable.translation;
     let projectedPoint = projectTileWithElevation(translated_a_pos, in.height_offset, projection);
+    if (drawable.pitch_with_map == 0) {
+        // A screen-aligned label puts its clip Z at 0 and W at 1 after dividing
+        // by the anchor's W, bypassing GPU near/far clipping. Drop anchors at
+        // or behind the camera (negative W would invert them into the sky), and
+        // anchors past the horizon: on the globe, sea-level anchors past the
+        // horizon plane (raised labels are left to placement's line-of-sight
+        // test); on a flat map, anchors past the far plane once the horizon is
+        // in view.
 #ifdef PROJECTION_GLOBE
-    // A screen-aligned label whose anchor is behind the horizon goes at
-    // once, rather than fading out once placement next finds it occluded:
-    // its clip Z is 0, so the horizon never clips it. A pitched label's
-    // vertices go through the globe projection, which clips them.
-    // A raised label is left to placement, which hides it once the planet
-    // blocks the line of sight to it.
-    if (drawable.pitch_with_map == 0 && in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location,
-                                 c_offscreen_degenerate_triangle_location, 1.0);
-        return out;
-    }
+        let past_horizon = in.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        let past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            out.position = vec4<f32>(c_offscreen_degenerate_triangle_location,
+                                     c_offscreen_degenerate_triangle_location,
+                                     c_offscreen_degenerate_triangle_location, 1.0);
+            return out;
+        }
+    }
     let camera_to_anchor_distance = projectedPoint.w;
     let pitch_with_map = drawable.pitch_with_map != 0;
     let distance_ratio = select(

@@ -292,7 +292,7 @@ fn is_in_viewport(projector: &TileProjector<'_>, point: Vec2, elevation: f32) ->
     let projected =
         projector.project_as_drawn(&Point::new(f64::from(point.x), f64::from(point.y)), f64::from(elevation));
     let p = &projected.point;
-    !projected.occluded && p.x.abs() < EDGE && p.y.abs() < EDGE
+    !projector.is_behind_camera_or_horizon(&projected) && p.x.abs() < EDGE && p.y.abs() < EDGE
 }
 
 /// The cell, on the grid of tiles at zoom `grid_z`, of `anchor` in `tile`.
@@ -601,5 +601,38 @@ mod tests {
         let (back, back_revision) = register(&over);
         assert_ne!(back, ids, "a new id for the symbol the camera left");
         assert_ne!(back_revision, revision);
+    }
+    #[test]
+    fn overscaled_tile_skips_symbols_behind_the_camera() {
+        for globe in [false, true] {
+            let mut state = mln_engine::camera::TransformState::default();
+            state.set_size(Size { width: 512, height: 512 });
+            state
+                .set_limits(mln_engine::camera::CameraLimits {
+                    max_pitch: 85f64.to_radians(),
+                    ..mln_engine::camera::CameraLimits::default()
+                })
+                .unwrap();
+            if globe {
+                state.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+            }
+            let tile_id = OverscaledTileID::with_zxy(17, 0, 14, 8192, 8192);
+            let n = std::f64::consts::PI * (1.0 - 2.0 * 8192.5 / 16384.0);
+            let center = LatLng::new(n.sinh().atan().to_degrees(), 8192.5 / 16384.0 * 360.0 - 180.0).unwrap();
+            state.set_lat_lng_zoom(&center, 17.5);
+            state.set_pitch(85f64.to_radians());
+
+            let projector = TileProjector::new(state.view(), &tile_id.to_unwrapped());
+            let behind = projector.project_as_drawn(&Point::new(4096.0, 7500.0), 0.0);
+            assert!(behind.signed_distance_from_camera < 0.0, "globe={globe}: {behind:?}");
+            assert!(behind.point.x.abs() < 2.0 && behind.point.y.abs() < 2.0, "globe={globe}: {behind:?}");
+
+            let mut fixture = Fixture::new();
+            fixture.camera = state.view().clone();
+            let mut bucket = bucket(&[(4096.0, 4096.0, "center"), (4096.0, 7500.0, "behind")], 1);
+            fixture.add_tile(tile_id, &mut bucket);
+
+            assert_eq!(ids_of(&bucket), [Some(1), None], "globe={globe}");
+        }
     }
 }

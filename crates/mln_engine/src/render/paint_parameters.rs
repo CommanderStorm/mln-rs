@@ -378,7 +378,7 @@ impl<'a> PaintParameters<'a> {
             aspect_ratio: self.view.size().aspect_ratio(),
             pixel_ratio: self.pixel_ratio,
             map_zoom: self.view.zoom() as f32,
-            pad1: 0.0,
+            shows_horizon: i32::from(self.view.shows_horizon()),
             pad2: 0.0,
             pad3: 0.0,
         }

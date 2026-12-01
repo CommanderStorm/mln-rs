@@ -243,6 +243,12 @@ pub(crate) fn place_feature(
     // stand at its anchor's height, as the shaders draw the symbol.
     let elevation = part.heights.at(box_.anchor, run.symbol.height_offset);
     let projected_point = project_and_get_perspective_ratio(index, part.tile_projector, anchor, elevation);
+    let behind_camera = projected_point.signed_distance_from_camera <= 0.0;
+    let past_horizon =
+        part.tile_projector.is_past_mercator_horizon(f64::from(projected_point.signed_distance_from_camera));
+    if (behind_camera || past_horizon) && !part.pitch_with_map {
+        return PlacedFeatureResult { placed: false, offscreen: false, occluded: true, stands_at: None };
+    }
     let stands_at = Some((Point::new(f64::from(anchor.x), f64::from(anchor.y)), f64::from(elevation)));
     let mut occluded = projected_point.occluded;
     let collision_boundaries = if part.pitch_with_map || part.rotate_with_map {
@@ -283,15 +289,25 @@ fn place_line_feature(
     // Line labels stand on the ground, never higher.
     let elevation = part.heights.at(tile_unit_anchor_point, 0.0);
     let anchor = project_and_get_perspective_ratio(index, part.tile_projector, tile_unit_anchor_point, elevation);
-    if anchor.occluded {
+    // The shaders test the ground in front of the label's anchor, where it
+    // draws, while sampling elevation at the untranslated anchor.
+    let drawn = tile_unit_anchor_point + part.translation;
+    let viewport_clipped = !part.pitch_with_map && {
+        let drawn_anchor = if part.translation == Vec2::ZERO {
+            anchor
+        } else {
+            project_and_get_perspective_ratio(index, part.tile_projector, drawn, elevation)
+        };
+        drawn_anchor.occluded
+            || drawn_anchor.signed_distance_from_camera <= 0.0
+            || part.tile_projector.is_past_mercator_horizon(f64::from(drawn_anchor.signed_distance_from_camera))
+    };
+    if (part.pitch_with_map && anchor.occluded) || viewport_clipped {
         return PlacedFeatureResult { placed: false, offscreen: false, occluded: true, stands_at: None };
     }
     if anchor.perspective_ratio < PERSPECTIVE_RATIO_CUTOFF {
         return PlacedFeatureResult::default();
     }
-    // The shaders test the ground in front of the label's anchor, where it
-    // draws.
-    let drawn = tile_unit_anchor_point + part.translation;
     let stands_at = Some((Point::new(f64::from(drawn.x), f64::from(drawn.y)), f64::from(elevation)));
 
     let font_size = if part.pitch_with_map {
@@ -347,7 +363,14 @@ fn place_line_feature(
         // The circle stands on the label's path, at its height there,
         // as its glyphs are laid out.
         let height = label.line_height(circle.signed_distance_from_anchor);
-        let center = project_point_with_projector(index, part.tile_projector, circle.anchor + part.translation, height);
+        let point = circle.anchor + part.translation;
+        let projected =
+            part.tile_projector.project(&Point::new(f64::from(point.x), f64::from(point.y)), f64::from(height));
+        if !part.pitch_with_map && part.tile_projector.is_behind_camera_or_horizon(&projected) {
+            previous_center = None;
+            continue;
+        }
+        let center = index.to_grid(projected.point.x, projected.point.y);
         let radius = (circle.x2 - circle.x1) / 2.0 * tile_to_viewport;
         // Circles closer than √2 radii to the last one placed are skipped,
         // which thins them as much as can be with small gaps, unless it is
@@ -425,18 +448,6 @@ fn to_viewport(index: &CollisionIndex, projected: &ProjectedTilePoint) -> Projec
         signed_distance_from_camera: distance,
         occluded: projected.occluded,
     }
-}
-
-/// Projects `point`, `elevation` meters above sea level, to the
-/// viewport.
-fn project_point_with_projector(
-    index: &CollisionIndex,
-    tile_projector: &TileProjector<'_>,
-    point: Vec2,
-    elevation: f32,
-) -> Vec2 {
-    let projected = tile_projector.project(&Point::new(f64::from(point.x), f64::from(point.y)), f64::from(elevation));
-    index.to_grid(projected.point.x, projected.point.y)
 }
 
 fn project_point(index: &CollisionIndex, pos_matrix: &DMat4, point: Vec2) -> Vec2 {
@@ -576,4 +587,127 @@ fn project_collision_box(
 
 fn transform(pos_matrix: &DMat4, point: Vec2) -> DVec4 {
     *pos_matrix * DVec4::new(f64::from(point.x), f64::from(point.y), 0.0, 1.0)
+}
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use mln_engine::MapMode;
+    use mln_engine::camera::{CameraLimits, TransformState};
+    use mln_engine::query::IndexedSubfeature;
+    use mln_engine::tile::OverscaledTileID;
+    use mln_style::geo::LatLng;
+    use mln_style::size::Size;
+    use mln_style::tile_id::CanonicalTileID;
+
+    use super::*;
+    use crate::layers::symbol::instance::WritingMode;
+    use crate::layers::symbol::pool::PoolRange;
+
+    fn steeply_pitched_view() -> (OverscaledTileID, mln_engine::camera::View) {
+        let tile = OverscaledTileID::new(17, 0, CanonicalTileID::new(14, 8192, 8192));
+        let mut state = TransformState::default();
+        state.set_size(Size::new(512, 512));
+        state.set_limits(CameraLimits { max_pitch: 85f64.to_radians(), ..CameraLimits::default() }).unwrap();
+        let n = std::f64::consts::PI * (1.0 - 2.0 * 8192.5 / 16384.0);
+        let center = LatLng::new(n.sinh().atan().to_degrees(), 8192.5 / 16384.0 * 360.0 - 180.0).unwrap();
+        state.set_lat_lng_zoom(&center, 17.5);
+        state.set_pitch(85f64.to_radians());
+        (tile, state.view().clone())
+    }
+
+    #[test]
+    fn behind_camera_and_past_horizon_symbols_are_occluded() {
+        let (tile, view) = steeply_pitched_view();
+        let index = CollisionIndex::new(&view, MapMode::Continuous);
+        let tile_projector = TileProjector::new(&view, &tile.to_unwrapped());
+        let pixels_to_tile_units = tile.to_unwrapped().pixels_to_tile_units(1.0, view.zoom() as f32);
+        let label_plane = LabelPlaneProjector::new(
+            &tile_projector,
+            SymbolHeights::default(),
+            false,
+            false,
+            pixels_to_tile_units,
+            Vec2::ZERO,
+        );
+        let part = PartCollision {
+            tile_projector: &tile_projector,
+            label_plane: &label_plane,
+            heights: SymbolHeights::default(),
+            translation: Vec2::ZERO,
+            pixel_ratio: 1.0,
+            scale: 1.0,
+            pitch_factor: (view.pitch().cos() * view.camera_to_center_distance()) as f32,
+            overlap_mode: Overlap::Always,
+            pitch_with_map: false,
+            rotate_with_map: false,
+            avoid_edges: None,
+            collision_group: CollisionGroup::ALL,
+        };
+        let pools = PlacedSymbolPools::default();
+
+        for (label, anchor, translation, expect_behind_camera) in [
+            ("behind camera", Vec2::new(4096.0, 7500.0), Vec2::ZERO, true),
+            ("translated behind camera", Vec2::new(4096.0, 4096.0), Vec2::new(0.0, 3404.0), true),
+            ("past horizon", Vec2::new(4096.0, -100_000.0), Vec2::ZERO, false),
+        ] {
+            let drawn = anchor + translation;
+            let projected = tile_projector.project(&Point::new(f64::from(drawn.x), f64::from(drawn.y)), 0.0);
+            if expect_behind_camera {
+                assert!(projected.signed_distance_from_camera < 0.0, "{label}: {projected:?}");
+            } else {
+                assert!(
+                    tile_projector.is_past_mercator_horizon(projected.signed_distance_from_camera),
+                    "{label}: {projected:?}"
+                );
+            }
+            assert!(projected.point.x.abs() < 1.0 && projected.point.y.abs() < 1.0, "{label}: {projected:?}");
+
+            let part = PartCollision { translation, ..part };
+
+            let symbol = PlacedSymbol {
+                anchor_point: anchor,
+                segment: 0,
+                lower_size: 16.0,
+                upper_size: 16.0,
+                line_offset: [0.0; 2],
+                writing_modes: WritingMode::Horizontal,
+                line: PoolRange::default(),
+                tile_distances: PoolRange::default(),
+                glyph_offsets: PoolRange::default(),
+                start_index: 0,
+                angle: 0.0,
+                height_offset: 0.0,
+                hidden: false,
+            };
+            let run = LabelRun { symbol: &symbol, pools: &pools, font_size: 16.0 };
+            let boxes =
+                [CollisionBox { anchor, x1: -20.0, y1: -10.0, x2: 20.0, y2: 10.0, signed_distance_from_anchor: 0.0 }];
+            let feature = CollisionFeature {
+                boxes: PoolRange::default(),
+                indexed_feature: IndexedSubfeature {
+                    index: 0,
+                    source_layer_name: Arc::from(""),
+                    bucket_leader_id: Arc::from(""),
+                    sort_index: 0,
+                    bucket_instance_id: 0,
+                    collision_group_id: 0,
+                    overlap_mode: Overlap::Always,
+                    stands_at: None,
+                },
+                along_line: false,
+            };
+            let mut projected_boxes = Vec::new();
+            let result = place_feature(&index, &part, &feature, &boxes, &run, None, &mut projected_boxes);
+            assert!(!result.placed, "{label}: viewport symbol must not place");
+            assert!(result.occluded, "{label}: viewport symbol must be occluded even for Overlap::Always");
+            assert!(projected_boxes.is_empty(), "{label}: no collision box should be reserved");
+
+            let line_feature = CollisionFeature { along_line: true, ..feature };
+            let mut line_boxes = Vec::new();
+            let line_result = place_feature(&index, &part, &line_feature, &boxes, &run, None, &mut line_boxes);
+            assert!(!line_result.placed, "{label}: line symbol must not place");
+            assert!(line_result.occluded, "{label}: line anchor must be occluded");
+        }
+    }
 }

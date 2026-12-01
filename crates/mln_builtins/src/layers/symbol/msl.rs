@@ -96,15 +96,20 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 translated_a_pos = a_pos + drawable.translation;
     const float4 projectedPoint = projectTileWithElevation(translated_a_pos, vertx.height_offset, projection);
+    if (!drawable.pitch_with_map) {
 #if defined(PROJECTION_GLOBE)
-    if (!drawable.pitch_with_map && vertx.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        return {
-            .position = float4(c_offscreen_degenerate_triangle_location,
-                               c_offscreen_degenerate_triangle_location,
-                               c_offscreen_degenerate_triangle_location, 1.0),
-        };
-    }
+        const bool past_horizon = vertx.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        const bool past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            return {
+                .position = float4(c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location, 1.0),
+            };
+        }
+    }
     const float camera_to_anchor_distance = projectedPoint.w;
     // See comments in symbol_sdf.vertex
     const float distance_ratio = drawable.pitch_with_map ?
@@ -282,15 +287,20 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 translated_a_pos = a_pos + drawable.translation;
     const float4 projectedPoint = projectTileWithElevation(translated_a_pos, vertx.height_offset, projection);
+    if (!drawable.pitch_with_map) {
 #if defined(PROJECTION_GLOBE)
-    if (!drawable.pitch_with_map && vertx.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        return {
-            .position = float4(c_offscreen_degenerate_triangle_location,
-                               c_offscreen_degenerate_triangle_location,
-                               c_offscreen_degenerate_triangle_location, 1.0),
-        };
-    }
+        const bool past_horizon = vertx.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        const bool past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            return {
+                .position = float4(c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location, 1.0),
+            };
+        }
+    }
     const float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
@@ -531,15 +541,20 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
     const float2 translated_a_pos = a_pos + drawable.translation;
     const float4 projectedPoint = projectTileWithElevation(translated_a_pos, vertx.height_offset, projection);
+    if (!drawable.pitch_with_map) {
 #if defined(PROJECTION_GLOBE)
-    if (!drawable.pitch_with_map && vertx.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w) {
-        return {
-            .position = float4(c_offscreen_degenerate_triangle_location,
-                               c_offscreen_degenerate_triangle_location,
-                               c_offscreen_degenerate_triangle_location, 1.0),
-        };
-    }
+        const bool past_horizon = vertx.height_offset <= 0.0 && projectedPoint.z > projectedPoint.w;
+#else
+        const bool past_horizon = paintParams.shows_horizon != 0 && projectedPoint.z > projectedPoint.w;
 #endif
+        if (projectedPoint.w <= 0.0 || past_horizon) {
+            return {
+                .position = float4(c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location,
+                                   c_offscreen_degenerate_triangle_location, 1.0),
+            };
+        }
+    }
     const float camera_to_anchor_distance = projectedPoint.w;
     // If the label is pitched with the map, layout is done in pitched space,
     // which makes labels in the distance smaller relative to viewport space.
