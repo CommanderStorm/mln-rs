@@ -27,6 +27,7 @@ concurrency:
 
 jobs:
   comment:
+    name: comment
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 5
     permissions:

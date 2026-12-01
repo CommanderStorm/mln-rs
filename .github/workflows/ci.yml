@@ -43,6 +43,7 @@ jobs:
   # tools/ci/jobs.json. Pushes to main and manual runs without `inputs.units`
   # run every unit.
   plan:
+    name: plan
     runs-on: blacksmith-2vcpu-ubuntu-2604
     # The Rubberstamp action waits up to ten minutes before running every unit.
     timeout-minutes: 15
@@ -58,7 +59,7 @@ jobs:
       - name: Plan coverage
         id: rubberstamp
         if: github.event_name == 'pull_request'
-        uses: sargunv/rubberstamp/actions/plan@c8f1458d614fde78815ef07288cd7c12149da954 # main
+        uses: sargunv/rubberstamp/actions/plan@c8f1458d614fde78815ef07288cd7c12149da954 # main # zizmor: ignore[stale-action-refs]
 
       - name: Check out planner
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -82,6 +83,7 @@ jobs:
   # waiting for the plan. Warnings are errors (.config/mise/config.toml denies
   # them in CI).
   lint:
+    name: lint
     if: github.event.pull_request.state != 'closed'
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
@@ -109,6 +111,7 @@ jobs:
   # Each crates.io package built from its packaged sources with every test
   # target (RELEASING.md).
   package:
+    name: package
     needs: plan
     if:
       github.event.pull_request.state != 'closed' &&
@@ -526,6 +529,7 @@ jobs:
   # packages. The Chromium is Playwright's build, pinned, and runs them all on
   # the SwiftShader it bundles.
   web:
+    name: web
     needs: plan
     if:
       github.event.pull_request.state != 'closed' &&
@@ -647,6 +651,7 @@ jobs:
   # requests). Runs in its own job without checking out PR code so the
   # Cloudflare credentials stay isolated in the `cloudflare-pages` environment.
   web-preview:
+    name: web-preview
     needs: [plan, web]
     if: >-
       github.event.pull_request.state != 'closed' &&
@@ -713,6 +718,7 @@ jobs:
   # Metric regressions are informational (reported in the PR comment); the job
   # only fails if the benchmark harness itself fails to build or crashes.
   bench:
+    name: bench
     needs: plan
     if:
       github.event.pull_request.state != 'closed' &&
@@ -807,6 +813,7 @@ jobs:
   # commit may credit; on main, the pushed commits, whose messages the merge
   # dialog may have changed. `ci-passed` checks auto-merge's saved message.
   commits:
+    name: commits
     if: github.event.pull_request.state != 'closed'
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 5
@@ -848,6 +855,7 @@ jobs:
   # required check, so `plan` must succeed and every other job must succeed or
   # be skipped.
   ci-passed:
+    name: ci-passed
     needs:
       [
         plan,

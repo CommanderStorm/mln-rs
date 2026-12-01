@@ -27,6 +27,7 @@ jobs:
   # default branch, whichever branch the workflow runs on. A scheduled run's
   # event says neither, so this asks the API.
   repository:
+    name: repository
     runs-on: >-
       ${{ github.event_name == 'schedule' &&
       'blacksmith-2vcpu-ubuntu-2604;scheduling=flex' ||
@@ -44,6 +45,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY" --jq '"fork=\(.fork)", "default-branch=\(.default_branch)"' >> "$GITHUB_OUTPUT"
 
   release-pr:
+    name: release-pr
     needs: repository
     if: needs.repository.outputs.fork == 'false'
     runs-on: >-
