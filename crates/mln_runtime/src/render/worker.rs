@@ -29,7 +29,7 @@ use mln_style::sources::GeoJsonSourceType;
 
 use super::frame::{DemandMode, FrameDemand, FrameDisposition, FrameResult};
 use super::local::LocalTarget;
-use super::session::{Published, RenderSessionState, SessionShared, WorkId, physical_size};
+use super::session::{DemandGuard, Published, RenderSessionState, SessionShared, WorkId, physical_size};
 use super::target::{
     BorrowedRing, Device, DeviceLease, Driver, ExportKind, ExportedRing, SentSurface, Surface, SurfaceOverlay,
 };
@@ -351,6 +351,9 @@ struct PendingDemand {
     sample: u64,
     /// The demand's place among the demands that reached the session.
     serial: u64,
+    /// Counts this demand against the session's pending demands until it is
+    /// evaluated or ended.
+    _guard: DemandGuard,
 }
 
 /// The demand that renders the map's still image while the image waits for
@@ -741,7 +744,14 @@ impl Worker {
 
     /// Takes a host's demand, which supersedes the demands with its mode on
     /// their way unless it forces a frame.
-    pub(crate) fn demand(&mut self, demand: FrameDemand, sequence: u64, sample: u64, outbox: &mut Outbox) {
+    pub(crate) fn demand(
+        &mut self,
+        demand: FrameDemand,
+        sequence: u64,
+        sample: u64,
+        guard: DemandGuard,
+        outbox: &mut Outbox,
+    ) {
         if self.torn_down {
             let result = FrameResult::unrendered(Some(demand.token), FrameDisposition::TargetNotReady, 0);
             return self.publish(&result, outbox);
@@ -761,7 +771,7 @@ impl Worker {
             }
         }
         self.demands_received += 1;
-        self.queue.push_back(PendingDemand { demand, sequence, sample, serial: self.demands_received });
+        self.queue.push_back(PendingDemand { demand, sequence, sample, serial: self.demands_received, _guard: guard });
         self.pump(outbox);
     }
 
@@ -882,7 +892,7 @@ impl Worker {
             return None;
         }
         let changed = latest_generation != self.rendered_update || self.generation() != self.rendered_generation;
-        match latest {
+        let rendered = match latest {
             Some(update) if pending.demand.mode == DemandMode::Force || changed => {
                 // The texture is picked and marked in one step, so the host
                 // can't acquire it in between.
@@ -902,15 +912,26 @@ impl Worker {
                 self.rendering = None;
                 let rendered = frame.result.disposition == FrameDisposition::Rendered;
                 self.publish_rendered(frame, outbox);
-                // A running animation moves only when a demand samples it,
-                // and this frame may have shown the update that would have
-                // woken the host: the frame wakes it for the next.
-                if rendered && self.map_published.as_ref().is_some_and(|published| published.animating()) {
-                    self.wake_for_redraw(outbox);
-                }
+                rendered
             }
-            _ if pending.demand.mode == DemandMode::WaitForUpdate => self.waiting.push((pending, latest_generation)),
-            _ => self.publish(&FrameResult::unrendered(token, FrameDisposition::NoUpdate, latest_generation), outbox),
+            _ if pending.demand.mode == DemandMode::WaitForUpdate => {
+                self.waiting.push((pending, latest_generation));
+                return None;
+            }
+            _ => {
+                self.publish(&FrameResult::unrendered(token, FrameDisposition::NoUpdate, latest_generation), outbox);
+                false
+            }
+        };
+        drop(pending);
+        // An update published after `self.latest()` above had its redraw wake
+        // held back while this demand was pending; and a running animation
+        // moves only when a demand samples it, so the frame wakes the host for
+        // the next.
+        if self.latest_generation() != latest_generation
+            || (rendered && self.map_published.as_ref().is_some_and(|published| published.animating()))
+        {
+            self.wake_for_redraw(outbox);
         }
         None
     }
@@ -1196,8 +1217,8 @@ impl Worker {
     }
 
     /// Ends every demand on its way with `disposition`, the still image's
-    /// included.
-    pub(crate) fn end_demands(&mut self, disposition: FrameDisposition, outbox: &mut Outbox) {
+    /// included, and reports whether any host demand ended.
+    pub(crate) fn end_demands(&mut self, disposition: FrameDisposition, outbox: &mut Outbox) -> bool {
         let latest = self.latest_generation();
         let pending: Vec<_> = self
             .parked
@@ -1205,18 +1226,24 @@ impl Worker {
             .chain(self.queue.drain(..))
             .chain(self.waiting.drain(..).map(|(pending, _)| pending))
             .collect();
+        let ended = !pending.is_empty();
         for pending in pending {
             self.publish(&FrameResult::unrendered(Some(pending.demand.token), disposition, latest), outbox);
         }
         if self.still.take().is_some() {
             self.publish(&FrameResult::unrendered(None, disposition, latest), outbox);
         }
+        ended
     }
 
     /// Ends every demand on its way as a barrier does, then demands the
     /// still image again, if one waits, once the barrier ran.
     pub(crate) fn barrier(&mut self, outbox: &mut Outbox) {
-        self.end_demands(FrameDisposition::NoUpdate, outbox);
+        let ended = self.end_demands(FrameDisposition::NoUpdate, outbox);
+        if ended && self.gfx.is_some() && self.latest().is_some_and(|update| update.generation != self.rendered_update)
+        {
+            self.wake_for_redraw(outbox);
+        }
         post(&self.shared.queue, Worker::still_image_changed);
     }
 

@@ -441,6 +441,9 @@ fn a_caller_driven_session_asks_for_a_redraw_before_a_service() {
     redraws.wait_for(before + 1);
     session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 2)).unwrap();
     assert_eq!(FrameDisposition::Rendered, driven.take_one(&session).disposition);
+    // The queued update that woke the host doesn't wake it again once its
+    // demand answers it.
+    assert_eq!(before + 1, redraws.get());
     driven.release(&session);
 }
 

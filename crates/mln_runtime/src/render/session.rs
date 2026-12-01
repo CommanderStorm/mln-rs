@@ -165,6 +165,10 @@ pub(crate) struct SessionState {
     /// Once it ran, the map has something new to draw that no demand has
     /// answered.
     pub(crate) redraw_armed: bool,
+    /// Host frame demands that haven't been evaluated or ended yet: while one
+    /// is on its way, redraw wakes wait so that an earlier update can't disarm
+    /// the wake that the demand answers.
+    pub(crate) pending_demands: usize,
     /// The frame pacer that takes the redraw wake's place, while one paces
     /// the session.
     pacing: Option<Pacing>,
@@ -361,11 +365,15 @@ impl SessionShared {
     }
 
     /// The redraw wake that tells the host the map has something new to
-    /// draw, unless the host was told since its last demand, or the session
-    /// has no target. The host isn't told again until its next demand.
+    /// draw, unless the host was told since its last demand, a demand is on
+    /// its way, or the session has no target. The host isn't told again until
+    /// its next demand.
     pub(crate) fn take_redraw_wake(&self) -> Option<Wake> {
         let mut state = self.state.lock();
-        let wake = state.redraw_armed && state.has_target && state.lifecycle == RenderSessionState::Attached;
+        let wake = state.redraw_armed
+            && state.pending_demands == 0
+            && state.has_target
+            && state.lifecycle == RenderSessionState::Attached;
         state.redraw_armed &= !wake;
         if !wake {
             return None;
@@ -377,7 +385,7 @@ impl SessionShared {
     }
 
     /// Sends `demand` to the session's thread. The state is locked.
-    fn demand_locked(&self, state: &mut SessionState, demand: FrameDemand) -> Result<(), Error> {
+    fn demand_locked(self: &Arc<Self>, state: &mut SessionState, demand: FrameDemand) -> Result<(), Error> {
         check_usable(state)?;
         if !state.ring.is_empty() && state.ring.iter().all(|slot| slot.quarantined) {
             return Err(Error::invalid_state(
@@ -386,13 +394,15 @@ impl SessionShared {
         }
         let (sequence, sample) = state.map.as_ref().map_or((0, 0), |map| (map.sent_sequence(), map.frame_demanded()));
         state.redraw_armed = true;
-        worker::post(&self.queue, move |worker, outbox| worker.demand(demand, sequence, sample, outbox));
+        state.pending_demands += 1;
+        let guard = DemandGuard(Arc::clone(self));
+        worker::post(&self.queue, move |worker, outbox| worker.demand(demand, sequence, sample, guard, outbox));
         Ok(())
     }
 
     /// Demands the frame that the map has to draw at `waiter`'s refresh,
     /// unless a demand came first or `waiter`'s pacing ended.
-    fn demand_paced(&self, waiter: &PacedSession) {
+    fn demand_paced(self: &Arc<Self>, waiter: &PacedSession) {
         with_unlocked_wakes(|| {
             let mut state = self.state.lock();
             let current = state
@@ -923,6 +933,7 @@ fn attach_unlocked<R>(
             results: Vec::new(),
             frame_woken: false,
             redraw_armed: true,
+            pending_demands: 0,
             pacing: None,
             attach: None,
             detach_waiters: Vec::new(),
@@ -1744,6 +1755,17 @@ impl RenderSession {
         if let Some(thread) = &self.handle.thread_end {
             thread.detach();
         }
+    }
+}
+
+/// Counts a host's frame demand until the session evaluates or ends it, or
+/// drops it unrun.
+pub(crate) struct DemandGuard(Arc<SessionShared>);
+
+impl Drop for DemandGuard {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock();
+        state.pending_demands = state.pending_demands.saturating_sub(1);
     }
 }
 
