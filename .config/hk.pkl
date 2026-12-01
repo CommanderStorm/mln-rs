@@ -16,8 +16,8 @@ local fileSteps = new Mapping<String, Step> {
   // The tasks in .config/mise/tasks/ and the scripts they source.
   ["shellcheck"] = Builtins.shellcheck
   ["zizmor"] = (Builtins.zizmor) {
-    check = "zizmor --no-progress --persona=pedantic {{files}}"
-    fix = "zizmor --no-progress --persona=pedantic --fix {{files}}"
+    check = "zizmor --no-progress --persona=auditor {{files}}"
+    fix = "zizmor --no-progress --persona=auditor --fix {{files}}"
   }
 }
 

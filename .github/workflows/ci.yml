@@ -262,7 +262,7 @@ jobs:
           fromJSON(needs.plan.outputs.secrets) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          token: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env]
           files: target/llvm-cov/lcov.info
           flags: test-${{ matrix.os }}-${{ matrix.backend }}
 
@@ -390,7 +390,7 @@ jobs:
           fromJSON(needs.plan.outputs.secrets) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          token: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env]
           files: target/llvm-cov/lcov.info
           flags: backend-${{ matrix.os }}-${{ matrix.backend }}
 
