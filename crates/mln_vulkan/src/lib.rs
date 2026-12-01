@@ -9,13 +9,14 @@
 //! share, into an `OffscreenTarget`, a `SurfaceTarget`, a `BorrowedTarget` or
 //! an `ExportedTarget` built on it.
 //!
-//! The crate is empty on Apple platforms and in the browser build.
+//! The crate is empty on Apple platforms other than macOS and in the browser
+//! build.
 
 #![cfg_attr(
-    any(target_vendor = "apple", target_family = "wasm"),
+    any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"),
     expect(rustdoc::broken_intra_doc_links, reason = "the crate docs link to items that these targets compile out")
 )]
-#![cfg(not(any(target_vendor = "apple", target_family = "wasm")))]
+#![cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))]
 #![expect(unsafe_code, reason = "Vulkan through ash is the FFI here")]
 
 mod allocation;

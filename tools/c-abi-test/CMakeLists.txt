@@ -201,7 +201,9 @@ target_link_libraries(
           "${VULKAN_LOADER_LIBRARY}"
           Threads::Threads
           ${CMAKE_DL_LIBS})
-target_link_options(mln_native_abi_tests PRIVATE "LINKER:--allow-shlib-undefined")
+if(NOT APPLE)
+  target_link_options(mln_native_abi_tests PRIVATE "LINKER:--allow-shlib-undefined")
+endif()
 
 # The exit programs (testdata/tests/native/exit), one executable each in exit/.
 # Each makes
@@ -229,5 +231,7 @@ foreach(program IN LISTS exit_programs)
                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/exit")
   target_link_libraries(${target} PRIVATE maplibre_native_c
                                           mln_test_graphics_objects Threads::Threads)
-  target_link_options(${target} PRIVATE "LINKER:--allow-shlib-undefined")
+  if(NOT APPLE)
+    target_link_options(${target} PRIVATE "LINKER:--allow-shlib-undefined")
+  endif()
 endforeach()

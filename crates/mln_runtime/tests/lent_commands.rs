@@ -32,7 +32,7 @@ const STYLE: &str = r##"{
 /// The quad's corners in clip space: the middle half of the frame.
 #[cfg(any(
     all(feature = "webgpu", not(target_family = "wasm")),
-    all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
+    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
 ))]
 const QUAD_WGSL: &str = "
 @vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -216,7 +216,10 @@ mod webgpu {
     }
 }
 
-#[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+#[cfg(all(
+    feature = "vulkan",
+    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+))]
 #[expect(unsafe_code, reason = "the host draws through ash")]
 mod vulkan {
     use mln_vulkan::ash::{self, vk};
@@ -788,7 +791,10 @@ mod ending {
         BackendType::WebGPU,
         #[cfg(all(feature = "metal", target_vendor = "apple"))]
         BackendType::Metal,
-        #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+        #[cfg(all(
+            feature = "vulkan",
+            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+        ))]
         BackendType::Vulkan,
         #[cfg(feature = "gl")]
         BackendType::OpenGL,

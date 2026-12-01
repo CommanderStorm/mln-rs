@@ -21,7 +21,7 @@ mod font_faces;
 // Rings and surfaces of the backends that report a frame's depth.
 #[cfg(any(
     all(feature = "webgpu", not(target_family = "wasm")),
-    all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
+    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
     all(feature = "gl", target_os = "linux"),
 ))]
 mod frame_depth;

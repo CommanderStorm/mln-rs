@@ -123,8 +123,17 @@ static void render_between_layers(
     "\"paint\":{\"background-color\":\"#0000ff\",\"background-opacity\":0.5}}"
   );
   add_clearing_layer(map, before, host);
+  mln_gpu_device_options options = {
+    .size = sizeof(mln_gpu_device_options),
+    .fields = MLN_GPU_DEVICE_OPTION_BACKEND,
+    .backend = MLN_RENDER_BACKEND_VULKAN,
+  };
+  mln_gpu_device device = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_gpu_device_create(&options, &device, MLN_TEST_DIAGNOSTIC));
   mln_test_render_fixture fixture = {0};
-  TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
+  TEST_ASSERT_TRUE(
+    mln_test_render_fixture_create_offscreen_on(map, &fixture, device)
+  );
 
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_RENDERED, mln_test_style_render_frame(&fixture)
@@ -135,6 +144,7 @@ static void render_between_layers(
   TEST_ASSERT_EQUAL_UINT32(side, info.height);
 
   mln_test_render_fixture_destroy(&fixture);
+  mln_gpu_device_release(device);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

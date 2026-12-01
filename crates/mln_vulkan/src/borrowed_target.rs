@@ -137,6 +137,10 @@ enum Waiting {
     /// D3D12 fence, imported, until it reaches the value.
     #[cfg(windows)]
     Fence(vk::Semaphore, u64),
+    /// A timeline semaphore of the target's own that holds the host's
+    /// `MTLSharedEvent`, imported, until it reaches the value.
+    #[cfg(target_os = "macos")]
+    MetalEvent(vk::Semaphore, u64),
 }
 
 impl Waiting {
@@ -155,9 +159,33 @@ impl Waiting {
                 Waiting::Imported(semaphore) => device.destroy_semaphore(semaphore, None),
                 #[cfg(windows)]
                 Waiting::Fence(semaphore, _) => device.destroy_semaphore(semaphore, None),
+                #[cfg(target_os = "macos")]
+                Waiting::MetalEvent(semaphore, _) => device.destroy_semaphore(semaphore, None),
             }
         }
     }
+}
+
+/// The host's `MTLSharedEvent`, imported into a new timeline semaphore, which
+/// the caller destroys. `VK_EXT_metal_objects` retains the event for the
+/// semaphore's lifetime.
+///
+/// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when Vulkan can't
+/// import it.
+#[cfg(target_os = "macos")]
+fn import_metal_shared_event(device: &Device, handle: u64) -> Result<vk::Semaphore, Error> {
+    if !device.features().metal_shared_event {
+        return Err(Error::failed("the Vulkan device imports no Metal shared events"));
+    }
+    let vk_device = device.shared.device();
+    let mut type_info = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+    let mut import_info =
+        vk::ImportMetalSharedEventInfoEXT::default().mtl_shared_event(handle as vk::MTLSharedEvent_id);
+    let info = vk::SemaphoreCreateInfo::default().push_next(&mut type_info).push_next(&mut import_info);
+    // SAFETY: `handle` is the host's live `MTLSharedEvent` (the caller's
+    // contract), and the device has `VK_EXT_metal_objects` and timelines.
+    unsafe { vk_device.create_semaphore(&info, None) }
+        .map_err(|e| Error::failed(format!("Failed to import the host's Metal shared event: {e}")))
 }
 
 /// The host's D3D12 fence whose NT handle is `handle`, imported into a new
@@ -212,6 +240,10 @@ pub struct VulkanRing {
     /// fence producer.
     #[cfg(windows)]
     shared_fence: Option<std::os::windows::io::OwnedHandle>,
+    /// The `MTLSharedEvent` backing `timeline`, owned by `timeline` for a
+    /// Metal shared event producer.
+    #[cfg(target_os = "macos")]
+    shared_metal_event: u64,
 }
 
 impl VulkanRing {
@@ -249,6 +281,32 @@ impl VulkanRing {
                         .map_err(|e| Error::failed(format!("Failed to share the timeline as a D3D12 fence: {e}")))?;
                     // The export makes an NT handle, which is the target's.
                     self.shared_fence = Some(OwnedHandle::from_raw_handle(handle as RawHandle));
+                }
+                #[cfg(target_os = "macos")]
+                SyncKind::MetalSharedEvent => {
+                    let loader = self
+                        .device
+                        .shared
+                        .metal_objects()
+                        .ok_or_else(|| Error::unsupported("the Vulkan device exports no Metal shared events"))?;
+                    let mut export_create = vk::ExportMetalObjectCreateInfoEXT::default()
+                        .export_object_type(vk::ExportMetalObjectTypeFlagsEXT::METAL_SHARED_EVENT);
+                    let mut type_info = vk::SemaphoreTypeCreateInfo::default()
+                        .semaphore_type(vk::SemaphoreType::TIMELINE)
+                        .initial_value(0);
+                    let info =
+                        vk::SemaphoreCreateInfo::default().push_next(&mut type_info).push_next(&mut export_create);
+                    self.timeline = vk_device
+                        .create_semaphore(&info, None)
+                        .map_err(|e| Error::failed(format!("Failed to create a Metal-shareable timeline: {e}")))?;
+                    let mut event_info = vk::ExportMetalSharedEventInfoEXT::default().semaphore(self.timeline);
+                    let mut export_info = vk::ExportMetalObjectsInfoEXT::default().push_next(&mut event_info);
+                    (loader.fp().export_metal_objects_ext)(vk_device.handle(), &raw mut export_info);
+                    let handle = event_info.mtl_shared_event as usize as u64;
+                    if handle == 0 {
+                        return Err(Error::failed("Failed to export a Metal shared event from the timeline"));
+                    }
+                    self.shared_metal_event = handle;
                 }
                 SyncKind::VulkanTimelineSemaphore => {
                     let mut type_info = vk::SemaphoreTypeCreateInfo::default()
@@ -389,6 +447,8 @@ impl RingBackend for VulkanRing {
             export_semaphore: vk::Semaphore::null(),
             #[cfg(windows)]
             shared_fence: None,
+            #[cfg(target_os = "macos")]
+            shared_metal_event: 0,
         };
         ring.create_sync()?;
         Ok(ring)
@@ -475,6 +535,10 @@ impl RingBackend for VulkanRing {
             }
             #[cfg(windows)]
             SyncKind::D3d12Fence => Waiting::Fence(import_fence(&self.device, consumer.handle)?, consumer.value),
+            #[cfg(target_os = "macos")]
+            SyncKind::MetalSharedEvent => {
+                Waiting::MetalEvent(import_metal_shared_event(&self.device, consumer.handle)?, consumer.value)
+            }
             kind => return Err(Error::unsupported(format!("the Vulkan target waits for no {kind:?}"))),
         };
         Ok(Some(ConsumerWait { device: self.device.clone(), waiting }))
@@ -488,6 +552,8 @@ impl RingBackend for VulkanRing {
             Waiting::Imported(semaphore) => gpu.wait_before_using(texture, *semaphore, None, stages),
             #[cfg(windows)]
             Waiting::Fence(semaphore, value) => gpu.wait_before_using(texture, *semaphore, Some(*value), stages),
+            #[cfg(target_os = "macos")]
+            Waiting::MetalEvent(semaphore, value) => gpu.wait_before_using(texture, *semaphore, Some(*value), stages),
         }
     }
 
@@ -508,7 +574,7 @@ impl RingBackend for VulkanRing {
 
     fn signal_after_next_submit(&mut self, gpu: &mut VulkanGpu) {
         match self.producer {
-            SyncKind::VulkanTimelineSemaphore | SyncKind::D3d12Fence => {
+            SyncKind::VulkanTimelineSemaphore | SyncKind::D3d12Fence | SyncKind::MetalSharedEvent => {
                 self.timeline_value += 1;
                 gpu.signal_after_next_submit(self.timeline, Some(self.timeline_value));
             }
@@ -536,6 +602,15 @@ impl RingBackend for VulkanRing {
                 let handle = handle.as_raw_handle() as usize as u64;
                 (GpuSync { kind: SyncKind::D3d12Fence, handle, value: self.timeline_value }, None)
             }),
+            #[cfg(target_os = "macos")]
+            SyncKind::MetalSharedEvent => (self.shared_metal_event != 0).then_some((
+                GpuSync {
+                    kind: SyncKind::MetalSharedEvent,
+                    handle: self.shared_metal_event,
+                    value: self.timeline_value,
+                },
+                None,
+            )),
             _ => None,
         }
     }

@@ -25,7 +25,7 @@ doctest = false
 [features]
 default = ["metal", "vulkan", "d3d12", "gl"]
 webgpu = ["mln_runtime/webgpu"]
-metal = ["mln_runtime/metal"]
+metal = ["mln_runtime/metal", "dep:mln_mtl", "dep:objc2"]
 vulkan = ["mln_runtime/vulkan", "dep:mln_vulkan"]
 d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
 gl = ["mln_runtime/gl", "dep:mln_gl"]
@@ -55,8 +55,8 @@ thiserror.workspace = true
 # The CAMetalLayers of Metal layer targets, and the command buffers that
 # custom layers draw into.
 [target.'cfg(target_vendor = "apple")'.dependencies]
-mln_mtl.workspace = true
-objc2.workspace = true
+mln_mtl = { workspace = true, optional = true }
+objc2 = { workspace = true, optional = true }
 
 # The host's EGL, WGL and WebGL2 contexts, textures and surfaces.
 [target.'cfg(any(windows, all(unix, not(target_vendor = "apple")), target_family = "wasm"))'.dependencies]
@@ -70,7 +70,7 @@ wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = ["MessagePort", "WebGlTexture"] }
 
 # The host's Vulkan devices, images and surfaces.
-[target.'cfg(not(any(target_vendor = "apple", target_family = "wasm")))'.dependencies]
+[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
 mln_vulkan = { workspace = true, optional = true }
 
 # The host's D3D12 devices and textures, and the composition targets that

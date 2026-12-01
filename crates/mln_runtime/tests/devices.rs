@@ -120,7 +120,7 @@ fn a_device_names_its_gpu_by_index() {
 /// sync object of its own, of [`SyncingHost::KIND`], and takes the
 /// session's of the same kind.
 #[cfg(any(
-    all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
+    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
     all(feature = "d3d12", windows),
     all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
 ))]
@@ -149,7 +149,7 @@ trait SyncingHost {
 /// The caller holds `device` past the end, so that `host` destroys its
 /// objects before the device goes.
 #[cfg(any(
-    all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))),
+    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
     all(feature = "d3d12", windows),
     all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
 ))]
@@ -184,7 +184,10 @@ fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames<H: SyncingHost>(
     wait(session.detach());
 }
 
-#[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+#[cfg(all(
+    feature = "vulkan",
+    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+))]
 mod vulkan {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

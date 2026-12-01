@@ -20,8 +20,8 @@ doctest = false
 # Not API: hidden from the documentation.
 bench = []
 
-# The crate is empty on Apple platforms and in the browser build.
-[target.'cfg(not(any(target_vendor = "apple", target_family = "wasm")))'.dependencies]
+# The crate is empty on Apple platforms other than macOS and in the browser build.
+[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
 ash.workspace = true
 bytemuck.workspace = true
 gpu-allocator.workspace = true
@@ -36,12 +36,12 @@ parking_lot.workspace = true
 windows.workspace = true
 
 # Polls the host's sync files.
-[target.'cfg(all(unix, not(any(target_vendor = "apple", target_family = "wasm"))))'.dependencies]
+[target.'cfg(all(unix, not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))))'.dependencies]
 libc.workspace = true
 
 # The programs and the conformance cases that `VulkanGpu`'s tests run, and
 # the sets of defines they compile the programs with.
-[target.'cfg(not(any(target_vendor = "apple", target_family = "wasm")))'.dev-dependencies]
+[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dev-dependencies]
 mln_glsl = { workspace = true, features = ["variants"] }
 mln_builtins = { package = "mln-rs-builtins", path = "../mln_builtins", features = [
   "gpu-conformance",

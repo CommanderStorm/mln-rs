@@ -108,7 +108,7 @@ enum WindowSurface {
     #[cfg(target_env = "ohos")]
     Ohos(NonNull<c_void>),
     /// A `CAMetalLayer`, which the surface retains.
-    #[cfg(target_vendor = "apple")]
+    #[cfg(backend_metal)]
     MetalLayer(NonNull<c_void>),
 }
 
@@ -134,7 +134,7 @@ impl WindowSurface {
             // SAFETY: the caller's contract; the surface keeps its own
             // reference from here on.
             WindowSurface::Ohos(window) => unsafe { OhosWindow::reference(window) }.map(Surface::window),
-            #[cfg(target_vendor = "apple")]
+            #[cfg(backend_metal)]
             // SAFETY: as above.
             WindowSurface::MetalLayer(layer) => Ok(Surface::metal_layer(unsafe { mln_mtl::Layer::from_raw(layer) })),
         }
@@ -165,7 +165,7 @@ enum PendingRing {
     )]
     Ready(BorrowedRing),
     /// Metal textures, which the ring retains.
-    #[cfg(target_vendor = "apple")]
+    #[cfg(backend_metal)]
     Metal { textures: Vec<NonNull<c_void>>, depth: Vec<NonNull<c_void>>, physical: mln_gfx::Size },
     /// D3D12 resources, which the ring references, and their states.
     #[cfg(backend_d3d12)]
@@ -188,7 +188,7 @@ impl PendingRing {
     unsafe fn into_ring(self) -> BorrowedRing {
         match self {
             PendingRing::Ready(ring) => ring,
-            #[cfg(target_vendor = "apple")]
+            #[cfg(backend_metal)]
             // SAFETY: the caller's contract; the ring keeps its own
             // references from here on.
             PendingRing::Metal { textures, depth, physical } => {
@@ -749,7 +749,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                 if textures.iter().chain(depth).any(|texture| texture.texture.is_null()) {
                     return Err(Error::invalid_argument(format!("{name} textures must not be null")));
                 }
-                #[cfg(target_vendor = "apple")]
+                #[cfg(backend_metal)]
                 {
                     // The loop above turned down null textures.
                     let pointers = |textures: &[crate::generated::types::mln_metal_borrowed_texture]| {
@@ -762,7 +762,7 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
                     };
                     Target::Borrowed { size, ring }
                 }
-                #[cfg(not(target_vendor = "apple"))]
+                #[cfg(not(backend_metal))]
                 Target::Unsupported("Metal textures are not supported by this build")
             }
             MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES => {
@@ -1022,14 +1022,14 @@ unsafe fn exported_ring(
 
 /// A `CAMetalLayer`'s target, on the platforms that have one.
 fn metal_layer(size: Size, layer: NonNull<c_void>) -> Target {
-    #[cfg(target_vendor = "apple")]
+    #[cfg(backend_metal)]
     {
         Target::Surface { size, kind: SurfaceType::MetalLayer, surface: WindowSurface::MetalLayer(layer) }
     }
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(not(backend_metal))]
     {
         let _ = (size, layer);
-        Target::Unsupported("this platform has no Metal layers")
+        Target::Unsupported("this build has no Metal layers")
     }
 }
 
@@ -1324,9 +1324,9 @@ mod tests {
             let data = mln_render_target_data { metal_layer: mln_metal_layer_target { logical_size, layer } };
             target(MLN_RENDER_TARGET_KIND_METAL_LAYER, data)
         };
-        #[cfg(target_vendor = "apple")]
+        #[cfg(backend_metal)]
         assert!(matches!(read(&metal(fake), None), Ok(Target::Surface { kind: SurfaceType::MetalLayer, .. })));
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(not(backend_metal))]
         assert!(matches!(read(&metal(fake), None), Ok(Target::Unsupported(_))));
         assert_eq!(read(&metal(core::ptr::null_mut()), None).err(), Some(MLN_STATUS_INVALID_ARGUMENT));
 
@@ -1343,9 +1343,9 @@ mod tests {
         };
         let data = mln_render_target_data { metal_borrowed_textures: ring };
         let ring = target(MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES, data);
-        #[cfg(target_vendor = "apple")]
+        #[cfg(backend_metal)]
         assert!(matches!(read(&ring, None), Ok(Target::Borrowed { .. })));
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(not(backend_metal))]
         assert!(matches!(read(&ring, None), Ok(Target::Unsupported(_))));
 
         // OpenHarmony takes only its own windows: see the OpenHarmony test.

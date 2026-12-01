@@ -42,7 +42,7 @@ static DEVICES: HandleTable<Device> = HandleTable::new(HandleKind::GpuDevice);
 /// The backends that this build draws with on this platform, each with its
 /// `mln_render_backend` and its flag.
 pub(crate) const BACKENDS: &[(BackendType, mln_render_backend, mln_render_backend_flags)] = &[
-    #[cfg(target_vendor = "apple")]
+    #[cfg(backend_metal)]
     (BackendType::Metal, types::MLN_RENDER_BACKEND_METAL, types::MLN_RENDER_BACKEND_FLAG_METAL),
     #[cfg(backend_vulkan)]
     (BackendType::Vulkan, MLN_RENDER_BACKEND_VULKAN, types::MLN_RENDER_BACKEND_FLAG_VULKAN),
@@ -415,7 +415,7 @@ fn capabilities(device: &Device) -> mln_gpu_device_capabilities {
         let (producer, consumer) = mln_d3d12::BorrowedTextures::sync_kinds();
         sync = producer.union(consumer);
     }
-    #[cfg(target_vendor = "apple")]
+    #[cfg(backend_metal)]
     if let Device::Metal(metal) = device {
         target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES;
         let (producer, consumer) = mln_mtl::BorrowedTextures::sync_kinds(metal);
@@ -626,14 +626,14 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_metal(
         }
         // SAFETY: the caller's contract.
         let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
-        #[cfg(target_vendor = "apple")]
+        #[cfg(backend_metal)]
         {
             // SAFETY: the host's device and queue, which the device retains.
             let device = unsafe { mln_mtl::Device::from_raw(descriptor.device, descriptor.command_queue) }?;
             *out_device = DEVICES.insert(Device::Metal(device).into())?;
             Ok(())
         }
-        #[cfg(not(target_vendor = "apple"))]
+        #[cfg(not(backend_metal))]
         {
             let _ = out_device;
             Err(Error::new(ErrorKind::Unsupported, "Metal devices are not supported by this build"))
@@ -956,6 +956,6 @@ mod tests {
         let mask = supported_backend_mask();
         assert_eq!(mask.count_ones() as usize, BACKENDS.len());
         let metal = types::MLN_RENDER_BACKEND_FLAG_METAL;
-        assert_eq!(mask & metal != 0, cfg!(target_vendor = "apple"));
+        assert_eq!(mask & metal != 0, cfg!(backend_metal));
     }
 }

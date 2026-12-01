@@ -15,13 +15,13 @@ name = "mln_glsl"
 # The doc comments have no examples to run.
 doctest = false
 
-# The crate is empty on Apple platforms and in the browser build.
-[target.'cfg(not(any(target_vendor = "apple", target_family = "wasm")))'.dependencies]
+# The crate is empty on Apple platforms other than macOS and in the browser build.
+[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dependencies]
 mln_gfx = { workspace = true, features = ["glsl"] }
 naga.workspace = true
 
 # The programs, which the tests compile.
-[target.'cfg(not(any(target_vendor = "apple", target_family = "wasm")))'.dev-dependencies]
+[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dev-dependencies]
 mln_builtins = { package = "mln-rs-builtins", path = "../mln_builtins", features = [
   "gpu-conformance",
 ] }

@@ -89,6 +89,15 @@
   },
   {
     "job": "backend",
+    "variant": "macos-vulkan",
+    "unit": "macos",
+    "os": "macos",
+    "runner": "blacksmith-6vcpu-macos-26",
+    "backend": "vulkan",
+    "coverage": "true"
+  },
+  {
+    "job": "backend",
     "variant": "windows-webgpu",
     "unit": "windows-x64",
     "os": "windows",

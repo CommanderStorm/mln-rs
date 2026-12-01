@@ -1,4 +1,3 @@
-#![cfg(not(any(target_vendor = "apple", target_family = "wasm")))]
 #![expect(unsafe_code, reason = "creating the headless surface through ash is the FFI here")]
 
 // The window target (`SurfaceTarget`) without a window: on a surface of
@@ -79,7 +78,7 @@ fn unavailable() -> Option<String> {
     // SAFETY: the Vulkan library's initializers have no preconditions, and
     // the query is a plain one of the loader.
     let extensions = unsafe {
-        let entry = match ash::Entry::load() {
+        let entry = match crate::device::load_entry() {
             Ok(entry) => entry,
             Err(e) => return Some(format!("no Vulkan library: {e}")),
         };

@@ -39,17 +39,65 @@ const SURFACE_EXTENSIONS: &[&CStr] = &[
     ash::khr::xcb_surface::NAME,
     ash::khr::win32_surface::NAME,
     ash::khr::android_surface::NAME,
+    ash::ext::metal_surface::NAME,
     OHOS_SURFACE,
     ash::ext::headless_surface::NAME,
 ];
 
+#[cfg(target_os = "macos")]
+fn macos_loader_candidates() -> Vec<std::ffi::OsString> {
+    let mut candidates: Vec<std::ffi::OsString> = vec!["libvulkan.1.dylib".into(), "libvulkan.dylib".into()];
+    if let Some(sdk) = std::env::var_os("VULKAN_SDK") {
+        candidates.push(std::path::PathBuf::from(sdk).join("lib/libvulkan.1.dylib").into_os_string());
+    }
+    candidates.push("/opt/homebrew/lib/libvulkan.1.dylib".into());
+    candidates.push("/usr/local/lib/libvulkan.1.dylib".into());
+    candidates
+}
+
+#[cfg(target_os = "macos")]
+fn macos_moltenvk_candidates() -> Vec<std::ffi::OsString> {
+    let mut candidates: Vec<std::ffi::OsString> = vec!["libMoltenVK.dylib".into()];
+    if let Some(sdk) = std::env::var_os("VULKAN_SDK") {
+        candidates.push(std::path::PathBuf::from(sdk).join("lib/libMoltenVK.dylib").into_os_string());
+    }
+    candidates.push("/opt/homebrew/lib/libMoltenVK.dylib".into());
+    candidates.push("/usr/local/lib/libMoltenVK.dylib".into());
+    candidates
+}
+
+#[cfg(target_os = "macos")]
+fn load_first(candidates: &[std::ffi::OsString]) -> Result<ash::Entry, Error> {
+    let mut last_error = None;
+    for path in candidates {
+        // SAFETY: the Vulkan library's initializers have no preconditions.
+        match unsafe { ash::Entry::load_from(path) } {
+            Ok(entry) => return Ok(entry),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    let detail = last_error.map_or_else(|| "library not found".to_owned(), |error| error.to_string());
+    Err(Error::unsupported(format!("No Vulkan library: {detail}")))
+}
+
 /// The system's Vulkan library. `OpenHarmony` names its loader `libvulkan.so`,
-/// which ash looks for only on Android.
-fn load_entry() -> Result<ash::Entry, Error> {
-    // SAFETY: the Vulkan library's initializers have no preconditions.
-    let entry =
-        unsafe { if cfg!(target_env = "ohos") { ash::Entry::load_from("libvulkan.so") } else { ash::Entry::load() } };
-    entry.map_err(|e| Error::unsupported(format!("No Vulkan library: {e}")))
+/// which ash looks for only on Android. On macOS, hosts may provide the loader
+/// as `libvulkan.1.dylib` or `libvulkan.dylib`, or `MoltenVK` directly as
+/// `libMoltenVK.dylib`, and developer setups may install it in `VULKAN_SDK` or
+/// Homebrew where SIP strips `DYLD_*` across shells.
+pub(crate) fn load_entry() -> Result<ash::Entry, Error> {
+    #[cfg(target_os = "macos")]
+    {
+        load_first(&macos_loader_candidates()).or_else(|_| load_first(&macos_moltenvk_candidates()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // SAFETY: the Vulkan library's initializers have no preconditions.
+        let entry = unsafe {
+            if cfg!(target_env = "ohos") { ash::Entry::load_from("libvulkan.so") } else { ash::Entry::load() }
+        };
+        entry.map_err(|e| Error::unsupported(format!("No Vulkan library: {e}")))
+    }
 }
 
 /// Maps a Vulkan loader or enumeration failure to an [`Error`].
@@ -258,8 +306,41 @@ impl LibraryInstance {
     /// has, and the validation layer and its messenger as
     /// `MLN_VULKAN_VALIDATION` asks.
     fn create() -> Result<LibraryInstance, Error> {
-        let entry = load_entry()?;
+        #[cfg(target_os = "macos")]
+        {
+            match load_first(&macos_loader_candidates()) {
+                Ok(entry) => match Self::create_with_entry(entry) {
+                    Ok(instance) => Ok(instance),
+                    // Homebrew installs the loader and MoltenVK without
+                    // symlinking MoltenVK's ICD manifest into the loader's
+                    // search path. When the caller didn't configure loader
+                    // driver overrides or filters, fall back to loading
+                    // MoltenVK directly.
+                    Err(error)
+                        if error.kind == mln_gfx::ErrorKind::Unsupported
+                            && [
+                                "VK_DRIVER_FILES",
+                                "VK_ICD_FILENAMES",
+                                "VK_LOADER_DRIVERS_DISABLE",
+                                "VK_LOADER_DRIVERS_SELECT",
+                            ]
+                            .into_iter()
+                            .all(|var| std::env::var_os(var).is_none()) =>
+                    {
+                        load_first(&macos_moltenvk_candidates()).and_then(Self::create_with_entry).map_err(|_| error)
+                    }
+                    Err(error) => Err(error),
+                },
+                Err(_) => load_first(&macos_moltenvk_candidates()).and_then(Self::create_with_entry),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::create_with_entry(load_entry()?)
+        }
+    }
 
+    fn create_with_entry(entry: ash::Entry) -> Result<LibraryInstance, Error> {
         // SAFETY: plain queries of the loader.
         let (available_layers, available_extensions, loader_version) = unsafe {
             (
@@ -290,9 +371,13 @@ impl LibraryInstance {
                 validation = Validation::Off;
             }
         }
-        let layers: Vec<&CStr> = if validation == Validation::Off { Vec::new() } else { vec![VALIDATION_LAYER] };
+        let mut layers: Vec<&CStr> = if validation == Validation::Off { Vec::new() } else { vec![VALIDATION_LAYER] };
 
         let mut extensions: Vec<&'static CStr> = Vec::new();
+        let portability = available_extensions.contains(&ash::khr::portability_enumeration::NAME);
+        if portability {
+            extensions.push(ash::khr::portability_enumeration::NAME);
+        }
         if available_extensions.contains(&ash::khr::surface::NAME) {
             extensions.push(ash::khr::surface::NAME);
             extensions.extend(SURFACE_EXTENSIONS.iter().filter(|name| available_extensions.contains(name)));
@@ -310,16 +395,40 @@ impl LibraryInstance {
             .engine_name(c"mln-rs")
             .engine_version(1)
             .api_version(api_version);
-        let layer_pointers = pointers(&layers);
-        let extension_pointers = pointers(&extensions);
-        let create_info = vk::InstanceCreateInfo::default()
-            .application_info(&app_info)
-            .enabled_layer_names(&layer_pointers)
-            .enabled_extension_names(&extension_pointers);
-        // SAFETY: the create info points at live names, and the layers and
-        // extensions are available.
-        let instance = unsafe { entry.create_instance(&create_info, None) }
-            .map_err(|e| loader_error("Failed to create a Vulkan instance", e))?;
+        let flags = if portability {
+            vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR
+        } else {
+            vk::InstanceCreateFlags::empty()
+        };
+        let create = |layers: &[&CStr], extensions: &[&'static CStr]| {
+            let layer_pointers = pointers(layers);
+            let extension_pointers = pointers(extensions);
+            let create_info = vk::InstanceCreateInfo::default()
+                .flags(flags)
+                .application_info(&app_info)
+                .enabled_layer_names(&layer_pointers)
+                .enabled_extension_names(&extension_pointers);
+            // SAFETY: the create info points at live names, and the layers and
+            // extensions are available.
+            unsafe { entry.create_instance(&create_info, None) }
+        };
+        let instance = match create(&layers, &extensions) {
+            Ok(instance) => instance,
+            // A layer manifest can advertise the validation layer while its
+            // shared library is unreachable; fall back when validation was only
+            // enabled by default.
+            Err(vk::Result::ERROR_LAYER_NOT_PRESENT) if validation != Validation::Off && !validation_required => {
+                tracing::warn!(
+                    target: log_target::RENDER,
+                    "Vulkan validation layer could not be loaded; continuing without validation"
+                );
+                validation = Validation::Off;
+                layers.clear();
+                extensions.retain(|name| *name != ash::ext::debug_utils::NAME);
+                create(&layers, &extensions).map_err(|e| loader_error("Failed to create a Vulkan instance", e))?
+            }
+            Err(e) => return Err(loader_error("Failed to create a Vulkan instance", e)),
+        };
 
         let mut messenger = None;
         if validation != Validation::Off {
@@ -410,6 +519,8 @@ pub(crate) struct Features {
     pub(crate) export_d3d12_fence: bool,
     /// Importing a D3D12 fence's NT handle into a timeline semaphore.
     pub(crate) import_d3d12_fence: bool,
+    /// Exporting and importing `MTLSharedEvent`s through `VK_EXT_metal_objects`.
+    pub(crate) metal_shared_event: bool,
 }
 
 pub(crate) struct Shared {
@@ -431,6 +542,8 @@ pub(crate) struct Shared {
     memory_win32: Option<ash::khr::external_memory_win32::Device>,
     #[cfg_attr(not(windows), expect(dead_code, reason = "Win32 handles are Windows'"))]
     semaphore_win32: Option<ash::khr::external_semaphore_win32::Device>,
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "Metal objects are macOS's"))]
+    metal_objects: Option<ash::ext::metal_objects::Device>,
     /// The D3D11 device on the GPU's adapter that makes the textures of
     /// exported rings, made once, when first asked.
     #[cfg(windows)]
@@ -602,6 +715,8 @@ impl Device {
             features.external_memory_win32.then(|| ash::khr::external_memory_win32::Device::new(&instance, &device));
         let semaphore_win32 = (features.export_d3d12_fence || features.import_d3d12_fence)
             .then(|| ash::khr::external_semaphore_win32::Device::new(&instance, &device));
+        let metal_objects =
+            features.metal_shared_event.then(|| ash::ext::metal_objects::Device::new(&instance, &device));
         // SAFETY: the device was made with a queue of the family; plain
         // queries of the physical device.
         let (queue, properties) = unsafe {
@@ -624,6 +739,7 @@ impl Device {
                 android_hardware_buffer,
                 memory_win32,
                 semaphore_win32,
+                metal_objects,
                 #[cfg(windows)]
                 dxgi: OnceLock::new(),
                 export_kinds: OnceLock::new(),
@@ -712,13 +828,16 @@ impl Device {
         };
         let available = extension_names(&available);
         // Windows' drivers have the win32 extensions: D3D11 textures for
-        // exported rings, and D3D12 fences.
+        // exported rings, and D3D12 fences. MoltenVK advertises portability
+        // subset (required when present) and Metal objects for shared events.
         let optional: &[&'static CStr] = &[
             ash::khr::swapchain::NAME,
             ash::khr::external_semaphore_fd::NAME,
             ash::ext::queue_family_foreign::NAME,
             ash::khr::external_memory_win32::NAME,
             ash::khr::external_semaphore_win32::NAME,
+            ash::khr::portability_subset::NAME,
+            ash::ext::metal_objects::NAME,
         ];
         let mut extensions: Vec<&'static CStr> = vec![STORAGE_BUFFER_STORAGE_CLASS];
         extensions.extend(optional.iter().filter(|name| available.contains(name)));
@@ -759,13 +878,23 @@ impl Device {
         }
         let timeline = timeline_supported.timeline_semaphore == vk::TRUE;
 
+        let portability_subset = extensions.contains(&ash::khr::portability_subset::NAME);
+        let mut portability_features = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default();
+        if portability_subset && api_version >= vk::API_VERSION_1_1 && gpu_version >= vk::API_VERSION_1_1 {
+            let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut portability_features);
+            // SAFETY: a plain query of the GPU, of Vulkan 1.1.
+            unsafe { instance.get_physical_device_features2(physical_device, &mut features) };
+            portability_features.p_next = std::ptr::null_mut();
+        }
+
         let mut enabled = vk::PhysicalDeviceFeatures::default();
         // TODO
         // - WideLines disabled on Android (20.77% device coverage
-        //   https://vulkan.gpuinfo.org/listfeaturescore10.php)
+        //   https://vulkan.gpuinfo.org/listfeaturescore10.php) and macOS
+        //   (Metal has no wide lines)
         // - Rework this to a dynamic toggle based on
         //   MLN_TRIANGULATE_FILL_OUTLINES/MLN_ENABLE_POLYLINE_DRAWABLES
-        if !cfg!(target_os = "android") {
+        if !cfg!(any(target_os = "android", target_os = "macos")) {
             if supported.wide_lines == vk::TRUE {
                 enabled.wide_lines = vk::TRUE;
             } else {
@@ -791,6 +920,9 @@ impl Device {
         if timeline {
             create_info = create_info.push_next(&mut timeline_enabled);
         }
+        if portability_subset {
+            create_info = create_info.push_next(&mut portability_features);
+        }
         // SAFETY: the create info points at live data, the queue family is
         // the GPU's, and the extensions and features are supported.
         let device = unsafe { instance.create_device(physical_device, &create_info, None) }
@@ -806,6 +938,7 @@ impl Device {
             } else {
                 (false, false)
             };
+        let metal_shared_event = timeline && extensions.contains(&ash::ext::metal_objects::NAME);
         let features = Features {
             timeline_semaphores: timeline,
             export_sync_fd,
@@ -817,6 +950,7 @@ impl Device {
             external_memory_win32: extensions.contains(&ash::khr::external_memory_win32::NAME),
             export_d3d12_fence,
             import_d3d12_fence,
+            metal_shared_event,
         };
         Ok((physical_device, queue_family_index, device, enabled, features, extensions))
     }
@@ -980,6 +1114,8 @@ impl Device {
         } else {
             (false, false)
         };
+        let metal_shared_event =
+            timeline_semaphores && enabled(ash::ext::metal_objects::NAME) && device_lookup(c"vkExportMetalObjectsEXT");
         let features = Features {
             timeline_semaphores,
             export_sync_fd: export_sync_fd && device_lookup(c"vkGetSemaphoreFdKHR"),
@@ -993,15 +1129,21 @@ impl Device {
             external_memory_win32,
             export_d3d12_fence,
             import_d3d12_fence,
+            metal_shared_event,
         };
         let memory_win32 =
             external_memory_win32.then(|| ash::khr::external_memory_win32::Device::new(&instance, &ash_device));
         let semaphore_win32 = (export_d3d12_fence || import_d3d12_fence)
             .then(|| ash::khr::external_semaphore_win32::Device::new(&instance, &ash_device));
+        let metal_objects = metal_shared_event.then(|| ash::ext::metal_objects::Device::new(&instance, &ash_device));
         // The features the library would enable, where the GPU has them. A
         // host that didn't enable one gets the validation layer's warning.
         let enabled_features = vk::PhysicalDeviceFeatures {
-            wide_lines: if cfg!(target_os = "android") { vk::FALSE } else { supported.wide_lines },
+            wide_lines: if cfg!(any(target_os = "android", target_os = "macos")) {
+                vk::FALSE
+            } else {
+                supported.wide_lines
+            },
             sampler_anisotropy: supported.sampler_anisotropy,
             ..Default::default()
         };
@@ -1018,6 +1160,7 @@ impl Device {
                 android_hardware_buffer: hardware_buffers,
                 memory_win32,
                 semaphore_win32,
+                metal_objects,
                 #[cfg(windows)]
                 dxgi: OnceLock::new(),
                 export_kinds: OnceLock::new(),
@@ -1223,6 +1366,10 @@ impl Device {
         if features.import_d3d12_fence && cfg!(windows) {
             consumer = consumer.with(SyncKind::D3d12Fence);
         }
+        if features.metal_shared_event && cfg!(target_os = "macos") {
+            producer = producer.with(SyncKind::MetalSharedEvent);
+            consumer = consumer.with(SyncKind::MetalSharedEvent);
+        }
         (producer, consumer)
     }
 
@@ -1335,6 +1482,11 @@ impl Shared {
         self.semaphore_win32.as_ref()
     }
 
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "Metal objects are macOS's"))]
+    pub(crate) fn metal_objects(&self) -> Option<&ash::ext::metal_objects::Device> {
+        self.metal_objects.as_ref()
+    }
+
     /// The D3D11 device on the DXGI adapter of the GPU, made when first
     /// asked.
     ///
@@ -1371,6 +1523,7 @@ impl Shared {
             (ash::khr::xcb_surface::NAME, c"vkCreateXcbSurfaceKHR"),
             (ash::khr::win32_surface::NAME, c"vkCreateWin32SurfaceKHR"),
             (ash::khr::android_surface::NAME, c"vkCreateAndroidSurfaceKHR"),
+            (ash::ext::metal_surface::NAME, c"vkCreateMetalSurfaceEXT"),
             (OHOS_SURFACE, c"vkCreateSurfaceOHOS"),
             (ash::ext::headless_surface::NAME, c"vkCreateHeadlessSurfaceEXT"),
         ]

@@ -199,7 +199,10 @@ fn check_frame_depth(
     wait(session.detach());
 }
 
-#[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
+#[cfg(all(
+    feature = "vulkan",
+    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+))]
 #[expect(unsafe_code, reason = "the tests make the host's images and read back their depth through ash")]
 mod vulkan {
     use mln_runtime::{BackendType, BorrowedRing, ExportKind, ExportKinds, ExportedImage, ExportedRing, NativeTexture};

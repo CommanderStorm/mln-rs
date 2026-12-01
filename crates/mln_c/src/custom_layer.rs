@@ -242,14 +242,14 @@ mod native {
         not(any(
             backend_vulkan,
             backend_d3d12,
-            target_vendor = "apple",
+            backend_metal,
             backend_gl,
             all(target_family = "wasm", feature = "gl")
         )),
         expect(unused_variables, reason = "the build has no backend with commands for the host")
     )]
     #[cfg_attr(
-        not(any(backend_vulkan, backend_d3d12, target_vendor = "apple")),
+        not(any(backend_vulkan, backend_d3d12, backend_metal)),
         expect(unused_mut, reason = "only Vulkan, D3D12 and Metal fill in the data")
     )]
     pub(super) fn encoder(encoder: &mut dyn Any) -> Option<(mln_render_backend, mln_custom_layer_encoder_data)> {
@@ -273,7 +273,7 @@ mod native {
             };
             return Some((crate::generated::types::MLN_RENDER_BACKEND_D3D12, data));
         }
-        #[cfg(target_vendor = "apple")]
+        #[cfg(backend_metal)]
         if let Some(encoder) = encoder.downcast_ref::<mln_mtl::CustomLayerEncoder>() {
             data.metal = crate::generated::types::mln_metal_custom_layer_encoder {
                 command_buffer: objc2::rc::Retained::as_ptr(&encoder.command_buffer).cast_mut().cast(),
@@ -291,7 +291,7 @@ mod native {
         not(any(
             backend_vulkan,
             backend_d3d12,
-            target_vendor = "apple",
+            backend_metal,
             backend_gl,
             all(target_family = "wasm", feature = "gl")
         )),
@@ -327,7 +327,7 @@ mod native {
             };
             return Some((crate::generated::types::MLN_RENDER_BACKEND_D3D12, data));
         }
-        #[cfg(target_vendor = "apple")]
+        #[cfg(backend_metal)]
         if let Some(pass) = pass.downcast_ref::<mln_mtl::CustomLayerPass>() {
             use mln_mtl::objc2::rc::Retained;
             let format =

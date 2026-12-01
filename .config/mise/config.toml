@@ -59,6 +59,15 @@ all_compile = false
 "aqua:jdx/jactionlint" = "2.6.0"
 "aqua:koalaman/shellcheck" = "0.11.0"
 
+[bootstrap.packages]
+# macOS's Vulkan loader, MoltenVK ICD, validation layer and headers, for the
+# Vulkan backend and the C ABI suite (`mise bootstrap packages apply`).
+# libmaplibre_native_c loads Vulkan at run time and ships none of them.
+"brew:molten-vk" = { version = "latest", os = "macos" }
+"brew:vulkan-loader" = { version = "latest", os = "macos" }
+"brew:vulkan-validationlayers" = { version = "latest", os = "macos" }
+"brew:vulkan-headers" = { version = "latest", os = "macos" }
+
 [deps.pnpm]
 auto = true
 dir = "examples/web"

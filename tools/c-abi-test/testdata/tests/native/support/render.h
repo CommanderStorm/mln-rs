@@ -44,6 +44,11 @@ bool mln_test_render_fixture_create_offscreen(
   mln_map map, mln_test_render_fixture* fixture
 );
 
+// Attaches a 64x64 offscreen session on `device`, on the core worker.
+bool mln_test_render_fixture_create_offscreen_on(
+  mln_map map, mln_test_render_fixture* fixture, mln_gpu_device device
+);
+
 // Attaches a session on the preset's driver to a borrowed ring of two 64x64
 // RGBA8 textures that the fixture creates and owns. The case acquires its
 // frames, and cannot read them back through the session.

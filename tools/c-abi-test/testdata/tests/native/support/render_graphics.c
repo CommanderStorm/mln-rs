@@ -432,6 +432,14 @@ static bool describe_surface(
     report("the render fixture could not describe a surface");
     return false;
   }
+#if defined(MLN_FFI_TEST_BACKEND_VULKAN) && defined(__APPLE__)
+  if (info.vulkan_surface != MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL) {
+    out->kind = MLN_RENDER_TARGET_KIND_VULKAN_SURFACE;
+    out->data.vulkan_surface = (mln_vulkan_surface_target){
+      .logical_size = logical_size, .surface = info.vulkan_surface
+    };
+  } else
+#endif
   if (info.metal_layer != NULL) {
     out->kind = MLN_RENDER_TARGET_KIND_METAL_LAYER;
     out->data.metal_layer = (mln_metal_layer_target){
@@ -618,7 +626,16 @@ static bool attach_surface(
     return false;
   }
   *out_state = state;
+#if defined(MLN_FFI_TEST_BACKEND_VULKAN) && defined(__APPLE__)
+  const mln_gpu_device device = host_device(&state->context, state);
+  if (device == MLN_HANDLE_NULL) {
+    mln_test_backend_destroy(state);
+    *out_state = NULL;
+    return false;
+  }
+#else
   const mln_gpu_device device = mln_test_create_presenting_device();
+#endif
   *out_status = mln_map_attach(
     map, &target, device, options, out_session, completion, MLN_TEST_DIAGNOSTIC
   );

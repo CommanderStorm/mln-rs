@@ -6,7 +6,9 @@
 //! Also sets the cfgs of the native backends that the build draws with: a
 //! backend's feature, on a platform that has the backend.
 //!
-//! - `backend_vulkan`: Vulkan, everywhere but Apple platforms and the browser.
+//! - `backend_metal`: Metal, on Apple platforms.
+//! - `backend_vulkan`: Vulkan, everywhere but Apple platforms other than macOS
+//!   and the browser.
 //! - `backend_d3d12`: D3D12, on Windows.
 //! - `backend_gl`: OpenGL through EGL on Linux, FreeBSD, Android and
 //!   `OpenHarmony`, and through WGL on Windows.
@@ -17,11 +19,15 @@ fn main() {
     let family = cfg("target_family");
     let families: Vec<&str> = family.split(',').collect();
     let apple = cfg("target_vendor") == "apple";
+    let macos = cfg("target_os") == "macos";
     let wasm = families.contains(&"wasm");
     let windows = families.contains(&"windows");
     let unix = families.contains(&"unix");
-    println!("cargo::rustc-check-cfg=cfg(backend_vulkan, backend_d3d12, backend_gl)");
-    if feature("vulkan") && !apple && !wasm {
+    println!("cargo::rustc-check-cfg=cfg(backend_metal, backend_vulkan, backend_d3d12, backend_gl)");
+    if feature("metal") && apple {
+        println!("cargo::rustc-cfg=backend_metal");
+    }
+    if feature("vulkan") && (!apple || macos) && !wasm {
         println!("cargo::rustc-cfg=backend_vulkan");
     }
     if feature("d3d12") && windows {

@@ -386,8 +386,11 @@ class PlanCommandTest(unittest.TestCase):
             ["macos"],
         )
         self.assertEqual(
-            [entry["os"] for entry in json.loads(parsed["backend"])["include"]],
-            ["macos"],
+            [
+                (entry["os"], entry["backend"])
+                for entry in json.loads(parsed["backend"])["include"]
+            ],
+            [("macos", "webgpu"), ("macos", "vulkan")],
         )
         self.assertIn('Manual dispatch units: `["macos"]`', summary)
 

@@ -20,6 +20,50 @@ if [[ -e /etc/NIXOS ]]; then
         nix develop "$dev_shell_flake" --command "$@"
     }
 else
+    if [[ "$(uname -s)" == Darwin ]]; then
+        # Point the Vulkan loader at MoltenVK and its validation layer when
+        # installed via the Vulkan SDK or Homebrew (`mise bootstrap packages
+        # apply`), unless the caller already configured them.
+        if [[ -z "${VK_DRIVER_FILES:-}" ]]; then
+            for candidate in \
+                "${VULKAN_SDK:-}/share/vulkan/icd.d/MoltenVK_icd.json" \
+                /opt/homebrew/opt/molten-vk/etc/vulkan/icd.d/MoltenVK_icd.json \
+                /usr/local/opt/molten-vk/etc/vulkan/icd.d/MoltenVK_icd.json; do
+                if [[ -f "$candidate" ]]; then
+                    export VK_DRIVER_FILES="$candidate"
+                    break
+                fi
+            done
+        fi
+        if [[ -z "${VK_LAYER_PATH:-}" ]]; then
+            if [[ -n "${VULKAN_SDK:-}" && -d "$VULKAN_SDK/share/vulkan/explicit_layer.d" ]]; then
+                export VK_LAYER_PATH="$VULKAN_SDK/share/vulkan/explicit_layer.d"
+            else
+                # Homebrew's validation layer manifest names a bare dylib
+                # filename, which dyld cannot find without DYLD_LIBRARY_PATH
+                # (stripped across /bin/bash by SIP). Write a copy with the
+                # absolute dylib path in the user cache.
+                for prefix in /opt/homebrew /usr/local; do
+                    manifest="$prefix/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json"
+                    dylib="$prefix/lib/libVkLayer_khronos_validation.dylib"
+                    if [[ -f "$manifest" && -f "$dylib" ]]; then
+                        layer_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mln-rs/vulkan-layers"
+                        mkdir -p "$layer_dir"
+                        patched="$layer_dir/VkLayer_khronos_validation.json"
+                        tmp_manifest="$(mktemp "$layer_dir/VkLayer_khronos_validation.json.XXXXXX")"
+                        sed "s|\"libVkLayer_khronos_validation.dylib\"|\"$dylib\"|" "$manifest" > "$tmp_manifest"
+                        if ! cmp -s "$tmp_manifest" "$patched" 2>/dev/null; then
+                            mv -f "$tmp_manifest" "$patched"
+                        else
+                            rm -f "$tmp_manifest"
+                        fi
+                        export VK_LAYER_PATH="$layer_dir"
+                        break
+                    fi
+                done
+            fi
+        fi
+    fi
     dev_shell() {
         "$@"
     }
