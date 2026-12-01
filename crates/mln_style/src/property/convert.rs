@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::conversion::{Converter, Convertible, Error, convert};
-use crate::expression::{Functions, ParsingContext, ValueConverter, is_expression};
+use crate::expression::{Dependency, Functions, ParsingContext, ValueConverter, is_expression};
 use crate::property::expression::PropertyExpression;
 use crate::property::function::{has_tokens, parse_converted, parse_function, token_string_expression};
 use crate::property::value::PropertyValue;
@@ -50,7 +50,11 @@ where
     if !allow_data_expressions && !expression.is_feature_constant() {
         error.message = "data expressions not supported".to_owned();
         None
-    } else if !expression.is_feature_constant() || !expression.is_zoom_constant() || !expression.is_runtime_constant() {
+    } else if !expression.is_feature_constant()
+        || !expression.is_zoom_constant()
+        || !expression.is_runtime_constant()
+        || expression.dependencies().intersects(Dependency::ELEVATION)
+    {
         Some(PropertyValue::Expression(expression))
     } else if let Some(literal) = expression.expression().literal_value() {
         // A literal with no value as `T`, such as NaN, stays an expression,
@@ -61,6 +65,15 @@ where
         error.message = "expected a literal expression".to_owned();
         None
     }
+}
+
+/// Fails for a value of `dependencies` that reads `["elevation"]` in a
+/// property that doesn't `allow` it, which has no elevation to give it.
+pub(crate) fn check_elevation(dependencies: Dependency, allow: bool) -> Result<(), Error> {
+    if !allow && dependencies.intersects(Dependency::ELEVATION) {
+        return Err(Error::new(r#""elevation" expressions not supported"#));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

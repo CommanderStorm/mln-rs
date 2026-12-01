@@ -45,7 +45,8 @@ impl<T: Default> Default for Evaluated<T> {
 
 impl<T: Clone + Default + ValueConverter> Evaluated<T> {
     /// To one value for every feature, or for a data-driven property, to an
-    /// expression for each feature when the value reads the feature.
+    /// expression for each feature when the value reads the feature or the
+    /// elevation, which differs across each feature's extrusion.
     pub fn plain(value: &PropertyValue<T>, parameters: &PropertyEvaluationParameters, default: T) -> Self {
         Self::uniform_or_per_feature(value, parameters, default, false)
     }
@@ -67,7 +68,7 @@ impl<T: Clone + Default + ValueConverter> Evaluated<T> {
             PropertyValue::Constant(constant) => return Evaluated::Constant(constant.clone()),
             PropertyValue::Expression(expression) => expression,
         };
-        if expression.dependencies().intersects(Dependency::FEATURE | Dependency::IMAGE) {
+        if expression.dependencies().intersects(Dependency::FEATURE | Dependency::IMAGE | Dependency::ELEVATION) {
             return Self::per_feature(expression, parameters, integer_zoom, default);
         }
         let z = if integer_zoom { parameters.z.floor() } else { parameters.z };

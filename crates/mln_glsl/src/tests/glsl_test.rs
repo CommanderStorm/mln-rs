@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
-use mln_builtins::shaders::{every_program, projection_variants, stands};
+use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
     FIRST_UNIFORM_ID, FRAGMENT_DRAW_ID, MAX_ATTRIBUTES, PAINT_PARAMS_ID, PROJECTION_ID, VERTEX_DRAW_ID,
@@ -296,15 +296,21 @@ fn resources_are_in_the_descriptor_set_layouts() {
                     fail(format!("push constants of {push_constants:?} bytes, not {expected_push_constants:?}"));
                 }
             }
-            // A variant that doesn't stand on terrain reads none of the
-            // ground's depth.
-            let depth = program.textures.iter().position(|texture| texture.name == "ground_depth");
-            let ground: Vec<u32> = depth.into_iter().map(image_texture_binding).collect();
-            let expected: BTreeSet<u32> = if variant.projection.stands() || !stands(program) {
-                table.clone()
-            } else {
-                table.iter().copied().filter(|binding| !ground.contains(binding)).collect()
-            };
+            // A variant reads the textures of its variants: one that doesn't
+            // stand on terrain none of the ground's depth, and one without a
+            // texture's define not that texture.
+            let expected: BTreeSet<u32> = program
+                .textures
+                .iter()
+                .enumerate()
+                .filter(|(_, texture)| match texture.variants {
+                    Variants::Standing => variant.projection.stands(),
+                    Variants::Defined(define) => variant.defines.contains(&format!("#define {define}\n")),
+                    Variants::All | Variants::PerVertex => true,
+                })
+                .map(|(slot, _)| image_texture_binding(slot))
+                .filter(|binding| table.contains(binding))
+                .collect();
             if declared != expected {
                 failures.push(format!(
                     "{} ({}): textures at {declared:?}, the table has {table:?}",

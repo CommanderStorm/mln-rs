@@ -92,6 +92,18 @@ impl PropertyExpressionBase {
         }
     }
 
+    /// The zooms of the stops of the expression's zoom curve, in order:
+    /// between them, it moves only one way from one stop's value to the
+    /// next's. Empty if it has no zoom curve.
+    #[must_use]
+    pub fn zoom_stops(&self) -> Vec<f64> {
+        match self.zoom_curve() {
+            None => Vec::new(),
+            Some(ZoomCurve::Interpolate(curve)) => curve.stop_inputs().collect(),
+            Some(ZoomCurve::Step(curve)) => curve.stop_inputs().collect(),
+        }
+    }
+
     #[must_use]
     pub fn expression(&self) -> &Expr {
         self.expression.as_ref()

@@ -37,6 +37,11 @@ impl Step {
         covering_stops(&self.stops, lower, upper)
     }
 
+    /// The inputs of the stops, in order.
+    pub(crate) fn stop_inputs(&self) -> impl Iterator<Item = f64> + '_ {
+        self.stops.iter().map(|(input, _)| input)
+    }
+
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         debug_assert!(value.is_array());
 

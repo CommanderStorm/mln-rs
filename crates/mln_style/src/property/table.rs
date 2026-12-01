@@ -40,6 +40,8 @@ pub struct PropertyInfo {
     /// Whether a legacy function for this property may interpolate between
     /// stops.
     pub(crate) interpolated: bool,
+    /// Whether the value may be an expression that reads `["elevation"]`.
+    pub(crate) elevation: bool,
 }
 
 impl PropertyInfo {
@@ -53,6 +55,7 @@ impl PropertyInfo {
             overridable: false,
             cross_faded: false,
             interpolated: false,
+            elevation: false,
         }
     }
 
@@ -66,6 +69,7 @@ impl PropertyInfo {
             overridable: false,
             cross_faded: false,
             interpolated: false,
+            elevation: false,
         }
     }
 
@@ -92,6 +96,11 @@ impl PropertyInfo {
     #[must_use]
     pub const fn interpolated(self) -> Self {
         PropertyInfo { interpolated: true, ..self }
+    }
+
+    #[must_use]
+    pub const fn elevation(self) -> Self {
+        PropertyInfo { elevation: true, ..self }
     }
 }
 

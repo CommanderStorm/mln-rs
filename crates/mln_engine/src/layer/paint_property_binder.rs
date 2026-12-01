@@ -811,7 +811,7 @@ impl<P> LayerBinders<P> {
     }
 
     /// Each layer's id and binders, to change.
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut P)> {
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut P)> {
         self.layers.iter_mut().map(|(id, binders)| (id.as_str(), binders))
     }
 }

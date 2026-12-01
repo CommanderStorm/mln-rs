@@ -35,7 +35,9 @@ fn defines<'a>(variant: ProjectionVariant, uniforms: impl IntoIterator<Item = &'
 
 /// In each of `projections`, the projection variants of `program`: every
 /// property of `program` per vertex and every one as a uniform; with `all`,
-/// also each property alone as a uniform.
+/// also each property alone as a uniform; and every property per vertex
+/// with each of the program's variant defines
+/// ([`Program::variant_defines`]).
 #[must_use]
 pub fn variants(program: &Program, projections: &[ProjectionVariant], all: bool) -> Vec<Variant> {
     let properties: Vec<&str> = program.properties.iter().map(|property| property.name).collect();
@@ -50,6 +52,9 @@ pub fn variants(program: &Program, projections: &[ProjectionVariant], all: bool)
             for &name in &properties {
                 push(&format!("uniform {name}"), false, defines(projection, [name]));
             }
+        }
+        for define in program.variant_defines() {
+            push(define, true, format!("{}#define {define}\n", defines(projection, [])));
         }
     }
     variants

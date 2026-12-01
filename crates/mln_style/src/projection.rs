@@ -4,7 +4,7 @@ use crate::conversion::to_value::make_style_property;
 use crate::conversion::{Convertible, Error};
 use crate::expression::{EvaluationContext, Functions, GlobalStateMap};
 use crate::feature::Value;
-use crate::property::convert::convert_property_value;
+use crate::property::convert::{check_elevation, convert_property_value};
 use crate::property::table::{Kind, StyleProperty};
 use crate::property::value::{PropertyValue, StyleValue as _};
 use crate::subdivision_granularity::SubdivisionGranularitySetting;
@@ -173,6 +173,10 @@ impl Projection {
             return Some(());
         }
         let type_ = convert_property_value::<ProjectionDefinition>(value, error, false, false, true, functions)?;
+        if let Err(elevation) = check_elevation(type_.dependencies(), false) {
+            *error = elevation;
+            return None;
+        }
         self.set_type(type_);
         Some(())
     }

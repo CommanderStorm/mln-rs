@@ -1,0 +1,176 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "Over terrain, each extrusion's colors run from its own base on the hillside, not from sea level: red at the ground, yellow at 150 m and blue at its 300 m top."
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    11.50517,
+                    47.33287
+                  ],
+                  [
+                    11.51117,
+                    47.33287
+                  ],
+                  [
+                    11.51117,
+                    47.33687
+                  ],
+                  [
+                    11.50517,
+                    47.33687
+                  ],
+                  [
+                    11.50517,
+                    47.33287
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    11.52517,
+                    47.34487
+                  ],
+                  [
+                    11.53117,
+                    47.34487
+                  ],
+                  [
+                    11.53117,
+                    47.34887
+                  ],
+                  [
+                    11.52517,
+                    47.34887
+                  ],
+                  [
+                    11.52517,
+                    47.34487
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    11.54517,
+                    47.35687
+                  ],
+                  [
+                    11.55117,
+                    47.35687
+                  ],
+                  [
+                    11.55117,
+                    47.36087
+                  ],
+                  [
+                    11.54517,
+                    47.36087
+                  ],
+                  [
+                    11.54517,
+                    47.35687
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "terrain": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/terrain-shading/{z}-{x}-{y}.terrain.png"
+      ],
+      "maxzoom": 12,
+      "tileSize": 256
+    },
+    "osm": {
+      "type": "raster",
+      "tiles": [
+        "local://tiles/number/{z}.png"
+      ],
+      "maxzoom": 17,
+      "tileSize": 256
+    }
+  },
+  "pitch": 60,
+  "zoom": 13.5,
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "osm",
+      "type": "raster",
+      "source": "osm"
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-height": 300,
+        "fill-extrusion-color": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "elevation"
+          ],
+          0,
+          "#c0392b",
+          150,
+          "#f1c40f",
+          300,
+          "#2980b9"
+        ]
+      }
+    }
+  ],
+  "center": [
+    11.50817,
+    47.33187
+  ],
+  "terrain": {
+    "source": "terrain",
+    "exaggeration": 0.45
+  }
+}

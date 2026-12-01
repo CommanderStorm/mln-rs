@@ -34,6 +34,9 @@ impl Entry<'_> {
         if self.property.interpolated() {
             info.push_str(".interpolated()");
         }
+        if self.property.expression_parameter("elevation") {
+            info.push_str(".elevation()");
+        }
         info
     }
 }

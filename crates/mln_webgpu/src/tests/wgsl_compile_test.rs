@@ -91,8 +91,10 @@ fn every_program_compiles() {
     };
     for (program, source) in programs() {
         for &variant in projection_variants(program) {
-            for uniforms in [&[][..], program.properties] {
-                let key = program.variant_key(&parameters, uniforms, variant);
+            let plain =
+                [&[][..], program.properties].map(|uniforms| program.variant_key(&parameters, uniforms, variant));
+            let defined = program.variant_defines().into_iter().map(|define| plain[0].with_define(define));
+            for key in plain.clone().into_iter().chain(defined) {
                 match compile(device, index_table.layout(), &key, source) {
                     Ok(compiled) => {
                         let text = [Some(PRELUDE), source.prelude, source.vertex, source.fragment];

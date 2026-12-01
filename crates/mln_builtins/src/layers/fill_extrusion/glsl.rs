@@ -24,12 +24,156 @@ vec2 wall_normal(const uint bits, const vec2 own) {
     };
 }
 
-pub(crate) const FILL_EXTRUSION: GlslSource = GlslSource {
-    vertex: r"
+/// The plain roofs' and walls' lighting, which both their stages read.
+macro_rules! plain_shading {
+    () => {
+        r"
+// The color of a surface of `color` in the directional light `light`
+// (`light_of`), at `opacity`.
+vec4 shade(vec4 color, const vec2 light, const float opacity) {
+    // Relative luminance (how dark/bright is the surface color?)
+    const float luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
+
+    vec4 vcolor = vec4(0.0, 0.0, 0.0, 1.0);
+
+    // Add slight ambient lighting so no extrusions are totally black
+    color += vec4(0.03, 0.03, 0.03, 1.0);
+
+    // Adjust directional so that the range of values for highlight/shading is
+    // narrower with lower light intensity and with lighter/brighter surface colors
+    const float minDirectional = 1.0 - props.light_intensity;
+    const float maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
+    const float directional = mix(minDirectional, maxDirectional, light.x) * light.y;
+
+    // Assign final color based on surface + ambient light color, diffuse light directional,
+    // and light color with lower bounds adjusted to hue of light so that shading is tinted
+    // with the complementary (opposite) color to the light color
+    const vec3 light_color = props.light_color;
+    const vec3 minLight = mix(vec3(0.0), vec3(0.3), 1.0 - light_color.rgb);
+    vcolor += vec4(clamp(color.rgb * directional * light_color.rgb, minLight, vec3(1.0)), 0.0);
+    return vcolor * opacity;
+}
+"
+    };
+}
+
+/// The plain roofs' and walls' vertex outputs, their lighting, and
+/// `set_plain_color`, which sets them. The variants that color by elevation
+/// pass the fragment stage what it lights the color of its run at its
+/// elevation with.
+macro_rules! plain_vertex {
+    () => {
+        concat!(
+            r"
 invariant gl_Position;
 
 layout(location = 0) out vec4 frag_color;
+#ifdef ELEVATION_COLOR
+layout(location = 1) out float frag_elevation;
+layout(location = 2) flat out vec3 frag_run;
+layout(location = 3) out vec3 frag_light;
+#endif
+",
+            plain_shading!(),
+            r"
+// The directional light of a surface facing `normal`, at `t` (0 at the base,
+// 1 at the top) of a wall: how much it faces the light, and the vertical
+// gradient's factor.
+vec2 light_of(const vec3 normal, const float t, const float base, const float height) {
+    // Calculate cos(theta), where theta is the angle between surface normal and diffuse light ray
+    const float directionalFraction = clamp(dot(normal, props.light_position), 0.0, 1.0);
 
+    // Add gradient along z axis of side surfaces
+    float gradient = 1.0;
+    if (normal.z == 0.0) {
+        const float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
+        const float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
+        gradient = (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
+    }
+    return vec2(directionalFraction, gradient);
+}
+
+// Sets the outputs of a surface of `color` in the light `light`,
+// `elevation` meters above the ground, at `opacity`.
+void set_plain_color(const vec4 color, const vec2 light, const float opacity, const float elevation,
+                     const float color_t) {
+#ifdef ELEVATION_COLOR
+    frag_color = vec4(0.0);
+    frag_elevation = elevation;
+    frag_run = vec3(color.xy, color_t);
+    frag_light = vec3(light, opacity);
+#else
+    frag_color = shade(color, light, opacity);
+#endif
+}
+"
+        )
+    };
+}
+
+/// The plain roofs' and walls' fragment stage. The variants that color by
+/// elevation read the color at the fragment's height above the ground from
+/// its extrusion's run of colors ([`super::elevation`]) and light it.
+const PLAIN_FRAGMENT: &str = concat!(
+    r"
+layout(location = 0) in vec4 frag_color;
+#ifdef ELEVATION_COLOR
+layout(location = 1) in float frag_elevation;
+layout(location = 2) flat in vec3 frag_run;
+layout(location = 3) in vec3 frag_light;
+#endif
+layout(location = 0) out vec4 out_color;
+",
+    plain_shading!(),
+    r"
+#ifdef ELEVATION_COLOR
+// The texel `index` of the runs, whose rows follow on from each other.
+vec4 elevation_texel(const uint index) {
+    const uint width = uint(textureSize(elevation_colors_texture, 0).x);
+    return texelFetch(elevation_colors_texture, ivec2(index % width, index / width), 0);
+}
+
+// The color `f` of the way from a step's color `here` to the next step's
+// `next`: their blend, or one of them on either side of where `here`'s
+// alpha says the color changes.
+vec4 elevation_step(const vec4 here, const vec4 next, const float f) {
+    if (here.a < 1.0) {
+        return f >= here.a * (255.0 / 254.0) ? next : here;
+    }
+    return mix(here, next, f);
+}
+
+// The color `elevation` meters up of the run that starts at the texel
+// `run.x` and has `run.y` steps, a quarter of a meter apart, `run.z` of the
+// way from the colors at its first zoom to those at its second.
+vec4 elevation_color(const float elevation, const vec3 run) {
+    const float last = run.y - 1.0;
+    const float step = clamp(elevation * 4.0, 0.0, last);
+    const float below = floor(step);
+    const uint start = uint(run.x);
+    const uint i = start + 2u * uint(below);
+    const uint j = start + 2u * uint(min(below + 1.0, last));
+    const float f = step - below;
+    const vec4 at_min = elevation_step(elevation_texel(i), elevation_texel(j), f);
+    const vec4 at_max = elevation_step(elevation_texel(i + 1u), elevation_texel(j + 1u), f);
+    return mix(at_min, at_max, run.z);
+}
+#endif
+
+void main() {
+#ifdef ELEVATION_COLOR
+    out_color = shade(elevation_color(frag_elevation, frag_run), frag_light.xy, frag_light.z);
+#else
+    out_color = frag_color;
+#endif
+}
+"
+);
+
+pub(crate) const FILL_EXTRUSION: GlslSource = GlslSource {
+    vertex: concat!(
+        plain_vertex!(),
+        r"
 void main() {
     const FillExtrusionDrawableUBO drawable = drawableVector.elements[constant.ubo_index];
 
@@ -56,10 +200,12 @@ void main() {
     }
 #endif
 
-#if defined(HAS_UNIFORM_u_color)
-    vec4 color = props.color;
+#if defined(ELEVATION_COLOR)
+    const vec4 color = in_color;
+#elif defined(HAS_UNIFORM_u_color)
+    const vec4 color = props.color;
 #else
-    vec4 color = unpack_mix_color(in_color, drawable.color_t);
+    const vec4 color = unpack_mix_color(in_color, drawable.color_t);
 #endif
 
     const vec3 normal = vec3(0.0, 0.0, 1.0);
@@ -71,57 +217,16 @@ void main() {
     const float ele = in_ground_height;
     const float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
+    const float ele = 0.0;
     const float z = t > 0.0 ? height : base;
 #endif
     gl_Position = projectTileFor3D(vec2(in_pos), z, projectionVector.elements[constant.ubo_index]);
 
-    // Relative luminance (how dark/bright is the surface color?)
-    const float luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
-
-    vec4 vcolor = vec4(0.0, 0.0, 0.0, 1.0);
-
-    // Add slight ambient lighting so no extrusions are totally black
-    color += vec4(0.03, 0.03, 0.03, 1.0);
-
-    // Calculate cos(theta), where theta is the angle between surface normal and diffuse light ray
-    const float directionalFraction = clamp(dot(normal, props.light_position), 0.0, 1.0);
-
-    // Adjust directional so that the range of values for highlight/shading is
-    // narrower with lower light intensity and with lighter/brighter surface colors
-    const float minDirectional = 1.0 - props.light_intensity;
-    const float maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
-    float directional = mix(minDirectional, maxDirectional, directionalFraction);
-
-    // Add gradient along z axis of side surfaces
-    if (normal.z == 0.0) {
-        // This avoids another branching statement, but multiplies by a constant of 0.84 if no
-        // vertical gradient, and otherwise calculates the gradient based on base + height
-        // TODO: If we're optimizing to the level of avoiding branches, we should pre-compute
-        //       the square root when height is a uniform.
-        const float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        const float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
-        directional *= (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
-    }
-
-    // Assign final color based on surface + ambient light color, diffuse light directional,
-    // and light color with lower bounds adjusted to hue of light so that shading is tinted
-    // with the complementary (opposite) color to the light color
-    const vec3 light_color = props.light_color;
-    const vec3 minLight = mix(vec3(0.0), vec3(0.3), 1.0 - light_color.rgb);
-    vcolor += vec4(clamp(color.rgb * directional * light_color.rgb, minLight, vec3(1.0)), 0.0);
-
-    frag_color = vcolor * opacity;
+    set_plain_color(color, light_of(normal, t, base, height), opacity, z - ele, drawable.color_t);
 }
-",
-    fragment: r"
-
-layout(location = 0) in vec4 frag_color;
-layout(location = 0) out vec4 out_color;
-
-void main() {
-    out_color = frag_color;
-}
-",
+"
+    ),
+    fragment: PLAIN_FRAGMENT,
 };
 
 /// The body of the fill extrusion walls' vertex stages, which reads its
@@ -161,10 +266,12 @@ macro_rules! fill_extrusion_wall_main {
     }
 #endif
 
-#if defined(HAS_UNIFORM_u_color)
-    vec4 color = props.color;
+#if defined(ELEVATION_COLOR)
+    const vec4 color = in_color;
+#elif defined(HAS_UNIFORM_u_color)
+    const vec4 color = props.color;
 #else
-    vec4 color = unpack_mix_color(in_color, drawable.color_t);
+    const vec4 color = unpack_mix_color(in_color, drawable.color_t);
 #endif
     bool isDiscarded = mod(instanceDecimalsEd.x, 2.0) > 0.0;
     if (isDiscarded) {
@@ -190,47 +297,13 @@ macro_rules! fill_extrusion_wall_main {
     const float ele = in_ground_height;
     const float z = t > 0.0 ? height + ele : base + ele - (base > 0.0 ? 0.0 : 10.0);
 #else
+    const float ele = 0.0;
     const float z = t > 0.0 ? height : base;
 #endif
 
     gl_Position = projectTileFor3D(in_pos.x == 0.0 ? p1 : p2, z, projectionVector.elements[constant.ubo_index]);
 
-    // Relative luminance (how dark/bright is the surface color?)
-    const float luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
-
-    vec4 vcolor = vec4(0.0, 0.0, 0.0, 1.0);
-
-    // Add slight ambient lighting so no extrusions are totally black
-    color += vec4(0.03, 0.03, 0.03, 1.0);
-
-    // Calculate cos(theta), where theta is the angle between surface normal and diffuse light ray
-    const float directionalFraction = clamp(dot(normal, props.light_position), 0.0, 1.0);
-
-    // Adjust directional so that the range of values for highlight/shading is
-    // narrower with lower light intensity and with lighter/brighter surface colors
-    const float minDirectional = 1.0 - props.light_intensity;
-    const float maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
-    float directional = mix(minDirectional, maxDirectional, directionalFraction);
-
-    // Add gradient along z axis of side surfaces
-    if (normal.z == 0.0) {
-        // This avoids another branching statement, but multiplies by a constant of 0.84 if no
-        // vertical gradient, and otherwise calculates the gradient based on base + height
-        // TODO: If we're optimizing to the level of avoiding branches, we should pre-compute
-        //       the square root when height is a uniform.
-        const float fMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
-        const float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
-        directional *= (1.0 - props.vertical_gradient) + (props.vertical_gradient * factor);
-    }
-
-    // Assign final color based on surface + ambient light color, diffuse light directional,
-    // and light color with lower bounds adjusted to hue of light so that shading is tinted
-    // with the complementary (opposite) color to the light color
-    const vec3 light_color = props.light_color;
-    const vec3 minLight = mix(vec3(0.0), vec3(0.3), 1.0 - light_color.rgb);
-    vcolor += vec4(clamp(color.rgb * directional * light_color.rgb, minLight, vec3(1.0)), 0.0);
-
-    frag_color = vcolor * opacity;
+    set_plain_color(color, light_of(normal, t, base, height), opacity, z - ele, drawable.color_t);
 "
     };
 }
@@ -238,26 +311,15 @@ macro_rules! fill_extrusion_wall_main {
 pub(crate) const FILL_EXTRUSION_INSTANCED: GlslSource = GlslSource {
     vertex: concat!(
         wall_normal!(),
+        plain_vertex!(),
         r"
-invariant gl_Position;
-
-layout(location = 0) out vec4 frag_color;
-
 void main() {
 ",
         fill_extrusion_wall_main!(),
         r"}
 "
     ),
-    fragment: r"
-
-layout(location = 0) in vec4 frag_color;
-layout(location = 0) out vec4 out_color;
-
-void main() {
-    out_color = frag_color;
-}
-",
+    fragment: PLAIN_FRAGMENT,
 };
 
 /// The walls of the instanced walls as quads without vertex
@@ -266,11 +328,8 @@ void main() {
 pub(crate) const FILL_EXTRUSION_PULLED: GlslSource = GlslSource {
     vertex: concat!(
         wall_normal!(),
+        plain_vertex!(),
         r"
-invariant gl_Position;
-
-layout(location = 0) out vec4 frag_color;
-
 void main() {
     // Four vertices a wall, in the order of the static quad's corners. The draw's
     // first wall is its instance index (`RenderStaticData::pulled_quads_segments`).
@@ -319,7 +378,7 @@ void main() {
         r"}
 "
     ),
-    fragment: FILL_EXTRUSION_INSTANCED.fragment,
+    fragment: PLAIN_FRAGMENT,
 };
 
 pub(crate) const FILL_EXTRUSION_PATTERN: GlslSource = GlslSource {

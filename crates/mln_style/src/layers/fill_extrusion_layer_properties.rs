@@ -33,7 +33,7 @@ crate::properties!(
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
         PropertyInfo::paint("fill-extrusion-base").data_driven().interpolated(),
-        PropertyInfo::paint("fill-extrusion-color").data_driven().interpolated(),
+        PropertyInfo::paint("fill-extrusion-color").data_driven().interpolated().elevation(),
         PropertyInfo::paint("fill-extrusion-height").data_driven().interpolated(),
         PropertyInfo::paint("fill-extrusion-opacity").data_driven().interpolated(),
         PropertyInfo::paint("fill-extrusion-pattern").data_driven().cross_faded(),

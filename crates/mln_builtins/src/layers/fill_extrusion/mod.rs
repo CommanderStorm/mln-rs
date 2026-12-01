@@ -2,6 +2,7 @@
 //! language.
 
 pub(crate) mod bucket;
+pub(crate) mod elevation;
 pub(crate) mod layer;
 #[rustfmt::skip]
 mod glsl;

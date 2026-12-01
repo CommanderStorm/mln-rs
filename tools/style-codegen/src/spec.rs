@@ -53,6 +53,17 @@ impl Property {
         self.spec.get("period")
     }
 
+    /// Whether the property's expressions may read `parameter`, one of the
+    /// spec's `expression.parameters`.
+    #[must_use]
+    pub(crate) fn expression_parameter(&self, parameter: &str) -> bool {
+        self.spec
+            .get("expression")
+            .and_then(|expression| expression.get("parameters"))
+            .and_then(Value::as_array)
+            .is_some_and(|parameters| parameters.iter().any(|p| p == parameter))
+    }
+
     pub(crate) fn units(&self) -> Option<&str> {
         self.spec.get("units").and_then(Value::as_str)
     }

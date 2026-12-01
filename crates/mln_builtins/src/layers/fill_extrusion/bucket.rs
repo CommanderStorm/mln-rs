@@ -12,7 +12,6 @@ use mln_engine::layer::binders::{
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, GeometryVec, Upload};
 use mln_engine::tile::geometry_tile_data::limit_holes;
 use mln_style::PropertyEvaluationParameters;
-use mln_style::color::Color;
 use mln_style::constants::EXTENT;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::Image;
@@ -25,6 +24,7 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LightAnchorType;
 
+use super::elevation::{FillExtrusionColorBinder, add_elevation_colors};
 use super::rings::{is_boundary_edge, is_entirely_outside, round_polygon_corners};
 use crate::layers::fill_extrusion::layer::instanced_walls;
 use crate::layers::pattern_layout::PatternLayoutSpec;
@@ -35,7 +35,7 @@ use crate::layers::tessellator::Tessellator;
 mln_engine::paint_property_binders!(
     pub struct FillExtrusionBinders for FillExtrusionPaintProperties::PossiblyEvaluated {
         fill_extrusion_base: PaintPropertyBinder<f32> => ["base"],
-        fill_extrusion_color: PaintPropertyBinder<Color> => ["color"],
+        fill_extrusion_color: FillExtrusionColorBinder => ["color"],
         fill_extrusion_height: PaintPropertyBinder<f32> => ["height"],
         fill_extrusion_opacity: PaintPropertyBinder<f32> => ["opacity"],
         fill_extrusion_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
@@ -466,9 +466,14 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         patterns: &PatternLayerMap,
         tessellator: &mut Tessellator,
     ) {
+        let first = bucket.vertices.len();
         bucket.add_geometry(geometry, cx.canonical(), tessellator);
         let length = bucket.vertices.len();
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        let by_elevation = bucket.paint_property_binders.values().any(|b| b.fill_extrusion_color.elevation().is_some());
+        if by_elevation && length > first {
+            add_elevation_colors(bucket.paint_property_binders.iter_mut(), cx, feature, first..length);
+        }
     }
 
     fn has_data(bucket: &FillExtrusionBucket) -> bool {

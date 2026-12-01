@@ -180,6 +180,9 @@ pub enum Variants {
     /// Those that read some of the program's properties per vertex: not
     /// every one from its uniform.
     PerVertex,
+    /// Those compiled with the define of this name, which a draw adds to
+    /// its key ([`ShaderKey::with_define`]).
+    Defined(&'static str),
 }
 
 impl ProgramBuffer {
@@ -430,6 +433,27 @@ impl Program {
         let vertex = self.attributes.iter().map(|attribute| (VertexStep::Vertex, attribute));
         let instance = self.instance_attributes.iter().map(|attribute| (VertexStep::Instance, attribute));
         vertex.chain(instance).enumerate().map(|(location, (step, attribute))| (location, step, attribute))
+    }
+
+    /// The defines of the variants that read some of its buffers,
+    /// attributes or textures only where a draw adds the define
+    /// ([`Variants::Defined`]), each once.
+    #[must_use]
+    pub fn variant_defines(&self) -> Vec<&'static str> {
+        let buffers = self.buffers.iter().map(|buffer| buffer.variants);
+        let attributes = self.locations().map(|(_, _, attribute)| attribute.variants);
+        let textures = self.textures.iter().map(|texture| texture.variants);
+        let mut defines: Vec<&'static str> = buffers
+            .chain(attributes)
+            .chain(textures)
+            .filter_map(|variants| match variants {
+                Variants::Defined(define) => Some(define),
+                Variants::All | Variants::Standing | Variants::PerVertex => None,
+            })
+            .collect();
+        defines.sort_unstable();
+        defines.dedup();
+        defines
     }
 
     /// The slot of the texture `name`, its index in

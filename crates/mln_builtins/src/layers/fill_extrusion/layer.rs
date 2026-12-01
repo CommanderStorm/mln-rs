@@ -40,7 +40,7 @@ use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, tile_projection, zero_to_one_clip_z};
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, RenderPass,
-    Resources, VertexAttribute, VertexBinding, VertexBuffer,
+    Resources, Texture, VertexAttribute, VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
@@ -62,6 +62,7 @@ use crate::layers::fill_extrusion::bucket::{
     FillExtrusionBinders, FillExtrusionBucket, FillExtrusionLayoutSpec, FillExtrusionLayoutVertex,
     FillExtrusionStaticVertex, FillExtrusionWallVertex, wall_quad_paint,
 };
+use crate::layers::fill_extrusion::elevation::ELEVATION_COLOR_DEFINE;
 use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use crate::layers::pattern_layout::PatternLayout;
@@ -75,6 +76,7 @@ const WALL_HEIGHTS_ID: usize = programs::FILL_EXTRUSION_PULLED.buffer_id("wallHe
 
 /// The slots of the programs' textures that the draws bind.
 const IMAGE_SLOT: usize = programs::FILL_EXTRUSION_PATTERN.texture_slot("image");
+const ELEVATION_COLORS_SLOT: usize = programs::FILL_EXTRUSION.texture_slot("elevation_colors");
 
 /// The pass the layer's draws draw in.
 const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
@@ -289,9 +291,17 @@ fn read_wall_instances(corners: &VertexBuffer, vertices: &VertexBuffer) -> (Vert
     )
 }
 
+/// The textures a draw binds: those of its pattern's atlases, and its
+/// bucket's colors by elevation.
+#[derive(Clone, Copy)]
+struct DrawTextures<'a> {
+    atlases: Option<&'a AtlasBinding>,
+    elevation_colors: Option<&'a Texture>,
+}
+
 /// A draw of `geometry` with `shader`, in color with `color_mode` or, without
-/// one, into depth only, which binds the textures of `atlases`, those it
-/// was made with and again before each frame draws it.
+/// one, into depth only, which binds `textures`: of the atlases, those it was
+/// made with and again before each frame draws it.
 fn extrusion_draw(
     res: &mut Resources<'_>,
     shader: &ShaderKey,
@@ -299,11 +309,15 @@ fn extrusion_draw(
     color_mode: Option<ColorMode>,
     clip: bool,
     geometry: &SharedGeometry<'_>,
-    atlases: Option<&AtlasBinding>,
+    textures: DrawTextures<'_>,
 ) -> ExtrusionDraw {
     let in_color = color_mode.is_some();
     let color_mode = color_mode.unwrap_or_else(ColorMode::disabled);
-    let textures = atlases.map(|atlases| atlases.textures(shader)).unwrap_or_default();
+    let atlases = textures.atlases;
+    let mut bound = atlases.map(|atlases| atlases.textures(shader)).unwrap_or_default();
+    if let Some(elevation_colors) = textures.elevation_colors {
+        bound[ELEVATION_COLORS_SLOT] = Some(elevation_colors.clone());
+    }
     let mesh = res.mesh(MeshDesc {
         shader: shader.clone(),
         color_mode,
@@ -314,7 +328,7 @@ fn extrusion_draw(
         instances: geometry.instances.map(<[VertexBinding]>::to_vec),
         indexes: geometry.indexes.clone(),
         ranges: geometry.ranges.to_vec(),
-        textures,
+        textures: bound,
     });
     ExtrusionDraw { mesh, priority: i64::from(in_color), walls, clip, atlases: atlases.cloned() }
 }
@@ -618,8 +632,15 @@ impl TileBuilder<'_> {
             (Some(instances), self.static_vertices.count(), ranges)
         };
 
-        let shader = res.shader_key(self.program, uniforms, self.projection_variant);
-        let wall_shader = res.shader_key(self.wall_program, uniforms, self.projection_variant);
+        let mut shader = res.shader_key(self.program, uniforms, self.projection_variant);
+        let mut wall_shader = res.shader_key(self.wall_program, uniforms, self.projection_variant);
+        // A pattern draws over the color.
+        let elevation_colors = binders.fill_extrusion_color.elevation().filter(|_| !self.has_pattern);
+        let elevation_colors = elevation_colors.map(|colors| {
+            shader = shader.with_define(ELEVATION_COLOR_DEFINE);
+            wall_shader = wall_shader.with_define(ELEVATION_COLOR_DEFINE);
+            colors.texture(res)
+        });
         let color = Some(if self.composites { ColorMode::unblended() } else { ColorMode::alpha_blended() });
 
         let roof_vertices: Vec<VertexBinding> =
@@ -637,6 +658,7 @@ impl TileBuilder<'_> {
                 false,
             )
         });
+        let textures = DrawTextures { atlases: atlases.as_ref(), elevation_colors: elevation_colors.as_ref() };
         let mut draws = Vec::new();
         // The draws in color clip where the layer draws into depth first.
         let clip = self.depth_pass;
@@ -651,9 +673,9 @@ impl TileBuilder<'_> {
         };
         if !bucket.triangles.is_empty() && vertex_count > 0 {
             if self.depth_pass {
-                draws.push(extrusion_draw(res, &shader, false, None, false, &roofs, atlases.as_ref()));
+                draws.push(extrusion_draw(res, &shader, false, None, false, &roofs, textures));
             }
-            draws.push(extrusion_draw(res, &shader, false, color, clip, &roofs, atlases.as_ref()));
+            draws.push(extrusion_draw(res, &shader, false, color, clip, &roofs, textures));
         }
         // A tile with one vertex has no wall.
         let walls_geometry = SharedGeometry {
@@ -666,9 +688,9 @@ impl TileBuilder<'_> {
         };
         if walls > 0 && wall_vertex_count > 0 {
             if self.depth_pass {
-                draws.push(extrusion_draw(res, &wall_shader, true, None, false, &walls_geometry, atlases.as_ref()));
+                draws.push(extrusion_draw(res, &wall_shader, true, None, false, &walls_geometry, textures));
             }
-            draws.push(extrusion_draw(res, &wall_shader, true, color, clip, &walls_geometry, atlases.as_ref()));
+            draws.push(extrusion_draw(res, &wall_shader, true, color, clip, &walls_geometry, textures));
         }
         if self.walls == Walls::Pulled {
             for draw in draws.iter_mut().filter(|draw| draw.walls) {

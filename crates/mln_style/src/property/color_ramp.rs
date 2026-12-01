@@ -9,6 +9,7 @@ use crate::expression::{
     Dependency, EvaluationContext, Expr, Functions, GlobalStateMap, ParsingContext, Type, collect_global_state_refs,
     is_expression,
 };
+use crate::property::convert::check_elevation;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::table::{PropertyInfo, StyleProperty};
@@ -93,10 +94,13 @@ impl ColorRampPropertyValue {
 impl StyleValue for ColorRampPropertyValue {
     type Type = Color;
 
-    /// A color ramp is always an expression, so `info`'s flags don't apply.
-    fn convert(value: &Convertible<'_>, _info: &PropertyInfo, functions: &Arc<Functions>) -> Result<Self, Error> {
+    /// A color ramp is always an expression, so of `info`'s flags only
+    /// whether it may read `["elevation"]` applies.
+    fn convert(value: &Convertible<'_>, info: &PropertyInfo, functions: &Arc<Functions>) -> Result<Self, Error> {
         let mut error = Error::default();
-        convert_color_ramp_property_value(value, &mut error, functions).ok_or(error)
+        let value = convert_color_ramp_property_value(value, &mut error, functions).ok_or(error)?;
+        check_elevation(value.dependencies(), info.elevation)?;
+        Ok(value)
     }
 
     fn style_property(&self) -> StyleProperty {

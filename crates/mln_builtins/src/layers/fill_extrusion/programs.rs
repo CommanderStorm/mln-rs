@@ -4,29 +4,36 @@ use mln_engine::draw::POS;
 use mln_engine::draw::ground::GROUND_HEIGHT;
 use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, UShort2, UShort4};
 use mln_gfx::shaders::program::{
-    Attribute, Program, ProgramBuffer, Projection, Property, Stages, Variants, VertexWord,
+    Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages, Variants, VertexWord,
 };
 use mln_gfx::shaders::source::Sources;
 
+use super::elevation::ELEVATION_COLOR_DEFINE;
 use super::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use super::{glsl, glsl_es, msl, wgsl};
 use crate::shaders::IMAGE;
 
 /// The fill extrusions' buffers. The uniform block is at slot 1, which
-/// leaves slot 0 for the pattern's tiles. The patterns' fragment stages read
-/// the uniform block too.
+/// leaves slot 0 for the pattern's tiles. The fragment stages read the
+/// uniform block too: the patterns', and those of the variants that color by
+/// elevation, which light each fragment.
 const FILL_EXTRUSION_DRAWABLE: ProgramBuffer =
     ProgramBuffer::storage::<FillExtrusionDrawableUBO>("drawableVector", Stages::Vertex);
 
-const FILL_EXTRUSION_PROPS: ProgramBuffer = ProgramBuffer::uniform::<FillExtrusionPropsUBO>("props", 1, Stages::Vertex);
+const FILL_EXTRUSION_PROPS: ProgramBuffer = ProgramBuffer::uniform::<FillExtrusionPropsUBO>("props", 1, Stages::Both);
 
 const FILL_EXTRUSION_BUFFERS: &[ProgramBuffer] = &[FILL_EXTRUSION_DRAWABLE, FILL_EXTRUSION_PROPS];
 
 const FILL_EXTRUSION_PATTERN_BUFFERS: &[ProgramBuffer] = &[
     FILL_EXTRUSION_DRAWABLE,
     ProgramBuffer::storage::<FillExtrusionTilePropsUBO>("tilePropsVector", Stages::Both),
-    ProgramBuffer { stages: Stages::Both, ..FILL_EXTRUSION_PROPS },
+    FILL_EXTRUSION_PROPS,
 ];
+
+/// The runs of colors by elevation ([`super::elevation`]), which the variants
+/// that color by elevation read.
+pub(crate) const ELEVATION_COLORS: ProgramTexture =
+    ProgramTexture::texels("elevation_colors", Stages::Fragment).only_in(Variants::Defined(ELEVATION_COLOR_DEFINE));
 
 const FILL_EXTRUSION_DECIMALS_ED: Attribute = Attribute::new("decimals_ed", UShort2);
 
@@ -80,7 +87,7 @@ pub static FILL_EXTRUSION: Program = Program {
         GROUND_HEIGHT,
     ],
     instance_attributes: &[],
-    textures: &[],
+    textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION)
@@ -106,7 +113,7 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
         FILL_EXTRUSION_NEXT_DECIMALS_ED,
         GROUND_HEIGHT,
     ],
-    textures: &[],
+    textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_INSTANCED)
@@ -135,7 +142,7 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
         GROUND_HEIGHT,
     ],
     instance_attributes: &[],
-    textures: &[],
+    textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
     // The instanced walls' text with every attribute per vertex. No MSL:
     // Metal leaves out the walls of devices that rasterize on the CPU.
@@ -161,7 +168,7 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
     projection: Projection::PerDraw,
     attributes: &[],
     instance_attributes: &[],
-    textures: &[],
+    textures: &[ELEVATION_COLORS],
     properties: FILL_EXTRUSION_PROPERTIES,
     // No GL ES, whose vertex stages read no storage buffers.
     sources: Sources::NONE

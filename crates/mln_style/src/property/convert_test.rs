@@ -187,3 +187,32 @@ fn array_properties_interpolate_and_coerce_as_their_spec_says() {
     assert_eq!(before, ColorArray::new(vec![gray]));
     assert_eq!(reparsed.as_expression().unwrap().evaluate(&EvaluationContext::new(0.0), ColorArray::default()), before);
 }
+
+/// `["elevation"]` reads in the properties whose spec gives it, and fails in
+/// the others, which have no elevation to give it.
+#[test]
+fn only_the_properties_that_give_the_elevation_read_it() {
+    use crate::tests::util::new_layer;
+    let color = r##"["interpolate", ["linear"], ["elevation"], 0, "#000000", 10, "#ffffff"]"##;
+    for (layer_type, name, json, reads) in [
+        ("fill-extrusion", "fill-extrusion-color", color, true),
+        ("color-relief", "color-relief-color", color, true),
+        ("fill-extrusion", "fill-extrusion-height", r#"["elevation"]"#, false),
+        ("fill", "fill-color", color, false),
+        ("line", "line-gradient", color, false),
+        ("heatmap", "heatmap-color", color, false),
+    ] {
+        let mut layer = new_layer(layer_type, layer_type, "source");
+        let value = parse_json(json);
+        let error = layer.set_property(name, &Convertible::from(&value), None);
+        if reads {
+            assert!(error.is_none(), "{name}: {error:?}");
+        } else {
+            assert_eq!(
+                error.map(|error| error.message),
+                Some(r#""elevation" expressions not supported"#.to_owned()),
+                "{name}"
+            );
+        }
+    }
+}

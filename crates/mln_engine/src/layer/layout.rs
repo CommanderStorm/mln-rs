@@ -314,6 +314,12 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
         f32::from(self.parameters.tile_id.overscaled_z)
     }
 
+    /// The style's global state, which `global-state` expressions read.
+    #[must_use]
+    pub fn global_state(&self) -> Option<&'a Arc<GlobalStateMap>> {
+        self.parameters.global_state.as_ref()
+    }
+
     /// How the map renders.
     #[must_use]
     pub fn mode(&self) -> MapMode {

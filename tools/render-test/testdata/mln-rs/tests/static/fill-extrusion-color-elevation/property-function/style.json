@@ -1,0 +1,172 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "Each extrusion blends from its own foot color at the ground to its own top color at 20 m, and the 30 m one stays its top color above."
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 20,
+              "foot": "red",
+              "top": "yellow"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.0003,
+                    -0.00047
+                  ],
+                  [
+                    -0.0003,
+                    -0.00017
+                  ],
+                  [
+                    0,
+                    -0.00017
+                  ],
+                  [
+                    0,
+                    -0.00047
+                  ],
+                  [
+                    -0.0003,
+                    -0.00047
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 20,
+              "foot": "blue",
+              "top": "cyan"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.00015,
+                    -0.00015
+                  ],
+                  [
+                    -0.00015,
+                    0.00015
+                  ],
+                  [
+                    0.00015,
+                    0.00015
+                  ],
+                  [
+                    0.00015,
+                    -0.00015
+                  ],
+                  [
+                    -0.00015,
+                    -0.00015
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "height": 30,
+              "foot": "black",
+              "top": "white"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0,
+                    0.00017
+                  ],
+                  [
+                    0,
+                    0.00047
+                  ],
+                  [
+                    0.0003,
+                    0.00047
+                  ],
+                  [
+                    0.0003,
+                    0.00017
+                  ],
+                  [
+                    0,
+                    0.00017
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "pitch": 60,
+  "zoom": 17.5,
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-height": [
+          "get",
+          "height"
+        ],
+        "fill-extrusion-color": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "elevation"
+          ],
+          0,
+          [
+            "to-color",
+            [
+              "get",
+              "foot"
+            ]
+          ],
+          20,
+          [
+            "to-color",
+            [
+              "get",
+              "top"
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

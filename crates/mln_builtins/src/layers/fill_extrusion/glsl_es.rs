@@ -24,13 +24,154 @@ vec2 wall_normal(const float bits, const vec2 own) {
     };
 }
 
+/// The plain roofs' and walls' shading, which both their stages read.
+macro_rules! plain_shading {
+    () => {
+        r"
+// The color of a surface of `color` in the directional light `light`
+// (`light_of`), at `opacity`.
+highp vec4 shade(highp vec4 color, highp vec2 light, highp float opacity) {
+    // Relative luminance (how dark/bright is the surface color?)
+    highp float colorvalue = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
+
+    highp vec4 lit = vec4(0.0, 0.0, 0.0, 1.0);
+
+    // Add slight ambient lighting so no extrusions are totally black
+    highp vec4 ambientlight = vec4(0.03, 0.03, 0.03, 1.0);
+    color += ambientlight;
+
+    // Adjust directional so that
+    // the range of values for highlight/shading is narrower
+    // with lower light intensity
+    // and with lighter/brighter surface colors
+    highp float directional = mix((1.0 - u_light_intensity), max((1.0 - colorvalue + u_light_intensity), 1.0), light.x) * light.y;
+
+    // Assign final color based on surface + ambient light color, diffuse light directional, and light color
+    // with lower bounds adjusted to hue of light
+    // so that shading is tinted with the complementary (opposite) color to the light color
+    lit.r += clamp(color.r * directional * u_light_color.r, mix(0.0, 0.3, 1.0 - u_light_color.r), 1.0);
+    lit.g += clamp(color.g * directional * u_light_color.g, mix(0.0, 0.3, 1.0 - u_light_color.g), 1.0);
+    lit.b += clamp(color.b * directional * u_light_color.b, mix(0.0, 0.3, 1.0 - u_light_color.b), 1.0);
+    return lit * opacity;
+}
+"
+    };
+}
+
+/// The plain roofs' and walls' vertex outputs, their lighting, and
+/// `set_plain_color`, which sets them. The variants that color by elevation
+/// pass the fragment stage what it lights the color of its run at its
+/// elevation with.
+macro_rules! plain_vertex {
+    () => {
+        concat!(
+            r"invariant gl_Position;
+
+out vec4 v_color;
+#ifdef ELEVATION_COLOR
+out highp float v_elevation;
+flat out highp vec3 v_run;
+out highp vec3 v_light;
+#endif
+",
+            plain_shading!(),
+            r"
+// The directional light of a surface facing `normal`, at `t` (0 at the base,
+// 1 at the top) of a wall: how much it faces the light, and the vertical
+// gradient's factor.
+vec2 light_of(vec3 normal, float t, float base, float height) {
+    // Calculate cos(theta), where theta is the angle between surface normal and diffuse light ray
+    float directional = clamp(dot(normal, u_light_position), 0.0, 1.0);
+
+    // Add gradient along z axis of side surfaces
+    float gradient = 1.0;
+    if (normal.z == 0.0) {
+        // This avoids another branching statement, but multiplies by a constant of 0.84 if no vertical gradient,
+        // and otherwise calculates the gradient based on base + height
+        float fMin = mix(0.7, 0.98, 1.0 - u_light_intensity);
+        float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
+        gradient = (1.0 - u_vertical_gradient) + (u_vertical_gradient * factor);
+    }
+    return vec2(directional, gradient);
+}
+
+// Sets the outputs of a surface of `color` in the light `light`,
+// `elevation` meters above the ground, at `opacity`.
+void set_plain_color(vec4 color, vec2 light, float opacity, float elevation) {
+#ifdef ELEVATION_COLOR
+    v_color = vec4(0.0);
+    v_elevation = elevation;
+    v_run = vec3(color.xy, u_color_t);
+    v_light = vec3(light, opacity);
+#else
+    v_color = shade(color, light, opacity);
+#endif
+}
+"
+        )
+    };
+}
+
+/// The plain roofs' and walls' fragment stage. The variants that color by
+/// elevation read the color at the fragment's height above the ground from
+/// its extrusion's run of colors ([`super::elevation`]) and light it.
+const PLAIN_FRAGMENT: &str = concat!(
+    r"in vec4 v_color;
+#ifdef ELEVATION_COLOR
+in highp float v_elevation;
+flat in highp vec3 v_run;
+in highp vec3 v_light;
+",
+    plain_shading!(),
+    r"
+// The texel `index` of the runs, whose rows follow on from each other.
+highp vec4 elevation_texel(highp int index) {
+    highp int width = textureSize(u_elevation_colors, 0).x;
+    return texelFetch(u_elevation_colors, ivec2(index % width, index / width), 0);
+}
+
+// The color `f` of the way from a step's color `here` to the next step's
+// `next`: their blend, or one of them on either side of where `here`'s
+// alpha says the color changes.
+highp vec4 elevation_step(highp vec4 here, highp vec4 next, highp float f) {
+    if (here.a < 1.0) {
+        return f >= here.a * (255.0 / 254.0) ? next : here;
+    }
+    return mix(here, next, f);
+}
+
+// The color `elevation` meters up of the run that starts at the texel
+// `run.x` and has `run.y` steps, a quarter of a meter apart, `run.z` of the
+// way from the colors at its first zoom to those at its second.
+highp vec4 elevation_color(highp float elevation, highp vec3 run) {
+    highp float last = run.y - 1.0;
+    highp float step = clamp(elevation * 4.0, 0.0, last);
+    highp float below = floor(step);
+    highp int start = int(run.x);
+    highp int i = start + 2 * int(below);
+    highp int j = start + 2 * int(min(below + 1.0, last));
+    highp float f = step - below;
+    highp vec4 at_min = elevation_step(elevation_texel(i), elevation_texel(j), f);
+    highp vec4 at_max = elevation_step(elevation_texel(i + 1), elevation_texel(j + 1), f);
+    return mix(at_min, at_max, run.z);
+}
+#endif
+
+void main() {
+#ifdef ELEVATION_COLOR
+    fragColor = shade(elevation_color(v_elevation, v_run), v_light.xy, v_light.z);
+#else
+    fragColor = v_color;
+#endif
+}
+"
+);
+
 pub(crate) const FILL_EXTRUSION_INSTANCED: GlslEsSource = GlslEsSource {
     vertex: concat!(
         wall_normal!(),
-        r"invariant gl_Position;
-
-out vec4 v_color;
-
+        plain_vertex!(),
+        r"
 void main() {
     // The vertex that ends a ring has no wall.
     if (mod(a_decimals_ed.x, 2.0) > 0.0) {
@@ -58,10 +199,14 @@ highp float opacity = clamp(unpack_mix_vec2(a_opacity, u_opacity_t), 0.0, 1.0) *
 #else
 highp float opacity = u_opacity;
 #endif
+#ifdef ELEVATION_COLOR
+    highp vec4 color = a_color;
+#else
     #ifndef HAS_UNIFORM_u_color
 highp vec4 color = unpack_mix_color(a_color, u_color_t);
 #else
 highp vec4 color = u_color;
+#endif
 #endif
 
     vec2 p1 = a_outline_pos;
@@ -85,49 +230,16 @@ highp vec4 color = u_color;
 
     gl_Position = projectTileFor3D(a_pos.x == 0.0 ? p1 : p2, z);
 
-    // Relative luminance (how dark/bright is the surface color?)
-    float colorvalue = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
-
-    v_color = vec4(0.0, 0.0, 0.0, 1.0);
-
-    // Add slight ambient lighting so no extrusions are totally black
-    vec4 ambientlight = vec4(0.03, 0.03, 0.03, 1.0);
-    color += ambientlight;
-
-    // Calculate cos(theta), where theta is the angle between surface normal and diffuse light ray
-    float directional = clamp(dot(normal, u_light_position), 0.0, 1.0);
-
-    // Adjust directional so that
-    // the range of values for highlight/shading is narrower
-    // with lower light intensity
-    // and with lighter/brighter surface colors
-    directional = mix((1.0 - u_light_intensity), max((1.0 - colorvalue + u_light_intensity), 1.0), directional);
-
-    // Add gradient along z axis of side surfaces
-    if (normal.z == 0.0) {
-        // This avoids another branching statement, but multiplies by a constant of 0.84 if no vertical gradient,
-        // and otherwise calculates the gradient based on base + height
-        float fMin = mix(0.7, 0.98, 1.0 - u_light_intensity);
-        float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
-        directional *= (1.0 - u_vertical_gradient) + (u_vertical_gradient * factor);
-    }
-
-    // Assign final color based on surface + ambient light color, diffuse light directional, and light color
-    // with lower bounds adjusted to hue of light
-    // so that shading is tinted with the complementary (opposite) color to the light color
-    v_color.r += clamp(color.r * directional * u_light_color.r, mix(0.0, 0.3, 1.0 - u_light_color.r), 1.0);
-    v_color.g += clamp(color.g * directional * u_light_color.g, mix(0.0, 0.3, 1.0 - u_light_color.g), 1.0);
-    v_color.b += clamp(color.b * directional * u_light_color.b, mix(0.0, 0.3, 1.0 - u_light_color.b), 1.0);
-    v_color *= opacity;
+#ifdef TERRAIN
+    float ground = a_ground_height;
+#else
+    float ground = 0.0;
+#endif
+    set_plain_color(color, light_of(normal, t, base, height), opacity, z - ground);
 }
 ",
     ),
-    fragment: r"in vec4 v_color;
-
-void main() {
-    fragColor = v_color;
-}
-",
+    fragment: PLAIN_FRAGMENT,
     declarations: &GlslEsDeclarations::DEFAULT,
 };
 
@@ -492,10 +604,9 @@ highp vec4 pattern_to = u_pattern_to;
 };
 
 pub(crate) const FILL_EXTRUSION: GlslEsSource = GlslEsSource {
-    vertex: r"invariant gl_Position;
-
-out vec4 v_color;
-
+    vertex: concat!(
+        plain_vertex!(),
+        r"
 void main() {
     #ifndef HAS_UNIFORM_u_base
 highp float base = unpack_mix_vec2(a_base, u_base_t);
@@ -517,10 +628,14 @@ highp float opacity = clamp(unpack_mix_vec2(a_opacity, u_opacity_t), 0.0, 1.0) *
 #else
 highp float opacity = u_opacity;
 #endif
+#ifdef ELEVATION_COLOR
+    highp vec4 color = a_color;
+#else
     #ifndef HAS_UNIFORM_u_color
 highp vec4 color = unpack_mix_color(a_color, u_color_t);
 #else
 highp vec4 color = u_color;
+#endif
 #endif
 
     // A roof vertex: the walls are the instanced shader's.
@@ -537,47 +652,10 @@ highp vec4 color = u_color;
 #endif
     gl_Position = projectTileFor3D(a_pos, z);
 
-    // Relative luminance (how dark/bright is the surface color?)
-    float colorvalue = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
-
-    v_color = vec4(0.0, 0.0, 0.0, 1.0);
-
-    // Add slight ambient lighting so no extrusions are totally black
-    vec4 ambientlight = vec4(0.03, 0.03, 0.03, 1.0);
-    color += ambientlight;
-
-    // Calculate cos(theta), where theta is the angle between surface normal and diffuse light ray
-    float directional = clamp(dot(normal, u_light_position), 0.0, 1.0);
-
-    // Adjust directional so that
-    // the range of values for highlight/shading is narrower
-    // with lower light intensity
-    // and with lighter/brighter surface colors
-    directional = mix((1.0 - u_light_intensity), max((1.0 - colorvalue + u_light_intensity), 1.0), directional);
-
-    // Add gradient along z axis of side surfaces
-    if (normal.z == 0.0) {
-        // This avoids another branching statement, but multiplies by a constant of 0.84 if no vertical gradient,
-        // and otherwise calculates the gradient based on base + height
-        float fMin = mix(0.7, 0.98, 1.0 - u_light_intensity);
-        float factor = clamp((t + base) * pow(height / 150.0, 0.5), fMin, 1.0);
-        directional *= (1.0 - u_vertical_gradient) + (u_vertical_gradient * factor);
-    }
-
-    // Assign final color based on surface + ambient light color, diffuse light directional, and light color
-    // with lower bounds adjusted to hue of light
-    // so that shading is tinted with the complementary (opposite) color to the light color
-    v_color.r += clamp(color.r * directional * u_light_color.r, mix(0.0, 0.3, 1.0 - u_light_color.r), 1.0);
-    v_color.g += clamp(color.g * directional * u_light_color.g, mix(0.0, 0.3, 1.0 - u_light_color.g), 1.0);
-    v_color.b += clamp(color.b * directional * u_light_color.b, mix(0.0, 0.3, 1.0 - u_light_color.b), 1.0);
-    v_color *= opacity;
+    set_plain_color(color, light_of(normal, t, base, height), opacity, height);
 }
 ",
-    fragment: r"in vec4 v_color;
-
-void main() {
-    fragColor = v_color;
-}
-",
+    ),
+    fragment: PLAIN_FRAGMENT,
     declarations: &GlslEsDeclarations::DEFAULT,
 };

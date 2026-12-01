@@ -323,6 +323,12 @@ impl ShaderKey {
         ShaderKey { program, defines: defines.into() }
     }
 
+    /// The variant of the same program with the define `define` too.
+    #[must_use]
+    pub fn with_define(&self, define: &str) -> ShaderKey {
+        ShaderKey::new(self.program, self.defines.iter().cloned().chain([define.to_owned()]))
+    }
+
     #[must_use]
     pub fn program(&self) -> &'static Program {
         self.program
@@ -360,6 +366,7 @@ impl ShaderKey {
                 self.program.properties.is_empty()
                     || self.program.properties.iter().any(|property| !self.reads_uniform(property.name))
             }
+            Variants::Defined(name) => self.defines_name(name),
         }
     }
 

@@ -101,6 +101,11 @@ impl Interpolate {
         }
     }
 
+    /// The inputs of the stops, in order.
+    pub(crate) fn stop_inputs(&self) -> impl Iterator<Item = f64> + '_ {
+        self.stops.iter().map(|(input, _)| input)
+    }
+
     /// Return the smallest range of stops that covers the interval
     /// [lower, upper].
     #[must_use]
