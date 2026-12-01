@@ -26,8 +26,7 @@ if [[ -n ${usage_test_target:-} ]]; then
     rustup target add "$usage_test_target"
     if [[ -n ${usage_backend:-} ]]; then
         export MLN_RENDER_BACKEND="$usage_backend"
-        # wgpu runs without its debug builds' validation layer, as in ci:test.
-        export MLN_VULKAN_VALIDATION=0 WGPU_VALIDATION=0 MTL_DEBUG_LAYER=0 MTL_DEBUG_LAYER_ERROR_MODE=assert
+        export MLN_VULKAN_VALIDATION=0 MTL_DEBUG_LAYER=0 MTL_DEBUG_LAYER_ERROR_MODE=assert
         # Android emulators ship no system Khronos validation layer.
         [[ $usage_backend == vulkan && $usage_test_target != *-android* ]] && MLN_VULKAN_VALIDATION=abort
         [[ $usage_backend == metal ]] && MTL_DEBUG_LAYER=1

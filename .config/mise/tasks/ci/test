@@ -4,11 +4,9 @@
 #USAGE flag "--no-coverage" help="Run cargo nextest directly without cargo-llvm-cov instrumentation"
 #USAGE arg "<backend>" help="The backend, as MLN_RENDER_BACKEND names it, such as webgpu, metal, vulkan or gl"
 # vulkan runs under Vulkan's validation layer and metal under Metal's API
-# validation, and either aborts on an error. wgpu runs without the validation
-# layer that its debug builds load wherever the Vulkan SDK is installed, as on
-# the Windows runners: on Lavapipe, the layer can hold a frame's submit for
-# over a minute. The render suite through the worker codec, which doesn't
-# depend on the backend or the platform, runs with every test on Linux only.
+# validation, and either aborts on an error. The render suite through the
+# worker codec, which doesn't depend on the backend or the platform, runs with
+# every test on Linux only.
 set -euo pipefail
 source tools/dev-shell.sh
 filter=()
@@ -18,7 +16,7 @@ elif [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
     filter=(-E 'not test(=render_tests::render_tests_through_the_codec)')
 fi
 export MLN_RENDER_BACKEND="$usage_backend"
-export MLN_VULKAN_VALIDATION=0 WGPU_VALIDATION=0 MTL_DEBUG_LAYER=0 MTL_DEBUG_LAYER_ERROR_MODE=assert
+export MLN_VULKAN_VALIDATION=0 MTL_DEBUG_LAYER=0 MTL_DEBUG_LAYER_ERROR_MODE=assert
 [[ $usage_backend == vulkan ]] && MLN_VULKAN_VALIDATION=abort
 [[ $usage_backend == metal ]] && MTL_DEBUG_LAYER=1
 if [[ ${usage_no_coverage:-false} == true ]]; then

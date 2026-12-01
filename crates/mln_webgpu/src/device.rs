@@ -8,7 +8,10 @@
 //! one thread names an object (`vkSetDebugUtilsObjectNameEXT`, which wgpu
 //! calls for each labeled object) while another thread destroys an instance.
 //! The instance takes wgpu's other variables too, such as
-//! `WGPU_DISCARD_HAL_LABELS`, which leaves the objects unnamed.
+//! `WGPU_DISCARD_HAL_LABELS`, which leaves the objects unnamed, and
+//! `WGPU_VALIDATION=1`, which turns on the backend's validation: Khronos'
+//! Vulkan validation layer, or Direct3D 12's debug layer. Debug builds leave
+//! it off, as release builds do.
 
 use std::sync::{Arc, OnceLock};
 
@@ -67,8 +70,12 @@ fn shared_instance(backends: wgpu::Backends) -> wgpu::Instance {
     // The library makes no indirect calls, so the devices skip the pipeline
     // that validates them, which wgpu otherwise compiles for each device:
     // on macOS, that compile can wait minutes for Metal's shader cache.
-    // `WGPU_VALIDATION_INDIRECT_CALL=1` turns it back on.
-    descriptor.flags = descriptor.flags.difference(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL).with_env();
+    // `WGPU_VALIDATION_INDIRECT_CALL=1` turns it back on. The backend's
+    // validation, which wgpu's debug builds turn on wherever its layer is
+    // installed, waits for `WGPU_VALIDATION=1`: on a CPU rasterizer, Vulkan's
+    // layer can hold one frame's submit for over a minute.
+    let skipped = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL | wgpu::InstanceFlags::VALIDATION;
+    descriptor.flags = descriptor.flags.difference(skipped).with_env();
     let instance = wgpu::Instance::new(descriptor);
     instances.push((backends, instance.clone()));
     instance
