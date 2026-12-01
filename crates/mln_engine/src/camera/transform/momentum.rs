@@ -575,7 +575,7 @@ impl Transform {
             let point = ScreenCoordinate::new(center.x - step.x, center.y - step.y);
             // A step that has no LatLng is logged and stops. The map moves on
             // the plane at the center's altitude.
-            let unwrapped = match self.center_moving_on_plane(&point, &center, self.view().center_altitude()) {
+            let unwrapped = match self.center_panning_on_plane(&point, &center, self.view().center_altitude()) {
                 Ok(lat_lng) => lat_lng,
                 Err(e) => {
                     tracing::error!(target: log_target::GENERAL, error = %e.message, "Stopping a momentum step that has no location");

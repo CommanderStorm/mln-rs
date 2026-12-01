@@ -5,7 +5,19 @@ use crate::camera::{
     AnimationOptions, CameraDelta, CameraError, CameraMomentum, CameraOptions, CameraUpdate, CameraUpdateMode,
     GesturePhase, TransitionOutcome,
 };
+use crate::geo::ScreenCoordinate;
 use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
+
+/// The plane a continuous flat drag holds across its steps.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum DragPlane {
+    /// Holds the grabbed ground at this elevation (meters above sea level),
+    /// clamped below the eye on each step.
+    Height(f64),
+    /// The drag grabbed undrawn terrain below the horizon and pans on the
+    /// center's plane instead.
+    Center,
+}
 
 /// The gesture that camera deltas and updates with a phase make.
 #[derive(Clone, Copy, Debug, Default)]
@@ -21,6 +33,9 @@ pub(super) struct GestureState {
     /// The altitude the gesture holds over terrain, once it took it
     /// (see `terrain`).
     pub(super) altitude: Option<f64>,
+    /// The last cursor position and captured drag plane of a continuous flat
+    /// pan gesture.
+    pub(super) pan_hold: Option<(ScreenCoordinate, DragPlane)>,
 }
 
 impl GestureState {

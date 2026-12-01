@@ -710,6 +710,213 @@ fn a_drag_back_from_the_sky_pans_on_the_center_plane() {
     assert_eq!(pan(false), pan(true));
 }
 
+/// At 85° pitch, dragging in the foreground holds the grabbed ground 1:1 under
+/// the pointer, vertical and horizontal ground speed stay bounded all the way
+/// into the sky, crossing the horizon has no speed discontinuity, off-center
+/// vertical drags in the sky don't drift sideways, and dragging across the
+/// horizon and back returns to the start.
+#[test]
+fn a_drag_at_extreme_pitch_stays_bounded_and_continuous_across_the_horizon() {
+    let setup = || {
+        let mut transform = new_transform();
+        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        transform.resize(Size::new(800, 600)).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(ll(30.0, 20.0)),
+            zoom: Some(12.0),
+            pitch: Some(85.0),
+            ..Default::default()
+        });
+        transform
+    };
+    let world_px = |transform: &Transform| {
+        let view = transform.view();
+        view.world().project(&view.center(WrapMode::Unwrapped), view.scale())
+    };
+    let step_ground_px = |from: ScreenCoordinate, offset: ScreenCoordinate| {
+        let mut transform = setup();
+        let before = world_px(&transform);
+        let to = sc(from.x + offset.x, from.y + offset.y);
+        transform
+            .apply_camera_delta(&CameraDelta {
+                offset: Some(offset),
+                anchor: Some(to),
+                phase: GesturePhase::Begin,
+                ..Default::default()
+            })
+            .unwrap();
+        let after = world_px(&transform);
+        (after.x - before.x, after.y - before.y)
+    };
+
+    // Foreground dragging still pins the grabbed ground 1:1 under the pointer.
+    let mut fg = setup();
+    let mut pointer = sc(520.0, 520.0);
+    let grabbed = flat_ground_under(&fg, pointer);
+    for step in 0..10 {
+        let offset = sc(-6.0, -8.0);
+        pointer = sc(pointer.x + offset.x, pointer.y + offset.y);
+        let phase = if step == 0 { GesturePhase::Begin } else { GesturePhase::Update };
+        fg.apply_camera_delta(&CameraDelta {
+            offset: Some(offset),
+            anchor: Some(pointer),
+            phase,
+            ..Default::default()
+        })
+        .unwrap();
+        let off = off_by(&fg, &grabbed, pointer);
+        assert!(off < 0.01, "foreground step {step}: grabbed ground is {off} px off");
+    }
+
+    // Sweeping 1 px vertical and horizontal drags from foreground through the
+    // horizon into the sky stays bounded and has no jump across the horizon.
+    let horizon = horizon_row(&setup());
+    let mut prev_vy: Option<f64> = None;
+    let mut prev_hx: Option<f64> = None;
+    for y in (40..=560).step_by(4) {
+        let y = f64::from(y);
+        let (vdx, vdy) = step_ground_px(sc(400.0, y), sc(0.0, -1.0));
+        assert_abs_diff_eq!(vdx, 0.0, epsilon = 1e-6);
+        assert!(vdy > 0.0 && vdy <= 3.01, "y={y}: vertical gain {vdy} out of bounds");
+        if let Some(prev) = prev_vy {
+            assert!((vdy - prev).abs() < 0.35, "y={y}: vertical gain jumped from {prev} to {vdy}");
+        }
+        prev_vy = Some(vdy);
+
+        let (hdx, hdy) = step_ground_px(sc(400.0, y), sc(1.0, 0.0));
+        assert_abs_diff_eq!(hdy, 0.0, epsilon = 1e-6);
+        let hgain = -hdx;
+        assert!(hgain > 0.0 && hgain <= 2.01, "y={y}: horizontal gain {hgain} out of bounds");
+        if let Some(prev) = prev_hx {
+            assert!((hgain - prev).abs() < 0.35, "y={y}: horizontal gain jumped from {prev} to {hgain}");
+        }
+        prev_hx = Some(hgain);
+    }
+
+    // Directly straddling the horizon: 1 px above and 1 px below move at the same speed.
+    let (_, below_v) = step_ground_px(sc(400.0, horizon + 2.0), sc(0.0, -1.0));
+    let (_, above_v) = step_ground_px(sc(400.0, horizon - 2.0), sc(0.0, -1.0));
+    assert_abs_diff_eq!(below_v, above_v, epsilon = 1e-6);
+    let (below_h, _) = step_ground_px(sc(400.0, horizon + 2.0), sc(1.0, 0.0));
+    let (above_h, _) = step_ground_px(sc(400.0, horizon - 2.0), sc(1.0, 0.0));
+    assert_abs_diff_eq!(below_h, above_h, epsilon = 1e-6);
+
+    // Horizontal drag at screen center stays 1:1 even at 85° pitch.
+    let (center_hdx, center_hdy) = step_ground_px(sc(400.0, 300.0), sc(10.0, 0.0));
+    assert_abs_diff_eq!(-center_hdx, 10.0, epsilon = 1e-3);
+    assert_abs_diff_eq!(center_hdy, 0.0, epsilon = 1e-6);
+
+    // Off-center vertical drag in the sky has no sideways drift.
+    let (sky_dx, sky_dy) = step_ground_px(sc(700.0, horizon - 60.0), sc(0.0, -20.0));
+    assert_abs_diff_eq!(sky_dx, 0.0, epsilon = 1e-6);
+    assert_abs_diff_eq!(sky_dy, 60.0, epsilon = 1e-6);
+
+    // Dragging across the horizon and right back returns to the starting center.
+    let mut roundtrip = setup();
+    let start = world_px(&roundtrip);
+    let mut pos = sc(620.0, 480.0);
+    let step = sc(-4.0, -16.0);
+    for i in 0..25 {
+        pos = sc(pos.x + step.x, pos.y + step.y);
+        roundtrip
+            .apply_camera_delta(&CameraDelta {
+                offset: Some(step),
+                anchor: Some(pos),
+                phase: if i == 0 { GesturePhase::Begin } else { GesturePhase::Update },
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    assert!(pos.y < horizon - 50.0, "crossed well into the sky");
+    let back = sc(-step.x, -step.y);
+    for _ in 0..25 {
+        pos = sc(pos.x + back.x, pos.y + back.y);
+        roundtrip
+            .apply_camera_delta(&CameraDelta {
+                offset: Some(back),
+                anchor: Some(pos),
+                phase: GesturePhase::Update,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let end = world_px(&roundtrip);
+    assert_abs_diff_eq!(start.x, end.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(start.y, end.y, epsilon = 1e-6);
+}
+
+/// High-pitch panning respects bearing, roll, padding, and center altitude:
+/// foreground drags stay 1:1 under the pointer, and sky drags move in the
+/// camera's rolled screen direction at the capped speed.
+#[test]
+fn high_pitch_pan_respects_bearing_roll_padding_and_altitude() {
+    for (bearing, roll, padding, altitude) in [
+        (0.0, 0.0, EdgeInsets::default(), 0.0),
+        (90.0, 0.0, EdgeInsets::default(), 0.0),
+        (-135.0, 0.0, EdgeInsets::new(120.0, 40.0, 20.0, 80.0), 0.0),
+        (35.0, 90.0, EdgeInsets::default(), 0.0),
+        (25.0, -30.0, EdgeInsets::new(60.0, 30.0, 10.0, 50.0), 600.0),
+    ] {
+        let mut transform = new_transform();
+        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        transform.resize(Size::new(800, 600)).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(ll(30.0, 20.0)),
+            zoom: Some(12.0),
+            bearing: Some(bearing),
+            pitch: Some(85.0),
+            roll: Some(roll),
+            padding: Some(padding),
+            center_altitude: Some(altitude),
+            ..Default::default()
+        });
+        let view = transform.view();
+        let center = view.padding().center_in(view.size());
+        // Screen direction pointing down into the foreground under `roll`.
+        let (sin_r, cos_r) = deg2rad(roll).sin_cos();
+        // Unrolled (u=0, v=-1) maps to screen (sx = sin_r, sy = -cos_r), so in
+        // y-down screen coordinates: (dx = sin_r, dy = cos_r).
+        let fg_start = sc(center.x + 180.0 * sin_r, center.y + 180.0 * cos_r);
+        let fg_offset = sc(5.0 * cos_r - 5.0 * sin_r, -5.0 * sin_r - 5.0 * cos_r);
+        let fg_to = sc(fg_start.x + fg_offset.x, fg_start.y + fg_offset.y);
+        let grabbed = flat_ground_under(&transform, fg_start);
+        transform
+            .apply_camera_delta(&CameraDelta {
+                offset: Some(fg_offset),
+                anchor: Some(fg_to),
+                phase: GesturePhase::Begin,
+                ..Default::default()
+            })
+            .unwrap();
+        let off = off_by(&transform, &grabbed, fg_to);
+        assert!(off < 0.05, "bearing={bearing}, roll={roll}, altitude={altitude}: foreground drag is {off} px off");
+
+        // Now drag purely toward the sky along the rolled horizon normal, well
+        // into the sky: should move 3x ground pixels strictly along the
+        // camera's ground-forward axis with zero sideways drift.
+        let sky_from = sc(center.x - 160.0 * sin_r, center.y - 160.0 * cos_r);
+        let sky_offset = sc(-10.0 * sin_r, -10.0 * cos_r);
+        let sky_to = sc(sky_from.x + sky_offset.x, sky_from.y + sky_offset.y);
+        let before =
+            transform.view().world().project(&transform.view().center(WrapMode::Unwrapped), transform.view().scale());
+        transform
+            .apply_camera_delta(&CameraDelta {
+                offset: Some(sky_offset),
+                anchor: Some(sky_to),
+                phase: GesturePhase::Begin,
+                ..Default::default()
+            })
+            .unwrap();
+        let after =
+            transform.view().world().project(&transform.view().center(WrapMode::Unwrapped), transform.view().scale());
+        let (dx, dy) = (after.x - before.x, after.y - before.y);
+        let (sin_a, cos_a) = transform.view().angle().sin_cos();
+        // Expected world shift for `dy_ground = +30`, `dx_ground = 0`.
+        assert_abs_diff_eq!(dx, 30.0 * sin_a, epsilon = 1e-4);
+        assert_abs_diff_eq!(dy, 30.0 * cos_a, epsilon = 1e-4);
+    }
+}
+
 #[test]
 fn invalid_camera_deltas_are_refused() {
     let mut transform = zoom_8();

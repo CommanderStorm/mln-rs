@@ -278,6 +278,47 @@ fn a_grab_in_the_sky_pans_on_the_center_plane() {
     assert_eq!(pan(None), pan(Some(DVec2::new(266.0, 40.0))));
 }
 
+/// At 85° pitch over terrain, dragging continuously across the horizon in
+/// either direction keeps per-step travel bounded and avoids a speed jump when
+/// crossing between sky and land.
+#[test]
+fn a_drag_over_terrain_across_the_horizon_stays_smooth_and_bounded() {
+    for downward in [false, true] {
+        let run_loop = Queue::<()>::new();
+        let ridge = Ridge::drawn();
+        let (mut map, _) = map_over(Some(&ridge), &run_loop);
+        map.set_bounds(&crate::camera::BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+        map.jump_to(&CameraOptions {
+            center: Some(start()),
+            zoom: Some(12.0),
+            pitch: Some(85.0),
+            ..Default::default()
+        });
+        let horizon_y = 256.0 - map.transform_state().view().mercator_horizon();
+        let mut pointer = DVec2::new(256.0, if downward { horizon_y - 40.0 } else { horizon_y + 40.0 });
+        let offset = DVec2::new(0.0, if downward { 4.0 } else { -4.0 });
+        let mut prev_dist: Option<f64> = None;
+        for step in 0..20 {
+            let before = world(&map.transform_state().view().center(WrapMode::Unwrapped));
+            pointer += offset;
+            map.apply_camera_delta(&drag(phase(step), offset, Some(pointer))).unwrap();
+            let after = world(&map.transform_state().view().center(WrapMode::Unwrapped));
+            let moved_px = (after - before).length() / PIXEL;
+            assert!(
+                moved_px > 0.0 && moved_px <= 12.05,
+                "downward={downward}, step {step}: moved {moved_px} px for 4 px drag"
+            );
+            if let Some(prev) = prev_dist {
+                assert!(
+                    (moved_px - prev).abs() < 1.0,
+                    "downward={downward}, step {step}: speed jumped from {prev} to {moved_px} px"
+                );
+            }
+            prev_dist = Some(moved_px);
+        }
+    }
+}
+
 /// A drag on the globe in ten steps over a plateau 2000 m high below the
 /// center, with the bearing held and free, keeps the ground it grabbed
 /// under the pointer at every step, where a drag solved on the sea-level

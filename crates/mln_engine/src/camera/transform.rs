@@ -602,37 +602,65 @@ impl Transform {
             return Ok(());
         }
 
+        let size = self.state.view().size();
+        let center = self.state.view().padding().center_in(size);
         let mut center_offset = *offset;
 
-        // Reduce the offset so that it never goes past the horizon. If it
-        // goes past the horizon, the pan direction is opposite of the
-        // intended direction.
+        // Keep a large unanchored move short of the horizon so a single call
+        // cannot jump across the world.
         let pitch = self.state.view().pitch();
         let offset_length = offset.x.hypot(offset.y);
-        if pitch > 0.0 && offset_length > 0.0 {
-            let camera_to_center =
-                0.5 * f64::from(self.state.view().size().height) / (self.state.view().fov() / 2.0).tan();
+        if anchor.is_none() && pitch > 0.0 && offset_length > 0.0 {
+            let camera_to_center = 0.5 * f64::from(size.height) / (self.state.view().fov() / 2.0).tan();
             let pixels_to_horizon = (camera_to_center / pitch.tan()).abs();
             // must be < 1 to keep the offset short of the horizon
             let horizon_factor = 0.75;
-            let scale = pixels_to_horizon * horizon_factor / offset_length;
+            let max_offset = (pixels_to_horizon * horizon_factor).max(f64::from(size.height));
+            let scale = max_offset / offset_length;
             if scale < 1.0 {
                 center_offset = ScreenCoordinate::new(offset.x * scale, offset.y * scale);
             }
         }
 
-        let size = self.state.view().size();
-        let center = self.state.view().padding().center_in(size);
         let point_on_screen = ScreenCoordinate::new(center.x - center_offset.x, center.y - center_offset.y);
-        // The ground the pointer grabbed follows it, on its plane; without an
-        // anchor, the map moves on the plane at the center's altitude. Use
-        // unwrapped LatLng to carry information about the move's direction.
-        let anchored = anchor.and_then(|anchor| {
+        // On an anchored drag, capture the plane once at drag start and hold
+        // it while the cursor moves continuously across steps, so sweeping
+        // over ridges or across the horizon doesn't switch planes mid-drag.
+        let (from, to, height) = if let Some(anchor) = anchor {
             let grabbed = ScreenCoordinate::new(anchor.x - offset.x, anchor.y - offset.y);
-            Some((grabbed, anchor, self.anchor_plane(&grabbed, &anchor)?))
-        });
-        let (from, to, height) = anchored.unwrap_or((point_on_screen, center, self.view().center_altitude()));
-        let center = self.center_moving_on_plane(&from, &to, height)?;
+            let plane = if self.gesture.active
+                && let Some((cursor, plane)) = self.gesture.pan_hold
+                && (cursor.x - grabbed.x).hypot(cursor.y - grabbed.y) < 1e-3
+            {
+                plane
+            } else if let Some(height) = self.grabbed_height(&grabbed) {
+                gesture::DragPlane::Height(height)
+            } else {
+                // Over terrain, `grabbed_height` is `None` both in the sky
+                // (above the horizon) and over undrawn terrain below it. A
+                // sky-started drag uses the center's altitude at the pointer so
+                // panning stays continuous across the horizon; undrawn terrain
+                // below the horizon falls back to the view center.
+                let view = self.view();
+                let center_alt = view.center_altitude();
+                if anchor::sees_plane(view, &flip_y(view, &grabbed), center_alt) {
+                    gesture::DragPlane::Center
+                } else {
+                    gesture::DragPlane::Height(center_alt)
+                }
+            };
+            if self.gesture.active {
+                self.gesture.pan_hold = Some((anchor, plane));
+            }
+            match plane {
+                gesture::DragPlane::Height(height) => (grabbed, anchor, self.clamp_anchor_height(height)),
+                gesture::DragPlane::Center => (point_on_screen, center, self.view().center_altitude()),
+            }
+        } else {
+            self.gesture.pan_hold = None;
+            (point_on_screen, center, self.view().center_altitude())
+        };
+        let center = self.center_panning_on_plane(&from, &to, height)?;
         self.ease_to(&CameraOptions { center: Some(center), ..Default::default() }, animation);
         Ok(())
     }
