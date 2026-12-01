@@ -9,11 +9,10 @@
 // `Failed` reply with the header's id, and a frame whose header it can't
 // read an empty reply, which the map side takes as the instance lost.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use mln_style::error::Error;
+use parking_lot::Mutex;
 
 use super::envelope::{self, Encoded};
 use super::worker_side::WorkerCodec;
@@ -29,10 +28,10 @@ pub(crate) type Replies = Arc<dyn Fn(Encoded) + Send + Sync>;
 
 /// What one worker instance runs.
 pub struct TileWorkerHost {
-    jobs: RefCell<Jobs>,
+    jobs: Mutex<Jobs>,
     /// Shared with the replies of image decodes, which encode with it when
     /// the decoder answers.
-    codec: Rc<RefCell<WorkerCodec>>,
+    codec: Arc<Mutex<WorkerCodec>>,
     replies: Replies,
 }
 
@@ -49,12 +48,12 @@ impl TileWorkerHost {
     /// 32 MiB.
     pub fn new(registry: Arc<Registry>, replies: impl Fn(Encoded) + Send + Sync + 'static) -> Self {
         TileWorkerHost {
-            jobs: RefCell::new(Jobs {
+            jobs: Mutex::new(Jobs {
                 cache: DataCache::new(DEFAULT_DATA_CACHE_BYTES),
                 // The labelled tiles of a view that resume here, about.
                 memo: DiscoveryMemo::new(16),
             }),
-            codec: Rc::new(RefCell::new(WorkerCodec::new(registry))),
+            codec: Arc::new(Mutex::new(WorkerCodec::new(registry))),
             replies: Arc::new(replies),
         }
     }
@@ -64,15 +63,15 @@ impl TileWorkerHost {
         let Some((id, body)) = envelope::read_job_id(request) else {
             return self.lost("a tile worker request without a job id");
         };
-        let decoded = self.codec.borrow_mut().decode_job(body);
+        let decoded = self.codec.lock().decode_job(body);
         let send = {
-            let codec = Rc::clone(&self.codec);
+            let codec = Arc::clone(&self.codec);
             let replies = Arc::clone(&self.replies);
-            move |reply: Reply, times| replies(codec.borrow_mut().encode_reply(&reply, &times))
+            move |reply: Reply, times| replies(codec.lock().encode_reply(&reply, &times))
         };
         match decoded {
             Ok(job) => {
-                let mut jobs = self.jobs.borrow_mut();
+                let mut jobs = self.jobs.lock();
                 let Jobs { cache, memo } = &mut *jobs;
                 run_job(Run { id, job, superseded: Arc::default() }, Some(cache), Some(memo), send);
             }

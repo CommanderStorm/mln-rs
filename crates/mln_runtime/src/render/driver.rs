@@ -1,6 +1,6 @@
 //! The graphics work of a render session that the host's thread runs.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -28,7 +28,7 @@ use crate::runtime::Outbox;
 pub struct DriverWork {
     shared: Arc<SessionShared>,
     /// The session's worker, once the first service built it.
-    worker: RefCell<Option<Worker>>,
+    worker: Cell<Option<Worker>>,
     /// The overlay that [`set_overlay`](Self::set_overlay) gave, until a
     /// service hands it to the worker.
     overlay: Cell<Option<SurfaceOverlay>>,
@@ -50,7 +50,7 @@ impl DriverWork {
     pub(crate) fn new(shared: Arc<SessionShared>) -> DriverWork {
         DriverWork {
             shared,
-            worker: RefCell::new(None),
+            worker: Cell::new(None),
             overlay: Cell::new(None),
             servicing: Cell::new(false),
             finished: Cell::new(false),
@@ -108,7 +108,7 @@ impl DriverWork {
             // thread during a service. It's armed again only once the queue
             // is empty; work that came just before that runs here too.
             armed.store(false, Ordering::SeqCst);
-            let mut worker = self.worker.borrow_mut();
+            let mut worker = self.worker.take();
             let mut overlay = self.overlay.take();
             worker::build(&self.shared, &mut worker, &mut overlay);
             match worker.as_mut() {
@@ -125,7 +125,7 @@ impl DriverWork {
                 armed.store(false, Ordering::SeqCst);
             }
             let done = worker.as_ref().is_some_and(Worker::is_done);
-            drop(worker);
+            self.worker.set(worker);
             if abandoned || done {
                 self.end();
             }
@@ -146,7 +146,7 @@ impl DriverWork {
         self.finished.set(true);
         let mut outbox = Outbox::default();
         let gate = self.shared.gate.lock();
-        let worker = self.worker.borrow_mut().take();
+        let worker = self.worker.take();
         if let Some(worker) = worker {
             worker.close(&mut outbox);
         }

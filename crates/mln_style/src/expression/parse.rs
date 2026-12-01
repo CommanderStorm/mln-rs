@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -106,7 +106,7 @@ pub struct ParsingContext {
     key: String,
     expected: Option<Type>,
     scope: Option<Rc<Scope>>,
-    errors: Rc<RefCell<Vec<ParsingError>>>,
+    errors: Vec<ParsingError>,
     functions: Arc<Functions>,
 }
 
@@ -204,7 +204,7 @@ impl ParsingContext {
             key: String::new(),
             expected: None,
             scope: None,
-            errors: Rc::new(RefCell::new(Vec::new())),
+            errors: Vec::new(),
             functions: Arc::clone(functions),
         }
     }
@@ -225,15 +225,25 @@ impl ParsingContext {
         ParsingContext { key: self.key.clone(), ..ParsingContext::new(&self.functions) }
     }
 
-    /// A context for an operand of this one's expression, sharing its errors.
-    fn child(&self, index: usize, expected: Option<Type>, scope: Option<Rc<Scope>>) -> Self {
-        ParsingContext {
-            key: format!("{}[{}]", self.key, index),
-            expected,
-            scope,
-            errors: Rc::clone(&self.errors),
-            functions: Arc::clone(&self.functions),
-        }
+    /// Parse `value` as the `index`th operand, temporarily switching `key`,
+    /// `expected`, and `scope` while sharing `self.errors`.
+    fn parse_child(
+        &mut self,
+        value: &Convertible<'_>,
+        index: usize,
+        expected: Option<Type>,
+        scope: Option<Rc<Scope>>,
+        type_annotation_option: Option<TypeAnnotationOption>,
+    ) -> ParseResult {
+        let prev_key_len = self.key.len();
+        let _ = write!(self.key, "[{index}]");
+        let prev_expected = std::mem::replace(&mut self.expected, expected);
+        let prev_scope = std::mem::replace(&mut self.scope, scope);
+        let result = self.parse_value(value, type_annotation_option);
+        self.key.truncate(prev_key_len);
+        self.expected = prev_expected;
+        self.scope = prev_scope;
+        result
     }
 
     pub(crate) fn functions(&self) -> &Arc<Functions> {
@@ -247,17 +257,17 @@ impl ParsingContext {
 
     #[must_use]
     pub fn errors(&self) -> Vec<ParsingError> {
-        self.errors.borrow().clone()
+        self.errors.clone()
     }
 
     #[must_use]
     pub(crate) fn has_errors(&self) -> bool {
-        !self.errors.borrow().is_empty()
+        !self.errors.is_empty()
     }
 
     #[must_use]
     pub fn combined_errors(&self) -> String {
-        self.errors.borrow().iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
+        self.errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
     }
 
     /// Parse the given style-spec JSON value as an expression.
@@ -308,8 +318,8 @@ impl ParsingContext {
         expected: Option<Type>,
         type_annotation_option: Option<TypeAnnotationOption>,
     ) -> ParseResult {
-        let mut child = self.child(index, expected, self.scope.clone());
-        child.parse_value(value, type_annotation_option)
+        let scope = self.scope.clone();
+        self.parse_child(value, index, expected, scope, type_annotation_option)
     }
 
     /// Parse a child expression with additional bindings in scope.
@@ -320,8 +330,8 @@ impl ParsingContext {
         expected: Option<Type>,
         bindings: &Bindings,
     ) -> ParseResult {
-        let mut child = self.child(index, expected, Some(Rc::new(Scope::new(bindings.clone(), self.scope.clone()))));
-        child.parse_value(value, None)
+        let scope = Some(Rc::new(Scope::new(bindings.clone(), self.scope.clone())));
+        self.parse_child(value, index, expected, scope, None)
     }
 
     /// Check whether `t` is a subtype of `expected`, collecting an error if
@@ -340,26 +350,23 @@ impl ParsingContext {
     }
 
     pub(crate) fn error(&mut self, message: String) {
-        self.errors.borrow_mut().push(ParsingError { message, key: self.key.clone() });
+        self.errors.push(ParsingError { message, key: self.key.clone() });
     }
 
     pub(crate) fn error_at(&mut self, message: String, child: usize) {
-        self.errors.borrow_mut().push(ParsingError { message, key: format!("{}[{}]", self.key, child) });
+        self.errors.push(ParsingError { message, key: format!("{}[{}]", self.key, child) });
     }
 
     pub(crate) fn error_at2(&mut self, message: String, child: usize, grandchild: usize) {
-        self.errors
-            .borrow_mut()
-            .push(ParsingError { message, key: format!("{}[{}][{}]", self.key, child, grandchild) });
+        self.errors.push(ParsingError { message, key: format!("{}[{}][{}]", self.key, child, grandchild) });
     }
 
-    pub(crate) fn append_errors(&mut self, ctx: &ParsingContext) {
-        let mut theirs = ctx.errors.borrow_mut();
-        self.errors.borrow_mut().append(&mut theirs);
+    pub(crate) fn append_errors(&mut self, ctx: &mut ParsingContext) {
+        self.errors.append(&mut ctx.errors);
     }
 
     pub(crate) fn clear_errors(&mut self) {
-        self.errors.borrow_mut().clear();
+        self.errors.clear();
     }
 
     /// Parse the given style-spec JSON value as an expression: a literal, or
@@ -400,7 +407,7 @@ impl ParsingContext {
         };
 
         let Some(mut expr) = parsed else {
-            debug_assert!(!self.errors.borrow().is_empty());
+            debug_assert!(self.has_errors());
             return None;
         };
 
@@ -437,7 +444,7 @@ impl ParsingContext {
             } else {
                 let t = expr.type_();
                 self.check_type(&t);
-                if !self.errors.borrow().is_empty() {
+                if !self.errors.is_empty() {
                     return None;
                 }
             }

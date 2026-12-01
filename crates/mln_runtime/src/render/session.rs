@@ -2,7 +2,7 @@
 //! with the handle.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -533,11 +533,11 @@ impl SessionShared {
     /// inside another, such as from a completion that a release settles at
     /// once on this thread, is delivered after the outer one too.
     fn hold_sending(&self) -> Option<Sending<'_>> {
-        if SENDING.with(|sending| sending.borrow().contains(&self.id)) {
+        if with_sending(|sending| sending.contains(&self.id)) {
             return None;
         }
         let guard = self.sending.lock();
-        SENDING.with(|sending| sending.borrow_mut().push(self.id));
+        with_sending(|sending| sending.push(self.id));
         Some(Sending { id: self.id, _guard: guard })
     }
 
@@ -614,7 +614,7 @@ impl SessionShared {
         #[cfg(target_family = "wasm")]
         let run_now = self.driver == Driver::CoreWorker
             && !self.in_call.load(Ordering::SeqCst)
-            && !SENDING.with(|sending| sending.borrow().contains(&self.id));
+            && !with_sending(|sending| sending.contains(&self.id));
         let torn_down = (self.driver == Driver::CoreWorker && !on_driver).then(|| {
             let (sender, receiver) = std::sync::mpsc::sync_channel::<()>(1);
             worker::post(&self.queue, move |_, _| {
@@ -698,9 +698,18 @@ fn check_usable(state: &SessionState) -> Result<(), Error> {
 thread_local! {
     /// The driver wakes that this thread's posts asked for during a handle
     /// call, which may hold the session's locks.
-    static DEFERRED_WAKES: RefCell<Option<Vec<Wake>>> = const { RefCell::new(None) };
+    static DEFERRED_WAKES: Cell<Option<Vec<Wake>>> = const { Cell::new(None) };
     /// The sessions whose sending lock this thread holds.
-    static SENDING: RefCell<Vec<SessionId>> = const { RefCell::new(Vec::new()) };
+    static SENDING: Cell<Vec<SessionId>> = const { Cell::new(Vec::new()) };
+}
+
+fn with_sending<R>(f: impl FnOnce(&mut Vec<SessionId>) -> R) -> R {
+    SENDING.with(|sending| {
+        let mut ids = sending.take();
+        let result = f(&mut ids);
+        sending.set(ids);
+        result
+    })
 }
 
 /// A session's sending lock, which [`SessionShared::hold_sending`] took.
@@ -711,23 +720,22 @@ struct Sending<'a> {
 
 impl Drop for Sending<'_> {
     fn drop(&mut self) {
-        SENDING.with(|sending| sending.borrow_mut().retain(|id| *id != self.id));
+        with_sending(|sending| sending.retain(|id| *id != self.id));
     }
 }
 
 /// Runs `call`, which may post to a session's queue with the session's locks
 /// held, then the driver wakes that its posts asked for, with nothing locked.
 fn with_unlocked_wakes<R>(call: impl FnOnce() -> R) -> R {
-    let outer = DEFERRED_WAKES.with(|deferred| deferred.borrow_mut().replace(Vec::new()));
+    let outer = DEFERRED_WAKES.with(|deferred| deferred.replace(Some(Vec::new())));
     let result = call();
     let wakes = DEFERRED_WAKES.with(|deferred| {
-        let mut deferred = deferred.borrow_mut();
         let wakes = deferred.take().unwrap_or_default();
         match outer {
             // The outer call runs them.
             Some(mut outer) => {
                 outer.extend(wakes);
-                *deferred = Some(outer);
+                deferred.set(Some(outer));
                 Vec::new()
             }
             None => wakes,
@@ -741,9 +749,10 @@ fn with_unlocked_wakes<R>(call: impl FnOnce() -> R) -> R {
 
 /// Runs `wake` now, or once the handle call on this thread returns.
 fn wake_unlocked(wake: &Wake) {
-    let deferred = DEFERRED_WAKES.with(|deferred| match deferred.borrow_mut().as_mut() {
-        Some(wakes) => {
+    let deferred = DEFERRED_WAKES.with(|deferred| match deferred.take() {
+        Some(mut wakes) => {
             wakes.push(Arc::clone(wake));
+            deferred.set(Some(wakes));
             true
         }
         None => false,
@@ -1066,12 +1075,15 @@ fn start_thread(shared: Arc<SessionShared>) -> Result<(ThreadId, Option<Joined>)
         let id = shared.id;
         // The worker holds the session from here on.
         drop(shared);
-        let worker = RefCell::new(worker);
+        let worker = Cell::new(worker);
         crate::web::drive_session(id, queue.clone(), move || {
-            queue.run_once(&mut worker.borrow_mut());
+            let mut current = worker.take();
+            queue.run_once(&mut current);
             if queue.is_stopped() {
                 queue.close();
-                drop(worker.borrow_mut().take());
+                drop(current);
+            } else {
+                worker.set(current);
             }
         });
     });

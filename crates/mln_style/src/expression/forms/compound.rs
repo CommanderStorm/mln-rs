@@ -182,7 +182,7 @@ fn create_compound_expression_from(
     }
 
     if overloads.len() == 1 {
-        ctx.append_errors(&signature_context);
+        ctx.append_errors(&mut signature_context);
     } else {
         ctx.error(expected_types_error(overloads, &args));
     }
