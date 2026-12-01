@@ -8,8 +8,6 @@ runs:
   steps:
     - name: Install DXC
       shell: pwsh
-      # zizmor can't read PowerShell: this writes a path under RUNNER_TEMP to
-      # GITHUB_PATH.
       run: | # zizmor: ignore[github-env]
         $ErrorActionPreference = "Stop"
         $ProgressPreference = "SilentlyContinue"

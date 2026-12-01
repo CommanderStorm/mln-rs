@@ -101,9 +101,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev
 
-      # The read-only token lets zizmor check the pinned actions online: that
-      # each commit is in its repository, matches its version comment and has
-      # no known vulnerability.
       - name: Lint
         env:
           GH_TOKEN: ${{ github.token }}
