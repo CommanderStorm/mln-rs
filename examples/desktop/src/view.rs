@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use mln_engine::RenderMode;
 use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerKind};
+use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind};
 use mln_engine::map::MapEvent;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
@@ -797,7 +797,7 @@ impl View {
         };
         let factor = if repeat { 0.5 } else { 1.0 };
         let input = Input::Delta {
-            position: self.center(),
+            anchor: None,
             discrete: true,
             pan: ScreenCoordinate::new(pan.0 * factor, pan.1 * factor),
             zoom: zoom * factor,
@@ -876,8 +876,8 @@ impl View {
     /// Carries out what the controls ask.
     fn apply(&mut self, action: Action, now: Instant) {
         match action {
-            Action::ZoomIn => self.gesture(zoom_step(self.center(), 1.0), now),
-            Action::ZoomOut => self.gesture(zoom_step(self.center(), -1.0), now),
+            Action::ZoomIn => self.gesture(zoom_step(1.0), now),
+            Action::ZoomOut => self.gesture(zoom_step(-1.0), now),
             Action::ResetNorth => {
                 let north = CameraUpdate {
                     mode: CameraUpdateMode::Ease,
@@ -1117,13 +1117,16 @@ impl View {
 
         let center = self.center();
         let (cx, cy) = (center.x, center.y);
-        let none = Modes::default();
-        let rotate = Modes { rotate: true, ..none };
-        let box_zoom = Modes { box_zoom: true, ..none };
         let at = |x: f64, y: f64| ScreenCoordinate::new(x, y);
-        let down = |modes: Modes| Input::PointerDown { id: 0, kind: PointerKind::Mouse, position: center, modes };
-        let drag = |modes: Modes, dx: f64, dy: f64| {
-            let mut inputs = vec![Input::PointerMove { id: 0, position: center }, down(modes)];
+        let down = |drag_action: DragAction| Input::PointerDown {
+            id: 0,
+            kind: PointerKind::Mouse,
+            position: center,
+            drag_action,
+            flags: PointerFlags::default(),
+        };
+        let drag = |drag_action: DragAction, dx: f64, dy: f64| {
+            let mut inputs = vec![Input::PointerMove { id: 0, position: center }, down(drag_action)];
             for i in 1..=10 {
                 let t = f64::from(i) / 10.0;
                 inputs.push(Input::PointerMove { id: 0, position: at(cx + dx * t, cy + dy * t) });
@@ -1132,7 +1135,7 @@ impl View {
             inputs
         };
         let wheel = |discrete: bool, zoom: f64| Input::Delta {
-            position: center,
+            anchor: Some(center),
             discrete,
             pan: ScreenCoordinate::default(),
             zoom,
@@ -1142,7 +1145,7 @@ impl View {
         // A trackpad pinch's update, as the host sends it: zoom levels, and
         // the fingers' clockwise turn as a bearing the other way.
         let pinch = |zoom: f64, rotation: f64| Input::Delta {
-            position: center,
+            anchor: Some(center),
             discrete: false,
             pan: ScreenCoordinate::default(),
             zoom,
@@ -1151,7 +1154,7 @@ impl View {
         };
         let (name, inputs, keys, actions): (&str, Vec<Input>, Vec<KeyCode>, Vec<Action>) = match step {
             0 => ("start", vec![], vec![], vec![]),
-            1 => ("drag (pan, then glide) by (200, 100)", drag(none, 200.0, 100.0), vec![], vec![]),
+            1 => ("drag (pan, then glide) by (200, 100)", drag(DragAction::Pan, 200.0, 100.0), vec![], vec![]),
             2 => ("scroll up 5 wheel detents (eased)", vec![wheel(true, 1.0 / 3.0); 5], vec![], vec![]),
             3 => ("scroll down 2 wheel detents (eased)", vec![wheel(true, -1.0 / 3.0); 2], vec![], vec![]),
             4 => ("scroll a trackpad up 240 px", vec![wheel(false, 0.1); 8], vec![], vec![]),
@@ -1159,17 +1162,17 @@ impl View {
                 "double click (zoom in, animated)",
                 vec![
                     Input::PointerMove { id: 0, position: center },
-                    down(none),
+                    down(DragAction::Pan),
                     Input::PointerUp { id: 0, position: center },
-                    down(none),
+                    down(DragAction::Pan),
                     Input::PointerUp { id: 0, position: center },
                 ],
                 vec![],
                 vec![],
             ),
-            6 => ("ctrl+drag (rotate)", drag(rotate, 150.0, 0.0), vec![], vec![]),
-            7 => ("right drag up (tilt)", drag(rotate, 0.0, -120.0), vec![], vec![]),
-            8 => ("shift+drag (box zoom)", drag(box_zoom, 200.0, 150.0), vec![], vec![]),
+            6 => ("ctrl+drag (rotate)", drag(DragAction::Rotate, 150.0, 0.0), vec![], vec![]),
+            7 => ("right drag up (tilt)", drag(DragAction::Rotate, 0.0, -120.0), vec![], vec![]),
+            8 => ("shift+drag (box zoom)", drag(DragAction::BoxZoom, 200.0, 150.0), vec![], vec![]),
             9 => (
                 "trackpad pinch (zoom out half a level, turn 20 degrees counterclockwise, then glide)",
                 std::iter::repeat_n(pinch(-0.05, -2.0), 10).chain([Input::DeltaEnd { fling: None }]).collect(),
@@ -1235,10 +1238,17 @@ impl View {
     }
 }
 
-/// A discrete delta that zooms `levels` around `position`, as a button or a
-/// key does.
-fn zoom_step(position: ScreenCoordinate, levels: f64) -> Input {
-    Input::Delta { position, discrete: true, pan: ScreenCoordinate::default(), zoom: levels, bearing: 0.0, pitch: 0.0 }
+/// A discrete delta that zooms `levels` around the padded camera center, as a
+/// button or a key does.
+fn zoom_step(levels: f64) -> Input {
+    Input::Delta {
+        anchor: None,
+        discrete: true,
+        pan: ScreenCoordinate::default(),
+        zoom: levels,
+        bearing: 0.0,
+        pitch: 0.0,
+    }
 }
 
 /// The viewport options that set whether drags and zooms on the globe turn

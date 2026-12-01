@@ -1,17 +1,15 @@
 //! What hosts feed the recognizer, and the gestures it reports back.
 //!
 //! Hosts translate each platform event on its own, with no memory: which
-//! buttons and keys mean which [`Modes`], and how far a wheel, dial or key
-//! moves the camera ([`Input::Delta`]). The recognizer interprets them over
-//! time.
-
-use std::ops::BitOr;
+//! buttons and keys map to a pointer's [`DragAction`], [`PointerFlags`] and
+//! [`Modes`], and how far a wheel, dial or key moves the camera
+//! ([`Input::Delta`]). The recognizer interprets them over time.
 
 use crate::geo::ScreenCoordinate;
 use crate::gestures::options::Axis;
 
-/// What kind of device a pointer is. Touches pinch, twist and tilt with two
-/// fingers, and a held second tap zooms as it drags.
+/// What kind of device a pointer is. Determines which slop applies and pairs
+/// double taps by device kind; touches may also track multiple pointers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointerKind {
     Mouse,
@@ -19,11 +17,53 @@ pub enum PointerKind {
     Pen,
 }
 
-/// What a one-pointer drag or a double tap does instead of its default, from
-/// the pointer's held buttons (a mouse's secondary button rotates on most
-/// platforms) or from held keys ([`Input::Modes`]). A drag reads the modes
-/// when it starts and keeps them until it ends, and a double tap when it
-/// lifts; rotating wins over a box zoom.
+/// What a single-pointer drag does once the pointer crosses its slop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DragAction {
+    /// Pans the map, unless held [`Modes`] override it.
+    #[default]
+    Pan,
+    /// Never starts a single-pointer drag; taps, long presses, and any
+    /// gestures opted into via [`PointerFlags`] (pinch, double-tap drag) still
+    /// run.
+    None,
+    /// Sideways turns the map and up and down tilts it.
+    Rotate,
+    /// Draws a box that the map zooms to when the pointer lifts.
+    BoxZoom,
+}
+
+/// Per-pointer gesture capabilities on [`Input::PointerDown`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PointerFlags {
+    /// May join a two-pointer pinch, twist, or tilt (independent of
+    /// `drag_action`).
+    pub allow_pinch: bool,
+    /// May start a double-tap drag (quick zoom) when pressed right after a tap
+    /// (takes precedence over `drag_action`, including [`DragAction::None`]).
+    pub allow_tap_drag: bool,
+    /// A double tap by this pointer zooms out instead of in.
+    pub zoom_out: bool,
+}
+
+impl PointerFlags {
+    /// The default flags for `kind`: touches allow pinch and double-tap drag;
+    /// mouse and pen pointers start with none.
+    #[must_use]
+    pub const fn for_kind(kind: PointerKind) -> Self {
+        match kind {
+            PointerKind::Touch => Self { allow_pinch: true, allow_tap_drag: true, zoom_out: false },
+            PointerKind::Mouse | PointerKind::Pen => {
+                Self { allow_pinch: false, allow_tap_drag: false, zoom_out: false }
+            }
+        }
+    }
+}
+
+/// What held keys select for [`DragAction::Pan`] drags and double taps
+/// ([`Input::Modes`]). A drag reads the modes when it crosses slop and keeps
+/// them until it ends, and a double tap when it lifts; rotating wins over a
+/// box zoom.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modes {
     /// Sideways turns the map and up and down tilts it.
@@ -34,31 +74,21 @@ pub struct Modes {
     pub zoom_out: bool,
 }
 
-impl BitOr for Modes {
-    type Output = Modes;
-
-    fn bitor(self, other: Modes) -> Modes {
-        Modes {
-            rotate: self.rotate || other.rotate,
-            box_zoom: self.box_zoom || other.box_zoom,
-            zoom_out: self.zoom_out || other.zoom_out,
-        }
-    }
-}
-
 /// One input, in logical pixels from the viewport's top-left corner.
 ///
 /// When the view loses focus, hosts cancel the pointers they sent and send
 /// empty modes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input {
-    /// A pointer whose buttons the host maps to `modes`. Hosts send no
-    /// pointer whose buttons mean nothing, such as a mouse's middle button.
+    /// A pointer went down with the host's chosen `drag_action` and `flags`.
+    /// Hosts send no pointer whose buttons mean nothing, such as a mouse's
+    /// middle button.
     PointerDown {
         id: u32,
         kind: PointerKind,
         position: ScreenCoordinate,
-        modes: Modes,
+        drag_action: DragAction,
+        flags: PointerFlags,
     },
     PointerMove {
         id: u32,
@@ -80,10 +110,11 @@ pub enum Input {
     /// recognized), which the host converts into camera units: `pan` moves
     /// the map's content on screen in logical pixels, `zoom` adds levels,
     /// `bearing` turns clockwise in degrees, and `pitch` tilts in degrees.
-    /// Zoom and turns hold `position` in place. A pinch the platform
-    /// recognized, which scales by `s` and turns its fingers `r` degrees
-    /// clockwise, is a zoom of `log2(s)` and a bearing of `-r` around its
-    /// center: the map turns with the fingers.
+    /// Zoom and turns hold `anchor` in place, or the padded camera center when
+    /// `anchor` is `None`. A pinch the platform recognized, which scales by
+    /// `s` and turns its fingers `r` degrees clockwise, is a zoom of `log2(s)`
+    /// and a bearing of `-r` around its center: the map turns with the
+    /// fingers.
     ///
     /// A continuous delta (a trackpad scroll, a platform pinch) applies at
     /// once. A discrete one (a wheel detent, a key press) eases, and a quick
@@ -92,7 +123,7 @@ pub enum Input {
     /// [`Input::DeltaCancel`] ends them. During a pointer gesture they join
     /// it, and a pointer that goes down takes over from them.
     Delta {
-        position: ScreenCoordinate,
+        anchor: Option<ScreenCoordinate>,
         discrete: bool,
         pan: ScreenCoordinate,
         zoom: f64,
@@ -116,10 +147,11 @@ pub enum Input {
 }
 
 /// The speeds of a release the platform measured, per second in
-/// [`Input::Delta`]'s units. Zoom and turns hold `position` in place.
+/// [`Input::Delta`]'s units. Zooms and turns hold `anchor` in place, or the
+/// padded camera center when `None`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Fling {
-    pub position: ScreenCoordinate,
+    pub anchor: Option<ScreenCoordinate>,
     pub pan: ScreenCoordinate,
     pub zoom: f64,
     pub bearing: f64,
@@ -131,10 +163,16 @@ pub struct Fling {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GestureEvent {
     /// The pointer `id` pressed and lifted without moving the map, before a
-    /// long press.
+    /// long press. Emitted immediately on lift, including for each tap of a
+    /// double tap.
     Tap { id: u32, position: ScreenCoordinate },
-    /// The pointer `id` stayed pressed and still for 500 ms; its lift makes
-    /// no tap.
+    /// A [`Tap`](Self::Tap) confirmed not to be the first tap of a double tap
+    /// or double-tap drag, once `metrics.double_tap_interval` elapses (or
+    /// immediately on lift when that interval is zero, or when a later press
+    /// cannot pair with it).
+    SingleTap { id: u32, position: ScreenCoordinate },
+    /// The pointer `id` stayed pressed and still for the long-press timeout;
+    /// its lift makes no tap.
     LongPress { id: u32, position: ScreenCoordinate },
     /// The second tap of a double tap, by pointer `id`.
     DoubleTap { id: u32, position: ScreenCoordinate },

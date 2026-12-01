@@ -3638,6 +3638,12 @@ pub struct mln_gesture_notch {
     /// The host's name for the feedback, which the notch's events carry.
     pub kind: u32,
 }
+/// The gesture's focal point: pointer position, pinch midpoint, or press.
+pub const MLN_GESTURE_ANCHOR_FOCAL_POINT: mln_gesture_anchor = 0;
+/// The camera's center, which the viewport's padding offsets.
+pub const MLN_GESTURE_ANCHOR_CAMERA_CENTER: mln_gesture_anchor = 1;
+/// The point that a gesture's zoom or rotation holds in place.
+pub type mln_gesture_anchor = u32;
 pub const MLN_GESTURE_PAN_OPTION_ENABLED: mln_gesture_pan_option_field = 1;
 pub const MLN_GESTURE_PAN_OPTION_GLIDES: mln_gesture_pan_option_field = 2;
 pub const MLN_GESTURE_PAN_OPTION_MOMENTUM: mln_gesture_pan_option_field = 4;
@@ -3650,7 +3656,7 @@ pub type mln_gesture_pan_option_fields = u32;
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_pan_options {
     pub fields: mln_gesture_pan_option_fields,
-    /// Whether drags, two fingers moving together, and deltas pan.
+    /// Whether gestures pan: drags, two fingers moving together, and deltas.
     pub enabled: bool,
     /// Whether a release glides on.
     pub glides: bool,
@@ -3685,26 +3691,209 @@ pub struct mln_gesture_axis_options {
     pub notches: *const mln_gesture_notch,
     pub notch_count: usize,
 }
-pub const MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM: mln_gesture_option_field = 1;
-pub const MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM: mln_gesture_option_field = 2;
-pub const MLN_GESTURE_OPTION_TAP_DRAG_ZOOM: mln_gesture_option_field = 4;
-pub const MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR: mln_gesture_option_field = 8;
-/// The fields that mln_gesture_options sets.
-pub type mln_gesture_option_field = u32;
-/// A set of mln_gesture_option_field bits.
-pub type mln_gesture_option_fields = u32;
-/// The camera's center, which the viewport's padding offsets.
-pub const MLN_GESTURE_TAP_DRAG_ANCHOR_CENTER: mln_gesture_tap_drag_anchor = 0;
-/// Where the second tap pressed.
-pub const MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS: mln_gesture_tap_drag_anchor = 1;
-/// The point that a touch's double-tap drag zooms around.
-pub type mln_gesture_tap_drag_anchor = u32;
-/** How a gesture recognizer moves each part of the camera.
+/// Camera-level rules for each part of the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_axes {
+    pub pan: mln_gesture_pan_options,
+    pub zoom: mln_gesture_axis_options,
+    pub bearing: mln_gesture_axis_options,
+    pub pitch: mln_gesture_axis_options,
+}
+pub const MLN_GESTURE_DRAG_OPTION_PAN: mln_gesture_drag_option_field = 1;
+pub const MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX: mln_gesture_drag_option_field = 2;
+pub const MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX: mln_gesture_drag_option_field = 4;
+pub const MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR: mln_gesture_drag_option_field = 8;
+/// The fields that mln_gesture_drag_options sets.
+pub type mln_gesture_drag_option_field = u32;
+/// A set of mln_gesture_drag_option_field bits.
+pub type mln_gesture_drag_option_fields = u32;
+/// How single-pointer drags move the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_drag_options {
+    pub fields: mln_gesture_drag_option_fields,
+    /// Whether single-pointer pan drags pan the map.
+    pub pan: bool,
+    /// Degrees of bearing per logical pixel of rightward rotate drag. Finite.
+    pub rotate_bearing_per_px: f64,
+    /** Degrees of pitch per logical pixel of downward rotate drag; negative tilts
+ up as the pointer drags up. Finite.*/
+    pub rotate_pitch_per_px: f64,
+    /// Point held fixed while a rotate drag turns or tilts the map.
+    pub rotate_anchor: mln_gesture_anchor,
+}
+pub const MLN_GESTURE_PINCH_OPTION_PAN: mln_gesture_pinch_option_field = 1;
+pub const MLN_GESTURE_PINCH_OPTION_ZOOM: mln_gesture_pinch_option_field = 2;
+pub const MLN_GESTURE_PINCH_OPTION_ROTATE: mln_gesture_pinch_option_field = 4;
+pub const MLN_GESTURE_PINCH_OPTION_PITCH: mln_gesture_pinch_option_field = 8;
+pub const MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM: mln_gesture_pinch_option_field = 16;
+pub const MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR: mln_gesture_pinch_option_field = 32;
+pub const MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR: mln_gesture_pinch_option_field = 64;
+pub const MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX: mln_gesture_pinch_option_field = 128;
+/// The fields that mln_gesture_pinch_options sets.
+pub type mln_gesture_pinch_option_field = u32;
+/// A set of mln_gesture_pinch_option_field bits.
+pub type mln_gesture_pinch_option_fields = u32;
+/// How two-pointer pinch, twist, and tilt gestures move the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_pinch_options {
+    pub fields: mln_gesture_pinch_option_fields,
+    /// Whether two fingers moving together pan the map.
+    pub pan: bool,
+    /// Whether spreading or closing two fingers zooms the map.
+    pub zoom: bool,
+    /// Whether twisting two fingers rotates the map.
+    pub rotate: bool,
+    /// Whether dragging two fingers vertically tilts the map.
+    pub pitch: bool,
+    /// When false, a pinch does not rotate once it starts zooming.
+    pub rotate_during_zoom: bool,
+    /// Point held fixed while a pinch zooms.
+    pub zoom_anchor: mln_gesture_anchor,
+    /// Point held fixed while a pinch rotates.
+    pub rotate_anchor: mln_gesture_anchor,
+    /** Degrees of pitch per logical pixel of downward two-finger drag; negative
+ tilts up as fingers move up. Finite.*/
+    pub pitch_per_px: f64,
+}
+pub const MLN_GESTURE_TAP_DRAG_OPTION_ENABLED: mln_gesture_tap_drag_option_field = 1;
+pub const MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX: mln_gesture_tap_drag_option_field = 2;
+pub const MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR: mln_gesture_tap_drag_option_field = 4;
+/// The fields that mln_gesture_tap_drag_options sets.
+pub type mln_gesture_tap_drag_option_field = u32;
+/// A set of mln_gesture_tap_drag_option_field bits.
+pub type mln_gesture_tap_drag_option_fields = u32;
+/// How a double-tap drag (quick zoom) zooms the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_tap_drag_options {
+    pub fields: mln_gesture_tap_drag_option_fields,
+    /// Whether a held second press after a tap zooms instead of panning.
+    pub enabled: bool,
+    /** Zoom levels per logical pixel downward; negative zooms in as the pointer
+ moves up. Finite.*/
+    pub zoom_per_px: f64,
+    /// Point held fixed while zooming.
+    pub anchor: mln_gesture_anchor,
+}
+pub const MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED: mln_gesture_tap_zoom_option_field = 1;
+pub const MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS: mln_gesture_tap_zoom_option_field = 2;
+pub const MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR: mln_gesture_tap_zoom_option_field = 4;
+/// The fields that mln_gesture_tap_zoom_options sets.
+pub type mln_gesture_tap_zoom_option_field = u32;
+/// A set of mln_gesture_tap_zoom_option_field bits.
+pub type mln_gesture_tap_zoom_option_fields = u32;
+/// How a double tap or two-finger tap zooms the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_tap_zoom_options {
+    pub fields: mln_gesture_tap_zoom_option_fields,
+    /** Whether the tap zooms the camera. When false, the tap still reports its
+ event for the host to handle.*/
+    pub enabled: bool,
+    /// Zoom levels added on tap; negative zooms out. Finite.
+    pub zoom_levels: f64,
+    /// Point held fixed while zooming.
+    pub anchor: mln_gesture_anchor,
+}
+pub const MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED: mln_gesture_box_zoom_option_field = 1;
+pub const MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS: mln_gesture_box_zoom_option_field = 2;
+/// The fields that mln_gesture_box_zoom_options sets.
+pub type mln_gesture_box_zoom_option_field = u32;
+/// A set of mln_gesture_box_zoom_option_field bits.
+pub type mln_gesture_box_zoom_option_fields = u32;
+/// How a box-zoom drag zooms the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_box_zoom_options {
+    pub fields: mln_gesture_box_zoom_option_fields,
+    /// Whether box-zoom drags draw a box and zoom to it on release.
+    pub enabled: bool,
+    /// Ease duration in milliseconds; zero jumps immediately. Not negative.
+    pub duration_ms: f64,
+}
+pub const MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS: mln_gesture_delta_option_field = 1;
+pub const MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM: mln_gesture_delta_option_field = 2;
+pub const MLN_GESTURE_DELTA_OPTION_IDLE_MS: mln_gesture_delta_option_field = 4;
+/// The fields that mln_gesture_delta_options sets.
+pub type mln_gesture_delta_option_field = u32;
+/// A set of mln_gesture_delta_option_field bits.
+pub type mln_gesture_delta_option_fields = u32;
+/// How discrete and continuous deltas ease and idle.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_delta_options {
+    pub fields: mln_gesture_delta_option_fields,
+    /** Ease duration for discrete deltas in milliseconds; zero applies the full
+ delta immediately within the zoom range without stepping across frames.*/
+    pub step_duration_ms: f64,
+    /** Maximum zoom levels applied in one step for continuous deltas and eased
+ discrete steps; not applied to immediate discrete deltas when
+ `step_duration_ms` is zero. Finite and at least 1e-6.*/
+    pub max_step_zoom: f64,
+    /** Milliseconds after the last delta input and ease before the delta gesture
+ ends. Not negative.*/
+    pub idle_ms: f64,
+}
+/// Per-gesture recognition and mapping rules.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_behavior_options {
+    pub drag: mln_gesture_drag_options,
+    pub pinch: mln_gesture_pinch_options,
+    pub tap_drag: mln_gesture_tap_drag_options,
+    pub double_tap: mln_gesture_tap_zoom_options,
+    pub two_finger_tap: mln_gesture_tap_zoom_options,
+    pub box_zoom: mln_gesture_box_zoom_options,
+    pub deltas: mln_gesture_delta_options,
+}
+pub const MLN_GESTURE_METRIC_TOUCH_SLOP: mln_gesture_metric_field = 1;
+pub const MLN_GESTURE_METRIC_POINTER_SLOP: mln_gesture_metric_field = 2;
+pub const MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP: mln_gesture_metric_field = 4;
+pub const MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS: mln_gesture_metric_field = 8;
+pub const MLN_GESTURE_METRIC_LONG_PRESS_MS: mln_gesture_metric_field = 16;
+pub const MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD: mln_gesture_metric_field = 32;
+pub const MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD: mln_gesture_metric_field = 64;
+pub const MLN_GESTURE_METRIC_PINCH_PITCH_SLOP: mln_gesture_metric_field = 128;
+/// The fields that mln_gesture_metrics sets.
+pub type mln_gesture_metric_field = u32;
+/// A set of mln_gesture_metric_field bits.
+pub type mln_gesture_metric_fields = u32;
+/** Platform and accessibility metrics: slops, timeouts, and multi-touch
+ recognition thresholds. Distances are in logical pixels and times in
+ milliseconds.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_metrics {
+    pub fields: mln_gesture_metric_fields,
+    /// How far a touch press may move before a drag starts. Not negative.
+    pub touch_slop: f64,
+    /// How far a mouse or pen press may move before a drag starts. Not negative.
+    pub pointer_slop: f64,
+    /** Maximum distance between taps of a double tap or travel of a two-finger
+ tap.*/
+    pub double_tap_slop: f64,
+    /** Maximum time between the two taps of a double tap or fingers of a
+ two-finger tap.*/
+    pub double_tap_interval_ms: f64,
+    /// How long a press stays still to become a long press. Positive.
+    pub long_press_ms: f64,
+    /// Zoom levels a pinch spreads or closes before zooming starts. Not negative.
+    pub pinch_zoom_threshold: f64,
+    /// Arc pixels a twist travels before rotating starts. Not negative.
+    pub pinch_rotate_threshold: f64,
+    /** Pixels both fingers move before two-finger pitch vs pinch is decided. Not
+ negative.*/
+    pub pinch_pitch_slop: f64,
+}
+/** How a gesture recognizer moves each part of the camera, interprets gestures,
+ and applies platform metrics.
 
- Settings whose bits aren't set keep their values. A new
- recognizer moves every part, and glides each by friction with a half-life
- of 140 ms, a minimum speed of 0, and no maximum speed or distance, with
- these exceptions:
+ Settings whose bits aren't set keep their values. A new recognizer moves
+ every axis and glides each by friction with a half-life of 140 ms, a minimum
+ speed of 0, and no maximum speed or distance, with these exceptions:
 
  - Pan stops at 10 logical pixels per second, needs a release of at least
    200, and counts a release faster than 10000 as 10000.
@@ -3715,47 +3904,65 @@ pub type mln_gesture_tap_drag_anchor = u32;
  - Pitch stops at 1 degree per second and needs a release of at least 5. Its
    snap, when on, settles flat within 7 degrees.
 
- Snaps take 300 ms. A double tap zooms in a level and a two-finger tap out.
- A touch's double-tap drag zooms in a level every 128 logical pixels down,
- around the camera's center.*/
+ Snaps take 300 ms. Single-pointer drags pan, rotate at 0.5 degrees per pixel
+ right and tilt at -0.5 degrees per pixel down around the camera center, and
+ box-zoom over 500 ms. Two-finger pinches pan, zoom, rotate (including during
+ zoom), and tilt at -0.5 degrees per pixel down, anchoring zoom and rotation
+ at the midpoint. A double tap zooms in 1 level and a two-finger tap out 1
+ level around the focal point; a double-tap drag zooms in 1/128 level per
+ logical pixel down around the camera center. Discrete deltas ease over
+ 200 ms (at most 1 level per step) and idle after 200 ms. Default metrics are
+ 8 px touch slop, 3 px pointer slop, 40 px double-tap slop, 300 ms double-tap
+ interval, 500 ms long press, 0.1 level pinch zoom threshold, 25 px pinch
+ rotate threshold, and 2 px pinch pitch slop.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_options {
     pub size: u32,
-    pub fields: mln_gesture_option_fields,
-    /** Zoom levels that a double tap zooms in, eased; with
- MLN_GESTURE_MODE_ZOOM_OUT it zooms out instead. 0 leaves double taps to
- the host. Finite.*/
-    pub double_tap_zoom: f64,
-    /** Zoom levels that a two-finger tap zooms, eased; negative zooms out. 0
- leaves two-finger taps to the host. Finite.*/
-    pub two_finger_tap_zoom: f64,
-    pub pan: mln_gesture_pan_options,
-    pub zoom: mln_gesture_axis_options,
-    pub bearing: mln_gesture_axis_options,
-    pub pitch: mln_gesture_axis_options,
-    /** Zoom levels per logical pixel that a touch's double-tap drag zooms in as
- it moves down; negative zooms in as it moves up. Finite.*/
-    pub tap_drag_zoom: f64,
-    pub tap_drag_anchor: mln_gesture_tap_drag_anchor,
+    pub axes: mln_gesture_axes,
+    pub gestures: mln_gesture_behavior_options,
+    pub metrics: mln_gesture_metrics,
 }
 pub const MLN_POINTER_KIND_MOUSE: mln_pointer_kind = 0;
-/// Two touches pinch, twist, and tilt, and a held second tap zooms.
+/// Touches use `touch_slop` and may track multiple simultaneous pointers.
 pub const MLN_POINTER_KIND_TOUCH: mln_pointer_kind = 1;
-/// Two touches pinch, twist, and tilt, and a held second tap zooms.
+/// Touches use `touch_slop` and may track multiple simultaneous pointers.
 pub const MLN_POINTER_KIND_PEN: mln_pointer_kind = 2;
 /// What kind of device a pointer is.
 pub type mln_pointer_kind = u32;
+/// Pans the map, unless held modes override it.
+pub const MLN_GESTURE_DRAG_PAN: mln_gesture_drag_action = 0;
+/** Never starts a single-pointer drag; taps, long presses, and any gestures
+ opted into via mln_gesture_pointer_flags (pinch, double-tap drag) still
+ run.*/
+pub const MLN_GESTURE_DRAG_NONE: mln_gesture_drag_action = 1;
+/// Sideways turns the map and up and down tilts it.
+pub const MLN_GESTURE_DRAG_ROTATE: mln_gesture_drag_action = 2;
+/// Draws a box that the map zooms to when the pointer lifts.
+pub const MLN_GESTURE_DRAG_BOX_ZOOM: mln_gesture_drag_action = 3;
+/// What a single-pointer drag does once the pointer crosses its slop.
+pub type mln_gesture_drag_action = u32;
+/// May join a two-pointer pinch, twist, or tilt (independent of drag_action).
+pub const MLN_GESTURE_POINTER_ALLOW_PINCH: mln_gesture_pointer_flag = 1;
+/** May start a double-tap drag (quick zoom) when pressed right after a tap
+ (takes precedence over drag_action, including MLN_GESTURE_DRAG_NONE).*/
+pub const MLN_GESTURE_POINTER_ALLOW_TAP_DRAG: mln_gesture_pointer_flag = 2;
+/// A double tap by this pointer zooms out instead of in.
+pub const MLN_GESTURE_POINTER_ZOOM_OUT: mln_gesture_pointer_flag = 4;
+/// Per-pointer gesture capabilities on MLN_GESTURE_INPUT_POINTER_DOWN.
+pub type mln_gesture_pointer_flag = u32;
+/// A set of mln_gesture_pointer_flag bits.
+pub type mln_gesture_pointer_flags = u32;
 /// Sideways turns the map and up and down tilts it.
 pub const MLN_GESTURE_MODE_ROTATE: mln_gesture_mode = 1;
 /// Draws a box that the map zooms to when the pointer lifts.
 pub const MLN_GESTURE_MODE_BOX_ZOOM: mln_gesture_mode = 2;
 /// A double tap zooms out instead of in.
 pub const MLN_GESTURE_MODE_ZOOM_OUT: mln_gesture_mode = 4;
-/** What a one-pointer drag or a double tap does instead of its default, from
- the pointer's held buttons or from held keys. A drag reads its modes when
- it starts and keeps them until it ends, and a double tap when it lifts;
- rotating wins over a box zoom.*/
+/** What held keys select for MLN_GESTURE_DRAG_PAN drags and double taps
+ (MLN_GESTURE_INPUT_MODES). A drag reads the modes when it crosses slop and
+ keeps them until it ends, and a double tap when it lifts; rotating wins over
+ a box zoom.*/
 pub type mln_gesture_mode = u32;
 /// A set of mln_gesture_mode bits.
 pub type mln_gesture_modes = u32;
@@ -3784,8 +3991,8 @@ pub struct mln_gesture_pointer_down {
     pub id: u32,
     pub kind: mln_pointer_kind,
     pub position: mln_screen_point,
-    /// The modes of the pointer's held buttons.
-    pub modes: mln_gesture_modes,
+    pub drag_action: mln_gesture_drag_action,
+    pub flags: mln_gesture_pointer_flags,
 }
 /// A pointer moved, went up, or was taken away.
 #[repr(C)]
@@ -3798,9 +4005,10 @@ pub struct mln_gesture_pointer {
 /** Camera movement from anything but a pointer, such as a wheel, a trackpad
  scroll, a dial, a crown, keys, buttons, or a pinch or a pan that the
  platform recognized, which the host converts into camera units. Zooms and
- turns hold `position` in place. A platform pinch that scales by `s` and
- turns its fingers `r` degrees clockwise is a zoom of log2(`s`) and a bearing
- of -`r` around its center.
+ turns hold `anchor` in place when `has_anchor` is true, or the padded camera
+ center when false. A platform pinch that scales by `s` and turns its fingers
+ `r` degrees clockwise is a zoom of log2(`s`) and a bearing of -`r` around
+ its center.
 
  A continuous delta, such as a trackpad scroll or a platform pinch, applies
  at once. A discrete one, such as a wheel detent or a key press, eases, and a
@@ -3814,7 +4022,10 @@ pub struct mln_gesture_pointer {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_delta {
-    pub position: mln_screen_point,
+    /** Whether `anchor` holds a screen point; false anchors at the padded camera
+ center.*/
+    pub has_anchor: bool,
+    pub anchor: mln_screen_point,
     pub discrete: bool,
     /// How far the map's content moves on the screen, in logical pixels.
     pub pan: mln_screen_point,
@@ -3826,11 +4037,15 @@ pub struct mln_gesture_delta {
     pub pitch: f64,
 }
 /** The speeds of a release that the platform measured, per second in
- mln_gesture_delta's units. Zooms and turns hold `position` in place.*/
+ mln_gesture_delta's units. Zooms and turns hold `anchor` in place when
+ `has_anchor` is true, or the padded camera center when false.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_fling {
-    pub position: mln_screen_point,
+    /** Whether `anchor` holds a screen point; false anchors at the padded camera
+ center.*/
+    pub has_anchor: bool,
+    pub anchor: mln_screen_point,
     /// Logical pixels per second that the map's content moves on the screen.
     pub pan: mln_screen_point,
     /// Zoom levels per second.
@@ -3876,7 +4091,8 @@ pub struct mln_gesture_input {
     pub type_: mln_gesture_input_type,
     pub data: mln_gesture_input_data,
 }
-/// A pointer pressed and lifted without moving the map, before 500 ms.
+/** A pointer pressed and lifted without moving the map, before a long press.
+ Reported immediately on lift, including for each tap of a double tap.*/
 pub const MLN_GESTURE_EVENT_TAP: mln_gesture_event_type = 1;
 /// The second tap of a double tap.
 pub const MLN_GESTURE_EVENT_DOUBLE_TAP: mln_gesture_event_type = 2;
@@ -3887,10 +4103,14 @@ pub const MLN_GESTURE_EVENT_TWO_FINGER_TAP: mln_gesture_event_type = 3;
  back, a part reports at most one notch every 50 ms, and box zooms report
  none.*/
 pub const MLN_GESTURE_EVENT_NOTCH: mln_gesture_event_type = 4;
-/** A pointer stayed pressed and still for 500 ms. Its lift makes no tap. The
- recognizer reports it from mln_gesture_recognizer_tick() while the
- pointer is down, or on its lift without a tick in time.*/
+/** A pointer stayed pressed and still for the long-press timeout. Its lift
+ makes no tap. The recognizer reports it from mln_gesture_recognizer_tick()
+ while the pointer is down, or on its lift without a tick in time.*/
 pub const MLN_GESTURE_EVENT_LONG_PRESS: mln_gesture_event_type = 5;
+/** A tap confirmed not to be the first tap of a double tap or double-tap
+ drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
+ when that interval is zero, or when a later press cannot pair with it).*/
+pub const MLN_GESTURE_EVENT_SINGLE_TAP: mln_gesture_event_type = 6;
 /// The kind of an mln_gesture_event.
 pub type mln_gesture_event_type = u32;
 /// A tap, at `position`, by the pointer `id`.
@@ -3925,6 +4145,7 @@ pub union mln_gesture_event_data {
     pub two_finger_tap: mln_gesture_tap,
     pub notch: mln_gesture_notch_event,
     pub long_press: mln_gesture_tap,
+    pub single_tap: mln_gesture_tap,
 }
 /** What a gesture means beyond moving the camera. Double taps and two-finger
  taps also zoom, as the options say.*/

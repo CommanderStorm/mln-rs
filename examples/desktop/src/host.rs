@@ -28,7 +28,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{Input, Modes, PointerKind};
+use mln_engine::gestures::{DragAction, Input, Modes, PointerFlags, PointerKind};
 use mln_engine::map::MapEvent;
 use mln_runtime::frame_pacer::FramePacer;
 use mln_style::error::Error;
@@ -317,7 +317,7 @@ impl Open {
             _ => return,
         }
         self.input(Input::Delta {
-            position: self.cursor,
+            anchor: Some(self.cursor),
             discrete: false,
             pan: ScreenCoordinate::default(),
             zoom: scale.log2(),
@@ -491,16 +491,22 @@ impl ApplicationHandler<UserEvent> for Host {
             // The left button drags, the right one rotates and tilts, and the
             // others mean nothing to the map.
             WindowEvent::MouseInput { state, button, .. } => {
-                let modes = match button {
-                    MouseButton::Left => Modes::default(),
-                    MouseButton::Right => Modes { rotate: true, ..Modes::default() },
+                let drag_action = match button {
+                    MouseButton::Left => DragAction::Pan,
+                    MouseButton::Right => DragAction::Rotate,
                     _ => return,
                 };
                 let position = open.cursor;
                 match state {
                     ElementState::Pressed if !egui_over(open.egui.egui_ctx(), open.cursor_points) => {
                         open.buttons.insert(button);
-                        open.input(Input::PointerDown { id: 0, kind: PointerKind::Mouse, position, modes });
+                        open.input(Input::PointerDown {
+                            id: 0,
+                            kind: PointerKind::Mouse,
+                            position,
+                            drag_action,
+                            flags: PointerFlags::default(),
+                        });
                     }
                     ElementState::Released if open.buttons.remove(&button) => {
                         open.input(Input::PointerUp { id: 0, position });
@@ -518,7 +524,14 @@ impl ApplicationHandler<UserEvent> for Host {
                 };
                 if zoom != 0.0 && !egui_over(open.egui.egui_ctx(), open.cursor_points) {
                     let pan = ScreenCoordinate::default();
-                    open.input(Input::Delta { position: open.cursor, discrete, pan, zoom, bearing: 0.0, pitch: 0.0 });
+                    open.input(Input::Delta {
+                        anchor: Some(open.cursor),
+                        discrete,
+                        pan,
+                        zoom,
+                        bearing: 0.0,
+                        pitch: 0.0,
+                    });
                 }
             }
             WindowEvent::Touch(touch) => {
@@ -527,7 +540,13 @@ impl ApplicationHandler<UserEvent> for Host {
                 let input = match touch.phase {
                     TouchPhase::Started if !open.over_controls(touch.location) => {
                         open.touches.insert(id);
-                        Input::PointerDown { id, kind: PointerKind::Touch, position, modes: Modes::default() }
+                        Input::PointerDown {
+                            id,
+                            kind: PointerKind::Touch,
+                            position,
+                            drag_action: DragAction::Pan,
+                            flags: PointerFlags::for_kind(PointerKind::Touch),
+                        }
                     }
                     TouchPhase::Moved if open.touches.contains(&id) => Input::PointerMove { id, position },
                     TouchPhase::Ended if open.touches.remove(&id) => Input::PointerUp { id, position },

@@ -15,6 +15,7 @@ static mln_gesture_input pointer_down(uint32_t id, double x, double y) {
     .id = id,
     .kind = MLN_POINTER_KIND_MOUSE,
     .position = {.x = x, .y = y},
+    .drag_action = MLN_GESTURE_DRAG_PAN,
   };
   return input;
 }
@@ -66,7 +67,7 @@ static void taps_and_box_zooms_come_back_in_results(void) {
   TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_DOUBLE_TAP, result.events[1].type);
 
   mln_gesture_input box = pointer_down(2, 10, 10);
-  box.data.pointer_down.modes = MLN_GESTURE_MODE_BOX_ZOOM;
+  box.data.pointer_down.drag_action = MLN_GESTURE_DRAG_BOX_ZOOM;
   handle(recognizer, box, 1000);
   result = handle(
     recognizer, pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 40, 30), 1016
@@ -159,9 +160,9 @@ static void options_out_of_range_are_rejected(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_gesture_options options = {.size = sizeof(mln_gesture_options)};
   const mln_gesture_notch notch = {.spacing = 0.0};
-  options.bearing.fields = MLN_GESTURE_AXIS_OPTION_NOTCHES;
-  options.bearing.notches = &notch;
-  options.bearing.notch_count = 1;
+  options.axes.bearing.fields = MLN_GESTURE_AXIS_OPTION_NOTCHES;
+  options.axes.bearing.notches = &notch;
+  options.axes.bearing.notch_count = 1;
   mln_gesture_recognizer recognizer = MLN_HANDLE_NULL;
   MLN_TEST_INVALID(
     mln_gesture_recognizer_create(map, &options, &recognizer, NULL)
@@ -169,26 +170,36 @@ static void options_out_of_range_are_rejected(void) {
 
   MLN_TEST_OK(mln_gesture_recognizer_create(map, NULL, &recognizer, NULL));
   options = (mln_gesture_options){.size = sizeof(mln_gesture_options)};
-  options.pan.fields = MLN_GESTURE_PAN_OPTION_MOMENTUM;
-  options.pan.momentum.fields =
+  options.axes.pan.fields = MLN_GESTURE_PAN_OPTION_MOMENTUM;
+  options.axes.pan.momentum.fields =
     MLN_MOMENTUM_DECAY_MODEL | MLN_MOMENTUM_DECAY_HALF_LIFE_MS;
-  options.pan.momentum.model = MLN_MOMENTUM_DECAY_MODEL_CURVE;
-  options.pan.momentum.half_life_ms = 100.0;
+  options.axes.pan.momentum.model = MLN_MOMENTUM_DECAY_MODEL_CURVE;
+  options.axes.pan.momentum.half_life_ms = 100.0;
   MLN_TEST_INVALID(
     mln_gesture_recognizer_set_options(recognizer, &options, NULL)
   );
-  options.pan.momentum.fields = MLN_MOMENTUM_DECAY_MODEL;
+  options.axes.pan.momentum.fields = MLN_MOMENTUM_DECAY_MODEL;
   MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
 
   options = (mln_gesture_options){.size = sizeof(mln_gesture_options)};
-  options.fields =
-    MLN_GESTURE_OPTION_TAP_DRAG_ZOOM | MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR;
-  options.tap_drag_zoom = -1.0 / 128.0;
-  options.tap_drag_anchor = (mln_gesture_tap_drag_anchor)2;
+  options.gestures.tap_drag.fields =
+    MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX | MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR;
+  options.gestures.tap_drag.zoom_per_px = -1.0 / 128.0;
+  options.gestures.tap_drag.anchor = (mln_gesture_anchor)2;
   MLN_TEST_INVALID(
     mln_gesture_recognizer_set_options(recognizer, &options, NULL)
   );
-  options.tap_drag_anchor = MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS;
+  options.gestures.tap_drag.anchor = MLN_GESTURE_ANCHOR_FOCAL_POINT;
+  MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
+
+  options = (mln_gesture_options){.size = sizeof(mln_gesture_options)};
+  options.gestures.pinch.fields =
+    MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM |
+    MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR;
+  options.gestures.pinch.rotate_during_zoom = false;
+  options.gestures.pinch.zoom_anchor = MLN_GESTURE_ANCHOR_CAMERA_CENTER;
+  options.metrics.fields = MLN_GESTURE_METRIC_TOUCH_SLOP;
+  options.metrics.touch_slop = 10.0;
   MLN_TEST_OK(mln_gesture_recognizer_set_options(recognizer, &options, NULL));
 
   mln_gesture_recognizer_release(recognizer);

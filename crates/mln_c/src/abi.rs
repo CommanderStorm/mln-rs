@@ -67,6 +67,34 @@ pub(crate) unsafe fn check_out_size<T: Versioned>(pointer: *const T) -> Result<(
     unsafe { declared_size(pointer) }.map(drop)
 }
 
+/// Copies a caller's struct into an uninitialized buffer: the members its
+/// `size` covers, with every later byte zero, as a caller compiled against
+/// older headers expects. Callers read only the fields their masks or tags
+/// mark as initialized, through raw pointers.
+///
+/// # Safety
+///
+/// `pointer` is null, or points to a readable struct of the `size` it
+/// declares, with `size` initialized.
+pub(crate) unsafe fn read_sized_uninit<T: Versioned>(pointer: *const T) -> Result<core::mem::MaybeUninit<T>, Error> {
+    if pointer.is_null() {
+        return Err(Error::invalid_argument(format!("{} must not be null", T::NAME)));
+    }
+    // SAFETY: non-null, and the caller's contract.
+    let size = unsafe { declared_size(pointer) }?;
+    let mut value = core::mem::MaybeUninit::<T>::zeroed();
+    // SAFETY: `min(size, size_of::<T>())` bytes are readable from the caller's
+    // struct and writable in `value`, and the two don't overlap.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            pointer.cast::<core::mem::MaybeUninit<u8>>(),
+            value.as_mut_ptr().cast::<core::mem::MaybeUninit<u8>>(),
+            size.min(size_of::<T>()),
+        );
+    }
+    Ok(value)
+}
+
 /// Copies a caller's struct: the members its `size` covers, with every later
 /// member zero, as a caller compiled against older headers expects.
 ///
@@ -75,19 +103,9 @@ pub(crate) unsafe fn check_out_size<T: Versioned>(pointer: *const T) -> Result<(
 /// `pointer` is null, or points to a readable struct of the `size` it
 /// declares.
 pub(crate) unsafe fn read_sized<T: Versioned>(pointer: *const T) -> Result<T, Error> {
-    if pointer.is_null() {
-        return Err(Error::invalid_argument(format!("{} must not be null", T::NAME)));
-    }
-    // SAFETY: non-null, and the caller's contract.
-    let size = unsafe { declared_size(pointer) }?;
-    // SAFETY: zeros are a valid `T` (the trait's contract).
-    let mut value: T = unsafe { core::mem::zeroed() };
-    // SAFETY: `min(size, size_of::<T>())` bytes are readable from the caller's
-    // struct and writable in `value`, and the two don't overlap.
-    unsafe {
-        core::ptr::copy_nonoverlapping(pointer.cast::<u8>(), (&raw mut value).cast::<u8>(), size.min(size_of::<T>()));
-    }
-    Ok(value)
+    // SAFETY: the caller's contract; `T` is initialized across `size` bytes
+    // and zero is a valid `T` for the remaining bytes.
+    unsafe { read_sized_uninit(pointer).map(|value| value.assume_init()) }
 }
 
 /// Writes `value` to a caller's struct, as much of it as the caller's `size`
@@ -131,9 +149,25 @@ impl Fields {
         Ok(Self(bits))
     }
 
+    /// Whether `bit` is set.
+    pub(crate) fn has(self, bit: u32) -> bool {
+        self.0 & bit != 0
+    }
+
     /// `value` when `bit` is set.
     pub(crate) fn get<T>(self, bit: u32, value: T) -> Option<T> {
-        (self.0 & bit != 0).then_some(value)
+        self.has(bit).then_some(value)
+    }
+
+    /// Reads `*ptr` only when `bit` is set, leaving unmasked members unread.
+    ///
+    /// # Safety
+    ///
+    /// When `bit` is set, `ptr` is valid for reads and points to an
+    /// initialized `T`.
+    pub(crate) unsafe fn read<T>(self, bit: u32, ptr: *const T) -> Option<T> {
+        // SAFETY: the caller's contract when `bit` is set.
+        self.has(bit).then(|| unsafe { ptr.read() })
     }
 }
 

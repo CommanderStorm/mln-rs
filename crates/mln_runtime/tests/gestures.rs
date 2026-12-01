@@ -5,7 +5,7 @@
 use approx::assert_abs_diff_eq;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{GestureCamera, GestureRecognizer, Input, Modes, PointerKind};
+use mln_engine::gestures::{DragAction, GestureCamera, GestureRecognizer, Input, PointerFlags, PointerKind};
 use mln_style::geo::{LatLng, WrapMode};
 
 use crate::support::{level_terrain_map, map, runtime, serve_level_dem, wait};
@@ -36,8 +36,13 @@ fn the_recognizer_reads_and_moves_a_runtime_map() {
 
     // A drag to the right moves the map's content right: the center goes west.
     let mut gestures = GestureRecognizer::new(map.clone());
-    let down =
-        Input::PointerDown { id: 1, kind: PointerKind::Mouse, position: at(100.0, 128.0), modes: Modes::default() };
+    let down = Input::PointerDown {
+        id: 1,
+        kind: PointerKind::Mouse,
+        position: at(100.0, 128.0),
+        drag_action: DragAction::Pan,
+        flags: PointerFlags::default(),
+    };
     gestures.handle(down, 0.0);
     for step in 1..=10 {
         let position = at(100.0 + 10.0 * f64::from(step), 128.0);
@@ -84,8 +89,16 @@ fn a_box_zoom_over_terrain_centers_on_the_boxed_ground() {
     assert_eq!(under, projected);
 
     let mut gestures = GestureRecognizer::new(map.clone());
-    let modes = Modes { box_zoom: true, ..Modes::default() };
-    gestures.handle(Input::PointerDown { id: 1, kind: PointerKind::Mouse, position: at(78.0, 150.0), modes }, 0.0);
+    gestures.handle(
+        Input::PointerDown {
+            id: 1,
+            kind: PointerKind::Mouse,
+            position: at(78.0, 150.0),
+            drag_action: DragAction::BoxZoom,
+            flags: PointerFlags::default(),
+        },
+        0.0,
+    );
     gestures.handle(Input::PointerMove { id: 1, position: at(178.0, 250.0) }, 16.0);
     gestures.handle(Input::PointerUp { id: 1, position: at(178.0, 250.0) }, 32.0);
     // A still map's ease ends with the next still.

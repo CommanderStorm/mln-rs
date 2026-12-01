@@ -36,9 +36,9 @@ impl Probe {
 impl GestureOptions {
     fn axis_mut(&mut self, axis: Axis) -> &mut crate::gestures::AxisOptions {
         match axis {
-            Axis::Zoom => &mut self.zoom,
-            Axis::Bearing => &mut self.bearing,
-            Axis::Pitch => &mut self.pitch,
+            Axis::Zoom => &mut self.axes.zoom,
+            Axis::Bearing => &mut self.axes.bearing,
+            Axis::Pitch => &mut self.axes.pitch,
         }
     }
 }
@@ -144,7 +144,7 @@ fn tiny_spacings_stay_bounded() {
 #[test]
 fn a_disabled_axis_or_one_without_notches_reports_nothing() {
     let mut probe = Probe::new(Axis::Bearing, &NORTH, 355.0);
-    probe.options.bearing.enabled = false;
+    probe.options.axes.bearing.enabled = false;
     assert_eq!(probe.to(5.0, 0.0), None);
     let mut probe = Probe::new(Axis::Zoom, &[], 10.5);
     assert_eq!(probe.to(11.5, 0.0), None);

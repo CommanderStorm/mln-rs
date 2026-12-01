@@ -1,5 +1,7 @@
-//! How gestures move each part of the camera, and the recognizer's rates and
-//! thresholds.
+//! How gestures move each part of the camera, how individual gestures behave,
+//! and the recognizer's platform and accessibility metrics.
+
+use std::time::Duration;
 
 use crate::camera::{InvalidMomentum, MomentumDecay, MomentumSnap};
 
@@ -20,6 +22,17 @@ pub struct Notch {
 impl Notch {
     /// North.
     pub(crate) const NORTH: Notch = Notch { spacing: 360.0, offset: 0.0, kind: 0 };
+}
+
+/// The point that a gesture's zoom or rotation holds in place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GestureAnchor {
+    /// The gesture's focal point: pointer position, pinch midpoint, or press
+    /// point.
+    #[default]
+    FocalPoint,
+    /// The camera's center, which the viewport's padding offsets.
+    CameraCenter,
 }
 
 /// How gestures move the map's content.
@@ -60,14 +73,239 @@ pub enum Axis {
     Pitch,
 }
 
-/// The point a double-tap drag zooms around.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TapDragAnchor {
-    /// The camera's center, which the viewport's padding offsets.
-    #[default]
-    Center,
-    /// Where the second tap pressed.
-    Press,
+/// Camera-level rules: what each camera part is allowed to do, and how it
+/// glides, settles, and emits haptic notches regardless of which gesture moved
+/// it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GestureAxes {
+    pub pan: PanOptions,
+    pub zoom: AxisOptions,
+    pub bearing: AxisOptions,
+    pub pitch: AxisOptions,
+}
+
+impl Default for GestureAxes {
+    fn default() -> Self {
+        let axis = |momentum: MomentumDecay, snap: Option<MomentumSnap>, notches: Vec<Notch>| AxisOptions {
+            enabled: true,
+            momentum: Some(momentum),
+            snap,
+            notches,
+        };
+        GestureAxes {
+            pan: PanOptions { enabled: true, momentum: Some(MomentumDecay::PAN) },
+            zoom: axis(MomentumDecay::ZOOM, None, Vec::new()),
+            bearing: axis(MomentumDecay::BEARING, Some(MomentumSnap::BEARING), vec![Notch::NORTH]),
+            pitch: axis(MomentumDecay::PITCH, None, Vec::new()),
+        }
+    }
+}
+
+/// How single-pointer drags move the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DragOptions {
+    /// Whether single-pointer pan drags pan the map.
+    pub pan: bool,
+    /// Degrees of bearing per logical pixel of rightward rotate drag; negative
+    /// reverses.
+    pub rotate_bearing_per_px: f64,
+    /// Degrees of pitch per logical pixel of downward rotate drag; negative
+    /// tilts up as the pointer drags up.
+    pub rotate_pitch_per_px: f64,
+    /// The point held fixed while a rotate drag turns or tilts the map.
+    pub rotate_anchor: GestureAnchor,
+}
+
+impl Default for DragOptions {
+    fn default() -> Self {
+        DragOptions {
+            pan: true,
+            rotate_bearing_per_px: 0.5,
+            rotate_pitch_per_px: -0.5,
+            rotate_anchor: GestureAnchor::CameraCenter,
+        }
+    }
+}
+
+/// How two-pointer pinch, twist, and tilt gestures move the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PinchOptions {
+    /// Whether two fingers moving together pan the map.
+    pub pan: bool,
+    /// Whether spreading or closing two fingers zooms the map.
+    pub zoom: bool,
+    /// Whether twisting two fingers rotates the map.
+    pub rotate: bool,
+    /// Whether dragging two fingers vertically tilts the map.
+    pub pitch: bool,
+    /// When false, a pinch does not rotate once it starts zooming.
+    pub rotate_during_zoom: bool,
+    /// The point held fixed while a pinch zooms.
+    pub zoom_anchor: GestureAnchor,
+    /// The point held fixed while a pinch rotates.
+    pub rotate_anchor: GestureAnchor,
+    /// Degrees of pitch per logical pixel of downward two-finger drag;
+    /// negative tilts up as fingers move up.
+    pub pitch_per_px: f64,
+}
+
+impl Default for PinchOptions {
+    fn default() -> Self {
+        PinchOptions {
+            pan: true,
+            zoom: true,
+            rotate: true,
+            pitch: true,
+            rotate_during_zoom: true,
+            zoom_anchor: GestureAnchor::FocalPoint,
+            rotate_anchor: GestureAnchor::FocalPoint,
+            pitch_per_px: -0.5,
+        }
+    }
+}
+
+/// How a double-tap drag (quick zoom) zooms the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TapDragOptions {
+    /// Whether a held second press after a tap zooms on drag instead of
+    /// panning.
+    pub enabled: bool,
+    /// Zoom levels per logical pixel downward; negative zooms in as the
+    /// pointer moves up.
+    pub zoom_per_px: f64,
+    /// The point held fixed while zooming.
+    pub anchor: GestureAnchor,
+}
+
+impl Default for TapDragOptions {
+    fn default() -> Self {
+        TapDragOptions { enabled: true, zoom_per_px: 1.0 / 128.0, anchor: GestureAnchor::CameraCenter }
+    }
+}
+
+/// How a double tap or two-finger tap zooms the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TapZoomOptions {
+    /// Whether the tap zooms the camera. When false, the tap still reports its
+    /// [`GestureEvent`](crate::gestures::GestureEvent) for the host to handle.
+    pub enabled: bool,
+    /// Zoom levels added on tap; negative zooms out.
+    pub zoom_levels: f64,
+    /// The point held fixed while zooming.
+    pub anchor: GestureAnchor,
+}
+
+impl TapZoomOptions {
+    /// Default double-tap zoom: one level in around the tap.
+    pub const DOUBLE_TAP: Self = Self { enabled: true, zoom_levels: 1.0, anchor: GestureAnchor::FocalPoint };
+    /// Default two-finger-tap zoom: one level out around the fingers' middle.
+    pub const TWO_FINGER_TAP: Self = Self { enabled: true, zoom_levels: -1.0, anchor: GestureAnchor::FocalPoint };
+}
+
+/// How a box-zoom drag zooms the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxZoomOptions {
+    /// Whether box-zoom drags draw a box and zoom to it on release.
+    pub enabled: bool,
+    /// How long the ease into the boxed bounds lasts; zero jumps immediately.
+    pub duration: Duration,
+}
+
+impl Default for BoxZoomOptions {
+    fn default() -> Self {
+        BoxZoomOptions { enabled: true, duration: Duration::from_millis(500) }
+    }
+}
+
+/// How discrete and continuous deltas (wheel, trackpad, keys, rotary, tap
+/// zooms) step and end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeltaOptions {
+    /// How long a discrete delta eases; zero applies the full delta immediately
+    /// within the zoom range without stepping across frames.
+    pub step_duration: Duration,
+    /// Maximum zoom levels applied in one step for continuous deltas and eased
+    /// discrete steps; eased discrete deltas carry the rest to later frames.
+    /// Does not cap immediate discrete deltas when `step_duration` is zero.
+    /// Finite and at least `1e-6`.
+    pub max_step_zoom: f64,
+    /// Deltas remain one gesture until this long after their last input and
+    /// ease.
+    pub idle: Duration,
+}
+
+impl Default for DeltaOptions {
+    fn default() -> Self {
+        DeltaOptions { step_duration: Duration::from_millis(200), max_step_zoom: 1.0, idle: Duration::from_millis(200) }
+    }
+}
+
+/// Per-gesture recognition and mapping rules.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GestureBehavior {
+    pub drag: DragOptions,
+    pub pinch: PinchOptions,
+    pub tap_drag: TapDragOptions,
+    pub double_tap: TapZoomOptions,
+    pub two_finger_tap: TapZoomOptions,
+    pub box_zoom: BoxZoomOptions,
+    pub deltas: DeltaOptions,
+}
+
+impl Default for GestureBehavior {
+    fn default() -> Self {
+        GestureBehavior {
+            drag: DragOptions::default(),
+            pinch: PinchOptions::default(),
+            tap_drag: TapDragOptions::default(),
+            double_tap: TapZoomOptions::DOUBLE_TAP,
+            two_finger_tap: TapZoomOptions::TWO_FINGER_TAP,
+            box_zoom: BoxZoomOptions::default(),
+            deltas: DeltaOptions::default(),
+        }
+    }
+}
+
+/// Platform and accessibility metrics: slops, timeouts, and multi-touch
+/// recognition thresholds. Distances are in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GestureMetrics {
+    /// How far a touch press may move and still be a tap; drags start past it.
+    pub touch_slop: f64,
+    /// How far a mouse or pen press may move and still be a tap; drags start
+    /// past it.
+    pub pointer_slop: f64,
+    /// Maximum distance between the two taps of a double tap, and maximum
+    /// travel of a two-finger tap's fingers.
+    pub double_tap_slop: f64,
+    /// Maximum time between the two taps of a double tap, and between the two
+    /// fingers of a two-finger tap.
+    pub double_tap_interval: Duration,
+    /// How long a press stays still to become a long press (positive).
+    pub long_press: Duration,
+    /// Zoom levels a pinch spreads or closes before it starts zooming.
+    pub pinch_zoom_threshold: f64,
+    /// Logical pixels along the fingers' circle a twist travels before it
+    /// starts rotating.
+    pub pinch_rotate_threshold: f64,
+    /// Logical pixels both fingers must move before two-finger tilt vs pinch
+    /// is decided.
+    pub pinch_pitch_slop: f64,
+}
+
+impl Default for GestureMetrics {
+    fn default() -> Self {
+        GestureMetrics {
+            touch_slop: 8.0,
+            pointer_slop: 3.0,
+            double_tap_slop: 40.0,
+            double_tap_interval: Duration::from_millis(300),
+            long_press: Duration::from_millis(500),
+            pinch_zoom_threshold: 0.1,
+            pinch_rotate_threshold: 25.0,
+            pinch_pitch_slop: 2.0,
+        }
+    }
 }
 
 /// Why [`GestureOptions`] are out of range.
@@ -79,63 +317,23 @@ pub enum InvalidGestureOptions {
     Snap(&'static str, InvalidMomentum),
     #[error("a notch of {0} needs a positive spacing and a finite offset")]
     Notch(&'static str),
-    #[error("the zooms of taps and double-tap drags must be finite")]
-    TapZoom,
+    #[error("gesture rates and tap zoom levels must be finite")]
+    Rate,
+    #[error("deltas.max_step_zoom must be finite and at least 1e-6")]
+    MaxStepZoom,
+    #[error("gesture metric {0} must be finite and not negative")]
+    Metric(&'static str),
+    #[error("long_press must be positive")]
+    LongPress,
 }
 
-/// How the recognizer moves each part of the camera. By default every part
-/// moves and glides with its default decay ([`MomentumDecay::PAN`] and the
-/// rest); the bearing settles on north within 7° and notches there; zoom and
-/// pitch stay where gestures leave them, without notches
-/// ([`MomentumSnap::ZOOM`] and [`MomentumSnap::PITCH`] settle them on a whole
-/// level and flat); a double tap zooms in a level and a two-finger tap out;
-/// and a double-tap drag zooms in a level every 128 pixels down, around the
-/// camera's center.
-///
-/// Distances are in logical pixels, and times in milliseconds (`_ms`).
+/// How the recognizer moves each part of the camera, interprets gestures, and
+/// applies platform slops and timeouts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GestureOptions {
-    pub pan: PanOptions,
-    pub zoom: AxisOptions,
-    pub bearing: AxisOptions,
-    pub pitch: AxisOptions,
-    /// Zoom levels that a double tap zooms in, eased; the zoom-out mode zooms
-    /// out instead. 0 leaves double taps to the host.
-    pub double_tap_zoom: f64,
-    /// Zoom levels that a two-finger tap zooms, eased; negative zooms out.
-    /// 0 leaves two-finger taps to the host.
-    pub two_finger_tap_zoom: f64,
-    /// Zoom levels per logical pixel that a double-tap drag zooms in as it
-    /// moves down; negative zooms in as it moves up.
-    pub tap_drag_zoom: f64,
-    pub tap_drag_anchor: TapDragAnchor,
-
-    /// How far a press may move and still be a tap; drags start past it.
-    pub(crate) click_tolerance: f64,
-    /// How far apart two taps of a double tap may be, and the most time
-    /// between them. A two-finger tap's fingers may move this far.
-    pub(crate) tap_tolerance: f64,
-    pub(crate) tap_interval_ms: f64,
-    /// How long a press stays still to be a long press (Android's and iOS's
-    /// 500 ms).
-    pub(crate) long_press_ms: f64,
-    /// Degrees of bearing per pixel of a sideways rotate drag.
-    pub(crate) drag_rotate: f64,
-    /// Degrees of pitch per pixel of an upward rotate drag or two-finger
-    /// drag.
-    pub(crate) drag_pitch: f64,
-    /// Zoom levels a pinch spreads or closes before it zooms.
-    pub(crate) pinch_zoom_threshold: f64,
-    /// Pixels along the fingers' circle a twist travels before it rotates.
-    pub(crate) rotate_threshold: f64,
-    /// How long a discrete delta eases.
-    pub(crate) step_duration_ms: f64,
-    /// The most a delta zooms in one step, in levels. A discrete delta
-    /// carries the rest to later frames.
-    pub(crate) max_step_zoom: f64,
-    /// Deltas are one gesture until this long after their last input and
-    /// ease.
-    pub(crate) delta_idle_ms: f64,
+    pub axes: GestureAxes,
+    pub gestures: GestureBehavior,
+    pub metrics: GestureMetrics,
 
     /// Whether a release that catches the recognizer's last glide (a flick
     /// that interrupts a glide going its way) adds that glide's speed, as
@@ -155,24 +353,21 @@ impl GestureOptions {
     #[must_use]
     pub(crate) fn axis(&self, axis: Axis) -> &AxisOptions {
         match axis {
-            Axis::Zoom => &self.zoom,
-            Axis::Bearing => &self.bearing,
-            Axis::Pitch => &self.pitch,
+            Axis::Zoom => &self.axes.zoom,
+            Axis::Bearing => &self.axes.bearing,
+            Axis::Pitch => &self.axes.pitch,
         }
     }
 
-    /// Checks every part's momentum, snap and notches, and the zooms of taps
-    /// and double-tap drags.
+    /// Checks every axis's momentum, snap and notches, every gesture rate, and
+    /// every platform metric.
     pub fn validate(&self) -> Result<(), InvalidGestureOptions> {
-        if ![self.double_tap_zoom, self.two_finger_tap_zoom, self.tap_drag_zoom].iter().all(|zoom| zoom.is_finite()) {
-            return Err(InvalidGestureOptions::TapZoom);
-        }
         let momentum = |name, momentum: Option<MomentumDecay>| {
             momentum
                 .map_or(Ok(()), |decay| decay.validate().map_err(|error| InvalidGestureOptions::Momentum(name, error)))
         };
-        momentum("pan", self.pan.momentum)?;
-        for (name, part) in [("zoom", &self.zoom), ("bearing", &self.bearing), ("pitch", &self.pitch)] {
+        momentum("pan", self.axes.pan.momentum)?;
+        for (name, part) in [("zoom", &self.axes.zoom), ("bearing", &self.axes.bearing), ("pitch", &self.axes.pitch)] {
             momentum(name, part.momentum)?;
             if let Some(snap) = part.snap {
                 snap.validate().map_err(|error| InvalidGestureOptions::Snap(name, error))?;
@@ -182,38 +377,45 @@ impl GestureOptions {
                 return Err(InvalidGestureOptions::Notch(name));
             }
         }
+        let rates = [
+            self.gestures.drag.rotate_bearing_per_px,
+            self.gestures.drag.rotate_pitch_per_px,
+            self.gestures.pinch.pitch_per_px,
+            self.gestures.tap_drag.zoom_per_px,
+            self.gestures.double_tap.zoom_levels,
+            self.gestures.two_finger_tap.zoom_levels,
+        ];
+        if !rates.iter().all(|value| value.is_finite()) {
+            return Err(InvalidGestureOptions::Rate);
+        }
+        if !self.gestures.deltas.max_step_zoom.is_finite() || self.gestures.deltas.max_step_zoom < 1e-6 {
+            return Err(InvalidGestureOptions::MaxStepZoom);
+        }
+        for (name, value) in [
+            ("touch_slop", self.metrics.touch_slop),
+            ("pointer_slop", self.metrics.pointer_slop),
+            ("double_tap_slop", self.metrics.double_tap_slop),
+            ("pinch_zoom_threshold", self.metrics.pinch_zoom_threshold),
+            ("pinch_rotate_threshold", self.metrics.pinch_rotate_threshold),
+            ("pinch_pitch_slop", self.metrics.pinch_pitch_slop),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(InvalidGestureOptions::Metric(name));
+            }
+        }
+        if self.metrics.long_press.is_zero() {
+            return Err(InvalidGestureOptions::LongPress);
+        }
         Ok(())
     }
 }
 
 impl Default for GestureOptions {
     fn default() -> Self {
-        let axis = |momentum: MomentumDecay, snap: Option<MomentumSnap>, notches: Vec<Notch>| AxisOptions {
-            enabled: true,
-            momentum: Some(momentum),
-            snap,
-            notches,
-        };
         GestureOptions {
-            pan: PanOptions { enabled: true, momentum: Some(MomentumDecay::PAN) },
-            zoom: axis(MomentumDecay::ZOOM, None, Vec::new()),
-            bearing: axis(MomentumDecay::BEARING, Some(MomentumSnap::BEARING), vec![Notch::NORTH]),
-            pitch: axis(MomentumDecay::PITCH, None, Vec::new()),
-            double_tap_zoom: 1.0,
-            two_finger_tap_zoom: -1.0,
-            tap_drag_zoom: 1.0 / 128.0,
-            tap_drag_anchor: TapDragAnchor::Center,
-            click_tolerance: 3.0,
-            tap_tolerance: 30.0,
-            tap_interval_ms: 500.0,
-            long_press_ms: 500.0,
-            drag_rotate: 0.5,
-            drag_pitch: 0.5,
-            pinch_zoom_threshold: 0.1,
-            rotate_threshold: 25.0,
-            step_duration_ms: 200.0,
-            max_step_zoom: 1.0,
-            delta_idle_ms: 200.0,
+            axes: GestureAxes::default(),
+            gestures: GestureBehavior::default(),
+            metrics: GestureMetrics::default(),
             carry_caught_glide: true,
             interrupt_animations: true,
             // "gestures" in ASCII.

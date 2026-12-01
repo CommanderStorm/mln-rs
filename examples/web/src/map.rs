@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{GestureEvent, GestureRecognizer, Input, Modes, PointerKind};
+use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, Modes, PointerFlags, PointerKind};
 use mln_engine::map::MapEvent;
 use mln_runtime::web::{pump, shaper};
 use mln_runtime::{
@@ -495,14 +495,23 @@ impl WebMap {
         };
         // The secondary button rotates and tilts; the middle one means
         // nothing to the map.
-        let modes = match button {
-            0 => Modes::default(),
-            2 => Modes { rotate: true, ..Modes::default() },
+        let drag_action = match button {
+            0 => DragAction::Pan,
+            2 => DragAction::Rotate,
             _ => return false,
         };
         self.gesture(Input::Modes(key_modes(modifiers)), time);
         self.pointers.push(id);
-        self.gesture(Input::PointerDown { id, kind, position: ScreenCoordinate::new(x, y), modes }, time)
+        self.gesture(
+            Input::PointerDown {
+                id,
+                kind,
+                position: ScreenCoordinate::new(x, y),
+                drag_action,
+                flags: PointerFlags::for_kind(kind),
+            },
+            time,
+        )
     }
 
     /// A pointer moved (see `pointer_down`).
@@ -535,9 +544,9 @@ impl WebMap {
             _ if modifiers & CTRL != 0 => (false, -amount / 100.0),
             _ => (false, -amount / 300.0),
         };
-        let position = ScreenCoordinate::new(x, y);
+        let anchor = Some(ScreenCoordinate::new(x, y));
         let pan = ScreenCoordinate::default();
-        self.gesture(Input::Delta { position, discrete, pan, zoom, bearing: 0.0, pitch: 0.0 }, time)
+        self.gesture(Input::Delta { anchor, discrete, pan, zoom, bearing: 0.0, pitch: 0.0 }, time)
     }
 
     /// A DOM `keydown`, by its `key`, each repeating while held: the arrows
@@ -562,12 +571,11 @@ impl WebMap {
             ("ArrowDown", false) => ((0.0, -100.0), 0.0, 0.0, 0.0),
             _ => return false,
         };
-        let position = ScreenCoordinate::new(f64::from(self.size.width) / 2.0, f64::from(self.size.height) / 2.0);
         let factor = if repeat { 0.5 } else { 1.0 };
         let pan = ScreenCoordinate::new(pan.0 * factor, pan.1 * factor);
         self.gesture(
             Input::Delta {
-                position,
+                anchor: None,
                 discrete: true,
                 pan,
                 zoom: zoom * factor,
