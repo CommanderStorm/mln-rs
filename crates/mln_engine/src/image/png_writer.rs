@@ -1,10 +1,31 @@
 // Encodes PNGs without a PNG library: unpremultiply, one IDAT chunk with
 // filter type 0 on every scanline, zlib-compressed by `compress`.
 
+use flate2::{Compress, Compression, FlushCompress, Status};
 use mln_style::bitmap::PremultipliedImage;
 
 use crate::image::premultiply::unpremultiply;
-use crate::storage::compression::compress;
+
+fn deflate_zlib(raw: &[u8]) -> Vec<u8> {
+    let mut compressor = Compress::new(Compression::new(6), true);
+    let mut out = Vec::with_capacity(raw.len().clamp(64, 64 * 1024));
+    loop {
+        let consumed = compressor.total_in() as usize;
+        let before_out = compressor.total_out();
+        if out.len() == out.capacity() {
+            out.reserve(out.len().max(1024));
+        }
+        match compressor.compress_vec(&raw[consumed..], &mut out, FlushCompress::Finish) {
+            Ok(Status::StreamEnd) | Err(_) => break,
+            Ok(Status::Ok | Status::BufError) => {
+                if compressor.total_out() == before_out && out.len() == out.capacity() {
+                    out.reserve(out.len().max(1024));
+                }
+            }
+        }
+    }
+    out
+}
 
 fn network_byte_u32(value: u32) -> [u8; 4] {
     value.to_be_bytes()
@@ -50,8 +71,7 @@ pub fn encode_png(pre: &PremultipliedImage) -> Vec<u8> {
         idat.push(0); // filter type 0
         idat.extend_from_slice(&src.data[y * stride..(y + 1) * stride]);
     }
-    // An in-memory flate2 encoder cannot fail.
-    let idat = compress(&idat).expect("in-memory deflate");
+    let idat = deflate_zlib(&idat);
 
     // Assemble the PNG.
     let mut png = Vec::with_capacity(8 + (12 + 13) + (12 + idat.len()) + 12);

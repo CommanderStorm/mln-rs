@@ -18,7 +18,7 @@ pub trait MatchLabel: Ord + Clone + Send + Sync + 'static {
     /// The label of this type that an input value selects, if any.
     fn from_input(input: &Value) -> Option<Self>;
     fn to_feature_value(&self) -> FeatureValue;
-    fn from_input_type(label: &InputType) -> Self;
+    fn from_input_type(label: &InputType) -> Option<Self>;
 }
 
 impl MatchLabel for String {
@@ -34,10 +34,10 @@ impl MatchLabel for String {
     fn to_feature_value(&self) -> FeatureValue {
         FeatureValue::String(self.clone())
     }
-    fn from_input_type(label: &InputType) -> Self {
+    fn from_input_type(label: &InputType) -> Option<Self> {
         match label {
-            InputType::String(s) => s.clone(),
-            InputType::Int(_) => panic!("string label expected"),
+            InputType::String(s) => Some(s.clone()),
+            InputType::Int(_) => None,
         }
     }
 }
@@ -59,10 +59,10 @@ impl MatchLabel for i64 {
     fn to_feature_value(&self) -> FeatureValue {
         FeatureValue::Int(*self)
     }
-    fn from_input_type(label: &InputType) -> Self {
+    fn from_input_type(label: &InputType) -> Option<Self> {
         match label {
-            InputType::Int(i) => *i,
-            InputType::String(_) => panic!("integer label expected"),
+            InputType::Int(i) => Some(*i),
+            InputType::String(_) => None,
         }
     }
 }
@@ -271,7 +271,10 @@ fn create<T: MatchLabel>(
 
     for (branch_labels, output) in branches {
         for label in &branch_labels {
-            let typed_label = T::from_input_type(label);
+            let Some(typed_label) = T::from_input_type(label) else {
+                debug_assert!(false, "mismatched match label type");
+                return None;
+            };
             if labels.contains_key(&typed_label) {
                 ctx.error_at("Branch labels must be unique.".to_owned(), index);
                 return None;

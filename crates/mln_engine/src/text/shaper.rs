@@ -47,8 +47,8 @@ pub struct ShapedText {
 }
 
 /// The language all text shapes in: "c", the C locale's.
-fn default_language() -> Language {
-    Language::new("c").expect("non-empty")
+fn default_language() -> Option<Language> {
+    Language::new("c")
 }
 
 /// The script of `c`, as an ISO 15924 tag. Combining marks inherit the
@@ -221,7 +221,7 @@ impl Shaper {
     /// Shapes one part of a run, of one script.
     fn shape_part(&self, font: &harfrust::Font, text: &[char], script: [u8; 4], rtl: bool) -> Option<Buffer> {
         let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64).with_font_funcs(Some(&NoGlyphExtents));
-        let language = default_language();
+        let language = default_language()?;
         let features = no_fraction_features();
 
         let mut buffer = Buffer::new();

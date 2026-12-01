@@ -172,8 +172,7 @@ impl<M: AlphaMode> Image<M> {
             let copy_size =
                 Size::new(std::cmp::min(self.size.width, size.width), std::cmp::min(self.size.height, size.height));
             // Both rectangles are in bounds by construction.
-            Self::copy(self, &mut new_image, Point::new(0, 0), Point::new(0, 0), copy_size)
-                .expect("resize copy is in bounds");
+            Self::copy_rows(self, &mut new_image, Point::new(0, 0), Point::new(0, 0), copy_size);
         }
         *self = new_image;
     }
@@ -243,6 +242,11 @@ impl<M: AlphaMode> Image<M> {
             return Err(ImageError::OutsideImage);
         }
 
+        Self::copy_rows(src_img, dst_img, src_pt, dst_pt, size);
+        Ok(())
+    }
+
+    fn copy_rows(src_img: &Self, dst_img: &mut Self, src_pt: Point<u32>, dst_pt: Point<u32>, size: Size) {
         let src_stride = src_img.stride();
         let dst_stride = dst_img.stride();
         let row = size.width as usize * M::CHANNELS;
@@ -251,7 +255,6 @@ impl<M: AlphaMode> Image<M> {
             let dst_offset = (dst_pt.y + y) as usize * dst_stride + dst_pt.x as usize * M::CHANNELS;
             dst_img.data[dst_offset..dst_offset + row].copy_from_slice(&src_img.data[src_offset..src_offset + row]);
         }
-        Ok(())
     }
 
     fn pixels(&self) -> &[u8] {

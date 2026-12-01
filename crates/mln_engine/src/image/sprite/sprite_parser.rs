@@ -69,8 +69,12 @@ pub(crate) fn create_style_image(
     let mut dst_image = PremultipliedImage::new(size);
 
     // Copy from the source image into our individual sprite image
-    PremultipliedImage::copy(image, &mut dst_image, Point::new(src_x as u32, src_y as u32), Point::new(0, 0), size)
-        .expect("sprite metrics were validated");
+    if let Err(err) =
+        PremultipliedImage::copy(image, &mut dst_image, Point::new(src_x as u32, src_y as u32), Point::new(0, 0), size)
+    {
+        tracing::error!(target: log_target::SPRITE, error = %err, "Can't copy sprite image");
+        return None;
+    }
 
     match StyleImage::new(
         id.to_owned(),

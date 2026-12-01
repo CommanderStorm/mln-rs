@@ -342,14 +342,17 @@ impl Coercion {
 
     /// Converts each input's value with `coerce` until one converts.
     fn coerce<T>(&self, params: &EvaluationContext<'_>, coerce: impl Fn(&Value) -> EvalResult<T>) -> EvalResult<T> {
-        for (i, input) in self.inputs.iter().enumerate() {
+        let Some((last, rest)) = self.inputs.split_last() else {
+            return Err(EvaluationError::new("Coercion without inputs".to_owned()));
+        };
+        for input in rest {
             let value = input.evaluate_ref(params)?;
-            let coerced = coerce(&value);
-            if coerced.is_ok() || i == self.inputs.len() - 1 {
-                return coerced;
+            if let Ok(coerced) = coerce(&value) {
+                return Ok(coerced);
             }
         }
-        unreachable!("Coercion without inputs")
+        let value = last.evaluate_ref(params)?;
+        coerce(&value)
     }
 
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {

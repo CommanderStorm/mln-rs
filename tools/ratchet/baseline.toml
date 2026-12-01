@@ -4,20 +4,9 @@
 # in the change that needs it.
 
 [panic]
-"crates/mln_builtins/src/layers/symbol/layout.rs" = 2
-"crates/mln_engine/src/image/png_writer.rs" = 1
-"crates/mln_engine/src/image/sprite/sprite_parser.rs" = 1
-"crates/mln_engine/src/storage/offline_database.rs" = 1
 "crates/mln_engine/src/storage/stub_file_source.rs" = 1
-"crates/mln_engine/src/storage/ureq_transport.rs" = 1
-"crates/mln_engine/src/text/shaper.rs" = 1
-"crates/mln_style/src/bitmap.rs" = 1
 "crates/mln_style/src/collections.rs" = 1
 "crates/mln_style/src/expression/dsl.rs" = 1
-"crates/mln_style/src/expression/forms/assertion.rs" = 1
-"crates/mln_style/src/expression/forms/coercion.rs" = 1
-"crates/mln_style/src/expression/forms/comparison.rs" = 1
-"crates/mln_style/src/expression/forms/match_.rs" = 2
 "crates/mln_style/src/layers/heatmap_layer_properties.rs" = 1
 
 [borrow]

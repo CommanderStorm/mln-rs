@@ -212,7 +212,10 @@ impl Assertion {
             Type::Number => "number",
             Type::Boolean => "boolean",
             Type::Object => "object",
-            _ => unreachable!("assertion to {}", self.type_),
+            _ => {
+                debug_assert!(false, "assertion to {}", self.type_);
+                ""
+            }
         }
     }
 }

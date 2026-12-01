@@ -530,7 +530,7 @@ impl OfflineDatabase {
         if self.db.is_none() {
             self.initialize()?;
         }
-        Ok(self.db.as_ref().expect("initialized database"))
+        self.db.as_ref().ok_or_else(|| DatabaseError::Failed("Database not initialized".to_owned()))
     }
 
     /// Runs `sql`, a statement that returns no rows, with `params` bound;

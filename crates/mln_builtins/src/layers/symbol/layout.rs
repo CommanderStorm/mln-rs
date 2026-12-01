@@ -1386,10 +1386,6 @@ impl SymbolLayout {
     }
 
     /// Prepares the symbols once their glyphs and images are available.
-    #[expect(
-        clippy::unnecessary_unwrap,
-        reason = "the text is borrowed where it is used, as `feature` is also passed on in between"
-    )]
     fn prepare_symbols(&mut self, glyphs: &GlyphPositions, icons: &ImagePositions) {
         let layout = Arc::clone(&self.layout);
         let zoom = self.zoom;
@@ -1414,10 +1410,12 @@ impl SymbolLayout {
             let layout_icon_size = layout.icon_size.evaluate(&feature_context(zoom + 1.0, feature, &canonical, &world));
 
             // if feature has text, shape the text
-            if feature.formatted_text.is_some() && layout_text_size > 0.0 {
+            if let Some(text) = feature.formatted_text.as_ref()
+                && layout_text_size > 0.0
+            {
                 let line_height = *layout.text_line_height.uniform() * ONE_EM;
-                let text = feature.formatted_text.as_ref().expect("text");
-                let spacing = if i18n::allows_letter_spacing(text.logical_text()) {
+                let allows_letter_spacing = i18n::allows_letter_spacing(text.logical_text());
+                let spacing = if allows_letter_spacing {
                     layout.text_letter_spacing.evaluate(&feature_context(zoom, feature, &canonical, &world)) * ONE_EM
                 } else {
                     0.0
@@ -1477,7 +1475,9 @@ impl SymbolLayout {
                     shape_text(formatted_text, &options, glyphs, icons)
                 };
 
-                let formatted_text = feature.formatted_text.as_mut().expect("text");
+                let Some(formatted_text) = feature.formatted_text.as_mut() else {
+                    continue;
+                };
 
                 // If this layer uses text-variable-anchor, generate shapings
                 // for all justification possibilities.

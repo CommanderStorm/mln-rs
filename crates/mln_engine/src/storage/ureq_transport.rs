@@ -91,14 +91,20 @@ impl<In: UreqTransport, A: Connector> Connector<In> for HappyEyeballsConnector<A
             .collect();
 
         let (sender, receiver) = mpsc::channel();
+        let mut sender = Some(sender);
         let mut started = 0;
         let mut running = 0;
         let mut last_error = None;
         loop {
             if started < addrs.len() {
-                start_attempt(&self.per_address, details, addrs[started], sender.clone())?;
+                if let Some(tx) = sender.as_ref() {
+                    start_attempt(&self.per_address, details, addrs[started], tx.clone())?;
+                }
                 started += 1;
                 running += 1;
+                if started == addrs.len() {
+                    sender = None;
+                }
             }
             let result = if started < addrs.len() {
                 match receiver.recv_timeout(HAPPY_EYEBALLS_DELAY) {
@@ -106,8 +112,10 @@ impl<In: UreqTransport, A: Connector> Connector<In> for HappyEyeballsConnector<A
                     Err(_) => continue, // the next attempt's turn
                 }
             } else if running > 0 {
-                // `sender` is still here, so this can't disconnect.
-                receiver.recv().expect("happy eyeballs channel")
+                match receiver.recv() {
+                    Ok(result) => result,
+                    Err(_) => return Err(last_error.unwrap_or(ureq::Error::ConnectionFailed)),
+                }
             } else {
                 return Err(last_error.unwrap_or(ureq::Error::ConnectionFailed));
             };

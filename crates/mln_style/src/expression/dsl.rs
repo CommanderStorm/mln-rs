@@ -6,7 +6,7 @@ use crate::expression::Expr;
 use crate::expression::formatted::Formatted;
 use crate::expression::forms::assertion::Assertion;
 use crate::expression::forms::coercion::Coercion;
-use crate::expression::forms::comparison::Comparison;
+use crate::expression::forms::comparison::{CmpOp, Comparison};
 use crate::expression::forms::compound::create_compound_expression;
 use crate::expression::forms::format::{FormatExpression, FormatExpressionSection};
 use crate::expression::forms::image::ImageExpression;
@@ -115,17 +115,17 @@ pub fn zoom() -> Expr {
 
 #[must_use]
 pub fn eq(lhs: Expr, rhs: Expr) -> Expr {
-    Comparison::new_expr("==", lhs, rhs, None)
+    Comparison::new_expr(CmpOp::Eq, lhs, rhs, None)
 }
 
 #[must_use]
 pub fn ne(lhs: Expr, rhs: Expr) -> Expr {
-    Comparison::new_expr("!=", lhs, rhs, None)
+    Comparison::new_expr(CmpOp::Ne, lhs, rhs, None)
 }
 
 #[must_use]
 pub fn gt(lhs: Expr, rhs: Expr) -> Expr {
-    Comparison::new_expr(">", lhs, rhs, None)
+    Comparison::new_expr(CmpOp::Gt, lhs, rhs, None)
 }
 
 #[must_use]

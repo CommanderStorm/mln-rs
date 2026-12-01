@@ -9,8 +9,8 @@ use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
 use crate::feature::Value as FeatureValue;
 
-fn is_comparable_type(op: &str, t: &Type) -> bool {
-    if op == "==" || op == "!=" {
+fn is_comparable_type(op: CmpOp, t: &Type) -> bool {
+    if matches!(op, CmpOp::Eq | CmpOp::Ne) {
         *t == Type::String || *t == Type::Number || *t == Type::Boolean || *t == Type::Null || *t == Type::Value
     } else {
         *t == Type::String || *t == Type::Number || *t == Type::Value
@@ -29,16 +29,16 @@ pub(crate) enum CmpOp {
 }
 
 impl CmpOp {
-    fn parse(op: &str) -> CmpOp {
-        match op {
+    fn parse(op: &str) -> Option<CmpOp> {
+        Some(match op {
             "==" => CmpOp::Eq,
             "!=" => CmpOp::Ne,
             "<" => CmpOp::Lt,
             ">" => CmpOp::Gt,
             "<=" => CmpOp::Le,
             ">=" => CmpOp::Ge,
-            _ => unreachable!("unknown comparison {op}"),
-        }
+            _ => return None,
+        })
     }
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -93,7 +93,7 @@ pub(crate) struct Comparison {
 }
 
 impl Comparison {
-    pub(crate) fn new_expr(op: &str, lhs: Expr, rhs: Expr, collator: Option<Expr>) -> Expr {
+    pub(crate) fn new_expr(op: CmpOp, lhs: Expr, rhs: Expr, collator: Option<Expr>) -> Expr {
         let (lhs_type, rhs_type) = (lhs.type_(), rhs.type_());
         debug_assert!(is_comparable_type(op, &lhs_type) && is_comparable_type(op, &rhs_type));
         let operands = match (&lhs_type, &rhs_type) {
@@ -103,7 +103,7 @@ impl Comparison {
             (Type::Boolean, Type::Boolean) => Operands::Booleans,
             _ => Operands::Values,
         };
-        Expr::new(Node::Comparison(Box::new(Comparison { op: CmpOp::parse(op), operands, lhs, rhs, collator })))
+        Expr::new(Node::Comparison(Box::new(Comparison { op, operands, lhs, rhs, collator })))
     }
 
     /// The operand and the literal of an equality between an expression
@@ -206,16 +206,20 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
         return None;
     }
 
-    let Some(op) = value.array_member(0).to_string() else {
+    let Some(op_str) = value.array_member(0).to_string() else {
         ctx.error("Expected the comparison operator to be a string.".to_owned());
+        return None;
+    };
+    let Some(op) = CmpOp::parse(&op_str) else {
+        ctx.error(format!("Unknown comparison operator \"{op_str}\"."));
         return None;
     };
 
     let mut lhs = ctx.parse(&value.array_member(1), 1, Some(Type::Value), None)?;
     let lhs_type = lhs.type_();
-    if !is_comparable_type(&op, &lhs_type) {
+    if !is_comparable_type(op, &lhs_type) {
         ctx.error_at(
-            format!(r#""{}" comparisons are not supported for type '{}'."#, op, type_::to_string(&lhs_type)),
+            format!(r#""{}" comparisons are not supported for type '{}'."#, op.as_str(), type_::to_string(&lhs_type)),
             1,
         );
         return None;
@@ -223,9 +227,9 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
 
     let mut rhs = ctx.parse(&value.array_member(2), 2, Some(Type::Value), None)?;
     let rhs_type = rhs.type_();
-    if !is_comparable_type(&op, &rhs_type) {
+    if !is_comparable_type(op, &rhs_type) {
         ctx.error_at(
-            format!(r#""{}" comparisons are not supported for type '{}'."#, op, type_::to_string(&rhs_type)),
+            format!(r#""{}" comparisons are not supported for type '{}'."#, op.as_str(), type_::to_string(&rhs_type)),
             2,
         );
         return None;
@@ -240,7 +244,7 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
         return None;
     }
 
-    if op != "==" && op != "!=" {
+    if !matches!(op, CmpOp::Eq | CmpOp::Ne) {
         // typing rules specific to less/greater than operators
         if lhs_type == Type::Value && rhs_type != Type::Value {
             // (value, T)
@@ -257,8 +261,8 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
             return None;
         }
         let collator_parse_result = ctx.parse(&value.array_member(3), 3, Some(Type::Collator), None)?;
-        return Some(Comparison::new_expr(&op, lhs, rhs, Some(collator_parse_result)));
+        return Some(Comparison::new_expr(op, lhs, rhs, Some(collator_parse_result)));
     }
 
-    Some(Comparison::new_expr(&op, lhs, rhs, None))
+    Some(Comparison::new_expr(op, lhs, rhs, None))
 }
