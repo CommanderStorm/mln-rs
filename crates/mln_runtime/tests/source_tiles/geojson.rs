@@ -19,7 +19,7 @@ const BLUE: [u8; 4] = [0, 0, 255, 255];
 /// whose data is at [`URL`], colored `color` by its feature's "kind".
 fn style(color: &str) -> String {
     format!(
-        r##"{{"version":8,"zoom":0,"center":[0,0],"sources":{{"line":{{"type":"geojson","data":"{URL}"}}}},
+        r##"{{"version":8,"transition":{{"duration":0}},"zoom":0,"center":[0,0],"sources":{{"line":{{"type":"geojson","data":"{URL}"}}}},
         "layers":[{{"id":"background","type":"background","paint":{{"background-color":"#ffffff"}}}},
         {{"id":"line","type":"line","source":"line","paint":{{"line-width":8,
         "line-color":["match",["get","kind"],"route","{color}","#000000"]}}}}]}}"##

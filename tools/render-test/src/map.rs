@@ -58,7 +58,10 @@ pub fn factory(registry: Arc<Registry>) -> MapFactory {
     // The asset file source reads the tests' files on these threads.
     let pool = Pool::new(4);
     Box::new(move |config: &MapConfig| {
-        let device = harness_device().map_err(|e| e.message)?;
+        watchdog::doing(Some("while creating the graphics device"));
+        let device = harness_device();
+        watchdog::check_deadline();
+        let device = device.map_err(|e| e.message)?;
         Ok(Box::new(RuntimeMap::new(&registry, config, &pool, &device)?))
     })
 }

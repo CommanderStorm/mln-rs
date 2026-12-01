@@ -15,6 +15,14 @@ filter = "test(=render_tests::render_tests) | test(=render_tests::render_tests_t
 slow-timeout = { period = "60s", terminate-after = 15 }
 threads-required = "num-test-threads"
 
+# Submits 10,000 WebGPU frames in a tight loop; running it alone keeps it from
+# saturating Apple's paravirtualized VM GPU alongside concurrent Vulkan, Metal,
+# and OpenGL tests.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = "test(=devices::no_frame_renders_into_a_texture_that_the_host_holds)"
+threads-required = "num-test-threads"
+
 # The tests that depend on the backend: the packages whose tests render with the one that
 # MLN_RENDER_BACKEND names, or make devices of each backend under its validation. CI's backend
 # jobs run them (`mise run ci:test --backend-only`) on each backend other than the one its test

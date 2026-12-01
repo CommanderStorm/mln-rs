@@ -180,6 +180,11 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
           COVERAGE: ${{ matrix.coverage }}
+          # Cap macOS VM GPU test concurrency so concurrent Metal/MoltenVK/ANGLE
+          # processes do not oversubscribe AppleParavirtDevice or stall cold init
+          # past the 60 s per-test watchdog limit.
+          MLN_RENDER_TEST_JOBS: ${{ runner.os == 'macOS' && '3' || '0' }}
+          NEXTEST_TEST_THREADS: ${{ runner.os == 'macOS' && '3' || 'num-cpus' }}
         run: |
           if [[ "$COVERAGE" == true ]]; then
             mise run ci:test "$BACKEND"
@@ -345,6 +350,11 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
           COVERAGE: ${{ matrix.coverage }}
+          # Cap macOS VM GPU test concurrency so concurrent Metal/MoltenVK/ANGLE
+          # processes do not oversubscribe AppleParavirtDevice or stall cold init
+          # past the 60 s per-test watchdog limit.
+          MLN_RENDER_TEST_JOBS: ${{ runner.os == 'macOS' && '3' || '0' }}
+          NEXTEST_TEST_THREADS: ${{ runner.os == 'macOS' && '3' || 'num-cpus' }}
         run: |
           if [[ "$COVERAGE" == true ]]; then
             mise run ci:test --backend-only "$BACKEND"

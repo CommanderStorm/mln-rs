@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 
+use mln_engine::RenderMode;
 use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_engine::map::MapMode;
 use mln_engine::storage::{Kind, Response};
 use mln_gfx::rendering_stats::RenderingStats;
-use mln_runtime::{MapOptions, TileOptions};
+use mln_runtime::{DemandMode, MapOptions, TileOptions};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::size::Size;
@@ -219,8 +220,17 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
     // the frame, so the frame's stats already count them out.
     let render = |center: LatLng, zoom: f64| -> (PremultipliedImage, Arc<RenderingStats>) {
         let camera = CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() };
-        wait(map.map.update_camera(CameraUpdate { mode: CameraUpdateMode::Jump, camera, ..CameraUpdate::default() }));
-        let settled = map.settle();
+        let applied = wait(map.map.update_camera(CameraUpdate {
+            mode: CameraUpdateMode::Jump,
+            camera,
+            ..CameraUpdate::default()
+        }));
+        let settled = map.session.frames_from(DemandMode::WaitForUpdate, |result| {
+            (result.map_update_generation >= applied.render_update_generation
+                && result.mode == RenderMode::Full
+                && !result.needs_repaint)
+                .then_some(result)
+        });
         (map.image(), map.frame_status(&settled).rendering_stats)
     };
     let leave_zoom_range = |center: LatLng| {
