@@ -231,7 +231,7 @@ impl GeometryTileFeature for Feature<'_> {
 }
 
 impl Wire for TileData {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         match self {
             TileData::Mvt(tile) => {
                 w.push(0);

@@ -7,8 +7,6 @@
 //! layers draw before the surface; and one per terrain tile of the ground's
 //! depth into its texture, where layers hide behind the ground.
 
-use std::mem::size_of;
-
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::gpu::{ClipDepthRange, Gpu, ShaderKey};

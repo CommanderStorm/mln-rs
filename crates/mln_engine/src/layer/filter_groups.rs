@@ -170,10 +170,9 @@ mod tests {
     use std::sync::Arc;
 
     use mln_style::conversion::{Convertible, Error};
-    use mln_style::expression::{EvaluationContext, Functions, GlobalStateMap};
+    use mln_style::expression::{Functions, GlobalStateMap};
     use mln_style::feature::Value;
     use mln_style::filter::convert_filter;
-    use mln_style::hash::HashMap;
     use mln_style::tile_id::CanonicalTileID;
     use mlt_core::encoder::{EncoderConfig, Network, Profile};
     use mlt_core::geo_types::Coord;

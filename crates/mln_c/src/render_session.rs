@@ -939,10 +939,9 @@ pub(crate) mod tests {
     use crate::completion::tests::discard_warnings;
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::generated::types::{
-        MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE,
-        MLN_STATUS_TARGET_LOST, mln_completion_result, mln_logical_size, mln_map, mln_map_snapshot,
-        mln_offscreen_target, mln_render_target, mln_render_target_data, mln_runtime, mln_texture_readback_result,
-        mln_wake,
+        MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, mln_completion_result, mln_logical_size,
+        mln_map, mln_map_snapshot, mln_offscreen_target, mln_render_target, mln_render_target_data, mln_runtime,
+        mln_texture_readback_result, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_release, mln_map_set_style_json};
@@ -1284,9 +1283,7 @@ mod driver_tests {
     use super::tests::{attach_options, demand, offscreen_target, sized, snapshot, wait_for_result};
     use super::*;
     use crate::diagnostic::tests::{diagnostic, message};
-    use crate::generated::types::{
-        MLN_STATUS_INVALID_STATE, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_wake,
-    };
+    use crate::generated::types::{MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_wake};
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, create, release};

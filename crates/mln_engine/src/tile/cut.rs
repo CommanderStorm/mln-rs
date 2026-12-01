@@ -271,7 +271,7 @@ pub(crate) struct SharedAncestor;
 impl shared::Kind for SharedAncestor {
     type Value = Ancestor;
 
-    fn write(ancestor: &Ancestor, w: &mut Writer) {
+    fn write(ancestor: &Ancestor, w: &mut Writer<'_>) {
         ancestor.data.write(w);
     }
 
@@ -391,7 +391,7 @@ impl CutData {
         self.ancestor.data.has_layer(name)
     }
 
-    pub(crate) fn write(&self, w: &mut Writer) {
+    pub(crate) fn write(&self, w: &mut Writer<'_>) {
         shared::write::<SharedAncestor>(&self.ancestor, w);
         w.push(self.cut.dz);
         self.cut.x.write(w);

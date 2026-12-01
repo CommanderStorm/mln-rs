@@ -10,7 +10,7 @@ pub mod map {
 
     /// Writes the entries in key order. Keys are unique, so an unstable sort
     /// gives the same order.
-    pub fn write<K: Ord + crate::Wire, V: crate::Wire, S>(map: &HashMap<K, V, S>, w: &mut crate::Writer) {
+    pub fn write<K: Ord + crate::Wire, V: crate::Wire, S>(map: &HashMap<K, V, S>, w: &mut crate::Writer<'_>) {
         let mut entries: Vec<(&K, &V)> = map.iter().collect();
         entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
         crate::Wire::write(&entries.len(), w);
@@ -42,7 +42,7 @@ pub mod set {
     use std::hash::{BuildHasher, Hash};
 
     /// Writes the values in order.
-    pub fn write<T: Ord + crate::Wire, S>(set: &HashSet<T, S>, w: &mut crate::Writer) {
+    pub fn write<T: Ord + crate::Wire, S>(set: &HashSet<T, S>, w: &mut crate::Writer<'_>) {
         let mut values: Vec<&T> = set.iter().collect();
         values.sort_unstable();
         crate::Wire::write(&values.len(), w);

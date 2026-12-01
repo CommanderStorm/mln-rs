@@ -25,7 +25,7 @@ pub(crate) struct CompoundExpression {
 /// position among the name's and its arguments. Reading resolves the name
 /// against the functions in the reader's context.
 impl mln_wire::Wire for CompoundExpression {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         mln_wire::write_str(w, &self.overload.name);
         self.overload.index.write(w);
         self.args.write(w);

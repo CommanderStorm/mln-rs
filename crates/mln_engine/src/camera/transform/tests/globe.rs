@@ -3,7 +3,6 @@
 //! flights and fits.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use geometry::Point;

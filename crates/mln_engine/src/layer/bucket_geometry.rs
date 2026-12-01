@@ -193,7 +193,7 @@ impl<T> From<Vec<T>> for GeometryVec<T> {
 /// the render thread moves anything out. A payload the host kept in JS
 /// stays there (`mln_wire::host_bytes`).
 impl<T: bytemuck::Pod> mln_wire::Wire for GeometryVec<T> {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         debug_assert!(!self.is_moved());
         pod::write(&self.data(), w);
     }

@@ -659,7 +659,7 @@ impl ErasedEvaluatedLayer for Unknown {
         mln_style::expression::Dependency::NONE
     }
     fn collect_evaluated_global_state_refs(&self, _refs: &mut VecSet<String>) {}
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         w.fail("no wire form".to_owned());
     }
 }

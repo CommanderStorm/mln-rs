@@ -110,7 +110,7 @@ pub trait ErasedEvaluatedLayer: Any + Send + Sync {
     fn collect_evaluated_global_state_refs(&self, refs: &mut VecSet<String>);
 
     /// Writes the values for their type's [`ErasedLayerType::read_evaluated`].
-    fn write(&self, w: &mut Writer);
+    fn write(&self, w: &mut Writer<'_>);
 }
 
 impl<T: StyleLayerType> ErasedEvaluatedLayer for EvaluatedLayer<T> {
@@ -138,7 +138,7 @@ impl<T: StyleLayerType> ErasedEvaluatedLayer for EvaluatedLayer<T> {
         T::PaintProperties::collect_evaluated_global_state_refs(&self.paint, refs);
     }
 
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         shared::write::<SharedLayer>(&self.shared_style(), w);
         self.paint.write(w);
         self.crossfade.write(w);

@@ -776,8 +776,6 @@ impl FileSource for OnlineFileSource {
 mod tests {
     use std::sync::mpsc;
 
-    use parking_lot::Mutex;
-
     use super::*;
     use crate::storage::http_file_source::{HttpTransport, TransferRequest};
     use crate::storage::resource::Kind;

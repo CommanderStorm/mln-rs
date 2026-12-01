@@ -1,8 +1,6 @@
 //! Gestures on the globe: drags with the bearing held or free, flings, and
 //! zooms and turns around an anchor.
 
-use std::time::Duration;
-
 use approx::assert_abs_diff_eq;
 use mln_style::constants::LATITUDE_MAX;
 

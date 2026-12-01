@@ -31,7 +31,7 @@ pub struct CubicBezierInterpolator {
 }
 
 impl mln_wire::Wire for CubicBezierInterpolator {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.control_points.write(w);
     }
 

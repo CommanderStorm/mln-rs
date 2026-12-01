@@ -44,7 +44,7 @@ impl PartialEq for ColorRampPropertyValue {
 }
 
 impl mln_wire::Wire for ColorRampPropertyValue {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         optional_expression::write(&self.value, w);
     }
 

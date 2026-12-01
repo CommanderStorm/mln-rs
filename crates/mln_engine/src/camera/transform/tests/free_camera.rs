@@ -8,7 +8,7 @@ use glam::{DQuat, DVec3, EulerRot, dvec3};
 use mln_style::math::deg2rad;
 
 use super::*;
-use crate::camera::{CameraOptions, ConstrainMode, FreeCameraOptions};
+use crate::camera::FreeCameraOptions;
 
 /// The rotation by `x` about x, then `y` about y, then `z` about z.
 fn euler(x: f64, y: f64, z: f64) -> DQuat {

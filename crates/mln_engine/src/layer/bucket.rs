@@ -181,7 +181,7 @@ pub trait ErasedBucket: Any + Send {
 
     /// Writes the bucket for its layer type's
     /// `read_bucket`.
-    fn write_wire(&self, w: &mut Writer);
+    fn write_wire(&self, w: &mut Writer<'_>);
 }
 
 impl<B: Bucket> ErasedBucket for Stored<B> {
@@ -213,7 +213,7 @@ impl<B: Bucket> ErasedBucket for Stored<B> {
         Box::new(self.clone())
     }
 
-    fn write_wire(&self, w: &mut Writer) {
+    fn write_wire(&self, w: &mut Writer<'_>) {
         self.bucket.write(w);
     }
 }

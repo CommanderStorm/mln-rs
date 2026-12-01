@@ -310,7 +310,7 @@ impl WorldMapping {
 /// Mercator's, and the reading side takes the mapping that the
 /// [`StyleRegistry`](crate::StyleRegistry) in its context has by that name.
 impl Wire for WorldMapping {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         match &self.0 {
             Plane::Mercator => false.write(w),
             Plane::Crs(mapping) => {

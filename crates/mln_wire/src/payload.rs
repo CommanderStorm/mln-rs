@@ -95,7 +95,7 @@ impl crate::Context for Payloads {
 
 /// Writes an array: 0 and the bytes in the message, or 1 and the index of
 /// the payload it moved to.
-fn write(bytes: &[u8], w: &mut crate::Writer) {
+fn write(bytes: &[u8], w: &mut crate::Writer<'_>) {
     let index = if bytes.len() >= PAYLOAD_MIN {
         w.context_mut::<Payloads>().map(|Payloads(payloads)| {
             payloads.push(Some(Payload::Bytes(bytes.to_vec())));
@@ -137,7 +137,7 @@ fn read(r: &mut crate::Reader<'_>) -> Option<Vec<u8>> {
 
 /// A `Vec<u8>`.
 pub mod bytes {
-    pub fn write(bytes: &[u8], w: &mut crate::Writer) {
+    pub fn write(bytes: &[u8], w: &mut crate::Writer<'_>) {
         super::write(bytes, w);
     }
 
@@ -150,7 +150,7 @@ pub mod bytes {
 pub mod shared_bytes {
     use std::sync::Arc;
 
-    pub fn write(bytes: &Arc<Vec<u8>>, w: &mut crate::Writer) {
+    pub fn write(bytes: &Arc<Vec<u8>>, w: &mut crate::Writer<'_>) {
         super::write(bytes, w);
     }
 
@@ -162,7 +162,7 @@ pub mod shared_bytes {
     pub mod option {
         use std::sync::Arc;
 
-        pub fn write(bytes: &Option<Arc<Vec<u8>>>, w: &mut crate::Writer) {
+        pub fn write(bytes: &Option<Arc<Vec<u8>>>, w: &mut crate::Writer<'_>) {
             match bytes {
                 None => w.push(0),
                 Some(bytes) => {
@@ -186,7 +186,7 @@ pub mod shared_bytes {
 pub mod pod {
     use super::Payload;
 
-    pub fn write<T: bytemuck::Pod>(values: &[T], w: &mut crate::Writer) {
+    pub fn write<T: bytemuck::Pod>(values: &[T], w: &mut crate::Writer<'_>) {
         super::write(bytemuck::cast_slice(values), w);
     }
 

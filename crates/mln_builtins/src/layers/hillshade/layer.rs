@@ -557,7 +557,6 @@ impl RenderHillshadeLayer {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use approx::assert_abs_diff_eq;
     use mln_style::crs::Crs;

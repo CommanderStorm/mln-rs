@@ -1,6 +1,5 @@
 use approx::assert_abs_diff_eq;
-use geo_types::{LineString, MultiLineString, MultiPoint, MultiPolygon, Polygon};
-use mln_style::geo::WrapMode;
+use geo_types::{MultiLineString, MultiPoint, MultiPolygon};
 use mln_style::size::Size;
 use mln_style::types::ProjectionDefinition;
 
@@ -8,7 +7,6 @@ use super::*;
 use crate::camera::transform::Transform;
 use crate::camera::{CameraLimits, CameraOptions, ConstrainMode};
 use crate::geo::EdgeInsets;
-use crate::render::terrain::ElevationRanges;
 
 const ZOOM_RANGE: Range<u8> = Range::new(0, 14);
 

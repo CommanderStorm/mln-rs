@@ -24,7 +24,7 @@ pub struct DEMData {
 }
 
 impl mln_wire::Wire for DEMData {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.dim.write(w);
         self.stride.write(w);
         self.encoding.write(w);

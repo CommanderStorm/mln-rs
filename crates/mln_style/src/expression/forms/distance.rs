@@ -1000,7 +1000,7 @@ pub(crate) struct Distance {
 
 /// A `distance` crosses as the style writes it, and finds its geometry again.
 impl mln_wire::Wire for Distance {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.serialize().write(w);
     }
 

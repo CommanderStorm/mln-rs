@@ -28,7 +28,7 @@ mod constant_cache {
     use crate::expression::EvaluationResult;
 
     #[expect(clippy::ref_option, reason = "`#[wire(with)]` passes the field by reference")]
-    pub(super) fn write(cache: &Option<OnceLock<EvaluationResult>>, w: &mut mln_wire::Writer) {
+    pub(super) fn write(cache: &Option<OnceLock<EvaluationResult>>, w: &mut mln_wire::Writer<'_>) {
         mln_wire::Wire::write(&cache.is_some(), w);
     }
 

@@ -26,7 +26,7 @@ pub(crate) struct SharedEvaluatedLayer;
 impl shared::Kind for SharedEvaluatedLayer {
     type Value = dyn ErasedEvaluatedLayer;
 
-    fn write(layer: &dyn ErasedEvaluatedLayer, w: &mut Writer) {
+    fn write(layer: &dyn ErasedEvaluatedLayer, w: &mut Writer<'_>) {
         mln_wire::write_str(w, layer.style().info().name);
         layer.write(w);
     }
@@ -52,7 +52,7 @@ pub(crate) struct SharedSourceStyle;
 impl shared::Kind for SharedSourceStyle {
     type Value = SourceStyle;
 
-    fn write(style: &SourceStyle, w: &mut Writer) {
+    fn write(style: &SourceStyle, w: &mut Writer<'_>) {
         style.version.write(w);
         style.layers.len().write(w);
         for layer in &style.layers {
@@ -88,7 +88,7 @@ pub(crate) struct SharedAvailableImages;
 impl shared::Kind for SharedAvailableImages {
     type Value = VecSet<String>;
 
-    fn write(images: &VecSet<String>, w: &mut Writer) {
+    fn write(images: &VecSet<String>, w: &mut Writer<'_>) {
         images.write(w);
     }
 
@@ -188,7 +188,7 @@ impl LayoutResult {
         buckets
     }
 
-    fn write_buckets(&self, w: &mut Writer) {
+    fn write_buckets(&self, w: &mut Writer<'_>) {
         let buckets = self.buckets();
         buckets.len().write(w);
         for (bucket, layers) in buckets {
@@ -218,7 +218,7 @@ pub(crate) fn encode_buckets(result: &LayoutResult) -> Vec<u8> {
 /// render it (the layers of a layout group share their bucket, and their type is
 /// the bucket's), and the feature index without its data.
 impl Wire for LayoutResult {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         self.write_buckets(w);
         self.feature_index.write(w);
     }

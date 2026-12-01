@@ -463,6 +463,8 @@ unreachable_pub = "warn"
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"
 unused_qualifications = "warn"
+elided_lifetimes_in_paths = "warn"
+redundant_imports = "warn"
 # The benchmarks' builds give hash maps a fixed seed (tools/bench/profile.toml).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(mln_bench_fixed_hash)"] }
 

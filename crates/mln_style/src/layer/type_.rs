@@ -108,7 +108,7 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
 pub struct NoProperties;
 
 impl Wire for NoProperties {
-    fn write(&self, _w: &mut Writer) {}
+    fn write(&self, _w: &mut Writer<'_>) {}
 
     fn read(_r: &mut Reader<'_>) -> Option<Self> {
         Some(NoProperties)
@@ -399,7 +399,7 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
     fn copy_without_paint(&self, id: &str) -> Arc<dyn ErasedLayerStyle>;
 
     /// Writes the value for its type's [`ErasedStyleLayerType::read_style`].
-    fn write(&self, w: &mut Writer);
+    fn write(&self, w: &mut Writer<'_>);
 }
 
 impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
@@ -456,7 +456,7 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
         Arc::new(copy)
     }
 
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         Wire::write(self, w);
     }
 }

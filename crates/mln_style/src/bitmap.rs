@@ -70,7 +70,7 @@ pub struct Image<M: AlphaMode> {
 }
 
 impl<M: AlphaMode> mln_wire::Wire for Image<M> {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.size.write(w);
         mln_wire::payload::bytes::write(&self.data, w);
     }

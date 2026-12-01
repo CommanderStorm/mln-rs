@@ -355,7 +355,7 @@ impl<K: Ord + Borrow<Q>, Q: Ord + ?Sized, V> Index<&Q> for VecMap<K, V> {
 }
 
 impl<K: mln_wire::Wire + Ord, V: mln_wire::Wire> mln_wire::Wire for VecMap<K, V> {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.len().write(w);
         for (k, v) in self {
             k.write(w);
@@ -504,7 +504,7 @@ impl<'a, T> IntoIterator for &'a VecSet<T> {
 }
 
 impl<T: mln_wire::Wire + Ord> mln_wire::Wire for VecSet<T> {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         mln_wire::write_seq(w, &self.items);
     }
 

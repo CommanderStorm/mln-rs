@@ -11,7 +11,6 @@
 //! variants.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem::size_of;
 
 use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gfx_types::AttributeDataType;

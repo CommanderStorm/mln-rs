@@ -715,7 +715,7 @@ pub(crate) unsafe extern "C" fn mln_map_remove_feature_state(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::generated::types::{MLN_STATUS_OK, mln_logical_extent};
+    use crate::generated::types::MLN_STATUS_OK;
     use crate::runtime::tests::Waiter;
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();

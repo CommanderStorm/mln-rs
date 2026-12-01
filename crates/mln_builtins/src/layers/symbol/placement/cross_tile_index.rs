@@ -393,7 +393,6 @@ fn key_of<'a>(keys: &'a [u8], symbol: &IndexedSymbol) -> &'a [u8] {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use mln_style::geo::LatLng;
     use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;

@@ -1,17 +1,11 @@
 //! Commands: eases and flights, how they share the camera's properties,
 //! how they end, the changes they report, and the time they start at.
 
-use std::time::Duration;
-
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
-use mln_style::geo::WrapMode;
 use mln_style::math::deg2rad;
-use mln_style::time::Instant;
-use mln_style::unitbezier::UnitBezier;
 
 use super::*;
 use crate::camera::{CameraUpdate, CameraUpdateMode, CameraVelocity, GesturePhase};
-use crate::map::events::{CameraChangeMode, CameraChangeSource, CameraParts};
 
 const LINEAR: UnitBezier = UnitBezier::new(1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0);
 

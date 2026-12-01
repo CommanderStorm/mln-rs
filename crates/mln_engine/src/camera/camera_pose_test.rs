@@ -1,7 +1,7 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use approx::assert_abs_diff_eq;
-use glam::{DVec3, dvec3};
+use glam::dvec3;
 
 use super::*;
 

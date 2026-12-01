@@ -1,5 +1,4 @@
 use super::*;
-use crate::conversion::Convertible;
 use crate::source::convert_source;
 use crate::tests::util::parse_json;
 use crate::{Style, StyleRegistry};

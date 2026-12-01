@@ -237,7 +237,7 @@ impl std::error::Error for Error {}
 /// in the reader ([`Reader::fail`]): an `Option` takes less code to pass up
 /// through the reads of a value's parts than a `Result` does.
 pub trait Wire: Sized {
-    fn write(&self, w: &mut Writer);
+    fn write(&self, w: &mut Writer<'_>);
     fn read(r: &mut Reader<'_>) -> Option<Self>;
 }
 
@@ -372,7 +372,7 @@ pub fn read_into<T: Wire>(slot: &mut T, r: &mut Reader<'_>) -> Option<()> {
 
 /// Writes a varint.
 #[inline(never)]
-pub fn write_varint(w: &mut Writer, mut value: u64) {
+pub fn write_varint(w: &mut Writer<'_>, mut value: u64) {
     while value >= 0x80 {
         w.push((value as u8) | 0x80);
         value >>= 7;
@@ -382,7 +382,7 @@ pub fn write_varint(w: &mut Writer, mut value: u64) {
 
 /// Writes an enum's variant index.
 #[inline]
-pub fn write_tag(w: &mut Writer, tag: u32) {
+pub fn write_tag(w: &mut Writer<'_>, tag: u32) {
     if tag < 0x80 {
         w.push(tag as u8);
     } else {
@@ -390,7 +390,7 @@ pub fn write_tag(w: &mut Writer, tag: u32) {
     }
 }
 
-fn write_len(w: &mut Writer, len: usize) {
+fn write_len(w: &mut Writer<'_>, len: usize) {
     write_varint(w, len as u64);
 }
 
@@ -424,7 +424,7 @@ pub fn from_slice_in<T: Wire>(bytes: &[u8], mut context: impl Context) -> Result
 }
 
 impl Wire for u8 {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         w.push(*self);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -433,7 +433,7 @@ impl Wire for u8 {
 }
 
 impl Wire for i8 {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         w.push(*self as u8);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -442,7 +442,7 @@ impl Wire for i8 {
 }
 
 impl Wire for bool {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         w.push(u8::from(*self));
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -457,7 +457,7 @@ impl Wire for bool {
 macro_rules! unsigned {
     ($($t:ty: $to_u64:expr),+) => {$(
         impl Wire for $t {
-            fn write(&self, w: &mut Writer) {
+            fn write(&self, w: &mut Writer<'_>) {
                 write_varint(w, $to_u64(*self));
             }
             fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -472,7 +472,7 @@ unsigned!(u16: u64::from, u32: u64::from, u64: std::convert::identity, usize: |v
 macro_rules! signed {
     ($($t:ty: $to_i64:expr),+) => {$(
         impl Wire for $t {
-            fn write(&self, w: &mut Writer) {
+            fn write(&self, w: &mut Writer<'_>) {
                 let value: i64 = $to_i64(*self);
                 write_varint(w, ((value << 1) ^ (value >> 63)) as u64);
             }
@@ -490,7 +490,7 @@ macro_rules! non_zero {
     ($($t:ty),+) => {$(
         /// As the integer, which can't be zero.
         impl Wire for std::num::NonZero<$t> {
-            fn write(&self, w: &mut Writer) {
+            fn write(&self, w: &mut Writer<'_>) {
                 self.get().write(w);
             }
             fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -503,7 +503,7 @@ macro_rules! non_zero {
 non_zero!(u8, u16, u32, u64, usize);
 
 impl Wire for f32 {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         w.extend_from_slice(&self.to_le_bytes());
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -512,7 +512,7 @@ impl Wire for f32 {
 }
 
 impl Wire for f64 {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         w.extend_from_slice(&self.to_le_bytes());
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -521,7 +521,7 @@ impl Wire for f64 {
 }
 
 impl Wire for char {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         write_varint(w, u64::from(u32::from(*self)));
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -531,21 +531,21 @@ impl Wire for char {
 }
 
 impl Wire for () {
-    fn write(&self, _: &mut Writer) {}
+    fn write(&self, _: &mut Writer<'_>) {}
     fn read(_: &mut Reader<'_>) -> Option<Self> {
         Some(())
     }
 }
 
 impl<T: ?Sized> Wire for std::marker::PhantomData<T> {
-    fn write(&self, _: &mut Writer) {}
+    fn write(&self, _: &mut Writer<'_>) {}
     fn read(_: &mut Reader<'_>) -> Option<Self> {
         Some(std::marker::PhantomData)
     }
 }
 
 /// Writes a string.
-pub fn write_str(w: &mut Writer, value: &str) {
+pub fn write_str(w: &mut Writer<'_>, value: &str) {
     write_len(w, value.len());
     w.extend_from_slice(value.as_bytes());
 }
@@ -558,7 +558,7 @@ pub fn read_str<'a>(r: &mut Reader<'a>) -> Option<&'a str> {
 }
 
 impl Wire for String {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         write_str(w, self);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -567,7 +567,7 @@ impl Wire for String {
 }
 
 impl Wire for Box<str> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         write_str(w, self);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -576,7 +576,7 @@ impl Wire for Box<str> {
 }
 
 impl Wire for Arc<str> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         write_str(w, self);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -585,7 +585,7 @@ impl Wire for Arc<str> {
 }
 
 /// Writes a sequence's length and its items.
-pub fn write_seq<'a, T: Wire + 'a>(w: &mut Writer, items: &'a [T]) {
+pub fn write_seq<'a, T: Wire + 'a>(w: &mut Writer<'_>, items: &'a [T]) {
     write_len(w, items.len());
     for item in items {
         item.write(w);
@@ -604,7 +604,7 @@ pub fn read_seq<T: Wire>(r: &mut Reader<'_>) -> Option<Vec<T>> {
 }
 
 impl<T: Wire> Wire for Vec<T> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         write_seq(w, self);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -613,7 +613,7 @@ impl<T: Wire> Wire for Vec<T> {
 }
 
 impl<T: Wire> Wire for Box<[T]> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         write_seq(w, self);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -622,7 +622,7 @@ impl<T: Wire> Wire for Box<[T]> {
 }
 
 impl<T: Wire> Wire for Box<T> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         (**self).write(w);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -632,7 +632,7 @@ impl<T: Wire> Wire for Box<T> {
 
 /// In full: values that cross once and then by key opt in with [`shared`].
 impl<T: Wire> Wire for Arc<T> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         (**self).write(w);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -641,7 +641,7 @@ impl<T: Wire> Wire for Arc<T> {
 }
 
 impl<T: Wire> Wire for Option<T> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         match self {
             None => w.push(0),
             Some(value) => {
@@ -660,7 +660,7 @@ impl<T: Wire> Wire for Option<T> {
 }
 
 impl<T: Wire + Default + Copy, const N: usize> Wire for [T; N] {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         for item in self {
             item.write(w);
         }
@@ -677,7 +677,7 @@ impl<T: Wire + Default + Copy, const N: usize> Wire for [T; N] {
 macro_rules! tuple {
     ($($name:ident $index:tt),+) => {
         impl<$($name: Wire),+> Wire for ($($name,)+) {
-            fn write(&self, w: &mut Writer) {
+            fn write(&self, w: &mut Writer<'_>) {
                 $(self.$index.write(w);)+
             }
             fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -692,7 +692,7 @@ tuple!(A 0, B 1, C 2);
 tuple!(A 0, B 1, C 2, D 3);
 
 impl<K: Wire + Ord, V: Wire> Wire for BTreeMap<K, V> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         write_len(w, self.len());
         for (key, value) in self {
             key.write(w);
@@ -732,7 +732,7 @@ mod hash {
     pub(crate) type HashMap<K, V, S = Hasher> = std::collections::HashMap<K, V, S>;
 
     impl<K: Wire + Eq + Hash, V: Wire, S: BuildHasher + Default> Wire for HashMap<K, V, S> {
-        fn write(&self, w: &mut Writer) {
+        fn write(&self, w: &mut Writer<'_>) {
             write_len(w, self.len());
             for (key, value) in self {
                 key.write(w);
@@ -751,7 +751,7 @@ mod hash {
     }
 
     impl<T: Wire + Eq + Hash, S: BuildHasher + Default> Wire for HashSet<T, S> {
-        fn write(&self, w: &mut Writer) {
+        fn write(&self, w: &mut Writer<'_>) {
             write_len(w, self.len());
             for value in self {
                 value.write(w);
@@ -769,7 +769,7 @@ mod hash {
 }
 
 impl<T: Wire + Ord> Wire for BTreeSet<T> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         write_len(w, self.len());
         for value in self {
             value.write(w);
@@ -786,7 +786,7 @@ impl<T: Wire + Ord> Wire for BTreeSet<T> {
 }
 
 impl Wire for Duration {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         self.as_secs().write(w);
         self.subsec_nanos().write(w);
     }
@@ -802,7 +802,7 @@ impl Wire for Duration {
 
 #[cfg(feature = "glam")]
 impl Wire for glam::Vec2 {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         self.x.write(w);
         self.y.write(w);
     }
@@ -815,7 +815,7 @@ impl Wire for glam::Vec2 {
 /// The value behind the lock, which writing locks.
 #[cfg(feature = "parking_lot")]
 impl<T: Wire> Wire for parking_lot::RwLock<T> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         self.read().write(w);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -826,7 +826,7 @@ impl<T: Wire> Wire for parking_lot::RwLock<T> {
 /// The value behind the lock, which writing locks.
 #[cfg(feature = "parking_lot")]
 impl<T: Wire> Wire for parking_lot::Mutex<T> {
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer<'_>) {
         self.lock().write(w);
     }
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -845,7 +845,7 @@ mod geo {
     use super::{Reader, Wire, Writer, write_tag};
 
     impl<T: CoordNum + Wire> Wire for Coord<T> {
-        fn write(&self, w: &mut Writer) {
+        fn write(&self, w: &mut Writer<'_>) {
             self.x.write(w);
             self.y.write(w);
         }
@@ -856,7 +856,7 @@ mod geo {
     }
 
     impl<T: CoordNum + Wire> Wire for Point<T> {
-        fn write(&self, w: &mut Writer) {
+        fn write(&self, w: &mut Writer<'_>) {
             self.0.write(w);
         }
         fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -865,7 +865,7 @@ mod geo {
     }
 
     impl<T: CoordNum + Wire> Wire for LineString<T> {
-        fn write(&self, w: &mut Writer) {
+        fn write(&self, w: &mut Writer<'_>) {
             self.0.write(w);
         }
         fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -874,7 +874,7 @@ mod geo {
     }
 
     impl<T: CoordNum + Wire> Wire for Polygon<T> {
-        fn write(&self, w: &mut Writer) {
+        fn write(&self, w: &mut Writer<'_>) {
             self.exterior().write(w);
             super::write_seq(w, self.interiors());
         }
@@ -885,7 +885,7 @@ mod geo {
     }
 
     impl<T: CoordNum + Wire> Wire for Geometry<T> {
-        fn write(&self, w: &mut Writer) {
+        fn write(&self, w: &mut Writer<'_>) {
             match self {
                 Geometry::Point(point) => {
                     write_tag(w, 0);
@@ -1020,7 +1020,7 @@ mod tests {
     struct Counted(u32);
 
     impl Wire for Counted {
-        fn write(&self, _: &mut Writer) {}
+        fn write(&self, _: &mut Writer<'_>) {}
         fn read(r: &mut Reader<'_>) -> Option<Self> {
             let count = r.context_mut::<Count>()?;
             count.0 += 1;

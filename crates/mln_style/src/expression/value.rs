@@ -52,7 +52,7 @@ mod no_collator {
 
     use crate::expression::locale::collator::Collator;
 
-    pub(super) fn write(_: &Collator, w: &mut mln_wire::Writer) {
+    pub(super) fn write(_: &Collator, w: &mut mln_wire::Writer<'_>) {
         w.fail("a collator value doesn't cross".to_owned());
     }
 

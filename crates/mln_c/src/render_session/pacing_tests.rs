@@ -5,10 +5,10 @@
 //! platform's source.
 
 use core::ffi::c_void;
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
-use ::mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
+use ::mln_runtime::frame_pacer::{VsyncSource, Vsyncs};
 
 use super::tests::{
     attach_options, demand, frame_wakes, offscreen_target, release_session, rendered_session, sized,
@@ -16,8 +16,7 @@ use super::tests::{
 };
 use super::*;
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map,
-    mln_runtime,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_runtime,
 };
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};

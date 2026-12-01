@@ -1,18 +1,13 @@
 //! Camera deltas: the steps of a gesture, the changes they report, the
 //! ground they hold under their anchors, and the deltas refused.
 
-use std::time::Duration;
-
 use approx::assert_abs_diff_eq;
 use glam::DVec4;
-use mln_style::geo::WrapMode;
 use mln_style::math::deg2rad;
-use mln_style::time::Instant;
 
 use super::super::flip_y;
 use super::*;
 use crate::camera::{CameraDelta, CameraError, GesturePhase, MomentumSnap};
-use crate::map::events::{CameraChangeMode, CameraChangeSource, CameraParts};
 
 fn delta(phase: GesturePhase) -> CameraDelta {
     CameraDelta { phase, ..CameraDelta::default() }

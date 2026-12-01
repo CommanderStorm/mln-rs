@@ -178,7 +178,7 @@ impl PropertyExpressionBase {
 /// value type.
 impl mln_wire::Wire for PropertyExpressionBase {
     #[inline(never)]
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         shared::write::<SharedExpression>(&self.expression, w);
         self.captured_global_state.write(w);
         self.use_integer_zoom.write(w);

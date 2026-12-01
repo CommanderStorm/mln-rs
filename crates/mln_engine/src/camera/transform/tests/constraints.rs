@@ -1,17 +1,13 @@
 //! The camera's limits: the values it ignores or clamps, its bounds, its
 //! constrain modes and its size.
 
-use std::time::Duration;
-
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
 use mln_style::constants::{LATITUDE_MAX, LONGITUDE_MAX};
-use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_style::geo::LatLngBounds;
 use mln_style::math::deg2rad;
-use mln_style::size::Size;
 
 use super::*;
 use crate::camera::constants::MAX_ZOOM;
-use crate::camera::{AnimationOptions, CameraOptions, ConstrainMode};
 
 #[test]
 fn nan_camera_values_change_nothing() {

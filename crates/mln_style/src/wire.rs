@@ -29,7 +29,7 @@ pub struct SharedLayer;
 impl Kind for SharedLayer {
     type Value = dyn ErasedLayerStyle;
 
-    fn write(style: &dyn ErasedLayerStyle, w: &mut Writer) {
+    fn write(style: &dyn ErasedLayerStyle, w: &mut Writer<'_>) {
         mln_wire::write_str(w, style.info().name);
         style.write(w);
     }
@@ -53,7 +53,7 @@ pub struct SharedExpression;
 impl Kind for SharedExpression {
     type Value = Expr;
 
-    fn write(expression: &Expr, w: &mut Writer) {
+    fn write(expression: &Expr, w: &mut Writer<'_>) {
         expression.write(w);
     }
 
@@ -67,7 +67,7 @@ pub(crate) mod optional_expression {
     use super::{Arc, Expr, Reader, SharedExpression, Writer, shared};
 
     #[expect(clippy::ref_option, reason = "`#[wire(with)]` passes the field by reference")]
-    pub(crate) fn write(expression: &Option<Arc<Expr>>, w: &mut Writer) {
+    pub(crate) fn write(expression: &Option<Arc<Expr>>, w: &mut Writer<'_>) {
         shared::write_option::<SharedExpression>(expression, w);
     }
 

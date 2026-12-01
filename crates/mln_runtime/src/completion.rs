@@ -1,6 +1,5 @@
 //! The result of a command that runs on a runtime's thread.
 
-use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};

@@ -321,7 +321,7 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         #[automatically_derived]
         impl #impl_generics #wire::Wire for #name #type_generics #where_clause {
             #[allow(unused_variables)]
-            fn write(&self, w: &mut #wire::Writer) {
+            fn write(&self, w: &mut #wire::Writer<'_>) {
                 #write
             }
 

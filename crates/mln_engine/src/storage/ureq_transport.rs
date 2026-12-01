@@ -74,7 +74,7 @@ struct HappyEyeballsConnector<A> {
 impl<In: UreqTransport, A: Connector> Connector<In> for HappyEyeballsConnector<A> {
     type Out = Either<In, Box<dyn UreqTransport>>;
 
-    fn connect(&self, details: &ConnectionDetails, chained: Option<In>) -> Result<Option<Self::Out>, ureq::Error> {
+    fn connect(&self, details: &ConnectionDetails<'_>, chained: Option<In>) -> Result<Option<Self::Out>, ureq::Error> {
         if let Some(chained) = chained {
             // A CONNECT proxy's tunnel.
             return Ok(Some(Either::A(chained)));
@@ -125,7 +125,7 @@ impl<In: UreqTransport, A: Connector> Connector<In> for HappyEyeballsConnector<A
 /// to `sender`.
 fn start_attempt<A: Connector>(
     per_address: &Arc<A>,
-    details: &ConnectionDetails,
+    details: &ConnectionDetails<'_>,
     addr: SocketAddr,
     sender: mpsc::Sender<Result<Box<dyn UreqTransport>, ureq::Error>>,
 ) -> Result<(), ureq::Error> {
@@ -168,7 +168,7 @@ fn start_attempt<A: Connector>(
 /// socket it registers for the agent's shutdown.
 fn connect_interruptible<A: Connector>(
     per_address: &A,
-    details: &ConnectionDetails,
+    details: &ConnectionDetails<'_>,
 ) -> Result<Option<Box<dyn UreqTransport>>, ureq::Error> {
     let registered: Arc<Mutex<Option<Weak<dyn ShutdownHandle>>>> = Arc::default();
     let register_shutdown = {
@@ -572,7 +572,6 @@ mod tests {
     use std::sync::Barrier;
     use std::sync::atomic::AtomicUsize;
 
-    use parking_lot::Mutex;
     use ureq::config::Config;
     use ureq::http::Uri;
     use ureq::unversioned::resolver::ResolvedSocketAddrs;
@@ -610,7 +609,11 @@ mod tests {
     impl Connector for DroppingConnector {
         type Out = Box<dyn UreqTransport>;
 
-        fn connect(&self, details: &ConnectionDetails, _chained: Option<()>) -> Result<Option<Self::Out>, ureq::Error> {
+        fn connect(
+            &self,
+            details: &ConnectionDetails<'_>,
+            _chained: Option<()>,
+        ) -> Result<Option<Self::Out>, ureq::Error> {
             let addr = details.addrs[0];
             self.attempts.lock().push(addr);
             if self.dropped.contains(&addr) {

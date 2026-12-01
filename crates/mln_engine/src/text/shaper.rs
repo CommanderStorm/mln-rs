@@ -86,7 +86,7 @@ fn no_fraction_features() -> [Feature; 3] {
 struct NoGlyphExtents;
 
 impl FontFuncs for NoGlyphExtents {
-    fn glyph_extents(&self, _font: &ShaperFont, _glyph: GlyphId) -> Option<GlyphExtents> {
+    fn glyph_extents(&self, _font: &ShaperFont<'_, '_>, _glyph: GlyphId) -> Option<GlyphExtents> {
         None
     }
 }

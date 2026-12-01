@@ -3,7 +3,6 @@
 //! their points their heights ([`TileGround`]), and the depth of that
 //! ground, which the layers that hide behind it read.
 
-use std::mem::size_of;
 use std::sync::{Arc, Weak};
 
 use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, TargetFormats, TextureFormat};

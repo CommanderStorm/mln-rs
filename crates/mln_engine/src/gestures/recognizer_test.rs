@@ -4,7 +4,6 @@
 // rig's camera is a bare transform (`TestCamera`), which needs no renderer.
 
 use std::ops::{Deref, DerefMut};
-use std::time::Duration;
 
 use approx::assert_abs_diff_eq;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
@@ -16,7 +15,7 @@ use mln_style::types::ProjectionDefinition;
 use super::*;
 use crate::camera::transform::{CameraCommandId, Transform, TransformEvent};
 use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap, ViewProjection};
-use crate::gestures::{Axis, InvalidGestureOptions, Modes, NextTick, Notch, TapDragAnchor};
+use crate::gestures::{Axis, Notch};
 use crate::map::{CameraChange, CameraParts};
 
 /// A transform as the recognizer's camera. It sets its releases' commands'

@@ -426,7 +426,7 @@ pub(crate) struct Within {
 /// A `within` crosses as its GeoJSON, as the style writes it, and finds its
 /// polygons again.
 impl mln_wire::Wire for Within {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.source_value().write(w);
     }
 

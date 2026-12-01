@@ -6,7 +6,6 @@
 //! test how the backend takes bytes, not the map.
 
 use std::cell::RefCell;
-use std::future::Future;
 use std::rc::Rc;
 
 use mln_builtins::conformance;

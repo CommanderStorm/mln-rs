@@ -2,7 +2,7 @@ use std::f64::consts::PI;
 
 use approx::assert_abs_diff_eq;
 use glam::dcamera::rh::proj::opengl::perspective;
-use glam::{DMat4, DVec3, DVec4, dvec3};
+use glam::dvec3;
 
 use super::*;
 

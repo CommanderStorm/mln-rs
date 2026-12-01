@@ -276,8 +276,7 @@ pub(crate) mod tests {
     use crate::delivery::tests::{Log, queue, queue_with_abandon};
     use crate::delivery::{mln_delivery_queue_dispatch, mln_delivery_queue_release};
     use crate::generated::types::{
-        MLN_LOG_EVENT_GENERAL, MLN_LOG_SEVERITY_WARNING, MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND, MLN_STATUS_OK,
-        mln_status,
+        MLN_LOG_EVENT_GENERAL, MLN_LOG_SEVERITY_WARNING, MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND, mln_status,
     };
 
     /// What a completion callback saw.

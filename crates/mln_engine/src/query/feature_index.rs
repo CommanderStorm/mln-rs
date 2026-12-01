@@ -786,7 +786,7 @@ impl FeatureIndex {
 /// An index crosses without its tile data, which the side that reads it
 /// sets (`set_data`).
 impl mln_wire::Wire for FeatureIndex {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.to_wire().write(w);
     }
 
@@ -820,7 +820,6 @@ impl mln_wire::Wire for FeatureIndex {
 
 #[cfg(test)]
 mod tests {
-    use geometry::Point;
 
     use super::*;
 

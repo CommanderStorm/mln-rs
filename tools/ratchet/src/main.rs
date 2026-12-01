@@ -190,7 +190,7 @@ fn scan(root: &Path) -> Result<Counts, String> {
             Err(error) => return Err(format!("{path}: {error}")),
         }
     }
-    let mut sources: Vec<Source> = texts.iter().map(|(path, text)| Source::new(path, text)).collect();
+    let mut sources: Vec<Source<'_>> = texts.iter().map(|(path, text)| Source::new(path, text)).collect();
     let test_prefixes: Vec<String> = sources.iter().flat_map(Source::test_modules).collect();
     for source in &mut sources {
         if is_test_file(source.path, &test_prefixes) {

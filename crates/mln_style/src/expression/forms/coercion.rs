@@ -470,7 +470,6 @@ pub(crate) fn rgba(r: f64, g: f64, b: f64, a: f64) -> EvalResult<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expression::value::Value;
 
     /// Strings `ToNumber` reads, with the values it gives.
     #[test]

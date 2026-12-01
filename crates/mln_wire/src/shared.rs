@@ -33,7 +33,7 @@ pub trait Kind: 'static {
     /// The value behind the `Arc`.
     type Value: ?Sized + Send + Sync + 'static;
     /// Writes the value in full.
-    fn write(value: &Self::Value, w: &mut Writer);
+    fn write(value: &Self::Value, w: &mut Writer<'_>);
     /// Reads what `write` wrote.
     fn read(r: &mut Reader<'_>) -> Option<Arc<Self::Value>>;
 }
@@ -241,7 +241,7 @@ enum How {
 }
 
 /// Writes a value of kind `K`.
-pub fn write<K: Kind>(value: &Arc<K::Value>, w: &mut Writer) {
+pub fn write<K: Kind>(value: &Arc<K::Value>, w: &mut Writer<'_>) {
     let how = w.context_mut::<Table<K>>().map_or(How::Inline, |table| table.how(value));
     match how {
         How::Define(key) => {
@@ -282,7 +282,7 @@ pub fn read<K: Kind>(r: &mut Reader<'_>) -> Option<Arc<K::Value>> {
 }
 
 /// Writes an `Option` of a value of kind `K`.
-pub fn write_option<K: Kind>(value: &Option<Arc<K::Value>>, w: &mut Writer) {
+pub fn write_option<K: Kind>(value: &Option<Arc<K::Value>>, w: &mut Writer<'_>) {
     match value {
         None => w.push(0),
         Some(value) => {
@@ -306,7 +306,7 @@ pub fn read_option<K: Kind>(r: &mut Reader<'_>) -> Option<Option<Arc<K::Value>>>
 pub struct ByKey<K>(PhantomData<K>);
 
 impl<K: Kind> ByKey<K> {
-    pub fn write(value: &Arc<K::Value>, w: &mut Writer) {
+    pub fn write(value: &Arc<K::Value>, w: &mut Writer<'_>) {
         write::<K>(value, w);
     }
 
@@ -324,7 +324,7 @@ mod tests {
     impl Kind for Text {
         type Value = str;
 
-        fn write(value: &str, w: &mut Writer) {
+        fn write(value: &str, w: &mut Writer<'_>) {
             crate::write_str(w, value);
         }
 

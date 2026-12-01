@@ -1,10 +1,7 @@
 //! Momentum: the glides that carry a gesture on, how they decay, settle
 //! and give way, and the plans they follow.
 
-use std::time::Duration;
-
 use approx::assert_abs_diff_eq;
-use mln_style::geo::WrapMode;
 
 use super::*;
 use crate::camera::MomentumSnap;

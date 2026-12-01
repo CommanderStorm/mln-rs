@@ -2,18 +2,15 @@
 //! world copies, padding, anchors, moves, tile matrices and the Mercator
 //! transform's answers.
 
-use std::time::Duration;
-
 use approx::{assert_abs_diff_eq, assert_relative_eq, assert_ulps_eq};
 use geometry::Point;
 use glam::{DVec4, dvec3};
 use mln_style::constants::{EXTENT, LATITUDE_MAX};
-use mln_style::geo::{LatLngBounds, WrapMode};
-use mln_style::size::Size;
+use mln_style::geo::LatLngBounds;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::*;
-use crate::camera::{AnimationOptions, CameraOptions, TileProjector};
+use crate::camera::TileProjector;
 use crate::tile::UnwrappedTileID;
 
 #[test]

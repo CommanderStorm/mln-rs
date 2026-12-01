@@ -84,7 +84,7 @@ pub struct Expr {
 
 /// An expression crosses as its node tree; its dependencies follow from it.
 impl mln_wire::Wire for Expr {
-    fn write(&self, w: &mut mln_wire::Writer) {
+    fn write(&self, w: &mut mln_wire::Writer<'_>) {
         self.node.write(w);
     }
 
