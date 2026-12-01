@@ -556,7 +556,7 @@ impl SurfaceTarget {
         // API.
         let gl = unsafe {
             glow::Context::from_loader_function(|name| {
-                window.egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const _)
+                window.egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const c_void)
             })
         };
         let _ = window.clear_current();

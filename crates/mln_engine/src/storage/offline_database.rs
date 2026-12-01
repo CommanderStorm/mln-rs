@@ -1152,7 +1152,7 @@ impl OfflineDatabase {
                     .unwrap_or_default();
                 status.completed_resource_count += count;
                 status.completed_resource_size += size;
-                if let Table::Tiles = table {
+                if matches!(table, Table::Tiles) {
                     status.completed_tile_count = count;
                     status.completed_tile_size = size;
                 }

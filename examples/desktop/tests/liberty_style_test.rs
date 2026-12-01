@@ -117,7 +117,8 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
     loop {
         let attribution = map
             .with_core(|map| {
-                map.source(styles::TERRAIN_SOURCE).and_then(|source| map.registry().source_attribution(source))
+                let source = map.source(styles::TERRAIN_SOURCE)?;
+                map.registry().source_attribution(source)
             })
             .and_then(Completion::wait)
             .unwrap();

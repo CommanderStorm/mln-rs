@@ -225,7 +225,10 @@ impl Walls {
 /// (`FillExtrusionDrawableUBO::paint_layout`).
 pub(crate) fn paint_layout(paint: Option<&VertexBinding>) -> u32 {
     let (base, height, color, opacity) = ("base", "height", "color", "opacity");
-    let attribute = |name: &str| paint.and_then(|paint| paint.attribute(name));
+    let attribute = |name: &str| {
+        let paint = paint?;
+        paint.attribute(name)
+    };
     let words = |bytes: u32| (bytes / 4) & 0x3f;
     let offset = |name: &str| attribute(name).map_or(0, |attribute| words(attribute.offset));
     let reads = [base, height, color, opacity].into_iter().any(|name| attribute(name).is_some());

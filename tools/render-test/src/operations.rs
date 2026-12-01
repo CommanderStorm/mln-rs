@@ -175,7 +175,10 @@ fn parse_operation(operation: &Json) -> Result<Operation, String> {
         }
         "addImage" | "updateImage" => {
             let options = args.optional(2);
-            let option = |key: &str| options.and_then(|options| options.get(key));
+            let option = |key: &str| {
+                let options = options?;
+                options.get(key)
+            };
             Ok(Operation::AddImage {
                 name: args.string(0)?,
                 path: args.string(1)?,

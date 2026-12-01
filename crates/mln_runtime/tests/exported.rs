@@ -753,7 +753,8 @@ mod win32 {
         // SAFETY: the frame's live NT handle, which the session keeps, and
         // D3D11 calls of the host's live device.
         unsafe {
-            let texture: ID3D11Texture2D = device.OpenSharedResource1(HANDLE(handle as usize as *mut _)).unwrap();
+            let texture: ID3D11Texture2D =
+                device.OpenSharedResource1(HANDLE(std::ptr::with_exposed_provenance_mut(handle as usize))).unwrap();
             let mut description = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&raw mut description);
             assert_eq!((size.width, size.height), (description.Width, description.Height));
@@ -878,7 +879,12 @@ mod win32 {
             // host's live device.
             unsafe {
                 let mut frames: Option<ID3D11Fence> = None;
-                device.OpenSharedFence(HANDLE(sync.handle as usize as *mut _), &raw mut frames).unwrap();
+                device
+                    .OpenSharedFence(
+                        HANDLE(std::ptr::with_exposed_provenance_mut(sync.handle as usize)),
+                        &raw mut frames,
+                    )
+                    .unwrap();
                 context.Wait(&frames.unwrap(), sync.value).unwrap();
             }
             assert_eq!(BGRA_RED, texture_pixel(&device, &context, &frame));

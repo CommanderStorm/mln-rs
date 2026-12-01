@@ -338,7 +338,7 @@ impl Resource {
                 if token == "fontstack" {
                     Some(encode_font_stack(font_stack))
                 } else if token == "range" {
-                    Some(glyph_range.0.to_string() + "-" + &glyph_range.1.to_string())
+                    Some(format!("{}-{}", glyph_range.0, glyph_range.1))
                 } else {
                     None
                 }

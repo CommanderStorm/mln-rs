@@ -490,7 +490,7 @@ mod tests {
         // Each corner's cut stops 3 units short of the edge's middle.
         let max_cut = 497.0;
         for cut in [0.0, 10.0, 100.0, max_cut, 2000.0] {
-            let cut: f64 = f64::min(cut, max_cut);
+            let cut = f64::min(cut, max_cut);
             // A square less four corners, each the square of the cut less a
             // quarter of a circle of its radius. The arcs' chords cut a
             // little more.

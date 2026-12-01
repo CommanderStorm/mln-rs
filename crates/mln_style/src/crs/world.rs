@@ -210,7 +210,7 @@ impl WorldMapping {
     #[must_use]
     pub fn project_from_center(&self, lat_lng: &LatLng, scale: f64) -> Point<f64> {
         let world_size = scale * TILE_SIZE_D;
-        if let Plane::Mercator = self.0 {
+        if self.0 == Plane::Mercator {
             return Point::new(
                 lat_lng.longitude() / DEGREES_MAX * world_size,
                 -mercator_north(lat_lng.latitude()) / (PI * 2.0) * world_size,
@@ -231,7 +231,7 @@ impl WorldMapping {
     #[must_use]
     pub fn unproject_from_center(&self, point: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> LatLng {
         let world_size = scale * TILE_SIZE_D;
-        if let Plane::Mercator = self.0 {
+        if self.0 == Plane::Mercator {
             let longitude = point.x / world_size * DEGREES_MAX;
             let latitude = mercator_latitude_at(-point.y / world_size * (PI * 2.0));
             return LatLng::saturating(latitude, longitude, wrap_mode);

@@ -70,7 +70,7 @@ fn a_file_url_answers_with_the_files_bytes_or_an_error() {
     let content = "content is here\n";
     let directory = asset_url("directory");
     let missing = asset_url("does_not_exist");
-    let percent_encoded = asset_url("") + "%6eonempty";
+    let percent_encoded = format!("{}%6eonempty", asset_url(""));
     // PATH_MAX on Linux.
     let too_long = asset_url(&"x".repeat(4096 - asset_url("").len()));
     // On Windows invalid UTF-8 fails the path's conversion; elsewhere the

@@ -930,7 +930,11 @@ mod d3d12_ring {
         fn open(&self, handle: u64) -> ID3D12Fence {
             let mut fence: Option<ID3D12Fence> = None;
             // SAFETY: the session's live handle, which the call doesn't take.
-            unsafe { self.device.OpenSharedHandle(HANDLE(handle as usize as *mut _), &raw mut fence) }.unwrap();
+            unsafe {
+                self.device
+                    .OpenSharedHandle(HANDLE(std::ptr::with_exposed_provenance_mut(handle as usize)), &raw mut fence)
+            }
+            .unwrap();
             fence.unwrap()
         }
     }
@@ -1455,7 +1459,7 @@ mod gl {
             // SAFETY: the context is current, and EGL gives its functions.
             let gl = unsafe {
                 glow::Context::from_loader_function(|name| {
-                    egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const _)
+                    egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const std::ffi::c_void)
                 })
             };
             egl.make_current(display, None, None, None).ok()?;
@@ -1571,7 +1575,9 @@ mod gl {
             host.current();
             // SAFETY: the host's context is current; a name that is no
             // longer a fence's is no error.
-            let fence = unsafe { host.gl.is_sync(glow::NativeFence(sync.handle as usize as *mut _)) };
+            let fence = unsafe {
+                host.gl.is_sync(glow::NativeFence(std::ptr::with_exposed_provenance_mut(sync.handle as usize)))
+            };
             host.done();
             fence
         };
@@ -1628,7 +1634,13 @@ mod gl {
             host.current();
             // SAFETY: the session's fence, in the host's share group, which
             // stays valid until the frame goes back.
-            unsafe { host.gl.wait_sync(glow::NativeFence(sync.handle as usize as *mut _), 0, glow::TIMEOUT_IGNORED) };
+            unsafe {
+                host.gl.wait_sync(
+                    glow::NativeFence(std::ptr::with_exposed_provenance_mut(sync.handle as usize)),
+                    0,
+                    glow::TIMEOUT_IGNORED,
+                );
+            }
             host.done();
             assert_eq!(expected, host.read(Some(textures[frame.slot()])));
             frame.release(ConsumerSync::of(GpuSync::of(SyncKind::CpuComplete))).unwrap();

@@ -237,7 +237,11 @@ fn run_session(session: &SessionLoop) {
 /// has yet to start: what a thread that waits for a session's next task
 /// does elsewhere.
 pub(crate) fn run_session_now(id: SessionId) {
-    let session = with_sessions(|sessions| sessions.sides.get(&id).and_then(|side| side.run.clone())).flatten();
+    let session = with_sessions(|sessions| {
+        let side = sessions.sides.get(&id)?;
+        side.run.clone()
+    })
+    .flatten();
     if let Some(session) = session {
         run_session(&session);
     }

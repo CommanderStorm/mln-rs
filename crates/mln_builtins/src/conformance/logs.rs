@@ -28,7 +28,11 @@ impl<S: Subscriber> Layer<S> for Catcher {
         }
         let mut line = Line::default();
         event.record(&mut line);
-        self.caught.lock().push((*metadata.level(), metadata.target().to_owned(), line.message + &line.fields));
+        self.caught.lock().push((
+            *metadata.level(),
+            metadata.target().to_owned(),
+            format!("{}{}", line.message, line.fields),
+        ));
     }
 }
 

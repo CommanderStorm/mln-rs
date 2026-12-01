@@ -301,6 +301,7 @@ fn udmabuf_allocate(device: &OwnedFd, size: Size) -> Result<Memory, Error> {
             reason = "glibc's ioctl takes a `c_ulong` request, and other C libraries' a `c_int`"
         )
     )]
+    #[expect(clippy::as_underscore, reason = "ioctl takes a c_ulong request on glibc and a c_int one on Android")]
     let fd = unsafe { libc::ioctl(device.as_raw_fd(), UDMABUF_CREATE as _, &create) };
     if fd < 0 {
         return Err(Error::failed("udmabuf can't share the dmabuf's memory"));

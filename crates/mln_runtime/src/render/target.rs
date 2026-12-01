@@ -343,7 +343,8 @@ impl BorrowedRing {
         match &self.kind {
             #[cfg(all(feature = "vulkan", not(any(target_vendor = "apple", target_family = "wasm"))))]
             RingKind::Vulkan(images) => {
-                images.depth.as_ref().and_then(|depth| mln_vulkan::device::depth_stencil_format(depth.format))
+                let depth = images.depth.as_ref()?;
+                mln_vulkan::device::depth_stencil_format(depth.format)
             }
             #[cfg(all(feature = "metal", target_vendor = "apple"))]
             RingKind::Metal(textures) => (textures.depth_pixel_format()
@@ -351,7 +352,8 @@ impl BorrowedRing {
             .then_some(DepthStencilFormat::Depth32FloatStencil8),
             #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
             RingKind::WebGpu(textures) => {
-                textures.depth_textures.first().and_then(|texture| mln_webgpu::depth_stencil_format(texture.format()))
+                let texture = textures.depth_textures.first()?;
+                mln_webgpu::depth_stencil_format(texture.format())
             }
             #[cfg(all(feature = "d3d12", windows))]
             RingKind::D3d12(textures) => textures.depth_format().and_then(mln_d3d12::depth_stencil_format),

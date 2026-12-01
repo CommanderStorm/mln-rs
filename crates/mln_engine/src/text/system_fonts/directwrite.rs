@@ -113,7 +113,13 @@ fn file(font: &IDWriteFont) -> Option<Source> {
 
 /// The text that DirectWrite's fallback maps, in a module of its own for the
 /// lints of the COM glue that `#[implement]` generates.
-#[expect(trivial_casts, clippy::ref_as_ptr, clippy::inline_always, reason = "the code that #[implement] generates")]
+#[expect(
+    trivial_casts,
+    clippy::ref_as_ptr,
+    clippy::inline_always,
+    clippy::as_pointer_underscore,
+    reason = "the code that #[implement] generates"
+)]
 mod probe {
     use std::ptr;
 

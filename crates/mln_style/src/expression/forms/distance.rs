@@ -529,7 +529,7 @@ fn points_to_polygon_distance(
             }
         } else {
             let new_ranges_a = split_range(&range, false);
-            for range_a in [new_ranges_a.0, new_ranges_a.1].into_iter().flatten() {
+            for range_a in <[_; 2]>::from(new_ranges_a).into_iter().flatten() {
                 let temp_dist = bbox_to_bbox_distance(&range_bbox(points, &range_a), &poly_bbox, ruler)?;
                 // Insert new pair to the queue if the bbox distance is less
                 // than miniDist, The pair with biggest distance will be at
@@ -574,7 +574,7 @@ fn line_to_polygon_distance(
             mini_dist = mini_dist.min(temp_dist);
         } else {
             let new_ranges_a = split_range(&range, true);
-            for range_a in [new_ranges_a.0, new_ranges_a.1].into_iter().flatten() {
+            for range_a in <[_; 2]>::from(new_ranges_a).into_iter().flatten() {
                 let temp_dist = bbox_to_bbox_distance(&range_bbox(line, &range_a), &poly_bbox, ruler)?;
                 if temp_dist < mini_dist {
                     dist_queue.push(DistPair(temp_dist, range_a, (0, 0)));

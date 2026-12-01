@@ -241,8 +241,12 @@ impl D3d12Ring {
         let mut fence: Option<ID3D12Fence> = None;
         // SAFETY: the host's NT handle, which the release names and which
         // stays valid for the session's life; the call doesn't take it.
-        unsafe { self.device.device().OpenSharedHandle(HANDLE(handle as usize as *mut _), &raw mut fence) }
-            .map_err(|e| Error::invalid_argument(format!("the device can't open the host's fence: {e}")))?;
+        unsafe {
+            self.device
+                .device()
+                .OpenSharedHandle(HANDLE(std::ptr::with_exposed_provenance_mut(handle as usize)), &raw mut fence)
+        }
+        .map_err(|e| Error::invalid_argument(format!("the device can't open the host's fence: {e}")))?;
         let fence = fence.ok_or_else(|| Error::invalid_argument("the host's handle names no fence"))?;
         self.host_fences.insert(handle, fence.clone());
         Ok(fence)

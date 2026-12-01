@@ -193,7 +193,7 @@ impl<S: tracing::Subscriber> Layer<S> for Warnings {
         if *event.metadata().level() == tracing::Level::WARN {
             let mut line = Line(String::new(), String::new());
             event.record(&mut line);
-            self.0.lock().push(line.0 + &line.1);
+            self.0.lock().push(format!("{}{}", line.0, line.1));
         }
     }
 }

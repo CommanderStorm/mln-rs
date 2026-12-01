@@ -60,7 +60,7 @@ pub(crate) mod tests {
     /// A diagnostic of the full size, with a message to overwrite.
     pub(crate) fn diagnostic() -> Box<mln_diagnostic> {
         let mut diagnostic = Box::new(mln_diagnostic { size: size_of::<mln_diagnostic>() as u32, message: [0; 4096] });
-        diagnostic.message[0] = b'x' as _;
+        diagnostic.message[0] = core::ffi::c_char::from_ne_bytes(*b"x");
         diagnostic
     }
 

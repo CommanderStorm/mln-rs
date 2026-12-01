@@ -725,7 +725,7 @@ impl Device {
         // API.
         let gl = unsafe {
             glow::Context::from_loader_function(|name| {
-                egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const _)
+                egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const c_void)
             })
         };
         context.done_current();

@@ -41,7 +41,10 @@ impl AtlasBinding {
         text_size_is_zoom_constant: bool,
     ) -> Self {
         debug_assert_ne!(icon_slot, glyph_slot);
-        let slot = |slot: Option<usize>| slot.and_then(|slot| u8::try_from(slot).ok());
+        let slot = |slot: Option<usize>| {
+            let slot = slot?;
+            u8::try_from(slot).ok()
+        };
         AtlasBinding {
             glyph: atlases.glyph().cloned(),
             icon: atlases.icon().cloned(),

@@ -114,7 +114,8 @@ fn member<'a, T>(
 
 fn integer(entry: &Map<String, JSValue>, name: &str, property: &str) -> u16 {
     member(entry, name, property, "an integer between 0 and 65535", |value| {
-        value.as_u64().and_then(|value| u16::try_from(value).ok())
+        let value = value.as_u64()?;
+        u16::try_from(value).ok()
     })
     .unwrap_or(0)
 }

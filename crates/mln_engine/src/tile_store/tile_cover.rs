@@ -125,7 +125,7 @@ fn tile_cover_points(
         sq_dist: f64,
     }
 
-    let tiles: i32 = 1i32.wrapping_shl(u32::from(z));
+    let tiles = 1i32.wrapping_shl(u32::from(z));
 
     // skip the first few allocations, assuming we usually end up with at least a few tiles
     let mut t: Vec<ID> = Vec::with_capacity(8);

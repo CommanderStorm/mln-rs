@@ -66,7 +66,10 @@ fn woff_decodes_to_the_ttf_tables() {
 #[test]
 fn woff2_decodes_to_a_font() {
     let sfnt = woff::decode_woff2(WOFF2).unwrap();
-    let glyph = |face: Face| face.font().and_then(|font| font.charmap().map_unicode('ខ'));
+    let glyph = |face: Face| {
+        let font = face.font()?;
+        font.charmap().map_unicode('ខ')
+    };
     let decoded = glyph(Face::new(sfnt, crate::text::weight::REGULAR_WEIGHT));
     assert!(decoded.is_some());
     assert_eq!(decoded, glyph(Face::new(TTF.to_vec(), crate::text::weight::REGULAR_WEIGHT)));

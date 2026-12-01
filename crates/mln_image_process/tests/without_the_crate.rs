@@ -42,7 +42,7 @@ fn warnings() -> Vec<String> {
             if *event.metadata().level() <= tracing::Level::WARN {
                 let mut message = Message::default();
                 event.record(&mut message);
-                WARNINGS.lock().push(message.message + &message.fields);
+                WARNINGS.lock().push(format!("{}{}", message.message, message.fields));
             }
         }
     }

@@ -618,7 +618,8 @@ impl<T: ValueConverter, const N: usize> ValueConverter for [T; N] {
                     return None;
                 }
                 let items: Option<Vec<T>> = v.iter().map(T::from_expression_value).collect();
-                items.and_then(|items| items.try_into().ok())
+                let items = items?;
+                items.try_into().ok()
             }
             _ => None,
         }

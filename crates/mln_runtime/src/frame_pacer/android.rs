@@ -100,6 +100,7 @@ pub(crate) mod choreographer {
         )
     )]
     fn arm_timer(timer_fd: c_int, delay: Duration) {
+        #[expect(clippy::as_underscore, reason = "`time_t` and `c_long` have 32 or 64 bits by target")]
         let spec = libc::itimerspec {
             it_interval: libc::timespec { tv_sec: 0, tv_nsec: 0 },
             it_value: libc::timespec { tv_sec: delay.as_secs() as _, tv_nsec: delay.subsec_nanos() as _ },

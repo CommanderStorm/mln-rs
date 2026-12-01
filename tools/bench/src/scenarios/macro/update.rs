@@ -5,7 +5,6 @@
 //! The data an application would supply (points, layers, colors, images
 //! and the features it hovers) is generated from a fixed seed.
 
-use mln_engine::camera::CameraOptions;
 use mln_engine::map::MapMode;
 use mln_runtime::FeatureState;
 use mln_style::bitmap::PremultipliedImage;
@@ -432,7 +431,7 @@ fn marker(index: usize, random: &mut Random) -> StyleImage {
 /// A map of the street tiles at [`ZOOM`] over their center, and the bounds
 /// of its view. The scenario settles it once it has added what it needs.
 fn open(bench: &mut Bench, fixtures: &Fixtures) -> (HeadlessMap, LatLngBounds) {
-    let camera: CameraOptions = super::street_center(fixtures, ZOOM);
+    let camera = super::street_center(fixtures, ZOOM);
     let style = fixtures.style(Tiles::Street);
     let map = HeadlessMap::open(bench, fixtures, VIEW, MapMode::Continuous, &style, &camera);
     let view = map.lat_lng_bounds_for_camera(&camera);

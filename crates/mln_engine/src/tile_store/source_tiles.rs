@@ -798,7 +798,7 @@ impl SourceTiles {
         let zoom_range = update.cover.zoom_range;
         let tile_size = update.cover.tile_size;
         let info = update.cover;
-        let overscaled_zoom: i32 = covering_zoom_level(zoom, info.round_zoom, tile_size);
+        let overscaled_zoom = covering_zoom_level(zoom, info.round_zoom, tile_size);
         let mut tile_zoom: i32 = overscaled_zoom.max(0);
         let mut pan_zoom: i32 = i32::from(zoom_range.max);
 
@@ -1325,8 +1325,10 @@ impl SourceTiles {
         let height = f64::from(view.size().height);
         let globe = view.is_globe();
         let up = |p: &crate::geo::ScreenCoordinate| crate::geo::ScreenCoordinate::new(p.x, height - p.y);
-        let on_ground =
-            |p: &crate::geo::ScreenCoordinate| ground.and_then(|ground| view.ground_under(&up(p), ground.elevation));
+        let on_ground = |p: &crate::geo::ScreenCoordinate| {
+            let ground = ground?;
+            view.ground_under(&up(p), ground.elevation)
+        };
         let mut whole_tiles = ground.is_some_and(|ground| ground.standing);
         let to_world = |p: &crate::geo::ScreenCoordinate| match on_ground(p) {
             // On the main world, where the globe's sea-level points are.

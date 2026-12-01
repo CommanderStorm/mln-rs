@@ -162,7 +162,7 @@ impl BorrowedTarget {
                 }
                 // The host's fence, in the context's share group, which the
                 // release hands over.
-                gpu.wait_sync(glow::NativeFence(sync.handle as usize as *mut _));
+                gpu.wait_sync(glow::NativeFence(std::ptr::with_exposed_provenance_mut(sync.handle as usize)));
                 Ok(())
             }
             kind => Err(Error::unsupported(format!("the OpenGL target waits for no {kind:?}"))),

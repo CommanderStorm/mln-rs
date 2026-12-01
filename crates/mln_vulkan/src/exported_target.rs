@@ -588,7 +588,7 @@ impl ExportedMemory {
 
         // SAFETY: the image is the device's.
         let requirements = unsafe { vk_device.get_image_memory_requirements(this.image) };
-        if let Layout::Dxgi = layout {
+        if matches!(layout, Layout::Dxgi) {
             this.import_dxgi(device, extent, requirements)?;
         } else {
             // SAFETY: a plain query of the GPU.

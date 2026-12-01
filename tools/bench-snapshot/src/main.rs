@@ -265,7 +265,7 @@ fn build(id: &str) -> Result<(), String> {
     let style_changes = style::localize(&mut liberty, &sprite_path)?;
     let style_file = out.join("styles/liberty.json");
     create_parent(&style_file)?;
-    let text = serde_json::to_string_pretty(&liberty).expect("a style serializes") + "\n";
+    let text = format!("{}\n", serde_json::to_string_pretty(&liberty).expect("a style serializes"));
     std::fs::write(&style_file, text).map_err(|error| format!("{}: {error}", style_file.display()))?;
 
     // The manifest, and the snapshot in its place.
@@ -288,7 +288,7 @@ fn build(id: &str) -> Result<(), String> {
     let total: u64 = files.iter().map(|file| file["size"].as_u64().expect("a size")).sum();
     std::fs::rename(partial.keep(), &staged).map_err(|error| format!("{}: {error}", staged.display()))?;
     let manifest_path = root.join("tools/bench/fixtures.json");
-    let text = serde_json::to_string_pretty(&manifest).expect("a manifest serializes") + "\n";
+    let text = format!("{}\n", serde_json::to_string_pretty(&manifest).expect("a manifest serializes"));
     std::fs::write(&manifest_path, text).map_err(|error| format!("{}: {error}", manifest_path.display()))?;
     println!("staged {} ({} files, {:.1} MB)", staged.display(), files.len(), total as f64 / 1e6);
     println!("wrote {}", manifest_path.display());

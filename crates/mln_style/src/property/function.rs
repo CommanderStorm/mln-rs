@@ -262,8 +262,8 @@ fn categorical(
     let mut expression = Vec::with_capacity(2 * branches.len() + 2);
     if matchable(&labels) {
         expression.extend(["match".into(), get(property)]);
-        for (label, output) in branches {
-            expression.extend([label, output]);
+        for branch in branches {
+            expression.extend(<[_; 2]>::from(branch));
         }
     } else {
         expression.push("case".into());

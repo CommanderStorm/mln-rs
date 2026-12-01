@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use render_test::{Arguments, RunResult, Status};
+use render_test::{RunResult, Status};
 
 use crate::suite;
 
@@ -12,7 +12,7 @@ use crate::suite;
 const FILTER: &str = "^(static/background-color|runtime/custom-layer-js|placement/debug)/";
 
 fn self_check(name: &str, jobs: usize, worker_program: &Path) -> (RunResult, String) {
-    let mut arguments: Arguments = suite::arguments(name);
+    let mut arguments = suite::arguments(name);
     arguments.self_check = true;
     arguments.filter = Some(FILTER.to_owned());
     arguments.jobs = jobs;

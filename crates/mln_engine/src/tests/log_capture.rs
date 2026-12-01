@@ -25,7 +25,7 @@ struct Message {
 
 impl Message {
     fn line(self) -> String {
-        self.message + &self.fields
+        format!("{}{}", self.message, self.fields)
     }
 }
 

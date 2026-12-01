@@ -180,7 +180,7 @@ impl TerrainDraws {
                 // and no draw, but the first stack's draw writes the depth
                 // the stacks above test, so it draws transparent there. The
                 // surface depth's draws draw so everywhere.
-                let draw = if let Set::Ground = set {
+                let draw = if matches!(set, Set::Ground) {
                     let Some(mesh) = ground_mesh.map(|index| &meshes[index]) else {
                         continue;
                     };
@@ -220,7 +220,7 @@ impl TerrainDraws {
                     .stack()
                     .and_then(|stack| lights.light(stack))
                     .map(|light| HillshadeTilePropsUBO { latrange, ..light.tile });
-                if let Set::Ground = set {
+                if matches!(set, Set::Ground) {
                     draws.frame.push_at(draw, tile.id, &projection, frame_draw, drawable);
                 } else {
                     draws.frame.push_at(draw, tile.id, &projection, frame_draw, (drawable, light.unwrap_or_default()));

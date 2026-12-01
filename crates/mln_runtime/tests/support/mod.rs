@@ -396,7 +396,7 @@ pub(crate) fn warnings() -> Vec<String> {
             if *event.metadata().level() <= tracing::Level::WARN {
                 let mut line = Line::default();
                 event.record(&mut line);
-                WARNINGS.lock().push(line.message + &line.fields);
+                WARNINGS.lock().push(format!("{}{}", line.message, line.fields));
             }
         }
     }

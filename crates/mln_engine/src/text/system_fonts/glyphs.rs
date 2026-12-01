@@ -89,14 +89,16 @@ fn font_for(fonts: &mut Fonts, font_stack: &FontStack, cluster: &[char]) -> Opti
     if let Some(font) = first_with(&named, picked, |font| font.draws(cluster)) {
         return Some(Arc::clone(font));
     }
-    if !fonts.missing.contains(&(font_stack.clone(), cluster.to_vec())) {
+    let missing = (font_stack.clone(), cluster.to_vec());
+    #[expect(clippy::set_contains_or_insert, reason = "a cluster is missing only once no font draws it")]
+    if !fonts.missing.contains(&missing) {
         let first = names.first().map_or(FontName { family: "", weight: 400, italic: false }, |(_, parsed)| *parsed);
         let candidates = picked_fonts(&mut fonts.finder, &first, c);
         if let Some(font) = first_drawing(&mut fonts.files, candidates, cluster, first.weight) {
             fonts.picked.entry(key).or_default().push(Arc::clone(&font));
             return Some(font);
         }
-        fonts.missing.insert((font_stack.clone(), cluster.to_vec()));
+        fonts.missing.insert(missing);
     }
     // A mark that no font draws with its character goes with the
     // character's font, which draws what it can.

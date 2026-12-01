@@ -110,7 +110,10 @@ impl Databases {
         let row = |name: &str| rows.get(name).and_then(Value::as_str);
 
         let format = row("format").unwrap_or("png");
-        let zoom = |name: &str| row(name).and_then(|zoom| zoom.trim().parse::<u8>().ok());
+        let zoom = |name: &str| {
+            let zoom = row(name)?;
+            zoom.trim().parse::<u8>().ok()
+        };
         let (mut minzoom, mut maxzoom) = (zoom("minzoom"), zoom("maxzoom"));
         if minzoom.is_none() || maxzoom.is_none() {
             // The tiles' own zoom range, where the metadata has no valid one.
@@ -119,7 +122,10 @@ impl Databases {
                     Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?))
                 })
                 .map_err(|e| e.to_string())?;
-            let zoom = |z: Option<i64>| z.and_then(|z| u8::try_from(z).ok());
+            let zoom = |z: Option<i64>| {
+                let z = z?;
+                u8::try_from(z).ok()
+            };
             minzoom = minzoom.or(zoom(min));
             maxzoom = maxzoom.or(zoom(max));
         }

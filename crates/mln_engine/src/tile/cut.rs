@@ -57,10 +57,10 @@ impl Cut {
     fn reach(&self, buffer: i64) -> Bounds {
         let size = 1i64 << self.dz;
         let edge = |at: u32, end: i64| (i64::from(at) + end) * i64::from(EXTENT);
-        let (x0, y0) = ((edge(self.x, 0) - buffer).div_euclid(size), (edge(self.y, 0) - buffer).div_euclid(size));
+        let min = [(edge(self.x, 0) - buffer).div_euclid(size), (edge(self.y, 0) - buffer).div_euclid(size)];
         let ceil = |at: i64| (at + size - 1).div_euclid(size);
-        let (x1, y1) = (ceil(edge(self.x, 1) + buffer), ceil(edge(self.y, 1) + buffer));
-        Bounds { min: [x0, y0], max: [x1, y1] }
+        let max = [ceil(edge(self.x, 1) + buffer), ceil(edge(self.y, 1) + buffer)];
+        Bounds { min, max }
     }
 
     /// `geometry` of the source tile, as a feature of `kind` of a layer of

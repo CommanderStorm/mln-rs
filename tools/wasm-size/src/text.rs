@@ -259,7 +259,7 @@ fn bar(bytes: u64, max: u64) -> String {
         bar.push(EIGHTHS[eighths % 8]);
     }
     let pad = BAR_WIDTH - width(&bar);
-    bar + &" ".repeat(pad)
+    format!("{bar}{}", " ".repeat(pad))
 }
 
 fn kib(bytes: u64) -> String {

@@ -585,8 +585,7 @@ impl VulkanGpu {
 
         let properties = shared.properties();
         let limits = &properties.limits;
-        let line_widths = (shared.enabled_features().wide_lines == vk::TRUE)
-            .then(|| (limits.line_width_range[0], limits.line_width_range[1]));
+        let line_widths = (shared.enabled_features().wide_lines == vk::TRUE).then(|| limits.line_width_range.into());
         let caps = Caps {
             buffer_offset_alignment: limits
                 .min_uniform_buffer_offset_alignment

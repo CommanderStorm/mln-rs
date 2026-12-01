@@ -217,7 +217,8 @@ impl<T> Evaluated<T> {
 
     #[must_use]
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
-        self.expression().and_then(|expression| expression.global_state_refs())
+        let expression = self.expression()?;
+        expression.global_state_refs()
     }
 }
 

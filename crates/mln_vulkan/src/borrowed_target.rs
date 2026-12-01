@@ -226,7 +226,7 @@ impl VulkanRing {
             match producer {
                 #[cfg(windows)]
                 SyncKind::D3d12Fence => {
-                    use std::os::windows::io::{FromRawHandle as _, OwnedHandle};
+                    use std::os::windows::io::{FromRawHandle as _, OwnedHandle, RawHandle};
                     let mut export_info = vk::ExportSemaphoreCreateInfo::default()
                         .handle_types(vk::ExternalSemaphoreHandleTypeFlags::D3D12_FENCE);
                     let mut type_info = vk::SemaphoreTypeCreateInfo::default()
@@ -248,7 +248,7 @@ impl VulkanRing {
                         .get_semaphore_win32_handle(&get)
                         .map_err(|e| Error::failed(format!("Failed to share the timeline as a D3D12 fence: {e}")))?;
                     // The export makes an NT handle, which is the target's.
-                    self.shared_fence = Some(OwnedHandle::from_raw_handle(handle as _));
+                    self.shared_fence = Some(OwnedHandle::from_raw_handle(handle as RawHandle));
                 }
                 SyncKind::VulkanTimelineSemaphore => {
                     let mut type_info = vk::SemaphoreTypeCreateInfo::default()

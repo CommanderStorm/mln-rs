@@ -96,7 +96,7 @@ fn assert_watertight(r: &SubdividedPolygon, clipped_at_zoom_zero: bool) {
 
     // A T-junction is a boundary edge with a vertex strictly inside it.
     for (edge, _) in edges.iter().filter(|(_, count)| **count == 1) {
-        let [a, b] = [edge.0, edge.1].map(|i| r.vertices[i as usize]).map(|v| (f64::from(v.x), f64::from(v.y)));
+        let [a, b] = <[_; 2]>::from(*edge).map(|i| r.vertices[i as usize]).map(|v| (f64::from(v.x), f64::from(v.y)));
         for (v, vertex) in r.vertices.iter().enumerate() {
             if v == edge.0 as usize || v == edge.1 as usize {
                 continue;
