@@ -15,6 +15,9 @@ local fileSteps = new Mapping<String, Step> {
   ["jactionlint"] = Builtins.jactionlint
   // The tasks in .config/mise/tasks/ and the scripts they source.
   ["shellcheck"] = Builtins.shellcheck
+  // The workflows' and actions' security (https://docs.zizmor.sh). With
+  // GH_TOKEN set, as in CI, it also checks the actions they pin online.
+  ["zizmor"] = Builtins.zizmor
 }
 
 // The whole workspace at once: `check` and `fix` only.

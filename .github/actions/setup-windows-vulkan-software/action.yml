@@ -22,7 +22,9 @@ runs:
     # explicit layer manifest in HKLM in addition to setting VK_LAYER_PATH.
     - name: Expose Vulkan loader and validation layer
       shell: pwsh
-      run: |
+      # zizmor can't read PowerShell: this and the next step write paths under
+      # VULKAN_SDK and RUNNER_TEMP, and a constant, to GITHUB_ENV and GITHUB_PATH.
+      run: | # zizmor: ignore[github-env]
         $ErrorActionPreference = "Stop"
 
         $architecture = if ($env:RUNNER_ARCH -eq "ARM64") { "arm64" } else { "x64" }
@@ -55,7 +57,7 @@ runs:
 
     - name: Install Lavapipe
       shell: pwsh
-      run: |
+      run: | # zizmor: ignore[github-env]
         $ErrorActionPreference = "Stop"
         $ProgressPreference = "SilentlyContinue"
 

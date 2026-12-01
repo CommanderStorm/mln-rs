@@ -4,8 +4,10 @@ name: ci-retry
 # only in runner setup, checkout, package installation, or device boot steps
 # (tools/ci/retry.py).
 
+# workflow_run gets a write token for any run of `ci`, a fork's pull request's
+# too, which zizmor flags. The job runs no code from the run it retries.
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows:
       - ci
     types:

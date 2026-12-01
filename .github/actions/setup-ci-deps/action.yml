@@ -94,15 +94,15 @@ runs:
 
     - name: Install Windows DXC
       if: runner.os == 'Windows'
-      uses: ./.github/actions/setup-windows-dxc
+      uses: $/.github/actions/setup-windows-dxc
 
     - name: Use Windows Vulkan software driver
       if: runner.os == 'Windows' && contains(inputs.software-gpu, 'vulkan')
-      uses: ./.github/actions/setup-windows-vulkan-software
+      uses: $/.github/actions/setup-windows-vulkan-software
 
     - name: Use Windows OpenGL software driver
       if: runner.os == 'Windows' && contains(inputs.software-gpu, 'wgl')
-      uses: ./.github/actions/setup-windows-opengl-software
+      uses: $/.github/actions/setup-windows-opengl-software
 
     - name: Bound apt downloads on Linux
       if: runner.os == 'Linux'
@@ -137,7 +137,7 @@ runs:
 
     - name: Install lavapipe
       if: runner.os == 'Linux' && inputs.lavapipe == 'true'
-      uses: ./.github/actions/lavapipe
+      uses: $/.github/actions/lavapipe
       with:
         validation-layer: ${{ inputs.lavapipe-validation-layer }}
         egl: ${{ inputs.lavapipe-egl }}

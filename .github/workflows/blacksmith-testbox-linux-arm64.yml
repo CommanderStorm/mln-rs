@@ -42,7 +42,7 @@ jobs:
         with:
           testbox_id: ${{ inputs.testbox_id }}
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           lavapipe: "true"
           lavapipe-validation-layer: "true"

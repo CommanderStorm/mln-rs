@@ -39,7 +39,7 @@ jobs:
 
       # No Rust cache: a cache entry that another job saved could end up in
       # the published page.
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           rust-cache: "false"
 

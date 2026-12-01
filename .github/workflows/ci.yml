@@ -90,7 +90,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-toolchains: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -101,7 +101,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev
 
+      # The read-only token lets zizmor check the pinned actions online: that
+      # each commit is in its repository, matches its version comment and has
+      # no known vulnerability.
       - name: Lint
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: mise run ci:lint
 
   # Each crates.io package built from its packaged sources with every test
@@ -118,7 +123,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
 
@@ -153,7 +158,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-toolchains: ${{ matrix.save_toolchains }}
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -230,7 +235,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
           llvm-tools: ${{ matrix.coverage }}
@@ -248,7 +253,7 @@ jobs:
 
       - name: Install lavapipe
         if: runner.os == 'Linux'
-        uses: ./.github/actions/lavapipe
+        uses: $/.github/actions/lavapipe
         with:
           validation-layer: ${{ matrix.backend == 'vulkan' }}
           egl: ${{ matrix.backend == 'gl' }}
@@ -313,7 +318,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           mise-env: ${{ matrix.mise_env }}
           device: ${{ matrix.device }}
@@ -390,7 +395,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           mise-env: ${{ matrix.mise_env }}
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
@@ -435,7 +440,7 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ hashFiles('examples/web/pnpm-lock.yaml') }}
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           lavapipe: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}

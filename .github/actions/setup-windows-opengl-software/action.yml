@@ -6,7 +6,9 @@ runs:
   steps:
     - name: Install WGL driver
       shell: pwsh
-      run: |
+      # zizmor can't read PowerShell: this writes constants to GITHUB_ENV and a
+      # path under RUNNER_TEMP to GITHUB_PATH.
+      run: | # zizmor: ignore[github-env]
         $ErrorActionPreference = "Stop"
         $ProgressPreference = "SilentlyContinue"
 
