@@ -6,7 +6,7 @@ runs:
   steps:
     - name: Install WGL driver
       shell: pwsh
-      run: |
+      run: | # zizmor: ignore[github-env]
         $ErrorActionPreference = "Stop"
         $ProgressPreference = "SilentlyContinue"
 

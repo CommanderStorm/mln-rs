@@ -5,7 +5,7 @@ name: ci-retry
 # (tools/ci/retry.py).
 
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows:
       - ci
     types:

@@ -49,7 +49,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           lavapipe: "true"
           lavapipe-validation-layer: "true"

@@ -15,6 +15,7 @@ local fileSteps = new Mapping<String, Step> {
   ["jactionlint"] = Builtins.jactionlint
   // The tasks in .config/mise/tasks/ and the scripts they source.
   ["shellcheck"] = Builtins.shellcheck
+  ["zizmor"] = Builtins.zizmor
 }
 
 // The whole workspace at once: `check` and `fix` only.
