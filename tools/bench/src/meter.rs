@@ -222,12 +222,10 @@ pub(crate) fn instructions() -> Option<u64> {
 /// since [`start_counters`]: the calling thread's and those of every thread
 /// started after it. `None` where perf events aren't open to the process
 /// (`perf_event_paranoid` above 2, or a container that blocks the call), or
-/// where the hardware or a virtual machine leaves the counter at zero.
+/// where the hardware or a virtual machine has no working PMU.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn instructions() -> Option<u64> {
-    // Where the hardware or a virtual machine has no working PMU, the counter
-    // opens but reads zero; a running process has always retired instructions.
-    linux::counters().map(linux::Pmus::read).filter(|&count| count > 0)
+    linux::counters().map(linux::Pmus::read)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
@@ -268,6 +266,9 @@ mod linux {
     const FLAG_EXCLUDE_KERNEL: u64 = 1 << 5;
     const FLAG_EXCLUDE_HV: u64 = 1 << 6;
     const PERF_FLAG_FD_CLOEXEC: libc::c_ulong = 1 << 3;
+    /// Minimum iterations (and minimum plausible retired instructions) used to
+    /// verify the PMU actually counts user-space instructions.
+    const CALIBRATION_ITERATIONS: u64 = 10_000;
 
     /// A counter of the calling thread and of the threads it, and they,
     /// start from now on, in user space.
@@ -311,7 +312,9 @@ mod linux {
         }
     }
 
-    /// The counters, opened by the first call.
+    /// The counters, opened by the first call, or `None` when the PMU doesn't
+    /// actually count retired instructions (some VMs open the fd but return
+    /// zero or tiny bogus counts).
     pub(super) fn counters() -> Option<&'static Pmus> {
         static COUNTERS: OnceLock<Option<Pmus>> = OnceLock::new();
         COUNTERS
@@ -323,10 +326,20 @@ mod linux {
                     .into_iter()
                     .map(|pmu| open((pmu << PERF_PMU_TYPE_SHIFT) | PERF_COUNT_HW_INSTRUCTIONS))
                     .collect();
-                match hybrid {
+                let pmus = match hybrid {
                     Some(pmus) if !pmus.is_empty() => Some(Pmus(pmus)),
                     _ => open(PERF_COUNT_HW_INSTRUCTIONS).map(|counter| Pmus(vec![counter])),
+                }?;
+                // Verify the counter advances plausibly across a fixed loop of
+                // at least CALIBRATION_ITERATIONS retired instructions.
+                let before = pmus.read();
+                let mut acc = 0u64;
+                for i in 0..CALIBRATION_ITERATIONS {
+                    acc = std::hint::black_box(acc.wrapping_add(i));
                 }
+                std::hint::black_box(acc);
+                let delta = pmus.read().saturating_sub(before);
+                (delta >= CALIBRATION_ITERATIONS).then_some(pmus)
             })
             .as_ref()
     }

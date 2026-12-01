@@ -927,7 +927,7 @@ def _render_bench_row(bench: BenchReport) -> tuple[str, str | None]:
         lines.append(f"\n*…and {len(ordered) - MAX_BENCH_ROWS} more moved metrics.*")
     notes: list[str] = ["Lower is better for every metric."]
     if bench.own_harness:
-        notes.append("Compared with `--own-harness` (harness differed from base).")
+        notes.append("Harness differed from base.")
     if bench.not_comparable:
         notes.append(f"{bench.not_comparable} scenarios were not comparable.")
     lines.append("")

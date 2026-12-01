@@ -377,9 +377,14 @@ refs compared before.
 Each side runs once per scenario by default. The ref's runs are kept in
 `target/bench-compare/samples`, by commit and `profile.toml`, and the ref runs
 again only until it has three: the first comparison with a commit costs two
-extra runs per scenario, later ones none. The ref is also built a second time
-with the harness's `layout-probe` feature, which adds code that never runs and
-so moves the rest, and each scenario runs once on that build.
+extra runs per scenario, later ones none. When hardware instruction counters
+work on the machine, the ref is also built a second time with the harness's
+`layout-probe` feature, which adds code that never runs and so moves the rest,
+and each scenario runs once on that build. When `--base-samples <path>` points
+to a recorded baseline (`mln-bench baseline --out`), `compare` reuses its
+matching scenarios directly when the OS family and architecture match, even if
+the baseline came from a recent commit, a different CPU model, or a different
+harness build.
 
 A count's noise is the larger range of either side's runs; for instructions,
 also the most that the layout probe of any ref compared so far moved them, since
@@ -418,10 +423,10 @@ them.
 
 Each run records its environment: the OS, the CPU, how it counted instructions,
 the GPU it drew on and its backend, whether that GPU is a CPU rasterizer, and
-the fixtures it read. A scenario whose sides ran in different environments isn't
-compared, nor one that only one side timed the GPU in (a commit from before the
-libraries timed it), since the timestamps cost instructions and allocations of
-their own.
+the fixtures it read. Count-only comparisons require matching OS family,
+architecture, GPU backend/software mode, and fixtures (plus matching CPU and
+instruction counter to mark `instructions`); timed `--rounds` comparisons
+require the full environment to match.
 
 ## Reading a report
 
@@ -611,9 +616,6 @@ run. The runner and the build see to it:
 - The harness compiles as one codegen unit, so that how the compiler splits and
   inlines the scenarios' code doesn't change with the size of libraries they
   don't call. Where the code lies still moves instructions, which a comparison
-  measures with its layout probe instead.
-- The first process of a newly built binary to run some code does more work than
-  later ones: on macOS the system checks each page of the binary's code the
-  first time a process reads it, and caches the GPU code it compiles for each
-  binary. `run` and `compare` therefore run each scenario once on each binary
-  before they measure, and drop what that run reports.
+  measures with its layout probe when instruction counters work.
+- Timed comparisons (`--rounds`) run each scenario once on each binary before
+  measuring so cold-start caches don't skew the timed rounds.

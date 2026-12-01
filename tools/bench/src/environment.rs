@@ -47,6 +47,39 @@ impl Environment {
         }
     }
 
+    /// The OS family without its kernel/version suffix (`"linux"`, `"macos"`).
+    pub(crate) fn os_family(&self) -> &str {
+        self.os.split_whitespace().next().unwrap_or(&self.os)
+    }
+
+    /// Differences that invalidate deterministic counts (allocations, heap,
+    /// draw calls, pipeline counts): OS family, architecture, GPU backend and
+    /// software-vs-hardware mode, and fixture snapshot. CPU model and kernel
+    /// patch version are ignored so heterogeneous CI runners share baselines.
+    pub(crate) fn count_differences(&self, other: &Environment) -> Vec<String> {
+        let mut differences = Vec::new();
+        let mut check = |name: &str, a: String, b: String| {
+            if a != b {
+                differences.push(format!("{name}: {a} / {b}"));
+            }
+        };
+        check("os", self.os_family().to_owned(), other.os_family().to_owned());
+        check("arch", self.arch.clone(), other.arch.clone());
+        check("fixtures", format!("{:?}", self.fixtures), format!("{:?}", other.fixtures));
+        let self_gpu = self.gpu.as_ref().map(|g| (g.backend.as_str(), g.software));
+        let other_gpu = other.gpu.as_ref().map(|g| (g.backend.as_str(), g.software));
+        if self_gpu != other_gpu {
+            differences.push(format!("gpu: {:?} / {:?}", self.gpu, other.gpu));
+        }
+        differences
+    }
+
+    /// Whether both environments used the same CPU and instruction counter,
+    /// which retired instruction counts depend on.
+    pub(crate) fn same_instruction_env(&self, other: &Environment) -> bool {
+        self.cpu == other.cpu && self.instruction_counter == other.instruction_counter
+    }
+
     /// The fields in which `self` and `other` differ, as `name: a / b`.
     pub(crate) fn differences(&self, other: &Environment) -> Vec<String> {
         let mut differences = Vec::new();

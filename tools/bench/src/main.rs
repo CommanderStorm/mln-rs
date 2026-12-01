@@ -37,8 +37,8 @@ const USAGE: &str = "usage:
 run and compare run each scenario in a process of its own (mln-bench exec).
 --images writes the last image each scenario drew to <dir>, as PNG files
 named after the scenarios.
-baseline records three runs and one layout-probe run of HEAD into <path> for
-later reuse with `compare --base-samples <path>`.
+baseline records three runs of HEAD (plus a layout-probe run when instruction
+counters work) into <path> for reuse with `compare --base-samples <path>`.
 compare builds this checkout's harness against <ref> and compares the two
 (tools/bench/README.md): each metric's change, and its noise, how far it
 moves between runs, and for instructions between builds of the same code
@@ -46,8 +46,9 @@ laid out differently; a change over twice its noise is marked. --rounds
 runs each side n times, and marks the wall time when a rank test finds it
 changed. --own-harness builds the ref with its own harness instead, and
 compares the scenarios both harnesses have. --base-samples reuses a
-recorded baseline when its commit, harness, and environment match,
-falling back to building <ref> otherwise.
+recorded baseline for matching scenarios (even from a recent commit or
+different harness) when the OS family and architecture match, falling back
+to building <ref> otherwise.
 Rounds run alone among the machine's benchmark runs,
 and not at all while its load average is over --max-load (a quarter of its
 cores by default).
@@ -178,7 +179,6 @@ fn run(args: Vec<String>) -> Result<(), String> {
                 std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
             }
             let _measuring = host::measuring(false)?;
-            runner::warm_up(&binary, &selected)?;
             let mut runs = Vec::new();
             for scenario in selected {
                 eprintln!("mln-bench: {}", scenario.name);
