@@ -66,7 +66,7 @@ pub(crate) fn texture_format(format: TextureFormat) -> DXGI_FORMAT {
 /// for.
 #[must_use]
 pub(crate) fn from_texture_format(format: DXGI_FORMAT) -> Option<TextureFormat> {
-    TextureFormat::ALL.into_iter().chain([TextureFormat::A8Unorm]).find(|&known| texture_format(known) == format)
+    TextureFormat::ALL.into_iter().find(|&known| texture_format(known) == format)
 }
 
 #[must_use]

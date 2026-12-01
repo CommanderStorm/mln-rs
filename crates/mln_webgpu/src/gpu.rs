@@ -302,6 +302,7 @@ impl WebGpu {
         let command_buffer = self.validated("flush", |_| encoder.finish())?;
         let writes = self.writes.encode(self.device.device(), self.device.queue());
         let submission = self.device.queue().submit(writes.into_iter().chain([command_buffer]));
+        self.writes.submitted();
         #[cfg(feature = "bench")]
         if let Some(measured) = measured {
             crate::bench::Queries::read_back(measured);
@@ -739,6 +740,7 @@ impl Gpu for WebGpu {
             },
             wgpu::Extent3d { width: region.size.width, height: region.size.height, depth_or_array_layers: 1 },
         );
+        self.writes.note_queue_write();
         Ok(())
     }
 
@@ -1067,7 +1069,7 @@ impl Gpu for WebGpu {
             pass.set_viewport(0.0, 0.0, size.width as f32, size.height as f32, min, max);
         }
         if changed(|a, b| a.scissor == b.scissor) {
-            let Scissor { x, y, width, height } = dynamic.scissor;
+            let Scissor { x, y, width, height } = dynamic.scissor.clamp(open.target.size);
             pass.set_scissor_rect(x, y, width, height);
         }
         if changed(|a, b| a.stencil_reference == b.stencil_reference) {
@@ -1125,6 +1127,9 @@ impl Gpu for WebGpu {
     fn flush(&mut self, wait: bool) -> Result<(), GpuError> {
         if self.pass.is_some() {
             return Err(Self::open_pass("a flush"));
+        }
+        if !wait && self.encoder.is_none() && self.writes.is_empty() {
+            return Ok(());
         }
         let submission = self.submit(|_| {})?;
         #[cfg(not(target_family = "wasm"))]

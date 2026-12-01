@@ -1608,23 +1608,7 @@ impl VulkanGpu {
     /// The format a texture of `format` has, `None` for a format no
     /// texture has.
     pub(crate) fn texture_format(&self, format: vk::Format) -> Option<TextureFormat> {
-        const FORMATS: [TextureFormat; 14] = [
-            TextureFormat::R8Unorm,
-            TextureFormat::A8Unorm,
-            TextureFormat::R16Float,
-            TextureFormat::R32Float,
-            TextureFormat::Rgba8Unorm,
-            TextureFormat::Rgba8UnormSrgb,
-            TextureFormat::Bgra8Unorm,
-            TextureFormat::Bgra8UnormSrgb,
-            TextureFormat::Rgb10a2Unorm,
-            TextureFormat::Rgba16Float,
-            TextureFormat::Rgba32Float,
-            TextureFormat::Depth32Float,
-            TextureFormat::Depth24PlusStencil8,
-            TextureFormat::Depth32FloatStencil8,
-        ];
-        FORMATS.into_iter().find(|&candidate| self.vk_format(candidate) == format)
+        TextureFormat::ALL.into_iter().find(|&candidate| self.vk_format(candidate) == format)
     }
 
     /// A command buffer, recording, for a target to record native commands
@@ -2628,15 +2612,10 @@ impl Gpu for VulkanGpu {
             unsafe { device.cmd_set_viewport(command_buffer, 0, &[viewport]) };
         }
         if changed(|a, b| a.scissor == b.scissor) {
-            let scissor = dynamic.scissor;
-            let x = scissor.x.min(extent.width);
-            let y = scissor.y.min(extent.height);
+            let scissor = dynamic.scissor.clamp(Size { width: extent.width, height: extent.height });
             let rect = vk::Rect2D {
-                offset: vk::Offset2D { x: x as i32, y: y as i32 },
-                extent: vk::Extent2D {
-                    width: scissor.width.min(extent.width - x),
-                    height: scissor.height.min(extent.height - y),
-                },
+                offset: vk::Offset2D { x: scissor.x as i32, y: scissor.y as i32 },
+                extent: vk::Extent2D { width: scissor.width, height: scissor.height },
             };
             unsafe { device.cmd_set_scissor(command_buffer, 0, &[rect]) };
         }

@@ -52,7 +52,6 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Constants
     let LINE_DISTANCE_SCALE = 2.0;
-    let MAX_LINE_DISTANCE = 32767.0;
 
     // Unpack vertex data
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
@@ -274,7 +273,6 @@ fn main(in: VertexInput) -> VertexOutput {
     // Constants
     let pixel_ratio = max(DEVICE_PIXEL_RATIO, 1e-6);
     let antialiasing = 0.5 / pixel_ratio;
-    let MAX_LINE_DISTANCE = 32767.0;
 
     // Unpack vertex data
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;

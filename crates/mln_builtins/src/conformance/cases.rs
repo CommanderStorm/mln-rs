@@ -284,10 +284,28 @@ pub fn invalid_calls(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     assert!(invalid(&gpu.write_texture(sampled, region(0, 0), &texels[4..])), "a texel short");
     assert!(invalid(&gpu.write_texture(frame.target, region(0, 0), &texels)), "a texture that isn't sampled");
 
-    // The faults drew nothing, and the frame still draws.
-    frame.frame(gpu, &[frame.draw(frame.pipeline)])?;
+    // The faults drew nothing, and the frame still draws. Scissors extending
+    // past the attachment (including past i32::MAX) are clipped rather than
+    // rejected or overflowing.
+    let oversized = Draw {
+        dynamic: DynamicState { scissor: Scissor { x: 2, y: 2, width: u32::MAX, height: u32::MAX }, ..dynamic() },
+        ..frame.draw(frame.pipeline)
+    };
+    frame.frame(gpu, &[oversized])?;
     let pixels = read(gpu, frame.target)?;
     assert_eq!(texel(&pixels, SIZE.width / 2, SIZE.height / 2), [255, 0, 0, 255]);
+    assert_eq!(texel(&pixels, 0, 0), [0, 0, 0, 255]);
+
+    let outside = Draw {
+        dynamic: DynamicState {
+            scissor: Scissor { x: SIZE.width + 4, y: SIZE.height + 4, width: u32::MAX, height: u32::MAX },
+            ..dynamic()
+        },
+        ..frame.draw(frame.pipeline)
+    };
+    frame.frame(gpu, &[outside])?;
+    let pixels = read(gpu, frame.target)?;
+    assert_eq!(texel(&pixels, SIZE.width / 2, SIZE.height / 2), [0, 0, 0, 255]);
     Ok(())
 }
 
@@ -1244,6 +1262,14 @@ pub fn readbacks(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         mipmapped: false,
     })?;
     assert!(invalid(&gpu.read_texture(depth, TextureRegion::whole(size))), "a depth texture");
+    let no_copy_src = gpu.create_texture(&TextureDesc {
+        label: "no copy_src",
+        size,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsage { render_target: true, ..TextureUsage::default() },
+        mipmapped: false,
+    })?;
+    assert!(invalid(&gpu.read_texture(no_copy_src, TextureRegion::whole(size))), "a texture without copy_src");
     assert!(invalid(&gpu.read_texture(written, TextureRegion { x: 1, ..TextureRegion::whole(size) })), "past it");
     assert!(invalid(&gpu.write_texture(written, TextureRegion::whole(size), &[0; 4])), "a write of too few bytes");
     gpu.destroy(ResourceId::Texture(written))?;

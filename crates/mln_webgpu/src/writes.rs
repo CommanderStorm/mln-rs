@@ -155,6 +155,9 @@ pub(crate) struct Writes {
     staging: Option<wgpu::Buffer>,
     #[cfg(target_arch = "wasm32")]
     upload: Vec<u8>,
+    /// Whether direct `Queue::write_buffer` / `Queue::write_texture` writes
+    /// have been queued since the last submission.
+    queue_writes: bool,
 }
 
 /// A copy from the belt into place.
@@ -200,6 +203,7 @@ impl Writes {
             return;
         }
         queue.write_buffer(buffer, offset, data);
+        self.queue_writes = true;
     }
 
     /// Writes the first `len` bytes of `data`, a multiple of 4, at `offset`
@@ -233,6 +237,8 @@ impl Writes {
             queue.write_buffer_with_f64_and_u8_array_and_u32_and_u32(buffer, offset as f64, data, 0, len as u32)
         {
             tracing::error!(target: crate::log_target::RENDER, error = ?error, "Writing a buffer from a JS array failed");
+        } else {
+            self.queue_writes = true;
         }
     }
 
@@ -283,6 +289,32 @@ impl Writes {
     #[cfg(target_arch = "wasm32")]
     fn overlaps(&self, buffer: &wgpu::Buffer, offset: u64, len: u64) -> bool {
         self.pending.overlaps(buffer, offset, len)
+    }
+
+    /// Records a direct write made on the wgpu queue outside this buffer
+    /// uploader, so a nonblocking flush still submits it.
+    pub(crate) fn note_queue_write(&mut self) {
+        self.queue_writes = true;
+    }
+
+    /// Marks any direct queue writes as submitted.
+    pub(crate) fn submitted(&mut self) {
+        self.queue_writes = false;
+    }
+
+    /// Whether there are no pending writes to encode or submit.
+    pub(crate) fn is_empty(&self) -> bool {
+        if self.queue_writes {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.copies.is_empty()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.pending.writes.is_empty()
+        }
     }
 
     /// Returns the commands that copy the writes into place, to submit ahead

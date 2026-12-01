@@ -60,24 +60,6 @@ const MAX_BUFFERS: usize = 31;
 /// Intel or AMD GPU, which Apple GPUs' 4 bytes divide.
 const BUFFER_OFFSET_ALIGNMENT: u32 = 256;
 
-/// The formats that [`TextureFormat`]s map to, for an imported texture's.
-const TEXTURE_FORMATS: [TextureFormat; 14] = [
-    TextureFormat::R8Unorm,
-    TextureFormat::A8Unorm,
-    TextureFormat::R16Float,
-    TextureFormat::R32Float,
-    TextureFormat::Rgba8Unorm,
-    TextureFormat::Rgba8UnormSrgb,
-    TextureFormat::Bgra8Unorm,
-    TextureFormat::Bgra8UnormSrgb,
-    TextureFormat::Rgb10a2Unorm,
-    TextureFormat::Rgba16Float,
-    TextureFormat::Rgba32Float,
-    TextureFormat::Depth32Float,
-    TextureFormat::Depth24PlusStencil8,
-    TextureFormat::Depth32FloatStencil8,
-];
-
 /// A buffer, and what the checks read of it.
 struct Buffer {
     buffer: Id<dyn MTLBuffer>,
@@ -89,6 +71,7 @@ struct Buffer {
 struct Texture {
     texture: Id<dyn MTLTexture>,
     format: TextureFormat,
+    copy_src: bool,
     mipmapped: bool,
     /// The events that the next flush whose passes draw into it, or that
     /// reads it back, waits for: of
@@ -430,7 +413,13 @@ impl MetalGpu {
         if texture.pixelFormat() != pixel_format(format) {
             return Err(GpuError::Invalid(format!("a texture of {:?} imported as {format:?}", texture.pixelFormat())));
         }
-        Ok(self.textures.insert(Texture { texture: texture.retain(), format, mipmapped: false, waits: Vec::new() }))
+        Ok(self.textures.insert(Texture {
+            texture: texture.retain(),
+            format,
+            copy_src: true,
+            mipmapped: false,
+            waits: Vec::new(),
+        }))
     }
 
     /// Has the next pass that draws into `texture`, or the next readback of
@@ -1217,7 +1206,7 @@ pub(crate) fn vertex_format(type_: AttributeDataType) -> Option<MTLVertexFormat>
 /// The format of textures of `pixel_format`, `None` for a format the
 /// interface has no name for.
 pub(crate) fn texture_format(pixel_format: MTLPixelFormat) -> Option<TextureFormat> {
-    TEXTURE_FORMATS.into_iter().find(|&format| self::pixel_format(format) == pixel_format)
+    TextureFormat::ALL.into_iter().find(|&format| self::pixel_format(format) == pixel_format)
 }
 
 /// A descriptor of a 2D texture of `size` pixels, neither of them zero. It's
@@ -1320,7 +1309,13 @@ impl Gpu for MetalGpu {
             .newTextureWithDescriptor(&descriptor)
             .ok_or_else(|| GpuError::Invalid(format!("{}: Metal made no texture", desc.label)))?;
         texture.setLabel(Some(&NSString::from_str(desc.label)));
-        Ok(self.textures.insert(Texture { texture, format: desc.format, mipmapped: desc.mipmapped, waits: Vec::new() }))
+        Ok(self.textures.insert(Texture {
+            texture,
+            format: desc.format,
+            copy_src: desc.usage.copy_src,
+            mipmapped: desc.mipmapped,
+            waits: Vec::new(),
+        }))
     }
 
     fn write_texture(&mut self, texture: TextureId, region: TextureRegion, data: &[u8]) -> Result<(), GpuError> {
@@ -1683,14 +1678,12 @@ impl Gpu for MetalGpu {
         }
         if changed(|a, b| a.scissor == b.scissor) {
             // Metal rejects a scissor past the attachments.
-            let scissor = dynamic.scissor;
-            let x = (scissor.x as usize).min(width);
-            let y = (scissor.y as usize).min(height);
+            let scissor = dynamic.scissor.clamp(Size { width: width as u32, height: height as u32 });
             encoder.setScissorRect(MTLScissorRect {
-                x,
-                y,
-                width: (scissor.width as usize).min(width - x),
-                height: (scissor.height as usize).min(height - y),
+                x: scissor.x as usize,
+                y: scissor.y as usize,
+                width: scissor.width as usize,
+                height: scissor.height as usize,
             });
         }
         if changed(|a, b| a.stencil_reference == b.stencil_reference) {
@@ -1816,7 +1809,7 @@ fn texture_info(texture: &Texture) -> TextureInfo {
         usage: TextureUsage {
             sampled: usage.contains(MTLTextureUsage::ShaderRead),
             render_target: usage.contains(MTLTextureUsage::RenderTarget),
-            copy_src: true,
+            copy_src: texture.copy_src,
         },
     }
 }

@@ -1103,7 +1103,7 @@ fn set_state(
     }
     if differs(|a, b| a.scissor == b.scissor) {
         // A rectangle counted from the top, from the bottom as GL counts it.
-        let scissor = dynamic.scissor;
+        let scissor = dynamic.scissor.clamp(open.target.size);
         let height = open.target.size.height as i32;
         let rect = (
             scissor.x as i32,

@@ -142,8 +142,9 @@ pub enum TextureFormat {
 
 impl TextureFormat {
     /// Every format.
-    pub const ALL: [TextureFormat; 13] = [
+    pub const ALL: [TextureFormat; 14] = [
         TextureFormat::R8Unorm,
+        TextureFormat::A8Unorm,
         TextureFormat::R16Float,
         TextureFormat::R32Float,
         TextureFormat::Rgba8Unorm,
@@ -563,6 +564,16 @@ pub struct Scissor {
     pub y: u32,
     pub width: u32,
     pub height: u32,
+}
+
+impl Scissor {
+    /// This area clipped to an attachment of `size`.
+    #[must_use]
+    pub fn clamp(self, size: Size) -> Self {
+        let x = self.x.min(size.width);
+        let y = self.y.min(size.height);
+        Self { x, y, width: self.width.min(size.width - x), height: self.height.min(size.height - y) }
+    }
 }
 
 /// The state of a draw that its pipeline leaves to it. Draws map clip space

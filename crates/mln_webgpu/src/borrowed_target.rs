@@ -306,20 +306,16 @@ impl FrameTarget for BorrowedTarget {
             return Handoff::Dropped;
         };
         destroy_imports(gpu, image);
-        let sync = if self.producer == SyncKind::QueueOrder {
-            GpuSync::of(SyncKind::QueueOrder)
-        } else {
-            if let Err(error) = gpu.flush(true) {
-                tracing::error!(
-                    target: log_target::RENDER,
-                    error = %error,
-                    "WebGPU: waiting for a borrowed texture's frame failed"
-                );
-                return Handoff::Dropped;
-            }
-            GpuSync::of(SyncKind::CpuComplete)
-        };
-        Handoff::GivenBack { slot: self.selected, sync }
+        let wait = self.producer == SyncKind::CpuComplete;
+        if let Err(error) = gpu.flush(wait) {
+            tracing::error!(
+                target: log_target::RENDER,
+                error = %error,
+                "WebGPU: submitting a borrowed texture's frame failed"
+            );
+            return Handoff::Dropped;
+        }
+        Handoff::GivenBack { slot: self.selected, sync: GpuSync::of(self.producer) }
     }
 
     /// Forgets the textures of a frame begun and not ended.

@@ -1643,7 +1643,7 @@ impl Gpu for D3d12Gpu {
                 }]);
             }
             if changed(|a, b| a.scissor == b.scissor) {
-                let Scissor { x, y, width, height } = dynamic.scissor;
+                let Scissor { x, y, width, height } = dynamic.scissor.clamp(open.target.size);
                 list.RSSetScissorRects(&[RECT {
                     left: x as i32,
                     top: y as i32,
@@ -1818,6 +1818,7 @@ impl Gpu for D3d12Gpu {
             list.CopyTextureRegion(&raw const dst, 0, 0, 0, &raw const src, Some(&raw const area));
             list.ResourceBarrier(&[transition(resource, D3D12_RESOURCE_STATE_COPY_SOURCE, rest)]);
         }
+        self.take_waits_into_next_submit(texture);
         let serial = match self.submit() {
             Ok(serial) => serial,
             Err(error) => {
