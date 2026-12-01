@@ -1313,7 +1313,8 @@ fn no_frame_is_acquired_while_a_release_of_the_ring_is_on_its_way() {
     let blocked = parking_lot::Mutex::new(blocked);
     let (entered, held) = mpsc::channel();
     let frame_wake: mln_runtime::Wake = Arc::new(move || {
-        if let Ok(unblock) = blocked.lock().try_recv() {
+        let unblock = blocked.lock().try_recv();
+        if let Ok(unblock) = unblock {
             let _ = entered.send(());
             let _ = unblock.recv();
         }

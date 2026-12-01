@@ -349,7 +349,8 @@ mod vulkan {
         }
 
         fn deinitialize(&self) {
-            if let Some(objects) = self.objects.lock().take() {
+            let objects = self.objects.lock().take();
+            if let Some(objects) = objects {
                 // SAFETY: the GPU no longer uses them, as `deinitialize`
                 // promises.
                 unsafe {

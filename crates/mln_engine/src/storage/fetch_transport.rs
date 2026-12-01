@@ -101,7 +101,8 @@ async fn until_cancelled<T>(request: &TransferRequest, transfer: impl Future<Out
     request.set_cancel_handler({
         let waker = Arc::clone(&waker);
         move || {
-            if let Some(waker) = waker.lock().take() {
+            let waker = waker.lock().take();
+            if let Some(waker) = waker {
                 waker.wake();
             }
         }

@@ -196,7 +196,8 @@ fn connect_interruptible<A: Connector>(
     };
     let transport = per_address.connect(&details, None)?;
     Ok(transport.map(|transport| -> Box<dyn UreqTransport> {
-        match registered.lock().take() {
+        let socket = registered.lock().take();
+        match socket {
             Some(socket) => Box::new(Interruptible { inner: Box::new(transport), socket }),
             None => Box::new(transport),
         }

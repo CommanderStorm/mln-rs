@@ -103,7 +103,8 @@ impl Tiles {
     /// Answers the held tile.
     fn release(&self) {
         *self.held.lock() = None;
-        for (responder, response) in std::mem::take(&mut *self.waiting.lock()) {
+        let waiting = std::mem::take(&mut *self.waiting.lock());
+        for (responder, response) in waiting {
             responder.send(response);
         }
     }

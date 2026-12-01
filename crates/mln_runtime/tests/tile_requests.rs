@@ -243,7 +243,8 @@ fn a_continuous_map_finishes_loading_when_its_tiles_fail() {
     // coming when they fail.
     map.frames_until(map.event_count(), |_| false, |status| !status.needs_repaint);
     let since = map.event_count();
-    for request in held.lock().take().expect("the held requests") {
+    let requests = held.lock().take().expect("the held requests");
+    for request in requests {
         let _ = request.respond(invalid());
     }
     map.frames_until(since, loading_finished, |_| false);

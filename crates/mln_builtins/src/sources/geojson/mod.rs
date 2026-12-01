@@ -540,7 +540,8 @@ fn request_tile(
             *slot = Answered::Now(data);
         }
     });
-    match std::mem::replace(&mut *slot.lock(), Answered::Later) {
+    let answered = std::mem::replace(&mut *slot.lock(), Answered::Later);
+    match answered {
         Answered::Now(data) => Some(data),
         Answered::Pending | Answered::Later => None,
     }

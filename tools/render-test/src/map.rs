@@ -238,7 +238,8 @@ impl ResourceProvider for Provider {
         let answering = Arc::new(parking_lot::Mutex::new(None::<ResourceRequest>));
         let answer = Arc::clone(&answering);
         let (handle, responder) = Request::once(move |response| {
-            if let Some(request) = answer.lock().take() {
+            let request = answer.lock().take();
+            if let Some(request) = request {
                 let _ = request.respond(response);
             }
         });

@@ -190,7 +190,8 @@ impl FrameClock {
     /// The latest frame's time, or the held time.
     #[must_use]
     pub fn get(&self) -> Option<Instant> {
-        match *self.0.lock() {
+        let time = *self.0.lock();
+        match time {
             ClockTime::Unset => None,
             ClockTime::Frame(time) | ClockTime::Held(time) => Some(time),
         }
@@ -199,7 +200,8 @@ impl FrameClock {
     /// The time the clock is held at.
     #[must_use]
     pub fn held(&self) -> Option<Instant> {
-        match *self.0.lock() {
+        let time = *self.0.lock();
+        match time {
             ClockTime::Held(time) => Some(time),
             _ => None,
         }
@@ -769,7 +771,8 @@ impl Transform {
     }
 
     fn fresh_frame_time(&self, now: Instant) -> Option<Instant> {
-        match *self.frame_time.0.lock() {
+        let time = *self.frame_time.0.lock();
+        match time {
             ClockTime::Held(time) => Some(time),
             ClockTime::Frame(time) => (now.saturating_duration_since(time) <= STALE_FRAME_TIME).then_some(time),
             ClockTime::Unset => None,

@@ -1129,7 +1129,8 @@ impl HeldTile {
     /// Answers the held request with an empty tile, unless the renderer
     /// cancelled it.
     fn answer(&self) {
-        if let Some(request) = self.held.lock().take() {
+        let request = self.held.lock().take();
+        if let Some(request) = request {
             let _ = request.respond(empty_tile());
         }
     }
@@ -1266,7 +1267,8 @@ impl TileServer {
     }
 
     fn release(&self) {
-        for request in self.held.lock().take().unwrap_or_default() {
+        let held = self.held.lock().take();
+        for request in held.unwrap_or_default() {
             TileServer::answer(request, false);
         }
     }

@@ -329,7 +329,8 @@ impl HeadlessMap {
         });
         let start = Instant::now();
         loop {
-            if let Some(outcome) = slot.lock().take() {
+            let outcome = slot.lock().take();
+            if let Some(outcome) = outcome {
                 return outcome;
             }
             self.service();
@@ -570,7 +571,8 @@ impl HeadlessMap {
         still.on_complete(move |outcome| *result.lock() = Some(outcome));
         let start = Instant::now();
         loop {
-            if let Some(outcome) = slot.lock().take() {
+            let outcome = slot.lock().take();
+            if let Some(outcome) = outcome {
                 outcome.expect("a still image");
                 return self.image();
             }
