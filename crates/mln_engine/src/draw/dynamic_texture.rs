@@ -117,7 +117,7 @@ impl std::fmt::Debug for DynamicTexture {
 fn pixel_stride(pixel_type: TexturePixelType) -> usize {
     match pixel_type {
         TexturePixelType::Alpha | TexturePixelType::Luminance => 1,
-        TexturePixelType::RGBA | TexturePixelType::Stencil | TexturePixelType::Depth => 4,
+        TexturePixelType::Rgba | TexturePixelType::Stencil | TexturePixelType::Depth => 4,
     }
 }
 

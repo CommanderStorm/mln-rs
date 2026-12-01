@@ -50,7 +50,7 @@ impl BlendFunction {
 
     /// The static `equation` member of the active alternative.
     #[must_use]
-    pub fn equation(&self) -> ColorBlendEquationType {
+    pub fn equation(self) -> ColorBlendEquationType {
         match self {
             BlendFunction::Replace | BlendFunction::Add(_) => ColorBlendEquationType::Add,
             BlendFunction::Subtract(_) => ColorBlendEquationType::Subtract,
@@ -60,7 +60,7 @@ impl BlendFunction {
 
     /// The source blend factor (`One` for `Replace`).
     #[must_use]
-    pub fn src_factor(&self) -> ColorBlendFactorType {
+    pub fn src_factor(self) -> ColorBlendFactorType {
         match self {
             BlendFunction::Replace => ColorBlendFactorType::One,
             BlendFunction::Add(b) | BlendFunction::Subtract(b) | BlendFunction::ReverseSubtract(b) => b.src_factor,
@@ -69,7 +69,7 @@ impl BlendFunction {
 
     /// The destination blend factor (`Zero` for `Replace`).
     #[must_use]
-    pub fn dst_factor(&self) -> ColorBlendFactorType {
+    pub fn dst_factor(self) -> ColorBlendFactorType {
         match self {
             BlendFunction::Replace => ColorBlendFactorType::Zero,
             BlendFunction::Add(b) | BlendFunction::Subtract(b) | BlendFunction::ReverseSubtract(b) => b.dst_factor,

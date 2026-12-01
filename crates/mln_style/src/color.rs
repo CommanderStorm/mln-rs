@@ -408,7 +408,7 @@ impl Color {
 
     /// Un-premultiplied `[r*255, g*255, b*255, a]`, clipped to sRGB.
     #[must_use]
-    pub fn to_array(&self) -> [f64; 4] {
+    pub fn to_array(self) -> [f64; 4] {
         if self.a == 0.0 {
             let [r, g, b] = self.straight.unwrap_or_default().map(|c| f64::from(c.clamp(0.0, 1.0)) * 255.0);
             [r, g, b, 0.0]
@@ -434,7 +434,7 @@ impl Color {
     }
 
     #[must_use]
-    pub fn to_float_array(&self) -> [f32; 4] {
+    pub fn to_float_array(self) -> [f32; 4] {
         [self.r, self.g, self.b, self.a]
     }
 

@@ -20,6 +20,7 @@ impl<'a> TileProjector<'a> {
     }
 
     #[must_use]
+    #[expect(clippy::large_types_passed_by_value, reason = "the projector keeps `data`")]
     pub fn with_data(view: &'a View, tile_id: &UnwrappedTileID, data: ProjectionData) -> Self {
         TileProjector { view, tile_id: *tile_id, data }
     }

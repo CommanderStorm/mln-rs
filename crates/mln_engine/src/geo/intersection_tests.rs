@@ -136,13 +136,13 @@ fn line_intersects_buffered_line(line_a: &[GeometryCoordinate], line_b: &[Geomet
 #[must_use]
 pub fn polygon_intersects_buffered_point(
     polygon: &[GeometryCoordinate],
-    point: &GeometryCoordinate,
+    point: GeometryCoordinate,
     radius: f32,
 ) -> bool {
-    if polygon_contains_point(polygon, *point) {
+    if polygon_contains_point(polygon, point) {
         return true;
     }
-    if point_intersects_buffered_line(*point, polygon, radius) {
+    if point_intersects_buffered_line(point, polygon, radius) {
         return true;
     }
     false
@@ -251,8 +251,8 @@ mod tests {
         let square = pts(&[(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)]);
         assert!(polygon_contains_point(&square, Point::new(5, 5)));
         assert!(!polygon_contains_point(&square, Point::new(15, 5)));
-        assert!(polygon_intersects_buffered_point(&square, &Point::new(12, 5), 3.0));
-        assert!(!polygon_intersects_buffered_point(&square, &Point::new(12, 5), 1.0));
+        assert!(polygon_intersects_buffered_point(&square, Point::new(12, 5), 3.0));
+        assert!(!polygon_intersects_buffered_point(&square, Point::new(12, 5), 1.0));
         let line = vec![pts(&[(-5, 5), (20, 5)])];
         assert!(polygon_intersects_buffered_multi_line(&square, &line, 0.5));
         let far = vec![pts(&[(20, 20), (30, 30)])];

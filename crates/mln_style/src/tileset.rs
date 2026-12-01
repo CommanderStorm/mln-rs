@@ -1,8 +1,8 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Scheme {
     #[default]
-    XYZ,
-    TMS,
+    Xyz,
+    Tms,
 }
 
 /// How a raster DEM tileset encodes elevation in its pixels.
@@ -23,7 +23,7 @@ pub enum VectorEncoding {
     /// Mapbox Vector Tiles (MVT)
     Mapbox,
     /// MapLibre Tiles
-    MLT,
+    Mlt,
 }
 
 /// A source's TileJSON. TileJSON also includes center and zoom, which the
@@ -50,7 +50,7 @@ impl Default for Tileset {
             tiles: Vec::new(),
             zoom_range: crate::range::Range::new(0, crate::constants::DEFAULT_MAX_ZOOM),
             attribution: String::new(),
-            scheme: Scheme::XYZ,
+            scheme: Scheme::Xyz,
             raster_encoding: None,
             vector_encoding: None,
             bounds: None,

@@ -163,7 +163,7 @@ fn parse_glyph_ranges(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let bytes: usize = ranges.iter().map(|(_, pbf)| pbf.len()).sum();
     for _ in 0..repeats {
         let glyphs = bench.measure(|| {
-            ranges.iter().map(|(range, pbf)| parse_glyph_pbf(range, pbf).expect("a glyph PBF").len()).sum::<usize>()
+            ranges.iter().map(|(range, pbf)| parse_glyph_pbf(*range, pbf).expect("a glyph PBF").len()).sum::<usize>()
         });
         assert!(glyphs > 0, "the ranges have glyphs");
     }
@@ -231,7 +231,7 @@ fn shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let mut positions = GlyphPositions::new();
     let font_positions = positions.entry(font_stack_hash(&font_stack)).or_default();
     for range in glyph_ranges(&labels) {
-        for glyph in parse_glyph_pbf(&range, &fixtures.read(&range_path(range))).expect("a glyph PBF") {
+        for glyph in parse_glyph_pbf(range, &fixtures.read(&range_path(range))).expect("a glyph PBF") {
             font_positions.insert(glyph.id, Some(GlyphPosition { metrics: glyph.metrics, ..GlyphPosition::default() }));
         }
     }

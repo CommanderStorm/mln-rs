@@ -112,7 +112,7 @@ fn the_styles_members_win_over_the_tilejsons() {
         (
             r#"{"type": "vector", "url": "u", "encoding": "mlt"}"#,
             SourceKind::Geometry,
-            (4, 12, None, Some(VectorEncoding::MLT), false),
+            (4, 12, None, Some(VectorEncoding::Mlt), false),
         ),
     ] {
         let tileset = options(json).unwrap().tileset_with_tilejson(tilejson, kind).unwrap();

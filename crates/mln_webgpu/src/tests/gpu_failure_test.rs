@@ -153,7 +153,7 @@ impl Gpu for Failing<'_> {
     fn generate_mipmaps(&mut self, texture: TextureId) -> Result<(), GpuError> {
         self.gpu.generate_mipmaps(texture)
     }
-    fn create_sampler(&mut self, state: &mln_gfx::texture2d::SamplerState) -> Result<SamplerId, GpuError> {
+    fn create_sampler(&mut self, state: mln_gfx::texture2d::SamplerState) -> Result<SamplerId, GpuError> {
         self.gpu.create_sampler(state)
     }
     fn create_shader(&mut self, key: &ShaderKey) -> Result<ShaderId, GpuError> {

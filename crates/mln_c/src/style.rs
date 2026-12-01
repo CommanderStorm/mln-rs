@@ -474,7 +474,7 @@ fn source_type(name: &str) -> Option<mln_style_source_type> {
 const fn vector_encoding(encoding: VectorEncoding) -> mln_style_vector_tile_encoding {
     match encoding {
         VectorEncoding::Mapbox => MLN_STYLE_VECTOR_TILE_ENCODING_MVT,
-        VectorEncoding::MLT => MLN_STYLE_VECTOR_TILE_ENCODING_MLT,
+        VectorEncoding::Mlt => MLN_STYLE_VECTOR_TILE_ENCODING_MLT,
     }
 }
 
@@ -559,8 +559,8 @@ impl LentSource {
                 min_zoom: tiles.zoom_range.min.into(),
                 max_zoom: tiles.zoom_range.max.into(),
                 scheme: match tiles.scheme {
-                    Scheme::XYZ => MLN_STYLE_TILE_SCHEME_XYZ,
-                    Scheme::TMS => MLN_STYLE_TILE_SCHEME_TMS,
+                    Scheme::Xyz => MLN_STYLE_TILE_SCHEME_XYZ,
+                    Scheme::Tms => MLN_STYLE_TILE_SCHEME_TMS,
                 },
             };
             if let Some(bounds) = tiles.bounds {

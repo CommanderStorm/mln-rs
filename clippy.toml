@@ -1,3 +1,5 @@
+avoid-breaking-exported-api = false
+
 # Proper names in doc comments that `clippy::doc_markdown` would otherwise
 # want in backticks. `..` keeps clippy's own list.
 doc-valid-idents = [

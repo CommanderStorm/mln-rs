@@ -25,7 +25,7 @@ fn style(url: &str) -> Resource {
 }
 
 fn tile(url: &str, x: i32, y: i32, z: i8) -> Resource {
-    Resource::tile(url, 1.0, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
+    Resource::tile(url, 1.0, x, y, z, Scheme::Xyz, TileFormat::Mvt, LoadingMethod::ALL)
 }
 
 fn bytes(s: &str) -> Data {

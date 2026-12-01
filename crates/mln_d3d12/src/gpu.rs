@@ -1238,8 +1238,8 @@ impl Gpu for D3d12Gpu {
         Ok(())
     }
 
-    fn create_sampler(&mut self, state: &SamplerState) -> Result<SamplerId, GpuError> {
-        let slot = self.sampler_heap.slot(self.device.device(), state)?;
+    fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError> {
+        let slot = self.sampler_heap.slot(self.device.device(), &state)?;
         Ok(self.samplers.insert(slot))
     }
 

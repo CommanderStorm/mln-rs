@@ -800,7 +800,7 @@ mod tests {
         fn generate_mipmaps(&mut self, _: TextureId) -> Result<(), GpuError> {
             unsupported()
         }
-        fn create_sampler(&mut self, _: &SamplerState) -> Result<SamplerId, GpuError> {
+        fn create_sampler(&mut self, _: SamplerState) -> Result<SamplerId, GpuError> {
             unsupported()
         }
         fn create_shader(&mut self, _: &ShaderKey) -> Result<ShaderId, GpuError> {

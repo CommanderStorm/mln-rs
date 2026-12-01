@@ -662,7 +662,7 @@ impl OfflineDownload {
             return;
         };
         let format = match source.layer_kind {
-            SourceKind::Geometry if tileset.vector_encoding == Some(VectorEncoding::MLT) => TileFormat::Mlt,
+            SourceKind::Geometry if tileset.vector_encoding == Some(VectorEncoding::Mlt) => TileFormat::Mlt,
             SourceKind::Geometry => TileFormat::Mvt,
             SourceKind::None | SourceKind::Raster | SourceKind::RasterDem => TileFormat::Image,
         };

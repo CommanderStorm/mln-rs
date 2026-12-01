@@ -15,9 +15,8 @@ pub trait MatchLabel: Ord + Clone + Send + Sync + 'static {
     /// Wraps a label map of this type.
     #[doc(hidden)]
     fn wrap(labels: VecMap<Self, usize>) -> Labels;
-    /// The label an input value selects: `None` for a value of another type,
-    /// `Some(None)` for one that selects no label of this type.
-    fn from_input(input: &Value) -> Option<Option<Self>>;
+    /// The label of this type that an input value selects, if any.
+    fn from_input(input: &Value) -> Option<Self>;
     fn to_feature_value(&self) -> FeatureValue;
     fn from_input_type(label: &InputType) -> Self;
 }
@@ -26,9 +25,9 @@ impl MatchLabel for String {
     fn wrap(labels: VecMap<Self, usize>) -> Labels {
         Labels::String(labels)
     }
-    fn from_input(input: &Value) -> Option<Option<Self>> {
+    fn from_input(input: &Value) -> Option<Self> {
         match input {
-            Value::String(s) => Some(Some(s.clone())),
+            Value::String(s) => Some(s.clone()),
             _ => None,
         }
     }
@@ -47,12 +46,12 @@ impl MatchLabel for i64 {
     fn wrap(labels: VecMap<Self, usize>) -> Labels {
         Labels::Int(labels)
     }
-    fn from_input(input: &Value) -> Option<Option<Self>> {
+    fn from_input(input: &Value) -> Option<Self> {
         match input {
             Value::Number(numeric) => {
                 // Only an integer in `i64`'s range can equal a label.
                 let in_range = (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(numeric);
-                Some((in_range && numeric.fract() == 0.0).then_some(*numeric as i64))
+                (in_range && numeric.fract() == 0.0).then_some(*numeric as i64)
             }
             _ => None,
         }
@@ -183,7 +182,7 @@ impl Match {
 
 /// The integer label a number input selects: none unless it is an integer.
 fn int_label(numeric: f64) -> Option<i64> {
-    i64::from_input(&Value::Number(numeric)).flatten()
+    i64::from_input(&Value::Number(numeric))
 }
 
 /// A match label: an integer or a string.

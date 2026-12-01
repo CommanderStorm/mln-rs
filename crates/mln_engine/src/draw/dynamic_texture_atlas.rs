@@ -331,7 +331,7 @@ impl DynamicTextureAtlas {
             ImagePositions::with_capacity_and_hasher(patterns.len(), RandomState::default()),
         );
         if icons.is_empty() && patterns.is_empty() {
-            let lease = self.dummy_lease(TexturePixelType::RGBA);
+            let lease = self.dummy_lease(TexturePixelType::Rgba);
             return ImagePage { icons: positions.0, patterns: positions.1, lease };
         }
         let images: Vec<(&Arc<StyleImage>, ImageType)> = icons
@@ -339,7 +339,7 @@ impl DynamicTextureAtlas {
             .map(|icon| (icon, ImageType::Icon))
             .chain(patterns.values().map(|pattern| (pattern, ImageType::Pattern)))
             .collect();
-        let (index, mut texture_handles) = self.place(TexturePixelType::RGBA, |atlas, page, handles| {
+        let (index, mut texture_handles) = self.place(TexturePixelType::Rgba, |atlas, page, handles| {
             for (image, type_) in &images {
                 let Some(handle) = atlas.reserve_image(page, image, *type_) else {
                     return false;

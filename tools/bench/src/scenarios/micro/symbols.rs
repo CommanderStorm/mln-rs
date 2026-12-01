@@ -87,8 +87,8 @@ fn index(bench: &mut Bench, tile: StreetTile) {
         (0..tile.repeats)
             .map(|_| {
                 let mut index = SymbolIndex::default();
-                zoomed_out.index(&mut index).unwrap_or_else(|error| panic!("{error}"));
-                zoomed_in.index(&mut index).unwrap_or_else(|error| panic!("{error}"))
+                zoomed_out.index(&mut index);
+                zoomed_in.index(&mut index)
             })
             .sum::<usize>()
     });
@@ -119,7 +119,7 @@ fn place(bench: &mut Bench, tile: StreetTile) {
     let style = loaded_liberty(&fixtures);
     let symbols = lay_out(&fixtures, &style, tile, ZOOM);
     let mut view = view(&style, &symbols, tile, ZOOM);
-    view.index(&mut SymbolIndex::default()).unwrap_or_else(|error| panic!("{error}"));
+    view.index(&mut SymbolIndex::default());
     // The first placement marks the buckets as placed, once.
     let shown = view.place();
     assert!(shown > 0, "the tile shows symbols");

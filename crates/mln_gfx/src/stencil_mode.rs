@@ -16,7 +16,7 @@ pub enum Test {
 impl Test {
     /// The static `func` of the active alternative.
     #[must_use]
-    pub fn func(&self) -> StencilFunctionType {
+    pub fn func(self) -> StencilFunctionType {
         match self {
             Test::Never => StencilFunctionType::Never,
             Test::Less { .. } => StencilFunctionType::Less,
@@ -31,8 +31,8 @@ impl Test {
 
     /// The `mask` member, for `MaskedTest`s only (`requires { test.mask; }`).
     #[must_use]
-    pub fn masked(&self) -> Option<u32> {
-        match *self {
+    pub fn masked(self) -> Option<u32> {
+        match self {
             Test::Never | Test::Always => None,
             Test::Less { mask }
             | Test::Equal { mask }

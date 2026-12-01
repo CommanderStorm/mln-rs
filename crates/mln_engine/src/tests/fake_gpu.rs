@@ -133,7 +133,7 @@ impl Gpu for FakeGpu {
         Ok(())
     }
 
-    fn create_sampler(&mut self, _state: &SamplerState) -> Result<SamplerId, GpuError> {
+    fn create_sampler(&mut self, _state: SamplerState) -> Result<SamplerId, GpuError> {
         Ok(self.samplers.insert(()))
     }
 

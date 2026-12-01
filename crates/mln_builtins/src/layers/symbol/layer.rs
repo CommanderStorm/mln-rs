@@ -677,7 +677,7 @@ impl Layer for RenderSymbolLayer {
                 &cx.values.style.layout,
                 &mut cx.evaluated.paint,
                 &cx.values.unevaluated,
-                &parameters.global_state,
+                parameters.global_state.as_ref(),
             );
         }
         let evaluated = &cx.evaluated.paint;

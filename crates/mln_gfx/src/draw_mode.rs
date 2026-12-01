@@ -29,7 +29,7 @@ impl DrawMode {
     }
 
     #[must_use]
-    pub fn primitive_type(&self) -> PrimitiveType {
+    pub fn primitive_type(self) -> PrimitiveType {
         match self.type_ {
             DrawModeType::Points => PrimitiveType::Point,
             DrawModeType::Lines | DrawModeType::LineLoop | DrawModeType::LineStrip => PrimitiveType::Line,

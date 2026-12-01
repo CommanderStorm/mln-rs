@@ -832,7 +832,7 @@ mod tests {
         let task = Task::default();
         source.state.request_tile(
             &task,
-            &Resource::tile(&url, 1.0, x, y, 1, Scheme::XYZ, TileFormat::Image, method),
+            &Resource::tile(&url, 1.0, x, y, 1, Scheme::Xyz, TileFormat::Image, method),
             &responder,
         );
         (task, request, answers)

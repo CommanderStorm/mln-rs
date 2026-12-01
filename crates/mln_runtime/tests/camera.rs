@@ -84,7 +84,7 @@ fn a_fit_moves_the_camera_where_the_query_fits() {
         wait(map.camera_for(CameraFitArea::Geometry(geo_types::Geometry::MultiPoint(points)), fit))
     );
 
-    wait(map.fit_camera(area.clone(), CameraFitUpdate { fit, ..CameraFitUpdate::default() }));
+    wait(map.fit_camera(area.clone(), &CameraFitUpdate { fit, ..CameraFitUpdate::default() }));
     let moved = wait(map.camera()).camera;
     assert_abs_diff_eq!(moved.zoom, camera.zoom.unwrap(), epsilon = 1e-9);
     assert_abs_diff_eq!(moved.bearing, 5.0, epsilon = 1e-9);
@@ -97,7 +97,7 @@ fn a_fit_moves_the_camera_where_the_query_fits() {
     };
     let refused = CameraFitUpdate { fit: crowded, animation: animation(Duration::from_secs(1)), ..Default::default() };
     let (on_end, ended) = end_channel();
-    let error = wait_err(map.fit_camera_then(area, refused, on_end));
+    let error = wait_err(map.fit_camera_then(area, &refused, on_end));
     assert_eq!(error.kind, ErrorKind::InvalidArgument);
     assert!(error.message.contains("padding"), "{}", error.message);
     assert_eq!(ended.try_recv().unwrap().outcome, TransitionOutcome::Cancelled);
@@ -154,7 +154,7 @@ fn a_fit_keeps_the_padding_that_an_animation_ends_at() {
         drop(map.update_camera_then(update, on_end).unwrap());
         assert_eq!(wait(map.camera_for(area.clone(), fit)).padding, Some(expected), "{what}");
 
-        wait(map.fit_camera(area.clone(), CameraFitUpdate { fit, ..CameraFitUpdate::default() }));
+        wait(map.fit_camera(area.clone(), &CameraFitUpdate { fit, ..CameraFitUpdate::default() }));
         assert_eq!(ended.try_recv().ok().map(|end| end.outcome), outcome, "{what}");
         if outcome.is_some() {
             // The fit jumped, so the padding is already at the end.

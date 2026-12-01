@@ -1365,7 +1365,7 @@ impl Gpu for MetalGpu {
         })
     }
 
-    fn create_sampler(&mut self, state: &SamplerState) -> Result<SamplerId, GpuError> {
+    fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError> {
         let descriptor = MTLSamplerDescriptor::new();
         let filter = match state.filter {
             TextureFilterType::Linear => MTLSamplerMinMagFilter::Linear,

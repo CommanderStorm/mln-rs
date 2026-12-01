@@ -282,7 +282,7 @@ pub fn read<K: Kind>(r: &mut Reader<'_>) -> Option<Arc<K::Value>> {
 }
 
 /// Writes an `Option` of a value of kind `K`.
-pub fn write_option<K: Kind>(value: &Option<Arc<K::Value>>, w: &mut Writer<'_>) {
+pub fn write_option<K: Kind>(value: Option<&Arc<K::Value>>, w: &mut Writer<'_>) {
     match value {
         None => w.push(0),
         Some(value) => {
@@ -293,6 +293,7 @@ pub fn write_option<K: Kind>(value: &Option<Arc<K::Value>>, w: &mut Writer<'_>) 
 }
 
 /// Reads what `write_option` wrote.
+#[expect(clippy::option_option, reason = "a read that can fail, of an `Option`")]
 pub fn read_option<K: Kind>(r: &mut Reader<'_>) -> Option<Option<Arc<K::Value>>> {
     match r.byte()? {
         0 => Some(None),

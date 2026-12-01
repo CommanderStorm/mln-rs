@@ -8,7 +8,7 @@ use crate::text::glyph::{Glyph, GlyphID, GlyphRange};
 
 /// The valid glyphs of a glyph PBF within `glyph_range`. Fails on a
 /// malformed protobuf (varints, truncated data).
-pub fn parse_glyph_pbf(glyph_range: &GlyphRange, data: &[u8]) -> Result<Vec<Glyph>, DecodeError> {
+pub fn parse_glyph_pbf(glyph_range: GlyphRange, data: &[u8]) -> Result<Vec<Glyph>, DecodeError> {
     let mut result = Vec::with_capacity(256);
     // glyphs { repeated fontstack stacks = 1; }
     for_each_field(data, |tag, buf| {
@@ -20,7 +20,7 @@ pub fn parse_glyph_pbf(glyph_range: &GlyphRange, data: &[u8]) -> Result<Vec<Glyp
             if tag.field_number() != 3 || tag.wire_type() != WireType::LengthDelimited {
                 return Ok(false);
             }
-            result.extend(parse_glyph(*glyph_range, borrow_bytes(buf)?)?);
+            result.extend(parse_glyph(glyph_range, borrow_bytes(buf)?)?);
             Ok(true)
         })?;
         Ok(true)
@@ -145,7 +145,7 @@ mod tests {
     fn parsing_skips_invalid_glyphs() {
         // The fixture holds one valid glyph among invalid ones.
         let sdfs = parse_glyph_pbf(
-            &GlyphRange::new(0, 255, GlyphIDType::FontPBF),
+            GlyphRange::new(0, 255, GlyphIDType::FontPBF),
             &fixture("test/fixtures/resources/fake_glyphs-0-255.pbf"),
         )
         .unwrap();

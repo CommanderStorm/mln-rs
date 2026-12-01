@@ -1407,7 +1407,7 @@ impl Gpu for GlGpu {
         Ok(())
     }
 
-    fn create_sampler(&mut self, state: &SamplerState) -> Result<SamplerId, GpuError> {
+    fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError> {
         let anisotropy = f32::from(state.anisotropy()).min(self.max_anisotropy);
         let sampler = self.current(|gpu| {
             let gl = gpu.context.gl();

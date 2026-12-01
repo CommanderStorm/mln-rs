@@ -532,7 +532,7 @@ mod tests {
     }
 
     fn tile_of(format: TileFormat) -> Resource {
-        let scheme = mln_style::tileset::Scheme::XYZ;
+        let scheme = mln_style::tileset::Scheme::Xyz;
         Resource::tile(
             "https://example.com/{z}/{x}/{y}",
             1.0,

@@ -165,6 +165,7 @@ impl BorrowedTarget {
         clippy::needless_pass_by_value,
         reason = "the release takes the host's sync, as every backend's does, and drops it"
     )]
+    #[expect(clippy::unused_self, reason = "the target's calls are every backend's")]
     pub fn release(&mut self, _slot: usize, consumer: ConsumerSync) -> Result<(), Error> {
         match consumer.sync.kind {
             SyncKind::CpuComplete | SyncKind::QueueOrder => Ok(()),
@@ -174,6 +175,7 @@ impl BorrowedTarget {
 
     /// The host gave up the texture at `slot`, which is never drawn into
     /// again.
+    #[expect(clippy::unused_self, reason = "the target's calls are every backend's")]
     pub fn discard(&mut self, _slot: usize) {}
 
     /// Draws into `textures` from now on, which must be as many, of the

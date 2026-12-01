@@ -165,6 +165,7 @@ impl TileLayout {
     /// tile, to `states`, as a tile does when a map's feature state
     /// changes: each bucket whose paint depends on feature state evaluates
     /// that paint again for the features that have a state.
+    #[expect(clippy::unused_self, reason = "a call on the tile, as the tile's other calls")]
     pub fn set_feature_state(&self, laid_out: &mut LaidOut, states: &LayerFeatureStates) {
         laid_out.result.set_feature_state(states);
     }
@@ -432,7 +433,7 @@ fn resolve(
         for range in ranges {
             let url = Resource::glyphs(style.glyph_url(), font_stack, (range.first, range.second)).url;
             let Some(bytes) = load(&url) else { continue };
-            let parsed = parse_glyph_pbf(&range, &bytes).map_err(|error| Error::failed(format!("{url}: {error}")))?;
+            let parsed = parse_glyph_pbf(range, &bytes).map_err(|error| Error::failed(format!("{url}: {error}")))?;
             for glyph in parsed {
                 font_glyphs.insert(glyph.id, Some(Arc::new(glyph)));
             }

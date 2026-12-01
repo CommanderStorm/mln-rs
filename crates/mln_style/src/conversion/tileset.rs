@@ -24,8 +24,8 @@ pub(crate) fn convert_tileset(value: &Convertible<'_>, tiles: SourceKind) -> Res
         max_zoom: optional_member(value, "maxzoom", zoom)?,
         attribution: optional_member(value, "attribution", Convertible::to_string)?,
         scheme: optional_member(value, "scheme", |scheme| match scheme.to_string()?.as_str() {
-            "xyz" => Some(Scheme::XYZ),
-            "tms" => Some(Scheme::TMS),
+            "xyz" => Some(Scheme::Xyz),
+            "tms" => Some(Scheme::Tms),
             _ => None,
         })?,
         raster_encoding,
@@ -77,7 +77,7 @@ fn encoding(
         |name, default| Ok::<_, String>(optional_member(value, name, Convertible::to_number)?.unwrap_or(default));
     Ok(match (tiles, encoding.as_str()) {
         (SourceKind::Geometry, "mvt") => (None, Some(VectorEncoding::Mapbox)),
-        (SourceKind::Geometry, "mlt") => (None, Some(VectorEncoding::MLT)),
+        (SourceKind::Geometry, "mlt") => (None, Some(VectorEncoding::Mlt)),
         (SourceKind::RasterDem, "mapbox") => (Some(RasterEncoding::Mapbox), None),
         (SourceKind::RasterDem, "terrarium") => (Some(RasterEncoding::Terrarium), None),
         (SourceKind::RasterDem, "custom") => (

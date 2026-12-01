@@ -832,7 +832,7 @@ fn hours_from_now(hours: i64) -> Timestamp {
 }
 
 fn xyz_tile(url_template: &str, x: i32, y: i32, z: i8) -> Resource {
-    Resource::tile(url_template, 1.0, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
+    Resource::tile(url_template, 1.0, x, y, z, Scheme::Xyz, TileFormat::Mvt, LoadingMethod::ALL)
 }
 
 fn world_at_zoom(max_zoom: f64) -> OfflineRegionDefinition {

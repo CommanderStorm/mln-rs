@@ -17,7 +17,7 @@ fn mbtiles_file_source() -> MBTilesFileSource {
 
 fn tile(file_name: &str, z: i8) -> Resource {
     let url = fixture_url(&format!("{file_name}?file={{z}}/{{x}}/{{y}}.png"));
-    Resource::tile(&url, 1.0, 0, 0, z, Scheme::XYZ, TileFormat::Image, LoadingMethod::ALL)
+    Resource::tile(&url, 1.0, 0, 0, z, Scheme::Xyz, TileFormat::Image, LoadingMethod::ALL)
 }
 
 fn tilejson(res: &Response) -> serde_json::Value {

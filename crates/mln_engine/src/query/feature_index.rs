@@ -262,7 +262,7 @@ pub enum Hit {
     Miss,
     /// The query hits the feature, which takes its layer's place in the
     /// results.
-    Hit,
+    InPlace,
     /// The query hits what a layer draws of the feature in 3D
     /// ([`Layer::VOLUME`](crate::layer::Layer::VOLUME)) this far from the
     /// camera, as [`ProjectedTilePoint::signed_distance_from_camera`](crate::camera::ProjectedTilePoint::signed_distance_from_camera)
@@ -273,7 +273,7 @@ pub enum Hit {
 
 impl From<bool> for Hit {
     fn from(hit: bool) -> Self {
-        if hit { Hit::Hit } else { Hit::Miss }
+        if hit { Hit::InPlace } else { Hit::Miss }
     }
 }
 
@@ -656,13 +656,13 @@ impl FeatureIndex {
             // because for the query we take into account the actual rendered
             // size of the geometry (#2781)
             let hit = match region {
-                _ if needs_cross_tile_index => Hit::Hit,
+                _ if needs_cross_tile_index => Hit::InPlace,
                 Some(region) => render_layer.hit(region, &feature, &geometry, &state),
                 None => Hit::Miss,
             };
             let distance = match hit {
                 Hit::Miss => continue,
-                Hit::Hit => None,
+                Hit::InPlace => None,
                 Hit::At(distance) => Some(distance),
             };
 

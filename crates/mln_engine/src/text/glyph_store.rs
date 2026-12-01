@@ -972,7 +972,7 @@ fn font_data(response: Response) -> Result<Option<FontData>, Error> {
 
 /// The glyphs of `range`'s glyph PBF `data`.
 fn parse_glyphs(range: GlyphRange, data: &FontData) -> GlyphResult {
-    let glyphs = parse_glyph_pbf(&range, data.as_bytes()).map_err(|error| Error::failed(error.to_string()))?;
+    let glyphs = parse_glyph_pbf(range, data.as_bytes()).map_err(|error| Error::failed(error.to_string()))?;
     Ok(Some(GlyphData::Glyphs(glyphs)))
 }
 

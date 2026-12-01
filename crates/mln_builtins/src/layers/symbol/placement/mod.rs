@@ -674,7 +674,7 @@ impl Placement for SymbolPlacement {
                 let dynamic = shown.update_bucket_positions(bucket, cx.view, data, None);
                 cx.changed.mark(id, BucketChanges { paint: false, opacity: update_opacities, dynamic, sort: sorted });
                 if update_opacities {
-                    cx.index.set_query_order(bucket.bucket_instance_id, &bucket.state.feature_sort_order);
+                    cx.index.set_query_order(bucket.bucket_instance_id, bucket.state.feature_sort_order.as_ref());
                 }
             }
         }

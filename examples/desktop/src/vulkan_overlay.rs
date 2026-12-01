@@ -390,7 +390,7 @@ impl Painter {
             usage: TextureUsage { sampled: true, ..TextureUsage::default() },
             mipmapped: false,
         })?;
-        let sampler = match gpu.create_sampler(&sampler_state(delta.options)) {
+        let sampler = match gpu.create_sampler(sampler_state(delta.options)) {
             Ok(sampler) => sampler,
             Err(e) => {
                 destroy_unused(gpu, [ResourceId::Texture(texture)]);

@@ -253,7 +253,8 @@ impl BorrowedTarget {
     /// WebGL2 context are ordered already.
     #[expect(
         clippy::needless_pass_by_value,
-        reason = "the release takes the host's sync, as every backend's does, and drops it"
+        clippy::unused_self,
+        reason = "the release takes the ring and the host's sync, as every backend's does, and drops the sync"
     )]
     pub fn release(&mut self, _gpu: &mut GlGpu, _slot: usize, consumer: ConsumerSync) -> Result<(), Error> {
         match consumer.sync.kind {
@@ -264,6 +265,7 @@ impl BorrowedTarget {
 
     /// The host gave up the texture at `slot`, which is never drawn into
     /// again.
+    #[expect(clippy::unused_self, reason = "the discard takes the ring, as every backend's does")]
     pub fn discard(&mut self, _gpu: &mut GlGpu, _slot: usize) {}
 
     /// Draws into `textures` from now on, which must be as many, with depth

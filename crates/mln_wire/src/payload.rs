@@ -162,6 +162,7 @@ pub mod shared_bytes {
     pub mod option {
         use std::sync::Arc;
 
+        #[expect(clippy::ref_option, reason = "`#[wire(with)]` passes the field by reference")]
         pub fn write(bytes: &Option<Arc<Vec<u8>>>, w: &mut crate::Writer<'_>) {
             match bytes {
                 None => w.push(0),
@@ -172,6 +173,7 @@ pub mod shared_bytes {
             }
         }
 
+        #[expect(clippy::option_option, reason = "a read that can fail, of an `Option`")]
         pub fn read(r: &mut crate::Reader<'_>) -> Option<Option<Arc<Vec<u8>>>> {
             match r.byte()? {
                 0 => Some(None),

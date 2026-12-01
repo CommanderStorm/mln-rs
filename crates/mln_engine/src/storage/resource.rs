@@ -377,7 +377,7 @@ impl Resource {
         let supports_ratio = url_template.contains("{ratio}");
         let row = y;
         let mut y = y;
-        if scheme == Scheme::TMS {
+        if scheme == Scheme::Tms {
             y = (1i32 << z).wrapping_sub(y).wrapping_sub(1);
         }
         let hex = b"0123456789abcdef";
@@ -461,17 +461,17 @@ mod tests {
         let mercator_box = "-20037508.342789244,0,0,20037508.342789244";
         #[rustfmt::skip]
         let cases = [
-            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 2.0, Scheme::XYZ, "http://example.com/3/1/2@2x.png".to_owned(), 2, 2),
-            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 2.0, Scheme::TMS, "http://example.com/3/1/5@2x.png".to_owned(), 5, 2),
-            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 1.0, Scheme::XYZ, "http://example.com/3/1/2.png".to_owned(), 2, 1),
-            ("http://example.com/{prefix}/{z}/{x}/{y}.mvt", (1, 2, 3), 2.0, Scheme::XYZ, "http://example.com/12/3/1/2.mvt".to_owned(), 2, 1),
-            ("http://example.com/{quadkey}.png", (0, 0, 1), 2.0, Scheme::XYZ, "http://example.com/0.png".to_owned(), 0, 1),
-            ("http://example.com/{quadkey}.png", (0, 0, 2), 2.0, Scheme::XYZ, "http://example.com/00.png".to_owned(), 0, 1),
-            ("http://example.com/{quadkey}.png", (1, 1, 2), 2.0, Scheme::XYZ, "http://example.com/03.png".to_owned(), 1, 1),
-            ("http://example.com/{quadkey}.png", (29, 3, 6), 2.0, Scheme::XYZ, "http://example.com/011123.png".to_owned(), 3, 1),
-            ("http://example.com/{quadkey}.png", (22914, 52870, 17), 2.0, Scheme::XYZ, "http://example.com/02301322130000230.png".to_owned(), 52870, 1),
-            ("http://example.com/?bbox={bbox-epsg-3857}", (0, 0, 1), 2.0, Scheme::XYZ, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
-            ("http://example.com/?bbox={bbox}", (0, 0, 1), 2.0, Scheme::XYZ, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
+            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 2.0, Scheme::Xyz, "http://example.com/3/1/2@2x.png".to_owned(), 2, 2),
+            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 2.0, Scheme::Tms, "http://example.com/3/1/5@2x.png".to_owned(), 5, 2),
+            ("http://example.com/{z}/{x}/{y}{ratio}.png", (1, 2, 3), 1.0, Scheme::Xyz, "http://example.com/3/1/2.png".to_owned(), 2, 1),
+            ("http://example.com/{prefix}/{z}/{x}/{y}.mvt", (1, 2, 3), 2.0, Scheme::Xyz, "http://example.com/12/3/1/2.mvt".to_owned(), 2, 1),
+            ("http://example.com/{quadkey}.png", (0, 0, 1), 2.0, Scheme::Xyz, "http://example.com/0.png".to_owned(), 0, 1),
+            ("http://example.com/{quadkey}.png", (0, 0, 2), 2.0, Scheme::Xyz, "http://example.com/00.png".to_owned(), 0, 1),
+            ("http://example.com/{quadkey}.png", (1, 1, 2), 2.0, Scheme::Xyz, "http://example.com/03.png".to_owned(), 1, 1),
+            ("http://example.com/{quadkey}.png", (29, 3, 6), 2.0, Scheme::Xyz, "http://example.com/011123.png".to_owned(), 3, 1),
+            ("http://example.com/{quadkey}.png", (22914, 52870, 17), 2.0, Scheme::Xyz, "http://example.com/02301322130000230.png".to_owned(), 52870, 1),
+            ("http://example.com/?bbox={bbox-epsg-3857}", (0, 0, 1), 2.0, Scheme::Xyz, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
+            ("http://example.com/?bbox={bbox}", (0, 0, 1), 2.0, Scheme::Xyz, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
         ];
         for (template, (x, y, z), map_ratio, scheme, url, stored_y, pixel_ratio) in cases {
             let resource = Resource::tile(template, map_ratio, x, y, z, scheme, TileFormat::Mvt, LoadingMethod::ALL);
@@ -495,20 +495,20 @@ mod tests {
     #[test]
     fn tile_bbox_in_a_registered_projections_tile_matrix_set() {
         let t = "http://example.com/?bbox={bbox}";
-        assert_eq!("http://example.com/?bbox=0,0,90,90", identity_tile_url(t, 1, 0, 1, Scheme::XYZ));
-        assert_eq!("http://example.com/?bbox=-90,-90,0,0", identity_tile_url(t, 0, 1, 1, Scheme::XYZ));
-        assert_eq!("http://example.com/?bbox=45,-90,90,-45", identity_tile_url(t, 3, 3, 2, Scheme::XYZ));
+        assert_eq!("http://example.com/?bbox=0,0,90,90", identity_tile_url(t, 1, 0, 1, Scheme::Xyz));
+        assert_eq!("http://example.com/?bbox=-90,-90,0,0", identity_tile_url(t, 0, 1, 1, Scheme::Xyz));
+        assert_eq!("http://example.com/?bbox=45,-90,90,-45", identity_tile_url(t, 3, 3, 2, Scheme::Xyz));
         // `{bbox-epsg-3857}` is in EPSG:3857 meters in any projection.
         assert_eq!(
             "http://example.com/?bbox=-20037508.342789244,0,0,20037508.342789244",
-            identity_tile_url("http://example.com/?bbox={bbox-epsg-3857}", 0, 0, 1, Scheme::XYZ)
+            identity_tile_url("http://example.com/?bbox={bbox-epsg-3857}", 0, 0, 1, Scheme::Xyz)
         );
     }
 
     /// The TMS scheme flips only `{y}`: `{bbox}` stays the box of the tile.
     #[test]
     fn tms_flips_only_y_and_bbox_stays_the_box_of_the_tile() {
-        let url = identity_tile_url("http://example.com/{y}?bbox={bbox}", 1, 0, 1, Scheme::TMS);
+        let url = identity_tile_url("http://example.com/{y}?bbox={bbox}", 1, 0, 1, Scheme::Tms);
         assert_eq!("http://example.com/1?bbox=0,0,90,90", url);
     }
 
@@ -532,7 +532,7 @@ mod tests {
                 assert_abs_diff_eq!(expected, actual, epsilon = extent * 1e-15);
             }
         };
-        let (xyz, tms) = (Scheme::XYZ, Scheme::TMS);
+        let (xyz, tms) = (Scheme::Xyz, Scheme::Tms);
 
         let mercator = TileMatrixSet::WEB_MERCATOR;
         expect_bbox(mercator, (0, 0, 1), xyz, "1/0/0", [-20_037_508.342_789_244, 0.0, 0.0, 20_037_508.342_789_244]);

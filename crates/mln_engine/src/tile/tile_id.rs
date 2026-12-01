@@ -57,7 +57,7 @@ impl OverscaledTileID {
     }
 
     #[must_use]
-    pub fn to_unwrapped(&self) -> UnwrappedTileID {
+    pub fn to_unwrapped(self) -> UnwrappedTileID {
         UnwrappedTileID::with_wrap(self.wrap, self.canonical)
     }
 

@@ -126,6 +126,7 @@ impl Snapshot {
     /// A GeoJSON source of the earthquakes of October 2026, 11,342 points
     /// with their magnitude (`mag`) among their properties.
     #[must_use]
+    #[expect(clippy::unused_self, reason = "a source of the snapshot, as the others that read its files")]
     pub fn earthquakes_source(&self) -> serde_json::Value {
         serde_json::json!({ "type": "geojson", "data": format!("asset://{EARTHQUAKES}") })
     }
@@ -247,6 +248,7 @@ impl Snapshot {
     /// country outlined and filled in one of seven colors by its `MAPCOLOR7`,
     /// which gives countries that share a border different ones.
     #[must_use]
+    #[expect(clippy::unused_self, reason = "a style of the snapshot, as the others that read its files")]
     pub fn countries_identity_style(&self) -> String {
         serde_json::json!({
             "version": 8,

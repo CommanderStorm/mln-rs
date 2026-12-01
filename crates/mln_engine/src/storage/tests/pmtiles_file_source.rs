@@ -21,7 +21,7 @@ fn pmtiles_file_source() -> PMTilesFileSource {
 }
 
 fn tile(file_name: &str, z: i8) -> Resource {
-    Resource::tile(&fixture_url(file_name), 1.0, 0, 0, z, Scheme::XYZ, TileFormat::Image, LoadingMethod::ALL)
+    Resource::tile(&fixture_url(file_name), 1.0, 0, 0, z, Scheme::Xyz, TileFormat::Image, LoadingMethod::ALL)
 }
 
 #[test]

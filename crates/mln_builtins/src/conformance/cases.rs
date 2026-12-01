@@ -553,7 +553,7 @@ pub fn drawn_vertex_texels(gpu: &mut impl Gpu) -> Result<(), GpuError> {
 fn vertex_texels(gpu: &mut impl Gpu, texture: TextureId) -> Result<Vec<u8>, GpuError> {
     let target = target(gpu, TextureFormat::Rgba8Unorm)?;
     let shader = gpu.create_shader(&ShaderKey::new(&VERTEX_TEXEL, []))?;
-    let sampler = gpu.create_sampler(&SamplerState::default())?;
+    let sampler = gpu.create_sampler(SamplerState::default())?;
     // GL's shaders declare the projection block, which must be bound though
     // this shader doesn't read it.
     let projection = [ProjectionUBO::default()];
@@ -788,7 +788,7 @@ fn raster_draw(
     before_vertices: &mut dyn FnMut(),
 ) -> Result<Draw, GpuError> {
     let shader = gpu.create_shader(&ShaderKey::new(&RASTER, []))?;
-    let sampler = gpu.create_sampler(&state)?;
+    let sampler = gpu.create_sampler(state)?;
     let projection = [ProjectionUBO { matrix: tile_matrix(1.0), ..ProjectionUBO::default() }];
     let drawable = [RasterDrawableUBO {
         matrix: tile_matrix(1.0),
@@ -1275,7 +1275,7 @@ pub fn resources_in_use<G: Gpu>(gpu: &mut G) -> Result<(), GpuError> {
         mipmapped: false,
     })?;
     gpu.write_texture(image, TextureRegion::whole(size), &[255, 0, 0, 255].repeat(4))?;
-    let sampler = gpu.create_sampler(&SamplerState::default())?;
+    let sampler = gpu.create_sampler(SamplerState::default())?;
     // The heatmap's texture, the image, looked up in its color ramp, the
     // image again, through the sampler: red over the target.
     let paint = GlobalPaintParamsUBO { world_size: [1.0, 1.0], ..GlobalPaintParamsUBO::default() };

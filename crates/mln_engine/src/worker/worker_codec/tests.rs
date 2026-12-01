@@ -121,7 +121,7 @@ fn full(data: &TileData) -> DataInput {
 /// into a fresh atlas.
 fn answer(dependencies: &Dependencies) -> Resolved {
     let range = GlyphRange::new(0, 255, GlyphIDType::FontPBF);
-    let glyphs = parse_glyph_pbf(&range, &fixture("test/fixtures/resources/glyphs.pbf")).unwrap();
+    let glyphs = parse_glyph_pbf(range, &fixture("test/fixtures/resources/glyphs.pbf")).unwrap();
     let mut glyph_map = GlyphMap::new();
     for (font_stack, ids) in &dependencies.glyphs.glyphs {
         let font_glyphs = glyph_map.entry(font_stack_hash(font_stack)).or_default();

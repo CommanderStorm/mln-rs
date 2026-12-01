@@ -13,17 +13,17 @@ impl Size {
 
     /// The area, in square pixels.
     #[must_use]
-    pub const fn area(&self) -> u64 {
+    pub const fn area(self) -> u64 {
         self.width as u64 * self.height as u64
     }
 
     #[must_use]
-    pub fn aspect_ratio(&self) -> f32 {
+    pub fn aspect_ratio(self) -> f32 {
         self.width as f32 / self.height as f32
     }
 
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub const fn is_empty(self) -> bool {
         self.width == 0 || self.height == 0
     }
 }

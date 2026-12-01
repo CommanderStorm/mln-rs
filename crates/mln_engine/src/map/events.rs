@@ -52,8 +52,8 @@ pub struct CameraParts {
 
 impl CameraParts {
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        *self == CameraParts::default()
+    pub fn is_empty(self) -> bool {
+        self == CameraParts::default()
     }
 }
 

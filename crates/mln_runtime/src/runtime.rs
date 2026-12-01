@@ -949,6 +949,7 @@ impl Runtime {
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) in the
     /// browser, which has no cache database.
     #[cfg(target_family = "wasm")]
+    #[expect(clippy::unused_self, reason = "the native build's call, which the browser's can't run")]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
         let _ = operation;
         Err(no_database())
@@ -975,6 +976,7 @@ impl Runtime {
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) in the
     /// browser, which has no cache database.
     #[cfg(target_family = "wasm")]
+    #[expect(clippy::unused_self, reason = "the native build's call, which the browser's can't run")]
     pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
         let _ = size;
         Err(no_database())

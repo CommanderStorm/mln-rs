@@ -13,7 +13,7 @@ impl Size {
 
     /// Whether the size has no pixels.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub const fn is_empty(self) -> bool {
         self.width == 0 || self.height == 0
     }
 }

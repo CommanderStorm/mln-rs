@@ -68,7 +68,7 @@ pub(crate) mod optional_expression {
 
     #[expect(clippy::ref_option, reason = "`#[wire(with)]` passes the field by reference")]
     pub(crate) fn write(expression: &Option<Arc<Expr>>, w: &mut Writer<'_>) {
-        shared::write_option::<SharedExpression>(expression, w);
+        shared::write_option::<SharedExpression>(expression.as_ref(), w);
     }
 
     #[expect(clippy::option_option, reason = "a read that can fail, of an `Option`")]

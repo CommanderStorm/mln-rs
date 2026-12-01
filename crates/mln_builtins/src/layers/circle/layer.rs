@@ -335,11 +335,11 @@ impl Layer for RenderCircleLayer {
 
                 if mln_engine::geo::intersection_tests::polygon_intersects_buffered_point(
                     transformed_query_geometry,
-                    &transformed_point,
+                    transformed_point,
                     adjusted_size,
                 ) && region.shows(drawn, elevation)
                 {
-                    return Hit::Hit;
+                    return Hit::InPlace;
                 }
             }
         }

@@ -15,7 +15,7 @@ impl Rotation {
     const PERIOD: f64 = 360.0;
 
     #[must_use]
-    pub fn angle(&self) -> f64 {
+    pub fn angle(self) -> f64 {
         self.angle
     }
 }

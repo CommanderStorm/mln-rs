@@ -461,7 +461,7 @@ impl Tilesets {
             self.tile_matrix_set = tile_matrix_set;
         }
         let vector = self.tiles == Tiles::Vector;
-        let encoding = if vector && tileset.vector_encoding == Some(VectorEncoding::MLT) {
+        let encoding = if vector && tileset.vector_encoding == Some(VectorEncoding::Mlt) {
             // The encoding is decided once, from the first tileset (`isMLT`).
             VectorTileEncoding::Mlt { fast_pfor_enabled: update.map().fast_pfor_enabled }
         } else {

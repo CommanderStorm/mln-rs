@@ -38,7 +38,7 @@ impl SamplerState {
     /// [`max_anisotropy`](Self::max_anisotropy) says: at least 1, and 1
     /// unless the sampler is `Linear` and `mipmapped`.
     #[must_use]
-    pub fn anisotropy(&self) -> u8 {
+    pub fn anisotropy(self) -> u8 {
         if self.filter == TextureFilterType::Linear && self.mipmapped { self.max_anisotropy.max(1) } else { 1 }
     }
 }
@@ -59,8 +59,8 @@ pub fn texture_format(pixel: TexturePixelType, channel: TextureChannelDataType) 
         }
         (TexturePixelType::Depth, _) => TextureFormat::Depth32Float,
         (TexturePixelType::Stencil, _) => TextureFormat::Depth24PlusStencil8,
-        (TexturePixelType::RGBA, TextureChannelDataType::UnsignedByte) => TextureFormat::Rgba8Unorm,
-        (TexturePixelType::RGBA, TextureChannelDataType::HalfFloat) => TextureFormat::Rgba16Float,
-        (TexturePixelType::RGBA, TextureChannelDataType::Float) => TextureFormat::Rgba32Float,
+        (TexturePixelType::Rgba, TextureChannelDataType::UnsignedByte) => TextureFormat::Rgba8Unorm,
+        (TexturePixelType::Rgba, TextureChannelDataType::HalfFloat) => TextureFormat::Rgba16Float,
+        (TexturePixelType::Rgba, TextureChannelDataType::Float) => TextureFormat::Rgba32Float,
     }
 }

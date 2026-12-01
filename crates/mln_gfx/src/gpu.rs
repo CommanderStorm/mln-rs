@@ -668,7 +668,7 @@ pub trait Gpu {
     /// texture without mips.
     fn generate_mipmaps(&mut self, texture: TextureId) -> Result<(), GpuError>;
 
-    fn create_sampler(&mut self, state: &SamplerState) -> Result<SamplerId, GpuError>;
+    fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError>;
 
     /// Compiles the program of `key`. Fails with [`GpuError::Unsupported`]
     /// for a program the backend has no source for.

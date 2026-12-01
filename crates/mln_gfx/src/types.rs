@@ -103,7 +103,7 @@ pub enum CullFaceWindingType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TexturePixelType {
-    RGBA,
+    Rgba,
     Alpha,
     Stencil,
     Depth,

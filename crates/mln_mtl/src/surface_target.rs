@@ -178,6 +178,7 @@ impl SurfaceTarget {
 
     /// The format of the layer's drawables.
     #[must_use]
+    #[expect(clippy::unused_self, reason = "the host reads the format from the target")]
     pub fn pixel_format(&self) -> MTLPixelFormat {
         COLOR_FORMAT
     }

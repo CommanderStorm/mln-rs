@@ -18,7 +18,7 @@ fn a_tileset_reads_the_members_it_has() {
     );
     let expected = PartialTileset {
         tiles: Some(vec!["http://mytiles".to_owned()]),
-        scheme: Some(Scheme::TMS),
+        scheme: Some(Scheme::Tms),
         min_zoom: Some(1),
         max_zoom: Some(2),
         attribution: Some("mapbox".to_owned()),
@@ -65,7 +65,7 @@ fn the_encoding_depends_on_the_source_kind() {
         // The factors belong to a custom encoding only.
         (r#"{"encoding": "terrarium", "redFactor": 2}"#, SourceKind::RasterDem, raster(Terrarium)),
         (r#"{"encoding": "mvt"}"#, SourceKind::Geometry, vector(VectorEncoding::Mapbox)),
-        (r#"{"encoding": "mlt"}"#, SourceKind::Geometry, vector(VectorEncoding::MLT)),
+        (r#"{"encoding": "mlt"}"#, SourceKind::Geometry, vector(VectorEncoding::Mlt)),
         // A raster source has no encoding to read.
         (r#"{"encoding": "mlt"}"#, SourceKind::Raster, PartialTileset::default()),
     ] {

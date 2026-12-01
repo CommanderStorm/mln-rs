@@ -277,9 +277,9 @@ impl CollisionIndex {
 
     /// Has queries return the features of the bucket of `record` in
     /// `order`, if the index keeps its query data.
-    pub fn set_query_order(&mut self, record: u32, order: &Option<Arc<Vec<usize>>>) {
+    pub fn set_query_order(&mut self, record: u32, order: Option<&Arc<Vec<usize>>>) {
         if let Some(retained) = self.retained_query_data.get_mut(&record) {
-            retained.feature_sort_order.clone_from(order);
+            retained.feature_sort_order = order.cloned();
         }
     }
 

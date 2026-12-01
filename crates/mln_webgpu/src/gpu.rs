@@ -780,7 +780,7 @@ impl Gpu for WebGpu {
         Ok(())
     }
 
-    fn create_sampler(&mut self, state: &SamplerState) -> Result<SamplerId, GpuError> {
+    fn create_sampler(&mut self, state: SamplerState) -> Result<SamplerId, GpuError> {
         let filter = match state.filter {
             TextureFilterType::Linear => wgpu::FilterMode::Linear,
             TextureFilterType::Nearest => wgpu::FilterMode::Nearest,

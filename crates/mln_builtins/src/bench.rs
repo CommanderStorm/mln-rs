@@ -94,7 +94,7 @@ impl SymbolView {
     /// tile of another zoom that `index` holds, or a new one, and `index`
     /// drops the buckets of each layer that the view no longer has. Returns
     /// how many layers added a bucket.
-    pub fn index(&self, index: &mut SymbolIndex) -> Result<usize, Error> {
+    pub fn index(&self, index: &mut SymbolIndex) -> usize {
         let longitude = self.update.view.center(mln_style::geo::WrapMode::Unwrapped).longitude() as f32;
         let mut added = 0;
         let mut buckets = HeldBuckets::take();
@@ -105,7 +105,7 @@ impl SymbolView {
             }
         }
         buckets.restore();
-        Ok(added)
+        added
     }
 
     /// Places the view's symbols, topmost layer first, each where it
@@ -261,10 +261,10 @@ mod tests {
         // Unindexed symbols show nowhere.
         assert_eq!(zoomed_in.place(), 0);
         let mut index = SymbolIndex::default();
-        assert_eq!(zoomed_out.index(&mut index).unwrap(), 1);
-        assert_eq!(zoomed_in.index(&mut index).unwrap(), 1);
+        assert_eq!(zoomed_out.index(&mut index), 1);
+        assert_eq!(zoomed_in.index(&mut index), 1);
         // Indexing a view again adds nothing.
-        assert_eq!(zoomed_in.index(&mut index).unwrap(), 0);
+        assert_eq!(zoomed_in.index(&mut index), 0);
         assert_eq!(zoomed_in.place(), 2);
     }
 }

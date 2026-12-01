@@ -1391,7 +1391,8 @@ impl Map {
     ///
     /// Completes as `camera_for` fails, and then leaves the camera where it
     /// is and ends the animation as cancelled.
-    pub fn fit_camera(&self, area: CameraFitArea, update: CameraFitUpdate) -> Result<Completion<Applied>, Error> {
+    pub fn fit_camera(&self, area: CameraFitArea, update: &CameraFitUpdate) -> Result<Completion<Applied>, Error> {
+        let update = *update;
         self.camera_command(move |map| fit(map, &area, &update))
     }
 
@@ -1401,9 +1402,10 @@ impl Map {
     pub fn fit_camera_then(
         &self,
         area: CameraFitArea,
-        update: CameraFitUpdate,
+        update: &CameraFitUpdate,
         on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
+        let update = *update;
         self.camera_command_then(move |map| fit(map, &area, &update), on_end)
     }
 

@@ -205,7 +205,7 @@ pub fn set_overrides(
     overrides: &SymbolLayoutProperties::Unevaluated,
     overridable: &mut SymbolPaintProperties::PossiblyEvaluated,
     unevaluated: &SymbolPaintProperties::Unevaluated,
-    global_state: &Option<Arc<GlobalStateMap>>,
+    global_state: Option<&Arc<GlobalStateMap>>,
 ) {
     if !SymbolLayerPaintPropertyOverrides::has_overrides(&overrides.text_field) {
         return;
@@ -219,7 +219,7 @@ pub fn set_overrides(
             && unevaluated_value.dependencies().intersects(Dependency::GLOBAL_STATE)
         {
             let mut retained = expression.clone();
-            retained.capture_global_state(global_state.clone());
+            retained.capture_global_state(global_state.cloned());
             *value =
                 Evaluated::PerFeature { expression: retained, default: SymbolPaintProperties::Defaults::text_color() };
         }

@@ -225,7 +225,7 @@ fn probe(
         mipmapped: false,
     })?;
     gpu.write_texture(texture, TextureRegion::whole(Size::new(side, side)), &dem.texels)?;
-    let sampler = gpu.create_sampler(&SamplerState::default())?;
+    let sampler = gpu.create_sampler(SamplerState::default())?;
     let props = TerrainSurfaceUBO {
         unpack: dem.unpack.weights_and_base(),
         unpack_scale: dem.unpack.scale,

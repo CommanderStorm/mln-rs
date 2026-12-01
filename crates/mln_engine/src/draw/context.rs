@@ -612,7 +612,7 @@ fn sampler(
     if let Some(&sampler) = samplers.get(&state) {
         return Ok(sampler);
     }
-    let sampler = gpu.create_sampler(&state)?;
+    let sampler = gpu.create_sampler(state)?;
     samplers.insert(state, sampler);
     Ok(sampler)
 }

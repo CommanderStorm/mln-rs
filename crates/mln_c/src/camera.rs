@@ -839,7 +839,7 @@ unsafe fn fit_camera(
     let update = CameraFitUpdate { mode, fit, animation };
     // SAFETY: the caller's contract.
     unsafe {
-        command(map, completion, move |map| send_with(handler, |on_end| map.fit_camera_then(area, update, on_end)))
+        command(map, completion, move |map| send_with(handler, |on_end| map.fit_camera_then(area, &update, on_end)))
     }
 }
 

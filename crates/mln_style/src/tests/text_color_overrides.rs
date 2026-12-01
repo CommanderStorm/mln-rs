@@ -158,7 +158,7 @@ fn an_overridden_global_state_text_color_keeps_its_state() {
         text_color: Transitioning::new(PropertyValue::Expression(label_color_expression())),
         ..SymbolPaintProperties::Unevaluated::default()
     };
-    set_overrides(&overridden_text_field(), &mut paint, &unevaluated, &Some(label_color_state()));
+    set_overrides(&overridden_text_field(), &mut paint, &unevaluated, Some(&label_color_state()));
 
     let Evaluated::PerFeature { expression, .. } = &paint.text_color else {
         panic!("not per feature: {:?}", paint.text_color);

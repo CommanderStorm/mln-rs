@@ -291,7 +291,7 @@ impl Layer for NgonLayer {
             if polygons_intersect(query, &shape.outline(center, size, !align_with_map))
                 && region.shows(f64_point(drawn), elevation)
             {
-                return Hit::Hit;
+                return Hit::InPlace;
             }
         }
         Hit::Miss
