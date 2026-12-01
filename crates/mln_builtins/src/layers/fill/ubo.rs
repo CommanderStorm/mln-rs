@@ -14,7 +14,9 @@ uniform_block! {
         // Interpolations
         pub color_t: f32,
         pub opacity_t: f32,
-        pub pad1: f32,
+        /// How far from each corner, in tile units, its arc meets its
+        /// edges, before each vertex's own limit (`FillArcVertex`).
+        pub corner_distance: f32,
         pub pad2: f32,
     }
 }
@@ -35,7 +37,9 @@ uniform_block! {
         /// how many a vertex takes, then the offset in them of its outline
         /// color and its opacity.
         pub paint_layout: u32,
-        pub pad2: f32,
+        /// How far from each corner, in tile units, its arc meets its
+        /// edges, before each vertex's own limit (`FillArcVertex`).
+        pub corner_distance: f32,
     }
 }
 
@@ -55,7 +59,9 @@ uniform_block! {
         pub pattern_to_t: f32,
         pub opacity_t: f32,
         pub color_t: f32,
-        pub pad1: f32,
+        /// How far from each corner, in tile units, its arc meets its
+        /// edges, before each vertex's own limit (`FillArcVertex`).
+        pub corner_distance: f32,
         pub pad2: f32,
         pub pad3: f32,
     }

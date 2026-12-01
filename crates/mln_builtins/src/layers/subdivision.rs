@@ -35,6 +35,39 @@ pub(crate) fn subdivide_polygon(
     outline: bool,
     tessellator: &mut Tessellator,
 ) -> SubdividedPolygon {
+    let points: Vec<Point<i16>> = polygon.iter().flatten().copied().collect();
+    let triangles = tessellator.triangulate(polygon).to_vec();
+    let outline = if outline { Some(polygon) } else { None };
+    subdivide_mesh(&points, &triangles, outline, true, canonical, granularity).0
+}
+
+/// Splits `triangles`, indices into `points`, on a grid of `granularity`
+/// cells per axis, as [`subdivide_polygon`] splits a polygon's, without
+/// outlines. The mesh's first vertices are `points`, each its own even where
+/// two are at one place. Also returns, for each vertex of the mesh, the
+/// index of a triangle of `triangles` that it lies in, or `u32::MAX` for a
+/// vertex that extends the mesh to a pole.
+#[must_use]
+pub(crate) fn subdivide_triangles(
+    points: &[Point<i16>],
+    triangles: &[[u32; 3]],
+    canonical: &CanonicalTileID,
+    granularity: u32,
+) -> (SubdividedPolygon, Vec<u32>) {
+    subdivide_mesh(points, triangles, None, false, canonical, granularity)
+}
+
+/// The mesh of [`subdivide_triangles`], with the `outline` of the polygon
+/// that `points` are the rings of, if any, and the points at one place one
+/// vertex if `share_points`.
+fn subdivide_mesh(
+    points: &[Point<i16>],
+    triangles: &[[u32; 3]],
+    outline: Option<&GeometryCollection>,
+    share_points: bool,
+    canonical: &CanonicalTileID,
+    granularity: u32,
+) -> (SubdividedPolygon, Vec<u32>) {
     let mut subdivider = Subdivider {
         vertices: Vec::new(),
         indices: HashMap::default(),
@@ -42,11 +75,36 @@ pub(crate) fn subdivide_polygon(
         granularity,
         cell_size: f64::from(EXTENT) / f64::from(granularity),
     };
-    let rings: Vec<u32> = polygon.iter().flatten().map(|&p| subdivider.index(vec(p))).collect();
-    let triangles: Vec<[u32; 3]> =
-        tessellator.triangulate(polygon).iter().map(|triangle| triangle.map(|i| rings[i as usize])).collect();
-    let mut triangles = subdivider.split_triangles(&triangles);
-    let mut lines = if outline { subdivider.outline(polygon) } else { Vec::new() };
+    let indices: Vec<u32> =
+        points.iter().map(|&p| if share_points { subdivider.index(vec(p)) } else { subdivider.push(p) }).collect();
+    let triangles: Vec<[u32; 3]> = triangles.iter().map(|triangle| triangle.map(|i| indices[i as usize])).collect();
+    let mut sources = vec![u32::MAX; subdivider.vertices.len()];
+    for (source, triangle) in triangles.iter().enumerate() {
+        for &i in triangle {
+            sources[i as usize] = sources[i as usize].min(source as u32);
+        }
+    }
+    // A vertex that splitting adds takes a source with an area where it
+    // lies in one: a triangle whose corners lie on a line has no weights
+    // for it.
+    let flat: Vec<bool> = triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| subdivider.position(i));
+            (b - a).perp_dot(c - a) == 0.0
+        })
+        .collect();
+    let (mut triangles, split_sources) = subdivider.split_triangles(&triangles);
+    sources.resize(subdivider.vertices.len(), u32::MAX);
+    for (triangle, source) in triangles.iter().zip(split_sources) {
+        for &i in triangle {
+            let current = sources[i as usize];
+            if current == u32::MAX || (flat[current as usize] && !flat[source as usize]) {
+                sources[i as usize] = source;
+            }
+        }
+    }
+    let mut lines = outline.map(|polygon| subdivider.outline(polygon)).unwrap_or_default();
 
     subdivider.move_off_pole_rows();
     subdivider.add_pole_caps(&mut triangles);
@@ -55,7 +113,8 @@ pub(crate) fn subdivide_polygon(
         triangles.retain(|triangle| triangle.iter().all(inside));
         lines.retain(|line| line.iter().all(inside));
     }
-    SubdividedPolygon { vertices: subdivider.vertices, triangles, lines }
+    sources.resize(subdivider.vertices.len(), u32::MAX);
+    (SubdividedPolygon { vertices: subdivider.vertices, triangles, lines }, sources)
 }
 
 struct Subdivider {
@@ -84,21 +143,33 @@ impl Subdivider {
         })
     }
 
+    /// Adds a vertex at `p`, even if there is one there already, which
+    /// [`Subdivider::index`] then finds if it is the first.
+    fn push(&mut self, p: Point<i16>) -> u32 {
+        self.vertices.push(p);
+        let index = (self.vertices.len() - 1) as u32;
+        self.indices.entry(Self::key(p)).or_insert(index);
+        index
+    }
+
     fn position(&self, index: u32) -> DVec2 {
         vec(self.vertices[index as usize])
     }
 
     /// Splits each triangle by the rows of cells it crosses, and each row
-    /// by the cell boundaries in it.
-    fn split_triangles(&mut self, triangles: &[[u32; 3]]) -> Vec<[u32; 3]> {
+    /// by the cell boundaries in it. Also returns the index of the triangle
+    /// each piece was split from.
+    fn split_triangles(&mut self, triangles: &[[u32; 3]]) -> (Vec<[u32; 3]>, Vec<u32>) {
         if self.granularity < 2 {
             let mut triangles = triangles.to_vec();
             wind_counter_clockwise(&self.vertices, &mut triangles);
-            return triangles;
+            let sources = (0..triangles.len() as u32).collect();
+            return (triangles, sources);
         }
 
         let mut split = Vec::new();
-        for &triangle in triangles {
+        let mut sources = Vec::new();
+        for (source, &triangle) in triangles.iter().enumerate() {
             let corners = triangle.map(|i| self.position(i));
             let min = corners[0].min(corners[1]).min(corners[2]);
             let max = corners[0].max(corners[1]).max(corners[2]);
@@ -111,8 +182,9 @@ impl Subdivider {
                 let ring = self.row_ring(row, &corners, &triangle);
                 scanline_triangulate_vertex_ring(&self.vertices, &ring, &mut split);
             }
+            sources.resize(split.len(), source as u32);
         }
-        split
+        (split, sources)
     }
 
     /// The convex ring of the part of the triangle with `corners` and

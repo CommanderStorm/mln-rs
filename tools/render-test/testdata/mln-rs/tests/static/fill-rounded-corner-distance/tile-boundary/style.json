@@ -1,0 +1,113 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A fill that crosses tile borders meets itself across them, its corners on a border rounded on both sides.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 17,
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000449158,
+                    -0.000269495
+                  ],
+                  [
+                    0.000449158,
+                    -0.000269495
+                  ],
+                  [
+                    0.000449158,
+                    0.000269495
+                  ],
+                  [
+                    -0.000449158,
+                    0.000269495
+                  ],
+                  [
+                    -0.000449158,
+                    -0.000269495
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000538989,
+                    0.000359326
+                  ],
+                  [
+                    0.000538989,
+                    0.000359326
+                  ],
+                  [
+                    0.000538989,
+                    0.000538989
+                  ],
+                  [
+                    0.0,
+                    0.000538989
+                  ],
+                  [
+                    0.0,
+                    0.000449158
+                  ],
+                  [
+                    -0.000538989,
+                    0.000449158
+                  ],
+                  [
+                    -0.000538989,
+                    0.000359326
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "source": "shapes",
+      "paint": {
+        "fill-color": "#3060c0",
+        "fill-rounded-corner-distance": 8
+      }
+    }
+  ]
+}

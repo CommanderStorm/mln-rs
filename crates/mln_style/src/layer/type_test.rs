@@ -13,7 +13,7 @@ fn relayouts(mut layer: Layer, changes: &[(&str, &str)]) -> bool {
         let error = layer.set_property(name, &Convertible::from(&value), None);
         assert!(error.is_none(), "{name}: {error:?}");
     }
-    layer.style().layout_difference(&*before)
+    before.layout_difference(&**layer.style())
 }
 
 const FILTER: (&str, &str) = ("filter", r#"["==", "class", "road"]"#);
@@ -122,4 +122,32 @@ fn a_constant_text_color_relayouts_while_a_section_overrides_it() {
     assert!(relayouts(overriding, &[("text-color", r##""#ff0000""##)]));
     let plain = green_symbol(r#""a""#);
     assert!(!relayouts(plain, &[("text-color", r##""#ff0000""##)]));
+}
+
+#[test]
+fn fill_rounded_corners_relayout_only_when_they_turn_on() {
+    let name = "fill-rounded-corner-distance";
+    let zoom_function = r#"["interpolate", ["linear"], ["zoom"], 10, 0, 16, 20]"#;
+    let rounded = |json: &str| {
+        let mut layer = new_layer("fill", "l", "s");
+        let value = parse_json(json);
+        assert!(layer.set_property(name, &Convertible::from(&value), None).is_none());
+        layer
+    };
+    // (from, to, whether the change lays the tiles out again)
+    let cases = [
+        (None, "0", false),
+        (None, "5", true),
+        (None, zoom_function, true),
+        (Some("5"), "10", false),
+        (Some("5"), zoom_function, false),
+        // Rounded tiles draw sharp corners at 0, and keep the arcs that a
+        // transition down to 0 moves along.
+        (Some("5"), "0", false),
+        (Some(zoom_function), "0", false),
+    ];
+    for (from, to, expected) in cases {
+        let layer = from.map_or_else(|| new_layer("fill", "l", "s"), rounded);
+        assert_eq!(relayouts(layer, &[(name, to)]), expected, "{from:?} -> {to}");
+    }
 }

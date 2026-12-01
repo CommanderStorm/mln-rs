@@ -17,6 +17,7 @@ use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, Image};
 use mln_style::feature::{GeometryCollection, GeometryTileFeature};
 use mln_style::layer::StyleLayerType;
+use mln_style::layers::fill_layer::rounds_corners;
 use mln_style::layers::fill_layer_properties::FillLayoutProperties;
 use mln_style::layers::line_layer_properties::LineLayoutProperties;
 use mln_style::layers::{Fill, Line};
@@ -275,7 +276,9 @@ impl PatternLayoutSpec for FillLayoutSpec {
         layout.fill_sort_key.constant()
     }
     fn create_bucket(_layout: &Self::Layout, cx: &BuildCx<'_, Fill>) -> FillBucket {
-        FillBucket::new(cx.binders(), cx.subdivision_granularity())
+        // Layers that differ in whether they round lay out apart.
+        let rounds_corners = cx.layers().first().is_some_and(|leader| rounds_corners(&leader.style));
+        FillBucket::new(cx.binders(), cx.subdivision_granularity(), rounds_corners)
     }
     fn add_feature(
         bucket: &mut FillBucket,

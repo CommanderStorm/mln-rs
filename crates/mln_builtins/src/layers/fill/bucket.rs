@@ -9,8 +9,9 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_wire::sorted;
 
+use crate::layers::fill::corners::FillArcVertex;
 use crate::layers::fill::layer::draws_outline_quads;
-use crate::layers::fill::mesh::FillBuffers;
+use crate::layers::fill::mesh::{ArcBuffers, FillBuffers};
 use crate::layers::segments::{Indexed, SegmentBase};
 use crate::layers::tessellator::Tessellator;
 use crate::log_target;
@@ -51,6 +52,12 @@ pub(crate) struct FillBucket {
     pub(crate) triangles: GeometryVec<u16>,
     pub(crate) triangle_segments: Vec<SegmentBase>,
     pub(crate) subdivision_granularity: SubdivisionGranularitySetting,
+    /// Whether the layers round the polygons' corners: then `arcs` and
+    /// `outline_end_arcs` say how each of `vertices` and `outline_ends`
+    /// moves with the corner distance, and are empty otherwise.
+    pub(crate) rounds_corners: bool,
+    pub(crate) arcs: GeometryVec<FillArcVertex>,
+    pub(crate) outline_end_arcs: GeometryVec<FillArcVertex>,
 
     pub(crate) paint_property_binders: LayerBinders<FillBinders>,
 
@@ -62,11 +69,13 @@ pub(crate) struct FillBucket {
 
 impl FillBucket {
     /// A bucket with no features of the layers of `paint_property_binders`,
-    /// which splits its polygons as `subdivision_granularity` says.
+    /// which splits its polygons as `subdivision_granularity` says, and
+    /// rounds their corners if `rounds_corners`.
     #[must_use]
     pub(crate) fn new(
         paint_property_binders: LayerBinders<FillBinders>,
         subdivision_granularity: SubdivisionGranularitySetting,
+        rounds_corners: bool,
     ) -> Self {
         FillBucket {
             basic_lines: GeometryVec::default(),
@@ -76,6 +85,9 @@ impl FillBucket {
             triangles: GeometryVec::default(),
             triangle_segments: Vec::new(),
             subdivision_granularity,
+            rounds_corners,
+            arcs: GeometryVec::default(),
+            outline_end_arcs: GeometryVec::default(),
             paint_property_binders,
             sdf_patterns: HashMap::default(),
             mixed_sdf_pattern_layers: HashSet::default(),
@@ -94,6 +106,9 @@ impl FillBucket {
             outline_ends: self.outline_ends.get_mut(),
             triangles: Indexed { indexes: self.triangles.get_mut(), segments: &mut self.triangle_segments },
             lines: Indexed { indexes: self.basic_lines.get_mut(), segments: &mut self.basic_line_segments },
+            arcs: self
+                .rounds_corners
+                .then(|| ArcBuffers { vertices: self.arcs.get_mut(), outline_ends: self.outline_end_arcs.get_mut() }),
         };
         let granularity = self.subdivision_granularity.fill.granularity_for_zoom_level(canonical.z);
         buffers.add_polygons(geometry, canonical, granularity, tessellator);
@@ -136,11 +151,18 @@ impl Bucket for FillBucket {
         up.vec(&mut self.vertices);
         up.indexes(&mut self.triangles);
         up.indexes(&mut self.basic_lines);
+        if self.rounds_corners {
+            up.vec(&mut self.arcs);
+        }
         if up.caps().is_some_and(draws_outline_quads) {
             up.vec(&mut self.outline_ends);
+            if self.rounds_corners {
+                up.vec(&mut self.outline_end_arcs);
+            }
         } else if up.caps().is_some() {
             // Only the instanced outlines read the outline ends.
             self.outline_ends.discard();
+            self.outline_end_arcs.discard();
         }
         up.binders(&mut self.paint_property_binders);
     }

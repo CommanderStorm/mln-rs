@@ -82,11 +82,31 @@ pub(crate) fn add_point_quads<V: Copy>(
     }
 }
 
+/// A vertex buffer that [`Indexed`] indexes, and copies vertices of when it
+/// spreads a mesh over segments.
+pub(crate) trait VertexBuffer {
+    fn len(&self) -> usize;
+
+    /// Appends a copy of the vertex at `source`.
+    fn push_copy(&mut self, source: usize);
+}
+
+impl<V: Copy> VertexBuffer for Vec<V> {
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+
+    fn push_copy(&mut self, source: usize) {
+        self.push(self[source]);
+    }
+}
+
 /// The indexes of one kind of primitive, such as triangles or lines, over a
 /// vertex buffer, and the segments that draw them.
 ///
 /// Where a vertex buffer has per-vertex buffers beside it, a mesh larger
-/// than a segment, whose split copies vertices, must extend them after.
+/// than a segment, whose split copies vertices, must extend them after, or
+/// be indexed through a [`VertexBuffer`] that copies them too.
 pub(crate) struct Indexed<'a> {
     pub(crate) indexes: &'a mut Vec<u16>,
     pub(crate) segments: &'a mut Vec<SegmentBase>,
@@ -105,9 +125,9 @@ impl Indexed<'_> {
     /// and each later one draws copies, appended to `vertices`, of the
     /// vertices its primitives use. A mesh without primitives adds no
     /// segment.
-    pub(crate) fn add<V: Copy, const N: usize>(
+    pub(crate) fn add<B: VertexBuffer + ?Sized, const N: usize>(
         &mut self,
-        vertices: &mut Vec<V>,
+        vertices: &mut B,
         first: usize,
         primitives: impl IntoIterator<Item = [u32; N]>,
     ) -> usize {
@@ -116,9 +136,9 @@ impl Indexed<'_> {
 
     /// [`Indexed::add`] into segments of one sort key, which a draw orders
     /// by: a mesh continues the last segment only if it has `sort_key`.
-    pub(crate) fn add_keyed<V: Copy, const N: usize>(
+    pub(crate) fn add_keyed<B: VertexBuffer + ?Sized, const N: usize>(
         &mut self,
-        vertices: &mut Vec<V>,
+        vertices: &mut B,
         first: usize,
         sort_key: f32,
         primitives: impl IntoIterator<Item = [u32; N]>,
@@ -131,7 +151,7 @@ impl Indexed<'_> {
         if count > MAX_SEGMENT_VERTICES {
             let primitives: Vec<[u32; N]> = primitives.collect();
             for source in self.add_split(first, count, sort_key, &primitives) {
-                vertices.push(vertices[source]);
+                vertices.push_copy(source);
             }
             return 0;
         }

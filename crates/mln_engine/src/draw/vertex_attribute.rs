@@ -124,7 +124,7 @@ impl AttributeSource {
     }
 }
 
-/// The paint properties a draw reads from their uniforms instead, by name.
+/// The program properties a draw reads from their uniforms instead, by name.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Uniforms {
     names: [&'static str; MAX_ATTRIBUTES],
@@ -132,7 +132,9 @@ pub struct Uniforms {
 }
 
 impl Uniforms {
-    pub(crate) fn insert(&mut self, name: &'static str) {
+    /// Adds `name`: a draw of a program with a property of the name reads it
+    /// from its uniform, and declares and binds no attribute of it.
+    pub fn insert(&mut self, name: &'static str) {
         if self.contains(name) {
             return;
         }

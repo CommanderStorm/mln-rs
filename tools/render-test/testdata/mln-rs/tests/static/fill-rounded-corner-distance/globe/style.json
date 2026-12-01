@@ -1,0 +1,145 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "On the globe the rounded corners' arcs bend with the sphere, 800 km along each edge. The 0.15% allowance covers the backends' rounding along the fill's antialiased edges.",
+      "width": 256,
+      "height": 256,
+      "allowed": 0.0015
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 0.6,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -70,
+                    0
+                  ],
+                  [
+                    -20,
+                    0
+                  ],
+                  [
+                    -20,
+                    50
+                  ],
+                  [
+                    -70,
+                    50
+                  ],
+                  [
+                    -70,
+                    0
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    10,
+                    -30
+                  ],
+                  [
+                    70,
+                    -30
+                  ],
+                  [
+                    70,
+                    10
+                  ],
+                  [
+                    40,
+                    10
+                  ],
+                  [
+                    40,
+                    50
+                  ],
+                  [
+                    10,
+                    50
+                  ],
+                  [
+                    10,
+                    -30
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -60,
+                    -70
+                  ],
+                  [
+                    -10,
+                    -70
+                  ],
+                  [
+                    -35,
+                    -20
+                  ],
+                  [
+                    -60,
+                    -70
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "source": "shapes",
+      "paint": {
+        "fill-color": "#3060c0",
+        "fill-outline-color": "#d01010",
+        "fill-rounded-corner-distance": 800000
+      }
+    }
+  ]
+}

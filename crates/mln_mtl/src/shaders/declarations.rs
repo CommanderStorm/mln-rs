@@ -284,7 +284,10 @@ mod tests {
     #[test]
     fn a_union_stride_pads_the_block_to_it() {
         let blocks = blocks(&FILL_OUTLINE_INSTANCED).unwrap();
-        assert!(blocks.contains("    float pad2;\n    float4 union_pad0;\n    float4 union_pad1;\n"), "{blocks}");
+        assert!(
+            blocks.contains("    float corner_distance;\n    float4 union_pad0;\n    float4 union_pad1;\n"),
+            "{blocks}"
+        );
         assert!(blocks.contains("static_assert(sizeof(FillOutlineDrawableUBO) == 112, \"wrong size\");\n"));
     }
 

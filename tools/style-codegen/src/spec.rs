@@ -85,9 +85,6 @@ pub(crate) struct LayerSpec {
 pub(crate) fn load(text: &str) -> Result<Value, String> {
     let mut spec: Value = serde_json::from_str(text).map_err(|e| format!("v8.json: {e}"))?;
 
-    // Fills don't round their corners.
-    remove(&mut spec, &["paint_fill"], "fill-rounded-corner-distance")?;
-
     // internal use
     spec["layout_symbol"]["symbol-screen-space"] = json!({
         "type": "boolean",
@@ -97,16 +94,6 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
     });
 
     Ok(spec)
-}
-
-/// Removes the property `key` under `path`.
-fn remove(spec: &mut Value, path: &[&str], key: &str) -> Result<(), String> {
-    let mut node = &mut *spec;
-    for p in path {
-        node = node.get_mut(*p).ok_or_else(|| format!("spec has no {}", path.join(".")))?;
-    }
-    let object = node.as_object_mut().ok_or_else(|| format!("{} is not an object", path.join(".")))?;
-    object.shift_remove(key).map(|_| ()).ok_or_else(|| format!("spec has no {}.{key}", path.join(".")))
 }
 
 /// Sorts properties by name, so that their order doesn't depend on the

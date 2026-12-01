@@ -12,7 +12,7 @@ mod glsl_es;
 mod msl;
 pub mod programs;
 mod query;
-mod rings;
+pub(crate) mod rings;
 pub mod ubo;
 mod wgsl;
 

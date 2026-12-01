@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use geometry::Point;
+use glam::DVec2;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates};
 use mln_style::tile_id::CanonicalTileID;
 
-use super::FillBuffers;
+use super::{FillBuffers, point, subdivide_rounded, tile_point};
 use crate::layers::fill::bucket::FillLayoutVertex;
+use crate::layers::fill::corners::{Moving, round_polygon};
 use crate::layers::segments::{Indexed, MAX_SEGMENT_VERTICES, SegmentBase};
 use crate::layers::subdivision::{
     SubdividedPolygon, TILE_BORDER_STRIP_WIDTH, add_tile_border_strips, subdivide_polygon,
@@ -44,6 +46,7 @@ fn generate(geometry: &GeometryCollection, canonical: &CanonicalTileID, granular
         outline_ends: &mut buffers.outline_ends,
         triangles: Indexed { indexes: &mut buffers.fill_indexes, segments: &mut buffers.fill_segments },
         lines: Indexed { indexes: &mut buffers.basic_line_indexes, segments: &mut buffers.basic_line_segments },
+        arcs: None,
     }
     .add_polygons(geometry, canonical, granularity, &mut Tessellator::default());
     let mut lines = drawn_lines(&buffers.fill_vertices, &buffers.basic_line_indexes, &buffers.basic_line_segments);
@@ -382,4 +385,78 @@ fn pretessellated_outlines_skip_rings_without_an_area() {
     let buffers = generate(&pretessellated, &canonical, 1);
     let (_, lines) = drawn(&buffers);
     assert_eq!(earcut_lines, lines);
+}
+
+/// Twice the area that `triangles` over `vertices` cover at `cut` tile
+/// units of distance, counting overlaps twice.
+fn area_at(vertices: &[Moving], triangles: &[[u32; 3]], cut: f64) -> f64 {
+    let at = |i: u32| vertices[i as usize].at(cut);
+    triangles.iter().map(|t| (at(t[1]) - at(t[0])).perp_dot(at(t[2]) - at(t[0])).abs()).sum()
+}
+
+#[test]
+fn a_subdivided_rounded_polygon_covers_what_it_does_whole_at_every_distance() {
+    let ring = |points: &[(i16, i16)]| points.iter().map(|&(x, y)| Point::new(x, y)).collect::<Vec<_>>();
+    let cases = [
+        // A large L with a hole, whose corners' cuts span many cells.
+        (
+            "large",
+            vec![
+                ring(&[(500, 500), (7500, 500), (7500, 4000), (4000, 4000), (4000, 7500), (500, 7500)]),
+                ring(&[(1500, 1500), (1500, 3000), (3000, 3000), (3000, 1500)]),
+            ],
+            Some(&[0.0, 100.0, 400.0, 1000.0, 2000.0][..]),
+        ),
+        // Corners whose arcs are a few units long, which round to fewer
+        // places than they have vertices, across a cell's border: too
+        // small for the area subdivision covers to hold to its rounding.
+        ("short", vec![ring(&[(1018, 1018), (1032, 1018), (1032, 1032), (1018, 1032)])], None),
+        // Corners some of whose triangles round to lines at whole units,
+        // which share vertices with triangles that keep an area: those
+        // vertices still move with their corners. Away from 0, the flat
+        // triangles that subdivision drops leave sub-unit gaps.
+        ("thin", vec![ring(&[(1012, 1012), (1064, 1012), (1064, 1064), (1012, 1064)])], Some(&[0.0][..])),
+    ];
+    for (name, polygon, area_cuts) in cases {
+        check_subdivided(name, &polygon, area_cuts);
+    }
+}
+
+/// Checks that the subdivided mesh of `polygon` covers what the whole
+/// one does at each of `area_cuts`, and that the polygon's vertices
+/// move in it as they do whole.
+fn check_subdivided(name: &str, polygon: &[Vec<Point<i16>>], area_cuts: Option<&[f64]>) {
+    let rounded = round_polygon(polygon).expect("rounds");
+    let core_rings: Vec<Vec<Point<f64>>> = rounded
+        .core
+        .iter()
+        .map(|ring| ring.iter().map(|&i| point(rounded.vertices[i as usize].at_max())).collect())
+        .collect();
+    let core_vertices: Vec<u32> = rounded.core.iter().flatten().copied().collect();
+    let mut triangles: Vec<[u32; 3]> =
+        Tessellator::default().triangulate(&core_rings).iter().map(|t| t.map(|i| core_vertices[i as usize])).collect();
+    triangles.extend_from_slice(&rounded.corners);
+
+    let canonical = CanonicalTileID::new(3, 4, 3);
+    let (vertices, subdivided) = subdivide_rounded(&rounded, &triangles, &canonical, 64);
+    for &cut in area_cuts.unwrap_or_default() {
+        let whole = area_at(&rounded.vertices, &triangles, cut);
+        let pieces = area_at(&vertices, &subdivided, cut);
+        // Subdivision rounds the vertices it adds to whole units.
+        assert!((pieces - whole).abs() < 1e-3 * whole, "{name} at {cut}: {pieces} vs {whole}");
+    }
+    // Each vertex of a triangle that subdivision keeps, one with an area
+    // at whole units, still moves as it does whole, even where several
+    // are at one place at their greatest distance.
+    let drawn: Vec<u32> = subdivided.iter().flatten().copied().collect();
+    let at_max = |i: u32| {
+        let p = tile_point(rounded.vertices[i as usize].at_max());
+        DVec2::new(f64::from(p.x), f64::from(p.y))
+    };
+    let kept = triangles.iter().filter(|t| (at_max(t[1]) - at_max(t[0])).perp_dot(at_max(t[2]) - at_max(t[0])) != 0.0);
+    for vertex in kept.flatten().map(|&i| &rounded.vertices[i as usize]) {
+        let moves_alike =
+            |other: &Moving| [0.0, 1.0, 2.0, 1e9].iter().all(|&cut| (other.at(cut) - vertex.at(cut)).length() < 1e-9);
+        assert!(drawn.iter().any(|&j| moves_alike(&vertices[j as usize])), "{name}: {vertex:?}");
+    }
 }

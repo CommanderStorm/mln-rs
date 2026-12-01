@@ -855,8 +855,9 @@ fn raster_draw(
 /// Checks that a pipeline reads its attributes from whichever vertex
 /// buffer slots their layouts put them in: the fill shader's position,
 /// color and opacity, each in a slot of its own, and then the position and
-/// opacity interleaved in one slot and the color in another. Both cover
-/// the target in the color. Returns the error of a call that should
+/// opacity interleaved in one slot and the color in another, with the arcs
+/// of corners that don't round in a slot of their own. Both cover the target
+/// in the color. Returns the error of a call that should
 /// succeed.
 ///
 /// # Panics
@@ -895,6 +896,7 @@ pub fn vertex_layouts(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let positions: [[i16; 2]; 4] = [[0, 0], [e, 0], [0, e], [e, e]];
     let colors = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&[color; 4]))?;
     let opacities = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&[opacity; 4]))?;
+    let arcs = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&[[0i16; 4]; 4]))?;
     let mut interleaved = Vec::with_capacity(4 * 12);
     for position in positions {
         interleaved.extend_from_slice(bytemuck::cast_slice(&position));
@@ -906,16 +908,21 @@ pub fn vertex_layouts(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let layout = |stride, attributes| VertexBufferLayout { stride, step: VertexStep::Vertex, attributes };
     let pos = attribute("pos", AttributeDataType::Short2, 0);
     let color_layout = layout(16, vec![attribute("color", AttributeDataType::Float4, 0)]);
+    let arc_layout = layout(8, vec![attribute("arc", AttributeDataType::Short4, 0)]);
     let separate = (
         vec![
             layout(4, vec![pos]),
             layout(8, vec![attribute("opacity", AttributeDataType::Float2, 0)]),
             color_layout.clone(),
+            arc_layout.clone(),
         ],
-        vec![(frame.quad, 0), (opacities, 0), (colors, 0)],
+        vec![(frame.quad, 0), (opacities, 0), (colors, 0), (arcs, 0)],
     );
     let opacity_at_4 = attribute("opacity", AttributeDataType::Float2, 4);
-    let interleaved = (vec![layout(12, vec![pos, opacity_at_4]), color_layout], vec![(interleaved, 0), (colors, 0)]);
+    let interleaved = (
+        vec![layout(12, vec![pos, opacity_at_4]), color_layout, arc_layout],
+        vec![(interleaved, 0), (colors, 0), (arcs, 0)],
+    );
     for (layouts, buffers) in [separate, interleaved] {
         let pipeline =
             gpu.create_pipeline(&PipelineDesc { shader, vertex_buffers: &layouts, ..background(shader, RGBA8) })?;

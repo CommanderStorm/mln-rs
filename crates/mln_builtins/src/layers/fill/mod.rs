@@ -2,6 +2,7 @@
 //! language.
 
 pub(crate) mod bucket;
+pub(crate) mod corners;
 pub(crate) mod layer;
 pub(crate) mod mesh;
 #[rustfmt::skip]

@@ -290,7 +290,11 @@ mod tests {
     fn a_union_stride_pads_the_block_to_it() {
         let mut structs = Structs::default();
         structs.add(FillDrawableUBO::BLOCK, Some(112)).unwrap();
-        assert!(structs.text.ends_with("    pad1: f32,\n    @size(36) pad2: f32,\n};\n"), "{}", structs.text);
+        assert!(
+            structs.text.ends_with("    corner_distance: f32,\n    @size(36) pad2: f32,\n};\n"),
+            "{}",
+            structs.text
+        );
         assert!(structs.add(FillDrawableUBO::BLOCK, Some(112)).is_ok());
         assert!(structs.add(FillDrawableUBO::BLOCK, None).is_err());
     }

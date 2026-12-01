@@ -7,6 +7,19 @@ use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource};
 use super::ubo::FillPatternTilePropsUBO;
 use crate::layers::pattern::glsl_es::pattern_pos;
 
+/// `round_corner`, where a vertex of a fill with rounded corners is.
+macro_rules! round_corner {
+    () => {
+        r"// Where the vertex at `pos` is with the corners rounded `distance` tile
+// units from them: `arc` is how it moves with the distance (`FillArcVertex`).
+highp vec2 round_corner(highp vec2 pos, highp vec4 arc, highp float distance) {
+    return pos + arc.xy / 16384.0 * clamp(distance, arc.w, arc.z);
+}
+
+"
+    };
+}
+
 /// The precisions of the fills' values.
 const FILL_DECLARATIONS: GlslEsDeclarations =
     GlslEsDeclarations { attributes: &[(Low, &["opacity"])], ..GlslEsDeclarations::DEFAULT };
@@ -21,6 +34,7 @@ const FILL_PATTERN_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
 pub(crate) const FILL_OUTLINE_PATTERN: GlslEsSource = GlslEsSource {
     vertex: concat!(
         pattern_pos!(),
+        round_corner!(),
         r"out vec2 v_pos_a;
 out vec2 v_pos_b;
 out vec2 v_pos;
@@ -76,13 +90,18 @@ highp vec4 pattern_to = u_pattern_to;
     float fromScale = u_from_scale;
     float toScale = u_to_scale;
 
-    gl_Position = projectTile(a_pos, a_pos);
+#ifdef HAS_UNIFORM_u_arc
+    highp vec2 rounded_pos = a_pos;
+#else
+    highp vec2 rounded_pos = round_corner(a_pos, a_arc, u_corner_distance);
+#endif
+    gl_Position = projectTile(rounded_pos, rounded_pos);
 
     vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
-    v_pos_a = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, fromScale * display_size_a, tileRatio, a_pos);
-    v_pos_b = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, toScale * display_size_b, tileRatio, a_pos);
+    v_pos_a = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, fromScale * display_size_a, tileRatio, rounded_pos);
+    v_pos_b = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, toScale * display_size_b, tileRatio, rounded_pos);
 
     v_pos = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world_size;
 }
@@ -164,7 +183,9 @@ highp vec4 pattern_to = u_pattern_to;
 };
 
 pub(crate) const FILL_OUTLINE: GlslEsSource = GlslEsSource {
-    vertex: r"out vec2 v_pos;
+    vertex: concat!(
+        round_corner!(),
+        r"out vec2 v_pos;
 
 #ifndef HAS_UNIFORM_u_outline_color
 out highp vec4 outline_color;
@@ -181,10 +202,16 @@ outline_color = unpack_mix_color(a_outline_color, u_outline_color_t);
 opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 #endif
 
-    gl_Position = projectTile(a_pos, a_pos);
+#ifdef HAS_UNIFORM_u_arc
+    highp vec2 rounded_pos = a_pos;
+#else
+    highp vec2 rounded_pos = round_corner(a_pos, a_arc, u_corner_distance);
+#endif
+    gl_Position = projectTile(rounded_pos, rounded_pos);
     v_pos = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world_size;
 }
-",
+"
+    ),
     fragment: r"in highp vec2 v_pos;
 
 #ifndef HAS_UNIFORM_u_outline_color
@@ -276,6 +303,7 @@ out lowp float opacity;
 #endif
 ",
         outline_corner!(),
+        round_corner!(),
         r"
 void main() {
     #ifndef HAS_UNIFORM_u_outline_color
@@ -286,7 +314,17 @@ opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 #endif
 
     highp float t;
-    gl_Position = outline_corner(projectTile(a_outline_pos, a_outline_pos), projectTile(a_outline_end, a_outline_end), a_pos, v_pos, t);
+#ifdef HAS_UNIFORM_u_outline_pos_arc
+    highp vec2 start = a_outline_pos;
+#else
+    highp vec2 start = round_corner(a_outline_pos, a_outline_pos_arc, u_corner_distance);
+#endif
+#ifdef HAS_UNIFORM_u_outline_end_arc
+    highp vec2 end = a_outline_end;
+#else
+    highp vec2 end = round_corner(a_outline_end, a_outline_end_arc, u_corner_distance);
+#endif
+    gl_Position = outline_corner(projectTile(start, start), projectTile(end, end), a_pos, v_pos, t);
 }
 "
     ),
@@ -315,6 +353,7 @@ flat out highp vec4 pattern_to;
 #endif
 ",
         outline_corner!(),
+        round_corner!(),
         r"
 void main() {
     #ifndef HAS_UNIFORM_u_color
@@ -349,8 +388,18 @@ highp vec4 pattern_to = u_pattern_to;
     vec2 display_size_b = (pattern_to.zw - pattern_to.xy) / pixel_ratio_b;
 
     highp float t;
-    gl_Position = outline_corner(projectTile(a_outline_pos, a_outline_pos), projectTile(a_outline_end, a_outline_end), a_pos, v_pos, t);
-    vec2 pos = mix(a_outline_pos, a_outline_end, t);
+#ifdef HAS_UNIFORM_u_outline_pos_arc
+    highp vec2 start = a_outline_pos;
+#else
+    highp vec2 start = round_corner(a_outline_pos, a_outline_pos_arc, u_corner_distance);
+#endif
+#ifdef HAS_UNIFORM_u_outline_end_arc
+    highp vec2 end = a_outline_end;
+#else
+    highp vec2 end = round_corner(a_outline_end, a_outline_end_arc, u_corner_distance);
+#endif
+    gl_Position = outline_corner(projectTile(start, start), projectTile(end, end), a_pos, v_pos, t);
+    vec2 pos = mix(start, end, t);
 
     v_pos_a = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, u_from_scale * display_size_a, u_tile_ratio, pos);
     v_pos_b = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, u_to_scale * display_size_b, u_tile_ratio, pos);
@@ -364,6 +413,7 @@ highp vec4 pattern_to = u_pattern_to;
 pub(crate) const FILL_PATTERN: GlslEsSource = GlslEsSource {
     vertex: concat!(
         pattern_pos!(),
+        round_corner!(),
         r"out vec2 v_pos_a;
 out vec2 v_pos_b;
 
@@ -420,10 +470,15 @@ highp vec4 pattern_to = u_pattern_to;
 
     vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
-    gl_Position = projectTile(a_pos, a_pos);
+#ifdef HAS_UNIFORM_u_arc
+    highp vec2 rounded_pos = a_pos;
+#else
+    highp vec2 rounded_pos = round_corner(a_pos, a_arc, u_corner_distance);
+#endif
+    gl_Position = projectTile(rounded_pos, rounded_pos);
 
-    v_pos_a = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, a_pos);
-    v_pos_b = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, toScale * display_size_b, tileZoomRatio, a_pos);
+    v_pos_a = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, rounded_pos);
+    v_pos_b = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, toScale * display_size_b, tileZoomRatio, rounded_pos);
 }
 ",
     ),
@@ -496,7 +551,9 @@ highp vec4 pattern_to = u_pattern_to;
 };
 
 pub(crate) const FILL: GlslEsSource = GlslEsSource {
-    vertex: r"#ifndef HAS_UNIFORM_u_color
+    vertex: concat!(
+        round_corner!(),
+        r"#ifndef HAS_UNIFORM_u_color
 out highp vec4 color;
 #endif
 #ifndef HAS_UNIFORM_u_opacity
@@ -511,9 +568,15 @@ color = unpack_mix_color(a_color, u_color_t);
 opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 #endif
 
-    gl_Position = projectTile(a_pos, a_pos);
+#ifdef HAS_UNIFORM_u_arc
+    highp vec2 rounded_pos = a_pos;
+#else
+    highp vec2 rounded_pos = round_corner(a_pos, a_arc, u_corner_distance);
+#endif
+    gl_Position = projectTile(rounded_pos, rounded_pos);
 }
-",
+"
+    ),
     fragment: r"#ifndef HAS_UNIFORM_u_color
 in highp vec4 color;
 #endif

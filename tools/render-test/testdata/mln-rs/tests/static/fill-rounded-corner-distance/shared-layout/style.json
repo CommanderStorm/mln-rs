@@ -1,0 +1,208 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A fill that rounds its corners lays out apart from one with the same layout that doesn't, whichever comes first: only the second, shifted, rounds. The 0.45% allowance covers the backends' rasterization of the straight edges that run along pixel centers.",
+      "width": 256,
+      "height": 256,
+      "allowed": 0.0045
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 17,
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000538989,
+                    8.9832e-05
+                  ],
+                  [
+                    -8.9832e-05,
+                    8.9832e-05
+                  ],
+                  [
+                    -8.9832e-05,
+                    0.000538989
+                  ],
+                  [
+                    -0.000538989,
+                    0.000538989
+                  ],
+                  [
+                    -0.000538989,
+                    8.9832e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    8.9832e-05,
+                    8.9832e-05
+                  ],
+                  [
+                    0.000538989,
+                    8.9832e-05
+                  ],
+                  [
+                    0.000538989,
+                    0.00031441
+                  ],
+                  [
+                    0.00031441,
+                    0.00031441
+                  ],
+                  [
+                    0.00031441,
+                    0.000538989
+                  ],
+                  [
+                    8.9832e-05,
+                    0.000538989
+                  ],
+                  [
+                    8.9832e-05,
+                    8.9832e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000538989,
+                    -0.000538989
+                  ],
+                  [
+                    -8.9832e-05,
+                    -0.000538989
+                  ],
+                  [
+                    -0.00031441,
+                    -8.9832e-05
+                  ],
+                  [
+                    -0.000538989,
+                    -0.000538989
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    8.9832e-05,
+                    -0.000538989
+                  ],
+                  [
+                    0.000538989,
+                    -0.000538989
+                  ],
+                  [
+                    0.000538989,
+                    -8.9832e-05
+                  ],
+                  [
+                    8.9832e-05,
+                    -8.9832e-05
+                  ],
+                  [
+                    8.9832e-05,
+                    -0.000538989
+                  ]
+                ],
+                [
+                  [
+                    0.000224579,
+                    -0.000404242
+                  ],
+                  [
+                    0.000224579,
+                    -0.000224579
+                  ],
+                  [
+                    0.000404242,
+                    -0.000224579
+                  ],
+                  [
+                    0.000404242,
+                    -0.000404242
+                  ],
+                  [
+                    0.000224579,
+                    -0.000404242
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "sharp",
+      "type": "fill",
+      "source": "shapes",
+      "paint": {
+        "fill-color": "#c03030",
+        "fill-opacity": 0.6
+      }
+    },
+    {
+      "id": "rounded",
+      "type": "fill",
+      "source": "shapes",
+      "paint": {
+        "fill-color": "#3060c0",
+        "fill-opacity": 0.6,
+        "fill-rounded-corner-distance": 8,
+        "fill-translate": [
+          10,
+          10
+        ]
+      }
+    }
+  ]
+}

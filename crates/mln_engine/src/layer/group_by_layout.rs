@@ -76,7 +76,10 @@ impl PartialEq for LayoutGroupKey {
             }
         }
 
-        !self.style.layout_difference(&*other.style)
+        // A layout difference can hold one way only, as a change that lays
+        // a layer out again; layers share a layout only where it holds
+        // neither way.
+        !self.style.layout_difference(&*other.style) && !other.style.layout_difference(&*self.style)
     }
 }
 

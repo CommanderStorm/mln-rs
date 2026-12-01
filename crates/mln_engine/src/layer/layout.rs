@@ -283,6 +283,12 @@ pub struct BuildCx<'a, T: StyleLayerType> {
 }
 
 impl<'a, T: StyleLayerType> BuildCx<'a, T> {
+    /// The layers of the group, its leader first.
+    #[must_use]
+    pub fn layers(&self) -> &'a [Arc<EvaluatedLayer<T>>] {
+        self.layers
+    }
+
     /// The group's layers by id, the first of each id kept.
     #[must_use]
     pub fn layers_by_id(&self) -> VecMap<String, Arc<EvaluatedLayer<T>>> {

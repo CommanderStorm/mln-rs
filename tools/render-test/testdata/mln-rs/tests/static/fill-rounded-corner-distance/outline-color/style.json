@@ -1,0 +1,195 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The outline follows the rounded corners' arcs. The 0.08% allowance covers the backends' rounding along the antialiased outline.",
+      "width": 256,
+      "height": 256,
+      "allowed": 0.0008
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 17,
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000538989,
+                    8.9832e-05
+                  ],
+                  [
+                    -8.9832e-05,
+                    8.9832e-05
+                  ],
+                  [
+                    -8.9832e-05,
+                    0.000538989
+                  ],
+                  [
+                    -0.000538989,
+                    0.000538989
+                  ],
+                  [
+                    -0.000538989,
+                    8.9832e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    8.9832e-05,
+                    8.9832e-05
+                  ],
+                  [
+                    0.000538989,
+                    8.9832e-05
+                  ],
+                  [
+                    0.000538989,
+                    0.00031441
+                  ],
+                  [
+                    0.00031441,
+                    0.00031441
+                  ],
+                  [
+                    0.00031441,
+                    0.000538989
+                  ],
+                  [
+                    8.9832e-05,
+                    0.000538989
+                  ],
+                  [
+                    8.9832e-05,
+                    8.9832e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.000538989,
+                    -0.000538989
+                  ],
+                  [
+                    -8.9832e-05,
+                    -0.000538989
+                  ],
+                  [
+                    -0.00031441,
+                    -8.9832e-05
+                  ],
+                  [
+                    -0.000538989,
+                    -0.000538989
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    8.9832e-05,
+                    -0.000538989
+                  ],
+                  [
+                    0.000538989,
+                    -0.000538989
+                  ],
+                  [
+                    0.000538989,
+                    -8.9832e-05
+                  ],
+                  [
+                    8.9832e-05,
+                    -8.9832e-05
+                  ],
+                  [
+                    8.9832e-05,
+                    -0.000538989
+                  ]
+                ],
+                [
+                  [
+                    0.000224579,
+                    -0.000404242
+                  ],
+                  [
+                    0.000224579,
+                    -0.000224579
+                  ],
+                  [
+                    0.000404242,
+                    -0.000224579
+                  ],
+                  [
+                    0.000404242,
+                    -0.000404242
+                  ],
+                  [
+                    0.000224579,
+                    -0.000404242
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "source": "shapes",
+      "paint": {
+        "fill-color": "#c0d8ff",
+        "fill-outline-color": "#d01010",
+        "fill-rounded-corner-distance": 8
+      }
+    }
+  ]
+}

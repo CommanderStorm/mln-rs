@@ -4,8 +4,23 @@ use mln_gfx::shaders::source::GlslSource;
 
 use crate::layers::pattern::glsl::pattern_pos;
 
+/// `round_corner`, where a vertex of a fill with rounded corners is.
+macro_rules! round_corner {
+    () => {
+        r"
+// Where the vertex at `pos` is with the corners rounded `distance` tile units
+// from them: `arc` is how it moves with the distance (`FillArcVertex`).
+vec2 round_corner(vec2 pos, vec4 arc, float distance) {
+    return pos + arc.xy / 16384.0 * clamp(distance, arc.w, arc.z);
+}
+"
+    };
+}
+
 pub(crate) const FILL: GlslSource = GlslSource {
-    vertex: r"
+    vertex: concat!(
+        round_corner!(),
+        r"
 
 #if !defined(HAS_UNIFORM_u_color)
 layout(location = 0) out vec4 frag_color;
@@ -26,9 +41,15 @@ void main() {
     frag_opacity = unpack_mix_float(in_opacity, drawable.opacity_t);
 #endif
 
-    gl_Position = projectTile(vec2(in_pos), vec2(in_pos), projectionVector.elements[constant.ubo_index]);
+#if defined(HAS_UNIFORM_u_arc)
+    const vec2 rounded_pos = vec2(in_pos);
+#else
+    const vec2 rounded_pos = round_corner(vec2(in_pos), vec4(in_arc), drawable.corner_distance);
+#endif
+    gl_Position = projectTile(rounded_pos, rounded_pos, projectionVector.elements[constant.ubo_index]);
 }
-",
+"
+    ),
     fragment: r"
 
 #if !defined(HAS_UNIFORM_u_color)
@@ -61,7 +82,9 @@ void main() {
 };
 
 pub(crate) const FILL_OUTLINE: GlslSource = GlslSource {
-    vertex: r"
+    vertex: concat!(
+        round_corner!(),
+        r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
 layout(location = 0) out vec4 frag_color;
@@ -84,12 +107,18 @@ void main() {
     frag_opacity = unpack_mix_float(in_opacity, drawable.opacity_t);
 #endif
 
-    gl_Position = projectTile(vec2(in_pos), vec2(in_pos), projectionVector.elements[constant.ubo_index]);
+#if defined(HAS_UNIFORM_u_arc)
+    const vec2 rounded_pos = vec2(in_pos);
+#else
+    const vec2 rounded_pos = round_corner(vec2(in_pos), vec4(in_arc), drawable.corner_distance);
+#endif
+    gl_Position = projectTile(rounded_pos, rounded_pos, projectionVector.elements[constant.ubo_index]);
 
     // From the top left, as gl_FragCoord is.
     frag_position = (vec2(1.0, -1.0) * gl_Position.xy / gl_Position.w + 1.0) / 2.0 * paintParams.world_size;
 }
-",
+"
+    ),
     fragment: r"
 
 #if !defined(HAS_UNIFORM_u_outline_color)
@@ -128,6 +157,7 @@ void main() {
 pub(crate) const FILL_PATTERN: GlslSource = GlslSource {
     vertex: concat!(
         pattern_pos!(),
+        round_corner!(),
         r"
 
 layout(location = 0) out vec2 frag_pos_a;
@@ -192,10 +222,15 @@ void main() {
     const vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
-    frag_pos_a = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, in_pos),
-    frag_pos_b = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, in_pos),
+#if defined(HAS_UNIFORM_u_arc)
+    const vec2 rounded_pos = vec2(in_pos);
+#else
+    const vec2 rounded_pos = round_corner(vec2(in_pos), vec4(in_arc), drawable.corner_distance);
+#endif
+    frag_pos_a = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, rounded_pos),
+    frag_pos_b = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, rounded_pos),
 
-    gl_Position = projectTile(vec2(in_pos), vec2(in_pos), projectionVector.elements[constant.ubo_index]);
+    gl_Position = projectTile(rounded_pos, rounded_pos, projectionVector.elements[constant.ubo_index]);
 }
 ",
     ),
@@ -286,6 +321,7 @@ void main() {
 pub(crate) const FILL_OUTLINE_PATTERN: GlslSource = GlslSource {
     vertex: concat!(
         pattern_pos!(),
+        round_corner!(),
         r"
 
 layout(location = 0) out vec2 frag_pos_a;
@@ -351,8 +387,12 @@ void main() {
     const vec2 display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
     const vec2 display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
-    const vec2 position2 = in_pos.xy;
-    gl_Position = projectTile(vec2(in_pos), vec2(in_pos), projectionVector.elements[constant.ubo_index]);
+#if defined(HAS_UNIFORM_u_arc)
+    const vec2 position2 = vec2(in_pos);
+#else
+    const vec2 position2 = round_corner(vec2(in_pos), vec4(in_arc), drawable.corner_distance);
+#endif
+    gl_Position = projectTile(position2, position2, projectionVector.elements[constant.ubo_index]);
 
     frag_pos_a = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, position2),
     frag_pos_b = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, position2),
@@ -520,6 +560,7 @@ layout(location = 1) out float frag_opacity;
 layout(location = 2) out vec2 frag_position;
 ",
         outline_corner!(),
+        round_corner!(),
         r"
 void main() {
     const FillOutlineDrawableUBO drawable = drawableVector.elements[constant.ubo_index];
@@ -533,8 +574,16 @@ void main() {
 #endif
 
     const ProjectionUBO projection = projectionVector.elements[constant.ubo_index];
+#if defined(HAS_UNIFORM_u_outline_pos_arc)
     const vec2 start = vec2(in_outline_pos);
+#else
+    const vec2 start = round_corner(vec2(in_outline_pos), vec4(in_outline_pos_arc), drawable.corner_distance);
+#endif
+#if defined(HAS_UNIFORM_u_outline_end_arc)
     const vec2 end = vec2(in_outline_end);
+#else
+    const vec2 end = round_corner(vec2(in_outline_end), vec4(in_outline_end_arc), drawable.corner_distance);
+#endif
     vec2 pos;
     float t;
     gl_Position = outline_corner(projectTile(start, start, projection), projectTile(end, end, projection), vec2(in_pos), pos, t);
@@ -573,6 +622,7 @@ layout(location = 6) out float frag_opacity;
 #endif
 ",
         outline_corner!(),
+        round_corner!(),
         r"
 void main() {
     const FillPatternDrawableUBO drawable = drawableVector.elements[constant.ubo_index];
@@ -609,8 +659,16 @@ void main() {
     const vec2 display_size_b = (frag_pattern_to.zw - frag_pattern_to.xy) / pixel_ratio_b;
 
     const ProjectionUBO projection = projectionVector.elements[constant.ubo_index];
+#if defined(HAS_UNIFORM_u_outline_pos_arc)
     const vec2 start = vec2(in_outline_pos);
+#else
+    const vec2 start = round_corner(vec2(in_outline_pos), vec4(in_outline_pos_arc), drawable.corner_distance);
+#endif
+#if defined(HAS_UNIFORM_u_outline_end_arc)
     const vec2 end = vec2(in_outline_end);
+#else
+    const vec2 end = round_corner(vec2(in_outline_end), vec4(in_outline_end_arc), drawable.corner_distance);
+#endif
     vec2 pos;
     float t;
     gl_Position = outline_corner(projectTile(start, start, projection), projectTile(end, end, projection), vec2(in_pos), pos, t);
