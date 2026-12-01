@@ -1,5 +1,5 @@
-# Rubberstamp (https://github.com/sargunv/rubberstamp) plans which CI units each
-# pull request push needs.
+# Rubberstamp (https://github.com/sargunv/rubberstamp) labels new issues and
+# plans which CI units each pull request push needs.
 version: 1
 context: >-
   mln-rs is a MapLibre map renderer written in Rust, targeting desktop, mobile,
@@ -9,6 +9,69 @@ context: >-
   from third-party code, `examples/` holds the desktop and browser apps,
   `tools/` holds developer and test tooling, and `.config/mise/` defines build
   and test tasks.
+
+labels:
+  context: >-
+    Labels record what an issue is about so maintainers can find related work.
+    Only issues are labeled; pull requests are skipped.
+  groups:
+    kind:
+      min: 1
+      max: 1
+      rules:
+        - if: { is: pr }
+          then: skip
+      labels:
+        bug: >-
+          Broken behavior: a crash, a wrong result, a failing build or CI job, a
+          violated contract, or a regression.
+        feature: >-
+          A new or changed capability for library users, C API consumers,
+          example apps, or maintainers, including new style spec features,
+          targets, or render backends.
+        perf: >-
+          Faster or leaner runtime, fewer draw calls, smaller native or Wasm
+          binaries, or faster builds and CI, without changing behavior.
+        chore: >-
+          Maintenance that adds nothing and fixes nothing: refactoring, cleanup,
+          tests, documentation, formatting, lints, routine dependency updates,
+          and process.
+        research: >-
+          An investigation, design evaluation, or prototype whose outcome is
+          knowledge or a decision rather than shipped code.
+    area:
+      min: 1
+      rules:
+        - if: { is: pr }
+          then: skip
+      labels:
+        "area:*": ~
+        area:style: >-
+          How a map is styled, laid out, and drawn: MapLibre style spec parsing
+          and serialization, expressions, sources and layers, text shaping,
+          terrain, globe and projections, tile cover, and feature queries.
+        area:gpu: >-
+          The graphics layer and backends: `mln_gfx`, WebGPU, Vulkan, Metal,
+          OpenGL/WebGL, D3D12, shader translation, surfaces and swapchains,
+          readback, backend conformance, and GPU error handling.
+        area:api: >-
+          The interfaces callers program against and the map runtime behind
+          them: the `mln-rs` Rust API, `mln_c` C headers and FFI, runtime
+          sessions and frame pacing, gestures, plugins, resource loading, and
+          offline or cache storage.
+        area:tooling: >-
+          Building, checking, and shipping: CI workflows, test harnesses (render
+          tests, expression tests, C ABI tests, device hosts), benchmarks,
+          lints, mise/Nix/Bazel setup, packaging, releases, and documentation
+          when docs are the subject.
+    dependencies:
+      rules:
+        - if: { is: pr }
+          then: skip
+      labels:
+        dependencies: >-
+          A third-party dependency's version, addition, removal, or upstream
+          tracking is the subject.
 
 # `tools/ci/jobs.json` maps each unit to the CI jobs it runs. A unit's rule
 # applies it unconditionally when a changed file matches, using GitHub Actions
