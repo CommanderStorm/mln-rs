@@ -728,7 +728,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-ci-deps
+      - uses: $/.github/actions/setup-ci-deps
         with:
           lavapipe: "true"
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
