@@ -254,7 +254,19 @@ impl Device {
 
     /// A buffer of `gpu` of `usage` holding `data`.
     pub(crate) fn buffer(&mut self, gpu: &mut dyn Gpu, usage: BufferUsage, data: &[u8]) -> Result<Buffer, GpuError> {
-        let buffer = self.allocate(gpu, usage, data.len())?;
+        self.buffer_of_size(gpu, usage, data, data.len())
+    }
+
+    /// A buffer of `gpu` of `usage` and `size` bytes, at least `data`'s,
+    /// holding `data` at its start.
+    fn buffer_of_size(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        usage: BufferUsage,
+        data: &[u8],
+        size: usize,
+    ) -> Result<Buffer, GpuError> {
+        let buffer = self.allocate(gpu, usage, size)?;
         write_bytes(gpu, &buffer, data)?;
         buffer::count_write(&mut self.stats, usage, data.len(), false);
         Ok(buffer)
@@ -299,7 +311,8 @@ impl Device {
 
     /// Writes `data` to the uniform or, with `storage`, storage buffer in
     /// `slot`, first making one if the slot has none or `data` doesn't fit
-    /// in it. Returns whether it made one in place of one the slot had,
+    /// in it: a storage buffer that replaces a smaller one at least doubles
+    /// its size. Returns whether it made one in place of one the slot had,
     /// whose bindings its owner then drops.
     pub(crate) fn write_uniforms(
         &mut self,
@@ -316,7 +329,11 @@ impl Device {
             return false;
         }
         let replaced = slot.is_some();
-        *slot = match self.buffer(gpu, usage, data) {
+        let size = match slot.as_ref() {
+            Some(old) if storage && old.usage() == usage => data.len().max(2 * old.size()),
+            _ => data.len(),
+        };
+        *slot = match self.buffer_of_size(gpu, usage, data, size) {
             Ok(buffer) => Some(buffer),
             Err(error) => {
                 self.fail(format!("Making a buffer failed: {error}"));

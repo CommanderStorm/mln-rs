@@ -119,3 +119,18 @@ fn store_entries_last_as_long_as_their_handles() {
         assert!(!context.has_vertices(key));
     });
 }
+
+// A storage buffer outgrown one block at a time doubles each time it is
+// replaced, so 64 blocks replace it 6 times, not 63.
+#[test]
+fn an_outgrown_storage_buffer_at_least_doubles() {
+    with_context(|gpu, context| {
+        let block = 64;
+        let mut slot = None;
+        let replaced = (1..=64)
+            .filter(|&blocks| context.device().write_uniforms(gpu, &mut slot, &vec![0; blocks * block], true))
+            .count();
+        assert_eq!(replaced, 6);
+        assert_eq!(slot.as_ref().map(super::super::buffer::Buffer::size), Some(64 * block));
+    });
+}
