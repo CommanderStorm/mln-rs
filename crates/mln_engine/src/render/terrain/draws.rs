@@ -162,7 +162,6 @@ impl TerrainDraws {
                 zero_to_one_clip_z(&mut projection.main_matrix);
                 zero_to_one_clip_z(&mut projection.fallback_matrix);
             }
-            let drawable = TerrainDrawableUBO { dem_coords };
             let projection = projection.ubo();
             let latrange = lat_range(&tile.id.to_unwrapped(), view.world());
             // The ground's depth is the surface's without the skirts, which
@@ -180,6 +179,7 @@ impl TerrainDraws {
                 // and no draw, but the first stack's draw writes the depth
                 // the stacks above test, so it draws transparent there. The
                 // surface depth's draws draw so everywhere.
+                let mut drape_coords = [1.0, 0.0, 0.0, 0.0];
                 let draw = if matches!(set, Set::Ground) {
                     let Some(mesh) = ground_mesh.map(|index| &meshes[index]) else {
                         continue;
@@ -188,15 +188,17 @@ impl TerrainDraws {
                     entry.value.get_or_insert_with(mesh)
                 } else {
                     let drape = match set {
-                        Set::Stack(stack) => {
-                            drapes.texture(stack, &tile.id).or_else(|| (stack == 0).then(|| dems.flat()))
-                        }
-                        Set::Depth | Set::Ground => Some(dems.flat()),
+                        Set::Stack(stack) => drapes
+                            .texture(stack, &tile.id)
+                            .or_else(|| (stack == 0).then(|| (dems.flat(), [1.0, 0.0, 0.0, 0.0]))),
+                        Set::Depth | Set::Ground => Some((dems.flat(), [1.0, 0.0, 0.0, 0.0])),
                     };
-                    let Some(drape) = drape.cloned() else {
+                    let Some((drape, coords)) = drape else {
                         *entry.value = None;
                         continue;
                     };
+                    let drape = drape.clone();
+                    drape_coords = coords;
                     let mesh = &meshes[surface_mesh];
                     let mesh = || mesh_objects(context, &shader, ColorMode::alpha_blended(), mesh, cull_face_mode);
                     let draw = entry.value.get_or_insert_with(mesh);
@@ -208,6 +210,7 @@ impl TerrainDraws {
                 if let Some(objects) = context.mesh_mut(draw) {
                     objects.set_texture(GROUND_DEM_SLOT, Some(dem_texture));
                 }
+                let drawable = TerrainDrawableUBO { dem_coords, drape_coords };
                 // Nearest the center first: one draw of each tile.
                 let frame_draw = Draw {
                     order: index as i64,

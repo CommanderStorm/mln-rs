@@ -1364,7 +1364,12 @@ impl RenderOrchestrator {
                 }
             }
             let allow_defer = update_parameters.mode == MapMode::Continuous && !update_parameters.still_image_request;
-            drapes.choose(paint_parameters, update_parameters.style.global_state(), allow_defer);
+            drapes.choose(
+                paint_parameters,
+                update_parameters.style.global_state(),
+                update_parameters.time_point,
+                allow_defer,
+            );
             for stack in 0..self.stacks.len() {
                 for index in self.stacks.layers(stack) {
                     let layer_source = layer_source(

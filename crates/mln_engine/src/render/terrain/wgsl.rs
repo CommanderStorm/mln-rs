@@ -245,11 +245,13 @@ pub(crate) const TERRAIN: WgslSource = WgslSource {
         r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
-    // Where in the drape, its north-west corner at 0 and its rows from the
-    // north, as they are drawn.
+    // Where in the drape texture, its north-west corner at 0 and its rows from
+    // the north, as they are drawn.
     @location(0) drape_pos: vec2<f32>,
     // How far along the view, in pixels: the clip w.
     @location(1) view_depth: f32,
+    // North-to-south position within the tile itself (0..1), for latitude.
+    @location(2) tile_y: f32,
 };
 
 @vertex
@@ -259,10 +261,12 @@ fn main(in: VertexInput) -> VertexOutput {
     let pos = vec2<f32>(in.pos.xy);
     let skirt = f32(in.pos.z);
     let height = surface_height(pos, drawable.dem_coords, terrain);
+    let tile_pos = clamp(pos / 8192.0, vec2<f32>(0.0), vec2<f32>(1.0));
     var out: VertexOutput;
     out.position = projectTileFor3D(pos, height - skirt * terrain.skirt_length, projection);
-    out.drape_pos = clamp(pos / 8192.0, vec2<f32>(0.0), vec2<f32>(1.0));
+    out.drape_pos = tile_pos * drawable.drape_coords.x + drawable.drape_coords.yz;
     out.view_depth = out.position.w;
+    out.tile_y = tile_pos.y;
     return out;
 }
 ",
@@ -273,6 +277,7 @@ fn main(in: VertexInput) -> VertexOutput {
 struct FragmentInput {
     @location(0) drape_pos: vec2<f32>,
     @location(1) view_depth: f32,
+    @location(2) tile_y: f32,
 };
 
 @fragment
@@ -284,7 +289,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     }
     // The tile's latitudes run from its north edge, where the drape's rows
     // start.
-    let latitude = mix(light.latrange.x, light.latrange.y, in.drape_pos.y);
+    let latitude = mix(light.latrange.x, light.latrange.y, in.tile_y);
     let deriv = ((color.rg / color.a) * 8.0 - vec2<f32>(4.0, 4.0)) / cos(radians(latitude));
     return fogged(hillshade_color(deriv, light) * color.a, in.view_depth, terrain);
 }

@@ -314,6 +314,8 @@ struct FragmentStage {
     float2 drape_pos;
     // How far along the view, in pixels: the clip w.
     float view_depth;
+    // North-to-south position within the tile itself (0..1), for latitude.
+    float tile_y;
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -323,10 +325,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float skirt = float(vertx.pos.z);
     const float height = surface_height(pos, drawable.dem_coords, ground_dem, terrain);
     const float4 position = projectTileFor3D(pos, height - skirt * terrain.skirt_length, projection);
+    const float2 tile_pos = clamp(pos / 8192.0, float2(0.0), float2(1.0));
     return {
         .position = position,
-        .drape_pos = clamp(pos / 8192.0, float2(0.0), float2(1.0)),
+        .drape_pos = tile_pos * drawable.drape_coords.x + drawable.drape_coords.yz,
         .view_depth = position.w,
+        .tile_y = tile_pos.y,
     };
 }
 
@@ -338,7 +342,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     }
     // The tile's latitudes run from its north edge, where the drape's rows
     // start.
-    const float latitude = mix(light.latrange.x, light.latrange.y, in.drape_pos.y);
+    const float latitude = mix(light.latrange.x, light.latrange.y, in.tile_y);
     const float2 deriv = ((color.rg / color.a) * 8.0 - 4.0) / cos(radians(latitude));
     const float4 shaded = float4(hillshade_color(deriv, light, props)) * color.a;
     return half4(fogged(shaded, in.view_depth, terrain));

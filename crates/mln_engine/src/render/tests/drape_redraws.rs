@@ -205,9 +205,9 @@ impl DrapedMap {
     }
 
     /// Draws a frame, and returns whether everything it shows had loaded,
-    /// whether it requested another repaint, and the tiles and stacks of the
-    /// drapes it drew.
-    fn frame_status(&mut self) -> (bool, bool, BTreeSet<(OverscaledTileID, usize)>) {
+    /// whether it requested an immediate repaint, any scheduled repaint time,
+    /// and the tiles and stacks of the drapes it drew.
+    fn frame_info(&mut self) -> (bool, bool, Option<Instant>, BTreeSet<(OverscaledTileID, usize)>) {
         let file_source: Arc<dyn FileSource> = Arc::<Tiles>::clone(&self.tiles);
         let parameters = UpdateParameters {
             file_source: Some(file_source),
@@ -220,12 +220,14 @@ impl DrapedMap {
         };
         let mut full = false;
         let mut repaint = false;
+        let mut repaint_at = None;
         for event in self.renderer.frame(&Arc::new(parameters)) {
             match event {
-                RendererEvent::RenderFrameFinished { mode, needs_repaint, error, .. } => {
+                RendererEvent::RenderFrameFinished { mode, needs_repaint, repaint_at: at, error, .. } => {
                     assert!(error.is_none(), "the frame failed: {error:?}");
                     full = mode == RenderMode::Full;
                     repaint = needs_repaint;
+                    repaint_at = at;
                 }
                 RendererEvent::TerrainElevation(elevation) => self.elevation = elevation,
                 RendererEvent::TileAction { op, id, source_id } => self.work.record(op, (source_id, id)),
@@ -235,7 +237,15 @@ impl DrapedMap {
         let renderer = &mut self.renderer.renderer;
         let drawn = renderer.terrain().drapes().drawn();
         assert_eq!(drawn.len(), renderer.rendering_stats().terrain.drapes_drawn);
-        (full, repaint, drawn.into_iter().collect())
+        (full, repaint, repaint_at, drawn.into_iter().collect())
+    }
+
+    /// Draws a frame, and returns whether everything it shows had loaded,
+    /// whether it requested another repaint, and the tiles and stacks of the
+    /// drapes it drew.
+    fn frame_status(&mut self) -> (bool, bool, BTreeSet<(OverscaledTileID, usize)>) {
+        let (full, repaint, _, drawn) = self.frame_info();
+        (full, repaint, drawn)
     }
 
     /// Draws a frame, and returns whether everything it shows had loaded and
@@ -668,21 +678,33 @@ fn continuous_zoom_defers_drape_redraws_until_step_or_settle() {
         assert!(repaint, "repaint requested while deferred at zoom {zoom}");
     }
 
-    // Crossing the 0.5 zoom step redraws at the new zoom.
+    // Crossing the 0.5 zoom step staggers redraws at 2 drapes/frame (nearest first).
     map.transform.jump_to(&CameraOptions { zoom: Some(2.60), ..Default::default() });
-    let (_, repaint, drawn) = map.frame_status();
-    assert_eq!(drapes, drawn, "redraws once zoom drifts >= 0.5");
+    let (_, repaint, first_batch) = map.frame_status();
+    assert_eq!(2, first_batch.len(), "staggered to 2 drapes on step frame: {first_batch:?}");
+    assert!(repaint, "immediate repaint requested for remaining 2 drapes");
+
+    // Next frame at zoom 2.60 drains the remaining 2 drapes.
+    let (_, repaint, second_batch) = map.frame_status();
+    assert_eq!(2, second_batch.len());
+    assert_eq!(drapes, &first_batch | &second_batch, "all 4 drapes updated across 2 frames");
     assert!(!repaint);
 
-    // Another small consecutive zoom step defers, then refines when zoom settles.
+    // Consecutive zoom steps defer, then refine progressively (2/frame) when zoom settles.
+    map.transform.jump_to(&CameraOptions { zoom: Some(2.65), ..Default::default() });
+    assert_eq!(drapes, map.frame_status().2, "first jump after rest redraws immediately");
     map.transform.jump_to(&CameraOptions { zoom: Some(2.70), ..Default::default() });
     let (_, repaint, drawn) = map.frame_status();
     assert!(drawn.is_empty());
     assert!(repaint);
 
-    // Zoom stops changing: follow-up frame refines to exact zoom 2.70.
-    let (_, repaint, drawn) = map.frame_status();
-    assert_eq!(drapes, drawn, "refines once zoom stops changing");
+    // Zoom stops changing: follow-up frames refine 2 drapes/frame to exact zoom 2.70.
+    let (_, repaint, r1) = map.frame_status();
+    assert_eq!(2, r1.len(), "first refine batch draws 2 drapes");
+    assert!(repaint);
+    let (_, repaint, r2) = map.frame_status();
+    assert_eq!(2, r2.len(), "second refine batch draws remaining 2 drapes");
+    assert_eq!(drapes, &r1 | &r2);
     assert!(!repaint);
     let (_, repaint, drawn) = map.frame_status();
     assert!(drawn.is_empty());
@@ -717,14 +739,17 @@ fn continuous_zoom_defers_drape_redraws_until_step_or_settle() {
     assert!(!repaint);
     map.still_image_request = false;
 
-    // A held gesture whose zoom stops changing refines instead of looping.
+    // A held gesture whose zoom stops changing refines (2/frame) instead of looping.
     map.transform.jump_to(&CameraOptions { zoom: Some(2.45), ..Default::default() });
     let (_, repaint, drawn) = map.frame_status();
     assert!(drawn.is_empty());
     assert!(repaint);
 
-    let (_, repaint, drawn) = map.frame_status();
-    assert_eq!(drapes, drawn, "held gesture refines once zoom pauses");
+    let (_, repaint, g1) = map.frame_status();
+    assert_eq!(2, g1.len());
+    assert!(repaint);
+    let (_, repaint, g2) = map.frame_status();
+    assert_eq!(drapes, &g1 | &g2, "held gesture refines once zoom pauses");
     assert!(!repaint);
 }
 
@@ -802,10 +827,136 @@ fn a_finishing_paint_transition_redraws_even_while_zooming() {
     assert_eq!(drapes, drawn, "transition completion frame redraws even while zooming");
     assert!(!repaint);
 
-    // Once the completed frame is drawn, subsequent zoom frames defer again.
-    map.time_point = Some(start + Duration::from_millis(150));
+    // Once the completed frame is drawn, subsequent zoom frames defer again
+    // and schedule a settle repaint via `repaint_at`.
+    let deferred_at = start + Duration::from_millis(150);
+    map.time_point = Some(deferred_at);
     map.transform.jump_to(&CameraOptions { zoom: Some(2.15), ..Default::default() });
-    let (_, repaint, drawn) = map.frame_status();
+    let (_, repaint, repaint_at, drawn) = map.frame_info();
     assert!(drawn.is_empty(), "post-transition zoom frame defers");
+    assert!(!repaint, "zoom-only deferral waits for settle timer rather than immediate repaint");
+    assert_eq!(repaint_at, Some(deferred_at + Duration::from_millis(100)));
+}
+
+/// With a frame clock, zoom-only deferral schedules a settle repaint via
+/// `repaint_at` so brief gaps between camera updates do not flush deferred
+/// drapes mid-motion, while ending motion or reaching the settle deadline
+/// refines drapes progressively (2/frame) and goes idle.
+#[test]
+fn zoom_deferral_debounces_settle_with_repaint_at() {
+    let (mut map, drapes) = settled(Tiles::default());
+    let start = crate::tests::start_time();
+    map.time_point = Some(start);
+    map.frame();
+
+    // Zoom moves while camera_moving: defers and schedules settle at +100ms.
+    map.camera_moving = true;
+    map.time_point = Some(start + Duration::from_millis(16));
+    map.transform.jump_to(&CameraOptions { zoom: Some(2.05), ..Default::default() });
+    let (_, repaint, repaint_at, drawn) = map.frame_info();
+    assert!(drawn.is_empty());
+    assert!(!repaint);
+    assert_eq!(repaint_at, Some(start + Duration::from_millis(116)));
+
+    // An inter-event frame 16ms later with unchanged zoom stays deferred.
+    map.time_point = Some(start + Duration::from_millis(32));
+    let (_, repaint, repaint_at, drawn) = map.frame_info();
+    assert!(drawn.is_empty(), "inter-event frame must not prematurely flush deferred drapes");
+    assert!(!repaint);
+    assert_eq!(repaint_at, Some(start + Duration::from_millis(116)));
+
+    // Once the 100ms settle deadline passes (even with camera_moving still true),
+    // drapes refine progressively (2/frame) with immediate repaint until exact.
+    map.time_point = Some(start + Duration::from_millis(116));
+    let (_, repaint, repaint_at, r1) = map.frame_info();
+    assert_eq!(2, r1.len());
     assert!(repaint);
+    assert!(repaint_at.is_none());
+
+    map.time_point = Some(start + Duration::from_millis(132));
+    let (_, repaint, repaint_at, r2) = map.frame_info();
+    assert_eq!(drapes, &r1 | &r2);
+    assert!(!repaint);
+    assert!(repaint_at.is_none());
+
+    // Ending camera_moving on the same frame that zoom reaches its final value
+    // starts refining immediately without waiting for the 100ms settle timer.
+    map.camera_moving = true;
+    map.time_point = Some(start + Duration::from_millis(200));
+    map.transform.jump_to(&CameraOptions { zoom: Some(2.10), ..Default::default() });
+    assert!(map.frame_info().3.is_empty());
+
+    map.camera_moving = false;
+    map.time_point = Some(start + Duration::from_millis(216));
+    map.transform.jump_to(&CameraOptions { zoom: Some(2.12), ..Default::default() });
+    let (_, repaint, repaint_at, e1) = map.frame_info();
+    assert_eq!(2, e1.len(), "ending camera motion on final zoom frame begins refine immediately");
+    assert!(repaint);
+    assert!(repaint_at.is_none());
+    map.time_point = Some(start + Duration::from_millis(232));
+    let (_, repaint, repaint_at, e2) = map.frame_info();
+    assert_eq!(drapes, &e1 | &e2);
+    assert!(!repaint);
+    assert!(repaint_at.is_none());
+}
+
+/// When zooming across a terrain tile boundary, brand-new child tiles render
+/// progressively (2/frame) while the remaining children sample their retired
+/// parent's drape texture at the child's UV sub-rect; once all children finish
+/// rendering, the retired parent is dropped.
+#[test]
+fn new_child_drapes_sample_retired_ancestor_while_rendering_progressively() {
+    let mut map = DrapedMap::new(Tiles::default());
+    // Center on (0, 0), the seam of 4 tiles at every zoom level z >= 1.
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 0.0).unwrap()),
+        zoom: Some(2.0),
+        ..Default::default()
+    });
+    map.settle();
+    assert_eq!(4, map.textured().len());
+
+    // Zoom into z=3.5 so 4 brand-new z=3 child tiles replace the 4 settled z=2 tiles.
+    map.transform.jump_to(&CameraOptions { zoom: Some(3.5), ..Default::default() });
+    let (_, repaint, drawn1) = map.frame_status();
+    let drapes = map.renderer.renderer.terrain().drapes();
+    let stand_ins = drapes.stand_ins();
+    assert_eq!(2, drawn1.len(), "caps brand-new child drapes to 2 on the split frame: {drawn1:?}");
+    assert_eq!(2, stand_ins.len(), "remaining 2 child drapes sample their retired z=2 parents: {stand_ins:?}");
+    assert_eq!(2, drapes.retired_count(), "only the 2 referenced retired parents are held");
+    assert!(repaint, "immediate repaint requested to finish remaining child drapes");
+    for (tile, _, coords) in &stand_ins {
+        assert_eq!(tile.canonical.z, 3);
+        assert_eq!(coords[0], 0.5, "z=3 child samples a 0.5x0.5 sub-rect of its z=2 parent");
+        assert!(coords[1] == 0.0 || coords[1] == 0.5, "offset_x={}", coords[1]);
+        assert!(coords[2] == 0.0 || coords[2] == 0.5, "offset_y={}", coords[2]);
+    }
+
+    // Next frame renders the remaining 2 child drapes and drops all retired parents.
+    let (_, repaint, drawn2) = map.frame_status();
+    assert_eq!(2, drawn2.len());
+    assert!(!repaint);
+    let drapes = map.renderer.renderer.terrain().drapes();
+    assert!(drapes.stand_ins().is_empty(), "no stand-ins remain after draining");
+    assert_eq!(0, drapes.retired_count(), "retired parents are dropped once all children render");
+
+    // Under a memory cap sized for 4 drapes, 2 new children + 2 retired parents
+    // coexist within the cap on frame 1 (keeping the 2-drape budget), and frame 2
+    // finishes the remaining 2 children without exceeding the cap.
+    let limit = 4 * DRAPE_BYTES + DEPTH_STENCIL_BYTES;
+    map.terrain.drape_memory_limit = Some(limit);
+    map.transform.jump_to(&CameraOptions { zoom: Some(4.5), ..Default::default() });
+    let (_, repaint, capped1) = map.frame_status();
+    let terrain1 = map.renderer.renderer.rendering_stats().terrain;
+    assert_eq!(2, capped1.len(), "keeps 2-drape budget when coexisting children + parents fit cap");
+    assert!(repaint);
+    assert!((terrain1.mem_drapes as u64) <= limit, "frame 1 within cap: {terrain1:?}");
+    assert_eq!(2, map.renderer.renderer.terrain().drapes().retired_count());
+
+    let (_, repaint, capped2) = map.frame_status();
+    let terrain2 = map.renderer.renderer.rendering_stats().terrain;
+    assert_eq!(2, capped2.len(), "finishes remaining 2 children on frame 2");
+    assert!(!repaint);
+    assert!((terrain2.mem_drapes as u64) <= limit, "frame 2 within cap: {terrain2:?}");
+    assert_eq!(0, map.renderer.renderer.terrain().drapes().retired_count());
 }

@@ -14,6 +14,11 @@ uniform_block! {
         /// tile's uv to the DEM's (`uv * scale + offset`), then the DEM's width
         /// in pixels. A width of 0 is flat ground.
         pub dem_coords: [f32; 4],
+        /// Where the tile reads its drape: the scale and offset that map the
+        /// tile's uv to the drape texture's (`uv * scale + offset`), for
+        /// sampling an ancestor's stand-in drape while the tile's own drape
+        /// renders. Identity is `[1.0, 0.0, 0.0, 0.0]`.
+        pub drape_coords: [f32; 4],
     }
 }
 

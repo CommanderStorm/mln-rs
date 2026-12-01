@@ -317,13 +317,17 @@ pub(crate) const TERRAIN: GlslEsSource = GlslEsSource {
         r"out vec2 v_drape_pos;
 // How far along the view, in pixels: the clip w.
 out highp float v_view_depth;
+// North-to-south position within the tile itself (0..1), for latitude.
+out float v_tile_y;
 
 void main() {
     float height = surface_height(a_pos.xy, u_dem_coords);
     gl_Position = projectTileFor3D(a_pos.xy, height - a_pos.z * u_skirt_length);
-    vec2 drape_pos = clamp(a_pos.xy / 8192.0, 0.0, 1.0);
+    vec2 tile_pos = clamp(a_pos.xy / 8192.0, 0.0, 1.0);
+    vec2 drape_pos = tile_pos * u_drape_coords.x + u_drape_coords.yz;
     v_drape_pos = vec2(drape_pos.x, 1.0 - drape_pos.y);
     v_view_depth = gl_Position.w;
+    v_tile_y = tile_pos.y;
 }
 "
     ),
@@ -331,6 +335,7 @@ void main() {
         hillshade_shading!(),
         r"in vec2 v_drape_pos;
 in highp float v_view_depth;
+in float v_tile_y;
 
 // `color`, premultiplied, of the surface `view_depth` pixels along the view,
 // covered by the fog: mixed in linear components toward the fog's color by the
@@ -358,8 +363,8 @@ void main() {
         fragColor = fogged(color, v_view_depth);
     } else {
         // The tile's latitudes run from its north edge, where the drape's
-        // rows start, at a `v` of 1.
-        float latitude = mix(u_latrange[0], u_latrange[1], 1.0 - v_drape_pos.y);
+        // rows start.
+        float latitude = mix(u_latrange[0], u_latrange[1], v_tile_y);
         vec2 deriv = ((color.rg / color.a) * 8.0 - 4.0) / cos(radians(latitude));
         hillshade(deriv);
         fragColor = fogged(fragColor * color.a, v_view_depth);

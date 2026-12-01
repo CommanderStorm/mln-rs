@@ -332,6 +332,8 @@ pub(crate) const TERRAIN: GlslSource = GlslSource {
 layout(location = 0) out vec2 frag_drape_pos;
 // How far along the view, in pixels: the clip w.
 layout(location = 1) out float frag_view_depth;
+// North-to-south position within the tile itself (0..1), for latitude.
+layout(location = 2) out float frag_tile_y;
 
 void main() {
     const TerrainDrawableUBO drawable = drawableVector.elements[constant.ubo_index];
@@ -339,9 +341,11 @@ void main() {
     const vec2 pos = vec2(in_pos.xy);
     const float skirt = float(in_pos.z);
     const float height = surface_height(pos, drawable.dem_coords);
+    const vec2 tile_pos = clamp(pos / 8192.0, vec2(0.0), vec2(1.0));
     gl_Position = projectTileFor3D(pos, height - skirt * terrain.skirt_length, projection);
-    frag_drape_pos = clamp(pos / 8192.0, vec2(0.0), vec2(1.0));
+    frag_drape_pos = tile_pos * drawable.drape_coords.x + drawable.drape_coords.yz;
     frag_view_depth = gl_Position.w;
+    frag_tile_y = tile_pos.y;
 }
 "
     ),
@@ -351,6 +355,7 @@ void main() {
 
 layout(location = 0) in vec2 frag_drape_pos;
 layout(location = 1) in float frag_view_depth;
+layout(location = 2) in float frag_tile_y;
 
 layout(location = 0) out vec4 out_color;
 
@@ -366,7 +371,7 @@ void main() {
     }
     // The tile's latitudes run from its north edge, where the drape's rows
     // start.
-    const float latitude = mix(light.latrange.x, light.latrange.y, frag_drape_pos.y);
+    const float latitude = mix(light.latrange.x, light.latrange.y, frag_tile_y);
     const vec2 deriv = ((color.rg / color.a) * 8.0 - 4.0) / cos(radians(latitude));
     hillshade(deriv, light);
     out_color = fogged(out_color * color.a, frag_view_depth);

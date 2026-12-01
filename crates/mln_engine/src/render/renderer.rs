@@ -658,11 +658,20 @@ impl Encoder {
         self.timings.layers = layers_updated - uploaded;
         self.timings.upload = (uploaded - start) + (layers_uploaded - layers_updated);
         self.frame_projection = Some(frame_projection);
+        let (drape_repaint, drape_repaint_at) = match orchestrator.terrain().drape_repaint() {
+            crate::render::terrain::DrapeRepaint::None => (false, None),
+            crate::render::terrain::DrapeRepaint::Immediate => (true, None),
+            crate::render::terrain::DrapeRepaint::At(at) => (false, Some(at)),
+        };
+        let repaint_at = match (frame.repaint_at, drape_repaint_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         DrawnFrame {
             mode: if frame.loaded { RenderMode::Full } else { RenderMode::Partial },
             error,
-            needs_repaint: frame.needs_repaint || orchestrator.terrain().drapes_deferred(),
-            repaint_at: frame.repaint_at,
+            needs_repaint: frame.needs_repaint || drape_repaint,
+            repaint_at,
             placement_changed: frame.placement_changed,
             still_image_request_id: if update_parameters.still_image_request {
                 update_parameters.still_image_request_id
