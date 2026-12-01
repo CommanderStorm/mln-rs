@@ -35,8 +35,8 @@ jobs:
       actions: read # download report artifacts from the completed ci run
       pull-requests: write # create or update the PR summary comment
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion != 'cancelled'
+      ${{ github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' }}
     steps:
       # workflow_run gets a write token. Its checkout must stay on the trusted
       # default-branch commit, never the pull request that triggered the run.

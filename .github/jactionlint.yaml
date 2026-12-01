@@ -7,8 +7,6 @@ rules:
     allow: [CODECOV_TOKEN]
   # Blacksmith's runners are ephemeral virtual machines, one per job.
   self-hosted-runner: off
-  # The workflows write if: conditions without ${{ }}, which GitHub accepts.
-  require-expression-wrapping: off
 # Blacksmith runner labels are not in the GitHub-hosted catalog.
 self-hosted-runner:
   labels:

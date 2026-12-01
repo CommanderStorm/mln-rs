@@ -66,14 +66,14 @@ runs:
   using: composite
   steps:
     - name: Enable Git long paths
-      if: runner.os == 'Windows'
+      if: ${{ runner.os == 'Windows' }}
       shell: pwsh
       run: git config --global core.longpaths true
 
     # Git Bash maps /tmp to the checkout drive; ensure it exists before mise
     # tasks run.
     - name: Create Windows Git Bash temp directory
-      if: runner.os == 'Windows'
+      if: ${{ runner.os == 'Windows' }}
       shell: pwsh
       run: |
         $workspaceDrive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
@@ -82,7 +82,7 @@ runs:
     # A hard error, such as a DLL the loader cannot resolve, raises a modal
     # dialog that stalls headless runners until timeout.
     - name: Fail Windows hard errors instead of waiting on a dialog
-      if: runner.os == 'Windows'
+      if: ${{ runner.os == 'Windows' }}
       shell: pwsh
       run: |
         Set-ItemProperty `
@@ -93,19 +93,20 @@ runs:
         Set-ItemProperty -Path $reporting -Name DontShowUI -Value 1 -Type DWord
 
     - name: Install Windows DXC
-      if: runner.os == 'Windows'
+      if: ${{ runner.os == 'Windows' }}
       uses: $/.github/actions/setup-windows-dxc
 
     - name: Use Windows Vulkan software driver
-      if: runner.os == 'Windows' && contains(inputs.software-gpu, 'vulkan')
+      if:
+        ${{ runner.os == 'Windows' && contains(inputs.software-gpu, 'vulkan') }}
       uses: $/.github/actions/setup-windows-vulkan-software
 
     - name: Use Windows OpenGL software driver
-      if: runner.os == 'Windows' && contains(inputs.software-gpu, 'wgl')
+      if: ${{ runner.os == 'Windows' && contains(inputs.software-gpu, 'wgl') }}
       uses: $/.github/actions/setup-windows-opengl-software
 
     - name: Bound apt downloads on Linux
-      if: runner.os == 'Linux'
+      if: ${{ runner.os == 'Linux' }}
       shell: bash
       run: bash "${GITHUB_ACTION_PATH}/bound-apt.sh"
 
@@ -113,12 +114,12 @@ runs:
     # MISE_LOCKED=1 rejects it on ARM64 Linux; only the Linux x64 web job runs
     # wasm-opt.
     - name: Skip binaryen on Linux ARM64
-      if: runner.os == 'Linux' && runner.arch == 'ARM64'
+      if: ${{ runner.os == 'Linux' && runner.arch == 'ARM64' }}
       shell: bash
       run: echo "MISE_DISABLE_TOOLS=aqua:WebAssembly/binaryen" >> "$GITHUB_ENV"
 
     - name: Select mise environment
-      if: inputs.mise-env != ''
+      if: ${{ inputs.mise-env != '' }}
       shell: bash
       env:
         TARGET_MISE_ENV: ${{ inputs.mise-env }}
@@ -136,7 +137,7 @@ runs:
         esac
 
     - name: Install lavapipe
-      if: runner.os == 'Linux' && inputs.lavapipe == 'true'
+      if: ${{ runner.os == 'Linux' && inputs.lavapipe == 'true' }}
       uses: $/.github/actions/lavapipe
       with:
         validation-layer: ${{ inputs.lavapipe-validation-layer }}
@@ -145,14 +146,14 @@ runs:
     # devices-cli runs one emulator per 8 GiB of RAM by default; allow two on
     # 16 GiB Linux runners when needed.
     - name: Configure devices-cli for Android emulators
-      if: runner.os == 'Linux' && inputs.device == 'Android emulator'
+      if: ${{ runner.os == 'Linux' && inputs.device == 'Android emulator' }}
       shell: bash
       run: |
         mkdir -p ~/.config/devices-cli
         echo 'max_instances = 2' > ~/.config/devices-cli/config.toml
 
     - name: Install the OpenHarmony emulator host
-      if: runner.os == 'Linux' && inputs.device == 'OpenHarmony emulator'
+      if: ${{ runner.os == 'Linux' && inputs.device == 'OpenHarmony emulator' }}
       shell: bash
       run: |
         sudo apt-get update
@@ -161,7 +162,9 @@ runs:
           qemu-utils
 
     - name: Install the FreeBSD virtual machine host
-      if: runner.os == 'Linux' && inputs.device == 'FreeBSD virtual machine'
+      if:
+        ${{ runner.os == 'Linux' && inputs.device == 'FreeBSD virtual machine'
+        }}
       shell: bash
       run: |
         sudo apt-get update
@@ -173,7 +176,7 @@ runs:
     # Grant the runner process access to /dev/kvm so emulators and VMs use
     # hardware acceleration instead of falling back to software emulation.
     - name: Enable KVM for the device
-      if: runner.os == 'Linux' && inputs.device != ''
+      if: ${{ runner.os == 'Linux' && inputs.device != '' }}
       shell: bash
       run: |
         echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -229,8 +232,8 @@ runs:
 
     - name: Save toolchains
       if:
-        inputs.save-toolchains == 'true' && steps.toolchains.outputs.cache-hit
-        != 'true'
+        ${{ inputs.save-toolchains == 'true' &&
+        steps.toolchains.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -245,14 +248,14 @@ runs:
 
     # For cargo-llvm-cov.
     - name: Install llvm-tools
-      if: inputs.llvm-tools == 'true'
+      if: ${{ inputs.llvm-tools == 'true' }}
       shell: bash
       run: rustup component add llvm-tools-preview
 
     # Saves from main only in CI, so pull requests restore main's dependencies
     # rather than each filling the cache with its own.
     - name: Cache Rust artifacts
-      if: inputs.rust-cache == 'true'
+      if: ${{ inputs.rust-cache == 'true' }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         key: ${{ inputs.rust-cache-key || inputs.mise-env }}
