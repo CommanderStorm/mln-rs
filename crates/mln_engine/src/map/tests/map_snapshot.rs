@@ -411,12 +411,12 @@ fn projection_from_a_globe_view_matches_the_map() {
     }
 
     // A view can name `globe`, which draws as the map would at its zoom.
-    let named = MapView { projection: ProjectionDefinition::new(ProjectionType::Globe).into(), ..view.clone() };
+    let named = MapView { projection: ProjectionDefinition::new(ProjectionType::Globe).into(), ..view };
     assert_eq!(
         MapProjection::from_view(&named).unwrap().pixel_for_lat_lng(&far_side),
         projection.pixel_for_lat_lng(&far_side)
     );
-    let flat = MapView { projection: ProjectionDefinition::default().into(), ..view.clone() };
+    let flat = MapView { projection: ProjectionDefinition::default().into(), ..view };
     assert!(MapProjection::from_view(&flat).is_err(), "Mercator has no zoom below 0");
     let transition = ProjectionDefinition { transition: f64::NAN, ..vertical_perspective };
     let nan = MapView { projection: transition.into(), ..view };

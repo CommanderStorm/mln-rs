@@ -594,6 +594,7 @@ mod vulkan {
         let timeline = host.timeline();
         let runtime = runtime();
         let map = map_of(&runtime, "#ff0000");
+        #[expect(clippy::redundant_clone, reason = "the device outlives the session")]
         let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&images), device: device.clone() };
         let session = attach(&map, target, SyncKinds::of(&[SyncKind::CpuComplete]));
         assert_eq!(FrameDisposition::Rendered, render(&session));
@@ -614,6 +615,7 @@ mod vulkan {
         let timeline = host.timeline();
         let runtime = runtime();
         let map = map_of(&runtime, "#ff0000");
+        #[expect(clippy::redundant_clone, reason = "the device outlives the session")]
         let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&images), device: device.clone() };
         let session = attach(&map, target, SyncKinds::of(&[SyncKind::VulkanTimelineSemaphore]));
 
@@ -684,6 +686,7 @@ mod vulkan {
         let images = [host.image()];
         let runtime = runtime();
         let map = map_of(&runtime, "#ff0000");
+        #[expect(clippy::redundant_clone, reason = "the device outlives the session")]
         let target = RenderTarget::Borrowed { size: SIZE, ring: Host::ring(&images), device: device.clone() };
         let session = attach(&map, target, SyncKinds::of(&[SyncKind::QueueOrder]));
         for _ in 0..3 {

@@ -45,7 +45,7 @@ fn a_source_takes_a_url_tiles_or_both() {
             r#"{"type": "vector", "tiles": ["tiles"], "tileSize": 256, "sparse": true}"#,
             TilesetSourceOptions {
                 url: None,
-                tileset: PartialTileset { tiles: tiles.clone(), sparse: Some(true), ..PartialTileset::default() },
+                tileset: PartialTileset { tiles, sparse: Some(true), ..PartialTileset::default() },
                 tile_size: 512,
                 promote_id: None,
             },

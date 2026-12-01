@@ -89,7 +89,7 @@ fn counts_the_clock_in_tests_and_port_traces_in_all_first_party_code() {
 }
 
 #[test]
-fn test_files_are_under_tests_or_in_cfg_test_modules() {
+fn files_are_under_tests_or_in_cfg_test_modules() {
     let modules = Source::new("crates/a/src/map.rs", "#[cfg(test)]\nmod tests;\n").test_modules();
     for (path, test) in [
         ("crates/a/tests/api.rs", true),

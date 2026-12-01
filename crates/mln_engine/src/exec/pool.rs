@@ -879,6 +879,7 @@ mod tests {
         });
         // From a library thread, as a runtime's: it doesn't wait for the
         // running task.
+        #[expect(clippy::redundant_clone, reason = "the test thread keeps the pool")]
         let shut = pool.clone();
         crate::exec::thread::spawn("shut down", move || shut.shut_down()).unwrap().join().unwrap();
         drop(release);
@@ -891,6 +892,7 @@ mod tests {
         let pool = Pool::new(1);
         let group = TaskGroup::new(&pool);
         let (result, outcome) = mpsc::channel();
+        #[expect(clippy::redundant_clone, reason = "the test thread keeps the group")]
         let inner = group.clone();
         pool.spawn(move || {
             let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.wait()));

@@ -201,7 +201,7 @@ fn border_strips_go_only_where_the_fill_ends_on_a_border_with_a_neighbor() {
         (CanonicalTileID::new(1, 0, 0), full.clone(), [false, true, true, true]),
         (CanonicalTileID::new(1, 1, 1), full.clone(), [true, false, true, true]),
         // The zoom 0 tile's sides are the poles and the antimeridian.
-        (CanonicalTileID::new(0, 0, 0), full.clone(), [false; 4]),
+        (CanonicalTileID::new(0, 0, 0), full, [false; 4]),
     ] {
         let mut result = subdivide(&polygon, tile, 4);
         add_tile_border_strips(&mut result, &tile, TILE_BORDER_STRIP_WIDTH);

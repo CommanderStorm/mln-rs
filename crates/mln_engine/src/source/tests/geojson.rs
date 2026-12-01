@@ -156,7 +156,7 @@ fn a_geojson_source_slices_inline_while_a_background_slice_runs() {
     // The queued slices run in the background while the source turns
     // synchronous and recreates its tiles, which slice the same index inline.
     let source = edited(&source, GeoJsonSourceType::set_synchronous("source", true));
-    let background_pool = pool.clone();
+    let background_pool = pool;
     let background = std::thread::spawn(move || background_pool.run_all());
     update(&mut render_source, &mut store, &source);
     background.join().unwrap();

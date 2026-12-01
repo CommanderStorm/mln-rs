@@ -483,6 +483,10 @@ unimplemented = "warn"
 # `Arc::clone(&x)` and `Rc::clone(&x)` for a new reference to the same value,
 # so that `x.clone()` is a copy of a value.
 clone_on_ref_ptr = "warn"
+iter_with_drain = "warn"
+redundant_clone = "warn"
+redundant_test_prefix = "warn"
+str_to_string = "warn"
 # `#[expect(lint, reason = "…")]` instead of `#[allow(lint)]`: the reason
 # says why the code needs it, and the attribute fails once the lint stops
 # firing.

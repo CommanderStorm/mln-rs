@@ -289,6 +289,7 @@ fn each_reader_wakes_until_it_drops() {
 
     drop(first);
     // A clone starts without a waker.
+    #[expect(clippy::redundant_clone, reason = "the clone is what the test checks")]
     let _clone = second.clone();
     map.set_tile_settings(&TileSettings { prefetch_zoom_delta: 2, ..map.snapshot().tile });
     assert_eq!(first_wakes.load(Ordering::SeqCst), 1);

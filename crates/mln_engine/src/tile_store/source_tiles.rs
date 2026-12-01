@@ -853,6 +853,7 @@ impl SourceTiles {
                 if pan_zoom < ideal_zoom {
                     // The prefetch's level of detail falls off from its own,
                     // coarser zoom.
+                    #[expect(clippy::redundant_clone, reason = "the ideal cover reads `tile_cover_parameters` below")]
                     let mut pan_parameters = tile_cover_parameters.clone();
                     pan_parameters.requested_zoom = None;
                     pan_parameters.round_zoom = false;

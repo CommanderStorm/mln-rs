@@ -307,7 +307,7 @@ fn mlt_polygons_fill_with_the_triangles_the_tile_carries() {
     let hole_b = ring(&[(30, 30), (30, 40), (40, 40), (40, 30)]);
     let small = ring(&[(150, 150), (190, 150), (190, 190)]);
     let geometries = [
-        Geometry::Polygon(Polygon::new(square.clone(), vec![hole_a.clone(), hole_b.clone()])),
+        Geometry::Polygon(Polygon::new(square.clone(), vec![hole_a.clone(), hole_b])),
         Geometry::MultiPolygon(MultiPolygon(vec![
             Polygon::new(square.clone(), vec![hole_a]),
             Polygon::new(small.clone(), vec![]),

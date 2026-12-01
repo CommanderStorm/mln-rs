@@ -181,7 +181,7 @@ impl TaggedString {
             return;
         };
         self.styled_text.text.push(next);
-        self.push_section(SectionOptions::image(image_id.to_string(), vertical_align));
+        self.push_section(SectionOptions::image(image_id.to_owned(), vertical_align));
     }
 
     /// Adds `options` as the section of the characters that have none yet.
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn font_stack_hash_tells_stacks_apart() {
-        let stack = |fonts: &[&str]| fonts.iter().map(|f| (*f).to_string()).collect::<FontStack>();
+        let stack = |fonts: &[&str]| fonts.iter().map(|&f| f.to_owned()).collect::<FontStack>();
         assert_eq!(font_stack_hash(&stack(&["Open Sans", "Arial"])), font_stack_hash(&stack(&["Open Sans", "Arial"])));
         assert_ne!(font_stack_hash(&stack(&["Open Sans", "Arial"])), font_stack_hash(&stack(&["Arial", "Open Sans"])));
         assert_ne!(font_stack_hash(&stack(&["a", "b"])), font_stack_hash(&stack(&["ab"])));

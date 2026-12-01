@@ -236,7 +236,7 @@ impl Fixture {
             }
         });
         let pool = TaskGroup::new(&Pool::new(4));
-        let glyphs = GlyphStore::new(local, glyph_cache, pool.clone(), engine, Arc::clone(&wake));
+        let glyphs = GlyphStore::new(local, glyph_cache, pool, engine, Arc::clone(&wake));
         let source: Arc<dyn FileSource> = Arc::<StubFileSource>::clone(&file_source);
         let store = Rc::new(Store {
             glyphs: RefCell::new(glyphs),

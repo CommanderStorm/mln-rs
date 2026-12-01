@@ -7,8 +7,8 @@ use std::io::Write;
 /// another zlib implementation at the same settings.
 pub fn compress(raw: &[u8]) -> Result<Vec<u8>, String> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
-    encoder.write_all(raw).map_err(|_| "failed to deflate".to_string())?;
-    encoder.finish().map_err(|_| "failed to deflate".to_string())
+    encoder.write_all(raw).map_err(|_| "failed to deflate".to_owned())?;
+    encoder.finish().map_err(|_| "failed to deflate".to_owned())
 }
 
 /// Whether `v` is longer than two bytes and starts with a gzip or zlib header
@@ -60,10 +60,10 @@ pub(crate) fn decompress(raw: &[u8]) -> Result<Vec<u8>, String> {
         match status {
             flate2::Status::StreamEnd => return Ok(result),
             // zlib's inflate returns Z_BUF_ERROR when no progress is possible.
-            flate2::Status::BufError => return Err("decompression error".to_string()),
+            flate2::Status::BufError => return Err("decompression error".to_owned()),
             flate2::Status::Ok => {
                 if produced == 0 && inflate.total_in() as usize == consumed {
-                    return Err("decompression error".to_string());
+                    return Err("decompression error".to_owned());
                 }
             }
         }

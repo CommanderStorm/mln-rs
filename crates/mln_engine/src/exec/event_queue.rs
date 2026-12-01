@@ -93,6 +93,7 @@ mod tests {
     fn takes_events_in_order() {
         let queue = EventQueue::new();
         queue.push(1);
+        #[expect(clippy::redundant_clone, reason = "a clone pushes to the same queue")]
         queue.clone().push(2);
         assert_eq!(queue.take(), vec![1, 2]);
         assert!(queue.is_empty());

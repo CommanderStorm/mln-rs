@@ -205,7 +205,7 @@ mod tests {
     fn indices(text: &str) -> Vec<usize> {
         let text = TaggedString::new(
             text.chars().collect(),
-            SectionOptions::new(1.0, vec!["font".to_string()], GlyphIDType::FontPBF, None),
+            SectionOptions::new(1.0, vec!["font".to_owned()], GlyphIDType::FontPBF, None),
         );
         opportunities(&text, &line_text(&text)).map(|opportunity| opportunity.index).collect()
     }

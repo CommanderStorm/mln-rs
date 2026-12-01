@@ -372,8 +372,8 @@ impl FontFace {
     pub fn new(name: &str, url: &str, ranges: Vec<FontFaceRange>) -> Self {
         FontFace {
             type_: GlyphIDType::FontPBF,
-            name: name.to_string(),
-            url: url.to_string(),
+            name: name.to_owned(),
+            url: url.to_owned(),
             ranges,
             data: None,
             weight: regular_weight(),

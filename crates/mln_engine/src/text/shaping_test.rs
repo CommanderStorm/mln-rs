@@ -22,7 +22,7 @@ fn u(s: &str) -> Vec<char> {
 }
 
 fn font_stack() -> FontStack {
-    vec!["font-stack".to_string()]
+    vec!["font-stack".to_owned()]
 }
 
 fn pbf_section(scale: f32) -> SectionOptions {

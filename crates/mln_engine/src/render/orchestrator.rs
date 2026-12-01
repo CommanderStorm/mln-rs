@@ -540,7 +540,7 @@ impl RenderOrchestrator {
         // A layer added this frame has shown nothing yet, so a global-state
         // change leaves it nothing to transition from.
         let added_layer_transition = TransitionParameters::new(update_parameters.time_point, transition_options);
-        let transition = TransitionParameters { global_state_change, ..added_layer_transition.clone() };
+        let transition = TransitionParameters { global_state_change, ..added_layer_transition };
 
         // Transitions the values that read a changed global-state key, where
         // nothing else changed.
@@ -1548,6 +1548,7 @@ impl RenderOrchestrator {
             for hit in &mut hits {
                 source.clone_into(&mut hit.source);
             }
+            #[expect(clippy::iter_with_drain, reason = "the next layer reuses `hits`")]
             results_by_layer.entry(id.clone()).or_default().extend(hits.drain(..).map(Found::from));
         }
     }

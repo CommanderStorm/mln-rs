@@ -424,7 +424,7 @@ impl Layer {
         };
         let line = |range: Range<usize>, close: bool| -> Result<GeometryCoordinates, TileError> {
             let mut coords = Vec::with_capacity(range.len() + usize::from(close));
-            for i in range.clone() {
+            for i in range {
                 coords.push(vertex(i)?);
             }
             if close && let Some(&first) = coords.first() {

@@ -329,7 +329,7 @@ fn a_stale_copy_that_must_revalidate_is_revalidated_with_the_server() {
     assert_eq!(None, res.error);
     assert!(!res.caching.is_usable(now()) && !res.not_modified);
     assert_eq!(b"Cached value", data(&res));
-    assert_eq!((cached.caching, cached.modified, cached.etag.clone()), (res.caching, res.modified, res.etag.clone()));
+    assert_eq!((cached.caching, cached.modified, cached.etag), (res.caching, res.modified, res.etag.clone()));
 
     resource.loading_method = LoadingMethod::NETWORK;
     resource.prior_etag = res.etag;

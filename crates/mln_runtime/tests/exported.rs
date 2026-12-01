@@ -481,6 +481,7 @@ mod linux {
             return;
         }
         let raw = library.raw();
+        #[expect(clippy::redundant_clone, reason = "the library outlives the session")]
         let session =
             attach(&map, ring(&[ExportKind::OpaqueFd]), Some(Device::Vulkan(library.clone())), SyncKinds::NONE)
                 .unwrap();
