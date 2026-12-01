@@ -439,6 +439,13 @@ static bool describe_surface(
       .logical_size = logical_size, .surface = info.vulkan_surface
     };
   } else
+#elif defined(MLN_FFI_TEST_OPENGL_EGL) && defined(__APPLE__)
+  if (info.opengl_surface != NULL) {
+    out->kind = MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE;
+    out->data.open_gl_surface = (mln_open_gl_surface_target){
+      .logical_size = logical_size, .surface = info.opengl_surface
+    };
+  } else
 #endif
   if (info.metal_layer != NULL) {
     out->kind = MLN_RENDER_TARGET_KIND_METAL_LAYER;
@@ -626,7 +633,8 @@ static bool attach_surface(
     return false;
   }
   *out_state = state;
-#if defined(MLN_FFI_TEST_BACKEND_VULKAN) && defined(__APPLE__)
+#if (defined(MLN_FFI_TEST_BACKEND_VULKAN) || defined(MLN_FFI_TEST_OPENGL_EGL)) && \
+  defined(__APPLE__)
   const mln_gpu_device device = host_device(&state->context, state);
   if (device == MLN_HANDLE_NULL) {
     mln_test_backend_destroy(state);

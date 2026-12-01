@@ -12,7 +12,7 @@
 # (VK_DRIVER_FILES), on Linux libwayland-server and libwayland-client, which
 # the Wayland cases load, and for opengl the EGL and OpenGL ES headers and
 # libraries. On macOS, `mise bootstrap packages apply` installs the Vulkan and
-# MoltenVK packages from Homebrew.
+# MoltenVK packages from Homebrew, and `mise deps install angle` installs ANGLE.
 set -euo pipefail
 source tools/dev-shell.sh
 eval "set -- ${usage_args:-}"
@@ -29,6 +29,13 @@ if [[ "$(uname -s)" == Darwin ]]; then
     ext=dylib
     if [[ -n "${VULKAN_SDK:-}" ]]; then
         cmake_args+=(-DCMAKE_PREFIX_PATH="$VULKAN_SDK")
+    fi
+    if [[ "$backend" == opengl && -n "${MLN_ANGLE_ROOT:-}" ]]; then
+        cmake_args+=(
+            -DCMAKE_INCLUDE_PATH="$MLN_ANGLE_ROOT/include"
+            -DCMAKE_LIBRARY_PATH="$MLN_ANGLE_ROOT"
+            -DCMAKE_BUILD_RPATH="$MLN_ANGLE_ROOT"
+        )
     fi
 fi
 dev_shell cmake -S tools/c-abi-test -B "$build" ${cmake_args[@]+"${cmake_args[@]}"} -DMLN_C_LIBRARY="$target/debug/libmaplibre_native_c.$ext" -DMLN_C_TEST_BACKEND="$backend"

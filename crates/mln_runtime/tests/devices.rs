@@ -1388,7 +1388,7 @@ fn a_released_ring_forgets_the_textures_that_the_host_gave_up() {
     wait(session.detach());
 }
 
-#[cfg(all(feature = "gl", target_os = "linux"))]
+#[cfg(all(feature = "gl", any(target_os = "linux", target_os = "macos")))]
 mod gl {
     use std::ptr::NonNull;
 
@@ -1396,7 +1396,7 @@ mod gl {
     use khronos_egl as egl;
 
     use super::*;
-    use crate::support::solid_style;
+    use crate::support::{load_egl, open_egl_display, solid_style};
 
     type Egl = egl::DynamicInstance<egl::EGL1_4>;
 
@@ -1415,20 +1415,8 @@ mod gl {
     impl Host {
         /// A context of `api`: `egl::OPENGL_ES_API` or `egl::OPENGL_API`.
         fn new(api: egl::Enum) -> Option<Host> {
-            const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31DD;
-            // SAFETY: loading the system's EGL.
-            let egl = unsafe { Egl::load_required() }.ok()?;
-            // Mesa's surfaceless platform where there is one, as the library's
-            // devices take.
-            // SAFETY: the default native display is valid on every platform.
-            let display = unsafe {
-                egl.upcast::<egl::EGL1_5>()
-                    .and_then(|egl| {
-                        egl.get_platform_display(PLATFORM_SURFACELESS_MESA, egl::DEFAULT_DISPLAY, &[egl::ATTRIB_NONE])
-                            .ok()
-                    })
-                    .or_else(|| egl.get_display(egl::DEFAULT_DISPLAY))
-            }?;
+            let egl = load_egl()?;
+            let display = open_egl_display(&egl)?;
             egl.initialize(display).ok()?;
             egl.bind_api(api).ok()?;
             let desktop = api == egl::OPENGL_API;
@@ -1601,9 +1589,8 @@ mod gl {
         a_ring_of_the_hosts_textures_hands_frames_back(egl::OPENGL_ES_API);
     }
 
-    // OpenHarmony's renderers take OpenGL ES contexts only, though its
-    // emulator's Mesa makes desktop ones.
-    #[cfg(not(target_env = "ohos"))]
+    // OpenHarmony's and macOS ANGLE's renderers take OpenGL ES contexts only.
+    #[cfg(not(any(target_env = "ohos", target_os = "macos")))]
     #[test]
     fn a_ring_of_a_desktop_hosts_textures_hands_frames_back_with_fences() {
         a_ring_of_the_hosts_textures_hands_frames_back(egl::OPENGL_API);

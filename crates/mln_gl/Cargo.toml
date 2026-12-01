@@ -41,8 +41,10 @@ libloading.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
-[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
+[target.'cfg(all(unix, not(all(target_vendor = "apple", not(target_os = "macos")))))'.dependencies]
 libc.workspace = true
+
+[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
 raw-window-handle.workspace = true
 
 # The canvas backend's context: the browser's WebGL2.
@@ -63,6 +65,9 @@ mln_builtins = { package = "mln-rs-builtins", path = "../mln_builtins", features
   "gpu-conformance",
 ] }
 mln_engine = { package = "mln-rs-engine", path = "../mln_engine" }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

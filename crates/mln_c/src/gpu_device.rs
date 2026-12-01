@@ -716,10 +716,15 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_open_gl(
             let egl = unsafe { context.data.egl };
             let pointer =
                 |pointer: *mut c_void| core::ptr::NonNull::new(pointer).ok_or_else(|| Error::invalid_argument("null"));
-            // SAFETY: the host's live display, config and context (the
-            // header's contract).
+            // SAFETY: the host's live display, config, context, and optional
+            // `eglGetProcAddress` (the header's contract).
             let device = unsafe {
-                mln_gl::Device::from_raw(pointer(egl.display)?, pointer(egl.config)?, pointer(egl.share_context)?)
+                mln_gl::Device::from_raw_with_proc_address(
+                    pointer(egl.display)?,
+                    pointer(egl.config)?,
+                    pointer(egl.share_context)?,
+                    egl.get_proc_address,
+                )
             }?;
             *out_device = DEVICES.insert(Device::Gl(device).into())?;
             return Ok(());

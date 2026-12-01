@@ -59,7 +59,7 @@ mln_mtl = { workspace = true, optional = true }
 objc2 = { workspace = true, optional = true }
 
 # The host's EGL, WGL and WebGL2 contexts, textures and surfaces.
-[target.'cfg(any(windows, all(unix, not(target_vendor = "apple")), target_family = "wasm"))'.dependencies]
+[target.'cfg(any(windows, all(unix, not(all(target_vendor = "apple", not(target_os = "macos")))), target_family = "wasm"))'.dependencies]
 mln_gl = { workspace = true, optional = true }
 
 # The browser build: JavaScript objects, and the ports of the instance's tile

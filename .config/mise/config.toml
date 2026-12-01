@@ -100,12 +100,27 @@ outputs = [
 # again.
 run = "mise run --no-deps deps:style-spec"
 
+# Prebuilt ANGLE (libEGL.dylib, libGLESv2.dylib, headers) for macOS OpenGL
+# tests and the C ABI suite (`mise deps install angle` / `mise run deps:angle`).
+# libmaplibre_native_c links none of it.
+[deps.angle]
+description = "Download prebuilt ANGLE (EGL + GLES) binaries and headers for macOS"
+sources = [".config/mise/tasks/deps/angle"]
+outputs = [
+  "{{ vars.angle }}/libEGL.dylib",
+  "{{ vars.angle }}/libGLESv2.dylib",
+  "{{ vars.angle }}/.complete",
+]
+run = "mise run --no-deps deps:angle"
+
 [vars]
 # The Unicode version of unicode-bidi's tables, which mln_engine's text tables must
 # match: bump it with the crate, then run `mise run generate:unicode-tables`
 # (tools/unicode-tables rejects files of another version).
 unicode_version = "16.0.0"
 ucd = "{{ xdg_cache_home }}/mln-rs/ucd-{{ vars.unicode_version }}"
+angle_version = "chromium-7151_rev1"
+angle = "{{ xdg_cache_home }}/mln-rs/angle-{{ vars.angle_version }}"
 
 [hooks]
 # The nightly rustfmt that dprint runs.

@@ -7,10 +7,13 @@
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # The render suites, the slowest tests, take several minutes on CI's software rasterizers, so they
-# have fifteen. The runner's --timeout limits each of their tests.
+# have fifteen. The runner's --timeout limits each of their tests. They also spawn one worker
+# process per CPU (`--jobs 0`), so reserve every nextest slot while they run instead of
+# oversubscribing the CPU and GPU with concurrent integration tests.
 [[profile.default.overrides]]
 filter = "test(=render_tests::render_tests) | test(=render_tests::render_tests_through_the_codec)"
 slow-timeout = { period = "60s", terminate-after = 15 }
+threads-required = "num-test-threads"
 
 # The tests that depend on the backend: the packages whose tests render with the one that
 # MLN_RENDER_BACKEND names, or make devices of each backend under its validation. CI's backend
@@ -50,6 +53,7 @@ platform(target)
 platform = 'cfg(any(target_os = "android", target_env = "ohos"))'
 filter = "test(=render_tests::render_tests)"
 slow-timeout = { period = "60s", terminate-after = 45 }
+threads-required = 1
 priority = 100
 
 # AWS Device Farm's phones (tools/device-farm), with a JUnit report among the

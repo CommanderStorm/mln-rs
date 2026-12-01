@@ -478,3 +478,69 @@ impl Drop for TempDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// Loads the system's EGL library, or `MLN_EGL_LIBRARY` / `libEGL.dylib` on
+/// macOS.
+#[cfg(all(feature = "gl", unix, not(all(target_vendor = "apple", not(target_os = "macos")))))]
+#[expect(unsafe_code, reason = "loading EGL through khronos-egl is FFI")]
+pub(crate) fn load_egl() -> Option<khronos_egl::DynamicInstance<khronos_egl::EGL1_4>> {
+    type Egl = khronos_egl::DynamicInstance<khronos_egl::EGL1_4>;
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(path) = std::env::var_os("MLN_EGL_LIBRARY").filter(|path| !path.is_empty()) {
+            // SAFETY: loading the caller-named EGL library.
+            return unsafe { Egl::load_required_from_filename(&path) }.ok();
+        }
+        // SAFETY: loading ANGLE's `libEGL.dylib`.
+        unsafe { Egl::load_required_from_filename("libEGL.dylib") }.ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // SAFETY: loading the system's EGL.
+        unsafe { Egl::load_required() }.ok()
+    }
+}
+
+/// Opens the test host's EGL display: ANGLE Metal on macOS, Mesa's
+/// surfaceless platform elsewhere, falling back to the default display.
+#[cfg(all(feature = "gl", any(target_os = "linux", target_os = "macos")))]
+#[expect(unsafe_code, reason = "opening an EGL platform display is FFI")]
+pub(crate) fn open_egl_display(
+    egl: &khronos_egl::DynamicInstance<khronos_egl::EGL1_4>,
+) -> Option<khronos_egl::Display> {
+    use khronos_egl as egl;
+
+    // SAFETY: the default native display is valid on every platform.
+    unsafe {
+        let platform_display = match egl.upcast::<egl::EGL1_5>() {
+            #[cfg(target_os = "macos")]
+            Some(egl15) => {
+                const PLATFORM_ANGLE_ANGLE: egl::Enum = 0x3202;
+                const PLATFORM_ANGLE_TYPE_ANGLE: egl::Attrib = 0x3203;
+                const PLATFORM_ANGLE_TYPE_METAL_ANGLE: egl::Attrib = 0x3489;
+                const PLATFORM_ANGLE_DEVICE_TYPE_ANGLE: egl::Attrib = 0x3209;
+                const PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE: egl::Attrib = 0x320A;
+                egl15
+                    .get_platform_display(
+                        PLATFORM_ANGLE_ANGLE,
+                        egl::DEFAULT_DISPLAY,
+                        &[
+                            PLATFORM_ANGLE_TYPE_ANGLE,
+                            PLATFORM_ANGLE_TYPE_METAL_ANGLE,
+                            PLATFORM_ANGLE_DEVICE_TYPE_ANGLE,
+                            PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE,
+                            egl::ATTRIB_NONE,
+                        ],
+                    )
+                    .ok()
+            }
+            #[cfg(not(target_os = "macos"))]
+            Some(egl15) => {
+                const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31DD;
+                egl15.get_platform_display(PLATFORM_SURFACELESS_MESA, egl::DEFAULT_DISPLAY, &[egl::ATTRIB_NONE]).ok()
+            }
+            None => None,
+        };
+        platform_display.or_else(|| egl.get_display(egl::DEFAULT_DISPLAY))
+    }
+}

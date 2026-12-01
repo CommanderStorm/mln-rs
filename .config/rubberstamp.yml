@@ -54,10 +54,11 @@ ci:
     macos:
       covers: >-
         macOS ARM64 clippy, workspace and render tests on Metal (with API
-        validation), backend-only tests on WebGPU (wgpu on Metal) and Vulkan
-        (MoltenVK with validation), and the native C ABI suite on Vulkan.
-        Catches Metal backend, MoltenVK/Vulkan portability on macOS, Apple
-        platform, shared GPU/shader abstraction, and macOS CI issues.
+        validation), backend-only tests on WebGPU (wgpu on Metal), Vulkan
+        (MoltenVK with validation), and OpenGL ES (EGL via ANGLE), and the
+        native C ABI suite on Vulkan and OpenGL. Catches Metal backend,
+        MoltenVK/Vulkan and ANGLE/OpenGL portability on macOS, Apple platform,
+        shared GPU/shader abstraction, and macOS CI issues.
       rules:
         - if:
             files:

@@ -126,7 +126,7 @@ tracing-subscriber.workspace = true
 
 # The host's EGL contexts and textures of the device tests, and the OpenGL
 # host of the lent-command tests.
-[target.'cfg(all(unix, not(target_vendor = "apple")))'.dev-dependencies]
+[target.'cfg(all(unix, not(all(target_vendor = "apple", not(target_os = "macos")))))'.dev-dependencies]
 glow.workspace = true
 khronos-egl.workspace = true
 

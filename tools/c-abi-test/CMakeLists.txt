@@ -28,6 +28,7 @@ find_path(VULKAN_INCLUDE_DIR vulkan/vulkan_core.h REQUIRED)
 find_library(VULKAN_LOADER_LIBRARY NAMES vulkan vulkan.1 REQUIRED)
 # The OpenGL cases make EGL contexts and GL textures of their own.
 if(MLN_C_TEST_BACKEND STREQUAL "opengl")
+  find_path(EGL_INCLUDE_DIR EGL/egl.h REQUIRED)
   find_library(EGL_LIBRARY NAMES EGL REQUIRED)
   find_library(GLES_LIBRARY NAMES GLESv2 REQUIRED)
 endif()
@@ -184,6 +185,8 @@ string(TOUPPER "${MLN_C_TEST_BACKEND}" backend)
 target_compile_definitions(mln_native_abi_tests
                            PRIVATE MLN_FFI_TEST_BACKEND_${backend}=1)
 if(MLN_C_TEST_BACKEND STREQUAL "opengl")
+  target_include_directories(mln_native_abi_tests SYSTEM
+                             PRIVATE "${EGL_INCLUDE_DIR}")
   target_compile_definitions(mln_native_abi_tests
                              PRIVATE MLN_FFI_TEST_OPENGL_EGL=1)
   target_link_libraries(mln_native_abi_tests PRIVATE "${EGL_LIBRARY}"

@@ -275,11 +275,12 @@ jobs:
   # .config/nextest.toml) on the backends the test jobs don't run, with their
   # coverage where enabled: on Linux the Vulkan backend, under Vulkan's
   # validation layer, and the OpenGL backend (OpenGL ES 3.0 through EGL, on
-  # Mesa's llvmpipe); on macOS WebGPU (wgpu on Metal) and Vulkan (MoltenVK,
-  # under Vulkan's validation layer); on Windows WebGPU, Vulkan (Lavapipe with
-  # validation), and OpenGL (WGL on Mesa's llvmpipe). On Linux and macOS
-  # Vulkan, then the C ABI suite against crates/mln_c (`mise run test:c-abi`,
-  # tools/c-abi-test) under its preset for the backend.
+  # Mesa's llvmpipe); on macOS WebGPU (wgpu on Metal), Vulkan (MoltenVK, under
+  # Vulkan's validation layer), and OpenGL (OpenGL ES 3.0 through EGL on
+  # ANGLE); on Windows WebGPU, Vulkan (Lavapipe with validation), and OpenGL
+  # (WGL on Mesa's llvmpipe). On Linux and macOS Vulkan/OpenGL, then the C ABI
+  # suite against crates/mln_c (`mise run test:c-abi`, tools/c-abi-test) under
+  # its preset for the backend.
   backend:
     needs: plan
     if:
@@ -325,12 +326,20 @@ jobs:
           egl: ${{ matrix.backend == 'gl' }}
 
       - name: Install MoltenVK and Vulkan packages
-        if: ${{ runner.os == 'macOS' && matrix.backend == 'vulkan' }}
+        if: >-
+          ${{ runner.os == 'macOS' && (matrix.backend == 'vulkan' ||
+          matrix.backend == 'gl') }}
         run: |
           mise bootstrap packages apply
           # Apple's paravirtualized Metal GPU in macOS VMs corrupts buffers
-          # suballocated through MoltenVK's placement MTLHeap path.
+          # suballocated through MoltenVK's placement MTLHeap path, which
+          # backend-profile Vulkan tests also exercise whenever MoltenVK is
+          # installed.
           echo "MVK_CONFIG_USE_MTLHEAP=0" >> "$GITHUB_ENV"
+
+      - name: Install ANGLE
+        if: ${{ runner.os == 'macOS' && matrix.backend == 'gl' }}
+        run: mise deps install angle
 
       - name: Test
         env:
@@ -346,7 +355,7 @@ jobs:
       - name: Test the C ABI
         if: >-
           ${{ !cancelled() && (runner.os == 'Linux' || (runner.os == 'macOS' &&
-          matrix.backend == 'vulkan')) }}
+          (matrix.backend == 'vulkan' || matrix.backend == 'gl'))) }}
         env:
           MLN_C_TEST_BACKEND:
             ${{ matrix.backend == 'gl' && 'opengl' || 'vulkan' }}

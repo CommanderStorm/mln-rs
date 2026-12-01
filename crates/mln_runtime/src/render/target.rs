@@ -1285,7 +1285,10 @@ impl Device {
             }
             .map(Device::D3d12)
             .map_err(gfx_error),
-            #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+            #[cfg(all(
+                feature = "gl",
+                not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
+            ))]
             BackendType::OpenGL => {
                 // An OpenGL device renders on the one GPU of its display, so
                 // its list of GPUs holds that one.
@@ -1563,7 +1566,7 @@ impl Device {
     #[cfg(not(target_family = "wasm"))]
     fn native_order() -> &'static [BackendType] {
         if cfg!(target_os = "macos") {
-            &[BackendType::Metal, BackendType::Vulkan, BackendType::WebGPU]
+            &[BackendType::Metal, BackendType::Vulkan, BackendType::OpenGL, BackendType::WebGPU]
         } else if cfg!(target_vendor = "apple") {
             &[BackendType::Metal, BackendType::WebGPU]
         } else if cfg!(windows) {

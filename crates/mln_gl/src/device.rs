@@ -28,9 +28,12 @@
 //
 // On Windows, the library's group is WGL's (wgl.rs), and EGL's only a host's.
 
-#![cfg_attr(windows, expect(dead_code, reason = "Windows makes no library device on EGL"))]
+#![cfg_attr(
+    any(windows, all(target_vendor = "apple", not(target_os = "macos"))),
+    expect(dead_code, reason = "Windows makes no library device on EGL and non-macOS Apple targets have no OpenGL")
+)]
 
-use std::ffi::c_void;
+use std::ffi::{CString, c_char, c_void};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -41,6 +44,8 @@ use mln_gfx::Error;
 use parking_lot::{Condvar, Mutex};
 
 use crate::borrowed_target::SurfaceHandle;
+#[cfg(not(all(target_vendor = "apple", not(target_os = "macos"))))]
+use crate::egl::from_proc_address;
 use crate::egl::{Egl, library};
 use crate::log_target;
 use crate::renderer_backend::PlatformContext;
@@ -48,6 +53,18 @@ use crate::types::Gl;
 
 /// `EGL_PLATFORM_SURFACELESS_MESA` (`EGL_MESA_platform_surfaceless`).
 const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31DD;
+
+/// ANGLE Metal platform constants (`EGL_ANGLE_platform_angle_metal`).
+#[cfg(target_os = "macos")]
+const PLATFORM_ANGLE_ANGLE: egl::Enum = 0x3202;
+#[cfg(target_os = "macos")]
+const PLATFORM_ANGLE_TYPE_ANGLE: egl::Attrib = 0x3203;
+#[cfg(target_os = "macos")]
+const PLATFORM_ANGLE_TYPE_METAL_ANGLE: egl::Attrib = 0x3489;
+#[cfg(target_os = "macos")]
+const PLATFORM_ANGLE_DEVICE_TYPE_ANGLE: egl::Attrib = 0x3209;
+#[cfg(target_os = "macos")]
+const PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE: egl::Attrib = 0x320A;
 
 /// The OpenGL API that a device's contexts render with. By default the
 /// platform's: desktop OpenGL on Windows, whose WGL makes no OpenGL ES
@@ -173,6 +190,9 @@ fn create_pbuffer(egl: &Egl, display: egl::Display, config: egl::Config) -> Resu
 enum EglPlatform {
     /// Mesa's surfaceless platform, which needs no window system.
     Surfaceless,
+    /// ANGLE's Metal backend on macOS.
+    #[cfg(target_os = "macos")]
+    AngleMetal,
     /// The default display.
     Default,
 }
@@ -182,6 +202,8 @@ impl EglPlatform {
     fn name(self) -> &'static str {
         match self {
             EglPlatform::Surfaceless => "surfaceless",
+            #[cfg(target_os = "macos")]
+            EglPlatform::AngleMetal => "angle-metal",
             EglPlatform::Default => "default",
         }
     }
@@ -206,8 +228,15 @@ unsafe impl Sync for EglDisplay {}
 
 impl EglDisplay {
     fn get() -> Result<&'static EglDisplay, String> {
-        static DISPLAY: OnceLock<Result<EglDisplay, String>> = OnceLock::new();
-        DISPLAY.get_or_init(Self::open).as_ref().map_err(Clone::clone)
+        static DISPLAY: Mutex<Option<&'static EglDisplay>> = Mutex::new(None);
+        let mut cached = DISPLAY.lock();
+        if let Some(display) = *cached {
+            return Ok(display);
+        }
+        let display = Self::open()?;
+        let leaked: &'static EglDisplay = Box::leak(Box::new(display));
+        *cached = Some(leaked);
+        Ok(leaked)
     }
 
     fn open() -> Result<EglDisplay, String> {
@@ -215,16 +244,34 @@ impl EglDisplay {
         let client_extensions =
             egl.query_string(None, egl::EXTENSIONS).ok().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let surfaceless = client_extensions.split(' ').any(|e| e == "EGL_MESA_platform_surfaceless");
+        #[cfg(target_os = "macos")]
+        let angle_metal = client_extensions.split(' ').any(|e| e == "EGL_ANGLE_platform_angle_metal");
         // SAFETY: the default native display is valid on every platform.
         let (display, platform) = unsafe {
-            match egl.upcast::<egl::EGL1_5>() {
+            let platform_display = match egl.upcast::<egl::EGL1_5>() {
+                #[cfg(target_os = "macos")]
+                Some(egl15) if angle_metal => egl15
+                    .get_platform_display(
+                        PLATFORM_ANGLE_ANGLE,
+                        egl::DEFAULT_DISPLAY,
+                        &[
+                            PLATFORM_ANGLE_TYPE_ANGLE,
+                            PLATFORM_ANGLE_TYPE_METAL_ANGLE,
+                            PLATFORM_ANGLE_DEVICE_TYPE_ANGLE,
+                            PLATFORM_ANGLE_DEVICE_TYPE_HARDWARE_ANGLE,
+                            egl::ATTRIB_NONE,
+                        ],
+                    )
+                    .ok()
+                    .map(|display| (display, EglPlatform::AngleMetal)),
                 Some(egl15) if surfaceless => egl15
                     .get_platform_display(PLATFORM_SURFACELESS_MESA, egl::DEFAULT_DISPLAY, &[egl::ATTRIB_NONE])
                     .ok()
                     .map(|display| (display, EglPlatform::Surfaceless)),
                 _ => None,
-            }
-            .or_else(|| egl.get_display(egl::DEFAULT_DISPLAY).map(|display| (display, EglPlatform::Default)))
+            };
+            platform_display
+                .or_else(|| egl.get_display(egl::DEFAULT_DISPLAY).map(|display| (display, EglPlatform::Default)))
         }
         .ok_or("Failed to obtain a valid EGL display.")?;
         egl.initialize(display).map_err(|e| format!("eglInitialize() failed: {e}"))?;
@@ -452,9 +499,13 @@ impl Drop for SingleContext {
     }
 }
 
+/// A host-supplied `eglGetProcAddress` entry point.
+type EglGetProcAddress = unsafe extern "C" fn(*const c_char) -> *const c_void;
+
 /// The host's EGL display, config and context, the root of a share group.
 struct HostGroup {
     egl: &'static Egl,
+    get_proc_address: Option<EglGetProcAddress>,
     display: egl::Display,
     config: egl::Config,
     root: egl::Context,
@@ -509,6 +560,11 @@ impl Device {
     /// EGL makes no context.
     pub fn with_options(options: DeviceOptions) -> Result<Device, Error> {
         let DeviceOptions { api, single_context } = options;
+        #[cfg(all(target_vendor = "apple", not(target_os = "macos")))]
+        {
+            let _ = (api, single_context);
+            Err(Error::unsupported("OpenGL is not supported on this Apple platform"))
+        }
         #[cfg(windows)]
         {
             if api == Api::Gles {
@@ -521,11 +577,11 @@ impl Device {
             tracing::info!(target: log_target::RENDER, "graphics device uses WGL");
             Ok(Device::of(Kind::Wgl(group)))
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, all(target_vendor = "apple", not(target_os = "macos")))))]
         Self::egl_library(api, single_context)
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, all(target_vendor = "apple", not(target_os = "macos")))))]
     fn egl_library(api: Api, single_context: bool) -> Result<Device, Error> {
         let display = EglDisplay::get().map_err(Error::unsupported)?;
         let config = display.config(api).map_err(Error::unsupported)?;
@@ -576,40 +632,72 @@ impl Device {
         config: NonNull<c_void>,
         context: NonNull<c_void>,
     ) -> Result<Device, Error> {
-        let egl = library().map_err(Error::unsupported)?;
         // SAFETY: the caller's contract.
-        let (display, config, root) = unsafe {
-            (
-                egl::Display::from_ptr(display.as_ptr()),
-                egl::Config::from_ptr(config.as_ptr()),
-                egl::Context::from_ptr(context.as_ptr()),
-            )
-        };
-        let client_type = egl
-            .query_context(display, root, egl::CONTEXT_CLIENT_TYPE)
-            .map_err(|e| Error::failed(format!("The host's EGL context can't be queried: {e}")))?;
-        let api = if client_type == egl::OPENGL_API as egl::Int && DESKTOP_GL_PLATFORM {
-            // EGL tells no desktop context's version: a renderer's context
-            // checks for 3.3 once it is current.
-            Api::Gl
-        } else if client_type == egl::OPENGL_ES_API as egl::Int
-            && egl.query_context(display, root, egl::CONTEXT_CLIENT_VERSION).unwrap_or(0) >= 3
+        unsafe { Self::from_raw_with_proc_address(display, config, context, std::ptr::null_mut()) }
+    }
+
+    /// As [`from_raw`](Self::from_raw), using `get_proc_address` (the host's
+    /// `eglGetProcAddress`, or null for the default loader) to locate the
+    /// host's EGL library and resolve OpenGL functions.
+    ///
+    /// # Safety
+    ///
+    /// Same as [`from_raw`](Self::from_raw), and `get_proc_address` is either
+    /// null or a valid `eglGetProcAddress` function pointer that outlives the
+    /// device and its renderers.
+    pub unsafe fn from_raw_with_proc_address(
+        display: NonNull<c_void>,
+        config: NonNull<c_void>,
+        context: NonNull<c_void>,
+        get_proc_address: *mut c_void,
+    ) -> Result<Device, Error> {
+        #[cfg(all(target_vendor = "apple", not(target_os = "macos")))]
         {
-            Api::Gles
-        } else {
-            let desktop = if DESKTOP_GL_PLATFORM { " or desktop OpenGL" } else { "" };
-            return Err(Error::unsupported(format!(
-                "the library's OpenGL renderers share objects with OpenGL ES 3{desktop} contexts only",
-            )));
-        };
-        let pbuffers =
-            egl.get_config_attrib(display, config, egl::SURFACE_TYPE).is_ok_and(|types| types & egl::PBUFFER_BIT != 0);
-        let extensions = egl
-            .query_string(Some(display), egl::EXTENSIONS)
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let surfaceless = !pbuffers && extensions.split(' ').any(|e| e == "EGL_KHR_surfaceless_context");
-        Ok(Device::of(Kind::Host(HostGroup { egl, display, config, root, api, surfaceless })))
+            let _ = (display, config, context, get_proc_address);
+            Err(Error::unsupported("OpenGL is not supported on this Apple platform"))
+        }
+        #[cfg(not(all(target_vendor = "apple", not(target_os = "macos"))))]
+        {
+            let egl = from_proc_address(get_proc_address).map_err(Error::unsupported)?;
+            let get_proc_address: Option<EglGetProcAddress> = (!get_proc_address.is_null())
+                // SAFETY: non-null `get_proc_address` is a valid
+                // `eglGetProcAddress` pointer per the caller's contract.
+                .then(|| unsafe { std::mem::transmute::<*mut c_void, EglGetProcAddress>(get_proc_address) });
+            // SAFETY: the caller's contract.
+            let (display, config, root) = unsafe {
+                (
+                    egl::Display::from_ptr(display.as_ptr()),
+                    egl::Config::from_ptr(config.as_ptr()),
+                    egl::Context::from_ptr(context.as_ptr()),
+                )
+            };
+            let client_type = egl
+                .query_context(display, root, egl::CONTEXT_CLIENT_TYPE)
+                .map_err(|e| Error::failed(format!("The host's EGL context can't be queried: {e}")))?;
+            let api = if client_type == egl::OPENGL_API as egl::Int && DESKTOP_GL_PLATFORM {
+                // EGL tells no desktop context's version: a renderer's context
+                // checks for 3.3 once it is current.
+                Api::Gl
+            } else if client_type == egl::OPENGL_ES_API as egl::Int
+                && egl.query_context(display, root, egl::CONTEXT_CLIENT_VERSION).unwrap_or(0) >= 3
+            {
+                Api::Gles
+            } else {
+                let desktop = if DESKTOP_GL_PLATFORM { " or desktop OpenGL" } else { "" };
+                return Err(Error::unsupported(format!(
+                    "the library's OpenGL renderers share objects with OpenGL ES 3{desktop} contexts only",
+                )));
+            };
+            let pbuffers = egl
+                .get_config_attrib(display, config, egl::SURFACE_TYPE)
+                .is_ok_and(|types| types & egl::PBUFFER_BIT != 0);
+            let extensions = egl
+                .query_string(Some(display), egl::EXTENSIONS)
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let surfaceless = !pbuffers && extensions.split(' ').any(|e| e == "EGL_KHR_surfaceless_context");
+            Ok(Device::of(Kind::Host(HostGroup { egl, get_proc_address, display, config, root, api, surfaceless })))
+        }
     }
 
     /// The share group of the host's WGL context `context`, of the pixel
@@ -677,16 +765,16 @@ impl Device {
         match &*self.kind {
             Kind::Library(group) => {
                 let context = EglContext::new(self.clone(), group).map_err(Error::failed)?;
-                Self::functions(Box::new(context))
+                Self::functions(group.display.egl, None, Box::new(context))
             }
             Kind::Single(single) => {
                 let user = single.users.fetch_add(1, Ordering::Relaxed) + 1;
                 let turns = SingleContextTurns { single: Arc::clone(single), user, lost: false };
-                Self::functions(Box::new(turns))
+                Self::functions(single.display.egl, None, Box::new(turns))
             }
             Kind::Host(group) => {
                 let context = EglContext::in_host_group(self.clone(), group, None).map_err(Error::failed)?;
-                Self::functions(Box::new(context))
+                Self::functions(group.egl, group.get_proc_address, Box::new(context))
             }
             #[cfg(windows)]
             Kind::Wgl(group) => group.create_context(None, Box::new(self.clone())),
@@ -703,7 +791,7 @@ impl Device {
             (Kind::Host(group), SurfaceHandle::Egl(surface)) => {
                 let context = EglContext::in_host_group(self.clone(), group, Some(surface)).map_err(Error::failed)?;
                 let swap = SurfaceSwap::Egl { egl: group.egl, display: group.display, surface };
-                let (gl, platform) = Self::functions(Box::new(context))?;
+                let (gl, platform) = Self::functions(group.egl, group.get_proc_address, Box::new(context))?;
                 Ok((gl, platform, swap))
             }
             #[cfg(windows)]
@@ -718,13 +806,24 @@ impl Device {
     /// The GL functions of `context`, made current to look them up. Fails
     /// with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a desktop
     /// context older than OpenGL 3.3.
-    fn functions(mut context: Box<dyn PlatformContext>) -> Result<(Gl, Box<dyn PlatformContext>), Error> {
-        let egl = library().map_err(Error::unsupported)?;
+    fn functions(
+        egl: &'static Egl,
+        get_proc_address: Option<EglGetProcAddress>,
+        mut context: Box<dyn PlatformContext>,
+    ) -> Result<(Gl, Box<dyn PlatformContext>), Error> {
         context.make_current();
         // SAFETY: the context is current, and EGL gives the functions of its
         // API.
         let gl = unsafe {
             glow::Context::from_loader_function(|name| {
+                if let Some(loader) = get_proc_address
+                    && let Ok(cname) = CString::new(name)
+                {
+                    let proc = loader(cname.as_ptr());
+                    if !proc.is_null() {
+                        return proc;
+                    }
+                }
                 egl.get_proc_address(name).map_or(std::ptr::null(), |function| function as *const c_void)
             })
         };
@@ -870,7 +969,7 @@ impl EglContext {
     /// A context in the host's group: current on `surface`, the host's,
     /// where it presents, and otherwise on a pbuffer of its own or none.
     fn in_host_group(device: Device, group: &HostGroup, surface: Option<egl::Surface>) -> Result<Self, String> {
-        let HostGroup { egl, display, config, root, api, surfaceless } = *group;
+        let HostGroup { egl, display, config, root, api, surfaceless, .. } = *group;
         let context = match api {
             Api::Gles => create_context(egl, display, config, Some(root), api, api.context_attributes()),
             // A context shares with one of the same profile: the host's may

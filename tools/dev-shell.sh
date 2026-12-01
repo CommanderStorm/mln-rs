@@ -63,6 +63,17 @@ else
                 done
             fi
         fi
+        # Point mln_gl and CMake at cached ANGLE (`mise deps install angle`)
+        # for OpenGL tests and the C ABI suite when present.
+        if [[ -z "${MLN_ANGLE_ROOT:-}" ]]; then
+            angle_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mln-rs/angle-chromium-7151_rev1"
+            if [[ -f "$angle_dir/libEGL.dylib" ]]; then
+                export MLN_ANGLE_ROOT="$angle_dir"
+            fi
+        fi
+        if [[ -z "${MLN_EGL_LIBRARY:-}" && -n "${MLN_ANGLE_ROOT:-}" && -f "$MLN_ANGLE_ROOT/libEGL.dylib" ]]; then
+            export MLN_EGL_LIBRARY="$MLN_ANGLE_ROOT/libEGL.dylib"
+        fi
     fi
     dev_shell() {
         "$@"

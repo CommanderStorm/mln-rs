@@ -375,7 +375,7 @@ mod vulkan {
     }
 }
 
-#[cfg(all(feature = "gl", unix, not(target_vendor = "apple")))]
+#[cfg(all(feature = "gl", unix, not(all(target_vendor = "apple", not(target_os = "macos")))))]
 #[expect(unsafe_code, reason = "the host draws through glow")]
 mod gl {
     use std::sync::OnceLock;
@@ -388,7 +388,7 @@ mod gl {
         Arc, BackendType, Calls, LendingHost, Mutex, Ordering, PrerenderParameters, RenderParameters, check, lends,
         runtime, session, still,
     };
-    use crate::support::wait;
+    use crate::support::{load_egl, wait};
 
     const VERTEX: &str = "#version 300 es
 const vec2 corners[6] = vec2[6](
@@ -405,9 +405,7 @@ void main() { color = vec4(0.0, 1.0, 0.0, 1.0); }
     /// The EGL context current on the thread, if any.
     fn current_context() -> Option<usize> {
         static EGL: OnceLock<egl::DynamicInstance<egl::EGL1_4>> = OnceLock::new();
-        // SAFETY: loads the system's EGL, which the OpenGL device loaded
-        // already.
-        let egl = EGL.get_or_init(|| unsafe { egl::DynamicInstance::<egl::EGL1_4>::load_required() }.expect("EGL"));
+        let egl = EGL.get_or_init(|| load_egl().expect("EGL"));
         egl.get_current_context().map(|context| context.as_ptr() as usize)
     }
 

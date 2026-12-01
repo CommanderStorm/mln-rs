@@ -766,7 +766,7 @@ static void d3d12_fences_order_frame_reads_and_slot_reuse(void) {
 }
 #endif
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(MLN_FFI_TEST_BACKEND_OPENGL)
 typedef struct event_target {
   void* event;
   uint64_t value;
@@ -1021,7 +1021,7 @@ MLN_TEST_GROUP {
 #if defined(_WIN32) && defined(MLN_FFI_TEST_BACKEND_VULKAN)
   RUN_TEST(d3d12_fences_order_frame_reads_and_slot_reuse);
 #endif
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(MLN_FFI_TEST_BACKEND_OPENGL)
   RUN_TEST(metal_shared_events_order_frame_reads_and_slot_reuse);
 #endif
 #if defined(MLN_FFI_TEST_OPENGL_EGL)

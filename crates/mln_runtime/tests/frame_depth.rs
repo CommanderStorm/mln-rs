@@ -603,7 +603,7 @@ fn read_webgpu_depth(wgpu_device: &wgpu::Device, queue: &wgpu::Queue, depth: &wg
     data.as_chunks::<4>().0.iter().map(|bytes| f64::from(f32::from_le_bytes(*bytes))).collect()
 }
 
-#[cfg(all(feature = "gl", target_os = "linux"))]
+#[cfg(all(feature = "gl", any(target_os = "linux", target_os = "macos")))]
 #[expect(unsafe_code, reason = "the tests make the host's context and read back its depth through EGL and OpenGL")]
 mod gl {
     use std::ptr::NonNull;
@@ -612,6 +612,7 @@ mod gl {
     use khronos_egl as egl;
 
     use super::*;
+    use crate::support::{load_egl, open_egl_display};
 
     type Egl = egl::DynamicInstance<egl::EGL1_4>;
 
@@ -645,18 +646,8 @@ mod gl {
 
     impl Host {
         fn new() -> Option<Host> {
-            const PLATFORM_SURFACELESS_MESA: egl::Enum = 0x31DD;
-            // SAFETY: loading the system's EGL.
-            let egl = unsafe { Egl::load_required() }.ok()?;
-            // SAFETY: the default native display is valid on every platform.
-            let display = unsafe {
-                egl.upcast::<egl::EGL1_5>()
-                    .and_then(|egl| {
-                        egl.get_platform_display(PLATFORM_SURFACELESS_MESA, egl::DEFAULT_DISPLAY, &[egl::ATTRIB_NONE])
-                            .ok()
-                    })
-                    .or_else(|| egl.get_display(egl::DEFAULT_DISPLAY))
-            }?;
+            let egl = load_egl()?;
+            let display = open_egl_display(&egl)?;
             egl.initialize(display).ok()?;
             egl.bind_api(egl::OPENGL_ES_API).ok()?;
             let attributes = [

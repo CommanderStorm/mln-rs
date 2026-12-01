@@ -10,8 +10,9 @@ use mln_gfx::gpu::Gpu as _;
 use mln_gl::{Device, DeviceOptions, RendererBackend};
 
 /// What a library device logs, by the platform it is on.
-const PLATFORMS: [&str; 3] = [
+const PLATFORMS: [&str; 4] = [
     "graphics device uses an EGL platform platform=surfaceless",
+    "graphics device uses an EGL platform platform=angle-metal",
     "graphics device uses an EGL platform platform=default",
     "graphics device uses WGL",
 ];

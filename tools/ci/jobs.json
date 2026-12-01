@@ -98,6 +98,15 @@
   },
   {
     "job": "backend",
+    "variant": "macos-gl",
+    "unit": "macos",
+    "os": "macos",
+    "runner": "blacksmith-6vcpu-macos-26",
+    "backend": "gl",
+    "coverage": "true"
+  },
+  {
+    "job": "backend",
     "variant": "windows-webgpu",
     "unit": "windows-x64",
     "os": "windows",

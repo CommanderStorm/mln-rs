@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+#MISE description="Download prebuilt ANGLE (libEGL.dylib, libGLESv2.dylib, headers) for macOS"
+# Downloads the pinned macOS ANGLE archive from kivy/angle-builder into the
+# user cache (${XDG_CACHE_HOME:-$HOME/.cache}/mln-rs/angle-<version>) for
+# OpenGL tests and the C ABI suite. libmaplibre_native_c links none of it.
+set -euo pipefail
+
+if [[ "$(uname -s)" != Darwin ]]; then
+    echo "deps:angle is only needed on macOS" >&2
+    exit 0
+fi
+
+version="chromium-7151_rev1"
+case "$(uname -m)" in
+    arm64)
+        arch="arm64"
+        sha256="fea89ee72ebb3426ef8fd5ec90db463f9b06beb74ea858a1091bcef5a2e99b73"
+        ;;
+    x86_64)
+        arch="x64"
+        sha256="456bd24f539119e2f5781c91f1061321d648b5f6e6e0cabca835283d2841dd43"
+        ;;
+    *)
+        echo "unsupported macOS architecture: $(uname -m)" >&2
+        exit 1
+        ;;
+esac
+
+url="https://github.com/kivy/angle-builder/releases/download/${version}/angle-macos-${arch}.tar.gz"
+dest="${XDG_CACHE_HOME:-$HOME/.cache}/mln-rs/angle-${version}"
+marker="${dest}/.complete"
+expected="${version} ${arch} ${sha256} rpath-v1"
+
+if [[ -f "$marker" && "$(cat "$marker")" == "$expected" && -f "$dest/libEGL.dylib" && -f "$dest/libGLESv2.dylib" ]]; then
+    touch "$marker"
+    exit 0
+fi
+
+mkdir -p "$(dirname "$dest")"
+lock="${dest}.lock"
+staging="$(mktemp -d "$(dirname "$dest")/angle.XXXXXX")"
+trap 'rm -rf "$staging"' EXIT
+trap 'exit 1' INT TERM
+
+until mkdir "$lock" 2>/dev/null; do
+    owner=$(cat "$lock/pid" 2>/dev/null || true)
+    if [[ -n "$owner" ]] && ! kill -0 "$owner" 2>/dev/null; then
+        rm -rf "$lock"
+        continue
+    fi
+    if ((SECONDS > 300)); then
+        echo "Another ANGLE download holds $lock; remove it if none runs" >&2
+        exit 1
+    fi
+    sleep 1
+done
+echo $$ >"$lock/pid"
+trap 'rm -rf "$staging" "$lock"' EXIT
+
+if [[ -f "$marker" && "$(cat "$marker")" == "$expected" && -f "$dest/libEGL.dylib" && -f "$dest/libGLESv2.dylib" ]]; then
+    touch "$marker"
+    exit 0
+fi
+
+archive="$staging/angle.tar.gz"
+extract="$staging/extract"
+mkdir -p "$extract"
+curl -fsSL "$url" -o "$archive"
+actual="$(shasum -a 256 "$archive" | awk '{print $1}')"
+if [[ "$actual" != "$sha256" ]]; then
+    echo "ANGLE archive checksum mismatch: expected $sha256, got $actual" >&2
+    exit 1
+fi
+
+tar -xzf "$archive" -C "$extract"
+install_name_tool -id @rpath/libEGL.dylib "$extract/libEGL.dylib"
+install_name_tool -id @rpath/libGLESv2.dylib "$extract/libGLESv2.dylib"
+codesign --force --sign - "$extract/libEGL.dylib"
+codesign --force --sign - "$extract/libGLESv2.dylib"
+echo "$expected" >"$extract/.complete"
+
+rm -rf "$dest"
+mv "$extract" "$dest"
+echo "installed ANGLE $version ($arch) to $dest"

@@ -134,13 +134,16 @@ fn supervise(program: &Path, dir: &Path, jobs: usize) -> BTreeMap<usize, String>
 /// Runs a worker to its end, relaying its output. Returns how it exited
 /// and its process id.
 fn run_worker_process(program: &Path, dir: &Path) -> io::Result<(ExitStatus, u32)> {
-    let mut child = Command::new(program)
-        .arg(WORKER_FLAG)
-        .arg(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut command = Command::new(program);
+    command.arg(WORKER_FLAG).arg(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Multiple worker processes starting on a cold macOS Metal shader cache
+    // contend on `libCoreFSCache`'s file lock and can stall device or shader
+    // initialization past the per-test timeout.
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("MTL_SHADER_CACHE_DISABLE").is_none() {
+        command.env("MTL_SHADER_CACHE_DISABLE", "1");
+    }
+    let mut child = command.spawn()?;
     let pid = child.id();
     let stdout = child.stdout.take().expect("piped");
     let stderr = child.stderr.take().expect("piped");

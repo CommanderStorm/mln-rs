@@ -683,10 +683,17 @@ impl Worker {
     /// The map published an update.
     fn on_update(&mut self, outbox: &mut Outbox) {
         self.update_scheduled.store(false, Ordering::SeqCst);
-        if self.gfx.is_some() && self.latest().is_some_and(|update| update.generation != self.rendered_update) {
+        self.pump(outbox);
+        // A demand that is already queued or parked answers this update once
+        // its map work lands; waking for a redraw meanwhile would disarm
+        // `redraw_armed` and make a frame pacer demand a duplicate frame.
+        if self.gfx.is_some()
+            && self.queue.is_empty()
+            && self.parked.is_empty()
+            && self.latest().is_some_and(|update| update.generation != self.rendered_update)
+        {
             self.wake_for_redraw(outbox);
         }
-        self.pump(outbox);
     }
 
     /// Tells the host that the map has something new to draw, unless it was

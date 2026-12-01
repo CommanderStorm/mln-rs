@@ -25,9 +25,9 @@ use render_test::{Arguments, RunResult};
 pub(crate) fn manifest() -> PathBuf {
     let name = match std::env::var("MLN_RENDER_BACKEND").map(|backend| backend.to_ascii_lowercase()).as_deref() {
         Ok("metal") => "macos-metal",
-        _ if cfg!(target_vendor = "apple") => "macos-wgpu",
         Ok("gl" | "gl-desktop") if cfg!(target_env = "ohos") => "ohos-opengl",
         Ok("gl" | "gl-desktop") => "linux-opengl",
+        _ if cfg!(target_vendor = "apple") => "macos-wgpu",
         Ok("vulkan") if cfg!(target_os = "android") => "android-vulkan",
         Ok("vulkan") => "linux-vulkan",
         Ok("d3d12") => "windows-d3d12",

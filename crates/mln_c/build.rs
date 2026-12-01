@@ -10,8 +10,8 @@
 //! - `backend_vulkan`: Vulkan, everywhere but Apple platforms other than macOS
 //!   and the browser.
 //! - `backend_d3d12`: D3D12, on Windows.
-//! - `backend_gl`: OpenGL through EGL on Linux, FreeBSD, Android and
-//!   `OpenHarmony`, and through WGL on Windows.
+//! - `backend_gl`: OpenGL through EGL on Linux, FreeBSD, macOS (via ANGLE),
+//!   Android and `OpenHarmony`, and through WGL on Windows.
 
 fn main() {
     let feature = |name: &str| std::env::var_os(format!("CARGO_FEATURE_{}", name.to_uppercase())).is_some();
@@ -33,7 +33,7 @@ fn main() {
     if feature("d3d12") && windows {
         println!("cargo::rustc-cfg=backend_d3d12");
     }
-    if feature("gl") && (windows || (unix && !apple)) {
+    if feature("gl") && (windows || (unix && (!apple || macos))) {
         println!("cargo::rustc-cfg=backend_gl");
     }
     if wasm {
