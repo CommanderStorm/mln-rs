@@ -43,6 +43,7 @@ static mln_open_gl_context_descriptor fake_context(uint32_t platform) {
 }
 
 MLN_TEST_BORROWED_EDITS(open_gl_borrowed_textures, opengl)
+MLN_TEST_BORROWED_EDITS(web_gl_borrowed_textures, webgl)
 
 static void ring_without_target(void* call) {
   ((mln_test_target_call*)call)
@@ -53,6 +54,26 @@ static void ring_without_texture(void* call) {
   edited->textures.opengl[0].texture = 0;
   edited->descriptor.target.data.open_gl_borrowed_textures.textures =
     edited->textures.opengl;
+}
+static void webgl_ring_without_texture(void* call) {
+  mln_test_target_call* edited = call;
+  edited->textures.webgl[0].texture = 0;
+  edited->descriptor.target.data.web_gl_borrowed_textures.textures =
+    edited->textures.webgl;
+}
+static void webgl_ring_with_duplicate_depth_texture(void* call) {
+  mln_test_target_call* edited = call;
+  edited->textures.webgl[0].texture = 1;
+  edited->textures.webgl[1].texture = 2;
+  edited->textures.webgl[2].texture = 3;
+  edited->textures.webgl[3].texture = 3;
+  edited->descriptor.target.data.web_gl_borrowed_textures.textures =
+    edited->textures.webgl;
+  edited->descriptor.target.data.web_gl_borrowed_textures.texture_count = 2;
+  edited->descriptor.target.data.web_gl_borrowed_textures.depth_textures =
+    &edited->textures.webgl[2];
+  edited->descriptor.target.data.web_gl_borrowed_textures.depth_texture_count =
+    2;
 }
 static void surface_without_surface(void* call) {
   ((mln_test_target_call*)call)
@@ -88,6 +109,22 @@ static void describe_ring(mln_test_target_call* call) {
   };
 }
 
+static void describe_webgl_ring(mln_test_target_call* call) {
+  call->textures.webgl[0] = (mln_web_gl_borrowed_texture){.texture = 1};
+  call->descriptor.target = (mln_render_target){
+    .size = sizeof(mln_render_target),
+    .kind = MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES,
+  };
+  call->descriptor.target.data.web_gl_borrowed_textures =
+    (mln_web_gl_borrowed_textures_target){
+      .logical_size = mln_test_target_size(),
+      .physical_width = 64,
+      .physical_height = 64,
+      .textures = call->textures.webgl,
+      .texture_count = 1,
+  };
+}
+
 static void opengl_attach_rejects_malformed_calls(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_target_map(runtime);
@@ -105,6 +142,20 @@ static void opengl_attach_rejects_malformed_calls(void) {
   mln_test_run_attach_table(
     mln_test_submit_target_attach, &call, ring_rows,
     sizeof(ring_rows) / sizeof(ring_rows[0])
+  );
+
+  describe_webgl_ring(&call);
+  static const mln_test_validation_case webgl_ring_rows[] = {
+    MLN_TEST_BORROWED_CASES(web_gl_borrowed_textures),
+    {"no texture", webgl_ring_without_texture, MLN_STATUS_INVALID_ARGUMENT,
+     NULL},
+    {"duplicate depth texture", webgl_ring_with_duplicate_depth_texture,
+     MLN_STATUS_INVALID_ARGUMENT, "distinct depth textures"},
+    {"a well-formed ring without a device", NULL, MLN_STATUS_UNSUPPORTED, NULL},
+  };
+  mln_test_run_attach_table(
+    mln_test_submit_target_attach, &call, webgl_ring_rows,
+    sizeof(webgl_ring_rows) / sizeof(webgl_ring_rows[0])
   );
 
   call.descriptor.target = (mln_render_target){

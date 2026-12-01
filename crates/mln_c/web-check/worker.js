@@ -387,14 +387,393 @@ async function show(label, end) {
 
 // Each session asks the browser for a device of its own, which must render
 // after the sessions before it ended either way.
+/**
+ * Wraps a host WebGL2RenderingContext, attaches a borrowed WebGLTexture ring
+ * (with depth textures and QueueOrder sync), dirties host GL state before each
+ * service/frame, checks that the map renders into the borrowed texture without
+ * clearing the host canvas's default framebuffer, and replaces the ring once.
+ */
+async function showBorrowedWebGl() {
+  const canvas = new OffscreenCanvas(SIZE, SIZE);
+  const gl = canvas.getContext("webgl2", {
+    alpha: true,
+    premultipliedAlpha: true,
+    preserveDrawingBuffer: true,
+  });
+  if (!gl) throw new Error("borrowed WebGL: no webgl2 context");
+
+  // Paint the host canvas's default framebuffer pure green so we can verify
+  // mln-rs never clobbers FBO 0.
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, SIZE, SIZE);
+  gl.clearColor(0, 1, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  // Cover both paths across the driver matrix: `caller` uses QueueOrder with
+  // host-provided depth textures (matching maplibre-compose/Skiko), and `core`
+  // uses CpuComplete with a color-only ring (target-owned depth texture).
+  const withHostDepth = driver === "caller";
+  const expectedSyncKind = withHostDepth ? 2 : 0; // QueueOrder vs CpuComplete
+  const producerSyncFlag = withHostDepth ? 1 << 2 : 1 << 0;
+
+  const makeRing = () => {
+    const colors = [];
+    const depths = [];
+    for (let i = 0; i < 2; i++) {
+      const color = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, color);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, SIZE, SIZE);
+      colors.push(color);
+
+      if (withHostDepth) {
+        const depth = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, depth);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH24_STENCIL8, SIZE, SIZE);
+        depths.push(depth);
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return { colors, depths };
+  };
+
+  // A dummy PBO and FBO to dirty host WebGL2 state like Skiko does.
+  const pbo = gl.createBuffer();
+  gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pbo);
+  gl.bufferData(gl.PIXEL_UNPACK_BUFFER, 64, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+  const readFbo = gl.createFramebuffer();
+  const dirtyHostState = () => {
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pbo);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 17);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, readFbo);
+  };
+
+  const contextHandle = glue.mlnWebObjectInsert(gl);
+  const contextDesc = alloc(24);
+  view().setUint32(contextDesc, 3, true); // MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL
+  view().setUint32(contextDesc + 4, contextHandle, true);
+  out = alloc(8);
+  check(
+    wasm.mln_gpu_device_wrap_open_gl(contextDesc, out, prepare()),
+    "borrowed WebGL: wrap",
+  );
+  const device = view().getBigUint64(out, true);
+  wasm.mln_web_object_release(contextHandle);
+
+  const caps = alloc(28);
+  view().setUint32(caps, 28, true);
+  check(
+    wasm.mln_gpu_device_get_capabilities(device, caps, prepare()),
+    "borrowed WebGL: capabilities",
+  );
+  const targetKinds = view().getUint32(caps + 8, true);
+  const syncKinds = view().getUint32(caps + 16, true);
+  const depthFormats = view().getUint32(caps + 20, true);
+  if ((targetKinds & (1 << 19)) === 0)
+    throw new Error(`borrowed WebGL: missing target kind (${targetKinds})`);
+  if ((syncKinds & (1 << 2)) === 0)
+    throw new Error(`borrowed WebGL: missing QueueOrder sync (${syncKinds})`);
+  if (depthFormats === 0)
+    throw new Error("borrowed WebGL: missing depth formats");
+
+  const makeTarget = (ring) => {
+    const colorHandles = ring.colors.map((t) => glue.mlnWebObjectInsert(t));
+    const depthHandles = ring.depths.map((t) => glue.mlnWebObjectInsert(t));
+    const colorArray = alloc(colorHandles.length * 4, 4);
+    const depthArray = depthHandles.length
+      ? alloc(depthHandles.length * 4, 4)
+      : 0;
+    colorHandles.forEach((h, i) =>
+      view().setUint32(colorArray + i * 4, h, true),
+    );
+    depthHandles.forEach((h, i) =>
+      view().setUint32(depthArray + i * 4, h, true),
+    );
+    const target = alloc(64);
+    view().setUint32(target, 64, true);
+    view().setUint32(target + 4, 20, true); // MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES
+    view().setUint32(target + 8, SIZE, true);
+    view().setUint32(target + 12, SIZE, true);
+    view().setUint32(target + 16, SIZE, true);
+    view().setUint32(target + 20, SIZE, true);
+    view().setUint32(target + 24, colorArray, true);
+    view().setUint32(target + 28, colorHandles.length, true);
+    view().setUint32(target + 32, depthArray, true);
+    view().setUint32(target + 36, depthHandles.length, true);
+    return { target, handles: [...colorHandles, ...depthHandles] };
+  };
+
+  let activeRing = makeRing();
+  const initialTarget = makeTarget(activeRing);
+
+  let session = 0n;
+  let released = false;
+  let swapping = false;
+  let replaced = false;
+  let seen = "no borrowed frame";
+  const outcome = new Promise(
+    (resolve, reject) => (settled = { resolve, reject }),
+  );
+  const timer = setTimeout(
+    () => settled.reject(new Error(`borrowed WebGL: after 60 s, ${seen}`)),
+    60000,
+  );
+  outcome.finally(() => clearTimeout(timer)).catch(() => {});
+
+  const demandFrame = () => {
+    if (!released) {
+      dirtyHostState();
+      check(
+        wasm.mln_render_session_demand_frame(session, demand, prepare()),
+        "borrowed WebGL: demand",
+      );
+    }
+  };
+
+  const syncBuf = alloc(24);
+  const frameInfo = alloc(40);
+  const acquiredOut = alloc(8);
+  const pixels = new Uint8Array(SIZE * SIZE * 4);
+  const hostPixel = new Uint8Array(4);
+
+  const attach = alloc(96);
+  view().setUint32(attach, 96, true);
+  view().setUint32(attach + 4, driver === "caller" ? 2 : 1, true);
+  view().setUint32(attach + 8, producerSyncFlag, true);
+  view().setUint32(attach + 16, wake, true);
+  view().setUint32(
+    attach + 20,
+    callback(() => {
+      if (released) return;
+      view().setBigUint64(batch, 0n, true);
+      view().setUint32(results, 16, true);
+      check(
+        wasm.mln_render_session_drain_frame_results(
+          session,
+          batch,
+          results,
+          prepare(),
+        ),
+        "borrowed WebGL: drain",
+      );
+      const count = view().getUint32(results + 12, true);
+      const stride = view().getUint32(results + 4, true);
+      const first = view().getUint32(results + 8, true);
+      let rendered = false;
+      let failed = false;
+      for (let i = 0; i < count; i++) {
+        const disposition = view().getUint32(first + i * stride + 4, true);
+        rendered ||= disposition === 0;
+        failed ||= disposition === 4;
+      }
+      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+      if (failed)
+        settled.reject(
+          new Error(`borrowed WebGL failed: ${failureOf(session)}`),
+        );
+      if (!rendered) return;
+
+      view().setBigUint64(acquiredOut, 0n, true);
+      check(
+        wasm.mln_render_session_acquire_frame(session, acquiredOut, prepare()),
+        "borrowed WebGL: acquire",
+      );
+      const frame = view().getBigUint64(acquiredOut, true);
+      if (frame === 0n) return;
+
+      view().setUint32(syncBuf, 24, true);
+      check(
+        wasm.mln_acquired_frame_get_producer_sync(frame, syncBuf, prepare()),
+        "borrowed WebGL: producer sync",
+      );
+      const producerSync = view().getUint32(syncBuf + 4, true);
+      if (producerSync !== expectedSyncKind)
+        throw new Error(
+          `expected sync ${expectedSyncKind}, got ${producerSync}`,
+        );
+
+      view().setUint32(frameInfo, 40, true);
+      check(
+        wasm.mln_acquired_frame_get_web_gl_texture(frame, frameInfo, prepare()),
+        "borrowed WebGL: get texture",
+      );
+      const slot = view().getUint32(frameInfo + 24, true);
+      const texHandle = view().getUint32(frameInfo + 28, true);
+      const glTarget = view().getUint32(frameInfo + 32, true);
+      const depthHandle = view().getUint32(frameInfo + 36, true);
+      const colorTexture = glue.mlnWebObjectGet(texHandle);
+      const depthTexture = depthHandle
+        ? glue.mlnWebObjectGet(depthHandle)
+        : null;
+      if (glTarget !== gl.TEXTURE_2D)
+        throw new Error(`unexpected target ${glTarget}`);
+      if (!swapping) {
+        if (colorTexture !== activeRing.colors[slot])
+          throw new Error("color texture mismatch");
+        if (withHostDepth) {
+          if (depthTexture !== activeRing.depths[slot])
+            throw new Error("depth texture mismatch");
+        } else if (depthHandle !== 0) {
+          throw new Error(`unexpected depth handle ${depthHandle}`);
+        }
+      }
+
+      // Read back the borrowed texture through our own FBO.
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, readFbo);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        colorTexture,
+        0,
+      );
+      gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        null,
+        0,
+      );
+
+      // Verify host default framebuffer (FBO 0) stayed green.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, hostPixel);
+      if (hostPixel[0] !== 0 || hostPixel[1] !== 255 || hostPixel[2] !== 0)
+        throw new Error(`host FBO 0 was clobbered: [${hostPixel}]`);
+
+      view().setUint32(syncBuf, 24, true);
+      view().setUint32(syncBuf + 4, expectedSyncKind, true);
+      view().setBigUint64(syncBuf + 8, 0n, true);
+      view().setBigUint64(syncBuf + 16, 0n, true);
+      check(
+        wasm.mln_acquired_frame_release(frame, syncBuf, prepare()),
+        "borrowed WebGL: release frame",
+      );
+
+      frames++;
+      const center = ((SIZE / 2) * SIZE + SIZE / 2) * 4;
+      const [r, g, b] = [
+        pixels[center],
+        pixels[center + 1],
+        pixels[center + 2],
+      ];
+      let white = 0;
+      for (let i = 0; i < pixels.length; i += 4)
+        if (pixels[i] > 200 && pixels[i + 1] > 200 && pixels[i + 2] > 200)
+          white++;
+      seen = `borrowed center ${[r, g, b]}, white=${white}, replaced=${replaced}`;
+      if (b > 200 && r < 50 && white > 20) {
+        if (!swapping && !replaced) {
+          swapping = true;
+          const nextRing = makeRing();
+          const nextTarget = makeTarget(nextRing);
+          const swapDone = completion();
+          dirtyHostState();
+          check(
+            wasm.mln_render_session_set_target(
+              session,
+              nextTarget.target,
+              swapDone.pointer,
+              prepare(),
+            ),
+            "borrowed WebGL: set_target",
+          );
+          nextTarget.handles.forEach((h) => wasm.mln_web_object_release(h));
+          swapDone.done
+            .then((status) => {
+              check(status, "borrowed WebGL: set_target completion");
+              activeRing = nextRing;
+              swapping = false;
+              replaced = true;
+              demandFrame();
+            })
+            .catch((error) => settled.reject(error));
+        } else if (replaced && colorTexture === activeRing.colors[slot]) {
+          settled.resolve();
+        }
+      }
+    }),
+    true,
+  );
+  view().setUint32(attach + 40, wake, true);
+  view().setUint32(attach + 44, callback(demandFrame), true);
+  if (driver === "caller") {
+    let queued = false;
+    view().setUint32(attach + 64, wake, true);
+    view().setUint32(
+      attach + 68,
+      callback(() => {
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (!released) {
+            dirtyHostState();
+            check(
+              wasm.mln_render_session_service_driver_work(session, prepare()),
+              "borrowed WebGL: service",
+            );
+          }
+        });
+      }),
+      true,
+    );
+  }
+
+  const attached = completion();
+  out = alloc(8);
+  dirtyHostState();
+  check(
+    wasm.mln_map_attach(
+      map,
+      initialTarget.target,
+      device,
+      attach,
+      out,
+      attached.pointer,
+      prepare(),
+    ),
+    "borrowed WebGL: attach",
+  );
+  initialTarget.handles.forEach((h) => wasm.mln_web_object_release(h));
+  session = view().getBigUint64(out, true);
+  check(await attached.done, "borrowed WebGL: the attach");
+  log("borrowed WebGL attached");
+  check(await styled.done, "the style");
+  demandFrame();
+  await outcome;
+  log("borrowed WebGL shown and replaced; detaching");
+
+  const detached = completion();
+  check(
+    wasm.mln_render_session_detach(session, detached.pointer, prepare()),
+    "borrowed WebGL: detach",
+  );
+  check(await detached.done, "borrowed WebGL: the detach");
+  const release = completion();
+  check(
+    wasm.mln_render_session_release(session, release.pointer, prepare()),
+    "borrowed WebGL: release",
+  );
+  check(await release.done, "borrowed WebGL: the release");
+  released = true;
+  wasm.mln_gpu_device_release(device);
+}
+
 try {
   await show("the first session", "detach");
   await show("the second session", "abandon");
   await show("the third session", "detach");
+  if (params.get("backend") === "gl") await showBorrowedWebGl();
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: 3,
+    sessions: params.get("backend") === "gl" ? 4 : 3,
     frames,
     spawned,
   });

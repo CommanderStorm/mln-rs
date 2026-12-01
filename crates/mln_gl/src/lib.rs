@@ -55,6 +55,8 @@ pub mod exported_target;
 mod overlay;
 #[cfg(all(unix, not(target_vendor = "apple")))]
 pub mod surface_target;
+#[cfg(target_arch = "wasm32")]
+mod web_borrowed;
 #[cfg(windows)]
 mod wgl;
 #[cfg(windows)]
@@ -80,6 +82,8 @@ pub use exported_target::ExportedTarget;
 pub use gpu::GlGpu;
 #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
 pub use overlay::{Overlay, OverlayTarget};
+#[cfg(target_arch = "wasm32")]
+pub use web_borrowed::{BorrowedTarget, BorrowedTextures, WebGlDevice, WebTexture};
 /// Frames drawn into textures of the library's and read back.
 #[cfg(not(target_arch = "wasm32"))]
 pub type OffscreenTarget = mln_gfx::offscreen_target::OffscreenTarget<GlGpu>;

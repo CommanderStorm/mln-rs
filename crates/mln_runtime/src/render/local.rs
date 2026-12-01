@@ -14,10 +14,6 @@
     clippy::match_wildcard_for_single_variants,
     reason = "the backends' variants depend on the build's features and target"
 )]
-#![cfg_attr(
-    all(target_family = "wasm", not(feature = "webgpu")),
-    expect(dead_code, reason = "WebGL2 renders only into a canvas, whose target makes its backend")
-)]
 
 use std::sync::Arc;
 
@@ -118,7 +114,7 @@ impl Borrowed<mln_webgpu::RendererBackend> for mln_webgpu::BorrowedTarget {
     }
 }
 
-#[cfg(all(feature = "gl", not(target_family = "wasm")))]
+#[cfg(feature = "gl")]
 impl Borrowed<mln_gl::RendererBackend> for mln_gl::BorrowedTarget {
     fn select(&mut self, slot: usize) {
         mln_gl::BorrowedTarget::select(self, slot);
@@ -484,14 +480,10 @@ impl LocalBackend for mln_d3d12::RendererBackend {
 
 #[cfg(feature = "gl")]
 impl LocalBackend for mln_gl::RendererBackend {
-    #[cfg(not(target_family = "wasm"))]
     type RingTextures = mln_gl::BorrowedTextures;
-    #[cfg(target_family = "wasm")]
-    type RingTextures = std::convert::Infallible;
 
     fn ring_textures(ring: RingKind) -> Option<Self::RingTextures> {
         match ring {
-            #[cfg(not(target_family = "wasm"))]
             RingKind::Gl(textures) => Some(textures),
             _ => None,
         }
@@ -501,7 +493,6 @@ impl LocalBackend for mln_gl::RendererBackend {
         BackendRef::Gl(self)
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
         Ok(Box::new(mln_gl::BorrowedTarget::new(textures, producer).map_err(gfx_error)?))
     }
@@ -865,9 +856,13 @@ fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error>
         #[cfg(all(feature = "gl", not(target_family = "wasm")))]
         Device::Gl(device) => gfx(mln_gl::RendererBackend::new(device).map_err(gfx_error)?, init),
         #[cfg(all(feature = "gl", target_family = "wasm"))]
-        Device::WebGl => {
+        Device::WebGl(Some(device)) => gfx(mln_gl::RendererBackend::from_web_gl(device), init),
+        #[cfg(all(feature = "gl", target_family = "wasm"))]
+        Device::WebGl(None) => {
             drop(init);
-            Err(Error::unsupported("WebGL2 renders only into a canvas, with the canvas's own context"))
+            Err(Error::unsupported(
+                "WebGL2 renders into a canvas, or into borrowed textures on a wrapped WebGL2 context",
+            ))
         }
     }
 }
@@ -985,14 +980,18 @@ fn surface_backend(
             Ok(presenting(backend, target))
         }
         #[cfg(all(feature = "gl", target_family = "wasm"))]
-        (Device::WebGl, SurfaceKind::WebCanvas { canvas, .. }) => {
+        (Device::WebGl(wrapped), SurfaceKind::WebCanvas { canvas, .. }) => {
             use wasm_bindgen::JsCast as _;
             // WebGL draws no overlay.
             let canvas = match canvas.dyn_into::<web_sys::OffscreenCanvas>() {
                 Ok(canvas) => mln_gl::WebCanvas::Offscreen(canvas),
                 Err(canvas) => mln_gl::WebCanvas::Element(canvas.unchecked_into()),
             };
-            let (backend, target) = mln_gl::CanvasTarget::with_backend(canvas, size).map_err(gfx_error)?;
+            let (backend, target) = match wrapped {
+                Some(device) => mln_gl::CanvasTarget::with_wrapped(device, canvas, size),
+                None => mln_gl::CanvasTarget::with_backend(canvas, size),
+            }
+            .map_err(gfx_error)?;
             Ok(presenting(backend, target))
         }
         (_, kind) => new_gfx(device, FramesInit::Surface(Surface { kind, cap_frame_rate }, overlay, size)),
@@ -1362,7 +1361,7 @@ fn default_surface_device(surface: &Surface) -> Result<Device, Error> {
         }
         // A WebGPU build asked the browser for a device before the build.
         #[cfg(all(target_family = "wasm", feature = "gl"))]
-        SurfaceKind::WebCanvas { .. } => Ok(Device::WebGl),
+        SurfaceKind::WebCanvas { .. } => Ok(Device::WebGl(None)),
         #[cfg(all(target_family = "wasm", not(feature = "gl")))]
         SurfaceKind::WebCanvas { .. } => Err(Error::invalid_state("the browser's WebGPU device isn't there yet")),
     }

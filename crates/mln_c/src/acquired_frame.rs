@@ -17,7 +17,7 @@ use crate::generated::types::{
     mln_acquired_frame, mln_android_hardware_buffer_frame, mln_d3d12_texture_frame, mln_diagnostic, mln_dma_buf_frame,
     mln_dma_buf_plane, mln_dxgi_shared_texture_frame, mln_gpu_sync, mln_io_surface_frame, mln_metal_texture_frame,
     mln_opaque_fd_frame, mln_open_gl_texture_frame, mln_render_frame_result, mln_render_session, mln_status,
-    mln_vulkan_texture_frame, mln_web_gpu_texture_frame,
+    mln_vulkan_texture_frame, mln_web_gl_texture_frame, mln_web_gpu_texture_frame,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, render_session};
@@ -28,6 +28,7 @@ abi::versioned!(
     mln_vulkan_texture_frame,
     mln_metal_texture_frame,
     mln_open_gl_texture_frame,
+    mln_web_gl_texture_frame,
     mln_web_gpu_texture_frame,
     mln_io_surface_frame,
     mln_dma_buf_frame,
@@ -48,6 +49,22 @@ struct FrameObject {
     /// The planes of an exported dmabuf, which `mln_dma_buf_frame.planes`
     /// points into while the frame lives.
     dma_buf_planes: Vec<mln_dma_buf_plane>,
+    /// The web object handles of a WebGL2 frame's color and depth textures,
+    /// kept alive until the frame and all its views end.
+    #[cfg(all(target_family = "wasm", feature = "gl"))]
+    web_gl_textures: (u32, u32),
+}
+
+#[cfg(all(target_family = "wasm", feature = "gl"))]
+impl Drop for FrameObject {
+    fn drop(&mut self) {
+        if self.web_gl_textures.0 != 0 {
+            crate::web::release(self.web_gl_textures.0);
+        }
+        if self.web_gl_textures.1 != 0 {
+            crate::web::release(self.web_gl_textures.1);
+        }
+    }
 }
 
 /// What a frame's handle holds.
@@ -130,11 +147,21 @@ pub(crate) unsafe extern "C" fn mln_render_session_acquire_frame(
                 .collect(),
             _ => Vec::new(),
         };
+        #[cfg(all(target_family = "wasm", feature = "gl"))]
+        let web_gl_textures = match frame.texture().map(|texture| &texture.kind) {
+            Some(FrameTextureKind::WebGl { texture, depth, .. }) => (
+                crate::web::insert(texture.raw().clone().into()),
+                depth.as_ref().map_or(0, |depth| crate::web::insert(depth.raw().clone().into())),
+            ),
+            _ => (0, 0),
+        };
         let frame = FrameObject {
             frame: Mutex::new(Held { frame: Some(frame), discarded: None }),
             views: AtomicU32::new(0),
             initial_scale_factor: object.initial_scale_factor,
             dma_buf_planes,
+            #[cfg(all(target_family = "wasm", feature = "gl"))]
+            web_gl_textures,
         };
         // A frame that gets no handle drops, which gives it back.
         *out_frame = FRAMES.insert(Arc::new(frame))?;
@@ -561,6 +588,50 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_open_gl_texture(
         };
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_frame, &record) }
+    })
+}
+
+/// `mln_acquired_frame_get_web_gl_texture()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gl_texture(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_web_gl_texture_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_frame), {
+        #[cfg(all(target_family = "wasm", feature = "gl"))]
+        {
+            // SAFETY: the caller's contract.
+            unsafe { abi::check_out_size(out_frame) }?;
+            let (texture, scale_factor, slot, handles) = with_live_frame(frame, |object, acquired| {
+                let texture = acquired.texture().cloned().ok_or_else(|| unsupported("the frame has no texture"))?;
+                let scale_factor = acquired.result().view.as_ref().map_or(object.initial_scale_factor, |view| {
+                    crate::map::exact_scale_factor(object.initial_scale_factor, view.extent.scale_factor)
+                });
+                Ok((texture, scale_factor, acquired.slot() as u32, object.web_gl_textures))
+            })?;
+            let record = match texture.native_kind() {
+                Some(&FrameTextureKind::WebGl { target, .. }) => mln_web_gl_texture_frame {
+                    size: size_of::<mln_web_gl_texture_frame>() as u32,
+                    width: texture.size.width,
+                    height: texture.size.height,
+                    scale_factor,
+                    slot,
+                    texture: handles.0,
+                    target,
+                    depth_texture: handles.1,
+                },
+                _ => return Err(different_backend()),
+            };
+            // SAFETY: the caller's contract.
+            unsafe { abi::write_sized(out_frame, &record) }
+        }
+        #[cfg(not(all(target_family = "wasm", feature = "gl")))]
+        other_backend(frame, out_frame)
     })
 }
 

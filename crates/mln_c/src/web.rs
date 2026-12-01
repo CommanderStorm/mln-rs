@@ -67,7 +67,7 @@ mod table {
         object(handle).ok_or_else(|| Error::invalid_argument(format!("{name} names no object")))
     }
 
-    pub(super) fn release(handle: u32) {
+    pub(crate) fn release(handle: u32) {
         let Some(index) = (handle as usize).checked_sub(1) else { return };
         TABLE.with(|table| {
             let mut table = table.borrow_mut();
@@ -78,8 +78,10 @@ mod table {
     }
 }
 
+#[cfg(all(target_family = "wasm", feature = "gl"))]
+pub(crate) use table::insert;
 #[cfg(target_family = "wasm")]
-pub(crate) use table::required;
+pub(crate) use table::{release, required};
 
 /// The callback trampolines: the browser host can't put its own functions
 /// in the module's function table, so it puts a trampoline's address in a
@@ -161,7 +163,7 @@ use crate::generated::types::mln_web_object;
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_web_object_release(object: mln_web_object) {
     #[cfg(target_family = "wasm")]
-    table::release(object);
+    release(object);
     #[cfg(not(target_family = "wasm"))]
     let _ = object;
 }

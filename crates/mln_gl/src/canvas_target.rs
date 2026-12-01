@@ -58,6 +58,13 @@ impl WebCanvas {
         }
     }
 
+    fn as_js_value(&self) -> &wasm_bindgen::JsValue {
+        match self {
+            WebCanvas::Offscreen(canvas) => canvas.as_ref(),
+            WebCanvas::Element(canvas) => canvas.as_ref(),
+        }
+    }
+
     fn context(&self, attributes: &WebGlContextAttributes) -> Result<Option<js_sys::Object>, wasm_bindgen::JsValue> {
         match self {
             WebCanvas::Offscreen(canvas) => canvas.get_context_with_context_options("webgl2", attributes),
@@ -105,6 +112,27 @@ impl CanvasTarget {
         // heatmap's half-float one).
         let _ = webgl2.get_extension("EXT_color_buffer_float");
         let backend = RendererBackend::from_parts(webgl2, Box::new(CanvasContext));
+        Ok((backend, CanvasTarget { canvas, size, canvas_size: size, image: FrameImports::default() }))
+    }
+
+    /// A backend on the host's wrapped WebGL2 context `device`, and a target
+    /// that draws into `canvas`, which must be the context's own canvas.
+    ///
+    /// Fails with [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) when
+    /// `canvas` isn't the wrapped context's canvas.
+    pub fn with_wrapped(
+        device: &crate::web_borrowed::WebGlDevice,
+        canvas: impl Into<WebCanvas>,
+        size: Size,
+    ) -> Result<(RendererBackend, CanvasTarget), Error> {
+        let canvas = canvas.into();
+        if !device.matches_canvas(canvas.as_js_value()) {
+            return Err(Error::invalid_argument(
+                "a web canvas target on a wrapped WebGL2 device must use that context's canvas",
+            ));
+        }
+        canvas.set_size(size);
+        let backend = RendererBackend::from_web_gl(device);
         Ok((backend, CanvasTarget { canvas, size, canvas_size: size, image: FrameImports::default() }))
     }
 }

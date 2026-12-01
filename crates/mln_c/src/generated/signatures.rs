@@ -60,6 +60,11 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_vulkan_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
+    *mut mln_web_gl_texture_frame,
+    *mut mln_diagnostic,
+) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_web_gl_texture;
+const _: unsafe extern "C" fn(
+    mln_acquired_frame,
     *mut mln_web_gpu_texture_frame,
     *mut mln_diagnostic,
 ) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_web_gpu_texture;

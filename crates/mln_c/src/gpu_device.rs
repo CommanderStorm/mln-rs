@@ -402,6 +402,12 @@ fn capabilities(device: &Device) -> mln_gpu_device_capabilities {
         let (producer, consumer) = mln_gl::BorrowedTextures::sync_kinds();
         sync = producer.union(consumer);
     }
+    #[cfg(all(target_family = "wasm", feature = "gl"))]
+    if device.is_wrapped_web_gl() {
+        target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_WEB_GL_BORROWED_TEXTURES;
+        let (producer, consumer) = mln_gl::BorrowedTextures::sync_kinds();
+        sync = producer.union(consumer);
+    }
     #[cfg(backend_d3d12)]
     if let Device::D3d12(_) = device {
         target_kinds |= types::MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES

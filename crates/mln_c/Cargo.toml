@@ -67,7 +67,7 @@ mln_gl = { workspace = true, optional = true }
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["MessagePort"] }
+web-sys = { workspace = true, features = ["MessagePort", "WebGlTexture"] }
 
 # The host's Vulkan devices, images and surfaces.
 [target.'cfg(not(any(target_vendor = "apple", target_family = "wasm")))'.dependencies]

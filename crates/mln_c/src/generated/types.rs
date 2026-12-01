@@ -1978,10 +1978,10 @@ pub struct mln_render_session_attach_options {
    DirectComposition visual, or an exported ring.
  - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a XAML `SwapChainPanel`,
    on the panel's UI thread.
- - Either one for a web canvas. In a browser both run on the thread that
-   loaded the library: MLN_RENDER_DRIVER_CORE_WORKER in the library's own
-   tasks, and MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD when you service the
-   session.
+ - Either one for a web canvas or a borrowed ring of WebGL2 textures. In a
+   browser both run on the thread that loaded the library:
+   MLN_RENDER_DRIVER_CORE_WORKER in the library's own tasks, and
+   MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD when you service the session.
  - Either one for a Metal layer, a Vulkan surface, an OpenGL surface, or a
    borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures. A build may
    drive these on MLN_RENDER_DRIVER_CORE_WORKER only, and fails an attach
@@ -2187,6 +2187,8 @@ pub const MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES: mln_render_target_kind
 /** A DirectComposition visual or XAML `SwapChainPanel` that shows a D3D12
  swap chain.*/
 pub const MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION: mln_render_target_kind = 19;
+/// A ring of your WebGL2 textures.
+pub const MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES: mln_render_target_kind = 20;
 /// The kind of a render target, which says what its descriptor holds.
 pub type mln_render_target_kind = u32;
 pub const MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN: mln_render_target_kind_flag = 1;
@@ -2206,6 +2208,7 @@ pub const MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING: mln_render_target_kind_flag
 pub const MLN_RENDER_TARGET_KIND_FLAG_WEB_CANVAS: mln_render_target_kind_flag = 65536;
 pub const MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES: mln_render_target_kind_flag = 131072;
 pub const MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION: mln_render_target_kind_flag = 262144;
+pub const MLN_RENDER_TARGET_KIND_FLAG_WEB_GL_BORROWED_TEXTURES: mln_render_target_kind_flag = 524288;
 /// A render target kind, as a bit in a set.
 pub type mln_render_target_kind_flag = u32;
 /// A set of mln_render_target_kind_flag bits.
@@ -2476,6 +2479,39 @@ pub struct mln_open_gl_borrowed_textures_target {
     pub depth_textures: *const mln_open_gl_borrowed_texture,
     pub depth_texture_count: usize,
 }
+/// A WebGL2 texture of a borrowed ring.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gl_borrowed_texture {
+    /// Your `WebGLTexture`.
+    pub texture: mln_web_object,
+}
+/** A ring of your WebGL2 textures to render into, on an OpenGL device that
+ mln_gpu_device_wrap_open_gl() made from your `WebGL2RenderingContext`.
+
+ `physical_width` and `physical_height` give the textures' size in pixels,
+ which is usually `logical_size` times the map's scale factor. Each texture
+ must be a `GL_TEXTURE_2D` texture of your context with `RGBA8` storage of
+ that size. The ring holds up to MLN_TEXTURE_RING_MAX_DEPTH distinct
+ textures.
+
+ Give the ring `depth_textures` to draw into each frame depth-tested against
+ the map, as mln_frame_projection says: one for each of `textures`, at the
+ same index, or none. Each frame clears the one at its slot, and renders the
+ map's depth and stencil into it. They must be distinct `GL_TEXTURE_2D`
+ textures of your context, with storage of the size of `textures` in a format
+ of mln_gpu_device_capabilities.depth_stencil_formats.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gl_borrowed_textures_target {
+    pub logical_size: mln_logical_size,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub textures: *const mln_web_gl_borrowed_texture,
+    pub texture_count: usize,
+    pub depth_textures: *const mln_web_gl_borrowed_texture,
+    pub depth_texture_count: usize,
+}
 /// A WebGPU texture of a borrowed ring.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -2697,6 +2733,7 @@ pub union mln_render_target_data {
     pub web_canvas: mln_web_canvas_target,
     pub d3d12_borrowed_textures: mln_d3d12_borrowed_textures_target,
     pub d3d12_composition: mln_d3d12_composition_target,
+    pub web_gl_borrowed_textures: mln_web_gl_borrowed_textures_target,
 }
 /** What a render session renders into: one kind of target, and its
  descriptor.
@@ -4478,6 +4515,26 @@ pub struct mln_open_gl_texture_frame {
     /** The depth texture's internal format, such as GL_DEPTH24_STENCIL8, or zero
  for a borrowed ring's.*/
     pub depth_internal_format: u32,
+}
+/** The WebGL2 texture of an acquired frame.
+
+ The depth member is set when the frame has a depth texture: one of a
+ borrowed ring's `depth_textures`. Otherwise it is 0.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gl_texture_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    /// The texture's index in the descriptor's `textures`.
+    pub slot: u32,
+    /// The `WebGLTexture`.
+    pub texture: mln_web_object,
+    /// The texture's target (`GL_TEXTURE_2D`).
+    pub target: u32,
+    /// The `WebGLTexture` that holds the frame's depth and stencil.
+    pub depth_texture: mln_web_object,
 }
 /// The IOSurface of an exported ring's acquired frame.
 #[repr(C)]

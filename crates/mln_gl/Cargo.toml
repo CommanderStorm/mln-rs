@@ -53,6 +53,7 @@ web-sys = { workspace = true, features = [
   "HtmlCanvasElement",
   "WebGl2RenderingContext",
   "WebGlContextAttributes",
+  "WebGlTexture",
 ] }
 
 # The programs, which the tests compile and draw with, and the conformance

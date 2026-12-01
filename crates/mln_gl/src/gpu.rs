@@ -147,28 +147,34 @@ struct Buffer {
 }
 
 /// What a texture is to GL.
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Object {
     /// A texture, which the backend deletes with its texture if it made it
     /// (`owned`).
     Texture { name: TextureID, owned: bool },
+    /// A host `WebGLTexture`, imported for rendering into a framebuffer. The
+    /// host owns it, so the backend never deletes it.
+    #[cfg(target_family = "wasm")]
+    WebTexture(web_sys::WebGlTexture),
     /// An attachment of a framebuffer made elsewhere, `None` for the
     /// default framebuffer, which passes draw into as it is.
     Framebuffer(Option<FramebufferID>),
 }
 
 impl Object {
-    /// The GL texture, unless it is a framebuffer's attachment.
-    fn name(self) -> Option<TextureID> {
-        match self {
+    /// The GL texture, unless it is a framebuffer's attachment or a host WebGL
+    /// texture outside `glow`'s table.
+    fn name(&self) -> Option<TextureID> {
+        match *self {
             Object::Texture { name, .. } => Some(name),
+            #[cfg(target_family = "wasm")]
+            Object::WebTexture(_) => None,
             Object::Framebuffer(_) => None,
         }
     }
 
     /// The GL texture that the backend made, which it deletes.
-    fn owned(self) -> Option<TextureID> {
-        match self {
+    fn owned(&self) -> Option<TextureID> {
+        match *self {
             Object::Texture { name, owned: true } => Some(name),
             _ => None,
         }
@@ -652,6 +658,16 @@ impl GlGpu {
         self.textures.insert(Texture { object, size, format, usage, mipmapped })
     }
 
+    #[cfg(target_family = "wasm")]
+    /// Takes a host `WebGLTexture` of `desc`'s size, format, usage and mips
+    /// as a render-target texture of this backend. Destroying it deletes its
+    /// cached framebuffers and forgets it; the texture stays the host's.
+    pub(crate) fn import_web_texture(&mut self, texture: web_sys::WebGlTexture, desc: &TextureDesc<'_>) -> TextureId {
+        let object = Object::WebTexture(texture);
+        let (size, format, usage, mipmapped) = (desc.size, desc.format, desc.usage, desc.mipmapped);
+        self.textures.insert(Texture { object, size, format, usage, mipmapped })
+    }
+
     /// Takes a framebuffer made elsewhere, of `size` pixels, such as a
     /// window surface's default framebuffer (`None`) or a host's, as
     /// textures of this backend: its color attachment of the format
@@ -888,9 +904,12 @@ impl GlGpu {
         depth_stencil: Option<TextureId>,
         label: &str,
     ) -> Result<Option<FramebufferID>, GpuError> {
-        let imported = |id: Option<TextureId>| match id.and_then(|id| self.textures.get(id))?.object {
-            Object::Framebuffer(framebuffer) => Some(framebuffer),
+        let GlGpu { textures, context, framebuffers, .. } = self;
+        let imported = |id: Option<TextureId>| match &id.and_then(|id| textures.get(id))?.object {
+            Object::Framebuffer(framebuffer) => Some(*framebuffer),
             Object::Texture { .. } => None,
+            #[cfg(target_family = "wasm")]
+            Object::WebTexture(_) => None,
         };
         match (imported(color), imported(depth_stencil)) {
             (None, None) => {}
@@ -903,37 +922,68 @@ impl GlGpu {
                 )));
             }
         }
-        if let Some(&framebuffer) = self.framebuffers.get(&(color, depth_stencil)) {
+        if let Some(&framebuffer) = framebuffers.get(&(color, depth_stencil)) {
             return Ok(Some(framebuffer));
         }
-        let (gl, state) = self.context.parts();
+        let color_object = color.and_then(|id| textures.get(id)).map(|texture| &texture.object);
+        let depth_object = depth_stencil.and_then(|id| textures.get(id)).map(|texture| {
+            let attachment =
+                if texture.format.has_stencil() { glow::DEPTH_STENCIL_ATTACHMENT } else { glow::DEPTH_ATTACHMENT };
+            (attachment, &texture.object)
+        });
+        let attach = |context: &GlContext, attachment: u32, object: &Object| match object {
+            Object::Texture { name, .. } => {
+                // SAFETY: the framebuffer is bound and the texture is alive.
+                unsafe {
+                    context.gl().framebuffer_texture_2d(
+                        glow::FRAMEBUFFER,
+                        attachment,
+                        glow::TEXTURE_2D,
+                        Some(*name),
+                        0,
+                    );
+                }
+            }
+            #[cfg(target_family = "wasm")]
+            Object::WebTexture(texture) => {
+                context.webgl2().framebuffer_texture_2d(
+                    web_sys::WebGl2RenderingContext::FRAMEBUFFER,
+                    attachment,
+                    web_sys::WebGl2RenderingContext::TEXTURE_2D,
+                    Some(texture),
+                    0,
+                );
+            }
+            Object::Framebuffer(_) => {}
+        };
         // SAFETY: the framebuffer is new, the textures are alive, and the
         // framebuffer is deleted if GL can't draw into them.
         let framebuffer = unsafe {
+            let (gl, state) = context.parts();
             let framebuffer = gl.create_framebuffer().map_err(GpuError::Invalid)?;
             state.bind_framebuffer(gl, Some(framebuffer));
-            if let Some(name) = color.and_then(|id| self.textures.get(id)).and_then(|texture| texture.object.name()) {
-                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(name), 0);
+            if let Some(object) = color_object {
+                attach(context, glow::COLOR_ATTACHMENT0, object);
             } else {
                 // Desktop OpenGL 3.3 finds a framebuffer incomplete where a
                 // draw or read buffer has no attachment.
+                let gl = context.gl();
                 gl.draw_buffers(&[glow::NONE]);
                 gl.read_buffer(glow::NONE);
             }
-            if let Some(texture) = depth_stencil.and_then(|id| self.textures.get(id)) {
-                let attachment =
-                    if texture.format.has_stencil() { glow::DEPTH_STENCIL_ATTACHMENT } else { glow::DEPTH_ATTACHMENT };
-                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, attachment, glow::TEXTURE_2D, texture.object.name(), 0);
+            if let Some((attachment, object)) = depth_object {
+                attach(context, attachment, object);
             }
-            let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            let status = context.gl().check_framebuffer_status(glow::FRAMEBUFFER);
             if status != glow::FRAMEBUFFER_COMPLETE {
+                let (gl, state) = context.parts();
                 state.forget_framebuffer(framebuffer);
                 gl.delete_framebuffer(framebuffer);
                 return Err(GpuError::Invalid(format!("{label}: GL can't draw into its attachments ({status:#x})")));
             }
             framebuffer
         };
-        self.framebuffers.insert((color, depth_stencil), framebuffer);
+        framebuffers.insert((color, depth_stencil), framebuffer);
         Ok(Some(framebuffer))
     }
 
@@ -1603,7 +1653,7 @@ impl Gpu for GlGpu {
 
     fn attaches_with_any_color(&self, depth_stencil: TextureId) -> bool {
         let texture = self.textures.get(depth_stencil);
-        texture.is_some_and(|texture| matches!(texture.object, Object::Texture { .. }))
+        texture.is_some_and(|texture| !matches!(texture.object, Object::Framebuffer(_)))
     }
 
     fn begin_pass(&mut self, desc: &PassDesc<'_>) -> Result<(), GpuError> {

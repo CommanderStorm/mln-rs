@@ -2,8 +2,8 @@
 //! that the handle sends it.
 
 #![cfg_attr(
-    target_family = "wasm",
-    expect(unreachable_code, unused_variables, reason = "the browser build renders into no borrowed ring")
+    all(target_family = "wasm", not(feature = "gl")),
+    expect(unreachable_code, unused_variables, reason = "the browser WebGPU build renders into no borrowed ring")
 )]
 
 use std::any::Any;

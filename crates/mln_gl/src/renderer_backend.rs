@@ -164,6 +164,17 @@ impl RendererBackend {
         RendererBackend { gpu: GlGpu::on(GlContext::new(webgl2, platform)) }
     }
 
+    /// A backend on the host's wrapped WebGL2 context.
+    #[cfg(target_arch = "wasm32")]
+    #[must_use]
+    pub fn from_web_gl(device: &crate::web_borrowed::WebGlDevice) -> Self {
+        let webgl2 = device.context().clone();
+        // WebGL2 renders into float textures once this is asked for (the
+        // heatmap's half-float one).
+        let _ = webgl2.get_extension("EXT_color_buffer_float");
+        Self::from_parts(webgl2.clone(), Box::new(crate::web_borrowed::HostWebGlContext::new(webgl2)))
+    }
+
     /// `GL_RENDERER`: the name of the GL implementation.
     #[must_use]
     pub fn renderer_name(&self) -> String {

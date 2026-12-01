@@ -45,6 +45,7 @@ typedef struct mln_test_target_call {
     mln_metal_borrowed_texture metal[MLN_TEST_RING_TEXTURES];
     mln_vulkan_borrowed_texture vulkan[MLN_TEST_RING_TEXTURES];
     mln_open_gl_borrowed_texture opengl[MLN_TEST_RING_TEXTURES];
+    mln_web_gl_borrowed_texture webgl[MLN_TEST_RING_TEXTURES];
     mln_web_gpu_borrowed_texture webgpu[MLN_TEST_RING_TEXTURES];
   } textures;
 } mln_test_target_call;
