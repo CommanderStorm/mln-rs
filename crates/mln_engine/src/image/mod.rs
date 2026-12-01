@@ -1,11 +1,7 @@
-//! Images: the codecs, ports of those `include/mln/util/image.hpp` declares
-//! (`decodeImage`, `encodePNG`), from
-//! `platform/default/src/mln/util/{image,jpeg_reader,png_reader,png_writer}.cpp`.
+//! Images: the codecs (`decode_image` for PNG, JPEG and WebP, and
+//! `encode_png`), which fail with an error that carries a message.
 //!
-//! C++ throws `std::runtime_error`; here the functions return
-//! `Err(message)` with the same message.
-//!
-//! Port-only: `decoder::decode` is how the map's code decodes images: with
+//! `decoder::decode` is how the map's code decodes images: with
 //! `decode_image` natively, and with the browser's decoders on wasm.
 //!
 //! The style's images, as the renderer's layouts request them, are in

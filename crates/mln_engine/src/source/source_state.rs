@@ -552,7 +552,7 @@ mod tests {
     }
 
     impl StubTile {
-        fn new(_x: u32) -> Self {
+        fn new() -> Self {
             StubTile { version: 0, applied: RefCell::default() }
         }
 
@@ -623,12 +623,13 @@ mod tests {
         state.coalesce_changes(tiles.iter_mut().map(|tile| &mut **tile), &mut ChangedBuckets::default());
     }
 
-    // gtest: SourceFeatureState.CoalesceChanges
+    // Each frame, a tile gets the changes since it last drew, or the whole
+    // state when it draws for the first time.
     #[test]
-    fn coalesce_changes() {
+    fn a_tile_gets_each_change_once() {
         let mut state = SourceFeatureState::new();
-        let mut a = StubTile::new(0);
-        let mut b = StubTile::new(1);
+        let mut a = StubTile::new();
+        let mut b = StubTile::new();
         let layer = Some("layer");
 
         state.update_state(layer, "1", &hover());
@@ -673,7 +674,7 @@ mod tests {
     #[test]
     fn coalesce_changes_after_relayout() {
         let mut state = SourceFeatureState::new();
-        let mut a = StubTile::new(0);
+        let mut a = StubTile::new();
         let layer = Some("layer");
 
         state.update_state(layer, "1", &hover());
@@ -753,7 +754,7 @@ mod tests {
                     let sequence = [first, second, third];
                     let mut state = SourceFeatureState::new();
                     let mut expected = FeatureStates::default();
-                    let mut tile = StubTile::new(0);
+                    let mut tile = StubTile::new();
                     apply(&mut state, &mut expected, Op::Set("1", "a"));
                     apply(&mut state, &mut expected, Op::Set("1", "b"));
                     apply(&mut state, &mut expected, Op::Set("2", "a"));
@@ -783,7 +784,7 @@ mod tests {
     #[test]
     fn given_states_replace_what_the_source_held() {
         let mut state = SourceFeatureState::new();
-        let mut tile = StubTile::new(0);
+        let mut tile = StubTile::new();
         let (first, _) = states_of(&[&hover(), &hover()]);
         state.set_states(Some(&first));
         render_frame(&mut state, &mut [&mut tile]);
@@ -807,7 +808,7 @@ mod tests {
         // No state takes the rest, and a tile seen for the first time draws
         // none.
         state.set_states(None);
-        let mut fresh = StubTile::new(1);
+        let mut fresh = StubTile::new();
         render_frame(&mut state, &mut [&mut tile, &mut fresh]);
         assert!(tile.drawn().is_empty());
         assert!(fresh.drawn().is_empty());
@@ -826,7 +827,7 @@ mod tests {
             for op in ops() {
                 for (second, expected) in &targets {
                     let mut state = SourceFeatureState::new();
-                    let mut tile = StubTile::new(0);
+                    let mut tile = StubTile::new();
                     state.set_states(Some(first));
                     render_frame(&mut state, &mut [&mut tile]);
                     apply(&mut state, &mut FeatureStates::default(), op);
@@ -866,7 +867,7 @@ mod tests {
                         for second_state in &options {
                             for between in ["render", "no render", "together"] {
                                 let mut state = SourceFeatureState::new();
-                                let mut tile = StubTile::new(0);
+                                let mut tile = StubTile::new();
                                 state.set_states(Some(start));
                                 render_frame(&mut state, &mut [&mut tile]);
                                 let one = changed(start, &[(first, first_state)]);
@@ -906,7 +907,7 @@ mod tests {
     #[test]
     fn a_change_reaches_the_tiles_alone() {
         let mut state = SourceFeatureState::new();
-        let mut tile = StubTile::new(0);
+        let mut tile = StubTile::new();
         let (start, _) = states_of(&[&hover(), &hover()]);
         state.set_states(Some(&start));
         render_frame(&mut state, &mut [&mut tile]);
@@ -921,7 +922,7 @@ mod tests {
     #[test]
     fn a_change_after_the_renderers_own_call_takes_the_whole_state() {
         let mut state = SourceFeatureState::new();
-        let mut tile = StubTile::new(0);
+        let mut tile = StubTile::new();
         let (start, _) = states_of(&[&hover(), &FeatureState::new()]);
         state.set_states(Some(&start));
         render_frame(&mut state, &mut [&mut tile]);

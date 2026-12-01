@@ -68,7 +68,12 @@ uniform_block! {
         pub pattern_to: [f32; 4],
         pub texsize: [f32; 2],
         pub sdf: f32,
+        /// The pixel ratios of the from and to images.
+        pub pixel_ratio_from: f32,
+        pub pixel_ratio_to: f32,
+        pub pad1: f32,
         pub pad2: f32,
+        pub pad3: f32,
     }
 }
 
@@ -111,4 +116,4 @@ const _: () = assert!(size_of::<FillDrawableUnionUBO>() == 7 * 16);
 pub struct FillTilePropsUnionUBO {
     pub fill_pattern_tile_props_ubo: FillPatternTilePropsUBO,
 }
-const _: () = assert!(size_of::<FillTilePropsUnionUBO>() == 3 * 16);
+const _: () = assert!(size_of::<FillTilePropsUnionUBO>() == 4 * 16);

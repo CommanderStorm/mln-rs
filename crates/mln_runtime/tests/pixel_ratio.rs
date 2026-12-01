@@ -8,7 +8,7 @@ use mln_runtime::LogicalExtent;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
-use crate::support::still::{Requests, StillMap, StillOptions, file_response, not_found, serve};
+use crate::support::still::{Requests, StillMap, StillOptions, assert_same, file_response, not_found, serve};
 use crate::support::wait;
 
 const STYLE: &str = r##"{
@@ -97,12 +97,6 @@ fn sprites(requests: &Requests) -> Vec<String> {
 /// Sets the scale factor of `map`'s session to `ratio`, at the same size.
 fn set_ratio(map: &StillMap, ratio: f64) {
     wait(map.session.resize(LogicalExtent { size: SIZE, scale_factor: ratio }));
-}
-
-fn assert_same(actual: &PremultipliedImage, expected: &PremultipliedImage) {
-    assert_eq!(actual.size, expected.size);
-    let differing = actual.data.chunks(4).zip(expected.data.chunks(4)).filter(|(a, b)| a != b).count();
-    assert_eq!(differing, 0, "{differing} pixels differ");
 }
 
 /// The map at `pixel_ratio` from the start.

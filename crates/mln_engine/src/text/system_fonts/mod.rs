@@ -250,9 +250,8 @@ mod tests {
     /// font maps them.
     #[test]
     fn the_fonts_of_the_shaped_scripts_shape_them() {
-        let started = std::time::Instant::now();
         let ranges = shaped_ranges();
-        println!("found fonts for {ranges:04X?} in {:?}", started.elapsed());
+        println!("found fonts for {ranges:04X?}");
         for script in scripts::SCRIPTS.iter().filter(|script| script.ranges.iter().all(|r| ranges.contains(r))) {
             let sample = shaped_sample(script.probe);
             let face = SystemFonts.choose(&Vec::new(), &[script.probe]).expect("a font for a shaped script");

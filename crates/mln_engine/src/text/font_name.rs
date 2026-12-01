@@ -1,6 +1,6 @@
 //! What a `text-font` name says about the font it names, such as "Open Sans
 //! Semibold Italic": a family, a weight and a style. Local fonts are looked
-//! up by these, as MapLibre GL JS reads them for the glyphs it draws itself.
+//! up by these.
 
 /// The parts of a font name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,7 +1,5 @@
 use crate::conversion::Convertible;
-use crate::expression::forms::length::{
-    get_unicode_character_offset_on_validated_utf8, unicode_length_on_validated_utf8,
-};
+use crate::expression::forms::length::char_byte_offset;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, type_of};
@@ -33,20 +31,19 @@ impl IndexOf {
             Value::Null => "null".to_owned(),
             Value::Number(n) => to_string_double(*n),
             _ => {
-                // it should be impossible to get here - we do validation in
-                // evaluate()
+                // Unreachable: `eval_num` checks the keyword's type.
                 debug_assert!(false);
                 String::new()
             }
         };
-        let from_index_byte_offset = get_unicode_character_offset_on_validated_utf8(string, from_index_value);
+        let from_index_byte_offset = char_byte_offset(string, from_index_value);
         let Some(byte_index) =
             string[from_index_byte_offset..].find(keyword_string.as_str()).map(|i| i + from_index_byte_offset)
         else {
             return -1.0;
         };
         let prefix = &string[..byte_index];
-        let index = unicode_length_on_validated_utf8(prefix);
+        let index = prefix.chars().count();
         index as f64
     }
 
@@ -65,7 +62,7 @@ impl IndexOf {
             return None;
         };
 
-        let keyword_type = keyword.get_type();
+        let keyword_type = keyword.type_();
         if ![Type::Boolean, Type::String, Type::Number, Type::Null, Type::Value].contains(&keyword_type) {
             ctx.error(format!(
                 "Expected first argument to be of type boolean, string, number or null, but found {} instead",
@@ -93,15 +90,21 @@ impl IndexOf {
             )));
         }
 
-        // A negative or NaN index starts at 0.
-        let from_index_value = match &self.from_index {
-            Some(from_index) => from_index.eval_num(params)?.max(0.0) as usize,
-            None => 0,
+        let from_index = match &self.from_index {
+            Some(from_index) => from_index.eval_num(params)?.trunc(),
+            None => 0.0,
         };
 
+        // A NaN start index is 0. A negative one is 0 for a string, and counts
+        // back from the end of an array.
         match &*evaluated_input {
-            Value::String(s) => Ok(Self::evaluate_for_string_input(s, &evaluated_keyword, from_index_value)),
-            Value::Array(v) => Ok(Self::evaluate_for_array_input(v, &evaluated_keyword, from_index_value)),
+            Value::String(s) => {
+                Ok(Self::evaluate_for_string_input(s, &evaluated_keyword, from_index.max(0.0) as usize))
+            }
+            Value::Array(v) => {
+                let from_index = if from_index < 0.0 { v.len() as f64 + from_index } else { from_index };
+                Ok(Self::evaluate_for_array_input(v, &evaluated_keyword, from_index.max(0.0) as usize))
+            }
             _ => Err(EvaluationError::new(format!(
                 "Expected second argument to be of type array or string, but found {} instead.",
                 type_::to_string(&type_of(&evaluated_input))

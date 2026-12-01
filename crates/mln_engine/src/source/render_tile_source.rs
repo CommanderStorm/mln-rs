@@ -7,11 +7,12 @@ use mln_style::error::Error;
 use crate::draw::context::Context;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::query::FeatureExtensionValue;
-use crate::render::tile::{RenderTile, TileContent};
+use crate::render::tile::{RenderFade, RenderTile, TileContent};
 use crate::render::update_parameters::UpdateParameters;
 use crate::source::MapSettings;
 use crate::source::erased::{ErasedOrigin, ErasedSourceType};
 use crate::source::render_source::{RenderSource, RenderSourceBase, RenderTileParameters, TileOrder};
+use crate::tile::OverscaledTileID;
 use crate::tile_store::source_tiles::{CoverUpdate, SourceTiles};
 use crate::tile_store::store::TileStore;
 use crate::tile_store::tile_parameters::TileParameters;
@@ -29,6 +30,10 @@ pub(crate) struct RenderTileSource {
     fast_pfor_enabled: bool,
     /// The deepest zoom of the last cover's tiles.
     max_zoom: u8,
+    /// Whether an update that needed the tiles laid out again came while
+    /// the origin had no cover, such as before the source's data: the next
+    /// update with a cover lays them out.
+    relayout_pending: bool,
     render_tiles: Vec<RenderTile>,
     /// The render tiles in [`TileOrder::ById`], as indexes into them.
     order_by_id: Vec<usize>,
@@ -45,7 +50,7 @@ impl RenderTileSource {
         let tiles = &self.render_tiles;
         let rotation = Vec2::from_angle(bearing);
         let order = &mut self.order_by_y;
-        order.extend(0..tiles.len());
+        order.extend((0..tiles.len()).filter(|&i| !tiles[i].fade_parent_only));
         order.sort_by(|&a, &b| {
             let (a, b) = (&tiles[a].id.canonical, &tiles[b].id.canonical);
             let pa = rotation.rotate(Vec2::new(a.x as f32, a.y as f32));
@@ -69,6 +74,7 @@ impl RenderTileSource {
             key,
             fast_pfor_enabled: false,
             max_zoom: crate::tile::dem::TERRAIN_RGB_MAXZOOM,
+            relayout_pending: false,
             render_tiles: Vec::new(),
             order_by_id: Vec::new(),
             order_by_y: Vec::new(),
@@ -77,11 +83,31 @@ impl RenderTileSource {
 }
 
 impl RenderTileSource {
+    /// The index among the render tiles of `parent`, a tile of `source` that
+    /// another fades with, which joins them if no layer draws it.
+    fn fade_parent(
+        &mut self,
+        source: &SourceTiles,
+        parent: OverscaledTileID,
+        parameters: &RenderTileParameters<'_>,
+    ) -> Option<usize> {
+        if let Some(index) = self.render_tiles.iter().position(|tile| *tile.overscaled_tile_id() == parent) {
+            return Some(index);
+        }
+        let (slot, tile) = source.tile_at(&parent)?;
+        let mut render_tile = RenderTile::new(parent.to_unwrapped(), tile, slot, false);
+        render_tile.fade_parent_only = true;
+        render_tile.set_projection(parameters.transform);
+        self.render_tiles.push(render_tile);
+        Some(self.render_tiles.len() - 1)
+    }
+
     /// What the map says of the source's tiles, for its origin.
     fn map_settings(&self, parameters: &TileParameters<'_>) -> MapSettings {
         MapSettings {
             mode: parameters.mode,
             pixel_ratio: parameters.pixel_ratio,
+            world: parameters.view.world().clone(),
             max_zoom: parameters.max_zoom,
             file_source: parameters.file_source.clone(),
             fast_pfor_enabled: self.fast_pfor_enabled,
@@ -113,7 +139,9 @@ impl RenderSource for RenderTileSource {
         let Some((source, ctx)) = store.source_mut(self.key) else {
             return;
         };
+        let needs_relayout = needs_relayout || std::mem::take(&mut self.relayout_pending);
         let Some(cover) = source.update_origin(&self.base.style_source, ctx, &map, needs_relayout) else {
+            self.relayout_pending = needs_relayout;
             return;
         };
         self.max_zoom = cover.zoom_range.max;
@@ -135,16 +163,25 @@ impl RenderSource for RenderTileSource {
         self.render_tiles.clear();
         if let Some(source) = store.source(self.key) {
             self.render_tiles.reserve(source.rendered_count());
+            let mut fades = Vec::new();
             for rendered in source.rendered() {
                 let mut render_tile =
                     RenderTile::new(*rendered.id, rendered.tile, rendered.slot, rendered.hold_for_fade);
                 render_tile.set_projection(parameters.transform);
+                if let Some(fade) = rendered.fade {
+                    fades.push((self.render_tiles.len(), fade));
+                }
                 self.render_tiles.push(render_tile);
+            }
+            for (index, fade) in fades {
+                let parent = fade.parent.and_then(|parent| self.fade_parent(source, parent, parameters));
+                self.render_tiles[index].fade =
+                    Some(RenderFade { parent, elapsed: fade.elapsed, fade_in: fade.fade_in });
             }
         }
         let tiles = &self.render_tiles;
         self.order_by_id.clear();
-        self.order_by_id.extend((0..tiles.len()).filter(|&i| !tiles[i].hold_for_fade()));
+        self.order_by_id.extend((0..tiles.len()).filter(|&i| !tiles[i].hold_for_fade() && !tiles[i].fade_parent_only));
         self.order_by_y.clear();
         if parameters.sort_by_y {
             self.sort_by_y(parameters.transform.view.angle() as f32);
@@ -196,6 +233,7 @@ impl RenderSource for RenderTileSource {
         let map = MapSettings {
             mode: parameters.mode,
             pixel_ratio: parameters.pixel_ratio,
+            world: parameters.view.world().clone(),
             max_zoom: parameters.max_zoom,
             file_source: parameters.file_source.clone(),
             fast_pfor_enabled: self.fast_pfor_enabled,

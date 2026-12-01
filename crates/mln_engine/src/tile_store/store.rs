@@ -495,6 +495,11 @@ impl TileStore {
         self.sources.values().any(SourceTiles::has_fading_tiles)
     }
 
+    /// Whether a source's tile of the last update fades in or out.
+    pub(crate) fn has_tile_fades(&self) -> bool {
+        self.sources.values().any(SourceTiles::has_tile_fades)
+    }
+
     pub(crate) fn set_cache_enabled(&mut self, enable: bool) {
         self.cache_enabled = enable;
         for source in self.sources.values_mut() {

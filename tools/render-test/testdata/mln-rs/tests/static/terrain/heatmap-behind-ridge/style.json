@@ -1,0 +1,58 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A heatmap's kernel north of a ridge shows over it: a heatmap's density adds up on the screen, which the ground doesn't hide.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12,
+  "pitch": 60,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/ridge-north/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0,
+            0.016
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "heat",
+      "type": "heatmap",
+      "source": "points",
+      "paint": {
+        "heatmap-radius": 20
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

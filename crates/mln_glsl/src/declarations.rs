@@ -129,6 +129,7 @@ fn condition(program: &Program, variants: Variants) -> Option<String> {
                 .collect();
             Some(format!("#if {}", uniforms.join(" || ")))
         }
+        Variants::Defined(name) => Some(format!("#ifdef {name}")),
     }
 }
 

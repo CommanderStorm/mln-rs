@@ -536,10 +536,10 @@ mod tests {
         assert_eq!(Glob::token_count(b"****"), 1);
         assert_eq!(Glob::token_count(b"\\?\\?"), 2);
         assert_eq!(Glob::token_count(b"a?*b**"), 5);
-        let many = "?".repeat(4096 * 4);
-        let started = std::time::Instant::now();
-        assert!(!Glob::new(b"**a**b**c**d").matches(many.as_bytes()));
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // A matcher that backtracks at each star would try every way to
+        // split the bytes between the stars, and not finish.
+        let many = "a".repeat(4096 * 4);
+        assert!(!Glob::new(b"**a**a**a**a**b").matches(many.as_bytes()));
     }
 
     #[test]

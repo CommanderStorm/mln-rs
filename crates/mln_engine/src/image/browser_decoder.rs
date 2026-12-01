@@ -2,13 +2,13 @@
 //! WebP decoders stay out of the wasm module.
 //!
 //! `createImageBitmap` decodes without premultiplying or converting colours,
-//! as libpng and libwebp decode for C++, and its straight RGBA8 texels are
+//! as the native decoders decode, and its straight RGBA8 texels are
 //! read back through a `VideoFrame` or a canvas (`read_bitmap`), then
 //! premultiplied as the Rust decoders premultiply them. The decoding and the
 //! readback are Orbis's (github.com/sargunv/orbis, crates/orb-web's host).
 
 use js_sys::{Reflect, Uint8Array};
-use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
+use mln_style::bitmap::UnassociatedImage;
 use mln_style::error::Error;
 use mln_style::size::Size;
 use wasm_bindgen::prelude::*;
@@ -17,7 +17,6 @@ use wasm_bindgen_futures::JsFuture;
 use crate::image::decoder::{DecodeDone, ImageDecoder};
 use crate::image::image::ImageType;
 use crate::image::premultiply::premultiply;
-use crate::log_target;
 
 #[wasm_bindgen]
 extern "C" {
@@ -39,18 +38,14 @@ impl ImageDecoder for BrowserDecoder {
             };
             done(match image {
                 Ok(image) => Ok(premultiply(image)),
-                // `decodeWEBP`: an empty image, and a warning.
-                Err(_) if kind == ImageType::Webp => {
-                    log::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
-                    Ok(PremultipliedImage::default())
-                }
                 Err(error) => {
                     let error = error.as_string().unwrap_or_else(|| format!("{error:?}"));
-                    Err(Error::invalid_argument(match kind {
-                        // `decodePNG`'s prefix.
-                        ImageType::Png => format!("failed to read invalid png: '{error}'"),
-                        _ => format!("failed to read invalid {kind:?} image: '{error}'"),
-                    }))
+                    let format = match kind {
+                        ImageType::Png => "PNG",
+                        ImageType::Webp => "WebP",
+                        ImageType::Jpeg => "JPEG",
+                    };
+                    Err(Error::invalid_argument(format!("invalid {format}: {error}")))
                 }
             });
         });
@@ -80,10 +75,8 @@ async fn decode_bitmap(blob: &web_sys::Blob) -> Result<web_sys::ImageBitmap, JsV
 /// A canvas's readback isn't exact. It keeps texels premultiplied, so
 /// translucent ones lose precision, and browsers that resist
 /// fingerprinting (Brave) perturb what `getImageData` returns, which turns
-/// a DEM tile's texels into spikes. GL JS reads through a `VideoFrame` once
-/// a probe finds the canvas distorted (its #3185); a frame is exact and, in
-/// Chrome, faster than the canvas, so here it's the first choice wherever
-/// it reads exactly.
+/// a DEM tile's texels into spikes. A frame is exact and, in Chrome, faster
+/// than the canvas, so it's the first choice wherever it reads exactly.
 async fn read_bitmap(bitmap: &web_sys::ImageBitmap) -> Result<UnassociatedImage, JsValue> {
     let size = Size::new(bitmap.width(), bitmap.height());
     if let Ok(pixels) = JsFuture::from(frames::read_frame(bitmap)).await
@@ -102,7 +95,7 @@ mod frames {
     // don't read exactly: the first call finds out, decoding a 4 × 4 PNG
     // whose texel bytes count up by 37 from 11 (alphas among them a canvas
     // loses precision at) and reading it back. A frame is copied in its own
-    // format (RGBA or BGRA, X for opaque), as GL JS copies it: copying with
+    // format (RGBA or BGRA, X for opaque): copying with
     // `format: "RGBA"` converts, and isn't exact.
     #[wasm_bindgen(inline_js = r#"
 const PROBE = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAT0lEQVR42gFEALv/AAswVXqfxOkOM1h9osfsETYAW4Clyu8UOV6DqM3yFzxhhgCr0PUaP2SJrtP4HUJnjLHWAPsgRWqPtNn+I0htkrfcASYmMCAhKZAw6QAAAABJRU5ErkJggg==";

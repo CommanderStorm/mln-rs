@@ -5,6 +5,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use mln_bench_workload::COUNTRIES;
 use mln_builtins::sources::geojson::create_geojson_data;
 use mln_style::sources::geojson::GeoJSONOptions;
 use mln_style::tile_id::CanonicalTileID;
@@ -38,8 +39,6 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         run: cut_large,
     },
 ];
-
-const COUNTRIES: &str = "geojson/ne_10m_admin_0_countries.geojson";
 
 /// The small input keeps every eighth of the countries.
 const SMALL: usize = 8;
@@ -107,7 +106,7 @@ fn cut(bench: &mut Bench, every: usize) {
     let data = bench.measure(|| {
         let data = create_geojson_data(geojson, &options).expect("GeoJSON data");
         for tile in &tiles {
-            let tile = data.get_tile(tile);
+            let tile = data.tile(tile);
             features.fetch_add(tile.len(), Ordering::Relaxed);
             drop(black_box(tile));
         }

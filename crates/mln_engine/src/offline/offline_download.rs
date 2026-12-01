@@ -13,13 +13,17 @@ use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
+use geo_types::Geometry;
 use mln_style::Parser;
 use mln_style::collections::VecMap;
+use mln_style::crs::{WorldBox, WorldMapping};
+use mln_style::feature::Feature;
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::i18n::glyph_range_is_entirely_locally_generated;
 use mln_style::layer::SourceKind;
 use mln_style::range::Range;
 use mln_style::source::SourceTypeInfo;
+use mln_style::sources::geojson::features_to_world;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{Tileset, VectorEncoding};
 
@@ -31,17 +35,18 @@ use crate::storage::offline::{
     OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionObserver, OfflineRegionStatus,
 };
 use crate::storage::offline_database::{DatabaseError, OfflineDatabase};
-use crate::storage::resource::{Priority, TileFormat, Usage};
+use crate::storage::resource::{Priority, TileAddressing, TileFormat, Usage};
 use crate::storage::response::{Caching, Reason, ResourceError};
 use crate::storage::{FileSource, Kind, LoadingMethod, Request, Resource, Response};
 use crate::text::glyph::{
     GLYPH_RANGES_PER_FONT_STACK, GLYPHS_PER_GLYPH_RANGE, GlyphID, NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK,
-    get_glyph_range,
+    glyph_range,
 };
+use crate::tile::tile_range::TileRange;
 use crate::tile_store::tile_cover::{TileCover, covering_zoom_level, tile_count_bounds, tile_count_geometry};
 
-const K_RESOURCES_BATCH_SIZE: usize = 64;
-const K_MARK_BATCH_SIZE: usize = 200;
+const RESOURCES_BATCH_SIZE: usize = 64;
+const MARK_BATCH_SIZE: usize = 200;
 
 // Generic functions
 
@@ -51,31 +56,103 @@ fn covering_zoom_range(
     tile_size: u16,
     zoom_range: Range<u8>,
 ) -> Range<u8> {
-    // `std::max<double>` / `std::min<double>`.
-    let a = f64::from(covering_zoom_level(definition.min_zoom(), round_zoom, tile_size));
-    let b = f64::from(zoom_range.min);
-    let min_z = if a < b { b } else { a };
-    let a = f64::from(covering_zoom_level(definition.max_zoom(), round_zoom, tile_size));
-    let b = f64::from(zoom_range.max);
-    let max_z = if b < a { b } else { a };
+    let min_z = covering_zoom_level(definition.min_zoom(), round_zoom, tile_size).max(i32::from(zoom_range.min));
+    let max_z = covering_zoom_level(definition.max_zoom(), round_zoom, tile_size).min(i32::from(zoom_range.max));
 
-    debug_assert!(min_z >= 0.0);
-    debug_assert!(max_z >= 0.0);
-    debug_assert!(min_z < f64::from(u8::MAX));
-    debug_assert!(max_z < f64::from(u8::MAX));
+    debug_assert!((0..i32::from(u8::MAX)).contains(&min_z));
+    debug_assert!((0..i32::from(u8::MAX)).contains(&max_z));
     Range::new(min_z as u8, max_z as u8)
 }
 
+/// Where a region lies in the world square of a world that doesn't wrap.
+enum InWorld {
+    /// A tile pyramid's bounds, as the rectangle around them.
+    Box(WorldBox),
+    /// A geometry's, if any of it has a place there.
+    Geometry(Option<Geometry<f64>>),
+}
+
+impl InWorld {
+    /// Where the region lies in the world square of `world`, if the world
+    /// doesn't wrap; `None` in one that does, which covers it in lng/lat,
+    /// across the antimeridian and in its world copies.
+    fn new(definition: &OfflineRegionDefinition, world: &WorldMapping) -> Option<Self> {
+        if world.wraps() {
+            return None;
+        }
+        Some(match definition {
+            OfflineRegionDefinition::TilePyramid(reg) => InWorld::Box(world.lng_lat_box_to_world_box(&reg.bounds)),
+            OfflineRegionDefinition::Geometry(reg) => {
+                let features = features_to_world(vec![Feature::new(reg.geometry.clone())], world);
+                InWorld::Geometry(features.into_iter().next().and_then(|feature| feature.geometry))
+            }
+        })
+    }
+
+    /// Calls `f` with each tile of the square that the region covers at
+    /// zoom `z`.
+    fn cover(&self, z: u8, f: &mut impl FnMut(CanonicalTileID)) {
+        match self {
+            InWorld::Box(world_box) => {
+                let range = TileRange::from_world_box(world_box, z, z);
+                if range.zoom_range.min > range.zoom_range.max {
+                    return;
+                }
+                for x in range.range.min.x..=range.range.max.x {
+                    for y in range.range.min.y..=range.range.max.y {
+                        f(CanonicalTileID::new(z, x, y));
+                    }
+                }
+            }
+            InWorld::Geometry(Some(geometry)) => {
+                for tile in TileCover::new_from_world_geometry(geometry, z) {
+                    if tile.wrap == 0 {
+                        f(tile.canonical);
+                    }
+                }
+            }
+            InWorld::Geometry(None) => {}
+        }
+    }
+
+    /// How many tiles of the square the region covers at zoom `z`; a box's
+    /// are counted, not walked, and as many as a `u64` holds at most.
+    fn count(&self, z: u8) -> u64 {
+        if let InWorld::Box(world_box) = self {
+            let range = TileRange::from_world_box(world_box, z, z);
+            if range.zoom_range.min > range.zoom_range.max {
+                return 0;
+            }
+            // From zoom 32 a row of the square has 2^32 tiles, one more than
+            // a u32 holds.
+            let tiles = |min: u32, max: u32| u64::from(max) - u64::from(min) + 1;
+            let (min, max) = (range.range.min, range.range.max);
+            return tiles(min.x, max.x).saturating_mul(tiles(min.y, max.y));
+        }
+        let mut count = 0;
+        self.cover(z, &mut |_| count += 1);
+        count
+    }
+}
+
+/// Calls `f` with the tiles that the region covers in the grid that `world`
+/// maps lng/lat to.
 fn tile_cover(
     definition: &OfflineRegionDefinition,
+    world: &WorldMapping,
     round_zoom: bool,
     tile_size: u16,
     zoom_range: Range<u8>,
     mut f: impl FnMut(CanonicalTileID),
 ) {
     let clamped_zoom_range = covering_zoom_range(definition, round_zoom, tile_size, zoom_range);
+    let in_world = InWorld::new(definition, world);
 
     for z in clamped_zoom_range.min..=clamped_zoom_range.max {
+        if let Some(in_world) = &in_world {
+            in_world.cover(z, &mut f);
+            continue;
+        }
         let cover = match definition {
             OfflineRegionDefinition::TilePyramid(reg) => Some(TileCover::new_from_bounds(&reg.bounds, z)),
             OfflineRegionDefinition::Geometry(reg) => TileCover::new_from_geometry(&reg.geometry, z).ok(),
@@ -90,14 +167,24 @@ fn tile_cover(
     }
 }
 
-fn tile_count(definition: &OfflineRegionDefinition, round_zoom: bool, tile_size: u16, zoom_range: Range<u8>) -> u64 {
+/// How many tiles the region covers in the grid that `world` maps lng/lat
+/// to.
+fn tile_count(
+    definition: &OfflineRegionDefinition,
+    world: &WorldMapping,
+    round_zoom: bool,
+    tile_size: u16,
+    zoom_range: Range<u8>,
+) -> u64 {
     let clamped_zoom_range = covering_zoom_range(definition, round_zoom, tile_size, zoom_range);
+    let in_world = InWorld::new(definition, world);
 
     let mut result: u64 = 0;
     for z in clamped_zoom_range.min..=clamped_zoom_range.max {
-        result += match definition {
-            OfflineRegionDefinition::TilePyramid(reg) => tile_count_bounds(&reg.bounds, z),
-            OfflineRegionDefinition::Geometry(reg) => tile_count_geometry(&reg.geometry, z).unwrap_or(0),
+        result += match (&in_world, definition) {
+            (Some(in_world), _) => in_world.count(z),
+            (None, OfflineRegionDefinition::TilePyramid(reg)) => tile_count_bounds(&reg.bounds, z),
+            (None, OfflineRegionDefinition::Geometry(reg)) => tile_count_geometry(&reg.geometry, z).unwrap_or(0),
         };
     }
 
@@ -139,9 +226,9 @@ impl Downloads {
             Entry::Occupied(download) => Ok(download.into_mut()),
             Entry::Vacant(entry) => {
                 let Some(network) = &self.network else {
-                    return Err(DatabaseError::Runtime("Network file source unavailable.".to_owned()));
+                    return Err(DatabaseError::Failed("Network file source unavailable.".to_owned()));
                 };
-                let definition = db.get_region(region_id)?.ok_or(DatabaseError::RegionNotFound(region_id))?.definition;
+                let definition = db.region(region_id)?.ok_or(DatabaseError::RegionNotFound(region_id))?.definition;
                 let download = OfflineDownload::new(
                     region_id,
                     definition,
@@ -223,6 +310,8 @@ pub struct OfflineDownload {
     network: Arc<dyn FileSource>,
     post: Post,
     registry: Arc<Registry>,
+    /// How lng/lat maps to the tiles of the region's style, once it's read.
+    world: WorldMapping,
     /// The most requests the download has in flight at once.
     maximum_concurrent_requests: u32,
     status: OfflineRegionStatus,
@@ -253,6 +342,7 @@ impl OfflineDownload {
             network,
             post,
             registry,
+            world: WorldMapping::default(),
             maximum_concurrent_requests: DEFAULT_MAXIMUM_CONCURRENT_REQUESTS,
             status: OfflineRegionStatus::default(),
             observer: Box::new(NullObserver),
@@ -304,12 +394,12 @@ impl OfflineDownload {
     /// The download's status: while it's active, what it found so far, else
     /// what the region holds of what its stored style lists.
     #[must_use]
-    pub(crate) fn get_status(&self, db: &mut OfflineDatabase) -> OfflineRegionStatus {
+    pub(crate) fn status(&self, db: &mut OfflineDatabase) -> OfflineRegionStatus {
         if self.status.download_state == OfflineRegionDownloadState::Active {
             return self.status;
         }
 
-        let Ok(mut result) = db.get_region_completed_status(self.id) else {
+        let Ok(mut result) = db.region_completed_status(self.id) else {
             // We can't find this offline region because the database is
             // unavailable, or the download does not exist.
             return OfflineRegionStatus::default();
@@ -328,6 +418,7 @@ impl OfflineDownload {
         }
 
         result.required_resource_count_is_precise = true;
+        let world = self.registry.style().world(parser.projection());
 
         for source in &parser.sources {
             let record = source.clone();
@@ -356,7 +447,7 @@ impl OfflineDownload {
                 }
             };
             if let Some(tileset) = tileset.filter(|tileset| !tileset.tiles.is_empty()) {
-                let count = tile_count(&self.definition, round_zoom, tile_size, tileset.zoom_range);
+                let count = tile_count(&self.definition, &world, round_zoom, tile_size, tileset.zoom_range);
                 result.required_tile_count += count;
                 result.required_resource_count += count;
             }
@@ -422,6 +513,7 @@ impl OfflineDownload {
         let mut parser = Parser::new(self.registry.style());
         parser.parse(&String::from_utf8_lossy(style_data)).map_err(|error| error.to_string())?;
         self.status.required_resource_count_is_precise = true;
+        self.world = self.registry.style().world(parser.projection());
 
         for source in &parser.sources {
             let record = source.clone();
@@ -458,7 +550,7 @@ impl OfflineDownload {
                     // generated locally; some ranges (e.g. 0xFF00) are mixed.
                     let start = (i * GLYPHS_PER_GLYPH_RANGE) as u16;
                     if include_ideographs || !glyph_range_is_entirely_locally_generated(start) {
-                        let range = get_glyph_range(GlyphID::from(start));
+                        let range = glyph_range(GlyphID::from(start));
                         self.queue_resource(Resource::glyphs(
                             &parser.glyph_url,
                             &font_stack,
@@ -519,7 +611,7 @@ impl OfflineDownload {
             }
         }
 
-        if self.resources_to_be_marked_as_used.len() >= K_MARK_BATCH_SIZE {
+        if self.resources_to_be_marked_as_used.len() >= MARK_BATCH_SIZE {
             self.mark_pending_used_resources(db);
         }
 
@@ -576,7 +668,11 @@ impl OfflineDownload {
         };
         let (status, remaining) = (&mut self.status, &mut self.resources_remaining);
         let pixel_ratio = self.definition.pixel_ratio();
-        tile_cover(&self.definition, round_zoom, tile_size, tileset.zoom_range, |tile: CanonicalTileID| {
+        let world = &self.world;
+        // A tile's `{bbox}` is its box in the tile matrix set of the style's
+        // world, as a map drawn in it asks for the tile.
+        let addressing = TileAddressing { scheme: tileset.scheme, tile_matrix_set: world.tile_matrix_set() };
+        tile_cover(&self.definition, world, round_zoom, tile_size, tileset.zoom_range, |tile: CanonicalTileID| {
             status.required_resource_count += 1;
             status.required_tile_count += 1;
 
@@ -586,9 +682,9 @@ impl OfflineDownload {
                 tile.x as i32,
                 tile.y as i32,
                 tile.z as i8,
-                tileset.scheme,
+                addressing,
                 format,
-                LoadingMethod::All,
+                LoadingMethod::ALL,
             );
 
             tile_resource.set_priority(Priority::Low);
@@ -626,7 +722,7 @@ impl OfflineDownload {
         // revalidated, and stays as it is until its refresh arrives.
         let fresh = |caching: Caching| caching.is_fresh(now());
         let stale = if then.reads() {
-            match db.get_region_resource(&resource) {
+            match db.region_resource(&resource) {
                 Some((response, size)) if fresh(response.caching) => {
                     if let Err(error) = self.read(&then, &response) {
                         self.report_unparsable(&resource, &error);
@@ -642,7 +738,7 @@ impl OfflineDownload {
                     self.complete_stored_resource(db, &resource, size);
                     return;
                 }
-                Some(_) => db.get_region_resource(&resource),
+                Some(_) => db.region_resource(&resource),
                 None => None,
             }
         };
@@ -719,7 +815,7 @@ impl OfflineDownload {
         // Flush buffer periodically.
         // Have to keep `resourcesRemaining.empty()` as the following
         // condition would fail otherwise.
-        if self.buffer.len() == K_RESOURCES_BATCH_SIZE || self.resources_remaining.is_empty() {
+        if self.buffer.len() == RESOURCES_BATCH_SIZE || self.resources_remaining.is_empty() {
             self.flush_resources_buffer(db);
         }
 
@@ -746,10 +842,10 @@ impl OfflineDownload {
     fn complete_stored_resource(&mut self, db: &mut OfflineDatabase, resource: &Resource, size: u64) {
         self.resources_to_be_marked_as_used.push(resource.clone());
         self.status.completed_resource_count += 1;
-        self.status.completed_resource_size = self.status.completed_resource_size.wrapping_add(size);
+        self.status.completed_resource_size += size;
         if resource.kind == Kind::Tile {
             self.status.completed_tile_count += 1;
-            self.status.completed_tile_size = self.status.completed_tile_size.wrapping_add(size);
+            self.status.completed_tile_size += size;
         }
         self.notify_status_changed();
         self.continue_download(db);

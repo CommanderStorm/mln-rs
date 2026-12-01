@@ -1,14 +1,12 @@
-// Ports mapbox::base::Value / mapbox::feature::value (what mln::Value in
-// include/mln/util/feature.hpp aliases): a JSON-like variant that, unlike
-// serde_json::Value, distinguishes uint64/int64/double — the expression and
-// conversion subsystems depend on that distinction.
+// A JSON-like value that, unlike serde_json::Value, distinguishes
+// u64/i64/f64: the expression and conversion code depends on that
+// distinction.
 
-// C++ uses std::unordered_map; a VecMap gives us deterministic iteration in
-// key order (useful for serialization comparisons) at no behavioral cost.
+/// An object's members, iterated in key order, so that serializing one is
+/// deterministic.
 pub type ValueObject = crate::collections::VecMap<String, Value>;
 
-/// `mapbox::base::Value`:
-/// `variant<null, bool, uint64_t, int64_t, double, string, vector, map>`.
+/// A feature property's or a style value's JSON-like value.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub enum Value {
     #[default]

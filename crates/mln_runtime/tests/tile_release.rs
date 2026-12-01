@@ -4,37 +4,17 @@
 use std::sync::Arc;
 
 use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
-use mln_engine::map::{MapEvent, MapMode, RenderFrameStatus};
+use mln_engine::map::MapMode;
 use mln_engine::storage::{Kind, Response};
 use mln_gfx::rendering_stats::RenderingStats;
-use mln_runtime::{FrameResult, MapOptions, RuntimeEventKind, TileOptions};
+use mln_runtime::{MapOptions, TileOptions};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::support::still::{StillMap, StillOptions, center_pixel, file_response, ll, not_found, read_bytes, serve};
-use crate::support::{eventually, wait};
-
-/// The report of the frame that `result` finished, once it reached the
-/// map's events.
-#[track_caller]
-fn frame_status(map: &StillMap, result: &FrameResult) -> RenderFrameStatus {
-    let reports = || -> Vec<RenderFrameStatus> {
-        map.events
-            .events()
-            .into_iter()
-            .filter_map(|event| match event.kind {
-                RuntimeEventKind::Map(MapEvent::RenderFrameFinished(status)) => Some(status),
-                _ => None,
-            })
-            .collect()
-    };
-    let drawn = usize::try_from(result.frame_generation).expect("a frame count");
-    assert!(drawn > 0, "the frame didn't render");
-    assert!(eventually(|| reports().len() >= drawn), "the frame's report never reached the map");
-    reports().swap_remove(drawn - 1)
-}
+use crate::support::wait;
 
 const CIRCLE_STYLE: &str = r#"{"version":8,"sources":{"points":{"type":"geojson","data":{
     "type":"Point","coordinates":[0,0]}}},"layers":[{"id":"circle","type":"circle","source":"points"}]}"#;
@@ -46,12 +26,12 @@ fn rendering_stats_count_the_draws_of_each_frame() {
     let map = StillMap::new(StillOptions { mode: MapMode::Continuous, ..StillOptions::default() });
     map.load_json(CIRCLE_STYLE);
     map.settle();
-    let first = frame_status(&map, &map.frame()).rendering_stats;
+    let first = map.frame_status(&map.frame()).rendering_stats;
     assert!(first.num_frames > 0);
     assert!(first.num_draw_calls > 0);
     assert!(first.total_draw_calls >= first.num_draw_calls);
 
-    let second = frame_status(&map, &map.frame()).rendering_stats;
+    let second = map.frame_status(&map.frame()).rendering_stats;
     assert_eq!(first.num_frames + 1, second.num_frames);
     assert!(second.num_draw_calls > 0);
     assert_eq!(first.total_draw_calls + second.num_draw_calls, second.total_draw_calls);
@@ -59,16 +39,15 @@ fn rendering_stats_count_the_draws_of_each_frame() {
     let hidden = wait(map.map.set_style_layer_property("circle", "visibility", r#""none""#));
     let frame = map.frame();
     assert!(frame.map_update_generation >= hidden.render_update_generation);
-    let empty = frame_status(&map, &frame).rendering_stats;
+    let empty = map.frame_status(&frame).rendering_stats;
     assert_eq!(second.num_frames + 1, empty.num_frames);
     assert_eq!(0, empty.num_draw_calls);
     assert_eq!(second.total_draw_calls, empty.total_draw_calls);
 }
 
 /// Layers without a source draw what they drew before once they return to
-/// their zoom range. A second background, which isn't drawn as the clear
-/// color, stands in for the C++ test's location indicator layer, a type
-/// that mln-rs doesn't have.
+/// their zoom range: a background, which draws as the clear color, and a
+/// second one over it, which draws as a layer.
 #[test]
 fn sourceless_layers_draw_again_once_they_return_to_their_zoom_range() {
     let map = StillMap::still();
@@ -216,7 +195,7 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
             } else {
                 // The tileset has no other tiles (HTTP 404), so a parent is
                 // drawn in their place. An empty raster tile (HTTP 204)
-                // would draw nothing, as in GL JS.
+                // would draw nothing.
                 Response { no_content: true, tile_not_found: true, ..Response::default() }
             }
         }
@@ -242,7 +221,7 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
         let camera = CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() };
         wait(map.map.update_camera(CameraUpdate { mode: CameraUpdateMode::Jump, camera, ..CameraUpdate::default() }));
         let settled = map.settle();
-        (map.image(), frame_status(&map, &settled).rendering_stats)
+        (map.image(), map.frame_status(&settled).rendering_stats)
     };
     let leave_zoom_range = |center: LatLng| {
         // The layer leaves its zoom range while the keeper still draws the

@@ -1,0 +1,63 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A rendered query finds nothing 3 px above the top edge of a circle that shows past a ridge's silhouette.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        128,
+        47
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 13,
+  "pitch": 60,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/ridge-north-low/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0,
+            0.0075
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "points",
+      "paint": {
+        "circle-color": "lime",
+        "circle-radius": 20
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

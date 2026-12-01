@@ -77,7 +77,6 @@ impl Drop for Joined {
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, mpsc};
-    use std::time::Duration;
 
     use super::*;
 
@@ -95,7 +94,6 @@ mod tests {
         let flag = Arc::clone(&ended);
         let thread = spawn("gated", move || {
             let _ = gate.recv();
-            std::thread::sleep(Duration::from_millis(20));
             flag.store(true, Ordering::SeqCst);
         })
         .unwrap();

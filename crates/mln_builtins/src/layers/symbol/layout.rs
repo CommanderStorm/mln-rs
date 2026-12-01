@@ -23,6 +23,7 @@ use mln_engine::text::tagged_string::{SectionIndex, SectionOptions};
 use mln_engine::text::{ShapeResults, ShapedText, TaggedString, shape_arabic, starts_right_to_left};
 use mln_style::collections::VecMap;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::formatted::K_FORMATTED_SECTION_TEXT_COLOR;
 use mln_style::expression::{EvaluationContext, GlobalStateMap, Value};
@@ -44,13 +45,13 @@ use mln_style::{PropertyEvaluationParameters, StyleValue as _, i18n};
 
 use crate::layers::segments::Indexed;
 use crate::layers::symbol::anchor::Anchor;
+use crate::layers::symbol::anchors::{LineLabel, center_anchor, line_anchors};
 use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, PlacedSymbol, QuadCorner, SortKeyRange, SymbolBucket, SymbolBucketState,
-    SymbolBucketStyle, SymbolLayoutFlags, SymbolSizeBinder, max_height_offset,
+    SymbolBucketStyle, SymbolLayoutFlags, SymbolSizeBinder, icon_rotates_with_map, max_height_offset,
 };
 use crate::layers::symbol::clip_lines::clip_lines;
 use crate::layers::symbol::feature::SymbolFeature;
-use crate::layers::symbol::get_anchors::{LineLabel, get_anchors, get_center_anchor};
 use crate::layers::symbol::instance::{
     IconPart, Justification, LaidOutSymbol, ShapedTextOrientations, SymbolInstance, SymbolInstancePools, SymbolQuadSet,
     TextPart, TextRuns, WritingMode,
@@ -65,13 +66,13 @@ use crate::layers::symbol::quads::{SymbolQuad, SymbolQuads, glyph_quads, icon_qu
 /// Whether `text-field` is set: a constant that is not empty, or an
 /// expression.
 fn has_text_field(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
-    layout.text_field.constant().is_none_or(|t| !t.empty())
+    layout.text_field.constant().is_none_or(|t| !t.is_empty())
 }
 fn has_text_font(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
     layout.text_font.constant().is_none_or(|t| !t.is_empty())
 }
 fn has_icon_image(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
-    layout.icon_image.constant().is_none_or(|t| !t.empty())
+    layout.icon_image.constant().is_none_or(|t| !t.is_empty())
 }
 
 /// A run of code points that one font face draws.
@@ -216,22 +217,16 @@ pub(crate) fn section_options_to_value(options: &SectionOptions) -> Value {
 
 fn create_layout(
     unevaluated: &SymbolLayoutProperties::Unevaluated,
-    zoom: f32,
+    zoom: f64,
     global_state: Option<Arc<GlobalStateMap>>,
 ) -> SymbolLayoutProperties::PossiblyEvaluated {
     let mut evaluation_parameters = PropertyEvaluationParameters::new(zoom);
     evaluation_parameters.global_state = global_state;
     let mut layout = unevaluated.evaluate(&evaluation_parameters);
 
+    // Each icon resolves its own `icon-rotation-alignment`, and the
+    // `icon-pitch-alignment` that follows it (`icon_rotates_with_map`).
     let placement = layout.symbol_placement.clone();
-    if *layout.icon_rotation_alignment.uniform() == AlignmentType::Auto {
-        layout.icon_rotation_alignment = Evaluated::Constant(if *placement.uniform() == SymbolPlacementType::Point {
-            AlignmentType::Viewport
-        } else {
-            AlignmentType::Map
-        });
-    }
-
     if *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Auto {
         layout.text_rotation_alignment = Evaluated::Constant(if *placement.uniform() == SymbolPlacementType::Point {
             TextRotationAlignmentType::Viewport
@@ -240,8 +235,8 @@ fn create_layout(
         });
     }
 
-    // If unspecified `*-pitch-alignment` inherits `*-rotation-alignment`, and
-    // `viewport-glyph` pitches with the viewport.
+    // If unspecified `text-pitch-alignment` inherits `text-rotation-alignment`,
+    // and `viewport-glyph` pitches with the viewport.
     if *layout.text_pitch_alignment.uniform() == AlignmentType::Auto {
         layout.text_pitch_alignment =
             Evaluated::Constant(if *layout.text_rotation_alignment.uniform() == TextRotationAlignmentType::Map {
@@ -249,9 +244,6 @@ fn create_layout(
             } else {
                 AlignmentType::Viewport
             });
-    }
-    if *layout.icon_pitch_alignment.uniform() == AlignmentType::Auto {
-        layout.icon_pitch_alignment = layout.icon_rotation_alignment.clone();
     }
 
     layout
@@ -289,9 +281,17 @@ fn evaluate_radial_offset(anchor: SymbolAnchorType, radial_offset: f32) -> [f32;
     result
 }
 
-/// The context to evaluate `feature`'s layout at `zoom` in.
-fn feature_context<'a>(zoom: f32, feature: &'a SymbolFeature, canonical: &'a CanonicalTileID) -> EvaluationContext<'a> {
-    EvaluationContext::with_zoom_feature(zoom, Some(feature)).with_canonical_tile_id(Some(canonical))
+/// The context to evaluate `feature`'s layout at `zoom` in, in the tile
+/// `canonical` of the world square of `world`.
+fn feature_context<'a>(
+    zoom: f64,
+    feature: &'a SymbolFeature,
+    canonical: &'a CanonicalTileID,
+    world: &'a WorldMapping,
+) -> EvaluationContext<'a> {
+    EvaluationContext::with_zoom_feature(zoom, Some(feature))
+        .with_canonical_tile_id(Some(canonical))
+        .with_world(Some(world))
 }
 
 /// What `prepare_symbols` made of a feature: its text shaped and its icon
@@ -315,6 +315,8 @@ struct FeatureSymbols<'a> {
     values: &'a SymbolLayoutProperties::Values,
     icons: &'a ImagePositions,
     text_placement: SymbolPlacementType,
+    /// Whether the feature's icon turns with the map.
+    rotate_icon_with_map: bool,
     has_icon_text_fit: bool,
     allow_vertical_placement: bool,
     overscaling: f32,
@@ -344,7 +346,9 @@ impl FeatureSymbols<'_> {
                 self.allow_vertical_placement,
             )
         };
-        let icon = |icon: &PositionedIcon| icon_quads(icon, self.values.icon_rotate, self.has_icon_text_fit);
+        let icon = |icon: &PositionedIcon| {
+            icon_quads(icon, self.shaped.icon_size, self.values.icon_rotate, self.has_icon_text_fit)
+        };
         let mut horizontal: [SymbolQuads; 3] = Default::default();
         if text.single_line {
             if let Some(shaping) = text.any_horizontal() {
@@ -403,6 +407,7 @@ impl FeatureSymbols<'_> {
                 icon_feature(icon, self.values.icon_rotate + VERTICAL_ROTATION, &mut pools.collision_boxes)
             }),
             sdf: icon.image.sdf,
+            rotate_with_map: self.rotate_icon_with_map,
         });
         LaidOutSymbol {
             symbol: SymbolInstance {
@@ -436,8 +441,10 @@ pub(crate) struct SymbolLayout {
     /// The source layer's name, shared like `bucket_leader_id`.
     source_layer_name: Arc<str>,
     overscaling: f32,
-    zoom: f32,
+    zoom: f64,
     canonical_id: CanonicalTileID,
+    /// The mapping of the map's world square, which the tile divides.
+    world: WorldMapping,
     mode: MapMode,
     pixel_ratio: f32,
     tile_pixel_ratio: f32,
@@ -478,7 +485,7 @@ impl SymbolLayout {
         let global_state = cx.global_state();
         let leader = &*layers[0].style;
         let overscaling = tile_id.overscale_factor() as f32;
-        let zoom = f32::from(tile_id.overscaled_z);
+        let zoom = f64::from(tile_id.overscaled_z);
         let tile_size = (TILE_SIZE_D * f64::from(overscaling)) as u32;
         let tile_pixel_ratio = EXTENT as f32 / tile_size as f32;
         let layout = Arc::new(create_layout(&leader.layout, zoom, global_state.cloned()));
@@ -494,6 +501,7 @@ impl SymbolLayout {
             overscaling,
             zoom,
             canonical_id: tile_id.canonical,
+            world: cx.world().clone(),
             mode: cx.mode(),
             pixel_ratio: cx.pixel_ratio(),
             tile_pixel_ratio,
@@ -560,6 +568,7 @@ impl SymbolLayout {
         // Determine glyph dependencies
         let geometry_layer = cx.source_layer()?;
         let canonical_id = this.canonical_id;
+        let world = cx.world();
         let font_faces = cx.font_faces();
         let available_images = cx.available_images();
         let unavailable_images = cx.unavailable_images();
@@ -585,14 +594,12 @@ impl SymbolLayout {
                         .with_available_images(Some(available_images))
                         .with_unavailable_images(Some(unavailable_images))
                         .with_canonical_tile_id(Some(&canonical_id))
+                        .with_world(Some(world))
                         .with_font_faces(font_faces.map(|faces| &**faces)),
                 );
-                let text_transform = layout.text_transform.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom, Some(&ft)).with_canonical_tile_id(Some(&canonical_id)),
-                );
-                let base_font_stack: Vec<String> = layout.text_font.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom, Some(&ft)).with_canonical_tile_id(Some(&canonical_id)),
-                );
+                let text_transform = layout.text_transform.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
+                let base_font_stack: Vec<String> =
+                    layout.text_font.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
 
                 let mut formatted_text = TaggedString::default();
                 let mut section_table: VecMap<usize, usize> = VecMap::new();
@@ -614,7 +621,7 @@ impl SymbolLayout {
                     if let Some(image) = &section.image {
                         // An empty image name means no image, so it is not an image
                         // dependency.
-                        if !image.empty() {
+                        if !image.is_empty() {
                             cx.need_image(image.id(), ImageType::Icon);
                         }
                         formatted_text.add_image_section(image.id(), section.vertical_align.unwrap_or_default());
@@ -733,11 +740,12 @@ impl SymbolLayout {
                     &EvaluationContext::with_zoom_feature(zoom, Some(&ft))
                         .with_available_images(Some(available_images))
                         .with_unavailable_images(Some(unavailable_images))
-                        .with_canonical_tile_id(Some(&canonical_id)),
+                        .with_canonical_tile_id(Some(&canonical_id))
+                        .with_world(Some(world)),
                 );
                 // An empty icon name means no icon, so it is not an image
                 // dependency.
-                if !icon.empty() {
+                if !icon.is_empty() {
                     cx.need_image(icon.id(), ImageType::Icon);
                     ft.icon = Some(icon);
                 }
@@ -745,10 +753,7 @@ impl SymbolLayout {
 
             if ft.formatted_text.is_some() || ft.icon.is_some() {
                 if this.sort_features_by_key {
-                    ft.sort_key = layout.symbol_sort_key.evaluate(
-                        &EvaluationContext::with_zoom_feature(zoom, Some(&ft))
-                            .with_canonical_tile_id(Some(&canonical_id)),
-                    );
+                    ft.sort_key = layout.symbol_sort_key.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
                 }
                 if sort_features {
                     let lower_bound = this.features.partition_point(|f| f.sort_key < ft.sort_key);
@@ -814,11 +819,11 @@ impl SymbolLayout {
     /// offsets converted from ems to pixels.
     fn text_variable_anchor_offset(&self, feature: &SymbolFeature) -> Option<VariableAnchorOffsetCollection> {
         let zoom = self.zoom;
-        let canonical = &self.canonical_id;
+        let (canonical, world) = (&self.canonical_id, &self.world);
         // If style specifies text-variable-anchor-offset, just return it
         if !self.text_variable_anchor_offset.is_undefined() {
             let variable_anchor_offset =
-                self.layout.text_variable_anchor_offset.evaluate(&feature_context(zoom, feature, canonical));
+                self.layout.text_variable_anchor_offset.evaluate(&feature_context(zoom, feature, canonical, world));
             if variable_anchor_offset.is_empty() {
                 return None;
             }
@@ -842,15 +847,16 @@ impl SymbolLayout {
         }
 
         let variable_text_anchor: Vec<TextVariableAnchorType> =
-            self.layout.text_variable_anchor.evaluate(&feature_context(zoom, feature, canonical));
+            self.layout.text_variable_anchor.evaluate(&feature_context(zoom, feature, canonical, world));
         if variable_text_anchor.is_empty() {
             return None;
         }
         let (variable_text_offset, radial_offset) = if self.text_radial_offset.is_undefined() {
-            let text_offset = self.layout.text_offset.evaluate(&feature_context(zoom, feature, canonical));
+            let text_offset = self.layout.text_offset.evaluate(&feature_context(zoom, feature, canonical, world));
             (Some([text_offset[0] * ONE_EM, text_offset[1] * ONE_EM]), 0.0)
         } else {
-            let radial_offset = self.layout.text_radial_offset.evaluate(&feature_context(zoom, feature, canonical));
+            let radial_offset =
+                self.layout.text_radial_offset.evaluate(&feature_context(zoom, feature, canonical, world));
             (None, radial_offset * ONE_EM)
         };
 
@@ -875,12 +881,12 @@ impl SymbolLayout {
     ) {
         const GLYPH_SIZE: f32 = 24.0;
         let layout = Arc::clone(&self.layout);
-        let context = feature_context(self.zoom, feature, &self.canonical_id);
+        let context = feature_context(self.zoom, feature, &self.canonical_id, &self.world);
         let values = layout.evaluate_all(&context);
 
         // A text size from a high zoom level, the same for every zoom, so
         // that labels keep their anchors as the map zooms.
-        let text_max_size = layout.text_size.evaluate(&feature_context(18.0, feature, &self.canonical_id));
+        let text_max_size = layout.text_size.evaluate(&feature_context(18.0, feature, &self.canonical_id, &self.world));
         let text_max_box_scale = self.tile_pixel_ratio * text_max_size / GLYPH_SIZE;
         let symbol_spacing = self.tile_pixel_ratio * *layout.symbol_spacing.uniform();
         let text_max_angle = layout.text_max_angle.uniform().to_radians();
@@ -894,6 +900,7 @@ impl SymbolLayout {
         let mut shaped = shaped;
         let has_icon_text_fit = values.icon_text_fit != IconTextFitType::None;
         let font_scale = shaped.text_size / GLYPH_SIZE;
+        let icon_size = shaped.icon_size;
         let mut vertical_icon = None;
         if let Some(icon) = shaped.icon.as_mut()
             && has_icon_text_fit
@@ -905,6 +912,7 @@ impl SymbolLayout {
                     values.icon_text_fit_padding,
                     values.icon_offset,
                     font_scale,
+                    icon_size,
                 );
             };
             if self.allow_vertical_placement && !shaped.text.vertical.is_empty() {
@@ -925,6 +933,7 @@ impl SymbolLayout {
             values: &values,
             icons,
             text_placement,
+            rotate_icon_with_map: icon_rotates_with_map(values.icon_rotation_alignment, placement),
             has_icon_text_fit,
             allow_vertical_placement: self.allow_vertical_placement,
             overscaling: self.overscaling,
@@ -962,7 +971,7 @@ impl SymbolLayout {
         match placement {
             SymbolPlacementType::Line => {
                 for line in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter() {
-                    let anchors = get_anchors(line, &line_label, symbol_spacing, text_max_angle, self.overscaling);
+                    let anchors = line_anchors(line, &line_label, symbol_spacing, text_max_angle, self.overscaling);
                     let quads = symbols.quads(line.clone());
                     for anchor in anchors {
                         let too_close = feature.formatted_text.is_some()
@@ -977,13 +986,13 @@ impl SymbolLayout {
                 // Each line takes a label at its center, unclipped; a line of
                 // one point takes none.
                 for line in feature.geometry.iter().filter(|line| line.len() > 1) {
-                    let anchor = get_center_anchor(line, &line_label, text_max_angle);
+                    let anchor = center_anchor(line, &line_label, text_max_angle);
                     if let Some(anchor) = anchor {
                         self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(line.clone()));
                     }
                 }
             }
-            SymbolPlacementType::Point => match feature.get_type() {
+            SymbolPlacementType::Point => match feature.feature_type() {
                 FeatureType::Polygon => {
                     for polygon in mln_style::feature::classify_rings(&feature.geometry) {
                         let rings: polylabel::Polygon<f64> = polygon
@@ -991,7 +1000,7 @@ impl SymbolLayout {
                             .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
                             .collect();
                         // To a pixel, in tile units.
-                        let Ok(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
+                        let Some(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
                             continue;
                         };
                         let anchor = Anchor::new(poi.x as f32, poi.y as f32, 0.0, None);
@@ -1085,6 +1094,7 @@ struct BucketWriter<'a> {
     section_overrides: bool,
     allow_vertical_placement: bool,
     canonical: &'a CanonicalTileID,
+    world: &'a WorldMapping,
 }
 
 /// What the quads of a run share.
@@ -1099,6 +1109,8 @@ struct RunInfo {
     line: PoolRange,
     tile_distances: PoolRange,
     sort_key: f32,
+    /// Whether the run is of an icon that turns with the map.
+    map_aligned: bool,
 }
 
 impl BucketWriter<'_> {
@@ -1107,7 +1119,7 @@ impl BucketWriter<'_> {
         let LaidOutSymbol { mut symbol, quads, text_offset, icon_offset, .. } = laid_out;
         let (anchor, height_offset) = (symbol.anchor, symbol.height_offset);
         let allow_vertical_placement = self.allow_vertical_placement;
-        let run = |size, offset, writing_modes, line, tile_distances| RunInfo {
+        let run = |size, offset, writing_modes, line, tile_distances, map_aligned| RunInfo {
             anchor,
             height_offset,
             size,
@@ -1121,15 +1133,17 @@ impl BucketWriter<'_> {
             line,
             tile_distances,
             sort_key: feature.sort_key,
+            map_aligned,
         };
 
         // Icons go first, so that a text's runs follow its icon's.
         if let Some(icon) = &mut symbol.icon {
             let size = self.icon_size.vertex_size_data(feature);
             let buffer = if icon.sdf { &mut self.state.sdf_icon } else { &mut self.state.icon };
+            let map_aligned = icon.rotate_with_map;
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
                 let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
-                let info = run(size, icon_offset, writing_modes, line, PoolRange::default());
+                let info = run(size, icon_offset, writing_modes, line, PoolRange::default(), map_aligned);
                 add_run(buffer, &info, run_quads, |_, _| {})
             };
             icon.run = add(quads.icon.as_deref().unwrap_or_default(), WritingMode::None);
@@ -1143,6 +1157,7 @@ impl BucketWriter<'_> {
                     &ImagePositions::default(),
                     None,
                     self.canonical,
+                    self.world,
                     &Value::Null,
                 );
             }
@@ -1152,7 +1167,7 @@ impl BucketWriter<'_> {
             && let Some(formatted_text) = &feature.formatted_text
         {
             let size = self.text_size.vertex_size_data(feature);
-            let BucketWriter { state, paint_properties, canonical, section_overrides, .. } = self;
+            let BucketWriter { state, paint_properties, canonical, world, section_overrides, .. } = self;
             let buffer = &mut state.text;
             // The text's runs share its line and the distances along it.
             let distances = SymbolLayout::tile_distances(&quads.line, &anchor);
@@ -1170,12 +1185,13 @@ impl BucketWriter<'_> {
                         &ImagePositions::default(),
                         None,
                         canonical,
+                        world,
                         &section,
                     );
                 }
             };
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
-                let info = run(size, text_offset, writing_modes, line, tile_distances);
+                let info = run(size, text_offset, writing_modes, line, tile_distances, false);
                 add_run(buffer, &info, run_quads, |quad, length| {
                     if *section_overrides {
                         if let Some(previous) = section
@@ -1265,7 +1281,12 @@ fn add_quad(buffer: &mut Buffer, run: &RunInfo, quad: &SymbolQuad) -> usize {
     // in count with the layout vertices.
     buffer.dynamic_attribute_data.extend([SymbolBucket::dynamic_layout_attributes(anchor, 0.0, 0.0); 4]);
     buffer.opacity_attribute_data.extend([SymbolBucket::opacity_attributes(true, 1.0); 4]);
-    let mut triangles = Indexed { indexes: &mut buffer.triangles, segments: &mut buffer.segments };
+    // The icons that turn with the map and the rest draw the same vertices
+    // with triangles of their own. A segment ends where the other's quads
+    // come between, so that drawing the segments of both in the order of
+    // their vertices keeps the quads' order.
+    let triangles = if run.map_aligned { &mut buffer.map_triangles } else { &mut buffer.triangles };
+    let mut triangles = Indexed { indexes: &mut triangles.indexes, segments: &mut triangles.segments };
     triangles.add_keyed(buffer.attribute_data.get_mut(), first, run.sort_key, [[0, 1, 2], [1, 2, 3]])
 }
 
@@ -1293,7 +1314,7 @@ impl Layout<Symbol> for SymbolLayout {
                 return Ok(None);
             }
         }
-        let bucket = self.build_bucket(cx.first_load(), cx.canonical());
+        let bucket = self.build_bucket(cx.first_load(), cx.canonical(), cx.world());
         Ok(bucket.has_data().then_some(bucket))
     }
 }
@@ -1373,6 +1394,7 @@ impl SymbolLayout {
         let layout = Arc::clone(&self.layout);
         let zoom = self.zoom;
         let canonical = self.canonical_id;
+        let world = self.world.clone();
         let is_point_placement = *layout.symbol_placement.uniform() == SymbolPlacementType::Point;
         let text_along_line =
             *layout.text_rotation_alignment.uniform() != TextRotationAlignmentType::Viewport && !is_point_placement;
@@ -1386,34 +1408,36 @@ impl SymbolLayout {
             let mut shaped_text_orientations = ShapedTextOrientations::default();
             let mut shaped_icon: Option<PositionedIcon> = None;
             let mut text_offset = [0.0_f32, 0.0_f32];
-            let layout_text_size = layout.text_size.evaluate(&feature_context(zoom + 1.0, feature, &canonical));
+            let layout_text_size = layout.text_size.evaluate(&feature_context(zoom + 1.0, feature, &canonical, &world));
             let layout_text_size_at_bucket_zoom_level =
-                layout.text_size.evaluate(&feature_context(zoom, feature, &canonical));
-            let layout_icon_size = layout.icon_size.evaluate(&feature_context(zoom + 1.0, feature, &canonical));
+                layout.text_size.evaluate(&feature_context(zoom, feature, &canonical, &world));
+            let layout_icon_size = layout.icon_size.evaluate(&feature_context(zoom + 1.0, feature, &canonical, &world));
 
             // if feature has text, shape the text
             if feature.formatted_text.is_some() && layout_text_size > 0.0 {
                 let line_height = *layout.text_line_height.uniform() * ONE_EM;
                 let text = feature.formatted_text.as_ref().expect("text");
                 let spacing = if i18n::allows_letter_spacing(text.logical_text()) {
-                    layout.text_letter_spacing.evaluate(&feature_context(zoom, feature, &canonical)) * ONE_EM
+                    layout.text_letter_spacing.evaluate(&feature_context(zoom, feature, &canonical, &world)) * ONE_EM
                 } else {
                     0.0
                 };
                 let max_width = if is_point_placement {
-                    layout.text_max_width.evaluate(&feature_context(zoom, feature, &canonical)) * ONE_EM
+                    layout.text_max_width.evaluate(&feature_context(zoom, feature, &canonical, &world)) * ONE_EM
                 } else {
-                    0.0
+                    // A label along a line stays on one line.
+                    f32::INFINITY
                 };
 
                 let variable_anchor_offsets = self.text_variable_anchor_offset(feature);
-                let text_anchor = layout.text_anchor.evaluate(&feature_context(zoom, feature, &canonical));
+                let text_anchor = layout.text_anchor.evaluate(&feature_context(zoom, feature, &canonical, &world));
                 if variable_anchor_offsets.as_ref().is_none_or(VariableAnchorOffsetCollection::is_empty) {
                     // Layers with variable anchors use the
                     // `text-radial-offset` property and the [x, y] offset
                     // vector is calculated at placement time instead of
                     // layout time
-                    let radial_offset = layout.text_radial_offset.evaluate(&feature_context(zoom, feature, &canonical));
+                    let radial_offset =
+                        layout.text_radial_offset.evaluate(&feature_context(zoom, feature, &canonical, &world));
                     if radial_offset > 0.0 {
                         // The style spec says don't use `text-offset` and
                         // `text-radial-offset` together but doesn't actually
@@ -1421,14 +1445,14 @@ impl SymbolLayout {
                         // the radial offset.
                         text_offset = evaluate_radial_offset(text_anchor, radial_offset * ONE_EM);
                     } else {
-                        let offset = layout.text_offset.evaluate(&feature_context(zoom, feature, &canonical));
+                        let offset = layout.text_offset.evaluate(&feature_context(zoom, feature, &canonical, &world));
                         text_offset = [offset[0] * ONE_EM, offset[1] * ONE_EM];
                     }
                 }
                 let mut text_justify = if text_along_line {
                     TextJustifyType::Center
                 } else {
-                    layout.text_justify.evaluate(&feature_context(zoom, feature, &canonical))
+                    layout.text_justify.evaluate(&feature_context(zoom, feature, &canonical, &world))
                 };
 
                 let allow_vertical_placement = self.allow_vertical_placement;
@@ -1498,7 +1522,7 @@ impl SymbolLayout {
                         formatted_text.verticalize_punctuation();
                         // Vertical POI label placement is meant to be used
                         // for scripts that support vertical writing mode,
-                        // thus, default style::TextJustifyType::Left
+                        // thus, default TextJustifyType::Left
                         // justification is used. If Latin scripts would need
                         // to be supported, this should take into account
                         // other justifications.
@@ -1560,8 +1584,8 @@ impl SymbolLayout {
             {
                 shaped_icon = Some(PositionedIcon::new(
                     image,
-                    layout.icon_offset.evaluate(&feature_context(zoom, feature, &canonical)),
-                    layout.icon_anchor.evaluate(&feature_context(zoom, feature, &canonical)),
+                    layout.icon_offset.evaluate(&feature_context(zoom, feature, &canonical, &world)),
+                    layout.icon_anchor.evaluate(&feature_context(zoom, feature, &canonical, &world)),
                 ));
                 if image.pixel_ratio != self.pixel_ratio || layout.icon_rotate.constant_or(&1.0) != 0.0 {
                     self.icons_need_linear = true;
@@ -1589,13 +1613,13 @@ impl SymbolLayout {
         self.compare_text.clear();
     }
 
-    fn build_bucket(&mut self, first_load: bool, canonical: &CanonicalTileID) -> SymbolBucket {
+    fn build_bucket(&mut self, first_load: bool, canonical: &CanonicalTileID, world: &WorldMapping) -> SymbolBucket {
         let style = SymbolBucketStyle {
             layout: Arc::clone(&self.layout),
             paint_properties: &self.layer_paint_properties,
             text_size: &self.text_size,
             icon_size: &self.icon_size,
-            zoom: self.zoom,
+            zoom: self.zoom as f32,
             tile_pixel_ratio: self.tile_pixel_ratio,
             leader_id: Arc::clone(&self.bucket_leader_id),
         };
@@ -1618,6 +1642,7 @@ impl SymbolLayout {
             section_overrides: bucket.has_format_section_overrides(),
             allow_vertical_placement: self.allow_vertical_placement,
             canonical,
+            world,
         };
         let symbols: Vec<SymbolInstance> = std::mem::take(&mut self.symbols)
             .into_iter()
@@ -1639,39 +1664,25 @@ impl SymbolLayout {
 mod tests {
     use std::num::NonZeroU16;
 
+    use geometry::Point;
     use mln_engine::text::glyph::{FontFace, FontFaces, GlyphIDType};
     use mln_style::i18n::char_in_supported_script;
 
-    use super::{BASELINE_OFFSET, GlyphTypeTable, SymbolAnchorType, SymbolLayout, evaluate_radial_offset};
+    use super::{GlyphTypeTable, SymbolLayout};
+    use crate::layers::symbol::anchor::Anchor;
 
     #[test]
-    fn variable_offset_distinguishes_cartesian_and_radial_offsets() {
-        for anchor in [
-            SymbolAnchorType::Center,
-            SymbolAnchorType::Top,
-            SymbolAnchorType::Bottom,
-            SymbolAnchorType::Left,
-            SymbolAnchorType::Right,
-            SymbolAnchorType::TopLeft,
-            SymbolAnchorType::TopRight,
-            SymbolAnchorType::BottomLeft,
-            SymbolAnchorType::BottomRight,
+    fn tile_distances_measure_along_the_line_from_the_anchor() {
+        let line = |ys: &[i16]| ys.iter().map(|&y| Point::new(1, y)).collect::<Vec<_>>();
+        for (line, anchor, expected) in [
+            (line(&[1]), Anchor::new(1.0, 1.0, 0.0, Some(0)), vec![0.0]),
+            (line(&[1, 2, 3, 4]), Anchor::new(1.0, 3.0, 0.0, Some(2)), vec![2.0, 1.0, 0.0, 1.0]),
+            (line(&[]), Anchor::new(1.0, 1.0, 0.0, None), vec![]),
+            // An anchor off the line's segments measures nothing.
+            (line(&[1, 2]), Anchor::new(1.0, 1.0, 0.0, Some(5)), vec![0.0, 0.0]),
         ] {
-            for radial_offset in [-12.0, 0.0, 12.0] {
-                assert_eq!(
-                    SymbolLayout::evaluate_variable_offset(anchor, None, radial_offset),
-                    evaluate_radial_offset(anchor, radial_offset),
-                );
-            }
+            assert_eq!(SymbolLayout::tile_distances(&line, &anchor), expected, "{anchor:?}");
         }
-        assert_eq!(
-            SymbolLayout::evaluate_variable_offset(SymbolAnchorType::TopRight, Some([-12.0, -24.0]), 0.0),
-            [-12.0, 24.0 - BASELINE_OFFSET],
-        );
-        assert_eq!(
-            SymbolLayout::evaluate_variable_offset(SymbolAnchorType::TopLeft, Some([12.0, f32::MAX]), 0.0),
-            [12.0, f32::MAX],
-        );
     }
 
     /// The faces' rule, read off them for each character.

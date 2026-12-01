@@ -24,12 +24,20 @@ use crate::tests::types::image::set_image;
 
 const EMPTY_GEOJSON_SOURCE: &str = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"#;
 
-fn loaded_map(run_loop: &Queue<()>) -> Map {
-    let file_source = StubFileSource::on_queue(run_loop, ResponseType::Asynchronous);
+/// A map over `file_source` whose style has no sources, and whose
+/// background work runs when the test runs its pool.
+fn map_over(file_source: &Arc<StubFileSource>) -> Map {
+    let file_source: Arc<dyn crate::storage::FileSource> = Arc::<StubFileSource>::clone(file_source);
     let mut map = Map::with_file_source(file_source, MapOptions::default(), crate::tests::registry(), &Pool::local())
         .expect("map");
+    super::hold_clock(&map);
     map.load_style_json(r#"{"version":8,"sources":{},"layers":[]}"#);
     map
+}
+
+/// A [`map_over`] a file source that answers nothing.
+fn loaded_map() -> Map {
+    map_over(&Arc::new(StubFileSource::new(ResponseType::Manual)))
 }
 
 fn vector_source(id: &str) -> mln_style::Source {
@@ -37,24 +45,13 @@ fn vector_source(id: &str) -> mln_style::Source {
 }
 
 fn record_ids(map: &Map) -> Vec<String> {
-    map.style().get_sources().iter().map(|source| source.id().to_owned()).collect()
+    map.style().sources().iter().map(|source| source.id().to_owned()).collect()
 }
 
-// gtest: Style.DuplicateSource
+/// A source that a layer draws stays.
 #[test]
-fn duplicate_source() {
-    let run_loop = Queue::<()>::new();
-    let mut map = loaded_map(&run_loop);
-    map.add_source(vector_source("sourceId")).unwrap();
-    let error = map.add_source(vector_source("sourceId")).expect_err("a duplicate source id");
-    assert_eq!(ErrorKind::AlreadyExists, error.kind);
-}
-
-// gtest: Style.RemoveSourceInUse
-#[test]
-fn remove_source_in_use() {
-    let run_loop = Queue::<()>::new();
-    let mut map = loaded_map(&run_loop);
+fn a_source_in_use_is_not_removed() {
+    let mut map = loaded_map();
     map.add_source(vector_source("sourceId")).unwrap();
     let layer = Layer::new(map.style().registry(), "line", "layerId", "sourceId").unwrap();
     map.edit_style(|style| style.apply(Edit::AddLayer { layer, before: None })).unwrap();
@@ -64,14 +61,17 @@ fn remove_source_in_use() {
     assert_eq!(["sourceId"], *record_ids(&map));
 }
 
+/// Sources list in the order the style gives them, not by id: a loaded
+/// style's in the order of its document, then those added after in the order
+/// they were added.
 #[test]
 fn sources_are_listed_in_the_order_they_were_added() {
-    let run_loop = Queue::<()>::new();
-    let mut map = loaded_map(&run_loop);
+    let mut map = loaded_map();
+    map.load_style_json(&format!(
+        r#"{{"version":8,"sources":{{"c":{EMPTY_GEOJSON_SOURCE},"b":{EMPTY_GEOJSON_SOURCE}}},"layers":[]}}"#
+    ));
     let updates = map.update_generation();
-    for id in ["c", "b", "a"] {
-        map.add_source(vector_source(id)).unwrap();
-    }
+    map.add_source(vector_source("a")).unwrap();
     assert!(map.update_generation() > updates);
     let listed: Vec<_> = map.sources().map(mln_style::Source::id).collect();
     assert_eq!(["c", "b", "a"], *listed);
@@ -84,8 +84,11 @@ fn sources_are_listed_in_the_order_they_were_added() {
 
 #[test]
 fn a_source_id_is_taken_once() {
-    let run_loop = Queue::<()>::new();
-    let mut map = loaded_map(&run_loop);
+    let mut map = loaded_map();
+    map.add_source(vector_source("sourceId")).unwrap();
+    let error = map.add_source(vector_source("sourceId")).expect_err("a taken id");
+    assert_eq!(ErrorKind::AlreadyExists, error.kind);
+
     map.add_source_json("owned-source", EMPTY_GEOJSON_SOURCE).unwrap();
     assert_eq!(map.source("owned-source").unwrap().id(), "owned-source");
     let error = map.add_source_json("owned-source", EMPTY_GEOJSON_SOURCE).expect_err("a taken id");
@@ -95,8 +98,7 @@ fn a_source_id_is_taken_once() {
 
 #[test]
 fn malformed_sources_are_invalid_arguments() {
-    let run_loop = Queue::<()>::new();
-    let mut map = loaded_map(&run_loop);
+    let mut map = loaded_map();
     let error = map.add_source_json("unknown-type", r#"{"type":"no-such-source-type"}"#).unwrap_err();
     assert_eq!(ErrorKind::InvalidArgument, error.kind);
     assert!(error.message.starts_with(r#"style source "unknown-type": "#), "{}", error.message);
@@ -108,41 +110,25 @@ fn malformed_sources_are_invalid_arguments() {
 
 #[test]
 fn a_source_json_needs_a_loaded_style() {
-    let run_loop = Queue::<()>::new();
-    let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
-    let mut map = Map::with_file_source(file_source, MapOptions::default(), crate::tests::registry(), &Pool::local())
-        .expect("map");
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
+    let mut map = super::test_map(file_source, MapOptions::default());
     let error = map.add_source_json("points", EMPTY_GEOJSON_SOURCE).unwrap_err();
     assert_eq!(ErrorKind::InvalidState, error.kind);
     assert_eq!("style is not loaded", error.message);
 }
 
-// MARK: - Description loads
-
-/// A map over `file_source` whose style has no sources, and whose
-/// background work runs when the test runs its pool.
-fn map_over(file_source: &Arc<StubFileSource>) -> Map {
-    let file_source: Arc<dyn crate::storage::FileSource> = Arc::<StubFileSource>::clone(file_source);
-    let mut map = Map::with_file_source(file_source, MapOptions::default(), crate::tests::registry(), &Pool::local())
-        .expect("map");
-    map.load_style_json(r#"{"version":8,"sources":{},"layers":[]}"#);
-    map
-}
+// Description loads.
 
 /// Runs `map`'s pool and `run_loop`, and handles `map`'s reports, until
-/// `done` holds.
+/// `done` holds. The map's work all runs on this thread, there.
 fn run_until(map: &mut Map, run_loop: &Queue<()>, mut done: impl FnMut(&Map) -> bool) {
-    let deadline = mln_style::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         map.process_events();
         if done(map) {
             return;
         }
-        assert!(mln_style::time::Instant::now() < deadline, "timed out");
         map.pool().run_all();
-        if !run_loop.run_once(&mut ()) {
-            std::thread::yield_now();
-        }
+        run_loop.run_once(&mut ());
     }
 }
 
@@ -163,7 +149,7 @@ fn geojson_points(count: usize) -> Vec<u8> {
 /// source `id`.
 fn feature_count(map: &Map, id: &str) -> usize {
     let Some(data) = map.source(id).and_then(geojson_data) else { return 0 };
-    data.get_tile(&CanonicalTileID::new(0, 0, 0)).len()
+    data.tile(&CanonicalTileID::new(0, 0, 0)).len()
 }
 
 fn set_geojson_url(map: &mut Map, id: &str, url: &str) {
@@ -181,9 +167,9 @@ fn source_changes(events: &[MapEvent]) -> Vec<&str> {
         .collect()
 }
 
-// gtest: Source.LoadingFail
+/// A TileJSON that fails to load fails the style's load, with the reason.
 #[test]
-fn loading_fail() {
+fn a_tilejson_that_fails_to_load_reports_why() {
     let run_loop = Queue::<()>::new();
     let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
     file_source.set_response(Kind::Source, |resource| {
@@ -199,7 +185,7 @@ fn loading_fail() {
     assert!(!map.style_loaded());
 }
 
-// A TileJSON's tileset reaches the style, which reports the source changed.
+/// A TileJSON's tileset reaches the style, which reports the source changed.
 #[test]
 fn a_tilejson_describes_its_source() {
     let run_loop = Queue::<()>::new();
@@ -213,8 +199,8 @@ fn a_tilejson_describes_its_source() {
     assert_eq!(["source"], *source_changes(&map.drain_events()));
 }
 
-// A tileset that the style lists is the source's description from the first
-// version that holds it.
+/// A tileset that the style lists is the source's description from the
+/// first version that holds it.
 #[test]
 fn an_inline_tileset_describes_its_source_at_once() {
     let run_loop = Queue::<()>::new();
@@ -227,9 +213,9 @@ fn an_inline_tileset_describes_its_source_at_once() {
     assert!(map.style_loaded());
 }
 
-// gtest: Source.GeoJSonSourceUrlUpdate
+/// A GeoJSON source given a URL loads again, from it.
 #[test]
-fn geojson_source_url_update() {
+fn a_geojson_url_loads_the_source_again() {
     let run_loop = Queue::<()>::new();
     let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
     file_source.set_response(Kind::Source, |resource| {
@@ -247,9 +233,9 @@ fn geojson_source_url_update() {
     assert!(map.source("source").and_then(geojson_data).is_some());
 }
 
-// gtest: Source.GeoJSONSourceDataReplacesBuildingURLData
+/// Data set while a URL's data builds in the background wins over it.
 #[test]
-fn geojson_source_data_replaces_building_url_data() {
+fn geojson_data_set_during_a_url_build_wins() {
     let run_loop = Queue::<()>::new();
     let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     file_source.set_response(Kind::Source, |_| Some(data_response(&geojson_points(1))));
@@ -273,9 +259,10 @@ fn geojson_source_data_replaces_building_url_data() {
     assert_eq!(2, feature_count(&map, "source"));
 }
 
-// gtest: Source.GeoJSONSourceURLReplacesBuildingURLData
+/// A URL set while an earlier URL's data builds in the background wins over
+/// it: the source waits for the new URL's data.
 #[test]
-fn geojson_source_url_replaces_building_url_data() {
+fn a_geojson_url_set_during_a_url_build_wins() {
     let run_loop = Queue::<()>::new();
     let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
     file_source.set_response(Kind::Source, |resource| {
@@ -299,7 +286,7 @@ fn geojson_source_url_replaces_building_url_data() {
     assert_eq!(2, feature_count(&map, "source"));
 }
 
-// A description that builds while the source changes keeps the change.
+/// A description that builds while the source changes keeps the change.
 #[test]
 fn a_geojson_build_keeps_the_synchronous_update_override() {
     let run_loop = Queue::<()>::new();
@@ -323,9 +310,10 @@ fn a_geojson_build_keeps_the_synchronous_update_override() {
     assert!(!source.options.synchronous_update);
 }
 
-// gtest: Source.ImageSourceImageUpdate
+/// An image source loads its URL's image, and an image set later replaces
+/// it and reports the source changed.
 #[test]
-fn image_source_image_update() {
+fn an_image_source_takes_the_image_it_is_given() {
     let run_loop = Queue::<()>::new();
     let file_source = StubFileSource::on_queue(&run_loop, ResponseType::Asynchronous);
     file_source.set_global_response(|resource| {
@@ -355,8 +343,8 @@ fn image_source_image_update() {
     assert!(map.style_loaded());
 }
 
-// The GeoJSON that a style gives is indexed as its source loads, in the
-// background, and the style loads once it is.
+/// The GeoJSON that a style gives is indexed as its source loads, in the
+/// background, and the style loads once it is.
 #[test]
 fn inline_geojson_loads_in_the_background() {
     let run_loop = Queue::<()>::new();
@@ -370,9 +358,9 @@ fn inline_geojson_loads_in_the_background() {
     assert_eq!(3, feature_count(&map, "source"));
 }
 
-// GeoJSON that the style gives but that doesn't describe its source fails
-// the source as it loads, not the style: the style loads, and the source
-// has no data.
+/// GeoJSON that the style gives but that doesn't describe its source fails
+/// the source as it loads, not the style: the style loads, and the source
+/// has no data.
 #[test]
 fn invalid_inline_geojson_fails_the_source_not_the_style() {
     let run_loop = Queue::<()>::new();

@@ -32,7 +32,7 @@ pub(crate) fn gfx_error(error: mln_gfx::Error) -> Error {
         mln_gfx::ErrorKind::InvalidArgument => ErrorKind::InvalidArgument,
         mln_gfx::ErrorKind::InvalidState => ErrorKind::InvalidState,
         mln_gfx::ErrorKind::Unsupported => ErrorKind::Unsupported,
-        mln_gfx::ErrorKind::Native => ErrorKind::Native,
+        mln_gfx::ErrorKind::Failed => ErrorKind::Failed,
         mln_gfx::ErrorKind::NotFound => ErrorKind::NotFound,
     };
     Error::new(kind, error.message)

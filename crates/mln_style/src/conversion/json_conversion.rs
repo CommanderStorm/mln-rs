@@ -1,15 +1,7 @@
-// Differences that come from the JSON library, not from this file:
-// serde_json parses the integer literal `-0` as the double
-// -0.0 (rapidjson: unsigned 0), rounds long decimals correctly (rapidjson's
-// default parse can be off by one ULP), and, without `preserve_order`,
-// iterates object members in key order (rapidjson: document order).
-//
-// The array and object accessors have preconditions that rapidjson only
-// asserts (undefined behaviour with NDEBUG): a non-array has length 0, a
-// member past the end or of a non-array is null (undefined), and a
-// non-object has no members. So a converter that skips a check (the C++
-// `isExpression` reads `["in"]`'s second member) gets an error or a
-// default, not a panic.
+// The array and object accessors take any value: a non-array has length 0,
+// a member past the end or of a non-array is null (undefined), and a
+// non-object has no members. So a converter that skips a check gets an
+// error or a default, not a panic.
 
 use geojson::GeoJson;
 use serde::Deserialize;
@@ -71,7 +63,6 @@ impl ConversionTraits for serde_json::Value {
     }
 
     fn to_number(&self) -> Option<f32> {
-        // static_cast<float>(value->GetDouble())
         self.as_f64().map(|d| d as f32)
     }
 
@@ -85,9 +76,8 @@ impl ConversionTraits for serde_json::Value {
 
     fn to_value(&self) -> Option<Value> {
         match self {
-            // Quirk kept from the C++: null converts to `false`.
-            serde_json::Value::Null | serde_json::Value::Bool(false) => Some(Value::Bool(false)),
-            serde_json::Value::Bool(true) => Some(Value::Bool(true)),
+            serde_json::Value::Null => Some(Value::Null),
+            serde_json::Value::Bool(b) => Some(Value::Bool(*b)),
             serde_json::Value::String(s) => Some(Value::String(s.clone())),
             serde_json::Value::Number(n) => {
                 if let Some(u) = n.as_u64() {
@@ -126,7 +116,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn primitives() {
+    fn reads_each_json_type() {
         let v = json!({"a": [1, -2, 3.5, "s", true, null], "b": {"c": 1}});
         let c = Convertible::from(&v);
         assert!(c.is_object());
@@ -143,7 +133,7 @@ mod tests {
         assert_eq!(a.array_member(3).to_number(), None);
         assert_eq!(a.array_member(4).to_bool(), Some(true));
         assert!(a.array_member(5).is_undefined());
-        assert_eq!(a.array_member(5).to_value(), Some(Value::Bool(false)));
+        assert_eq!(a.array_member(5).to_value(), Some(Value::Null));
         assert_eq!(a.to_value(), None);
     }
 
@@ -160,7 +150,7 @@ mod tests {
         assert_eq!(seen, 2);
     }
 
-    // Port-only: rapidjson asserts these preconditions; here they are total.
+    // The accessors are total: they take any value.
     #[test]
     fn accessors_outside_their_preconditions() {
         let number = serde_json::json!(1);

@@ -56,12 +56,13 @@ use std::sync::Arc;
 
 pub(crate) use cover::{ElevationRanges, TerrainCover};
 #[cfg(test)]
-pub(crate) use cover::{REMEMBERED_RANGES, TerrainTile, terrain_tile_size};
+pub(crate) use cover::{REMEMBERED_RANGES, TerrainTile};
 pub(crate) use drapes::Drapes;
 pub use elevation::{TerrainElevation, TileGround};
 pub(crate) use fog::terrain_fog;
 pub use ground::{FrameGround, GroundHeights, StandingDraw, height_binding, point_center};
 use mln_gfx::gpu::Gpu;
+use mln_style::crs::WorldMapping;
 use mln_style::hash::HashMap;
 use mln_style::layer::SourceKind;
 use mln_style::tile_id::CanonicalTileID;
@@ -70,7 +71,6 @@ pub(crate) use stacks::{DrapeStacks, Draped};
 
 use crate::draw::context::Context;
 use crate::draw::store::Texture;
-use crate::geo::constants;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::map::{MapMode, TerrainSkirtLength};
 use crate::render::events::RendererEvent;
@@ -85,12 +85,14 @@ use crate::tile::OverscaledTileID;
 use crate::tile::dem::DemUnpack;
 use crate::tile_store::source_tiles::SourceTiles;
 
-/// How far the skirts of terrain tiles reach down at `zoom`, in meters, or
-/// `None` for no skirts. `Auto` is a fifth of a tile's width at the
-/// equator, as GL JS's `getSkirtLength`.
-fn skirt_length(length: TerrainSkirtLength, zoom: f64) -> Option<f64> {
+/// How far the skirts of terrain tiles reach down at `zoom` in `world`, in
+/// meters, or `None` for no skirts. `Auto` is a fifth of a tile's width,
+/// of a tile of the world's tile matrix set, its units taken as meters,
+/// which for Mercator is the tile's width at the equator.
+fn skirt_length(length: TerrainSkirtLength, zoom: f64, world: &WorldMapping) -> Option<f64> {
+    let world_width = world.tile_matrix_set().extent_at_zoom0;
     match length {
-        TerrainSkirtLength::Auto => Some(constants::M2PI * constants::EARTH_RADIUS_M / zoom.max(0.0).exp2() / 5.0),
+        TerrainSkirtLength::Auto => Some(world_width / zoom.max(0.0).exp2() / 5.0),
         TerrainSkirtLength::None => None,
     }
 }
@@ -206,7 +208,7 @@ impl RenderTerrain {
     ) -> Option<&TerrainCover> {
         let mut ranges = self.cover.take().map(|cover| cover.ranges).unwrap_or_default();
         let style = &parameters.style;
-        let terrain = style.get_terrain()?;
+        let terrain = style.terrain()?;
         if parameters.mode == MapMode::Tile || self.draws.failed() {
             return None;
         }
@@ -215,7 +217,8 @@ impl RenderTerrain {
         let dem = dem(&terrain.source).filter(|dem| dem.info.kind == SourceKind::RasterDem)?;
         let cover = dem.info.cover?;
 
-        let skirt_length = skirt_length(parameters.terrain.skirt_length, parameters.view.zoom());
+        let skirt_length =
+            skirt_length(parameters.terrain.skirt_length, parameters.view.zoom(), parameters.view.world());
         self.surface = Surface::new(dem.info.dem_encoding, terrain.exaggeration, skirt_length);
         self.drape_memory_limit = parameters.terrain.drape_memory_limit;
 
@@ -235,7 +238,7 @@ impl RenderTerrain {
     /// [`update`]: Self::update
     /// [`release_shaders`]: Self::release_shaders
     pub(crate) fn make_shader(&mut self, gpu: &mut dyn Gpu, context: &mut Context, parameters: &UpdateParameters) {
-        if parameters.style.get_terrain().is_some() && parameters.mode != MapMode::Tile {
+        if parameters.style.terrain().is_some() && parameters.mode != MapMode::Tile {
             self.draws.shaders(gpu, context, &parameters.view);
         }
     }
@@ -270,7 +273,7 @@ impl RenderTerrain {
         let ground = TerrainElevation::new(cover, tiles, self.surface.unpack(), self.surface.props.exaggeration);
         let drawn = match &mut self.elevation {
             Some(drawn) if drawn.draws_as(&ground) => drawn,
-            slot => slot.insert(Arc::new(ground)),
+            slot => slot.insert(Arc::new(ground.with_clearance(tiles))),
         };
         let grounded = seen.is_some_and(|seen| std::ptr::addr_eq(seen, Arc::as_ptr(drawn)));
         if !grounded {

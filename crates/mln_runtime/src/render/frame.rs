@@ -47,7 +47,7 @@ pub enum FrameDisposition {
 }
 
 /// How one frame demand finished.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FrameResult {
     pub disposition: FrameDisposition,
     /// The token of the demand that the result finishes, or `None` for the

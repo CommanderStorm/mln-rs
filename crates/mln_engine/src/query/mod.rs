@@ -6,7 +6,7 @@ use mln_style::filter::Filter;
 /// Options for query rendered features.
 #[derive(Clone, Debug, Default)]
 pub struct RenderedQueryOptions {
-    /// layerIDs to include in the query
+    /// The ids of the layers to include in the query.
     pub layer_ids: Option<Vec<String>>,
 
     pub filter: Option<Filter>,
@@ -44,7 +44,7 @@ pub enum FeatureExtensionValue {
 }
 
 impl Default for FeatureExtensionValue {
-    /// A null value, as a default-constructed C++ variant.
+    /// A null value.
     fn default() -> Self {
         FeatureExtensionValue::Value(mln_style::feature::Value::Null)
     }

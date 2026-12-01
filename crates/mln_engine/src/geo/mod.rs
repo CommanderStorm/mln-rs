@@ -1,13 +1,18 @@
 //! The map's geometry: the camera's screen coordinates, edge insets and
 //! orientation; spherical Mercator ([`projection`]); the camera's frustum
 //! and the bounding volumes it culls (`bounding_volumes`); intersection
-//! tests, point math, and the Earth's size ([`constants`]).
+//! tests, point math, and the Earth's size ([`constants`]). How lng/lat maps
+//! to the world square is [`mln_style::crs::WorldMapping`].
 
 pub(crate) mod bounding_volumes;
 pub mod constants;
 pub mod intersection_tests;
 pub mod math;
 pub mod projection;
+
+#[cfg(test)]
+#[path = "world_test.rs"]
+mod world_test;
 
 use geometry::Point;
 use mln_style::geo::LatLng;
@@ -92,19 +97,19 @@ impl std::ops::Add for EdgeInsets {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg(test)]
-pub(crate) struct LatLngAltitude {
-    pub(crate) location: LatLng,
-    pub(crate) altitude: f64,
-}
-
-/// The latitudes of the north and the south edges of `id`, in degrees.
+/// The latitudes of the north and the south edges of `id`, in degrees, by
+/// which the hillshade shader undoes Mercator's stretch of slopes: `[0, 0]`,
+/// no correction, in a registered projection's `world`, which doesn't wrap
+/// and draws in its own units.
 #[must_use]
-pub fn lat_range(id: &crate::tile::UnwrappedTileID) -> [f32; 2] {
-    let latlng0 = LatLng::from_unwrapped_tile(id.canonical.z, id.canonical.x, id.canonical.y, id.wrap);
-    let below =
-        crate::tile::UnwrappedTileID::new(id.canonical.z, i64::from(id.canonical.x), i64::from(id.canonical.y) + 1);
-    let latlng1 = LatLng::from_unwrapped_tile(below.canonical.z, below.canonical.x, below.canonical.y, below.wrap);
-    [latlng0.latitude() as f32, latlng1.latitude() as f32]
+pub fn lat_range(id: &crate::tile::UnwrappedTileID, world: &mln_style::crs::WorldMapping) -> [f32; 2] {
+    if !world.wraps() {
+        return [0.0, 0.0];
+    }
+    let canonical = id.canonical;
+    let north = LatLng::from_unwrapped_tile(canonical.z, canonical.x, canonical.y, id.wrap);
+    // The south edge is the north edge of the row below, which for the
+    // bottom row is past the last tile, at the world's south edge.
+    let south = LatLng::from_unwrapped_tile(canonical.z, canonical.x, canonical.y + 1, id.wrap);
+    [north.latitude() as f32, south.latitude() as f32]
 }

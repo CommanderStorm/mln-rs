@@ -153,7 +153,7 @@ impl SurfaceTarget {
     /// backend can't present to the window, or Vulkan has no surface for it,
     /// with [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) when the
     /// window's surface has an empty extent, as a minimized window's has,
-    /// and with [`ErrorKind::Native`](mln_gfx::ErrorKind) when the window
+    /// and with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the window
     /// gets no surface or swapchain.
     pub fn new(
         backend: &mut RendererBackend,
@@ -190,7 +190,7 @@ impl SurfaceTarget {
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// device's queue can't present to the surface, with
     /// [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) when the surface has
-    /// an empty extent, and with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// an empty extent, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when the surface gets no swapchain.
     pub fn on_host_surface(
         backend: &mut RendererBackend,
@@ -259,19 +259,19 @@ impl SurfaceTarget {
             present_mode(frame_rate_mode, &present_modes),
         );
         if !resource.has_platform_surface() {
-            return Err(Error::native("The window has no Vulkan surface"));
+            return Err(Error::failed("The window has no Vulkan surface"));
         }
         // A window without a size yet gets its swapchain with one.
-        if resource.get_image_count() == 0 && framebuffer_size.width > 0 && framebuffer_size.height > 0 {
-            return Err(Error::native("Failed to create a swapchain for the window"));
+        if resource.image_count() == 0 && framebuffer_size.width > 0 && framebuffer_size.height > 0 {
+            return Err(Error::failed("Failed to create a swapchain for the window"));
         }
         Ok(SurfaceTarget { resource, size: framebuffer_size, rebuild: false, readback_requested: false })
     }
 
     /// The format of the swapchain's images.
     #[must_use]
-    pub fn get_color_format(&self) -> vk::Format {
-        self.resource.get_color_format()
+    pub fn color_format(&self) -> vk::Format {
+        self.resource.color_format()
     }
 
     /// The size of the frames, in physical pixels.
@@ -322,12 +322,12 @@ impl FrameTarget for SurfaceTarget {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        let extent = self.resource.get_extent();
+        let extent = self.resource.extent();
         let changed = extent.width != size.width || extent.height != size.height;
         if changed {
             self.resource.set_extent(size);
         }
-        if changed || self.resource.get_image_count() == 0 {
+        if changed || self.resource.image_count() == 0 {
             self.rebuild = true;
         }
     }
@@ -342,7 +342,7 @@ impl FrameTarget for SurfaceTarget {
         if size.width == 0 || size.height == 0 {
             return None;
         }
-        let unbuilt = self.resource.get_image_count() == 0;
+        let unbuilt = self.resource.image_count() == 0;
         if (unbuilt || cfg!(windows)) && self.resource.current_extent().is_some_and(is_empty) {
             return None;
         }

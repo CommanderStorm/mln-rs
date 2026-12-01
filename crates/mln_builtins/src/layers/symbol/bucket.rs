@@ -19,7 +19,7 @@ use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolP
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
-use mln_style::types::TextWritingModeType;
+use mln_style::types::{AlignmentType, SymbolPlacementType, TextWritingModeType};
 use mln_wire::payload::pod;
 
 use crate::layers::segments::SegmentBase;
@@ -138,8 +138,9 @@ pub(crate) struct ZoomEvaluatedSize {
 pub(crate) enum SymbolSizeBinder {
     Constant {
         layout_size: f32,
-        covering_ranges: Option<(Range<f32>, Range<f32>)>,
+        covering_ranges: Option<(Range<f64>, Range<f32>)>,
         expression: Option<PropertyExpression<f32>>,
+        default_value: f32,
     },
     SourceFunction {
         expression: PropertyExpression<f32>,
@@ -148,20 +149,21 @@ pub(crate) enum SymbolSizeBinder {
     CompositeFunction {
         expression: PropertyExpression<f32>,
         default_value: f32,
-        layout_zoom: f32,
-        covering_zoom_stops: Range<f32>,
+        layout_zoom: f64,
+        covering_zoom_stops: Range<f64>,
     },
 }
 
 impl SymbolSizeBinder {
     #[must_use]
-    pub(crate) fn create(tile_zoom: f32, size_property: &PropertyValue<f32>, default_value: f32) -> Self {
+    pub(crate) fn create(tile_zoom: f64, size_property: &PropertyValue<f32>, default_value: f32) -> Self {
         let expression = match size_property {
             PropertyValue::Undefined => {
                 return SymbolSizeBinder::Constant {
                     layout_size: default_value,
                     covering_ranges: None,
                     expression: None,
+                    default_value,
                 };
             }
             PropertyValue::Constant(layout_size) => {
@@ -169,31 +171,32 @@ impl SymbolSizeBinder {
                     layout_size: *layout_size,
                     covering_ranges: None,
                     expression: None,
+                    default_value,
                 };
             }
             PropertyValue::Expression(expression) => expression.clone(),
         };
         if expression.is_feature_constant() {
-            let layout_size = expression.evaluate(&EvaluationContext::new(tile_zoom + 1.0), 0.0);
+            let layout_size = expression.evaluate(&EvaluationContext::new(tile_zoom + 1.0), default_value);
             // A feature-constant expression without a zoom dependency (e.g.
             // one that only depends on the global state) has no zoom curve.
             let covering_ranges = if expression.is_zoom_constant() {
                 None
             } else {
-                let zoom_levels = expression.get_covering_stops(tile_zoom, tile_zoom + 1.0);
+                let zoom_levels = expression.covering_stops(tile_zoom, tile_zoom + 1.0);
                 Some((
                     zoom_levels,
                     Range {
-                        min: expression.evaluate(&EvaluationContext::new(zoom_levels.min), 0.0),
-                        max: expression.evaluate(&EvaluationContext::new(zoom_levels.max), 0.0),
+                        min: expression.evaluate(&EvaluationContext::new(zoom_levels.min), default_value),
+                        max: expression.evaluate(&EvaluationContext::new(zoom_levels.max), default_value),
                     },
                 ))
             };
-            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression: Some(expression) }
+            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression: Some(expression), default_value }
         } else if expression.is_zoom_constant() {
             SymbolSizeBinder::SourceFunction { expression, default_value }
         } else {
-            let covering_zoom_stops = expression.get_covering_stops(tile_zoom, tile_zoom + 1.0);
+            let covering_zoom_stops = expression.covering_stops(tile_zoom, tile_zoom + 1.0);
             SymbolSizeBinder::CompositeFunction {
                 expression,
                 default_value,
@@ -224,10 +227,10 @@ impl SymbolSizeBinder {
     }
 
     #[must_use]
-    pub(crate) fn evaluate_for_zoom(&self, current_zoom: f32) -> ZoomEvaluatedSize {
+    pub(crate) fn evaluate_for_zoom(&self, current_zoom: f64) -> ZoomEvaluatedSize {
         let unused = 0.0_f32;
         match self {
-            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression } => {
+            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression, default_value } => {
                 let mut size = *layout_size;
                 let kind = if covering_ranges.is_some() || expression.is_some() {
                     SizeKind::Camera
@@ -248,7 +251,7 @@ impl SymbolSizeBinder {
                     );
                     size = size_levels.min + t * (size_levels.max - size_levels.min);
                 } else if let Some(expression) = expression {
-                    size = expression.evaluate(&EvaluationContext::new(current_zoom), 0.0);
+                    size = expression.evaluate(&EvaluationContext::new(current_zoom), *default_value);
                 }
                 ZoomEvaluatedSize { kind, size_t: unused, size, layout_size: *layout_size }
             }
@@ -319,12 +322,23 @@ pub(crate) struct Buffer {
     /// otherwise, where the layout vertices' offsets are the heights.
     #[wire(skip)]
     pub(crate) elevation_attribute_data: Vec<f32>,
-    /// Three indices per triangle.
-    #[wire(with = "pod")]
-    pub(crate) triangles: Vec<u16>,
-    pub(crate) segments: Vec<SegmentBase>,
+    /// The triangles of the quads, but those of icons that rotate with the
+    /// map.
+    pub(crate) triangles: Triangles,
+    /// The triangles of the icons that rotate with the map, which draw apart
+    /// from the others, with their own alignment. Empty for text.
+    pub(crate) map_triangles: Triangles,
     pub(crate) placed_symbols: Vec<PlacedSymbol>,
     pub(crate) pools: PlacedSymbolPools,
+}
+
+/// Triangles over a buffer's vertices, and the segments that draw them.
+#[derive(Clone, Debug, Default, mln_wire::Wire)]
+pub(crate) struct Triangles {
+    /// Three indices per triangle.
+    #[wire(with = "pod")]
+    pub(crate) indexes: Vec<u16>,
+    pub(crate) segments: Vec<SegmentBase>,
 }
 
 /// The geometry of a buffer's placed symbols, which they hold ranges of.
@@ -383,16 +397,33 @@ impl Buffer {
         range.iter().any(|vertex| vertex.a1[0] != 0.0)
     }
 
-    /// Whether the draw of `segment` (one segment, or `None` for the
-    /// whole buffer) has any vertex that can draw.
-    pub(crate) fn segment_has_visible_vertices(&self, segment: Option<usize>) -> bool {
+    /// Whether the draw of `segment` of the triangles of icons that rotate
+    /// with the map or not (`map_aligned`), one segment or `None` for all of
+    /// them, has any vertex that can draw.
+    pub(crate) fn segment_has_visible_vertices(&self, map_aligned: bool, segment: Option<usize>) -> bool {
+        let segments = &self.triangles(map_aligned).segments;
+        let visible = |segment: &SegmentBase| self.has_visible_vertices(segment.vertex_offset, segment.vertex_length);
         match segment {
-            Some(i) => self
-                .segments
-                .get(i)
-                .is_none_or(|segment| self.has_visible_vertices(segment.vertex_offset, segment.vertex_length)),
-            None => self.has_visible_vertices(0, self.attribute_data.len()),
+            Some(i) => segments.get(i).is_none_or(visible),
+            None => segments.iter().any(visible),
         }
+    }
+
+    /// The triangles of the icons that rotate with the map, or of the rest
+    /// of the quads.
+    pub(crate) fn triangles(&self, map_aligned: bool) -> &Triangles {
+        if map_aligned { &self.map_triangles } else { &self.triangles }
+    }
+
+    /// Whether the buffer has icons that turn with the map and icons that
+    /// don't, which draw segment by segment in the features' order.
+    pub(crate) fn mixes_alignments(&self) -> bool {
+        !self.triangles.segments.is_empty() && !self.map_triangles.segments.is_empty()
+    }
+
+    /// Whether the buffer draws any triangles.
+    pub(crate) fn has_triangles(&self) -> bool {
+        !self.triangles.segments.is_empty() || !self.map_triangles.segments.is_empty()
     }
 }
 
@@ -527,8 +558,16 @@ impl SymbolBucket {
             icons_in_text: flags.icons_in_text,
             sort_key_ranges,
             paint_properties: binders,
-            text_size_binder: SymbolSizeBinder::create(zoom, text_size, SymbolLayoutProperties::Defaults::text_size()),
-            icon_size_binder: SymbolSizeBinder::create(zoom, icon_size, SymbolLayoutProperties::Defaults::icon_size()),
+            text_size_binder: SymbolSizeBinder::create(
+                f64::from(zoom),
+                text_size,
+                SymbolLayoutProperties::Defaults::text_size(),
+            ),
+            icon_size_binder: SymbolSizeBinder::create(
+                f64::from(zoom),
+                icon_size,
+                SymbolLayoutProperties::Defaults::icon_size(),
+            ),
             tile_pixel_ratio,
             max_height_offset,
             bucket_instance_id: 0,
@@ -550,13 +589,13 @@ impl SymbolBucket {
     }
 
     pub(crate) fn has_text_data(&self) -> bool {
-        !self.state.text.segments.is_empty()
+        self.state.text.has_triangles()
     }
     pub(crate) fn has_icon_data(&self) -> bool {
-        !self.state.icon.segments.is_empty()
+        self.state.icon.has_triangles()
     }
     pub(crate) fn has_sdf_icon_data(&self) -> bool {
-        !self.state.sdf_icon.segments.is_empty()
+        self.state.sdf_icon.has_triangles()
     }
 
     pub(crate) fn has_format_section_overrides(&self) -> bool {
@@ -588,14 +627,27 @@ impl SymbolBucket {
 
         // The current approach to sorting doesn't sort across text and icon
         // segments so don't try. Sorting within segments separately seemed
-        // not to be worth the complexity.
-        if state.text.segments.len() > 1 || (state.icon.segments.len() > 1 || state.sdf_icon.segments.len() > 1) {
+        // not to be worth the complexity. Icons of both alignments draw in
+        // segments that keep the features' order, which sorting would have
+        // to regroup, so they keep it.
+        let buffers = [&state.text, &state.icon, &state.sdf_icon];
+        if buffers.iter().any(|buffer| {
+            !buffer.mixes_alignments()
+                && (buffer.triangles.segments.len() > 1 || buffer.map_triangles.segments.len() > 1)
+        }) {
             return false;
         }
+        let sorts_icons = !state.icon.mixes_alignments();
+        let sorts_sdf_icons = !state.sdf_icon.mixes_alignments();
 
-        state.text.triangles.clear();
-        state.icon.triangles.clear();
-        state.sdf_icon.triangles.clear();
+        state.text.triangles.indexes.clear();
+        for buffer in [sorts_icons.then_some(&mut state.icon), sorts_sdf_icons.then_some(&mut state.sdf_icon)]
+            .into_iter()
+            .flatten()
+        {
+            buffer.triangles.indexes.clear();
+            buffer.map_triangles.indexes.clear();
+        }
 
         let mut symbols_sort_order = Vec::with_capacity(state.symbol_instances.len());
 
@@ -607,13 +659,16 @@ impl SymbolBucket {
             symbols_sort_order.push(symbol.data_feature_index);
             if let Some(text) = &symbol.text {
                 for (run, _) in text.runs.all() {
-                    add_placed_symbol(&mut state.text.triangles, &state.text.placed_symbols[run]);
+                    add_placed_symbol(&mut state.text.triangles.indexes, &state.text.placed_symbols[run]);
                 }
             }
-            if let Some(icon) = &symbol.icon {
+            if let Some(icon) = symbol.icon.as_ref().filter(|icon| if icon.sdf { sorts_sdf_icons } else { sorts_icons })
+            {
                 let buffer = if icon.sdf { &mut state.sdf_icon } else { &mut state.icon };
                 for (run, _) in icon.runs() {
-                    add_placed_symbol(&mut buffer.triangles, &buffer.placed_symbols[run]);
+                    let triangles =
+                        if icon.rotate_with_map { &mut buffer.map_triangles } else { &mut buffer.triangles };
+                    add_placed_symbol(&mut triangles.indexes, &buffer.placed_symbols[run]);
                 }
             }
         }
@@ -681,6 +736,30 @@ impl SymbolBucket {
     }
 }
 
+/// Whether an icon whose `icon-rotation-alignment` is `alignment`, of a
+/// layer placed as `placement`, turns with the map: `auto` turns the icons
+/// that follow lines.
+#[must_use]
+pub(crate) fn icon_rotates_with_map(alignment: AlignmentType, placement: SymbolPlacementType) -> bool {
+    match alignment {
+        AlignmentType::Map => true,
+        AlignmentType::Viewport => false,
+        AlignmentType::Auto => placement != SymbolPlacementType::Point,
+    }
+}
+
+/// Whether the icons of `layout` that turn with the map, or don't
+/// (`rotate_with_map`), pitch with it: as `icon-pitch-alignment` says, or
+/// where that is `auto`, as they turn.
+#[must_use]
+pub(crate) fn icons_pitch_with_map(layout: &SymbolLayoutProperties::PossiblyEvaluated, rotate_with_map: bool) -> bool {
+    match *layout.icon_pitch_alignment.uniform() {
+        AlignmentType::Map => true,
+        AlignmentType::Viewport => false,
+        AlignmentType::Auto => rotate_with_map,
+    }
+}
+
 /// The highest `symbol-height-offset` of `symbol_instances`, and 0 for none.
 #[must_use]
 pub(crate) fn max_height_offset(symbol_instances: &[SymbolInstance]) -> f32 {
@@ -731,12 +810,19 @@ impl Bucket for SymbolBucket {
 
 #[cfg(test)]
 mod tests {
+    use geo_types::{Geometry, Point};
+    use mln_engine::bench::TileLayout;
+    use mln_engine::tile::TileData;
+    use mln_style::bitmap::PremultipliedImage;
+    use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
+    use mln_style::image::StyleImage;
+    use mln_style::size::Size;
+    use mln_style::{Edit, Style};
 
     use super::*;
 
-    // gtest: SymbolRendering.KeepFadingSymbolsVisible
     #[test]
-    fn keep_fading_symbols_visible() {
+    fn a_range_draws_unless_every_symbol_in_it_is_hidden() {
         let mut buffer = Buffer::default();
         // Without placement results, leave rendering enabled.
         assert!(buffer.has_visible_vertices(0, 1));
@@ -765,11 +851,44 @@ mod tests {
             SymbolBucket::opacity_attributes(true, 1.0),
             SymbolBucket::opacity_attributes(true, 1.0),
         ]);
-        buffer.segments.push(SegmentBase::with_lengths(0, 0, 2, 0));
-        buffer.segments.push(SegmentBase::with_lengths(2, 0, 2, 0));
-        assert!(!buffer.segment_has_visible_vertices(Some(0)));
-        assert!(buffer.segment_has_visible_vertices(Some(1)));
+        buffer.triangles.segments.push(SegmentBase::with_lengths(0, 0, 2, 0));
+        buffer.map_triangles.segments.push(SegmentBase::with_lengths(2, 0, 2, 0));
+        assert!(!buffer.segment_has_visible_vertices(false, Some(0)));
+        assert!(!buffer.segment_has_visible_vertices(false, None));
+        assert!(buffer.segment_has_visible_vertices(true, Some(0)));
+        assert!(buffer.segment_has_visible_vertices(true, None));
         // An unknown segment draws.
-        assert!(buffer.segment_has_visible_vertices(Some(2)));
+        assert!(buffer.segment_has_visible_vertices(false, Some(1)));
+    }
+
+    #[test]
+    fn a_buckets_elevation_is_its_highest_symbols_height_offset() {
+        let style = serde_json::json!({
+            "version": 8,
+            "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+            "layers": [{
+                "id": "symbol", "type": "symbol", "source": "source",
+                "layout": {"icon-image": "marker", "icon-allow-overlap": true, "symbol-height-offset": ["get", "height"]}
+            }],
+        });
+        let registry = crate::registry();
+        let mut style = Style::from_json(registry.style(), &style.to_string()).expect("the style");
+        let marker = PremultipliedImage::new(Size::new(16, 16));
+        let marker = StyleImage::new("marker".to_owned(), marker, 1.0, false, Vec::new(), Vec::new(), None, None, None);
+        style.apply(Edit::AddImage(Arc::new(marker.expect("the marker")))).expect("the marker in the style");
+        let features = [2.0, 0.0, 1.0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, height)| Feature {
+                geometry: Some(Geometry::Point(Point::new(100 * (i as i16 + 1), 100))),
+                properties: Arc::new(PropertyMap::from_iter([("height".to_owned(), Value::Double(height))])),
+                id: Identifier::Null,
+            })
+            .collect();
+        let data = TileData::Features(Arc::new(features));
+        let layout =
+            TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).expect("a layout");
+        let laid_out = layout.run(data).expect("the layout's buckets");
+        assert_eq!(laid_out.bucket::<SymbolBucket>("symbol").unwrap().max_elevation(), 2.0);
     }
 }

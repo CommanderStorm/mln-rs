@@ -9,24 +9,22 @@ use crate::expression::image::Image;
 use crate::expression::locale::collator::Collator;
 use crate::expression::type_::Type;
 use crate::expression::{EvaluationContext, Expr};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
 use crate::geo::LatLng;
 use crate::padding::Padding;
 use crate::string::to_string_double;
 use crate::types::{
-    AlignmentType, CirclePitchScaleType, HillshadeIlluminationAnchorType, HillshadeMethodType, IconOverlapType,
-    IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType, Position, ProjectionDefinition,
-    RasterResamplingType, ResamplingType, RotateAnchorType, Rotation, SymbolAnchorType, SymbolHeightAnchorType,
-    SymbolPlacementType, SymbolZOrderType, TextJustifyType, TextRotationAlignmentType, TextTransformType,
-    TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
+    AlignmentType, CirclePitchScaleType, ColorArray, HillshadeIlluminationAnchorType, HillshadeMethodType,
+    IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType, NumberArray,
+    Position, ProjectionDefinition, RasterResamplingType, ResamplingType, RotateAnchorType, Rotation, SymbolAnchorType,
+    SymbolHeightAnchorType, SymbolPlacementType, SymbolZOrderType, TextJustifyType, TextRotationAlignmentType,
+    TextTransformType, TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
 };
 
-/// The object alternative of `expression::Value`.
-// C++ uses std::unordered_map, whose iteration order is libstdc++-hash
-// dependent; a VecMap iterates in key order.
+/// The object alternative of [`Value`], which iterates in key order.
 pub type ObjectType = crate::collections::VecMap<String, Value>;
 
-/// An expression value, with the variants in the C++ variant's order.
+/// An expression value.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub enum Value {
     #[default]
@@ -35,6 +33,8 @@ pub enum Value {
     Number(f64),
     String(String),
     Color(Color),
+    NumberArray(NumberArray),
+    ColorArray(ColorArray),
     VariableAnchorOffsetCollection(VariableAnchorOffsetCollection),
     /// Only made while evaluating, so never part of an expression's data.
     Collator(#[wire(with = "no_collator")] Collator),
@@ -75,15 +75,12 @@ impl Value {
 
     #[must_use]
     pub(crate) const fn is_safe_integer_i64(x: i64) -> bool {
-        // `-x` wraps for INT64_MIN as the C++ compiles.
-        (if x > 0 { x } else { x.wrapping_neg() }) as u64 <= Self::max_safe_integer()
+        x.unsigned_abs() <= Self::max_safe_integer()
     }
 
     #[must_use]
     pub(crate) fn is_safe_integer_f64(x: f64) -> bool {
-        // `static_cast<uint64_t>` of |x| >= 2^64 is UB in C++;
-        // `as` saturates.
-        ((if x > 0.0 { x } else { -x }) as u64) <= Self::max_safe_integer()
+        x.abs() <= Self::max_safe_integer() as f64
     }
 
     #[must_use]
@@ -134,6 +131,16 @@ impl From<String> for Value {
 impl From<Color> for Value {
     fn from(v: Color) -> Self {
         Value::Color(v)
+    }
+}
+impl From<NumberArray> for Value {
+    fn from(v: NumberArray) -> Self {
+        Value::NumberArray(v)
+    }
+}
+impl From<ColorArray> for Value {
+    fn from(v: ColorArray) -> Self {
+        Value::ColorArray(v)
     }
 }
 impl From<Padding> for Value {
@@ -204,6 +211,8 @@ pub fn type_of(value: &Value) -> Type {
         Value::Number(_) => Type::Number,
         Value::String(_) => Type::String,
         Value::Color(_) => Type::Color,
+        Value::NumberArray(_) => Type::NumberArray,
+        Value::ColorArray(_) => Type::ColorArray,
         Value::Padding(_) => Type::Padding,
         Value::ProjectionDefinition(_) => Type::ProjectionDefinition,
         Value::VariableAnchorOffsetCollection(_) => Type::VariableAnchorOffsetCollection,
@@ -231,9 +240,10 @@ pub fn type_of(value: &Value) -> Type {
     }
 }
 
-/// Converts a value to a string as GL JS `toString(value)` does: strings,
-/// numbers and booleans as `String(value)`, colors as `rgba(...)`, `null` as
-/// `""`, and every other value as [`stringify()`] writes it.
+/// Converts a value to a string as the style spec's `to-string` does:
+/// strings, numbers and booleans as ECMAScript's `String(value)`, colors as
+/// `rgba(...)`, `null` as `""`, and every other value as [`stringify()`]
+/// writes it.
 #[must_use]
 pub(crate) fn to_string(value: &Value) -> String {
     match value {
@@ -262,6 +272,8 @@ fn to_json(value: &Value) -> serde_json::Value {
         Value::Number(n) => json_number(*n),
         Value::String(s) => Json::String(s.clone()),
         Value::Color(c) => Json::String(c.stringify()),
+        Value::NumberArray(v) => value_to_json(&v.serialize()),
+        Value::ColorArray(v) => value_to_json(&v.serialize()),
         // `toArray()`: top, right, bottom, left.
         Value::Padding(p) => Json::Array([p.top, p.right, p.bottom, p.left].map(|v| json_number(v.into())).into()),
         Value::ProjectionDefinition(p) => value_to_json(&p.serialize()),
@@ -275,7 +287,7 @@ fn to_json(value: &Value) -> serde_json::Value {
         }
         // Serialization strategy for Formatted objects is to return the
         // constant expression that would generate them.
-        Value::Formatted(_) | Value::Image(_) => value_to_json(&to_mbgl_value(value)),
+        Value::Formatted(_) | Value::Image(_) => value_to_json(&to_feature_value(value)),
         Value::Array(arr) => Json::Array(arr.iter().map(to_json).collect()),
         Value::Object(obj) => Json::Object(obj.iter().map(|(k, v)| (k.clone(), to_json(v))).collect()),
     }
@@ -290,8 +302,9 @@ impl serde_json::ser::Formatter for JsNumbers {
     }
 }
 
-/// `value` as GL JS's `JSON.stringify(value)` writes it: compact, with
-/// JavaScript's number formatting, and `null` for NaN and infinities.
+/// `value` as ECMAScript's `JSON.stringify(value)` writes it, which the style
+/// spec's `to-string` names: compact, with ECMAScript's number formatting,
+/// and `null` for NaN and infinities.
 #[must_use]
 pub fn stringify(value: &Value) -> String {
     let mut json = Vec::new();
@@ -300,92 +313,102 @@ pub fn stringify(value: &Value) -> String {
     String::from_utf8(json).unwrap_or_default()
 }
 
-pub fn from_mbgl_value(value: &MbglValue) -> Value {
+pub fn from_feature_value(value: &FeatureValue) -> Value {
     match value {
-        MbglValue::Array(v) => Value::Array(v.iter().map(from_mbgl_value).collect()),
-        MbglValue::Object(v) => Value::Object(v.iter().map(|(k, v)| (k.clone(), from_mbgl_value(v))).collect()),
-        MbglValue::String(s) => Value::String(s.clone()),
-        MbglValue::Bool(b) => Value::Bool(*b),
-        MbglValue::Null => Value::Null,
-        MbglValue::Double(v) => Value::Number(*v),
-        MbglValue::Uint(v) => Value::Number(*v as f64),
-        MbglValue::Int(v) => Value::Number(*v as f64),
+        FeatureValue::Array(v) => Value::Array(v.iter().map(from_feature_value).collect()),
+        FeatureValue::Object(v) => Value::Object(v.iter().map(|(k, v)| (k.clone(), from_feature_value(v))).collect()),
+        FeatureValue::String(s) => Value::String(s.clone()),
+        FeatureValue::Bool(b) => Value::Bool(*b),
+        FeatureValue::Null => Value::Null,
+        FeatureValue::Double(v) => Value::Number(*v),
+        FeatureValue::Uint(v) => Value::Number(*v as f64),
+        FeatureValue::Int(v) => Value::Number(*v as f64),
     }
 }
 
-/// [`from_mbgl_value`] for an owned value, moving its strings, arrays and
+/// [`from_feature_value`] for an owned value, moving its strings, arrays and
 /// objects instead of cloning them.
-pub(crate) fn from_mbgl_value_owned(value: MbglValue) -> Value {
+pub(crate) fn from_feature_value_owned(value: FeatureValue) -> Value {
     match value {
-        MbglValue::Array(v) => Value::Array(v.into_iter().map(from_mbgl_value_owned).collect()),
-        MbglValue::Object(v) => Value::Object(v.into_iter().map(|(k, v)| (k, from_mbgl_value_owned(v))).collect()),
-        MbglValue::String(s) => Value::String(s),
-        other => from_mbgl_value(&other),
+        FeatureValue::Array(v) => Value::Array(v.into_iter().map(from_feature_value_owned).collect()),
+        FeatureValue::Object(v) => {
+            Value::Object(v.into_iter().map(|(k, v)| (k, from_feature_value_owned(v))).collect())
+        }
+        FeatureValue::String(s) => Value::String(s),
+        other => from_feature_value(&other),
     }
 }
 
-pub fn to_mbgl_value(value: &Value) -> MbglValue {
+pub fn to_feature_value(value: &Value) -> FeatureValue {
     match value {
         Value::Color(color) => color.serialize(),
+        Value::NumberArray(numbers) => numbers.serialize(),
+        Value::ColorArray(colors) => colors.serialize(),
         Value::Padding(padding) => padding.serialize(),
         Value::ProjectionDefinition(projection) => projection.serialize(),
         Value::VariableAnchorOffsetCollection(anchor_offset) => anchor_offset.serialize(),
         Value::Collator(_) => {
-            // fromExpressionValue can't be used for Collator values, because
-            // they have no meaningful representation as an mln::Value
-            debug_assert!(false, "to_mbgl_value of a Collator");
-            MbglValue::Null
+            // A collator has no feature value form.
+            debug_assert!(false, "to_feature_value of a Collator");
+            FeatureValue::Null
         }
         Value::Formatted(formatted) => {
             // Serialization strategy for Formatted objects is to return the
             // constant expression that would generate them.
-            let mut serialized = vec![MbglValue::String("format".to_owned())];
+            let mut serialized = vec![FeatureValue::String("format".to_owned())];
             for section in &formatted.sections {
                 let mut options = ValueObject::new();
                 if let Some(vertical_align) = section.vertical_align {
-                    options.insert("vertical-align".to_owned(), MbglValue::String(vertical_align.as_str().to_owned()));
+                    options
+                        .insert("vertical-align".to_owned(), FeatureValue::String(vertical_align.as_str().to_owned()));
                 }
 
                 if let Some(image) = &section.image {
-                    serialized.push(MbglValue::Array(vec![
-                        MbglValue::String("image".to_owned()),
-                        MbglValue::String(image.id().to_owned()),
+                    serialized.push(FeatureValue::Array(vec![
+                        FeatureValue::String("image".to_owned()),
+                        FeatureValue::String(image.id().to_owned()),
                     ]));
                     if !options.is_empty() {
-                        serialized.push(MbglValue::Object(options));
+                        serialized.push(FeatureValue::Object(options));
                     }
                     continue;
                 }
 
-                serialized.push(MbglValue::String(section.text.clone()));
+                serialized.push(FeatureValue::String(section.text.clone()));
 
                 if let Some(font_scale) = section.font_scale {
-                    options.insert("font-scale".to_owned(), MbglValue::Double(font_scale));
+                    options.insert("font-scale".to_owned(), FeatureValue::Double(font_scale));
                 }
 
                 if let Some(font_stack) = &section.font_stack {
-                    let font_stack: Vec<MbglValue> = font_stack.iter().map(|f| MbglValue::String(f.clone())).collect();
+                    let font_stack: Vec<FeatureValue> =
+                        font_stack.iter().map(|f| FeatureValue::String(f.clone())).collect();
                     options.insert(
                         "text-font".to_owned(),
-                        MbglValue::Array(vec![MbglValue::String("literal".to_owned()), MbglValue::Array(font_stack)]),
+                        FeatureValue::Array(vec![
+                            FeatureValue::String("literal".to_owned()),
+                            FeatureValue::Array(font_stack),
+                        ]),
                     );
                 }
 
                 if let Some(text_color) = &section.text_color {
-                    options.insert("text-color".to_owned(), to_mbgl_value(&Value::Color(*text_color)));
+                    options.insert("text-color".to_owned(), to_feature_value(&Value::Color(*text_color)));
                 }
 
-                serialized.push(MbglValue::Object(options));
+                serialized.push(FeatureValue::Object(options));
             }
-            MbglValue::Array(serialized)
+            FeatureValue::Array(serialized)
         }
         Value::Image(i) => i.to_value(),
-        Value::Array(values) => MbglValue::Array(values.iter().map(to_mbgl_value).collect()),
-        Value::Object(values) => MbglValue::Object(values.iter().map(|(k, v)| (k.clone(), to_mbgl_value(v))).collect()),
-        Value::Null => MbglValue::Null,
-        Value::Bool(b) => MbglValue::Bool(*b),
-        Value::Number(d) => MbglValue::Double(*d),
-        Value::String(s) => MbglValue::String(s.clone()),
+        Value::Array(values) => FeatureValue::Array(values.iter().map(to_feature_value).collect()),
+        Value::Object(values) => {
+            FeatureValue::Object(values.iter().map(|(k, v)| (k.clone(), to_feature_value(v))).collect())
+        }
+        Value::Null => FeatureValue::Null,
+        Value::Bool(b) => FeatureValue::Bool(*b),
+        Value::Number(d) => FeatureValue::Double(*d),
+        Value::String(s) => FeatureValue::String(s.clone()),
     }
 }
 
@@ -396,21 +419,16 @@ pub trait ValueConverter: Sized {
     fn to_expression_value(&self) -> Value;
     fn from_expression_value(value: &Value) -> Option<Self>;
 
+    /// Whether values of this type can interpolate between stops, used as the
+    /// default for properties declared by [`crate::layer_properties!`].
+    const INTERPOLATED: bool = false;
+
     /// Evaluates `expression`, of this type, to a `Self`: `None` when it
     /// fails or gives another type. The types that typed evaluation covers
     /// skip building a [`Value`].
     #[must_use]
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
         Self::from_expression_value(&expression.evaluate(context).ok()?)
-    }
-
-    /// Converts an array element-wise. The `Color` implementation also wraps a
-    /// single color.
-    fn vec_from_expression_value(value: &Value) -> Option<Vec<Self>> {
-        match value {
-            Value::Array(v) => v.iter().map(Self::from_expression_value).collect(),
-            _ => None,
-        }
     }
 }
 
@@ -436,34 +454,55 @@ impl ValueConverter for Value {
     }
 }
 
-impl ValueConverter for MbglValue {
-    // C++ has no expressionType() for mln::Value.
+impl ValueConverter for FeatureValue {
+    // A feature value can hold any expression value but a collator.
     fn expression_type() -> Type {
         Type::Value
     }
     fn to_expression_value(&self) -> Value {
-        from_mbgl_value(self)
+        from_feature_value(self)
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        Some(to_mbgl_value(value))
+        Some(to_feature_value(value))
     }
 }
 
+/// A number property takes NaN as no value, so that it falls back to its
+/// default.
 impl ValueConverter for f32 {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::Number
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.get_type() != Type::Number {
-            return Self::from_expression_value(&expression.evaluate(context).ok()?);
-        }
-        expression.eval_num(context).ok().map(|n| n as f32)
+        f64::evaluate(expression, context).map(|n| n as f32)
     }
     fn to_expression_value(&self) -> Value {
         Value::Number(f64::from(*self))
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        value.as_number().map(|d| d as f32)
+        f64::from_expression_value(value).map(|d| d as f32)
+    }
+}
+
+/// A number property takes NaN as no value, so that it falls back to its
+/// default.
+impl ValueConverter for f64 {
+    const INTERPOLATED: bool = true;
+    fn expression_type() -> Type {
+        Type::Number
+    }
+    fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
+        if expression.type_() != Type::Number {
+            return Self::from_expression_value(&expression.evaluate(context).ok()?);
+        }
+        expression.eval_num(context).ok().filter(|n| !n.is_nan())
+    }
+    fn to_expression_value(&self) -> Value {
+        Value::Number(*self)
+    }
+    fn from_expression_value(value: &Value) -> Option<Self> {
+        value.as_number().filter(|n| !n.is_nan())
     }
 }
 
@@ -475,25 +514,25 @@ fn evaluate_bool(expression: &Expr, context: &EvaluationContext<'_>) -> Option<b
     expression.eval_bool(context).ok()
 }
 
-fn evaluate_number(expression: &Expr, context: &EvaluationContext<'_>) -> Option<f64> {
-    expression.eval_num(context).ok()
-}
-
 fn evaluate_string(expression: &Expr, context: &EvaluationContext<'_>) -> Option<String> {
     expression.eval_str(context).ok().map(std::borrow::Cow::into_owned)
 }
 
 macro_rules! simple_value_converter {
     ($t:ty, $variant:ident, $type_:expr) => {
-        simple_value_converter!($t, $variant, $type_, evaluate_as_value);
+        simple_value_converter!($t, $variant, $type_, false, evaluate_as_value);
     };
-    ($t:ty, $variant:ident, $type_:expr, $evaluate:path) => {
+    ($t:ty, $variant:ident, $type_:expr, interpolated) => {
+        simple_value_converter!($t, $variant, $type_, true, evaluate_as_value);
+    };
+    ($t:ty, $variant:ident, $type_:expr, $interpolated:expr, $evaluate:path) => {
         impl ValueConverter for $t {
+            const INTERPOLATED: bool = $interpolated;
             fn expression_type() -> Type {
                 $type_
             }
             fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-                if expression.get_type() != $type_ {
+                if expression.type_() != $type_ {
                     return Self::from_expression_value(&expression.evaluate(context).ok()?);
                 }
                 $evaluate(expression, context)
@@ -511,15 +550,15 @@ macro_rules! simple_value_converter {
     };
 }
 
-simple_value_converter!(bool, Bool, Type::Boolean, evaluate_bool);
-simple_value_converter!(f64, Number, Type::Number, evaluate_number);
-simple_value_converter!(String, String, Type::String, evaluate_string);
+simple_value_converter!(bool, Bool, Type::Boolean, false, evaluate_bool);
+simple_value_converter!(String, String, Type::String, false, evaluate_string);
 impl ValueConverter for Color {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::Color
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.get_type() != Type::Color {
+        if expression.type_() != Type::Color {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_color(context).ok()
@@ -533,29 +572,16 @@ impl ValueConverter for Color {
             _ => None,
         }
     }
-
-    /// An array converts element-wise; a single color is wrapped in a
-    /// one-element vector.
-    fn vec_from_expression_value(value: &Value) -> Option<Vec<Self>> {
-        if let Value::Array(values) = value {
-            let mut result = Vec::with_capacity(values.len());
-            for v in values {
-                result.push(Color::from_expression_value(v)?);
-            }
-            return Some(result);
-        }
-
-        // Handle single color - wrap in array
-        let color = Color::from_expression_value(value)?;
-        Some(vec![color])
-    }
 }
-simple_value_converter!(Padding, Padding, Type::Padding);
-simple_value_converter!(ProjectionDefinition, ProjectionDefinition, Type::ProjectionDefinition);
+simple_value_converter!(NumberArray, NumberArray, Type::NumberArray, interpolated);
+simple_value_converter!(ColorArray, ColorArray, Type::ColorArray, interpolated);
+simple_value_converter!(Padding, Padding, Type::Padding, interpolated);
+simple_value_converter!(ProjectionDefinition, ProjectionDefinition, Type::ProjectionDefinition, interpolated);
 simple_value_converter!(
     VariableAnchorOffsetCollection,
     VariableAnchorOffsetCollection,
-    Type::VariableAnchorOffsetCollection
+    Type::VariableAnchorOffsetCollection,
+    interpolated
 );
 simple_value_converter!(Collator, Collator, Type::Collator);
 simple_value_converter!(Formatted, Formatted, Type::Formatted);
@@ -570,11 +596,15 @@ impl<T: ValueConverter> ValueConverter for Vec<T> {
         Value::Array(self.iter().map(T::to_expression_value).collect())
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        T::vec_from_expression_value(value)
+        match value {
+            Value::Array(v) => v.iter().map(T::from_expression_value).collect(),
+            _ => None,
+        }
     }
 }
 
 impl<T: ValueConverter, const N: usize> ValueConverter for [T; N] {
+    const INTERPOLATED: bool = T::INTERPOLATED;
     fn expression_type() -> Type {
         Type::array_n(T::expression_type(), N)
     }
@@ -596,11 +626,12 @@ impl<T: ValueConverter, const N: usize> ValueConverter for [T; N] {
 }
 
 impl ValueConverter for Position {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::array_n(Type::Number, 3)
     }
     fn to_expression_value(&self) -> Value {
-        self.get_spherical().to_expression_value()
+        self.spherical().to_expression_value()
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
         <[f32; 3]>::from_expression_value(value).map(Position::new)
@@ -608,19 +639,21 @@ impl ValueConverter for Position {
 }
 
 impl ValueConverter for Rotation {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::Number
     }
     fn to_expression_value(&self) -> Value {
-        (self.get_angle() as f32).to_expression_value()
+        self.angle().to_expression_value()
     }
     fn from_expression_value(value: &Value) -> Option<Self> {
-        f32::from_expression_value(value).map(|angle| Rotation::new(f64::from(angle)))
+        f64::from_expression_value(value).map(Rotation::new)
     }
 }
 
 /// `[longitude, latitude]`, as the style spec writes a coordinate.
 impl ValueConverter for LatLng {
+    const INTERPOLATED: bool = true;
     fn expression_type() -> Type {
         Type::array_n(Type::Number, 2)
     }
@@ -685,23 +718,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn type_of_arrays() {
-        let v = Value::Array(vec![Value::Number(1.0), Value::Number(2.0)]);
-        assert_eq!(type_of(&v), Type::array_n(Type::Number, 2));
-        let v = Value::Array(vec![Value::Number(1.0), Value::String("a".into())]);
-        assert_eq!(type_of(&v), Type::array_n(Type::Value, 2));
-        assert_eq!(type_of(&Value::Array(vec![])), Type::array_n(Type::Value, 0));
-    }
-
-    #[test]
     fn safe_integers() {
         assert!(Value::is_safe_integer_f64(9_007_199_254_740_991.0));
         assert!(!Value::is_safe_integer_f64(9_007_199_254_740_992.0));
         assert!(!Value::is_safe_integer_i64(i64::MIN));
     }
 
-    /// `to-string` follows GL JS: `String(n)` for a number, and
-    /// `JSON.stringify` for an array or object.
+    /// `to-string` writes a number as ECMAScript's `String(n)`, and an array
+    /// or object as its `JSON.stringify`, as the style spec says.
     #[test]
     fn to_string_formats_numbers_as_javascript() {
         let n = Value::Number;

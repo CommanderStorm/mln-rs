@@ -1,17 +1,40 @@
-//! `ratchet [--update]`: fails when a file has more library panic sites or
-//! `RefCell` borrows than recorded (`mise run ratchet`).
+//! `ratchet [--update]`: fails when a file has more of a counted pattern than
+//! recorded (`mise run ratchet`).
 //!
 //! Two counts per Rust file, in the libraries' non-test code (`src/`,
 //! `crates/*/src`, `vendor/*/src`, minus `#[cfg(test)]` items and the files of
 //! `#[cfg(test)] mod name;` modules):
 //!
 //! - `panic`: `.unwrap()`, `.expect(`, `panic!`, `unreachable!`, `todo!` and
-//!   `unimplemented!`. A C++ exception or invariant ported as a panic takes down
-//!   the embedding app: where C++ throws, return the error.
+//!   `unimplemented!`. A panic takes down the embedding app: where an input or
+//!   a state can fail, return the error.
 //! - `borrow`: `.borrow()` and `.borrow_mut()`, each a `RefCell` borrow that
 //!   panics when it overlaps a conflicting one. The scan can't see types, so a
 //!   file that names the `Borrow` or `BorrowMut` trait and never `RefCell` counts
 //!   none: its calls are the trait's.
+//!
+//! Two more outside `patches/` and this tool, whose tests name the patterns:
+//!
+//! - `clock`, in the workspace's test code (`#[cfg(test)]` items, the files of
+//!   their modules, and the files under a package's `tests/`): `Instant::now`,
+//!   `SystemTime::now`, `.elapsed()`, `thread::sleep` (or a `sleep` imported
+//!   from `std::thread`), `recv_timeout`, `wait_timeout` and `park_timeout`. A
+//!   test that reads the wall clock or waits out a timeout passes or fails
+//!   with its machine's speed; read time from a held clock and wait on events
+//!   instead.
+//! - `port`, in all code but the libraries that `vendor/` keeps from
+//!   third-party code, which credit their sources: lines that trace code to
+//!   the C++ suite it was ported from, such as a `// gtest:` marker, a `.cpp`
+//!   or `.hpp` file, `Port-only`, or a mention of `C++`, `gtest` or `gtests`
+//!   (also as part of a name, such as `gtest_sky`) or `mbgl`, and once more for
+//!   a test file whose path names `gtest` or `gtests`. Code answers to
+//!   mln-rs's contracts, and a test's name says which.
+//!
+//! The scan reads text, not Rust. It ends a `#[cfg(test)]` item at its closing
+//! brace by counting braces, and it reads strings and block comments as code,
+//! so a rare form can miscount, such as a brace in a string or a clock call in
+//! a comment. It nudges rather than proves: review raises or lowers a count it
+//! gets wrong by hand.
 //!
 //! `tools/ratchet/baseline.toml` records the counts. A file absent from it allows
 //! none, and a count above its baseline fails. A count below its baseline also
@@ -35,8 +58,19 @@ const USAGE: &str = "usage: ratchet [--update]
 
 --update lowers the baseline's counts to the current ones.";
 
+/// A count, and what its error tells a change that raises it.
+struct Rule {
+    name: &'static str,
+    advice: &'static str,
+}
+
 /// The rules, in the order of `Counts` and the baseline.
-const RULES: [&str; 2] = ["panic", "borrow"];
+const RULES: [Rule; 4] = [
+    Rule { name: "panic", advice: "Return errors instead of panicking in library code." },
+    Rule { name: "borrow", advice: "Give state one owner instead of borrowing it from a RefCell." },
+    Rule { name: "clock", advice: "Read time from a held clock and wait on events in tests." },
+    Rule { name: "port", advice: "Name a test for the behavior it checks, not for the C++ test it came from." },
+];
 
 /// Each rule's count per file, for the files whose count isn't zero.
 type Counts = [BTreeMap<String, usize>; RULES.len()];
@@ -49,6 +83,22 @@ static PANIC: LazyLock<Regex> = LazyLock::new(|| {
 static BORROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.borrow(?:_mut)?\(\)").unwrap());
 static BORROW_TRAIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bBorrow(?:Mut)?\b").unwrap());
 static REF_CELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bRefCell\b").unwrap());
+static TEST_DIRECTORY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:(?:crates|vendor|examples|tools)/[^/]+/)?tests/").unwrap());
+static UNSCANNED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:patches|tools/ratchet)/").unwrap());
+static THIRD_PARTY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^vendor/").unwrap());
+static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:Instant::now|SystemTime::now|thread::sleep|recv_timeout|wait_timeout\w*|park_timeout)\b|\.elapsed\(\)",
+    )
+    .unwrap()
+});
+static SLEEP_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bthread::(?:sleep\b|\{[^}]*\bsleep\b)").unwrap());
+static SLEEP_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^\w.:])sleep\s*\(").unwrap());
+static SLEEP_DEFINITION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bfn\s+sleep\b").unwrap());
+static PORT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"C\+\+|(?:\b|_)gtests?(?:\b|_)|\bmbgl\b|\bPort-only\b|\w\.[ch]pp\b").unwrap());
+static PORTED_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[/_])gtests?(?:[_./]|$)").unwrap());
 static TEST_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#\[cfg\((?:all\()?test\b[^\]]*\]\s*").unwrap());
 static PATH_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^#\[path\s*=\s*"([^"]+)"\]"#).unwrap());
 static MOD_DECLARATION: LazyLock<Regex> =
@@ -90,9 +140,9 @@ fn run(update: bool) -> Result<bool, String> {
             let have = found.get(path).copied().unwrap_or(0);
             let limit = allowed.get(path).copied().unwrap_or(0);
             if have > limit {
-                errors.push(format!("{path}: {have} {rule}, baseline {limit}"));
+                errors.push(format!("{path}: {have} {}, baseline {limit}. {}", rule.name, rule.advice));
             } else if have < limit && !update {
-                errors.push(format!("{path}: {have} {rule}, baseline {limit}; run `mise run ratchet --update`"));
+                errors.push(format!("{path}: {have} {}, baseline {limit}; run `mise run ratchet --update`", rule.name));
             }
         }
     }
@@ -110,14 +160,11 @@ fn run(update: bool) -> Result<bool, String> {
     for error in &errors {
         eprintln!("error: {error}");
     }
-    if !errors.is_empty() {
-        eprintln!(
-            "Return errors instead of panicking in library code, and give state one owner instead of borrowing it \
-             from a RefCell (tools/ratchet)."
-        );
-    }
-    let totals: Vec<String> =
-        RULES.iter().zip(&current).map(|(rule, found)| format!("{rule}: {}", found.values().sum::<usize>())).collect();
+    let totals: Vec<String> = RULES
+        .iter()
+        .zip(&current)
+        .map(|(rule, found)| format!("{}: {}", rule.name, found.values().sum::<usize>()))
+        .collect();
     println!("{}", totals.join(", "));
     Ok(errors.is_empty())
 }
@@ -143,13 +190,15 @@ fn scan(root: &Path) -> Result<Counts, String> {
             Err(error) => return Err(format!("{path}: {error}")),
         }
     }
-    let sources: Vec<Source> = texts.iter().map(|(path, text)| Source::new(path, text)).collect();
+    let mut sources: Vec<Source> = texts.iter().map(|(path, text)| Source::new(path, text)).collect();
     let test_prefixes: Vec<String> = sources.iter().flat_map(Source::test_modules).collect();
+    for source in &mut sources {
+        if is_test_file(source.path, &test_prefixes) {
+            source.tests.fill(true);
+        }
+    }
     let mut result = Counts::default();
     for source in &sources {
-        if !LIBRARY_SOURCE.is_match(source.path) || test_prefixes.iter().any(|prefix| source.path.starts_with(prefix)) {
-            continue;
-        }
         for (found, count) in result.iter_mut().zip(source.counts()) {
             if count > 0 {
                 found.insert(source.path.to_owned(), count);
@@ -159,7 +208,13 @@ fn scan(root: &Path) -> Result<Counts, String> {
     Ok(result)
 }
 
-/// A Rust file, and which of its lines are in `#[cfg(test)]` items.
+/// Whether the file at `path` is all test code: under a package's `tests/`, or
+/// in one of `test_modules`, the prefixes from [`Source::test_modules`].
+fn is_test_file(path: &str, test_modules: &[String]) -> bool {
+    TEST_DIRECTORY.is_match(path) || test_modules.iter().any(|prefix| path.starts_with(prefix))
+}
+
+/// A Rust file, and which of its lines are test code.
 struct Source<'a> {
     path: &'a str,
     lines: Vec<&'a str>,
@@ -173,8 +228,16 @@ impl<'a> Source<'a> {
         Self { path, lines, tests }
     }
 
-    /// The counts of the code outside tests, in `RULES`' order.
+    /// The counts, in `RULES`' order: the library rules' over its code outside
+    /// tests, the clock's over its tests, and the port's over all of it.
     fn counts(&self) -> [usize; RULES.len()] {
+        let [panic, borrow] = if LIBRARY_SOURCE.is_match(self.path) { self.library_counts() } else { [0, 0] };
+        let [clock, port] =
+            if UNSCANNED.is_match(self.path) { [0, 0] } else { [self.clock_count(), self.port_count()] };
+        [panic, borrow, clock, port]
+    }
+
+    fn library_counts(&self) -> [usize; 2] {
         let code: Vec<&str> =
             self.lines.iter().zip(&self.tests).filter(|(_, test)| !**test).map(|(line, _)| code_part(line)).collect();
         let panic = code.iter().map(|line| PANIC.find_iter(line).count()).sum();
@@ -182,6 +245,34 @@ impl<'a> Source<'a> {
             code.iter().any(|line| BORROW_TRAIT.is_match(line)) && !code.iter().any(|line| REF_CELL.is_match(line));
         let borrow = if trait_only { 0 } else { code.iter().map(|line| BORROW.find_iter(line).count()).sum() };
         [panic, borrow]
+    }
+
+    fn clock_count(&self) -> usize {
+        let code: Vec<&str> =
+            self.lines.iter().zip(&self.tests).filter(|(_, test)| **test).map(|(line, _)| code_part(line)).collect();
+        let imports_sleep = code.iter().any(|line| SLEEP_IMPORT.is_match(line));
+        code.iter()
+            // An import names a clock without reading it.
+            .filter(|line| !line.trim_start().starts_with("use "))
+            .map(|line| {
+                let sleeps = if imports_sleep && !SLEEP_DEFINITION.is_match(line) {
+                    SLEEP_CALL.find_iter(line).count()
+                } else {
+                    0
+                };
+                CLOCK.find_iter(line).count() + sleeps
+            })
+            .sum()
+    }
+
+    /// The lines that trace code to the C++ suite, but in a library that
+    /// keeps third-party code, and once more for a test file named for it.
+    fn port_count(&self) -> usize {
+        let third_party = THIRD_PARTY.is_match(self.path);
+        let lines = self.lines.iter().zip(&self.tests).filter(|(_, test)| **test || !third_party);
+        let whole_file = !self.tests.contains(&false);
+        let ported_name = whole_file && PORTED_PATH.is_match(self.path);
+        lines.filter(|(line, _)| PORT.is_match(line)).count() + usize::from(ported_name)
     }
 
     /// Path prefixes of the files of the `#[cfg(test)] mod name;` modules.
@@ -277,6 +368,7 @@ fn read_baseline(path: &Path) -> Result<Counts, String> {
     let document = toml_edit::Document::parse(text).map_err(|e| error(e.to_string()))?;
     let mut baseline = Counts::default();
     for (rule, counts) in RULES.iter().zip(&mut baseline) {
+        let rule = rule.name;
         let Some(item) = document.get(rule) else {
             continue;
         };
@@ -294,12 +386,13 @@ fn read_baseline(path: &Path) -> Result<Counts, String> {
 
 fn write_baseline(path: &Path, baseline: &Counts) -> Result<(), String> {
     let mut text = String::from(
-        "# Library panic sites and RefCell borrows per file (tools/ratchet).\n\
+        "# Library panic sites and RefCell borrows, and tests' wall-clock reads and\n\
+         # traces of the C++ port, per file (tools/ratchet).\n\
          # Counts only fall: `mise run ratchet --update` lowers them. Raise one by hand\n\
          # in the change that needs it.\n",
     );
     for (rule, counts) in RULES.iter().zip(baseline) {
-        let _ = write!(text, "\n[{rule}]\n");
+        let _ = write!(text, "\n[{}]\n", rule.name);
         for (file, count) in counts {
             let _ = writeln!(text, "\"{file}\" = {count}");
         }

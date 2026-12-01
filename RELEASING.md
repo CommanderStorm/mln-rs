@@ -138,7 +138,7 @@ A new library under `crates/` or `vendor/` needs:
   Cargo drops those from the published package, so they may form cycles;
 - a `README.md`, its page on crates.io: copy one from another library, keep the
   warning that it is an internal crate (with its `mln_rs::<name>` path) and say
-  what it ports. Cargo packages it without a `readme` key;
+  what it holds. Cargo packages it without a `readme` key;
 - an entry in `[workspace.dependencies]` in the root `Cargo.toml`;
 - an entry in mln-rs's `changelog_include` in `release-plz.toml`, so that its
   commits are in the changelog;

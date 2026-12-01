@@ -1,5 +1,6 @@
-// A runtime map as the camera that mln_engine::gestures' recognizer moves: its reads
-// come from the published snapshot, and its commands go out without waiting.
+//! A runtime map as the camera that `mln_engine::gestures`' recognizer moves:
+//! its reads come from the published snapshot and ground, and its commands go
+//! out without waiting.
 
 use approx::assert_abs_diff_eq;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
@@ -94,5 +95,35 @@ fn a_box_zoom_over_terrain_centers_on_the_boxed_ground() {
     assert_abs_diff_eq!(boxed.zoom, 12.0 + 2.56f64.log2(), epsilon = 1e-9);
 
     drop(session);
+    wait(map.release());
+}
+
+/// A map of [`map`]'s, in the identity projection, whose square spans lng
+/// -90 to 90 and lat -90 to 90, centered on `[lng, lat]` at `zoom`.
+fn identity_map(runtime: &mln_runtime::Runtime, [lng, lat]: [f64; 2], zoom: f64) -> mln_runtime::Map {
+    let map = map(runtime);
+    wait(map.set_style_json(format!(
+        r#"{{"version":8,"projection":{{"type":"identity"}},"center":[{lng},{lat}],"zoom":{zoom},"sources":{{}},"layers":[]}}"#
+    )));
+    map
+}
+
+/// The recognizer reads a runtime map's points in the projection it draws
+/// in: at zoom 1 the identity's 180 degrees are 1024 pixels, so 64 pixels
+/// right of and above the center are 11.25 degrees east and north of it.
+#[test]
+fn the_recognizer_reads_a_runtime_map_in_its_registered_projection() {
+    let runtime = runtime();
+    let map = identity_map(&runtime, [45.0, 45.0], 1.0);
+
+    let under = GestureCamera::lat_lng_for_pixel(&map, at(192.0, 64.0)).unwrap();
+    assert_abs_diff_eq!(56.25, under.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(56.25, under.longitude(), epsilon = 1e-6);
+    let projected = map.projection(None).unwrap().pixel_for_lat_lng(&LatLng::new(56.25, 56.25).unwrap());
+    assert_abs_diff_eq!(192.0, projected.x, epsilon = 1e-6);
+    assert_abs_diff_eq!(64.0, projected.y, epsilon = 1e-6);
+    let (min, max) = GestureCamera::zoom_range(&map);
+    assert!(min <= 1.0 && 1.0 <= max, "{min} {max}");
+
     wait(map.release());
 }

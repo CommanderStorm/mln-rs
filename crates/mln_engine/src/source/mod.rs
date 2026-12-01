@@ -122,6 +122,7 @@ use std::sync::Arc;
 
 use mln_style::Source;
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::range::Range;
@@ -147,6 +148,8 @@ pub(crate) mod render_image_source;
 pub(crate) mod render_source;
 pub(crate) mod render_tile_source;
 pub(crate) mod source_state;
+#[cfg(test)]
+mod tests;
 
 pub use loading::{Described, Fetch, Load, OfflineResources, Respond, SourceSummary};
 
@@ -175,6 +178,11 @@ pub trait SourceType: Send + Sync + 'static {
     /// than on the map's thread, for work such as indexing GeoJSON.
     const DESCRIBES_IN_BACKGROUND: bool = false;
 
+    /// Whether a description depends on the map's world square, as GeoJSON
+    /// tiled there does: the map then describes the source again when the
+    /// style's projection changes the world.
+    const DESCRIBES_IN_WORLD: bool = false;
+
     /// How `source`'s description loads for its current options. The map
     /// asks again whenever [`SourceData::load`] grows.
     fn load(_source: &SourceData<Self::Style>) -> Load<Self::Description> {
@@ -182,17 +190,23 @@ pub trait SourceType: Send + Sync + 'static {
     }
 
     /// Turns `data`, the fetched resource of a [`Fetch::Source`], into the
-    /// description of a source of `options`, and answers through `respond`,
+    /// description of a source of `options` on a map whose lng/lat maps to
+    /// its world square as `world` maps it, and answers through `respond`,
     /// at once or later. `data` is `None` for a response without content,
     /// and for a [`Load::Describe`], which describes the options alone.
-    fn describe(_options: &OptionsOf<Self>, _data: Option<Data>, respond: Respond<Described<Self::Description>>) {
-        respond(Err(Error::native(format!("a {} source fetches nothing", Self::Style::INFO.name))));
+    fn describe(
+        _options: &OptionsOf<Self>,
+        _world: &WorldMapping,
+        _data: Option<Data>,
+        respond: Respond<Described<Self::Description>>,
+    ) {
+        respond(Err(Error::failed(format!("a {} source fetches nothing", Self::Style::INFO.name))));
     }
 
     /// Turns `image`, the decoded image of a [`Fetch::Image`], into the
     /// description of a source of `options`.
     fn describe_image(_options: &OptionsOf<Self>, _image: PremultipliedImage) -> Described<Self::Description> {
-        Err(Error::native(format!("a {} source fetches no image", Self::Style::INFO.name)))
+        Err(Error::failed(format!("a {} source fetches no image", Self::Style::INFO.name)))
     }
 
     /// Whether `new`, a loaded description that replaces `old`, changes what
@@ -475,6 +489,11 @@ pub struct MapSettings {
     pub mode: MapMode,
     /// The map's pixel ratio, which a raster tile's resource may ask for.
     pub pixel_ratio: f32,
+    /// How the map's lng/lat maps to its world square, whose grid the tiles
+    /// are in: Mercator's, also on the globe, or a registered projection's.
+    /// A tile's resource asks for the tile's `{bbox}` in units of its tile
+    /// matrix set.
+    pub world: WorldMapping,
     /// The map's highest zoom level.
     pub max_zoom: f64,
     /// Where the map's resources load from, if anywhere.
@@ -491,6 +510,7 @@ impl std::fmt::Debug for MapSettings {
         f.debug_struct("MapSettings")
             .field("mode", &self.mode)
             .field("pixel_ratio", &self.pixel_ratio)
+            .field("world", &self.world)
             .field("max_zoom", &self.max_zoom)
             .field("file_source", &self.file_source.as_ref().map(|_| format_args!("..")))
             .field("fast_pfor_enabled", &self.fast_pfor_enabled)

@@ -22,3 +22,6 @@ pub fn register_source_types(builder: &mut RegistryBuilder) -> Result<(), Regist
     builder.add_source_type::<GeoJsonSource>()?;
     builder.add_source_type::<ImageSource>()
 }
+
+#[cfg(test)]
+mod tests;

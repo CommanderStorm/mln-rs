@@ -11,6 +11,7 @@
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::collections::VecMap;
 use mln_style::color::Color;
+use mln_style::crs::WorldMapping;
 use mln_style::expression::{Dependency, EvaluationContext, Image, Value, ValueConverter};
 use mln_style::feature::GeometryTileFeature;
 use mln_style::property::evaluated::{Evaluated, Faded};
@@ -210,11 +211,11 @@ impl<T: BinderValue> PaintPropertyBinderKind<T> {
             }
             Self::CompositeFunction { expression, default_value, zoom_range, .. } => {
                 let min = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature_state(zoom_range.min, Some(feature), Some(state)),
+                    &EvaluationContext::with_zoom_feature_state(f64::from(zoom_range.min), Some(feature), Some(state)),
                     default_value.clone(),
                 );
                 let max = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature_state(zoom_range.max, Some(feature), Some(state)),
+                    &EvaluationContext::with_zoom_feature_state(f64::from(zoom_range.max), Some(feature), Some(state)),
                     default_value.clone(),
                 );
                 statistics.add(&min);
@@ -294,31 +295,30 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         matches!(self.kind, PaintPropertyBinderKind::CompositeFunction { .. })
     }
 
+    /// Writes the values of `feature`, the feature at `index`, into
+    /// `buffer` for the vertices up to `length`, evaluated with the feature
+    /// and `inputs`: its tile and world and the formatted section of its
+    /// text.
     pub(crate) fn populate_vertex_vector(
         &mut self,
         buffer: &mut InterleavedVertexBuffer,
         feature: &dyn GeometryTileFeature,
         length: usize,
         index: usize,
-        canonical: &CanonicalTileID,
-        formatted_section: &Value,
+        inputs: &EvaluationContext<'_>,
     ) {
         let Some(vertex_offset) = self.kind.vertex_offset() else { return };
         let elements = self.vertex_count(buffer);
         match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => {}
             PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
-                let evaluated = expression.evaluate(
-                    &EvaluationContext::from_feature(Some(feature))
-                        .with_formatted_section(Some(formatted_section))
-                        .with_canonical_tile_id(Some(canonical)),
-                    default_value.clone(),
-                );
+                let evaluated = expression
+                    .evaluate(&EvaluationContext { feature: Some(feature), ..*inputs }, default_value.clone());
                 self.statistics.add(&evaluated);
                 let value = evaluated.attribute_value();
                 // The base attribute only.
                 buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&value[..T::DIMENSIONS]));
-                if let Some(id_str) = feature_id_to_string(&feature.get_id()) {
+                if let Some(id_str) = feature_id_to_string(&feature.id()) {
                     feature_map.entry(id_str).or_default().push(FeatureVertexRange {
                         feature_index: index,
                         start: elements,
@@ -329,23 +329,15 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
             PaintPropertyBinderKind::CompositeFunction {
                 expression, default_value, zoom_range, feature_map, ..
             } => {
-                let min = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom_range.min, Some(feature))
-                        .with_formatted_section(Some(formatted_section))
-                        .with_canonical_tile_id(Some(canonical)),
-                    default_value.clone(),
-                );
-                let max = expression.evaluate(
-                    &EvaluationContext::with_zoom_feature(zoom_range.max, Some(feature))
-                        .with_formatted_section(Some(formatted_section))
-                        .with_canonical_tile_id(Some(canonical)),
-                    default_value.clone(),
-                );
+                let at =
+                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(feature), ..*inputs };
+                let min = expression.evaluate(&at(zoom_range.min), default_value.clone());
+                let max = expression.evaluate(&at(zoom_range.max), default_value.clone());
                 self.statistics.add(&min);
                 self.statistics.add(&max);
                 let value = zoom_stop_values(&min, &max);
                 buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&value[..2 * T::DIMENSIONS]));
-                if let Some(id_str) = feature_id_to_string(&feature.get_id()) {
+                if let Some(id_str) = feature_id_to_string(&feature.id()) {
                     feature_map.entry(id_str).or_default().push(FeatureVertexRange {
                         feature_index: index,
                         start: elements,
@@ -393,12 +385,11 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
             PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::SourceFunction { .. } => 0.0,
             PaintPropertyBinderKind::CompositeFunction { expression, zoom_range, .. } => {
                 let possibly_rounded_zoom =
-                    if expression.get_use_integer_zoom() { current_zoom.floor() } else { current_zoom };
+                    if expression.use_integer_zoom() { current_zoom.floor() } else { current_zoom };
 
-                mln_style::math::fmaxf(
-                    0.0,
-                    mln_style::math::fminf(1.0, expression.interpolation_factor(*zoom_range, possibly_rounded_zoom)),
-                )
+                let zoom_range = Range::new(f64::from(zoom_range.min), f64::from(zoom_range.max));
+                let t = expression.interpolation_factor(zoom_range, f64::from(possibly_rounded_zoom));
+                mln_style::math::fmaxf(0.0, mln_style::math::fminf(1.0, t))
             }
         }
     }
@@ -445,15 +436,30 @@ impl<T> CrossFadedPaintPropertyBinderKind<T> {
     }
 }
 
-/// The binder of a `*-pattern` property, whose two attributes are four `u16`s
-/// each.
+/// The binder of a `*-pattern` property. A feature's vertex holds its image's
+/// place in the atlas, four `u16`s that both the from and the to attributes
+/// read, then the image's pixel ratio, an `f32`, which a third attribute reads
+/// where the layer's shaders size the pattern by it.
 #[derive(Clone, Debug, mln_wire::Wire)]
 pub struct CrossFadedPaintPropertyBinder<T> {
     pub(crate) kind: CrossFadedPaintPropertyBinderKind<T>,
 }
 
-/// The size of a zoom-interpolated pattern vertex: eight `u16`s.
-const PATTERN_ZOOM_INTERPOLATED_SIZE: usize = 16;
+/// The size of a pattern vertex: the image's four `u16`s, then its pixel
+/// ratio.
+const PATTERN_VERTEX_SIZE: usize = PATTERN_PIXEL_RATIO_OFFSET + size_of::<f32>();
+
+/// Where a pattern vertex holds its image's pixel ratio.
+const PATTERN_PIXEL_RATIO_OFFSET: usize = 4 * size_of::<u16>();
+
+/// A pattern vertex of `tlbr`, an image's place in its atlas, and its
+/// `pixel_ratio`.
+fn pattern_vertex(tlbr: [u16; 4], pixel_ratio: f32) -> [u8; PATTERN_VERTEX_SIZE] {
+    let mut vertex = [0; PATTERN_VERTEX_SIZE];
+    vertex[..PATTERN_PIXEL_RATIO_OFFSET].copy_from_slice(bytemuck::cast_slice(&tlbr));
+    vertex[PATTERN_PIXEL_RATIO_OFFSET..].copy_from_slice(&pixel_ratio.to_ne_bytes());
+    vertex
+}
 
 impl CrossFadedPaintPropertyBinder<Image> {
     /// The binder of `value`, a pattern property evaluated for a tile at
@@ -484,7 +490,7 @@ impl CrossFadedPaintPropertyBinder<Image> {
         let CrossFadedPaintPropertyBinderKind::Composite { vertex_data, .. } = &mut self.kind else {
             return;
         };
-        let new_vertex_offset = buffer.extend_vertex_format(PATTERN_ZOOM_INTERPOLATED_SIZE, align_of::<u16>());
+        let new_vertex_offset = buffer.extend_vertex_format(PATTERN_VERTEX_SIZE, align_of::<f32>());
         if matches!(vertex_data, InterleavedVertexData::Uninitialized) {
             *vertex_data = InterleavedVertexData::Interleaved { offset: new_vertex_offset };
         }
@@ -520,7 +526,8 @@ impl CrossFadedPaintPropertyBinder<Image> {
                         return;
                     };
 
-                    buffer.fill(*populated_count..length, *vertex_offset, bytemuck::cast_slice(&image_mid.tlbr()));
+                    let vertex = pattern_vertex(image_mid.tlbr(), image_mid.pixel_ratio);
+                    buffer.fill(*populated_count..length, *vertex_offset, &vertex);
                     *populated_count = (*populated_count).max(length);
                 }
             }
@@ -532,7 +539,7 @@ impl CrossFadedPaintPropertyBinder<Image> {
                 // buffers to avoid crashes when we try to draw the layer
                 // because we don't know at draw time if all features were
                 // evaluated to valid pattern dependencies.
-                buffer.fill(*populated_count..length, *vertex_offset, bytemuck::cast_slice(&[0u16; 4]));
+                buffer.fill(*populated_count..length, *vertex_offset, &pattern_vertex([0; 4], 1.0));
                 *populated_count = (*populated_count).max(length);
             }
         }
@@ -544,11 +551,16 @@ impl CrossFadedPaintPropertyBinder<Image> {
         (0.0, 0.0)
     }
 
-    /// Where the property's attributes read the pattern values in `shared`,
-    /// the vertices of `buffer`: both read the same values. `None` without
-    /// values.
-    pub(crate) fn apply_paint_property(&self) -> Option<(AttributeDataType, u32)> {
-        self.kind.vertex_offset().map(|vertex_offset| (AttributeDataType::UShort4, vertex_offset as u32))
+    /// Where the property's attribute `index` reads the pattern values in
+    /// `shared`, the vertices of `buffer`: the from (0) and to (1)
+    /// attributes read the same place in the atlas, and the third its pixel
+    /// ratio. `None` without values.
+    pub(crate) fn apply_paint_property(&self, index: usize) -> Option<(AttributeDataType, u32)> {
+        let vertex_offset = self.kind.vertex_offset()?;
+        Some(match index {
+            0 | 1 => (AttributeDataType::UShort4, vertex_offset as u32),
+            _ => (AttributeDataType::Float, (vertex_offset + PATTERN_PIXEL_RATIO_OFFSET) as u32),
+        })
     }
 }
 
@@ -572,6 +584,7 @@ pub trait PaintPropertyBinderBase {
         pattern_positions: &ImagePositions,
         pattern_dependencies: Option<&PatternDependency>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         formatted_section: &Value,
     );
     /// Rewrites the vertex data that depends on feature state. The default,
@@ -589,9 +602,10 @@ pub trait PaintPropertyBinderBase {
     }
     /// The number of vertices whose values `buffer` holds for the binder.
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize;
-    /// How an attribute reads the binder's values in a vertex of `buffer`:
-    /// its format and offset; `None` for a constant.
-    fn attribute(&self, buffer: &InterleavedVertexBuffer) -> Option<(AttributeDataType, u32)>;
+    /// How the binder's attribute `index`, in the order of the attribute
+    /// names `paint_property_binders!` gives it, reads its values in a vertex
+    /// of `buffer`: its format and offset; `None` for a constant.
+    fn attribute(&self, buffer: &InterleavedVertexBuffer, index: usize) -> Option<(AttributeDataType, u32)>;
 }
 
 impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
@@ -609,9 +623,14 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
         _pattern_positions: &ImagePositions,
         _pattern_dependencies: Option<&PatternDependency>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         formatted_section: &Value,
     ) {
-        self.populate_vertex_vector(buffer, feature, length, index, canonical, formatted_section);
+        let inputs = EvaluationContext::default()
+            .with_formatted_section(Some(formatted_section))
+            .with_canonical_tile_id(Some(canonical))
+            .with_world(Some(world));
+        self.populate_vertex_vector(buffer, feature, length, index, &inputs);
     }
     fn update_vectors(
         &mut self,
@@ -626,14 +645,14 @@ impl<T: BinderValue> PaintPropertyBinderBase for PaintPropertyBinder<T> {
             PaintPropertyBinderKind::Constant { .. } => false,
             PaintPropertyBinderKind::SourceFunction { expression, .. }
             | PaintPropertyBinderKind::CompositeFunction { expression, .. } => {
-                expression.get_expression().has(Dependency::FEATURE_STATE)
+                expression.expression().has(Dependency::FEATURE_STATE)
             }
         }
     }
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
         self.vertex_count(buffer)
     }
-    fn attribute(&self, buffer: &InterleavedVertexBuffer) -> Option<(AttributeDataType, u32)> {
+    fn attribute(&self, buffer: &InterleavedVertexBuffer, _index: usize) -> Option<(AttributeDataType, u32)> {
         self.apply_paint_property(buffer)
     }
 }
@@ -653,6 +672,7 @@ impl PaintPropertyBinderBase for CrossFadedPaintPropertyBinder<Image> {
         pattern_positions: &ImagePositions,
         pattern_dependencies: Option<&PatternDependency>,
         _canonical: &CanonicalTileID,
+        _world: &WorldMapping,
         _formatted_section: &Value,
     ) {
         self.populate_vertex_vector(buffer, length, pattern_positions, pattern_dependencies);
@@ -660,8 +680,8 @@ impl PaintPropertyBinderBase for CrossFadedPaintPropertyBinder<Image> {
     fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
         self.vertex_count(buffer)
     }
-    fn attribute(&self, _buffer: &InterleavedVertexBuffer) -> Option<(AttributeDataType, u32)> {
-        self.apply_paint_property()
+    fn attribute(&self, _buffer: &InterleavedVertexBuffer, index: usize) -> Option<(AttributeDataType, u32)> {
+        self.apply_paint_property(index)
     }
 }
 
@@ -694,8 +714,11 @@ pub fn bind_paint_property(
         for &attribute in attributes {
             uniforms.insert(attribute);
         }
-    } else if let Some((format, offset)) = binder.attribute(buffer) {
-        read.extend(attributes.iter().map(|&name| VertexAttribute { name, format, offset }));
+    } else {
+        read.extend(attributes.iter().enumerate().filter_map(|(index, &name)| {
+            let (format, offset) = binder.attribute(buffer, index)?;
+            Some(VertexAttribute { name, format, offset })
+        }));
     }
 }
 
@@ -730,9 +753,9 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
     fn vertices_mut(&mut self) -> &mut InterleavedVertexBuffer;
 
     /// Writes the values of `feature`, the feature at `index` of the tile
-    /// `canonical`, in its text's formatted section `section`, with the
-    /// images of its patterns `pattern` among `positions`, into the
-    /// vertices up to `length`.
+    /// `canonical` of the world square of `world`, in its text's formatted
+    /// section `section`, with the images of its patterns `pattern` among
+    /// `positions`, into the vertices up to `length`.
     #[expect(clippy::too_many_arguments, reason = "the feature, its vertices, its tile, its section and its patterns")]
     fn populate(
         &mut self,
@@ -742,6 +765,7 @@ pub trait PaintBinders: Clone + Send + mln_wire::Wire + 'static {
         positions: &ImagePositions,
         pattern: Option<&PatternDependency>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         section: &Value,
     );
 
@@ -787,7 +811,7 @@ impl<P> LayerBinders<P> {
     }
 
     /// Each layer's id and binders, to change.
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut P)> {
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut P)> {
         self.layers.iter_mut().map(|(id, binders)| (id.as_str(), binders))
     }
 }
@@ -820,11 +844,12 @@ impl<P: PaintBinders> LayerBinders<P> {
         positions: &ImagePositions,
         patterns: Option<&PatternLayerMap>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         section: &Value,
     ) {
         for (id, binders) in &mut self.layers {
             let pattern = patterns.and_then(|patterns| patterns.get(id));
-            binders.populate(feature, length, index, positions, pattern, canonical, section);
+            binders.populate(feature, length, index, positions, pattern, canonical, world, section);
         }
     }
 }
@@ -874,6 +899,7 @@ macro_rules! paint_property_binders {
                 pattern_positions: &$crate::text::atlas::ImagePositions,
                 pattern_dependencies: Option<&$crate::layer::binders::PatternDependency>,
                 canonical: &$crate::__private::mln_style::tile_id::CanonicalTileID,
+                world: &$crate::__private::mln_style::crs::WorldMapping,
                 formatted_section: &$crate::__private::mln_style::expression::Value,
             ) {
                 let buffer = &mut self.interleaved_vertex_buffer;
@@ -890,6 +916,7 @@ macro_rules! paint_property_binders {
                     pattern_positions,
                     pattern_dependencies,
                     canonical,
+                    world,
                     formatted_section,
                 );)+
 

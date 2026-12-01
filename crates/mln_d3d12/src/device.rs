@@ -93,7 +93,7 @@ enum Selector {
 }
 
 fn native(what: &str) -> impl Fn(windows::core::Error) -> Error + '_ {
-    move |error| Error::native(format!("{what}: {error}"))
+    move |error| Error::failed(format!("{what}: {error}"))
 }
 
 impl Device {
@@ -105,7 +105,7 @@ impl Device {
     /// there is no D3D12 device of feature level 11.0 and shader model 6.0,
     /// or no DXC (`dxcompiler.dll`) to compile its shaders, with
     /// [`ErrorKind::NotFound`](mln_gfx::ErrorKind) when there is no adapter
-    /// at `adapter_index`, and with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// at `adapter_index`, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when a D3D12 call fails.
     pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
         Self::create(Selector::Index(adapter_index))
@@ -140,7 +140,7 @@ impl Device {
                         dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
                     }
                 } else {
-                    log::error!(target: log_target::RENDER, "D3D12's debug layer isn't installed");
+                    tracing::error!(target: log_target::RENDER, "D3D12's debug layer isn't installed");
                     validation = Validation::Off;
                 }
             }
@@ -202,7 +202,7 @@ impl Device {
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a
     /// device that runs no shader model 6.0, a queue that isn't a direct
     /// queue of the device, or without DXC (`dxcompiler.dll`), and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when a D3D12 or DXGI call
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a D3D12 or DXGI call
     /// fails.
     pub fn wrap(device: ID3D12Device, queue: ID3D12CommandQueue) -> Result<Device, Error> {
         ShaderCompiler::new().map_err(|error| Error::unsupported(error.to_string()))?;
@@ -237,8 +237,8 @@ impl Device {
         let name_len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
         let name = String::from_utf16_lossy(&desc.Description[..name_len]);
         let software = desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
-        log::info!(target: log_target::RENDER, "graphics device uses D3D12 adapter {name}");
-        let root_signature = root_signature::create(&device).map_err(|error| Error::native(error.to_string()))?;
+        tracing::info!(target: log_target::RENDER, adapter = %name, "graphics device uses a D3D12 adapter");
+        let root_signature = root_signature::create(&device).map_err(|error| Error::failed(error.to_string()))?;
         Ok(Device {
             shared: Arc::new(Shared {
                 device,
@@ -373,12 +373,15 @@ fn log_messages(device: &ID3D12Device, abort: bool) {
         // SAFETY: the debug layer passes a string, valid during the call.
         let text = unsafe { description.to_string() }.unwrap_or_default();
         let error = matches!(severity, D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR);
-        let level = match severity {
-            D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR => log::Level::Error,
-            D3D12_MESSAGE_SEVERITY_WARNING => log::Level::Warn,
-            _ => log::Level::Info,
-        };
-        log::log!(target: log_target::RENDER, level, "D3D12: {text}");
+        match severity {
+            D3D12_MESSAGE_SEVERITY_CORRUPTION | D3D12_MESSAGE_SEVERITY_ERROR => {
+                tracing::error!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message");
+            }
+            D3D12_MESSAGE_SEVERITY_WARNING => {
+                tracing::warn!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message");
+            }
+            _ => tracing::info!(target: log_target::RENDER, detail = %text, "D3D12 debug layer message"),
+        }
         if error && !abort.is_null() {
             std::process::abort();
         }

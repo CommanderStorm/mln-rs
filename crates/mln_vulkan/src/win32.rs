@@ -100,7 +100,7 @@ impl TextureDevice {
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) without
     /// D3D11, an adapter of `luid`, or textures that it shares, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when D3D11 can't make the
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when D3D11 can't make the
     /// device.
     pub(crate) fn new(luid: [u8; 8]) -> Result<TextureDevice, Error> {
         let functions = functions()?;
@@ -132,7 +132,7 @@ impl TextureDevice {
                 &raw mut context,
             )
             .ok()
-            .map_err(|e| Error::native(format!("D3D11 can't make a device on the Vulkan GPU's adapter: {e}")))?;
+            .map_err(|e| Error::failed(format!("D3D11 can't make a device on the Vulkan GPU's adapter: {e}")))?;
             let this = TextureDevice {
                 device: ID3D11Device::from_raw(device),
                 context: Mutex::new(ID3D11DeviceContext::from_raw(context)),
@@ -148,7 +148,7 @@ impl TextureDevice {
     /// a shader resource and a render target, and its NT handle, once the
     /// work that made it has finished.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when D3D11
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when D3D11
     /// can't make or share the texture.
     pub(crate) fn texture(&self, width: u32, height: u32) -> Result<SharedTexture, Error> {
         let description = D3D11_TEXTURE2D_DESC {
@@ -163,7 +163,7 @@ impl TextureDevice {
             CPUAccessFlags: 0,
             MiscFlags: (D3D11_RESOURCE_MISC_SHARED.0 | D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0) as u32,
         };
-        let native = |what: &'static str| move |e: windows::core::Error| Error::native(format!("{what}: {e}"));
+        let native = |what: &'static str| move |e: windows::core::Error| Error::failed(format!("{what}: {e}"));
         // SAFETY: plain calls of the live device, with out pointers that
         // they fill.
         unsafe {
@@ -171,7 +171,7 @@ impl TextureDevice {
             self.device
                 .CreateTexture2D(&raw const description, None, Some(&raw mut texture))
                 .map_err(native("D3D11 can't make a shared texture"))?;
-            let texture = texture.ok_or_else(|| Error::native("D3D11 made no texture"))?;
+            let texture = texture.ok_or_else(|| Error::failed("D3D11 made no texture"))?;
             let resource: IDXGIResource1 = texture.cast().map_err(native("The texture is no DXGI resource"))?;
             let handle = resource
                 .CreateSharedHandle(None, (DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE).0, PCWSTR::null())
@@ -185,7 +185,7 @@ impl TextureDevice {
             self.device
                 .CreateQuery(&raw const done, Some(&raw mut query))
                 .map_err(native("D3D11 can't make a query"))?;
-            let query = query.ok_or_else(|| Error::native("D3D11 made no query"))?;
+            let query = query.ok_or_else(|| Error::failed("D3D11 made no query"))?;
             let context = self.context.lock();
             context.End(&query);
             context.Flush();

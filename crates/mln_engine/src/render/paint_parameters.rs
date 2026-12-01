@@ -82,12 +82,11 @@ impl TransformParameters {
         // grid, taking into account odd viewport sizes.
         let aligned_proj_matrix = state.projection_matrix_with(state.near_z(), true);
 
-        // Calculate a second projection matrix with the near plane moved
-        // further, to a tenth of the far value, so as not to waste depth
-        // buffer precision on very close empty space, for layer types
-        // (fill-extrusion) that use the depth buffer to emulate real-world
-        // space.
-        let near_clipped_near_z = f64::from((0.1 * state.camera_to_center_distance()) as u16);
+        // A second projection matrix for the layers that test depth as
+        // space (fill-extrusion), with the near plane farther out for depth
+        // precision: a fiftieth of the view's height. Any farther, and a steep
+        // view clips the roofs nearest it.
+        let near_clipped_near_z = f64::from(state.size().height) / 50.0;
         let near_clipped_proj_matrix = state.projection_matrix_with(near_clipped_near_z, false);
 
         TransformParameters {
@@ -276,7 +275,7 @@ impl<'a> PaintParameters<'a> {
             view: state,
             camera_moving: frame.camera_moving,
             light: &frame.light,
-            pass: RenderPass::Opaque,
+            pass: RenderPass::OPAQUE,
             pixel_ratio,
             renderable_size,
             pixels_to_gl_units,
@@ -325,7 +324,7 @@ impl<'a> PaintParameters<'a> {
             view: &transform.view,
             camera_moving: self.camera_moving,
             light: self.light,
-            pass: RenderPass::Opaque,
+            pass: RenderPass::OPAQUE,
             pixel_ratio: self.pixel_ratio,
             renderable_size: size,
             pixels_to_gl_units: [proj_matrix.x_axis.x as f32, proj_matrix.y_axis.y as f32],

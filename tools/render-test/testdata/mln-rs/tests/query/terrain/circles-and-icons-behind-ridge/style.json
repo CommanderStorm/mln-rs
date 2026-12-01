@@ -1,0 +1,144 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A rendered query of the whole view finds the circle and the icon in front of a ridge, and not those behind it, which it hides.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        [
+          0,
+          0
+        ],
+        [
+          256,
+          256
+        ]
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12,
+  "pitch": 60,
+  "sprite": "local://sprites/lime",
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/ridge-north/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "both": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "circle"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -0.003,
+                0.016
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "circle"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -0.003,
+                -0.002
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "icon"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.003,
+                0.016
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "icon"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.003,
+                -0.002
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "both",
+      "paint": {
+        "circle-color": "lime",
+        "circle-radius": 6
+      },
+      "filter": [
+        "==",
+        [
+          "get",
+          "kind"
+        ],
+        "circle"
+      ]
+    },
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "both",
+      "layout": {
+        "icon-image": "lime",
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true
+      },
+      "filter": [
+        "==",
+        [
+          "get",
+          "kind"
+        ],
+        "icon"
+      ]
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

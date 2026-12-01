@@ -6,7 +6,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::Value;
 use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
 
 /// `["collator", options]`. Collators count as feature-dependent, so the
 /// parser never folds one into a literal; one whose options are literals is
@@ -47,16 +47,6 @@ impl PartialEq for CollatorExpression {
 }
 
 impl CollatorExpression {
-    #[cfg(test)]
-    pub(crate) fn new_expr(case_sensitive: Expr, diacritic_sensitive: Expr, locale: Option<Expr>) -> Expr {
-        Expr::new(Node::Collator(Box::new(CollatorExpression {
-            case_sensitive,
-            diacritic_sensitive,
-            locale,
-            constant: None,
-        })))
-    }
-
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
         if value.array_length() != 2 {
             ctx.error("Expected one argument.".to_owned());
@@ -130,13 +120,13 @@ impl CollatorExpression {
         }
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         let mut options = ValueObject::new();
         options.insert("case-sensitive".to_owned(), self.case_sensitive.serialize());
         options.insert("diacritic-sensitive".to_owned(), self.diacritic_sensitive.serialize());
         if let Some(locale) = &self.locale {
             options.insert("locale".to_owned(), locale.serialize());
         }
-        MbglValue::Array(vec![MbglValue::String("collator".to_owned()), MbglValue::Object(options)])
+        FeatureValue::Array(vec![FeatureValue::String("collator".to_owned()), FeatureValue::Object(options)])
     }
 }

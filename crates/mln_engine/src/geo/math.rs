@@ -6,13 +6,13 @@ pub fn perp(a: Point<f64>) -> Point<f64> {
     Point::new(-a.y, a.x)
 }
 
-/// The squared distance between `a` and `b`. The differences and the sum are
-/// computed in `i32` (wrapping), then converted.
+/// The squared distance between `a` and `b`, computed exactly in `i64`, then
+/// converted.
 #[must_use]
 pub(crate) fn dist_sqr_i16(a: Point<i16>, b: Point<i16>) -> f32 {
-    let dx = i32::from(b.x) - i32::from(a.x);
-    let dy = i32::from(b.y) - i32::from(a.y);
-    dx.wrapping_mul(dx).wrapping_add(dy.wrapping_mul(dy)) as f32
+    let dx = i64::from(b.x) - i64::from(a.x);
+    let dy = i64::from(b.y) - i64::from(a.y);
+    (dx * dx + dy * dy) as f32
 }
 
 /// The squared distance between `a` and `b`, in float.
@@ -61,7 +61,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn helpers() {
+    fn point_helpers_turn_measure_and_normalize() {
         assert_eq!(perp(Point::new(1.0, 2.0)), Point::new(-2.0, 1.0));
         assert_eq!(dist_sqr_i16(Point::new(0, 0), Point::new(3, 4)), 25.0);
         assert_eq!(unit(Point::new(0.0, 0.0)), Point::new(0.0, 0.0));

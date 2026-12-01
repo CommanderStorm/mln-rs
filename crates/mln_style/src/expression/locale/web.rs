@@ -6,8 +6,7 @@
 //! the default locale too; the resolved locale keeps those that the
 //! collator's `resolvedOptions()` reports as applied. `Intl.NumberFormat`
 //! rounds the double's exact binary value, so a decimal tie that the double
-//! can't represent, such as 2.675, rounds by its nearest double (2.67), and
-//! it takes at most 100 fraction digits.
+//! can't represent, such as 2.675, rounds by its nearest double (2.67).
 //!
 //! JavaScript objects stay on the thread that made them, so each thread keeps
 //! its own `Intl` objects, made on first use.
@@ -69,9 +68,6 @@ mod intl {
     }
 }
 
-/// The most fraction digits `Intl.NumberFormat` takes.
-const MAX_FRACTION_DIGITS: u8 = 100;
-
 fn set(object: &Object, key: &str, value: impl Into<JsValue>) {
     // Setting a property of a plain object can't fail.
     let _ = Reflect::set(object, &JsValue::from_str(key), &value.into());
@@ -99,6 +95,7 @@ struct CollatorSettings {
 impl CollatorSettings {
     fn construct(&self) -> Result<intl::Collator, String> {
         let options = Object::new();
+        // Never "search": see the collator contract in the parent module.
         set(&options, "usage", "sort");
         let sensitivity = match (self.sensitivity.diacritics, self.sensitivity.case) {
             (false, false) => "base",
@@ -202,10 +199,10 @@ impl NumberFormatSettings {
             }
         }
         if let Some(min) = self.digits.min {
-            set(&options, "minimumFractionDigits", min.min(MAX_FRACTION_DIGITS));
+            set(&options, "minimumFractionDigits", min);
         }
         if let Some(max) = self.digits.max {
-            set(&options, "maximumFractionDigits", max.min(MAX_FRACTION_DIGITS));
+            set(&options, "maximumFractionDigits", max);
         }
         set(&options, "roundingMode", "halfEven");
         construct(&self.tag, &options, intl::NumberFormat::new)

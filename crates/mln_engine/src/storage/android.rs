@@ -61,7 +61,7 @@ static ASSETS: OnceLock<AssetManager> = OnceLock::new();
 /// nothing. Without it, app assets fail, and HTTP requests fail unless the
 /// process has a Java VM of its own.
 ///
-/// Fails with [`ErrorKind::Native`](mln_style::error::ErrorKind) when JNI fails,
+/// Fails with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when JNI fails,
 /// such as for a `context` that is no `Context`, and leaves no Java exception
 /// pending.
 ///
@@ -91,8 +91,8 @@ pub unsafe fn init(jni_env: *mut c_void, context: *mut c_void) -> Result<(), Err
         .into_outcome();
     match outcome {
         Outcome::Ok(()) => Ok(()),
-        Outcome::Err(error) => Err(Error::native(format!("Android initialization failed: {error}"))),
-        Outcome::Panic(_) => Err(Error::native("Android initialization panicked")),
+        Outcome::Err(error) => Err(Error::failed(format!("Android initialization failed: {error}"))),
+        Outcome::Panic(_) => Err(Error::failed("Android initialization panicked")),
     }
 }
 
@@ -176,8 +176,8 @@ pub(crate) fn asset_response(name: &[u8], data_range: Option<(u64, u64)>) -> Res
                 response.error = error(Reason::NotFound, format!("Cannot find asset {display}"));
             } else {
                 match read_range(Asset(asset), data_range) {
-                    Some(data) => response.data = Some(Arc::new(data)),
-                    None => response.error = error(Reason::Other, format!("Cannot read asset {display}")),
+                    Ok(data) => response.data = Some(Arc::new(data)),
+                    Err(e) => response.error = error(Reason::Other, format!("Cannot read asset {display}: {e}")),
                 }
             }
         }

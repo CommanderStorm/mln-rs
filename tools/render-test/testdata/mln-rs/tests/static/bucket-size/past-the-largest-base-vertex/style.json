@@ -1,0 +1,111 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A red line of 40,000 points and a blue fill with a green outline of 66,000, on white, each of more vertices than a draw's largest base vertex (65,535), the line's more than three times as many, draw to their east ends, which their last segments draw. The line zigzags north of the equator from 170 degrees west to 170 degrees east; the fill's top edge zigzags south of it across the tile, whose edges clip the fill's other edges. Its outline draws the zigzag as a green band, whose rows at its top and bottom edges, which rasterizers draw differently, lines cover.",
+      "width": 512,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 0,
+  "sources": {
+    "shapes": {
+      "type": "vector",
+      "maxzoom": 0,
+      "tiles": [
+        "local://tiles/0-0-0.large-bucket.mvt"
+      ]
+    },
+    "edges": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "white"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -180,
+                  -19.973348786110602
+                ],
+                [
+                  180,
+                  -19.973348786110602
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "blue"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -180,
+                  -24.84656534821974
+                ],
+                [
+                  180,
+                  -24.84656534821974
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "source": "shapes",
+      "source-layer": "fill",
+      "paint": {
+        "fill-color": "blue",
+        "fill-outline-color": "green"
+      }
+    },
+    {
+      "id": "edges",
+      "type": "line",
+      "source": "edges",
+      "paint": {
+        "line-color": [
+          "get",
+          "color"
+        ],
+        "line-width": 3
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "shapes",
+      "source-layer": "line",
+      "paint": {
+        "line-color": "red",
+        "line-width": 2
+      }
+    }
+  ]
+}

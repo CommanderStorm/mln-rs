@@ -2,36 +2,34 @@
 //! which the stack's layers draw into, flat, as a small frame of their own,
 //! and which the tile's draw of the stack samples.
 //!
-//! A drape draws the frame's layers with the map's camera, so zoom, bearing
-//! and line widths are the map's, through a projection of the tile's square
-//! of the world onto its texture ([`TransformParameters::for_drape`]). On the
-//! globe the camera is the map's on Mercator ([`View::mercator`]), as GL JS
-//! draws its drapes, so the layers draw as flat as on a Mercator map. A
-//! drape draws the tiles over its own tile: on Mercator those of its world
-//! copy; on the globe, which has no copies, those of any, in its own, so
-//! that near the antimeridian it holds the tiles that the cover puts in the
-//! next copy. Each draped layer has draws of its own in each drape of its
-//! stack, which the layer makes as it makes the frame's, for the drape's
-//! frame ([`RenderLayer::update_drape_draws`]), and which the engine draws
-//! with the drape's uniforms, clip masks and stencil. The drapes draw the
-//! layer's values of its tiles, which it keeps once for the frame and every
-//! drape a tile overlaps.
+//! A drape draws the frame's layers with the map's camera, so zoom, bearing and
+//! line widths are the map's, through a projection of the tile's square of the
+//! world onto its texture ([`TransformParameters::for_drape`]). On the globe
+//! the camera is the map's on Mercator ([`View::mercator`]), so the layers draw
+//! as flat as on a Mercator map. A drape draws the tiles over its own tile: on
+//! Mercator those of its world copy; on the globe, which has no copies, those
+//! of any, in its own, so that near the antimeridian it holds the tiles that
+//! the cover puts in the next copy. Each draped layer has draws of its own in
+//! each drape of its stack, which the layer makes as it makes the frame's, for
+//! the drape's frame ([`RenderLayer::update_drape_draws`]), and which the
+//! engine draws with the drape's uniforms, clip masks and stencil. The drapes
+//! draw the layer's values of its tiles, which it keeps once for the frame and
+//! every drape a tile overlaps.
 //!
 //! A drape draws again only when what its layers would draw it from differs
 //! from what they last drew it from ([`DrapeKey`]), or its side changes;
 //! otherwise it keeps its texels. A drape whose layers make no draw has no
 //! texture, so a stack that draws nothing in a tile holds no memory there.
 //!
-//! A drape takes GL JS's side, twice its tile's, or the device's largest
-//! texture where that is smaller ([`drape_size`]). Where the map sets a
-//! byte cap ([`TerrainOptions::drape_memory_limit`]), it lowers the sides
-//! of the tiles farthest from the view's center, last in the cover, where
-//! the drapes' textures and the depth and stencil they draw with would
-//! hold more; it never drops a tile. The sides are settled before the
-//! layers update their draws, so a drape that changes takes its tile's
-//! side at once. The cap counts as holding a texture every drape that
-//! does, and every drape whose layers draw from something new, which may
-//! draw something.
+//! A drape's side is twice its tile's, or the device's largest texture where
+//! that is smaller ([`drape_size`]). Where the map sets a byte cap
+//! ([`TerrainOptions::drape_memory_limit`]), it lowers the sides of the tiles
+//! farthest from the view's center, last in the cover, where the drapes'
+//! textures and the depth and stencil they draw with would hold more; it never
+//! drops a tile. The sides are settled before the layers update their draws, so
+//! a drape that changes takes its tile's side at once. The cap counts as
+//! holding a texture every drape that does, and every drape whose layers draw
+//! from something new, which may draw something.
 //!
 //! A draped layer with a layer opacity below 1 or a layer blend other than
 //! `normal` draws as a whole inside each drape, as in 2D
@@ -75,14 +73,13 @@ use crate::tile::OverscaledTileID;
 const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 /// The format of the depth and stencil the drapes draw with.
 const DEPTH_STENCIL: TextureFormat = TextureFormat::Depth24PlusStencil8;
-/// The most samples the terrain takes of a drape along a pixel's footprint
-/// (GL JS's).
+/// The most samples the terrain takes of a drape along a pixel's footprint.
 const MAX_ANISOTROPY: u8 = 16;
 
 /// The most texels a side of the drapes of terrain tiles of `tile_size`
 /// pixels, on a device whose textures have at most `max_texture_size`
-/// texels a side: twice as wide, whatever the pixel ratio (GL JS's quality
-/// factor, the side of all of GL JS's drapes), or the device's largest.
+/// texels a side: twice as wide, whatever the pixel ratio, or the device's
+/// largest.
 pub(crate) fn drape_size(tile_size: u16, max_texture_size: u32) -> u32 {
     (u32::from(tile_size) * 2).min(max_texture_size).max(1)
 }
@@ -252,15 +249,16 @@ pub(crate) struct Drapes {
 
 impl Drapes {
     /// Starts a frame's update of the drapes, those of `cover`'s tiles in
-    /// `view`, and of `stacks` stacks: keeps the drapes of the tiles and
-    /// stacks it had, with what they keep of their layers and what they were drawn from, and
-    /// drops the others. Each tile's drapes take GL JS's side, at most
-    /// `max_texture_size` ([`drape_size`]), lowered where they would hold
-    /// more than `byte_cap` bytes ([`choose`](Self::choose)). The frame's
-    /// draped layers then give their keys ([`key_layer`](Self::key_layer)),
-    /// from which `choose` picks the drapes whose draws they update
-    /// ([`update_layer`](Self::update_layer)). The layers draw into the
-    /// drapes as on Mercator, on the globe too ([`View::mercator`]).
+    /// `view`, and of `stacks` stacks: keeps the drapes of the tiles and stacks
+    /// it had, with what they keep of their layers and what they were drawn
+    /// from, and drops the others. Each tile's drapes take twice the tile's
+    /// side, at most `max_texture_size` ([`drape_size`]), lowered where they
+    /// would hold more than `byte_cap` bytes ([`choose`](Self::choose)). The
+    /// frame's draped layers then give their keys
+    /// ([`key_layer`](Self::key_layer)), from which `choose` picks the drapes
+    /// whose draws they update ([`update_layer`](Self::update_layer)). The
+    /// layers draw into the drapes as on Mercator, on the globe too
+    /// ([`View::mercator`]).
     pub(crate) fn begin(
         &mut self,
         view: &View,
@@ -665,12 +663,12 @@ impl Drapes {
                 drape_parameters.stencil_clear.clone_from(&groups.stencil_clear);
                 let drawn_pass = drape_parameters.begin_pass(gpu, pass).and_then(|()| {
                     drape_parameters.depth_range_size = groups.depth_range_size();
-                    drape_parameters.pass = RenderPass::Opaque;
+                    drape_parameters.pass = RenderPass::OPAQUE;
                     drape_parameters.current_layer = 0;
                     for layer in layers.iter_mut().rev() {
                         layer.draws.render(gpu, &mut drape_parameters, DrawOrder::TopDown, None);
                     }
-                    drape_parameters.pass = RenderPass::Translucent;
+                    drape_parameters.pass = RenderPass::TRANSLUCENT;
                     drape_parameters.current_layer = (groups.count as u32).wrapping_sub(1);
                     for layer in layers.iter_mut() {
                         layer.draws.render(gpu, &mut drape_parameters, DrawOrder::BottomUp, None);
@@ -738,15 +736,15 @@ mod tests {
     fn globe(center: LatLng, zoom: f64) -> View {
         let mut transform = Transform::new(ConstrainMode::HeightOnly);
         transform.resize(mln_style::size::Size::new(512, 512)).unwrap();
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform.jump_to(&CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() });
         assert!(transform.view().is_globe());
         transform.view().clone()
     }
 
-    /// On the globe, a drape draws its layers as on Mercator: its view isn't
-    /// the globe's, and its tile projects through the Mercator matrix onto
-    /// its texture, as GL JS draws its drapes.
+    /// On the globe, a drape draws its layers as on Mercator, so they draw as
+    /// flat as on a Mercator map: its view isn't the globe's, and its tile
+    /// projects through the Mercator matrix onto its texture.
     #[test]
     fn a_globe_drape_draws_on_mercator() {
         let view = globe(LatLng::new(30.0, 20.0).unwrap(), 3.0);
@@ -758,6 +756,7 @@ mod tests {
             center: None,
             dem_tiles: Vec::new(),
             ranges: ElevationRanges::default(),
+            world: mln_style::crs::WorldMapping::default(),
         };
         let mut drapes = Drapes::default();
         drapes.begin(&view, &cover, 1, (u64::MAX, 4096));
@@ -770,10 +769,10 @@ mod tests {
         assert_eq!(0.0, projection.projection_transition);
     }
 
-    /// The largest side is GL JS's, or the device's largest texture's: a
-    /// DEM of 512 pixels makes terrain tiles of 1024 and drapes of 2048,
-    /// and one of 1024 or 2048 drapes of 4096 or 8192, larger than many
-    /// devices take.
+    /// A drape is twice as wide as its tile, or as wide as the device's
+    /// largest texture where that is smaller: a DEM of 512 pixels makes
+    /// terrain tiles of 1024 and drapes of 2048, and one of 1024 or 2048
+    /// drapes of 4096 or 8192, larger than many devices take.
     #[test]
     fn the_largest_drape_fits_the_device() {
         assert_eq!(2048, drape_size(1024, 16384));
@@ -782,31 +781,10 @@ mod tests {
         assert_eq!(1, drape_size(1024, 0));
     }
 
-    /// Three tiles, nearest the center first, with two drapes each of 2048
-    /// texels a side, lowered under `cap`.
-    fn capped(cap: u64) -> [u32; 3] {
-        let mut sizes = [2048; 3];
-        cap_sizes(&mut sizes, &[2; 3], cap);
-        sizes
-    }
-
     /// The bytes of three tiles' two drapes each, of `sizes`, and of the
     /// depth and stencil of each side.
     fn held(sizes: [u32; 3]) -> u64 {
         held_bytes(&sizes, &[2; 3])
-    }
-
-    /// The cap lowers the largest side a step at a time, for the tiles
-    /// farthest from the center first: every tile takes a side before any
-    /// takes the next one down.
-    #[test]
-    fn the_cap_lowers_the_sides_of_the_farthest_tiles_first() {
-        assert_eq!([2048, 2048, 2048], capped(u64::MAX));
-        assert_eq!([2048, 2048, 1024], capped(held([2048, 2048, 1024])));
-        assert_eq!([2048, 1024, 1024], capped(held([2048, 1024, 1024])));
-        assert_eq!([1024, 1024, 1024], capped(held([2048, 1024, 1024]) - 1));
-        assert_eq!([1024, 1024, 512], capped(held([1024, 1024, 1024]) - 1));
-        assert_eq!([1024, 512, 512], capped(held([1024, 1024, 512]) - 1));
     }
 
     /// The cap counts a depth and stencil for each side the drapes have, and
@@ -821,10 +799,26 @@ mod tests {
         assert_eq!(texture_bytes(1024) + side(1024), held_bytes(&[2048, 1024], &[0, 1]));
     }
 
-    /// The cap lowers the sides as far as it needs, to a texel.
+    /// The cap lowers the largest side of three tiles' two drapes each, from
+    /// 2048 texels, a step at a time, for the tiles farthest from the center
+    /// first, as far as it needs, to a texel: every tile takes a side before
+    /// any takes the next one down.
     #[test]
-    fn the_cap_lowers_the_sides_as_far_as_it_needs() {
-        assert_eq!([128, 128, 64], capped(held([128, 128, 128]) - 1));
-        assert_eq!([1, 1, 1], capped(0));
+    fn the_cap_lowers_the_sides_of_the_farthest_tiles_first() {
+        let cases = [
+            (u64::MAX, [2048, 2048, 2048]),
+            (held([2048, 2048, 1024]), [2048, 2048, 1024]),
+            (held([2048, 1024, 1024]), [2048, 1024, 1024]),
+            (held([2048, 1024, 1024]) - 1, [1024, 1024, 1024]),
+            (held([1024, 1024, 1024]) - 1, [1024, 1024, 512]),
+            (held([1024, 1024, 512]) - 1, [1024, 512, 512]),
+            (held([128, 128, 128]) - 1, [128, 128, 64]),
+            (0, [1, 1, 1]),
+        ];
+        for (cap, expected) in cases {
+            let mut sizes = [2048; 3];
+            cap_sizes(&mut sizes, &[2; 3], cap);
+            assert_eq!(expected, sizes, "cap {cap}");
+        }
     }
 }

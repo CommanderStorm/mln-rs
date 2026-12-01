@@ -49,6 +49,10 @@ mod vulkan_overlay;
 #[cfg(windows)]
 mod win32_window;
 
+use tracing::Level;
+use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
+use tracing_subscriber::util::SubscriberInitExt as _;
+
 use crate::settings::Settings;
 
 const USAGE: &str = "  mln-desktop {OPTIONS}
@@ -189,29 +193,15 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
-/// Prints the `log` records of the library and this program, and other
-/// crates' warnings and errors, to stderr.
-struct StderrLog;
-
-impl log::Log for StderrLog {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::Level::Warn
-            || (metadata.level() <= log::Level::Info && metadata.target().starts_with("mln_"))
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            eprintln!("[{}] [{}] {}", record.level(), record.target(), record.args());
-        }
-    }
-
-    fn flush(&self) {}
-}
-
 fn main() {
-    if log::set_logger(&StderrLog).is_ok() {
-        log::set_max_level(log::LevelFilter::Info);
-    }
+    // The library's and this program's events, and other crates' warnings and
+    // errors. Fails only if the process has a subscriber already.
+    let filter = tracing_subscriber::filter::filter_fn(|metadata| {
+        let floor = if metadata.target().starts_with("mln_") { Level::INFO } else { Level::WARN };
+        *metadata.level() <= floor
+    });
+    let stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr).without_time().with_filter(filter);
+    let _ = tracing_subscriber::registry().with(stderr).try_init();
     let args = match parse_args() {
         Ok(args) => args,
         Err(e) => {

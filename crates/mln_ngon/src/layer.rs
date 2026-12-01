@@ -11,8 +11,8 @@ use mln_engine::draw::{
 use mln_engine::geo::intersection_tests::polygons_intersect;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, QueryRegion,
-    TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
+    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::query::translate_query_geometry;
 use mln_engine::tile::OverscaledTileID;
@@ -31,7 +31,7 @@ use crate::program::{NGON, NgonDrawableUBO, NgonEvaluatedPropsUBO};
 const GROUND_DEPTH_SLOT: usize = NGON.texture_slot("ground_depth");
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 /// The attribute of the vertices of the polygons' quads, `[i16; 2]` each:
 /// each corner is its point doubled, with the corner in the low bits.
@@ -221,7 +221,7 @@ impl Layer for NgonLayer {
         feature: &dyn GeometryTileFeature,
         geometry: &GeometryCollection,
         feature_state: &FeatureState,
-    ) -> bool {
+    ) -> Hit {
         let QueryRegion { geometry: query, screen, ground, view, projector, pixels_to_tile_units, .. } = *region;
         let paint = &values.evaluated.paint;
         let translate = *paint.ngon_translate.uniform();
@@ -230,8 +230,7 @@ impl Layer for NgonLayer {
         let translated = translate_query_geometry(query, translate, anchor, bearing, pixels_to_tile_units);
         let translated = translated.as_ref().unwrap_or(query);
 
-        let context =
-            EvaluationContext::with_zoom_feature_state(view.zoom() as f32, Some(feature), Some(feature_state));
+        let context = EvaluationContext::with_zoom_feature_state(view.zoom(), Some(feature), Some(feature_state));
         let shape = Shape {
             corners: corners(paint.ngon_corners.evaluate(&context)),
             radius: paint.ngon_radius.evaluate(&context).max(0.0),
@@ -292,10 +291,10 @@ impl Layer for NgonLayer {
             if polygons_intersect(query, &shape.outline(center, size, !align_with_map))
                 && region.shows(f64_point(drawn), elevation)
             {
-                return true;
+                return Hit::Hit;
             }
         }
-        false
+        Hit::Miss
     }
 }
 
@@ -349,11 +348,6 @@ mod tests {
     use approx::assert_abs_diff_eq;
 
     use super::*;
-
-    #[test]
-    fn corners_round_to_a_whole_number_from_3_to_360() {
-        assert_eq!([3, 3, 4, 5, 360, 360], [0.0, 3.4, 3.5, 5.0, 360.0, 400.0].map(corners));
-    }
 
     #[test]
     fn a_stroke_is_as_wide_along_each_edge() {

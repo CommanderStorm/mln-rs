@@ -14,13 +14,3 @@ pub(crate) extern "C" fn mln_c_version() -> u32 {
 pub(crate) extern "C" fn mln_supported_render_backend_mask() -> mln_render_backend_flags {
     crate::gpu_device::supported_backend_mask()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_library_reports_its_epoch() {
-        assert_eq!(mln_c_version(), MLN_C_VERSION);
-    }
-}

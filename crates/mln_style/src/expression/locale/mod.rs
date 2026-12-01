@@ -3,7 +3,7 @@
 //! the platform's where it has them, else a crate:
 //!
 //! - Apple platforms: Foundation's localized string comparison and
-//!   `NSLocale`, and the system ICU's number formatter.
+//!   `NSLocale`, and its number and measurement formatters.
 //! - Android: the framework's ICU (`android.icu`), through JNI.
 //! - wasm (the browser build): the browser's `Intl.Collator` and
 //!   `Intl.NumberFormat`.
@@ -14,14 +14,20 @@
 //!
 //! - An empty, malformed or unsupported language tag takes the default
 //!   locale: the platform's, unless [`set_default_locale`] replaced it.
-//! - A collator compares at the strength the sensitivity selects: base
-//!   letters only, then diacritics, then case.
+//! - A collator compares in the locale's sort order, at the strength the
+//!   sensitivity selects: base letters only, then diacritics, then case. It
+//!   never uses a search collation (ECMA-402's `usage: "search"`), whose
+//!   tailorings make strings equal that sorting tells apart, such as German
+//!   `ü` and `ue`. That suits matching what a user types, not the ordering
+//!   and filtering a style compares strings for. Foundation and ICU4X's
+//!   default data have no search collations either.
 //! - The `co` (collation type), `kf` (case first) and `kn` (numeric) Unicode
 //!   extensions of the tag select the collator's order where the platform
 //!   supports them. The collator's resolved locale is the language it
 //!   compares in, with the extensions it honors.
 //! - A number formats with the locale's digits, separators and grouping,
-//!   rounded half to even to the fraction limits. With a currency, it takes
+//!   rounded half to even to the fraction limits, which are at most
+//!   [`MAX_FRACTION_DIGITS`]. With a currency, it takes
 //!   the locale's currency pattern and symbol, and the currency's digits
 //!   unless the limits override them. With a unit, it takes the locale's
 //!   short pattern for the unit, as `Intl.NumberFormat` does by default.
@@ -89,8 +95,12 @@ pub(crate) enum Style<'a> {
     Unit(Unit),
 }
 
+/// The most fraction digits a number formats with, as in `Intl.NumberFormat`.
+pub(crate) const MAX_FRACTION_DIGITS: u8 = 100;
+
 /// The fraction digit limits of a number format, as the expression gives
-/// them, with an explicit maximum winning over a larger minimum.
+/// them. Each is at most [`MAX_FRACTION_DIGITS`], and a minimum given with a
+/// maximum is at most that maximum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct FractionDigits {
     pub(crate) min: Option<u8>,
@@ -98,12 +108,20 @@ pub(crate) struct FractionDigits {
 }
 
 impl FractionDigits {
-    pub(crate) fn new(min: Option<u8>, max: Option<u8>) -> Self {
-        let min = match (min, max) {
-            (Some(min), Some(max)) => Some(min.min(max)),
-            _ => min,
-        };
-        FractionDigits { min, max }
+    /// The limits `min` and `max`.
+    ///
+    /// # Errors
+    ///
+    /// When both are given and `min` is larger than `max`.
+    pub(crate) fn new(min: Option<u8>, max: Option<u8>) -> Result<Self, String> {
+        if let (Some(min), Some(max)) = (min, max)
+            && min > max
+        {
+            return Err(format!(
+                "min-fraction-digits must be at most max-fraction-digits, but found {min} and {max} instead."
+            ));
+        }
+        Ok(FractionDigits { min, max })
     }
 
     /// The minimum and maximum, with the defaults for the omitted ones: 0
@@ -143,13 +161,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fraction_digits_take_the_defaults_and_an_explicit_maximum_wins() {
-        assert_eq!(FractionDigits::new(None, None).resolve(None), (0, 3));
-        assert_eq!(FractionDigits::new(Some(5), None).resolve(None), (5, 5));
-        assert_eq!(FractionDigits::new(None, Some(1)).resolve(Some(2)), (1, 1));
-        assert_eq!(FractionDigits::new(Some(4), Some(2)).resolve(None), (2, 2));
-        assert_eq!(FractionDigits::new(None, None).resolve(Some(0)), (0, 0));
-        assert_eq!(FractionDigits::new(Some(3), None).resolve(Some(2)), (3, 3));
+    fn fraction_digits_take_the_defaults() {
+        assert_eq!(FractionDigits::new(None, None).unwrap().resolve(None), (0, 3));
+        assert_eq!(FractionDigits::new(Some(5), None).unwrap().resolve(None), (5, 5));
+        assert_eq!(FractionDigits::new(None, Some(1)).unwrap().resolve(Some(2)), (1, 1));
+        assert!(FractionDigits::new(Some(4), Some(2)).is_err());
+        assert_eq!(FractionDigits::new(Some(2), Some(2)).unwrap().resolve(None), (2, 2));
+        assert_eq!(FractionDigits::new(None, None).unwrap().resolve(Some(0)), (0, 0));
+        assert_eq!(FractionDigits::new(Some(3), None).unwrap().resolve(Some(2)), (3, 3));
     }
 
     #[test]

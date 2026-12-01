@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The layout properties of a fill-extrusion layer.
-    #[expect(non_snake_case, reason = "named for the C++ `FillExtrusionLayoutProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod FillExtrusionLayoutProperties: layout {
         fill_extrusion_rounded_corner_distance: constant f32 = 0.0_f32,
     }
@@ -15,13 +15,12 @@ crate::properties!(
 
 crate::properties!(
     /// The paint properties of a fill-extrusion layer.
-    #[expect(non_snake_case, reason = "named for the C++ `FillExtrusionPaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod FillExtrusionPaintProperties: paint {
         fill_extrusion_base: data_driven f32 = 0.0_f32,
         fill_extrusion_color: data_driven Color = Color::black(),
         fill_extrusion_height: data_driven f32 = 0.0_f32,
-        fill_extrusion_layer_opacity: constant f32 = 1.0_f32,
-        fill_extrusion_opacity: constant f32 = 1.0_f32,
+        fill_extrusion_opacity: data_driven f32 = 1.0_f32,
         fill_extrusion_pattern: cross_faded_data_driven Image = Image::default(),
         fill_extrusion_translate: constant [f32; 2] = [0.0_f32, 0.0_f32],
         fill_extrusion_translate_anchor: constant TranslateAnchorType = TranslateAnchorType::Map,
@@ -33,18 +32,17 @@ crate::properties!(
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("fill-extrusion-base").data_driven(),
-        PropertyInfo::paint("fill-extrusion-color").data_driven(),
-        PropertyInfo::paint("fill-extrusion-height").data_driven(),
-        PropertyInfo::paint("fill-extrusion-layer-opacity"),
-        PropertyInfo::paint("fill-extrusion-opacity"),
+        PropertyInfo::paint("fill-extrusion-base").data_driven().interpolated(),
+        PropertyInfo::paint("fill-extrusion-color").data_driven().interpolated().elevation(),
+        PropertyInfo::paint("fill-extrusion-height").data_driven().interpolated(),
+        PropertyInfo::paint("fill-extrusion-opacity").data_driven().interpolated(),
         PropertyInfo::paint("fill-extrusion-pattern").data_driven().cross_faded(),
-        PropertyInfo::paint("fill-extrusion-translate"),
+        PropertyInfo::paint("fill-extrusion-translate").interpolated(),
         PropertyInfo::paint("fill-extrusion-translate-anchor"),
         PropertyInfo::paint("fill-extrusion-vertical-gradient"),
         PropertyInfo::layout("fill-extrusion-rounded-corner-distance"),
     ],
-    &[0, 1, 2, 3, 4, 5, 9, 6, 7, 8],
+    &[0, 1, 2, 3, 4, 8, 5, 6, 7],
 );
 
 /// Calls `visitor` with the field of the property in `slot`.
@@ -53,13 +51,12 @@ pub(crate) fn visit<V: PropertyVisitor<LayerStyle<FillExtrusion>>>(slot: usize, 
         0 => visitor.paint(|s| &s.paint.fill_extrusion_base, |s| &mut s.paint.fill_extrusion_base),
         1 => visitor.paint(|s| &s.paint.fill_extrusion_color, |s| &mut s.paint.fill_extrusion_color),
         2 => visitor.paint(|s| &s.paint.fill_extrusion_height, |s| &mut s.paint.fill_extrusion_height),
-        3 => visitor.paint(|s| &s.paint.fill_extrusion_layer_opacity, |s| &mut s.paint.fill_extrusion_layer_opacity),
-        4 => visitor.paint(|s| &s.paint.fill_extrusion_opacity, |s| &mut s.paint.fill_extrusion_opacity),
-        5 => visitor.paint(|s| &s.paint.fill_extrusion_pattern, |s| &mut s.paint.fill_extrusion_pattern),
-        6 => visitor.paint(|s| &s.paint.fill_extrusion_translate, |s| &mut s.paint.fill_extrusion_translate),
-        7 => visitor.paint(|s| &s.paint.fill_extrusion_translate_anchor, |s| &mut s.paint.fill_extrusion_translate_anchor),
-        8 => visitor.paint(|s| &s.paint.fill_extrusion_vertical_gradient, |s| &mut s.paint.fill_extrusion_vertical_gradient),
-        9 => visitor.layout(|s| &s.layout.fill_extrusion_rounded_corner_distance, |s| &mut s.layout.fill_extrusion_rounded_corner_distance),
+        3 => visitor.paint(|s| &s.paint.fill_extrusion_opacity, |s| &mut s.paint.fill_extrusion_opacity),
+        4 => visitor.paint(|s| &s.paint.fill_extrusion_pattern, |s| &mut s.paint.fill_extrusion_pattern),
+        5 => visitor.paint(|s| &s.paint.fill_extrusion_translate, |s| &mut s.paint.fill_extrusion_translate),
+        6 => visitor.paint(|s| &s.paint.fill_extrusion_translate_anchor, |s| &mut s.paint.fill_extrusion_translate_anchor),
+        7 => visitor.paint(|s| &s.paint.fill_extrusion_vertical_gradient, |s| &mut s.paint.fill_extrusion_vertical_gradient),
+        8 => visitor.layout(|s| &s.layout.fill_extrusion_rounded_corner_distance, |s| &mut s.layout.fill_extrusion_rounded_corner_distance),
         _ => return None,
     })
 }

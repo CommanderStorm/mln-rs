@@ -1,0 +1,65 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A rendered query finds nothing where an icon that stands on a block of high ground would draw at sea level.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        127.5,
+        102
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12,
+  "pitch": 60,
+  "sprite": "local://sprites/lime",
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/icon-block/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0,
+            0.01
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": "lime",
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

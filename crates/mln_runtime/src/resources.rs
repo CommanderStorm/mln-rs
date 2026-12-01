@@ -107,7 +107,7 @@ impl ProviderFileSource {
 
     /// Who loads `resource`, when `provider` is the runtime's provider.
     fn route<'a>(resource: &Resource, provider: Option<&'a dyn ResourceProvider>) -> Route<'a> {
-        if !resource.has_loading_method(mln_engine::storage::LoadingMethod::Network) {
+        if !resource.has_loading_method(mln_engine::storage::LoadingMethod::NETWORK) {
             return Route::Native { declined: false };
         }
         let Some(provider) = provider else {
@@ -429,9 +429,10 @@ pub(crate) fn sanitize_headers(headers: HttpHeaders) -> HttpHeaders {
     let mut sanitized: HttpHeaders = Vec::with_capacity(headers.len());
     for (name, value) in headers {
         if is_managed_http_header(&name) {
-            log::warn!(
+            tracing::warn!(
                 target: crate::log_target::HTTP_REQUEST,
-                "a header transform can't set the managed header {name}"
+                name = %name,
+                "A header transform can't set a managed header"
             );
             continue;
         }
@@ -445,7 +446,29 @@ pub(crate) fn sanitize_headers(headers: HttpHeaders) -> HttpHeaders {
 
 #[cfg(test)]
 mod tests {
+    use mln_engine::storage::Request;
+    use mln_engine::storage::network_status::NetworkStatus;
+
     use super::*;
+
+    /// A host that answers inside its provider's call, then records
+    /// something, finds the record there once the requester has the answer.
+    #[test]
+    fn an_answer_inside_the_providers_call_arrives_after_the_call_returns() {
+        let arrived = Arc::new(AtomicBool::new(false));
+        let hooks = Arc::new(ResourceHooks::default());
+        let seen = Arc::clone(&arrived);
+        hooks.set_provider(Some(Box::new(move |request: ResourceRequest| {
+            request.respond(Response::default()).unwrap();
+            assert!(!seen.load(Ordering::SeqCst), "the answer arrived inside the call");
+        })));
+        let source = ProviderFileSource::new(Arc::new(OnlineFileSource::new(Arc::new(NetworkStatus::new()))), hooks);
+        let delivered = Arc::clone(&arrived);
+        // The responder delivers on the thread that sends the answer.
+        let (_request, responder) = Request::once(move |_| delivered.store(true, Ordering::SeqCst));
+        source.load(&Resource::style("custom://inline"), responder);
+        assert!(arrived.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn managed_and_repeated_headers_are_dropped() {

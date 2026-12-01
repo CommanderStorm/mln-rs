@@ -1133,7 +1133,7 @@ static mln_status service_on_graphics_thread(reentrant_host* host) {
 // Services inline on the graphics thread, the one thread that a caller driver
 // takes service from. A wake on that thread while a service runs further up its
 // stack finds the driver busy, and the running service takes the work. A wake
-// on another thread, which can hold a MapLibre Native lock that the service
+// on another thread, which can hold a lock of the library's that the service
 // needs, reads the session without waiting and leaves the service to the
 // case's wait.
 static void service_inside_driver_wake(void* context) {

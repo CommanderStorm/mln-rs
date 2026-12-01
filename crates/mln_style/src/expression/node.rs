@@ -40,7 +40,7 @@ use crate::expression::forms::within::Within;
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, hash_value, type_of};
 use crate::expression::{Dependency, EvalResult, EvaluationContext, EvaluationError, EvaluationResult};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// The kinds of expression node. Each holds its own operands.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
@@ -217,28 +217,28 @@ impl Expr {
 
     /// The node's static type.
     #[must_use]
-    pub fn get_type(&self) -> Type {
+    pub fn type_(&self) -> Type {
         match &self.node {
-            Node::Literal(l) => l.get_type().clone(),
+            Node::Literal(l) => l.type_().clone(),
             Node::Compound(c) => c.overload().result.clone(),
-            Node::Assertion(a) => a.get_type().clone(),
-            Node::Coercion(c) => c.get_type().clone(),
+            Node::Assertion(a) => a.type_().clone(),
+            Node::Coercion(c) => c.type_().clone(),
             Node::Comparison(_) | Node::All(_) | Node::Any(_) | Node::In(_) | Node::Within(_) => Type::Boolean,
-            Node::At(a) => a.get_type(),
+            Node::At(a) => a.type_(),
             Node::IndexOf(_) | Node::Length(_) | Node::Distance(_) => Type::Number,
-            Node::Slice(s) => s.get_type(),
-            Node::Case(c) => c.get_type().clone(),
-            Node::Coalesce(c) => c.get_type().clone(),
-            Node::Match(m) => m.get_type().clone(),
-            Node::Step(s) => s.get_type().clone(),
-            Node::Interpolate(i) => i.get_type().clone(),
-            Node::Let(l) => l.result().get_type(),
-            Node::Var(v) => v.bound_expression().get_type(),
+            Node::Slice(s) => s.type_(),
+            Node::Case(c) => c.type_().clone(),
+            Node::Coalesce(c) => c.type_().clone(),
+            Node::Match(m) => m.type_().clone(),
+            Node::Step(s) => s.type_().clone(),
+            Node::Interpolate(i) => i.type_().clone(),
+            Node::Let(l) => l.result().type_(),
+            Node::Var(v) => v.bound_expression().type_(),
             Node::Collator(_) => Type::Collator,
             Node::Format(_) => Type::Formatted,
             Node::Image(_) => Type::Image,
             Node::NumberFormat(_) => Type::String,
-            Node::Semiliteral(s) => s.get_type(),
+            Node::Semiliteral(s) => s.type_(),
             Node::FormatSectionOverride(_) => Type::Color,
         }
     }
@@ -266,20 +266,20 @@ impl Expr {
     #[must_use]
     pub fn literal_value(&self) -> Option<&Value> {
         match &self.node {
-            Node::Literal(l) => Some(l.get_value()),
+            Node::Literal(l) => Some(l.value()),
             _ => None,
         }
     }
 
     /// The expression's name in the style specification.
     #[must_use]
-    pub fn get_operator(&self) -> &str {
+    pub fn operator(&self) -> &str {
         match &self.node {
             Node::Literal(_) => "literal",
             Node::Compound(c) => c.overload().name(),
-            Node::Assertion(a) => a.get_operator(),
-            Node::Coercion(c) => c.get_operator(),
-            Node::Comparison(c) => c.get_operator(),
+            Node::Assertion(a) => a.operator(),
+            Node::Coercion(c) => c.operator(),
+            Node::Comparison(c) => c.operator(),
             Node::All(_) => "all",
             Node::Any(_) => "any",
             Node::At(_) => "at",
@@ -291,7 +291,7 @@ impl Expr {
             Node::Coalesce(_) => "coalesce",
             Node::Match(_) => "match",
             Node::Step(_) => "step",
-            Node::Interpolate(i) => i.get_operator(),
+            Node::Interpolate(i) => i.operator(),
             Node::Let(_) => "let",
             Node::Var(_) => "var",
             Node::Collator(_) => "collator",
@@ -308,7 +308,7 @@ impl Expr {
     /// The expression as the style specification's JSON, which parses back
     /// to an expression that evaluates alike.
     #[must_use]
-    pub fn serialize(&self) -> MbglValue {
+    pub fn serialize(&self) -> FeatureValue {
         match &self.node {
             Node::Literal(l) => l.serialize(),
             Node::Compound(c) => c.serialize(),
@@ -341,10 +341,10 @@ impl Expr {
     }
 
     /// The operator followed by each operand, serialized.
-    pub(crate) fn default_serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String(self.get_operator().to_owned())];
+    pub(crate) fn default_serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
         self.each_child(&mut |child| serialized.push(child.serialize()));
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 
     /// Statically analyzes the expression, enumerating its possible outputs.
@@ -352,7 +352,7 @@ impl Expr {
     #[must_use]
     pub fn possible_outputs(&self) -> Vec<Option<Value>> {
         match &self.node {
-            Node::Literal(l) => vec![Some(l.get_value().clone())],
+            Node::Literal(l) => vec![Some(l.value().clone())],
             Node::Compound(c) => {
                 if c.overload().result == Type::Error {
                     Vec::new()
@@ -389,10 +389,10 @@ impl Expr {
         let mut state = state;
         discriminant(&self.node).hash(&mut state);
         match &self.node {
-            Node::Literal(l) => hash_value(l.get_value(), state),
+            Node::Literal(l) => hash_value(l.value(), state),
             Node::Compound(c) => c.overload().name().hash(&mut state),
-            Node::Comparison(c) => c.get_operator().hash(&mut state),
-            Node::Assertion(_) | Node::Coercion(_) => self.get_type().hash(&mut state),
+            Node::Comparison(c) => c.operator().hash(&mut state),
+            Node::Assertion(_) | Node::Coercion(_) => self.type_().hash(&mut state),
             Node::Var(v) => v.name().hash(&mut state),
             _ => {}
         }
@@ -449,7 +449,7 @@ impl Expr {
     /// Evaluates the expression to a value of its type.
     pub fn evaluate(&self, cx: &EvaluationContext<'_>) -> EvaluationResult {
         match &self.node {
-            Node::Literal(l) => Ok(l.get_value().clone()),
+            Node::Literal(l) => Ok(l.value().clone()),
             Node::Compound(c) => c.evaluate(cx),
             Node::Assertion(a) => a.evaluate(cx),
             Node::Coercion(c) => c.evaluate(cx),
@@ -480,7 +480,7 @@ impl Expr {
     /// for the other types. Wherever `evaluate` gives a value of the type,
     /// this gives the same value.
     pub fn evaluate_typed(&self, cx: &EvaluationContext<'_>) -> EvaluationResult {
-        match self.get_type() {
+        match self.type_() {
             Type::Number => self.eval_num(cx).map(Value::Number),
             Type::Boolean => self.eval_bool(cx).map(Value::Bool),
             Type::String => self.eval_str(cx).map(|s| Value::String(s.into_owned())),
@@ -493,7 +493,7 @@ impl Expr {
     /// cloning it.
     pub(crate) fn evaluate_ref<'e>(&'e self, cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, Value>> {
         match &self.node {
-            Node::Literal(l) => Ok(Cow::Borrowed(l.get_value())),
+            Node::Literal(l) => Ok(Cow::Borrowed(l.value())),
             _ => self.evaluate(cx).map(Cow::Owned),
         }
     }
@@ -501,7 +501,7 @@ impl Expr {
     /// Evaluates a number-typed expression.
     pub fn eval_num(&self, cx: &EvaluationContext<'_>) -> EvalResult<f64> {
         match &self.node {
-            Node::Literal(l) => match l.get_value() {
+            Node::Literal(l) => match l.value() {
                 Value::Number(n) => Ok(*n),
                 other => f64::from_value(other.clone()),
             },
@@ -525,7 +525,7 @@ impl Expr {
     /// Evaluates a boolean-typed expression, such as a filter.
     pub fn eval_bool(&self, cx: &EvaluationContext<'_>) -> EvalResult<bool> {
         match &self.node {
-            Node::Literal(l) => match l.get_value() {
+            Node::Literal(l) => match l.value() {
                 Value::Bool(b) => Ok(*b),
                 other => bool::from_value(other.clone()),
             },
@@ -564,7 +564,7 @@ impl Expr {
     /// Evaluates a string-typed expression, borrowing a literal's string.
     pub fn eval_str<'e>(&'e self, cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
         match &self.node {
-            Node::Literal(l) => match l.get_value() {
+            Node::Literal(l) => match l.value() {
                 Value::String(s) => Ok(Cow::Borrowed(s)),
                 other => Cow::from_value(other.clone()),
             },
@@ -585,7 +585,7 @@ impl Expr {
     /// Evaluates a color-typed expression.
     pub fn eval_color(&self, cx: &EvaluationContext<'_>) -> EvalResult<Color> {
         match &self.node {
-            Node::Literal(l) => match l.get_value() {
+            Node::Literal(l) => match l.value() {
                 Value::Color(c) => Ok(*c),
                 other => Color::from_value(other.clone()),
             },

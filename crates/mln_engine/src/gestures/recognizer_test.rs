@@ -1,7 +1,6 @@
-// The rig runs the transform on its own frame clock, as a host does with
-// `set_frame_time`: each frame samples the animations 16 ms after the one
-// before, and commands start at the latest frame's time. The clock runs an
-// hour ahead of `Instant::now()`, so its frame time never goes stale. The
+// The rig holds the transform's clock and moves it a frame at a time: each
+// frame samples the animations 16 ms after the one before, and commands
+// start at the latest frame's time, however slowly the test runs. The
 // rig's camera is a bare transform (`TestCamera`), which needs no renderer.
 
 use std::ops::{Deref, DerefMut};
@@ -16,17 +15,17 @@ use mln_style::types::ProjectionDefinition;
 
 use super::*;
 use crate::camera::transform::{CameraCommandId, Transform, TransformEvent};
-use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap};
-use crate::gestures::{Axis, InvalidGestureOptions, Modes, NextTick, Notch};
-use crate::map::CameraChangeSource;
+use crate::camera::{CameraLimits, ConstrainMode, MomentumDecay, MomentumSnap, ViewProjection};
+use crate::gestures::{Axis, InvalidGestureOptions, Modes, NextTick, Notch, TapDragAnchor};
+use crate::map::{CameraChange, CameraParts};
 
 /// A transform as the recognizer's camera. It sets its releases' commands'
-/// ends, and keeps the source of each camera change that started.
+/// ends, and keeps each camera change that started.
 struct TestCamera {
     transform: Transform,
     /// Where the end of each release's command goes, until it ends.
     ends: HashMap<CameraCommandId, PendingEnd>,
-    sources: Vec<CameraChangeSource>,
+    changes: Vec<CameraChange>,
 }
 
 impl TestCamera {
@@ -39,7 +38,7 @@ impl TestCamera {
                         pending.set(end.end);
                     }
                 }
-                TransformEvent::CameraWillChange(change) => self.sources.push(change.source),
+                TransformEvent::CameraWillChange(change) => self.changes.push(change),
                 _ => {}
             }
         }
@@ -159,11 +158,10 @@ impl Rig {
     }
 
     fn with(options: &GestureOptions) -> Self {
-        let time = Instant::now() + Duration::from_secs(3600);
         let mut camera = transform();
-        camera.set_frame_time(Some(time));
+        let time = crate::tests::hold_clock(&camera.frame_clock());
         camera.drain_events().for_each(drop);
-        let camera = TestCamera { transform: camera, ends: HashMap::default(), sources: Vec::new() };
+        let camera = TestCamera { transform: camera, ends: HashMap::default(), changes: Vec::new() };
         Rig { input: GestureRecognizer::with_options(camera, options.clone()).unwrap(), now: 1000.0, time }
     }
 
@@ -207,8 +205,23 @@ impl Rig {
         self.send(Input::PointerUp { id, position: p(x, y) });
     }
 
-    fn pinch(&mut self, scale: f64, rotation: f64, phase: PinchPhase) {
-        self.send(Input::Pinch { center: p(200.0, 200.0), scale, rotation, phase });
+    /// One update of a pinch the platform recognized around (200, 200), as a
+    /// host sends it: scaling by `scale` and turning the fingers `rotation`
+    /// degrees clockwise.
+    fn pinch(&mut self, scale: f64, rotation: f64) {
+        let (position, pan) = (p(200.0, 200.0), p(0.0, 0.0));
+        self.send(Input::Delta { position, discrete: false, pan, zoom: scale.log2(), bearing: -rotation, pitch: 0.0 });
+    }
+
+    /// A scroll the platform recognized, as Android Auto's `onScroll`: the
+    /// content moves `dx` px right, at once.
+    fn scroll(&mut self, dx: f64) {
+        let position = p(400.0, 300.0);
+        self.send(Input::Delta { position, discrete: false, pan: p(dx, 0.0), zoom: 0.0, bearing: 0.0, pitch: 0.0 });
+    }
+
+    fn delta_end(&mut self, fling: Option<Fling>) -> bool {
+        self.input.handle(Input::DeltaEnd { fling }, self.now)
     }
 
     /// One display frame: 16 ms on, for the recognizer and the transform.
@@ -222,7 +235,7 @@ impl Rig {
         let gesture = self.input.deltas.is_some() || matches!(next, Some(NextTick::At(_)));
         self.time += Duration::from_millis(16);
         self.input.camera.update_transitions(Some(self.time));
-        self.input.camera.set_frame_time(Some(self.time));
+        self.input.camera.frame_clock().hold(Some(self.time));
         self.input.camera.take_events();
         gesture || self.input.camera.in_transition()
     }
@@ -276,7 +289,7 @@ fn dragging_pans_and_glides_on() {
     assert!(!rig.input.camera.is_gesture_in_progress());
     // 10 px every 32 ms, released a frame after the last move: the window
     // starts at the move 112 ms before the release, 30 px back, so
-    // 267.9 px/s, as ffi's demo averages it. The pan friction (half-life
+    // 267.9 px/s on average. The pan friction (half-life
     // 140 ms, stopping at 10 px/s) glides (267.9 − 10) / (ln 2 / 0.14 s) =
     // 52.1 px over ln(26.79) / (ln 2 / 0.14 s) = 664 ms.
     assert!((40..=43).contains(&frames), "momentum runs for a while: {frames}");
@@ -395,7 +408,7 @@ fn pinching_zooms_and_twisting_rotates_around_the_fingers() {
         rig.to(2, 400.0 + dx, 300.0 + dy);
         rig.frame();
     }
-    // The first 0.1 levels of spread only arm the zoom, as in GL JS.
+    // The first 0.1 levels of spread only arm the zoom.
     assert_abs_diff_eq!(rig.zoom(), zoom + 0.93, epsilon = 0.02);
     // Clockwise fingers turn the map clockwise: the bearing decreases, by
     // all but the 14 degrees (25 px of arc) that arm the rotation.
@@ -405,21 +418,20 @@ fn pinching_zooms_and_twisting_rotates_around_the_fingers() {
 }
 
 #[test]
-fn platform_pinches_zoom_turn_and_glide() {
+fn platform_pinches_zoom_turn_and_glide_when_they_end() {
     let mut rig = Rig::new();
     let ground = rig.unproject(p(200.0, 200.0));
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
-    assert!(rig.input.is_active() && rig.input.camera.is_gesture_in_progress());
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), -2.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), -2.0);
     }
+    assert!(rig.input.is_active() && rig.input.camera.is_gesture_in_progress());
     // Half a level in, and 20 degrees counterclockwise: the bearing rises.
     assert_abs_diff_eq!(rig.zoom(), 12.5, epsilon = 1e-9);
     assert_abs_diff_eq!(rig.bearing(), 20.0, epsilon = 1e-9);
     let under = rig.project(ground);
     assert!(distance(under, p(200.0, 200.0)) < 1e-5, "{under:?}");
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    assert!(rig.delta_end(None));
     assert!(!rig.input.is_active());
     assert!(rig.input.camera.is_gesture_in_progress(), "the gesture lasts through its glide");
     rig.settle();
@@ -432,38 +444,41 @@ fn platform_pinches_zoom_turn_and_glide() {
 }
 
 #[test]
-fn a_cancelled_platform_pinch_doesnt_glide_and_a_touch_takes_over() {
-    // An update without a begin begins.
+fn cancelled_deltas_dont_glide_and_a_touch_takes_over() {
     let mut rig = Rig::new();
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), 0.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), 0.0);
     }
-    rig.pinch(1.0, 0.0, PinchPhase::Cancel);
+    assert!(rig.input.handle(Input::DeltaCancel, rig.now));
     assert_eq!(rig.settle(), 0);
     assert!(!rig.input.camera.is_gesture_in_progress());
     assert_abs_diff_eq!(rig.zoom(), 12.5, epsilon = 1e-9);
+    assert!(!rig.input.handle(Input::DeltaCancel, rig.now), "nothing under way");
 
-    rig.pinch(2.0, 0.0, PinchPhase::Begin);
-    assert_abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9);
+    // A touch takes the gesture over: the pinch joins it, and ends with it,
+    // at the touch's speed.
+    rig.pinch(2.0, 0.0);
     rig.down(1, PointerKind::Touch, 300.0, 300.0);
-    rig.pinch(2.0, 0.0, PinchPhase::Update);
-    rig.pinch(1.0, 0.0, PinchPhase::End);
-    assert_abs_diff_eq!(rig.zoom(), 13.5, epsilon = 1e-9);
+    rig.now += 16.0;
+    rig.pinch(2.0, 0.0);
+    assert_abs_diff_eq!(rig.zoom(), 14.5, epsilon = 1e-9);
+    assert!(!rig.delta_end(None));
+    assert!(!rig.input.handle(Input::DeltaCancel, rig.now));
     rig.up(1, 300.0, 300.0);
-    assert_eq!(rig.settle(), 0);
+    rig.settle();
+    assert_abs_diff_eq!(rig.zoom(), 14.5, epsilon = 1e-9);
 }
 
 #[test]
 fn a_platform_pinch_held_still_before_it_ends_doesnt_glide() {
     let mut rig = Rig::new();
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), 1.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), 1.0);
     }
-    rig.now += 300.0;
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    rig.now += 100.0;
+    assert!(rig.delta_end(None));
     let (zoom, bearing) = (rig.zoom(), rig.bearing());
     rig.settle();
     assert_abs_diff_eq!(rig.zoom(), zoom, epsilon = 1e-9);
@@ -472,13 +487,86 @@ fn a_platform_pinch_held_still_before_it_ends_doesnt_glide() {
 }
 
 #[test]
-fn a_platform_pinch_stops_a_delta_ease() {
+fn a_fling_releases_the_deltas_under_way_at_its_speed() {
+    use crate::map::CameraChangeSource::{Gesture, Momentum};
+    // Scrolls at 10 px per 16 ms, 625 px/s, then the platform's fling at
+    // 1000 px/s, as Android Auto sends them.
     let mut rig = Rig::new();
-    rig.send(detents(p(400.0, 300.0), -1.0));
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
+    let ground = rig.unproject(p(400.0, 300.0));
+    for _ in 0..8 {
+        rig.now += 16.0;
+        rig.scroll(10.0);
+    }
+    assert!(rig.delta_end(Some(Fling { pan: p(1000.0, 0.0), ..Fling::default() })));
+    assert!(!rig.input.is_active());
     rig.settle();
-    assert_abs_diff_eq!(rig.zoom(), 12.0, epsilon = 1e-9);
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    assert_abs_diff_eq!(rig.project(ground).x - 480.0, glide(1000.0), epsilon = 0.01);
+    // One gesture, then its glide.
+    let seen: Vec<_> = std::mem::take(&mut rig.input.camera.changes).into_iter().map(|change| change.source).collect();
+    assert!(seen[..seen.len() - 1].iter().all(|&s| s == Gesture), "{seen:?}");
+    assert_eq!(seen.last(), Some(&Momentum));
+
+    // Without a fling, the scrolls glide at their own speed.
+    let mut rig = Rig::new();
+    let ground = rig.unproject(p(400.0, 300.0));
+    for _ in 0..8 {
+        rig.now += 16.0;
+        rig.scroll(10.0);
+    }
+    assert!(rig.delta_end(None));
+    rig.settle();
+    assert_abs_diff_eq!(rig.project(ground).x - 480.0, glide(625.0), epsilon = 0.01);
+}
+
+#[test]
+fn a_fling_without_deltas_is_a_gesture_of_its_own() {
+    let mut rig = Rig::new();
+    rig.input.camera.ease_to(
+        &CameraOptions { bearing: Some(45.0), ..Default::default() },
+        &AnimationOptions::new(Duration::from_millis(500)),
+    );
+    let ground = rig.unproject(p(200.0, 200.0));
+    let fling = Fling { position: p(200.0, 200.0), pan: p(1000.0, 0.0), zoom: 2.0, ..Fling::default() };
+    assert!(rig.delta_end(Some(fling)));
+    assert!(rig.input.camera.is_gesture_in_progress(), "the gesture lasts through its glide");
+    rig.settle();
+    assert!(!rig.input.camera.is_gesture_in_progress());
+    assert_eq!(rig.bearing(), 0.0, "the fling stopped the camera's animation");
+    assert!(rig.zoom() > 12.2, "{}", rig.zoom());
+    // The pan glides, and the zoom holds the fling's position.
+    let moved = rig.project(ground);
+    assert!(moved.x - 200.0 > glide(1000.0) - 1.0, "{moved:?}");
+
+    // A fling of parts that are off, or with no speed, does nothing, and
+    // nothing under way has nothing to end.
+    let mut off = GestureOptions::default();
+    off.pan.enabled = false;
+    let mut rig = Rig::with(&off);
+    assert!(!rig.delta_end(Some(Fling { pan: p(1000.0, 0.0), ..Fling::default() })));
+    assert!(!rig.delta_end(Some(Fling::default())));
+    assert!(!rig.delta_end(None));
+    assert!(!rig.input.camera.is_gesture_in_progress());
+}
+
+#[test]
+fn a_fling_during_a_pointer_gesture_does_nothing() {
+    let mut rig = Rig::new();
+    rig.down(1, PointerKind::Mouse, 400.0, 300.0);
+    rig.now += 16.0;
+    rig.to(1, 450.0, 300.0);
+    assert!(!rig.delta_end(Some(Fling { pan: p(1000.0, 0.0), ..Fling::default() })));
+    assert!(rig.input.is_active());
+}
+
+#[test]
+fn discrete_deltas_finish_their_ease_after_they_end() {
+    let mut rig = Rig::new();
+    rig.send(key(p(0.0, 0.0), 30.0, 0.0));
+    rig.frame();
+    assert!(rig.delta_end(None));
+    rig.settle();
+    assert_abs_diff_eq!(rig.bearing(), 30.0, epsilon = 1e-9);
+    assert!(!rig.input.camera.is_gesture_in_progress());
 }
 
 #[test]
@@ -536,20 +624,67 @@ fn a_double_tap_zooms_in_and_a_two_finger_tap_out_unless_their_zoom_is_0() {
     assert_eq!(rig.zoom(), 12.0);
 }
 
+/// Taps at `x, y`, presses there again and drags `dy` down in 16 px moves a
+/// frame apart, then holds still before lifting, or lifts at once to glide.
+fn tap_drag(rig: &mut Rig, x: f64, y: f64, dy: f64, glide: bool) {
+    rig.down(1, PointerKind::Touch, x, y);
+    rig.up(1, x, y);
+    rig.now += 150.0;
+    rig.down(1, PointerKind::Touch, x, y);
+    let mut at = y;
+    while (at - y).abs() < dy.abs() {
+        rig.now += 16.0;
+        at += 16.0 * dy.signum();
+        rig.to(1, x, at);
+        rig.frame();
+    }
+    if !glide {
+        rig.now += 300.0;
+    }
+    rig.up(1, x, at);
+    rig.settle();
+}
+
 #[test]
-fn tap_and_drag_zooms() {
+fn tap_and_drag_zooms_around_the_center() {
     let mut rig = Rig::new();
     let zoom = rig.zoom();
-    rig.down(1, PointerKind::Touch, 300.0, 300.0);
-    rig.up(1, 300.0, 300.0);
-    rig.now += 150.0;
-    rig.down(1, PointerKind::Touch, 300.0, 300.0);
-    rig.now += 16.0;
-    rig.to(1, 300.0, 428.0);
-    rig.now += 300.0;
-    rig.up(1, 300.0, 428.0);
-    rig.settle();
+    let center = p(400.0, 300.0);
+    let ground = rig.unproject(center);
+    tap_drag(&mut rig, 200.0, 200.0, 128.0, false);
     assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
+    let under = rig.project(ground);
+    assert!(distance(under, center) < 1e-6, "{under:?}");
+
+    // The glide of a release zooms on around the center too.
+    tap_drag(&mut rig, 200.0, 200.0, 128.0, true);
+    assert!(rig.zoom() > zoom + 2.0, "{}", rig.zoom());
+    let under = rig.project(ground);
+    assert!(distance(under, center) < 1e-6, "{under:?}");
+}
+
+#[test]
+fn a_negative_tap_drag_zoom_zooms_in_as_the_drag_moves_up() {
+    let options = GestureOptions { tap_drag_zoom: -1.0 / 128.0, ..GestureOptions::default() };
+    let mut rig = Rig::with(&options);
+    let zoom = rig.zoom();
+    tap_drag(&mut rig, 300.0, 300.0, -128.0, false);
+    assert_abs_diff_eq!(rig.zoom(), zoom + 1.0, epsilon = 1e-9);
+    tap_drag(&mut rig, 300.0, 300.0, 256.0, false);
+    assert_abs_diff_eq!(rig.zoom(), zoom - 1.0, epsilon = 1e-9);
+}
+
+#[test]
+fn a_tap_drag_anchored_on_its_press_holds_the_ground_there() {
+    let options = GestureOptions { tap_drag_anchor: TapDragAnchor::Press, ..GestureOptions::default() };
+    let mut rig = Rig::with(&options);
+    let zoom = rig.zoom();
+    let press = p(200.0, 200.0);
+    let ground = rig.unproject(press);
+    tap_drag(&mut rig, press.x, press.y, 128.0, true);
+    assert!(rig.zoom() > zoom + 1.0, "{}", rig.zoom());
+    let under = rig.project(ground);
+    assert!(distance(under, press) < 1e-6, "{under:?}");
 }
 
 #[test]
@@ -634,7 +769,7 @@ fn notches_past_a_zoom_limit_dont_hold_the_zoom_there() {
 #[test]
 fn notches_on_the_globe_zoom_out_to_the_floor_at_the_center_latitude() {
     let mut rig = Rig::new();
-    rig.input.camera.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+    rig.input.camera.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(60.0, 20.0).unwrap()),
         zoom: Some(1.0),
@@ -683,9 +818,8 @@ fn a_continuous_delta_moves_at_once_at_most_a_level_a_step() {
 
 #[test]
 fn continuous_and_discrete_deltas_mix() {
-    // GL JS classified a scroll by its first deltas, for 400 ms: a slow
-    // trackpad start read as a trackpad and zoomed twice as fast. Here each
-    // delta is what its host says.
+    // Each delta is what its host says, not classified by the first deltas
+    // of a scroll.
     let mut rig = Rig::new();
     let zoom = rig.zoom();
     for _ in 0..10 {
@@ -784,12 +918,11 @@ fn rotate_and_pitch_turn_their_gestures_off() {
 
     // A platform pinch zooms without turning.
     let mut rig = Rig::with(&off);
-    rig.pinch(1.0, 0.0, PinchPhase::Begin);
     for _ in 0..10 {
         rig.now += 16.0;
-        rig.pinch(2f64.powf(0.05), -2.0, PinchPhase::Update);
+        rig.pinch(2f64.powf(0.05), -2.0);
     }
-    rig.pinch(1.0, 0.0, PinchPhase::End);
+    rig.delta_end(None);
     rig.settle();
     assert!(rig.zoom() > 12.5, "{}", rig.zoom());
     assert_eq!(rig.bearing(), 0.0);
@@ -851,7 +984,7 @@ fn a_flick_that_catches_a_glide_carries_its_speed() {
     assert_abs_diff_eq!(alone, glide(625.0), epsilon = 0.01);
 
     // Caught 96 ms into its glide, which has slowed to 625 · 2^(−96/140)
-    // px/s, a flick the same way adds that speed, as Compose does.
+    // px/s, a flick the same way adds that speed.
     let mut rig = Rig::new();
     fling_and_glide(&mut rig, 100.0, 1.0, 6);
     let again = rig.fling(300.0, 10.0);
@@ -879,7 +1012,7 @@ fn a_flick_that_catches_a_glide_carries_its_speed() {
     let after_cancel = rig.fling(300.0, 10.0);
     assert_abs_diff_eq!(after_cancel, alone, epsilon = 0.01);
 
-    // Off, each release glides at its own speed, as ffi's demo and GL JS do.
+    // Off, each release glides at its own speed.
     let mut rig = Rig::with(&GestureOptions { carry_caught_glide: false, ..GestureOptions::default() });
     fling_and_glide(&mut rig, 100.0, 1.0, 6);
     let own = rig.fling(300.0, 10.0);
@@ -1049,7 +1182,7 @@ fn pinch_and_tilt(options: &GestureOptions) -> (f64, f64) {
 
 #[test]
 fn zoom_and_pitch_settle_only_when_their_snaps_are_set() {
-    // Compose's defaults: zoom and pitch stay where the gesture left them.
+    // By default zoom and pitch stay where the gesture left them.
     let (zoom, pitch) = pinch_and_tilt(&GestureOptions::default());
     assert!((zoom - zoom.round()).abs() > 0.05, "{zoom}");
     assert!(pitch > 1.0, "{pitch}");
@@ -1066,7 +1199,9 @@ fn zoom_and_pitch_settle_only_when_their_snaps_are_set() {
 fn gestures_and_their_steps_report_themselves_as_gestures() {
     use crate::map::CameraChangeSource::{Gesture, Momentum};
     let mut rig = Rig::new();
-    let take = |rig: &mut Rig| std::mem::take(&mut rig.input.camera.sources);
+    let take = |rig: &mut Rig| {
+        std::mem::take(&mut rig.input.camera.changes).into_iter().map(|change| change.source).collect::<Vec<_>>()
+    };
 
     // A drag and its glide.
     rig.fling(100.0, 10.0);
@@ -1080,6 +1215,61 @@ fn gestures_and_their_steps_report_themselves_as_gestures() {
     rig.settle();
     assert!(!rig.input.camera.is_gesture_in_progress());
     assert!(take(&mut rig).iter().all(|&s| s == Gesture));
+}
+
+#[test]
+fn gestures_report_the_parts_of_the_camera_they_move() {
+    let mut rig = Rig::new();
+    let take = |rig: &mut Rig| {
+        std::mem::take(&mut rig.input.camera.changes)
+            .into_iter()
+            .fold(CameraParts::default(), |parts, change| parts | change.parts)
+    };
+
+    // A drag and its glide pan.
+    rig.fling(100.0, 10.0);
+    assert_eq!(take(&mut rig), CameraParts { pan: true, ..CameraParts::default() });
+
+    // A double tap zooms about where it is, which doesn't pan.
+    rig.now += 1000.0;
+    for _ in 0..2 {
+        rig.now += 100.0;
+        rig.down(1, PointerKind::Mouse, 201.0, 200.0);
+        rig.up(1, 201.0, 200.0);
+    }
+    rig.settle();
+    assert_eq!(take(&mut rig), CameraParts { zoom: true, ..CameraParts::default() });
+
+    // A platform pinch zooms and turns about its center, and glides on.
+    for _ in 0..10 {
+        rig.now += 16.0;
+        rig.pinch(2f64.powf(0.05), -2.0);
+    }
+    rig.delta_end(None);
+    rig.settle();
+    assert_eq!(take(&mut rig), CameraParts { zoom: true, bearing: true, ..CameraParts::default() });
+
+    // Two fingers that move apart and turn pan too, as their midpoint moves.
+    rig.now += 1000.0;
+    rig.down(1, PointerKind::Touch, 300.0, 300.0);
+    rig.down(2, PointerKind::Touch, 500.0, 300.0);
+    for i in 1..=10 {
+        let t = f64::from(i) / 10.0;
+        rig.now += 16.0;
+        rig.to(1, 300.0 - 50.0 * t, 300.0 - 50.0 * t);
+        rig.to(2, 500.0 + 50.0 * t, 300.0 + 50.0 * t);
+        rig.frame();
+    }
+    rig.now += 500.0;
+    rig.up(1, 250.0, 250.0);
+    rig.up(2, 550.0, 350.0);
+    rig.settle();
+    assert_eq!(take(&mut rig), CameraParts { pan: true, zoom: true, bearing: true, pitch: false });
+
+    // A key tilts.
+    rig.send(key(p(0.0, 0.0), 0.0, 5.0));
+    rig.settle();
+    assert_eq!(take(&mut rig), CameraParts { pitch: true, ..CameraParts::default() });
 }
 
 #[test]
@@ -1102,7 +1292,8 @@ fn a_cancelled_pointer_stops_the_gesture_and_the_cameras_animations() {
 fn lifting_a_finger_out_of_a_pinch_doesnt_fling_the_map() {
     // Two fingers pan right at 625 px/s; one lifts, and the other jerks
     // 45 px down over the next 30 ms, then lifts. The jerk belongs to the
-    // lift (Compose ignores 100 ms of it), so the release is the pan's.
+    // lift (motion within 100 ms of a lift is ignored), so the release is
+    // the pan's.
     let mut rig = Rig::new();
     let ground = rig.unproject(p(400.0, 300.0));
     rig.down(1, PointerKind::Touch, 300.0, 300.0);
@@ -1172,13 +1363,13 @@ fn a_command_through_the_recognizer_stops_its_eases() {
     assert_abs_diff_eq!(rig.bearing(), 0.0, epsilon = 1e-9);
 }
 
-// Port-only: a mouse drag on the globe turns it around the cursor, as
-// Transform::move_by_with_anchor does with it (the C++ globe's
-// moveBy(offset, anchor)), and not around the view center.
+// A mouse drag on the globe turns it around the cursor, as
+// Transform::move_by_with_anchor does with it, and not around the view
+// center.
 #[test]
 fn a_drag_on_the_globe_turns_it_around_the_cursor() {
     let globe = |transform: &mut Transform| {
-        transform.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+        transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         transform.jump_to(&CameraOptions {
             center: Some(LatLng::new(30.0, 20.0).unwrap()),
             zoom: Some(1.0),
@@ -1212,7 +1403,7 @@ fn a_drag_on_the_globe_turns_it_around_the_cursor() {
 /// A rig on the globe, centered at `latitude`.
 fn globe_rig(latitude: f64, zoom: f64, pitch: f64) -> Rig {
     let mut rig = Rig::new();
-    rig.input.camera.set_projection_definition(&ProjectionDefinition::from_name("vertical-perspective"));
+    rig.input.camera.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(latitude, 20.0).unwrap()),
         zoom: Some(zoom),
@@ -1259,7 +1450,7 @@ fn drag_drift(rig: &mut Rig, path: &[ScreenCoordinate]) -> f64 {
     drift
 }
 
-// Port-only: with the bearing held, each step of a drag on the globe loses
+// With the bearing held, each step of a drag on the globe loses
 // the turn its rotation would give the bearing. Left at that, the location
 // grabbed ends these drags tens to hundreds of pixels from the pointer at
 // zoom 2, and up to 50 px at zoom 6. The zoom follows the center's latitude
@@ -1300,7 +1491,7 @@ fn a_drag_on_the_globe_holds_the_location_it_grabbed() {
     assert_abs_diff_eq!(rig.zoom(), 2.0, epsilon = 1e-6);
 }
 
-// Port-only: where a drag on the globe can't hold its location (the pointer
+// Where a drag on the globe can't hold its location (the pointer
 // at the planet's edge or off it, the center near a pole, a location that
 // would turn the planet much faster than the pointer moves), it carries on
 // as a drag that doesn't, and takes hold again when it can. Neither change
@@ -1352,7 +1543,7 @@ fn a_drag_on_the_globe_changes_how_it_holds_without_a_jump() {
     }
 }
 
-// Port-only: a second finger landing, and the pinch that follows, take the
+// A second finger landing, and the pinch that follows, take the
 // drag's hold over without moving the map back to where the first finger
 // grabbed it.
 #[test]
@@ -1517,13 +1708,15 @@ fn options_out_of_range_are_rejected() {
     let mut options = GestureOptions::default();
     options.bearing.notches = vec![Notch { spacing: 0.0, offset: 0.0, kind: 0 }];
     assert_eq!(rig.input.set_options(options.clone()), Err(InvalidGestureOptions::Notch("bearing")));
-    let camera = TestCamera { transform: transform(), ends: HashMap::default(), sources: Vec::new() };
+    let camera = TestCamera { transform: transform(), ends: HashMap::default(), changes: Vec::new() };
     assert!(GestureRecognizer::with_options(camera, options).is_err());
     let mut options = GestureOptions::default();
     let mut decay = MomentumDecay::ANDROID_FLING;
     decay.max_speed = -1.0;
     options.pan.momentum = Some(decay);
     assert!(matches!(rig.input.set_options(options), Err(InvalidGestureOptions::Momentum("pan", _))));
+    let options = GestureOptions { tap_drag_zoom: f64::NAN, ..GestureOptions::default() };
+    assert_eq!(rig.input.set_options(options), Err(InvalidGestureOptions::TapZoom));
     // The recognizer keeps the options it had.
     assert_eq!(rig.input.options(), &GestureOptions::default());
 }
@@ -1618,4 +1811,58 @@ fn the_next_tick_is_every_frame_only_while_something_moves() {
     // A discrete one asks for frames while it eases.
     rig.send(detents(p(400.0, 300.0), -1.0));
     assert_eq!(rig.input.next_tick(), Some(NextTick::Frame));
+}
+
+/// A rig whose camera is a 256 pixel square view of the identity's world
+/// square at zoom 0, centered on the square's north edge, so that the top of
+/// the view is north of the square, where no location is.
+fn north_of_the_identity_square() -> Rig {
+    let mut rig = Rig::new();
+    let camera = &mut rig.input.camera;
+    camera.set_projection(ViewProjection::Registered(crate::tests::crs::identity()));
+    camera.resize(Size::new(256, 256)).unwrap();
+    camera.jump_to(&CameraOptions {
+        center: Some(LatLng::new(90.0, 0.0).unwrap()),
+        zoom: Some(0.0),
+        ..Default::default()
+    });
+    camera.take_events();
+    rig
+}
+
+/// A drag that starts where no location is moves the map as far as the
+/// pointer, rather than holding the square's edge under it.
+#[test]
+fn a_drag_from_north_of_the_identity_square_pans_by_the_distance_dragged() {
+    let mut rig = north_of_the_identity_square();
+    let pole = LatLng::new(90.0, 0.0).unwrap();
+    assert_abs_diff_eq!(128.0, rig.project(pole).y, epsilon = 1e-6);
+
+    rig.down(1, PointerKind::Mouse, 128.0, 40.0);
+    rig.now += 16.0;
+    rig.to(1, 128.0, 30.0);
+    // Held still past the release window, so no glide follows.
+    rig.now += 1000.0;
+    rig.up(1, 128.0, 30.0);
+    rig.settle();
+
+    // At zoom 0 the identity's 180 degrees are 512 pixels.
+    let center = rig.input.camera.camera().center.unwrap();
+    assert_abs_diff_eq!(90.0 - 10.0 * 180.0 / 512.0, center.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(118.0, rig.project(pole).y, epsilon = 1e-6);
+}
+
+/// A zoom around a point where no location is zooms around the center,
+/// rather than holding the square's edge, which would slide along under the
+/// point as the map zooms.
+#[test]
+fn a_zoom_from_north_of_the_identity_square_zooms_around_the_center() {
+    let mut rig = north_of_the_identity_square();
+    rig.send(zoom_delta(p(200.0, 40.0), false, 1.0));
+
+    let camera = rig.input.camera.camera();
+    assert_abs_diff_eq!(1.0, camera.zoom.unwrap(), epsilon = 1e-6);
+    let center = camera.center.unwrap();
+    assert_abs_diff_eq!(90.0, center.latitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(0.0, center.longitude(), epsilon = 1e-6);
 }

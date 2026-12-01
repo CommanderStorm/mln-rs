@@ -1,9 +1,8 @@
-// Deviation: C++ groups into an `unordered_map` keyed by `LayoutGroupKey`
-// and the worker iterates it in hash order; the port keeps the groups in
-// the order their first layer appears. Groups are independent (one bucket
-// each); only the feature index's sort indices, used by queries, follow
-// the group order. Filters key the groups by their expressions, so layers
-// with equal filters share a bucket whether or not they share the filter.
+// Groups keep the order their first layer appears in. Groups are
+// independent (one bucket each); only the feature index's sort indices, used
+// by queries, follow the group order. Filters key the groups by their
+// expressions, so layers with equal filters share a bucket whether or not
+// they share the filter.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -20,8 +19,8 @@ pub(crate) struct LayoutGroupKey {
     pub(crate) type_info: LayerTypeInfo,
     pub(crate) source: String,
     pub(crate) source_layer: String,
-    pub(crate) min_zoom: f32,
-    pub(crate) max_zoom: f32,
+    pub(crate) min_zoom: f64,
+    pub(crate) max_zoom: f64,
     pub(crate) visibility: VisibilityType,
 
     // Filter - compared by pointer, then by expression
@@ -83,7 +82,7 @@ impl PartialEq for LayoutGroupKey {
 
 fn create_group_key(style: &Arc<dyn ErasedLayerStyle>) -> LayoutGroupKey {
     // 0.0 == -0.0.
-    let zoom_bits = |zoom: f32| if zoom == 0.0 { 0 } else { zoom.to_bits() };
+    let zoom_bits = |zoom: f64| if zoom == 0.0 { 0 } else { zoom.to_bits() };
     let mut state = std::hash::DefaultHasher::new();
     style.info().name.hash(&mut state);
     style.base().source.hash(&mut state);
@@ -122,7 +121,6 @@ pub(crate) fn group_layers(layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> GroupMap
         let key = create_group_key(&layer.shared_style());
         let mut candidate = first.get(&key.hash).copied();
         let mut last = None;
-        // libstdc++ compares the new key against the stored one.
         while let Some(index) = candidate
             && key != group_map[index].0
         {

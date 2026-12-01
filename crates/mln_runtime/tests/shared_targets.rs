@@ -7,7 +7,7 @@
 //! terrain, its `test.drape-probe` and `test.stand-probe` layers, which drape
 //! and stand on the ground, record what they read.
 
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use mln_engine::RegistryBuilder;
 use mln_engine::draw::{
@@ -34,7 +34,7 @@ use mln_style::property::table::{PropertyTable, PropertyVisitor};
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-use crate::support::{TestRuntime, result_of, wait};
+use crate::support::{TestRuntime, result_of, wait, warnings};
 
 /// The style's shared targets, by name.
 struct Targets(Vec<String>);
@@ -65,9 +65,9 @@ impl Router for TestRouter {
         for name in style.members().get(&TARGETS).map_or(&[][..], |targets| &targets.0) {
             routes.target(name, TextureChannelDataType::UnsignedByte);
         }
-        for layer in style.get_layers() {
+        for layer in style.layers() {
             if let Some(Name(to)) = layer.members().get(&DESTINATION) {
-                routes.route(layer.get_id(), to);
+                routes.route(layer.id(), to);
             }
         }
     }
@@ -209,37 +209,14 @@ impl<const DRAPES: bool> Layer for ProbeLayer<DRAPES> {
     }
 }
 
-/// The messages of the warnings logged so far.
-fn warnings() -> Vec<String> {
-    static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    struct Warnings;
-    impl log::Log for Warnings {
-        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-            metadata.level() <= log::Level::Warn
-        }
-
-        fn log(&self, record: &log::Record<'_>) {
-            if self.enabled(record.metadata()) {
-                WARNINGS.lock().push(record.args().to_string());
-            }
-        }
-
-        fn flush(&self) {}
-    }
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
-        log::set_logger(&Warnings).expect("the test has no other logger");
-        log::set_max_level(log::LevelFilter::Warn);
-    });
-    WARNINGS.lock().clone()
-}
-
 /// Asserts that a warning names the layer `id` and says what it does,
 /// `does`.
 #[track_caller]
 fn assert_warned(id: &str, does: &str) {
     let warnings = warnings();
-    let warned = warnings.iter().any(|warning| warning.contains(&format!("\"{id}\"")) && warning.contains(does));
+    let warned = warnings
+        .iter()
+        .any(|warning| warning.split(' ').any(|field| field == format!("layer_id={id}")) && warning.contains(does));
     assert!(warned, "no warning that \"{id}\" {does} in {warnings:#?}");
 }
 

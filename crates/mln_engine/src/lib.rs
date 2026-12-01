@@ -36,7 +36,7 @@ pub mod tile_store;
 pub mod worker;
 
 pub use map_mode::MapMode;
-pub use registry::{Registry, RegistryBuilder};
+pub use registry::{Registry, RegistryBuilder, register_builtin_projections};
 pub use render::events::{
     FontStack, GlyphRange, RenderMode, RendererEvent, RendererEvents, RenderingStats, TileOperation,
 };
@@ -44,8 +44,8 @@ pub use render::renderer::{DrawnFrame, RenderTimings, Renderer, UpdatedFrame};
 pub use render::update_parameters::UpdateParameters;
 pub use render::update_slot::{Update, UpdateReader, UpdateSlot};
 
-/// The `log` targets of this crate's records. Each names the event that
-/// `mln_c` reports the record under (`mln_c::logging`).
+/// The `tracing` targets of this crate's events. Each names the event that
+/// `mln_c` reports it under (`mln_c::logging`).
 /// What the expansions of the crate's macros and of `#[derive(Wire)]` name,
 /// so that a crate that invokes them needn't depend on it.
 #[doc(hidden)]
@@ -60,7 +60,6 @@ mod log_target {
     #[cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "only the database logs"))]
     pub(crate) const DATABASE: &str = "mln_engine::database";
     pub(crate) const HTTP_REQUEST: &str = "mln_engine::http_request";
-    pub(crate) const IMAGE: &str = "mln_engine::image";
     pub(crate) const PARSE_TILE: &str = "mln_engine::parse_tile";
     pub(crate) const SPRITE: &str = "mln_engine::sprite";
     pub(crate) const SETUP: &str = "mln_engine::setup";

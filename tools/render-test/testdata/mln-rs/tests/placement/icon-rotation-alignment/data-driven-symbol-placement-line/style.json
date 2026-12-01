@@ -1,0 +1,104 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128
+    }
+  },
+  "zoom": 1,
+  "bearing": 30,
+  "pitch": 40,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "map"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -30,
+                  16
+                ],
+                [
+                  30,
+                  16
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "viewport"
+            },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -30,
+                  0
+                ],
+                [
+                  30,
+                  0
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -30,
+                  -16
+                ],
+                [
+                  30,
+                  -16
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "sprite": "local://sprites/sprite",
+  "layers": [
+    {
+      "id": "symbol",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 40,
+        "icon-image": "oneway",
+        "icon-size": 2,
+        "icon-rotation-alignment": [
+          "match",
+          [
+            "get",
+            "align"
+          ],
+          "map",
+          "map",
+          "viewport",
+          "viewport",
+          "auto"
+        ],
+        "icon-allow-overlap": true
+      }
+    }
+  ]
+}

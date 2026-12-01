@@ -116,8 +116,7 @@ static void source_commands_fail_on_the_wrong_source_type(void) {
   );
 
   // A URL update and the synchronous tiling override belong to GeoJSON
-  // sources alone. internal/geojson_tiling.cpp shows that the override
-  // reaches the next frame.
+  // sources alone.
   const mln_buffer_view image = MLN_BUFFER_LITERAL("image");
   MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
     map, image,

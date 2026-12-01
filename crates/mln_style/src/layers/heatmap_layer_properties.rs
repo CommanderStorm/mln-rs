@@ -10,7 +10,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The paint properties of a heatmap layer.
-    #[expect(non_snake_case, reason = "named for the C++ `HeatmapPaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod HeatmapPaintProperties: paint {
         heatmap_color: color_ramp Color = Color::default(),
         heatmap_intensity: constant f32 = 1.0_f32,
@@ -24,11 +24,11 @@ crate::properties!(
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("heatmap-color"),
-        PropertyInfo::paint("heatmap-intensity"),
-        PropertyInfo::paint("heatmap-opacity"),
-        PropertyInfo::paint("heatmap-radius").data_driven(),
-        PropertyInfo::paint("heatmap-weight").data_driven(),
+        PropertyInfo::paint("heatmap-color").interpolated(),
+        PropertyInfo::paint("heatmap-intensity").interpolated(),
+        PropertyInfo::paint("heatmap-opacity").interpolated(),
+        PropertyInfo::paint("heatmap-radius").data_driven().interpolated(),
+        PropertyInfo::paint("heatmap-weight").data_driven().interpolated(),
     ],
     &[0, 1, 2, 3, 4],
 );

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use approx::assert_abs_diff_eq;
 use mln_style::error::ErrorKind;
@@ -15,7 +15,8 @@ use mln_style::types::{ProjectionDefinition, ProjectionType};
 use crate::UpdateReader;
 use crate::camera::{
     AnimationOptions, BoundOptions, CameraDelta, CameraOptions, CameraUpdate, CameraUpdateMode, ConstrainMode,
-    FreeCameraOptions, GesturePhase, MapProjection, MapView, NorthOrientation, ProjectionMode, Viewport,
+    FreeCameraOptions, GesturePhase, MapProjection, MapView, NorthOrientation, ProjectionMode, ViewProjection,
+    Viewport,
 };
 use crate::exec::queue::Queue;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
@@ -25,13 +26,7 @@ use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::tile_store::TileLodMode;
 
 fn map(options: MapOptions, run_loop: &Queue<()>) -> Map {
-    Map::with_file_source(
-        StubFileSource::on_queue(run_loop, ResponseType::Asynchronous),
-        options,
-        crate::tests::registry(),
-        &crate::map::tests::pool(),
-    )
-    .expect("map")
+    super::test_map(StubFileSource::on_queue(run_loop, ResponseType::Asynchronous), options)
 }
 
 fn ll(lat: f64, lon: f64) -> LatLng {
@@ -99,11 +94,8 @@ fn snapshot_reports_every_member() {
         ..Default::default()
     };
     map.jump_to(&camera);
-    // With a frame time, the ease starts and is sampled at the same instant,
-    // so the snapshot shows its start. Without one it starts at one
-    // `Instant::now()` and is sampled at a later one, which on a slow run
-    // moves the zoom off 6.
-    map.set_frame_time(Some(Instant::now()));
+    // On the held clock, the ease starts and is sampled at the same time, so
+    // the snapshot shows its start.
     map.update_camera(&CameraUpdate {
         mode: CameraUpdateMode::Ease,
         camera: CameraOptions { zoom: Some(7.0), ..Default::default() },
@@ -176,10 +168,26 @@ fn bounds_that_cross_the_current_limits_change_nothing() {
     assert_eq!((2.0, 10.0), (bounds.min_zoom, bounds.max_zoom));
     assert_eq!(generation, map.generation());
 
-    // Both at once move the range.
+    // Both at once move the range, which lifts the zoom to its new minimum.
     map.set_bounds(&BoundOptions { min_zoom: Some(12.0), max_zoom: Some(14.0), ..Default::default() }).unwrap();
     let bounds = map.snapshot().bounds;
     assert_eq!((12.0, 14.0), (bounds.min_zoom, bounds.max_zoom));
+    assert_abs_diff_eq!(12.0, map.snapshot().view.camera.zoom, epsilon = 1e-9);
+}
+
+/// A minimum zoom on the globe keeps a lower zoom that the center's latitude
+/// allows, where the globe shows more of the world at each zoom.
+#[test]
+fn a_globes_minimum_zoom_keeps_a_lower_zoom_its_latitude_allows() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(256, 256), ..Default::default() }, &run_loop);
+    map.load_style_json(r#"{"version":8,"projection":{"type":"vertical-perspective"},"sources":{},"layers":[]}"#);
+    map.process_events();
+    map.jump_to(&CameraOptions { center: Some(ll(70.0, 0.0)), zoom: Some(-1.5), ..Default::default() });
+    assert_abs_diff_eq!(-1.5, map.snapshot().view.camera.zoom, epsilon = 1e-9);
+
+    map.set_bounds(&BoundOptions { min_zoom: Some(0.0), ..Default::default() }).unwrap();
+    assert_abs_diff_eq!(-1.5, map.snapshot().view.camera.zoom, epsilon = 1e-9);
 }
 
 #[test]
@@ -226,15 +234,20 @@ fn generation_grows_with_each_change() {
 fn a_source_that_reloads_its_description_changes_the_generation() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions { size: Size::new(256, 256), ..Default::default() }, &run_loop);
+    let waker_loop = run_loop.downgrade();
+    map.set_waker(Some(Arc::new(move || {
+        if let Some(run_loop) = waker_loop.upgrade() {
+            run_loop.wake();
+        }
+    })));
     map.load_style_json(
         r#"{"version":8,"sources":{"points":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[]}"#,
     );
     // The source indexes its GeoJSON in the background.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    map.process_events();
     while !map.style_loaded() {
-        assert!(Instant::now() < deadline, "the style didn't load");
+        run_loop.park();
         map.process_events();
-        std::thread::yield_now();
     }
     let generation = map.generation();
 
@@ -353,7 +366,7 @@ fn projection_from_a_view_rejects_views_no_map_shows() {
         |view| view.projection_mode.x_skew = Some(f64::NAN),
     ];
     for (index, change) in invalid.iter().enumerate() {
-        let mut changed = view;
+        let mut changed = view.clone();
         change(&mut changed);
         let error = MapProjection::from_view(&changed).err();
         assert_eq!(error.map(|error| error.kind), Some(ErrorKind::InvalidArgument), "view {index}");
@@ -381,7 +394,8 @@ fn projection_from_a_globe_view_matches_the_map() {
     assert!(snapshot.globe_rendering);
     assert!(snapshot.view.viewport.globe_free_bearing);
     let view = snapshot.view;
-    assert_eq!(view.projection, ProjectionDefinition::new(ProjectionType::VerticalPerspective));
+    let vertical_perspective = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
+    assert_eq!(view.projection, ViewProjection::BuiltIn(vertical_perspective));
     assert!(view.camera.zoom < 0.0 && view.camera.center.latitude() > 85.0, "{:?}", view.camera);
 
     let projection = MapProjection::from_view(&view).unwrap();
@@ -397,14 +411,14 @@ fn projection_from_a_globe_view_matches_the_map() {
     }
 
     // A view can name `globe`, which draws as the map would at its zoom.
-    let named = MapView { projection: ProjectionDefinition::new(ProjectionType::Globe), ..view };
+    let named = MapView { projection: ProjectionDefinition::new(ProjectionType::Globe).into(), ..view.clone() };
     assert_eq!(
         MapProjection::from_view(&named).unwrap().pixel_for_lat_lng(&far_side),
         projection.pixel_for_lat_lng(&far_side)
     );
-    let flat = MapView { projection: ProjectionDefinition::default(), ..view };
+    let flat = MapView { projection: ProjectionDefinition::default().into(), ..view.clone() };
     assert!(MapProjection::from_view(&flat).is_err(), "Mercator has no zoom below 0");
-    let mut nan = view;
-    nan.projection.transition = f64::NAN;
+    let transition = ProjectionDefinition { transition: f64::NAN, ..vertical_perspective };
+    let nan = MapView { projection: transition.into(), ..view };
     assert_eq!(MapProjection::from_view(&nan).err().map(|error| error.kind), Some(ErrorKind::InvalidArgument));
 }

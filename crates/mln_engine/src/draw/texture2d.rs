@@ -121,8 +121,10 @@ impl Texture2D {
     }
 
     /// Writes `data`, the texels of a texture of `size` in rows from the top,
-    /// to the whole texture, first making it of that size. Empty `data`
-    /// leaves the texels unspecified, and an empty size makes no texture.
+    /// to the whole texture, first making it of that size, and then its mips
+    /// from them if it has any. Empty `data` leaves the texels unspecified,
+    /// and an empty size makes no texture. Fails while a pass is open for a
+    /// texture with mips, as making them does.
     pub(crate) fn upload_data(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -138,7 +140,8 @@ impl Texture2D {
         if data.is_empty() {
             return Ok(());
         }
-        write(gpu, &mut device.stats, texture, data, TextureRegion { x: 0, y: 0, size })
+        write(gpu, &mut device.stats, texture, data, TextureRegion { x: 0, y: 0, size })?;
+        if self.mipmapped { gpu.generate_mipmaps(texture) } else { Ok(()) }
     }
 
     /// Writes `data`, the texels of a region of `size` in rows from the top,

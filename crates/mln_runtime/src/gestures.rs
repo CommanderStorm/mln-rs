@@ -22,7 +22,11 @@ impl Map {
 /// Logs a command that a released map refused, which the recognizer can't
 /// act on.
 fn sent<T>(result: Result<T, mln_style::error::Error>) -> Option<T> {
-    result.map_err(|error| log::warn!(target: log_target::GENERAL, "gesture camera command: {error}")).ok()
+    result
+        .map_err(
+            |error| tracing::warn!(target: log_target::GENERAL, error = %error, "A gesture's camera command failed"),
+        )
+        .ok()
 }
 
 impl GestureCamera for Map {
@@ -54,7 +58,7 @@ impl GestureCamera for Map {
     }
 
     /// On the ground the map draws, so that a box zoom over terrain centers
-    /// on the ground it boxed.
+    /// on the ground it boxed, and in the projection it draws in.
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng> {
         self.projection(None).ok()?.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
     }

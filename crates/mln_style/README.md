@@ -6,22 +6,19 @@
 > Depend on [`mln-rs`](https://crates.io/crates/mln-rs) instead: it re-exports
 > this crate as `mln_rs::mln_style`.
 
-Ports the style (`src/mln/style`, `include/mln/style`): `Style`, the style
-parser, layers, sources, the property system, the expression language
-(`src/mln/style/expression`), features (`mapbox::feature` of geometry.hpp) and
-the interface that expressions read of them, the spec's value types and the
-conversions (`mln::style::conversion`, on serde_json instead of RapidJSON), and
-the utilities that the style shares with the engine (`src/mln/util`,
-`include/mln/util`): errors, colors, padding, sizes, coordinates, tilesets,
-image buffers, the spec's constants, small sorted maps and sets (`collections`)
-and more. It doesn't need the renderer, the text engine or the tile decoders.
+The style: `Style`, the style parser, layers, sources, the property system, the
+expression language, features and the interface that expressions read of them,
+the spec's value types and their conversions from JSON, and the utilities that
+the style shares with the engine: errors, colors, padding, sizes, coordinates,
+tilesets, image buffers, the spec's constants, small sorted maps and sets
+(`collections`) and more. It doesn't need the renderer, the text engine or the
+tile decoders.
 
 Licensed under the BSD 2-Clause License, as the rest of mln-rs is
-([LICENSE.md](../../LICENSE.md)), except `unitbezier.rs`, a port from WebKit
-that keeps its own BSD 2-Clause License (Apple) in its header, and the feature
-values, identifiers and features of `feature`, a port of Mapbox's feature.hpp
-under the ISC License ([LICENSE-ISC](LICENSE-ISC)).
+([LICENSE.md](../../LICENSE.md)), except `unitbezier.rs`, from WebKit, which
+keeps its own BSD 2-Clause License (Apple) in its header, and the feature
+values, identifiers and features of `feature`, from Mapbox's feature.hpp, under
+the ISC License ([LICENSE-ISC](LICENSE-ISC)).
 
-Part of [mln-rs](https://github.com/maplibre/mln-rs), a Rust port of the
-[MapLibre Native](https://github.com/maplibre/maplibre-native) map rendering
-core. All its crates are released together, at the same version.
+Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
+written in Rust. All its crates are released together, at the same version.

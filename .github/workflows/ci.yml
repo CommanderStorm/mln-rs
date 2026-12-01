@@ -181,7 +181,28 @@ jobs:
 
       - name: Check the glibc floor
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: mise run check:glibc
+        env:
+          MATRIX_OS: ${{ matrix.os }}
+        run: |
+          if [[ "$MATRIX_OS" == linux ]]; then
+            mise run check:glibc --release
+            cargo run --release -q -p mln-rs-native-size -- \
+              target/x86_64-unknown-linux-gnu/release/libmaplibre_native_c.so \
+              --emit-json "$RUNNER_TEMP/size-native/libmaplibre_native_c.so.json" >/dev/null
+          else
+            mise run check:glibc
+          fi
+
+      - name: Upload native binary size snapshot
+        if: >-
+          ${{ matrix.os == 'linux' && (github.event_name == 'pull_request' ||
+          github.ref == 'refs/heads/main') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-size-native
+          path: ${{ runner.temp }}/size-native
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
+          if-no-files-found: ignore
 
       # The render suites' reports and actual/diff images.
       - name: Upload the render test results
@@ -194,6 +215,44 @@ jobs:
             target/tmp/render_tests*
           if-no-files-found: ignore
 
+      # The render runs' results, whose unneeded expectations the PR comment
+      # lists (tools/ci/pr_comment.py).
+      - name: Upload the render results for the PR comment
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-render-${{ matrix.os }}-${{ matrix.backend }}
+          path: |
+            target/llvm-cov-target/tmp/render_tests*/*.json
+            target/tmp/render_tests*/*.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Record diff for patch coverage
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        run: |
+          if [[ -f target/llvm-cov/lcov.info ]]; then
+            base=$(git cat-file commit HEAD | awk '/^parent / {print $2; exit}')
+            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+              git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
+            fi
+          fi
+
+      - name: Upload coverage for the PR comment
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-lcov-test-${{ matrix.os }}-${{ matrix.backend }}
+          path: |
+            target/llvm-cov/lcov.info
+            target/llvm-cov/pr.diff
+          retention-days: 1
+          if-no-files-found: ignore
+
       - name: Upload the coverage to Codecov
         if: >-
           ${{ !cancelled() && matrix.coverage == 'true' &&
@@ -202,6 +261,7 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/llvm-cov/lcov.info
+          flags: test-${{ matrix.os }}-${{ matrix.backend }}
 
   # The tests that depend on the backend (`mise run ci:test --backend-only`,
   # .config/nextest.toml) on the backends the test jobs don't run, with their
@@ -283,6 +343,44 @@ jobs:
             target/tmp/render_tests*
           if-no-files-found: ignore
 
+      # The render runs' results, whose unneeded expectations the PR comment
+      # lists (tools/ci/pr_comment.py).
+      - name: Upload the render results for the PR comment
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-render-${{ matrix.os }}-${{ matrix.backend }}
+          path: |
+            target/llvm-cov-target/tmp/render_tests*/*.json
+            target/tmp/render_tests*/*.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Record diff for patch coverage
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        run: |
+          if [[ -f target/llvm-cov/lcov.info ]]; then
+            base=$(git cat-file commit HEAD | awk '/^parent / {print $2; exit}')
+            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+              git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
+            fi
+          fi
+
+      - name: Upload coverage for the PR comment
+        if: >-
+          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
+          'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-lcov-backend-${{ matrix.os }}-${{ matrix.backend }}
+          path: |
+            target/llvm-cov/lcov.info
+            target/llvm-cov/pr.diff
+          retention-days: 1
+          if-no-files-found: ignore
+
       - name: Upload the coverage to Codecov
         if: >-
           ${{ !cancelled() && matrix.coverage == 'true' &&
@@ -291,9 +389,12 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/llvm-cov/lcov.info
+          flags: backend-${{ matrix.os }}-${{ matrix.backend }}
 
   # Cross-compiled targets linted with clippy and tested on their simulator,
   # emulator, or virtual machine through devices-cli (`mise run ci:target`).
+  # iOS also checks that the C library imports only public symbols
+  # (`mise run check:ios-symbols`).
   target:
     needs: plan
     if:
@@ -337,6 +438,10 @@ jobs:
         run: >-
           mise run ci:target --clippy-targets "$CLIPPY_TARGETS" --test-target
           "$TEST_TARGET" --backend "$BACKEND"
+
+      - name: Check the iOS library's imports
+        if: matrix.target == 'ios'
+        run: mise run check:ios-symbols
 
       - name: Upload device logs
         if: failure() && matrix.device != ''
@@ -451,6 +556,8 @@ jobs:
           pnpm -C examples/web exec playwright-core install --no-shell chromium
 
       - name: Check
+        env:
+          MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run: mise run web:check --profile release --out "$RUNNER_TEMP/web-check"
 
       # The build and the native runner are the ones the step above made.
@@ -467,10 +574,40 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
 
       # The C library's browser package, one per backend, driven through its
-      # raw C ABI from a Web Worker (crates/mln_c/web-check). The dev profile:
-      # the check needs no release build, and two more would outlast the job.
+      # raw C ABI from a Web Worker (crates/mln_c/web-check). WebGPU builds
+      # release (reusing the compiled release crates from web:check) so we
+      # measure maplibre_native_c's shipping WASM size; GL stays on dev-opt to
+      # avoid a second fat-LTO link.
       - name: Check the C library's packages
-        run: mise run c-web:check webgpu && mise run c-web:check gl
+        env:
+          MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
+        run:
+          mise run c-web:check --profile release webgpu && mise run c-web:check
+          gl
+
+      - name: Measure WASM binary sizes
+        if: >-
+          ${{ github.event_name == 'pull_request' || github.ref ==
+          'refs/heads/main' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/size-wasm"
+          for wasm in "$RUNNER_TEMP/wasm-named"/*.wasm; do
+            [[ -f "$wasm" ]] || continue
+            name=$(basename "$wasm" .wasm)
+            cargo run --release -q -p mln-rs-wasm-size -- \
+              "$wasm" --emit-json "$RUNNER_TEMP/size-wasm/${name}.json" >/dev/null
+          done
+
+      - name: Upload WASM binary size snapshots
+        if: >-
+          ${{ github.event_name == 'pull_request' || github.ref ==
+          'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-size-wasm
+          path: ${{ runner.temp }}/size-wasm
+          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
+          if-no-files-found: ignore
 
       # The page's TypeScript, against the modules' wasm-bindgen typings that
       # the check's build wrote.
@@ -551,9 +688,118 @@ jobs:
         env:
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.deployment-url }}
           PREVIEW_URL: ${{ steps.deploy.outputs.pages-deployment-alias-url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           url="${PREVIEW_URL:-$DEPLOYMENT_URL}"
           echo "Cloudflare Pages preview: ${url}" >> "$GITHUB_STEP_SUMMARY"
+          jq -n \
+            --arg alias_url "$PREVIEW_URL" \
+            --arg deployment_url "$DEPLOYMENT_URL" \
+            --arg head_sha "$HEAD_SHA" \
+            '{alias_url: $alias_url, deployment_url: $deployment_url, head_sha: $head_sha}' \
+            > "$RUNNER_TEMP/preview.json"
+
+      - name: Upload preview metadata for the PR comment
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-preview
+          path: ${{ runner.temp }}/preview.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+  # Deterministic count-based benchmarks (`mln-bench`) planned by Rubberstamp
+  # for performance-sensitive PRs, and recorded as a reusable baseline on main.
+  # Metric regressions are informational (reported in the PR comment); the job
+  # only fails if the benchmark harness itself fails to build or crashes.
+  bench:
+    needs: plan
+    if:
+      github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'bench')
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 60
+    permissions:
+      contents: read # check out repository and compare against base commit
+      actions: read # download main benchmark baseline artifact
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mln-rs/bench-fixtures
+          key: bench-fixtures-${{ hashFiles('tools/bench/fixtures.json') }}
+
+      - name: Install benchmark fixtures
+        run: mise run bench:fixtures
+
+      - name: Enable perf counters when permitted
+        run: sudo sysctl -w kernel.perf_event_paranoid=1 2>/dev/null || true
+
+      - name: Run benchmarks
+        if: github.event_name == 'workflow_dispatch'
+        run: >-
+          cargo run -q --profile benchmark --config tools/bench/profile.toml -p
+          mln-rs-bench -- run
+
+      - name: Record main benchmark baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: >-
+          cargo run -q --profile benchmark --config tools/bench/profile.toml -p
+          mln-rs-bench -- baseline --out "$RUNNER_TEMP/bench-baseline.json"
+
+      - name: Upload main benchmark baseline
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-bench-baseline
+          path: ${{ runner.temp }}/bench-baseline.json
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Download main benchmark baseline
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m tools.ci.baseline ci-bench-baseline \
+            --out "$RUNNER_TEMP/bench-baseline" \
+            --base-sha "$BASE_SHA" || true
+
+      - name: Compare benchmarks against base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base_args=()
+          if [[ -f "$RUNNER_TEMP/bench-baseline/bench-baseline.json" ]]; then
+            base_args=(--base-samples "$RUNNER_TEMP/bench-baseline/bench-baseline.json")
+          fi
+          if ! cargo run -q --profile benchmark --config tools/bench/profile.toml \
+            -p mln-rs-bench -- compare "$BASE_SHA" "${base_args[@]}" --json \
+            > "$RUNNER_TEMP/bench-report.json"; then
+            cargo run -q --profile benchmark --config tools/bench/profile.toml \
+              -p mln-rs-bench -- compare "$BASE_SHA" --own-harness --json \
+              > "$RUNNER_TEMP/bench-report.json"
+          fi
+
+      - name: Upload benchmark report for the PR comment
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-bench
+          path: ${{ runner.temp }}/bench-report.json
+          retention-days: 7
+          if-no-files-found: ignore
 
   # That no commit credits an AI tool as its author, committer or co-author
   # (tools/check-commit-authors.sh): a pull request's own commits, whose
@@ -613,6 +859,7 @@ jobs:
         prepare-device-tests,
         web,
         web-preview,
+        bench,
         commits,
       ]
     if: always() && github.event.pull_request.state != 'closed'

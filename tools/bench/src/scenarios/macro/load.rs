@@ -34,6 +34,12 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         run: globe,
     },
     Scenario {
+        name: "macro/load/geojson-identity",
+        kind: Kind::Macro,
+        question: "What does showing a GeoJSON source of the world's countries in a registered projection from nothing take, until the first complete frame?",
+        run: geojson_identity,
+    },
+    Scenario {
         name: "macro/load/cjk",
         kind: Kind::Macro,
         question: "What does showing a city labelled in Japanese script from nothing take, until the first complete frame?",
@@ -102,6 +108,19 @@ fn globe(bench: &mut Bench) {
         zoom: Some(1.5),
         ..Default::default()
     };
+    load(bench, &fixtures, &style, &camera);
+}
+
+/// The question: what does showing Natural Earth's 258 countries from a
+/// GeoJSON source in a registered projection, the identity, take from
+/// nothing? The source reads and parses their 13 MB of GeoJSON, projects
+/// its 548,471 positions into the identity's world square, and cuts the
+/// tiles in view, which the map fills and outlines. At zoom 1 the view is
+/// as wide as the square. One measured unit is one load.
+fn geojson_identity(bench: &mut Bench) {
+    let fixtures = Fixtures::open(bench);
+    let style = fixtures.countries_identity_style();
+    let camera = CameraOptions { center: Some(LatLng::default()), zoom: Some(1.0), ..Default::default() };
     load(bench, &fixtures, &style, &camera);
 }
 

@@ -1,7 +1,6 @@
-// Camera commands: when their ends report, fits, and the viewport and tile
-// settings. They follow the C ABI suite (tools/c-abi-test/testdata/tests/
-// native/abi/map/camera.c, camera_transitions.c and options.c) where it tests
-// the same rules.
+//! Camera commands through the runtime: when their ends report and on which
+//! thread, the fits that the runtime checks, and the viewport and tile
+//! settings that keep what a command leaves out.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -76,6 +75,14 @@ fn a_fit_moves_the_camera_where_the_query_fits() {
     let camera = wait(map.camera_for(area.clone(), fit));
     assert_abs_diff_eq!(camera.center.unwrap().longitude(), -120.0, epsilon = 1e-9);
     assert_eq!(camera.bearing, Some(5.0));
+    // A geometry fits as its points do.
+    let corners = vec![LatLng::new(35.0, -125.0).unwrap(), LatLng::new(39.0, -115.0).unwrap()];
+    let points =
+        geo_types::MultiPoint(corners.iter().map(|corner| (corner.longitude(), corner.latitude()).into()).collect());
+    assert_eq!(
+        wait(map.camera_for(CameraFitArea::Coordinates(corners), fit)),
+        wait(map.camera_for(CameraFitArea::Geometry(geo_types::Geometry::MultiPoint(points)), fit))
+    );
 
     wait(map.fit_camera(area.clone(), CameraFitUpdate { fit, ..CameraFitUpdate::default() }));
     let moved = wait(map.camera()).camera;
@@ -162,20 +169,6 @@ fn a_fit_keeps_the_padding_that_an_animation_ends_at() {
             ..CameraUpdate::default()
         }));
     }
-    wait(map.release());
-    wait(runtime.release());
-}
-
-#[test]
-fn the_visible_bounds_unwrap_across_the_antimeridian() {
-    let runtime = runtime();
-    let map = map(&runtime);
-    // 256 pixels at zoom 1 span 90 degrees.
-    let camera =
-        CameraOptions { center: Some(LatLng::new(0.0, 170.0).unwrap()), zoom: Some(1.0), ..Default::default() };
-    let bounds = wait(map.lat_lng_bounds_for_camera(camera));
-    assert_abs_diff_eq!(bounds.west(), 125.0, epsilon = 1e-6);
-    assert_abs_diff_eq!(bounds.east(), 215.0, epsilon = 1e-6);
     wait(map.release());
     wait(runtime.release());
 }

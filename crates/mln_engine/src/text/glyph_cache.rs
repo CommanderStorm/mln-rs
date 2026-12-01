@@ -1,6 +1,5 @@
-// Cached glyphs are held through `std::sync::Weak`. C++'s
-// `std::unordered_multimap` is a map from hash to a bucket of weak
-// references.
+// Cached glyphs are held through `std::sync::Weak`, in a map from hash to a
+// bucket of weak references.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -105,15 +104,14 @@ impl GlyphCache {
         Self::default()
     }
 
-    /// `intern(Glyph&&)`: the cached glyph equal to `glyph`, or `glyph`
-    /// cached.
+    /// The cached glyph equal to `glyph`, or `glyph` cached.
     pub(crate) fn intern_glyph(&self, glyph: Glyph) -> Arc<Glyph> {
         let hash = hash_glyph(&glyph);
         self.inner.lock().glyphs.intern(hash, glyph, |a, b| a == b)
     }
 
-    /// `intern(Range&&)`: the cached range that points to the same glyphs as
-    /// `range`, or `range` cached. Ranges are matched by the glyphs they
+    /// The cached range that points to the same glyphs as `range`, or
+    /// `range` cached. Ranges are matched by the glyphs they
     /// point to: intern the glyphs first.
     pub(crate) fn intern_range(&self, range: GlyphCacheRange) -> Arc<GlyphCacheRange> {
         let mut hasher = DefaultHasher::new();
@@ -128,8 +126,12 @@ impl GlyphCache {
     /// The number of glyphs alive, not counting ranges. Walks the whole
     /// table.
     #[cfg(test)]
-    pub(crate) fn size(&self) -> usize {
+    pub(crate) fn live_glyphs(&self) -> usize {
         let inner = self.inner.lock();
         inner.glyphs.buckets.values().flatten().filter(|weak| weak.strong_count() > 0).count()
     }
 }
+
+#[cfg(test)]
+#[path = "glyph_cache_test.rs"]
+mod tests;

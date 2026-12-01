@@ -1,10 +1,16 @@
-# Codecov (.github/workflows/ci.yml, the test-cargo job) only reports the
-# coverage of the Cargo tests: it posts no commit statuses, so a coverage
-# change never fails a pull request.
+# Codecov (.github/workflows/ci.yml) tracks project coverage in its web UI but
+# posts no PR comments or commit statuses: tools/ci/pr_comment.py owns the PR
+# comment, and carryforward avoids phantom drops when Rubberstamp skips a job.
 codecov:
   require_ci_to_pass: false
+
+comment: false
 
 coverage:
   status:
     patch: off
     project: off
+
+flag_management:
+  default_rules:
+    carryforward: true

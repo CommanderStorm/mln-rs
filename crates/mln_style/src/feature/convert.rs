@@ -8,13 +8,13 @@ use geometry::Point;
 
 use super::GeometryCollection;
 use crate::constants::EXTENT;
+use crate::crs::WorldMapping;
 use crate::geometry::FeatureType;
 use crate::tile_id::CanonicalTileID;
 
-/// An index past the end of a vector, with the message libstdc++'s
-/// `std::vector::at` throws.
+/// An index past the end of a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("vector::_M_range_check: __n (which is {index}) >= this->size() (which is {len})")]
+#[error("index {index} is out of range for {len} elements")]
 pub struct OutOfRange {
     pub index: usize,
     pub len: usize,
@@ -76,11 +76,13 @@ pub fn classify_rings(rings: &GeometryCollection) -> Vec<GeometryCollection> {
 }
 
 /// Converts `geometries`, the geometry of a feature of type `feature_type`
-/// in `tile_id`, from tile coordinates to longitude/latitude. Fails with
+/// in `tile_id`, from tile coordinates to the world square, which tile
+/// 0/0/0 covers from 0 to 1 on both axes, y down: the place of a map in a
+/// map, whose world mapping takes it to longitude/latitude. Fails with
 /// [`OutOfRange`] for a point feature without rings. A feature of
 /// `FeatureType::Unknown` fails a debug assertion and otherwise converts to
 /// `Point(NaN, NaN)`.
-pub fn convert_geometry(
+pub fn convert_geometry_to_world(
     feature_type: FeatureType,
     geometries: &GeometryCollection,
     tile_id: &CanonicalTileID,
@@ -88,27 +90,80 @@ pub fn convert_geometry(
     let size = f64::from(EXTENT) * 2f64.powi(i32::from(tile_id.z));
     let x0 = f64::from(EXTENT) * f64::from(tile_id.x);
     let y0 = f64::from(EXTENT) * f64::from(tile_id.y);
+    tile_geometry(feature_type, geometries, |p: &Point<i16>| Coord {
+        x: (f64::from(p.x) + x0) / size,
+        y: (f64::from(p.y) + y0) / size,
+    })
+}
 
-    let tile_coordinates_to_lat_lng = |p: &Point<i16>| {
-        let y2 = 180.0 - (f64::from(p.y) + y0) * 360.0 / size;
-        Coord { x: (f64::from(p.x) + x0) * 360.0 / size - 180.0, y: (y2 * PI / 180.0).exp().atan() * 360.0 / PI - 90.0 }
-    };
-    let line_string = |points: &[Point<i16>]| LineString(points.iter().map(tile_coordinates_to_lat_lng).collect());
+/// Converts `geometries`, the geometry of a feature of type `feature_type`
+/// in `tile_id`, a tile of the world square of `world`, from tile
+/// coordinates to longitude/latitude, every point in one batch: NaN where
+/// `world` has none. Fails as [`convert_geometry_to_world`] does.
+pub fn convert_geometry(
+    feature_type: FeatureType,
+    geometries: &GeometryCollection,
+    tile_id: &CanonicalTileID,
+    world: &WorldMapping,
+) -> Result<Geometry<f64>, OutOfRange> {
+    let mut geometry = convert_geometry_to_world(feature_type, geometries, tile_id)?;
+    let mut places = Vec::new();
+    for_each_coord_mut(&mut geometry, &mut |coord| places.push([coord.x, coord.y]));
+    let mut lng_lats = vec![[0.0; 2]; places.len()];
+    world.lng_lats_from_world(&places, &mut lng_lats);
+    let mut lng_lats = lng_lats.into_iter();
+    for_each_coord_mut(&mut geometry, &mut |coord| {
+        if let Some([lng, lat]) = lng_lats.next() {
+            *coord = Coord { x: lng, y: lat };
+        }
+    });
+    Ok(geometry)
+}
+
+/// Calls `f` with every point of `geometry`, of the kinds that
+/// [`tile_geometry`] makes, in order.
+fn for_each_coord_mut(geometry: &mut Geometry<f64>, f: &mut impl FnMut(&mut Coord<f64>)) {
+    match geometry {
+        Geometry::Point(point) => f(&mut point.0),
+        Geometry::MultiPoint(points) => points.iter_mut().for_each(|point| f(&mut point.0)),
+        Geometry::LineString(line) => line.0.iter_mut().for_each(f),
+        Geometry::MultiLineString(lines) => lines.iter_mut().for_each(|line| line.0.iter_mut().for_each(&mut *f)),
+        Geometry::Polygon(polygon) => polygon_coords_mut(polygon, f),
+        Geometry::MultiPolygon(polygons) => polygons.iter_mut().for_each(|polygon| polygon_coords_mut(polygon, f)),
+        // The conversion makes none of these.
+        Geometry::Line(_) | Geometry::GeometryCollection(_) | Geometry::Rect(_) | Geometry::Triangle(_) => {}
+    }
+}
+
+/// Calls `f` with every point of `polygon`'s exterior, then of its
+/// interiors.
+fn polygon_coords_mut(polygon: &mut Polygon<f64>, f: &mut impl FnMut(&mut Coord<f64>)) {
+    polygon.exterior_mut(|exterior| exterior.0.iter_mut().for_each(&mut *f));
+    polygon.interiors_mut(|interiors| interiors.iter_mut().for_each(|ring| ring.0.iter_mut().for_each(&mut *f)));
+}
+
+/// `geometries`, the geometry of a feature of type `feature_type`, as a
+/// geometry of `point`'s coordinates of its tile coordinates. Fails as
+/// [`convert_geometry_to_world`] does.
+fn tile_geometry(
+    feature_type: FeatureType,
+    geometries: &GeometryCollection,
+    point: impl Fn(&Point<i16>) -> Coord<f64>,
+) -> Result<Geometry<f64>, OutOfRange> {
+    let line_string = |points: &[Point<i16>]| LineString(points.iter().map(&point).collect());
 
     match feature_type {
         FeatureType::Unknown => {
-            debug_assert!(false, "convertGeometry of a feature of unknown type");
+            debug_assert!(false, "convert_geometry_to_world of a feature of unknown type");
             Ok(Geometry::Point(geo_types::Point::new(f64::NAN, f64::NAN)))
         }
 
         FeatureType::Point => {
             let first = geometries.first().ok_or(OutOfRange { index: 0, len: geometries.len() })?;
             if let [p] = first.as_slice() {
-                Ok(Geometry::Point(tile_coordinates_to_lat_lng(p).into()))
+                Ok(Geometry::Point(point(p).into()))
             } else {
-                Ok(Geometry::MultiPoint(
-                    first.iter().map(|p| geo_types::Point(tile_coordinates_to_lat_lng(p))).collect(),
-                ))
+                Ok(Geometry::MultiPoint(first.iter().map(|p| geo_types::Point(point(p))).collect()))
             }
         }
 
@@ -138,18 +193,8 @@ pub fn convert_geometry(
     }
 }
 
-/// Narrows `v` as clang emits `static_cast<int16_t>(double)` on x86-64:
-/// cvttsd2si to int32 (0x80000000 for NaN and out-of-range values;
-/// undefined behaviour in C++), then the low 16 bits.
-fn int16_cast_x86_64(v: f64) -> i16 {
-    let i = if v.is_nan() || v >= 2_147_483_648.0 || v <= -2_147_483_649.0 { i32::MIN } else { v as i32 };
-    i as i16
-}
-
 /// Converts `geometry` from longitude/latitude to the coordinates of
-/// `tile_id`. The C++ clamps *after* the narrowing cast, so the clamp has no
-/// effect; the cast is reproduced as x86-64 executes it (see
-/// `int16_cast_x86_64`).
+/// `tile_id`, truncated toward zero and clamped to the `i16` range.
 #[must_use]
 pub fn convert_geometry_to_tile(geometry: &Geometry<f64>, tile_id: &CanonicalTileID) -> GeometryCollection {
     let size = f64::from(EXTENT) * 2f64.powi(i32::from(tile_id.z));
@@ -158,10 +203,10 @@ pub fn convert_geometry_to_tile(geometry: &Geometry<f64>, tile_id: &CanonicalTil
 
     let lat_lon_to_tile_coodinates = |c: Coord<f64>| {
         let x = (c.x + 180.0) * size / 360.0 - x0;
-        let px = int16_cast_x86_64(x);
+        let px = x as i16;
 
         let y = (180.0 - (((c.y + 90.0) * PI / 360.0).tan().ln() * 180.0 / PI)) * size / 360.0 - y0;
-        let py = int16_cast_x86_64(y);
+        let py = y as i16;
 
         Point::new(px, py)
     };
@@ -211,28 +256,25 @@ mod tests {
         )
     }
 
-    // gtest: GeometryTileData.classifyRings1
+    /// A ring of the first ring's winding starts a polygon; rings of the
+    /// other winding are its holes; rings without area are dropped.
     #[test]
-    fn classify_rings1() {
-        let polygons = classify_rings(&collection(&[&[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)]]));
-
-        // output: 1 polygon
-        assert_eq!(polygons.len(), 1);
-        // output: polygon 1 has 1 exterior
-        assert_eq!(polygons[0].len(), 1);
-    }
-
-    // gtest: GeometryTileData.classifyRings2
-    #[test]
-    fn classify_rings2() {
-        let polygons = classify_rings(&collection(&[
-            &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)],
-            &[(10, 10), (20, 10), (20, 20), (10, 10)],
-        ]));
-
-        // output: 1 polygon
-        assert_eq!(polygons.len(), 1);
-        // output: polygon 1 has 1 exterior, 1 interior
-        assert_eq!(polygons[0].len(), 2);
+    fn classify_rings_groups_holes_under_their_exterior() {
+        type Ring = &'static [(i16, i16)];
+        let exterior: Ring = &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)];
+        let hole: Ring = &[(10, 10), (20, 10), (20, 20), (10, 10)];
+        let flat: Ring = &[(0, 0), (10, 0), (0, 0)];
+        // (rings, the rings of each polygon)
+        let cases: [(&[Ring], &[usize]); 5] = [
+            (&[exterior], &[1]),
+            (&[exterior, hole], &[2]),
+            (&[exterior, hole, exterior, hole, hole], &[2, 3]),
+            (&[exterior, flat, hole], &[2]),
+            (&[hole, exterior], &[2]),
+        ];
+        for (rings, expected) in cases {
+            let polygons = classify_rings(&collection(rings));
+            assert_eq!(polygons.iter().map(|p| p.len()).collect::<Vec<_>>(), expected, "{rings:?}");
+        }
     }
 }

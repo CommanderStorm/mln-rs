@@ -6,12 +6,10 @@
 > Depend on [`mln-rs`](https://crates.io/crates/mln-rs) instead: it re-exports
 > this crate as `mln_rs::geometry`.
 
-Ports `mapbox::geometry::point` of geometry.hpp: the point of tile geometry.
-GeoJSON and feature geometry is
-[`geo-types`](https://crates.io/crates/geo-types)'.
+The point of tile geometry, from Mapbox's geometry.hpp. GeoJSON and feature
+geometry is [`geo-types`](https://crates.io/crates/geo-types)'.
 
 Licensed under the ISC License, as geometry.hpp is ([LICENSE](LICENSE)).
 
-Part of [mln-rs](https://github.com/maplibre/mln-rs), a Rust port of the
-[MapLibre Native](https://github.com/maplibre/maplibre-native) map rendering
-core. All its crates are released together, at the same version.
+Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
+written in Rust. All its crates are released together, at the same version.

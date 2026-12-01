@@ -174,7 +174,7 @@ static void a_failed_finalization_logs_one_error(void) {
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, probe.event);
   char expected[64];
   snprintf(
-    expected, sizeof(expected), "handle %llu (status ", (unsigned long long)map
+    expected, sizeof(expected), "handle=%llu status=", (unsigned long long)map
   );
   TEST_ASSERT_NOT_NULL(strstr(probe.message, expected));
   mln_test_destroy_runtime(runtime);

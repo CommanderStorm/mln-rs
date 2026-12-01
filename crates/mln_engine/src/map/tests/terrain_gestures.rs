@@ -124,7 +124,7 @@ fn grab(view: &View, ground: &dyn Elevation, point: DVec2) -> GroundHit {
 
 /// Where the ground `hit` draws on `view`, as a screen point (y down).
 fn drawn(view: &View, hit: &GroundHit) -> DVec2 {
-    let point = view.lat_lng_to_screen_coordinate_at(&hit.location(WrapMode::Unwrapped), hit.height);
+    let point = view.lat_lng_to_screen_coordinate_at(&hit.location(view.world(), WrapMode::Unwrapped), hit.height);
     DVec2::new(point.x, f64::from(view.size().height) - point.y)
 }
 
@@ -276,6 +276,47 @@ fn a_grab_in_the_sky_pans_on_the_center_plane() {
         map.transform_state().camera_options(None)
     };
     assert_eq!(pan(None), pan(Some(DVec2::new(266.0, 40.0))));
+}
+
+/// At 85° pitch over terrain, dragging continuously across the horizon in
+/// either direction keeps per-step travel bounded and avoids a speed jump when
+/// crossing between sky and land.
+#[test]
+fn a_drag_over_terrain_across_the_horizon_stays_smooth_and_bounded() {
+    for downward in [false, true] {
+        let run_loop = Queue::<()>::new();
+        let ridge = Ridge::drawn();
+        let (mut map, _) = map_over(Some(&ridge), &run_loop);
+        map.set_bounds(&crate::camera::BoundOptions { max_pitch: Some(85.0), ..Default::default() }).unwrap();
+        map.jump_to(&CameraOptions {
+            center: Some(start()),
+            zoom: Some(12.0),
+            pitch: Some(85.0),
+            ..Default::default()
+        });
+        let horizon_y = 256.0 - map.transform_state().view().mercator_horizon();
+        let mut pointer = DVec2::new(256.0, if downward { horizon_y - 40.0 } else { horizon_y + 40.0 });
+        let offset = DVec2::new(0.0, if downward { 4.0 } else { -4.0 });
+        let mut prev_dist: Option<f64> = None;
+        for step in 0..20 {
+            let before = world(&map.transform_state().view().center(WrapMode::Unwrapped));
+            pointer += offset;
+            map.apply_camera_delta(&drag(phase(step), offset, Some(pointer))).unwrap();
+            let after = world(&map.transform_state().view().center(WrapMode::Unwrapped));
+            let moved_px = (after - before).length() / PIXEL;
+            assert!(
+                moved_px > 0.0 && moved_px <= 12.05,
+                "downward={downward}, step {step}: moved {moved_px} px for 4 px drag"
+            );
+            if let Some(prev) = prev_dist {
+                assert!(
+                    (moved_px - prev).abs() < 1.0,
+                    "downward={downward}, step {step}: speed jumped from {prev} to {moved_px} px"
+                );
+            }
+            prev_dist = Some(moved_px);
+        }
+    }
 }
 
 /// A drag on the globe in ten steps over a plateau 2000 m high below the
@@ -500,14 +541,14 @@ fn a_glide_end_comes_to_rest_without_moving_the_picture() {
     assert!(map.snapshot().gesture_in_progress);
 
     // A tenth of a millisecond before the end, the glide has all but stopped.
-    map.set_frame_time(Some(clock + Duration::from_micros(999_900)));
+    super::set_time(&mut map, clock + Duration::from_micros(999_900));
     assert_eq!(0.0, map.transform_state().view().center_altitude(), "the glide holds the altitude");
     let view = map.transform_state().view();
     let eye = view.eye_position();
     let points = picture_points(view, &*ground);
     let pixels: Vec<_> = points.iter().map(|point| drawn(view, point)).collect();
     camera_events(&mut map);
-    map.set_frame_time(Some(clock + Duration::from_secs(1)));
+    super::set_time(&mut map, clock + Duration::from_secs(1));
     let snapshot = map.snapshot();
     assert!(!snapshot.transition_in_progress && !snapshot.gesture_in_progress);
     let altitude = map.transform_state().view().center_altitude();
@@ -575,7 +616,7 @@ fn a_command_that_takes_the_center_from_a_glide_ends_on_the_ground() {
         };
         map.apply_camera_delta(&CameraDelta { momentum: Some(momentum), ..step(GesturePhase::End, None, None) })
             .unwrap();
-        map.set_frame_time(Some(clock + Duration::from_millis(96)));
+        super::set_time(&mut map, clock + Duration::from_millis(96));
         let from = map.transform_state().view().center_altitude();
         map.update_camera(&CameraUpdate {
             mode: CameraUpdateMode::Ease,
@@ -599,7 +640,7 @@ fn a_command_that_takes_the_center_from_a_glide_ends_on_the_ground() {
         let ended = map.transform_state().camera_options(None);
         assert_eq!(Some(end), ended.center_altitude, "turns {turns}: the command ends on the ground");
         assert_eq!(turns, map.snapshot().gesture_in_progress, "turns {turns}");
-        map.set_frame_time(Some(clock + Duration::from_secs(5)));
+        super::set_time(&mut map, clock + Duration::from_secs(5));
         map.trigger_repaint();
         assert!(!map.snapshot().gesture_in_progress);
         let rest = map.transform_state().camera_options(None);

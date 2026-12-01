@@ -1,0 +1,35 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64,
+      "operations": [
+        [
+          "setPaintProperty",
+          "background",
+          "background-color",
+          "white"
+        ],
+        [
+          "wait",
+          500
+        ]
+      ],
+      "description": "A change that a timed wait follows right away transitions from when it was made: halfway through the 1000 ms transition after 500 ms."
+    }
+  },
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color-transition": {
+          "duration": 1000
+        },
+        "background-color": "red"
+      }
+    }
+  ]
+}

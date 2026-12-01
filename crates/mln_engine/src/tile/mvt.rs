@@ -18,6 +18,7 @@ use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, Value};
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
+use mln_style::sources::tileset::PromoteId;
 
 use crate::tile::TileError;
 use crate::tile::geometry_tile_data::fixup_polygons;
@@ -52,6 +53,7 @@ struct LayerEntry {
 
 struct MvtData {
     bytes: Arc<Vec<u8>>,
+    promote_id: Option<Arc<PromoteId>>,
     /// The tile's layers in tile order, found on the first lookup.
     layers: OnceLock<Vec<LayerEntry>>,
 }
@@ -64,7 +66,20 @@ pub struct MvtTile(Arc<MvtData>);
 impl MvtTile {
     #[must_use]
     pub fn new(bytes: Arc<Vec<u8>>) -> Self {
-        MvtTile(Arc::new(MvtData { bytes, layers: OnceLock::new() }))
+        Self::with_promote_id(bytes, None)
+    }
+
+    /// Tile data whose features take their ids from the properties that
+    /// `promote_id` names.
+    #[must_use]
+    pub fn with_promote_id(bytes: Arc<Vec<u8>>, promote_id: Option<Arc<PromoteId>>) -> Self {
+        MvtTile(Arc::new(MvtData { bytes, promote_id, layers: OnceLock::new() }))
+    }
+
+    /// The source's `promoteId` that the features take their ids from.
+    #[must_use]
+    pub(crate) fn promote_id(&self) -> Option<&Arc<PromoteId>> {
+        self.0.promote_id.as_ref()
     }
 
     /// The tile's bytes.
@@ -142,7 +157,7 @@ impl MvtLayer<'_> {
     pub(crate) fn feature(&self, i: usize) -> Result<MvtFeature<'_>, TileError> {
         let feature = match self.layer.feature(i) {
             Some(feature) => feature?,
-            None => return Err(TileError::vector_range_check(i, self.layer.feature_count())),
+            None => return Err(TileError::out_of_range(i, self.layer.feature_count())),
         };
         for property in feature.properties() {
             property?;
@@ -151,7 +166,7 @@ impl MvtLayer<'_> {
     }
 
     /// Groups by geometry type and by the value-table index of each key's
-    /// first tag, as `get_value` reads it: equal indices are equal values.
+    /// first tag, as `value` reads it: equal indices are equal values.
     /// Equal values at distinct indices only split a group. `None` for a
     /// malformed feature, leaving its error to `feature`.
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
@@ -208,11 +223,11 @@ pub struct MvtFeature<'a> {
 
 impl MvtFeature<'_> {
     /// The tags; [`MvtLayer::feature`] checked them.
-    fn properties(&self) -> impl Iterator<Item = (&str, MvtValueRef<'_>)> {
+    fn tags(&self) -> impl Iterator<Item = (&str, MvtValueRef<'_>)> {
         self.feature.properties().map_while(Result::ok)
     }
 
-    pub(crate) fn get_type(&self) -> FeatureType {
+    pub(crate) fn feature_type(&self) -> FeatureType {
         match self.feature.geom_type_value().and_then(MvtGeometryType::from_i32) {
             Some(MvtGeometryType::Point) => FeatureType::Point,
             Some(MvtGeometryType::LineString) => FeatureType::LineString,
@@ -221,14 +236,14 @@ impl MvtFeature<'_> {
         }
     }
 
-    pub(crate) fn get_id(&self) -> Identifier {
+    pub(crate) fn id(&self) -> Identifier {
         self.feature.id().map_or(Identifier::Null, Identifier::Uint)
     }
 
     /// The value of the first tag whose key is `key`; `None` for none or a
     /// null value.
-    pub(crate) fn get_value(&self, key: &str) -> Option<Value> {
-        let (_, value) = self.properties().find(|&(tag_key, _)| tag_key == key)?;
+    pub(crate) fn value(&self, key: &str) -> Option<Value> {
+        let (_, value) = self.tags().find(|&(tag_key, _)| tag_key == key)?;
         match value {
             MvtValueRef::Null => None,
             value => Some(to_value(value)),
@@ -238,17 +253,17 @@ impl MvtFeature<'_> {
     /// Every property. A repeated key keeps its first value. The tags are
     /// sorted by key before they are copied, so that the map is built by
     /// appending and a repeated key is copied once.
-    pub(crate) fn get_properties(&self) -> PropertyMap {
+    pub(crate) fn properties(&self) -> PropertyMap {
         // A feature seldom has a key twice: room for one tag per key.
         let mut tags = Vec::with_capacity(self.layer.keys().len());
-        tags.extend(self.properties());
+        tags.extend(self.tags());
         // Stable, so the first of a repeated key stays first and is kept.
         tags.sort_by_key(|&(key, _)| key);
         tags.dedup_by(|(a, _), (b, _)| a == b);
         tags.into_iter().map(|(key, value)| (key.to_owned(), to_value(value))).collect()
     }
 
-    /// The geometry, scaled to `util::EXTENT`. Version 1 polygons go
+    /// The geometry, scaled to [`EXTENT`]. Version 1 polygons go
     /// through [`fixup_polygons`].
     pub(crate) fn geometry(&self) -> Result<GeometryCollection, TileError> {
         let scale = EXTENT as f32 / self.layer.extent() as f32;
@@ -280,11 +295,11 @@ fn to_value(value: MvtValueRef<'_>) -> Value {
 }
 
 /// Decodes a feature's geometry commands into rings, scaling each
-/// coordinate by `scale` and rounding it, as `mapbox::vector_tile`'s
-/// `feature::getGeometries` does. A `MoveTo` starts a new ring (each point
-/// of a multipoint is a ring of its own), a `ClosePath` repeats the ring's
-/// first point, and no commands give one empty ring. The errors are C++'s
-/// `std::runtime_error` texts, or fast-mvt's for malformed commands.
+/// coordinate by `scale` and rounding it. A `MoveTo` starts a new ring
+/// (each point of a multipoint is a ring of its own), a `ClosePath` repeats
+/// the ring's first point, and no commands give one empty ring. Fails for
+/// an unknown command, a command short of its parameters, a coordinate
+/// outside the `i16` range, or fast-mvt's error for malformed commands.
 fn decode_geometry(
     mut commands: impl Iterator<Item = MvtResult<u32>>,
     scale: f32,
@@ -309,7 +324,8 @@ fn decode_geometry(
     }
 
     /// The most points a command reserves room for: its count comes from
-    /// the tile, unchecked (C++ caps it the same way).
+    /// the tile, unchecked, and a malformed tile mustn't reserve much more
+    /// than it holds.
     const MAX_RESERVE: usize = 1024 * 1024 / 16;
 
     let mut next = || commands.next().transpose().map_err(|e| e.to_string());
@@ -337,7 +353,7 @@ fn decode_geometry(
                     let px = (x as f32 * scale).round();
                     let py = (y as f32 * scale).round();
                     if px > max || px < min || py > max || py < min {
-                        return Err("paths outside valid range of coordinate_type".to_owned());
+                        return Err("geometry coordinates outside the i16 range".to_owned());
                     }
                     // A NaN scale passes the range check and becomes 0.
                     ring.push(Point::new(px as i16, py as i16));
@@ -390,6 +406,6 @@ mod tests {
         let error = |commands: &[u32], scale| decode_geometry(commands.iter().copied().map(Ok), scale).unwrap_err();
         assert_eq!(error(&[3], 1.0), "unknown command");
         assert_eq!(error(&[17, 2, 4, 2], 1.0), "geometry command parameters past the end");
-        assert_eq!(error(&[9, 2, 0], 40000.0), "paths outside valid range of coordinate_type");
+        assert_eq!(error(&[9, 2, 0], 40000.0), "geometry coordinates outside the i16 range");
     }
 }

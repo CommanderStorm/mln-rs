@@ -73,6 +73,9 @@ const ALPHA: f64 = 0.05;
 /// the CPU's work, doesn't. A scenario's other times move with them.
 const TESTED_TIMES: [&str; 2] = ["wall", "gpu"];
 
+/// The JSON format version for recorded `mln-bench baseline` snapshots.
+const BASELINE_FORMAT: u32 = 1;
+
 pub(crate) struct Options {
     pub(crate) base: String,
     pub(crate) filters: Vec<String>,
@@ -82,6 +85,19 @@ pub(crate) struct Options {
     pub(crate) max_load: f64,
     /// Whether the ref runs its own harness instead of this checkout's.
     pub(crate) own_harness: bool,
+    /// Optional pre-recorded baseline JSON (`mln-bench baseline --out`) to
+    /// reuse when its harness and environment match this checkout.
+    pub(crate) base_samples: Option<PathBuf>,
+}
+
+/// Recorded base runs and layout probe runs of one commit, written by
+/// `mln-bench baseline --out <path>` and consumed by `compare --base-samples`.
+#[derive(Debug, Serialize, Deserialize)]
+struct Baseline {
+    format: u32,
+    commit: String,
+    harness: String,
+    samples: Samples,
 }
 
 /// Which way a metric moved, when it moved beyond its noise. Lower is
@@ -161,6 +177,192 @@ impl Comparison {
     }
 }
 
+/// Builds this checkout (normal and `layout-probe`), runs every scenario that
+/// `filters` select [`SPREAD_RUNS`] times plus one layout-probe run, and writes
+/// a reusable baseline JSON to `out`.
+pub(crate) fn record_baseline(filters: &[String], out: &Path) -> Result<(), String> {
+    let selected = scenarios::select(filters);
+    if selected.is_empty() {
+        return Err("no scenario matches the filters".to_owned());
+    }
+    let root = PathBuf::from(git(Path::new("."), &["rev-parse", "--show-toplevel"])?);
+    if !root.join("tools/bench/profile.toml").exists() {
+        return Err(format!("{} has no tools/bench to baseline", root.display()));
+    }
+    if !git(&root, &["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        return Err("working tree has uncommitted changes; commit or stash them before recording a baseline".to_owned());
+    }
+    let commit = git(&root, &["rev-parse", "HEAD"])?;
+
+    eprintln!("mln-bench: building baseline for {}", short(&commit));
+    let built = build(&root, &root.join("Cargo.toml"), None, None)?;
+    let target = built.parent().and_then(Path::parent).ok_or("the binary's target directory")?;
+    let work = target.join("bench-compare");
+    std::fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
+    let _lock = lock(&work)?;
+    let binary = keep_binary(&built, &work.join("bin/baseline"))?;
+
+    eprintln!("mln-bench: building layout probe for {}", short(&commit));
+    // Build the layout probe in a separate target directory under the lock so
+    // it cannot overwrite a concurrent `compare`'s candidate executable.
+    let built_probe = build(&root, &root.join("Cargo.toml"), Some(&work.join("target")), Some("layout-probe"))?;
+    let probe = keep_binary(&built_probe, &work.join("bin/baseline-probe"))?;
+
+    let _measuring = host::measuring(false)?;
+    eprintln!("mln-bench: warming up baseline");
+    let harness = harness_of(&warm_up(&binary, &selected)?)?;
+    let mut samples = Samples::new();
+    for scenario in &selected {
+        let mut runs = Vec::with_capacity(SPREAD_RUNS);
+        for round in 0..SPREAD_RUNS {
+            eprintln!("mln-bench: {}: baseline run {} of {SPREAD_RUNS}", scenario.name, round + 1);
+            let run = run_in_process(&binary, scenario.name, None)?;
+            if run.harness != harness {
+                return Err(format!("{}: harness changed while recording baseline", scenario.name));
+            }
+            runs.push(run);
+        }
+        samples.insert(scenario.name.to_owned(), runs);
+    }
+
+    eprintln!("mln-bench: running layout probe");
+    warm_up(&probe, &selected)?;
+    for scenario in &selected {
+        let run = run_in_process(&probe, scenario.name, None)?;
+        samples.insert(format!("{} (layout probe)", scenario.name), vec![run]);
+    }
+
+    let baseline = Baseline { format: BASELINE_FORMAT, commit, harness, samples };
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    let json = serde_json::to_string(&baseline).map_err(|error| error.to_string())?;
+    std::fs::write(out, json).map_err(|error| format!("{}: {error}", out.display()))?;
+    eprintln!("mln-bench: wrote baseline to {}", out.display());
+    Ok(())
+}
+
+/// Checks whether `baseline` can satisfy a fast-path comparison for `selected`
+/// scenarios against `warmups` (one warm-up run per scenario of `candidate`).
+/// Returns `Ok(matched)` with the usable base runs per scenario, or `Err(why)`
+/// when the comparison must fall back to building `<ref>`.
+fn match_baseline<'a>(
+    baseline: &'a Baseline,
+    expected_commit: &str,
+    selected: &[&Scenario],
+    warmups: &[Run],
+    harness: &str,
+) -> Result<Vec<Vec<&'a Run>>, String> {
+    if baseline.format != BASELINE_FORMAT {
+        return Err(format!("unsupported baseline format {}", baseline.format));
+    }
+    if baseline.commit != expected_commit {
+        return Err(format!("commit changed ({} -> {})", short(&baseline.commit), short(expected_commit)));
+    }
+    if baseline.harness != harness {
+        return Err(format!("harness changed ({} -> {harness})", baseline.harness));
+    }
+    let mut matched = Vec::with_capacity(selected.len());
+    for (scenario, warmup) in selected.iter().zip(warmups) {
+        let runs: Vec<&Run> = baseline
+            .samples
+            .get(scenario.name)
+            .into_iter()
+            .flatten()
+            .filter(|run| run.harness == harness && run.environment == warmup.environment)
+            .collect();
+        if runs.len() < SPREAD_RUNS {
+            return Err(format!("{} has {} matching base runs (need {SPREAD_RUNS})", scenario.name, runs.len()));
+        }
+        matched.push(runs);
+    }
+    Ok(matched)
+}
+
+/// Compares `candidate` against a pre-recorded `baseline_path` when its
+/// commit, harness, and environment match, returning `Ok(None)` to fall back
+/// to building `<ref>` otherwise.
+fn try_compare_with_baseline(
+    candidate: &Path,
+    selected: &[&Scenario],
+    baseline_path: &Path,
+    samples_dir: &Path,
+    base_label: &str,
+    expected_commit: &str,
+) -> Result<Option<Comparison>, String> {
+    let raw = match std::fs::read_to_string(baseline_path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            eprintln!(
+                "mln-bench: cached baseline {} unreadable ({error}); building {base_label}",
+                baseline_path.display()
+            );
+            return Ok(None);
+        }
+    };
+    let baseline: Baseline = match serde_json::from_str(&raw) {
+        Ok(baseline) => baseline,
+        Err(error) => {
+            eprintln!(
+                "mln-bench: cached baseline {} invalid ({error}); building {base_label}",
+                baseline_path.display()
+            );
+            return Ok(None);
+        }
+    };
+
+    let _measuring = host::measuring(false)?;
+    eprintln!("mln-bench: warming up this checkout");
+    let warmups = warm_up(candidate, selected)?;
+    let harness = harness_of(&warmups)?;
+    let matched = match match_baseline(&baseline, expected_commit, selected, &warmups, &harness) {
+        Ok(matched) => matched,
+        Err(reason) => {
+            eprintln!("mln-bench: cached baseline unusable ({reason}); building {base_label}");
+            return Ok(None);
+        }
+    };
+
+    eprintln!("mln-bench: reusing cached baseline for {} (harness {harness})", short(&baseline.commit));
+    let mut comparisons = Vec::with_capacity(selected.len());
+    for (scenario, base_refs) in selected.iter().zip(matched) {
+        eprintln!("mln-bench: {}: this checkout", scenario.name);
+        let base_counts: Vec<Run> = base_refs.into_iter().cloned().collect();
+        let mut candidate_runs = vec![run_in_process(candidate, scenario.name, None)?];
+        if candidate_runs[0].harness != harness {
+            return Err(format!("{}: a side's harness changed while it ran", scenario.name));
+        }
+        let mut layout = layout_noise(samples_dir, scenario.name, &candidate_runs[0].environment);
+        accumulate_layout_noise(&baseline.samples, scenario.name, &candidate_runs[0].environment, &mut layout);
+        let base_side = Base { runs: &base_counts[..1], counts: &base_counts, layout: &layout };
+        let mut comparison = compare_scenario(scenario, &base_side, &candidate_runs, None);
+        if comparison.has_count_moved() {
+            while candidate_runs.len() < CONFIRM_RUNS {
+                eprintln!("mln-bench: {}: this checkout again, to confirm its changes", scenario.name);
+                let run = run_in_process(candidate, scenario.name, None)?;
+                if run.harness != harness {
+                    return Err(format!("{}: a side's harness changed while it ran", scenario.name));
+                }
+                candidate_runs.push(run);
+            }
+            comparison = compare_scenario(scenario, &base_side, &candidate_runs, None);
+        }
+        comparisons.push(comparison);
+    }
+
+    Ok(Some(Comparison {
+        base: base_label.to_owned(),
+        base_commit: baseline.commit,
+        harness,
+        base_harness: baseline.harness,
+        only_base: Vec::new(),
+        only_this: Vec::new(),
+        rounds: None,
+        load: None,
+        scenarios: comparisons,
+    }))
+}
+
 /// Builds both sides, runs the scenarios `options.filters` selects and
 /// compares them.
 pub(crate) fn compare(options: &Options) -> Result<Comparison, String> {
@@ -195,6 +397,21 @@ pub(crate) fn compare(options: &Options) -> Result<Comparison, String> {
     let work = target.join("bench-compare");
     std::fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
     let _lock = lock(&work)?;
+
+    if let Some(baseline_path) = &options.base_samples
+        && options.rounds.is_none()
+        && !own
+        && let Some(comparison) = try_compare_with_baseline(
+            &candidate,
+            &selected,
+            baseline_path,
+            &work.join("samples"),
+            &options.base,
+            &commit,
+        )?
+    {
+        return Ok(comparison);
+    }
 
     let whose = if own { "its own" } else { "this checkout's" };
     eprintln!("mln-bench: building {} ({}) with {whose} harness", options.base, short(&commit));
@@ -478,6 +695,34 @@ struct Base<'a> {
     layout: &'a BTreeMap<String, f64>,
 }
 
+/// Updates `noise` with the largest instruction shift a layout probe in `kept`
+/// observed for `scenario` in `environment`.
+fn accumulate_layout_noise(
+    kept: &Samples,
+    scenario: &str,
+    environment: &Environment,
+    noise: &mut BTreeMap<String, f64>,
+) {
+    let of = |key: &str| -> Vec<&Run> {
+        kept.get(key).into_iter().flatten().filter(|run| &run.environment == environment).collect()
+    };
+    let (base, probe) = (of(scenario), of(&format!("{scenario} (layout probe)")));
+    let Some(probe) = probe.first() else { return };
+    // Only the base's runs of the probe's harness: another harness's
+    // differ by more than where the code lies.
+    let base: Vec<&Run> = base.into_iter().filter(|run| run.harness == probe.harness).collect();
+    for metric in probe.metrics.iter().filter(|metric| metric.name.starts_with("instructions")) {
+        let values: Vec<f64> = base.iter().filter_map(|run| run.metric(&metric.name)).map(|m| m.value).collect();
+        if values.is_empty() {
+            continue;
+        }
+        let median = median(&values);
+        let moved = relative(metric.value - median, median).abs();
+        let largest = noise.entry(metric.name.clone()).or_default();
+        *largest = largest.max(moved);
+    }
+}
+
 /// How far moving the code moves each instruction count of `scenario` in
 /// `environment`: for each, the largest fraction of the base's median that
 /// the layout probe of any ref compared so far moved it by, from the kept
@@ -488,24 +733,7 @@ fn layout_noise(samples: &Path, scenario: &str, environment: &Environment) -> BT
     let Ok(entries) = std::fs::read_dir(samples) else { return noise };
     for entry in entries.flatten() {
         let kept = read_samples(&entry.path());
-        let of = |key: &str| -> Vec<&Run> {
-            kept.get(key).into_iter().flatten().filter(|run| &run.environment == environment).collect()
-        };
-        let (base, probe) = (of(scenario), of(&format!("{scenario} (layout probe)")));
-        let Some(probe) = probe.first() else { continue };
-        // Only the base's runs of the probe's harness: another harness's
-        // differ by more than where the code lies.
-        let base: Vec<&Run> = base.into_iter().filter(|run| run.harness == probe.harness).collect();
-        for metric in probe.metrics.iter().filter(|metric| metric.name.starts_with("instructions")) {
-            let values: Vec<f64> = base.iter().filter_map(|run| run.metric(&metric.name)).map(|m| m.value).collect();
-            if values.is_empty() {
-                continue;
-            }
-            let median = median(&values);
-            let moved = relative(metric.value - median, median).abs();
-            let largest = noise.entry(metric.name.clone()).or_default();
-            *largest = largest.max(moved);
-        }
+        accumulate_layout_noise(&kept, scenario, environment, &mut noise);
     }
     noise
 }
@@ -1143,6 +1371,36 @@ mod tests {
         assert_eq!(both.iter().map(|scenario| scenario.name).collect::<Vec<_>>(), ["micro/a", "micro/c"]);
         assert_eq!(only_base, ["micro/old"]);
         assert_eq!(only_this, ["micro/b"]);
+    }
+
+    #[test]
+    fn baseline_matches_or_rejects_harness_environment_and_missing_scenarios() {
+        const OTHER: Scenario = Scenario { name: "micro/other", kind: Kind::Micro, question: "?", run: |_| {} };
+        let samples = Samples::from([
+            ("micro/test/case".to_owned(), vec![run(1000.0, 1.0), run(1001.0, 1.0), run(1002.0, 1.0)]),
+            ("micro/test/case (layout probe)".to_owned(), vec![run(1025.0, 1.0)]),
+        ]);
+        let baseline =
+            Baseline { format: BASELINE_FORMAT, commit: "abc1234".to_owned(), harness: "h".to_owned(), samples };
+        let warmup = run(1000.0, 1.0);
+        let matched = match_baseline(&baseline, "abc1234", &[&SCENARIO], std::slice::from_ref(&warmup), "h").unwrap();
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].len(), 3);
+
+        let mut noise = BTreeMap::new();
+        accumulate_layout_noise(&baseline.samples, SCENARIO.name, &warmup.environment, &mut noise);
+        assert!((noise["instructions"] - (24.0 / 1001.0)).abs() < 1e-9);
+
+        assert!(match_baseline(&baseline, "def5678", &[&SCENARIO], std::slice::from_ref(&warmup), "h").is_err());
+        assert!(
+            match_baseline(&baseline, "abc1234", &[&SCENARIO], std::slice::from_ref(&warmup), "other-harness").is_err()
+        );
+
+        let mut other_env = warmup;
+        other_env.environment.cpu = "different-cpu".to_owned();
+        assert!(match_baseline(&baseline, "abc1234", &[&SCENARIO], &[other_env], "h").is_err());
+
+        assert!(match_baseline(&baseline, "abc1234", &[&OTHER], &[run(1000.0, 1.0)], "h").is_err());
     }
 
     /// Runs `git args` in `dir`, as a committer of its own.

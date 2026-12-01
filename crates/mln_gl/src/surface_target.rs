@@ -105,7 +105,7 @@ fn set_ohos_buffer_geometry(window: *mut c_void, size: Size) {
         )
     };
     if status != 0 {
-        log::error!(target: log_target::GRAPHICS_BACKEND, "Setting the window's buffer geometry failed: {status}");
+        tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %status, "Setting the window's buffer geometry failed");
     }
 }
 
@@ -188,7 +188,7 @@ impl Drop for DisplayUse {
         if shared[index].users == 0 {
             shared.remove(index);
             if let Err(e) = self.egl.terminate(self.display) {
-                log::error!(target: log_target::GRAPHICS_BACKEND, "eglTerminate() failed: {e}");
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "eglTerminate() failed");
             }
         }
     }
@@ -382,7 +382,7 @@ impl EglWindow {
                 Some(surface)
             }
             Err(e) => {
-                log::error!(target: log_target::GRAPHICS_BACKEND, "Could not create a window surface: {e}");
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Could not create a window surface");
                 None
             }
         }
@@ -437,7 +437,7 @@ impl EglWindow {
         match self.egl.swap_buffers(self.display, surface) {
             Ok(()) => true,
             Err(e) => {
-                log::error!(target: log_target::GRAPHICS_BACKEND, "eglSwapBuffers() failed: {e}");
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "eglSwapBuffers() failed");
                 false
             }
         }
@@ -461,7 +461,7 @@ impl EglWindow {
         self.context_state = ContextState::Idle;
         let left = if current { self.make_current() } else { self.clear_current() };
         if let Err(e) = left {
-            log::error!(target: log_target::GRAPHICS_BACKEND, "Leaving the window's surface failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Leaving the window's surface failed");
         }
         if let Some(surface) = self.surface.take() {
             let _ = self.egl.destroy_surface(self.display, surface);
@@ -494,13 +494,13 @@ struct WindowContext(EglWindow);
 impl PlatformContext for WindowContext {
     fn make_current(&mut self) {
         if let Err(e) = self.0.make_current() {
-            log::error!(target: log_target::GRAPHICS_BACKEND, "Switching OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Switching OpenGL context failed");
         }
     }
 
     fn done_current(&mut self) {
         if let Err(e) = self.0.clear_current() {
-            log::error!(target: log_target::GRAPHICS_BACKEND, "Removing OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Removing OpenGL context failed");
         }
     }
 
@@ -537,20 +537,20 @@ impl SurfaceTarget {
     /// `cap_frame_rate`, presenting to an X11 or Android window waits for the
     /// display.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when EGL has no
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when EGL has no
     /// OpenGL ES 3.0 context for the window.
     pub fn with_backend(
         window: Arc<dyn Window>,
         framebuffer_size: Size,
         cap_frame_rate: bool,
     ) -> Result<(RendererBackend, SurfaceTarget), Error> {
-        let mut window = EglWindow::new(window, framebuffer_size, cap_frame_rate).map_err(Error::native)?;
+        let mut window = EglWindow::new(window, framebuffer_size, cap_frame_rate).map_err(Error::failed)?;
         // glow asks the context what it is, so it has to be current: without
         // a surface where EGL can, which leaves the window alone.
         if window.make_current().is_err() {
             window.surfaceless = false;
             window.context_state = ContextState::PresentingOffSurface;
-            window.make_current().map_err(|e| Error::native(format!("Switching OpenGL context failed: {e}")))?;
+            window.make_current().map_err(|e| Error::failed(format!("Switching OpenGL context failed: {e}")))?;
         }
         // SAFETY: the context is current, and EGL gives the functions of its
         // API.
@@ -621,7 +621,7 @@ impl FrameTarget for SurfaceTarget {
                 // on the window's.
                 window.context_state = ContextState::PresentingOnSurface;
                 if let Err(e) = window.make_current() {
-                    log::error!(target: log_target::GRAPHICS_BACKEND, "Switching OpenGL context failed: {e}");
+                    tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Switching OpenGL context failed");
                 }
             }
             window.context_state.is_on_surface()
@@ -649,7 +649,9 @@ impl FrameTarget for SurfaceTarget {
         if std::mem::take(&mut self.readback_requested) {
             match read_texels(gpu, image.color, TextureRegion::whole(image.size)) {
                 Ok(texels) => self.readback = Some(FramePixels { size: image.size, data: texels }),
-                Err(error) => log::error!(target: log_target::RENDER, "Reading a window's frame back failed: {error}"),
+                Err(error) => {
+                    tracing::error!(target: log_target::RENDER, error = %error, "Reading a window's frame back failed");
+                }
             }
         }
         self.image.release(gpu);

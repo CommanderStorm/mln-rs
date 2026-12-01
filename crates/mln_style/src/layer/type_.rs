@@ -191,6 +191,20 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
         false
     }
 
+    /// Whether going from `a` to `b` changes a paint property that the
+    /// type's buckets are laid out with, besides the data-driven values
+    /// that the property table says they are.
+    fn paint_lays_out(_a: &LayerStyle<Self>, _b: &LayerStyle<Self>) -> bool {
+        false
+    }
+
+    /// The global-state keys of the paint properties that the type's buckets
+    /// are laid out with, as [`paint_lays_out`](Self::paint_lays_out) counts
+    /// them: a change of one of their values lays the layer out again.
+    fn paint_layout_global_state_refs(_style: &LayerStyle<Self>) -> Option<&VecSet<String>> {
+        None
+    }
+
     /// The layout property that raises the layer's content above the
     /// ground, if the type has one.
     fn content_elevation(_style: &LayerStyle<Self>) -> Option<&PropertyValue<f32>> {
@@ -218,8 +232,8 @@ pub struct LayerBase {
     pub source: String,
     pub source_layer: String,
     pub filter: Filter,
-    pub min_zoom: f32,
-    pub max_zoom: f32,
+    pub min_zoom: f64,
+    pub max_zoom: f64,
     pub visibility: VisibilityType,
     /// The layer's extension members, which tile workers don't get.
     #[wire(skip)]
@@ -235,8 +249,8 @@ impl LayerBase {
             source: source_id,
             source_layer: String::new(),
             filter: Filter::default(),
-            min_zoom: f32::NEG_INFINITY,
-            max_zoom: f32::INFINITY,
+            min_zoom: f64::NEG_INFINITY,
+            max_zoom: f64::INFINITY,
             visibility: VisibilityType::Visible,
             members: Members::default(),
         }
@@ -248,7 +262,7 @@ impl LayerBase {
         &self.members
     }
 
-    pub(crate) fn get_filter_dependencies(&self) -> Dependency {
+    pub(crate) fn filter_dependencies(&self) -> Dependency {
         match &self.filter.expression {
             Some(expression) => expression.dependencies(),
             None => Dependency::NONE,
@@ -375,7 +389,7 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
 
     /// The property `name` (or a paint property's `<name>-transition`),
     /// undefined for a name the type lacks.
-    fn get_property(&self, name: &str) -> StyleProperty;
+    fn property(&self, name: &str) -> StyleProperty;
 
     /// Writes the defined properties into a layer's style JSON `out`, under
     /// "paint" and "layout". A key already there stays.
@@ -402,12 +416,17 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
     }
 
     fn layout_dependencies(&self) -> Dependency {
-        self.layout.dependencies() | self.base.get_filter_dependencies()
+        let paint =
+            if T::paint_layout_global_state_refs(self).is_some() { Dependency::GLOBAL_STATE } else { Dependency::NONE };
+        self.layout.dependencies() | self.base.filter_dependencies() | paint
     }
 
     fn collect_layout_global_state_refs(&self, refs: &mut VecSet<String>) {
         self.layout.collect_global_state_refs(refs);
         self.base.collect_filter_global_state_refs(refs);
+        if let Some(paint) = T::paint_layout_global_state_refs(self) {
+            refs.extend(paint.iter().cloned());
+        }
     }
 
     fn populate_font_stack(&self, out: &mut VecSet<FontStack>) {
@@ -422,8 +441,8 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
         style_entry::<T>()
     }
 
-    fn get_property(&self, name: &str) -> StyleProperty {
-        table::get_property(self, name)
+    fn property(&self, name: &str) -> StyleProperty {
+        table::property(self, name)
     }
 
     fn serialize_properties(&self, out: &mut ValueObject) {
@@ -446,7 +465,8 @@ fn layout_difference<T: StyleLayerType>(a: &LayerStyle<T>, b: &LayerStyle<T>) ->
     T::INFO.source == SourceKind::Geometry
         && (a.base.filter != b.base.filter
             || a.base.visibility != b.base.visibility
-            || table::layout_properties_differ(a, b, T::has_section_overrides(a)))
+            || table::layout_properties_differ(a, b, T::has_section_overrides(a))
+            || T::paint_lays_out(a, b))
 }
 
 /// A layer type, whichever it is.
@@ -562,3 +582,7 @@ impl std::fmt::Debug for dyn ErasedLayerStyle {
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+#[path = "type_test.rs"]
+mod tests;

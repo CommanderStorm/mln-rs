@@ -71,18 +71,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn measures_turns_across_repeated_vertices() {
-        let line = [(0, 0), (4, 0), (4, 0), (4, 4)].map(|(x, y)| Point::new(x, y));
-        let anchor = Anchor::new(4.0, 0.0, 0.0, Some(0));
-        assert!(!check_max_angle(&line, &anchor, 4.0, 2.0, FRAC_PI_4));
-        assert!(check_max_angle(&line, &anchor, 4.0, 2.0, FRAC_PI_2 + 0.01));
-    }
-
-    #[test]
-    fn fails_without_room_before_the_line_start() {
-        let line = [(0, 0), (10, 0)].map(|(x, y)| Point::new(x, y));
-        let anchor = Anchor::new(1.0, 0.0, 0.0, Some(0));
-        assert!(!check_max_angle(&line, &anchor, 4.0, 2.0, FRAC_PI_4));
-        assert!(check_max_angle(&line, &anchor, 2.0, 2.0, FRAC_PI_4));
+    fn a_label_fits_where_the_line_turns_less_than_the_angle_under_it() {
+        let corner = [(0, 0), (4, 0), (4, 0), (4, 4)].map(|(x, y)| Point::new(x, y));
+        let straight = [(0, 0), (10, 0)].map(|(x, y)| Point::new(x, y));
+        let at = |x| Anchor::new(x, 0.0, 0.0, Some(0));
+        for (line, anchor, label_length, max_angle, fits) in [
+            // The turn is measured across the repeated vertex.
+            (&corner[..], at(4.0), 4.0, FRAC_PI_4, false),
+            (&corner, at(4.0), 4.0, FRAC_PI_2 + 0.01, true),
+            // Half the label must fit before the anchor.
+            (&straight, at(1.0), 4.0, FRAC_PI_4, false),
+            (&straight, at(1.0), 2.0, FRAC_PI_4, true),
+        ] {
+            assert_eq!(check_max_angle(line, &anchor, label_length, 2.0, max_angle), fits, "{line:?} at {anchor:?}");
+        }
     }
 }

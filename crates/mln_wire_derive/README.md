@@ -8,6 +8,5 @@
 
 `#[derive(Wire)]` for `mln-rs-wire`.
 
-Part of [mln-rs](https://github.com/maplibre/mln-rs), a Rust port of the
-[MapLibre Native](https://github.com/maplibre/maplibre-native) map rendering
-core. All its crates are released together, at the same version.
+Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
+written in Rust. All its crates are released together, at the same version.

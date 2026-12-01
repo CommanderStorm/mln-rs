@@ -34,7 +34,8 @@ gl = ["mln_runtime/gl", "dep:mln_gl"]
 geo-types.workspace = true
 geojson.workspace = true
 glam.workspace = true
-log = { workspace = true, features = ["kv"] }
+tracing.workspace = true
+tracing-log.workspace = true
 mln_gfx.workspace = true
 # The built-in registrations.
 mln_builtins.workspace = true

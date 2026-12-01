@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use mln_style::Source;
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::layer::SourceKind;
 use mln_style::source::{ErasedDescription, ErasedStyleSourceType, SourceData, style_source_entry};
@@ -41,9 +42,11 @@ pub(crate) trait ErasedSourceType: Send + Sync + 'static {
     fn supply(&self, source: &Source) -> Supplied;
     fn plan_load(&self, source: &Source) -> Load<ErasedDescription>;
     fn describes_in_background(&self) -> bool;
-    /// [`SourceType::describe`] of `data` for the source's options, as a job
-    /// that owns what it needs and may run on another thread.
-    fn describe_job(&self, source: &Source, data: Option<Data>) -> DescribeJob;
+    fn describes_in_world(&self) -> bool;
+    /// [`SourceType::describe`] of `data` for the source's options in
+    /// `world`, as a job that owns what it needs and may run on another
+    /// thread.
+    fn describe_job(&self, source: &Source, world: &WorldMapping, data: Option<Data>) -> DescribeJob;
     /// [`SourceType::describe_image`] for the source's options, as a job
     /// that owns what it needs and may run on another thread.
     fn describe_image_job(&self, source: &Source) -> DescribeImageJob;
@@ -108,21 +111,26 @@ impl<T: SourceType> ErasedSourceType for Entry<T> {
         T::DESCRIBES_IN_BACKGROUND
     }
 
-    fn describe_job(&self, source: &Source, data: Option<Data>) -> DescribeJob {
+    fn describes_in_world(&self) -> bool {
+        T::DESCRIBES_IN_WORLD
+    }
+
+    fn describe_job(&self, source: &Source, world: &WorldMapping, data: Option<Data>) -> DescribeJob {
         let options = self::data::<T>(source).map(|source| source.options.clone());
+        let world = world.clone();
         Box::new(move |respond| {
             let Some(options) = options else {
-                respond(Err(Error::native("a source of another type")));
+                respond(Err(Error::failed("a source of another type")));
                 return;
             };
-            T::describe(&options, data, Box::new(move |described| respond(described.map(|d| d.map(erase)))));
+            T::describe(&options, &world, data, Box::new(move |described| respond(described.map(|d| d.map(erase)))));
         })
     }
 
     fn describe_image_job(&self, source: &Source) -> DescribeImageJob {
         let options = data::<T>(source).map(|source| source.options.clone());
         Box::new(move |image| {
-            let options = options.ok_or_else(|| Error::native("a source of another type"))?;
+            let options = options.ok_or_else(|| Error::failed("a source of another type"))?;
             T::describe_image(&options, image).map(|d| d.map(erase))
         })
     }

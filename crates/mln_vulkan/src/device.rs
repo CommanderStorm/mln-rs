@@ -63,7 +63,7 @@ fn loader_error(context: &str, result: vk::Result) -> Error {
     if matches!(result, vk::Result::ERROR_INCOMPATIBLE_DRIVER | vk::Result::ERROR_INITIALIZATION_FAILED) {
         Error::unsupported(message)
     } else {
-        Error::native(message)
+        Error::failed(message)
     }
 }
 
@@ -158,16 +158,15 @@ unsafe extern "system" fn debug_utils_callback(
         let _ = writeln!(std::io::stderr(), "Vulkan validation error: {message}\n{backtrace}");
         std::process::abort();
     }
-    let level = if is_error {
-        log::Level::Error
+    if is_error {
+        tracing::error!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
     } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::WARNING) {
-        log::Level::Warn
+        tracing::warn!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
     } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::INFO) {
-        log::Level::Info
+        tracing::info!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
     } else {
-        log::Level::Debug
-    };
-    log::log!(target: log_target::RENDER, level, "{message}");
+        tracing::debug!(target: log_target::RENDER, detail = %message, "Vulkan validation message");
+    }
     vk::FALSE
 }
 
@@ -286,7 +285,7 @@ impl LibraryInstance {
                     return Err(Error::unsupported("Vulkan layers not found"));
                 }
                 if validation_required {
-                    log::error!(target: log_target::RENDER, "Vulkan layers not found");
+                    tracing::error!(target: log_target::RENDER, "Vulkan layers not found");
                 }
                 validation = Validation::Off;
             }
@@ -306,9 +305,9 @@ impl LibraryInstance {
         // version renders without them.
         let api_version = loader_version.min(vk::API_VERSION_1_2);
         let app_info = vk::ApplicationInfo::default()
-            .application_name(c"maplibre-native")
+            .application_name(c"mln-rs")
             .application_version(1)
-            .engine_name(c"maplibre-native")
+            .engine_name(c"mln-rs")
             .engine_version(1)
             .api_version(api_version);
         let layer_pointers = pointers(&layers);
@@ -339,9 +338,10 @@ impl LibraryInstance {
                 .user_data(abort as *mut c_void);
             // SAFETY: the callback is a function for the life of the
             // program, and reads its user data only as a flag.
-            match unsafe { loader.create_debug_utils_messenger(&create_info, None) } {
-                Ok(handle) => messenger = Some(handle),
-                Err(_) => log::error!(target: log_target::RENDER, "Failed to register Vulkan debug utils callback"),
+            if let Ok(handle) = unsafe { loader.create_debug_utils_messenger(&create_info, None) } {
+                messenger = Some(handle);
+            } else {
+                tracing::error!(target: log_target::RENDER, "Failed to register Vulkan debug utils callback");
             }
         }
         Ok(LibraryInstance { entry, instance, extensions, api_version, messenger })
@@ -560,7 +560,7 @@ impl Device {
     /// Vulkan library or a GPU that can render, or without what
     /// `MLN_VULKAN_VALIDATION=abort` needs of the instance, with
     /// [`ErrorKind::NotFound`](mln_gfx::ErrorKind) when there is no GPU at
-    /// `adapter_index`, and with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// `adapter_index`, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when a Vulkan call fails.
     pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
         Self::create(Selector::Index(adapter_index))
@@ -608,7 +608,7 @@ impl Device {
             (device.get_device_queue(queue_family_index, 0), instance.get_physical_device_properties(physical_device))
         };
         let name = properties.device_name_as_c_str().map(CStr::to_string_lossy).unwrap_or_default();
-        log::info!(target: log_target::RENDER, "graphics device uses Vulkan physical device {name}");
+        tracing::info!(target: log_target::RENDER, device = %name, "graphics device uses a Vulkan physical device");
         let get_instance_proc_addr = entry.static_fn().get_instance_proc_addr;
         let get_device_proc_addr = instance.fp_v1_0().get_device_proc_addr;
         Ok(Device {
@@ -705,7 +705,7 @@ impl Device {
             (
                 instance
                     .enumerate_device_extension_properties(physical_device)
-                    .map_err(|e| Error::native(format!("Vulkan device extensions: {e}")))?,
+                    .map_err(|e| Error::failed(format!("Vulkan device extensions: {e}")))?,
                 instance.get_physical_device_properties(physical_device).api_version,
                 instance.get_physical_device_features(physical_device),
             )
@@ -769,13 +769,13 @@ impl Device {
             if supported.wide_lines == vk::TRUE {
                 enabled.wide_lines = vk::TRUE;
             } else {
-                log::error!(target: log_target::RENDER, "Feature not available: wideLines");
+                tracing::error!(target: log_target::RENDER, "Feature not available: wideLines");
             }
         }
         if supported.sampler_anisotropy == vk::TRUE {
             enabled.sampler_anisotropy = vk::TRUE;
         } else {
-            log::error!(target: log_target::RENDER, "Feature not available: samplerAnisotropy");
+            tracing::error!(target: log_target::RENDER, "Feature not available: samplerAnisotropy");
         }
 
         let queue_priority = [1.0f32];
@@ -794,7 +794,7 @@ impl Device {
         // SAFETY: the create info points at live data, the queue family is
         // the GPU's, and the extensions and features are supported.
         let device = unsafe { instance.create_device(physical_device, &create_info, None) }
-            .map_err(|e| Error::native(format!("Failed to create a Vulkan device: {e}")))?;
+            .map_err(|e| Error::failed(format!("Failed to create a Vulkan device: {e}")))?;
         let (export_sync_fd, import_sync_fd) = if extensions.contains(&ash::khr::external_semaphore_fd::NAME) {
             sync_fd_support(instance, physical_device)
         } else {
@@ -837,7 +837,7 @@ impl Device {
     /// Vulkan library to look the functions up in, with
     /// [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) for a queue family
     /// that the GPU lacks or that has no graphics queue, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when the device's core
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the device's core
     /// functions can't be looked up.
     ///
     /// # Safety
@@ -882,7 +882,7 @@ impl Device {
                     std::mem::transmute::<*const c_void, vk::PFN_vkGetDeviceProcAddr>(instance_get_device_proc_addr)
                 }
             }
-            None => return Err(Error::native("The Vulkan instance has no vkGetDeviceProcAddr")),
+            None => return Err(Error::failed("The Vulkan instance has no vkGetDeviceProcAddr")),
         };
         // The instance's table looks device functions up through the host's
         // vkGetDeviceProcAddr, so that every device function a renderer
@@ -901,7 +901,7 @@ impl Device {
             unsafe { get_device_proc_addr(device, name.as_ptr()) }.is_some()
         };
         if !device_lookup(c"vkQueueSubmit") || !device_lookup(c"vkCreateImageView") {
-            return Err(Error::native("The Vulkan device's functions can't be looked up"));
+            return Err(Error::failed("The Vulkan device's functions can't be looked up"));
         }
         // SAFETY: a plain query of the host's GPU.
         let families = unsafe { instance.get_physical_device_queue_family_properties(physical_device) };
@@ -1104,7 +1104,7 @@ impl Device {
             })
         };
         if !waited {
-            log::error!(target: log_target::RENDER, "Vulkan device lost during {what}");
+            tracing::error!(target: log_target::RENDER, action = what, "Vulkan device lost");
         }
     }
 

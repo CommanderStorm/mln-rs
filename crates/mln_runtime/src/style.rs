@@ -7,14 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use geojson::{GeoJson, GeometryValue};
-use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data, set_data};
+use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data_in, set_data};
 use mln_builtins::sources::image::set_image;
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::Functions;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::hash::HashMap;
-use mln_style::image::Impl as StyleImage;
+use mln_style::image::StyleImage;
 use mln_style::range::Range;
 use mln_style::source::SourceData;
 use mln_style::sources::image::ImageSourceOptions;
@@ -388,13 +389,13 @@ fn source_info(registry: &mln_engine::Registry, source: &Source) -> SourceInfo {
 
 fn layer_info(layer: &mln_style::Layer) -> LayerInfo {
     LayerInfo {
-        id: layer.get_id().to_owned(),
+        id: layer.id().to_owned(),
         layer_type: layer.info().name,
-        source_id: Some(layer.get_source_id()).filter(|id| !id.is_empty()).map(str::to_owned),
-        source_layer: Some(layer.get_source_layer()).filter(|id| !id.is_empty()).map(str::to_owned),
-        min_zoom: Some(f64::from(layer.get_min_zoom())).filter(|zoom| zoom.is_finite()),
-        max_zoom: Some(f64::from(layer.get_max_zoom())).filter(|zoom| zoom.is_finite()),
-        visible: layer.get_visibility() != mln_style::types::VisibilityType::None,
+        source_id: Some(layer.source_id()).filter(|id| !id.is_empty()).map(str::to_owned),
+        source_layer: Some(layer.source_layer()).filter(|id| !id.is_empty()).map(str::to_owned),
+        min_zoom: Some(layer.min_zoom()).filter(|zoom| zoom.is_finite()),
+        max_zoom: Some(layer.max_zoom()).filter(|zoom| zoom.is_finite()),
+        visible: layer.visibility() != mln_style::types::VisibilityType::None,
     }
 }
 
@@ -408,8 +409,9 @@ pub(crate) fn parse_geojson(json: &str) -> Result<GeoJson, Error> {
 
 /// Clustering reads a feature collection of points, so a clustered source
 /// refuses other data up front, naming what it found. An empty collection
-/// holds nothing to cluster.
-fn check_clusterable(geojson: &GeoJson) -> Result<(), Error> {
+/// holds nothing to cluster. The source's filter (`filtered`) may drop the
+/// features that aren't points, so the build checks those it keeps.
+fn check_clusterable(geojson: &GeoJson, filtered: bool) -> Result<(), Error> {
     let features = match geojson {
         GeoJson::FeatureCollection(collection) => &collection.features,
         other => {
@@ -419,6 +421,9 @@ fn check_clusterable(geojson: &GeoJson) -> Result<(), Error> {
             )));
         }
     };
+    if filtered {
+        return Ok(());
+    }
     let point = |feature: &geojson::Feature| matches!(&feature.geometry, Some(g) if matches!(g.value, GeometryValue::Point { .. }));
     match features.iter().position(|feature| !point(feature)) {
         None => Ok(()),
@@ -663,7 +668,7 @@ impl Map {
         let image_id = image_id.into();
         self.command(move |map| {
             map.edit_loaded_style(|style| {
-                if style.get_image(&image_id).is_none() {
+                if style.image(&image_id).is_none() {
                     return Err(Error::not_found(format!("style image {} does not exist", quote(&image_id))));
                 }
                 style.apply(Edit::RemoveImage(image_id))
@@ -674,7 +679,7 @@ impl Map {
     /// An image of the style, or `None` when the style has no such image.
     pub fn style_image(&self, image_id: impl Into<String>) -> Result<Completion<Option<Arc<StyleImage>>>, Error> {
         let image_id = image_id.into();
-        self.query(move |map| Ok(map.style().get_image(&image_id).cloned()))
+        self.query(move |map| Ok(map.style().image(&image_id).cloned()))
     }
 
     // MARK: - Image sources
@@ -747,12 +752,12 @@ impl Map {
     /// A layer of the style, or `None` when the style has no such layer.
     pub fn style_layer(&self, layer_id: impl Into<String>) -> Result<Completion<Option<LayerInfo>>, Error> {
         let layer_id = layer_id.into();
-        self.query(move |map| Ok(map.style().get_layer(&layer_id).map(layer_info)))
+        self.query(move |map| Ok(map.style().layer(&layer_id).map(layer_info)))
     }
 
     /// The style's layers, from bottom to top.
     pub fn style_layers(&self) -> Result<Completion<Vec<LayerInfo>>, Error> {
-        self.query(|map| Ok(map.style().get_layers().map(layer_info).collect()))
+        self.query(|map| Ok(map.style().layers().map(layer_info).collect()))
     }
 
     /// Moves a layer below `before_layer_id`, or above every layer. See
@@ -775,7 +780,7 @@ impl Map {
 
     /// The default transition of the style's paint properties.
     pub fn style_transition_options(&self) -> Result<Completion<TransitionOptions>, Error> {
-        self.query(|map| Ok(map.style().get_transition_options()))
+        self.query(|map| Ok(map.style().transition_options()))
     }
 }
 
@@ -797,17 +802,18 @@ fn queue_geojson(
         let data = geojson_data(&entry.core, source_id)?;
         let geojson = parse_geojson(json)?;
         if data.options.options.cluster {
-            check_clusterable(&geojson)?;
+            check_clusterable(&geojson, data.options.options.filter.is_some())?;
         }
         let instance = find_source(&entry.core, source_id)?.instance();
-        Ok((instance, data.load, Arc::clone(&data.options.options), data.options.synchronous_update, geojson))
+        let building = BuildFor::new(&entry.core, &data.options.options);
+        Ok((instance, data.load, building, data.options.synchronous_update, geojson))
     })();
-    let (instance, load, options, synchronous, geojson) = match found {
+    let (instance, load, building, synchronous, geojson) = match found {
         Ok(found) => found,
         Err(error) => return Err((error, resolver)),
     };
     if synchronous {
-        return match create_geojson_data(geojson, &options) {
+        return match building.build(geojson) {
             Ok(data) => {
                 let edit = set_data(source_id, Some(data));
                 match entry.core.edit_style(|style| style.apply(edit)) {
@@ -825,21 +831,40 @@ fn queue_geojson(
     });
     if update.building.is_none() {
         update.instance = instance;
-        start_geojson(update, map_id, source_id.to_owned(), (options, load), geojson, resolver, background);
+        start_geojson(update, map_id, source_id.to_owned(), (building, load), geojson, resolver, background);
     } else if let Some((_, replaced)) = update.waiting.replace((geojson, resolver)) {
         outbox.resolve(replaced, Err(Error::cancelled("newer data for the source replaced it")));
     }
     Ok(None)
 }
 
-/// Builds `geojson` with `options` for `update`'s source, whose data is at
-/// `load`, on a background thread, then installs it from the runtime's
+/// What GeoJSON data is built for: a source's options, and how lng/lat maps
+/// to the world square of the map that draws it.
+struct BuildFor {
+    options: Arc<GeoJSONOptions>,
+    world: WorldMapping,
+}
+
+impl BuildFor {
+    /// Data for a source of `options` that `map` draws.
+    fn new(map: &mln_engine::map::Map, options: &Arc<GeoJSONOptions>) -> Self {
+        BuildFor { options: Arc::clone(options), world: map.transform_state().view().world().clone() }
+    }
+
+    /// The data of `geojson`, tiled in the world square.
+    fn build(&self, geojson: GeoJson) -> Result<Arc<dyn GeoJSONData>, Error> {
+        create_geojson_data_in(geojson, &self.options, &self.world)
+    }
+}
+
+/// Builds `geojson` as `building` says for `update`'s source, whose data is
+/// at `load`, on a background thread, then installs it from the runtime's
 /// thread.
 fn start_geojson(
     update: &mut GeoJsonUpdate,
     map_id: MapId,
     source_id: String,
-    (options, load): (Arc<GeoJSONOptions>, u64),
+    (building, load): (BuildFor, u64),
     geojson: GeoJson,
     resolver: Resolver<Applied>,
     background: Background,
@@ -851,23 +876,19 @@ fn start_geojson(
     update.building = Some((build, resolver));
     let next = background.clone();
     background.pool.spawn(move || {
-        let data = create_geojson_data(geojson, &options);
+        let data = building.build(geojson);
         post(&background.queue, move |core, outbox| {
             install_geojson(core, map_id, &source_id, (build, load), data, next, outbox);
         });
     });
 }
 
-/// The options and the data's load of the source `id`, if it's the GeoJSON
-/// source `instance`.
-fn current_geojson(
-    map: &mln_engine::map::Map,
-    id: &str,
-    instance: SourceInstance,
-) -> Option<(Arc<GeoJSONOptions>, u64)> {
+/// What data for the source `id` is built for, and the data's load, if it's
+/// the GeoJSON source `instance`.
+fn current_geojson(map: &mln_engine::map::Map, id: &str, instance: SourceInstance) -> Option<(BuildFor, u64)> {
     let source = map.source(id).filter(|source| source.instance() == instance)?;
     let data = SourceData::<GeoJsonSourceType>::recover(source)?;
-    Some((Arc::clone(&data.options.options), data.load))
+    Some((BuildFor::new(map, &data.options.options), data.load))
 }
 
 /// Installs data that a background thread built, unless something replaced

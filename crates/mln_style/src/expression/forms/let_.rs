@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use crate::conversion::{Convertible, get_json_type};
+use crate::conversion::{Convertible, json_type};
 use crate::expression::parse::{Bindings, ParseResult, ParsingContext};
 use crate::expression::{Expr, Node, SharedExpr};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// `["let", name, value, ..., result]`.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
@@ -33,10 +33,7 @@ impl Let {
         let mut i = 1;
         while i < length - 1 {
             let Some(name) = value.array_member(i).to_string() else {
-                ctx.error_at(
-                    format!("Expected string, but found {} instead.", get_json_type(&value.array_member(i))),
-                    i,
-                );
+                ctx.error_at(format!("Expected string, but found {} instead.", json_type(&value.array_member(i))), i);
                 return None;
             };
 
@@ -53,8 +50,7 @@ impl Let {
             i += 2;
         }
 
-        let result =
-            ctx.parse_with_bindings(&value.array_member(length - 1), length - 1, ctx.get_expected(), &bindings)?;
+        let result = ctx.parse_with_bindings(&value.array_member(length - 1), length - 1, ctx.expected(), &bindings)?;
 
         Some(Expr::new(Node::Let(Box::new(Let { bindings, result }))))
     }
@@ -66,14 +62,14 @@ impl Let {
         visit(&self.result);
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String("let".to_owned())];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String("let".to_owned())];
         for (name, value) in &self.bindings {
-            serialized.push(MbglValue::String(name.clone()));
+            serialized.push(FeatureValue::String(name.clone()));
             serialized.push(value.serialize());
         }
         serialized.push(self.result.serialize());
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 }
 
@@ -103,7 +99,7 @@ impl Var {
             return None;
         };
 
-        let Some(binding_value) = ctx.get_binding(&name) else {
+        let Some(binding_value) = ctx.binding(&name) else {
             ctx.error_at(
                 format!(
                     r#"Unknown variable "{name}". Make sure "{name}" has been bound in an enclosing "let" expression before using it."#
@@ -116,7 +112,7 @@ impl Var {
         Some(Expr::new(Node::Var(Box::new(Var { name, value: binding_value }))))
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        MbglValue::Array(vec![MbglValue::String("var".to_owned()), MbglValue::String(self.name.clone())])
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        FeatureValue::Array(vec![FeatureValue::String("var".to_owned()), FeatureValue::String(self.name.clone())])
     }
 }

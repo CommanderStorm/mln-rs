@@ -77,7 +77,7 @@ impl HardwareBuffer {
     /// into and samples, with the extra `usage` bits.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) before API
-    /// level 26, and with [`ErrorKind::Native`](mln_gfx::ErrorKind) when
+    /// level 26, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when
     /// Android allocates no such buffer.
     pub(crate) fn allocate(width: u32, height: u32, usage: u64) -> Result<HardwareBuffer, Error> {
         let functions =
@@ -97,7 +97,7 @@ impl HardwareBuffer {
         let result = unsafe { (functions.allocate)(&raw const desc, &raw mut buffer) };
         match NonNull::new(buffer) {
             Some(buffer) if result == 0 => Ok(HardwareBuffer { buffer, release: functions.release }),
-            _ => Err(Error::native(format!(
+            _ => Err(Error::failed(format!(
                 "Allocating a {width}x{height} Android hardware buffer of usage {:#x} failed: {result}",
                 desc.usage
             ))),

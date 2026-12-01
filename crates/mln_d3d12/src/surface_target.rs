@@ -218,7 +218,7 @@ pub struct SurfaceTarget {
 }
 
 fn native(what: &'static str) -> impl Fn(windows::core::Error) -> Error {
-    move |error| Error::native(format!("{what}: {error}"))
+    move |error| Error::failed(format!("{what}: {error}"))
 }
 
 impl SurfaceTarget {
@@ -229,10 +229,10 @@ impl SurfaceTarget {
     /// window that isn't a Win32 window, with
     /// [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) for one that is
     /// minimized or has no client area, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when DXGI makes no swap
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when DXGI makes no swap
     /// chain for it.
     pub fn new(backend: &RendererBackend, window: Arc<dyn Window>, size: Size) -> Result<SurfaceTarget, Error> {
-        let handle = window.window_handle().map_err(|e| Error::native(format!("The window has no handle: {e}")))?;
+        let handle = window.window_handle().map_err(|e| Error::failed(format!("The window has no handle: {e}")))?;
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             return Err(Error::unsupported("D3D12 presents to Win32 windows only"));
         };
@@ -259,7 +259,7 @@ impl SurfaceTarget {
     /// visual shows it once the host commits its device. Make the target of a
     /// `SwapChainPanel` on the panel's UI thread.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when DXGI makes
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when DXGI makes
     /// no swap chain, or `composition` takes none.
     pub fn for_composition(
         backend: &RendererBackend,
@@ -330,7 +330,7 @@ impl SurfaceTarget {
         }
         if let Some(old) = buffers.take() {
             destroy_unused(gpu, old.color.into_iter().chain([old.depth_stencil]).map(ResourceId::Texture));
-            gpu.flush(true).map_err(|error| Error::native(format!("Waiting for the GPU failed: {error}")))?;
+            gpu.flush(true).map_err(|error| Error::failed(format!("Waiting for the GPU failed: {error}")))?;
             // SAFETY: nothing holds the buffers any more: their textures
             // went with the work that used them.
             unsafe { self.swap_chain.ResizeBuffers(0, size.width, size.height, DXGI_FORMAT_UNKNOWN, FLAGS) }
@@ -353,7 +353,7 @@ impl SurfaceTarget {
                 Ok(texture) => color.push(texture),
                 Err(error) => {
                     destroy_unused(gpu, color.into_iter().map(ResourceId::Texture));
-                    return Err(Error::native(format!("Importing a swap chain buffer failed: {error}")));
+                    return Err(Error::failed(format!("Importing a swap chain buffer failed: {error}")));
                 }
             }
         }
@@ -368,7 +368,7 @@ impl SurfaceTarget {
             Ok(texture) => texture,
             Err(error) => {
                 destroy_unused(gpu, color.into_iter().map(ResourceId::Texture));
-                return Err(Error::native(format!("Making the depth and stencil texture failed: {error}")));
+                return Err(Error::failed(format!("Making the depth and stencil texture failed: {error}")));
             }
         };
         *buffers = Some(Buffers { size, color, depth_stencil });
@@ -407,7 +407,7 @@ impl SurfaceTarget {
             lent.and(ended)
         });
         if let Err(error) = drawn {
-            log::error!(target: log_target::RENDER, "Drawing the overlay failed: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "Drawing the overlay failed");
         }
     }
 }
@@ -457,7 +457,7 @@ impl FrameTarget for SurfaceTarget {
             return None;
         }
         if let Err(error) = self.buffers(gpu) {
-            log::error!(target: log_target::RENDER, "Making the swap chain's buffers failed: {}", error.message);
+            tracing::error!(target: log_target::RENDER, error = %error.message, "Making the swap chain's buffers failed");
             return None;
         }
         if !self.wait_turn() {
@@ -483,7 +483,7 @@ impl FrameTarget for SurfaceTarget {
         };
         self.draw_overlay(gpu, image.color, image.size);
         if let Err(error) = gpu.flush(false) {
-            log::error!(target: log_target::RENDER, "Submitting the frame failed: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "Submitting the frame failed");
             return Handoff::Dropped;
         }
         // SAFETY: the frame's work went to the queue that the swap chain
@@ -495,10 +495,10 @@ impl FrameTarget for SurfaceTarget {
             result if result.is_ok() => Handoff::Presented,
             result => {
                 let reason = self.device.removed_reason();
-                log::error!(
+                tracing::error!(
                     target: log_target::RENDER,
-                    "Presenting failed: {}",
-                    reason.unwrap_or_else(|| windows::core::Error::from_hresult(result).to_string())
+                    error = %reason.unwrap_or_else(|| windows::core::Error::from_hresult(result).to_string()),
+                    "Presenting failed"
                 );
                 Handoff::Dropped
             }

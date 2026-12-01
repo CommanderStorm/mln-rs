@@ -3,12 +3,12 @@
 //! draws.
 
 use mln_style::constants;
-use mln_style::geo::WrapMode;
+use mln_style::crs::WorldMapping;
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 
-use crate::camera::{TileCoordinate, View};
+use crate::camera::View;
 use crate::tile::OverscaledTileID;
 use crate::tile::dem::DemCoords;
 use crate::tile::dem_data::DEMData;
@@ -19,26 +19,23 @@ use crate::tile_store::tile::Tile;
 use crate::tile_store::tile_cover::{TileCoverParameters, covering_zoom_level, terrain_tile_cover};
 use crate::worker::job::SourceKey;
 
-/// The zoom levels terrain tiles have (GL JS's terrain tile manager's).
+/// The zoom levels terrain tiles have.
 const TERRAIN_ZOOM_RANGE: Range<u8> = Range::new(0, 22);
 
 /// The deepest zoom of the coarse DEM tiles the terrain loads for culling,
-/// so that a far, coarse tile has a range before its own DEM tile loads
-/// (GL JS's `_addTerrainIdealTiles`).
+/// so that a far, coarse tile has a range before its own DEM tile loads.
 const CULLING_DEM_MAX_ZOOM: u8 = 5;
 
 /// The size in pixels of a terrain tile over a DEM of `dem_tile_size`: twice
-/// as wide, so a tile at zoom z reads the DEM at z − 1 (GL JS's terrain
-/// `deltaZoom` of 1).
+/// as wide, so a tile at zoom z reads the DEM at z − 1.
 pub(crate) fn terrain_tile_size(dem_tile_size: u16) -> u16 {
     dem_tile_size.saturating_mul(2)
 }
 
 /// The zoom of the DEM tile that a tile at zoom `z` reads: z − 1, within
 /// the DEM's zoom levels `dem_zooms`. `None` where the DEM's lowest zoom is
-/// deeper than the tile, which then reads no DEM (GL JS's
-/// `_getSourceZoom`), and for a DEM whose lowest zoom is above its highest,
-/// which has no zoom to read.
+/// deeper than the tile, which then reads no DEM, and for a DEM whose lowest
+/// zoom is above its highest, which has no zoom to read.
 pub(crate) fn dem_zoom(z: u8, dem_zooms: Range<u8>) -> Option<u8> {
     let zoom = z.saturating_sub(1).min(dem_zooms.max).max(dem_zooms.min);
     (zoom <= z && zoom <= dem_zooms.max).then_some(zoom)
@@ -192,9 +189,7 @@ impl TerrainTile {
     }
 
     /// The DEM tiles the tile loads, in `dem_zooms`: the one it reads, and
-    /// a coarser one whose range culls it while that loads (GL JS's
-    /// `_addTerrainIdealTiles`, without the tile's own zoom, which it
-    /// doesn't read).
+    /// a coarser one whose range culls it while that loads.
     fn dem_reads(&self, dem_zooms: Range<u8>) -> impl Iterator<Item = OverscaledTileID> {
         let z = self.id.canonical.z;
         let read = dem_zoom(z, dem_zooms);
@@ -248,8 +243,7 @@ pub(crate) struct TerrainCover {
     pub(crate) tiles: Vec<TerrainTile>,
     /// The tile under the view's center at the cover's zoom, while none of
     /// `tiles` is: the camera stands on its DEM. A camera below raised
-    /// ground looks over it, culling every tile, until it stands on it, as
-    /// in GL JS, whose camera falls back to the DEM tiles at its zoom.
+    /// ground looks over it, culling every tile, until it stands on it.
     pub(crate) center: Option<TerrainTile>,
     /// The DEM tiles the source keeps loaded for the tiles and the center,
     /// whether or not a layer draws them, nearest the center first, each
@@ -258,6 +252,8 @@ pub(crate) struct TerrainCover {
     /// The ranges that cull the tiles, and every source's tiles; the next
     /// update's cover takes them over.
     pub(crate) ranges: ElevationRanges,
+    /// How the view's lng/lat maps to the world square the tiles are in.
+    pub(crate) world: WorldMapping,
 }
 
 impl TerrainCover {
@@ -275,8 +271,10 @@ impl TerrainCover {
     ) -> Self {
         let tiles: Vec<TerrainTile> =
             cover_tiles(view, dem_tile_size, &ranges).into_iter().map(TerrainTile::new).collect();
-        let center = TileCoordinate::from_lat_lng(0.0, &view.center(WrapMode::Wrapped)).p;
-        let center = [center.x, center.y];
+        // In the world copy that tile 0/0/0 is, on the square's rows.
+        let center = view.center_world();
+        let x = if view.world().wraps() { center.x.rem_euclid(1.0) } else { center.x };
+        let center = [x, center.y.clamp(0.0, 1.0)];
         let center = tiles.iter().all(|tile| place_in(tile.id.canonical, center).is_none()).then(|| {
             let z = cover_zoom(view, dem_tile_size);
             let tiles = f64::from(1u32 << z);
@@ -292,7 +290,8 @@ impl TerrainCover {
             .filter(|id| seen.insert(*id))
             .collect();
         let tile_size = terrain_tile_size(dem_tile_size);
-        TerrainCover { source_id: source_id.to_owned(), tile_size, tiles, center, dem_tiles, ranges }
+        let world = view.world().clone();
+        TerrainCover { source_id: source_id.to_owned(), tile_size, tiles, center, dem_tiles, ranges, world }
     }
 
     /// Binds each tile's DEM from the tiles of `dem`, the terrain's source.
@@ -353,5 +352,27 @@ mod tests {
         let (west, east) = (CanonicalTileID::new(1, 0, 0), CanonicalTileID::new(1, 1, 0));
         assert_eq!(None, place_in(west, [0.5, 0.25]));
         assert_eq!(Some([0.0, 0.5]), place_in(east, [0.5, 0.25]));
+    }
+
+    #[test]
+    fn a_tile_takes_the_range_of_the_dem_tile_it_reads_or_its_nearest_known_ancestor() {
+        let c = CanonicalTileID::new;
+        let mut ranges = ElevationRanges::default();
+        assert_eq!(None, ranges.range(c(3, 2, 2)));
+        ranges.insert(c(1, 0, 0), -10.0, 100.0);
+        ranges.insert(c(2, 1, 1), 5.0, 50.0);
+        // (tile, range)
+        let cases = [
+            (c(3, 2, 2), Some((5.0, 50.0))),
+            (c(4, 7, 7), Some((5.0, 50.0))),
+            (c(3, 0, 3), Some((-10.0, 100.0))),
+            // A tile reads the DEM a zoom coarser than its own.
+            (c(2, 1, 1), Some((-10.0, 100.0))),
+            (c(1, 1, 1), None),
+            (c(0, 0, 0), None),
+        ];
+        for (tile, range) in cases {
+            assert_eq!(range, ranges.range(tile), "{tile:?}");
+        }
     }
 }

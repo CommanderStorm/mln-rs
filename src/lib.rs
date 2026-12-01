@@ -1,4 +1,4 @@
-//! A Rust port of the MapLibre Native map rendering core.
+//! A MapLibre map renderer written in Rust.
 //!
 //! The root holds the thread-safe handles of `mln_runtime`: a [`Runtime`]
 //! and its [`Map`]s, whose commands run on the runtime's thread and report
@@ -8,16 +8,19 @@
 //! here under their crate names: `mln_rs::mln_engine`, `mln_rs::mln_style`,
 //! `mln_rs::mln_builtins`, and so on. They are published as the `mln-rs-*`
 //! packages, which only exist for this crate. The tile worker codec's
-//! encoding (`mln_wire`) is internal to the port: [`layer`] re-exports only
+//! encoding (`mln_wire`) is internal to mln-rs: [`layer`] re-exports only
 //! what a layer type's buckets implement, the `Wire` trait and its derive,
 //! with its `Reader` and `Writer`.
 //!
-//! The library logs through the `log` crate and installs no logger: install
-//! a `log` backend to read its records. A record's target is
-//! `<crate>::<event>`, where the event says what logged it, as the C API's
+//! The library logs through `tracing` and installs no subscriber: install
+//! one, such as `tracing-subscriber`'s, to read its events. An event's target
+//! is `<crate>::<event>`, where the event says what logged it, as the C API's
 //! log events do: `mln_style::parse_style`, `mln_engine::database`,
 //! `mln_vulkan::render`. The offline database's errors carry their SQLite or
-//! I/O error code as a `code` key-value.
+//! I/O error code in a `code` field. An event is a static message plus named
+//! fields, such as `source_id` or `error`, for a subscriber to filter and
+//! format. wgpu and naga log through `log`; a
+//! subscriber reads their records with `tracing-log`'s `LogTracer`.
 //!
 //! A crate that adds a layer type or a source type writes it with what
 //! [`layer`] and [`source`] gather from those crates, and registers it in

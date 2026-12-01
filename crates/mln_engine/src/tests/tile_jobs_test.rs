@@ -1,4 +1,4 @@
-// Port-only: the tile store drives each tile's jobs (tile/job.rs): one job
+// The tile store drives each tile's jobs (worker/job.rs): one job
 // in flight and a generation, results applied only when the generation
 // matches, a geometry tile's dependencies resolved from the store's glyphs
 // and images between jobs, and jobs lost with their lane run again. Raster
@@ -11,12 +11,10 @@ use std::sync::Arc;
 
 use geo_types::{Geometry, Point};
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::feature::{Feature, PropertyMap};
 use mln_style::hash::HashSet;
-use mln_style::image::Impl as ImageImpl;
-use mln_style::layer::{SourceKind, convert_layer};
-use mln_style::property::evaluation::PropertyEvaluationParameters;
+use mln_style::image::StyleImage;
+use mln_style::layer::SourceKind;
 use mln_style::size::Size;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
@@ -32,8 +30,7 @@ use crate::map::MapMode;
 use crate::render::events::RendererEvent;
 use crate::storage::FileSource;
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
-use crate::tests::tile::png;
-use crate::tests::{OneTile, style, tile_store};
+use crate::tests::{OneTile, layer, png, style, tile_store};
 use crate::tile::{OverscaledTileID, TileData};
 use crate::tile_store::contents::Contents;
 use crate::tile_store::inbox::{Inbox, InboxSender, TileEvent};
@@ -99,9 +96,9 @@ impl TileWorkers for Manual {
     }
 }
 
-pub(super) fn image(id: &str) -> Arc<ImageImpl> {
+pub(super) fn image(id: &str) -> Arc<StyleImage> {
     Arc::new(
-        ImageImpl::new(
+        StyleImage::new(
             id.to_owned(),
             PremultipliedImage::new(Size::new(4, 4)),
             1.0,
@@ -114,18 +111,6 @@ pub(super) fn image(id: &str) -> Arc<ImageImpl> {
         )
         .expect("image"),
     )
-}
-
-/// A layer from its style JSON on source `s`, evaluated at zoom 0 as the
-/// `RenderOrchestrator` evaluates it.
-pub(super) fn layer(mut json: serde_json::Value) -> Arc<dyn ErasedEvaluatedLayer> {
-    json["source"] = json!("s");
-    let mut error = ConversionError::default();
-    let layer = convert_layer(crate::tests::registry().style(), &Convertible::from(&json), &mut error)
-        .unwrap_or_else(|| panic!("{}", error.message));
-    let mut render_layer = crate::tests::render_layer(layer.style());
-    render_layer.evaluate(&PropertyEvaluationParameters::new(0.0));
-    Arc::clone(&render_layer.base().evaluated_properties)
 }
 
 /// Icons of `icon-image`, at size `size`.
@@ -566,7 +551,10 @@ impl ErasedEvaluatedLayer for Mistyped {
 fn a_panicking_native_job_fails() {
     let pool = TaskGroup::new(&crate::tests::pool());
     let mut workers = PoolWorkers::new(pool, 1);
-    let inbox = Inbox::new(Arc::new(|| {}));
+    let (wake, woken) = std::sync::mpsc::channel();
+    let inbox = Inbox::new(Arc::new(move || {
+        let _ = wake.send(());
+    }));
     let circles = layer(json!({"id": "dots", "type": "circle"}));
     let mistyped: Arc<dyn ErasedEvaluatedLayer> = Arc::new(Mistyped(circles.shared_style()));
     let id = JobId {
@@ -590,14 +578,8 @@ fn a_panicking_native_job_fails() {
         resolved: Arc::default(),
     };
     workers.submit(Lane(0), Run { id, job: Job::Layout(job), superseded: Arc::default() }, inbox.sender());
-    let deadline = mln_style::time::Instant::now() + std::time::Duration::from_secs(10);
-    let event = loop {
-        if let Some(event) = inbox.next() {
-            break event;
-        }
-        assert!(mln_style::time::Instant::now() < deadline, "no reply");
-        std::thread::yield_now();
-    };
+    woken.recv().unwrap();
+    let event = inbox.next().expect("a reply");
     let TileEvent::Reply { id: replied, body: ReplyBody::Result(JobResult::Failed(error)), .. } = event else {
         panic!("expected a failure");
     };
@@ -698,7 +680,7 @@ impl WorkerInstances for Instances {
 /// another while it lays the tile out with them: each time the tile's job
 /// runs again, on a new worker with new tables, and the tile lays out.
 #[test]
-fn a_worker_lost_during_discovery_and_during_a_resume() {
+fn a_job_whose_worker_is_lost_runs_again_on_a_new_worker() {
     let instances = Instances::new(1);
     let mut test = Test::new(instances.workers(), &["marker"]);
     test.load(&[icons(&json!("marker"), 1.0)]);
@@ -871,7 +853,7 @@ fn raster_decodes_apply_in_any_order() {
 /// A Web Worker that dies while it decodes a raster-dem tile: the tile kept
 /// its data, which it sends again to the worker in its place.
 #[test]
-fn a_worker_lost_during_a_decode() {
+fn a_decode_whose_worker_is_lost_runs_again_with_the_kept_data() {
     let pool = TaskGroup::new(&crate::tests::pool());
     let instances = Instances::new(1);
     let kind = SourceKind::RasterDem;

@@ -7,7 +7,7 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The layout properties of a circle layer.
-    #[expect(non_snake_case, reason = "named for the C++ `CircleLayoutProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod CircleLayoutProperties: layout {
         circle_sort_key: data_driven f32 = 0.0_f32,
     }
@@ -15,7 +15,7 @@ crate::properties!(
 
 crate::properties!(
     /// The paint properties of a circle layer.
-    #[expect(non_snake_case, reason = "named for the C++ `CirclePaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod CirclePaintProperties: paint {
         circle_blur: data_driven f32 = 0.0_f32,
         circle_color: data_driven Color = Color::black(),
@@ -35,16 +35,16 @@ crate::properties!(
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("circle-blur").data_driven(),
-        PropertyInfo::paint("circle-color").data_driven(),
-        PropertyInfo::paint("circle-opacity").data_driven(),
+        PropertyInfo::paint("circle-blur").data_driven().interpolated(),
+        PropertyInfo::paint("circle-color").data_driven().interpolated(),
+        PropertyInfo::paint("circle-opacity").data_driven().interpolated(),
         PropertyInfo::paint("circle-pitch-alignment"),
         PropertyInfo::paint("circle-pitch-scale"),
-        PropertyInfo::paint("circle-radius").data_driven(),
-        PropertyInfo::paint("circle-stroke-color").data_driven(),
-        PropertyInfo::paint("circle-stroke-opacity").data_driven(),
-        PropertyInfo::paint("circle-stroke-width").data_driven(),
-        PropertyInfo::paint("circle-translate"),
+        PropertyInfo::paint("circle-radius").data_driven().interpolated(),
+        PropertyInfo::paint("circle-stroke-color").data_driven().interpolated(),
+        PropertyInfo::paint("circle-stroke-opacity").data_driven().interpolated(),
+        PropertyInfo::paint("circle-stroke-width").data_driven().interpolated(),
+        PropertyInfo::paint("circle-translate").interpolated(),
         PropertyInfo::paint("circle-translate-anchor"),
         PropertyInfo::layout("circle-sort-key").data_driven(),
     ],

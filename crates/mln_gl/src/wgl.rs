@@ -290,10 +290,10 @@ impl Group {
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// driver makes no such context, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when Windows makes no
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when Windows makes no
     /// window for it.
     pub(crate) fn library() -> Result<Group, Error> {
-        let (window, format) = HiddenWindow::new(0).map_err(Error::native)?;
+        let (window, format) = HiddenWindow::new(0).map_err(Error::failed)?;
         let root = create_context(window.dc(), std::ptr::null_mut()).map_err(Error::unsupported)?;
         Ok(Group { root, owns_root: true, format, loader: None })
     }
@@ -336,15 +336,15 @@ impl Group {
         let (window, dc) = if let Some(dc) = dc {
             (None, dc)
         } else {
-            let (window, _) = HiddenWindow::new(self.format).map_err(Error::native)?;
+            let (window, _) = HiddenWindow::new(self.format).map_err(Error::failed)?;
             let dc = window.dc();
             (Some(window), dc)
         };
         let context = if self.owns_root {
-            create_context(dc, self.root).map_err(Error::native)?
+            create_context(dc, self.root).map_err(Error::failed)?
         } else {
             create_shared_context(dc, self.root)
-                .map_err(|e| Error::native(format!("Error creating a WGL context that shares the host's: {e}")))?
+                .map_err(|e| Error::failed(format!("Error creating a WGL context that shares the host's: {e}")))?
         };
         let mut context = GroupContext { dc, context, _window: window, previous: None, _keep: keep };
         context.make_current();
@@ -380,14 +380,14 @@ impl PlatformContext for GroupContext {
     fn make_current(&mut self) {
         self.previous = current().filter(|(_, context)| *context != self.context);
         if let Err(e) = make_current(self.dc, self.context) {
-            log::error!(target: log_target::GRAPHICS_BACKEND, "Switching OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Switching OpenGL context failed");
         }
     }
 
     fn done_current(&mut self) {
         let (dc, context) = self.previous.take().unwrap_or((std::ptr::null_mut(), std::ptr::null_mut()));
         if let Err(e) = make_current(dc, context) {
-            log::error!(target: log_target::GRAPHICS_BACKEND, "Removing OpenGL context failed: {e}");
+            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Removing OpenGL context failed");
         }
     }
 }

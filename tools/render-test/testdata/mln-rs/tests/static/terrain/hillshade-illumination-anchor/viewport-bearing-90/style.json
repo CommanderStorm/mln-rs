@@ -1,0 +1,48 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A hillshade over terrain lit from the viewport keeps its light at the viewport's top left as the map turns: a round hill seen at a bearing of 90 looks as it does north up.",
+      "width": 128,
+      "height": 128
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 11,
+  "bearing": 90,
+  "terrain": {
+    "source": "dem"
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/hill/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "minzoom": 11,
+      "maxzoom": 11
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "hillshade",
+      "type": "hillshade",
+      "source": "dem",
+      "paint": {
+        "hillshade-exaggeration": 1,
+        "hillshade-illumination-anchor": "viewport"
+      }
+    }
+  ]
+}

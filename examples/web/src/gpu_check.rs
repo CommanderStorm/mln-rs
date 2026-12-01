@@ -128,7 +128,7 @@ fn backend() -> impl Future<Output = Result<Backend, Error>> {
 #[cfg(not(feature = "webgpu"))]
 fn webgl_backend() -> Result<Backend, Error> {
     use mln_gfx::Size;
-    let canvas = web_sys::OffscreenCanvas::new(1, 1).map_err(|error| Error::native(format!("{error:?}")))?;
+    let canvas = web_sys::OffscreenCanvas::new(1, 1).map_err(|error| Error::failed(format!("{error:?}")))?;
     let (backend, _target) = mln_gl::CanvasTarget::with_backend(canvas, Size::new(1, 1))?;
     Ok(backend)
 }

@@ -1,5 +1,6 @@
 use geometry::Point;
 use mln_style::constants;
+use mln_style::crs::WorldBox;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::math::{clamp_f64, wrap};
 use mln_style::range::Range;
@@ -14,7 +15,7 @@ pub struct TileRange {
 }
 
 impl TileRange {
-    /// Compute the range of tiles covered by the bounds at maxZoom.
+    /// Compute the range of tiles covered by the bounds at `max_zoom`.
     #[must_use]
     pub(crate) fn from_lat_lng_bounds_range(bounds: &LatLngBounds, mut min_zoom: u8, mut max_zoom: u8) -> TileRange {
         if min_zoom > max_zoom {
@@ -31,8 +32,8 @@ impl TileRange {
         let width = f64::max(bounds.east() - bounds.west(), 0.0);
         let covers_world = width.is_nan() || width >= constants::DEGREES_MAX;
         let max_tile = 2.0f64.powf(f64::from(max_zoom));
-        // C++ `LatLng(lat, lon)` throws for a NaN or infinite edge, which
-        // these finite, in-range edges can't be.
+        // `LatLng::new` fails only for a NaN or infinite edge, which these
+        // finite, in-range edges can't be.
         let (Ok(sw), Ok(ne)) = (
             LatLng::new(bounds.south(), west),
             LatLng::new(bounds.north(), if covers_world { west } else { west + width }),
@@ -47,10 +48,10 @@ impl TileRange {
         let sw_proj = Projection::project_zoom(&sw, i32::from(max_zoom));
         let ne_proj = Projection::project_zoom(&ne, i32::from(max_zoom));
 
-        // Port-only, ahead of ffi patch 0076 (maplibre-native-ffi#1759): an
-        // east edge at 180° ends in the last column. Uncapped, it named the
-        // column past the last, which wrapped to column 0. A west edge just
-        // under 180° can round to 180° when projected, so it's capped too.
+        // An east edge at 180° ends in the last column. Uncapped, it would
+        // name the column past the last, which wraps to column 0. A west edge
+        // just under 180° can round to 180° when projected, so it's capped
+        // too.
         let west_column = sw_proj.x.floor().min(max_tile - 1.0);
         let east_column = if west + width <= constants::LONGITUDE_MAX {
             ne_proj.x.floor().min(max_tile - 1.0)
@@ -80,6 +81,36 @@ impl TileRange {
         Self::from_lat_lng_bounds_range(bounds, z, z)
     }
 
+    /// The tiles from `min_zoom` to `max_zoom` that a rectangle in the world
+    /// square covers part of: a tile that the rectangle only touches at its
+    /// edge doesn't count. A rectangle as thin as a line covers the tiles it
+    /// lies in, east and south of a tile edge it lies on, and one outside the
+    /// square covers none.
+    #[must_use]
+    pub fn from_world_box(world_box: &WorldBox, mut min_zoom: u8, mut max_zoom: u8) -> TileRange {
+        if min_zoom > max_zoom {
+            std::mem::swap(&mut min_zoom, &mut max_zoom);
+        }
+        let WorldBox { min, max } = *world_box;
+        if !(max.x > 0.0 && max.y > 0.0 && min.x < 1.0 && min.y < 1.0) {
+            // A zoom range that no tile is in.
+            return TileRange { range: Range::new(Point::new(0, 0), Point::new(0, 0)), zoom_range: Range::new(1, 0) };
+        }
+        let max_tile = 2.0f64.powf(f64::from(max_zoom));
+        let first = |world: f64| clamp_f64((world * max_tile).floor(), 0.0, max_tile - 1.0);
+        // The last tile before the edge, and never one before the first,
+        // which `contains` would take for a range across the antimeridian.
+        let last = |world: f64, first: f64| clamp_f64((world * max_tile).ceil() - 1.0, first, max_tile - 1.0);
+        let (min_x, min_y) = (first(min.x), first(min.y));
+        TileRange {
+            range: Range::new(
+                Point::new(min_x as u32, min_y as u32),
+                Point::new(last(max.x, min_x) as u32, last(max.y, min_y) as u32),
+            ),
+            zoom_range: Range::new(min_zoom, max_zoom),
+        }
+    }
+
     #[must_use]
     pub fn contains(&self, tile_id: &CanonicalTileID) -> bool {
         if tile_id.z <= self.zoom_range.max && tile_id.z >= self.zoom_range.min {
@@ -102,3 +133,7 @@ impl TileRange {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "tile_range_test.rs"]
+mod tests;

@@ -63,8 +63,8 @@ pub mod testing;
 #[cfg(target_family = "wasm")]
 pub mod web;
 
-/// The `log` targets of this crate's records. Each names the event that
-/// `mln_c` reports the record under (`mln_c::logging`).
+/// The `tracing` targets of this crate's events. Each names the event that
+/// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_runtime::general";
     pub(crate) const CRASH: &str = "mln_runtime::crash";

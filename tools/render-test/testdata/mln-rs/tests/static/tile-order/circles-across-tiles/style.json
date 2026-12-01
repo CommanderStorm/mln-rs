@@ -1,0 +1,74 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A blue circle just west of the meridian and a red one just east of it, each in its own tile, overlap on the meridian, where the frame's order of its tiles stacks them.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    30
+  ],
+  "zoom": 3,
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "maxzoom": 3,
+      "buffer": 0,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "blue"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -0.3515625,
+                30
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "red"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0.3515625,
+                30
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "points",
+      "paint": {
+        "circle-color": [
+          "get",
+          "color"
+        ],
+        "circle-radius": 10
+      }
+    }
+  ]
+}

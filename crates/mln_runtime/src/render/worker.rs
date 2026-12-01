@@ -275,7 +275,7 @@ impl Gfx {
             return Err(failure);
         }
         let pixel_ratio = scale_factor as f32;
-        let size = physical_size(size, pixel_ratio);
+        let size = physical_size(size, scale_factor)?;
         let target = match target {
             TargetInit::Offscreen(device) => LocalTarget::offscreen(device, size)?,
             TargetInit::Surface { surface, device } => LocalTarget::surface(surface.receive()?, overlay, device, size)?,
@@ -1093,7 +1093,7 @@ impl Worker {
         let projection = gfx.target.renderer().and_then(Renderer::frame_projection);
         // The previous render's sources may hold the last references to
         // replaced data, which the renderer's workers free instead.
-        let sources = update.parameters.style.get_sources();
+        let sources = update.parameters.style.sources();
         if let Some(previous) = self.sources.replace(Arc::clone(sources))
             && !Arc::ptr_eq(&previous, sources)
             && let Some(renderer) = gfx.target.renderer()
@@ -1136,11 +1136,11 @@ impl Worker {
                 Some(Handoff::GivenBack { slot: given, sync }) if given == slot && result.view.is_some() => {
                     let device = self.gfx.as_ref().map(|gfx| gfx.target.device().clone());
                     let texture = self.ring.as_ref().zip(device).and_then(|(ring, device)| ring.texture(slot, &device));
-                    Some(Published { result, sync, texture })
+                    Some(Published { result: result.clone(), sync, texture })
                 }
                 Some(Handoff::Queued { slot: given, sync }) if given == slot && result.view.is_some() => {
                     let texture = self.gfx.as_ref().and_then(|gfx| gfx.target.exported_texture(slot));
-                    Some(Published { result, sync, texture })
+                    Some(Published { result: result.clone(), sync, texture })
                 }
                 _ => None,
             };
@@ -1177,7 +1177,7 @@ impl Worker {
                 entry.rendering = false;
                 entry.frame = published;
             }
-            state.results.push(*result);
+            state.results.push(result.clone());
             state.frame_generation = state.frame_generation.max(result.frame_generation);
             let wake = !state.frame_woken;
             state.frame_woken = true;
@@ -1390,9 +1390,9 @@ impl Worker {
     /// Resizes the target, and draws at `scale_factor`, after the map
     /// resized.
     pub(crate) fn resize(&mut self, size: Size, scale_factor: f64, outbox: &mut Outbox) -> Result<(), Error> {
+        let physical = physical_size(size, scale_factor)?;
         self.set_scale_factor(scale_factor)?;
         let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
-        let physical = physical_size(size, scale_factor as f32);
         match gfx.target.exported_size() {
             // An exported ring whose images have the size already keeps
             // them, with the frames they hold and the slots quarantined.
@@ -1443,7 +1443,7 @@ impl Worker {
     /// render on again. Returns whether it failed.
     fn fail_if_device_lost(&mut self, outbox: &mut Outbox) -> bool {
         let Some(error) = self.gfx.as_ref().and_then(|gfx| gfx.target.device().lost()) else { return false };
-        log::error!(target: log_target::RENDER, "{}", error.message);
+        tracing::error!(target: log_target::RENDER, error = %error.message, "The render session's device was lost");
         self.fail(error, outbox);
         true
     }
@@ -1472,8 +1472,8 @@ impl Worker {
     /// half-changed, and ends the attach and the demands on their way. A
     /// detach or release still ends the session.
     fn fail_after_panic(&mut self, message: &str, outbox: &mut Outbox) {
-        let error = Error::native(format!("the render session stopped after a panic in the library: {message}"));
-        log::error!(target: log_target::CRASH, "{}", error.message);
+        let error = Error::failed(format!("the render session stopped after a panic in the library: {message}"));
+        tracing::error!(target: log_target::CRASH, error = message, "The render session stopped after a panic in the library");
         let attach = {
             let mut state = self.shared.state.lock();
             if matches!(state.lifecycle, RenderSessionState::Attaching | RenderSessionState::Attached) {
@@ -1555,9 +1555,9 @@ impl Worker {
         if target.is_offscreen() || target.is_borrowed() {
             return Err(Error::unsupported("only a surface session presents to another surface"));
         }
+        let physical = physical_size(size, scale_factor)?;
         self.set_scale_factor(scale_factor)?;
         let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
-        let physical = physical_size(size, scale_factor as f32);
         let tile_cache_enabled = gfx.target.renderer().is_some_and(Renderer::tile_cache_enabled);
         let replaced = gfx.target.set_surface(surface, self.overlay.take(), physical);
         match replaced {
@@ -1645,7 +1645,7 @@ impl Worker {
         let children = data
             .as_ref()
             .filter(|_| cluster_id & ZOOM_BITS != 0)
-            .and_then(|data| data.get_children(cluster_id).ok())
+            .and_then(|data| data.children(cluster_id).ok())
             .filter(|children| !children.is_empty());
         match (data, children) {
             (Some(data), Some(children)) => read(&*data, children),
@@ -1785,29 +1785,29 @@ mod tests {
             still_image_request_id: 7,
             update_id: 0,
             stats: Arc::default(),
-            error: failed.then(|| Box::new(Error::native("the device was reset"))),
+            error: failed.then(|| Box::new(Error::failed("the device was reset"))),
         }];
         disown_still(&mut events, outcome);
         let [RendererEvent::RenderFrameFinished { still_image_request_id, .. }] = events else { unreachable!() };
         still_image_request_id
     }
 
-    /// A frame that failed ends the still it was drawn for, whether or not
-    /// a surface dropped it, so that the still fails rather than waits.
+    /// A frame of the still's update ends it once handed over, and once it
+    /// failed whether or not a surface dropped it, so that the still fails
+    /// rather than waits. A dropped frame that drew ends no still, which is
+    /// drawn again, and a frame for a host's demand ends none.
     #[test]
-    fn a_failed_frame_of_the_still_ends_it_whatever_its_handoff() {
-        assert_eq!(7, still_ended(true, FrameOutcome::Handed));
-        assert_eq!(7, still_ended(true, FrameOutcome::Dropped));
-    }
-
-    /// A dropped frame that drew ends no still, which is drawn again, and a
-    /// frame for a host's demand ends none, failed or not.
-    #[test]
-    fn a_dropped_frame_that_drew_or_a_frame_for_a_demand_ends_no_still() {
-        assert_eq!(7, still_ended(false, FrameOutcome::Handed));
-        assert_eq!(0, still_ended(false, FrameOutcome::Dropped));
-        for failed in [false, true] {
-            assert_eq!(0, still_ended(failed, FrameOutcome::ForDemand), "failed {failed}");
+    fn a_frame_ends_its_still_when_handed_over_or_failed_but_not_for_a_demand() {
+        for (failed, outcome, ended) in [
+            (false, FrameOutcome::Handed, true),
+            (true, FrameOutcome::Handed, true),
+            (true, FrameOutcome::Dropped, true),
+            (false, FrameOutcome::Dropped, false),
+            (false, FrameOutcome::ForDemand, false),
+            (true, FrameOutcome::ForDemand, false),
+        ] {
+            let still = if ended { 7 } else { 0 };
+            assert_eq!(still, still_ended(failed, outcome), "failed {failed}, {outcome:?}");
         }
     }
 }

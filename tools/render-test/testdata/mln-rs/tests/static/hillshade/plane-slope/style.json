@@ -1,0 +1,41 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A hillshade shades a plane slope, rising 1 m north for every 4 m, evenly, seen past its DEM's deepest zoom: no bands where the DEM's green byte carries. Its threshold is low enough to catch a shade 3/255 off.",
+      "width": 256,
+      "height": 256,
+      "threshold": 0.01
+    }
+  },
+  "center": [
+    0.001,
+    0.001
+  ],
+  "zoom": 16,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/northward-slope/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "minzoom": 13,
+      "maxzoom": 13
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "hillshade",
+      "type": "hillshade",
+      "source": "dem"
+    }
+  ]
+}

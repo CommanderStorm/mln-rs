@@ -13,7 +13,7 @@ use std::num::NonZeroU16;
 
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::constants::ONE_EM;
-use mln_engine::text::glyph::{GlyphID, GlyphIDType, GlyphPosition, GlyphPositions, GlyphRange, get_glyph_range};
+use mln_engine::text::glyph::{GlyphID, GlyphIDType, GlyphPosition, GlyphPositions, GlyphRange, glyph_range};
 use mln_engine::text::glyph_pbf::parse_glyph_pbf;
 use mln_engine::text::tagged_string::font_stack_hash;
 use mln_engine::text::tiny_sdf::transform_raster_to_sdf;
@@ -115,10 +115,10 @@ fn labels(fixtures: &Fixtures, tile: LabelTile) -> Vec<Label> {
         let Some(layer) = data.layer(name).expect("a tile that decodes") else { continue };
         for index in 0..layer.len() {
             let feature = layer.feature(index).expect("a feature that decodes");
-            let japanese = string(feature.get_value("name:nonlatin"));
-            let text = match (&japanese, string(feature.get_value("name:latin"))) {
+            let japanese = string(feature.value("name:nonlatin"));
+            let text = match (&japanese, string(feature.value("name:latin"))) {
                 (Some(japanese), Some(latin)) => format!("{latin}{separator}{japanese}"),
-                _ => match string(feature.get_value("name_en")).or_else(|| string(feature.get_value("name"))) {
+                _ => match string(feature.value("name_en")).or_else(|| string(feature.value("name"))) {
                     Some(name) => name,
                     None => continue,
                 },
@@ -131,7 +131,7 @@ fn labels(fixtures: &Fixtures, tile: LabelTile) -> Vec<Label> {
 
 /// The glyph ranges of [`FONT`] that `labels` need.
 fn glyph_ranges(labels: &[Label]) -> BTreeSet<GlyphRange> {
-    labels.iter().flat_map(|label| &label.text).filter_map(|&c| GlyphID::from_char(c)).map(get_glyph_range).collect()
+    labels.iter().flat_map(|label| &label.text).filter_map(|&c| GlyphID::from_char(c)).map(glyph_range).collect()
 }
 
 /// The snapshot's path of `range` of [`FONT`].

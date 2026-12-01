@@ -1,7 +1,4 @@
-// The C++ runner reads the fixtures with rapidjson's full-precision parser
-// (correctly rounded, like serde_json).
-
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use mln_style::collections::VecSet;
 use mln_style::conversion::Convertible;
@@ -11,8 +8,10 @@ use mln_style::feature::{Feature, Identifier, Value, ValueObject};
 use mln_style::tile_id::CanonicalTileID;
 
 pub(crate) struct Input {
-    pub(crate) zoom: Option<f32>,
+    pub(crate) zoom: Option<f64>,
     pub(crate) heatmap_density: Option<f64>,
+    pub(crate) elevation: Option<f32>,
+    pub(crate) feature_state: Option<ValueObject>,
     pub(crate) canonical: Option<CanonicalTileID>,
     pub(crate) available_images: VecSet<String>,
     pub(crate) feature: Feature<f64>,
@@ -41,24 +40,20 @@ pub(crate) struct PropertySpec {
     pub(crate) value: String,
     pub(crate) length: usize,
     pub(crate) is_data_driven: bool,
+    pub(crate) interpolated: bool,
     pub(crate) expression: Option<Value>,
 }
 
 pub(crate) struct TestData {
     pub(crate) inputs: Vec<Input>,
+    /// The test's `globalState`, which every input evaluates with.
+    pub(crate) global_state: ValueObject,
     pub(crate) expected: TestResult,
     pub(crate) result: TestResult,
     pub(crate) recompiled: TestResult,
     pub(crate) spec: Option<PropertySpec>,
     pub(crate) document: serde_json::Value,
 }
-
-pub(crate) struct Ignore {
-    pub(crate) id: String,
-    pub(crate) reason: String,
-}
-
-pub(crate) type Ignores = Vec<Ignore>;
 
 fn read_json(path: &Path) -> Result<serde_json::Value, String> {
     let text = std::fs::read_to_string(path).map_err(|_| format!("Unable to open file {}", path.display()))?;
@@ -84,14 +79,21 @@ pub(crate) fn json_to_value(jsvalue: &serde_json::Value) -> Option<Value> {
 
 fn string_to_type(t: &str) -> Type {
     match t {
+        "null" => Type::Null,
         "string" | "number-format" => Type::String,
         "number" => Type::Number,
-        "boolean" => Type::Boolean,
+        // A layer filter is a boolean.
+        "boolean" | "filter" => Type::Boolean,
         "object" => Type::Object,
         "color" => Type::Color,
         "value" => Type::Value,
         "formatted" => Type::Formatted,
         "resolvedImage" => Type::Image,
+        "padding" => Type::Padding,
+        "projectionDefinition" => Type::ProjectionDefinition,
+        "variableAnchorOffsetCollection" => Type::VariableAnchorOffsetCollection,
+        "colorArray" => Type::ColorArray,
+        "numberArray" => Type::NumberArray,
         _ => {
             // Should not reach.
             debug_assert!(false, "unknown type {t}");
@@ -149,15 +151,34 @@ fn parse_compiled(compiled: &serde_json::Value, data: &mut TestData) {
 fn parse_expected(expected: &serde_json::Value, data: &mut TestData) {
     parse_compiled(&expected["compiled"], data);
 
-    // set outputs
     if let Some(outputs) = expected.get("outputs") {
-        data.expected.outputs = json_to_value(outputs);
+        data.expected.outputs = json_to_value(outputs).map(without_key_paths);
     }
 
     // set serialized
     if let Some(serialized) = expected.get("serialized") {
         data.expected.serialized = json_to_value(serialized);
     }
+}
+
+/// `outputs` with the key path that GL JS's harness puts before each
+/// evaluation error's message, such as `layers[0].paint.some-property[1]: `,
+/// taken off: mln-rs's evaluation errors don't know where the expression is.
+fn without_key_paths(outputs: Value) -> Value {
+    let Value::Array(outputs) = outputs else { return outputs };
+    let strip = |output: Value| match output {
+        Value::Object(mut object) => {
+            if let Some(Value::String(error)) = object.get_mut("error")
+                && error.starts_with("layers[0].")
+                && let Some((_, message)) = error.split_once(": ")
+            {
+                *error = message.to_owned();
+            }
+            Value::Object(object)
+        }
+        output => output,
+    };
+    Value::Array(outputs.into_iter().map(strip).collect())
 }
 
 fn parse_property_spec(property_spec: &serde_json::Value, data: &mut TestData) {
@@ -180,6 +201,7 @@ fn parse_property_spec(property_spec: &serde_json::Value, data: &mut TestData) {
     }
 
     if let Some(v) = property_spec.get("expression") {
+        spec.interpolated = v.get("interpolated").and_then(serde_json::Value::as_bool) == Some(true);
         spec.expression = json_to_value(v);
     }
 
@@ -208,10 +230,10 @@ fn parse_inputs(inputs_value: &serde_json::Value, data: &mut TestData) -> Result
 
         // Parse evaluation context, zoom.
         let evaluation_context = &input[0];
-        let zoom = evaluation_context.get("zoom").map(|z| z.as_f64().expect("number") as f32);
+        let zoom = evaluation_context.get("zoom").map(|z| z.as_f64().expect("number"));
 
-        // Parse heatmap density
         let heatmap_density = evaluation_context.get("heatmapDensity").map(|h| h.as_f64().expect("number"));
+        let elevation = evaluation_context.get("elevation").map(|e| e.as_f64().expect("number") as f32);
 
         // Parse canonicalID
         let canonical = evaluation_context.get("canonicalID").map(|c| {
@@ -252,69 +274,34 @@ fn parse_inputs(inputs_value: &serde_json::Value, data: &mut TestData) -> Result
             feature.id = convert_identifier(id);
         }
 
-        data.inputs.push(Input { zoom, heatmap_density, canonical, available_images, feature });
+        let feature_state = match feature_object.get("featureState").and_then(json_to_value) {
+            Some(Value::Object(state)) => Some(state),
+            _ => None,
+        };
+
+        data.inputs.push(Input {
+            zoom,
+            heatmap_density,
+            elevation,
+            feature_state,
+            canonical,
+            available_images,
+            feature,
+        });
     }
     Ok(())
 }
 
-/// The corpus root and the test directories (`parseArguments`).
-#[must_use]
-pub(crate) fn collect_test_paths(root_path: &Path, test_names: &[String], filter: Option<&str>) -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-        for entry in entries {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.file_name().is_some_and(|f| f == "test.json") {
-                out.push(path);
-            }
-        }
-    }
-
-    let mut paths: Vec<PathBuf> = test_names.iter().map(|n| root_path.join(n)).collect();
-    if paths.is_empty() {
-        paths.push(root_path.to_owned());
-    }
-
-    let mut test_paths = Vec::new();
-    for path in paths {
-        if !path.exists() {
-            eprintln!("Provided test folder '{}' does not exist.", path.display());
-            continue;
-        }
-        walk(&path, &mut test_paths);
-    }
-    if let Some(filter) = filter {
-        test_paths.retain(|p| p.to_string_lossy().contains(filter));
-    }
-    test_paths
-}
-
-#[must_use]
-pub(crate) fn parse_expression_ignores(ignores_path: &Path) -> Ignores {
-    let Ok(document) = read_json(ignores_path) else {
-        return Vec::new();
-    };
-    let mut ignores = Vec::new();
-    for (id, reason) in document.as_object().into_iter().flatten() {
-        // Keep only expression-test ignores
-        if !id.starts_with("expression-tests") {
-            continue;
-        }
-        ignores.push(Ignore { id: id.clone(), reason: reason.as_str().unwrap_or_default().to_owned() });
-    }
-    ignores
-}
-
+/// The test of the `test.json` at `path`: its expression, inputs and
+/// expectations.
 pub(crate) fn parse_test_data(path: &Path) -> Result<TestData, String> {
     let document = read_json(path).map_err(|e| format!("Cannot parse test '{}': {e}", path.display()))?;
     let mut data = TestData {
         inputs: Vec::new(),
+        global_state: match document.get("globalState").and_then(json_to_value) {
+            Some(Value::Object(state)) => state,
+            _ => ValueObject::new(),
+        },
         expected: TestResult::default(),
         result: TestResult::default(),
         recompiled: TestResult::default(),
@@ -347,10 +334,10 @@ pub(crate) fn parse_test_data(path: &Path) -> Result<TestData, String> {
 /// Pretty-printed JSON, for diff output only.
 #[must_use]
 pub(crate) fn to_json(value: &Value) -> String {
-    serde_json::to_string_pretty(&mbgl_to_json_for_display(value)).unwrap_or_default()
+    serde_json::to_string_pretty(&to_display_json(value)).unwrap_or_default()
 }
 
-fn mbgl_to_json_for_display(value: &Value) -> serde_json::Value {
+fn to_display_json(value: &Value) -> serde_json::Value {
     match value {
         Value::Null => serde_json::Value::Null,
         Value::Bool(b) => serde_json::Value::Bool(*b),
@@ -359,59 +346,18 @@ fn mbgl_to_json_for_display(value: &Value) -> serde_json::Value {
         Value::Double(d) => serde_json::Number::from_f64(*d)
             .map_or_else(|| serde_json::Value::String(d.to_string()), serde_json::Value::Number),
         Value::String(s) => serde_json::Value::String(s.clone()),
-        Value::Array(a) => serde_json::Value::Array(a.iter().map(mbgl_to_json_for_display).collect()),
-        Value::Object(o) => {
-            serde_json::Value::Object(o.iter().map(|(k, v)| (k.clone(), mbgl_to_json_for_display(v))).collect())
-        }
+        Value::Array(a) => serde_json::Value::Array(a.iter().map(to_display_json).collect()),
+        Value::Object(o) => serde_json::Value::Object(o.iter().map(|(k, v)| (k.clone(), to_display_json(v))).collect()),
     }
 }
 
-/// The JSON document the round trip re-parses. The C++ runner writes the
-/// value with `writeJSON` (integral doubles through
-/// `Int64(static_cast<int64_t>(d))`, NaN/Inf make the JSON invalid) and
-/// parses it back with rapidjson.
+/// The JSON document the round trip re-parses: the serialized expression as
+/// a style's JSON text writes it (ECMAScript's `JSON.stringify`, so NaN and
+/// the infinities become null), read back.
 #[must_use]
 pub(crate) fn to_document(value: &Value) -> serde_json::Value {
-    fn has_nan(value: &Value) -> bool {
-        match value {
-            Value::Double(d) => d.is_nan(),
-            Value::Array(a) => a.iter().any(has_nan),
-            Value::Object(o) => o.values().any(has_nan),
-            _ => false,
-        }
-    }
-
-    fn convert(value: &Value) -> serde_json::Value {
-        match value {
-            Value::Null => serde_json::Value::Null,
-            Value::Bool(b) => serde_json::Value::Bool(*b),
-            Value::Uint(u) => serde_json::Value::from(*u),
-            Value::Int(i) => serde_json::Value::from(*i),
-            Value::Double(d) => {
-                if *d == d.floor() {
-                    // static_cast<int64_t>(d) as x86-64 computes it.
-                    let i = if *d >= -9_223_372_036_854_775_808.0 && *d < 9_223_372_036_854_775_808.0 {
-                        *d as i64
-                    } else {
-                        i64::MIN
-                    };
-                    // A non-negative integer reads back as uint64.
-                    if i >= 0 { serde_json::Value::from(i as u64) } else { serde_json::Value::from(i) }
-                } else {
-                    serde_json::Value::Number(serde_json::Number::from_f64(*d).unwrap())
-                }
-            }
-            Value::String(s) => serde_json::Value::String(s.clone()),
-            Value::Array(a) => serde_json::Value::Array(a.iter().map(convert).collect()),
-            Value::Object(o) => serde_json::Value::Object(o.iter().map(|(k, v)| (k.clone(), convert(v))).collect()),
-        }
-    }
-
-    if has_nan(value) {
-        // The JSON text is invalid; the rapidjson document stays null.
-        return serde_json::Value::Null;
-    }
-    convert(value)
+    let text = mln_style::expression::value::stringify(&mln_style::expression::value::from_feature_value(value));
+    serde_json::from_str(&text).expect("stringify writes valid JSON")
 }
 
 #[must_use]
@@ -445,9 +391,8 @@ fn formatted_to_value(formatted: &mln_style::expression::Formatted) -> Value {
         });
         object.insert("textColor".to_owned(), optional(color));
         object.insert("image".to_owned(), optional(section.image.as_ref().map(mln_style::expression::Image::to_value)));
-        if let Some(vertical_align) = section.vertical_align {
-            object.insert("verticalAlign".to_owned(), Value::String(vertical_align.as_str().to_owned()));
-        }
+        let vertical_align = section.vertical_align.map(|align| Value::String(align.as_str().to_owned()));
+        object.insert("verticalAlign".to_owned(), optional(vertical_align));
         Value::Object(object)
     });
     let mut result = ValueObject::new();
@@ -458,7 +403,7 @@ fn formatted_to_value(formatted: &mln_style::expression::Formatted) -> Value {
 /// Serializes an expression value to the JS format the tests expect; colors
 /// and formatted values have their own forms.
 pub(crate) fn expression_value_to_value(expr_value: &mln_style::expression::Value) -> Value {
-    use mln_style::expression::value::to_mbgl_value;
+    use mln_style::expression::value::to_feature_value;
     match expr_value {
         mln_style::expression::Value::Color(c) => Value::Array(vec![
             Value::Double(f64::from(c.r)),
@@ -467,11 +412,57 @@ pub(crate) fn expression_value_to_value(expr_value: &mln_style::expression::Valu
             Value::Double(f64::from(c.a)),
         ]),
         mln_style::expression::Value::Formatted(formatted) => formatted_to_value(formatted),
-        mln_style::expression::Value::Array(values) => Value::Array(values.iter().map(to_mbgl_value).collect()),
-        mln_style::expression::Value::Object(value_map) => {
-            Value::Object(value_map.iter().map(|(k, v)| (k.clone(), to_mbgl_value(v))).collect())
+        // GL JS's ProjectionDefinition and VariableAnchorOffsetCollection
+        // objects; a single projection is its name.
+        mln_style::expression::Value::ProjectionDefinition(projection) => match projection.serialize() {
+            Value::Array(parts) if parts.len() == 3 => {
+                let mut object = ValueObject::new();
+                for (key, part) in ["from", "to", "transition"].into_iter().zip(parts) {
+                    object.insert(key.to_owned(), part);
+                }
+                Value::Object(object)
+            }
+            serialized => serialized,
+        },
+        mln_style::expression::Value::VariableAnchorOffsetCollection(collection) => {
+            let mut object = ValueObject::new();
+            object.insert("values".to_owned(), collection.serialize());
+            Value::Object(object)
         }
-        v => to_mbgl_value(v),
+        mln_style::expression::Value::NumberArray(numbers) => {
+            let mut object = ValueObject::new();
+            object.insert("values".to_owned(), numbers.serialize());
+            Value::Object(object)
+        }
+        mln_style::expression::Value::ColorArray(colors) => {
+            let values = colors
+                .iter()
+                .map(|c| {
+                    let channels = [("r", c.r), ("g", c.g), ("b", c.b), ("a", c.a)];
+                    Value::Object(
+                        channels.into_iter().map(|(k, v)| (k.to_owned(), Value::Double(f64::from(v)))).collect(),
+                    )
+                })
+                .collect();
+            let mut object = ValueObject::new();
+            object.insert("values".to_owned(), Value::Array(values));
+            Value::Object(object)
+        }
+        mln_style::expression::Value::Array(values) => Value::Array(values.iter().map(to_feature_value).collect()),
+        mln_style::expression::Value::Object(value_map) => {
+            Value::Object(value_map.iter().map(|(k, v)| (k.clone(), to_feature_value(v))).collect())
+        }
+        v => to_feature_value(v),
+    }
+}
+
+/// The errors of a parse that failed, as the tests expect them.
+fn collect_errors(ctx: &ParsingContext, result: &mut TestResult) {
+    for parsing_error in ctx.errors() {
+        let mut error_map = ValueObject::new();
+        error_map.insert("key".to_owned(), Value::String(parsing_error.key));
+        error_map.insert("error".to_owned(), Value::String(parsing_error.message));
+        result.compiled.errors.push(Value::Object(error_map));
     }
 }
 
@@ -488,22 +479,27 @@ pub(crate) fn parse_expression(
     };
     let convertible = Convertible::from(value);
     let parsed;
-    if value.is_object()
+    if spec.is_some_and(|spec| spec.type_ == "filter") {
+        // A layer filter: an expression that may use zoom outside a curve.
+        parsed = ctx.parse_expression(&convertible, None);
+        collect_errors(&ctx, result);
+    } else if value.is_object()
         && let Some(expected) = &expected
     {
         let mut error = mln_style::conversion::Error::default();
-        parsed = mln_style::property::function::parse_function(&convertible, expected, false, &functions, &mut error);
+        let interpolated = spec.is_some_and(|spec| spec.interpolated);
+        parsed = mln_style::property::function::parse_function(
+            &convertible,
+            expected,
+            interpolated,
+            false,
+            &functions,
+            &mut error,
+        );
         // TODO: should the error message be checked for function conversion?
     } else {
         parsed = ctx.parse_layer_property_expression(&convertible);
-        if parsed.is_none() {
-            for parsing_error in ctx.get_errors() {
-                let mut error_map = ValueObject::new();
-                error_map.insert("key".to_owned(), Value::String(parsing_error.key));
-                error_map.insert("error".to_owned(), Value::String(parsing_error.message));
-                result.compiled.errors.push(Value::Object(error_map));
-            }
-        }
+        collect_errors(&ctx, result);
     }
 
     result.expression = json_to_value(value);
@@ -511,7 +507,7 @@ pub(crate) fn parse_expression(
     if let Some(p) = &parsed {
         result.compiled.is_feature_constant = !p.has(Dependency::FEATURE);
         result.compiled.is_zoom_constant = !p.has(Dependency::ZOOM);
-        result.compiled.serialized_type = type_::to_string(&p.get_type());
+        result.compiled.serialized_type = type_::to_string(&p.type_());
         result.serialized = Some(p.serialize());
     }
     parsed

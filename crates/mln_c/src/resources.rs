@@ -123,8 +123,8 @@ impl RequestInfo {
             resolved_url: LentText::new(&resource.url),
             kind: abi_kind(resource.kind),
             loading_method: match resource.loading_method {
-                LoadingMethod::CacheOnly => MLN_RESOURCE_LOADING_METHOD_CACHE_ONLY,
-                LoadingMethod::NetworkOnly => MLN_RESOURCE_LOADING_METHOD_NETWORK_ONLY,
+                LoadingMethod::CACHE => MLN_RESOURCE_LOADING_METHOD_CACHE_ONLY,
+                LoadingMethod::NETWORK => MLN_RESOURCE_LOADING_METHOD_NETWORK_ONLY,
                 _ => MLN_RESOURCE_LOADING_METHOD_ALL,
             },
             priority: match resource.priority {

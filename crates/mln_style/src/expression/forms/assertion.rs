@@ -2,12 +2,12 @@ use std::borrow::Cow;
 
 use crate::conversion::Convertible;
 use crate::expression::functions::Role;
-use crate::expression::functions::builtin::{feature_unavailable, identifier_to_mbgl};
+use crate::expression::functions::builtin::{feature_unavailable, identifier_to_feature_value};
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type, check_subtype};
 use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node, Output};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// `["number", ...]` and the other type assertions: the first input whose
 /// value has the type, or an error.
@@ -33,11 +33,11 @@ fn assertion_type(name: &str) -> Option<Type> {
 impl Assertion {
     pub(crate) fn new_expr(type_: Type, inputs: Vec<Expr>) -> Expr {
         assert!(!inputs.is_empty(), "Assertion without inputs");
-        let typed = inputs.iter().map(|input| input.get_type() == type_).collect();
+        let typed = inputs.iter().map(|input| input.type_() == type_).collect();
         Expr::new(Node::Assertion(Box::new(Assertion { type_, inputs: inputs.into(), typed })))
     }
 
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
@@ -135,7 +135,7 @@ impl Assertion {
     fn eval_typed<'e, T: Output<'e>>(
         &'e self,
         params: &EvaluationContext<'_>,
-        from_feature: impl Fn(&MbglValue) -> Option<T>,
+        from_feature: impl Fn(&FeatureValue) -> Option<T>,
     ) -> EvalResult<T> {
         let mut mismatch = Value::Null;
         for (input, &typed) in self.inputs.iter().zip(&self.typed) {
@@ -146,7 +146,7 @@ impl Assertion {
                 match read? {
                     Some(value) => match from_feature(&value) {
                         Some(typed) => return Ok(typed),
-                        None => mismatch = crate::expression::value::from_mbgl_value_owned(value),
+                        None => mismatch = crate::expression::value::from_feature_value_owned(value),
                     },
                     None => mismatch = Value::Null,
                 }
@@ -163,38 +163,38 @@ impl Assertion {
 
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
         self.eval_typed(params, |v| match *v {
-            MbglValue::Double(n) => Some(n),
-            MbglValue::Uint(n) => Some(n as f64),
-            MbglValue::Int(n) => Some(n as f64),
+            FeatureValue::Double(n) => Some(n),
+            FeatureValue::Uint(n) => Some(n as f64),
+            FeatureValue::Int(n) => Some(n as f64),
             _ => None,
         })
     }
 
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
         self.eval_typed(params, |v| match *v {
-            MbglValue::Bool(b) => Some(b),
+            FeatureValue::Bool(b) => Some(b),
             _ => None,
         })
     }
 
     pub(crate) fn eval_str<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
         self.eval_typed(params, |v| match v {
-            MbglValue::String(s) => Some(Cow::Owned(s.clone())),
+            FeatureValue::String(s) => Some(Cow::Owned(s.clone())),
             _ => None,
         })
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String(self.get_operator().to_owned())];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
 
         if let Type::Array(array) = &self.type_
             && matches!(array.item_type, Type::String | Type::Number | Type::Boolean)
         {
-            serialized.push(MbglValue::String(type_::to_string(&array.item_type)));
+            serialized.push(FeatureValue::String(type_::to_string(&array.item_type)));
             if let Some(n) = array.n {
-                serialized.push(MbglValue::Uint(n as u64));
+                serialized.push(FeatureValue::Uint(n as u64));
             } else if self.inputs.len() > 1 {
-                serialized.push(MbglValue::Null);
+                serialized.push(FeatureValue::Null);
             }
         }
 
@@ -202,10 +202,10 @@ impl Assertion {
             serialized.push(input.serialize());
         }
 
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 
-    pub(crate) fn get_operator(&self) -> &'static str {
+    pub(crate) fn operator(&self) -> &'static str {
         match self.type_ {
             Type::Array(_) => "array",
             Type::String => "string",
@@ -220,19 +220,19 @@ impl Assertion {
 /// The feature value or id that `input` reads, when it is `["get", key]`
 /// with a literal key or `["id"]`: `Some(Ok(None))` when the feature lacks
 /// it, and `None` when `input` is another expression.
-fn read_feature(input: &Expr, params: &EvaluationContext<'_>) -> Option<EvalResult<Option<MbglValue>>> {
+fn read_feature(input: &Expr, params: &EvaluationContext<'_>) -> Option<EvalResult<Option<FeatureValue>>> {
     let compound = input.as_compound()?;
     let overload = compound.overload();
     match overload.role {
         Role::FeatureProperty if overload.result == Type::Value => {
             let key = compound.args()[0].literal_value()?.as_str()?;
             Some(match params.feature {
-                Some(feature) => Ok(feature.get_value(key)),
+                Some(feature) => Ok(feature.value(key)),
                 None => Err(feature_unavailable()),
             })
         }
         Role::FeatureId => Some(match params.feature {
-            Some(feature) => Ok(identifier_to_mbgl(feature.get_id())),
+            Some(feature) => Ok(identifier_to_feature_value(feature.id())),
             None => Err(feature_unavailable()),
         }),
         _ => None,

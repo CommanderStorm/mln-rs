@@ -4,7 +4,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type};
 use crate::expression::value::Value;
 use crate::expression::{EvaluationContext, EvaluationResult, Expr, Node};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// `["semiliteral", [...]]`: an array whose elements are expressions.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
@@ -13,19 +13,14 @@ pub(crate) struct Semiliteral {
 }
 
 impl Semiliteral {
-    #[cfg(test)]
-    pub(crate) fn new_expr(elements: Vec<Expr>) -> Expr {
-        Expr::new(Node::Semiliteral(Box::new(Semiliteral { elements: elements.into() })))
-    }
-
     pub(crate) fn elements(&self) -> &[Expr] {
         &self.elements
     }
 
     /// An array of the elements' count, of their type when they share one.
-    pub(crate) fn get_type(&self) -> Type {
-        let item_type = self.elements.first().map_or(Type::Value, Expr::get_type);
-        let homogeneous = self.elements.iter().all(|element| element.get_type() == item_type);
+    pub(crate) fn type_(&self) -> Type {
+        let item_type = self.elements.first().map_or(Type::Value, Expr::type_);
+        let homogeneous = self.elements.iter().all(|element| element.type_() == item_type);
         type_::Array::with_n(if homogeneous { item_type } else { Type::Value }, Some(self.elements.len())).into()
     }
 
@@ -62,8 +57,42 @@ impl Semiliteral {
         Ok(Value::Array(values))
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         let values = self.elements.iter().map(Expr::serialize).collect();
-        MbglValue::Array(vec![MbglValue::String("semiliteral".to_owned()), MbglValue::Array(values)])
+        FeatureValue::Array(vec![FeatureValue::String("semiliteral".to_owned()), FeatureValue::Array(values)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expression::{Functions, evaluate_feature};
+    use crate::feature::Feature;
+
+    /// Elements that are neither expressions nor literals, and elements that
+    /// don't make the type or the top-level zoom a property needs.
+    #[test]
+    fn invalid_elements_are_parse_errors() {
+        for json in [r#"["semiliteral", [[1, 2]]]"#, r#"["semiliteral", [{}]]"#] {
+            let document: serde_json::Value = serde_json::from_str(json).unwrap();
+            let mut ctx = ParsingContext::new(&Functions::with_builtins());
+            assert!(ctx.parse_expression(&Convertible::from(&document), None).is_none(), "{json}");
+            assert!(ctx.has_errors(), "{json}");
+        }
+        for json in [r#"["semiliteral", [1]]"#, r#"["semiliteral", [["zoom"], 1]]"#] {
+            let document: serde_json::Value = serde_json::from_str(json).unwrap();
+            let mut ctx = ParsingContext::with_expected(&Functions::with_builtins(), Type::array_n(Type::Number, 2));
+            assert!(ctx.parse_layer_property_expression(&Convertible::from(&document)).is_none(), "{json}");
+        }
+    }
+
+    #[test]
+    fn evaluation_fails_with_the_first_failing_element() {
+        let document = serde_json::json!(["semiliteral", [["number", ["get", "x"]], ["error", "second"]]]);
+        let expression = ParsingContext::new(&Functions::with_builtins())
+            .parse_expression(&Convertible::from(&document), None)
+            .unwrap();
+        let error = evaluate_feature(&expression, Some(0.0), &Feature::<f64>::default(), None).unwrap_err();
+        assert!(error.message().contains("number") && !error.message().contains("second"), "{}", error.message());
     }
 }

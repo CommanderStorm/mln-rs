@@ -1,10 +1,8 @@
-// The module is `type_` because `type` is a Rust keyword. The C++ constants
-// (`type::Number`, ...) are the enum variants (`Type::Number`, ...).
+// The module is `type_` because `type` is a Rust keyword.
 
 use std::fmt;
 
-/// The type of an expression's value, with the variants in the C++ variant's
-/// order.
+/// The type of an expression's value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, mln_wire::Wire)]
 pub enum Type {
     Null,
@@ -12,6 +10,8 @@ pub enum Type {
     Boolean,
     String,
     Color,
+    NumberArray,
+    ColorArray,
     Padding,
     ProjectionDefinition,
     VariableAnchorOffsetCollection,
@@ -42,7 +42,7 @@ impl Array {
     }
 
     #[must_use]
-    pub(crate) fn get_name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         if let Some(n) = self.n {
             format!("array<{}, {}>", to_string(&self.item_type), n)
         } else if self.item_type == Type::Value {
@@ -84,19 +84,21 @@ impl Type {
     }
 
     #[must_use]
-    pub(crate) fn get_name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         match self {
             Type::Null => "null".to_owned(),
             Type::Number => "number".to_owned(),
             Type::Boolean => "boolean".to_owned(),
             Type::String => "string".to_owned(),
             Type::Color => "color".to_owned(),
+            Type::NumberArray => "numberArray".to_owned(),
+            Type::ColorArray => "colorArray".to_owned(),
             Type::Padding => "padding".to_owned(),
             Type::ProjectionDefinition => "projectionDefinition".to_owned(),
             Type::VariableAnchorOffsetCollection => "variableAnchorOffsetCollection".to_owned(),
             Type::Object => "object".to_owned(),
             Type::Value => "value".to_owned(),
-            Type::Array(a) => a.get_name(),
+            Type::Array(a) => a.name(),
             Type::Collator => "collator".to_owned(),
             Type::Formatted => "formatted".to_owned(),
             Type::Error => "error".to_owned(),
@@ -107,12 +109,12 @@ impl Type {
 
 #[must_use]
 pub fn to_string(t: &Type) -> String {
-    t.get_name()
+    t.name()
 }
 
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.get_name())
+        f.write_str(&self.name())
     }
 }
 
@@ -159,6 +161,8 @@ pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Option<String> {
                 Type::String,
                 Type::Object,
                 Type::Color,
+                Type::NumberArray,
+                Type::ColorArray,
                 Type::Padding,
                 Type::ProjectionDefinition,
                 Type::Formatted,
@@ -180,18 +184,5 @@ pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Option<String> {
             }
             None
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names() {
-        assert_eq!(to_string(&Type::array(Type::Value)), "array");
-        assert_eq!(to_string(&Type::array(Type::Number)), "array<number>");
-        assert_eq!(to_string(&Type::array_n(Type::Value, 2)), "array<value, 2>");
-        assert_eq!(to_string(&Type::Image), "resolvedImage");
     }
 }

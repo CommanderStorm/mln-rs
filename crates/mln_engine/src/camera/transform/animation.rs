@@ -32,7 +32,7 @@ fn interpolate_edge_insets(start: &EdgeInsets, end: &EdgeInsets, t: f64) -> Opti
 }
 
 impl Transform {
-    /// Change any combination of center, zoom, bearing, pitch and edgeInsets,
+    /// Change any combination of center, zoom, bearing, pitch and padding,
     /// with a smooth animation between old and new values. Omitted options
     /// keep their current animations and timing.
     pub(crate) fn ease_to(&mut self, camera: &CameraOptions, animation: &AnimationOptions) -> CameraCommandId {
@@ -53,7 +53,7 @@ impl Transform {
             // A plain timed ease flies without the zoom-out. The flight's
             // ground speed rises and falls along its path even at a constant
             // zoom, so an ease given an easing interpolates instead, and
-            // moves as that easing says, as GL JS's easeTo does.
+            // moves as that easing says.
             self.fly_to(&camera, animation, true);
             return;
         }
@@ -74,11 +74,11 @@ impl Transform {
         let mut start_lat_lng = self.view().center(WrapMode::Unwrapped);
         let unwrapped_lat_lng = camera.center.unwrap_or(start_lat_lng);
         // On the globe the ease heads for the center the zoom it was given
-        // allows, or else the zoom it starts from, as GL JS's does; its last
+        // allows, or else the zoom it starts from; its last
         // frame is bounded by the zoom it ends on.
         let lat_lng_end = self.state.constrained_center(
             &if self.state.limits().bounds == LatLngBounds::default() {
-                unwrapped_lat_lng.wrapped()
+                self.view().world().wrap(unwrapped_lat_lng)
             } else {
                 unwrapped_lat_lng
             },
@@ -108,7 +108,7 @@ impl Transform {
             return;
         }
 
-        if self.state.limits().bounds == LatLngBounds::default() {
+        if self.state.limits().bounds == LatLngBounds::default() && self.view().world().wraps() {
             if self.is_gesture_in_progress() {
                 // If gesture in progress, we transfer the wrap rounds from the
                 // end longitude into start, so the "scroll effect" of rounding
@@ -124,8 +124,9 @@ impl Transform {
         let start_center_alt = self.state.view().center_altitude();
 
         let start_scale = self.state.view().scale();
-        let start_point = Projection::project(&start_lat_lng, start_scale);
-        let end_point = Projection::project(&lat_lng_end, start_scale);
+        let world = self.state.view().world().clone();
+        let start_point = world.project(&start_lat_lng, start_scale);
+        let end_point = world.project(&lat_lng_end, start_scale);
 
         // Constrain camera options.
         // The target is drawn in the projection the style gives at its zoom,
@@ -153,9 +154,9 @@ impl Transform {
         let start_edge_insets = self.state.view().padding();
 
         // On the globe the zoom is eased in equator terms so the planet holds
-        // its size as the latitude changes, and the center moves the way GL
-        // JS moves it: longitude paced at 1 / cos(latitude), sped up ahead of
-        // a zoom in.
+        // its size as the latitude changes, and the center's longitude is
+        // paced at 1 / cos(latitude), since a degree of longitude spans that
+        // much less of the planet there, sped up ahead of a zoom in.
         let normalized_start_zoom = if globe {
             start_zoom + VerticalPerspectiveProjection::zoom_adjustment(start_lat_lng.latitude(), 0.0)
         } else {
@@ -222,7 +223,8 @@ impl Transform {
                 (Some(lat_lng_end), zoom)
             } else {
                 let frame_point = interpolate(&start_point, &end_point, t);
-                (frame_unproject(&frame_point, start_scale, WrapMode::Unwrapped), interpolate(&start_zoom, &zoom, t))
+                let frame_lat_lng = frame_unproject(&world, &frame_point, start_scale, WrapMode::Unwrapped);
+                (frame_lat_lng, interpolate(&start_zoom, &zoom, t))
             };
             CameraOptions {
                 center: frame_lat_lng,
@@ -295,10 +297,10 @@ impl Transform {
         self.state.constrain_camera_and_zoom_to_bounds(&mut camera, &mut zoom);
 
         let padding = camera.padding.unwrap_or(self.state.view().padding());
-        // As in easeTo, the globe's flight heads for the center the zoom it
+        // As in `ease_to`, the globe's flight heads for the center the zoom it
         // was given, or else starts from, allows.
         let lat_lng_end = self.state.constrained_center(
-            &camera.center.unwrap_or(self.view().center(WrapMode::Unwrapped)).wrapped(),
+            &self.view().world().wrap(camera.center.unwrap_or(self.view().center(WrapMode::Unwrapped))),
             if camera.zoom.is_some() { zoom } else { self.view().zoom() },
         );
         let center_alt = camera.center_altitude.unwrap_or(self.state.view().center_altitude());
@@ -330,13 +332,18 @@ impl Transform {
             return;
         }
 
-        // Determine endpoints.
-        let mut start_lat_lng = self.view().center(WrapMode::Unwrapped).wrapped();
-        start_lat_lng.unwrap_for_shortest_path(&lat_lng_end);
+        // Determine endpoints: in a world that doesn't wrap, the flight never
+        // goes around it the other way.
+        let world = self.state.view().world().clone();
+        let mut start_lat_lng = self.view().center(WrapMode::Unwrapped);
+        if world.wraps() {
+            start_lat_lng = start_lat_lng.wrapped();
+            start_lat_lng.unwrap_for_shortest_path(&lat_lng_end);
+        }
         let start_center_alt = self.state.view().center_altitude();
 
-        let start_point = Projection::project(&start_lat_lng, self.state.view().scale());
-        let end_point = Projection::project(&lat_lng_end, self.state.view().scale());
+        let start_point = world.project(&start_lat_lng, self.state.view().scale());
+        let end_point = world.project(&lat_lng_end, self.state.view().scale());
 
         // Constrain camera options.
         // The target is drawn in the projection the style gives at its zoom,
@@ -399,7 +406,7 @@ impl Transform {
         // ρ: The relative amount of zooming that takes place along the flight
         // path. A high value maximizes zooming for an exaggerated animation,
         // while a low value minimizes zooming for something closer to
-        // easeTo().
+        // `ease_to`.
         //
         // 1.42 is the average value selected by participants in the user
         // study in van Wijk (2003). A value of 6<sup>¼</sup> would be
@@ -407,7 +414,7 @@ impl Transform {
         // V<sub>RMS</sub>. A value of 1 produces a circular motion.
         let mut rho = 1.42;
         if globe {
-            // GL JS: the arc may not dip below the map's or the flight's
+            // The arc may not dip below the map's or the flight's
             // minimum zoom, and that only ever lowers ρ.
             let floor_zoom = f64::max(animation.min_zoom.unwrap_or(self.state.min_zoom()), self.state.min_zoom());
             let normalized_floor_zoom = f64::min(
@@ -431,7 +438,6 @@ impl Transform {
                 rho = f64::min(rho, (w_max / u1 * 2.0).sqrt());
             }
         } else if animation.min_zoom.is_some() || linear_zoom_interpolation {
-            // util::min(a, b, c) = min(a, min(b, c)), fmin on doubles
             let mut min_zoom = mln_style::math::fmin(
                 animation.min_zoom.unwrap_or(start_zoom),
                 mln_style::math::fmin(start_zoom, zoom),
@@ -570,7 +576,7 @@ impl Transform {
                 }
 
                 // Convert to geographic coordinates and set the new viewpoint.
-                (frame_unproject(&frame_point, start_scale, WrapMode::Unwrapped), frame_zoom)
+                (frame_unproject(&world, &frame_point, start_scale, WrapMode::Unwrapped), frame_zoom)
             };
             CameraOptions {
                 center: frame_lat_lng,

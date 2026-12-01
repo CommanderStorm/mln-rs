@@ -23,7 +23,7 @@ mod renderer_backend;
 mod shaders;
 pub mod surface_target;
 
-/// The `log` targets of this crate's records (`mln_gfx`'s crate docs).
+/// The `tracing` targets of this crate's events (`mln_gfx`'s crate docs).
 mod log_target {
     pub(crate) const RENDER: &str = "mln_mtl::render";
 }

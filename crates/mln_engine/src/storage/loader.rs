@@ -264,7 +264,7 @@ impl FileSource for Loader {
         if let Some(local) = sources.local_for(resource) {
             local.load(resource, responder);
         } else if let Some(database) = sources.database_for(resource) {
-            if resource.loading_method == LoadingMethod::CacheOnly {
+            if resource.loading_method == LoadingMethod::CACHE {
                 database.load(resource, responder);
             } else {
                 #[cfg(feature = "sqlite")]

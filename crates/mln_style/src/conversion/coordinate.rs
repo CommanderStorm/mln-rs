@@ -19,8 +19,8 @@ impl Converter for LatLng {
             error.message = "coordinate latitude must be between -90 and 90".to_owned();
             return None;
         }
-        // C++ `LatLng(lat, lon)` throws std::domain_error for a NaN or
-        // infinite value, which JSON numbers cannot be.
+        // `LatLng::new` rejects a NaN or infinite value, which JSON numbers
+        // cannot be.
         match LatLng::new(latitude, longitude) {
             Ok(lat_lng) => Some(lat_lng),
             Err(message) => {

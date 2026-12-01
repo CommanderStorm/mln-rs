@@ -94,7 +94,7 @@ impl Memory {
     /// into and samples, with the extra `usage` bits.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) before API
-    /// level 26, and with [`ErrorKind::Native`](mln_gfx::ErrorKind) when
+    /// level 26, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when
     /// Android allocates no such buffer.
     fn allocate(width: u32, height: u32, usage: u64) -> Result<Memory, Error> {
         let functions =
@@ -114,7 +114,7 @@ impl Memory {
         let result = unsafe { (functions.allocate)(&raw const desc, &raw mut buffer) };
         match NonNull::new(buffer) {
             Some(buffer) if result == 0 => Ok(Memory { buffer, release: functions.release }),
-            _ => Err(Error::native(format!(
+            _ => Err(Error::failed(format!(
                 "Allocating a {width}x{height} Android hardware buffer of usage {:#x} failed: {result}",
                 desc.usage
             ))),
@@ -185,13 +185,13 @@ impl Source {
         // SAFETY: the buffer is live, and its client buffer with it.
         let client = unsafe { (self.client_buffer)(buffer.buffer.as_ptr()) };
         if client.is_null() {
-            return Err(Error::native("EGL has no client buffer of the hardware buffer"));
+            return Err(Error::failed("EGL has no client buffer of the hardware buffer"));
         }
         let attributes = [IMAGE_PRESERVED, egl::TRUE as egl::Int, egl::NONE];
         // SAFETY: the client buffer of the live hardware buffer, which the
         // image takes a reference to.
         let image = unsafe { images.create(NATIVE_BUFFER_ANDROID, client, &attributes) }
-            .ok_or_else(|| Error::native("EGL can't make an image of the hardware buffer"))?;
+            .ok_or_else(|| Error::failed("EGL can't make an image of the hardware buffer"))?;
         Ok((buffer, image))
     }
 }
@@ -234,7 +234,7 @@ impl Fences {
         // SAFETY: a native fence of the display, in the current context.
         let sync = unsafe { (self.create)(self.display, SYNC_NATIVE_FENCE, attributes.as_ptr()) };
         if sync.is_null() {
-            return Err(Error::native("EGL makes no native fence"));
+            return Err(Error::failed("EGL makes no native fence"));
         }
         // SAFETY: the context is current, and the fence is new; it has a
         // sync file once a flush sends it to the GPU.
@@ -245,7 +245,7 @@ impl Fences {
             fd
         };
         if fd < 0 {
-            return Err(Error::native("EGL has no sync file of the native fence"));
+            return Err(Error::failed("EGL has no sync file of the native fence"));
         }
         // SAFETY: the duplicate is new, and the caller's.
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
@@ -258,7 +258,7 @@ impl Fences {
         // SAFETY: a native fence of the display over the live sync file.
         let sync = unsafe { (self.create)(self.display, SYNC_NATIVE_FENCE, attributes.as_ptr()) };
         if sync.is_null() {
-            return Err(Error::native("EGL makes no native fence of the host's sync file"));
+            return Err(Error::failed("EGL makes no native fence of the host's sync file"));
         }
         // The fence owns the sync file now.
         let _ = file.into_raw_fd();
@@ -269,7 +269,7 @@ impl Fences {
             waited
         };
         if waited == egl::FALSE as egl::Int {
-            return Err(Error::native("the context can't wait for the host's sync file"));
+            return Err(Error::failed("the context can't wait for the host's sync file"));
         }
         Ok(())
     }

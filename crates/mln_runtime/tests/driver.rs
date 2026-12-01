@@ -1,7 +1,5 @@
 // Render sessions that the host's thread drives: the driver work, its wake,
-// and the session's lifecycle without a thread of its own. They follow
-// the C ABI suite (tools/c-abi-test/testdata/tests/native/abi/render/
-// driver.c) where it tests the same rules for a caller driver.
+// and the session's lifecycle without a thread of its own.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -9,36 +7,18 @@ use std::sync::{Arc, OnceLock};
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AttachOptions, BackendType, Completion, DemandMode, Device, DeviceOptions, Driver, DriverWork, ErrorKind,
-    FrameDemand, FrameDisposition, FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState,
-    RenderTarget, Runtime, Wake,
+    AttachOptions, BackendType, Completion, DemandMode, Driver, DriverWork, ErrorKind, FrameDemand, FrameDisposition,
+    FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget, Runtime, Wake,
 };
 use mln_style::size::Size;
 
-use crate::support::{TIMEOUT, eventually, runtime, wait};
+use crate::support::{Count, device_of, runtime, solid_map, solid_style, until, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 
-fn style(color: &str) -> String {
-    format!(
-        r#"{{"version":8,"transition":{{"duration":0,"delay":0}},"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
-    )
-}
-
 /// A continuous map with a style of one color.
 fn map_of(runtime: &Runtime, color: &str) -> Map {
-    let options = MapOptions {
-        map: mln_engine::map::MapOptions {
-            size: Size::new(256, 256),
-            map_mode: MapMode::Continuous,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let (map, created) = runtime.create_map(options).unwrap();
-    created.wait().unwrap();
-    wait(map.set_style_json(style(color)));
-    map
+    solid_map(runtime, MapMode::Continuous, color)
 }
 
 fn offscreen() -> RenderTarget {
@@ -49,57 +29,113 @@ fn caller_options() -> AttachOptions {
     AttachOptions { driver: Driver::CallerThread, ..AttachOptions::default() }
 }
 
-/// A wake that counts its calls.
-fn counter() -> (Wake, Arc<AtomicUsize>) {
-    let count = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&count);
-    (
-        Arc::new(move || {
-            counted.fetch_add(1, Ordering::SeqCst);
-        }),
-        count,
-    )
+/// A caller-driven session's driver work, and a count of the session's
+/// driver work wakes and of the completions that the test waits for, which
+/// the host waits on between services.
+struct Driven {
+    driver: DriverWork,
+    wakes: Count,
 }
 
-/// Services `driver` until `done` holds.
-fn service_until(driver: &DriverWork, mut done: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while !done() {
-        assert!(std::time::Instant::now() < deadline, "the driver never got there");
-        driver.service().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(1));
+impl Driven {
+    /// Takes the driver work of `session`, whose driver work wake adds to
+    /// `wakes`.
+    fn of(session: &RenderSession, wakes: Count) -> Driven {
+        Driven { driver: session.take_driver_work().unwrap(), wakes }
+    }
+
+    fn service(&self) -> Result<(), mln_runtime::Error> {
+        self.driver.service()
+    }
+
+    /// Services the session until `done` holds, and not once it does: a
+    /// service after the session's end fails.
+    fn service_until(&self, mut done: impl FnMut() -> bool) {
+        until(&self.wakes, || {
+            done() || {
+                self.driver.service().unwrap();
+                done()
+            }
+        });
+    }
+
+    /// Services the session until `completion` completes, and returns its
+    /// result.
+    fn serviced<T: Send + 'static>(&self, completion: Completion<T>) -> Result<T, mln_runtime::Error> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let wakes = self.wakes.clone();
+        completion.on_complete(move |result| {
+            let _ = sender.send(result);
+            wakes.add();
+        });
+        let mut result = None;
+        self.service_until(|| {
+            result = result.take().or_else(|| receiver.try_recv().ok());
+            result.is_some()
+        });
+        result.unwrap()
+    }
+
+    /// Services the session until it has a frame result, and takes it.
+    fn take_one(&self, session: &RenderSession) -> FrameResult {
+        let mut results = Vec::new();
+        self.service_until(|| {
+            results.extend(session.drain_frame_results().unwrap());
+            !results.is_empty()
+        });
+        assert_eq!(1, results.len(), "{results:?}");
+        results.swap_remove(0)
+    }
+
+    fn center_pixel(&self, session: &RenderSession) -> [u8; 4] {
+        crate::support::still::center_pixel(&self.serviced(session.read_texture().unwrap()).unwrap())
+    }
+
+    /// Releases `session`, servicing it until the release completes.
+    fn release(&self, session: &RenderSession) {
+        self.serviced(session.release().unwrap()).unwrap();
+    }
+
+    /// Services until a service leaves no wake behind, once the runtime's
+    /// thread has run what the service sent it: work that comes in during a
+    /// service wakes the host again.
+    fn settle(&self, map: &Map) {
+        loop {
+            let seen = self.wakes.get();
+            self.service().unwrap();
+            wait(map.camera());
+            if self.wakes.get() == seen {
+                return;
+            }
+        }
     }
 }
 
-/// Services `driver` until `completion` completes, and returns its result.
-fn serviced<T: Send + 'static>(driver: &DriverWork, completion: Completion<T>) -> Result<T, mln_runtime::Error> {
-    service_until(driver, || completion.is_complete());
-    completion.wait()
+/// Starts attaching a caller-driven session to `target`, whose driver work
+/// wake adds to `wakes` after it calls the one of `options`.
+fn start_attach(
+    map: &Map,
+    target: RenderTarget,
+    mut options: AttachOptions,
+    wakes: Count,
+) -> (RenderSession, Completion<()>, Driven) {
+    options.driver = Driver::CallerThread;
+    options.driver_work_wake = Some(wakes.wake_after(options.driver_work_wake.take()));
+    let (session, attached) = map.attach(target, options).unwrap();
+    let driven = Driven::of(&session, wakes);
+    (session, attached, driven)
 }
 
 /// A caller-driven offscreen session that has attached, and its driver work.
-fn attach(map: &Map, options: AttachOptions) -> (RenderSession, DriverWork) {
-    let (session, attached) = map.attach(offscreen(), options).unwrap();
-    let driver = session.take_driver_work().unwrap();
-    serviced(&driver, attached).unwrap();
-    (session, driver)
+fn attach(map: &Map, options: AttachOptions) -> (RenderSession, Driven) {
+    attach_counting(map, options, Count::default())
 }
 
-/// Services `driver` until the session has a frame result, and takes it.
-fn take_one(driver: &DriverWork, session: &RenderSession) -> FrameResult {
-    let mut results = Vec::new();
-    service_until(driver, || {
-        results.extend(session.drain_frame_results().unwrap());
-        !results.is_empty()
-    });
-    assert_eq!(1, results.len(), "{results:?}");
-    results[0]
-}
-
-fn center_pixel(driver: &DriverWork, session: &RenderSession) -> [u8; 4] {
-    let image = serviced(driver, session.read_texture().unwrap()).unwrap();
-    let offset = ((SIZE.height / 2 * SIZE.width + SIZE.width / 2) * 4) as usize;
-    image.data[offset..offset + 4].try_into().unwrap()
+/// [`attach`], with a driver work wake that adds to `wakes`.
+fn attach_counting(map: &Map, options: AttachOptions, wakes: Count) -> (RenderSession, Driven) {
+    let (session, attached, driven) = start_attach(map, offscreen(), options, wakes);
+    driven.serviced(attached).unwrap();
+    (session, driven)
 }
 
 #[test]
@@ -112,13 +148,12 @@ fn a_demand_made_while_attaching_fails_when_the_map_cant_bind_the_session() {
     };
     let (map, created) = runtime.create_map(options).unwrap();
     assert!(created.wait().is_err());
-    let (session, attached) = map.attach(offscreen(), caller_options()).unwrap();
-    let driver = session.take_driver_work().unwrap();
+    let (session, attached, driven) = start_attach(&map, offscreen(), caller_options(), Count::default());
     // The runtime refused the bind before it ran this command.
     wait(runtime.clear_event_handler());
     session.demand_frame(FrameDemand::new(DemandMode::Force, 3)).unwrap();
-    assert!(serviced(&driver, attached).is_err());
-    let result = take_one(&driver, &session);
+    assert!(driven.serviced(attached).is_err());
+    let result = driven.take_one(&session);
     assert_eq!((3, FrameDisposition::Failed), (result.token.unwrap(), result.disposition));
 }
 
@@ -126,42 +161,34 @@ fn a_demand_made_while_attaching_fails_when_the_map_cant_bind_the_session() {
 fn a_caller_driven_session_works_only_when_serviced() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (wake, wakes) = counter();
-    let (session, attached) =
-        map.attach(offscreen(), AttachOptions { driver_work_wake: Some(wake), ..caller_options() }).unwrap();
+    let wakes = Count::default();
+    let (session, attached, driven) = start_attach(&map, offscreen(), caller_options(), wakes.clone());
     assert_eq!(Driver::CallerThread, session.capabilities().unwrap().driver);
     // The attach waits for the host's thread, and woke it before it returned.
-    assert_eq!(1, wakes.load(Ordering::SeqCst));
+    assert_eq!(1, wakes.get());
     assert_eq!(RenderSessionState::Attaching, session.snapshot().unwrap().state);
     assert!(!attached.is_complete());
 
-    let driver = session.take_driver_work().unwrap();
-    serviced(&driver, attached).unwrap();
+    driven.serviced(attached).unwrap();
     assert_eq!(RenderSessionState::Attached, session.snapshot().unwrap().state);
 
     session.demand_frame(FrameDemand::new(DemandMode::Force, 3)).unwrap();
-    let result = take_one(&driver, &session);
+    let result = driven.take_one(&session);
     assert_eq!((3, FrameDisposition::Rendered), (result.token.unwrap(), result.disposition));
-    assert_eq!([255, 0, 0, 255], center_pixel(&driver, &session));
+    assert_eq!([255, 0, 0, 255], driven.center_pixel(&session));
 
-    wait_release(&driver, &session);
-}
-
-/// Releases a session, servicing it until the release completes.
-fn wait_release(driver: &DriverWork, session: &RenderSession) {
-    serviced(driver, session.release().unwrap()).unwrap();
+    driven.release(&session);
 }
 
 #[test]
 fn a_wait_on_the_drivers_thread_fails_instead_of_hanging() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, attached) = map.attach(offscreen(), caller_options()).unwrap();
-    let driver = session.take_driver_work().unwrap();
+    let (session, attached, driven) = start_attach(&map, offscreen(), caller_options(), Count::default());
     assert_eq!(ErrorKind::InvalidState, attached.wait().unwrap_err().kind);
     // The attach still completes in a service.
-    service_until(&driver, || session.snapshot().unwrap().state == RenderSessionState::Attached);
-    wait_release(&driver, &session);
+    driven.service_until(|| session.snapshot().unwrap().state == RenderSessionState::Attached);
+    driven.release(&session);
 }
 
 #[test]
@@ -173,48 +200,39 @@ fn driver_work_is_taken_once_and_only_from_a_caller_driven_session() {
     assert_eq!(ErrorKind::Unsupported, worker_session.take_driver_work().unwrap_err().kind);
     wait(worker_session.release());
 
-    let (session, driver) = attach(&map, caller_options());
+    let (session, driven) = attach(&map, caller_options());
     assert_eq!(ErrorKind::InvalidState, session.take_driver_work().unwrap_err().kind);
     // Another thread can't take it either.
     let other = session.clone();
     let taken = std::thread::spawn(move || other.take_driver_work().map(drop).unwrap_err().kind);
     assert_eq!(ErrorKind::InvalidState, taken.join().unwrap());
-    wait_release(&driver, &session);
-}
-
-/// Services until a service leaves no wake behind, since work that comes in
-/// during a service wakes the host again, then clears the count.
-fn settle(driver: &DriverWork, wakes: &AtomicUsize) {
-    service_until(driver, || {
-        wakes.store(0, Ordering::SeqCst);
-        driver.service().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        wakes.load(Ordering::SeqCst) == 0
-    });
+    driven.release(&session);
 }
 
 #[test]
 fn the_driver_wake_runs_once_until_a_service() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (wake, wakes) = counter();
-    let (session, driver) = attach(&map, AttachOptions { driver_work_wake: Some(wake), ..caller_options() });
-    settle(&driver, &wakes);
+    let (session, driven) = attach(&map, caller_options());
+    let wakes = driven.wakes.clone();
+    driven.settle(&map);
 
+    let before = wakes.get();
     for token in 0..3 {
         session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
     }
-    assert_eq!(1, wakes.load(Ordering::SeqCst));
+    assert_eq!(before + 1, wakes.get());
     let mut results = Vec::new();
-    service_until(&driver, || {
+    driven.service_until(|| {
         results.extend(session.drain_frame_results().unwrap());
         results.len() == 3
     });
-    settle(&driver, &wakes);
+    driven.settle(&map);
+    let before = wakes.get();
     session.demand_frame(FrameDemand::new(DemandMode::Force, 4)).unwrap();
-    assert_eq!(1, wakes.load(Ordering::SeqCst));
-    assert_eq!(4, take_one(&driver, &session).token.unwrap());
-    wait_release(&driver, &session);
+    assert_eq!(before + 1, wakes.get());
+    assert_eq!(4, driven.take_one(&session).token.unwrap());
+    driven.release(&session);
 }
 
 thread_local! {
@@ -239,34 +257,35 @@ fn a_service_inside_a_service_is_busy() {
             }
         }
     });
-    let (session, driver) = attach(&map, AttachOptions { frame_wake: Some(frame_wake), ..caller_options() });
+    let (session, Driven { driver, wakes }) =
+        attach(&map, AttachOptions { frame_wake: Some(frame_wake), ..caller_options() });
     REENTRANT.with(|slot| *slot.borrow_mut() = Some(driver));
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while busy.load(Ordering::SeqCst) == 0 {
-        assert!(std::time::Instant::now() < deadline);
+    until(&wakes, || {
         REENTRANT.with(|driver| driver.borrow().as_ref().map(DriverWork::service)).unwrap().unwrap();
-    }
+        busy.load(Ordering::SeqCst) > 0
+    });
     assert_eq!(1, session.drain_frame_results().unwrap().len());
     let driver = REENTRANT.with(|slot| slot.borrow_mut().take()).unwrap();
-    wait_release(&driver, &session);
+    Driven { driver, wakes }.release(&session);
 }
 
 #[test]
 fn a_released_session_detaches_at_its_next_service() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, driver) = attach(&map, caller_options());
+    let (session, driven) = attach(&map, caller_options());
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    take_one(&driver, &session);
+    driven.take_one(&session);
 
     let released = session.release().unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    // The runtime's thread runs what it had to before the read.
+    wait(map.camera());
     assert!(!released.is_complete(), "the session retired before its detach was serviced");
     assert_eq!(ErrorKind::InvalidState, session.snapshot().unwrap_err().kind);
-    serviced(&driver, released).unwrap();
-    assert!(driver.is_finished());
-    assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
+    driven.serviced(released).unwrap();
+    assert!(driven.driver.is_finished());
+    assert_eq!(ErrorKind::InvalidState, driven.service().unwrap_err().kind);
 
     let (other, attached) = map.attach(offscreen(), AttachOptions::default()).unwrap();
     attached.wait().unwrap();
@@ -295,7 +314,7 @@ fn a_session_released_while_attaching_lets_go_of_the_map_without_a_service() {
 fn an_abandon_completes_pending_work_at_once() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, driver) = attach(&map, caller_options());
+    let (session, Driven { driver, .. }) = attach(&map, caller_options());
     let pending = session.reduce_memory_use().unwrap();
     session.demand_frame(FrameDemand::new(DemandMode::Force, 6)).unwrap();
     session.abandon().unwrap();
@@ -334,7 +353,7 @@ fn a_send_from_a_completion_that_a_release_settles_runs_at_once() {
         })
         .unwrap();
     session.send_then(RenderSession::release, |result| result.unwrap()).unwrap();
-    let (result, resent) = received.recv_timeout(TIMEOUT).unwrap();
+    let (result, resent) = received.recv().unwrap();
     assert_eq!(ErrorKind::TargetLost, result.unwrap_err().kind);
     assert_eq!(ErrorKind::InvalidState, resent.unwrap_err().kind);
     assert_eq!(ErrorKind::TargetLost, attached.wait().unwrap_err().kind);
@@ -344,7 +363,7 @@ fn a_send_from_a_completion_that_a_release_settles_runs_at_once() {
 fn a_map_release_abandons_a_released_session_that_waits_for_a_service() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, driver) = attach(&map, caller_options());
+    let (session, Driven { driver, .. }) = attach(&map, caller_options());
     assert_eq!(ErrorKind::InvalidState, map.release().unwrap_err().kind);
 
     let released = session.release().unwrap();
@@ -352,19 +371,6 @@ fn a_map_release_abandons_a_released_session_that_waits_for_a_service() {
     released.wait().unwrap();
     map_released.wait().unwrap();
     assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
-}
-
-/// A library device of `backend`, or `None` where this build or machine has
-/// none.
-fn device_of(backend: BackendType) -> Option<Device> {
-    match Device::with_backend(backend, DeviceOptions::default()) {
-        Ok(device) => Some(device),
-        Err(error) if error.kind == ErrorKind::Unsupported => {
-            eprintln!("skipped: no {backend:?} device: {error}");
-            None
-        }
-        Err(error) => panic!("a {backend:?} device: {error}"),
-    }
 }
 
 #[test]
@@ -378,15 +384,14 @@ fn an_abandon_on_the_drivers_thread_keeps_only_open_gl_objects() {
         let Some(device) = device_of(backend) else { continue };
         for (rendered, kept) in kept.into_iter().enumerate() {
             let target = RenderTarget::Offscreen { size: SIZE, device: Some(device.clone()) };
-            let (session, attached) = map.attach(target, caller_options()).unwrap();
-            let driver = session.take_driver_work().unwrap();
-            serviced(&driver, attached).unwrap();
+            let (session, attached, driven) = start_attach(&map, target, caller_options(), Count::default());
+            driven.serviced(attached).unwrap();
             if rendered == 1 {
                 session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-                take_one(&driver, &session);
+                driven.take_one(&session);
             }
             assert_eq!(kept, session.abandon().unwrap(), "{backend:?}");
-            assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
+            assert_eq!(ErrorKind::InvalidState, driven.service().unwrap_err().kind);
             wait(session.release());
         }
     }
@@ -396,7 +401,7 @@ fn an_abandon_on_the_drivers_thread_keeps_only_open_gl_objects() {
 fn a_session_released_after_its_map_is_abandoned_without_a_service() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, driver) = attach(&map, caller_options());
+    let (session, Driven { driver, .. }) = attach(&map, caller_options());
     // The disposed map waits for the session, which a release then
     // abandons rather than detach at a service that may never come.
     let map_released = map.dispose().unwrap();
@@ -409,43 +414,43 @@ fn a_session_released_after_its_map_is_abandoned_without_a_service() {
 fn a_map_command_that_no_work_waits_for_wakes_no_driver() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (wake, wakes) = counter();
-    let (session, driver) = attach(&map, AttachOptions { driver_work_wake: Some(wake), ..caller_options() });
-    settle(&driver, &wakes);
+    let (session, driven) = attach(&map, caller_options());
+    driven.settle(&map);
+    let before = driven.wakes.get();
     wait(map.style_url());
-    assert_eq!(0, wakes.load(Ordering::SeqCst));
+    assert_eq!(before, driven.wakes.get());
     // A demand waits for the commands sent before it, and wakes the driver.
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    assert_eq!(1, wakes.load(Ordering::SeqCst));
-    assert_eq!(FrameDisposition::Rendered, take_one(&driver, &session).disposition);
-    wait_release(&driver, &session);
+    assert_eq!(before + 1, driven.wakes.get());
+    assert_eq!(FrameDisposition::Rendered, driven.take_one(&session).disposition);
+    driven.release(&session);
 }
 
 #[test]
 fn a_caller_driven_session_asks_for_a_redraw_before_a_service() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (wake, redraws) = counter();
-    let (session, driver) = attach(&map, AttachOptions { redraw_wake: Some(wake), ..caller_options() });
+    let redraws = Count::default();
+    let (session, driven) = attach(&map, AttachOptions { redraw_wake: Some(redraws.wake()), ..caller_options() });
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    take_one(&driver, &session);
-    let before = redraws.load(Ordering::SeqCst);
+    driven.take_one(&session);
+    let before = redraws.get();
     // The host hears of the change from the map's thread, and services the
     // session only once it demands the frame.
-    wait(map.set_style_json(style("#0000ff")));
-    assert!(eventually(|| redraws.load(Ordering::SeqCst) == before + 1));
+    wait(map.set_style_json(solid_style("#0000ff")));
+    redraws.wait_for(before + 1);
     session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 2)).unwrap();
-    assert_eq!(FrameDisposition::Rendered, take_one(&driver, &session).disposition);
-    wait_release(&driver, &session);
+    assert_eq!(FrameDisposition::Rendered, driven.take_one(&session).disposition);
+    driven.release(&session);
 }
 
 #[test]
 fn dropping_the_driver_work_abandons_the_session() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, driver) = attach(&map, caller_options());
+    let (session, driven) = attach(&map, caller_options());
     let pending = session.reduce_memory_use().unwrap();
-    drop(driver);
+    drop(driven);
     assert_eq!(RenderSessionState::Abandoned, session.snapshot().unwrap().state);
     assert_eq!(ErrorKind::TargetLost, pending.wait().unwrap_err().kind);
     let (other, attached) = map.attach(offscreen(), AttachOptions::default()).unwrap();
@@ -459,41 +464,42 @@ fn one_thread_drives_the_sessions_of_two_maps() {
     let runtime = runtime();
     let red = map_of(&runtime, "#ff0000");
     let blue = map_of(&runtime, "#0000ff");
-    let (red_session, red_driver) = attach(&red, caller_options());
-    let (blue_session, blue_driver) = attach(&blue, caller_options());
+    // One count of both sessions' wakes, which the thread waits on.
+    let wakes = Count::default();
+    let (red_session, red_driven) = attach_counting(&red, caller_options(), wakes.clone());
+    let (blue_session, blue_driven) = attach_counting(&blue, caller_options(), wakes.clone());
     for (session, token) in [(&red_session, 1), (&blue_session, 2)] {
         session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
     }
     let mut red_results = Vec::new();
     let mut blue_results = Vec::new();
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while red_results.is_empty() || blue_results.is_empty() {
-        assert!(std::time::Instant::now() < deadline);
-        red_driver.service().unwrap();
-        blue_driver.service().unwrap();
+    until(&wakes, || {
+        red_driven.service().unwrap();
+        blue_driven.service().unwrap();
         red_results.extend(red_session.drain_frame_results().unwrap());
         blue_results.extend(blue_session.drain_frame_results().unwrap());
-    }
-    assert_eq!([255, 0, 0, 255], center_pixel(&red_driver, &red_session));
-    assert_eq!([0, 0, 255, 255], center_pixel(&blue_driver, &blue_session));
-    wait_release(&red_driver, &red_session);
-    wait_release(&blue_driver, &blue_session);
+        !red_results.is_empty() && !blue_results.is_empty()
+    });
+    assert_eq!([255, 0, 0, 255], red_driven.center_pixel(&red_session));
+    assert_eq!([0, 0, 255, 255], blue_driven.center_pixel(&blue_session));
+    red_driven.release(&red_session);
+    blue_driven.release(&blue_session);
 }
 
 #[test]
 fn a_caller_driven_session_resizes_in_order_with_frames() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, driver) = attach(&map, caller_options());
+    let (session, driven) = attach(&map, caller_options());
     let resized = session.resize(LogicalExtent::new(Size::new(32, 48), 1.0)).unwrap();
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    let applied = serviced(&driver, resized).unwrap();
-    let result = take_one(&driver, &session);
+    let applied = driven.serviced(resized).unwrap();
+    let result = driven.take_one(&session);
     assert_eq!(FrameDisposition::Rendered, result.disposition);
     assert!(result.map_update_generation >= applied.render_update_generation);
     assert_eq!(Size::new(32, 48), result.view.unwrap().extent.size);
     assert_eq!(2, session.snapshot().unwrap().generation);
-    wait_release(&driver, &session);
+    driven.release(&session);
 }
 
 #[test]
@@ -501,28 +507,30 @@ fn the_driver_wake_runs_with_the_session_unlocked() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
     let cell = Arc::new(OnceLock::<RenderSession>::new());
-    let reads = Arc::new(AtomicUsize::new(0));
-    let (reader, counted) = (Arc::clone(&cell), Arc::clone(&reads));
+    let reads = Count::default();
+    let (reader, counted) = (Arc::clone(&cell), reads.clone());
     // The wake reads the session's state, which a lock held across the wake
     // would deadlock.
     let wake: Wake = Arc::new(move || {
         if let Some(session) = reader.get() {
             session.snapshot().unwrap();
             session.capabilities().unwrap();
-            counted.fetch_add(1, Ordering::SeqCst);
+            counted.add();
         }
     });
-    let (session, driver) = attach(&map, AttachOptions { driver_work_wake: Some(wake), ..caller_options() });
+    let (session, driven) = attach(&map, AttachOptions { driver_work_wake: Some(wake), ..caller_options() });
     cell.set(session.clone()).unwrap();
-    settle(&driver, &reads);
+    driven.settle(&map);
+    let before = reads.get();
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    assert_eq!(1, reads.load(Ordering::SeqCst));
-    take_one(&driver, &session);
-    settle(&driver, &reads);
+    assert_eq!(before + 1, reads.get());
+    driven.take_one(&session);
+    driven.settle(&map);
+    let before = reads.get();
     let detached = session.detach().unwrap();
-    assert_eq!(1, reads.load(Ordering::SeqCst));
-    serviced(&driver, detached).unwrap();
-    wait_release(&driver, &session);
+    assert_eq!(before + 1, reads.get());
+    driven.serviced(detached).unwrap();
+    driven.release(&session);
 }
 
 thread_local! {
@@ -577,7 +585,7 @@ fn a_service_from_the_driver_wake_is_never_busy() {
         }
     });
     let options = AttachOptions { driver_work_wake: Some(wake), frame_wake: Some(frame_wake), ..caller_options() };
-    let (session, driver) = attach(&map, options);
+    let (session, Driven { driver, wakes }) = attach(&map, options);
     cell.set(session.clone()).unwrap();
     FROM_WAKE.with(|slot| *slot.borrow_mut() = Some(driver));
     let guard = FromWakeGuard(Arc::clone(&active));
@@ -585,18 +593,17 @@ fn a_service_from_the_driver_wake_is_never_busy() {
     for token in [1, 3, 4, 5] {
         session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
         let want = if token == 1 { 2 } else { tokens.len() + 1 };
-        let deadline = std::time::Instant::now() + TIMEOUT;
-        while tokens.len() < want {
-            assert!(std::time::Instant::now() < deadline, "frames stopped at {tokens:?}");
+        until(&wakes, || {
             FROM_WAKE.with(|driver| driver.borrow().as_ref().map(DriverWork::service)).unwrap().unwrap();
             tokens.extend(session.drain_frame_results().unwrap().iter().filter_map(|result| result.token));
-        }
+            tokens.len() >= want
+        });
     }
     assert_eq!(vec![1, 2, 3, 4, 5], tokens);
     assert_eq!(0, busy.load(Ordering::SeqCst), "a service from the wake was busy");
     active.store(false, Ordering::SeqCst);
     let driver = FROM_WAKE.with(|slot| slot.borrow_mut().take()).unwrap();
-    wait_release(&driver, &session);
+    Driven { driver, wakes }.release(&session);
     drop(guard);
 }
 
@@ -604,7 +611,6 @@ fn a_service_from_the_driver_wake_is_never_busy() {
 fn work_sent_inside_a_service_runs_there_without_a_wake() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (wake, wakes) = counter();
     let cell = Arc::new(OnceLock::<RenderSession>::new());
     let reader = Arc::clone(&cell);
     let demanded = Arc::new(AtomicBool::new(false));
@@ -618,38 +624,39 @@ fn work_sent_inside_a_service_runs_there_without_a_wake() {
             session.demand_frame(FrameDemand::new(DemandMode::Force, 2)).unwrap();
         }
     });
-    let options = AttachOptions { driver_work_wake: Some(wake), frame_wake: Some(frame_wake), ..caller_options() };
-    let (session, driver) = attach(&map, options);
+    let options = AttachOptions { frame_wake: Some(frame_wake), ..caller_options() };
+    let (session, driven) = attach(&map, options);
+    let wakes = driven.wakes.clone();
     cell.set(session.clone()).unwrap();
-    settle(&driver, &wakes);
+    driven.settle(&map);
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    wakes.store(0, Ordering::SeqCst);
-    driver.service().unwrap();
+    let before = wakes.get();
+    driven.service().unwrap();
     assert!(demanded.load(Ordering::SeqCst));
     let results = session.drain_frame_results().unwrap();
     let tokens: Vec<_> = results.iter().map(|result| result.token.unwrap()).collect();
     assert_eq!(vec![1, 2], tokens);
     // The service ran the demand sent inside it without a wake, and the host
     // gets the wake for work that comes after the service.
-    assert_eq!(0, wakes.load(Ordering::SeqCst), "a wake inside the service");
+    assert_eq!(before, wakes.get(), "a wake inside the service");
     session.demand_frame(FrameDemand::new(DemandMode::Force, 3)).unwrap();
-    assert!(wakes.load(Ordering::SeqCst) >= 1, "no wake for work after the service");
-    assert_eq!(3, take_one(&driver, &session).token.unwrap());
-    wait_release(&driver, &session);
+    assert!(wakes.get() > before, "no wake for work after the service");
+    assert_eq!(3, driven.take_one(&session).token.unwrap());
+    driven.release(&session);
 }
 
 #[test]
 fn an_abandon_from_a_completion_inside_a_service_is_busy() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, driver) = attach(&map, caller_options());
+    let (session, driven) = attach(&map, caller_options());
     let (sender, receiver) = std::sync::mpsc::channel();
     let abandoned = session.clone();
     session.barrier().unwrap().on_complete(move |result| {
         let _ = sender.send((result, abandoned.abandon().map_err(|error| error.kind)));
     });
     let mut received = None;
-    service_until(&driver, || {
+    driven.service_until(|| {
         received = received.take().or_else(|| receiver.try_recv().ok());
         received.is_some()
     });
@@ -657,7 +664,7 @@ fn an_abandon_from_a_completion_inside_a_service_is_busy() {
     result.unwrap();
     assert_eq!(Err(ErrorKind::Busy), abandon);
     assert_eq!(RenderSessionState::Attached, session.snapshot().unwrap().state);
-    wait_release(&driver, &session);
+    driven.release(&session);
 }
 
 #[test]
@@ -678,30 +685,30 @@ fn an_abandon_while_another_thread_services_is_busy() {
             let _ = sender.send(abandon.join().unwrap());
         }
     });
-    let (session, driver) = attach(&map, AttachOptions { frame_wake: Some(frame_wake), ..caller_options() });
+    let (session, driven) = attach(&map, AttachOptions { frame_wake: Some(frame_wake), ..caller_options() });
     cell.set(session.clone()).unwrap();
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    take_one(&driver, &session);
+    driven.take_one(&session);
     assert_eq!(Err(ErrorKind::Busy), receiver.try_recv().unwrap());
     assert_eq!(RenderSessionState::Attached, session.snapshot().unwrap().state);
-    wait_release(&driver, &session);
+    driven.release(&session);
 }
 
 #[test]
 fn an_abandon_off_the_drivers_thread_keeps_the_graphics_objects() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");
-    let (session, driver) = attach(&map, caller_options());
+    let (session, driven) = attach(&map, caller_options());
     session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
-    take_one(&driver, &session);
+    driven.take_one(&session);
     let other = session.clone();
     // Only the driver's thread may free them, and the host may destroy what
     // they were made on once the abandon returns.
     let kept = std::thread::spawn(move || other.abandon()).join().unwrap().unwrap();
     assert_eq!(2, kept);
     assert_eq!(RenderSessionState::Abandoned, session.snapshot().unwrap().state);
-    assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
-    assert!(driver.is_finished());
+    assert_eq!(ErrorKind::InvalidState, driven.service().unwrap_err().kind);
+    assert!(driven.driver.is_finished());
     wait(session.release());
 }
 
@@ -714,25 +721,22 @@ fn a_caller_driven_session_renders_the_tiles_that_its_workers_parse() {
         "paint":{"background-color":"#ff0000"}},{"id":"circle","type":"circle","source":"points",
         "paint":{"circle-radius":20,"circle-color":"#0000ff"}}]}"##;
     wait(map.set_style_json(style));
-    let (session, driver) = attach(&map, caller_options());
+    let (session, driven) = attach(&map, caller_options());
     // The first frame finds the tile still parsing, and a frame after it
     // has parsed draws the circle.
-    let deadline = std::time::Instant::now() + TIMEOUT;
     let mut token = 0;
-    while center_pixel_after(&driver, &session, &mut token) != [0, 0, 255, 255] {
-        assert!(std::time::Instant::now() < deadline, "the tile never rendered");
-    }
-    wait_release(&driver, &session);
+    while center_pixel_after(&driven, &session, &mut token) != [0, 0, 255, 255] {}
+    driven.release(&session);
 }
 
 /// Renders a frame, forced the first time and then one that waits for the
 /// map's next update, and reads its center pixel.
-fn center_pixel_after(driver: &DriverWork, session: &RenderSession, token: &mut u64) -> [u8; 4] {
+fn center_pixel_after(driven: &Driven, session: &RenderSession, token: &mut u64) -> [u8; 4] {
     *token += 1;
     let mode = if *token == 1 { DemandMode::Force } else { DemandMode::WaitForUpdate };
     session.demand_frame(FrameDemand::new(mode, *token)).unwrap();
-    take_one(driver, session);
-    center_pixel(driver, session)
+    driven.take_one(session);
+    driven.center_pixel(session)
 }
 
 // A still image that fails while the next one waits behind it ends its own
@@ -766,32 +770,37 @@ fn each_still_image_ends_its_own_demand() {
     wait(map.set_style_json(
         r##"{"version":8,"sources":{"tiles":{"type":"vector","tiles":["custom://tiles/{z}/{x}/{y}.pbf"],"minzoom":0,"maxzoom":0}},"layers":[{"id":"bg","type":"background","paint":{"background-color":"#ff0000"}},{"id":"fill","type":"fill","source":"tiles","source-layer":"any"}]}"##,
     ));
-    let (session, driver) = attach(&map, caller_options());
+    let (session, driven) = attach(&map, caller_options());
 
     // The session renders the first image until its tile fails, and the map
-    // fails the image on the runtime's thread. A session that the test
-    // services only now and then usually hears of that after the map waits
-    // for the second image already.
-    let first = map.request_still_image().unwrap();
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while !first.is_complete() {
-        assert!(std::time::Instant::now() < deadline, "the first image never failed");
-        driver.service().unwrap();
-        // The map fails the image on the runtime's thread.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert_eq!(ErrorKind::Native, first.wait().unwrap_err().kind);
+    // fails the image on the runtime's thread, then tells the session. The
+    // test syncs with the runtime's thread before each service, and stops
+    // servicing once the image has failed, so that the session hears of the
+    // failure only after the map waits for the second image already. The
+    // failure needs no service, so it wakes the loop itself.
+    let (sender, failed) = std::sync::mpsc::channel();
+    let wakes = driven.wakes.clone();
+    map.request_still_image().unwrap().on_complete(move |result| {
+        let _ = sender.send(result);
+        wakes.add();
+    });
+    let first = loop {
+        let seen = driven.wakes.get();
+        // A read behind the task that fails the image completes after it.
+        wait(map.camera());
+        if let Ok(result) = failed.try_recv() {
+            break result;
+        }
+        driven.service().unwrap();
+        driven.wakes.wait_for(seen + 1);
+    };
+    assert_eq!(ErrorKind::Failed, first.unwrap_err().kind);
     let second = map.request_still_image().unwrap();
     // A read behind the request: the map waits for the second image.
     wait(map.camera());
-    let mut results = Vec::new();
-    service_until(&driver, || {
-        results.extend(session.drain_frame_results().unwrap());
-        second.is_complete()
-    });
-    second.wait().unwrap();
-    results.extend(session.drain_frame_results().unwrap());
+    driven.serviced(second).unwrap();
+    let results = session.drain_frame_results().unwrap();
     let ends: Vec<_> = results.iter().map(|result| (result.token, result.disposition)).collect();
     assert_eq!(vec![(None, FrameDisposition::NoUpdate), (None, FrameDisposition::Rendered)], ends);
-    wait_release(&driver, &session);
+    driven.release(&session);
 }

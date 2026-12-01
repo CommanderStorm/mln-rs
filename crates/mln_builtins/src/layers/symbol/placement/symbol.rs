@@ -284,14 +284,14 @@ impl Placer<'_> {
             &[Overlap::Never, ctx.text_overlap_mode]
         };
         let text_collision = ctx.text_collision();
-        let icon_collision = ctx.icon_collision();
+        let icon_collision = ctx.fitted_icon_collision();
         // An anchor that doesn't fit leaves its result, which says whether
         // the text is hidden behind the planet.
         let mut last = PlacedFeatureResult::default();
         for &overlap_mode in passes {
             for &anchor in anchors {
                 let offset = VariableOffset {
-                    offset: offsets.get_offset_by_anchor(&anchor),
+                    offset: offsets.offset_by_anchor(&anchor),
                     width: text_box.x2 - text_box.x1,
                     height: text_box.y2 - text_box.y1,
                     anchor,
@@ -360,7 +360,7 @@ impl Placer<'_> {
         let feature = icon.collision(vertical);
         let result = collision::place_feature(
             &*self.index,
-            &ctx.icon_collision(),
+            &if shift.is_some() { ctx.fitted_icon_collision() } else { ctx.icon_collision(icon) },
             feature,
             state.symbol_instance_pools.boxes(feature),
             &label,

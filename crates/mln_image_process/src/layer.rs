@@ -55,7 +55,7 @@ impl Layer for ImageProcessLayer {
         let ratio = cx.frame.pixel_ratio();
         let logical = |device: u32| ((device as f32 / ratio).ceil() as u32).max(1);
         let logical = Size::new(logical(frame.width), logical(frame.height));
-        let passes = plan(operations, cx.frame.view().zoom() as f32, frame, logical);
+        let passes = plan(operations, cx.frame.view().zoom(), frame, logical);
         let Some(mut input) = cx.read_target(source) else { return };
         let others: Option<Vec<_>> = passes
             .iter()

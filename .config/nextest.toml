@@ -3,8 +3,14 @@
 
 [profile.default]
 # A test that runs for over a minute is reported as slow, and one still running after ten is ended
-# as hung and fails. The slowest tests, the render suites, take a few minutes in CI.
+# as hung and fails.
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# The render suites, the slowest tests, take several minutes on CI's software rasterizers, so they
+# have fifteen. The runner's --timeout limits each of their tests.
+[[profile.default.overrides]]
+filter = "test(=render_tests::render_tests) | test(=render_tests::render_tests_through_the_codec)"
+slow-timeout = { period = "60s", terminate-after = 15 }
 
 # The tests that depend on the backend: the packages whose tests render with the one that
 # MLN_RENDER_BACKEND names, or make devices of each backend under its validation. CI's backend

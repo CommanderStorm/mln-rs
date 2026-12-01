@@ -1,0 +1,49 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "An image whose bottom left corner is pulled into its quad, which makes the quad concave, draws only inside the quad's outline.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 0.5,
+  "sources": {
+    "image": {
+      "type": "image",
+      "url": "local://image/0.png",
+      "coordinates": [
+        [
+          -40,
+          40
+        ],
+        [
+          40,
+          40
+        ],
+        [
+          40,
+          -40
+        ],
+        [
+          10,
+          10
+        ]
+      ]
+    }
+  },
+  "layers": [
+    {
+      "id": "image",
+      "type": "raster",
+      "source": "image",
+      "paint": {
+        "raster-fade-duration": 0
+      }
+    }
+  ]
+}

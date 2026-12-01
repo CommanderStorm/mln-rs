@@ -1,0 +1,97 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128
+    }
+  },
+  "zoom": 2,
+  "bearing": 90,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "map"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -4.4,
+                2.2
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "map"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -4.4,
+                -2.2
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "viewport"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                4.4,
+                2.2
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "viewport"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                4.4,
+                -2.2
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "sprite": "local://sprites/sprite",
+  "layers": [
+    {
+      "id": "symbol",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "icon-image": "oneway",
+        "icon-size": 3,
+        "icon-rotation-alignment": [
+          "match",
+          [
+            "get",
+            "align"
+          ],
+          "map",
+          "map",
+          "viewport",
+          "viewport",
+          "auto"
+        ]
+      }
+    }
+  ]
+}

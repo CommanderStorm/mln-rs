@@ -1,0 +1,105 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "An extrusion whose height reads only the zoom and peaks between two zooms, at 40 m at zoom 17.5 and 10 m at zooms 17 and 18, whose color is blue from 30 m up: blue at the frame's zoom 17.5, from 30 m to its top.",
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setZoom",
+          17.5
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.00015,
+                    -0.00015
+                  ],
+                  [
+                    -0.00015,
+                    0.00015
+                  ],
+                  [
+                    0.00015,
+                    0.00015
+                  ],
+                  [
+                    0.00015,
+                    -0.00015
+                  ],
+                  [
+                    -0.00015,
+                    -0.00015
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "pitch": 60,
+  "zoom": 17,
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-height": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          17,
+          10,
+          17.5,
+          40,
+          18,
+          10
+        ],
+        "fill-extrusion-color": [
+          "step",
+          [
+            "elevation"
+          ],
+          "#a0a0a0",
+          30,
+          "#3060c0"
+        ]
+      }
+    }
+  ]
+}

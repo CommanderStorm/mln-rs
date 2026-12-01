@@ -1,0 +1,68 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "An image in a formatted label beside Khmer text, which the style's font face for Khmer shapes, rearranging its subscript consonant and split vowel, draws as the image, not as text.",
+      "width": 256,
+      "height": 128
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 0,
+  "sprite": "local://sprites/emerald",
+  "font-faces": {
+    "Noto Sans Regular": [
+      {
+        "url": "local://glyphs/Noto%20Sans%20Regular/khmer.ttf",
+        "unicode-range": [
+          "U+1780-17FF"
+        ]
+      }
+    ]
+  },
+  "sources": {
+    "point": {
+      "type": "geojson",
+      "data": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "label",
+      "type": "symbol",
+      "source": "point",
+      "layout": {
+        "text-field": [
+          "format",
+          "ខ្មែរ",
+          {},
+          [
+            "image",
+            "interstate_1"
+          ],
+          {}
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": 48
+      }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-//! Port-only: hash maps and sets written in key order, so that the same
+//! Hash maps and sets written in key order, so that the same
 //! value always encodes to the same bytes.
 
 #![expect(clippy::disallowed_types, reason = "maps and sets of every hasher, mln_style's among them")]

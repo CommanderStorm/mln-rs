@@ -1,4 +1,4 @@
-// Port-only: layers' style data and their expressions in the `mln_wire`
+// Layers' style data and their expressions in the `mln_wire`
 // encoding, for a tile worker in another wasm instance (mln_engine's
 // tile/worker_codec).
 //
@@ -29,9 +29,9 @@ pub struct SharedLayer;
 impl Kind for SharedLayer {
     type Value = dyn ErasedLayerStyle;
 
-    fn write(impl_: &dyn ErasedLayerStyle, w: &mut Writer) {
-        mln_wire::write_str(w, impl_.info().name);
-        impl_.write(w);
+    fn write(style: &dyn ErasedLayerStyle, w: &mut Writer) {
+        mln_wire::write_str(w, style.info().name);
+        style.write(w);
     }
 
     fn read(r: &mut Reader<'_>) -> Option<Arc<dyn ErasedLayerStyle>> {
@@ -76,3 +76,7 @@ pub(crate) mod optional_expression {
         shared::read_option::<SharedExpression>(r)
     }
 }
+
+#[cfg(test)]
+#[path = "wire_test.rs"]
+mod tests;

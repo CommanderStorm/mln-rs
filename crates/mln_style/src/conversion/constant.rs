@@ -3,12 +3,14 @@ use std::str::FromStr;
 use super::{Converter, Convertible, Error, convert};
 use crate::color::Color;
 use crate::padding::Padding;
+use crate::projection::is_registered_projection_name;
 use crate::types::{
-    AlignmentType, AnchorOffsetPair, CirclePitchScaleType, HillshadeIlluminationAnchorType, HillshadeMethodType,
-    IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType, ProjectionDefinition,
-    RasterResamplingType, ResamplingType, SymbolAnchorType, SymbolHeightAnchorType, SymbolPlacementType,
-    SymbolZOrderType, TextJustifyType, TextRotationAlignmentType, TextTransformType, TextWritingModeType,
-    TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType, projection_type_from_name,
+    AlignmentType, AnchorOffsetPair, CirclePitchScaleType, ColorArray, HillshadeIlluminationAnchorType,
+    HillshadeMethodType, IconOverlapType, IconTextFitType, LayerBlendType, LightAnchorType, LineCapType, LineJoinType,
+    NumberArray, ProjectionDefinition, RasterResamplingType, ResamplingType, SymbolAnchorType, SymbolHeightAnchorType,
+    SymbolPlacementType, SymbolZOrderType, TextJustifyType, TextRotationAlignmentType, TextTransformType,
+    TextWritingModeType, TranslateAnchorType, VariableAnchorOffsetCollection, VisibilityType,
+    projection_type_from_name,
 };
 
 impl Converter for bool {
@@ -25,6 +27,17 @@ impl Converter for bool {
 impl Converter for f32 {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<f32> {
         let converted = value.to_number();
+        if converted.is_none() {
+            error.message = "value must be a number".to_owned();
+            return None;
+        }
+        converted
+    }
+}
+
+impl Converter for f64 {
+    fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<f64> {
+        let converted = value.to_double();
         if converted.is_none() {
             error.message = "value must be a number".to_owned();
             return None;
@@ -74,7 +87,7 @@ fn convert_enum_vector<T: FromStr>(value: &Convertible<'_>, error: &mut Error) -
     Some(result)
 }
 
-// The explicit instantiations in constant.cpp.
+// The style's enums, which convert from their string values.
 macro_rules! enum_converters {
     ($($t:ty),* $(,)?) => {
         $(impl Converter for $t {
@@ -138,23 +151,42 @@ impl Converter for Color {
     }
 }
 
-impl Converter for Vec<Color> {
+impl Converter for ColorArray {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<Self> {
         if !value.is_array() {
-            // Try single color
             let color = convert::<Color>(value, error)?;
-            return Some(vec![color]);
+            return Some(ColorArray::new(vec![color]));
         }
 
         let length = value.array_length();
         let mut result = Vec::with_capacity(length);
-
         for i in 0..length {
-            let color = convert::<Color>(&value.array_member(i), error)?;
-            result.push(color);
+            result.push(convert::<Color>(&value.array_member(i), error)?);
+        }
+        Some(ColorArray::new(result))
+    }
+}
+
+impl Converter for NumberArray {
+    fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<Self> {
+        if let Some(number) = value.to_number() {
+            return Some(NumberArray::new(vec![number]));
         }
 
-        Some(result)
+        if !value.is_array() {
+            error.message = "value must be a number or an array of numbers".to_owned();
+            return None;
+        }
+
+        let mut result = Vec::with_capacity(value.array_length());
+        for i in 0..value.array_length() {
+            let Some(number) = value.array_member(i).to_number() else {
+                error.message = "value must be an array of numbers".to_owned();
+                return None;
+            };
+            result.push(number);
+        }
+        Some(NumberArray::new(result))
     }
 }
 
@@ -164,7 +196,9 @@ impl Converter for ProjectionDefinition {
             if let Some(type_) = projection_type_from_name(&name) {
                 return Some(ProjectionDefinition::new(type_));
             }
-            error.message = "projection type must be mercator, vertical-perspective or globe".to_owned();
+            error.message = "projection type must be mercator, vertical-perspective, globe, identity or a registered \
+                             name with a colon"
+                .to_owned();
             return None;
         }
         if value.is_array() && value.array_length() == 3 {
@@ -177,7 +211,13 @@ impl Converter for ProjectionDefinition {
                 if let (Some(from), Some(to)) = (from, to) {
                     return Some(ProjectionDefinition::between(from, to, transition));
                 }
-                error.message = "projection type must be mercator, vertical-perspective or globe".to_owned();
+                let registered = [from_name, to_name].into_iter().find(|name| is_registered_projection_name(name));
+                error.message = match registered {
+                    Some(name) => {
+                        format!("the registered projection \"{name}\" works only as a plain name, not in a transition")
+                    }
+                    None => "projection type must be mercator, vertical-perspective or globe".to_owned(),
+                };
                 return None;
             }
         }
@@ -301,13 +341,8 @@ impl<const N: usize> Converter for [f64; N] {
 
 impl Converter for Vec<f32> {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<Self> {
-        // Allow single number to be converted to a single-element array
-        if let Some(number) = value.to_number() {
-            return Some(vec![number]);
-        }
-
         if !value.is_array() {
-            error.message = "value must be a number or an array of numbers".to_owned();
+            error.message = "value must be an array".to_owned();
             return None;
         }
 

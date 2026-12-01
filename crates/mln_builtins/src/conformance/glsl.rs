@@ -4,7 +4,7 @@
 use mln_engine::shaders::terrain::glsl::{ground_height, terrain_fog, terrain_props};
 use mln_gfx::shaders::source::GlslSource;
 
-/// Port-only, for the backend conformance cases: quads at clip positions,
+/// For the backend conformance cases: quads at clip positions,
 /// each vertex colored by the texel of `image_texture` it names, which the
 /// vertex stage fetches without a sampler.
 pub(crate) const VERTEX_TEXEL: GlslSource = GlslSource {
@@ -29,7 +29,7 @@ void main() {
 ",
 };
 
-/// Port-only, for the backend conformance cases: probes of the terrain's
+/// For the backend conformance cases: probes of the terrain's
 /// height rule. Each probe is a quad at clip positions whose vertices read
 /// the height at a place of a tile, and whose fragments write that height's
 /// bits, least significant byte first, as the texel's channels.

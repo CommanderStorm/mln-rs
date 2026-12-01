@@ -154,7 +154,7 @@ impl Draw {
 
     /// The passes the draw draws in.
     fn passes(self) -> RenderPass {
-        if self.opaque { RenderPass::Opaque | RenderPass::Translucent } else { RenderPass::Translucent }
+        if self.opaque { RenderPass::OPAQUE | RenderPass::TRANSLUCENT } else { RenderPass::TRANSLUCENT }
     }
 }
 
@@ -570,7 +570,7 @@ impl Group {
         if self.draws.is_empty() || parameters.pass_target().is_none() {
             return true;
         }
-        let composited = (self.composite.is_some() && parameters.pass == RenderPass::Translucent)
+        let composited = (self.composite.is_some() && parameters.pass == RenderPass::TRANSLUCENT)
             .then(|| parameters.begin_composited(gpu, self.id))
             .flatten();
         let drawing = composited.as_ref().is_none_or(Composited::draws);
@@ -578,13 +578,13 @@ impl Group {
         // A draw for both the opaque and the translucent pass draws in one:
         // the opaque where its layer draws there, and the translucent
         // otherwise. Drawn in both, it would cover itself.
-        let both = RenderPass::Opaque | RenderPass::Translucent;
+        let both = RenderPass::OPAQUE | RenderPass::TRANSLUCENT;
         let drawn_in =
-            if parameters.opaque_pass_enabled_for_layer() { RenderPass::Opaque } else { RenderPass::Translucent };
+            if parameters.opaque_pass_enabled_for_layer() { RenderPass::OPAQUE } else { RenderPass::TRANSLUCENT };
         let pass = parameters.pass;
-        let skip = if pass & both != RenderPass::None && pass != drawn_in { both } else { RenderPass::None };
+        let skip = if pass & both != RenderPass::NONE && pass != drawn_in { both } else { RenderPass::NONE };
         let in_pass = |draw: &&GroupDraw| {
-            draw.pass & pass != RenderPass::None && (skip == RenderPass::None || draw.pass & skip != skip)
+            draw.pass & pass != RenderPass::NONE && (skip == RenderPass::NONE || draw.pass & skip != skip)
         };
         let (volume, volume_clips) =
             draws.iter().filter(in_pass).fold((false, false), |(volume, clips), draw| match draw.depth {

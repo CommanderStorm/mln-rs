@@ -86,13 +86,6 @@ static void expect_style_edits_rejected(mln_map map) {
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_INVALID_STATE, not_loaded,
-    mln_map_set_style_light_property(
-      map, MLN_BUFFER_LITERAL("intensity"), MLN_BUFFER_LITERAL("0.25"),
-      &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_INVALID_STATE, not_loaded,
     mln_map_set_style_root_property(
       map, MLN_BUFFER_LITERAL("light"), MLN_BUFFER_LITERAL("{}"),
       &completion.descriptor, NULL

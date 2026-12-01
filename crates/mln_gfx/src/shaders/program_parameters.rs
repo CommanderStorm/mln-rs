@@ -30,12 +30,12 @@ impl ProgramParameters {
 mod tests {
     use super::*;
 
+    /// The pixel ratio is a float literal in the shaders, a whole one too.
     #[test]
-    fn defines() {
-        let define = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        let p = ProgramParameters::new(1.0);
-        assert_eq!(p.defines(), [define("DEVICE_PIXEL_RATIO", "1.0")]);
-        let p = ProgramParameters::new(2.5);
-        assert_eq!(p.defines(), [define("DEVICE_PIXEL_RATIO", "2.5")]);
+    fn the_pixel_ratio_defines_a_float_literal() {
+        for (pixel_ratio, value) in [(1.0, "1.0"), (2.5, "2.5"), (3.0, "3.0")] {
+            let defines = ProgramParameters::new(pixel_ratio).defines().to_vec();
+            assert_eq!(defines, [("DEVICE_PIXEL_RATIO".to_owned(), value.to_owned())], "{pixel_ratio}");
+        }
     }
 }

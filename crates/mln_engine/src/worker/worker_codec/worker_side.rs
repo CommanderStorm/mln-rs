@@ -1,4 +1,4 @@
-// Port-only: a worker instance's side of the worker codec (mod.rs): decodes
+// A worker instance's side of the worker codec (mod.rs): decodes
 // the jobs the map side sends and encodes their replies.
 
 use std::sync::Arc;
@@ -46,6 +46,6 @@ impl WorkerCodec {
             tables.settle(written.is_ok());
             written.map(|()| Encoded { bytes, payloads: payloads.into_vec() })
         };
-        encode(&reply.result).or_else(|failure| encode(&JobResult::Failed(Error::native(failure)))).unwrap_or_default()
+        encode(&reply.result).or_else(|failure| encode(&JobResult::Failed(Error::failed(failure)))).unwrap_or_default()
     }
 }

@@ -58,9 +58,8 @@ pub fn tile_mesh(
     })
 }
 
-/// A grid mesh covering one tile, optionally with borders and pole caps, as
-/// GL JS's `util/create_tile_mesh.ts` makes it. Triangles are
-/// counter-clockwise in tile space.
+/// A grid mesh covering one tile, optionally with borders and pole caps.
+/// Triangles are counter-clockwise in tile space.
 #[must_use]
 pub(crate) fn create_tile_mesh(options: TileMeshOptions) -> TileMesh {
     let extra_quads_x: i32 = if options.generate_borders { 2 } else { 0 };
@@ -112,4 +111,24 @@ pub(crate) fn create_tile_mesh(options: TileMeshOptions) -> TileMesh {
         }
     }
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A granularity past what 16-bit indexes can address is capped to the
+    /// largest that fits.
+    #[test]
+    fn granularity_past_the_index_limit_is_capped() {
+        let vertex_count = |options: TileMeshOptions| create_tile_mesh(options).vertices.len();
+        let plain = |granularity| TileMeshOptions { granularity, ..TileMeshOptions::default() };
+        let bordered =
+            |granularity| TileMeshOptions { granularity, generate_borders: true, ..TileMeshOptions::default() };
+        assert_eq!(256 * 256, vertex_count(plain(255)));
+        for granularity in [256, 50_000, u32::MAX] {
+            assert_eq!(256 * 256, vertex_count(plain(granularity)));
+            assert_eq!(256 * 256, vertex_count(bordered(granularity)));
+        }
+    }
 }

@@ -8,14 +8,15 @@ use std::sync::Arc;
 
 use mln_style::collections::{VecMap, VecSet};
 use mln_style::hash::{HashMap, HashSet};
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 
 use crate::log_target;
 use crate::render::events::RendererEvent;
 
-/// Default `ImageManager`'s cache size for images added via
-/// onStyleImageMissing API. Average sprite size with 1.0 pixel ratio is
-/// ~2kB, 8kB for pixel ratio of 2.0.
+/// How many bytes of the images an app adds for
+/// [`RendererEvent::StyleImageMissing`] the store holds before it asks for
+/// unused ones to go. An average sprite image is about 2 kB at pixel ratio
+/// 1, and 8 kB at 2.
 pub(crate) const DEFAULT_ON_DEMAND_IMAGES_CACHE_SIZE: usize = 100 * 8192;
 
 /// What a layout uses an image as.
@@ -31,7 +32,7 @@ pub enum ImageType {
 /// `DynamicTextureAtlas::upload_icons_and_patterns` reserves atlas space in
 /// iteration order, and a `HashMap`'s order changes from process to process,
 /// which would move icons in the atlas and change rendered pixels between runs.
-pub(crate) type ImageMap = VecMap<String, Arc<ImageImpl>>;
+pub(crate) type ImageMap = VecMap<String, Arc<StyleImage>>;
 
 /// The images that a layout uses, by id.
 pub(crate) type ImageDependencies = HashMap<String, ImageType>;
@@ -123,11 +124,11 @@ impl ImageStore {
     }
 
     pub(crate) fn dump_debug_logs(&self) {
-        log::info!(target: log_target::GENERAL, "ImageManager::loaded: {}", if self.is_loaded() { "1" } else { "0" });
+        tracing::info!(target: log_target::GENERAL, "Images: loaded {}", self.is_loaded());
     }
 
     #[must_use]
-    pub fn image(&self, id: &str) -> Option<&Arc<ImageImpl>> {
+    pub fn image(&self, id: &str) -> Option<&Arc<StyleImage>> {
         self.images.get(id)
     }
 
@@ -135,7 +136,7 @@ impl ImageStore {
         &self.available_images
     }
 
-    pub(crate) fn add_image(&mut self, image: Arc<ImageImpl>) {
+    pub(crate) fn add_image(&mut self, image: Arc<StyleImage>) {
         debug_assert!(!self.images.contains_key(&image.id));
         if self.requested.contains(&image.id) {
             self.requested_images_cache_size += image.image.bytes();
@@ -147,7 +148,7 @@ impl ImageStore {
 
     /// Replaces an image; true when the tiles that use it need a relayout:
     /// its size or SDF flag changed. Otherwise the atlas patches its bins.
-    pub(crate) fn update_image(&mut self, image: Arc<ImageImpl>) -> bool {
+    pub(crate) fn update_image(&mut self, image: Arc<StyleImage>) -> bool {
         let Some(old_image) = self.images.get(&image.id) else {
             debug_assert!(false);
             return false;
@@ -245,3 +246,7 @@ impl ImageStore {
         self.revision += 1;
     }
 }
+
+#[cfg(test)]
+#[path = "image_store_test.rs"]
+mod tests;

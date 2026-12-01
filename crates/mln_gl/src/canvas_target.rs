@@ -86,7 +86,7 @@ impl CanvasTarget {
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// browser makes no WebGL2 context, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when it throws.
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when it throws.
     pub fn with_backend(canvas: impl Into<WebCanvas>, size: Size) -> Result<(RendererBackend, CanvasTarget), Error> {
         let canvas = canvas.into();
         canvas.set_size(size);
@@ -98,7 +98,7 @@ impl CanvasTarget {
         attributes.set_stencil(true);
         let webgl2 = canvas
             .context(&attributes)
-            .map_err(|error| Error::native(format!("{error:?}")))?
+            .map_err(|error| Error::failed(format!("{error:?}")))?
             .and_then(|context| context.dyn_into::<WebGl2RenderingContext>().ok())
             .ok_or_else(|| Error::unsupported("the canvas has no WebGL2 context"))?;
         // WebGL2 renders into float textures once this is asked for (the

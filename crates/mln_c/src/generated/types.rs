@@ -343,6 +343,23 @@ pub const MLN_CAMERA_CHANGE_SOURCE_GESTURE: mln_camera_change_source = 1;
 pub const MLN_CAMERA_CHANGE_SOURCE_MOMENTUM: mln_camera_change_source = 2;
 /// What moved the camera.
 pub type mln_camera_change_source = u32;
+/// The center moves with the map's content, as a drag moves it.
+pub const MLN_CAMERA_CHANGE_PART_PAN: mln_camera_change_part_flag = 1;
+/// The center moves with the map's content, as a drag moves it.
+pub const MLN_CAMERA_CHANGE_PART_ZOOM: mln_camera_change_part_flag = 2;
+/// The center moves with the map's content, as a drag moves it.
+pub const MLN_CAMERA_CHANGE_PART_BEARING: mln_camera_change_part_flag = 4;
+/// The center moves with the map's content, as a drag moves it.
+pub const MLN_CAMERA_CHANGE_PART_PITCH: mln_camera_change_part_flag = 8;
+/** A part of the camera that a gesture moves, as mln_gesture_options names it.
+
+ A part that a limit holds, such as the zoom at its maximum, still reports
+ that the gesture moves it. A zoom, a rotation, or a tilt about a screen
+ point also moves the center to keep the point in place, but reports only its
+ own part.*/
+pub type mln_camera_change_part_flag = u32;
+/// A set of mln_camera_change_part_flag bits.
+pub type mln_camera_change_part_flags = u32;
 pub const MLN_MAP_LOAD_ERROR_UNKNOWN: mln_map_load_error = 0;
 /// The style document isn't a valid style.
 pub const MLN_MAP_LOAD_ERROR_STYLE_PARSE: mln_map_load_error = 1;
@@ -460,6 +477,9 @@ pub struct mln_runtime_event_render_frame {
 pub struct mln_runtime_event_camera_change {
     pub mode: mln_camera_change_mode,
     pub source: mln_camera_change_source,
+    /** The parts of the camera that a gesture or its momentum moves. Empty for
+ MLN_CAMERA_CHANGE_SOURCE_COMMAND.*/
+    pub parts: mln_camera_change_part_flags,
 }
 /// The details of MLN_RUNTIME_EVENT_MAP_LOADING_FAILED.
 #[repr(C)]
@@ -1357,9 +1377,15 @@ pub struct mln_quaternion {
 pub struct mln_free_camera_options {
     pub size: u32,
     pub fields: mln_free_camera_option_fields,
-    /** The camera's position in Web Mercator units, where the world is 1 wide,
- (0, 0) is its northwest corner, and (1, 1) is its southeast corner. `z` is
- the altitude in the same units.*/
+    /** The camera's position in the map's world, which is 1 wide: (0, 0) is its
+ northwest corner and (1, 1) its southeast corner. `z` is the altitude in
+ the same units.
+
+ On a Mercator map these are Web Mercator units. When the map's style
+ projection is a registered one, such as `identity`, they are that
+ projection's, as a frame's world coordinates are: (0, 0) is the top-left
+ corner of its tile 0/0/0, (1, 1) is its bottom-right corner, and `z`
+ counts the projection's units as meters.*/
     pub position: mln_vec3,
     /** The camera's rotation from looking straight down with north at the top of
  the screen.*/
@@ -1669,6 +1695,12 @@ pub type mln_clip_depth_range = u32;
  1 at its south edge. z is the altitude in meters above sea level, at the
  scale of the heights of the map's 3D layers, and the map draws its ground at
  0.
+
+ When the frame drew the map in a registered projection, such as `identity`,
+ x and y are that projection's instead, and the world has no copies: (0, 0)
+ is the top-left corner of the projection's tile 0/0/0, and (1, 1) its
+ bottom-right corner. For `identity`, the tile spans -90° to 90° of longitude
+ and of latitude.
 
  `matrix` takes a world point to the clip coordinates where the frame drew
  it, with the camera's padding, roll, field of view, and center altitude, and
@@ -2796,6 +2828,7 @@ pub type mln_style_image_info_fields = u32;
 pub const MLN_STYLE_TRANSITION_OPTION_DURATION: mln_style_transition_option_field = 1;
 pub const MLN_STYLE_TRANSITION_OPTION_DELAY: mln_style_transition_option_field = 2;
 pub const MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_style_transition_option_field = 4;
+pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field = 8;
 /// The fields that mln_style_transition_options sets.
 pub type mln_style_transition_option_field = u32;
 /// A set of mln_style_transition_option_field bits.
@@ -3026,6 +3059,10 @@ pub struct mln_style_transition_options {
     pub delay_ms: f64,
     /// Whether symbols fade in and out as the map places them.
     pub enable_placement_transitions: bool,
+    /** The share of the change that a transition shows over the share of its
+ duration. Without it, transitions ease in and out with
+ (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it.*/
+    pub easing: mln_unit_bezier,
 }
 /** The frame that a custom layer draws into, as its callbacks get it.
 
@@ -3613,10 +3650,18 @@ pub struct mln_gesture_axis_options {
 }
 pub const MLN_GESTURE_OPTION_DOUBLE_TAP_ZOOM: mln_gesture_option_field = 1;
 pub const MLN_GESTURE_OPTION_TWO_FINGER_TAP_ZOOM: mln_gesture_option_field = 2;
+pub const MLN_GESTURE_OPTION_TAP_DRAG_ZOOM: mln_gesture_option_field = 4;
+pub const MLN_GESTURE_OPTION_TAP_DRAG_ANCHOR: mln_gesture_option_field = 8;
 /// The fields that mln_gesture_options sets.
 pub type mln_gesture_option_field = u32;
 /// A set of mln_gesture_option_field bits.
 pub type mln_gesture_option_fields = u32;
+/// The camera's center, which the viewport's padding offsets.
+pub const MLN_GESTURE_TAP_DRAG_ANCHOR_CENTER: mln_gesture_tap_drag_anchor = 0;
+/// Where the second tap pressed.
+pub const MLN_GESTURE_TAP_DRAG_ANCHOR_PRESS: mln_gesture_tap_drag_anchor = 1;
+/// The point that a touch's double-tap drag zooms around.
+pub type mln_gesture_tap_drag_anchor = u32;
 /** How a gesture recognizer moves each part of the camera.
 
  Settings whose bits aren't set keep their values. A new
@@ -3633,7 +3678,9 @@ pub type mln_gesture_option_fields = u32;
  - Pitch stops at 1 degree per second and needs a release of at least 5. Its
    snap, when on, settles flat within 7 degrees.
 
- Snaps take 300 ms. A double tap zooms in a level and a two-finger tap out.*/
+ Snaps take 300 ms. A double tap zooms in a level and a two-finger tap out.
+ A touch's double-tap drag zooms in a level every 128 logical pixels down,
+ around the camera's center.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_options {
@@ -3650,6 +3697,10 @@ pub struct mln_gesture_options {
     pub zoom: mln_gesture_axis_options,
     pub bearing: mln_gesture_axis_options,
     pub pitch: mln_gesture_axis_options,
+    /** Zoom levels per logical pixel that a touch's double-tap drag zooms in as
+ it moves down; negative zooms in as it moves up. Finite.*/
+    pub tap_drag_zoom: f64,
+    pub tap_drag_anchor: mln_gesture_tap_drag_anchor,
 }
 pub const MLN_POINTER_KIND_MOUSE: mln_pointer_kind = 0;
 /// Two touches pinch, twist, and tilt, and a held second tap zooms.
@@ -3682,7 +3733,10 @@ pub const MLN_GESTURE_INPUT_MODES: mln_gesture_input_type = 5;
 /// The modes that held keys select, for every pointer.
 pub const MLN_GESTURE_INPUT_DELTA: mln_gesture_input_type = 6;
 /// The modes that held keys select, for every pointer.
-pub const MLN_GESTURE_INPUT_PINCH: mln_gesture_input_type = 7;
+pub const MLN_GESTURE_INPUT_DELTA_END: mln_gesture_input_type = 7;
+/** The platform took the deltas under way away: nothing continues, and the
+ camera's animations stop. During a pointer gesture it does nothing.*/
+pub const MLN_GESTURE_INPUT_DELTA_CANCEL: mln_gesture_input_type = 8;
 /// The kind of an mln_gesture_input.
 pub type mln_gesture_input_type = u32;
 /** A pointer went down. The host sends no pointer whose buttons mean nothing,
@@ -3705,15 +3759,21 @@ pub struct mln_gesture_pointer {
     pub position: mln_screen_point,
 }
 /** Camera movement from anything but a pointer, such as a wheel, a trackpad
- scroll, a dial, a crown, keys, or buttons, which the host converts into
- camera units. Zooms and turns hold `position` in place.
+ scroll, a dial, a crown, keys, buttons, or a pinch or a pan that the
+ platform recognized, which the host converts into camera units. Zooms and
+ turns hold `position` in place. A platform pinch that scales by `s` and
+ turns its fingers `r` degrees clockwise is a zoom of log2(`s`) and a bearing
+ of -`r` around its center.
 
- A continuous delta, such as a trackpad scroll, applies at once. A discrete
- one, such as a wheel detent or a key press, eases, and a quick run of them
- merges into one ease that speeds up. Deltas are one gesture until they
- idle. The recommended amounts are a third of a level per wheel detent,
- 1/300 of a level per pixel of trackpad scrolling, and, for keys, 100 logical
- pixels of pan, a level of zoom, 15 degrees of bearing, and 10 of pitch.*/
+ A continuous delta, such as a trackpad scroll or a platform pinch, applies
+ at once. A discrete one, such as a wheel detent or a key press, eases, and a
+ quick run of them merges into one ease that speeds up. Deltas are one
+ gesture until they idle, or until MLN_GESTURE_INPUT_DELTA_END or
+ MLN_GESTURE_INPUT_DELTA_CANCEL ends them. During a pointer gesture they join
+ it, and a pointer that goes down takes over from them. The recommended
+ amounts are a third of a level per wheel detent, 1/300 of a level per pixel
+ of trackpad scrolling, and, for keys, 100 logical pixels of pan, a level of
+ zoom, 15 degrees of bearing, and 10 of pitch.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_delta {
@@ -3728,26 +3788,33 @@ pub struct mln_gesture_delta {
     /// Degrees to tilt.
     pub pitch: f64,
 }
-pub const MLN_PINCH_PHASE_BEGIN: mln_pinch_phase = 0;
-pub const MLN_PINCH_PHASE_UPDATE: mln_pinch_phase = 1;
-/// The fingers lifted: the pinch glides on.
-pub const MLN_PINCH_PHASE_END: mln_pinch_phase = 2;
-/** The platform took the pinch away: nothing continues, and the camera's
- animations stop.*/
-pub const MLN_PINCH_PHASE_CANCEL: mln_pinch_phase = 3;
-/// Where a platform-recognized pinch is.
-pub type mln_pinch_phase = u32;
-/** A pinch the platform recognized, such as a macOS trackpad's magnify and
- rotate or a browser's Ctrl+wheel. Each update zooms by `scale` (above 1
- zooms in) and turns `rotation` degrees clockwise on the screen since the
- last, around `center`. It glides on when it ends, as a touch pinch does.*/
+/** The speeds of a release that the platform measured, per second in
+ mln_gesture_delta's units. Zooms and turns hold `position` in place.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_pinch {
-    pub center: mln_screen_point,
-    pub scale: f64,
-    pub rotation: f64,
-    pub phase: mln_pinch_phase,
+pub struct mln_gesture_fling {
+    pub position: mln_screen_point,
+    /// Logical pixels per second that the map's content moves on the screen.
+    pub pan: mln_screen_point,
+    /// Zoom levels per second.
+    pub zoom: f64,
+    /// Degrees per second of bearing, clockwise.
+    pub bearing: f64,
+    /// Degrees per second of pitch.
+    pub pitch: f64,
+}
+/** The platform ended the deltas under way, as when the fingers of a pinch or a
+ pan it recognized lift. They glide on at `fling`, or without one at the
+ speed their continuous deltas had over their last 100 ms, by the options'
+ momentum. With no deltas under way, a fling starts and releases a gesture of
+ its own, such as an Android Auto fling. Discrete deltas still easing finish
+ their ease. During a pointer gesture it does nothing.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_delta_end {
+    /// Whether `fling` holds the platform's speeds.
+    pub has_fling: bool,
+    pub fling: mln_gesture_fling,
 }
 /// The input of an mln_gesture_input.
 #[repr(C)]
@@ -3759,7 +3826,7 @@ pub union mln_gesture_input_data {
     pub pointer_cancel: mln_gesture_pointer,
     pub modes: mln_gesture_modes,
     pub delta: mln_gesture_delta,
-    pub pinch: mln_gesture_pinch,
+    pub delta_end: mln_gesture_delta_end,
 }
 /** One input, in logical pixels from the map's top-left corner.
 

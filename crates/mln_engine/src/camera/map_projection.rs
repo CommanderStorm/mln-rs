@@ -1,6 +1,3 @@
-// gtests-core: added for test/map/map.test.cpp (LatLngForPixelUnwrapped,
-// PixelForLatLngAfterZoomAroundAPointAcrossTheAntimeridian).
-
 use std::sync::Arc;
 
 use mln_style::error::Error;
@@ -80,6 +77,24 @@ impl MapProjection {
     #[must_use]
     pub fn elevation(&self, lat_lng: &LatLng) -> Option<f64> {
         self.state.view().drawn_height_at(lat_lng, &**self.ground.as_ref()?)
+    }
+
+    /// How many meters a pixel spans at `latitude` on the meridian through
+    /// the camera's center, as [`meters_per_pixel_at`](Self::meters_per_pixel_at)
+    /// measures them.
+    #[must_use]
+    pub fn meters_per_pixel_at_latitude(&self, latitude: f64) -> f64 {
+        let view = self.state.view();
+        let longitude = view.center(WrapMode::Unwrapped).longitude();
+        view.meters_per_pixel_at_lng_lat([longitude, latitude])
+    }
+
+    /// How many meters a pixel spans at `lat_lng`, at the camera's zoom,
+    /// whatever its pitch, as [`View::meters_per_pixel_at`] measures them: in
+    /// a registered projection, along the screen's x axis.
+    #[must_use]
+    pub fn meters_per_pixel_at(&self, lat_lng: &LatLng) -> f64 {
+        self.state.view().meters_per_pixel_at(lat_lng)
     }
 
     /// Whether the globe hides `lat_lng` from the camera; a Mercator view

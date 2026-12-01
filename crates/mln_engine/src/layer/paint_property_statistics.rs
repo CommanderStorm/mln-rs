@@ -2,11 +2,11 @@ use std::marker::PhantomData;
 
 use mln_style::color::Color;
 
-/// The value types a binder keeps statistics for: only `float` tracks a
-/// maximum (the C++ `PaintPropertyStatistics<float>` specialization).
+/// The value types a binder keeps statistics for: only `f32` tracks a
+/// maximum.
 pub trait StatisticValue {
-    /// `Some(value)` for `float`, `None` for the types whose statistics are
-    /// the empty primary template.
+    /// `Some(value)` for `f32`, `None` for the types whose statistics track
+    /// nothing.
     fn statistic(&self) -> Option<f32>;
 }
 
@@ -43,11 +43,11 @@ impl<T: StatisticValue> PaintPropertyStatistics<T> {
         self.max
     }
 
-    /// `add(value)`: `_max = _max ? std::max(*_max, value) : value`.
+    /// Raises the maximum to `value` if it is larger.
     pub(crate) fn add(&mut self, value: &T) {
         if let Some(value) = value.statistic() {
             self.max = Some(match self.max {
-                // std::max(a, b) = (a < b) ? b : a
+                // A NaN value never raises the maximum.
                 Some(max) => {
                     if max < value {
                         value

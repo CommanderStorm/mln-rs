@@ -79,8 +79,6 @@ fn bindings_and_geometry_go_before_what_they_were_made_of() {
     });
 }
 
-// The shaders and pipelines that a new pixel ratio replaces go with the
-// next destroy, and the context makes new ones for their keys.
 // Each frame binds a mesh with its own buffers, once while they and the
 // mesh's textures stay. Its bindings of the mesh go with the mesh, and all
 // of its bindings with a buffer it replaces, before that buffer goes.
@@ -132,6 +130,9 @@ fn a_frames_bindings_of_a_mesh_go_with_the_mesh_and_with_its_buffers() {
     });
 }
 
+// The shaders and pipelines that the context released, as for a new pixel
+// ratio, go with the next destroy, and the context makes new ones for their
+// keys.
 #[test]
 fn released_shaders_and_pipelines_go() {
     with_context(|gpu, context| {

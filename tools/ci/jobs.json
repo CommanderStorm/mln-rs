@@ -182,5 +182,6 @@
     "runner": "blacksmith-6vcpu-macos-26",
     "mise_env": "target-apple"
   },
-  { "job": "web", "unit": "web" }
+  { "job": "web", "unit": "web" },
+  { "job": "bench", "unit": "bench" }
 ]

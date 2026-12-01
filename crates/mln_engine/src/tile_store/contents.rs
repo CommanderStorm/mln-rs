@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use glam::DMat4;
 use mln_style::collections::{VecMap, VecSet};
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::GlobalStateMap;
 use mln_style::hash::HashMap;
@@ -442,6 +443,7 @@ impl GeometryContents {
     /// Adds the rendered features of tile `id` in `query_geometry` to
     /// `result`. Over `ground`, where the query's `screen` points meet it,
     /// the features of layers that stand on it are found where they stand.
+    /// With `whole_tile`, every feature of the tile is a candidate.
     #[expect(
         clippy::too_many_arguments,
         reason = "the results, tile, query geometry, screen points and ground, camera, layers, options, global and feature state and projection of a feature query"
@@ -451,7 +453,11 @@ impl GeometryContents {
         id: &OverscaledTileID,
         result: &mut QueryResults,
         query_geometry: &mln_style::feature::GeometryCoordinates,
-        (screen, ground): (&[crate::geo::ScreenCoordinate], Option<crate::query::feature_index::QueryGround<'_>>),
+        (screen, ground, whole_tile): (
+            &[crate::geo::ScreenCoordinate],
+            Option<crate::query::feature_index::QueryGround<'_>>,
+            bool,
+        ),
         view: &crate::camera::View,
         layers: &QueryLayers<'_>,
         options: &RenderedQueryOptions,
@@ -468,15 +474,21 @@ impl GeometryContents {
             &id.to_unwrapped(),
             view.projection_data_with(&id.to_unwrapped(), proj_matrix),
         );
-        let selection =
-            FeatureSelection { layers, options, global_state, tile_id: id, feature_state: Some(feature_state) };
+        let selection = FeatureSelection {
+            layers,
+            options,
+            global_state,
+            tile_id: id,
+            feature_state: Some(feature_state),
+            world: view.world(),
+        };
         let tile_size = mln_style::constants::TILE_SIZE_D * f64::from(id.overscale_factor());
         let scale = 2f64.powf(view.zoom() - f64::from(id.overscaled_z));
         let region = QueryRegion {
             geometry: query_geometry,
             screen,
             ground: ground.map(|ground| crate::render::terrain::TileGround::new(ground.elevation, id.to_unwrapped())),
-            whole_tile: ground.is_some_and(|ground| ground.standing),
+            whole_tile,
             view,
             projector: &projector,
             pixels_to_tile_units: (f64::from(mln_style::constants::EXTENT) / tile_size / scale) as f32,
@@ -487,13 +499,15 @@ impl GeometryContents {
 
     /// Adds the features of tile `id` that `options` select to `result`:
     /// those of the source layers it names, or for data of one layer, such
-    /// as GeoJSON's, those of that layer whatever it names.
+    /// as GeoJSON's, those of that layer whatever it names, in
+    /// longitude/latitude as `world`, the map's mapping, gives them.
     pub(crate) fn query_source_features(
         &self,
         id: &OverscaledTileID,
         result: &mut Vec<Feature>,
         options: &SourceQueryOptions,
         global_state: Option<&GlobalStateMap>,
+        world: &WorldMapping,
     ) -> Result<(), Error> {
         let Some(data) = self.result.feature_index.data() else {
             return Ok(());
@@ -501,20 +515,20 @@ impl GeometryContents {
         if matches!(data, TileData::Features(_)) {
             // Ignore the source layer: there is only one.
             if let Some(layer) = data.layer("")? {
-                query_layer_source_features(&layer, result, options, global_state, id)?;
+                query_layer_source_features(&layer, result, options, global_state, id, world)?;
             }
             return Ok(());
         }
         // No source layers, specified, nothing to do
         let Some(source_layers) = &options.source_layers else {
-            log::warn!(target: log_target::GENERAL, "At least one sourceLayer required");
+            tracing::warn!(target: log_target::GENERAL, "At least one sourceLayer required");
             return Ok(());
         };
         for source_layer in source_layers {
             // Gather the features of every source layer.
             if let Some(layer) = data.layer(source_layer)? {
                 let start = result.len();
-                query_layer_source_features(&layer, result, options, global_state, id)?;
+                query_layer_source_features(&layer, result, options, global_state, id, world)?;
                 for feature in &mut result[start..] {
                     feature.source_layer.clone_from(source_layer);
                 }
@@ -650,13 +664,15 @@ pub(crate) fn release(contents: Contents, pool: &TaskGroup) {
     }
 }
 
-/// The feature loop of a tile's source query.
+/// The feature loop of a tile's source query, of tile `id` of a map whose
+/// mapping is `world`.
 pub(crate) fn query_layer_source_features(
     layer: &crate::tile::TileLayer<'_>,
     result: &mut Vec<Feature>,
     options: &SourceQueryOptions,
     global_state: Option<&GlobalStateMap>,
     id: &OverscaledTileID,
+    world: &WorldMapping,
 ) -> Result<(), Error> {
     for i in 0..layer.len() {
         let feature = layer.feature(i)?;
@@ -664,14 +680,14 @@ pub(crate) fn query_layer_source_features(
         // Apply filter, if any
         if let Some(filter) = &options.filter {
             let context =
-                mln_style::expression::EvaluationContext::with_zoom_feature(f32::from(id.overscaled_z), Some(&feature))
+                mln_style::expression::EvaluationContext::with_zoom_feature(f64::from(id.overscaled_z), Some(&feature))
                     .with_global_state(global_state);
             if !filter.evaluate(&context) {
                 continue;
             }
         }
 
-        let converted = crate::tile::convert_feature(&feature, &feature.geometry()?, &id.canonical)?;
+        let converted = crate::tile::convert_feature(&feature, &feature.geometry()?, &id.canonical, world)?;
         result.push(Feature::from(converted));
     }
     Ok(())

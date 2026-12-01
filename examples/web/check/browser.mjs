@@ -106,7 +106,7 @@ async function open(context, url) {
   });
   page.on("console", (message) => {
     // Only the console's calls: the browser's own messages, such as the
-    // 404s of the fixtures the cache lacks, come without arguments.
+    // 404s of the fixtures that no asset directory has, come without arguments.
     if (message.args().length === 0) return;
     const where = workers.get(message.worker()) ?? "page";
     if (process.env.MLN_WEB_CHECK_LOG)

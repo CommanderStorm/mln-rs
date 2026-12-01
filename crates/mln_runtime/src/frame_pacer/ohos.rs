@@ -76,7 +76,7 @@ pub(super) mod native_vsync {
             // SAFETY: a name of `NAME.len()` bytes.
             let vsync = unsafe { OH_NativeVSync_Create(NAME.as_ptr().cast(), NAME.len() as c_uint) };
             if vsync.is_null() {
-                return Err(Error::native("the frame pacer could not create an OH_NativeVSync"));
+                return Err(Error::failed("the frame pacer could not create an OH_NativeVSync"));
             }
             Ok(Self { side: Arc::new(VsyncSide { vsync, vsyncs, request_hold: Mutex::new(None) }) })
         }
@@ -115,7 +115,7 @@ mod tests {
         let mut last = Duration::ZERO;
         for _ in 0..3 {
             pacer.request(&waiter);
-            let time = refreshes.recv_timeout(Duration::from_secs(10)).expect("the pacer called back");
+            let time = refreshes.recv().expect("the pacer calls back");
             assert!(time > last);
             last = time;
         }

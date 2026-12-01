@@ -1,4 +1,4 @@
-//! Port-only: a compact binary encoding for the values that cross between
+//! A compact binary encoding for the values that cross between
 //! wasm instances (`mln_engine`'s `tile/worker_codec`).
 //!
 //! A [`Wire`] type writes itself to a byte vector and reads itself from a

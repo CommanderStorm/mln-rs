@@ -1,8 +1,7 @@
 // The database work runs on a thread pool. Needs the `sqlite` feature.
 //
 // A database that doesn't open or query and data that doesn't decompress
-// answer the request with an `Other` error carrying the message, as in
-// maplibre-native-ffi's patched C++.
+// answer the request with an `Other` error carrying the message.
 
 use std::sync::Arc;
 
@@ -166,7 +165,6 @@ impl Databases {
         let base_path = url_to_path(&resource.url);
         let path = db_path(&base_path).to_vec();
 
-        // C++ dereferences `resource.tileData` unchecked.
         let tile_data = resource.tile_data.as_ref().ok_or("tile resource without tile data")?;
         let iy = tile_data.y;
         let iz = i32::from(tile_data.z as u8);
@@ -194,7 +192,7 @@ impl Databases {
             if let Some(data) = data {
                 let mut data = data.to_vec();
                 response.no_content = false;
-                // `Timestamp::max()`.
+                // A tile of a local archive never expires.
                 response.caching.expires = Some(Timestamp::from_secs(i64::MAX));
                 response.etag = Some(resource.url.clone());
 

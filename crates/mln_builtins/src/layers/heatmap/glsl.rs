@@ -62,7 +62,7 @@ void main() {
     const ProjectionUBO projection = projectionVector.elements[constant.ubo_index];
     // Over terrain, the kernel lies flat at the height of the ground under
     // its center. The ground in front of it doesn't hide it: its density
-    // adds up in screen space, as GL JS's does.
+    // adds up in screen space.
 #ifdef TERRAIN
     const float ele = in_ground_height;
 #else

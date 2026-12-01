@@ -246,7 +246,7 @@ impl Placements {
             // away.
             let period_override = (prepared.added && view.pitch() == 0.0).then_some(Prepared::SOON);
             let stale = self.controller.is_stale(&inputs) || prepared.changed || fading_tiles;
-            let next_placement_at = self.controller.next_placement_at(view.zoom() as f32, period_override);
+            let next_placement_at = self.controller.next_placement_at(&inputs, period_override);
             let due = match (next_placement_at, time) {
                 (Some(at), Some(now)) => now >= at,
                 _ => true,

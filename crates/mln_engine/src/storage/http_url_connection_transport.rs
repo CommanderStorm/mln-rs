@@ -1,7 +1,6 @@
-//! `HttpURLConnection` as the `HttpTransport` on Android, as MapLibre
-//! Native's Android SDK fetches through the platform: Android's TLS, trust
-//! store, proxy settings and network security configuration instead of
-//! ureq's. Blocking transfers, each on one of the transport's worker threads,
+//! `HttpURLConnection` as the `HttpTransport` on Android, so that requests
+//! use Android's TLS, trust store, proxy settings and network security
+//! configuration instead of ureq's. Blocking transfers, each on one of the transport's worker threads,
 //! which attach to the app's Java VM ([`init`](crate::storage::android::init)) and
 //! stay attached. Before `init`, every request fails.
 //!

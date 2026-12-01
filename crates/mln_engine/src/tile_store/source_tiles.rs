@@ -5,14 +5,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use mln_style::collections::VecMap;
-use mln_style::geo::WrapMode;
+use mln_style::crs::{WorldBox, WorldMapping};
+use mln_style::geo::{LatLngBounds, WrapMode};
 use mln_style::hash::HashSet;
 use mln_style::layer::SourceKind;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_style::time::Instant;
 use mln_style::{Source, constants};
 use smallvec::SmallVec;
 
@@ -124,11 +127,29 @@ struct Rendered {
     held_since: Option<u64>,
     /// Whether the tile draws a visible layer here.
     needs_rendering: bool,
+    /// How the tile fades, while it does.
+    fade: Option<TileFade>,
+}
+
+/// How a raster tile that an update renders fades, for the layers that fade
+/// tiles ([`Layer::tile_fade`](crate::layer::Layer::tile_fade)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TileFade {
+    /// The loaded tile above it, whose image it blends with: the tile it
+    /// fades in from, or out to. `None` for a tile that fades in over what
+    /// is under it.
+    pub(crate) parent: Option<OverscaledTileID>,
+    /// How long the fade has run at the update's time: since the tile first
+    /// showed, for one that fades in, or since the parent did.
+    pub(crate) elapsed: Duration,
+    /// Whether the tile fades in, rather than out to its parent, which
+    /// replaces it.
+    pub(crate) fade_in: bool,
 }
 
 impl Rendered {
     fn ideal(key: OverscaledTileID) -> Self {
-        Rendered { key, held_since: None, needs_rendering: false }
+        Rendered { key, held_since: None, needs_rendering: false, fade: None }
     }
 
     fn is_held(&self) -> bool {
@@ -143,6 +164,8 @@ pub(crate) struct RenderedTile<'a> {
     pub(crate) slot: usize,
     /// The entry is no longer ideal, and stays so that its symbols fade out.
     pub(crate) hold_for_fade: bool,
+    /// How the tile fades, while it does.
+    pub(crate) fade: Option<TileFade>,
 }
 
 pub(crate) struct SourceTiles {
@@ -165,6 +188,9 @@ pub(crate) struct SourceTiles {
     /// unloads, or the tile could not come back while its symbols show.
     max_content_elevation: f32,
     style: Option<Arc<SourceStyle>>,
+    /// The source's bounds in the world square of a registered projection,
+    /// with the mapping and the bounds it was found for.
+    bounds_world_box: Option<(WorldMapping, LatLngBounds, WorldBox)>,
     /// The last update's ideal cover, inside the source's bounds, for the
     /// benchmarks' measure of what a frame shows (`crate::bench`).
     #[cfg(feature = "bench")]
@@ -251,6 +277,77 @@ impl CoverContext<'_, '_, '_> {
 
     fn in_cover(&self, key: &OverscaledTileID) -> bool {
         self.source.tiles.get(key).is_some_and(|slot| !slot.place.is_cached())
+    }
+
+    /// Fades the rendered tiles that started rendering less than `duration`
+    /// before `now` in, each from the nearest loaded parent it started
+    /// from, which stays loaded for it, or from nothing. A tile rendered
+    /// before that one of them now covers stays rendered, fading out to it,
+    /// while it fades in.
+    fn fade_tiles(&mut self, now: Instant, duration: Duration) {
+        let rendered: Vec<(UnwrappedTileID, OverscaledTileID, Option<TileFade>)> =
+            self.source.rendered.iter().map(|(id, entry)| (*id, entry.key, entry.fade)).collect();
+        for (id, key, started) in rendered {
+            let elapsed =
+                self.tile(&key).and_then(|tile| tile.shown_since).map(|since| now.saturating_duration_since(since));
+            let fade = match elapsed {
+                Some(elapsed) if elapsed < duration => {
+                    let parent = match started {
+                        Some(started) => started.parent.filter(|parent| self.keep_parent(parent)),
+                        None => self.keep_loaded_parent(&key),
+                    };
+                    Some(TileFade { parent, elapsed, fade_in: true })
+                }
+                _ => None,
+            };
+            if let Some(entry) = self.source.rendered.get_mut(&id) {
+                entry.fade = fade;
+            }
+        }
+
+        let previously: Vec<(UnwrappedTileID, OverscaledTileID)> =
+            self.previously_rendered.iter().map(|(id, entry)| (*id, entry.key)).collect();
+        for (id, key) in previously {
+            if self.source.rendered.contains_key(&id) || !self.is_renderable(&key) {
+                continue;
+            }
+            let Some((parent, fade)) = self.rendered_above(&id).filter(|(_, fade)| fade.fade_in) else {
+                continue;
+            };
+            // Optional, so that it requests nothing.
+            self.retain_tile(&key, TileNecessity::Optional);
+            let fade = TileFade { parent: Some(parent), elapsed: fade.elapsed, fade_in: false };
+            self.source.rendered.insert(id, Rendered { fade: Some(fade), ..Rendered::ideal(key) });
+        }
+    }
+
+    /// The nearest loaded tile above `key`, which stays in the cover for
+    /// this update ([`keep_parent`](Self::keep_parent)).
+    fn keep_loaded_parent(&mut self, key: &OverscaledTileID) -> Option<OverscaledTileID> {
+        let parent = (0..key.overscaled_z).rev().map(|z| key.scaled_to(z)).find(|parent| self.is_renderable(parent))?;
+        self.keep_parent(&parent).then_some(parent)
+    }
+
+    /// Keeps `parent`, a tile that another fades with, in the cover for this
+    /// update, from the cache if need be; whether it can, loaded.
+    fn keep_parent(&mut self, parent: &OverscaledTileID) -> bool {
+        if !self.is_renderable(parent) || (!self.in_cover(parent) && !self.source.cache_pop(parent, self.ctx)) {
+            return false;
+        }
+        // Optional, so that it requests nothing.
+        self.retain_tile(parent, TileNecessity::Optional);
+        true
+    }
+
+    /// The nearest tile above `id` that the update renders, past those that
+    /// fade out, with its fade, if it has one.
+    fn rendered_above(&self, id: &UnwrappedTileID) -> Option<(OverscaledTileID, TileFade)> {
+        let entry = (0..id.canonical.z)
+            .rev()
+            .map(|z| UnwrappedTileID::with_wrap(id.wrap, id.canonical.scaled_to(z)))
+            .filter_map(|above| self.source.rendered.get(&above))
+            .find(|entry| entry.fade.is_none_or(|fade| fade.fade_in))?;
+        Some((entry.key, entry.fade?))
     }
 }
 
@@ -350,9 +447,20 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
         // A globe tile found under another wrap is drawn once, under its own.
         let id = if self.finds_tiles_across_wraps() { &key.to_unwrapped() } else { id };
         debug_assert!(self.tile(key).is_some_and(Tile::is_renderable));
-        self.source.rendered.entry(*id).or_insert(Rendered::ideal(*key));
+        if self.source.rendered.contains_key(id) {
+            return;
+        }
         // Still rendering this tile, no need for special fading logic.
-        self.previously_rendered.remove(id);
+        let previous = self.previously_rendered.remove(id).filter(|previous| previous.key == *key);
+        if previous.is_none() {
+            // Fades start from the update that starts rendering the tile.
+            if let Some(slot) = self.source.tiles.get_mut(key) {
+                slot.tile.shown_since = self.update.parameters.time;
+            }
+        }
+        // A fade in keeps the image it started from.
+        let fade = previous.and_then(|previous| previous.fade).filter(|fade| fade.fade_in);
+        self.source.rendered.insert(*id, Rendered { fade, ..Rendered::ideal(*key) });
     }
 
     fn prefetched_tiles(&self) -> Vec<PrefetchedTile> {
@@ -392,13 +500,39 @@ impl SourceTiles {
             last_subdivision_granularity: SubdivisionGranularitySetting::none(),
             max_content_elevation: 0.0,
             style: None,
+            bounds_world_box: None,
             #[cfg(feature = "bench")]
             ideal: Vec::new(),
         }
     }
 
+    /// The tiles from `min_zoom` to `max_zoom` inside the source's `bounds`
+    /// in `world`: on Mercator by the bounds' corners, in a registered
+    /// projection by the rectangle the bounds make in its world square,
+    /// which the source keeps while the mapping and the bounds stay.
+    fn tile_range(&mut self, world: &WorldMapping, bounds: &LatLngBounds, min_zoom: u8, max_zoom: u8) -> TileRange {
+        if world.wraps() {
+            return TileRange::from_lat_lng_bounds_range(bounds, min_zoom, max_zoom);
+        }
+        let world_box = match &self.bounds_world_box {
+            Some((mapping, kept, world_box)) if mapping == world && kept == bounds => *world_box,
+            _ => {
+                let world_box = world.lng_lat_box_to_world_box(bounds);
+                self.bounds_world_box = Some((world.clone(), *bounds, world_box));
+                world_box
+            }
+        };
+        TileRange::from_world_box(&world_box, min_zoom, max_zoom)
+    }
+
     pub(crate) fn tile(&self, id: &OverscaledTileID) -> Option<&Tile> {
         self.tiles.get(id).map(|slot| &slot.tile)
+    }
+
+    /// Tile `id`, with where it is among the tiles (`contents_at`).
+    pub(crate) fn tile_at(&self, id: &OverscaledTileID) -> Option<(usize, &Tile)> {
+        let slot = self.tiles.index_of(id)?;
+        Some((slot, &self.tiles.get_index(slot)?.1.tile))
     }
 
     /// What tile `id` shows, which is at `slot` of the tiles if they haven't
@@ -597,6 +731,16 @@ impl SourceTiles {
         }
     }
 
+    /// The continuous update's time, with how long the source's layers fade
+    /// its tiles for, if they do: raster tiles, not under terrain, whose
+    /// drapes keep what they drew.
+    fn tile_fade(&self, update: &CoverUpdate<'_, '_>) -> Option<(Instant, Duration)> {
+        let parameters = update.parameters;
+        let now = parameters.time.filter(|_| self.info.kind == SourceKind::Raster && parameters.terrain.is_none())?;
+        let duration = update.layers.iter().map(|layer| layer.entry().tile_fade(layer)).max().unwrap_or_default();
+        (!duration.is_zero()).then_some((now, duration))
+    }
+
     pub(crate) fn update_cover(&mut self, update: &CoverUpdate<'_, '_>, ctx: &mut StoreContext) {
         let parameters = update.parameters;
         let subdivision_granularity = parameters.subdivision_granularity;
@@ -640,7 +784,9 @@ impl SourceTiles {
             return;
         }
 
-        self.handle_wrap_jump(parameters.view.center(WrapMode::Unwrapped).longitude() as f32, ctx);
+        self.handle_wrap_jump(parameters.view.world_copy_longitude() as f32, ctx);
+
+        let fade = self.tile_fade(update);
 
         let zoom = mln_style::math::clamp_f64(
             parameters.view.zoom() + parameters.tile_lod_zoom_shift,
@@ -732,11 +878,11 @@ impl SourceTiles {
                 pan_tiles = base_tiles;
             }
             if parameters.mode == MapMode::Tile && !info.round_zoom && ideal_tiles.len() > 1 {
-                log::warn!(
+                tracing::warn!(
                     target: log_target::GENERAL,
-                    "Provided camera options returned {} tiles, only {} is taken in Tile mode.",
-                    ideal_tiles.len(),
-                    ideal_tiles[0]
+                    count = ideal_tiles.len(),
+                    tile = %ideal_tiles[0],
+                    "The camera options cover several tiles, but Tile mode takes only one"
                 );
                 ideal_tiles = vec![ideal_tiles[0]];
             }
@@ -760,7 +906,7 @@ impl SourceTiles {
             } else {
                 std::cmp::min(tile_zoom, i32::from(zoom_range.max))
             };
-            tile_range = Some(TileRange::from_lat_lng_bounds_range(bounds, zoom_range.min, max_zoom as u8));
+            tile_range = Some(self.tile_range(parameters.view.world(), bounds, zoom_range.min, max_zoom as u8));
         }
 
         #[cfg(feature = "bench")]
@@ -827,12 +973,17 @@ impl SourceTiles {
                 };
                 let held_since = entry.held_since.unwrap_or(commits);
                 if tile.fades_out() && commits < held_since + PLACEMENTS_HELD_FOR_FADE {
-                    let entry = Rendered { held_since: Some(held_since), needs_rendering: false, ..entry };
+                    let entry = Rendered { held_since: Some(held_since), needs_rendering: false, fade: None, ..entry };
                     // Optional, so that it requests nothing.
                     cover.retain_tile(&key, TileNecessity::Optional);
                     debug_assert!(cover.is_renderable(&key));
                     cover.source.rendered.entry(unwrapped).or_insert(entry);
                 }
+            }
+
+            match fade {
+                Some((now, duration)) => cover.fade_tiles(now, duration),
+                None => cover.source.rendered.values_mut().for_each(|entry| entry.fade = None),
             }
         }
 
@@ -1117,7 +1268,7 @@ impl SourceTiles {
         self.rendered.iter().filter_map(|(id, entry)| {
             let slot = self.tiles.index_of(&entry.key)?;
             let tile = &self.tiles.get_index(slot)?.1.tile;
-            Some(RenderedTile { id, tile, slot, hold_for_fade: entry.is_held() })
+            Some(RenderedTile { id, tile, slot, hold_for_fade: entry.is_held(), fade: entry.fade })
         })
     }
 
@@ -1146,11 +1297,15 @@ impl SourceTiles {
     /// where it meets none, on the flat map at sea level. Every rendered
     /// tile is a candidate for layers that stand on the ground
     /// ([`QueryGround::standing`](crate::query::feature_index::QueryGround::standing)).
+    /// For `volume` layers, which draw 3D geometry, the candidates are those
+    /// that stand anywhere along the query's lines of sight
+    /// ([`QueryRegion::geometry`](crate::query::feature_index::QueryRegion::geometry)).
     #[expect(clippy::too_many_arguments, reason = "the query's geometry, ground, camera, layers and options")]
     pub(crate) fn query_rendered_features(
         &self,
         geometry: &[crate::geo::ScreenCoordinate],
         ground: Option<crate::query::feature_index::QueryGround<'_>>,
+        volume: bool,
         view: &crate::camera::View,
         layers: &crate::query::feature_index::QueryLayers<'_>,
         options: &crate::query::RenderedQueryOptions,
@@ -1171,7 +1326,7 @@ impl SourceTiles {
         let up = |p: &crate::geo::ScreenCoordinate| crate::geo::ScreenCoordinate::new(p.x, height - p.y);
         let on_ground =
             |p: &crate::geo::ScreenCoordinate| ground.and_then(|ground| view.ground_under(&up(p), ground.elevation));
-        let standing = ground.is_some_and(|ground| ground.standing);
+        let mut whole_tiles = ground.is_some_and(|ground| ground.standing);
         let to_world = |p: &crate::geo::ScreenCoordinate| match on_ground(p) {
             // On the main world, where the globe's sea-level points are.
             Some(hit) if globe => geometry::Point::new(hit.world.x.rem_euclid(1.0), hit.world.y),
@@ -1249,39 +1404,42 @@ impl SourceTiles {
             }
         }
 
+        // What a 3D layer draws in a line of sight stands above the ground
+        // between where the line meets the ground and where the view starts
+        // drawing it, at the near plane: the query reaches there. On the
+        // globe, which draws no straight lines of sight to the ground, every
+        // feature of a rendered tile is a candidate.
+        if volume {
+            let near_ends: Option<Vec<geometry::Point<f64>>> = geometry
+                .iter()
+                .map(|p| view.line_of_sight(&up(p)).map(|(near, _)| geometry::Point::new(near.x, near.y)))
+                .collect();
+            match near_ends {
+                Some(near_ends) => query_geometry.extend(near_ends),
+                None => whole_tiles = true,
+            }
+        }
+
         // The bounding box of the query.
         let (box_min, box_max) = envelope(&mut query_geometry.iter().map(|p| (p.x, p.y)));
         let box_min = geometry::Point::new(box_min.0, box_min.1);
         let box_max = geometry::Point::new(box_max.0, box_max.1);
 
-        // Sorted by (z, y, wrap, x); on the globe by their copy on the main
-        // world, (z, y, x, wrap), so that there the wrap only breaks ties.
+        // Sorted by (z, y, x, wrap), so that a tile's world copies follow
+        // one another.
         let mut sorted_tiles: Vec<(&UnwrappedTileID, &OverscaledTileID)> =
             self.rendered.iter().map(|(id, entry)| (id, &entry.key)).collect();
-        sorted_tiles.sort_by(|(a, _), (b, _)| {
-            if globe {
-                return (a.canonical.z, a.canonical.y, a.canonical.x, a.wrap).cmp(&(
-                    b.canonical.z,
-                    b.canonical.y,
-                    b.canonical.x,
-                    b.wrap,
-                ));
-            }
-            (a.canonical.z, a.canonical.y, a.wrap, a.canonical.x).cmp(&(
-                b.canonical.z,
-                b.canonical.y,
-                b.wrap,
-                b.canonical.x,
-            ))
-        });
+        sorted_tiles.sort_by_key(|(id, _)| (id.canonical.z, id.canonical.y, id.canonical.x, id.wrap));
 
         let max_pitch_scale_factor = view.max_pitch_scale_factor() as f32;
 
-        // The globe returns a feature once per tile, though the tile is
-        // tested at three copies and can be rendered at two wraps: these are
-        // where this tile's features start in each layer's results.
-        let mut canonical_tile: Option<mln_style::tile_id::CanonicalTileID> = None;
-        let mut canonical_tile_start: mln_style::hash::HashMap<String, usize> = mln_style::hash::HashMap::default();
+        // A feature is returned once per tile, though a flat map renders the
+        // tile in each world copy, and the globe tests it at three copies and
+        // can render it at two wraps: each rendered tile's features, less
+        // those an earlier copy of its tile found, and where its tile's
+        // first copy starts among them.
+        let mut found_by_tile: Vec<(&UnwrappedTileID, crate::query::feature_index::QueryResults)> = Vec::new();
+        let mut canonical_tile_start = 0;
 
         for (id, key) in sorted_tiles {
             let Some(tile) = self.tile(key) else {
@@ -1299,13 +1457,10 @@ impl SourceTiles {
                     / f64::from(scale)
                     * map_aligned_padding_scale(view, id);
 
-            if globe && canonical_tile != Some(id.canonical) {
-                canonical_tile = Some(id.canonical);
-                canonical_tile_start.clear();
-                for (layer_id, features) in &result {
-                    canonical_tile_start.insert(layer_id.clone(), features.len());
-                }
+            if found_by_tile.get(canonical_tile_start).is_none_or(|(first, _)| first.canonical != id.canonical) {
+                canonical_tile_start = found_by_tile.len();
             }
+            let mut tile_found = crate::query::feature_index::QueryResults::default();
 
             // The query geometry lies on the main world or, across the
             // antimeridian, west of it, and its padding reaches past either
@@ -1320,7 +1475,7 @@ impl SourceTiles {
             let copies: &[UnwrappedTileID] = if globe { &globe_copies } else { std::slice::from_ref(id) };
             for copy in copies {
                 let tile_space_bounds_min = TileCoordinate::to_geometry_coordinate(copy, &box_min);
-                if !standing
+                if !whole_tiles
                     && (f64::from(tile_space_bounds_min.x) - query_padding >= f64::from(constants::EXTENT)
                         || f64::from(tile_space_bounds_min.y) - query_padding >= f64::from(constants::EXTENT))
                 {
@@ -1328,7 +1483,7 @@ impl SourceTiles {
                 }
 
                 let tile_space_bounds_max = TileCoordinate::to_geometry_coordinate(copy, &box_max);
-                if !standing
+                if !whole_tiles
                     && (f64::from(tile_space_bounds_max.x) + query_padding < 0.0
                         || f64::from(tile_space_bounds_max.y) + query_padding < 0.0)
                 {
@@ -1338,28 +1493,12 @@ impl SourceTiles {
                 let tile_space_query_geometry: mln_style::feature::GeometryCoordinates =
                     query_geometry.iter().map(|c| TileCoordinate::to_geometry_coordinate(copy, c)).collect();
 
-                if !globe {
-                    contents.query_rendered_features(
-                        &tile.id,
-                        &mut result,
-                        &tile_space_query_geometry,
-                        (geometry, ground),
-                        view,
-                        layers,
-                        options,
-                        global_state,
-                        proj_matrix,
-                        feature_state,
-                    )?;
-                    continue;
-                }
-
                 let mut found = crate::query::feature_index::QueryResults::default();
                 contents.query_rendered_features(
                     &tile.id,
                     &mut found,
                     &tile_space_query_geometry,
-                    (geometry, ground),
+                    (geometry, ground, whole_tiles),
                     view,
                     layers,
                     options,
@@ -1368,36 +1507,56 @@ impl SourceTiles {
                     feature_state,
                 )?;
                 for (layer_id, features) in found {
-                    let start = canonical_tile_start.get(&layer_id).copied().unwrap_or(0);
-                    let layer_result = result.entry(layer_id).or_default();
-                    let end = layer_result.len();
+                    let earlier: Vec<&[crate::query::feature_index::Found]> = found_by_tile[canonical_tile_start..]
+                        .iter()
+                        .filter_map(|(_, earlier)| earlier.get(&layer_id).map(Vec::as_slice))
+                        .collect();
+                    let layer_found = tile_found.entry(layer_id).or_default();
+                    let end = layer_found.len();
                     for feature in features {
                         // `other == feature` compares the GeoJSON feature
                         // base: id, geometry and properties.
-                        if !layer_result[start..end].iter().any(|other| {
+                        let same = |other: &crate::query::feature_index::Found| {
+                            let (other, feature) = (&other.feature, &feature.feature);
                             other.id == feature.id
                                 && other.geometry == feature.geometry
                                 && other.properties == feature.properties
-                        }) {
-                            layer_result.push(feature);
+                        };
+                        if !layer_found[..end].iter().chain(earlier.iter().copied().flatten()).any(same) {
+                            layer_found.push(feature);
                         }
                     }
                 }
+            }
+            found_by_tile.push((id, tile_found));
+        }
+
+        // A flat map returns the world copies' features west to east, by
+        // (z, y, wrap, x).
+        if !globe {
+            found_by_tile.sort_by_key(|(id, _)| (id.canonical.z, id.canonical.y, id.wrap, id.canonical.x));
+        }
+        for (_, found) in found_by_tile {
+            for (layer_id, features) in found {
+                result.entry(layer_id).or_default().extend(features);
             }
         }
 
         Ok(result)
     }
 
+    /// The features of the source's tiles that `options` select, in
+    /// longitude/latitude as `world`, the map's mapping, gives them.
     pub(crate) fn query_source_features(
         &self,
         options: &crate::query::SourceQueryOptions,
         global_state: Option<&mln_style::expression::GlobalStateMap>,
+        world: &WorldMapping,
     ) -> Result<Vec<crate::tile::feature::Feature>, mln_style::error::Error> {
         let mut result = Vec::new();
         for tile in self.cover() {
             if let Some(contents) = tile.contents().and_then(Contents::geometry) {
-                contents.query_source_features(&tile.id, &mut result, options, global_state)?;
+                contents.query_source_features(&tile.id, &mut result, options, global_state, world)?;
             }
         }
         Ok(result)
@@ -1501,8 +1660,9 @@ impl SourceTiles {
         let mut new_render_tiles: VecMap<UnwrappedTileID, Rendered> = VecMap::default();
         for (id, entry) in std::mem::take(&mut self.rendered) {
             let new_id = id.unwrap_to(id.wrap.wrapping_add(wrap_delta));
-            let key = key_map.get(&entry.key).copied().unwrap_or(entry.key);
-            new_render_tiles.entry(new_id).or_insert(Rendered { key, ..entry });
+            let moved = |key: OverscaledTileID| key_map.get(&key).copied().unwrap_or(key);
+            let fade = entry.fade.map(|fade| TileFade { parent: fade.parent.map(moved), ..fade });
+            new_render_tiles.entry(new_id).or_insert(Rendered { key: moved(entry.key), fade, ..entry });
         }
         self.rendered = new_render_tiles;
     }
@@ -1529,8 +1689,11 @@ impl SourceTiles {
     ) -> Arc<SourceStyle> {
         let global_state = parameters.global_state.as_ref();
         let font_faces = parameters.font_faces.as_ref();
+        let world = parameters.view.world();
         match &self.style {
-            Some(style) if style.is(layers, global_state, font_faces, parameters.glyph_pbfs) => Arc::clone(style),
+            Some(style) if style.is(layers, global_state, font_faces, parameters.glyph_pbfs, world) => {
+                Arc::clone(style)
+            }
             previous => {
                 let style = Arc::new(SourceStyle {
                     version: previous.as_ref().map_or(0, |style| style.version + 1),
@@ -1538,6 +1701,7 @@ impl SourceTiles {
                     global_state: global_state.cloned(),
                     font_faces: font_faces.cloned(),
                     glyph_pbfs: parameters.glyph_pbfs,
+                    world: world.clone(),
                 });
                 self.style = Some(Arc::clone(&style));
                 style
@@ -1576,6 +1740,12 @@ impl SourceTiles {
     #[must_use]
     pub(crate) fn has_fading_tiles(&self) -> bool {
         self.rendered.values().any(Rendered::is_held)
+    }
+
+    /// Whether a tile of the last update fades in or out.
+    #[must_use]
+    pub(crate) fn has_tile_fades(&self) -> bool {
+        self.rendered.values().any(|entry| entry.fade.is_some())
     }
 }
 

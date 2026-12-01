@@ -1,33 +1,38 @@
-use std::f64::consts::PI;
-
 use constants::TILE_SIZE_D;
 use geometry::Point;
 use glam::{DQuat, DVec3};
 use mln_style::constants;
+use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::size::Size;
-use mln_style::types::ProjectionDefinition;
 
 use crate::camera::camera::{CameraOptions, FreeCameraOptions};
 use crate::camera::camera_limits::CameraLimits;
 use crate::camera::camera_pose::CameraPose;
 use crate::camera::ground::GroundHit;
+use crate::camera::map_view::ViewProjection;
 use crate::camera::mode::ConstrainMode;
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::view::{
-    NorthOrientation, View, ViewParams, map_offset, max_mercator_horizon_angle, scale_zoom, zoom_scale,
+    NorthOrientation, View, ViewParams, center_offset, max_mercator_horizon_angle, scale_zoom, zoom_scale,
 };
-use crate::geo::constants::M2PI;
 use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 
-fn lat_lng_from_mercator(mercator_coordinate: Point<f64>, wrap_mode: WrapMode) -> Result<LatLng, Error> {
-    LatLng::with_mode(
-        mln_style::math::rad2deg(2.0 * (PI - mercator_coordinate.y * 2.0 * PI).exp().atan() - (PI / 2.0)),
-        mercator_coordinate.x * 360.0 - 180.0,
-        wrap_mode,
-    )
+/// The whole world square.
+const WORLD_SQUARE: WorldBox = WorldBox { min: Point::new(0.0, 0.0), max: Point::new(1.0, 1.0) };
+
+/// Where a world that doesn't wrap keeps the center: `bounds` as a box in
+/// its world square, or the whole square without bounds, or for bounds that
+/// the projection has no place for.
+fn center_world_box(world: &WorldMapping, bounds: &LatLngBounds) -> WorldBox {
+    if world.wraps() || *bounds == LatLngBounds::default() {
+        return WORLD_SQUARE;
+    }
+    let world_box = world.lng_lat_box_to_world_box(bounds);
+    let WorldBox { min, max } = world_box;
+    if [min.x, min.y, max.x, max.y].iter().all(|edge| edge.is_finite()) { world_box } else { WORLD_SQUARE }
 }
 
 /// A map's camera with the limits that constrain it: the [`View`] it shows
@@ -38,6 +43,9 @@ fn lat_lng_from_mercator(mercator_coordinate: Point<f64>, wrap_mode: WrapMode) -
 pub struct TransformState {
     view: View,
     limits: CameraLimits,
+    /// Where a world that doesn't wrap keeps the center, in its world square:
+    /// the bounds' box, or the whole square.
+    center_world_box: WorldBox,
 }
 
 impl Default for TransformState {
@@ -49,12 +57,17 @@ impl Default for TransformState {
 impl TransformState {
     #[must_use]
     pub(crate) fn new(constrain_mode: ConstrainMode) -> Self {
-        TransformState { view: View::new(ViewParams::new(constrain_mode)), limits: CameraLimits::default() }
+        TransformState {
+            view: View::new(ViewParams::new(constrain_mode)),
+            limits: CameraLimits::default(),
+            center_world_box: WORLD_SQUARE,
+        }
     }
 
     /// A state that shows `params` within `limits`, as they are.
     pub(crate) fn from_parts(params: ViewParams, limits: CameraLimits) -> Self {
-        let mut state = TransformState { view: View::new(params), limits };
+        let center_world_box = center_world_box(params.projection.world(), &limits.bounds);
+        let mut state = TransformState { view: View::new(params), limits, center_world_box };
         state.update(|_| ());
         state
     }
@@ -68,9 +81,9 @@ impl TransformState {
     /// Changes the view's parameters with `change`, and remakes the view if
     /// they changed.
     fn update(&mut self, change: impl FnOnce(&mut ViewParams)) {
-        let mut params = *self.view.params();
+        let mut params = self.view.params().clone();
         change(&mut params);
-        params.center_wrap = if params.projection_transition > 0.0 && self.limits.bounds == LatLngBounds::default() {
+        params.center_wrap = if params.projection.transition() > 0.0 && self.limits.bounds == LatLngBounds::default() {
             WrapMode::Wrapped
         } else {
             WrapMode::Unwrapped
@@ -82,22 +95,31 @@ impl TransformState {
 
     // MARK: - Projection
 
-    pub fn set_projection_definition(&mut self, definition: &ProjectionDefinition) {
-        let transition = definition.transition_state();
-        let previous = self.view.projection_transition();
-        self.update(|p| {
-            p.projection_definition = *definition;
-            p.projection_transition = transition;
-        });
-        // As GL JS's `migrateProjection` does: the globe allows lower zooms,
+    /// Sets what the view draws in: a built-in projection, as the style
+    /// evaluates it at the zoom, or a registered projection. The center keeps
+    /// its location, as far as the new projection's constraints allow.
+    pub fn set_projection(&mut self, projection: ViewProjection) {
+        if projection == self.view.params().projection {
+            return;
+        }
+        let previous_transition = self.view.projection_transition();
+        // The center to keep through a change of world, found in the old one.
+        let center = (projection.world() != self.view.world()).then(|| self.view.center(WrapMode::Unwrapped));
+        let zoom = self.view.zoom();
+        self.update(|p| p.projection = projection);
+        if let Some(center) = center {
+            self.center_world_box = center_world_box(self.view.world(), &self.limits.bounds);
+            self.set_lat_lng_zoom(&center, zoom);
+            return;
+        }
+        // The globe allows lower zooms,
         // latitudes past Mercator's and a center on another world copy, so
         // Mercator's limits and its wrapped center apply again.
-        let leaves_globe = transition == 0.0 && previous > 0.0;
+        let leaves_globe = self.view.projection_transition() == 0.0 && previous_transition > 0.0;
         if leaves_globe && !self.view.size().is_empty() {
             let wrap_mode =
                 if self.limits.bounds == LatLngBounds::default() { WrapMode::Wrapped } else { WrapMode::Unwrapped };
             let center = self.view.center(wrap_mode);
-            let zoom = self.view.zoom();
             self.set_lat_lng_zoom(&center, zoom);
         }
     }
@@ -125,17 +147,16 @@ impl TransformState {
             travel = center_distance / new_scale / TILE_SIZE_D;
         }
 
-        let mercator_point = Point::new(position.x + dx * travel, position.y + dy * travel);
-        let Ok(center) = lat_lng_from_mercator(mercator_point, WrapMode::Unwrapped) else {
+        let world_point = Point::new(position.x + dx * travel, position.y + dy * travel);
+        let Ok(center) = self.view.world().lat_lng_from_world(&world_point) else {
             return;
         };
         let zoom = f64::min(zoom, self.limits.max_zoom);
         self.set_lat_lng_zoom(&center, zoom);
 
-        let mercator_z = position.z + dz * travel;
-        let alt_m = mercator_z
-            * Projection::meters_per_pixel_at_latitude(self.view.center(WrapMode::Unwrapped).latitude(), 0.0)
-            * TILE_SIZE_D;
+        // The meters of the center, where the limits put it.
+        let world_z = position.z + dz * travel;
+        let alt_m = world_z * self.view.world().height_meters_per_world_unit(&self.view.center(WrapMode::Unwrapped));
         self.set_center_altitude(alt_m);
         self.set_angle(new_bearing);
         self.set_pitch(new_pitch);
@@ -306,6 +327,7 @@ impl TransformState {
         let bounds_changed = limits.bounds != self.limits.bounds;
         self.limits = limits;
         if bounds_changed {
+            self.center_world_box = center_world_box(self.view.world(), &self.limits.bounds);
             let lat_lng = self.view.center(WrapMode::Unwrapped);
             let zoom = self.view.zoom();
             self.set_lat_lng_zoom(&lat_lng, zoom);
@@ -419,11 +441,26 @@ impl TransformState {
             return (scale, x, y);
         }
 
+        // A world that doesn't wrap keeps the center inside its square, or
+        // inside the bounds there, and leaves the zoom to the minimum zoom:
+        // the square is the grid that the tile matrix set picked, which can be
+        // much larger than the area of interest or narrower than the view.
+        if !self.view.world().wraps() {
+            let world_size = Projection::world_size(scale);
+            let WorldBox { min, max } = self.center_world_box;
+            let x =
+                mln_style::math::clamp_f64(x, (0.5 - max.x.min(1.0)) * world_size, (0.5 - min.x.max(0.0)) * world_size);
+            let y =
+                mln_style::math::clamp_f64(y, (0.5 - max.y.min(1.0)) * world_size, (0.5 - min.y.max(0.0)) * world_size);
+            return (scale, x, y);
+        }
+
         // The globe has no off-world area: the center goes past the Mercator
         // range toward a pole as far as the zoom allows.
         if self.view.is_globe() {
             let max_latitude = VerticalPerspectiveProjection::max_latitude(&self.view, scale_zoom(scale));
-            let max_y = Projection::world_size(scale) / M2PI * mln_style::math::deg2rad(max_latitude).tan().asinh();
+            let at_max = LatLng::saturating(max_latitude, 0.0, WrapMode::Unwrapped);
+            let max_y = center_offset(self.view.world(), &at_max, scale).map_or(f64::INFINITY, |(_, max_y)| max_y);
             y = mln_style::math::clamp_f64(y, -max_y, max_y);
             return (scale, x, y);
         }
@@ -492,17 +529,15 @@ impl TransformState {
                 view.screen_coordinate_to_lat_lng(&anchor, WrapMode::Unwrapped),
                 state.view.screen_coordinate_to_lat_lng(&anchor, WrapMode::Unwrapped),
             ) {
-                let lat_lng_coord = Projection::project(&anchor_lat_lng, requested_scale);
-                let anchor_coord = Projection::project(&screen_lat_lng, requested_scale);
+                let lat_lng_coord = view.world().project(&anchor_lat_lng, requested_scale);
+                let anchor_coord = view.world().project(&screen_lat_lng, requested_scale);
                 anchor_offset = Point::new(lat_lng_coord.x - anchor_coord.x, lat_lng_coord.y - anchor_coord.y);
             }
         }
 
-        let current_bounds = self.limits.bounds;
-        let ne_bounds = Projection::project(&current_bounds.northeast(), requested_scale);
-        let sw_bounds = Projection::project(&current_bounds.southwest(), requested_scale);
-        let center = Projection::project(&center_lat_lng, requested_scale);
-        let current_center = Projection::project(&current_center, requested_scale);
+        let (ne_bounds, sw_bounds) = self.bounds_corners(requested_scale);
+        let center = view.world().project(&center_lat_lng, requested_scale);
+        let current_center = view.world().project(&current_center, requested_scale);
 
         let min_y = ne_bounds.y;
         let max_y = sw_bounds.y;
@@ -592,8 +627,25 @@ impl TransformState {
             requested_camera.anchor = None;
             // The clamped point is inside the bounds, so it has a LatLng.
             requested_camera.center =
-                Projection::unproject(&Point::new(result_x, result_y), requested_scale, WrapMode::Unwrapped).ok();
+                view.world().unproject(&Point::new(result_x, result_y), requested_scale, WrapMode::Unwrapped).ok();
         }
+    }
+
+    /// The bounds' north-east and south-west corners in pixels at `scale`. A
+    /// world that doesn't wrap takes the corners of their box in its square,
+    /// within the square: corners alone miss most of a box whose edges curve.
+    fn bounds_corners(&self, scale: f64) -> (Point<f64>, Point<f64>) {
+        let world = self.view.world();
+        if world.wraps() {
+            let bounds = &self.limits.bounds;
+            return (world.project(&bounds.northeast(), scale), world.project(&bounds.southwest(), scale));
+        }
+        let world_size = Projection::world_size(scale);
+        let WorldBox { min, max } = self.center_world_box;
+        (
+            Point::new(max.x.min(1.0) * world_size, min.y.max(0.0) * world_size),
+            Point::new(min.x.max(0.0) * world_size, max.y.min(1.0) * world_size),
+        )
     }
 
     /// The lowest zoom `ConstrainMode::Screen` allows: the one at which the
@@ -607,8 +659,7 @@ impl TransformState {
         }
         // The bounds' extent on screen grows with the scale alone, so they
         // fill the screen at the same zoom wherever the center is.
-        let ne = Projection::project(&self.limits.bounds.northeast(), 1.0);
-        let sw = Projection::project(&self.limits.bounds.southwest(), 1.0);
+        let (ne, sw) = self.bounds_corners(1.0);
         let size = self.view.size();
         let scale_x = f64::from(size.width) / (ne.x - sw.x);
         let scale_y = f64::from(size.height) / (sw.y - ne.y);
@@ -655,9 +706,10 @@ impl TransformState {
             return Ok(());
         }
         let center = self.center_for_lat_lng_at(lat_lng, anchor, height)?;
-        // Wrapped, as easeTo and GL JS's setLocationAtPoint leave it, unless
-        // bounds keep it in their range.
-        let target = if self.limits.bounds == LatLngBounds::default() { center.wrapped() } else { center };
+        // Wrapped, as an ease leaves it, unless bounds keep it in their
+        // range.
+        let target =
+            if self.limits.bounds == LatLngBounds::default() { self.view.world().wrap(center) } else { center };
         let zoom = self.view.zoom();
         self.set_lat_lng_zoom(&target, zoom);
         Ok(())
@@ -667,7 +719,7 @@ impl TransformState {
     /// `lat_lng`, `height` meters above sea level, at `anchor` (y up) on a
     /// Mercator view: the current center moved across the ground by as far
     /// as `lat_lng` is from the location the line of sight through `anchor`
-    /// meets at that height (GL JS's `getCameraForLocationAtPoint`). On the
+    /// meets at that height. On the
     /// globe it is the center that holds `lat_lng` on the sphere at that
     /// height, or fails where none does; before the globe has a size, its
     /// points are Mercator's, as
@@ -685,11 +737,12 @@ impl TransformState {
                 .ok_or_else(|| Error::invalid_argument("no center holds the location at the point"));
         }
         let scale = view.scale();
-        let center_coord = Projection::project(&view.center(WrapMode::Unwrapped), scale);
-        let lat_lng_coord = Projection::project(lat_lng, scale);
+        let world = view.world();
+        let center_coord = world.project(&view.center(WrapMode::Unwrapped), scale);
+        let lat_lng_coord = world.project(lat_lng, scale);
         let anchor_coord =
-            Projection::project(&view.screen_coordinate_to_lat_lng_at(anchor, height, WrapMode::Unwrapped)?, scale);
-        Projection::unproject(
+            world.project(&view.screen_coordinate_to_lat_lng_at(anchor, height, WrapMode::Unwrapped)?, scale);
+        world.unproject(
             &Point::new(
                 center_coord.x + lat_lng_coord.x - anchor_coord.x,
                 center_coord.y + lat_lng_coord.y - anchor_coord.y,
@@ -704,6 +757,21 @@ impl TransformState {
             return;
         }
         let globe = self.view.is_globe();
+        if !self.view.world().wraps() {
+            // `constrain` keeps the center in the world square, or in the
+            // bounds there.
+            let scale = mln_style::math::clamp_f64(zoom_scale(zoom), self.constrained_min_scale(), self.max_scale());
+            let Some((x, y)) = center_offset(self.view.world(), lat_lng, scale) else {
+                return;
+            };
+            let (scale, x, y) = self.constrain(scale, x, y);
+            self.update(|p| {
+                p.scale = scale;
+                p.x = x;
+                p.y = y;
+            });
+            return;
+        }
         let mut requested = *lat_lng;
         // Globe centers arrive wrapped, and bounds across the antimeridian
         // reach past 180 degrees: take the copy of the longitude nearest the
@@ -739,11 +807,10 @@ impl TransformState {
             self.constrained_min_scale()
         };
         let new_scale = mln_style::math::clamp_f64(zoom_scale(zoom), min_scale, self.max_scale());
-        let (x, y) = map_offset(&constrained, new_scale, globe);
         // A far unwrapped longitude can overflow the point.
-        if !x.is_finite() || !y.is_finite() {
+        let Some((x, y)) = center_offset(self.view.world(), &constrained, new_scale) else {
             return;
-        }
+        };
         let (scale, x, y) = self.constrain(new_scale, x, y);
         self.update(|p| {
             p.scale = scale;
@@ -774,13 +841,12 @@ impl TransformState {
 
     /// Raises the eye by `lift` meters straight up, still looking at the
     /// center at its altitude: keeps the center, its altitude, the bearing
-    /// and the roll, and solves the pitch and the zoom that put the eye there
-    /// (GL JS's `calculateCameraOptionsFromTo`, from the raised eye to the
-    /// center), within the limits. Heights convert to pixels at the center's
-    /// latitude. On the globe it solves in the plane of the center's
-    /// vertical, which the eye is near wherever it can come near the
-    /// ground. Returns whether the view changed; while the view shows
-    /// nothing, it doesn't.
+    /// and the roll, and solves the pitch and the zoom that put the eye there,
+    /// looking from the raised eye to the center, within the limits. Heights
+    /// convert to pixels at the center's latitude. On the globe it solves in
+    /// the plane of the center's vertical, which the eye is near wherever it
+    /// can come near the ground. Returns whether the view changed; while the
+    /// view shows nothing, it doesn't.
     pub(crate) fn raise_eye(&mut self, lift: f64) -> bool {
         let view = &self.view;
         if !lift.is_finite() || !view.is_valid() {
@@ -798,7 +864,7 @@ impl TransformState {
         let pitch = mln_style::math::clamp_f64(across.atan2(up), self.limits.min_pitch, self.limits.max_pitch);
         let zoom = view.zoom() + (distance / raised).log2();
         let center = view.center(WrapMode::Unwrapped);
-        let before = *view.params();
+        let before = view.params().clone();
         self.set_pitch(pitch);
         self.set_lat_lng_zoom(&center, zoom);
         *self.view.params() != before
@@ -807,8 +873,8 @@ impl TransformState {
     /// Moves the center along the view onto `hit`, the ground its line of
     /// sight meets, with the eye, the pitch and the bearing kept: the center
     /// stands as far along the view as `hit` is from the eye, at the height
-    /// the view reaches there, and the zoom follows from that distance (GL
-    /// JS's `moveCenterToElevation`, orbis's `recenter_on`). Distances across
+    /// the view reaches there, and the zoom follows from that distance.
+    /// Distances across
     /// the ground convert to meters at `hit`'s latitude, so where the
     /// center's latitude was another, the center lands off `hit` by that
     /// share of the distance between the latitudes' scales.
@@ -816,8 +882,8 @@ impl TransformState {
     /// On the globe the center moves along the line from the eye through
     /// the center at its altitude, as far as `hit`, raised along its
     /// vertical, is from the eye along it; it stands that far above the
-    /// sea-level sphere, and the zoom puts the eye that far from it (GL
-    /// JS's `calculateCameraOptionsFromTo`). The pitch and the bearing are
+    /// sea-level sphere, and the zoom puts the eye that far from it. The
+    /// pitch and the bearing are
     /// kept, which turns the eye about the new center by the angle between
     /// the centers' verticals: under a meter where the camera is low enough
     /// to meet terrain.
@@ -857,24 +923,24 @@ impl TransformState {
     }
 
     /// The center, its altitude and the zoom of [`Self::recenter_on`] on a
-    /// Mercator view, before the limits.
+    /// flat view, Mercator or a registered projection, before the limits.
     fn recentered_on_plane(&self, hit: &GroundHit) -> Option<(LatLng, f64, f64)> {
         let view = &self.view;
+        let mapping = view.world();
         let eye = view.eye_position();
         let forward = view.camera_pose().forward();
-        // Meters per Web Mercator unit at zoom 0, across the ground at `hit`.
-        let latitude = hit.location(WrapMode::Unwrapped).latitude();
-        let meters = Projection::meters_per_pixel_at_latitude(latitude, 0.0) * TILE_SIZE_D;
+        // Meters per world unit at zoom 0 at `hit`, at the scale of heights.
+        let meters = mapping.height_meters_per_world_unit(&hit.location(mapping, WrapMode::Unwrapped));
         let to_hit = DVec3::new((hit.world.x - eye.x) * meters, (hit.world.y - eye.y) * meters, hit.height - eye.z);
         let distance = to_hit.dot(forward);
         if !(distance.is_finite() && distance > 0.0) {
             return None;
         }
         let world = Point::new(eye.x + forward.x * distance / meters, eye.y + forward.y * distance / meters);
-        let center = Projection::unproject(&world, 1.0 / TILE_SIZE_D, WrapMode::Unwrapped).ok()?;
+        let center = mapping.unproject(&world, 1.0 / TILE_SIZE_D, WrapMode::Unwrapped).ok()?;
         // Wrapped, as move_lat_lng leaves it, unless bounds keep it in their
         // range.
-        let center = if self.limits.bounds == LatLngBounds::default() { center.wrapped() } else { center };
+        let center = if self.limits.bounds == LatLngBounds::default() { mapping.wrap(center) } else { center };
         let zoom = scale_zoom(view.camera_to_center_distance() * meters / distance / TILE_SIZE_D);
         Some((center, eye.z + forward.z * distance, zoom))
     }
@@ -888,8 +954,8 @@ impl TransformState {
         let center = VerticalPerspectiveProjection::surface_vector(&view.center(WrapMode::Unwrapped))
             * radius(view.center_altitude());
         let forward = (center - eye).normalize();
-        let target =
-            VerticalPerspectiveProjection::surface_vector(&hit.location(WrapMode::Unwrapped)) * radius(hit.height);
+        let target = VerticalPerspectiveProjection::surface_vector(&hit.location(view.world(), WrapMode::Unwrapped))
+            * radius(hit.height);
         let distance = (target - eye).dot(forward);
         if !(distance.is_finite() && distance > 0.0) {
             return None;

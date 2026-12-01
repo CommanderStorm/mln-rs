@@ -128,15 +128,9 @@ pub fn gt(lhs: Expr, rhs: Expr) -> Expr {
     Comparison::new_expr(">", lhs, rhs, None)
 }
 
-#[cfg(test)]
-#[must_use]
-pub(crate) fn lt(lhs: Expr, rhs: Expr) -> Expr {
-    Comparison::new_expr("<", lhs, rhs, None)
-}
-
 #[must_use]
 pub fn step(input: Expr, output0: Expr, input1: f64, output1: Expr) -> Expr {
-    let type_ = output0.get_type();
+    let type_ = output0.type_();
     let mut stops = Stops::new();
     stops.insert_or_assign(f64::NEG_INFINITY, output0);
     stops.insert_or_assign(input1, output1);
@@ -153,10 +147,10 @@ pub fn linear() -> Interpolator {
 /// interpolated.
 #[must_use]
 pub fn interpolate(interpolator: Interpolator, input: Expr, stops_in: Vec<(f64, Expr)>) -> Option<Expr> {
-    if input.get_type() != Type::Number {
+    if input.type_() != Type::Number {
         return None;
     }
-    let type_ = stops_in.first()?.1.get_type();
+    let type_ = stops_in.first()?.1.type_();
     let mut stops = Stops::new();
     for (k, v) in stops_in {
         stops.insert_or_assign(k, v);
@@ -179,4 +173,15 @@ pub fn format(input: Expr) -> Expr {
 #[must_use]
 pub fn image(expression: Expr) -> Expr {
     ImageExpression::new_expr(expression)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interpolate_rejects_a_non_number_input() {
+        let stops = vec![(0.0, literal(Value::Number(1.0)))];
+        assert!(interpolate(linear(), literal_str("x"), stops).is_none());
+    }
 }

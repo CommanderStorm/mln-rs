@@ -191,8 +191,8 @@ pub(crate) fn mlt_layers(data: &[u8]) -> Result<BTreeSet<String>, String> {
     Ok(layers.iter().filter_map(mlt_core::Layer::name).map(str::to_owned).collect())
 }
 
-/// `tile` as MLT, every polygon with its triangles, as MapLibre Native
-/// draws them, and no FastPFOR, which mln-rs reads only when a map enables it.
+/// `tile` as MLT, every polygon with the triangles that draw it, and no
+/// FastPFOR, which mln-rs reads only when a map enables it.
 pub(crate) fn encode_mlt(mvt: &[u8]) -> Result<Vec<u8>, String> {
     use mlt_core::encoder::{EncoderConfig, Network, Profile, Tessellation};
 

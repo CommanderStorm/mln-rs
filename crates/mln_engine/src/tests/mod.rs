@@ -1,52 +1,21 @@
-// The parts of test/gl/bucket.test.cpp of the engine's stores and raster
-// masks.
-mod bucket_test;
-// Cameras that move faster than the network answers.
-mod fast_camera_test;
-mod fixture_log;
-mod gtest_sky;
-mod gtest_tile_mesh;
-// gtests-data: the test/tile gtests that need the renderer's tiles or
-// the camera's transform (tests/tile/main.rs lists them).
-mod tile;
-// gtests-data: the test/text gtests that need mln_engine (GlyphStore,
-// SymbolLayout) or mln_style's Formatted (tests/text/main.rs lists them).
-mod text;
-// gtests-core: test/renderer/image_manager.test.cpp.
-mod gtest_image_store;
-// gtests-core: test/renderer/dynamic_texture_atlas.test.cpp.
-mod gtest_dynamic_texture_atlas;
-mod gtest_tile_lod;
-// gtests-core: test/algorithm/update_renderables.test.cpp.
-mod gtest_update_renderables;
-// Ports test/util/tile_range.test.cpp (marker `// gtest: Group.Name`).
-mod gtest_tile_range;
-// test/util/tile_cover.test.cpp: needs the camera's transform.
-mod tile_cover_test;
-// test/tile/geojson_tile.test.cpp and the GeoJSON parts of
-// test/style/source.test.cpp: need the camera's transform.
-mod geojson_tile_test;
-mod source_test;
-// The terrain's drapes: their projection, their stencil, the tiles a drape
-// draws, what draws one again, and their byte cap.
-mod drape_reuse_test;
-mod drape_test;
-// Port-only: the renderer frees what it lets go of on its workers.
-mod drop_on_workers_test;
-// Port-only: malformed vector tiles become tile errors, not panics.
+// Coordinate reference systems for the tests of registered projections.
+pub(crate) mod crs;
+// The log records a test catches.
+pub(crate) mod log_capture;
+// GeoJSON in a registered projection.
+mod geojson_crs_test;
+// Malformed vector tiles become tile errors, not panics.
 mod malformed_tile_test;
 // The context destroys what it released after what was made of it.
 mod release_test;
-// Port-only: a tile drives its layout jobs.
+// Textures with mips make them from what they upload.
+mod texture_mips_test;
+// A tile drives its layout jobs.
 mod tile_jobs_test;
-// Port-only: a tile's layout in two stages, and the worker over them.
-mod tile_layout_test;
-// Port-only: the tile store keeps a tile's data, work and contents apart.
+// What a tile shows as its loads end.
+mod tile_state_test;
+// The tile store keeps a tile's data, work and contents apart.
 mod tile_store_test;
-// Port-only: whether terrain draws, and its cover.
-mod terrain_test;
-// The VectorTile tests of test/tile/vector_tile.test.cpp.
-mod vector_tile_test;
 
 // The tests' own source types.
 pub(crate) mod types;
@@ -55,18 +24,60 @@ pub(crate) mod types;
 pub(crate) mod fake_gpu;
 
 /// The registrations that the tests' maps, renderers and styles use: the
-/// specification's expression functions and the tests' layer types and
-/// source types.
+/// specification's expression functions, the tests' layer types and source
+/// types, and the built-in projections.
 pub(crate) fn registry() -> std::sync::Arc<crate::Registry> {
-    static REGISTRY: std::sync::LazyLock<std::sync::Arc<crate::Registry>> = std::sync::LazyLock::new(|| {
-        let mut builder = crate::RegistryBuilder::new();
-        mln_style::expression::functions::register_builtin_functions(builder.functions_mut())
-            .and_then(|()| types::layers::register_layer_types(&mut builder))
-            .and_then(|()| types::register_source_types(&mut builder))
-            .expect("the tests' types register into an empty builder");
-        builder.build()
-    });
+    static REGISTRY: std::sync::LazyLock<std::sync::Arc<crate::Registry>> =
+        std::sync::LazyLock::new(|| registry_builder().build());
     std::sync::Arc::clone(&REGISTRY)
+}
+
+/// A builder that holds [`registry`]'s registrations, for a test that adds
+/// its own.
+pub(crate) fn registry_builder() -> crate::RegistryBuilder {
+    let mut builder = crate::RegistryBuilder::new();
+    mln_style::expression::functions::register_builtin_functions(builder.functions_mut())
+        .and_then(|()| crate::register_builtin_projections(&mut builder))
+        .and_then(|()| types::layers::register_layer_types(&mut builder))
+        .and_then(|()| types::register_source_types(&mut builder))
+        .expect("the tests' types register into an empty builder");
+    builder
+}
+
+/// The bytes of `relative`, a file of the package's testdata/.
+pub(crate) fn testdata(relative: &str) -> Vec<u8> {
+    let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata").join(relative);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// An opaque PNG whose pixels differ from their neighbours.
+pub(crate) fn png(width: u32, height: u32) -> crate::storage::Data {
+    let mut image = mln_style::bitmap::PremultipliedImage::new(mln_style::size::Size::new(width, height));
+    for (i, pixel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        pixel.copy_from_slice(&[(i % 251) as u8, (i / 7 % 253) as u8, (i * 3 % 255) as u8, 255]);
+    }
+    std::sync::Arc::new(crate::image::encode_png(&image))
+}
+
+/// A 16 by 16 DEM image whose pixels differ from their neighbours and from
+/// those of other `seed`s.
+pub(crate) fn dem_png(seed: u32) -> crate::storage::Data {
+    let mut image = mln_style::bitmap::PremultipliedImage::new(mln_style::size::Size::new(16, 16));
+    for (i, pixel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let i = i as u32;
+        *pixel = [((seed * 37 + i) % 256) as u8, (i * 7 % 256) as u8, ((i * 3 + seed) % 256) as u8, 255];
+    }
+    std::sync::Arc::new(crate::image::encode_png(&image))
+}
+
+/// Tile workers in `count` worker instances on threads, reached only
+/// through the worker codec.
+pub(crate) fn remote_workers(count: usize) -> crate::worker::worker_codec::RemoteWorkers {
+    use crate::worker::worker_codec::{RemoteWorkers, ThreadWorkerInstances};
+    let registry = registry();
+    RemoteWorkers::new(std::sync::Arc::clone(&registry), move |replies| {
+        Box::new(ThreadWorkerInstances::new(count, registry, &replies))
+    })
 }
 
 /// A pool for a test's background work.
@@ -74,34 +85,77 @@ pub(crate) fn pool() -> crate::exec::pool::Pool {
     crate::exec::pool::Pool::new(4)
 }
 
-/// Port-only: a tile store whose jobs run on `workers` and which frees and
+/// The time a test's clock starts at, from which the test moves it. Any
+/// time does, so it's the system's, read once: what the test checks then
+/// happens at the times it gives, however slowly it runs.
+pub(crate) fn start_time() -> mln_style::time::Instant {
+    mln_style::time::Instant::now()
+}
+
+/// Holds `clock` at [`start_time`], which it returns: the animations,
+/// fades and scheduled changes on it move only as the test moves it.
+pub(crate) fn hold_clock(clock: &crate::camera::FrameClock) -> mln_style::time::Instant {
+    let start = start_time();
+    clock.hold(Some(start));
+    start
+}
+
+/// A tile store whose jobs run on `workers` and which frees and
 /// parses glyphs on `pool`, with no images and no sprite loaded.
 pub(crate) fn tile_store(
     pool: &crate::exec::pool::TaskGroup,
     workers: Box<dyn crate::worker::tile_workers::TileWorkers>,
+) -> crate::tile_store::store::TileStore {
+    waking_store(pool, workers, std::sync::Arc::new(|| {}))
+}
+
+/// A [`tile_store`] that calls `wake` whenever a reply or glyphs arrive for
+/// it, for a test that waits for them.
+pub(crate) fn waking_store(
+    pool: &crate::exec::pool::TaskGroup,
+    workers: Box<dyn crate::worker::tile_workers::TileWorkers>,
+    wake: crate::tile_store::inbox::Waker,
 ) -> crate::tile_store::store::TileStore {
     let glyphs = crate::text::glyph_store::GlyphStore::new(
         crate::text::local_fonts::LocalGlyphs::default(),
         std::sync::Arc::default(),
         pool.clone(),
         crate::text::font_face_engine::default_engine(),
-        std::sync::Arc::new(|| {}),
+        std::sync::Arc::clone(&wake),
     );
     crate::tile_store::store::TileStore::new(
         workers,
         glyphs,
         crate::image::image_store::ImageStore::default(),
         pool.clone(),
-        std::sync::Arc::new(|| {}),
+        wake,
     )
 }
 
-/// Port-only: a tile store whose jobs run on `pool`.
+/// A [`waking_store`] whose jobs run on `pool`, which wakes `run_loop`: a
+/// test that runs the loop parks it until a task or a reply arrives.
+pub(crate) fn pool_store_waking(
+    pool: &crate::exec::pool::TaskGroup,
+    run_loop: &crate::exec::queue::Queue<()>,
+) -> crate::tile_store::store::TileStore {
+    let run_loop = run_loop.downgrade();
+    waking_store(
+        pool,
+        Box::new(crate::worker::tile_workers::PoolWorkers::new(pool.clone(), 8)),
+        std::sync::Arc::new(move || {
+            if let Some(run_loop) = run_loop.upgrade() {
+                run_loop.wake();
+            }
+        }),
+    )
+}
+
+/// A tile store whose jobs run on `pool`.
 pub(crate) fn pool_store(pool: &crate::exec::pool::TaskGroup) -> crate::tile_store::store::TileStore {
     tile_store(pool, Box::new(crate::worker::tile_workers::PoolWorkers::new(pool.clone(), 8)))
 }
 
-/// Port-only: one update of `store`'s tiles, as the renderer's: gives the
+/// One update of `store`'s tiles, as the renderer's: gives the
 /// images asked for their update, takes in what arrived and starts the next
 /// jobs. Returns whether a tile of a source with synchronous updates laid
 /// out.
@@ -111,7 +165,7 @@ pub(crate) fn update(store: &mut crate::tile_store::store::TileStore) -> bool {
     store.drive()
 }
 
-/// Port-only: an origin whose tiles load nothing themselves: the test gives
+/// An origin whose tiles load nothing themselves: the test gives
 /// them their data, at once or as a reply to a load it began, which
 /// delivers the item it holds. Its tiles cover 512-pixel tiles of every
 /// zoom.
@@ -152,7 +206,7 @@ fn given_cover(kind: mln_style::layer::SourceKind) -> crate::source::Cover {
     }
 }
 
-/// Port-only: a [`Given`] origin of tiles of `kind`.
+/// A [`Given`] origin of tiles of `kind`.
 pub(crate) fn given(kind: mln_style::layer::SourceKind) -> Box<dyn crate::source::erased::ErasedOrigin> {
     use mln_style::layer::SourceKind;
     match kind {
@@ -164,7 +218,7 @@ pub(crate) fn given(kind: mln_style::layer::SourceKind) -> Box<dyn crate::source
     }
 }
 
-/// Port-only: the origin that the tests' type of `source` supplies.
+/// The origin that the tests' type of `source` supplies.
 pub(crate) fn origin_of(source: &mln_style::Source) -> Box<dyn crate::source::erased::ErasedOrigin> {
     let registry = registry();
     let source_type = registry.source_type(source.info().name).expect("a source type of the tests");
@@ -174,7 +228,7 @@ pub(crate) fn origin_of(source: &mln_style::Source) -> Box<dyn crate::source::er
     }
 }
 
-/// Port-only: how the tests' type of `source`, an image source, reads its
+/// How the tests' type of `source`, an image source, reads its
 /// image.
 pub(crate) fn image_of(source: &mln_style::Source) -> crate::source::ImageOf {
     let registry = registry();
@@ -185,23 +239,30 @@ pub(crate) fn image_of(source: &mln_style::Source) -> crate::source::ImageOf {
     }
 }
 
-/// Port-only: the tileset origin's state of `tile`, a tile of a tileset
+/// The tileset origin's state of `tile`, a tile of a tileset
 /// source.
 pub(crate) fn tileset_tile(tile: &crate::tile_store::tile::Tile) -> &types::tileset::TestTilesetTile {
     let state = tile.load.state.as_deref().expect("the origin's state of the tile");
     state.downcast_ref().expect("a tileset tile")
 }
 
-/// Port-only: what a test's map says of its tiles: drawn for `mode`, loaded
+/// What a test's map says of its tiles: drawn for `mode`, loaded
 /// through `file_source`.
 pub(crate) fn map_settings(
     mode: crate::map::MapMode,
     file_source: Option<std::sync::Arc<dyn crate::storage::FileSource>>,
 ) -> crate::source::MapSettings {
-    crate::source::MapSettings { mode, pixel_ratio: 1.0, max_zoom: 22.0, file_source, fast_pfor_enabled: false }
+    crate::source::MapSettings {
+        mode,
+        pixel_ratio: 1.0,
+        world: mln_style::crs::WorldMapping::default(),
+        max_zoom: 22.0,
+        file_source,
+        fast_pfor_enabled: false,
+    }
 }
 
-/// Port-only: one tile of a source of its own in a store, driven as the
+/// One tile of a source of its own in a store, driven as the
 /// renderer drives it, whose data the test gives it.
 pub(crate) struct OneTile {
     pub(crate) store: crate::tile_store::store::TileStore,
@@ -265,17 +326,6 @@ impl OneTile {
         necessity: crate::tile_store::tile::TileNecessity,
     ) {
         self.with_at(id, |tile| tile.set_necessity(necessity));
-    }
-
-    /// How many changes the store reported since the last call, after it
-    /// took in what arrived.
-    pub(crate) fn changes(&mut self) -> usize {
-        self.store.receive();
-        self.store
-            .take_events()
-            .into_iter()
-            .filter(|event| matches!(event, crate::tile_store::store::StoreEvent::Changed))
-            .count()
     }
 
     /// Adds another tile, `id`, to the source, which loads nothing itself.
@@ -379,18 +429,12 @@ impl OneTile {
 
     /// Updates the store until the tiles `ids` are all complete, updating at
     /// least once.
-    ///
-    /// # Panics
-    ///
-    /// If they don't complete within 30 seconds.
     pub(crate) fn settle(&mut self, ids: &[crate::tile::OverscaledTileID]) {
-        let deadline = mln_style::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             self.update();
             if ids.iter().all(|id| self.tile_at(id).is_complete()) {
                 return;
             }
-            assert!(mln_style::time::Instant::now() < deadline, "the tiles didn't complete");
             std::thread::yield_now();
         }
     }
@@ -413,7 +457,7 @@ impl OneTile {
     }
 }
 
-/// Port-only: a source's style of `layers`, without global state or font
+/// A source's style of `layers`, without global state or font
 /// faces.
 pub(crate) fn style(
     layers: &[std::sync::Arc<dyn crate::layer::layer_type::ErasedEvaluatedLayer>],
@@ -424,10 +468,27 @@ pub(crate) fn style(
         global_state: None,
         font_faces: None,
         glyph_pbfs: true,
+        world: mln_style::crs::WorldMapping::default(),
     })
 }
 
-/// Port-only: the render layer of the layer `style`, of a type of the registry.
+/// A layer from its style JSON on source `s`, evaluated at zoom 0 as the
+/// `RenderOrchestrator` evaluates it.
+pub(crate) fn layer(mut json: serde_json::Value) -> std::sync::Arc<dyn crate::layer::layer_type::ErasedEvaluatedLayer> {
+    json["source"] = serde_json::json!("s");
+    let mut error = mln_style::conversion::Error::default();
+    let layer = mln_style::layer::convert_layer(
+        registry().style(),
+        &mln_style::conversion::Convertible::from(&json),
+        &mut error,
+    )
+    .unwrap_or_else(|| panic!("{}", error.message));
+    let mut render_layer = render_layer(layer.style());
+    render_layer.evaluate(&mln_style::property::evaluation::PropertyEvaluationParameters::new(0.0));
+    std::sync::Arc::clone(&render_layer.base().evaluated_properties)
+}
+
+/// The render layer of the layer `style`, of a type of the registry.
 pub(crate) fn render_layer(
     style: &std::sync::Arc<dyn mln_style::layer::ErasedLayerStyle>,
 ) -> Box<dyn crate::layer::render_layer::RenderLayer> {
@@ -445,16 +506,19 @@ pub(crate) fn create_render_source(
 }
 
 /// `source` with the description that its type knows without a fetch, such
-/// as the tileset or the GeoJSON a style lists, as the map's loader gives it.
+/// as the tileset or the GeoJSON a style lists, as the map's loader gives it
+/// on a Mercator map.
 pub(crate) fn ready(source: mln_style::Source) -> mln_style::Source {
     let source_type = registry().source_type(source.info().name).expect("a source type of the tests");
     match source_type.plan_load(&source) {
         crate::source::Load::Ready(description) => source.with_description(Some(description)),
         crate::source::Load::Describe => {
             let (sender, receiver) = std::sync::mpsc::channel();
-            source_type.describe_job(&source, None)(Box::new(move |described| {
-                let _ = sender.send(described);
-            }));
+            source_type.describe_job(&source, &mln_style::crs::WorldMapping::default(), None)(Box::new(
+                move |described| {
+                    let _ = sender.send(described);
+                },
+            ));
             let described = receiver.recv().expect("an answer").expect("a description");
             source.with_description(described)
         }
@@ -465,7 +529,7 @@ pub(crate) fn ready(source: mln_style::Source) -> mln_style::Source {
 /// Runs `f` with a [`FakeGpu`](fake_gpu::FakeGpu) and a context over it,
 /// which it then tears down, checking that the teardown destroyed everything
 /// that wasn't destroyed before.
-fn with_context(f: impl FnOnce(&mut dyn mln_gfx::gpu::Gpu, &mut crate::draw::context::Context)) {
+pub(crate) fn with_context(f: impl FnOnce(&mut dyn mln_gfx::gpu::Gpu, &mut crate::draw::context::Context)) {
     use mln_gfx::gpu::Gpu as _;
     let mut gpu = fake_gpu::FakeGpu::default();
     let mut context = crate::draw::context::Context::new(*gpu.caps(), 1.0);

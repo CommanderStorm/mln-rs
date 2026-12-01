@@ -28,7 +28,6 @@ mod zoom_curve;
 pub use dependency::{Dependency, collect_global_state_refs, feature_property_keys, global_state_refs_intersect};
 #[cfg(test)]
 pub(crate) use evaluate::evaluate_feature;
-pub(crate) use evaluate::mbgl_to_expression_value;
 pub use evaluate::{
     EvalResult, EvaluationContext, EvaluationError, EvaluationResult, GlobalStateMap, evaluate_accumulated,
     evaluate_feature_with_context, with_geojson_feature,
@@ -57,7 +56,7 @@ pub use parse::{
 pub use stops::Stops;
 pub use type_::Type;
 pub use value::{Value, ValueConverter, from_expression_value};
-pub use zoom_curve::{ZoomCurvePtr, find_zoom_curve_checked};
+pub use zoom_curve::{ZoomCurve, find_zoom_curve_checked};
 
 #[cfg(test)]
 mod tests;

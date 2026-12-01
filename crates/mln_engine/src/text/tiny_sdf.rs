@@ -1,11 +1,11 @@
-// C++ port of https://github.com/mapbox/tiny-sdf, which is in turn based on
+// Based on https://github.com/mapbox/tiny-sdf, which is in turn based on
 // the Felzenszwalb/Huttenlocher distance transform paper
 // (https://cs.brown.edu/~pff/papers/dt-final.pdf).
 
 use mln_style::bitmap::AlphaImage;
 
-// The distances are `f32`, where C++'s are `double`: that is faster, and
-// rounds a rare pixel one level away from C++'s.
+// The distances are `f32`, which is faster than `f64` and rounds a rare
+// pixel one level away from it.
 const INF: f32 = 1e20;
 
 /// One parabola of the lower envelope: rooted at `root` with the height
@@ -128,8 +128,7 @@ pub fn transform_raster_to_sdf(raster_input: &AlphaImage, radius: f64, cutoff: f
 }
 
 /// Rounds to the nearest integer, halfway cases away from zero, clamped to
-/// 0-255: C++'s `std::max(0l, std::min(255l, ::lround(x)))`, without a call
-/// to `lround`.
+/// 0-255.
 fn round_to_alpha(x: f64) -> u8 {
     if x.is_nan() || x <= 0.0 {
         0

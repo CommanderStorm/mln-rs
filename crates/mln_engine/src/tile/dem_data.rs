@@ -238,26 +238,15 @@ mod tests {
         img
     }
 
-    // gtest: DEMData.ConstructorMapbox
     #[test]
-    fn constructor_mapbox() {
-        let image = fake_image(Size::new(16, 16));
-        let demdata = DEMData::new(&image, RasterEncoding::Mapbox).unwrap();
-
-        assert_eq!(demdata.dim, 16);
-        assert_eq!(demdata.stride, 18);
-        assert_eq!(demdata.image().bytes(), 18 * 18 * 4);
-    }
-
-    // gtest: DEMData.ConstructorTerrarium
-    #[test]
-    fn constructor_terrarium() {
-        let image = fake_image(Size::new(16, 16));
-        let demdata = DEMData::new(&image, RasterEncoding::Terrarium).unwrap();
-
-        assert_eq!(demdata.dim, 16);
-        assert_eq!(demdata.stride, 18);
-        assert_eq!(demdata.image().bytes(), 18 * 18 * 4);
+    fn a_square_dem_of_either_encoding_gets_a_one_pixel_border() {
+        for encoding in [RasterEncoding::Mapbox, RasterEncoding::Terrarium] {
+            let demdata = DEMData::new(&fake_image(Size::new(16, 16)), encoding).unwrap();
+            assert_eq!((demdata.dim, demdata.stride), (16, 18));
+            assert_eq!(demdata.image().bytes(), 18 * 18 * 4);
+        }
+        let image = fake_image(Size::new(16, 8));
+        assert_eq!(DEMData::new(&image, RasterEncoding::Mapbox).unwrap_err(), "raster-dem tiles must be square.");
     }
 
     #[test]
@@ -301,15 +290,9 @@ mod tests {
         assert_eq!(empty.range(), (0.0, 0.0));
     }
 
+    /// Until a neighbour fills it, the border repeats the nearest pixel.
     #[test]
-    fn not_square() {
-        let image = fake_image(Size::new(16, 8));
-        assert_eq!(DEMData::new(&image, RasterEncoding::Mapbox).unwrap_err(), "raster-dem tiles must be square.");
-    }
-
-    // gtest: DEMData.InitialBackfill
-    #[test]
-    fn initial_backfill() {
+    fn the_border_starts_as_the_nearest_edge() {
         let image1 = fake_image(Size::new(4, 4));
         let dem1 = DEMData::new(&image1, RasterEncoding::Mapbox).unwrap();
 
@@ -348,50 +331,28 @@ mod tests {
         assert_eq!(dem1.get(4, -1), dem1.get(3, 0));
     }
 
-    // gtest: DEMData.BackfillNeighbor
     #[test]
-    fn backfill_neighbor() {
-        let image1 = fake_image(Size::new(4, 4));
-        let mut dem0 = DEMData::new(&image1, RasterEncoding::Mapbox).unwrap();
-        let image2 = fake_image(Size::new(4, 4));
-        let dem1 = DEMData::new(&image2, RasterEncoding::Mapbox).unwrap();
-
-        dem0.backfill_border(&dem1, -1, 0);
-        for y in 0..4 {
-            // dx = -1, dy = 0, so the left edge of dem1 should equal the
-            // right edge of dem0 backfills Left neighbor
-            assert_eq!(dem0.get(-1, y), dem1.get(3, y));
+    fn a_neighbour_fills_the_border_on_its_side_with_its_facing_edge() {
+        let mut dem = DEMData::new(&fake_image(Size::new(4, 4)), RasterEncoding::Mapbox).unwrap();
+        let neighbour = DEMData::new(&fake_image(Size::new(4, 4)), RasterEncoding::Mapbox).unwrap();
+        // (dx, dy, border pixels, the neighbour's pixels)
+        let side = |f: fn(i32) -> (i32, i32)| (0..4).map(f).collect::<Vec<_>>();
+        let cases = [
+            (-1, 0, side(|y| (-1, y)), side(|y| (3, y))),
+            (0, -1, side(|x| (x, -1)), side(|x| (x, 3))),
+            (1, 0, side(|y| (4, y)), side(|y| (0, y))),
+            (0, 1, side(|x| (x, 4)), side(|x| (x, 0))),
+            (-1, 1, vec![(-1, 4)], vec![(3, 0)]),
+            (1, 1, vec![(4, 4)], vec![(0, 0)]),
+            (-1, -1, vec![(-1, -1)], vec![(3, 3)]),
+            (1, -1, vec![(4, -1)], vec![(0, 3)]),
+        ];
+        for (dx, dy, border, facing) in cases {
+            dem.backfill_border(&neighbour, dx, dy);
+            for ((x, y), (fx, fy)) in border.into_iter().zip(facing) {
+                assert_eq!(dem.get(x, y), neighbour.get(fx, fy), "({dx}, {dy}) at ({x}, {y})");
+            }
         }
-
-        dem0.backfill_border(&dem1, 0, -1);
-        // backfills TopCenter neighbor
-        for x in 0..4 {
-            assert_eq!(dem0.get(x, -1), dem1.get(x, 3));
-        }
-
-        dem0.backfill_border(&dem1, 1, 0);
-        // backfills Right neighbor
-        for y in 0..4 {
-            assert_eq!(dem0.get(4, y), dem1.get(0, y));
-        }
-
-        dem0.backfill_border(&dem1, 0, 1);
-        // backfills BottomCenter neighbor
-        for x in 0..4 {
-            assert_eq!(dem0.get(x, 4), dem1.get(x, 0));
-        }
-
-        dem0.backfill_border(&dem1, -1, 1);
-        assert_eq!(dem0.get(-1, 4), dem1.get(3, 0));
-
-        dem0.backfill_border(&dem1, 1, 1);
-        assert_eq!(dem0.get(4, 4), dem1.get(0, 0));
-
-        dem0.backfill_border(&dem1, -1, -1);
-        assert_eq!(dem0.get(-1, -1), dem1.get(3, 3));
-
-        dem0.backfill_border(&dem1, 1, -1);
-        assert_eq!(dem0.get(4, -1), dem1.get(0, 3));
     }
 
     // A neighbour of another size leaves the border as it is.

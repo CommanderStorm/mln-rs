@@ -233,7 +233,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_masks_match_ffis_flags() {
+    fn the_masks_have_the_c_apis_bits() {
         assert_eq!(1 << 1, EventMask::from(EventType::MapCameraWillChange).bits());
         assert_eq!(0x01FF_FFFE, EventMask::ALL.bits());
         assert_eq!(0b11 << 17, EventMask::ALL_RUNTIME_EVENTS.bits());

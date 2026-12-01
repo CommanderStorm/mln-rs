@@ -6,8 +6,8 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, QueryRegion,
-    TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
+    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -27,7 +27,7 @@ use crate::layers::segments::SegmentBase;
 const GROUND_DEPTH_SLOT: usize = programs::CIRCLE.texture_slot("ground_depth");
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 // query
 /// Where `p`, in tile units, `elevation` meters up, shows in the view of
@@ -236,10 +236,10 @@ impl Layer for RenderCircleLayer {
         feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+    ) -> Hit {
         let QueryRegion { geometry: query_geometry, screen, ground, view, projector, pixels_to_tile_units, .. } =
             *region;
-        let zoom = view.zoom() as f32;
+        let zoom = view.zoom();
         let evaluated = &values.evaluated.paint;
         let translate = *evaluated.circle_translate.uniform();
         let anchor = *evaluated.circle_translate_anchor.uniform();
@@ -339,11 +339,11 @@ impl Layer for RenderCircleLayer {
                     adjusted_size,
                 ) && region.shows(drawn, elevation)
                 {
-                    return true;
+                    return Hit::Hit;
                 }
             }
         }
 
-        false
+        Hit::Miss
     }
 }

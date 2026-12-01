@@ -13,7 +13,7 @@ const TERRAIN_PROBE_DECLARATIONS: GlslEsDeclarations =
 const VERTEX_TEXEL_DECLARATIONS: GlslEsDeclarations =
     GlslEsDeclarations { highp_samplers: &["image"], ..GlslEsDeclarations::DEFAULT };
 
-/// Port-only, for the backend conformance cases: quads at clip positions,
+/// For the backend conformance cases: quads at clip positions,
 /// each vertex colored by the texel of `u_image` it names, which the vertex
 /// stage fetches.
 pub(crate) const VERTEX_TEXEL: GlslEsSource = GlslEsSource {
@@ -33,7 +33,7 @@ void main() {
     declarations: &VERTEX_TEXEL_DECLARATIONS,
 };
 
-/// Port-only, for the backend conformance cases: probes of the terrain's
+/// For the backend conformance cases: probes of the terrain's
 /// height rule. Each probe is a quad at clip positions whose vertices read
 /// the height at a place of a tile, and whose fragments write that height's
 /// bits, least significant byte first, as the texel's channels.

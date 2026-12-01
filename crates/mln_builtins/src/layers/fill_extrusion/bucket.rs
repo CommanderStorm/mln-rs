@@ -12,10 +12,11 @@ use mln_engine::layer::binders::{
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, GeometryVec, Upload};
 use mln_engine::tile::geometry_tile_data::limit_holes;
 use mln_style::PropertyEvaluationParameters;
-use mln_style::color::Color;
 use mln_style::constants::EXTENT;
+use mln_style::crs::WorldMapping;
 use mln_style::expression::Image;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, classify_rings};
+use mln_style::geometry::FeatureType;
 use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::{FillExtrusionLayoutProperties, FillExtrusionPaintProperties};
 use mln_style::property::evaluated::Evaluated;
@@ -23,6 +24,7 @@ use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LightAnchorType;
 
+use super::elevation::{FillExtrusionColorBinder, add_elevation_colors};
 use super::rings::{is_boundary_edge, is_entirely_outside, round_polygon_corners};
 use crate::layers::fill_extrusion::layer::instanced_walls;
 use crate::layers::pattern_layout::PatternLayoutSpec;
@@ -33,9 +35,10 @@ use crate::layers::tessellator::Tessellator;
 mln_engine::paint_property_binders!(
     pub struct FillExtrusionBinders for FillExtrusionPaintProperties::PossiblyEvaluated {
         fill_extrusion_base: PaintPropertyBinder<f32> => ["base"],
-        fill_extrusion_color: PaintPropertyBinder<Color> => ["color"],
+        fill_extrusion_color: FillExtrusionColorBinder => ["color"],
         fill_extrusion_height: PaintPropertyBinder<f32> => ["height"],
-        fill_extrusion_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to"],
+        fill_extrusion_opacity: PaintPropertyBinder<f32> => ["opacity"],
+        fill_extrusion_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
     }
 );
 
@@ -50,9 +53,9 @@ pub(crate) struct FillExtrusionLayoutVertex {
 
 mln_engine::vertex_attributes!(FillExtrusionLayoutVertex { a1 => "pos": Short2, a2 => "decimals_ed": UShort2 });
 
-/// The point an extrusion of `polygon` stands on over terrain, as GL JS
-/// takes it: the floored mean of the vertices of its rings, holes too, each
-/// ring's closing vertex left out.
+/// The point an extrusion of `polygon` stands on over terrain: the floored
+/// mean of the vertices of its rings, holes too, each ring's closing vertex
+/// left out.
 pub(crate) fn polygon_centroid<R: AsRef<[Point<i16>]>>(polygon: &[R]) -> [i16; 2] {
     let (mut x, mut y, mut count) = (0i64, 0i64, 0i64);
     for ring in polygon {
@@ -136,13 +139,12 @@ pub(crate) fn tile_units_per_meter(tile: &CanonicalTileID) -> f64 {
 }
 
 /// The direction of the normal each vertex of `ring` gives the walls on
-/// either side of it, for lighting that blends across a rounded corner as
-/// GL JS's does. Where the ring turns by under 35°, the walls share a wall's
-/// own normal if it is at least twice as long as the other, and otherwise
-/// the sum of both walls' normals weighted by their lengths. At a sharper
-/// turn, or next to an edge that `has_wall` rejects, each wall keeps its own
-/// (`None`). A closed ring's first and last vertex join its last and first
-/// wall.
+/// either side of it, for lighting that blends across a rounded corner. Where
+/// the ring turns by under 35°, the walls share a wall's own normal if it is
+/// at least twice as long as the other, and otherwise the sum of both walls'
+/// normals weighted by their lengths. At a sharper turn, or next to an edge
+/// that `has_wall` rejects, each wall keeps its own (`None`). A closed ring's
+/// first and last vertex join its last and first wall.
 fn shared_wall_normals(
     ring: &[Point<i16>],
     has_wall: impl Fn(Point<i16>, Point<i16>) -> bool,
@@ -319,7 +321,7 @@ impl FillExtrusionBucket {
     }
 
     pub(crate) fn light_position(light: &EvaluatedLight, state: &View) -> [f32; 3] {
-        let light_pos = glam::Vec3::from_array(light.light_position.uniform().get_cartesian());
+        let light_pos = glam::Vec3::from_array(light.light_position.uniform().cartesian());
         if *light.light_anchor.uniform() == LightAnchorType::Viewport {
             // A viewport-anchored light turns with the map.
             (glam::Mat3::from_rotation_z(-state.angle() as f32) * light_pos).to_array()
@@ -426,6 +428,11 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         &layer.paint.fill_extrusion_pattern
     }
 
+    fn draws(feature: &dyn GeometryTileFeature) -> bool {
+        // Only polygons have an area to extrude.
+        feature.feature_type() == FeatureType::Polygon
+    }
+
     fn sorted(_leader: &EvaluatedLayer<FillExtrusion>) -> bool {
         // Fill extrusions have no sort key.
         false
@@ -434,8 +441,9 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
     fn sort_key(
         _layout: &Self::Layout,
         _feature: &dyn GeometryTileFeature,
-        _zoom: f32,
+        _zoom: f64,
         _canonical: &CanonicalTileID,
+        _world: &WorldMapping,
     ) -> f32 {
         // SortKeyPropertyType = void
         0.0
@@ -458,9 +466,14 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         patterns: &PatternLayerMap,
         tessellator: &mut Tessellator,
     ) {
+        let first = bucket.vertices.len();
         bucket.add_geometry(geometry, cx.canonical(), tessellator);
         let length = bucket.vertices.len();
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));
+        let by_elevation = bucket.paint_property_binders.values().any(|b| b.fill_extrusion_color.elevation().is_some());
+        if by_elevation && length > first {
+            add_elevation_colors(bucket.paint_property_binders.iter_mut(), cx, feature, first..length);
+        }
     }
 
     fn has_data(bucket: &FillExtrusionBucket) -> bool {
@@ -469,96 +482,5 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
 }
 
 #[cfg(test)]
-mod tests {
-    use approx::assert_abs_diff_eq;
-
-    use super::*;
-
-    #[test]
-    fn layout_vertex_packs_the_position_and_wall_data() {
-        let v = FillExtrusionBucket::layout_vertex(Point::new(10, 20), 7, true, None);
-        assert_eq!(v.a1, [10, 20]);
-        assert_eq!(v.a2, [1, 7]);
-
-        // A normal along +y is three quarters of a turn from -π.
-        let v = FillExtrusionBucket::layout_vertex(Point::new(-2, 2), 9, false, Some(Point::new(0.0, 1.0)));
-        assert_eq!(v.a1, [-2, 2]);
-        assert_eq!(v.a2, [(12288 << 2) | 2, 9]);
-        // -π and π are one direction.
-        let v = FillExtrusionBucket::layout_vertex(Point::new(0, 0), 0, false, Some(Point::new(-1.0, 0.0)));
-        assert_eq!(v.a2[0], 2);
-    }
-
-    /// A polygon stands on the floored mean of its rings' vertices, holes
-    /// too, without each ring's closing vertex.
-    #[test]
-    fn a_polygon_stands_on_the_mean_of_its_vertices() {
-        let ring = |points: &[(i16, i16)]| points.iter().map(|&(x, y)| Point::new(x, y)).collect::<Vec<_>>();
-        let square = ring(&[(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)]);
-        assert_eq!([5, 5], polygon_centroid(std::slice::from_ref(&square)));
-        let hole = ring(&[(1, 1), (2, 1), (2, 2), (1, 1)]);
-        // (20 + 5) / 7 and (20 + 4) / 7, floored.
-        assert_eq!([3, 3], polygon_centroid(&[square, hole]));
-        assert_eq!([-2, -1], polygon_centroid(&[ring(&[(-3, -1), (0, 0)])]));
-    }
-
-    fn normals(ring: &[(i16, i16)]) -> Vec<Option<(f64, f64)>> {
-        let ring: Vec<Point<i16>> = ring.iter().map(|&(x, y)| Point::new(x, y)).collect();
-        shared_wall_normals(&ring, |a, b| a != b && !is_boundary_edge(a, b))
-            .into_iter()
-            .map(|n| {
-                n.map(|n| {
-                    let len = n.x.hypot(n.y);
-                    ((n.x / len * 1000.0).round() / 1000.0, (n.y / len * 1000.0).round() / 1000.0)
-                })
-            })
-            .collect()
-    }
-
-    #[test]
-    fn walls_share_normals_at_shallow_turns() {
-        // Equal walls turning by 20° share the normal halfway between theirs.
-        let (x, y) = (100.0 * 20f64.to_radians().cos(), 100.0 * 20f64.to_radians().sin());
-        let ring = [(0, 0), (100, 0), (100 + x as i16, y as i16)];
-        let mid = (-10f64.to_radians().sin(), 10f64.to_radians().cos());
-        let half = normals(&ring);
-        assert_eq!(half[0], None);
-        let (nx, ny) = half[1].unwrap();
-        assert_abs_diff_eq!(nx, mid.0, epsilon = 0.01);
-        assert_abs_diff_eq!(ny, mid.1, epsilon = 0.01);
-        assert_eq!(half[2], None);
-
-        // A wall at least twice as long as the next keeps its own normal.
-        let long = normals(&[(0, 0), (100, 0), (109, 4)]);
-        assert_eq!(long[1], Some((0.0, 1.0)));
-
-        // A right angle is sharp.
-        assert_eq!(normals(&[(0, 0), (100, 0), (100, 100)])[1], None);
-    }
-
-    #[test]
-    fn closed_rings_share_normals_across_their_first_vertex() {
-        // A ring of 12 equal walls, closed at (100, 0).
-        let ring: Vec<(i16, i16)> = (0..=12)
-            .map(|k| {
-                let a = f64::from(k % 12) * 30f64.to_radians();
-                ((100.0 * a.cos()).round() as i16, (100.0 * a.sin()).round() as i16)
-            })
-            .collect();
-        let shared = normals(&ring);
-        assert!(shared.iter().all(Option::is_some), "{shared:?}");
-        assert_eq!(shared[0], shared[12]);
-        // At (100, 0) the walls either side share a normal along x.
-        let (nx, ny) = shared[0].unwrap();
-        assert!(nx.abs() > 0.99 && ny.abs() < 0.01, "{shared:?}");
-    }
-
-    #[test]
-    fn walls_by_clip_lines_keep_their_own_normals() {
-        // The edge from (-64, 100) to (-64, 0) is a clip line, and the ring
-        // goes on almost straight from it.
-        let shared = normals(&[(-64, 100), (-64, 0), (-60, -100), (-56, -200)]);
-        assert_eq!(shared[1], None);
-        assert!(shared[2].is_some());
-    }
-}
+#[path = "bucket_test.rs"]
+mod tests;

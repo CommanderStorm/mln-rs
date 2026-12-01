@@ -1,5 +1,5 @@
-// Variant order and discriminants follow the C++ enums.
-// `TextVariableAnchorType` is an alias of `SymbolAnchorType` as in C++.
+// `TextVariableAnchorType` is an alias of `SymbolAnchorType`: a variable
+// anchor takes the values of `text-anchor`.
 
 use std::str::FromStr;
 
@@ -51,6 +51,16 @@ pub enum LayerBlendType {
     PlusLighter,
     Screen,
     Overlay,
+    Difference,
+    Exclusion,
+    SoftLight,
+    HardLight,
+    Darken,
+    Lighten,
+    ColorDodge,
+    ColorBurn,
+    Hue,
+    Saturation,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
@@ -299,6 +309,16 @@ style_spec_names!(LayerBlendType {
     PlusLighter => "plus-lighter",
     Screen => "screen",
     Overlay => "overlay",
+    Difference => "difference",
+    Exclusion => "exclusion",
+    SoftLight => "soft-light",
+    HardLight => "hard-light",
+    Darken => "darken",
+    Lighten => "lighten",
+    ColorDodge => "color-dodge",
+    ColorBurn => "color-burn",
+    Hue => "hue",
+    Saturation => "saturation",
 });
 
 style_spec_names!(ResamplingType {
@@ -469,7 +489,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visibility_names() {
+    fn visibility_parses_and_prints_its_names() {
         assert_eq!("visible".parse(), Ok(VisibilityType::Visible));
         assert_eq!("none".parse(), Ok(VisibilityType::None));
         assert_eq!("hidden".parse::<VisibilityType>(), Err(ParseEnumError));
@@ -477,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn symbol_anchor_names() {
+    fn anchors_parse_and_print_their_names() {
         assert_eq!("bottom-right".parse(), Ok(SymbolAnchorType::BottomRight));
         assert_eq!(TextVariableAnchorType::TopLeft.as_str(), "top-left");
     }

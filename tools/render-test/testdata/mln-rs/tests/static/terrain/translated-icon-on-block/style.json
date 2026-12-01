@@ -1,0 +1,76 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "An icon on a block of ground 2000 m high, moved by icon-translate off the block in the view, stands at the height of the ground under its anchor.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12,
+  "pitch": 60,
+  "sprite": "local://sprites/lime",
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/block-north/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "keyed": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "k": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "keyed",
+      "layout": {
+        "icon-image": "lime",
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true
+      },
+      "paint": {
+        "icon-translate": [
+          0,
+          60
+        ]
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

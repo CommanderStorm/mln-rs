@@ -1,8 +1,6 @@
 use crate::interpolate::Interpolate;
 
-// Could be made a template class if needed
-// template <size_t Period>
-// size_t period() const noexcept { return Period; }
+/// An angle in degrees, wrapped into 0..360.
 #[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Rotation {
     angle: f64,
@@ -17,7 +15,7 @@ impl Rotation {
     const PERIOD: f64 = 360.0;
 
     #[must_use]
-    pub fn get_angle(&self) -> f64 {
+    pub fn angle(&self) -> f64 {
         self.angle
     }
 }
@@ -34,8 +32,8 @@ impl Interpolate for Rotation {
         let a = self;
         let b = to;
         let period = Rotation::PERIOD;
-        let a_angle = a.get_angle() % period;
-        let b_angle = b.get_angle() % period;
+        let a_angle = a.angle() % period;
+        let b_angle = b.angle() % period;
 
         if a_angle - b_angle > period * 0.5 {
             return Rotation::new((a_angle * (1.0 - t) + (b_angle + period) * t) % period);
@@ -54,15 +52,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wraps() {
-        assert_eq!(Rotation::new(370.0).get_angle(), 10.0);
-        assert_eq!(Rotation::new(-10.0).get_angle(), 350.0);
-        assert_eq!(Rotation::new(360.0).get_angle(), 0.0);
+    fn angles_wrap_into_0_to_360() {
+        assert_eq!(Rotation::new(370.0).angle(), 10.0);
+        assert_eq!(Rotation::new(-10.0).angle(), 350.0);
+        assert_eq!(Rotation::new(360.0).angle(), 0.0);
     }
 
     #[test]
     fn interpolates_the_short_way() {
-        let r = Rotation::new(350.0).interpolate(&Rotation::new(10.0), 0.5);
-        assert_eq!(r.get_angle(), 0.0);
+        for (from, to) in [(350.0, 10.0), (10.0, 350.0), (42.0, -42.0)] {
+            let r = Rotation::new(from).interpolate(&Rotation::new(to), 0.5);
+            assert_eq!(r.angle(), 0.0, "{from} to {to}");
+        }
     }
 }

@@ -1127,7 +1127,7 @@ impl Device {
     /// the options name no GPU, with
     /// [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) when no backend has a
     /// GPU or in the browser, where a session renders on the page's device,
-    /// and with [`ErrorKind::Native`](mln_style::error::ErrorKind) when the GPU
+    /// and with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when the GPU
     /// can't create the device.
     pub fn new(options: DeviceOptions) -> Result<Device, Error> {
         #[cfg(target_family = "wasm")]

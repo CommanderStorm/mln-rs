@@ -1,7 +1,5 @@
-//! Headers a host adds to the HTTP requests of the online file source, as
-//! maplibre-native-ffi's HTTP file sources do for its
-//! `mln_runtime_set_http_header_transform`. MapLibre Native has no
-//! counterpart.
+//! Headers a host adds to the HTTP requests of the online file source, for
+//! the C API's `mln_runtime_set_http_header_transform`.
 
 use std::sync::Arc;
 

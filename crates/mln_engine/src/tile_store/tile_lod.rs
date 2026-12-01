@@ -1,5 +1,3 @@
-// The C++ `TileZoomFunction::operator()` is `TileZoomFunction::call`.
-
 use mln_style::math::deg2rad;
 
 /// The pitch at which Mercator's horizon reaches the top of the screen, in
@@ -20,35 +18,33 @@ fn integral_of_cos_x_by_p(p: f64, x1: f64, x2: f64) -> f64 {
     sum
 }
 
+/// How many zoom levels apart the tiles at the bottom of the screen and at
+/// the horizon may be, at the steepest pitch.
+const MAX_ZOOM_LEVELS_ON_SCREEN: f64 = 9.314;
+
+/// How many times the tiles of an unpitched view a pitched view may load
+/// before its tiles' zooms drop to keep the count within that.
+const TILE_COUNT_MAX_MIN_RATIO: f64 = 3.0;
+
 /// The zoom each tile is loaded at when the view is pitched: finer for tiles
 /// nearer the camera, coarser toward the horizon, under a total tile budget.
-/// GL JS `createCalculateTileZoomFunction`, which GL JS applies to both
-/// projections (the Mercator cover uses it whenever terrain is present or the
-/// pitch passes 78.5 - fov/2 degrees).
+/// The globe's cover picks its tiles' zooms with it, and Mercator's over
+/// terrain.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TileZoomFunction {
     camera_vertical_fov: f64,
     pitch_tile_loading_behavior: f64,
     tile_count_pitch0: f64,
-    tile_count_max_min_ratio: f64,
 }
 
 impl TileZoomFunction {
-    pub(crate) const DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN: f64 = 9.314;
-    pub(crate) const DEFAULT_TILE_COUNT_MAX_MIN_RATIO: f64 = 3.0;
-
-    /// The terms that depend on the field of view alone are computed once
-    /// here, for a whole cover. (C++ defaults the last two arguments to
-    /// `DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN` and
-    /// `DEFAULT_TILE_COUNT_MAX_MIN_RATIO`.)
+    /// The function for a camera of `camera_vertical_fov_degrees`, with the
+    /// terms that depend on the field of view alone computed once, for a
+    /// whole cover.
     #[must_use]
-    pub(crate) fn new(
-        camera_vertical_fov_degrees: f64,
-        max_zoom_levels_on_screen: f64,
-        tile_count_max_min_ratio: f64,
-    ) -> Self {
+    pub(crate) fn new(camera_vertical_fov_degrees: f64) -> Self {
         let pitch_tile_loading_behavior = 2.0
-            * ((max_zoom_levels_on_screen - 1.0)
+            * ((MAX_ZOOM_LEVELS_ON_SCREEN - 1.0)
                 / (deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES - camera_vertical_fov_degrees).cos()
                     / deg2rad(MAX_MERCATOR_HORIZON_ANGLE_DEGREES).cos())
                 .log2()
@@ -62,14 +58,14 @@ impl TileZoomFunction {
                     0.0,
                     deg2rad(camera_vertical_fov_degrees / 2.0),
                 ),
-            tile_count_max_min_ratio,
         }
     }
 
-    /// The zoom to load a tile at. Distances share one unit (GL JS uses
-    /// Mercator units at zoom 0). Returns an unrounded zoom.
+    /// The zoom to load a tile at, unrounded: from the zoom asked for at the
+    /// center, the camera's distances to the tile, in 2D and along z, and
+    /// its distance to the center in 3D, all in one unit.
     #[must_use]
-    pub(crate) fn call(
+    pub(crate) fn zoom_for(
         &self,
         requested_center_zoom: f64,
         distance_to_tile_2d: f64,
@@ -91,17 +87,16 @@ impl TileZoomFunction {
             / f64::max(0.5, deg2rad(self.camera_vertical_fov / 2.0).cos()))
         .log2();
         desired += self.pitch_tile_loading_behavior * this_tile_pitch.cos().log2() / 2.0;
-        desired -= f64::max(1.0, tile_count / self.tile_count_pitch0 / self.tile_count_max_min_ratio).log2() / 2.0;
+        desired -= f64::max(1.0, tile_count / self.tile_count_pitch0 / TILE_COUNT_MAX_MIN_RATIO).log2() / 2.0;
         desired
     }
 }
 
 /// Near the bottom of a steeply pitched view, tiles are culled with room for
 /// the tallest feature they might hold, so buildings do not vanish before
-/// their tile leaves the screen. GL JS `getElevationForTileCulling`:
-/// `center_elevation` is the terrain height under the map center and
-/// `max_content_elevation` the tallest content the style is known to hold;
-/// both are zero without terrain (C++ defaults them to 0).
+/// their tile leaves the screen. `center_elevation` is the terrain height under
+/// the map center and `max_content_elevation` the tallest content the style is
+/// known to hold; both are zero without terrain.
 #[must_use]
 pub(crate) fn elevation_for_tile_culling(
     pitch_degrees: f64,
@@ -118,19 +113,37 @@ pub(crate) fn elevation_for_tile_culling(
 
 #[cfg(test)]
 mod tests {
-    use super::TileZoomFunction;
+    use approx::assert_abs_diff_eq;
+
+    use super::{TileZoomFunction, elevation_for_tile_culling};
+
+    /// The culling allowance is zero while the bottom of the view is well
+    /// above the horizon, grows as it nears the horizon, and reaches the
+    /// tallest feature's height there; it starts from the elevation under
+    /// the center, and content taller than the assumed feature raises it.
+    #[test]
+    fn the_culling_allowance_grows_toward_the_horizon() {
+        const FOV: f64 = 36.869_897_645_844_02;
+        let allowance = |pitch, center, content| elevation_for_tile_culling(pitch, FOV, center, content);
+        assert_abs_diff_eq!(allowance(0.0, 0.0, 0.0), 0.0);
+        assert_abs_diff_eq!(allowance(50.0, 0.0, 0.0), 0.0);
+        let rising = [60.0, 65.0, 70.0].map(|pitch| allowance(pitch, 0.0, 0.0));
+        assert!(0.0 < rising[0] && rising[0] < rising[1] && rising[1] < rising[2] && rising[2] < 500.0, "{rising:?}");
+        assert_abs_diff_eq!(allowance(85.0, 0.0, 0.0), 500.0);
+        assert_abs_diff_eq!(allowance(85.0, 0.0, 300.0), 500.0);
+
+        let at_70 = rising[2] / 500.0;
+        assert_abs_diff_eq!(allowance(70.0, 0.0, 900.0), 900.0 * at_70, epsilon = 1e-9);
+        assert_abs_diff_eq!(allowance(70.0, 1200.0, 800.0), 1200.0 + 800.0 * at_70, epsilon = 1e-9);
+    }
 
     #[test]
-    fn level_camera_over_containing_tile_does_not_return_nan() {
-        let zoom = TileZoomFunction::new(
-            36.87,
-            TileZoomFunction::DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN,
-            TileZoomFunction::DEFAULT_TILE_COUNT_MAX_MIN_RATIO,
-        );
+    fn a_level_camera_over_the_tile_it_is_in_gets_a_zoom() {
+        let zoom = TileZoomFunction::new(36.87);
         // At pitch = 90°, camera_coord.z == center_coord.z (distance_z == 0.0)
         // on platforms whose trig leaves no residual, and the root tile contains
         // the camera (distance_to_tile_2d == 0.0).
-        let desired = zoom.call(13.0, 0.0, 0.0, 1e-4);
+        let desired = zoom.zoom_for(13.0, 0.0, 0.0, 1e-4);
         assert!(!desired.is_nan() && desired >= 13.0, "desired zoom: {desired}");
     }
 }

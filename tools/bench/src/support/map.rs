@@ -23,7 +23,7 @@ use mln_runtime::{
 };
 use mln_style::feature::Identifier;
 use mln_style::geo::LatLngBounds;
-use mln_style::image::Impl as StyleImage;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 use mln_webgpu::bench::PipelineStatistics;
 use parking_lot::{Condvar, Mutex};
@@ -120,11 +120,9 @@ impl Frontend {
                 Gpu { name: metal.device().name(), backend: "Metal".to_owned(), software: false }
             }
             #[cfg(not(any(target_vendor = "apple", target_family = "wasm")))]
-            BackendRef::Vulkan(vulkan) => Gpu {
-                name: vulkan.get_device_name(),
-                backend: "Vulkan".to_owned(),
-                software: vulkan.is_software_device(),
-            },
+            BackendRef::Vulkan(vulkan) => {
+                Gpu { name: vulkan.device_name(), backend: "Vulkan".to_owned(), software: vulkan.is_software_device() }
+            }
             #[cfg(windows)]
             BackendRef::D3d12(d3d12) => Gpu {
                 name: d3d12.device().adapter_name().to_owned(),
@@ -132,7 +130,7 @@ impl Frontend {
                 software: d3d12.device().is_software(),
             },
             BackendRef::Gl(gl) => {
-                let name = gl.get_renderer_name();
+                let name = gl.renderer_name();
                 let lower = name.to_lowercase();
                 let software = ["llvmpipe", "softpipe", "swiftshader"].iter().any(|s| lower.contains(s));
                 Gpu { name, backend: "OpenGL".to_owned(), software }
@@ -215,9 +213,7 @@ pub(crate) struct HeadlessMap {
     failure: Arc<Mutex<Option<String>>>,
     frames: u64,
     incomplete: u64,
-    /// The time of the next frame. It starts a day ahead of the system's
-    /// clock, so the map never takes it for a stale frame time and always
-    /// samples its animations at it.
+    /// The time of the next frame, which the map's frame clock holds.
     clock: Instant,
     /// The token of the next frame demand.
     next_token: u64,
@@ -268,7 +264,7 @@ impl HeadlessMap {
         let target = RenderTarget::Offscreen { size, device: Some(frontend.device()) };
         let (session, attached) = map.attach(target, attach).expect("a render session");
         let driver = session.take_driver_work().expect("the session's driver work");
-        let clock = Instant::now() + Duration::from_hours(24);
+        let clock = Instant::now();
         let map = HeadlessMap {
             session,
             driver,

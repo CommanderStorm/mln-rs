@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use geometry::Point;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
@@ -25,9 +26,9 @@ use parking_lot::Mutex;
 use crate::camera::{
     AnimationOptions, CameraLimits, CameraOptions, CenterAndBearing, ConstrainMode, FreeCameraOptions,
     NorthOrientation, ProjectionMode, TransformState, TransitionEnd, VerticalPerspectiveProjection, View,
+    ViewProjection,
 };
 use crate::geo::constants::M2PI;
-use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
 
@@ -42,7 +43,7 @@ use gesture::GestureState;
 pub(crate) use terrain::{TerrainGround, lowest_ground};
 use transition::{FrameFn, JointEnd, Transition};
 
-use crate::map::events::{CameraChange, CameraChangeSource};
+use crate::map::events::{CameraChange, CameraChangeSource, CameraParts};
 
 /// A frame time older than this is stale, and counts as unset (see
 /// `Transform::set_frame_time`): longer than a frame at 10 fps, so any host
@@ -82,18 +83,19 @@ fn lat_lng(lat: f64, lon: f64) -> LatLng {
 /// interpolate to NaN): the frame keeps the insets it has.
 fn frame_edge_insets(top: f64, left: f64, bottom: f64, right: f64) -> Option<EdgeInsets> {
     if [top, left, bottom, right].iter().any(|value| value.is_nan()) {
-        log::error!(target: log_target::GENERAL, "an animation frame's insets are NaN");
+        tracing::error!(target: log_target::GENERAL, "an animation frame's insets are NaN");
         return None;
     }
     Some(EdgeInsets::new(top, left, bottom, right))
 }
 
-/// An animation frame's `Projection::unproject`, or `None` (logged) for a
-/// point with no `LatLng`, such as NaN: the frame keeps the center and zoom,
-/// as [`frame_edge_insets`] does.
-fn frame_unproject(p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Option<LatLng> {
-    Projection::unproject(p, scale, wrap_mode)
-        .map_err(|e| log::error!(target: log_target::GENERAL, "{}", e.message))
+/// An animation frame's [`WorldMapping::unproject`], or `None` (logged) for
+/// a point with no `LatLng`, such as NaN: the frame keeps the center and
+/// zoom, as [`frame_edge_insets`] does.
+fn frame_unproject(world: &WorldMapping, p: &Point<f64>, scale: f64, wrap_mode: WrapMode) -> Option<LatLng> {
+    world.unproject(p, scale, wrap_mode).map_err(|e| {
+            tracing::error!(target: log_target::GENERAL, error = %e.message, "An animation frame's point has no location");
+        })
         .ok()
 }
 
@@ -152,19 +154,55 @@ fn camera_fields(camera: &CameraOptions) -> u16 {
 
 /// The time of the latest frame that a map's host drew, which the map's
 /// animations sample at and its camera commands start from (see
-/// `Transform::set_frame_time`). A clone shares the clock, so the thread
-/// that draws can set it while the map lives on another.
+/// `Transform::set_frame_time`), or the time it is held at. A clone shares
+/// the clock, so the thread that draws can set it while the map lives on
+/// another.
 #[derive(Clone, Debug, Default)]
-pub struct FrameClock(Arc<Mutex<Option<Instant>>>);
+pub struct FrameClock(Arc<Mutex<ClockTime>>);
+
+#[derive(Clone, Copy, Debug, Default)]
+enum ClockTime {
+    #[default]
+    Unset,
+    Frame(Instant),
+    Held(Instant),
+}
 
 impl FrameClock {
+    /// Sets the latest frame's time, or unsets it, unless the clock is
+    /// held.
     pub fn set(&self, time: Option<Instant>) {
-        *self.0.lock() = time;
+        let mut clock = self.0.lock();
+        if !matches!(*clock, ClockTime::Held(_)) {
+            *clock = time.map_or(ClockTime::Unset, ClockTime::Frame);
+        }
     }
 
+    /// Holds the map's time at `time`, or with `None`, lets go of it.
+    /// While held, the map takes it for the time now: its animations and
+    /// fades sample at it, its camera commands start from it, and the
+    /// changes it schedules come once the holder moves it past them. It
+    /// never goes stale, and frame times leave it as it is.
+    pub fn hold(&self, time: Option<Instant>) {
+        *self.0.lock() = time.map_or(ClockTime::Unset, ClockTime::Held);
+    }
+
+    /// The latest frame's time, or the held time.
     #[must_use]
     pub fn get(&self) -> Option<Instant> {
-        *self.0.lock()
+        match *self.0.lock() {
+            ClockTime::Unset => None,
+            ClockTime::Frame(time) | ClockTime::Held(time) => Some(time),
+        }
+    }
+
+    /// The time the clock is held at.
+    #[must_use]
+    pub fn held(&self) -> Option<Instant> {
+        match *self.0.lock() {
+            ClockTime::Held(time) => Some(time),
+            _ => None,
+        }
     }
 }
 
@@ -187,6 +225,9 @@ pub struct Transform {
     /// What the commands being started come from: a command unless a gesture
     /// or a momentum starts them (see [`Self::with_source`]).
     source: CameraChangeSource,
+    /// The parts of the camera that the gesture's commands being started
+    /// move (see [`Self::with_parts`]).
+    parts: CameraParts,
     gesture: GestureState,
     /// From a gesture's first change until it ends, its momentum included.
     /// Over terrain, a gesture holds the altitude, and comes to rest on the
@@ -205,6 +246,9 @@ pub struct Transform {
     /// from which the altitude over terrain heads on
     /// ([`Self::ease_altitude`]).
     last_frame: Option<Instant>,
+    /// The camera at rest whose eye the terrain raised, while nothing else
+    /// moved it ([`Self::follow_terrain`]).
+    raised_at_rest: Option<terrain::RaisedAtRest>,
 }
 
 /// The location a drag on the globe holds under the cursor, from the step
@@ -237,6 +281,7 @@ impl Transform {
             next_command: 0,
             joint_ends: Vec::new(),
             source: CameraChangeSource::Command,
+            parts: CameraParts::default(),
             gesture: GestureState::default(),
             gesture_in_progress: false,
             moving: 0,
@@ -245,6 +290,7 @@ impl Transform {
             globe_drag_hold: None,
             terrain: None,
             last_frame: None,
+            raised_at_rest: None,
         }
     }
 
@@ -282,7 +328,7 @@ impl Transform {
             }
 
             // Setting x and y isn't enough to change the center: Cc and Bc
-            // must change too, which setLatLngZoom does.
+            // must change too, which `set_lat_lng_zoom` does.
             let zoom = crate::camera::scale_zoom(scale);
             self.state.set_lat_lng_zoom(&center, zoom);
             self.emit(TransformEvent::CameraDidChange(CameraChange::default()));
@@ -311,9 +357,9 @@ impl Transform {
 
     fn jump(&mut self, camera: &CameraOptions) {
         // On the globe the zoom decides how close to a pole the center can be.
-        // GL JS's jump bounds the center by the zoom it lands on, where its
-        // ease bounds it by the zoom it starts from unless given one, so the
-        // jump settles the zoom.
+        // A jump bounds the center by the zoom it lands on, where an ease
+        // bounds it by the zoom it starts from unless given one, so the jump
+        // settles the zoom.
         if self.state.view().is_globe()
             && let Some(center) = camera.center
             && camera.zoom.is_none()
@@ -437,10 +483,11 @@ impl Transform {
         }
 
         if globe && fling_duration.is_some() {
-            // An animated move, a fling, turns the globe as GL JS's inertia
-            // does: the location under the far end of a long one can be off
-            // the planet or over a pole. It stops short of half a turn, which
-            // the ease would take the other way round.
+            // An animated move, a fling, eases to the center a pan by the
+            // offset gives, not to the location under the offset's far end,
+            // which for a long one can be off the planet or over a pole. It
+            // stops short of half a turn, which the ease would take the other
+            // way round.
             let mut center = self.state.constrained_center(
                 &VerticalPerspectiveProjection::pan_center(self.state.view(), offset),
                 self.view().zoom(),
@@ -454,11 +501,11 @@ impl Transform {
         }
 
         if globe {
-            // A drag turns the globe as GL JS's does: one rotation that brings
-            // the location under the cursor back under it with the bearing
-            // held, around the cursor when it is on the planet and around the
-            // center otherwise. With a free bearing the rotation turns the
-            // bearing too, so the location stays under the cursor.
+            // A drag turns the globe by one rotation that brings the location
+            // under the cursor back under it with the bearing held, around the
+            // cursor when it is on the planet and around the center otherwise.
+            // With a free bearing the rotation turns the bearing too, so the
+            // location stays under the cursor.
             //
             // With the bearing held, that rotation loses the turn it would
             // give the bearing, so step after step the location slips from
@@ -555,37 +602,65 @@ impl Transform {
             return Ok(());
         }
 
+        let size = self.state.view().size();
+        let center = self.state.view().padding().center_in(size);
         let mut center_offset = *offset;
 
-        // Reduce the offset so that it never goes past the horizon. If it
-        // goes past the horizon, the pan direction is opposite of the
-        // intended direction.
+        // Keep a large unanchored move short of the horizon so a single call
+        // cannot jump across the world.
         let pitch = self.state.view().pitch();
         let offset_length = offset.x.hypot(offset.y);
-        if pitch > 0.0 && offset_length > 0.0 {
-            let camera_to_center =
-                0.5 * f64::from(self.state.view().size().height) / (self.state.view().fov() / 2.0).tan();
+        if anchor.is_none() && pitch > 0.0 && offset_length > 0.0 {
+            let camera_to_center = 0.5 * f64::from(size.height) / (self.state.view().fov() / 2.0).tan();
             let pixels_to_horizon = (camera_to_center / pitch.tan()).abs();
             // must be < 1 to keep the offset short of the horizon
             let horizon_factor = 0.75;
-            let scale = pixels_to_horizon * horizon_factor / offset_length;
+            let max_offset = (pixels_to_horizon * horizon_factor).max(f64::from(size.height));
+            let scale = max_offset / offset_length;
             if scale < 1.0 {
                 center_offset = ScreenCoordinate::new(offset.x * scale, offset.y * scale);
             }
         }
 
-        let size = self.state.view().size();
-        let center = self.state.view().padding().center_in(size);
         let point_on_screen = ScreenCoordinate::new(center.x - center_offset.x, center.y - center_offset.y);
-        // The ground the pointer grabbed follows it, on its plane; without an
-        // anchor, the map moves on the plane at the center's altitude. Use
-        // unwrapped LatLng to carry information about moveBy direction.
-        let anchored = anchor.and_then(|anchor| {
+        // On an anchored drag, capture the plane once at drag start and hold
+        // it while the cursor moves continuously across steps, so sweeping
+        // over ridges or across the horizon doesn't switch planes mid-drag.
+        let (from, to, height) = if let Some(anchor) = anchor {
             let grabbed = ScreenCoordinate::new(anchor.x - offset.x, anchor.y - offset.y);
-            Some((grabbed, anchor, self.anchor_plane(&grabbed, &anchor)?))
-        });
-        let (from, to, height) = anchored.unwrap_or((point_on_screen, center, self.view().center_altitude()));
-        let center = self.center_moving_on_plane(&from, &to, height)?;
+            let plane = if self.gesture.active
+                && let Some((cursor, plane)) = self.gesture.pan_hold
+                && (cursor.x - grabbed.x).hypot(cursor.y - grabbed.y) < 1e-3
+            {
+                plane
+            } else if let Some(height) = self.grabbed_height(&grabbed) {
+                gesture::DragPlane::Height(height)
+            } else {
+                // Over terrain, `grabbed_height` is `None` both in the sky
+                // (above the horizon) and over undrawn terrain below it. A
+                // sky-started drag uses the center's altitude at the pointer so
+                // panning stays continuous across the horizon; undrawn terrain
+                // below the horizon falls back to the view center.
+                let view = self.view();
+                let center_alt = view.center_altitude();
+                if anchor::sees_plane(view, &flip_y(view, &grabbed), center_alt) {
+                    gesture::DragPlane::Center
+                } else {
+                    gesture::DragPlane::Height(center_alt)
+                }
+            };
+            if self.gesture.active {
+                self.gesture.pan_hold = Some((anchor, plane));
+            }
+            match plane {
+                gesture::DragPlane::Height(height) => (grabbed, anchor, self.clamp_anchor_height(height)),
+                gesture::DragPlane::Center => (point_on_screen, center, self.view().center_altitude()),
+            }
+        } else {
+            self.gesture.pan_hold = None;
+            (point_on_screen, center, self.view().center_altitude())
+        };
+        let center = self.center_panning_on_plane(&from, &to, height)?;
         self.ease_to(&CameraOptions { center: Some(center), ..Default::default() }, animation);
         Ok(())
     }
@@ -604,8 +679,9 @@ impl Transform {
 
     // MARK: - Projection
 
-    pub(crate) fn set_projection_definition(&mut self, definition: &ProjectionDefinition) {
-        self.state.set_projection_definition(definition);
+    /// Sets what the view draws in (see [`TransformState::set_projection`]).
+    pub(crate) fn set_projection(&mut self, projection: ViewProjection) {
+        self.state.set_projection(projection);
     }
 
     /// The projection the style gives at a zoom, which constrains an
@@ -693,13 +769,23 @@ impl Transform {
     }
 
     fn fresh_frame_time(&self, now: Instant) -> Option<Instant> {
-        self.frame_time.get().filter(|&time| now.saturating_duration_since(time) <= STALE_FRAME_TIME)
+        match *self.frame_time.0.lock() {
+            ClockTime::Held(time) => Some(time),
+            ClockTime::Frame(time) => (now.saturating_duration_since(time) <= STALE_FRAME_TIME).then_some(time),
+            ClockTime::Unset => None,
+        }
     }
 
     /// When commands start: the frame time, or now.
     fn now(&self) -> Instant {
         let now = Instant::now();
         self.fresh_frame_time(now).unwrap_or(now)
+    }
+
+    /// The map's time now, by which the changes it schedules come: the
+    /// held time, or the system's clock's.
+    pub(crate) fn clock_now(&self) -> Instant {
+        self.frame_time.held().unwrap_or_else(Instant::now)
     }
 
     /// Whether a gesture or a command moves the camera: the renderer draws
@@ -742,6 +828,14 @@ impl Transform {
     #[must_use]
     pub(crate) fn lat_lng_to_screen_coordinate(&self, lat_lng: &LatLng) -> ScreenCoordinate {
         let mut point = self.state.view().lat_lng_to_screen_coordinate(lat_lng);
+        point.y = f64::from(self.state.view().size().height) - point.y;
+        point
+    }
+
+    /// The screen point (y down) of a place in the world square, at sea
+    /// level on the flat map.
+    pub(crate) fn world_to_screen_coordinate(&self, world: &Point<f64>) -> ScreenCoordinate {
+        let mut point = self.state.view().world_to_screen_coordinate(world);
         point.y = f64::from(self.state.view().size().height) - point.y;
         point
     }
@@ -791,25 +885,5 @@ fn nanos_from_secs(seconds: f64) -> Option<Duration> {
     (seconds >= 0.0 && seconds * 1e9 < u64::MAX as f64).then(|| Duration::from_nanos((seconds * 1e9) as u64))
 }
 
-/// The most pitch that `insets` allow without showing the horizon above the
-/// padded area's center.
-fn max_pitch_for_padding(state: &TransformState, insets: &EdgeInsets) -> f64 {
-    // As `View::center_offset`.
-    let center_offset_y = 0.5 * (insets.top - insets.bottom);
-    if center_offset_y == 0.0 {
-        return state.limits().max_pitch;
-    }
-
-    let height = state.view().size().height;
-    debug_assert!(height != 0);
-    let field_of_view = state.view().fov();
-    // Half of fov is the field of view above perspective center.
-    let tangent_of_fov_above_center_angle =
-        (0.5 + center_offset_y / f64::from(height)) * 2.0 * (field_of_view / 2.0).tan();
-    let fov_above_center = tangent_of_fov_above_center_angle.atan();
-    f64::max(state.limits().min_pitch, state.limits().max_pitch + field_of_view / 2.0 - fov_above_center)
-}
-
 #[cfg(test)]
-#[path = "transform_test.rs"]
-mod transform_test;
+mod tests;

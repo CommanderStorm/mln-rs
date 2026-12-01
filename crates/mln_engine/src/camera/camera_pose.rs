@@ -2,50 +2,9 @@
 //! form that free camera options set and that the projection matrix is built
 //! from.
 
-#[cfg(test)]
-use std::f64::consts::PI;
-
 use glam::{DMat4, DQuat, DVec3};
-#[cfg(test)]
-use mln_style::geo::LatLng;
 
-use crate::camera::camera::FreeCameraOptions;
-#[cfg(test)]
-use crate::geo::LatLngAltitude;
-#[cfg(test)]
-use crate::geo::constants::M2PI;
 use crate::geo::projection::Projection;
-
-#[cfg(test)]
-fn mercator_x_from_lng(lng: f64) -> f64 {
-    (180.0 + lng) / 360.0
-}
-
-#[cfg(test)]
-fn mercator_y_from_lat(lat: f64) -> f64 {
-    (180.0 - (180.0 / PI * ((PI / 4.0) + lat * PI / 360.0).tan().ln())) / 360.0
-}
-
-#[cfg(test)]
-fn lat_from_mercator_y(y: f64) -> f64 {
-    mln_style::math::rad2deg(2.0 * (PI - y * M2PI).exp().atan() - (PI / 2.0))
-}
-
-#[cfg(test)]
-fn lng_from_mercator_x(x: f64) -> f64 {
-    x * 360.0 - 180.0
-}
-
-#[cfg(test)]
-fn to_mercator(location: &LatLng, altitude_meters: f64) -> DVec3 {
-    let pixels_per_meter = 1.0 / Projection::meters_per_pixel_at_latitude(location.latitude(), 0.0);
-    let world_size = Projection::world_size(1.0);
-    DVec3::new(
-        mercator_x_from_lng(location.longitude()),
-        mercator_y_from_lat(location.latitude()),
-        altitude_meters * pixels_per_meter / world_size,
-    )
-}
 
 /// The rotation of a camera with these angles, in radians: it turns `bearing`
 /// clockwise about the up axis, tilts `pitch` toward the horizon, then rolls.
@@ -130,65 +89,6 @@ impl CameraPose {
         }
         let (roll, pitch, bearing) = roll_pitch_bearing(forward, right, up);
         Some(orientation_from_roll_pitch_bearing(roll, pitch, bearing))
-    }
-}
-
-impl FreeCameraOptions {
-    /// Helper function for setting the mercator position as Lat&Lng and
-    /// altitude in meters.
-    #[cfg(test)]
-    pub(crate) fn set_location(&mut self, location: &LatLngAltitude) {
-        self.position = Some(to_mercator(&location.location, location.altitude));
-    }
-
-    /// Helper function for converting mercator position into Lat&Lng and
-    /// altitude in meters. This function fails to return a value if
-    /// `position` is invalid or is not set.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn location(&self) -> Option<LatLngAltitude> {
-        let position_value = self.position?;
-        if !(0.0..=1.0).contains(&position_value.y) {
-            return None;
-        }
-        let location =
-            LatLng::new(lat_from_mercator_y(position_value.y), lng_from_mercator_x(position_value.x)).ok()?;
-
-        let meters_per_pixel = Projection::meters_per_pixel_at_latitude(location.latitude(), 0.0);
-        let world_size = Projection::world_size(1.0);
-        let altitude = position_value.z * world_size * meters_per_pixel;
-
-        Some(LatLngAltitude { location, altitude })
-    }
-
-    /// Helper function for setting orientation of the camera by defining a
-    /// focus point on the map. Up vector is required in certain scenarios
-    /// where bearing can't be deduced from the viewing direction.
-    #[cfg(test)]
-    pub(crate) fn look_at_point(&mut self, location: &LatLng, up_vector: Option<DVec3>) {
-        self.orientation = None;
-        let Some(position) = self.position else {
-            return;
-        };
-
-        let forward = to_mercator(location, 0.0) - position;
-        let mut up = up_vector.unwrap_or(DVec3::Z);
-
-        // Flip z-component of the up vector if it's pointing downwards
-        up.z = up.z.abs();
-
-        self.orientation = CameraPose::orientation_from_frame(forward, up);
-    }
-
-    /// Helper function for setting the orientation of the camera as a roll,
-    /// pitch, and a bearing. All values are in degrees.
-    #[cfg(test)]
-    pub(crate) fn set_roll_pitch_bearing(&mut self, roll: f64, pitch: f64, bearing: f64) {
-        self.orientation = Some(orientation_from_roll_pitch_bearing(
-            mln_style::math::deg2rad(roll),
-            mln_style::math::deg2rad(pitch),
-            mln_style::math::deg2rad(bearing),
-        ));
     }
 }
 

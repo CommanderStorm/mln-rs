@@ -35,7 +35,7 @@ fn jobs() -> Result<mpsc::Sender<Job>, Error> {
                 job();
             }
         })
-        .map_err(|error| Error::native(format!("the parse thread didn't start: {error}")))?;
+        .map_err(|error| Error::failed(format!("the parse thread didn't start: {error}")))?;
     *jobs = Some(sender.clone());
     Ok(sender)
 }
@@ -57,7 +57,7 @@ pub(crate) fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) 
         let _ = reply.send(mln_engine::exec::panic::catch(work));
     });
     // The thread catches its jobs' panics, so it never ends.
-    let ended = || Error::native("the parse thread ended");
+    let ended = || Error::failed("the parse thread ended");
     jobs()?.send(job).map_err(|_| ended())?;
     match result.recv() {
         Ok(Ok(value)) => Ok(value),

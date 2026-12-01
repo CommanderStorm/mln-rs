@@ -1,0 +1,148 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Vertical perspective at zoom 20, pitched 50 degrees, draws a polygon, a line and a circle across the corner of four zoom 18 tiles as Mercator does: its expected image is Mercator's. Its allowance is the edges a fraction of a pixel apart, where the globe subdivides the fill and rounds the vertices it adds to tile units, a quarter pixel at zoom 20 over zoom 18 tiles.",
+      "width": 256,
+      "height": 256,
+      "allowed": 0.0004
+    }
+  },
+  "center": [
+    139.7406005859375,
+    35.68518697509636
+  ],
+  "zoom": 20,
+  "bearing": 20,
+  "pitch": 50,
+  "projection": {
+    "type": "vertical-perspective"
+  },
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    139.7405662536621,
+                    35.685083978270185
+                  ],
+                  [
+                    139.74070358276367,
+                    35.68513547668327
+                  ],
+                  [
+                    139.7406520843506,
+                    35.68528997192253
+                  ],
+                  [
+                    139.74049758911133,
+                    35.68522130737175
+                  ],
+                  [
+                    139.7405662536621,
+                    35.685083978270185
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  139.74049758911133,
+                  35.685118310545576
+                ],
+                [
+                  139.74070358276367,
+                  35.68525563964714
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                139.7406005859375,
+                35.68518697509636
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "source": "shapes",
+      "filter": [
+        "==",
+        [
+          "geometry-type"
+        ],
+        "Polygon"
+      ],
+      "paint": {
+        "fill-color": "blue",
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "shapes",
+      "filter": [
+        "==",
+        [
+          "geometry-type"
+        ],
+        "LineString"
+      ],
+      "paint": {
+        "line-color": "red",
+        "line-width": 6
+      }
+    },
+    {
+      "id": "circle",
+      "type": "circle",
+      "source": "shapes",
+      "filter": [
+        "==",
+        [
+          "geometry-type"
+        ],
+        "Point"
+      ],
+      "paint": {
+        "circle-color": "black",
+        "circle-radius": 12,
+        "circle-pitch-alignment": "map"
+      }
+    }
+  ]
+}

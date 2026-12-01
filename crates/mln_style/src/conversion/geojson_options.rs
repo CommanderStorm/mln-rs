@@ -3,10 +3,10 @@ use std::sync::Arc;
 use super::{Convertible, Error};
 use crate::expression::Functions;
 use crate::expression::parse::create_expression;
+use crate::filter::convert_filter;
 use crate::sources::geojson::{ClusterProperties, GeoJSONOptions};
 
-// The C++ `static_cast<uint8_t/uint16_t/size_t>(float)` of out-of-range
-// values is UB; the port saturates (`as`).
+// A number outside an option's integer range saturates (`as`).
 
 /// Converts a GeoJSON source's options, whose `clusterProperties`
 /// expressions parse against `functions`.
@@ -53,8 +53,6 @@ pub fn convert_geojson_options(
         }
     }
 
-    // Quirk kept: C++ tests `if (toBool(v))`, i.e. that the optional is
-    // engaged, so `false` is accepted too.
     if let Some(cluster_value) = value.object_member("cluster") {
         if let Some(b) = cluster_value.to_bool() {
             options.cluster = b;
@@ -98,6 +96,32 @@ pub fn convert_geojson_options(
             error.message = "GeoJSON source lineMetrics value must be a boolean".to_owned();
             return None;
         }
+    }
+
+    if let Some(generate_id_value) = value.object_member("generateId") {
+        if let Some(b) = generate_id_value.to_bool() {
+            options.generate_id = b;
+        } else {
+            error.message = "GeoJSON source generateId value must be a boolean".to_owned();
+            return None;
+        }
+    }
+
+    if let Some(promote_id_value) = value.object_member("promoteId") {
+        let Some(property) = convert_promote_id(&promote_id_value) else {
+            error.message =
+                "GeoJSON source promoteId value must be a property name, or an object of one source layer's".to_owned();
+            return None;
+        };
+        options.promote_id = Some(property);
+    }
+
+    if let Some(filter_value) = value.object_member("filter") {
+        let Some(filter) = convert_filter(&filter_value, functions, error) else {
+            error.message = format!("GeoJSON source filter value is not a valid filter: {}", error.message);
+            return None;
+        };
+        options.filter = Some(filter);
     }
 
     if let Some(synchronous_update_value) = value.object_member("synchronousUpdate") {
@@ -164,3 +188,25 @@ pub fn convert_geojson_options(
 
     Some(options)
 }
+
+/// A GeoJSON source's `promoteId`: a property name, or an object that names
+/// one source layer's property. The source's one layer has no name the style
+/// can give, so the object's key isn't read.
+fn convert_promote_id(value: &Convertible<'_>) -> Option<String> {
+    if !value.is_object() {
+        return value.to_string();
+    }
+    let mut properties = Vec::new();
+    value.each_member(|_, property| {
+        properties.push(property.to_string());
+        None
+    });
+    match <[_; 1]>::try_from(properties) {
+        Ok([property]) => property,
+        Err(_) => None,
+    }
+}
+
+#[cfg(test)]
+#[path = "geojson_options_test.rs"]
+mod tests;

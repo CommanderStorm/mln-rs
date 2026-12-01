@@ -245,6 +245,9 @@ pub(crate) struct IconPart {
     pub(crate) collision: CollisionFeature,
     pub(crate) vertical_collision: Option<CollisionFeature>,
     pub(crate) sdf: bool,
+    /// Whether the icon turns with the map (`icon-rotation-alignment`), so
+    /// that its triangles are its buffer's `map_triangles`.
+    pub(crate) rotate_with_map: bool,
 }
 
 impl IconPart {

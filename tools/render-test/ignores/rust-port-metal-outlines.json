@@ -1,4 +1,0 @@
-{
-  "render-tests/projection/globe/fill-planet-pole": "The expected image is C++ Metal's, which draws fill outlines as triangles 1 logical px wide; mln-rs draws them 2 px wide, as C++ does on OpenGL. The test has no other expected image",
-  "render-tests/projection/globe/fill-planet-tiles": "The expected image is C++ Metal's, which draws fill outlines as triangles 1 logical px wide; mln-rs draws them 2 px wide, as C++ does on OpenGL. The test has no other expected image"
-}

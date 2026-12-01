@@ -2,13 +2,13 @@
 //! backend's [`Gpu`](mln_gfx::gpu::Gpu).
 
 use mln_gfx::gfx_types::AttributeDataType;
-use mln_gfx::gpu::{BufferId, Gpu, GpuError};
+use mln_gfx::gpu::{BufferId, Gpu, GpuError, ShaderKey};
 use mln_gfx::shaders::bindings::MAX_ATTRIBUTES;
 use mln_gfx::shaders::program::Attribute;
 
 use crate::draw::context::Context;
 use crate::draw::owned::Held;
-use crate::draw::vertex_attribute::VertexAttributeArray;
+use crate::draw::vertex_attribute::{AttributeSource, VertexAttributeArray};
 
 /// How a vertex attribute reads its buffer: as `data_type`, at `offset` in
 /// each vertex.
@@ -39,8 +39,9 @@ impl PartialEq for AttributeBinding {
     }
 }
 
-/// A draw's attribute bindings, indexed by the shader's attribute index.
-pub(crate) type AttributeBindingArray = Vec<AttributeBinding>;
+/// A draw's attribute bindings, indexed by the shader's attribute index:
+/// none for an attribute its variant doesn't read.
+pub(crate) type AttributeBindingArray = Vec<Option<AttributeBinding>>;
 
 /// Where a shader's attributes are in a draw's [`VertexAttributeArray`]: the
 /// slot of each, by the shader's attribute index, which it finds by name
@@ -50,20 +51,25 @@ pub(crate) struct AttributeSlots {
     /// The array's [`layout`](VertexAttributeArray::layout) when the slots
     /// were found.
     layout: Option<u64>,
-    /// The slot of each of the shader's attributes that the array has.
+    /// The slot of each of the shader's attributes that the array has and
+    /// the variant reads.
     slots: [Option<u8>; MAX_ATTRIBUTES],
 }
 
 impl AttributeSlots {
-    /// Finds the slots of `attributes` in `array` again, where its layout
-    /// isn't the one it found them in.
-    fn update(&mut self, attributes: &[Attribute], array: &VertexAttributeArray) {
+    /// Finds the slots in `array` of those of `attributes` that `shader`
+    /// reads again, where its layout isn't the one it found them in.
+    fn update(&mut self, shader: &ShaderKey, attributes: &[Attribute], array: &VertexAttributeArray) {
         if self.layout == Some(array.layout()) {
             return;
         }
         self.slots = [None; MAX_ATTRIBUTES];
         for (slot, attribute) in self.slots.iter_mut().zip(attributes) {
-            *slot = array.slot_of(attribute.name).and_then(|slot| u8::try_from(slot).ok());
+            *slot = shader
+                .reads(attribute)
+                .then(|| array.slot_of(attribute.name))
+                .flatten()
+                .and_then(|slot| u8::try_from(slot).ok());
         }
         self.layout = Some(array.layout());
     }
@@ -75,14 +81,17 @@ impl AttributeSlots {
 }
 
 /// Makes `bindings` the vertex bindings of a draw, indexed by shader
-/// attribute index: one for each of the shader's `attributes`, read from the
-/// draw's attribute of its name in `overrides` where it has one, which
-/// `slots` finds. An attribute the draw doesn't have, or has no data for,
-/// binds a buffer of its default's value for `vertex_count` vertices.
-/// Returns whether a binding changed; after an error, some may have.
+/// attribute index: one for each of the program's `attributes` that the
+/// variant `shader` reads, read from the draw's attribute of its name in
+/// `overrides` where it has one, which `slots` finds. An attribute the draw
+/// doesn't have, or has no data for, binds a buffer of its default's value
+/// for `vertex_count` vertices. Returns whether a binding changed; after an
+/// error, some may have.
+#[expect(clippy::too_many_arguments, reason = "the draw's shader, attributes and bindings, and the GPU's")]
 pub(crate) fn update_attribute_bindings(
     gpu: &mut dyn Gpu,
     context: &mut Context,
+    shader: &ShaderKey,
     attributes: &[Attribute],
     overrides: &mut VertexAttributeArray,
     slots: &mut AttributeSlots,
@@ -90,24 +99,19 @@ pub(crate) fn update_attribute_bindings(
     bindings: &mut AttributeBindingArray,
 ) -> Result<bool, GpuError> {
     bindings.reserve_exact(attributes.len().saturating_sub(bindings.len()));
-    slots.update(attributes, overrides);
+    slots.update(shader, attributes, overrides);
     let mut changed = false;
-    for (index, &Attribute { format: default, .. }) in attributes.iter().enumerate() {
-        let binding = match slots.get(index).and_then(|slot| overrides.at_mut(slot)) {
-            Some(attribute) => attribute.binding(gpu, context)?,
-            None => None,
-        };
-        let binding = if let Some(binding) = binding {
-            binding
+    for (index, attribute @ &Attribute { format: default, .. }) in attributes.iter().enumerate() {
+        let binding = if shader.reads(attribute) {
+            Some(binding(
+                gpu,
+                context,
+                default,
+                slots.get(index).and_then(|slot| overrides.at_mut(slot)),
+                vertex_count,
+            )?)
         } else {
-            let buffer = context.default_vertex_buffer(gpu, default, vertex_count)?;
-            AttributeBinding {
-                attribute: AttributeDescriptor { data_type: default, offset: 0 },
-                vertex_stride: default.stride() as u32,
-                buffer: buffer.id(),
-                vertex_offset: 0,
-                held: Some(Held::Buffer(buffer)),
-            }
+            None
         };
         match bindings.get_mut(index) {
             Some(bound) if *bound == binding => {}
@@ -122,6 +126,29 @@ pub(crate) fn update_attribute_bindings(
         }
     }
     Ok(changed)
+}
+
+/// The binding of an attribute of format `default` to `attribute`, the
+/// draw's attribute of its name if it has one, or else to a buffer of
+/// `default`'s value for `vertex_count` vertices.
+fn binding(
+    gpu: &mut dyn Gpu,
+    context: &mut Context,
+    default: AttributeDataType,
+    attribute: Option<&mut AttributeSource>,
+    vertex_count: usize,
+) -> Result<AttributeBinding, GpuError> {
+    if let Some(binding) = attribute.map(|attribute| attribute.binding(gpu, context)).transpose()?.flatten() {
+        return Ok(binding);
+    }
+    let buffer = context.default_vertex_buffer(gpu, default, vertex_count)?;
+    Ok(AttributeBinding {
+        attribute: AttributeDescriptor { data_type: default, offset: 0 },
+        vertex_stride: default.stride() as u32,
+        buffer: buffer.id(),
+        vertex_offset: 0,
+        held: Some(Held::Buffer(buffer)),
+    })
 }
 
 /// Whether the next upload writes what one of `overrides`' attributes that

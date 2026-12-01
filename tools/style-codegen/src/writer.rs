@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::spec::Property;
 use crate::types::{evaluated_type, is_color_ramp};
 
-/// The line width the templates wrap at (`split120Line`, `reduceConditions`).
+/// The line width rustfmt wraps the generated code at.
 pub(crate) const MAX_WIDTH: usize = 120;
 
 pub(crate) struct Writer {
@@ -96,11 +96,10 @@ impl Default for Writer {
     }
 }
 
-/// `type.replace('-', '_')` in generate-style-code.mjs (the first hyphen
-/// only; no layer type has two).
+/// The file name stem of a layer type (`fill-extrusion` -> `fill_extrusion`).
 #[must_use]
 pub(crate) fn layer_file_name(type_: &str) -> String {
-    type_.replacen('-', "_", 1)
+    type_.replace('-', "_")
 }
 
 /// The `use` paths of the value types the properties mention.
@@ -112,7 +111,11 @@ pub(crate) fn imports_for<'a>(properties: impl Iterator<Item = &'a Property>, wi
             color_ramp = true;
             continue;
         }
-        evaluated_type(p).named_types(&mut names);
+        let t = evaluated_type(p);
+        if matches!(t, crate::types::EvaluatedType::ColorArray) && p.default().is_some() {
+            names.push("Color".into());
+        }
+        t.named_types(&mut names);
     }
     let mut paths = Vec::new();
     for name in names {

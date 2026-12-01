@@ -136,7 +136,7 @@ impl<T> HandleTable<T> {
         let index = table.slots.len() as u64;
         if index > MAX_INDEX {
             drop(table);
-            return Err(Error::native(format!("the {} handle table is full", self.kind.name())));
+            return Err(Error::failed(format!("the {} handle table is full", self.kind.name())));
         }
         table.slots.push(Slot { generation: 1, object: Some(object) });
         Ok(encode(self.kind, index, 1))

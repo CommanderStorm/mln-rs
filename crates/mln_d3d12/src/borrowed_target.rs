@@ -194,7 +194,7 @@ pub(crate) struct SharedFence {
 
 impl SharedFence {
     pub(crate) fn new(device: &Device) -> Result<SharedFence, Error> {
-        let native = |what: &'static str| move |e: windows::core::Error| Error::native(format!("{what}: {e}"));
+        let native = |what: &'static str| move |e: windows::core::Error| Error::failed(format!("{what}: {e}"));
         // SAFETY: plain calls of the live device; the handle is then the
         // fence's to close.
         unsafe {
@@ -260,7 +260,7 @@ impl RingBackend for D3d12Ring {
     /// Fails as [`BorrowedTextures::check`] does, with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for another producer
     /// kind than [`BorrowedTextures::sync_kinds`]'s, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when the device makes no
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the device makes no
     /// shared fence.
     fn new(backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         let device = backend.device().clone();

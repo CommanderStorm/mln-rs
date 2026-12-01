@@ -38,7 +38,7 @@ fn post_to(worker: DatabaseQueue<Downloads>) -> Post {
 /// The region `region_id`, or [`DatabaseError::RegionNotFound`] when the
 /// database has none with that ID.
 fn require_region(db: &mut OfflineDatabase, region_id: i64) -> Result<OfflineRegion, DatabaseError> {
-    db.get_region(region_id)?.ok_or(DatabaseError::RegionNotFound(region_id))
+    db.region(region_id)?.ok_or(DatabaseError::RegionNotFound(region_id))
 }
 
 /// The offline region API of a [`RegionDatabase`]. Every callback runs on
@@ -144,7 +144,7 @@ impl DatabaseFileSourceExt for RegionDatabase {
         region_id: i64,
         callback: impl FnOnce(Result<Option<OfflineRegion>, DatabaseError>) + Send + 'static,
     ) {
-        self.invoke(move |t| callback(t.db.get_region(region_id)));
+        self.invoke(move |t| callback(t.db.region(region_id)));
     }
 
     fn create_offline_region(
@@ -205,7 +205,7 @@ impl DatabaseFileSourceExt for RegionDatabase {
     ) {
         self.invoke(move |t| {
             let download = t.extension.download(&mut t.db, region_id);
-            callback(download.map(|download| download.get_status(&mut t.db)));
+            callback(download.map(|download| download.status(&mut t.db)));
         });
     }
 
@@ -215,7 +215,7 @@ impl DatabaseFileSourceExt for RegionDatabase {
         callback: impl FnOnce(Result<OfflineRegionExpiry, DatabaseError>) + Send + 'static,
     ) {
         self.invoke(move |t| {
-            callback(require_region(&mut t.db, region_id).and_then(|_| t.db.get_region_expiry(region_id)));
+            callback(require_region(&mut t.db, region_id).and_then(|_| t.db.region_expiry(region_id)));
         });
     }
 

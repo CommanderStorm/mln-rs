@@ -7,13 +7,13 @@ use crate::sky::Sky;
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("sky-color"),
-        PropertyInfo::paint("horizon-color"),
-        PropertyInfo::paint("fog-color"),
-        PropertyInfo::paint("fog-ground-blend"),
-        PropertyInfo::paint("horizon-fog-blend"),
-        PropertyInfo::paint("sky-horizon-blend"),
-        PropertyInfo::paint("atmosphere-blend"),
+        PropertyInfo::paint("sky-color").interpolated(),
+        PropertyInfo::paint("horizon-color").interpolated(),
+        PropertyInfo::paint("fog-color").interpolated(),
+        PropertyInfo::paint("fog-ground-blend").interpolated(),
+        PropertyInfo::paint("horizon-fog-blend").interpolated(),
+        PropertyInfo::paint("sky-horizon-blend").interpolated(),
+        PropertyInfo::paint("atmosphere-blend").interpolated(),
     ],
     &[6, 2, 3, 1, 4, 0, 5],
 );

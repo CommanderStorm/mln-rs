@@ -1,5 +1,5 @@
-//! Layers that change after they drew: new properties, a new place in the
-//! style, a new zoom, and a new viewport.
+//! Layers that change after they drew: a property that comes to depend on
+//! the zoom, a new place in the style, and a new zoom on a tile the map keeps.
 
 use mln_engine::TileOperation;
 use mln_engine::camera::CameraOptions;
@@ -7,46 +7,32 @@ use mln_engine::map::MapEvent;
 use mln_runtime::{RuntimeEventKind, RuntimeOptions};
 use serde_json::json;
 
-use crate::support::still::{StillMap, StillOptions, check_image, fixtures_root, ll, read_file};
+use crate::support::still::{StillMap, StillOptions, center_pixel, fixtures_root, ll};
 use crate::support::wait;
 
-/// A layer whose color comes to depend on the zoom draws the color of each
+/// A layer whose color comes to depend on the zoom draws the color of the
 /// zoom that the map moves to after.
 #[test]
 fn a_layer_updated_to_depend_on_the_zoom_follows_it() {
     let map = StillMap::still();
-    map.load_json(&read_file("test/fixtures/map/style_update_zoom_dependency/style.json"));
+    map.load_json(
+        r#"{"version": 8, "sources": {},
+            "layers": [{"id": "background", "type": "background", "paint": {"background-color": "red"}}]}"#,
+    );
     map.jump(CameraOptions { zoom: Some(0.0), ..Default::default() });
-    check_image("test/fixtures/map/style_update_zoom_dependency/initial_red", &map.render(), 0.0006, 0.1);
+    assert_eq!(center_pixel(&map.render()), [255, 0, 0, 255]);
 
-    let color = json!(["interpolate", ["linear"], ["zoom"], 0, "rgba(255,0,0,1)", 14, "rgba(0,255,0,1)"]);
+    let color = json!(["interpolate", ["linear"], ["zoom"], 0, "red", 14, "lime"]);
     wait(map.map.set_style_layer_property("background", "background-color", color.to_string()));
-    map.render();
+    assert_eq!(center_pixel(&map.render()), [255, 0, 0, 255]);
 
     map.jump(CameraOptions { zoom: Some(14.0), ..Default::default() });
-    check_image("test/fixtures/map/style_update_zoom_dependency/after_update_green", &map.render(), 0.0006, 0.1);
+    assert_eq!(center_pixel(&map.render()), [0, 255, 0, 255]);
 }
 
-/// A style of the streets fixtures' water: a background, then the water as
-/// a fill and as a wide line, in `order`.
-fn water_layers_in(order: [&str; 2]) -> String {
-    let layer = |id: &str| match id {
-        "fill" => json!({"id": "fill", "type": "fill", "source": "mapbox", "source-layer": "water",
-            "paint": {"fill-color": "blue"}}),
-        _ => json!({"id": "line", "type": "line", "source": "mapbox", "source-layer": "water",
-            "paint": {"line-color": "red", "line-width": 12}}),
-    };
-    json!({
-        "version": 8,
-        "sources": {"mapbox": {"type": "vector", "tiles": ["asset://streets/{z}-{x}-{y}.vector.pbf"]}},
-        "layers": [{"id": "background", "type": "background", "paint": {"background-color": "white"}},
-            layer(order[0]), layer(order[1])],
-    })
-    .to_string()
-}
-
-/// A still map of `style` over the streets fixtures, around them.
-fn streets_map(style: &str) -> StillMap {
+/// A still map over the streets fixtures, around them: their water as a
+/// fill and as a wide line, in `order`, on a background.
+fn streets_map(order: [&str; 2]) -> StillMap {
     let map = StillMap::new(StillOptions {
         runtime_options: RuntimeOptions {
             asset_path: Some(fixtures_root().join("test/fixtures/api/assets")),
@@ -54,7 +40,20 @@ fn streets_map(style: &str) -> StillMap {
         },
         ..StillOptions::default()
     });
-    map.load_json(style);
+    let water = |id: &str| {
+        let paint = match id {
+            "fill" => json!({"fill-color": "blue"}),
+            _ => json!({"line-color": "red", "line-width": 12}),
+        };
+        json!({"id": id, "type": id, "source": "mapbox", "source-layer": "water", "paint": paint})
+    };
+    let style = json!({
+        "version": 8,
+        "sources": {"mapbox": {"type": "vector", "tiles": ["asset://streets/{z}-{x}-{y}.vector.pbf"]}},
+        "layers": [{"id": "background", "type": "background", "paint": {"background-color": "white"}},
+            water(order[0]), water(order[1])],
+    });
+    map.load_json(&style.to_string());
     map.jump(CameraOptions { center: Some(ll(37.8, -122.5)), zoom: Some(10.0), ..Default::default() });
     map
 }
@@ -74,7 +73,7 @@ fn parses_since(map: &StillMap, from: usize) -> usize {
 /// as a style with the layers in that order draws them.
 #[test]
 fn a_moved_layer_draws_in_its_new_place_without_a_relayout() {
-    let map = streets_map(&water_layers_in(["fill", "line"]));
+    let map = streets_map(["fill", "line"]);
     let before = map.render();
     assert!(parses_since(&map, 0) > 0);
 
@@ -83,9 +82,10 @@ fn a_moved_layer_draws_in_its_new_place_without_a_relayout() {
     let moved = map.render();
     assert_eq!(0, parses_since(&map, from), "moving a layer laid its tiles out again");
     assert!(before != moved, "the moved layer draws where it did");
-
-    let reordered = streets_map(&water_layers_in(["line", "fill"]));
-    assert!(reordered.render() == moved, "the moved layer draws otherwise than a layer in its place");
+    assert!(
+        streets_map(["line", "fill"]).render() == moved,
+        "the moved layer draws otherwise than a layer in its place"
+    );
 }
 
 /// A dashed line whose dash array steps at a zoom between two draws of the

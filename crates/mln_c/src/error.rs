@@ -17,7 +17,7 @@ pub(crate) const fn status(kind: ErrorKind) -> mln_status {
         ErrorKind::InvalidArgument => MLN_STATUS_INVALID_ARGUMENT,
         ErrorKind::InvalidState => MLN_STATUS_INVALID_STATE,
         ErrorKind::Unsupported => MLN_STATUS_UNSUPPORTED,
-        ErrorKind::Native => MLN_STATUS_NATIVE_ERROR,
+        ErrorKind::Failed => MLN_STATUS_NATIVE_ERROR,
         ErrorKind::Cancelled => MLN_STATUS_CANCELLED,
         ErrorKind::Busy => MLN_STATUS_BUSY,
         ErrorKind::TargetLost => MLN_STATUS_TARGET_LOST,
@@ -48,8 +48,8 @@ impl Error {
         Self::new(ErrorKind::InvalidState, message)
     }
 
-    pub(crate) fn native(message: impl Into<Cow<'static, str>>) -> Self {
-        Self::new(ErrorKind::Native, message)
+    pub(crate) fn failed(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(ErrorKind::Failed, message)
     }
 
     /// `MLN_STATUS_WRONG_THREAD`, which no core error reports: a call on a
@@ -80,7 +80,7 @@ impl From<mln_gfx::Error> for Error {
             mln_gfx::ErrorKind::InvalidArgument => ErrorKind::InvalidArgument,
             mln_gfx::ErrorKind::InvalidState => ErrorKind::InvalidState,
             mln_gfx::ErrorKind::Unsupported => ErrorKind::Unsupported,
-            mln_gfx::ErrorKind::Native => ErrorKind::Native,
+            mln_gfx::ErrorKind::Failed => ErrorKind::Failed,
             mln_gfx::ErrorKind::NotFound => ErrorKind::NotFound,
         };
         Self::new(kind, error.message)
@@ -97,7 +97,7 @@ mod tests {
             (ErrorKind::InvalidArgument, MLN_STATUS_INVALID_ARGUMENT),
             (ErrorKind::InvalidState, MLN_STATUS_INVALID_STATE),
             (ErrorKind::Unsupported, MLN_STATUS_UNSUPPORTED),
-            (ErrorKind::Native, MLN_STATUS_NATIVE_ERROR),
+            (ErrorKind::Failed, MLN_STATUS_NATIVE_ERROR),
             (ErrorKind::Cancelled, MLN_STATUS_CANCELLED),
             (ErrorKind::Busy, MLN_STATUS_BUSY),
             (ErrorKind::TargetLost, MLN_STATUS_TARGET_LOST),

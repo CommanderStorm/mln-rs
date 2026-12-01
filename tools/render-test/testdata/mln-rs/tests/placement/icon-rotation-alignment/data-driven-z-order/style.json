@@ -1,0 +1,92 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 64
+    }
+  },
+  "zoom": 2,
+  "bearing": 45,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "map",
+              "icon": "fav-bus-18"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -4,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "viewport",
+              "icon": "fav-cafe-18"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "map",
+              "icon": "fav-car-18"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                4,
+                0
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "sprite": "local://sprites/sprite",
+  "layers": [
+    {
+      "id": "symbol",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "icon-image": [
+          "get",
+          "icon"
+        ],
+        "icon-size": 1.5,
+        "icon-rotation-alignment": [
+          "match",
+          [
+            "get",
+            "align"
+          ],
+          "map",
+          "map",
+          "viewport",
+          "viewport",
+          "auto"
+        ],
+        "icon-allow-overlap": true,
+        "symbol-z-order": "source"
+      }
+    }
+  ]
+}

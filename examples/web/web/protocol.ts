@@ -189,6 +189,9 @@ export interface DebugStats {
 /** From the map's Web Worker to the page. */
 export type FromMap =
   | { type: "status"; text: string }
+  // The canvas's size in device pixels, which the map draws at `ratio`
+  // device pixels per CSS pixel: at the start, and after each resize.
+  | { type: "canvasSize"; width: number; height: number; ratio: number }
   // Once the map is fully loaded, and again once each later style is.
   | { type: "loaded"; loaded: Loaded }
   | { type: "pixels"; pixels: Pixels }

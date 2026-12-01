@@ -73,15 +73,86 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 }
 ";
 
-/// The plain roofs' and walls' fragment stage.
+/// The plain roofs' and walls' fragment stage. The variants that color by
+/// elevation read the color at the fragment's height above the ground from
+/// its extrusion's run of colors ([`super::elevation`]), whose steps are a
+/// quarter of a meter apart, and light it.
 const FILL_EXTRUSION_FRAGMENT: &str = r"
 struct FragmentInput {
     @location(0) color: vec4<f32>,
+#ifdef ELEVATION_COLOR
+    @location(1) elevation: f32,
+    @location(2) @interpolate(flat) run: vec3<f32>,
+    @location(3) light: vec3<f32>,
+#endif
 };
+
+#ifdef ELEVATION_COLOR
+// The texel `index` of the runs, whose rows follow on from each other.
+fn elevation_texel(index: u32) -> vec4<f32> {
+    let width = textureDimensions(elevation_colors).x;
+    return textureLoad(elevation_colors, vec2<u32>(index % width, index / width), 0);
+}
+
+// The color `f` of the way from a step's color `here` to the next step's
+// `next`: their blend, or one of them on either side of where `here`'s
+// alpha says the color changes.
+fn elevation_step(here: vec4<f32>, next: vec4<f32>, f: f32) -> vec4<f32> {
+    if (here.a < 1.0) {
+        return select(here, next, f >= here.a * (255.0 / 254.0));
+    }
+    return mix(here, next, f);
+}
+
+// The color `elevation` meters up of the run that starts at the texel
+// `run.x` and has `run.y` steps, `run.z` of the way from the colors at
+// its first zoom to those at its second.
+fn elevation_color(elevation: f32, run: vec3<f32>) -> vec4<f32> {
+    let last = run.y - 1.0;
+    let step = clamp(elevation * 4.0, 0.0, last);
+    let below = floor(step);
+    let start = u32(run.x);
+    let i = start + 2u * u32(below);
+    let j = start + 2u * u32(min(below + 1.0, last));
+    let f = step - below;
+    let at_min = elevation_step(elevation_texel(i), elevation_texel(j), f);
+    let at_max = elevation_step(elevation_texel(i + 1u), elevation_texel(j + 1u), f);
+    return mix(at_min, at_max, run.z);
+}
+#endif
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef ELEVATION_COLOR
+    return shade(elevation_color(in.elevation, in.run), in.light.xy, in.light.z);
+#else
     return in.color;
+#endif
+}
+";
+
+/// The shading of the plain shaders, which the vertex stages and the
+/// fragment stages of the variants that color by elevation read.
+const PLAIN_PRELUDE: &str = r"
+// The color of a surface of `in_color` in the directional light `light`
+// ([`light_of`]), at `opacity`.
+fn shade(in_color: vec4<f32>, light: vec2<f32>, opacity: f32) -> vec4<f32> {
+    // The surface's own luminance, before the ambient light that keeps it
+    // from going black.
+    let luminance = dot(in_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let color = in_color + vec4<f32>(0.03, 0.03, 0.03, 1.0);
+
+    let minDirectional = 1.0 - props.light_intensity;
+    let maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
+    let directional = mix(minDirectional, maxDirectional, light.x) * light.y;
+
+    let lightColor = props.light_color;
+    let minLight = mix(vec3<f32>(0.0), vec3<f32>(0.3), 1.0 - lightColor);
+    let lit = clamp(color.rgb * directional * lightColor, minLight, vec3<f32>(1.0));
+
+    var vcolor = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    vcolor += vec4<f32>(lit, 0.0);
+    return vcolor * opacity;
 }
 ";
 
@@ -92,34 +163,42 @@ macro_rules! plain_declarations {
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
     @location(0) color: vec4<f32>,
+#ifdef ELEVATION_COLOR
+    @location(1) elevation: f32,
+    @location(2) @interpolate(flat) run: vec3<f32>,
+    @location(3) light: vec3<f32>,
+#endif
 };
 
-// The color of a surface facing `normal`, at `t` (0 at the base, 1 at the
-// top) of a wall.
-fn lit_color(in_color: vec4<f32>, normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> vec4<f32> {
-    // The surface's own luminance, before the ambient light that keeps it
-    // from going black.
-    let luminance = dot(in_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let color = in_color + vec4<f32>(0.03, 0.03, 0.03, 1.0);
-
+// The directional light of a surface facing `normal`, at `t` (0 at the
+// base, 1 at the top) of a wall: how much it faces the light, and the
+// vertical gradient's factor.
+fn light_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> vec2<f32> {
     let directionalFraction = clamp(dot(normal, props.light_position), 0.0, 1.0);
-    let minDirectional = 1.0 - props.light_intensity;
-    let maxDirectional = max(1.0 - luminance + props.light_intensity, 1.0);
-    var directional = mix(minDirectional, maxDirectional, directionalFraction);
-
+    var gradient = 1.0;
     if (normal.z == 0.0) {
         let gradientMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
         let factor = clamp((t + baseValue) * pow(heightValue / 150.0, 0.5), gradientMin, 1.0);
-        directional *= (1.0 - props.vertical_gradient) + props.vertical_gradient * factor;
+        gradient = (1.0 - props.vertical_gradient) + props.vertical_gradient * factor;
     }
+    return vec2<f32>(directionalFraction, gradient);
+}
 
-    let lightColor = props.light_color;
-    let minLight = mix(vec3<f32>(0.0), vec3<f32>(0.3), 1.0 - lightColor);
-    let lit = clamp(color.rgb * directional * lightColor, minLight, vec3<f32>(1.0));
-
-    var vcolor = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    vcolor += vec4<f32>(lit, 0.0);
-    return vcolor * props.opacity;
+// Sets the output's color of a surface facing `normal`, at `t` of a wall,
+// `elevation` meters above the ground, at `opacity`: lit from `color`, or
+// in the variants that color by elevation, what the fragment stage lights
+// the color of its run at its elevation with.
+fn set_color(out: ptr<function, VertexOutput>, color: vec4<f32>, normal: vec3<f32>, t: f32, baseValue: f32,
+             heightValue: f32, opacity: f32, elevation: f32, colorT: f32) {
+    let light = light_of(normal, t, baseValue, heightValue);
+#ifdef ELEVATION_COLOR
+    (*out).color = vec4<f32>(0.0);
+    (*out).elevation = elevation;
+    (*out).run = vec3<f32>(color.xy, colorT);
+    (*out).light = vec3<f32>(light, opacity);
+#else
+    (*out).color = shade(color, light, opacity);
+#endif
 }
 "#
     };
@@ -143,8 +222,8 @@ struct VertexOutput {
 };
 
 // The lighting of a surface facing `normal`, at `t` (0 at the base, 1 at the
-// top) of a wall.
-fn lighting_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> vec4<f32> {
+// top) of a wall, at `opacity`.
+fn lighting_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32, opacity: f32) -> vec4<f32> {
     var lighting = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     var directional = clamp(dot(normal, props.light_position), 0.0, 1.0);
     directional = mix(1.0 - props.light_intensity, max(0.5 + props.light_intensity, 1.0), directional);
@@ -160,13 +239,15 @@ fn lighting_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> v
                     mix(vec3<f32>(0.0), vec3<f32>(0.3), 1.0 - lightColor),
                     vec3<f32>(1.0));
     lighting = vec4<f32>(lighting.rgb + lit, lighting.a);
-    return lighting * props.opacity;
+    return lighting * opacity;
 }
 
 // Sets the output's pattern positions and data-driven patterns for the point
-// `patternPos` of the pattern's plane.
+// `patternPos` of the pattern's plane, with the from and to images' pixel
+// ratios `pixelRatios`.
 fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawableUBO,
-               patternFrom: vec4<f32>, patternTo: vec4<f32>, patternPos: vec2<f32>) {
+               patternFrom: vec4<f32>, patternTo: vec4<f32>, pixelRatios: vec2<f32>,
+               patternPos: vec2<f32>) {
 #ifndef HAS_UNIFORM_u_pattern_from
     (*out).pattern_from = patternFrom;
 #endif
@@ -174,11 +255,8 @@ fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawable
     (*out).pattern_to = patternTo;
 #endif
 
-    let pixelRatio = paintParams.pixel_ratio;
-    let display_size_a = vec2<f32>((patternFrom.z - patternFrom.x) / pixelRatio,
-                                   (patternFrom.w - patternFrom.y) / pixelRatio);
-    let display_size_b = vec2<f32>((patternTo.z - patternTo.x) / pixelRatio,
-                                   (patternTo.w - patternTo.y) / pixelRatio);
+    let display_size_a = (patternFrom.zw - patternFrom.xy) / pixelRatios.x;
+    let display_size_b = (patternTo.zw - patternTo.xy) / pixelRatios.y;
 
     (*out).pos_a = get_pattern_pos(drawable.pixel_coord_upper,
                                    drawable.pixel_coord_lower,
@@ -215,10 +293,28 @@ macro_rules! base_and_height {
     };
 }
 
+/// `opacity`, the extrusion's opacity times the props', of the attributes or
+/// the props. Returns `out` for an extrusion at 0, which draws nothing, so
+/// that it hides nothing behind it.
+macro_rules! opacity {
+    () => {
+        r#"
+#ifndef HAS_UNIFORM_u_opacity
+    let opacity = clamp(unpack_mix_float(in.opacity, drawable.opacity_t), 0.0, 1.0) * props.opacity;
+    if (opacity <= 0.0) {
+        return out;
+    }
+#else
+    let opacity = props.opacity;
+#endif
+"#
+    };
+}
+
 /// The heights the extrusion's base and roof stand at, `baseZ` and
-/// `heightZ`: over terrain, raised by `in.ground_height`, the ground's under
-/// its polygon's centroid, as GL JS raises them, and its base 10 m lower
-/// where it is at the ground, so that it meets a slope; else `baseValue` and
+/// `heightZ`, above `ele`: over terrain, raised by `in.ground_height`, the
+/// ground's under its polygon's centroid, and its base 10 m lower where it is
+/// at the ground, so that it meets a slope; else `baseValue` and
 /// `heightValue`.
 macro_rules! stand {
     () => {
@@ -228,6 +324,7 @@ macro_rules! stand {
     let baseZ = baseValue + ele - select(10.0, 0.0, baseValue > 0.0);
     let heightZ = heightValue + ele;
 #else
+    let ele = 0.0;
     let baseZ = baseValue;
     let heightZ = heightValue;
 #endif
@@ -235,7 +332,8 @@ macro_rules! stand {
     };
 }
 
-/// The pattern positions in the atlas, of the attributes or the tile props.
+/// The pattern positions in the atlas and the images' pixel ratios, of the
+/// attributes or the tile props.
 macro_rules! patterns {
     () => {
         r#"
@@ -249,6 +347,13 @@ macro_rules! patterns {
     let patternTo = tilePropsVector[globalIndex.value].pattern_to;
 #else
     let patternTo = vec4<f32>(in.pattern_to);
+#endif
+
+#ifdef HAS_UNIFORM_u_pattern_pixel_ratio
+    let patternPixelRatios = vec2<f32>(tilePropsVector[globalIndex.value].pixel_ratio_from,
+                                       tilePropsVector[globalIndex.value].pixel_ratio_to);
+#else
+    let patternPixelRatios = vec2<f32>(in.pattern_pixel_ratio.x);
 #endif
 "#
     };
@@ -310,22 +415,27 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[globalIndex.value];
 "#,
         base_and_height!(),
+        opacity!(),
         stand!(),
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
+#ifdef ELEVATION_COLOR
+    let color = in.color;
+#else
 #ifndef HAS_UNIFORM_u_color
     let color = unpack_mix_color(in.color, drawable.color_t);
 #else
     let color = props.color;
 #endif
-    out.color = lit_color(color, vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue);
+#endif
+    set_color(&out, color, vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue, opacity, heightValue, drawable.color_t);
     return out;
 }
 "#
     )),
     fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: None,
+    prelude: Some(PLAIN_PRELUDE),
 };
 
 /// The instanced fill extrusion walls.
@@ -342,22 +452,27 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[globalIndex.value];
 "#,
         base_and_height!(),
+        opacity!(),
         stand!(),
         wall!(),
         r#"
 
+#ifdef ELEVATION_COLOR
+    let color = in.color;
+#else
 #ifndef HAS_UNIFORM_u_color
     let color = unpack_mix_color(in.color, drawable.color_t);
 #else
     let color = props.color;
 #endif
-    out.color = lit_color(color, normal, t, baseValue, heightValue);
+#endif
+    set_color(&out, color, normal, t, baseValue, heightValue, opacity, z - ele, drawable.color_t);
     return out;
 }
 "#
     )),
     fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: None,
+    prelude: Some(PLAIN_PRELUDE),
 };
 
 /// The pulled fill extrusion walls.
@@ -379,6 +494,9 @@ struct VertexInput {
 #endif
 #ifndef HAS_UNIFORM_u_height
     height: vec2<f32>,
+#endif
+#ifndef HAS_UNIFORM_u_opacity
+    opacity: vec2<f32>,
 #endif
 #ifdef TERRAIN
     ground_height: f32,
@@ -419,38 +537,47 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
 
     // The wall's paint values are its outline vertex's.
     let paint_layout = drawable.paint_layout;
-    let paint = wall * (paint_layout & 0xffu);
+    let paint = wall * (paint_layout & 0x3fu);
 #ifndef HAS_UNIFORM_u_base
-    let base_at = paint + ((paint_layout >> 8u) & 0xffu);
+    let base_at = paint + ((paint_layout >> 6u) & 0x3fu);
     in.base = vec2<f32>(wallPaint[base_at], wallPaint[base_at + 1u]);
 #endif
 #ifndef HAS_UNIFORM_u_height
-    let height_at = paint + ((paint_layout >> 16u) & 0xffu);
+    let height_at = paint + ((paint_layout >> 12u) & 0x3fu);
     in.height = vec2<f32>(wallPaint[height_at], wallPaint[height_at + 1u]);
 #endif
 #ifndef HAS_UNIFORM_u_color
-    let color_at = paint + (paint_layout >> 24u);
+    let color_at = paint + ((paint_layout >> 18u) & 0x3fu);
     in.color = vec4<f32>(wallPaint[color_at], wallPaint[color_at + 1u],
                          wallPaint[color_at + 2u], wallPaint[color_at + 3u]);
 #endif
+#ifndef HAS_UNIFORM_u_opacity
+    let opacity_at = paint + ((paint_layout >> 24u) & 0x3fu);
+    in.opacity = vec2<f32>(wallPaint[opacity_at], wallPaint[opacity_at + 1u]);
+#endif
 "#,
         base_and_height!(),
+        opacity!(),
         stand!(),
         wall!(),
         r#"
 
+#ifdef ELEVATION_COLOR
+    let color = in.color;
+#else
 #ifndef HAS_UNIFORM_u_color
     let color = unpack_mix_color(in.color, drawable.color_t);
 #else
     let color = props.color;
 #endif
-    out.color = lit_color(color, normal, t, baseValue, heightValue);
+#endif
+    set_color(&out, color, normal, t, baseValue, heightValue, opacity, z - ele, drawable.color_t);
     return out;
 }
 "#
     )),
     fragment: Some(FILL_EXTRUSION_FRAGMENT),
-    prelude: None,
+    prelude: Some(PLAIN_PRELUDE),
 };
 
 /// The fill extrusion pattern roofs.
@@ -467,13 +594,14 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[globalIndex.value];
 "#,
         base_and_height!(),
+        opacity!(),
         patterns!(),
         stand!(),
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
-    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue);
-    set_pattern(&out, drawable, patternFrom, patternTo, vec2<f32>(in.pos));
+    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue, opacity);
+    set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
     return out;
 }
 "#
@@ -497,6 +625,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let drawable = drawableVector[globalIndex.value];
 "#,
         base_and_height!(),
+        opacity!(),
         patterns!(),
         stand!(),
         wall!(),
@@ -505,8 +634,8 @@ fn main(in: VertexInput) -> VertexOutput {
     // edge distance.
     let edgedistance = f32(select(in.decimals_ed.y, in.next_decimals_ed.y, in.pos.x == 0));
 
-    out.lighting = lighting_of(normal, t, baseValue, heightValue);
-    set_pattern(&out, drawable, patternFrom, patternTo, vec2<f32>(edgedistance, z * drawable.height_factor));
+    out.lighting = lighting_of(normal, t, baseValue, heightValue, opacity);
+    set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(edgedistance, z * drawable.height_factor));
     return out;
 }
 "#

@@ -11,10 +11,10 @@ impl Size {
         Size { width, height }
     }
 
-    /// The area, wrapping on overflow as C++'s `uint32_t` product does.
+    /// The area, in square pixels.
     #[must_use]
-    pub const fn area(&self) -> u32 {
-        self.width.wrapping_mul(self.height)
+    pub const fn area(&self) -> u64 {
+        self.width as u64 * self.height as u64
     }
 
     #[must_use]
@@ -33,7 +33,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn basics() {
+    fn area_aspect_ratio_and_emptiness() {
         let s = Size::new(512, 256);
         assert_eq!(s.area(), 131_072);
         assert_eq!(s.aspect_ratio(), 2.0);

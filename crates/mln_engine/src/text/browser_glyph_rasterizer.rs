@@ -1,11 +1,8 @@
 //! The browser's local glyph rasterizer: draws a glyph with an
-//! `OffscreenCanvas` 2D context, as MapLibre GL JS draws CJK glyphs in its
-//! `localIdeographFontFamily` (with TinySDF, which `GlyphStore` applies
-//! here).
+//! `OffscreenCanvas` 2D context, which `GlyphStore` turns into an SDF.
 //!
-//! The bitmap and metrics are those of C++'s Darwin and Qt rasterizers: a
-//! 24px em drawn at 2x into a 60 × 60 bitmap, a 3px border, and the glyph's
-//! top measured per character. The font is each family of the font stack's
+//! A glyph is a 24px em drawn at 2x into a 60 × 60 bitmap, with a 3px
+//! border, and the glyph's top measured per character. The font is each family of the font stack's
 //! names, then the rasterizer's own CSS font family, which the browser falls
 //! back from for a character the others lack. The weight and style come from
 //! the stack's first name ([`font_name`](crate::text::font_name)).
@@ -91,7 +88,7 @@ impl LocalGlyphRasterizer for BrowserGlyphRasterizer {
                 *state = match Canvas::new() {
                     Ok(canvas) => CanvasState::Made(canvas),
                     Err(error) => {
-                        log::warn!(target: log_target::GLYPH, "Unable to create a canvas for local glyphs: {error:?}");
+                        tracing::warn!(target: log_target::GLYPH, error = ?error, "Unable to create a canvas for local glyphs");
                         CanvasState::Failed
                     }
                 };
@@ -100,7 +97,7 @@ impl LocalGlyphRasterizer for BrowserGlyphRasterizer {
             match canvas.draw(&font, &text.to_string()) {
                 Ok((bitmap, metrics)) => Some(Glyph { id: glyph_id, bitmap, metrics }),
                 Err(error) => {
-                    log::warn!(target: log_target::GLYPH, "Unable to draw glyph {}: {error:?}", glyph_id.code);
+                    tracing::warn!(target: log_target::GLYPH, glyph = glyph_id.code, error = ?error, "Unable to draw a glyph");
                     None
                 }
             }

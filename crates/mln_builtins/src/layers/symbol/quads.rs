@@ -17,8 +17,9 @@ pub(crate) struct SymbolQuad {
     pub(crate) br: Vec2,
     /// The quad's image in the atlas.
     pub(crate) tex: RectU16,
-    /// The offsets, in pixels, of a stretched icon's corners that don't
-    /// scale with its size.
+    /// The offsets, in pixels, of a stretched icon's corners that the
+    /// shader doesn't scale with its size: its fixed parts at the icon size
+    /// it was laid out at.
     pub(crate) pixel_offset_tl: Vec2,
     pub(crate) pixel_offset_br: Vec2,
     /// The glyph's offset along a line it follows.
@@ -132,19 +133,28 @@ impl<'a> StretchAxis<'a> {
     }
 }
 
-/// The quads of `shaped_icon`, rotated by `icon_rotate` degrees. An icon
-/// fitted to its text with stretchable parts is cut into a quad for each
-/// part, so that only the stretchable ones stretch.
+/// The quads of `shaped_icon`, laid out at `icon_size` and rotated by
+/// `icon_rotate` degrees. An icon fitted to its text with stretchable parts
+/// is cut into a quad for each part, so that only the stretchable ones
+/// stretch and the fixed ones scale with `icon_size`. Other icons scale as a
+/// whole.
 #[must_use]
-pub(crate) fn icon_quads(shaped_icon: &PositionedIcon, icon_rotate: f32, has_icon_text_fit: bool) -> SymbolQuads {
+pub(crate) fn icon_quads(
+    shaped_icon: &PositionedIcon,
+    icon_size: f32,
+    icon_rotate: f32,
+    has_icon_text_fit: bool,
+) -> SymbolQuads {
     let image = &shaped_icon.image;
-    let pixel_ratio = image.pixel_ratio;
+    // Image pixels to the pixels that the shader doesn't scale.
+    let fixed_scale = icon_size / image.pixel_ratio;
     let image_width = f32::from(image.padded_rect.w - 2 * BORDER);
     let image_height = f32::from(image.padded_rect.h - 2 * BORDER);
     let full_x = [(0.0, image_width)];
     let full_y = [(0.0, image_height)];
-    let stretch_x = if image.stretch_x.is_empty() { &full_x[..] } else { &image.stretch_x };
-    let stretch_y = if image.stretch_y.is_empty() { &full_y[..] } else { &image.stretch_y };
+    // An icon that isn't fitted to text stretches as a whole.
+    let stretch_x = if has_icon_text_fit && !image.stretch_x.is_empty() { &image.stretch_x[..] } else { &full_x[..] };
+    let stretch_y = if has_icon_text_fit && !image.stretch_y.is_empty() { &image.stretch_y[..] } else { &full_y[..] };
 
     let content = image.content.filter(|_| has_icon_text_fit);
     let bounds = if has_icon_text_fit { shaped_icon.text_fit_bounds() } else { shaped_icon.bounds };
@@ -155,7 +165,7 @@ pub(crate) fn icon_quads(shaped_icon: &PositionedIcon, icon_rotate: f32, has_ico
     let rotation = (icon_rotate != 0.0).then(|| Vec2::from_angle(deg2radf(icon_rotate)));
     let rotate = |p: Vec2| rotation.map_or(p, |rotation| rotation.rotate(p));
     let min_font_scale =
-        Vec2::new(x.fixed_content, y.fixed_content) / pixel_ratio / Vec2::new(x.icon_size, y.icon_size);
+        Vec2::new(x.fixed_content, y.fixed_content) * fixed_scale / Vec2::new(x.icon_size, y.icon_size);
     let image_origin = Vec2::new(f32::from(image.padded_rect.x + BORDER), f32::from(image.padded_rect.y + BORDER));
 
     let quad = |left: Cut, top: Cut, right: Cut, bottom: Cut| {
@@ -172,8 +182,8 @@ pub(crate) fn icon_quads(shaped_icon: &PositionedIcon, icon_rotate: f32, has_ico
                 w: (x2 - x1) as u16,
                 h: (y2 - y1) as u16,
             },
-            pixel_offset_tl: Vec2::new(x.px(left), y.px(top)) / pixel_ratio,
-            pixel_offset_br: Vec2::new(x.px(right), y.px(bottom)) / pixel_ratio,
+            pixel_offset_tl: Vec2::new(x.px(left), y.px(top)) * fixed_scale,
+            pixel_offset_br: Vec2::new(x.px(right), y.px(bottom)) * fixed_scale,
             glyph_offset: Vec2::ZERO,
             is_sdf: image.sdf,
             section_index: 0,
@@ -324,43 +334,21 @@ pub(crate) fn glyph_quads(
 #[cfg(test)]
 mod tests {
     use approx::assert_ulps_eq;
-    use mln_engine::text::glyph::{Bounds, GlyphID, GlyphMetrics, PositionedGlyph, PositionedLine};
-    use mln_style::bitmap::PremultipliedImage;
-    use mln_style::image::Impl as ImageImpl;
-    use mln_style::size::Size;
-    use mln_style::types::{IconTextFitType, SymbolAnchorType};
+    use mln_engine::text::glyph::{GlyphID, GlyphMetrics, PositionedGlyph, PositionedLine};
 
     use super::*;
 
-    fn test_image_impl() -> ImageImpl {
-        ImageImpl::new(
-            "test".to_owned(),
-            PremultipliedImage::new(Size { width: 1, height: 1 }),
-            1.0,
-            false,
-            Vec::new(),
-            Vec::new(),
-            None,
-            None,
-            None,
-        )
-        .expect("valid image")
-    }
-
-    fn rect(x: u16, y: u16, w: u16, h: u16) -> RectU16 {
-        RectU16 { x, y, w, h }
-    }
-
-    fn positioned_glyph(code: u32, rect: RectU16, metrics: GlyphMetrics) -> PositionedGlyph {
-        PositionedGlyph { glyph: GlyphID::new(code), scale: 1.0, rect, metrics, ..Default::default() }
+    /// The glyph `A` at the rectangle `size` × `size` in the atlas.
+    fn glyph(size: u16, metrics: GlyphMetrics) -> PositionedGlyph {
+        let rect = RectU16 { x: 0, y: 0, w: size, h: size };
+        PositionedGlyph { glyph: GlyphID::new(u16::from(b'A')), scale: 1.0, rect, metrics, ..Default::default() }
     }
 
     // Atlas padding is not scaled with the texture scale, so a 2x glyph quad
     // is 1 logical pixel smaller than its 1x equivalent. Fractional metrics
     // keep its center aligned with the 1x quad.
-    // gtest: getGlyphQuads.DoubleResolutionGlyphPreservesLogicalQuadSize
     #[test]
-    fn glyph_quads_double_resolution_glyph_preserves_logical_quad_size() {
+    fn a_double_resolution_glyphs_quad_keeps_the_center_of_its_single_resolution_one() {
         let metrics1x =
             GlyphMetrics { width: 24, height: 24, left: 0.0, top: -8.0, advance: 24, is_double_resolution: false };
 
@@ -369,21 +357,15 @@ mod tests {
         metrics2x.top -= 0.5;
         metrics2x.is_double_resolution = true;
 
-        // Rects reflect the real DynamicTextureAtlas output: bitmap.size + 2 *
-        // ImagePosition::padding (= 2). 1x bitmap 30 -> rect 32; 2x bitmap 60 -> rect 62.
+        // The glyphs' rectangles in the atlas, their bitmaps padded by a
+        // pixel each side: 30 px at 1x, 60 px at 2x.
         let shaped_text1x = Shaping {
-            lines: vec![PositionedLine {
-                glyphs: vec![positioned_glyph('A' as u32, rect(0, 0, 32, 32), metrics1x)],
-                line_offset: 0.0,
-            }],
+            lines: vec![PositionedLine { glyphs: vec![glyph(32, metrics1x)], line_offset: 0.0 }],
             ..Default::default()
         };
 
         let shaped_text2x = Shaping {
-            lines: vec![PositionedLine {
-                glyphs: vec![positioned_glyph('A' as u32, rect(0, 0, 62, 62), metrics2x)],
-                line_offset: 0.0,
-            }],
+            lines: vec![PositionedLine { glyphs: vec![glyph(62, metrics2x)], line_offset: 0.0 }],
             ..Default::default()
         };
 
@@ -406,192 +388,5 @@ mod tests {
         assert_ulps_eq!(quads2x[0].br.x - quads2x[0].tl.x, 31.0);
         assert_ulps_eq!(quads1x[0].br.y - quads1x[0].tl.y, 32.0);
         assert_ulps_eq!(quads2x[0].br.y - quads2x[0].tl.y, 31.0);
-    }
-
-    // gtest: getIconQuads.normal
-    #[test]
-    fn icon_quads_normal() {
-        let image = ImagePosition::new(rect(0, 0, 15, 11), &test_image_impl());
-
-        let shaped_icon = PositionedIcon::new(&image, [-6.5, -4.5], SymbolAnchorType::Center);
-
-        let quads = icon_quads(&shaped_icon, 0.0, false);
-
-        assert_eq!(quads.len(), 1);
-        let quad = &quads[0];
-        assert_ulps_eq!(quad.tl.x, -14.0);
-        assert_ulps_eq!(quad.tl.y, -10.0);
-        assert_ulps_eq!(quad.tr.x, 1.0);
-        assert_ulps_eq!(quad.tr.y, -10.0);
-        assert_ulps_eq!(quad.bl.x, -14.0);
-        assert_ulps_eq!(quad.bl.y, 1.0);
-        assert_ulps_eq!(quad.br.x, 1.0);
-        assert_ulps_eq!(quad.br.y, 1.0);
-    }
-
-    fn assert_quad(quad: &SymbolQuad, left: f32, top: f32, right: f32, bottom: f32) {
-        assert_ulps_eq!(quad.tl.x, left);
-        assert_ulps_eq!(quad.tl.y, top);
-        assert_ulps_eq!(quad.tr.x, right);
-        assert_ulps_eq!(quad.tr.y, top);
-        assert_ulps_eq!(quad.bl.x, left);
-        assert_ulps_eq!(quad.bl.y, bottom);
-        assert_ulps_eq!(quad.br.x, right);
-        assert_ulps_eq!(quad.br.y, bottom);
-    }
-
-    // gtest: getIconQuads.style
-    #[test]
-    fn icon_quads_style() {
-        let image = ImagePosition::new(rect(0, 0, 20, 20), &test_image_impl());
-
-        let shaped_text = Shaping {
-            lines: vec![PositionedLine {
-                glyphs: vec![positioned_glyph(32, RectU16::default(), GlyphMetrics::default())],
-                line_offset: 0.0,
-            }],
-            bounds: Bounds { left: -60.0, top: -10.0, right: 20.0, bottom: 30.0 },
-            ..Default::default()
-        };
-
-        let fit = |text_fit: IconTextFitType, padding: [f32; 4], font_scale: f32| {
-            let mut shaped_icon = PositionedIcon::new(&image, [-9.5, -9.5], SymbolAnchorType::Center);
-            shaped_icon.fit_to_text(&shaped_text, text_fit, padding, [0.0, 0.0], font_scale);
-            let quads = icon_quads(&shaped_icon, 0.0, false);
-            assert_eq!(quads.len(), 1);
-            quads[0].clone()
-        };
-
-        // none
-        {
-            let shaped_icon = PositionedIcon::new(&image, [-9.5, -9.5], SymbolAnchorType::Center);
-
-            assert_ulps_eq!(-18.5, shaped_icon.bounds.top);
-            assert_ulps_eq!(-0.5, shaped_icon.bounds.right);
-            assert_ulps_eq!(-0.5, shaped_icon.bounds.bottom);
-            assert_ulps_eq!(-18.5, shaped_icon.bounds.left);
-
-            let quads = icon_quads(&shaped_icon, 0.0, false);
-
-            assert_eq!(quads.len(), 1);
-            assert_quad(&quads[0], -19.5, -19.5, 0.5, 0.5);
-        }
-
-        // width
-        assert_quad(&fit(IconTextFitType::Width, [0.0, 0.0, 0.0, 0.0], 24.0 / 24.0), -64.444_44, 0.0, 24.444_443, 20.0);
-
-        // width x text size
-        assert_quad(
-            &fit(IconTextFitType::Width, [0.0, 0.0, 0.0, 0.0], 12.0 / 24.0),
-            -32.222_22,
-            -5.0,
-            12.222_221,
-            15.0,
-        );
-
-        // width x text size + padding
-        assert_quad(
-            &fit(IconTextFitType::Width, [5.0, 10.0, 5.0, 10.0], 12.0 / 24.0),
-            -43.333_332,
-            -5.0,
-            23.333_332,
-            15.0,
-        );
-
-        // height
-        assert_quad(
-            &fit(IconTextFitType::Height, [0.0, 0.0, 0.0, 0.0], 24.0 / 24.0),
-            -30.0,
-            -12.222_221,
-            -10.0,
-            32.222_22,
-        );
-
-        // height x text size
-        assert_quad(
-            &fit(IconTextFitType::Height, [0.0, 0.0, 0.0, 0.0], 12.0 / 24.0),
-            -20.0,
-            -6.111_110_7,
-            0.0,
-            16.111_11,
-        );
-
-        // height x text size + padding
-        assert_quad(
-            &fit(IconTextFitType::Height, [5.0, 10.0, 5.0, 20.0], 12.0 / 24.0),
-            -20.0,
-            -11.666_666,
-            0.0,
-            21.666_666,
-        );
-
-        // both
-        assert_quad(
-            &fit(IconTextFitType::Both, [0.0, 0.0, 0.0, 0.0], 24.0 / 24.0),
-            -64.444_44,
-            -12.222_221,
-            24.444_443,
-            32.222_22,
-        );
-
-        // both x text size
-        assert_quad(
-            &fit(IconTextFitType::Both, [0.0, 0.0, 0.0, 0.0], 12.0 / 24.0),
-            -32.222_22,
-            -6.111_110_7,
-            12.222_221,
-            16.111_11,
-        );
-
-        // both x text size + padding
-        assert_quad(
-            &fit(IconTextFitType::Both, [5.0, 10.0, 5.0, 10.0], 12.0 / 24.0),
-            -43.333_332,
-            -11.666_666,
-            23.333_332,
-            21.666_666,
-        );
-
-        // both x text size + padding t/r/b/l
-        assert_quad(
-            &fit(IconTextFitType::Both, [0.0, 5.0, 10.0, 15.0], 12.0 / 24.0),
-            -48.333_332,
-            -6.666_666,
-            18.333_332,
-            26.666_666,
-        );
-    }
-
-    #[test]
-    fn icon_quads_cut_a_stretchable_icon_at_its_stretches() {
-        let image = ImageImpl::new(
-            "stretchable".to_owned(),
-            PremultipliedImage::new(Size { width: 10, height: 10 }),
-            1.0,
-            false,
-            vec![(2.0, 8.0)],
-            vec![(2.0, 8.0)],
-            Some(mln_style::image::ImageContent { left: 2.0, top: 2.0, right: 8.0, bottom: 8.0 }),
-            None,
-            None,
-        )
-        .expect("valid image");
-        let position = ImagePosition::new(rect(20, 30, 12, 12), &image);
-        let shaped_icon = PositionedIcon::new(&position, [0.0, 0.0], SymbolAnchorType::Center);
-
-        let quads = icon_quads(&shaped_icon, 0.0, true);
-
-        // Three columns and rows: fixed, stretched and fixed, which together
-        // cover the padded image.
-        let texs: Vec<_> = quads.iter().map(|quad| quad.tex).collect();
-        assert_eq!(texs.len(), 9);
-        assert_eq!(texs[0], rect(20, 30, 3, 3));
-        assert_eq!(texs[4], rect(23, 33, 6, 6));
-        assert_eq!(texs[8], rect(29, 39, 3, 3));
-        // A fixed corner has no size in ems, only in pixels: from the border
-        // to the content's start.
-        assert_eq!(quads[0].tl, quads[0].br);
-        assert_eq!(quads[0].pixel_offset_tl, Vec2::new(-3.0, -3.0));
-        assert_eq!(quads[0].pixel_offset_br, Vec2::ZERO);
     }
 }

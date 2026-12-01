@@ -56,7 +56,6 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Unpack vertex data
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
-    let a_direction = f32(in.data.z % 4u) - 1.0;
     let v_linesofar = (floor(f32(in.data.z) * 0.25) + f32(in.data.w) * 64.0) * LINE_DISTANCE_SCALE;
     let v_lineprogress = (f32(in.data.z / 4u) + f32(in.data.w) * 64.0) * 2.0 / MAX_LINE_DISTANCE;
 
@@ -105,10 +104,9 @@ fn main(in: VertexInput) -> VertexOutput {
     // Scale the extrusion vector
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset
-    let u = 0.5 * a_direction;
-    let t = 1.0 - abs(u);
-    let offset2 = offset * a_extrude * LINE_NORMAL_SCALE * v_normal.y * mat2x2<f32>(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    let offset2 = offset * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE * v_normal.y;
 
 #ifdef PROJECTION_GLOBE
     let adjustedThickness = projectLineThickness(pos.y, projectionVector[globalIndex.value]);
@@ -280,7 +278,6 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Unpack vertex data
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
-    let a_direction = f32(in.data.z % 4u) - 1.0;
     let v_lineprogress = (f32(in.data.z / 4u) + f32(in.data.w) * 64.0) * 2.0 / MAX_LINE_DISTANCE;
 
     // Unpack position and normal
@@ -319,10 +316,9 @@ fn main(in: VertexInput) -> VertexOutput {
     // Scale the extrusion vector down to a normal and then up by the line width
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset
-    let u = 0.5 * a_direction;
-    let t = 1.0 - abs(u);
-    let offset2 = offset * a_extrude * LINE_NORMAL_SCALE * v_normal.y * mat2x2<f32>(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    let offset2 = offset * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE * v_normal.y;
 
 #ifdef PROJECTION_GLOBE
     let adjustedThickness = projectLineThickness(pos.y, projectionVector[globalIndex.value]);
@@ -452,7 +448,6 @@ fn main(in: VertexInput) -> VertexOutput {
     let lineDistanceScale = 2.0;
 
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
-    let a_direction = f32(in.data.z & 3u) - 1.0;
     let v_linesofar = (floor(f32(in.data.z) * 0.25) + f32(in.data.w) * 64.0) * lineDistanceScale;
 
     let raw_pos = vec2<f32>(f32(in.pos_normal.x), f32(in.pos_normal.y));
@@ -496,9 +491,9 @@ fn main(in: VertexInput) -> VertexOutput {
 
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    let u = 0.5 * a_direction;
-    let t = 1.0 - abs(u);
-    let offset2 = offset * a_extrude * LINE_NORMAL_SCALE * v_normal.y * mat2x2<f32>(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    let offset2 = offset * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE * v_normal.y;
 
 #ifdef PROJECTION_GLOBE
     let adjustedThickness = projectLineThickness(pos.y, projectionVector[globalIndex.value]);
@@ -695,7 +690,6 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Unpack vertex data
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - 128.0;
-    let a_direction = f32(in.data.z % 4u) - 1.0;
     let v_linesofar = (floor(f32(in.data.z) * 0.25) + f32(in.data.w) * 64.0) * LINE_DISTANCE_SCALE;
 
     // Unpack position and normal
@@ -746,10 +740,9 @@ fn main(in: VertexInput) -> VertexOutput {
     // Scale the extrusion vector
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset
-    let u = 0.5 * a_direction;
-    let t = 1.0 - abs(u);
-    let offset2 = offset * a_extrude * LINE_NORMAL_SCALE * v_normal.y * mat2x2<f32>(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    let offset2 = offset * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE * v_normal.y;
 
 #ifdef PROJECTION_GLOBE
     let adjustedThickness = projectLineThickness(pos.y, projectionVector[globalIndex.value]);
@@ -924,7 +917,6 @@ fn main(in: VertexInput) -> VertexOutput {
 
     // Unpack vertex data
     let a_extrude = vec2<f32>(f32(in.data.x), f32(in.data.y)) - vec2<f32>(128.0, 128.0);
-    let a_direction = f32(in.data.z & 3u) - 1.0;
     let raw_pos = vec2<f32>(f32(in.pos_normal.x), f32(in.pos_normal.y));
     let pos = floor(raw_pos * 0.5);
     var normal = raw_pos - pos * 2.0;
@@ -964,10 +956,9 @@ fn main(in: VertexInput) -> VertexOutput {
     // Scale the extrusion vector down to a normal and then up by the line width of this vertex
     let dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    // Calculate the offset when drawing a line that is to the side of the actual line
-    let u = 0.5 * a_direction;
-    let t = 1.0 - abs(u);
-    let offset2 = offset * a_extrude * LINE_NORMAL_SCALE * normal.y * mat2x2<f32>(t, -u, u, t);
+    // Offset the line to the side: along the miter vector of a join, which
+    // every vertex of the join shares, and the vertex's normal elsewhere.
+    let offset2 = offset * vec2<f32>(in.offset_normal) * LINE_NORMAL_SCALE * normal.y;
 
 #ifdef PROJECTION_GLOBE
     let adjustedThickness = projectLineThickness(pos.y, projectionVector[globalIndex.value]);

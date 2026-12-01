@@ -6,8 +6,7 @@ use mln_style::tile_id::CanonicalTileID;
 /// be rendered. It omits those parts of the tile that are covered by
 /// other/better tiles. If the entire tile should be rendered, it contains
 /// the { 0, 0, 0 } tile. If it's empty, no part of the tile will be
-/// rendered. `TileMasks` are typically generated with
-/// `algorithm::updateTileMasks()`.
+/// rendered. `TileMask`s are typically generated with `update_tile_masks`.
 pub(crate) type TileMask = BTreeSet<CanonicalTileID>;
 
 /// Whether `mask` keeps a tile's whole extent: it is `{ 0, 0, 0 }`.

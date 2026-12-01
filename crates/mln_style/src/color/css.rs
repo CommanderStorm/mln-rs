@@ -1,4 +1,4 @@
-// CSS color strings, read as the style spec's parse_css_color.ts reads them.
+// CSS color strings, in the syntaxes that the style spec's colors take.
 
 use super::{Vector3, display_p3_to_srgb, oklab_via_oklch_to_srgb, oklch_to_srgb};
 
@@ -61,9 +61,8 @@ fn parse_hex(hex: &str) -> Option<(Vector3, f64)> {
     Some(([channel(0)?, channel(1)?, channel(2)?], alpha))
 }
 
-// rgb() and hsl() read numbers as the spec does, a run of `[\de.+-]` that
-// JS's `+` converts: Rust's parser reads the same runs to the same values,
-// and fails on those JS makes NaN of.
+// rgb() and hsl() read each number as the longest run of `[\de.+-]`, and
+// fail when the run as a whole isn't a number.
 
 /// A value of `rgb()` or `hsl()`, and the unit after it.
 fn legacy_value(text: &str) -> Option<(f64, &str)> {
@@ -151,8 +150,7 @@ fn parse_hsl(arguments: &str) -> Option<(Vector3, f64)> {
     Some((hsl_to_srgb(hue, saturation.clamp(0.0, 100.0), lightness.clamp(0.0, 100.0)), legacy_alpha(alpha)?))
 }
 
-/// CSS Color 4's HSL to sRGB, as the style spec's `color_spaces.ts` converts
-/// it, the saturation and lightness 0..100.
+/// CSS Color 4's HSL to sRGB, the saturation and lightness 0..100.
 fn hsl_to_srgb(hue: f64, saturation: f64, lightness: f64) -> Vector3 {
     let hue = hue % 360.0;
     let hue = if hue < 0.0 { hue + 360.0 } else { hue };

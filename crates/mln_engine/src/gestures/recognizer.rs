@@ -13,14 +13,15 @@ use crate::camera::{
 };
 use crate::geo::ScreenCoordinate;
 use crate::gestures::camera::{GestureCamera, PendingEnd};
-use crate::gestures::input::{GestureEvent, Input, Modes, PinchPhase, PointerKind};
+use crate::gestures::input::{Fling, GestureEvent, Input, Modes, PointerKind};
 use crate::gestures::notches::NotchWatch;
-use crate::gestures::options::{AxisOptions, GestureOptions, InvalidGestureOptions};
+use crate::gestures::options::{AxisOptions, GestureOptions, InvalidGestureOptions, TapDragAnchor};
 use crate::gestures::velocity::VelocityTracker;
 
-/// The ease of a box zoom (GL JS).
+/// How long a box zoom eases.
 const BOX_EASE: Duration = Duration::from_millis(500);
-/// GL JS's `defaultEasing` and `easeOut`.
+/// The control points of the recognizer's eases: a curve that starts
+/// briskly and settles gently (CSS's `ease`).
 const EASE_X1: f64 = 0.25;
 const EASE_Y1: f64 = 0.1;
 const EASE_X2: f64 = 0.25;
@@ -31,12 +32,11 @@ const EASE: UnitBezier = UnitBezier::new(EASE_X1, EASE_Y1, EASE_X2, EASE_Y2);
 /// belongs to lifting the other (Compose's `ContactReleaseMillis`).
 const STAGED_RELEASE_MS: f64 = 100.0;
 /// Two fingers decide whether they tilt once both have moved this far
-/// (pixels), or once one alone has moved for this long (GL JS
-/// `TwoFingersTouchPitchHandler`).
+/// (pixels), or once one alone has moved for this long.
 const PITCH_DECIDE_PX: f64 = 2.0;
 const PITCH_DECIDE_MS: f64 = 100.0;
-/// The length of a retargeted step ease's first control point from the
-/// curve's origin, as GL JS's `_smoothOutEasing` keeps it.
+/// How far a retargeted step ease's first control point lies from the
+/// curve's origin, along the slope of the speed the ease carries on.
 const STEP_EASE_HANDLE: f64 = 0.27;
 /// A step ease that has this little left to move has arrived.
 const STEP_EASE_DONE: f64 = 1e-9;
@@ -174,8 +174,6 @@ enum Mode {
         moved: bool,
         long_pressed: bool,
     },
-    /// A pinch the platform recognized ([`Input::Pinch`]).
-    Platform,
     /// Buttons or pointers the map doesn't use are down.
     Ignored,
 }
@@ -342,12 +340,10 @@ impl Release {
 #[derive(Clone, Copy, Debug)]
 struct DeltaGesture {
     /// Where the latest delta was: zooms and turns hold the ground there, so
-    /// that moving the pointer while scrolling zooms around where it is now
-    /// (GL JS keeps the burst's first point; Apple and Google Maps follow
-    /// the cursor).
+    /// that moving the pointer while scrolling zooms around where it is now.
     anchor: V2,
-    /// The gesture ends after this: 200 ms after its last delta and after its
-    /// last ease, as GL JS's zoom ends 200 ms after its last frame.
+    /// The gesture ends after this: a while after its last delta and after
+    /// its last ease ([`GestureOptions::delta_idle_ms`]).
     idle_until: f64,
     /// The eases of discrete deltas, per part ([`DELTA_PARTS`]).
     eases: [Option<StepEase>; DELTA_PARTS],
@@ -368,9 +364,8 @@ struct StepEase {
 impl StepEase {
     /// An ease that moves `step` more than what `ease`, if any, hasn't moved
     /// yet, within `limit`. One still running retargets at its current speed,
-    /// so a quick run speeds up without a stutter: GL JS's
-    /// `_smoothOutEasing` approximates that speed from the previous curve's
-    /// shape, and this matches it in units per second.
+    /// so a quick run speeds up without a stutter: the new curve starts at
+    /// the old one's speed, in units per second.
     fn retarget(ease: Option<StepEase>, step: f64, now: f64, duration: f64, limit: impl Fn(f64) -> f64) -> StepEase {
         let (distance, (x1, y1)) = match ease {
             Some(ease) if ease.progress(now, duration) < 1.0 => {
@@ -378,8 +373,7 @@ impl StepEase {
                 let distance = limit(ease.distance - ease.applied + step);
                 // The new curve's starting slope, dy/dx = y1/x1, times
                 // distance / duration is the current speed; its first control
-                // point stays STEP_EASE_HANDLE from the origin, as GL JS's
-                // does.
+                // point stays STEP_EASE_HANDLE from the origin.
                 let slope = if distance == 0.0 { 0.0 } else { ease.speed(now, duration) * duration / distance };
                 let x1 = STEP_EASE_HANDLE / (1.0 + slope * slope).sqrt();
                 (distance, (x1, slope * x1))
@@ -442,10 +436,11 @@ enum Finish {
 ///
 /// - Drag to pan, or with the [`Modes`] the host selects, rotate and tilt or
 ///   zoom to a box.
-/// - Two-finger pinch, twist and vertical tilt, and pinches the platform
-///   recognized ([`Input::Pinch`]).
+/// - Two-finger pinch, twist and vertical tilt.
 /// - Double-tap-and-drag to zoom.
-/// - Deltas from wheels, trackpads, dials and keys ([`Input::Delta`]).
+/// - Deltas from wheels, trackpads, dials, keys, and the pinches and pans the
+///   platform recognized ([`Input::Delta`]), which glide on when the platform
+///   ends them ([`Input::DeltaEnd`]).
 /// - Taps, double taps and two-finger taps, which it reports for the host to
 ///   answer.
 ///
@@ -656,6 +651,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         // gesture of their own, which keeps the release's glide.
         if !self.begun && amounts.iter().any(|amount| *amount != 0.0) {
             self.begun = true;
+            self.tracking.reset(now);
             self.camera.apply_camera_delta(&CameraDelta { phase: GesturePhase::Update, ..CameraDelta::default() });
         }
         self.move_by(amounts, gesture.anchor);
@@ -690,9 +686,8 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             Input::Delta { position, discrete, pan, zoom, bearing, pitch } => {
                 self.delta(position.into(), discrete, [pan.x, pan.y, zoom, bearing, pitch], now)
             }
-            Input::Pinch { center, scale, rotation, phase } => {
-                self.platform_pinch(center.into(), scale, rotation, phase, now)
-            }
+            Input::DeltaEnd { fling } => self.delta_end(fling, now),
+            Input::DeltaCancel => self.delta_cancel(now),
         }
     }
 
@@ -707,8 +702,8 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     }
 
     /// Begins the gesture, unless it has begun: the `Begin` phase stops the
-    /// camera's animations, as GL JS and the MapLibre Native SDKs do on a
-    /// press. Without `interrupt_animations`, it stops only the recognizer's
+    /// camera's animations, so that the map holds still under a press.
+    /// Without `interrupt_animations`, it stops only the recognizer's
     /// own, and begins with `Update`, which keeps the others. A glide that
     /// this stops is caught: the release may carry its speed, which the
     /// glide's end reports.
@@ -795,10 +790,6 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         if !touch && !self.pointers.is_empty() {
             return false;
         }
-        if matches!(self.mode, Mode::Platform) {
-            // A press during a platform pinch takes over from it.
-            self.finish(now, Finish::Cancel);
-        }
         self.pointers.push(pointer);
         // A press takes over from deltas, and stops their easing.
         self.deltas = None;
@@ -870,10 +861,17 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 *moved = *moved || position.distance(origin) > self.options.click_tolerance;
                 if *moved && self.options.zoom.enabled {
                     let zoom = dy * self.options.tap_drag_zoom;
-                    let delta =
-                        CameraDelta { scale: Some(zoom.exp2()), anchor: Some(origin.into()), ..CameraDelta::default() };
+                    let around = match self.options.tap_drag_anchor {
+                        TapDragAnchor::Center => None,
+                        TapDragAnchor::Press => Some(origin),
+                    };
+                    let delta = CameraDelta {
+                        scale: Some(zoom.exp2()),
+                        anchor: around.map(Into::into),
+                        ..CameraDelta::default()
+                    };
                     self.update(&delta);
-                    self.tracking.record(now, Step { zoom, around: Some(origin), ..Step::default() });
+                    self.tracking.record(now, Step { zoom, around, ..Step::default() });
                 }
             }
             Mode::Pinch(_) if self.pointers.len() < 2 => {
@@ -891,7 +889,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 self.pinch_step(&mut pinch, points, now);
                 self.mode = Mode::Pinch(pinch);
             }
-            Mode::BoxZoom { .. } | Mode::Idle | Mode::Ignored | Mode::Platform => {}
+            Mode::BoxZoom { .. } | Mode::Idle | Mode::Ignored => {}
         }
         true
     }
@@ -931,8 +929,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         {
             pinch.tap = false;
         }
-        // Two fingers moving up or down together tilt, and do nothing else
-        // (GL JS `TwoFingersTouchPitchHandler`).
+        // Two fingers moving up or down together tilt, and do nothing else.
         if pinch.pitch.is_none() {
             let (moved_a, moved_b) = (va.length() >= PITCH_DECIDE_PX, vb.length() >= PITCH_DECIDE_PX);
             if moved_a && moved_b {
@@ -1077,7 +1074,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             Mode::Pan | Mode::Rotate => {
                 self.finish(now, unless_cancelled(Finish::Glide));
             }
-            Mode::Ignored | Mode::Idle | Mode::Platform => {
+            Mode::Ignored | Mode::Idle => {
                 if self.pointers.is_empty() {
                     self.finish(now, unless_cancelled(Finish::Stop));
                 }
@@ -1118,6 +1115,29 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     /// Ends the gesture with every pointer up: a release glides on with the
     /// speed its last moves had, and settles what it changed.
     fn finish(&mut self, now: f64, finish: Finish) {
+        match finish {
+            Finish::Cancel => {
+                self.mode = Mode::Idle;
+                self.caught_glide = None;
+                self.deltas = None;
+                self.cancel_phase();
+            }
+            Finish::Stop => {
+                self.mode = Mode::Idle;
+                self.caught_glide = None;
+                self.end_phase(None);
+            }
+            Finish::Settle => self.release(Release::default()),
+            Finish::Glide => {
+                let release = self.tracking.release(now);
+                self.release(release);
+            }
+        }
+    }
+
+    /// Ends the gesture with `release`, which glides on, and settles what the
+    /// gesture changed.
+    fn release(&mut self, release: Release) {
         self.mode = Mode::Idle;
         let caught_glide = self
             .caught_glide
@@ -1125,18 +1145,8 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             .and_then(|end| end.take())
             .filter(|end| self.options.carry_caught_glide && end.outcome == TransitionOutcome::Cancelled)
             .map(|end| end.velocity);
-        match finish {
-            Finish::Cancel => {
-                self.deltas = None;
-                self.cancel_phase();
-            }
-            Finish::Stop => self.end_phase(None),
-            Finish::Settle | Finish::Glide => {
-                let release = if finish == Finish::Glide { self.tracking.release(now) } else { Release::default() };
-                let momentum = release.into_momentum(caught_glide, &self.options);
-                self.end_phase(Some(&momentum));
-            }
-        }
+        let momentum = release.into_momentum(caught_glide, &self.options);
+        self.end_phase(Some(&momentum));
     }
 
     /// Whether a press of `kind` at `position` is the second of a double tap.
@@ -1147,7 +1157,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     }
 
     /// Zooms so the box from `a` to `b` fills the view, centred on its
-    /// middle (GL JS `BoxZoomHandler`); a box without area does nothing.
+    /// middle; a box without area does nothing.
     fn zoom_to_box(&mut self, a: V2, b: V2) {
         let size = (b - a).abs();
         if size.x < 1.0 || size.y < 1.0 {
@@ -1196,6 +1206,10 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             self.deltas.unwrap_or(DeltaGesture { anchor: position, idle_until: now, eases: [None; DELTA_PARTS] });
         gesture.anchor = position;
         gesture.idle_until = now + options.delta_idle_ms;
+        // Deltas that begin a gesture of their own measure its release.
+        if !self.begun {
+            self.tracking.reset(now);
+        }
         self.begin();
         if discrete {
             for (part, amount) in amounts.into_iter().enumerate() {
@@ -1203,9 +1217,9 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     continue;
                 }
                 let ease = gesture.eases[part];
-                // The zoom stops at its range, as GL JS's target does: levels
-                // past a limit would hold the zoom there once the input
-                // turns back, until it undid them.
+                // The zoom stops at its range: levels past a limit would hold
+                // the zoom there once the input turns back, until it undid
+                // them.
                 gesture.eases[part] = Some(if part == DELTA_ZOOM {
                     StepEase::retarget(ease, amount, now, duration, |levels| within_zoom_range(&self.camera, levels))
                 } else {
@@ -1215,8 +1229,68 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         } else {
             amounts[DELTA_ZOOM] = amounts[DELTA_ZOOM].clamp(-max_zoom, max_zoom);
             self.move_by(amounts, position);
+            // A pointer gesture that the deltas joined releases at the
+            // pointers' speed.
+            if matches!(self.mode, Mode::Idle) {
+                let [x, y, zoom, bearing, pitch] = amounts;
+                let step = Step { pan: V2::new(x, y), zoom, bearing, pitch, around: Some(position) };
+                self.tracking.record(now, step);
+            }
         }
         self.deltas = Some(gesture);
+        true
+    }
+
+    /// The platform ended the deltas under way ([`Input::DeltaEnd`]): they
+    /// glide on at `fling`, or at their continuous deltas' speed. A fling
+    /// without deltas under way is a gesture of its own.
+    fn delta_end(&mut self, fling: Option<Fling>, now: f64) -> bool {
+        if !matches!(self.mode, Mode::Idle) {
+            return false;
+        }
+        let under_way = self.begun && self.deltas.is_some();
+        let release = match fling {
+            Some(fling) => self.fling_release(fling),
+            None if under_way => self.tracking.release(now),
+            None => return false,
+        };
+        if !under_way {
+            if release.pan.is_none() && release.zoom.is_none() && release.bearing.is_none() && release.pitch.is_none() {
+                return false;
+            }
+            self.begin();
+        }
+        // Discrete deltas still easing finish as a gesture of their own.
+        if self.deltas.is_some_and(|deltas| deltas.eases.iter().all(Option::is_none)) {
+            self.deltas = None;
+        }
+        self.release(release);
+        true
+    }
+
+    /// The release of a fling the platform measured, in the parts that are
+    /// on.
+    fn fling_release(&self, fling: Fling) -> Release {
+        let options = &self.options;
+        let part = |on: bool, speed: f64| (on && speed != 0.0 && speed.is_finite()).then_some(speed);
+        let pan = V2::from(fling.pan);
+        let position = Some(V2::from(fling.position));
+        Release {
+            pan: (options.pan.enabled && pan != V2::ZERO && pan.x.is_finite() && pan.y.is_finite()).then_some(pan),
+            zoom: part(options.zoom.enabled, fling.zoom),
+            bearing: part(options.bearing.enabled, fling.bearing),
+            pitch: part(options.pitch.enabled, fling.pitch),
+            zoom_anchor: position,
+            bearing_anchor: position,
+        }
+    }
+
+    /// The platform took the deltas under way away ([`Input::DeltaCancel`]).
+    fn delta_cancel(&mut self, now: f64) -> bool {
+        if !matches!(self.mode, Mode::Idle) || self.deltas.is_none() {
+            return false;
+        }
+        self.finish(now, Finish::Cancel);
         true
     }
 
@@ -1236,47 +1310,6 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             ..CameraDelta::default()
         };
         self.update(&delta);
-    }
-
-    /// A pinch the platform recognized: it zooms and turns around its center
-    /// as a touch pinch does, and glides on when it ends.
-    fn platform_pinch(&mut self, center: V2, scale: f64, rotation: f64, phase: PinchPhase, now: f64) -> bool {
-        let pinching = matches!(self.mode, Mode::Platform);
-        match phase {
-            PinchPhase::End | PinchPhase::Cancel => {
-                if !pinching {
-                    return false;
-                }
-                let finish = if phase == PinchPhase::End { Finish::Glide } else { Finish::Cancel };
-                self.finish(now, finish);
-                return true;
-            }
-            PinchPhase::Begin | PinchPhase::Update if !pinching => {
-                if !matches!(self.mode, Mode::Idle) {
-                    return false;
-                }
-                // A pinch takes over from deltas, and stops their easing.
-                self.deltas = None;
-                self.begin();
-                self.tracking.reset(now);
-                self.mode = Mode::Platform;
-            }
-            PinchPhase::Begin | PinchPhase::Update => {}
-        }
-        let zoom = if scale > 0.0 && scale.is_finite() && self.options.zoom.enabled { scale.log2() } else { 0.0 };
-        // Fingers turning clockwise turn the map clockwise.
-        let bearing = if rotation.is_finite() && self.options.bearing.enabled { -rotation } else { 0.0 };
-        if zoom == 0.0 && bearing == 0.0 {
-            return true;
-        }
-        self.update(&CameraDelta {
-            scale: (zoom != 0.0).then_some(scale),
-            bearing: (bearing != 0.0).then_some(bearing),
-            anchor: Some(center.into()),
-            ..CameraDelta::default()
-        });
-        self.tracking.record(now, Step { zoom, bearing, around: Some(center), ..Step::default() });
-        true
     }
 }
 

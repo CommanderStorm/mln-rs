@@ -1,0 +1,65 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A rendered query over a plateau 2000 m high finds 16 px from the center of a circle aligned with and scaled by the viewport, inside its radius of 20 px: the radius is in screen pixels where the circle stands, not at sea level, farther from the camera.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        144,
+        128
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 12,
+  "pitch": 0,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/plateau-2000.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0,
+            0
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "points",
+      "paint": {
+        "circle-color": "lime",
+        "circle-radius": 20,
+        "circle-pitch-alignment": "viewport",
+        "circle-pitch-scale": "viewport"
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

@@ -9,21 +9,22 @@
 use std::fmt::Debug;
 use std::time::Duration;
 
-use crate::constants::DEFAULT_TRANSITION_EASE;
+use crate::constants::DEFAULT_STYLE_TRANSITION_EASE;
 use crate::expression::{Dependency, global_state_refs_intersect};
 use crate::interpolate::Interpolate;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
-use crate::property::transition::{GlobalStateChange, TransitionOptions, TransitionParameters};
+use crate::property::transition::{GlobalStateChange, PropertyTransition, TransitionOptions, TransitionParameters};
 use crate::property::value::StyleValue;
 use crate::time::Instant;
+use crate::unitbezier::UnitBezier;
 
 /// A value, and the values it transitions from.
 #[derive(Clone, Debug, Default)]
 pub struct Transitioning<V> {
     /// The value transitioned from, until the transition ends: evaluating
     /// after that drops it.
-    prior: Option<Box<Transitioning<V>>>,
+    prior: Option<Box<Prior<V>>>,
     /// When the transition from `prior` was set up; `None` without a clock,
     /// where it has already ended.
     start: Option<Instant>,
@@ -34,12 +35,19 @@ pub struct Transitioning<V> {
     value: V,
 }
 
+/// The value a transition comes from, and how it eases from it.
+#[derive(Clone, Debug)]
+struct Prior<V> {
+    value: Transitioning<V>,
+    easing: UnitBezier,
+}
+
 /// Where a transition stands at a time.
 enum Stage {
     /// Its delay hasn't passed yet.
     Delayed,
     /// It is this share of the way from the prior value, in [0, 1).
-    Running(f32),
+    Running(f64),
     Ended,
 }
 
@@ -58,7 +66,10 @@ impl<V: StyleValue> Transitioning<V> {
         now: Option<Instant>,
     ) -> Self {
         Transitioning {
-            prior: if transition.is_defined() { Some(Box::new(prior)) } else { None },
+            prior: transition.is_defined().then(|| {
+                let [x1, y1, x2, y2] = transition.easing.unwrap_or(DEFAULT_STYLE_TRANSITION_EASE);
+                Box::new(Prior { value: prior, easing: UnitBezier::new(x1, y1, x2, y2) })
+            }),
             start: now,
             delay: transition.delay.unwrap_or_default(),
             duration: transition.duration.unwrap_or_default(),
@@ -73,7 +84,7 @@ impl<V: StyleValue> Transitioning<V> {
         let Some(running) = now.saturating_duration_since(start).checked_sub(self.delay) else {
             return Stage::Delayed;
         };
-        if running < self.duration { Stage::Running(running.div_duration_f32(self.duration)) } else { Stage::Ended }
+        if running < self.duration { Stage::Running(running.div_duration_f64(self.duration)) } else { Stage::Ended }
     }
 
     /// The value at `parameters.now`, as `evaluation` says, with `default`
@@ -104,11 +115,9 @@ impl<V: StyleValue> Transitioning<V> {
             self.prior = None;
             return final_value;
         }
-        let prior_value = prior.evaluate(evaluation, parameters, default);
+        let prior_value = prior.value.evaluate(evaluation, parameters, default);
         match stage {
-            Stage::Running(t) => {
-                prior_value.interpolate_f32(&final_value, DEFAULT_TRANSITION_EASE.solve(f64::from(t), 0.001) as f32)
-            }
+            Stage::Running(t) => prior_value.interpolate(&final_value, prior.easing.solve(t, 1e-6)),
             Stage::Delayed | Stage::Ended => prior_value,
         }
     }
@@ -126,11 +135,11 @@ impl<V: StyleValue> Transitioning<V> {
     pub(crate) fn retain_prior_global_state(&mut self, change: &GlobalStateChange) {
         self.value.retain_prior_global_state(change);
         if let Some(prior) = &mut self.prior {
-            prior.retain_prior_global_state(change);
+            prior.value.retain_prior_global_state(change);
         }
     }
 
-    pub fn get_value(&self) -> &V {
+    pub fn value(&self) -> &V {
         &self.value
     }
 
@@ -147,7 +156,7 @@ impl<V: StyleValue> Transitioning<V> {
     where
         V::Type: Interpolate,
     {
-        let dependencies = self.value.get_dependencies();
+        let dependencies = self.value.dependencies();
         let need_evaluate = parameters.layer_changed
             || parameters.has_crossfade
             || self.has_transition()
@@ -155,7 +164,7 @@ impl<V: StyleValue> Transitioning<V> {
             || (parameters.global_state_changed
                 && dependencies.intersects(Dependency::GLOBAL_STATE)
                 && global_state_refs_intersect(
-                    self.value.get_global_state_refs(),
+                    self.value.global_state_refs(),
                     parameters.changed_global_state_keys.as_deref(),
                 ));
         if need_evaluate { self.evaluate(evaluation, parameters, default) } else { previous.clone() }
@@ -166,14 +175,14 @@ impl<V: StyleValue> Transitioning<V> {
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Transitionable<V> {
     pub value: V,
-    pub(crate) options: TransitionOptions,
+    pub(crate) options: PropertyTransition,
 }
 
 impl<V: StyleValue> Transitionable<V> {
     /// A value that transitions with the style's default transition.
     #[must_use]
     pub fn new(value: V) -> Self {
-        Transitionable { value, options: TransitionOptions::default() }
+        Transitionable { value, options: PropertyTransition::default() }
     }
 
     /// The value, in transition from `prior` as `params` and the value's
@@ -186,12 +195,7 @@ impl<V: StyleValue> Transitionable<V> {
                 return prior;
             }
         }
-        Transitioning::with_prior(
-            self.value.clone(),
-            prior,
-            &self.options.reverse_merge(&params.transition),
-            params.now,
-        )
+        Transitioning::with_prior(self.value.clone(), prior, &self.options.merged(&params.transition), params.now)
     }
 }
 
@@ -298,6 +302,16 @@ macro_rules! properties {
                 })+)?
             }
 
+            #[doc(hidden)]
+            pub struct __Interpolated;
+
+            impl __Interpolated {
+                $(#[must_use]
+                pub const fn $field() -> bool {
+                    <$t as $crate::expression::ValueConverter>::INTERPOLATED
+                })+
+            }
+
             #[derive(Clone, Debug, Default, PartialEq, $crate::__private::mln_wire::Wire)]
             #[wire(crate = $crate::__private::mln_wire, default)]
             pub struct Transitionable {
@@ -341,9 +355,9 @@ macro_rules! properties {
                     false $(|| self.$field.value.has_data_driven_property_difference(&other.$field.value))+
                 }
 
-                pub fn get_dependencies(&self) -> $crate::expression::Dependency {
+                pub fn dependencies(&self) -> $crate::expression::Dependency {
                     let mut result = $crate::expression::Dependency::NONE;
-                    $(result |= self.$field.value.get_dependencies();)+
+                    $(result |= self.$field.value.dependencies();)+
                     result
                 }
             }
@@ -377,11 +391,11 @@ macro_rules! properties {
                 }
 
                 fn dependencies(unevaluated: &Unevaluated) -> $crate::expression::Dependency {
-                    unevaluated.get_dependencies()
+                    unevaluated.dependencies()
                 }
 
                 fn evaluated_dependencies(evaluated: &PossiblyEvaluated) -> $crate::expression::Dependency {
-                    evaluated.get_dependencies()
+                    evaluated.dependencies()
                 }
 
                 fn constants_mask(evaluated: &PossiblyEvaluated) -> u64 {
@@ -443,18 +457,18 @@ macro_rules! properties {
                 }
 
                 /// The combined dependencies of the expressions.
-                pub fn get_dependencies(&self) -> $crate::expression::Dependency {
+                pub fn dependencies(&self) -> $crate::expression::Dependency {
                     let mut result = $crate::expression::Dependency::NONE;
-                    $(result |= self.$field.get_value().get_dependencies();)+
-                    $($(result |= self.$dfield.get_value().get_dependencies();)+)?
+                    $(result |= self.$field.value().dependencies();)+
+                    $($(result |= self.$dfield.value().dependencies();)+)?
                     result
                 }
 
                 pub fn collect_global_state_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
-                    $(if let Some(property_refs) = self.$field.get_value().get_global_state_refs() {
+                    $(if let Some(property_refs) = self.$field.value().global_state_refs() {
                         refs.extend(property_refs.iter().cloned());
                     })+
-                    $($(if let Some(property_refs) = self.$dfield.get_value().get_global_state_refs() {
+                    $($(if let Some(property_refs) = self.$dfield.value().global_state_refs() {
                         refs.extend(property_refs.iter().cloned());
                     })+)?
                 }
@@ -478,6 +492,16 @@ macro_rules! properties {
                 $(#[must_use]
                 pub fn $field() -> $t {
                     $default
+                })+
+            }
+
+            #[doc(hidden)]
+            pub struct __Interpolated;
+
+            impl __Interpolated {
+                $(#[must_use]
+                pub const fn $field() -> bool {
+                    <$t as $crate::expression::ValueConverter>::INTERPOLATED
                 })+
             }
 
@@ -528,14 +552,14 @@ macro_rules! properties {
                 }
 
                 /// The combined dependencies of the expressions.
-                pub fn get_dependencies(&self) -> $crate::expression::Dependency {
+                pub fn dependencies(&self) -> $crate::expression::Dependency {
                     let mut result = $crate::expression::Dependency::NONE;
-                    $(result |= self.$field.get_dependencies();)+
+                    $(result |= self.$field.dependencies();)+
                     result
                 }
 
                 pub fn collect_global_state_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
-                    $(if let Some(property_refs) = self.$field.get_global_state_refs() {
+                    $(if let Some(property_refs) = self.$field.global_state_refs() {
                         refs.extend(property_refs.iter().cloned());
                     })+
                 }
@@ -543,7 +567,7 @@ macro_rules! properties {
 
             impl $crate::layer::LayoutSet for Unevaluated {
                 fn dependencies(&self) -> $crate::expression::Dependency {
-                    self.get_dependencies()
+                    self.dependencies()
                 }
 
                 fn collect_global_state_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
@@ -651,8 +675,8 @@ macro_rules! __property_table {
             const COUNT: usize =
                 <[&str]>::len(&[$($(::core::stringify!($pfield),)+)? $($(::core::stringify!($lfield),)+)?]);
             static INFO: [$crate::property::table::PropertyInfo; COUNT] = [
-                $($($crate::__property_info!(paint $pfield $pkind),)+)?
-                $($($crate::__property_info!(layout $lfield $lkind),)+)?
+                $($($crate::__property_info!(paint $paint $pfield $pkind),)+)?
+                $($($crate::__property_info!(layout $layout $lfield $lkind),)+)?
             ];
             static BY_NAME: [u8; COUNT] = $crate::__private::slots_by_name(&INFO);
             $crate::property::table::PropertyTable::new(&INFO, &BY_NAME)
@@ -691,7 +715,7 @@ macro_rules! __property_table {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __property_info {
-    ($scope:ident $field:ident $kind:ident) => {{
+    ($scope:ident $module:ident $field:ident $kind:ident) => {{
         const FIELD: &str = ::core::stringify!($field);
         const NAME: [u8; FIELD.len()] = $crate::__private::property_name(FIELD);
         const INFO: $crate::property::table::PropertyInfo =
@@ -700,7 +724,8 @@ macro_rules! __property_info {
                 ::core::result::Result::Ok(name) => name,
                 ::core::result::Result::Err(_) => FIELD,
             });
-        $crate::__property_info!(@flags INFO $kind)
+        let info = $crate::__property_info!(@flags INFO $kind);
+        if $module::__Interpolated::$field() { info.interpolated() } else { info }
     }};
     (@flags $info:ident data_driven) => {
         $info.data_driven()
@@ -726,7 +751,7 @@ macro_rules! __possibly_evaluated_methods {
     ($($field:ident: $kind:ident),+) => {
         impl PossiblyEvaluated {
             /// The dependencies of the values that still differ by feature.
-            pub fn get_dependencies(&self) -> $crate::expression::Dependency {
+            pub fn dependencies(&self) -> $crate::expression::Dependency {
                 let mut result = $crate::expression::Dependency::NONE;
                 $(result |= self.$field.dependencies();)+
                 result
@@ -772,3 +797,7 @@ impl OverridableSection for crate::expression::forms::format::FormatExpressionSe
         self.text_color.is_some()
     }
 }
+
+#[cfg(test)]
+#[path = "set_test.rs"]
+mod tests;

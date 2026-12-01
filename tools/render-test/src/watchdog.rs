@@ -60,7 +60,8 @@ impl Watchdog {
     /// returned guard stops it.
     #[must_use]
     pub(crate) fn arm(&self) -> WatchdogGuard {
-        DEADLINE.set(Some((Instant::now() + self.limit, self.limit)));
+        // A limit too far away to be a time is no limit.
+        DEADLINE.set(Instant::now().checked_add(self.limit).map(|at| (at, self.limit)));
         DOING.set(None);
         WatchdogGuard(())
     }
@@ -114,9 +115,8 @@ pub(crate) fn recv<T>(receiver: &Receiver<T>) -> Option<T> {
 /// deadline passes first.
 pub(crate) fn sleep(duration: Duration) {
     let deadline = DEADLINE.get();
-    let end = Instant::now() + duration;
     match deadline {
-        Some((at, _)) if at < end => {
+        Some((at, _)) if at.saturating_duration_since(Instant::now()) <= duration => {
             std::thread::sleep(at.saturating_duration_since(Instant::now()));
             check(deadline);
         }

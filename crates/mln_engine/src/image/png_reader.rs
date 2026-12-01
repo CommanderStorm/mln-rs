@@ -1,13 +1,12 @@
-// libpng is replaced by the `png` crate, configured to produce the same
-// pixels as the C++ transform chain:
+// The `png` crate decodes to straight RGBA8:
 //
-//   png_set_expand (palette, gray < 8 bit, tRNS)  -> Transformations::EXPAND
-//   png_set_strip_16 (keep the high byte)          -> Transformations::STRIP_16
-//   png_set_gray_to_rgb                            -> done below
-//   png_set_add_alpha(0xff, PNG_FILLER_AFTER)      -> done below
+//   palette, gray < 8 bit, tRNS  -> expanded (Transformations::EXPAND)
+//   16-bit channels              -> their high byte (Transformations::STRIP_16)
+//   gray                         -> RGB, done below
+//   no alpha                     -> opaque alpha, done below
 //
-// Neither applies gamma, sRGB or ICC profile conversions (libpng only does when
-// asked). Interlaced images are deinterlaced by both.
+// No gamma, sRGB or ICC profile conversion applies. Interlaced images are
+// deinterlaced.
 
 use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
 use mln_style::error::Error;
@@ -17,15 +16,11 @@ use crate::image::premultiply::premultiply;
 
 pub fn decode_png(data: &[u8]) -> Result<PremultipliedImage, Error> {
     const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
-    if data.len() < 8 {
-        return Err(Error::invalid_argument("PNG reader: Could not read image"));
-    }
-    if data[..8] != SIGNATURE {
-        return Err(Error::invalid_argument("File or stream is not a png"));
+    if !data.starts_with(&SIGNATURE) {
+        return Err(Error::invalid_argument("invalid PNG: no PNG signature"));
     }
 
-    // libpng's messages differ from the png crate's; the prefix is kept.
-    let invalid = |e: png::DecodingError| Error::invalid_argument(format!("failed to read invalid png: '{e}'"));
+    let invalid = |e: png::DecodingError| Error::invalid_argument(format!("invalid PNG: {e}"));
 
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -36,9 +31,8 @@ pub fn decode_png(data: &[u8]) -> Result<PremultipliedImage, Error> {
         (info.width, info.height)
     };
 
-    let buffer_size = reader
-        .output_buffer_size()
-        .ok_or_else(|| Error::invalid_argument("failed to read invalid png: 'image too large'"))?;
+    let buffer_size =
+        reader.output_buffer_size().ok_or_else(|| Error::invalid_argument("invalid PNG: image too large"))?;
     let mut buffer = vec![0u8; buffer_size];
     let output = reader.next_frame(&mut buffer).map_err(invalid)?;
     debug_assert_eq!(output.bit_depth, png::BitDepth::Eight);
@@ -72,7 +66,7 @@ pub fn decode_png(data: &[u8]) -> Result<PremultipliedImage, Error> {
             }
             png::ColorType::Indexed => {
                 // EXPAND always turns palette images into RGB(A).
-                return Err(Error::invalid_argument("failed to read invalid png: 'unexpanded palette'"));
+                return Err(Error::invalid_argument("invalid PNG: unexpanded palette"));
             }
         }
     }

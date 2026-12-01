@@ -255,7 +255,7 @@ pub(crate) fn complete_or_log<V: CompletionValue>(
 pub(crate) fn log_discarded(error: &Error) {
     let status = error.status();
     if status != MLN_STATUS_CANCELLED {
-        log::warn!(target: log_target::GENERAL, "discarded command failed (status {status}): {}", error.message());
+        tracing::warn!(target: log_target::GENERAL, status, error = error.message(), "discarded command failed");
     }
 }
 
@@ -400,8 +400,8 @@ pub(crate) mod tests {
         use crate::logging::tests::{LogState, Probe, handler, set, set_async};
         let _state = LogState::take();
         assert_eq!(set_async(0), MLN_STATUS_OK);
-        let probe = Probe::new("discarded command failed", false);
-        assert_eq!(set(&handler(&probe, 0)), MLN_STATUS_OK);
+        let probe = Probe::new("discarded command failed");
+        assert_eq!(set(&handler(&probe)), MLN_STATUS_OK);
         body();
         let here = std::thread::current().id();
         let records = probe.records().into_iter().filter(|seen| seen.thread == here);
@@ -423,7 +423,7 @@ pub(crate) mod tests {
             forward(mln_runtime::Completion::ready(Err(cancelled)), None, finish);
         });
         assert_eq!(
-            [format!("discarded command failed (status {MLN_STATUS_INVALID_STATE}): map has no open command group")],
+            [format!("discarded command failed status={MLN_STATUS_INVALID_STATE} error=map has no open command group")],
             warnings.as_slice()
         );
     }

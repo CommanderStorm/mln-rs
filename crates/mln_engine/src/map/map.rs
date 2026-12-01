@@ -9,6 +9,7 @@ use std::time::Duration;
 use geo_types::Geometry;
 use glam::{DMat4, DVec3};
 use mln_style::conversion::Convertible;
+use mln_style::crs::MERCATOR;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::geometry::for_each_point;
@@ -22,10 +23,11 @@ use mln_style::{Edit, Source, Style};
 use crate::camera::transform::{CameraCommandId, CommandEnd, FrameClock, TerrainGround, Transform, TransformEvent};
 use crate::camera::{
     BoundOptions, CameraDelta, CameraError, CameraFitOptions, CameraLimits, CameraOptions, CameraUpdate, Elevation,
-    ProjectionMode, TransformState, VerticalPerspectiveProjection, Viewport,
+    ProjectionMode, TransformState, VerticalPerspectiveProjection, ViewProjection, Viewport,
 };
 use crate::exec::event_queue::{EventQueue, Waker};
 use crate::exec::pool::Pool;
+use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::map::events::{MapEvent, RenderFrameStatus};
 use crate::map::feature_state::FeatureStateStore;
@@ -51,7 +53,7 @@ const MAX_GROUND_MOVES_PER_STILL: u32 = 8;
 /// once the style loads, unless a camera command came first.
 #[must_use]
 pub fn style_camera(style: &Style) -> CameraOptions {
-    let camera = style.get_default_camera();
+    let camera = style.default_camera();
     CameraOptions {
         center: camera.center,
         center_altitude: camera.center_altitude,
@@ -101,6 +103,9 @@ pub struct Map {
     pixel_ratio: f32,
     cross_source_collisions: bool,
     fast_pfor_enabled: bool,
+    fade_duration: Option<Duration>,
+    /// Whether the map went idle once: until it does, nothing fades.
+    idled: bool,
     unused_style_image_policy: UnusedStyleImagePolicy,
     /// How the map draws its terrain.
     terrain: TerrainOptions,
@@ -180,8 +185,6 @@ impl Map {
         Self::with_file_source(loader, map_options, registry, pool)
     }
 
-    // gtests-core: the C++ tests' `MapAdapter` (test/include/mln/test/
-    // map_adapter.hpp): a map over a given file source.
     /// A map whose resources come from `file_source`, whose style parses
     /// against and whose sources load through `registry`, on `pool`.
     ///
@@ -209,6 +212,8 @@ impl Map {
             pixel_ratio,
             cross_source_collisions: map_options.cross_source_collisions,
             fast_pfor_enabled: map_options.fast_pfor_enabled,
+            fade_duration: map_options.fade_duration,
+            idled: false,
             unused_style_image_policy: map_options.unused_style_image_policy,
             terrain: map_options.terrain,
             elevation: None,
@@ -219,8 +224,7 @@ impl Map {
             feature_state: FeatureStateStore::default(),
             camera_mutated: false,
             tile: TileSettings {
-                // util::DEFAULT_PREFETCH_ZOOM_DELTA
-                prefetch_zoom_delta: 4,
+                prefetch_zoom_delta: mln_style::constants::DEFAULT_PREFETCH_ZOOM_DELTA,
                 lod_min_radius: 3.0,
                 lod_scale: 1.0,
                 lod_pitch_threshold: 60.0,
@@ -410,7 +414,7 @@ impl Map {
                     self.emit(MapEvent::LoadingStarted);
                 }
                 LoadEvent::Parsed(style, font_faces) => {
-                    self.style = Arc::new(style);
+                    self.style = style;
                     self.font_faces = font_faces;
                     self.watch_sources();
                     // A style that loads takes every source's feature state
@@ -441,11 +445,11 @@ impl Map {
                     self.emit(MapEvent::SpriteError(sprite, error));
                 }
                 LoadEvent::SourceDescribed { load, result: Err(error) } => {
-                    log::error!(target: log_target::STYLE, "Failed to load source {}: {error}", load.id);
+                    tracing::error!(target: log_target::STYLE, source_id = %load.id, error = %error, "Failed to load a source");
                     self.on_resource_error(error);
                 }
                 LoadEvent::SourceDescribed { load, result: Ok(description) } => {
-                    let previous = self.style.get_source(&load.id).cloned();
+                    let previous = self.style.source(&load.id).cloned();
                     let edit = Edit::SetSourceDescription {
                         id: load.id.to_string(),
                         instance: load.instance,
@@ -456,7 +460,7 @@ impl Map {
                         // The source is loaded now, which the update says.
                         self.on_update();
                     }
-                    if let (Some(previous), Some(source)) = (previous, self.style.get_source(&load.id))
+                    if let (Some(previous), Some(source)) = (previous, self.style.source(&load.id))
                         && self
                             .registry
                             .source_type(source.info().name)
@@ -547,7 +551,7 @@ impl Map {
                 }
             }
             RendererEvent::StyleImageMissing(id) => {
-                if self.style.get_image(&id).is_none() {
+                if self.style.image(&id).is_none() {
                     self.emit(MapEvent::StyleImageMissing { id });
                 }
                 self.on_update();
@@ -555,7 +559,7 @@ impl Map {
             RendererEvent::UnusedStyleImages(ids) => {
                 if self.unused_style_image_policy == UnusedStyleImagePolicy::Remove {
                     for id in ids {
-                        if self.style.get_image(&id).is_some_and(|image| !image.keep_unused) {
+                        if self.style.image(&id).is_some_and(|image| !image.keep_unused) {
                             let _ = self.apply_loaded(Edit::RemoveImage(id));
                         }
                     }
@@ -582,7 +586,7 @@ impl Map {
             if std::mem::replace(&mut self.render_failing, true) {
                 return;
             }
-            self.repaint_at.get_or_insert(Instant::now() + RETRY_DELAY);
+            self.repaint_at.get_or_insert(self.transform.clock_now() + RETRY_DELAY);
         } else if still_image_request_id != 0 && still_image_request_id == self.still_image_request_id {
             self.on_resource_error(error.clone());
         }
@@ -636,6 +640,7 @@ impl Map {
                 && self.repaint_at.is_none()
                 && update_id == self.update_id
             {
+                self.idled = true;
                 self.emit(MapEvent::Idle);
             }
         } else if self.renderer_fully_loaded
@@ -677,7 +682,7 @@ impl Map {
         // An update once the time the map changes next came shows the map at
         // that time, though the host's last frame came before it.
         let time_point = match (time_point, self.repaint_at.take()) {
-            (Some(time), Some(at)) if Instant::now() >= at => Some(time.max(at)),
+            (Some(time), Some(at)) if self.transform.clock_now() >= at => Some(time.max(at)),
             (time_point, _) => time_point,
         };
 
@@ -686,7 +691,7 @@ impl Map {
         self.transform.set_terrain(ground);
         self.transform.update_transitions(time_point);
         let projection = self.projection_at(self.transform.view().zoom());
-        self.transform.set_projection_definition(&projection);
+        self.transform.set_projection(projection);
         self.follow_terrain();
 
         self.update_id += 1;
@@ -710,6 +715,8 @@ impl Map {
             update_id: self.update_id,
             cross_source_collisions: self.cross_source_collisions,
             fast_pfor_enabled: self.fast_pfor_enabled,
+            fade_duration: self.fade_duration,
+            fades: self.idled,
             terrain: self.terrain,
             elevation: self.elevation.clone(),
             tile_lod_min_radius: self.tile.lod_min_radius,
@@ -720,7 +727,7 @@ impl Map {
             subdivision_granularity: if self.mode == MapMode::Tile {
                 SubdivisionGranularitySetting::none()
             } else {
-                self.style.get_projection().get_subdivision_granularity()
+                self.style.projection().subdivision_granularity()
             },
         };
 
@@ -734,7 +741,7 @@ impl Map {
         // has to be in place first.
         let zoom = camera.zoom.unwrap_or_else(|| self.transform.view().zoom());
         let projection = self.projection_at(zoom);
-        self.transform.set_projection_definition(&projection);
+        self.transform.set_projection(projection);
         // So does the terrain, which applies only on Mercator.
         let ground = self.terrain_ground();
         self.transform.set_terrain(ground);
@@ -742,24 +749,38 @@ impl Map {
         self.on_update();
     }
 
-    /// The style's projection at the zoom; always Mercator in tile mode,
-    /// whose tiles are Mercator tiles.
-    fn projection_at(&self, zoom: f64) -> ProjectionDefinition {
-        if self.mode == MapMode::Tile {
-            return ProjectionDefinition::new(ProjectionType::Mercator);
+    /// What the map draws in at the zoom: the style's registered projection,
+    /// in every map mode, or its built-in projection at the zoom, always
+    /// Mercator in tile mode.
+    fn projection_at(&self, zoom: f64) -> ViewProjection {
+        let world = self.style.world();
+        if world != MERCATOR {
+            return ViewProjection::Registered(world);
         }
-        self.style.get_projection().evaluate(zoom as f32)
+        if self.mode == MapMode::Tile {
+            return ProjectionDefinition::new(ProjectionType::Mercator).into();
+        }
+        self.style.projection().evaluate(zoom).into()
     }
 
     /// Gives the transform the style's current projection, which constrains
-    /// the target of an animation it starts. The style reports each change
-    /// to its projection, and the map calls this then.
+    /// the target of an animation it starts, and what it draws in. The style
+    /// reports each change to its projection, and the map calls this then. A
+    /// registered name that the registry lacks draws Mercator, with a
+    /// warning.
     fn share_projection_with_transform(&mut self) {
-        let projection = (self.mode != MapMode::Tile).then(|| Arc::clone(self.style.get_projection()));
+        if let Some(name) = self.style.projection().registered_name()
+            && self.style.registry().projection(name).is_none()
+        {
+            tracing::warn!(target: log_target::GENERAL, name, "The style's projection isn't registered: the map draws in Mercator");
+        }
+        let projection = (self.mode != MapMode::Tile).then(|| Arc::clone(self.style.projection()));
         self.transform.set_projection_for_zoom(Some(Rc::new(move |zoom: f64| match &projection {
-            Some(projection) => projection.evaluate(zoom as f32),
+            Some(projection) => projection.evaluate(zoom),
             None => ProjectionDefinition::new(ProjectionType::Mercator),
         })));
+        let projection = self.projection_at(self.transform.view().zoom());
+        self.transform.set_projection(projection);
     }
 
     // MARK: - Still images
@@ -958,17 +979,19 @@ impl Map {
 
     /// Reacts to the change from `before` to the current version: keeps
     /// `before` when nothing changed, and otherwise starts the loads of new
-    /// sources, shares a new projection with the transform and publishes an
-    /// update. Returns whether anything changed.
+    /// sources, and of sources described in the world square that a new
+    /// projection changes, shares a new projection with the transform and
+    /// publishes an update. Returns whether anything changed.
     fn react_to_change(&mut self, before: Arc<Style>) -> bool {
         if before.is_same_version(&self.style) {
             self.style = before;
             return false;
         }
-        if !Arc::ptr_eq(before.get_sources(), self.style.get_sources()) {
+        let new_projection = !Arc::ptr_eq(before.projection(), self.style.projection());
+        if new_projection || !Arc::ptr_eq(before.sources(), self.style.sources()) {
             self.watch_sources();
         }
-        if !Arc::ptr_eq(before.get_projection(), self.style.get_projection()) {
+        if new_projection {
             self.share_projection_with_transform();
         }
         self.on_update();
@@ -996,7 +1019,7 @@ impl Map {
         if !self.loader.document_loaded() {
             return Err(Error::invalid_state("style is not loaded"));
         }
-        if self.style.get_source(id).is_some() {
+        if self.style.source(id).is_some() {
             return Err(Error::already_exists(format!("source \"{id}\" already exists")));
         }
         let value: serde_json::Value = serde_json::from_str(json)
@@ -1012,11 +1035,11 @@ impl Map {
     /// Removes the source `id` from the style and gives it back, unless a
     /// layer uses it, which logs a warning.
     pub fn remove_source(&mut self, id: &str) -> Option<Source> {
-        if self.style.get_layers().any(|layer| layer.get_source_id() == id) {
-            log::warn!(target: log_target::GENERAL, "Source '{id}' is in use, cannot remove");
+        if self.style.layers().any(|layer| layer.source_id() == id) {
+            tracing::warn!(target: log_target::GENERAL, source_id = %id, "Source is in use, cannot remove");
             return None;
         }
-        let source = self.style.get_source(id)?.clone();
+        let source = self.style.source(id)?.clone();
         self.edit_style(|style| style.apply(Edit::RemoveSource(id.to_owned()))).ok()?;
         Some(source)
     }
@@ -1024,12 +1047,12 @@ impl Map {
     /// The style's source `id`.
     #[must_use]
     pub fn source(&self, id: &str) -> Option<&Source> {
-        self.style.get_source(id)
+        self.style.source(id)
     }
 
     /// The style's sources, in the order they were added.
     pub fn sources(&self) -> impl Iterator<Item = &Source> {
-        self.style.get_sources().iter()
+        self.style.sources().iter()
     }
 
     /// Loads the style document `json`, which replaces the style, and
@@ -1165,8 +1188,9 @@ impl Map {
     /// [`STALE_FRAME_TIME`](crate::camera::transform::STALE_FRAME_TIME) counts as
     /// unset, so commands made while the host isn't drawing start now. If an
     /// animation runs, the map updates for this frame at once. `None` goes
-    /// back to sampling at `Instant::now()` whenever the map updates. Still
-    /// images ignore it. See
+    /// back to sampling at `Instant::now()` whenever the map updates. A
+    /// [held](FrameClock::hold) frame clock keeps its time. Still images
+    /// ignore it. See
     /// [`Transform::set_frame_time`](crate::camera::transform::Transform::set_frame_time).
     pub fn set_frame_time(&mut self, time: Option<Instant>) {
         self.transform.set_frame_time(time);
@@ -1199,13 +1223,17 @@ impl Map {
     ///
     /// Over terrain, the area is where the view meets the plane through the
     /// camera's center, as [`camera_for_lat_lngs`](Self::camera_for_lat_lngs)
-    /// fits it.
+    /// fits it. In a registered projection, where north needn't be up, they
+    /// are the bounds of the locations at the view's four corners.
     pub fn lat_lng_bounds_for_camera(&self, camera: &CameraOptions) -> Result<LatLngBounds, Error> {
         let shallow = self.fitting_transform(camera);
         let size = shallow.state().view().size();
 
         if shallow.state().view().is_globe() {
             return globe_bounds(&shallow);
+        }
+        if !shallow.view().world().wraps() {
+            return corner_bounds(&shallow);
         }
         Ok(LatLngBounds::hull(
             shallow.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(0.0, 0.0), WrapMode::Wrapped)?,
@@ -1216,19 +1244,30 @@ impl Map {
         ))
     }
 
-    // gtests-core: cameraForLatLngBounds, cameraForLatLngs,
-    // latLngBoundsForCameraUnwrapped (test/map/map.test.cpp).
-    /// The camera that fits `bounds` in the view, as
-    /// [`camera_for_lat_lngs`](Self::camera_for_lat_lngs) fits its corners.
+    /// The camera that fits `bounds` in the view: on the flat map, the box
+    /// sampled in the world square as [`WorldMapping::lng_lat_box_samples`]
+    /// samples it, at the bearing, grown by how far its edges curve between
+    /// samples, since the corners alone miss most of a box whose edges
+    /// curve, as a polar cap's do in a polar projection; on the globe, its
+    /// corners, as [`camera_for_lat_lngs`](Self::camera_for_lat_lngs) fits
+    /// them.
     pub fn camera_for_lat_lng_bounds(
         &self,
         bounds: &LatLngBounds,
         options: &CameraFitOptions,
     ) -> Result<CameraOptions, Error> {
-        self.camera_for_lat_lngs(
-            &[bounds.northwest(), bounds.southwest(), bounds.southeast(), bounds.northeast()],
-            options,
-        )
+        self.camera_fitting(options, |transform, padding, max_zoom| {
+            let view = transform.view();
+            if view.is_globe() {
+                let corners = [bounds.northwest(), bounds.southwest(), bounds.southeast(), bounds.northeast()];
+                return camera_for_lat_lngs(&corners, transform, padding, &options.margin, max_zoom);
+            }
+            let samples = view.world().lng_lat_box_samples(bounds);
+            let pixels: Vec<ScreenCoordinate> =
+                samples.points.iter().map(|point| transform.world_to_screen_coordinate(point)).collect();
+            let bulge = samples.bulge * Projection::world_size(view.scale());
+            camera_for_pixels(&pixels, bulge, transform, padding, &options.margin, max_zoom)
+        })
     }
 
     /// The padding that the camera's running changes head for, which a fit
@@ -1263,6 +1302,20 @@ impl Map {
         if lat_lngs.is_empty() {
             return Ok(CameraOptions::default());
         }
+        self.camera_fitting(options, |transform, padding, max_zoom| {
+            camera_for_lat_lngs(lat_lngs, transform, padding, &options.margin, max_zoom)
+        })
+    }
+
+    /// The camera with the center and zoom that `fit` fits on a copy of the
+    /// map's transform at `options`' bearing and pitch, given the fitted
+    /// camera's padding and the highest zoom the fit may choose, and with
+    /// that padding, bearing and pitch.
+    fn camera_fitting(
+        &self,
+        options: &CameraFitOptions,
+        fit: impl FnOnce(&Transform, &EdgeInsets, f64) -> Result<CameraOptions, Error>,
+    ) -> Result<CameraOptions, Error> {
         let padding = options.padding.unwrap_or_else(|| self.end_padding());
         let transform = self.fitting_transform(&CameraOptions {
             bearing: options.bearing,
@@ -1274,7 +1327,7 @@ impl Map {
             padding: Some(padding),
             bearing: Some(mln_style::math::rad2deg(-transform.view().angle())),
             pitch: Some(mln_style::math::rad2deg(transform.view().pitch())),
-            ..camera_for_lat_lngs(lat_lngs, &transform, &padding, &options.margin, max_zoom)?
+            ..fit(&transform, &padding, max_zoom)?
         })
     }
 
@@ -1296,14 +1349,18 @@ impl Map {
 
     /// The bounds of the area the map shows from `camera`, with the corners
     /// unwrapped toward the center, so that the bounds can cross the
-    /// antimeridian. Fails as
-    /// [`lat_lng_bounds_for_camera`](Self::lat_lng_bounds_for_camera) does.
+    /// antimeridian; in a registered projection, whose world doesn't wrap,
+    /// as [`lat_lng_bounds_for_camera`](Self::lat_lng_bounds_for_camera)
+    /// gives them. Fails as that does.
     pub fn lat_lng_bounds_for_camera_unwrapped(&self, camera: &CameraOptions) -> Result<LatLngBounds, Error> {
         let shallow = self.fitting_transform(camera);
         let size = shallow.state().view().size();
 
         if shallow.state().view().is_globe() {
             return globe_bounds(&shallow);
+        }
+        if !shallow.view().world().wraps() {
+            return corner_bounds(&shallow);
         }
         let width = f64::from(size.width);
         let height = f64::from(size.height);
@@ -1472,7 +1529,6 @@ impl Map {
         }
     }
 
-    // gtests-core: projection and prefetch zoom delta (test/map, test/api).
     // MARK: - Projection
 
     /// The screen point of `lat_lng`, in the copy of the world nearest the
@@ -1575,7 +1631,7 @@ impl Map {
         if self.transform.follow_terrain() && still && grounded {
             self.ground_moves += 1;
             if self.ground_moves == MAX_GROUND_MOVES_PER_STILL {
-                log::warn!(
+                tracing::warn!(
                     target: log_target::RENDER,
                     "The camera didn't settle on the terrain: the still image shows it where it last moved"
                 );
@@ -1589,7 +1645,7 @@ impl Map {
     fn terrain_ground(&mut self) -> Option<TerrainGround> {
         // The renderer tells of the ground only after it draws an update
         // without it, so the map, which owns the style, lets go first.
-        if self.style.get_terrain().is_none() {
+        if self.style.terrain().is_none() {
             self.elevation = None;
         }
         self.terrain_applies()
@@ -1599,7 +1655,7 @@ impl Map {
     /// Whether the style's terrain applies: it has terrain, outside tile
     /// mode, on every projection.
     fn terrain_applies(&self) -> bool {
-        self.style.get_terrain().is_some() && self.mode != MapMode::Tile
+        self.style.terrain().is_some() && self.mode != MapMode::Tile
     }
 
     /// The ground of the style's terrain as the renderer last drew it, which
@@ -1670,26 +1726,30 @@ impl Map {
     }
 
     /// Logs the style's sources and their state.
+    ///
+    /// The dump is text for people to read, a fixed sequence of lines that the
+    /// C API's hosts and tests read as records, so each line carries its
+    /// values in its message rather than in fields.
     pub fn dump_debug_logs(&self) {
         let rule = "-".repeat(80);
-        log::info!(target: log_target::GENERAL, "{rule}");
-        log::info!(target: log_target::GENERAL, "styleURL: {}", self.loader.url().unwrap_or_default());
-        for source in self.style.get_sources().iter() {
-            log::info!(target: log_target::GENERAL, "Source::id: {}", source.id());
-            log::info!(
+        tracing::info!(target: log_target::GENERAL, "{rule}");
+        tracing::info!(target: log_target::GENERAL, "styleURL: {}", self.loader.url().unwrap_or_default());
+        for source in self.style.sources().iter() {
+            tracing::info!(target: log_target::GENERAL, "Source::id: {}", source.id());
+            tracing::info!(
                 target: log_target::GENERAL,
                 "Source::loaded: {}",
                 i32::from(self.loader.source_loaded(source.id()))
             );
         }
-        log::info!(target: log_target::GENERAL, "{rule}");
+        tracing::info!(target: log_target::GENERAL, "{rule}");
     }
 }
 
 /// The ids of the sources that are in both `before` and `after`, as the same
 /// instance, and changed from one to the other, in `after`'s order.
 fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
-    let (old, new) = (before.get_sources(), after.get_sources());
+    let (old, new) = (before.sources(), after.sources());
     if Arc::ptr_eq(old, new) {
         return Vec::new();
     }
@@ -1701,8 +1761,6 @@ fn changed_sources(before: &Style, after: &Style) -> Vec<String> {
         .collect()
 }
 
-// gtests-core: the free function `cameraForLatLngs(latLngs, transform,
-// padding)` of map.cpp (Map::cameraForLatLngs and MapProjection use it).
 /// The center and zoom that fit `lat_lngs`, as `transform` shows them,
 /// inside the view inset by `padding` and `margin`, for a camera with
 /// `padding`, at a zoom no higher than `max_zoom` or the transform's limit.
@@ -1741,18 +1799,39 @@ fn camera_for_lat_lngs_on_screen(
     margin: &EdgeInsets,
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
+    let pixels: Vec<ScreenCoordinate> =
+        lat_lngs.iter().map(|lat_lng| transform.lat_lng_to_screen_coordinate(lat_lng)).collect();
+    camera_for_pixels(&pixels, 0.0, transform, padding, margin, max_zoom)
+}
+
+/// The center and zoom that fit every point of `pixels`, screen points (y
+/// down) of `transform`'s view, with `bulge` pixels around them, inside the
+/// view inset by `padding` and `margin`, for a camera with `padding`, at a
+/// zoom no higher than `max_zoom` or the transform's limit. Fails as
+/// `Map::camera_for_lat_lngs` does.
+fn camera_for_pixels(
+    pixels: &[ScreenCoordinate],
+    bulge: f64,
+    transform: &Transform,
+    padding: &EdgeInsets,
+    margin: &EdgeInsets,
+    max_zoom: f64,
+) -> Result<CameraOptions, Error> {
     let size = transform.state().view().size();
     let insets = total_insets(padding, margin);
     // Calculate the bounds of the possibly rotated shape with respect to the viewport.
     let mut ne_pixel = ScreenCoordinate::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
     let mut sw_pixel = ScreenCoordinate::new(f64::INFINITY, f64::INFINITY);
-    for lat_lng in lat_lngs {
-        let pixel = transform.lat_lng_to_screen_coordinate(lat_lng);
-        // std::min / std::max
+    for &pixel in pixels {
+        // A NaN pixel moves neither corner.
         sw_pixel.x = if pixel.x < sw_pixel.x { pixel.x } else { sw_pixel.x };
         ne_pixel.x = if ne_pixel.x < pixel.x { pixel.x } else { ne_pixel.x };
         sw_pixel.y = if pixel.y < sw_pixel.y { pixel.y } else { sw_pixel.y };
         ne_pixel.y = if ne_pixel.y < pixel.y { pixel.y } else { ne_pixel.y };
+    }
+    if bulge != 0.0 {
+        sw_pixel = ScreenCoordinate::new(sw_pixel.x - bulge, sw_pixel.y - bulge);
+        ne_pixel = ScreenCoordinate::new(ne_pixel.x + bulge, ne_pixel.y + bulge);
     }
     let width = ne_pixel.x - sw_pixel.x;
     let height = ne_pixel.y - sw_pixel.y;
@@ -1776,7 +1855,7 @@ fn camera_for_lat_lngs_on_screen(
             transform.state().limits().max_zoom,
         );
     } else {
-        log::error!(
+        tracing::error!(
             target: log_target::GENERAL,
             "Unable to calculate appropriate zoom level for bounds. Vertical or horizontal padding is greater than \
              map's height or width."
@@ -1798,10 +1877,10 @@ fn camera_for_lat_lngs_on_screen(
     })
 }
 
-/// GL JS `solveVectorScale`: how much to scale the globe for a surface point
-/// to land on `target` along one clip axis, or nothing when the equation
-/// degenerates. Zooming out also moves the camera along `to_center`, so the
-/// point solved for is `vector * t + to_center * (1 - t)`.
+/// How much to scale the globe for a surface point to land on `target` along
+/// one clip axis, or nothing when the equation degenerates. Zooming out also
+/// moves the camera along `to_center`, so the point solved for is `vector * t +
+/// to_center * (1 - t)`.
 fn globe_scale_for_clip_target(
     vector: DVec3,
     to_center: DVec3,
@@ -1841,9 +1920,9 @@ fn keep_smallest_scale(smallest: &mut f64, candidate: Option<f64>) {
     }
 }
 
-/// GL JS `VerticalPerspectiveCameraHelper.cameraForBoxAndBearing`: fit the
-/// flat world first, then scale the globe until every corner and edge
-/// midpoint of the bounds is inside the padded viewport, with no pitch.
+/// The camera that fits `lat_lngs` on the globe: fit the flat world first,
+/// then scale the globe until every corner and edge midpoint of their
+/// bounds is inside the padded viewport, with no pitch.
 /// Fails as `Map::camera_for_lat_lngs` does.
 fn camera_for_lat_lngs_on_globe(
     lat_lngs: &[LatLng],
@@ -1853,7 +1932,7 @@ fn camera_for_lat_lngs_on_globe(
     max_zoom: f64,
 ) -> Result<CameraOptions, Error> {
     let mut flat = Transform::from_state(transform.state().clone());
-    flat.set_projection_definition(&ProjectionDefinition::new(ProjectionType::Mercator));
+    flat.set_projection(ProjectionDefinition::new(ProjectionType::Mercator).into());
     flat.jump_to(&CameraOptions { pitch: Some(0.0), roll: Some(0.0), ..Default::default() });
     let fit = camera_for_lat_lngs_on_screen(lat_lngs, &flat, padding, margin, max_zoom)?;
     let (Some(fit_center), Some(fit_zoom)) = (fit.center, fit.zoom) else {
@@ -1921,7 +2000,7 @@ fn camera_for_lat_lngs_on_globe(
         }
     }
     if !smallest.is_finite() || smallest == 0.0 {
-        log::warn!(target: log_target::GENERAL, "Unable to fit the bounds on the globe; keeping the flat fit.");
+        tracing::warn!(target: log_target::GENERAL, "Unable to fit the bounds on the globe; keeping the flat fit.");
         return Ok(fit);
     }
     Ok(CameraOptions {
@@ -1934,10 +2013,24 @@ fn camera_for_lat_lngs_on_globe(
     })
 }
 
-/// GL JS's globe bounds: the farthest of eight edge points on each side of
-/// the center, where points off the planet fall on its horizon, widened to
-/// every longitude when a pole is on screen.
-/// Fails as `Map::lat_lng_bounds_for_camera` does.
+/// The bounds of the locations at the corners of `transform`'s view, for a
+/// world that doesn't wrap, where north needn't be up and the view's
+/// north-west corner needn't be the area's. Fails as
+/// `Map::lat_lng_bounds_for_camera` does.
+fn corner_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
+    let size = transform.state().view().size();
+    let (width, height) = (f64::from(size.width), f64::from(size.height));
+    let at = |x: f64, y: f64| transform.screen_coordinate_to_lat_lng(&ScreenCoordinate::new(x, y), WrapMode::Unwrapped);
+    let mut bounds = LatLngBounds::hull(at(0.0, 0.0)?, at(width, height)?);
+    bounds.extend(&at(width, 0.0)?);
+    bounds.extend(&at(0.0, height)?);
+    Ok(bounds)
+}
+
+/// The bounds the globe shows: the farthest of eight edge points on each side
+/// of the center, where points off the planet fall on its horizon, widened to
+/// every longitude when a pole is on screen. Fails as
+/// `Map::lat_lng_bounds_for_camera` does.
 fn globe_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
     let width = f64::from(transform.state().view().size().width);
     let height = f64::from(transform.state().view().size().height);
@@ -1972,8 +2065,7 @@ fn globe_bounds(transform: &Transform) -> Result<LatLngBounds, Error> {
     north += center.latitude();
 
     let on_screen = |pole: &LatLng| {
-        // In front of the camera and inside its depth range, as GL JS's
-        // isSurfacePointOnScreen asks.
+        // In front of the camera and inside its depth range.
         let (_, clip) =
             VerticalPerspectiveProjection::lat_lng_to_screen_coordinate(transform.state().view(), pole, 0.0);
         if clip[3] <= 0.0 || (clip[2] / clip[3]).abs() >= 1.0 {

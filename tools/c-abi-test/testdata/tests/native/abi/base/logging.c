@@ -172,7 +172,7 @@ LOG_STATE_CASE(a_failed_discarded_command_logs_one_warning) {
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_WARNING, probe.severity);
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, probe.event);
   char status[32];
-  snprintf(status, sizeof(status), "status %d", MLN_STATUS_INVALID_STATE);
+  snprintf(status, sizeof(status), "status=%d", MLN_STATUS_INVALID_STATE);
   TEST_ASSERT_NOT_NULL(strstr(probe.message, status));
   TEST_ASSERT_NOT_NULL(strstr(probe.message, "map has no open command group"));
   mln_test_destroy_map(map);
@@ -180,7 +180,7 @@ LOG_STATE_CASE(a_failed_discarded_command_logs_one_warning) {
 }
 
 // What a log callback and its release saw when they called back into the
-// logging API, which MapLibre Native runs under a mutex that is not recursive.
+// logging API, which refuses calls from inside a log callback or its release.
 typedef struct reentry_probe {
   atomic_int callback_status;
   atomic_int release_status;

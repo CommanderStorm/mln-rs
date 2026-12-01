@@ -2,7 +2,7 @@
 //! each backend writes the module naga parses as its own shading language.
 //!
 //! A program's GLSL ([`GlslSource`](mln_gfx::shaders::source::GlslSource))
-//! is MapLibre Native's Vulkan GLSL, written for naga's GLSL front end
+//! is Vulkan GLSL, written for naga's GLSL front end
 //! ([`Module::parse`]). Its clip space is y-up, as naga's IR is: a back end
 //! for a y-down clip space flips Y. A program's declarations, what each stage
 //! reads of its buffers, textures and attributes, come from the program

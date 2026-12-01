@@ -66,33 +66,23 @@ pub(crate) fn clip_lines(lines: &GeometryCollection, x1: i16, y1: i16, x2: i16, 
 
 #[cfg(test)]
 mod tests {
-    use geometry::Point;
-    use mln_style::feature::GeometryCoordinates;
-
     use super::*;
-
-    fn collection(lines: &[&[(i16, i16)]]) -> GeometryCollection {
-        GeometryCollection::from(
-            lines
-                .iter()
-                .map(|line| line.iter().map(|&(x, y)| Point::new(x, y)).collect::<GeometryCoordinates>())
-                .collect::<Vec<_>>(),
-        )
-    }
+    use crate::layers::test_support::collection;
 
     #[test]
-    fn clips_to_box() {
-        // A horizontal line crossing the box, a line fully outside, and a
-        // diagonal line entering through the left edge.
-        let lines = collection(&[&[(-10, 5), (20, 5)], &[(-10, -10), (-5, -5)], &[(-5, 0), (5, 10)]]);
-        let clipped = clip_lines(&lines, 0, 0, 10, 10);
-        assert_eq!(clipped, collection(&[&[(0, 5), (10, 5)], &[(0, 5), (5, 10)]]));
-    }
-
-    #[test]
-    fn joins_consecutive_segments() {
-        let lines = collection(&[&[(1, 1), (2, 2), (3, 3), (20, 3), (20, 4), (4, 4)]]);
-        let clipped = clip_lines(&lines, 0, 0, 10, 10);
-        assert_eq!(clipped, collection(&[&[(1, 1), (2, 2), (3, 3), (10, 3)], &[(10, 4), (4, 4)]]));
+    fn lines_are_clipped_to_the_box_and_joined_where_they_stay_in_it() {
+        for (lines, expected) in [
+            // Crossing the box, outside it, and entering through its left.
+            (
+                collection(&[&[(-10, 5), (20, 5)], &[(-10, -10), (-5, -5)], &[(-5, 0), (5, 10)]]),
+                collection(&[&[(0, 5), (10, 5)], &[(0, 5), (5, 10)]]),
+            ),
+            (
+                collection(&[&[(1, 1), (2, 2), (3, 3), (20, 3), (20, 4), (4, 4)]]),
+                collection(&[&[(1, 1), (2, 2), (3, 3), (10, 3)], &[(10, 4), (4, 4)]]),
+            ),
+        ] {
+            assert_eq!(clip_lines(&lines, 0, 0, 10, 10), expected);
+        }
     }
 }

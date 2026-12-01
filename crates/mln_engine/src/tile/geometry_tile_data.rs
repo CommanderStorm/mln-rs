@@ -1,4 +1,4 @@
-// Polygon fixup runs on i_overlay, where C++ uses wagyu. Ring classification
+// Polygon fixup runs on i_overlay. Ring classification
 // and the conversions to and from longitude/latitude are in
 // `mln_style::feature`, where expressions reach them.
 
@@ -7,6 +7,7 @@ use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::i_float::int::point::IntPoint;
+use mln_style::crs::WorldMapping;
 use mln_style::feature::{
     Feature, GeometryCollection, GeometryCoordinates, GeometryTileFeature, convert_geometry, signed_area,
 };
@@ -53,16 +54,19 @@ pub fn limit_holes(polygon: &mut GeometryCollection, max_holes: u32) {
 }
 
 /// Converts a feature of `tile_id` whose geometry is `geometries` to a
-/// `Feature` in longitude/latitude, with its properties and id. Fails as
-/// [`convert_geometry`] does.
+/// `Feature` in longitude/latitude, with its properties and id: through
+/// `world`, the mapping of the map whose tile it is, from that map's world
+/// square. Fails as [`convert_geometry`] does.
 pub(crate) fn convert_feature(
     feature: &dyn GeometryTileFeature,
     geometries: &GeometryCollection,
     tile_id: &CanonicalTileID,
+    world: &WorldMapping,
 ) -> Result<Feature<f64>, TileError> {
-    let mut converted = Feature::new(convert_geometry(feature.get_type(), geometries, tile_id)?);
-    converted.properties = feature.get_properties().into_owned();
-    converted.id = feature.get_id();
+    let geometry = convert_geometry(feature.feature_type(), geometries, tile_id, world)?;
+    let mut converted = Feature::new(geometry);
+    converted.properties = feature.properties().into_owned();
+    converted.id = feature.id();
     Ok(converted)
 }
 
@@ -125,49 +129,23 @@ mod tests {
         }
     }
 
-    // gtest: GeometryTileData.limitHoles1
     #[test]
-    fn limit_holes1() {
-        let mut polygon = collection(&[
-            &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)],
-            &[(30, 30), (32, 30), (32, 32), (30, 30)],
-            &[(10, 10), (20, 10), (20, 20), (10, 10)],
-        ]);
-
-        limit_holes(&mut polygon, 1);
-
-        // output: polygon 1 has 1 exterior, 1 interior
-        assert_eq!(polygon.len(), 2);
-
-        // ensure we've kept the right rings (ones with largest areas)
-        assert_eq!(polygon[0][0].x, 0);
-        assert_eq!(polygon[1][0].x, 10);
+    fn limit_holes_keeps_the_largest_holes_in_any_order() {
+        let outer: &[(i16, i16)] = &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)];
+        let small: &[(i16, i16)] = &[(30, 30), (32, 30), (32, 32), (30, 30)];
+        let large: &[(i16, i16)] = &[(10, 10), (20, 10), (20, 20), (10, 10)];
+        for rings in [[outer, small, large], [outer, large, small]] {
+            let mut polygon = collection(&rings);
+            limit_holes(&mut polygon, 1);
+            assert_eq!(polygon.len(), 2);
+            assert_eq!((polygon[0][0].x, polygon[1][0].x), (0, 10));
+        }
     }
 
-    // gtest: GeometryTileData.limitHoles2
     #[test]
-    fn limit_holes2() {
-        let mut polygon = collection(&[
-            &[(0, 0), (0, 40), (40, 40), (40, 0), (0, 0)],
-            &[(10, 10), (20, 10), (20, 20), (10, 10)],
-            &[(30, 30), (32, 30), (32, 32), (30, 30)],
-        ]);
-
-        limit_holes(&mut polygon, 1);
-
-        // output: polygon 1 has 1 exterior, 1 interior
-        assert_eq!(polygon.len(), 2);
-
-        // ensure we've kept the right rings (ones with largest areas)
-        assert_eq!(polygon[0][0].x, 0);
-        assert_eq!(polygon[1][0].x, 10);
-    }
-
-    // gtest: GeometryTileData.limitHoles3
-    #[test]
-    fn limit_holes3() {
+    fn limit_holes_compares_the_areas_of_holes_wound_either_way() {
         // real world polygon with interior rings with negative areas
-        // that need to be sorted in `limitHoles` by comparing absolute
+        // that need to be sorted in `limit_holes` by comparing absolute
         // area not signed
         let mut polygon = collection(&[
             &[

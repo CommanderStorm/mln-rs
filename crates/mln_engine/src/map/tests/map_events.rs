@@ -22,13 +22,7 @@ use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{Kind, Response};
 
 fn map(options: MapOptions, run_loop: &Queue<()>) -> Map {
-    Map::with_file_source(
-        StubFileSource::on_queue(run_loop, ResponseType::Asynchronous),
-        options,
-        crate::tests::registry(),
-        &crate::map::tests::pool(),
-    )
-    .expect("map")
+    super::test_map(StubFileSource::on_queue(run_loop, ResponseType::Asynchronous), options)
 }
 
 /// Reports `event` to the map as its renderer would.
@@ -64,7 +58,11 @@ fn camera_commands_report_their_changes_in_order() {
     map.drain_events();
 
     map.jump_to(&CameraOptions { zoom: Some(2.0), ..Default::default() });
-    let change = CameraChange { mode: CameraChangeMode::Immediate, source: CameraChangeSource::Command };
+    let change = CameraChange {
+        mode: CameraChangeMode::Immediate,
+        source: CameraChangeSource::Command,
+        ..CameraChange::default()
+    };
     let events = map.drain_events();
     assert!(
         matches!(events.as_slice(), [MapEvent::CameraWillChange(will), MapEvent::CameraDidChange(did)] if *will == change && *did == change),
@@ -87,6 +85,10 @@ fn a_style_load_applies_in_the_call_that_loads_it() {
     let loading = events.iter().position(|event| matches!(event, MapEvent::LoadingStarted));
     let loaded = events.iter().position(|event| matches!(event, MapEvent::StyleLoaded));
     assert!(loading.is_some() && loading < loaded, "{events:?}");
+
+    // Only the first style moves the camera.
+    map.load_style_json(r#"{"version": 8, "zoom": 6, "sources": {}, "layers": []}"#);
+    assert_eq!(CameraOptions::from(map.snapshot().view.camera).zoom, Some(3.0));
 }
 
 #[test]
@@ -130,8 +132,7 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
         Some(response)
     });
     let options = MapOptions { size: Size::new(512, 1024), ..Default::default() };
-    let mut map =
-        Map::with_file_source(file_source, options, crate::tests::registry(), &crate::map::tests::pool()).expect("map");
+    let mut map = super::test_map(file_source, options);
     assert!(lowest_jump(&mut map) >= 1.0);
 
     // A style load.
@@ -141,7 +142,7 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
     map.process_events();
     assert!(map.style_document_loaded());
     assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
-    let globe_below_3 = (**map.style().get_projection()).clone();
+    let globe_below_3 = (**map.style().projection()).clone();
 
     // A style's JSON that replaces it.
     map.load_style_json(STYLE);
@@ -154,6 +155,24 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
     // A JSON edit.
     map.edit_style(|style| style.set_root_property_json("projection", r#"{"type":"mercator"}"#)).unwrap();
     assert!(lowest_jump(&mut map) >= 1.0);
+}
+
+#[test]
+fn a_global_state_change_reaches_the_transform_through_the_projection() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { size: Size::new(512, 1024), ..Default::default() }, &run_loop);
+    map.load_style_json(
+        r#"{"version": 8, "sources": {}, "layers": [],
+            "state": {"projectionType": {"default": "vertical-perspective"}},
+            "projection": {"type": ["global-state", "projectionType"]}}"#,
+    );
+    assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
+
+    map.edit_style(|style| style.set_global_state_property_json("projectionType", r#""mercator""#)).unwrap();
+    assert!(lowest_jump(&mut map) >= 1.0);
+
+    map.edit_style(|style| style.set_global_state_property_json("projectionType", "null")).unwrap();
+    assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
 }
 
 #[test]
@@ -183,6 +202,8 @@ fn the_waker_runs_when_the_map_has_events() {
 fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions { map_mode: MapMode::Continuous, ..Default::default() }, &run_loop);
+    // The host's frame times, which a held clock ignores.
+    map.frame_clock().hold(None);
     map.load_style_json(STYLE);
     map.process_events();
     map.drain_events();
@@ -224,6 +245,43 @@ fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
     assert_eq!(finished(&mut map), (Some(true), true));
 }
 
+/// On a held clock, the time the map changes next comes once the holder
+/// moves the clock past it, whatever the system's clock says.
+#[test]
+fn a_held_clock_brings_the_next_change_once_it_passes_it() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapOptions { map_mode: MapMode::Continuous, ..Default::default() }, &run_loop);
+    map.load_style_json(STYLE);
+    map.process_events();
+    map.drain_events();
+    // An hour ago: the system's clock is long past the change.
+    let held = crate::tests::start_time().checked_sub(Duration::from_secs(3600)).unwrap();
+    let at = held + Duration::from_millis(300);
+    map.frame_clock().hold(Some(held));
+    let frame = |map: &Map| RendererEvent::RenderFrameFinished {
+        mode: crate::RenderMode::Full,
+        needs_repaint: false,
+        repaint_at: Some(at),
+        placement_changed: false,
+        still_image_request_id: 0,
+        update_id: latest_update(map),
+        stats: Arc::default(),
+        error: None,
+    };
+    let time_point = |map: &Map| map.update_reader().latest().expect("an update").parameters.time_point;
+
+    report(&map, frame(&map));
+    map.process_events();
+    map.trigger_repaint();
+    assert_eq!(time_point(&map), Some(held), "the change hasn't come");
+
+    report(&map, frame(&map));
+    map.process_events();
+    map.frame_clock().hold(Some(at));
+    map.trigger_repaint();
+    assert_eq!(time_point(&map), Some(at));
+}
+
 /// While a host's frame clock samples a running animation, each frame
 /// already showed the animation at its time: the frame's report adds no
 /// update, which would show the frame's camera again and report it as
@@ -232,6 +290,11 @@ fn a_frame_waiting_for_a_placement_asks_for_no_update_until_then() {
 fn a_frame_report_adds_no_update_while_the_frame_clock_samples_an_animation() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapOptions { map_mode: MapMode::Continuous, ..Default::default() }, &run_loop);
+    // The host's frame times, which a held clock ignores. One ahead of the
+    // system's clock stays fresh however slowly the test runs.
+    map.frame_clock().hold(None);
+    let frame = Instant::now() + Duration::from_secs(3600);
+    map.set_frame_time(Some(frame));
     map.load_style_json(STYLE);
     map.update_camera(&CameraUpdate {
         mode: CameraUpdateMode::Ease,
@@ -244,7 +307,7 @@ fn a_frame_report_adds_no_update_while_the_frame_clock_samples_an_animation() {
 
     // The frame's sample updates the map once.
     let updates = map.update_generation();
-    map.set_frame_time(Some(Instant::now()));
+    map.set_frame_time(Some(frame + Duration::from_millis(16)));
     assert_eq!(map.update_generation(), updates + 1);
     map.process_events();
     map.drain_events();
@@ -305,10 +368,10 @@ fn missing_images_reach_the_owner() {
     assert_eq!(missing, ["absent"]);
 }
 
-fn image(id: &str) -> Arc<mln_style::image::Impl> {
+fn image(id: &str) -> Arc<mln_style::image::StyleImage> {
     let pixels = PremultipliedImage::new(Size::new(1, 1));
     Arc::new(
-        mln_style::image::Impl::new(id.to_owned(), pixels, 1.0, false, Vec::new(), Vec::new(), None, None, None)
+        mln_style::image::StyleImage::new(id.to_owned(), pixels, 1.0, false, Vec::new(), Vec::new(), None, None, None)
             .expect("image"),
     )
 }
@@ -322,7 +385,7 @@ fn the_unused_image_policy_decides_what_stays() {
         map.edit_style(|style| style.apply(Edit::AddImage(image("marker")))).unwrap();
         report(&map, RendererEvent::UnusedStyleImages(vec!["marker".to_owned()]));
         map.process_events();
-        assert_eq!(map.style().get_image("marker").is_some(), kept, "{policy:?}");
+        assert_eq!(map.style().image("marker").is_some(), kept, "{policy:?}");
     }
 }
 
@@ -337,8 +400,8 @@ fn an_image_that_keeps_itself_outlasts_the_remove_policy() {
     map.edit_style(|style| style.apply(Edit::AddImage(image("dropped")))).unwrap();
     report(&map, RendererEvent::UnusedStyleImages(vec!["kept".to_owned(), "dropped".to_owned()]));
     map.process_events();
-    assert!(map.style().get_image("kept").is_some());
-    assert!(map.style().get_image("dropped").is_none());
+    assert!(map.style().image("kept").is_some());
+    assert!(map.style().image("dropped").is_none());
 }
 
 #[test]
@@ -416,7 +479,7 @@ fn failed_frame(map: &Map, still_image_request_id: u64, message: Option<&str>) -
         still_image_request_id,
         update_id: latest_update(map),
         stats: Arc::default(),
-        error: message.map(|message| Box::new(Error::native(message))),
+        error: message.map(|message| Box::new(Error::failed(message))),
     }
 }
 
@@ -444,13 +507,13 @@ fn a_failed_frame_fails_only_the_still_image_it_was_drawn_for() {
     report(&map, failed_frame(&map, 1, Some("the GPU failed")));
     map.process_events();
     let ended = map.take_still_image().expect("the image ended").expect_err("the image succeeded");
-    assert_eq!(("the GPU failed", ErrorKind::Native), (ended.message.as_str(), ended.kind));
+    assert_eq!(("the GPU failed", ErrorKind::Failed), (ended.message.as_str(), ended.kind));
     assert_eq!(vec!["the GPU failed".to_owned()], render_errors(&map.drain_events()));
 
     // The first image ends, by a resource that failed, before its frame
     // does; that frame, failed, doesn't fail the next image.
     map.render_still().unwrap();
-    report(&map, RendererEvent::ResourceError(Error::native("a tile failed")));
+    report(&map, RendererEvent::ResourceError(Error::failed("a tile failed")));
     map.process_events();
     assert!(map.take_still_image().expect("the image ended").is_err());
     map.render_still().unwrap();
@@ -477,7 +540,7 @@ fn a_continuous_map_reports_a_run_of_failures_once_and_retries_once() {
     map.drain_events();
     let idle = |events: &[MapEvent]| events.iter().any(|event| matches!(event, MapEvent::Idle));
     let fail = |map: &mut Map, message| {
-        let before = Instant::now();
+        let before = map.frame_clock().get().unwrap();
         report(map, failed_frame(map, 0, Some(message)));
         map.process_events();
         let events = map.drain_events();

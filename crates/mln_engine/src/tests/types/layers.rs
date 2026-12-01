@@ -282,7 +282,7 @@ impl TestGeometry for Symbol {
         let font_stack: Vec<String> = layout.text_font.evaluate(&context);
         for section in &text.sections {
             if let Some(image) = &section.image {
-                if !image.empty() {
+                if !image.is_empty() {
                     cx.need_image(image.id(), ImageType::Icon);
                 }
                 continue;
@@ -292,7 +292,7 @@ impl TestGeometry for Symbol {
             cx.glyphs().glyphs.entry(stack).or_default().extend(ids);
         }
         let icon = layout.icon_image.evaluate(&context);
-        if !icon.empty() {
+        if !icon.is_empty() {
             cx.need_image(icon.id(), ImageType::Icon);
         }
     }
@@ -447,6 +447,11 @@ impl Layer for TestRaster {
 
     fn new(_values: &LayerValues<Raster>) -> Self {
         TestRaster
+    }
+
+    /// The style's `raster-fade-duration`, as the raster layer type fades.
+    fn tile_fade(values: &EvaluatedLayer<Raster>) -> std::time::Duration {
+        std::time::Duration::from_secs_f64(f64::from(values.paint.raster_fade_duration.uniform().max(0.0)) / 1000.0)
     }
 
     fn tile(

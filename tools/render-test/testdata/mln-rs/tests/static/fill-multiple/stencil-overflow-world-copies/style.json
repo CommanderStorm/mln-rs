@@ -1,0 +1,1268 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "84 water fills alternate between two vector sources with different tiles, so that each clips to new tile masks: more than the stencil buffer has values, which the frame clears and starts again. Each fill moves one pixel further down than the one below it, in a color unlike its neighbors', so that it shows in a strip at the top of each tile's water and of each sea, where those above it don't reach. The world copies beside the central one, the east half of copy -1 and the west half of copy 1, draw as the central one does over the same longitudes.",
+      "width": 4096,
+      "height": 512
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 2,
+  "sources": {
+    "middle": {
+      "type": "vector",
+      "maxzoom": 0,
+      "bounds": [
+        -80,
+        -60,
+        80,
+        60
+      ],
+      "tiles": [
+        "local://tiles/0-0-0.mvt?middle"
+      ]
+    },
+    "north": {
+      "type": "vector",
+      "maxzoom": 0,
+      "bounds": [
+        -80,
+        10,
+        80,
+        60
+      ],
+      "tiles": [
+        "local://tiles/0-0-0.mvt?north"
+      ]
+    },
+    "world": {
+      "type": "geojson",
+      "maxzoom": 0,
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -180,
+              -85
+            ],
+            [
+              180,
+              -85
+            ],
+            [
+              180,
+              85
+            ],
+            [
+              -180,
+              85
+            ],
+            [
+              -180,
+              -85
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "world",
+      "type": "fill",
+      "source": "world",
+      "paint": {
+        "fill-color": "pink",
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle0",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          0
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north0",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          1
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle1",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          2
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north1",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          3
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle2",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          4
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north2",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          5
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle3",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          6
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north3",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          7
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle4",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          8
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north4",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          9
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle5",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          10
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north5",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          11
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle6",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          12
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north6",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          13
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle7",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          14
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north7",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          15
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle8",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          16
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north8",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          17
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle9",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          18
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north9",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          19
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle10",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          20
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north10",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          21
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle11",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          22
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north11",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          23
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle12",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          24
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north12",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          25
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle13",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          26
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north13",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          27
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle14",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          28
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north14",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          29
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle15",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          30
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north15",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          31
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle16",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          32
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north16",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          33
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle17",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          34
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north17",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          35
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle18",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          36
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north18",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          37
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle19",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          38
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north19",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          39
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle20",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          40
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north20",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          41
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle21",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          42
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north21",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          43
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle22",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          44
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north22",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          45
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle23",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          46
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north23",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          47
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle24",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          48
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north24",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          49
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle25",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          50
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north25",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          51
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle26",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          52
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north26",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          53
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle27",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          54
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north27",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          55
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle28",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          56
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north28",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          57
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle29",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          58
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north29",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          59
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle30",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          60
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north30",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          61
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle31",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          62
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north31",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          63
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle32",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          64
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north32",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          65
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle33",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          66
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north33",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          67
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle34",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          68
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north34",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          69
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle35",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          70
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north35",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          71
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle36",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          72
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north36",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          73
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle37",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          74
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north37",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          75
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle38",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          76
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north38",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          77
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle39",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          78
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north39",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          79
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle40",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          80
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north40",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#0000ff",
+        "fill-translate": [
+          0,
+          81
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "middle41",
+      "type": "fill",
+      "source": "middle",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#00a0a0",
+        "fill-translate": [
+          0,
+          82
+        ],
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "north41",
+      "type": "fill",
+      "source": "north",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#800080",
+        "fill-translate": [
+          0,
+          83
+        ],
+        "fill-antialias": false
+      }
+    }
+  ]
+}

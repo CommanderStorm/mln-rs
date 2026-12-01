@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use mln_engine::camera::{
     BoundOptions, Camera, CameraCommandId, CameraDelta, CameraFitOptions, CameraOptions, CameraUpdate, Elevation,
     FrameClock, FreeCameraOptions, LogicalExtent, MapProjection, MapView, ProjectionMode, TransitionEnd,
-    TransitionOutcome,
+    TransitionOutcome, ViewProjection,
 };
 use mln_engine::exec::event_queue::Waker;
 use mln_engine::exec::pool::Pool;
@@ -21,6 +21,7 @@ use mln_style::geo::LatLngBounds;
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
 use mln_style::time::Instant;
+use mln_style::types::ProjectionDefinition;
 use mln_style::{Edit, StyleLoadError};
 use parking_lot::Mutex;
 
@@ -60,11 +61,10 @@ pub struct MapOptions {
     /// uses them waits for the platform's font matcher to load. In the
     /// browser, which has no font files to read, the browser draws each
     /// glyph of that text in the font stack's families, then its sans-serif
-    /// font, as MapLibre GL JS does, unshaped.
+    /// font, unshaped.
     pub system_fonts: bool,
     /// Whether CJK ideographs, kana and hangul come from local fonts (the
-    /// fallback font faces, then the system's) before glyph PBFs, as
-    /// MapLibre GL JS's `localIdeographFontFamily` draws them, rather than
+    /// fallback font faces, then the system's) before glyph PBFs, rather than
     /// downloading a glyph PBF for every few characters. On by default.
     pub local_ideographs: bool,
     /// Whether the map's render sessions keep tiles in memory after they
@@ -140,12 +140,8 @@ pub(crate) struct Published {
     /// frame can show.
     applied: AtomicU64,
     /// The map's frame clock, once the map is built: each frame demand sets
-    /// it.
+    /// it, unless it is held.
     frame_clock: OnceLock<FrameClock>,
-    /// Whether the frame clock holds the time that the benchmarks set
-    /// (`bench::hold_frame_clock`), which frame demands leave as it is.
-    #[cfg(feature = "bench")]
-    frame_clock_held: AtomicBool,
     /// The frame samples that demands asked for, numbered from 1, and the
     /// last that the map took and a frame can show.
     samples_requested: AtomicU64,
@@ -197,8 +193,6 @@ impl Published {
             updates: OnceLock::new(),
             applied: AtomicU64::new(0),
             frame_clock: OnceLock::new(),
-            #[cfg(feature = "bench")]
-            frame_clock_held: AtomicBool::new(false),
             samples_requested: AtomicU64::new(0),
             sampled: AtomicU64::new(0),
             sample_queued: AtomicBool::new(false),
@@ -474,7 +468,7 @@ impl Map {
     /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) until the
     /// map is built, and after it is released.
     pub fn snapshot(&self) -> Result<MapSnapshot, Error> {
-        let mut snapshot = self.published(|state| state.snapshot)?;
+        let mut snapshot = self.published(|state| state.snapshot.clone())?;
         // The map publishes an update, which the renderer may draw at once,
         // before it copies the snapshot: count the updates as they are now, so
         // a frame never shows a later update than the snapshot.
@@ -486,14 +480,14 @@ impl Map {
 
     /// A projection of `view`, or of the map's view as of
     /// [`snapshot`](Self::snapshot) for `None`, on the ground the map drew
-    /// then (`mln_engine::map::Map::ground`): it converts as the map does, over
-    /// terrain on the ground the renderer drew, else on the flat map. It is
-    /// the caller's, and doesn't follow the map.
+    /// then (`mln_engine::map::Map::ground`): it converts as the map does, in
+    /// the view's projection, over terrain on the ground the renderer drew,
+    /// else on the flat map. It is the caller's, and doesn't follow the map.
     ///
     /// Fails as [`snapshot`](Self::snapshot) does, and for `view` as
     /// [`MapView::to_state`](mln_engine::camera::MapView::to_state).
     pub fn projection(&self, view: Option<&MapView>) -> Result<MapProjection, Error> {
-        let (snapshot_view, ground) = self.published(|state| (state.snapshot.view, state.ground.clone()))?;
+        let (snapshot_view, ground) = self.published(|state| (state.snapshot.view.clone(), state.ground.clone()))?;
         Ok(MapProjection::from_view(view.unwrap_or(&snapshot_view))?.with_ground(ground))
     }
 
@@ -720,7 +714,7 @@ impl Map {
     /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) when the window or
     /// surface had no area to present to by then, with
     /// [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) when no GPU can present
-    /// to a window, and with [`ErrorKind::Native`](mln_style::error::ErrorKind) when
+    /// to a window, and with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when
     /// the window has no surface to give.
     pub fn attach(
         &self,
@@ -770,7 +764,7 @@ impl Map {
     /// continuous map. Completes with
     /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) while another image
     /// is on its way or a command group is open,
-    /// [`ErrorKind::Native`](mln_style::error::ErrorKind) when the
+    /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) when the
     /// style or a resource that the image needs fails to load, and
     /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind) when the map is released
     /// first.
@@ -827,19 +821,16 @@ impl Map {
         self.shared.tile_cache_enabled
     }
 
-    /// How many worker instances behind the worker codec the tile workers
-    /// of a session's renderer run in, or 0 for the runtime's pool.
-    /// Holds the map's frame clock at `time`, which frame demands then
-    /// leave as it is.
-    #[cfg(feature = "bench")]
+    /// Holds the map's frame clock at `time` (see [`FrameClock::hold`]).
+    #[cfg(any(feature = "bench", feature = "testing"))]
     pub(crate) fn hold_frame_clock(&self, time: Instant) {
-        let published = &self.shared.published;
-        published.frame_clock_held.store(true, Ordering::SeqCst);
-        if let Some(clock) = published.frame_clock.get() {
-            clock.set(Some(time));
+        if let Some(clock) = self.shared.published.frame_clock.get() {
+            clock.hold(Some(time));
         }
     }
 
+    /// How many worker instances behind the worker codec the tile workers
+    /// of a session's renderer run in, or 0 for the runtime's pool.
     pub(crate) fn tile_worker_instances(&self) -> usize {
         self.shared.runtime.tile_worker_instances.load(Ordering::SeqCst)
     }
@@ -847,8 +838,7 @@ impl Map {
     /// How the map's renderers draw glyphs from local fonts: with system
     /// fonts, from the fonts the system chooses, or in the browser, which
     /// has no font files, from the browser's canvas, falling back to its
-    /// sans-serif font as MapLibre GL JS's `localIdeographFontFamily`
-    /// defaults to.
+    /// sans-serif font.
     pub(crate) fn local_glyphs(&self) -> LocalGlyphs {
         let mut local = LocalGlyphs { ideographs: self.shared.local_ideographs, ..LocalGlyphs::default() };
         if self.shared.system_fonts {
@@ -991,13 +981,7 @@ impl Map {
     /// before the runtime's thread takes a sample share it.
     pub(crate) fn frame_demanded(&self) -> u64 {
         let published = &self.shared.published;
-        #[cfg(feature = "bench")]
-        let held = published.frame_clock_held.load(Ordering::SeqCst);
-        #[cfg(not(feature = "bench"))]
-        let held = false;
-        if let Some(clock) = published.frame_clock.get()
-            && !held
-        {
+        if let Some(clock) = published.frame_clock.get() {
             clock.set(Some(Instant::now()));
         }
         // A still map has nothing to sample, and its frames don't wait for
@@ -1123,7 +1107,7 @@ impl Map {
     /// Loads the map's style from `url`.
     ///
     /// Completes once the style document has loaded and parsed, with
-    /// [`ErrorKind::Native`](mln_style::error::ErrorKind) when it fails to, and with
+    /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) when it fails to, and with
     /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind) when another style load
     /// starts or the map is released first. The style's sources, sprites and
     /// glyphs then load in the background. Commands that change the style
@@ -1159,7 +1143,7 @@ impl Map {
     /// The JSON of the style that the map loaded, without the changes made
     /// since.
     pub fn loaded_style_json(&self) -> Result<Completion<String>, Error> {
-        self.query(|map| Ok(map.style().get_json().to_owned()))
+        self.query(|map| Ok(map.style().json().to_owned()))
     }
 
     /// The URL of the map's style, or `None` for a style loaded from JSON.
@@ -1195,8 +1179,8 @@ impl Map {
                 if map.source(&source_id).is_none() {
                     return Err(Error::not_found(format!("source \"{source_id}\" does not exist")));
                 }
-                if let Some(layer) = map.style().get_layers().find(|layer| layer.get_source_id() == source_id) {
-                    let message = format!("source \"{source_id}\" is used by layer \"{}\"", layer.get_id());
+                if let Some(layer) = map.style().layers().find(|layer| layer.source_id() == source_id) {
+                    let message = format!("source \"{source_id}\" is used by layer \"{}\"", layer.id());
                     return Err(Error::invalid_state(message));
                 }
                 map.remove_source(&source_id);
@@ -1287,23 +1271,6 @@ impl Map {
     pub fn style_root_property(&self, name: impl Into<String>) -> Result<Completion<Option<String>>, Error> {
         let name = name.into();
         self.query(move |map| map.style().root_property_json(&name))
-    }
-
-    /// Sets a property of the style's light to a JSON value.
-    pub fn set_style_light_property(
-        &self,
-        name: impl Into<String>,
-        json: impl Into<String>,
-    ) -> Result<Completion<Applied>, Error> {
-        let (name, json) = (name.into(), json.into());
-        self.command(move |map| map.edit_loaded_style(|style| style.set_light_property_json(&name, &json)))
-    }
-
-    /// A property of the style's light as JSON, or `None` when the light
-    /// doesn't set it.
-    pub fn style_light_property(&self, name: impl Into<String>) -> Result<Completion<Option<String>>, Error> {
-        let name = name.into();
-        self.query(move |map| Ok(map.style().light_property_json(&name)))
     }
 
     // MARK: - Camera
@@ -1594,7 +1561,7 @@ struct PendingStill {
 fn still_image_error(error: Error) -> Error {
     match error.kind {
         ErrorKind::InvalidState => error,
-        _ => Error::native(error.message),
+        _ => Error::failed(error.message),
     }
 }
 
@@ -1875,7 +1842,9 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     // now on posts another.
     entry.flush_pending.clear();
     let events = entry.core.drain_events();
-    let repaint_at = entry.core.repaint_at();
+    // A held clock moves only when its holder moves it, so the system's
+    // clock doesn't repaint the map.
+    let repaint_at = entry.core.repaint_at().filter(|_| entry.core.frame_clock().held().is_none());
     if entry.repaint.as_ref().map(|(at, _)| *at) != repaint_at {
         if let Some((_, task)) = entry.repaint.take() {
             core.queue.cancel(task);
@@ -1897,7 +1866,7 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     // same generation shows the state as it is.
     let mut published = entry.published.state.lock();
     let snapshot = match &*published {
-        Some(state) if state.snapshot.generation == generation => state.snapshot,
+        Some(state) if state.snapshot.generation == generation => state.snapshot.clone(),
         _ => entry.core.snapshot(),
     };
     // The renderer's ground changes the map's conversions, though not
@@ -1913,7 +1882,7 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
             MapEvent::LoadingFailed(StyleLoadError::Parse(message)) if from_json => {
                 style_outcome = Some(Err(Error::invalid_argument(message)));
             }
-            MapEvent::LoadingFailed(error) => style_outcome = Some(Err(Error::native(error.message()))),
+            MapEvent::LoadingFailed(error) => style_outcome = Some(Err(Error::failed(error.message()))),
             _ => {}
         }
     }
@@ -1959,7 +1928,8 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
 fn repaint(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     let Some(entry) = core.maps.get_mut(&id) else { return };
     entry.repaint = None;
-    if entry.core.repaint_at().is_some() {
+    // A timer set before the clock was held doesn't move the held map.
+    if entry.core.repaint_at().is_some() && entry.core.frame_clock().held().is_none() {
         entry.core.trigger_repaint();
     }
     flush(core, id, outbox);
@@ -1973,9 +1943,11 @@ fn remove(core: &mut RuntimeCore, id: MapId, done: Option<Resolver<()>>, outbox:
             core.queue.cancel(task);
         }
         entry.core.set_waker(None);
-        // The handles, which may outlive the map, keep no ground alive.
+        // The handles, which may outlive the map, keep no ground or
+        // registered projection alive.
         if let Some(state) = &mut *entry.published.state.lock() {
             state.ground = None;
+            state.snapshot.view.projection = ViewProjection::BuiltIn(ProjectionDefinition::default());
         }
         if let Some(pending) = entry.pending_style.take() {
             outbox.resolve(pending.resolver, Err(Error::cancelled("the map was released")));

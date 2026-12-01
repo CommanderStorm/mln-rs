@@ -12,16 +12,15 @@ use super::anchor::sees_plane;
 use super::momentum::MomentumState;
 use super::{
     ALTITUDE, BEARING, CENTER, CameraCommandId, CommandEnd, FOV, PADDING, PITCH, ROLL, Transform, TransformEvent, ZOOM,
-    camera_fields, max_pitch_for_padding,
+    camera_fields,
 };
 use crate::camera::{
     AnimationOptions, CameraOptions, CameraVelocity, Elevation, TransformState, TransitionEnd, TransitionOutcome,
     VerticalPerspectiveProjection,
 };
-use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
-use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource};
+use crate::map::events::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
 
 /// A command's camera at an eased progress: every field set, except a
 /// center or padding the frame could not compute (logged), which keeps the
@@ -63,8 +62,10 @@ pub(super) struct Transition {
     /// `Cancelled`, or `Replaced` when later commands took all its fields.
     /// Set through [`Transition::ended_by`], where cancellation wins.
     stopped: Option<TransitionOutcome>,
-    /// What started the command, which the change that ends it reports.
+    /// What started the command, and the parts of the camera a gesture's
+    /// command moves, which the change that ends it reports.
     source: CameraChangeSource,
+    pub(super) parts: CameraParts,
     /// The command whose end this transition's end reports, if any.
     pub(super) command: Option<CameraCommandId>,
     /// For a gesture's momentum, the gesture's serial: its end ends the
@@ -73,8 +74,8 @@ pub(super) struct Transition {
 }
 
 impl Transition {
-    /// A command without coupled fields, anchor, momentum, end to report or
-    /// gesture.
+    /// A command without coupled fields, anchor, momentum, end to report,
+    /// gesture or parts.
     pub(super) fn new(
         fields: u16,
         moving_fields: u16,
@@ -99,6 +100,7 @@ impl Transition {
             momentum: None,
             stopped: None,
             source,
+            parts: CameraParts::default(),
             command: None,
             gesture: None,
         }
@@ -232,9 +234,8 @@ fn compose(camera: &mut CameraOptions, value: &CameraOptions, fields: u16) {
 }
 
 /// Puts `camera`, composed over `current`, the camera of `state`, on
-/// `state` within its limits. In particular, padding and field of view
-/// determine the pitch limit, and center and zoom jointly determine the
-/// geographic bounds, which constrain `camera`.
+/// `state` within its limits. In particular, center and zoom jointly
+/// determine the geographic bounds, which constrain `camera`.
 ///
 /// The angles no command changed stay as they are, so that converting
 /// them to degrees and back doesn't move them.
@@ -254,7 +255,7 @@ fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut Camer
         Some(pitch) => mln_style::math::deg2rad(pitch),
         None => state.view().pitch(),
     };
-    state.set_pitch(f64::min(max_pitch_for_padding(state, &padding), pitch));
+    state.set_pitch(f64::min(state.limits().max_pitch, pitch));
     // Before the center, so that an anchor holds at the new altitude.
     state.set_center_altitude(camera.center_altitude.unwrap_or_default());
     let mut zoom = camera.zoom.unwrap_or_default();
@@ -293,11 +294,11 @@ fn anchored_end(
     let view = state.view();
     let center = view.center(WrapMode::Unwrapped);
     let on_ground = view.line_of_sight(anchor).and_then(|(near, far)| {
-        let world = Projection::project(&center, 1.0 / TILE_SIZE_D);
+        let world = view.world().project(&center, 1.0 / TILE_SIZE_D);
         let at = DVec3::new(world.x, world.y, view.center_altitude());
         view.ground_along(at - (far - near), at + (far - near), ground)
     });
-    on_ground.map_or(center, |hit| hit.location(WrapMode::Unwrapped)).wrapped()
+    view.world().wrap(on_ground.map_or(center, |hit| hit.location(view.world(), WrapMode::Unwrapped)))
 }
 
 /// A command made of several transitions, which ends once with the
@@ -343,6 +344,11 @@ impl Transform {
         if let Some(a) = anchor.as_mut() {
             anchor_height = self.anchor_height(a, a);
             a.y = f64::from(self.state.view().size().height) - a.y;
+        }
+        // An anchor past a registered projection's edge holds nothing, and
+        // the command turns around the center instead.
+        anchor = anchor.filter(|a| self.state.view().has_lat_lng_at(a, anchor_height));
+        if let Some(a) = anchor.as_mut() {
             // An anchor that has no LatLng (NaN or infinite) is logged and
             // ignored.
             match self.state.view().screen_coordinate_to_lat_lng_at(a, anchor_height, WrapMode::Unwrapped) {
@@ -352,7 +358,7 @@ impl Transform {
                     coupled_fields = fields;
                 }
                 Err(e) => {
-                    log::error!(target: log_target::GENERAL, "{}", e.message);
+                    tracing::error!(target: log_target::GENERAL, error = %e.message, "Ignoring an anchor that has no location");
                     anchor = None;
                 }
             }
@@ -375,6 +381,7 @@ impl Transform {
             anchor_lat_lng,
             anchor_height,
             command: self.reporting(),
+            parts: self.parts,
             ..Transition::new(fields, moving_fields, start, duration, animation, frame, self.source)
         };
         let mode = transition.mode();
@@ -384,7 +391,7 @@ impl Transform {
         self.update_movement_flags();
         self.finish_transitions(finished);
 
-        self.emit(TransformEvent::CameraWillChange(CameraChange { mode, source: self.source }));
+        self.emit(TransformEvent::CameraWillChange(CameraChange { mode, source: self.source, parts: self.parts }));
 
         if duration == Duration::ZERO {
             let index = self.transitions.len() - 1;
@@ -422,7 +429,7 @@ impl Transform {
         });
 
         // On the globe the anchor is re-read every frame, on the sphere at
-        // its height, and the zoom around it is GL JS's blend of the exact
+        // its height, and the zoom around it is a blend of the exact
         // solution and a damped heuristic; the exact solution alone jumps
         // near the horizon. An anchor with no LatLng in a frame is logged,
         // and the anchor's location at the start stands in.
@@ -433,7 +440,11 @@ impl Transform {
                     .view()
                     .screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped)
                     .unwrap_or_else(|e| {
-                        log::error!(target: log_target::GENERAL, "{}", e.message);
+                        tracing::error!(
+                            target: log_target::GENERAL,
+                            error = %e.message,
+                            "Zooming around the anchor's location at the start, as it has none now"
+                        );
                         anchor_lat_lng
                     });
                 Some((location, self.state.view().zoom()))
@@ -495,7 +506,7 @@ impl Transform {
             return;
         }
         if let Err(e) = self.state.move_lat_lng_at(location, anchor, height) {
-            log::error!(target: log_target::GENERAL, "{}", e.message);
+            tracing::error!(target: log_target::GENERAL, error = %e.message, "Can't hold the anchor at its location");
         }
     }
 
@@ -518,7 +529,7 @@ impl Transform {
             self.report_end(transition.command, transition.animation.transition_id, transition.end());
             // This notification ends a command, not necessarily all camera
             // motion.
-            let change = CameraChange { mode: transition.mode(), source: transition.source };
+            let change = CameraChange { mode: transition.mode(), source: transition.source, parts: transition.parts };
             self.emit(TransformEvent::CameraDidChange(change));
         }
     }

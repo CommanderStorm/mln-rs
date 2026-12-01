@@ -41,10 +41,11 @@ use std::time::{Duration, Instant};
 use mln_engine::RenderMode;
 use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{GestureEvent, GestureRecognizer, Input, Modes, NextTick, PinchPhase, PointerKind};
+use mln_engine::gestures::{GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerKind};
 use mln_engine::map::MapEvent;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
+use mln_runtime::registry::{Registry, RegistryBuilder, register_builtins};
 use mln_runtime::{
     CacheDatabaseOperation, Completion, DemandMode, Device, ErrorKind, EventMask, EventType, FrameDemand,
     FrameDisposition, LogicalExtent, Map, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions, ViewportOptions,
@@ -112,17 +113,17 @@ impl StyleInfo {
     fn read(map: &mut mln_engine::map::Map) -> StyleInfo {
         let style = map.style();
         let attributions = style
-            .get_sources()
+            .sources()
             .iter()
             .filter_map(|source| {
                 map.registry().source_attribution(source).filter(|attribution| !attribution.is_empty())
             })
             .collect();
         StyleInfo {
-            name: style.get_name().to_owned(),
+            name: style.name().to_owned(),
             attributions,
-            layers: style.get_layers().len(),
-            sources: style.get_sources().len(),
+            layers: style.layers().len(),
+            sources: style.sources().len(),
         }
     }
 }
@@ -142,15 +143,15 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let runtime_options = if let Some(benchmark) = &benchmark {
         RuntimeOptions { asset_path: Some(benchmark.asset_path()), ..RuntimeOptions::default() }
     } else {
-        let cache_db = args.cache.clone().map_or_else(|| std::env::temp_dir().join("mbgl-cache.db"), PathBuf::from);
+        let cache_db = args.cache.clone().map_or_else(|| std::env::temp_dir().join("mln-rs-cache.db"), PathBuf::from);
         RuntimeOptions { cache_path: Some(cache_db), ..RuntimeOptions::default() }
     };
-    let runtime = Runtime::new(&runtime_options).map_err(|e| e.message)?;
+    let runtime = Runtime::with_registry(&runtime_options, registry()).map_err(|e| e.message)?;
     let network = if benchmark.is_some() { Network::Offline } else { settings.network };
     if network != Network::Online {
         log_failure(network.apply(&runtime));
         if benchmark.is_none() {
-            log::warn!("Network: {}", network.label());
+            tracing::warn!(network = network.label(), "Network throttling is on");
         }
     }
     if settings.cache_disabled {
@@ -175,10 +176,14 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let map =
         runtime.create_map(options).and_then(|(map, created)| created.wait().map(|_| map)).map_err(|e| e.message)?;
     log_failure(map.set_bounds(BoundOptions { max_pitch: Some(settings.max_pitch), ..Default::default() }));
+    let style = match args.style.clone().or_else(|| std::env::var("MLN_STYLE_URL").ok()) {
+        Some(spec) => styles::style_for(&spec),
+        None => styles::default_style(),
+    };
     let camera = if let Some(benchmark) = &benchmark {
         benchmark.start()
     } else {
-        CameraOptions {
+        let camera = CameraOptions {
             center: LatLng::new(settings.latitude, settings.longitude).ok(),
             center_altitude: Some(settings.altitude),
             zoom: Some(settings.zoom),
@@ -187,6 +192,13 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
             roll: Some(settings.roll),
             fov: Some(settings.fov),
             ..Default::default()
+        };
+        // Where the style opens, unless the command line gives a place.
+        match style.camera {
+            Some(place) if args.lon.is_none() && args.lat.is_none() && args.zoom.is_none() => {
+                CameraOptions { center: Some(place.center), zoom: Some(place.zoom), ..camera }
+            }
+            _ => camera,
         }
     };
     log_failure(map.update_camera(CameraUpdate { camera, ..Default::default() }));
@@ -200,11 +212,6 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let window = WindowSession::attach(kind, device, &map, &surfaces, map_size, Rc::clone(&paint), &inbox)
         .map_err(|e| e.message)?;
 
-    let style = match args.style.clone().or_else(|| std::env::var("MLN_STYLE_URL").ok()) {
-        Some(spec) => styles::style_for(&spec),
-        None => styles::default_style(),
-    };
-
     let refreshes = match frame_pacer {
         Some(Ok(pacer)) => {
             let woken = Arc::clone(&inbox);
@@ -212,7 +219,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
             Some(DisplayRefreshes { pacer, waiter, inbox: Arc::clone(&inbox) })
         }
         Some(Err(e)) => {
-            log::info!("Pacing frames on a timer: {}", e.message);
+            tracing::info!(error = %e.message, "Pacing frames on a timer");
             None
         }
         None => None,
@@ -291,21 +298,32 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     match view.map.camera().and_then(Completion::wait) {
         Ok(query) => {
             let camera = query.camera;
-            log::info!(
-                "Exit location: --lat={:.6} --lon={:.6} --zoom={:.6} --bearing={:.6} --pitch={:.6}",
-                camera.center.latitude(),
-                camera.center.longitude(),
-                camera.zoom,
-                camera.bearing,
-                camera.pitch
+            tracing::info!(
+                lat = %format_args!("{:.6}", camera.center.latitude()),
+                lon = %format_args!("{:.6}", camera.center.longitude()),
+                zoom = %format_args!("{:.6}", camera.zoom),
+                bearing = %format_args!("{:.6}", camera.bearing),
+                pitch = %format_args!("{:.6}", camera.pitch),
+                "Exit location, as command-line options"
             );
         }
-        Err(e) => log::warn!("{}", e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Querying the camera failed"),
     }
     // The session lets go of the window's surface while the window is still
     // open; the map and the runtime go after it.
     view.close_window();
     Ok(())
+}
+
+/// The registrations of the app's runtime: the built-ins, and EPSG:3413,
+/// which the catalog's Arctic style draws in.
+fn registry() -> Arc<Registry> {
+    let mut builder = RegistryBuilder::new();
+    register_builtins(&mut builder).expect("the built-ins register into no registrations");
+    builder
+        .add_projection(mln_example_projections::epsg3413())
+        .expect("EPSG:3413 registers once, under a name with a colon");
+    builder.build()
 }
 
 /// A physical size in the map's logical pixels.
@@ -320,10 +338,10 @@ fn log_failure<T: Send + 'static>(sent: Result<Completion<T>, Error>) {
     match sent {
         Ok(completion) => completion.on_complete(|result| {
             if let Err(e) = result {
-                log::warn!("{}", e.message);
+                tracing::warn!(error = %e.message, "A map command failed");
             }
         }),
-        Err(e) => log::warn!("{}", e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Sending a map command failed"),
     }
 }
 
@@ -332,10 +350,10 @@ fn log_edit_failure(sent: Result<Completion<Result<(), Error>>, Error>) {
     match sent {
         Ok(completion) => completion.on_complete(|result| {
             if let Err(e) = result.and_then(|edited| edited) {
-                log::warn!("{}", e.message);
+                tracing::warn!(error = %e.message, "A style edit failed");
             }
         }),
-        Err(e) => log::warn!("{}", e.message),
+        Err(e) => tracing::warn!(error = %e.message, "Sending a style edit failed"),
     }
 }
 
@@ -456,10 +474,10 @@ impl View {
             Ok(loaded) => loaded.on_complete(|result| match result {
                 // Another style's load replaced it.
                 Err(e) if e.kind == ErrorKind::Cancelled => {}
-                Err(e) => log::error!("Failed to load the style: {}", e.message),
+                Err(e) => tracing::error!(error = %e.message, "Failed to load the style"),
                 Ok(_) => {}
             }),
-            Err(e) => log::error!("{}", e.message),
+            Err(e) => tracing::error!(error = %e.message, "Sending the style to the map failed"),
         }
         let name = if !style.name.is_empty() {
             style.name.clone()
@@ -502,7 +520,7 @@ impl View {
                     inbox.send(Message::Style { info, loaded });
                 }
             }),
-            Err(e) => log::warn!("{}", e.message),
+            Err(e) => tracing::warn!(error = %e.message, "Reading the style failed"),
         }
     }
 
@@ -543,7 +561,7 @@ impl View {
         let results = match results {
             Ok(results) => results,
             Err(e) => {
-                log::error!("The render session ended: {e}");
+                tracing::error!(error = %e, "The render session ended");
                 self.quit = true;
                 return;
             }
@@ -573,7 +591,7 @@ impl View {
                 FrameDisposition::Failed => {
                     let failure = window.session().snapshot().ok().and_then(|snapshot| snapshot.failure);
                     let failure = failure.map_or_else(|| "unknown".to_owned(), |e| e.message);
-                    log::error!("The render session failed: {failure}");
+                    tracing::error!(error = %failure, "The render session failed");
                     self.quit = true;
                 }
                 FrameDisposition::NoUpdate | FrameDisposition::Superseded => {}
@@ -655,7 +673,7 @@ impl View {
                 self.dirty = false;
             }
             Err(e) => {
-                log::error!("Failed to request a frame: {e}");
+                tracing::error!(error = %e, "Failed to request a frame");
                 self.quit = true;
             }
         }
@@ -871,7 +889,11 @@ impl View {
             }
             Action::PickStyle(index) => {
                 if let Some(style) = self.styles.get(index).cloned() {
+                    let camera = style.camera;
                     self.load_style(style);
+                    if let Some(camera) = camera {
+                        self.gestures.step_to(&CameraUpdate { camera: camera.options(), ..Default::default() });
+                    }
                 }
             }
             Action::SetProjection(projection) => {
@@ -910,11 +932,11 @@ impl View {
         // back.
         self.close_window();
         let attached = self.reattach(kind, None).or_else(|e| {
-            log::error!("Can't switch to {}: {e}", kind.name());
+            tracing::error!(kind = kind.name(), error = %e, "Can't switch the render backend");
             self.reattach(old, None)
         });
         if let Err(e) = attached {
-            log::error!("{}", e.message);
+            tracing::error!(error = %e.message, "Attaching a render session failed");
             self.quit = true;
         }
     }
@@ -954,13 +976,13 @@ impl View {
         match self.runtime.run_cache_database_operation(CacheDatabaseOperation::Reset) {
             Ok(reset) => reset.on_complete(move |result| {
                 match result {
-                    Ok(()) => log::info!("Reset the cache"),
-                    Err(e) => log::error!("Failed to reset cache: {e}"),
+                    Ok(()) => tracing::info!("Reset the cache"),
+                    Err(e) => tracing::error!(error = %e, "Failed to reset the cache"),
                 }
                 inbox.send(Message::CacheReset);
             }),
             Err(e) => {
-                log::warn!("There is no cache database to reset: {e}");
+                tracing::warn!(error = %e, "There is no cache database to reset");
                 self.clear_renderer();
             }
         }
@@ -986,7 +1008,11 @@ impl View {
             let fps = f64::from(self.frames) / elapsed;
             self.frame_time /= self.frames as f32;
             self.frame_report = format!("Frame time: {:.2} ms ({fps:.0} fps)", self.frame_time);
-            log::info!("{}", self.frame_report);
+            tracing::info!(
+                frame_time_ms = %format_args!("{:.2}", self.frame_time),
+                fps = %format_args!("{fps:.0}"),
+                "Frame time"
+            );
             self.frames = 0;
             self.frame_time = 0.0;
             self.last_reported = Instant::now();
@@ -1008,8 +1034,7 @@ impl View {
         } else {
             "(unnamed)".to_owned()
         };
-        let plural = |n, word| if n == 1 { format!("{n} {word}") } else { format!("{n} {word}s") };
-        log::info!("Loaded style {label} ({}, {})", plural(info.layers, "layer"), plural(info.sources, "source"));
+        tracing::info!(style = label, layers = info.layers, sources = info.sources, "Loaded style");
     }
 
     /// The checks after each frame: the gesture test, the readback and the
@@ -1026,7 +1051,7 @@ impl View {
         if let Some(quit_at) = self.quit_at
             && Instant::now() >= quit_at
         {
-            log::info!("--quit-after: closing the window");
+            tracing::info!("--quit-after: closing the window");
             self.quit = true;
         }
     }
@@ -1045,21 +1070,21 @@ impl View {
             Ok(image) => {
                 let png = mln_engine::image::encode_png(&image);
                 match std::fs::write(&path, png) {
-                    Ok(()) => log::info!(
-                        "Read back the map ({}x{}) to {}",
-                        image.size.width,
-                        image.size.height,
-                        path.display()
+                    Ok(()) => tracing::info!(
+                        width = image.size.width,
+                        height = image.size.height,
+                        path = %path.display(),
+                        "Read back the map"
                     ),
-                    Err(e) => log::error!("Failed to write {}: {e}", path.display()),
+                    Err(e) => tracing::error!(path = %path.display(), error = %e, "Failed to write the readback"),
                 }
             }
-            Err(e) => log::error!("Failed to read the map back: {e}"),
+            Err(e) => tracing::error!(error = %e, "Failed to read the map back"),
         }
         if !self.quit
             && let Err(e) = self.reattach(self.kind, Some(device))
         {
-            log::error!("{}", e.message);
+            tracing::error!(error = %e.message, "Attaching a render session failed");
             self.quit = true;
         }
     }
@@ -1114,7 +1139,16 @@ impl View {
             bearing: 0.0,
             pitch: 0.0,
         };
-        let pinch = |scale: f64, rotation: f64, phase: PinchPhase| Input::Pinch { center, scale, rotation, phase };
+        // A trackpad pinch's update, as the host sends it: zoom levels, and
+        // the fingers' clockwise turn as a bearing the other way.
+        let pinch = |zoom: f64, rotation: f64| Input::Delta {
+            position: center,
+            discrete: false,
+            pan: ScreenCoordinate::default(),
+            zoom,
+            bearing: -rotation,
+            pitch: 0.0,
+        };
         let (name, inputs, keys, actions): (&str, Vec<Input>, Vec<KeyCode>, Vec<Action>) = match step {
             0 => ("start", vec![], vec![], vec![]),
             1 => ("drag (pan, then glide) by (200, 100)", drag(none, 200.0, 100.0), vec![], vec![]),
@@ -1138,10 +1172,7 @@ impl View {
             8 => ("shift+drag (box zoom)", drag(box_zoom, 200.0, 150.0), vec![], vec![]),
             9 => (
                 "trackpad pinch (zoom out half a level, turn 20 degrees counterclockwise, then glide)",
-                std::iter::once(pinch(1.0, 0.0, PinchPhase::Begin))
-                    .chain(std::iter::repeat_n(pinch(2f64.powf(-0.05), -2.0, PinchPhase::Update), 10))
-                    .chain(std::iter::once(pinch(1.0, 0.0, PinchPhase::End)))
-                    .collect(),
+                std::iter::repeat_n(pinch(-0.05, -2.0), 10).chain([Input::DeltaEnd { fling: None }]).collect(),
                 vec![],
                 vec![],
             ),
@@ -1158,7 +1189,7 @@ impl View {
                 ("switch to the next backend", vec![], vec![], vec![Action::SetBackend(next)])
             }
             _ => {
-                log::info!("Gesture test: done");
+                tracing::info!("Gesture test: done");
                 self.gesture_test = None;
                 self.quit = true;
                 return;
@@ -1187,17 +1218,19 @@ impl View {
         let camera = match self.map.camera().and_then(Completion::wait) {
             Ok(query) => query.camera,
             Err(e) => {
-                log::warn!("{}", e.message);
+                tracing::warn!(error = %e.message, "Querying the camera failed");
                 return;
             }
         };
-        log::info!(
-            "Gesture test step {step} ({name}): center {:.5},{:.5} zoom {:.3} bearing {:.1} pitch {:.1}",
-            camera.center.latitude(),
-            camera.center.longitude(),
-            camera.zoom,
-            camera.bearing,
-            camera.pitch
+        tracing::info!(
+            step,
+            name,
+            lat = %format_args!("{:.5}", camera.center.latitude()),
+            lon = %format_args!("{:.5}", camera.center.longitude()),
+            zoom = %format_args!("{:.3}", camera.zoom),
+            bearing = %format_args!("{:.1}", camera.bearing),
+            pitch = %format_args!("{:.1}", camera.pitch),
+            "Gesture test step"
         );
     }
 }

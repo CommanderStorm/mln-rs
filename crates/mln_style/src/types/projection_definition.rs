@@ -113,8 +113,8 @@ impl ProjectionDefinition {
         ProjectionDefinition::between(ProjectionType::VerticalPerspective, ProjectionType::Mercator, 1.0 - globe)
     }
 
-    /// How far the definition is toward the globe: 0 is Mercator, 1 the globe
-    /// (GL JS `GlobeProjection.transitionState`).
+    /// How far the definition is toward the globe: 0 is Mercator, 1 the
+    /// globe.
     #[must_use]
     pub fn transition_state(&self) -> f64 {
         let is_globe = |type_: ProjectionType| type_ != ProjectionType::Mercator;

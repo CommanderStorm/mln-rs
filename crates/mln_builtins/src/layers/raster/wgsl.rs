@@ -9,6 +9,8 @@ struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) pos0: vec3<f32>,
     @location(1) pos1: vec3<f32>,
+    // How much of the parent's image shows, and the fading opacity.
+    @location(2) fade: vec2<f32>,
 };
 
 @vertex
@@ -38,7 +40,8 @@ fn main(in: VertexInput) -> VertexOutput {
     let tex = vec2<f32>(f32(in.texture_pos.x), f32(in.texture_pos.y));
     let pos0 = (((tex / 8192.0) - vec2<f32>(0.5, 0.5)) / props.buffer_scale) + vec2<f32>(0.5, 0.5);
     out.pos0 = vec3<f32>(pos0 * weight, weight);
-    out.pos1 = vec3<f32>((pos0 * props.scale_parent + props.tl_parent) * weight, weight);
+    out.pos1 = vec3<f32>((pos0 * drawable.scale_parent + drawable.tl_parent) * weight, weight);
+    out.fade = vec2<f32>(drawable.fade_t, drawable.fade_opacity);
 
     return out;
 }
@@ -49,22 +52,20 @@ fn main(in: VertexInput) -> VertexOutput {
 struct FragmentInput {
     @location(0) pos0: vec3<f32>,
     @location(1) pos1: vec3<f32>,
+    @location(2) fade: vec2<f32>,
 };
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
-    var color0 = textureSample(image0, image0_sampler, in.pos0.xy / in.pos0.z);
-    var color1 = textureSample(image1, image1_sampler, in.pos1.xy / in.pos1.z);
+    let color0 = textureSample(image0, image0_sampler, in.pos0.xy / in.pos0.z);
+    let color1 = textureSample(image1, image1_sampler, in.pos1.xy / in.pos1.z);
 
-    if (color0.a > 0.0) {
-        color0 = vec4<f32>(color0.rgb / color0.a, color0.a);
+    // Premultiplied colors blend, and the blend's color is then unpremultiplied.
+    var color = mix(color0, color1, in.fade.x);
+    if (color.a > 0.0) {
+        color = vec4<f32>(color.rgb / color.a, color.a);
     }
-    if (color1.a > 0.0) {
-        color1 = vec4<f32>(color1.rgb / color1.a, color1.a);
-    }
-
-    var color = mix(color0, color1, props.fade_t);
-    color.a = color.a * props.opacity;
+    color.a = color.a * props.opacity * in.fade.y;
     var rgb = color.rgb;
 
     let spin = props.spin_weights;

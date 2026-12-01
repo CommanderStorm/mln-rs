@@ -476,7 +476,7 @@ pub fn check_pass(
 }
 
 /// Checks that `desc`, if [`mipmapped`](TextureDesc::mipmapped), is of a
-/// [`sampled`](TextureUsage::sampled) render target of a
+/// [`sampled`](TextureUsage::sampled) texture of a
 /// [`mipmappable`](TextureFormat::mipmappable) format, as making its mips
 /// takes; fails with [`GpuError::Unsupported`] for another format. Returns
 /// its number of mip levels.
@@ -485,8 +485,8 @@ pub fn check_mips(desc: &TextureDesc<'_>) -> Result<u32, GpuError> {
         return Ok(1);
     }
     let label = desc.label;
-    if !desc.usage.sampled || !desc.usage.render_target {
-        return Err(GpuError::Invalid(format!("{label}: mips of a texture that isn't a sampled render target")));
+    if !desc.usage.sampled {
+        return Err(GpuError::Invalid(format!("{label}: mips of a texture that isn't sampled")));
     }
     if !desc.format.mipmappable() {
         return Err(GpuError::Unsupported(format!("{label}: mips of a {:?} texture", desc.format)));

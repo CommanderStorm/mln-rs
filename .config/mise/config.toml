@@ -76,6 +76,22 @@ outputs = [
 ]
 run = 'curl -fsSL --fail-early --remove-on-error --create-dirs --output-dir "{{ vars.ucd }}" --remote-name-all "https://www.unicode.org/Public/{{ vars.unicode_version }}/ucd/{ArabicShaping,UnicodeData,BidiMirroring}.txt"'
 
+# The MapLibre Style Spec, which tools/style-codegen generates from, and its
+# shared tests, which tools/render-test and tools/expression-test run, at the
+# commit that the task pins: any `mise run` or `mise exec` downloads them while
+# the tests' copy is missing or older than the pin. `cargo test` alone doesn't.
+[deps.style-spec]
+auto = true
+description = "Download the MapLibre Style Spec and the shared tests that the test tools run"
+sources = [".config/mise/tasks/deps/style-spec"]
+outputs = [
+  "tools/render-test/testdata/style-spec/COMMIT",
+  "tools/expression-test/testdata/style-spec/COMMIT",
+]
+# A task, so that bash runs it on Windows too, without running the providers
+# again.
+run = "mise run --no-deps deps:style-spec"
+
 [vars]
 # The Unicode version of unicode-bidi's tables, which mln_engine's text tables must
 # match: bump it with the crate, then run `mise run generate:unicode-tables`
@@ -180,7 +196,7 @@ description = "Check every dependency's license against .cargo/deny.toml"
 run = "cargo deny --locked check licenses"
 
 [tasks.ratchet]
-description = "Check that no file gains panics or RefCell borrows (tools/ratchet); `--update` lowers the counts"
+description = "Check that no file gains library panics or RefCell borrows, wall-clock reads in tests, or C++ port traces (tools/ratchet); `--update` lowers the counts"
 usage = 'arg "[args]..." var=#true help="Arguments to tools/ratchet, such as `--update`"'
 run = 'eval "set -- ${usage_args:-}"; cargo run -q -p mln-rs-ratchet -- "$@"'
 # As for docs: cmd has no eval.
@@ -194,9 +210,3 @@ run = "gh workflow run release.yml --repo maplibre/mln-rs --ref main"
 description = "Find unused dependencies"
 run = "cargo +{{env.MLN_NIGHTLY}} udeps --workspace --all-targets"
 
-# The default is a commit after v26.6.0 that replaces `emptyResponse` with
-# vector sources' `sparse`. Run `mise run generate:style` after.
-[tasks."update:style-spec"]
-description = "Refresh the copy of the MapLibre style spec (tools/style-codegen/v8.json)"
-usage = 'arg "[ref]" default="b48efce9055bdbde2b2f4b77f373d7e6968b5adb" help="A maplibre-style-spec tag or commit"'
-run = 'curl -fsSL "https://raw.githubusercontent.com/maplibre/maplibre-style-spec/$usage_ref/src/reference/v8.json" -o tools/style-codegen/v8.json'

@@ -1,13 +1,3 @@
-// The C++ overloads get distinct names: `tileCover(const TileCoverParameters&,
-// ...)` is `tile_cover`, `tileCover(const LatLngBounds&, z)` is
-// `tile_cover_bounds`, `tileCover(const Geometry<double>&, z)` is
-// `tile_cover_geometry`, and `tileCount` likewise. The two `TileCover`
-// constructors are `TileCover::new_from_bounds` / `new_from_geometry`.
-//
-// The geometry entry points return `Result`: C++ throws `std::domain_error`
-// from the `LatLng` constructor while projecting a point whose latitude is
-// out of range.
-
 #[cfg(any(test, feature = "sqlite"))]
 use geo_types::{Coord, Geometry, LineString, Polygon};
 use geometry::Point;
@@ -28,7 +18,7 @@ use crate::render::terrain::ElevationRanges;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 use crate::tile_store::TileLodMode;
 #[cfg(any(test, feature = "sqlite"))]
-use crate::tile_store::tile_cover_impl::Impl;
+use crate::tile_store::tile_cover_impl::ScanCover;
 use crate::tile_store::tile_lod::{TileZoomFunction, elevation_for_tile_culling};
 
 /// A corner of a `LatLngBounds` with its latitude clamped to
@@ -81,14 +71,13 @@ fn scan_spans(mut e0: Edge, mut e1: Edge, ymin: i32, ymax: i32, scan_line: &mut 
     let m1 = e1.dx / e1.dy;
     let d0 = if e0.dx > 0.0 { 1.0 } else { 0.0 }; // use y + 1 to compute x0
     let d1 = if e1.dx < 0.0 { 1.0 } else { 0.0 }; // use y + 1 to compute x1
-    // A double loop counter, as in C++.
-    let mut y = y0;
-    while y < y1 {
-        let x0 = m0 * fmax(0.0, fmin(e0.dy, y + d0 - e0.y0)) + e0.x0;
-        let x1 = m1 * fmax(0.0, fmin(e1.dy, y + d1 - e1.y0)) + e1.x0;
-        // `static_cast<int32_t>`: UB out of range in C++, saturates here.
-        scan_line(x1.floor() as i32, x0.ceil() as i32, y as i32);
-        y += 1.0;
+    // `y0` and `y1` are whole numbers within `ymin..=ymax`.
+    for y in (y0 as i32)..(y1 as i32) {
+        let yf = f64::from(y);
+        let x0 = m0 * fmax(0.0, fmin(e0.dy, yf + d0 - e0.y0)) + e0.x0;
+        let x1 = m1 * fmax(0.0, fmin(e1.dy, yf + d1 - e1.y0)) + e1.x0;
+        // Spans past the `i32` range saturate.
+        scan_line(x1.floor() as i32, x0.ceil() as i32, y);
     }
 }
 
@@ -110,7 +99,7 @@ fn scan_triangle(a: &Point<f64>, b: &Point<f64>, c: &Point<f64>, ymin: i32, ymax
     }
 
     // scan span! scan span!
-    // `if (ab.dy)`: true for any non-zero value, NaN included.
+    // A NaN `dy` isn't flat and scans too.
     if ab.dy != 0.0 {
         scan_spans(ca, ab, ymin, ymax, scan_line);
     }
@@ -119,7 +108,8 @@ fn scan_triangle(a: &Point<f64>, b: &Point<f64>, c: &Point<f64>, ymin: i32, ymax
     }
 }
 
-/// The anonymous-namespace `tileCover(tl, tr, br, bl, c, z)`.
+/// The tiles at zoom `z` inside the quad `tl, tr, br, bl`, in tile units,
+/// nearest `c` first.
 fn tile_cover_points(
     tl: &Point<f64>,
     tr: &Point<f64>,
@@ -135,7 +125,6 @@ fn tile_cover_points(
         sq_dist: f64,
     }
 
-    // `1 << z` (an int shift).
     let tiles: i32 = 1i32.wrapping_shl(u32::from(z));
 
     // skip the first few allocations, assuming we usually end up with at least a few tiles
@@ -143,9 +132,7 @@ fn tile_cover_points(
 
     {
         let mut scan_line = |x0: i32, x1: i32, y: i32| {
-            // Quirk kept: `y <= tiles` lets the row below the world through;
-            // the UnwrappedTileID constructor clamps it.
-            if y >= 0 && y <= tiles {
+            if y >= 0 && y < tiles {
                 let mut x = x0;
                 while x < x1 {
                     let dx = f64::from(x) + 0.5 - c.x;
@@ -168,7 +155,6 @@ fn tile_cover_points(
     t.sort_unstable_by(|a, b| a.sq_dist.total_cmp(&b.sq_dist).then((a.x, a.y).cmp(&(b.x, b.y))));
 
     // Erase duplicate tile IDs (they typically occur at the common side of both triangles).
-    // (`std::unique` keeps the first element of each run, as `dedup_by` does.)
     t.dedup_by(|b, a| a.x == b.x && a.y == b.y);
 
     let mut result = Vec::with_capacity(t.len());
@@ -181,7 +167,7 @@ fn tile_cover_points(
 /// Helper class to stream tile-cover results per row
 #[cfg(any(test, feature = "sqlite"))]
 pub(crate) struct TileCover {
-    impl_: Box<Impl>,
+    scan: ScanCover,
 }
 
 #[cfg(any(test, feature = "sqlite"))]
@@ -197,27 +183,34 @@ impl TileCover {
             bounds = LatLngBounds::world();
         }
 
-        // `Projection::project(LatLng, uint8_t)` picks the `int32_t zoom`
-        // overload (integral promotion beats the conversion to double).
         let sw = Projection::project_zoom(&bounds.southwest(), i32::from(z));
         let ne = Projection::project_zoom(&bounds.northeast(), i32::from(z));
         let se = Projection::project_zoom(&bounds.southeast(), i32::from(z));
         let nw = Projection::project_zoom(&bounds.northwest(), i32::from(z));
 
         let p = Polygon::new(LineString([sw, nw, ne, se, sw].map(Coord::from).to_vec()), Vec::new());
-        TileCover { impl_: Box::new(Impl::new(i32::from(z), &Geometry::Polygon(p))) }
+        TileCover { scan: ScanCover::new(i32::from(z), &Geometry::Polygon(p)) }
     }
 
     /// The cover at zoom `z` of `geom` in longitudes and latitudes. Fails
     /// with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a point
     /// that isn't a valid `LatLng`.
     pub(crate) fn new_from_geometry(geom: &Geometry<f64>, z: u8) -> Result<TileCover, Error> {
-        Ok(TileCover { impl_: Box::new(Impl::new_projected(i32::from(z), geom)?) })
+        Ok(TileCover { scan: ScanCover::new_projected(i32::from(z), geom)? })
+    }
+
+    /// The cover at zoom `z` of `geom` in the world square, which spans 0 to
+    /// 1 on both axes. Its tiles past the square's sides are in other world
+    /// copies.
+    #[cfg(feature = "sqlite")]
+    #[must_use]
+    pub(crate) fn new_from_world_geometry(geom: &Geometry<f64>, z: u8) -> TileCover {
+        TileCover { scan: ScanCover::new_in_world_square(i32::from(z), geom) }
     }
 
     #[must_use]
     pub(crate) fn has_next(&self) -> bool {
-        self.impl_.has_next()
+        self.scan.has_next()
     }
 }
 
@@ -226,12 +219,11 @@ impl Iterator for TileCover {
     type Item = UnwrappedTileID;
 
     fn next(&mut self) -> Option<UnwrappedTileID> {
-        self.impl_.next()
+        self.scan.next()
     }
 }
 
-/// The parameters of a tile cover. They own a copy of the transform state,
-/// which C++ holds by reference.
+/// The parameters of a tile cover, with a copy of the view they cover.
 #[derive(Clone, Debug)]
 pub struct TileCoverParameters {
     pub view: View,
@@ -241,7 +233,7 @@ pub struct TileCoverParameters {
     pub tile_lod_mode: TileLodMode,
     /// The zoom the source loads at the center of the view, shifted for its
     /// tile size and not yet clamped to its zoom range; the level of detail
-    /// of the globe and of terrain falls off from it, as GL JS's does.
+    /// of the globe and of terrain falls off from it.
     pub requested_zoom: Option<f64>,
     /// Whether the source rounds zooms to whole tiles, as raster sources do,
     /// instead of flooring them.
@@ -278,8 +270,7 @@ pub(crate) fn covering_zoom_level(zoom: f64, round_zoom: bool, size: u16) -> i32
     if round_zoom { zoom.round() as i32 } else { zoom.floor() as i32 }
 }
 
-/// The globe tile cover: a port of GL JS `coveringTiles` with
-/// `GlobeCoveringTilesDetailsProvider`. Tiles are tested against the camera
+/// The globe tile cover. Tiles are tested against the camera
 /// frustum in unit-sphere space with a convex bounding volume each, and
 /// against the horizon plane, so the far side of the planet loads nothing.
 mod globe {
@@ -593,8 +584,8 @@ mod globe {
 
     /// The tiles of the globe view of `state`, each culled by the volume
     /// over the elevation range of the ground under it in `ranges`, while
-    /// terrain draws, up to GL JS's flat allowance at least, or else over
-    /// that allowance.
+    /// terrain draws, up to the flat culling allowance at least, or else
+    /// over that allowance.
     pub(super) fn tile_cover(
         state: &TileCoverParameters,
         z: u8,
@@ -632,8 +623,7 @@ mod globe {
         // level. A point raised to radius r, in planet radii, stays in view
         // up to acos(1/r) past the sea-level horizon and sqrt(r^2 - 1)
         // farther away, so for a tile whose ground and content reach
-        // `elevation` meters both move back by as much (GL JS
-        // `coveringTiles`).
+        // `elevation` meters both move back by as much.
         let normal_length = horizon.xyz().length();
         let camera = transform.globe_camera_position();
         let culling_limits = |elevation: f64| {
@@ -663,18 +653,16 @@ mod globe {
         let center_lat_lng = transform.center(mln_style::geo::WrapMode::Unwrapped);
         let center = Projection::project(&center_lat_lng, 1.0 / constants::TILE_SIZE_D);
         // Over terrain, the center at its altitude, where the camera stands
-        // it on the ground, as GL JS's `worldFromLngLat(center, elevation)`.
-        // Without terrain the ground is at sea level, as Mercator's cover
-        // measures it.
+        // it on the ground. Without terrain the ground is at sea level, as
+        // Mercator's cover measures it.
         let center_altitude = if ranges.is_some() { transform.center_altitude() } else { 0.0 };
         let meters_per_world = Projection::meters_per_pixel_at_latitude(center_lat_lng.latitude(), transform.zoom())
             * Projection::world_size(transform.scale());
         let center_coord = DVec3::new(center.x, center.y, center_altitude / meters_per_world);
-        // The globe keeps its center on whichever world copy it has reached,
-        // where GL JS keeps it on the first. Wraps, sort keys and tile
-        // distances are taken against the center brought back to the first
-        // copy, as GL JS takes them, and the wraps moved into the center's
-        // copy.
+        // The globe keeps its center on whichever world copy it has reached.
+        // Wraps, sort keys and tile distances are taken against the center
+        // brought back to the first copy, so that a cover is the same on
+        // every copy, and the wraps moved into the center's copy.
         let center_world = center_coord[0].floor();
         let first_copy_center_x = center_coord[0] - center_world;
         let camera_position = transform.free_camera_options().position;
@@ -682,8 +670,8 @@ mod globe {
         let Some(camera_position) = camera_position else {
             return Vec::new();
         };
-        // Past the Mercator range there are no tiles, so as GL JS does, they
-        // are chosen around the center brought back to the edge of the range,
+        // Past the Mercator range there are no tiles, so they are chosen
+        // around the center brought back to the edge of the range,
         // and the camera moves with it.
         let mut camera_coord = camera_position;
         let latitude = transform.center(mln_style::geo::WrapMode::Unwrapped).latitude();
@@ -695,11 +683,7 @@ mod globe {
         let distance_z = (center_coord[2] - camera_coord[2]).abs();
         let distance_to_center_3d = distance_to_center_2d.hypot(distance_z);
         let fov_degrees = transform.fov() * 180.0 / PI;
-        let tile_zoom = TileZoomFunction::new(
-            fov_degrees,
-            TileZoomFunction::DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN,
-            TileZoomFunction::DEFAULT_TILE_COUNT_MAX_MIN_RATIO,
-        );
+        let tile_zoom = TileZoomFunction::new(fov_degrees);
         let culling_elevation = elevation_for_tile_culling(
             transform.pitch() * 180.0 / PI,
             fov_degrees,
@@ -715,7 +699,7 @@ mod globe {
         while let Some(mut node) = stack.pop() {
             let tile = CanonicalTileID::new(node.zoom, node.x, node.y);
             // A volume reaches up to the allowance, and so to sea level, at
-            // least, as GL JS's does: the horizon plane is the sea-level
+            // least: the horizon plane is the sea-level
             // sphere's, which ground wholly below sea level under a camera
             // near the surface can lie behind.
             let range = ranges.and_then(|ranges| ranges.range(tile));
@@ -736,7 +720,7 @@ mod globe {
             let mut desired_z = f64::from(z);
             if allow_variable_zoom {
                 let dist_to_tile_2d = distance_to_tile_2d(camera_coord[0] - center_world, camera_coord[1], &tile);
-                desired_z = whole_zoom(tile_zoom.call(
+                desired_z = whole_zoom(tile_zoom.zoom_for(
                     requested_center_zoom,
                     dist_to_tile_2d,
                     distance_z,
@@ -750,8 +734,8 @@ mod globe {
                     continue;
                 }
                 node.wrap = (f64::from(wrap_for(first_copy_center_x, &tile)) + center_world) as i16;
-                // GL JS's sort key: the tile's own x/y against the center at
-                // the nominal zoom.
+                // The sort key: the tile's own x/y against the center at the
+                // nominal zoom.
                 let dx = num_tiles * first_copy_center_x - 0.5 - f64::from(node.x);
                 let dy = num_tiles * center_coord[1] - 0.5 - f64::from(node.y);
                 result.push(ResultTile {
@@ -777,8 +761,8 @@ mod globe {
             }
         }
 
-        // GL JS's sort is stable: equally distant tiles, as around a pole,
-        // keep the order they were found in.
+        // The sort is stable: equally distant tiles, as around a pole, keep
+        // the order they were found in.
         result.sort_by(|a, b| {
             if a.sqr_dist < b.sqr_dist {
                 Ordering::Less
@@ -905,11 +889,23 @@ pub fn tile_cover(
     debug_assert!(state.tile_lod_min_radius >= 1.0);
     let radius_of_max_lvl_lod_in_tiles = f64::max(1.0, state.tile_lod_min_radius);
 
+    // Near the horizon, the boxes reach up to the tallest feature a tile might
+    // hold, so a building near the camera is kept while its roof is on screen.
+    // The frustum's z is in meters scaled as its x and y are.
+    let culling_elevation = elevation_for_tile_culling(
+        transform.pitch().to_degrees(),
+        transform.fov().to_degrees(),
+        transform.center_altitude(),
+        state.max_content_elevation,
+    ) / world_size
+        * num_tiles;
+    let (min_z, max_z) = (f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation));
+
     let new_root_tile = |wrap: i16| -> Node {
         Node {
             aabb: Aabb::new(
-                DVec3::new(f64::from(wrap) * num_tiles, 0.0, 0.0),
-                DVec3::new(f64::from(i32::from(wrap) + 1) * num_tiles, num_tiles, 0.0),
+                DVec3::new(f64::from(wrap) * num_tiles, 0.0, min_z),
+                DVec3::new(f64::from(i32::from(wrap) + 1) * num_tiles, num_tiles, max_z),
             ),
             zoom: 0,
             x: 0,
@@ -924,10 +920,13 @@ pub fn tile_cover(
     let mut result: Vec<ResultTile> = Vec::new();
     stack.reserve(128);
 
-    // World copies shall be rendered three times on both sides from closest to farthest
-    for i in 1..=3i16 {
-        stack.push(new_root_tile(-i));
-        stack.push(new_root_tile(i));
+    // World copies shall be rendered three times on both sides from closest to
+    // farthest, in a world that wraps
+    if transform.world().wraps() {
+        for i in 1..=3i16 {
+            stack.push(new_root_tile(-i));
+            stack.push(new_root_tile(i));
+        }
     }
 
     stack.push(new_root_tile(0));
@@ -945,7 +944,10 @@ pub fn tile_cover(
         }
 
         let should_split_tile = if state.tile_lod_mode == TileLodMode::Distance {
-            let cam_to_tile_mercator = node.aabb.distance_xyz(camera_coord) / world_size;
+            // The camera's z is in other units than the box's, so a tile's
+            // detail goes by its ground footprint.
+            let ground = Aabb::new(node.aabb.min.with_z(0.0), node.aabb.max.with_z(0.0));
+            let cam_to_tile_mercator = ground.distance_xyz(camera_coord) / world_size;
             let distance_to_tile_mercator = cam_to_tile_mercator.length();
             let cos_pitch_to_tile = f64::max(0.0, cam_to_tile_mercator.z / distance_to_tile_mercator);
             let pitch_exponent = 0.5; // 0: constant screen width, 1/2: constant screen area, 1: constant screen height
@@ -1008,59 +1010,22 @@ pub fn tile_cover(
 }
 
 /// The cover of a view over terrain, and of every source while terrain
-/// draws: GL JS `coveringTiles` with a terrain. On Mercator, with
-/// `MercatorCoveringTilesDetailsProvider`, each tile's zoom falls off with
-/// its distance from the camera at any pitch, and each tile is culled by a box
-/// that spans its elevation range in `ranges`, or GL JS's flat allowance
-/// where the range isn't known. On the globe, the globe's cover, each tile
-/// culled by the volume over its range in the same way.
+/// draws. On Mercator, each tile's zoom falls off with its distance from
+/// the camera at any pitch, and each tile is culled by a box that spans its
+/// elevation range in `ranges`, or the flat culling allowance where the
+/// range isn't known. On the globe, the globe's cover, each tile culled by
+/// the volume over its range in the same way.
 ///
 /// `z` is the cover's nominal zoom, at most `zoom_range.max`. A tile at the
 /// range's maximum takes the overscaled zoom it would load at,
 /// `overscaled_z` being the nominal zoom before the clamp, for a source that
-/// cuts overscaled tiles (GL JS `reparseOverscaled`); `None` keeps every
-/// tile at its own zoom.
+/// cuts overscaled tiles; `None` keeps every tile at its own zoom.
 pub(crate) fn terrain_tile_cover(
     state: &TileCoverParameters,
     z: u8,
     zoom_range: Range<u8>,
     overscaled_z: Option<u8>,
     ranges: &ElevationRanges,
-) -> Vec<OverscaledTileID> {
-    if state.view.is_globe() {
-        return globe::tile_cover(state, z, zoom_range, overscaled_z, Some(ranges));
-    }
-    let fov_degrees = state.view.fov() * 180.0 / std::f64::consts::PI;
-    let tile_zoom = TileZoomFunction::new(
-        fov_degrees,
-        TileZoomFunction::DEFAULT_MAX_ZOOM_LEVELS_ON_SCREEN,
-        TileZoomFunction::DEFAULT_TILE_COUNT_MAX_MIN_RATIO,
-    );
-    mercator_covering_tiles(
-        state,
-        z,
-        zoom_range,
-        overscaled_z,
-        ranges,
-        Some(&|requested, d2, dz, d3| tile_zoom.call(requested, d2, dz, d3)),
-    )
-}
-
-/// A tile's zoom by its distance from the camera, GL JS's
-/// `CalculateTileZoomFunction`: the requested center zoom and the distances
-/// from the camera to the tile in 2D and along z, and to the center in 3D,
-/// in Mercator units.
-pub(crate) type VariableZoom<'a> = dyn Fn(f64, f64, f64, f64) -> f64 + 'a;
-
-/// GL JS `coveringTiles` over Mercator, which picks each tile's zoom with
-/// `variable_zoom` if there is one, and keeps them all at `z` otherwise.
-pub(crate) fn mercator_covering_tiles(
-    state: &TileCoverParameters,
-    z: u8,
-    zoom_range: Range<u8>,
-    overscaled_z: Option<u8>,
-    ranges: &ElevationRanges,
-    variable_zoom: Option<&VariableZoom<'_>>,
 ) -> Vec<OverscaledTileID> {
     #[derive(Clone, Copy, Debug)]
     struct Node {
@@ -1071,15 +1036,17 @@ pub(crate) fn mercator_covering_tiles(
         fully_visible: bool,
     }
 
+    if state.view.is_globe() {
+        return globe::tile_cover(state, z, zoom_range, overscaled_z, Some(ranges));
+    }
     let transform = &state.view;
+    let tile_zoom = TileZoomFunction::new(transform.fov() * 180.0 / std::f64::consts::PI);
     let world_size = Projection::world_size(transform.scale());
     // x and y in units of the world's width, z in meters, as the boxes are.
     let frustum = Frustum::from_inv_proj_matrix_metres(&transform.inverse_projection_matrix(), world_size, 0.0);
 
-    let center_lat_lng = transform.center(WrapMode::Unwrapped);
-    let center = Projection::project(&center_lat_lng, 1.0 / constants::TILE_SIZE_D);
-    let meters_per_world =
-        Projection::meters_per_pixel_at_latitude(center_lat_lng.latitude(), transform.zoom()) * world_size;
+    let center = transform.center_world();
+    let meters_per_world = transform.meters_per_pixel() * world_size;
     let center_coord = DVec3::new(center.x, center.y, transform.center_altitude() / meters_per_world);
     // The camera's position, which is above the elevated center.
     let Some(camera_coord) = transform.free_camera_options().position else {
@@ -1105,9 +1072,11 @@ pub(crate) fn mercator_covering_tiles(
     let mut stack: Vec<Node> = Vec::with_capacity(64);
     let mut result: Vec<(OverscaledTileID, f64)> = Vec::with_capacity(64);
     let root = |wrap: i16| Node { zoom: 0, x: 0, y: 0, wrap, fully_visible: false };
-    for i in 1..=3i16 {
-        stack.push(root(-i));
-        stack.push(root(i));
+    if transform.world().wraps() {
+        for i in 1..=3i16 {
+            stack.push(root(-i));
+            stack.push(root(i));
+        }
     }
     stack.push(root(0));
 
@@ -1137,14 +1106,14 @@ pub(crate) fn mercator_covering_tiles(
             node.fully_visible = intersection == IntersectionResult::Contains;
         }
 
-        let desired_z = match variable_zoom {
-            Some(variable_zoom) => {
-                let distance = aabb.distance_xyz(camera_coord);
-                let distance_to_tile_2d = distance.x.hypot(distance.y);
-                whole_zoom(variable_zoom(requested_center_zoom, distance_to_tile_2d, distance_z, distance_to_center_3d))
-            }
-            None => f64::from(overscaled_z.unwrap_or(z)),
-        };
+        let distance = aabb.distance_xyz(camera_coord);
+        let distance_to_tile_2d = distance.x.hypot(distance.y);
+        let desired_z = whole_zoom(tile_zoom.zoom_for(
+            requested_center_zoom,
+            distance_to_tile_2d,
+            distance_z,
+            distance_to_center_3d,
+        ));
         let desired_z = f64::max(0.0, desired_z);
         let target_zoom = f64::min(desired_z, f64::from(max_zoom)) as u8;
 
@@ -1157,7 +1126,7 @@ pub(crate) fn mercator_covering_tiles(
             } else {
                 node.zoom
             };
-            // GL JS's sort key: the tile's own x and y, whatever its zoom and
+            // The sort key: the tile's own x and y, whatever its zoom and
             // world copy, against the center at the nominal zoom.
             let dx = center_point.x - 0.5 - f64::from(node.x);
             let dy = center_point.y - 0.5 - f64::from(node.y);
@@ -1182,8 +1151,8 @@ pub(crate) fn mercator_covering_tiles(
     result.into_iter().map(|tile| tile.0).collect()
 }
 
-/// Sorts `tiles` nearest first by `sqr_dist`. As in GL JS, the sort is
-/// stable: equally distant tiles keep the order they were found in.
+/// Sorts `tiles` nearest first by `sqr_dist`. The sort is stable: equally
+/// distant tiles keep the order they were found in.
 fn sort_by_distance<T>(tiles: &mut [T], sqr_dist: impl Fn(&T) -> f64) {
     tiles.sort_by(|a, b| sqr_dist(a).total_cmp(&sqr_dist(b)));
 }
@@ -1221,7 +1190,7 @@ pub(crate) fn tile_cover_geometry(geometry: &Geometry<f64>, z: u8) -> Result<Vec
     Ok(result)
 }
 
-/// Compute only the count of tiles needed for tileCover.
+/// Compute only the count of tiles needed for [`tile_cover_bounds`].
 ///
 /// Taken from <https://github.com/mapbox/sphericalmercator#xyzbbox-zoom-tms_style-srs>
 /// Computes the projected tiles for the lower left and upper right points of the bounds
@@ -1242,8 +1211,7 @@ pub(crate) fn tile_count_bounds(bounds: &LatLngBounds, zoom: u8) -> u64 {
 
     let dx = if x1 > x2 { (max_tile - x1) + x2 } else { x2 - x1 };
     let dy = y1 - y2;
-    // `static_cast<uint64_t>`: UB for negative or too large values in C++;
-    // saturates here.
+    // Negative and too large counts saturate.
     ((dx + 1.0) * (dy + 1.0)) as u64
 }
 
@@ -1259,30 +1227,5 @@ pub(crate) fn tile_count_geometry(geometry: &Geometry<f64>, z: u8) -> Result<u64
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Equally distant tiles keep the order they were found in.
-    #[test]
-    fn sort_by_distance_keeps_ties_in_order() {
-        // Found in order 0, 1, 2, …, with four exactly equal distances.
-        let distance = |i: u32| f64::from(3 - i % 4);
-        let mut tiles: Vec<u32> = (0..40).collect();
-        sort_by_distance(&mut tiles, |&i| distance(i));
-        let mut expected: Vec<u32> = (0..40).collect();
-        expected.sort_by_key(|&i| (3 - i % 4, i));
-        assert_eq!(expected, tiles);
-    }
-
-    /// `tile_count_geometry` streams the same cover as
-    /// `TileCover::new_from_geometry` (the line of `TileCover.GeomLineZ10`).
-    #[test]
-    fn tile_count_geometry_counts_the_cover() {
-        let line =
-            vec![(-121.493_682_861_328_12, 38.579_037_146_674_59), (-122.442_283_630_371_1, 37.773_157_169_570_695)];
-        let geom = Geometry::LineString(line.into());
-        assert_eq!(7, tile_count_geometry(&geom, 10).unwrap());
-        assert_eq!(7, tile_cover_geometry(&geom, 10).unwrap().len());
-        assert!(tile_count_geometry(&Geometry::Point(geo_types::Point::new(0.0, 97.0)), 2).is_err());
-    }
-}
+#[path = "tile_cover_test.rs"]
+mod tests;

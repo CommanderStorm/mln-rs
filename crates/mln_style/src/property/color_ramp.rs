@@ -9,6 +9,7 @@ use crate::expression::{
     Dependency, EvaluationContext, Expr, Functions, GlobalStateMap, ParsingContext, Type, collect_global_state_refs,
     is_expression,
 };
+use crate::property::convert::check_elevation;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::table::{PropertyInfo, StyleProperty};
@@ -24,7 +25,7 @@ use crate::wire::optional_expression;
 /// color-ramp textures. Referenced global-state keys are retained so those
 /// textures are rebuilt only when one of those keys changes.
 ///
-/// Port-only: crosses as the expression; the global-state keys are
+/// Crosses as the expression; the global-state keys are
 /// collected from it again.
 #[derive(Clone, Debug, Default)]
 pub struct ColorRampPropertyValue {
@@ -85,7 +86,7 @@ impl ColorRampPropertyValue {
 
     /// The expression, or `None` when the value is undefined.
     #[must_use]
-    pub fn get_expression(&self) -> Option<&Expr> {
+    pub fn expression(&self) -> Option<&Expr> {
         self.value.as_deref()
     }
 }
@@ -93,10 +94,13 @@ impl ColorRampPropertyValue {
 impl StyleValue for ColorRampPropertyValue {
     type Type = Color;
 
-    /// A color ramp is always an expression, so `info`'s flags don't apply.
-    fn convert(value: &Convertible<'_>, _info: &PropertyInfo, functions: &Arc<Functions>) -> Result<Self, Error> {
+    /// A color ramp is always an expression, so of `info`'s flags only
+    /// whether it may read `["elevation"]` applies.
+    fn convert(value: &Convertible<'_>, info: &PropertyInfo, functions: &Arc<Functions>) -> Result<Self, Error> {
         let mut error = Error::default();
-        convert_color_ramp_property_value(value, &mut error, functions).ok_or(error)
+        let value = convert_color_ramp_property_value(value, &mut error, functions).ok_or(error)?;
+        check_elevation(value.dependencies(), info.elevation)?;
+        Ok(value)
     }
 
     fn style_property(&self) -> StyleProperty {
@@ -116,14 +120,14 @@ impl StyleValue for ColorRampPropertyValue {
         false
     }
 
-    fn get_dependencies(&self) -> Dependency {
+    fn dependencies(&self) -> Dependency {
         match &self.value {
             Some(value) => value.dependencies(),
             None => Dependency::NONE,
         }
     }
 
-    fn get_global_state_refs(&self) -> Option<&VecSet<String>> {
+    fn global_state_refs(&self) -> Option<&VecSet<String>> {
         self.global_state_refs.as_deref()
     }
 }
@@ -140,7 +144,7 @@ pub(crate) fn convert_color_ramp_property_value(
     } else if is_expression(value, functions) {
         let mut ctx = ParsingContext::with_expected(functions, Type::Color);
         let Some(expression) = ctx.parse_layer_property_expression(value) else {
-            error.message = ctx.get_combined_errors();
+            error.message = ctx.combined_errors();
             return None;
         };
 
@@ -158,5 +162,25 @@ pub(crate) fn convert_color_ramp_property_value(
     } else {
         error.message = "color ramp must be an expression".to_owned();
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::Value;
+
+    /// A ramp reads the global state it's evaluated with, and without the
+    /// state its expression needs it's the default color.
+    #[test]
+    fn evaluates_with_global_state() {
+        let json = serde_json::json!(["to-color", ["global-state", "hotColor"]]);
+        let mut ctx = ParsingContext::with_expected(&Functions::with_builtins(), Type::Color);
+        let ramp =
+            ColorRampPropertyValue::new(Some(Arc::new(ctx.parse_expression(&Convertible::from(&json), None).unwrap())));
+        assert!(ramp.dependencies().intersects(Dependency::GLOBAL_STATE));
+        let state = GlobalStateMap::from([("hotColor".to_owned(), Value::String("red".to_owned()))]);
+        assert_eq!(ramp.evaluate_ramp(0.5, Some(&state)), Color::red());
+        assert_eq!(ramp.evaluate_ramp(0.5, None), Color::default());
     }
 }

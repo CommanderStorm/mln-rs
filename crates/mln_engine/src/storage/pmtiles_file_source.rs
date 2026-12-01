@@ -37,17 +37,14 @@ const PMTILES_FIRST_READ: u64 = 16_384;
 // limit so it doesn't grow unlimited
 const MAX_DIRECTORY_CACHE_ENTRIES: usize = 100;
 
-/// Parses a PMTiles header with C++'s `pmtiles::deserialize_header` checks
-/// and error texts, then reads the fields through the pmtiles crate. Unlike
-/// C++, the crate refuses a compression or a tile type that the spec doesn't
-/// define; a compression that C++ would read and then refuse fails with
-/// C++'s message.
+/// Parses a version 3 PMTiles header. A compression or a tile type that the
+/// spec doesn't define is an error.
 fn deserialize_header(s: &[u8]) -> Result<Header, String> {
     if !s.starts_with(b"PMTiles") {
-        return Err("pmtiles magic number exception".to_owned());
+        return Err("not a PMTiles archive".to_owned());
     }
     if s.len() != 127 || s.get(7) != Some(&0x3) {
-        return Err("pmtiles version: must be 3".to_owned());
+        return Err("PMTiles version must be 3".to_owned());
     }
     Header::try_from_bytes(Bytes::copy_from_slice(s)).map_err(|e| match e {
         PmtError::InvalidCompression => "Compression method not supported".to_owned(),
@@ -55,8 +52,7 @@ fn deserialize_header(s: &[u8]) -> Result<Header, String> {
     })
 }
 
-/// The tile id of `z/x/y`, with the C++ `pmtiles::zxy_to_tileid` error
-/// texts.
+/// The tile id of `z/x/y`, or why it has none.
 fn zxy_to_tileid(z: u8, x: u32, y: u32) -> Result<TileId, &'static str> {
     TileCoord::new(z, x, y)
         .map(TileId::from)
@@ -84,7 +80,14 @@ fn error(reason: Reason, message: impl Into<String>) -> ResourceError {
     ResourceError::new(reason, message)
 }
 
-/// The members of `PMTilesFileSource::Impl`.
+/// The data range of the `length` bytes at `offset`, or `None` for no
+/// bytes or for bytes past the last that a `u64` addresses.
+fn byte_range(offset: u64, length: u64) -> Option<(u64, u64)> {
+    Some((offset, offset.checked_add(length.checked_sub(1)?)?))
+}
+
+/// What a PMTiles file source's requests share: the file source that loads
+/// the archives and the parts of them read so far.
 struct State {
     /// Loads the archives' bytes.
     file_source: Arc<dyn FileSource>,
@@ -147,7 +150,7 @@ fn answer(r: &Responder, cache_only: bool, response: Response) {
 /// How a request's reads load: only from the cache for a cache-only
 /// request, else from the cache and the network.
 fn loading_method(cache_only: bool) -> LoadingMethod {
-    if cache_only { LoadingMethod::CacheOnly } else { LoadingMethod::All }
+    if cache_only { LoadingMethod::CACHE } else { LoadingMethod::ALL }
 }
 
 impl State {
@@ -159,7 +162,7 @@ impl State {
         self.file_source.load(resource, responder);
     }
 
-    fn get_header(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
+    fn fetch_header(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
         if self.header_cache.lock().contains_key(url) {
             callback(None);
             return;
@@ -231,7 +234,7 @@ impl State {
         let _ = self.store_directory(url, offset, length, directory);
     }
 
-    fn get_metadata(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
+    fn fetch_metadata(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
         if self.metadata_cache.lock().contains_key(url) {
             callback(None);
             return;
@@ -240,7 +243,7 @@ impl State {
         let this = Arc::downgrade(self);
         let url = url.to_owned();
         let task = Arc::clone(req);
-        self.get_header(
+        self.fetch_header(
             &url.clone(),
             req,
             cache_only,
@@ -277,8 +280,18 @@ impl State {
                         ];
                         let encoding = (header.tile_type == TileType::Mlt).then(|| ("encoding", json!("mlt")));
                         let metadata = match serde_json::from_slice(data) {
+                            _ if data.is_empty() => serde_json::Map::new(),
                             Ok(Json::Object(metadata)) => metadata,
-                            _ => serde_json::Map::new(),
+                            Ok(_) => {
+                                let message = "Error parsing PMTiles metadata: not a JSON object";
+                                callback(Some(Box::new(error(Reason::Other, message))));
+                                return;
+                            }
+                            Err(e) => {
+                                let message = format!("Error parsing PMTiles metadata: {e}");
+                                callback(Some(Box::new(error(Reason::Other, message))));
+                                return;
+                            }
                         };
                         let tilejson = archive_tilejson(members.into_iter().chain(encoding), metadata);
                         this.metadata_cache.lock().entry(url.clone()).or_insert(tilejson);
@@ -288,12 +301,13 @@ impl State {
                 };
 
                 if header.metadata_length() > 0 {
+                    let Some(range) = byte_range(header.metadata_offset(), header.metadata_length()) else {
+                        callback(Some(Box::new(error(Reason::Other, "PMTiles metadata range overflows"))));
+                        return;
+                    };
                     let mut resource = Resource::new(Kind::Source, url.clone());
                     resource.loading_method = loading_method(cache_only);
-                    resource.data_range = Some((
-                        header.metadata_offset(),
-                        header.metadata_offset().wrapping_add(header.metadata_length()).wrapping_sub(1),
-                    ));
+                    resource.data_range = Some(range);
 
                     let callback = Arc::clone(&callback);
                     this.request(&task, &resource, move |response_metadata: Response| {
@@ -313,11 +327,7 @@ impl State {
                         let Some(data) = &response_metadata.data else {
                             callback(Some(Box::new(error(
                                 Reason::Other,
-                                format!(
-                                    "PMTiles metadata response has no data (range={}-{})",
-                                    header.metadata_offset(),
-                                    header.metadata_offset().wrapping_add(header.metadata_length()).wrapping_sub(1)
-                                ),
+                                format!("PMTiles metadata response has no data (range={}-{})", range.0, range.1),
                             ))));
                             return;
                         };
@@ -358,17 +368,15 @@ impl State {
         directory_data: Vec<u8>,
     ) -> Result<Arc<Directory>, String> {
         let directory_cache_key = format!("{url}|{directory_offset}|{directory_length}");
-        // Unlike C++, the crate refuses a directory with an entry of length 0
-        // (C++ reads it, and the entry finds no tile), a first entry whose
-        // offset continues a previous one, or a run past the last tile ID,
-        // and it reads a directory with bytes after its entries, which C++
-        // refuses. Its errors have the crate's texts.
+        // A directory with an entry of length 0, a first entry whose offset
+        // continues a previous one, or a run past the last tile ID is an
+        // error; bytes after its entries are ignored.
         let directory = Directory::try_from(Bytes::from(directory_data)).map_err(|e| e.to_string())?;
 
         Ok(self.directory_cache.lock().entry(url.to_owned()).or_default().store(directory_cache_key, directory))
     }
 
-    fn get_directory(
+    fn fetch_directory(
         self: &Arc<Self>,
         url: &str,
         req: &Task,
@@ -388,7 +396,7 @@ impl State {
         let this = Arc::downgrade(self);
         let url = url.to_owned();
         let task = Arc::clone(req);
-        self.get_header(
+        self.fetch_header(
             &url.clone(),
             req,
             cache_only,
@@ -401,12 +409,15 @@ impl State {
 
                 let header = Arc::clone(&this.header_cache.lock()[&url]);
 
+                let Some(range) = byte_range(directory_offset, u64::from(directory_length)) else {
+                    let message =
+                        format!("Invalid PMTiles directory range: {directory_length} bytes at {directory_offset}");
+                    callback(Err(Box::new(error(Reason::Other, message))));
+                    return;
+                };
                 let mut resource = Resource::new(Kind::Source, url.clone());
                 resource.loading_method = loading_method(cache_only);
-                resource.data_range = Some((
-                    directory_offset,
-                    directory_offset.wrapping_add(u64::from(directory_length)).wrapping_sub(1),
-                ));
+                resource.data_range = Some(range);
 
                 let (this2, url, callback) = (Arc::downgrade(&this), url.clone(), Arc::clone(&callback));
                 this.request(&task, &resource, move |response: Response| {
@@ -452,7 +463,7 @@ impl State {
         clippy::too_many_arguments,
         reason = "the request, tile and directory location of one step of the directory walk, how to read it, and its callback"
     )]
-    fn get_tile_address(
+    fn find_tile_address(
         self: &Arc<Self>,
         url: &str,
         req: &Task,
@@ -478,7 +489,7 @@ impl State {
         let this = Arc::downgrade(self);
         let url = url.to_owned();
         let task = Arc::clone(req);
-        self.get_directory(
+        self.fetch_directory(
             &url.clone(),
             req,
             directory_offset,
@@ -500,16 +511,22 @@ impl State {
                 let entry: Option<DirEntry> = directory.find_tile_id(tile_id).copied();
 
                 if let Some(entry) = entry {
+                    let base = if entry.run_length() > 0 { header.data_offset() } else { header.leaf_offset() };
+                    let Some(offset) = base.checked_add(entry.offset()) else {
+                        let message = "Error fetching PMTiles tile address: entry offset overflows";
+                        callback((0, 0), Some(Box::new(error(Reason::Other, message))));
+                        return;
+                    };
                     if entry.run_length() > 0 {
-                        callback((header.data_offset().wrapping_add(entry.offset()), entry.length()), None);
+                        callback((offset, entry.length()), None);
                         return;
                     }
 
-                    this.get_tile_address(
+                    this.find_tile_address(
                         &url,
                         &task,
                         tile_id,
-                        header.leaf_offset().wrapping_add(entry.offset()),
+                        offset,
                         entry.length(),
                         directory_depth + 1,
                         cache_only,
@@ -528,10 +545,10 @@ impl State {
     /// Generate a tilejson resource from .pmtiles file
     fn request_tilejson(self: &Arc<Self>, req: &Task, resource: &Resource, r: &Responder) {
         let url = extract_url(&resource.url);
-        let cache_only = resource.loading_method == LoadingMethod::CacheOnly;
+        let cache_only = resource.loading_method == LoadingMethod::CACHE;
 
         let (this, r, url2) = (Arc::downgrade(self), r.clone(), url.clone());
-        self.get_metadata(
+        self.fetch_metadata(
             &url,
             req,
             cache_only,
@@ -555,8 +572,7 @@ impl State {
     /// Load data for specific tile
     fn request_tile(self: &Arc<Self>, req: &Task, resource: &Resource, r: &Responder) {
         let url = extract_url(&resource.url);
-        let cache_only = resource.loading_method == LoadingMethod::CacheOnly;
-        // C++ dereferences `resource.tileData` unchecked.
+        let cache_only = resource.loading_method == LoadingMethod::CACHE;
         let Some(tile_data) = resource.tile_data.clone() else {
             let mut response = Response::new();
             response.error = Some(Box::new(ResourceError::new(Reason::Other, "tile resource without tile data")));
@@ -566,7 +582,7 @@ impl State {
 
         let (this, r, url2) = (Arc::downgrade(self), r.clone(), url.clone());
         let task = Arc::clone(req);
-        self.get_header(
+        self.fetch_header(
             &url,
             req,
             cache_only,
@@ -582,7 +598,6 @@ impl State {
 
                 let header = Arc::clone(&this.header_cache.lock()[&url2]);
 
-                // `std::cmp_less(z, min_zoom) || std::cmp_greater(z, max_zoom)`.
                 let z = i32::from(tile_data.z);
                 if z < i32::from(header.min_zoom) || z > i32::from(header.max_zoom) {
                     let mut response = Response::new();
@@ -602,13 +617,21 @@ impl State {
                     }
                 };
 
+                let Ok(root_length) = u32::try_from(header.root_length()) else {
+                    let mut response = Response::new();
+                    response.no_content = true;
+                    response.error =
+                        Some(Box::new(error(Reason::Other, "Error fetching PMTiles tile: root directory too long")));
+                    answer(&r, cache_only, response);
+                    return;
+                };
                 let (this2, r, url, tile_task) = (Arc::downgrade(&this), r.clone(), url2.clone(), Arc::clone(&task));
-                this.get_tile_address(
+                this.find_tile_address(
                     &url2,
                     &task,
                     tile_id,
                     header.root_offset(),
-                    header.root_length() as u32,
+                    root_length,
                     0,
                     cache_only,
                     Arc::new(move |tile_address: (u64, u32), tile_error: ErrorPtr| {
@@ -628,12 +651,17 @@ impl State {
                             return;
                         }
 
+                        let Some(range) = byte_range(tile_address.0, u64::from(tile_address.1)) else {
+                            let mut response = Response::new();
+                            response.no_content = true;
+                            response.error =
+                                Some(Box::new(error(Reason::Other, "Error fetching PMTiles tile: range overflows")));
+                            answer(&r, cache_only, response);
+                            return;
+                        };
                         let mut tile_resource = Resource::new(Kind::Source, url.clone());
                         tile_resource.loading_method = loading_method(cache_only);
-                        tile_resource.data_range = Some((
-                            tile_address.0,
-                            tile_address.0.wrapping_add(u64::from(tile_address.1)).wrapping_sub(1),
-                        ));
+                        tile_resource.data_range = Some(range);
 
                         let (r, header) = (r.clone(), Arc::clone(&header));
                         this2.request(&tile_task, &tile_resource, move |tile_response: Response| {
@@ -782,7 +810,7 @@ mod tests {
                 let mut response = Response::new();
                 match error {
                     Some(reason) => response.error = Some(Box::new(ResourceError::new(reason, "down"))),
-                    None => response.data = read_file(&path(), resource.data_range).map(Arc::new),
+                    None => response.data = Some(Arc::new(read_file(&path(), resource.data_range).unwrap())),
                 }
                 responder.send(response);
             }
@@ -790,7 +818,7 @@ mod tests {
     }
 
     fn path() -> std::path::PathBuf {
-        crate::storage::tests::cpp_path("test/fixtures/storage/pmtiles/geography-class-png.pmtiles")
+        crate::storage::tests::fixture("storage/pmtiles/geography-class-png.pmtiles")
     }
 
     type Answers = Arc<Mutex<Vec<Response>>>;
@@ -820,8 +848,8 @@ mod tests {
     #[test]
     fn a_tile_reads_the_header_and_root_directory_at_once() {
         let (held, source) = source();
-        let (_task, _request, answers) = request(&source, 0, 0, LoadingMethod::All);
-        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::All)]);
+        let (_task, _request, answers) = request(&source, 0, 0, LoadingMethod::ALL);
+        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::ALL)]);
         held.answer(None);
         let tile = held.waiting();
         assert!(matches!(tile[..], [((first, _), _)] if first > 16_383), "the tile's range, not a directory: {tile:?}");
@@ -834,17 +862,17 @@ mod tests {
     #[test]
     fn a_cache_only_request_reads_only_the_cache() {
         let (held, archive) = source();
-        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CacheOnly);
-        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::CacheOnly)]);
+        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CACHE);
+        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::CACHE)]);
         held.answer(None);
         let tile = held.waiting();
-        assert!(matches!(tile[..], [((first, _), LoadingMethod::CacheOnly)] if first > 16_383), "{tile:?}");
+        assert!(matches!(tile[..], [((first, _), LoadingMethod::CACHE)] if first > 16_383), "{tile:?}");
         held.answer(Some(Reason::NotFound));
         let answers = answers.lock();
         assert!(answers[0].no_content && answers[0].error.is_none());
 
         let (held, archive) = source();
-        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CacheOnly);
+        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CACHE);
         let (_, responder) = held.0.lock().pop().unwrap();
         let mut miss = Response::new();
         miss.no_content = true;

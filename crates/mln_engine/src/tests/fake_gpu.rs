@@ -17,6 +17,7 @@ use mln_gfx::gpu::{
     ShaderKey, SlotMap, TextureDesc, TextureFormat, TextureId, TextureRegion,
 };
 use mln_gfx::texture2d::SamplerState;
+use mln_gfx::util_hash::HashMap;
 
 /// The fake's capabilities: a WebGPU device's, which draws into render
 /// targets with a depth attachment and clears the stencil by drawing.
@@ -36,6 +37,8 @@ const CAPS: Caps = Caps {
 pub(crate) struct FakeGpu {
     buffers: SlotMap<BufferId, BufferInfo>,
     textures: SlotMap<TextureId, TextureInfo>,
+    /// How many times the mips of each texture with mips were generated.
+    mip_generations: HashMap<TextureId, usize>,
     samplers: SlotMap<SamplerId, ()>,
     shaders: SlotMap<ShaderId, ()>,
     pipelines: SlotMap<PipelineId, ()>,
@@ -58,6 +61,12 @@ impl FakeGpu {
             + self.bindings.len()
             + self.geometry.len()
             + self.readbacks.len()
+    }
+
+    /// How many times the mips of `texture` were generated, `None` for a
+    /// texture without mips.
+    pub(crate) fn mip_generations(&self, texture: TextureId) -> Option<usize> {
+        self.mip_generations.get(&texture).copied()
     }
 
     fn buffer(&self, buffer: BufferId) -> Result<BufferInfo, GpuError> {
@@ -95,7 +104,12 @@ impl Gpu for FakeGpu {
 
     fn create_texture(&mut self, desc: &TextureDesc<'_>) -> Result<TextureId, GpuError> {
         validation::check_mips(desc)?;
-        Ok(self.textures.insert(TextureInfo { format: Some(desc.format), size: desc.size, usage: desc.usage }))
+        let texture =
+            self.textures.insert(TextureInfo { format: Some(desc.format), size: desc.size, usage: desc.usage });
+        if desc.mipmapped {
+            self.mip_generations.insert(texture, 0);
+        }
+        Ok(texture)
     }
 
     fn write_texture(&mut self, texture: TextureId, region: TextureRegion, data: &[u8]) -> Result<(), GpuError> {
@@ -110,7 +124,13 @@ impl Gpu for FakeGpu {
 
     fn generate_mipmaps(&mut self, texture: TextureId) -> Result<(), GpuError> {
         self.outside_pass("generate_mipmaps")?;
-        self.texture(texture).map(drop)
+        self.texture(texture)?;
+        let generations = self
+            .mip_generations
+            .get_mut(&texture)
+            .ok_or_else(|| GpuError::Invalid("generating the mips of a texture without them".to_owned()))?;
+        *generations += 1;
+        Ok(())
     }
 
     fn create_sampler(&mut self, _state: &SamplerState) -> Result<SamplerId, GpuError> {
@@ -159,7 +179,10 @@ impl Gpu for FakeGpu {
         self.dependents.destroy(resource)?;
         match resource {
             ResourceId::Buffer(id) => drop(self.buffers.remove(id)),
-            ResourceId::Texture(id) => drop(self.textures.remove(id)),
+            ResourceId::Texture(id) => {
+                self.textures.remove(id);
+                self.mip_generations.remove(&id);
+            }
             ResourceId::Sampler(id) => drop(self.samplers.remove(id)),
             ResourceId::Shader(id) => drop(self.shaders.remove(id)),
             ResourceId::Pipeline(id) => drop(self.pipelines.remove(id)),

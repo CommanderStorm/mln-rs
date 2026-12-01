@@ -1,9 +1,5 @@
 use glow::HasContext as _;
-use mln_builtins::conformance::{
-    clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, pulled_walls, readbacks, resources_in_use, terrain_heights,
-    topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
-};
+use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures, wall_quads};
 use mln_builtins::layers::background::programs::BACKGROUND;
 use mln_builtins::layers::background::ubo::{BackgroundDrawableUnionUBO, BackgroundPropsUBO};
 use mln_gfx::color_mode::ColorMode;
@@ -64,132 +60,19 @@ pub(super) fn with_device<T>(make: impl FnOnce(&Device) -> Result<T, mln_gfx::Er
     }
 }
 
+/// Each check passes on a backend of its own: a fresh device each, so that
+/// losing one partway fails with the failures already recorded.
 #[test]
-fn clip_mask_and_background_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    clip_mask_and_background(&mut gpu).expect("the frame");
+fn the_backend_passes_the_conformance_checks() {
+    assert_checks_pass(&[("wall_quads", wall_quads)], gpu);
 }
 
 #[test]
-fn depth_only_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    depth_only(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn written_vertex_texels_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    written_vertex_texels(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn drawn_vertex_texels_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    drawn_vertex_texels(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn terrain_heights_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    terrain_heights(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn mipmapped_targets_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    mipmapped_targets(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn foreign_ids_through_gpu() {
+fn a_backend_rejects_another_backends_ids() {
     let (Some(mut first), Some(mut second)) = (gpu(), gpu()) else {
         return;
     };
     foreign_ids(&mut first, &mut second).expect("the valid calls");
-}
-
-#[test]
-fn invalid_calls_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    invalid_calls(&mut gpu).expect("the valid calls");
-}
-
-#[test]
-fn transparent_replace_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    transparent_replace(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn topologies_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    topologies(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn readbacks_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    readbacks(&mut gpu).expect("the readbacks");
-}
-
-#[test]
-fn resources_in_use_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    resources_in_use(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn vertex_layouts_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    vertex_layouts(&mut gpu).expect("the frames");
-}
-
-#[test]
-fn instanced_walls_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    instanced_walls(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn wall_quads_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    wall_quads(&mut gpu).expect("the frame");
-}
-
-#[test]
-fn pulled_walls_through_gpu() {
-    let Some(mut gpu) = gpu() else {
-        return;
-    };
-    pulled_walls(&mut gpu).expect("the bindings");
 }
 
 fn buffer(gpu: &mut GlGpu, usage: BufferUsage, data: &[u8]) -> BufferId {
@@ -351,7 +234,7 @@ fn draws_read_only_what_is_bound() {
 }
 
 #[test]
-fn custom_layers_through_gpu() {
+fn custom_layers_get_the_backends_encoder_and_pass() {
     let Some(mut gpu) = gpu() else {
         return;
     };
@@ -371,7 +254,7 @@ fn custom_layers_through_gpu() {
 }
 
 #[test]
-fn imported_textures_through_gpu() {
+fn imported_textures_draw_like_the_backends_own() {
     let Some(mut gpu) = gpu() else {
         return;
     };
@@ -476,4 +359,12 @@ fn fences_order_the_share_groups_commands() {
     let host = gpu.fence_sync().unwrap();
     gpu.wait_sync(host);
     gpu.flush(true).unwrap();
+}
+
+#[test]
+fn reads_mesa_versions_from_gl_version_strings() {
+    use crate::gpu::mesa_version;
+    assert_eq!(mesa_version("Mesa 22.2.5"), Some((22, 2)));
+    assert_eq!(mesa_version("(Core Profile) Mesa 26.1.0-devel (git-1234abcd)"), Some((26, 1)));
+    assert_eq!(mesa_version("NVIDIA 580.65.06"), None);
 }

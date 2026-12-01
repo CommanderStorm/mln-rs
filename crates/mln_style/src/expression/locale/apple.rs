@@ -1,6 +1,5 @@
-//! The locale services on Apple platforms: Foundation's and the system ICU's,
-//! with the system's locale data. The default locale is the user's current
-//! locale.
+//! The locale services on Apple platforms: Foundation's, with the system's
+//! locale data. The default locale is the user's current locale.
 //!
 //! Foundation's localized comparison (`compare:options:range:locale:`) has
 //! neither collation types nor a case-first setting, so a collator honors
@@ -8,24 +7,31 @@
 //! effect, and its resolved locale leaves them out. Its case- and
 //! diacritic-insensitive options select the strength.
 //!
-//! A number formats with the system's ICU, `libicucore`, through its number
-//! skeletons, as Safari's `Intl.NumberFormat` does. That needs macOS 10.14
-//! or iOS 12, whose ICU has no `petabyte` and no `percent` denominator.
+//! A number formats with Foundation's `NSNumberFormatter`, and a measure with
+//! its `NSMeasurementFormatter`. The system's ICU, `libicucore`, has the
+//! number skeletons that Safari's `Intl.NumberFormat` uses, but Apple counts
+//! its C API as non-public, and App Store Connect refuses a binary that calls
+//! it. Foundation has no unit for `day`, `week`, `month` and `year`, so
+//! formatting them fails.
 //!
 //! Each use of Foundation drains an autorelease pool of its own: expressions
 //! are evaluated on threads that have none, and Foundation hands its locales
 //! and strings back through one.
 
-#![expect(unsafe_code, reason = "Foundation through objc2 and ICU are the FFI here")]
+#![expect(unsafe_code, reason = "Foundation through objc2 is the FFI here")]
 
 use std::cmp::Ordering;
-use std::ffi::CString;
-use std::ptr::NonNull;
 use std::sync::OnceLock;
 
+use objc2::AnyThread;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
-use objc2_foundation::{NSLocale, NSRange, NSString, NSStringCompareOptions};
+use objc2_foundation::{
+    NSFormattingUnitStyle, NSLocale, NSMeasurement, NSMeasurementFormatter, NSMeasurementFormatterUnitOptions,
+    NSNumber, NSNumberFormatter, NSNumberFormatterStyle, NSRange, NSString, NSStringCompareOptions, NSUnit,
+    NSUnitAngle, NSUnitArea, NSUnitDuration, NSUnitInformationStorage, NSUnitLength, NSUnitMass, NSUnitSpeed,
+    NSUnitTemperature, NSUnitVolume,
+};
 
 use super::keywords::CollationKeywords;
 use super::{FractionDigits, Sensitivity, Style, Unit, default_locale_override};
@@ -130,180 +136,172 @@ impl Collator {
     }
 }
 
-/// The bindings to the system's ICU, `libicucore`, which ships with every
-/// Apple OS but whose headers the SDKs leave out. Apple builds it without
-/// ICU's versioned symbol names.
-mod icu {
-    use std::ffi::c_char;
-
-    /// An ICU status: positive for an error, negative for a warning.
-    pub(super) type UErrorCode = i32;
-    pub(super) const U_ZERO_ERROR: UErrorCode = 0;
-    pub(super) const U_BUFFER_OVERFLOW_ERROR: UErrorCode = 15;
-
-    #[repr(C)]
-    pub(super) struct UNumberFormatter {
-        _private: [u8; 0],
+/// The Foundation unit that an ECMA-402 simple unit names. Foundation has no
+/// unit for the calendar durations `day`, `week`, `month` and `year`.
+fn foundation_unit(unit: &str) -> Result<Retained<NSUnit>, String> {
+    macro_rules! unit {
+        ($dimension:expr) => {
+            Retained::into_super(Retained::into_super($dimension))
+        };
     }
-
-    #[repr(C)]
-    pub(super) struct UFormattedNumber {
-        _private: [u8; 0],
-    }
-
-    #[link(name = "icucore", kind = "dylib")]
-    unsafe extern "C" {
-        pub(super) fn unumf_openForSkeletonAndLocale(
-            skeleton: *const u16,
-            skeleton_len: i32,
-            locale: *const c_char,
-            status: *mut UErrorCode,
-        ) -> *mut UNumberFormatter;
-        pub(super) fn unumf_close(formatter: *mut UNumberFormatter);
-        pub(super) fn unumf_openResult(status: *mut UErrorCode) -> *mut UFormattedNumber;
-        pub(super) fn unumf_closeResult(result: *mut UFormattedNumber);
-        pub(super) fn unumf_formatDouble(
-            formatter: *const UNumberFormatter,
-            value: f64,
-            result: *mut UFormattedNumber,
-            status: *mut UErrorCode,
-        );
-        pub(super) fn unumf_resultToString(
-            result: *const UFormattedNumber,
-            buffer: *mut u16,
-            capacity: i32,
-            status: *mut UErrorCode,
-        ) -> i32;
-        pub(super) fn ucurr_getDefaultFractionDigits(currency: *const u16, status: *mut UErrorCode) -> i32;
-    }
-}
-
-/// The ISO 4217 fraction digits of a currency: 2 for one ICU doesn't know.
-fn currency_digits(code: &str) -> u8 {
-    let code: Vec<u16> = code.encode_utf16().chain([0]).collect();
-    let mut status = icu::U_ZERO_ERROR;
-    // SAFETY: the code is a NUL-terminated UTF-16 string.
-    let digits = unsafe { icu::ucurr_getDefaultFractionDigits(code.as_ptr(), &raw mut status) };
-    if status > 0 { 2 } else { u8::try_from(digits).unwrap_or(2) }
-}
-
-/// The type ICU's skeletons qualify a simple unit with.
-fn unit_type(unit: &str) -> Result<&'static str, String> {
     Ok(match unit {
-        "acre" | "hectare" => "area",
-        "bit" | "byte" | "gigabit" | "gigabyte" | "kilobit" | "kilobyte" | "megabit" | "megabyte" | "petabyte"
-        | "terabit" | "terabyte" => "digital",
-        "celsius" | "fahrenheit" => "temperature",
-        "centimeter" | "foot" | "inch" | "kilometer" | "meter" | "mile" | "mile-scandinavian" | "millimeter"
-        | "yard" => "length",
-        "day" | "hour" | "microsecond" | "millisecond" | "minute" | "month" | "nanosecond" | "second" | "week"
-        | "year" => "duration",
-        "degree" => "angle",
-        "fluid-ounce" | "gallon" | "liter" | "milliliter" => "volume",
-        "gram" | "kilogram" | "ounce" | "pound" | "stone" => "mass",
-        "percent" => "concentr",
-        _ => return Err(format!("{unit} has no ICU unit type")),
+        "acre" => unit!(NSUnitArea::acres()),
+        "hectare" => unit!(NSUnitArea::hectares()),
+        "bit" => unit!(NSUnitInformationStorage::bits()),
+        "byte" => unit!(NSUnitInformationStorage::bytes()),
+        "kilobit" => unit!(NSUnitInformationStorage::kilobits()),
+        "kilobyte" => unit!(NSUnitInformationStorage::kilobytes()),
+        "megabit" => unit!(NSUnitInformationStorage::megabits()),
+        "megabyte" => unit!(NSUnitInformationStorage::megabytes()),
+        "gigabit" => unit!(NSUnitInformationStorage::gigabits()),
+        "gigabyte" => unit!(NSUnitInformationStorage::gigabytes()),
+        "terabit" => unit!(NSUnitInformationStorage::terabits()),
+        "terabyte" => unit!(NSUnitInformationStorage::terabytes()),
+        "petabyte" => unit!(NSUnitInformationStorage::petabytes()),
+        "celsius" => unit!(NSUnitTemperature::celsius()),
+        "fahrenheit" => unit!(NSUnitTemperature::fahrenheit()),
+        "millimeter" => unit!(NSUnitLength::millimeters()),
+        "centimeter" => unit!(NSUnitLength::centimeters()),
+        "meter" => unit!(NSUnitLength::meters()),
+        "kilometer" => unit!(NSUnitLength::kilometers()),
+        "inch" => unit!(NSUnitLength::inches()),
+        "foot" => unit!(NSUnitLength::feet()),
+        "yard" => unit!(NSUnitLength::yards()),
+        "mile" => unit!(NSUnitLength::miles()),
+        "mile-scandinavian" => unit!(NSUnitLength::scandinavianMiles()),
+        "nanosecond" => unit!(NSUnitDuration::nanoseconds()),
+        "microsecond" => unit!(NSUnitDuration::microseconds()),
+        "millisecond" => unit!(NSUnitDuration::milliseconds()),
+        "second" => unit!(NSUnitDuration::seconds()),
+        "minute" => unit!(NSUnitDuration::minutes()),
+        "hour" => unit!(NSUnitDuration::hours()),
+        "degree" => unit!(NSUnitAngle::degrees()),
+        "fluid-ounce" => unit!(NSUnitVolume::fluidOunces()),
+        "gallon" => unit!(NSUnitVolume::gallons()),
+        "liter" => unit!(NSUnitVolume::liters()),
+        "milliliter" => unit!(NSUnitVolume::milliliters()),
+        "gram" => unit!(NSUnitMass::grams()),
+        "kilogram" => unit!(NSUnitMass::kilograms()),
+        "ounce" => unit!(NSUnitMass::ounces()),
+        "pound" => unit!(NSUnitMass::poundsMass()),
+        "stone" => unit!(NSUnitMass::stones()),
+        _ => return Err(format!("Foundation has no unit {unit}")),
     })
 }
 
-/// The ICU number skeleton of a style and fraction limits.
-fn skeleton(style: Style<'_>, digits: FractionDigits) -> Result<String, String> {
-    let (stem, currency_digits) = match style {
-        Style::Decimal => (String::new(), None),
-        Style::Currency(code) => (format!("currency/{code} "), Some(currency_digits(code))),
-        Style::Unit(Unit { unit, per }) => {
-            let per = match per {
-                Some(per) => format!("per-measure-unit/{}-{per} ", unit_type(per)?),
-                None => String::new(),
-            };
-            // ICU 62 has `percent` only as this stem, not as a measure unit.
-            let unit = if unit == "percent" {
-                "percent".to_owned()
-            } else {
-                format!("measure-unit/{}-{unit}", unit_type(unit)?)
-            };
-            (format!("{unit} {per}"), None)
-        }
+/// The Foundation unit of a compound unit, for the ones Foundation has.
+fn foundation_compound_unit(unit: &str, per: &str) -> Option<Retained<NSUnit>> {
+    let speed = match (unit, per) {
+        ("kilometer", "hour") => NSUnitSpeed::kilometersPerHour(),
+        ("mile", "hour") => NSUnitSpeed::milesPerHour(),
+        ("meter", "second") => NSUnitSpeed::metersPerSecond(),
+        _ => return None,
     };
+    Some(Retained::into_super(Retained::into_super(speed)))
+}
+
+/// A number formatter of a style, with the fraction digit limits and, for
+/// currency, the currency, whose fraction digits Foundation gives.
+fn number_formatter(
+    locale: &NSLocale,
+    style: NSNumberFormatterStyle,
+    currency: Option<&str>,
+    digits: FractionDigits,
+) -> Retained<NSNumberFormatter> {
+    let formatter = NSNumberFormatter::new();
+    formatter.setLocale(Some(locale));
+    formatter.setNumberStyle(style);
+    let currency_digits = currency.map(|code| {
+        formatter.setCurrencyCode(Some(&NSString::from_str(code)));
+        u8::try_from(formatter.maximumFractionDigits()).unwrap_or(2)
+    });
     let (min, max) = digits.resolve(currency_digits);
-    let precision = if max == 0 {
-        "precision-integer".to_owned()
+    formatter.setMinimumFractionDigits(min.into());
+    formatter.setMaximumFractionDigits(max.into());
+    formatter
+}
+
+fn format_with(formatter: &NSNumberFormatter, number: f64) -> Result<String, String> {
+    // Foundation writes an infinity without the pattern's affixes, such as
+    // a currency symbol, which ICU keeps.
+    if number.is_infinite() {
+        return Ok(if number > 0.0 {
+            format!("{}∞{}", formatter.positivePrefix(), formatter.positiveSuffix())
+        } else {
+            format!("{}∞{}", formatter.negativePrefix(), formatter.negativeSuffix())
+        });
+    }
+    formatter
+        .stringFromNumber(&NSNumber::new_f64(number))
+        .map(|text| text.to_string())
+        .ok_or_else(|| format!("Foundation formatted no string for {number}"))
+}
+
+/// A measurement formatter with the short unit names that ICU's default unit
+/// width gives, which Foundation calls medium, and that keeps the unit.
+fn measurement_formatter(locale: &NSLocale, digits: FractionDigits) -> Retained<NSMeasurementFormatter> {
+    let formatter = NSMeasurementFormatter::new();
+    formatter.setLocale(Some(locale));
+    formatter.setUnitOptions(NSMeasurementFormatterUnitOptions::ProvidedUnit);
+    formatter.setUnitStyle(NSFormattingUnitStyle::Medium);
+    formatter.setNumberFormatter(Some(&number_formatter(locale, NSNumberFormatterStyle::DecimalStyle, None, digits)));
+    formatter
+}
+
+/// Formats a measure. A compound unit that Foundation has no unit for formats
+/// as its numerator, a slash and its denominator's symbol, near CLDR's short
+/// pattern for a unit per another in most locales. Foundation's localized
+/// name of a unit alone is a long form, such as `hours`.
+fn format_unit(number: f64, locale: &NSLocale, unit: Unit, digits: FractionDigits) -> Result<String, String> {
+    let formatter = measurement_formatter(locale, digits);
+    let compound = unit.per.and_then(|per| foundation_compound_unit(unit.unit, per));
+    let per = if compound.is_some() { None } else { unit.per };
+    let text = if unit.unit == "percent" {
+        // ICU's `percent` stem doesn't scale the number, and the percent style
+        // multiplies it by 100 unless told otherwise.
+        let percent = number_formatter(locale, NSNumberFormatterStyle::PercentStyle, None, digits);
+        percent.setMultiplier(Some(&NSNumber::new_i32(1)));
+        format_with(&percent, number)?
     } else {
-        format!(".{}{}", "0".repeat(min.into()), "#".repeat((max - min).into()))
+        let measured = match compound {
+            Some(compound) => compound,
+            None => foundation_unit(unit.unit)?,
+        };
+        let measurement = NSMeasurement::<NSUnit>::initWithDoubleValue_unit(NSMeasurement::alloc(), number, &measured);
+        // SAFETY: an NSMeasurement of any unit type is an NSMeasurement, and
+        // the formatter takes one whose unit is an NSUnit.
+        let measurement: Retained<NSMeasurement> = unsafe { Retained::cast_unchecked(measurement) };
+        // SAFETY: the measurement's unit is an NSUnit.
+        unsafe { formatter.stringFromMeasurement(&measurement) }.to_string()
     };
-    Ok(stem + &precision)
+    Ok(match per {
+        Some(per) => {
+            let per = foundation_unit(per)?;
+            format!("{text}/{}", per.symbol())
+        }
+        None => text,
+    })
 }
 
-/// An open ICU number formatter.
-struct NumberFormatter(NonNull<icu::UNumberFormatter>);
-
-impl Drop for NumberFormatter {
-    fn drop(&mut self) {
-        // SAFETY: the formatter is open, and closes only here.
-        unsafe { icu::unumf_close(self.0.as_ptr()) }
-    }
-}
-
-/// An open ICU formatted number.
-struct FormattedNumber(NonNull<icu::UFormattedNumber>);
-
-impl Drop for FormattedNumber {
-    fn drop(&mut self) {
-        // SAFETY: the result is open, and closes only here.
-        unsafe { icu::unumf_closeResult(self.0.as_ptr()) }
-    }
-}
-
-/// Fails on an ICU error, with what failed.
-fn check(status: icu::UErrorCode, what: &str) -> Result<(), String> {
-    if status > 0 { Err(format!("{what} failed with ICU error {status}")) } else { Ok(()) }
-}
-
-/// Formats with the system ICU's number formatter, as Safari's
-/// `Intl.NumberFormat` does.
+/// Formats with Foundation's number and measurement formatters, which use the
+/// system's locale data.
 pub(crate) fn format_number(
     number: f64,
     tag: &str,
     style: Style<'_>,
     digits: FractionDigits,
 ) -> Result<String, String> {
-    let locale = autoreleasepool(|_| resolve_locale(tag).localeIdentifier().to_string());
-    let locale = CString::new(locale).map_err(|error| error.to_string())?;
-    let skeleton: Vec<u16> = skeleton(style, digits)?.encode_utf16().collect();
-    let skeleton_len = i32::try_from(skeleton.len()).map_err(|error| error.to_string())?;
-
-    let mut status = icu::U_ZERO_ERROR;
-    // SAFETY: the skeleton is `skeleton_len` UTF-16 units, and the locale a
-    // NUL-terminated string.
-    let formatter = unsafe {
-        icu::unumf_openForSkeletonAndLocale(skeleton.as_ptr(), skeleton_len, locale.as_ptr(), &raw mut status)
-    };
-    let formatter = NonNull::new(formatter).map(NumberFormatter);
-    check(status, "Opening a number formatter")?;
-    let formatter = formatter.ok_or("ICU opened no number formatter")?;
-
-    // SAFETY: the status is a live local.
-    let result = NonNull::new(unsafe { icu::unumf_openResult(&raw mut status) }).map(FormattedNumber);
-    check(status, "Opening a formatted number")?;
-    let result = result.ok_or("ICU opened no formatted number")?;
-
-    // SAFETY: the formatter and the result are open.
-    unsafe { icu::unumf_formatDouble(formatter.0.as_ptr(), number, result.0.as_ptr(), &raw mut status) };
-    check(status, "Formatting a number")?;
-
-    let mut buffer = vec![0; 64];
-    loop {
-        let capacity = i32::try_from(buffer.len()).map_err(|error| error.to_string())?;
-        // SAFETY: the result is open, and the buffer holds `capacity` units.
-        let len =
-            unsafe { icu::unumf_resultToString(result.0.as_ptr(), buffer.as_mut_ptr(), capacity, &raw mut status) };
-        let len = usize::try_from(len).unwrap_or_default();
-        if status == icu::U_BUFFER_OVERFLOW_ERROR {
-            status = icu::U_ZERO_ERROR;
-            buffer.resize(len, 0);
-            continue;
+    autoreleasepool(|_| {
+        let locale = resolve_locale(tag);
+        match style {
+            Style::Decimal => {
+                format_with(&number_formatter(&locale, NSNumberFormatterStyle::DecimalStyle, None, digits), number)
+            }
+            Style::Currency(code) => format_with(
+                &number_formatter(&locale, NSNumberFormatterStyle::CurrencyStyle, Some(code), digits),
+                number,
+            ),
+            Style::Unit(unit) => format_unit(number, &locale, unit, digits),
         }
-        check(status, "Reading a formatted number")?;
-        return Ok(String::from_utf16_lossy(&buffer[..len]));
-    }
+    })
 }

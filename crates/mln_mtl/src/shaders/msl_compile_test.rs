@@ -141,9 +141,11 @@ fn every_shader_source_compiles() {
     });
 }
 
-/// The vertex format of `data_type` and its size.
+/// The vertex format of `data_type` and the stride of a buffer of it: its
+/// size, at least the 4 bytes Metal takes.
 fn vertex_format(data_type: AttributeDataType) -> (MTLVertexFormat, usize) {
     match data_type {
+        AttributeDataType::Byte2 => (MTLVertexFormat::Char2, 4),
         AttributeDataType::UByte4 => (MTLVertexFormat::UChar4, 4),
         AttributeDataType::Short2 => (MTLVertexFormat::Short2, 4),
         AttributeDataType::Short4 => (MTLVertexFormat::Short4, 8),

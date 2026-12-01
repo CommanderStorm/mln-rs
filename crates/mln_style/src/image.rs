@@ -1,8 +1,6 @@
 //! A style's images: an icon or pattern with its pixels, pixel ratio,
 //! stretch areas and content box, from a sprite or added by the app.
 
-use std::sync::Arc;
-
 use crate::bitmap::PremultipliedImage;
 use crate::error::Error;
 use crate::size::Size;
@@ -25,8 +23,9 @@ pub struct ImageContent {
     pub bottom: f32,
 }
 
+/// An image in a style, by the ID that layers name it with.
 #[derive(Clone, Debug, mln_wire::Wire)]
-pub struct Impl {
+pub struct StyleImage {
     pub id: String,
     pub image: PremultipliedImage,
     /// Pixel ratio of the sprite image.
@@ -48,13 +47,6 @@ pub struct Impl {
     /// Whether the image stays in its style once no layer uses it, whatever
     /// the map's policy for unused images says.
     pub keep_unused: bool,
-}
-
-impl PartialEq for Impl {
-    /// Image impls compare by id, as in C++.
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
 }
 
 fn validate_stretch(stretches: &ImageStretches, size: f32) -> bool {
@@ -94,7 +86,7 @@ fn validate_content(content: &ImageContent, size: Size) -> bool {
     true
 }
 
-impl Impl {
+impl StyleImage {
     /// Creates an image. Fails with
     /// [`ErrorKind::InvalidArgument`](crate::error::ErrorKind) for an empty image,
     /// a pixel ratio that isn't positive, or stretches or a content area
@@ -122,7 +114,7 @@ impl Impl {
         } else if content.as_ref().is_some_and(|content| !validate_content(content, image.size)) {
             return Err(Error::invalid_argument("content area is invalid"));
         }
-        Ok(Impl {
+        Ok(StyleImage {
             id,
             image,
             pixel_ratio,
@@ -137,61 +129,67 @@ impl Impl {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Image {
-    pub base_impl: Arc<Impl>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Image {
-    #[expect(clippy::too_many_arguments, reason = "each argument is a field of the image")]
-    pub fn new(
-        id: String,
-        image: PremultipliedImage,
+    /// An image of `width` by `height` pixels, with no `sdf` or text fit.
+    fn image(
+        (width, height): (u32, u32),
         pixel_ratio: f32,
-        sdf: bool,
         stretch_x: ImageStretches,
         stretch_y: ImageStretches,
         content: Option<ImageContent>,
-        text_fit_width: Option<TextFit>,
-        text_fit_height: Option<TextFit>,
-    ) -> Result<Self, Error> {
-        Ok(Image {
-            base_impl: Arc::new(Impl::new(
-                id,
-                image,
-                pixel_ratio,
-                sdf,
-                stretch_x,
-                stretch_y,
-                content,
-                text_fit_width,
-                text_fit_height,
-            )?),
-        })
+    ) -> Result<StyleImage, String> {
+        let pixels = PremultipliedImage::new(Size::new(width, height));
+        StyleImage::new("test".to_owned(), pixels, pixel_ratio, false, stretch_x, stretch_y, content, None, None)
+            .map_err(|error| error.message)
     }
 
-    #[must_use]
-    pub fn get_image(&self) -> &PremultipliedImage {
-        &self.base_impl.image
+    fn content(left: f32, top: f32, right: f32, bottom: f32) -> ImageContent {
+        ImageContent { left, top, right, bottom }
     }
 
-    #[must_use]
-    pub fn get_pixel_ratio(&self) -> f32 {
-        self.base_impl.pixel_ratio
+    #[test]
+    fn an_invalid_image_is_refused_with_a_reason() {
+        let stretch_x = "stretchX is out of bounds or overlapping";
+        let stretch_y = "stretchY is out of bounds or overlapping";
+        for (name, result, error) in [
+            ("no width", image((0, 16), 2.0, vec![], vec![], None), "dimensions may not be zero"),
+            ("no height", image((16, 0), 2.0, vec![], vec![], None), "dimensions may not be zero"),
+            ("no pixel ratio", image((16, 16), 0.0, vec![], vec![], None), "pixelRatio may not be <= 0"),
+            ("a stretch before the left", image((16, 16), 1.0, vec![(-1.0, 3.0)], vec![], None), stretch_x),
+            ("overlapping stretches", image((16, 16), 1.0, vec![(0.0, 3.0), (2.0, 4.0)], vec![], None), stretch_x),
+            ("a stretch past the bottom", image((16, 16), 1.0, vec![], vec![(14.0, 20.0)], None), stretch_y),
+            ("unsorted stretches", image((16, 16), 1.0, vec![], vec![(4.0, 8.0), (2.0, 3.0)], None), stretch_y),
+            (
+                "content past the corner",
+                image((16, 16), 1.0, vec![], vec![], Some(content(0.0, 0.0, 24.0, 28.0))),
+                "content area is invalid",
+            ),
+            (
+                "inverted content",
+                image((16, 16), 1.0, vec![], vec![], Some(content(14.0, 14.0, 12.0, 10.0))),
+                "content area is invalid",
+            ),
+            (
+                "content before the corner",
+                image((16, 16), 1.0, vec![], vec![], Some(content(-2.0, -8.0, 12.0, 10.0))),
+                "content area is invalid",
+            ),
+        ] {
+            assert_eq!(Some(error.to_owned()), result.err(), "{name}");
+        }
     }
 
-    #[must_use]
-    pub fn get_stretch_x(&self) -> &ImageStretches {
-        &self.base_impl.stretch_x
-    }
-
-    #[must_use]
-    pub fn get_stretch_y(&self) -> &ImageStretches {
-        &self.base_impl.stretch_y
-    }
-
-    #[must_use]
-    pub fn get_content(&self) -> &Option<ImageContent> {
-        &self.base_impl.content
+    #[test]
+    fn a_valid_image_keeps_its_stretches_and_content() {
+        let image =
+            image((20, 12), 1.5, vec![(2.0, 14.0)], vec![(0.0, 4.0), (8.0, 12.0)], Some(content(2.0, 2.0, 14.0, 10.0)))
+                .unwrap();
+        assert_eq!((Size::new(20, 12), 1.5), (image.image.size, image.pixel_ratio));
+        assert_eq!(vec![(2.0, 14.0)], image.stretch_x);
+        assert_eq!(vec![(0.0, 4.0), (8.0, 12.0)], image.stretch_y);
+        assert_eq!(Some(content(2.0, 2.0, 14.0, 10.0)), image.content);
     }
 }

@@ -1,0 +1,68 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Circles of a source whose tiles go no deeper than zoom 5 stand on a plateau 2000 m high under terrain tiles at zoom 9: they stand on the DEM tiles at zoom 5 that hold their tiles, so the map looks as it does without terrain.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 9,
+  "pitch": 0,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/plateau-2000.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0.05,
+            0.05
+          ],
+          [
+            -0.05,
+            0.03
+          ],
+          [
+            0.03,
+            -0.05
+          ]
+        ]
+      },
+      "maxzoom": 5
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "points",
+      "paint": {
+        "circle-color": "lime",
+        "circle-radius": 6
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

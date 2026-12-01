@@ -6,22 +6,21 @@
 
 #![cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 
-use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use mln_engine::RenderMode;
-use mln_engine::draw::LendAt;
 use mln_engine::map::{MapEvent, MapMode};
 use mln_runtime::{
-    AttachOptions, BackendType, DemandMode, Device, DeviceOptions, ErrorKind, FrameDemand, FrameDisposition,
-    FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, Runtime, RuntimeEventKind,
+    AttachOptions, BackendType, DemandMode, ErrorKind, FrameDisposition, FrameResult, LogicalExtent, Map, MapOptions,
+    RenderSession, RenderTarget, Runtime, RuntimeEventKind,
 };
 use mln_style::size::Size;
 
-use crate::support::lends::{self, LendingHost, runtime};
-use crate::support::{EventLog, eventually, result_of, wait};
+use crate::display::{Display, is_idle};
+use crate::support::lends::{self, LendingHost, RenderParameters, runtime};
+use crate::support::still::center_pixel;
+use crate::support::{EventLog, device_of, drawn_center, result_of, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 
@@ -36,10 +35,9 @@ struct Breaking {
 }
 
 impl LendingHost for Breaking {
-    fn lend(&self, at: LendAt, raw: &mut dyn Any) {
-        if at == LendAt::Pass
-            && self.broken.load(Ordering::SeqCst)
-            && let Some(lent) = raw.downcast_mut::<mln_webgpu::CustomLayerPass>()
+    fn render(&self, parameters: &mut RenderParameters<'_>) {
+        if self.broken.load(Ordering::SeqCst)
+            && let Some(lent) = parameters.pass.downcast_mut::<mln_webgpu::CustomLayerPass>()
         {
             lent.pass.draw(0..3, 0..1);
         }
@@ -69,27 +67,29 @@ fn red_map(runtime: &Runtime, mode: MapMode, size: Size) -> Map {
     map
 }
 
+/// An offscreen target of `size` on a WebGPU device; `None` where the
+/// machine has no WebGPU device.
+fn offscreen_target(size: Size) -> Option<RenderTarget> {
+    Some(RenderTarget::Offscreen { size, device: Some(device_of(BackendType::WebGPU)?) })
+}
+
 /// An offscreen session of `map`, of `size`, on a WebGPU device; `None`
 /// where the machine has no WebGPU device.
 fn offscreen_session(map: &Map, size: Size) -> Option<RenderSession> {
-    let device = match Device::with_backend(BackendType::WebGPU, DeviceOptions::default()) {
-        Ok(device) => device,
-        Err(error) if error.kind == ErrorKind::Unsupported => {
-            eprintln!("skipped: no WebGPU device: {error}");
-            return None;
-        }
-        Err(error) => panic!("a WebGPU device: {error}"),
-    };
-    let target = RenderTarget::Offscreen { size, device: Some(device) };
-    let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+    let (session, attached) = map.attach(offscreen_target(size)?, AttachOptions::default()).unwrap();
     result_of(attached).unwrap();
     Some(session)
 }
 
-fn center_pixel(session: &RenderSession) -> [u8; 4] {
-    let image = wait(session.read_texture());
-    let offset = ((SIZE.height / 2 * SIZE.width + SIZE.width / 2) * 4) as usize;
-    image.data[offset..offset + 4].try_into().unwrap()
+/// A continuous map with a red background and a [`Breaking`] layer, drawn
+/// as a display does on a WebGPU device; `None` where the machine has no
+/// WebGPU device.
+fn broken_display() -> Option<(Display, Arc<AtomicBool>)> {
+    let runtime = runtime();
+    let map = red_map(&runtime, MapMode::Continuous, SIZE);
+    let broken = Arc::new(AtomicBool::new(false));
+    wait(lends::add_layer(&map, "breaking", Breaking { broken: Arc::clone(&broken) }));
+    Some((Display::of(runtime, map, offscreen_target(SIZE)?), broken))
 }
 
 /// The render errors the map reported so far.
@@ -110,12 +110,12 @@ fn a_still_image_whose_frame_fails_ends_with_the_error() {
     let log = EventLog::install(&runtime);
     let Some((map, session, broken)) = broken_map(&runtime, MapMode::Static) else { return };
     wait(map.request_still_image());
-    assert_eq!(RED, center_pixel(&session));
+    assert_eq!(RED, drawn_center(&session));
     session.drain_frame_results().unwrap();
 
     broken.store(true, Ordering::SeqCst);
     let error = result_of(map.request_still_image().unwrap()).expect_err("a still whose frame failed");
-    assert_eq!(ErrorKind::Native, error.kind);
+    assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("Submitting the frame failed"), "{error}");
     let results = session.drain_frame_results().unwrap();
     let still = |result: &FrameResult| result.token.is_none();
@@ -127,7 +127,7 @@ fn a_still_image_whose_frame_fails_ends_with_the_error() {
 
     broken.store(false, Ordering::SeqCst);
     wait(map.request_still_image());
-    assert_eq!(RED, center_pixel(&session));
+    assert_eq!(RED, drawn_center(&session));
 }
 
 /// A still image whose frames always fail ends with the GPU's error each
@@ -140,7 +140,7 @@ fn a_still_image_whose_frames_always_fail_ends_with_the_error_each_time() {
     broken.store(true, Ordering::SeqCst);
     for attempt in 0..2 {
         let error = result_of(map.request_still_image().unwrap()).expect_err("a still whose frame failed");
-        assert_eq!(ErrorKind::Native, error.kind, "still {attempt}");
+        assert_eq!(ErrorKind::Failed, error.kind, "still {attempt}");
         assert!(error.message.contains("Submitting the frame failed"), "still {attempt}: {error}");
         let results = session.drain_frame_results().unwrap();
         assert!(
@@ -168,9 +168,9 @@ fn a_still_image_whose_target_cant_make_its_textures_ends_with_the_error() {
     );
 }
 
-/// The extent of a target whose logical size rounds down to no physical
-/// pixels at its scale factor.
-const NO_PIXELS: LogicalExtent = LogicalExtent { size: Size { width: 1, height: 64 }, scale_factor: 0.5 };
+/// The extent of a target whose logical size rounds to no physical pixels at
+/// its scale factor.
+const NO_PIXELS: LogicalExtent = LogicalExtent { size: Size { width: 1, height: 64 }, scale_factor: 0.25 };
 
 /// A still image of an offscreen target without pixels ends with an error
 /// that says so, its demand's result with no update, rather than waiting
@@ -200,21 +200,15 @@ fn a_still_image_of_a_target_without_pixels_ends_with_an_error() {
 #[test]
 fn a_continuous_map_on_a_target_without_pixels_isnt_ready() {
     let runtime = runtime();
-    let log = EventLog::install(&runtime);
     let map = red_map(&runtime, MapMode::Continuous, SIZE);
-    let Some(session) = offscreen_session(&map, SIZE) else { return };
-    wait(session.resize(NO_PIXELS));
-    session.drain_frame_results().unwrap();
+    let Some(target) = offscreen_target(SIZE) else { return };
+    let display = Display::of(runtime, map, target);
+    wait(display.session.resize(NO_PIXELS));
     for _ in 0..3 {
-        session.demand_frame(FrameDemand::new(DemandMode::Force, 0)).unwrap();
-        let mut results = Vec::new();
-        assert!(eventually(|| {
-            results.extend(session.drain_frame_results().unwrap());
-            !results.is_empty()
-        }));
-        assert!(results.iter().all(|result| result.disposition == FrameDisposition::TargetNotReady), "{results:?}");
+        let (result, _) = display.frame(DemandMode::Force);
+        assert_eq!(result.disposition, FrameDisposition::TargetNotReady, "{result:?}");
     }
-    assert!(render_errors(&log).is_empty(), "{:?}", render_errors(&log));
+    assert!(render_errors(&display.events).is_empty(), "{:?}", render_errors(&display.events));
 }
 
 /// A continuous map whose frames keep failing reports it once, draws again
@@ -223,44 +217,35 @@ fn a_continuous_map_on_a_target_without_pixels_isnt_ready() {
 /// that anything causes draws the map.
 #[test]
 fn a_continuous_map_whose_frames_fail_reports_once_and_draws_again_once() {
-    let runtime = runtime();
-    let log = EventLog::install(&runtime);
-    let Some((map, session, broken)) = broken_map(&runtime, MapMode::Continuous) else { return };
-    // Demands a frame of each update, and returns the results of `within`.
-    let frames = |within: Duration| {
-        let mut results: Vec<FrameResult> = Vec::new();
-        let start = Instant::now();
-        while start.elapsed() < within {
-            session.demand_frame(FrameDemand::new(DemandMode::WaitForUpdate, 0)).unwrap();
-            let mut taken = Vec::new();
-            eventually(|| {
-                taken.extend(session.drain_frame_results().unwrap());
-                !taken.is_empty() || start.elapsed() >= within
-            });
-            results.extend(taken);
-        }
-        results
-    };
-    session.demand_frame(FrameDemand::new(DemandMode::Force, 0)).unwrap();
-    assert!(eventually(|| session.drain_frame_results().unwrap().iter().any(|result| result.mode == RenderMode::Full)));
+    let Some((display, broken)) = broken_display() else { return };
+    let (drawn, _) = display.frame(DemandMode::Force);
+    assert_eq!(drawn.mode, RenderMode::Full, "{drawn:?}");
 
     broken.store(true, Ordering::SeqCst);
-    wait(map.request_repaint());
-    let failing = frames(Duration::from_secs(1));
-    let drawn = failing.iter().filter(|result| result.disposition == FrameDisposition::Rendered).count();
-    assert_eq!(2, drawn, "the failed frame and the one that drew it again: {failing:?}");
-    assert_eq!(1, render_errors(&log).len(), "{:?}", render_errors(&log));
-    assert!(map.snapshot().unwrap().fully_loaded);
+    let since = display.event_count();
+    wait(display.map.request_repaint());
+    let (_, failed) = display.frame(DemandMode::WaitForUpdate);
+    let failed = failed.expect("the failed frame renders what drew");
+    assert!(failed.needs_repaint, "the failed frame asks to draw again: {failed:?}");
+    // Nothing else changes the map: once the clock runs, the runtime draws
+    // the frame again.
+    display.release_clock();
+    let (again, _) = display.frame(DemandMode::WaitForUpdate);
+    assert_eq!(again.disposition, FrameDisposition::Rendered, "{again:?}");
+    display.wait_for_event(since, |event| is_idle(event).then_some(()));
+    let frames = display.events.events()[since..]
+        .iter()
+        .filter(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::RenderFrameFinished(_))))
+        .count();
+    assert_eq!(2, frames, "the failed frame and the one that drew it again");
+    assert_eq!(1, render_errors(&display.events).len(), "{:?}", render_errors(&display.events));
+    assert!(display.map.snapshot().unwrap().fully_loaded);
 
     broken.store(false, Ordering::SeqCst);
-    wait(map.request_repaint());
-    let recovered = frames(Duration::from_millis(500));
-    assert!(
-        recovered
-            .iter()
-            .any(|result| result.disposition == FrameDisposition::Rendered && result.mode == RenderMode::Full),
-        "{recovered:?}"
-    );
-    assert_eq!(RED, center_pixel(&session));
-    assert_eq!(1, render_errors(&log).len());
+    wait(display.map.request_repaint());
+    let (_, recovered) = display.frame(DemandMode::WaitForUpdate);
+    let recovered = recovered.expect("a frame once the device works again");
+    assert_eq!(recovered.mode, RenderMode::Full, "{recovered:?}");
+    assert_eq!(RED, center_pixel(&display.image()));
+    assert_eq!(1, render_errors(&display.events).len());
 }

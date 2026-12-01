@@ -1,0 +1,79 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 256,
+      "operations": [
+        [
+          "setFeatureState",
+          {
+            "source": "maplibre",
+            "sourceLayer": "poi_label",
+            "id": "1000059876748"
+          },
+          {
+            "color": "blue"
+          }
+        ],
+        [
+          "setFeatureState",
+          {
+            "source": "maplibre",
+            "sourceLayer": "poi_label",
+            "id": "Umar Ibn Al-Khattab-Moschee"
+          },
+          {
+            "color": "red"
+          }
+        ],
+        [
+          "wait"
+        ]
+      ],
+      "description": "A vector source's promoteId names a source layer's property: feature state set by its value colors the feature, and state set by the feature's id in the tile colors nothing."
+    }
+  },
+  "center": [
+    13.418056,
+    52.499167
+  ],
+  "zoom": 14,
+  "sources": {
+    "maplibre": {
+      "type": "vector",
+      "maxzoom": 14,
+      "tiles": [
+        "local://tiles/{z}-{x}-{y}.mvt"
+      ],
+      "promoteId": {
+        "poi_label": "name"
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "poi_layer",
+      "type": "circle",
+      "source": "maplibre",
+      "source-layer": "poi_label",
+      "paint": {
+        "circle-radius": 5,
+        "circle-color": [
+          "coalesce",
+          [
+            "feature-state",
+            "color"
+          ],
+          "black"
+        ]
+      }
+    }
+  ]
+}

@@ -1,11 +1,12 @@
-// The map handle's style commands. They follow the C ABI suite
-// (tools/c-abi-test/testdata/tests/native/abi/style/{sources,custom_sources,
-// geojson,layers}.c) where it tests the same rules: the C API's custom
-// sources keep their callbacks as values held for their sources.
+//! The map handle's style commands: what the runtime reports of the style's
+//! sources, layers and images, the checks it makes of GeoJSON sources and
+//! their data, the values it holds for sources, and the render updates its
+//! commands name.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use mln_engine::camera::ViewProjection;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{ResourceError, Response};
 use mln_runtime::{ErrorKind, GeoJsonSourceOptions, HeldSourceError, Map, ResourceRequest, ViewportOptions};
@@ -60,32 +61,6 @@ fn a_source_reports_its_url_attribution_and_tiles() {
 
     assert_eq!(wait(map.style_source("geojson")).unwrap().url.as_deref(), Some("fixture://second.geojson"));
     assert!(wait(map.style_source("missing")).is_none());
-}
-
-#[test]
-fn sources_list_in_style_order() {
-    let (_runtime, map) = styled_map();
-    let style = format!(
-        r#"{{"version":8,"sources":{{"first":{EMPTY_GEOJSON_SOURCE},"second":{EMPTY_GEOJSON_SOURCE}}},"layers":[]}}"#
-    );
-    wait(map.set_style_json(style));
-    wait(map.add_style_source_json("third", r#"{"type":"vector","tiles":["fixture://tiles/{z}/{x}/{y}"]}"#));
-    wait(map.remove_style_source("first"));
-    let sources = wait(map.style_sources());
-    let listed: Vec<_> = sources.iter().map(|source| (source.id.as_str(), source.source_type)).collect();
-    assert_eq!(listed, [("second", "geojson"), ("third", "vector")]);
-}
-
-#[test]
-fn sources_list_in_the_order_they_were_added_not_by_id() {
-    let (_runtime, map) = styled_map();
-    let style =
-        format!(r#"{{"version":8,"sources":{{"c":{EMPTY_GEOJSON_SOURCE},"b":{EMPTY_GEOJSON_SOURCE}}},"layers":[]}}"#);
-    wait(map.set_style_json(style));
-    wait(map.add_style_source_json("a", EMPTY_GEOJSON_SOURCE));
-    let sources = wait(map.style_sources());
-    let listed: Vec<_> = sources.iter().map(|source| source.id.as_str()).collect();
-    assert_eq!(listed, ["c", "b", "a"]);
 }
 
 #[test]
@@ -174,6 +149,12 @@ fn geojson_data_checks_its_source_and_its_options() {
     // Clustering's rules belong to clustering alone.
     wait(map.set_geojson_source_data("plain", line));
     wait(map.set_geojson_source_data("clustered", r#"{"type":"FeatureCollection","features":[]}"#));
+    // A filter may drop the features that aren't points.
+    let filtered = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]},"cluster":true,"filter":["==",["geometry-type"],"Point"]}"#;
+    wait(map.add_style_source_json("filtered", filtered));
+    let mixed =
+        line.replace("[{", r#"[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{}},{"#);
+    wait(map.set_geojson_source_data("filtered", mixed));
 
     let missing = wait_err(map.set_geojson_source_data("missing", point_collection("lost")));
     assert_eq!((missing.kind, missing.message.as_str()), (ErrorKind::NotFound, "source \"missing\" does not exist"));
@@ -352,7 +333,7 @@ fn layers_move_below_their_before_layer() {
 #[test]
 fn style_images_keep_what_they_were_set_with() {
     let (_runtime, map) = styled_map();
-    let mut marker = mln_style::image::Impl::new(
+    let mut marker = mln_style::image::StyleImage::new(
         "marker".to_owned(),
         image(2, 1),
         2.0,
@@ -408,13 +389,14 @@ fn root_properties_change_the_live_style_and_the_view() {
     let (_runtime, map) = styled_map();
     let snapshot = map.snapshot().unwrap();
     assert!(!snapshot.globe_rendering && !snapshot.view.viewport.globe_free_bearing);
-    assert_eq!(snapshot.view.projection, ProjectionDefinition::new(ProjectionType::Mercator));
+    assert_eq!(snapshot.view.projection, ViewProjection::BuiltIn(ProjectionDefinition::new(ProjectionType::Mercator)));
 
     wait(map.set_style_root_property("projection", r#"{"type":"globe"}"#));
     assert_eq!(wait(map.style_root_property("projection")).as_deref(), Some(r#"{"type":"globe"}"#));
     let snapshot = map.snapshot().unwrap();
     assert!(snapshot.globe_rendering);
-    assert_eq!(snapshot.view.projection, ProjectionDefinition::new(ProjectionType::VerticalPerspective));
+    let vertical_perspective = ProjectionDefinition::new(ProjectionType::VerticalPerspective);
+    assert_eq!(snapshot.view.projection, ViewProjection::BuiltIn(vertical_perspective));
 
     wait(map.set_viewport_options(ViewportOptions { globe_free_bearing: Some(true), ..Default::default() }));
     assert!(map.snapshot().unwrap().view.viewport.globe_free_bearing);

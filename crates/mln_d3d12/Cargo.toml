@@ -26,7 +26,7 @@ bench = []
 mln_gfx.workspace = true
 mln_glsl.workspace = true
 gpu-allocator = { workspace = true, features = ["d3d12"] }
-log.workspace = true
+tracing.workspace = true
 naga = { workspace = true, features = ["hlsl-out"] }
 parking_lot.workspace = true
 windows = { workspace = true, features = [

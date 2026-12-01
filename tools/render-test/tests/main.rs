@@ -7,8 +7,8 @@ mod suite;
 mod jobs;
 // Every test style's layers cross to the worker codec as they went in.
 mod layer_round_trip;
-// Every render and query test.
+// Every render and query test of the suites.
 mod render_tests;
-// The whole shared render suite with each test's expected image as the
-// rendered one (`--self-check`).
+// Every test of the suites with its expected image or result as its
+// render (`--self-check`).
 mod self_check;

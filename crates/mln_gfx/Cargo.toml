@@ -20,7 +20,7 @@ doctest = false
 [dependencies]
 bytemuck.workspace = true
 foldhash.workspace = true
-log.workspace = true
+tracing.workspace = true
 # The windows of window targets (`Window`).
 raw-window-handle.workspace = true
 slotmap.workspace = true

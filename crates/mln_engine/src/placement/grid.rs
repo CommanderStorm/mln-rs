@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn indexes_boxes() {
+    fn a_query_finds_the_boxes_it_overlaps() {
         let mut grid = Grid::new(Vec2::splat(100.0), 10.0);
         grid.insert(0, aabb(4.0, 10.0, 6.0, 30.0));
         grid.insert(1, aabb(4.0, 10.0, 30.0, 12.0));
@@ -247,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_values() {
+    fn a_value_inserted_more_than_once_is_found_once_per_box() {
         let mut grid = Grid::new(Vec2::splat(100.0), 10.0);
         grid.insert(123, aabb(3.0, 4.0, 4.0, 4.0));
         grid.insert(123, aabb(13.0, 13.0, 14.0, 14.0));

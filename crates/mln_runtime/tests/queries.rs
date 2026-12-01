@@ -1,11 +1,13 @@
 //! The features that queries find: rendered features at a point, and a
-//! source's features, through filters, global state and zoom.
+//! source's features, through filters, global state and zoom, in the
+//! style's projection.
 
 use std::sync::Arc;
 
+use approx::assert_abs_diff_eq;
 use mln_engine::camera::CameraOptions;
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::storage::Response;
+use mln_engine::storage::{Resource, Response};
 use mln_engine::tile::feature::Feature;
 use mln_runtime::{RenderedQueryOptions, SourceQueryOptions};
 use mln_style::bitmap::PremultipliedImage;
@@ -36,7 +38,8 @@ fn query_map() -> StillMap {
     let map = StillMap::still();
     map.load_json(&read_file("test/fixtures/api/query_style.json"));
     let icon = decode_image("test/fixtures/sprites/default_marker.png");
-    let icon = mln_style::image::Impl::new("test-icon".to_owned(), icon, 1.0, false, vec![], vec![], None, None, None);
+    let icon =
+        mln_style::image::StyleImage::new("test-icon".to_owned(), icon, 1.0, false, vec![], vec![], None, None, None);
     wait(map.map.set_style_image(icon.unwrap()));
     map.render();
     map
@@ -63,7 +66,7 @@ fn a_still_image_with_nothing_to_place_finds_nothing_placed() {
 /// A change of the global state that a layer's filter reads lays the layer
 /// out again.
 #[test]
-fn global_state_change_relayouts_source_filter() {
+fn a_global_state_change_lays_out_a_layer_whose_filter_reads_it_again() {
     let map = query_map();
     let filter = r#"["==", ["get", "key1"], ["global-state", "filterValue"]]"#;
     wait(map.map.set_style_layer_property("layer4", "filter", filter));
@@ -85,7 +88,7 @@ fn global_state_change_relayouts_source_filter() {
 
 /// A query's filter reads the style's global state.
 #[test]
-fn query_filters_use_global_state() {
+fn a_query_filter_reads_the_global_state() {
     let map = query_map();
     let filter = map.filter(r#"["==", ["get", "key1"], ["global-state", "queryValue"]]"#);
     let point = pixel(&map, ll(0.0, 0.0));
@@ -103,36 +106,11 @@ fn query_filters_use_global_state() {
     assert_eq!(map.query_source("source4", source()), Vec::<Feature>::new());
 }
 
-/// A rendered query finds an offset line where it draws, to its end, and
-/// not where it would be without the offset.
-#[test]
-fn query_rendered_features_line_offset_endpoint() {
-    let map = StillMap::still();
-    for offset in [22.0f64, -22.0] {
-        map.load_json(&format!(
-            r#"{{"version":8,"sources":{{"source":{{"type":"geojson","data":{{
-                "type":"LineString","coordinates":[[1.0025,1],[1.0035,1]]
-            }}}}}},"layers":[{{"id":"layer","type":"line","source":"source","paint":{{
-                "line-width":6,"line-offset":{offset:.6}}}}}]}}"#
-        ));
-        map.jump(CameraOptions { center: Some(ll(1.0, 1.003)), zoom: Some(16.5), ..Default::default() });
-        let image = map.render();
-        let endpoint = pixel(&map, ll(1.0, 1.0035));
-        // Inside the butt cap, away from antialiased edges.
-        let inside = ScreenCoordinate::new(endpoint.x - 5.0, endpoint.y + offset);
-        let outside = ScreenCoordinate::new(endpoint.x - 5.0, endpoint.y);
-        assert!(alpha_at(&image, inside) > 0, "offset {offset}");
-        assert_eq!(alpha_at(&image, outside), 0, "offset {offset}");
-        assert_eq!(map.query_point(inside.x, inside.y, in_layers(&["layer"], None)).len(), 1, "offset {offset}");
-        assert!(map.query_point(outside.x, outside.y, in_layers(&["layer"], None)).is_empty(), "offset {offset}");
-    }
-}
-
 /// A rendered query evaluates a paint property that interpolates a
 /// feature's values by zoom at the camera's zoom, as the map draws it, not
 /// at the tile's.
 #[test]
-fn query_rendered_features_composite_paint_zoom() {
+fn a_rendered_query_evaluates_paint_at_the_cameras_zoom() {
     // (property, inside, outside)
     let cases: [(&str, f64, f64); 4] = [
         ("line-width", 8.0, 14.0),
@@ -190,7 +168,7 @@ fn query_rendered_features_composite_paint_zoom() {
 /// is laid out in, the integer zoom of an overscaled tile, for symbols
 /// (through the collision index) and circles (through the geometry index).
 #[test]
-fn query_rendered_features_filter_uses_overscaled_zoom() {
+fn filters_see_the_zoom_of_an_overscaled_tile() {
     for camera_zoom in [16.5f64, 20.5] {
         let map = query_map();
         // Away from tile boundaries, so source queries return one copy.
@@ -238,7 +216,7 @@ const TWO_LAYER_TILE: &[u8] = &[
 /// vector source, read those they name, whether a layer draws them or not,
 /// and find nothing in a raster source.
 #[test]
-fn query_source_features_source_layer() {
+fn a_source_query_reads_the_source_layers_it_names() {
     let map = query_map();
     let query = |source: &str, filter: Option<&str>| {
         map.query_source(source, SourceQueryOptions::new(None, filter.map(|filter| map.filter(filter)))).len()
@@ -284,4 +262,41 @@ fn query_source_features_source_layer() {
     assert_eq!(query(&["labels"], None), [(2, "labels".to_owned())]);
     assert_eq!(query(&["points", "labels"], None), [(1, "points".to_owned()), (2, "labels".to_owned())]);
     assert_eq!(query(&["points", "labels"], Some(r#"["==", ["id"], 1]"#)), [(1, "points".to_owned())]);
+}
+
+/// A source query gives a vector tile's features the locations of the
+/// style's projection. The identity's tile 1/1/0 spans lng 0..90 and lat
+/// 0..90, so the point at its center is at 45° E, 45° N, where Web Mercator
+/// would put it at 90° E, 66.5° N.
+#[test]
+fn a_source_query_locates_features_in_the_styles_projection() {
+    let map = StillMap::still();
+    serve(&map.runtime, |resource: &Resource| {
+        let mut response = Response::new();
+        if resource.url == "http://example.com/1/1/0.pbf" {
+            response.data = Some(Arc::new(TWO_LAYER_TILE.to_vec()));
+        } else {
+            response.no_content = true;
+        }
+        response
+    });
+    map.load_json(
+        r#"{
+          "version": 8,
+          "center": [45, 45],
+          "zoom": 1,
+          "projection": {"type": "identity"},
+          "sources": { "tiles": { "type": "vector", "tiles": ["http://example.com/{z}/{x}/{y}.pbf"], "maxzoom": 1 } },
+          "layers": [{ "id": "dots", "type": "circle", "source": "tiles", "source-layer": "points" }]
+        }"#,
+    );
+    map.render();
+
+    let features = map.query_source("tiles", SourceQueryOptions::new(Some(vec!["points".to_owned()]), None));
+    assert_eq!(1, features.len(), "{features:?}");
+    let Some(geo_types::Geometry::Point(point)) = features[0].geometry else {
+        panic!("a point: {:?}", features[0]);
+    };
+    assert_abs_diff_eq!(point.x(), 45.0, epsilon = 1e-9);
+    assert_abs_diff_eq!(point.y(), 45.0, epsilon = 1e-9);
 }

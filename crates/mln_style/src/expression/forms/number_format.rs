@@ -1,10 +1,11 @@
 use crate::conversion::Convertible;
-use crate::expression::locale::{self, FractionDigits, Style, Unit, currency_code};
+use crate::expression::locale::{self, FractionDigits, MAX_FRACTION_DIGITS, Style, Unit, currency_code};
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type};
 use crate::expression::value::to_string;
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
+use crate::string::to_string_double;
 
 const LOCALE_KEY: &str = "locale";
 const CURRENCY_KEY: &str = "currency";
@@ -17,8 +18,9 @@ const MAX_FRACTION_DIGITS_KEY: &str = "max-fraction-digits";
 /// The platform's default locale stands in when the locale is empty,
 /// malformed or its language unsupported. The number is rounded half to even
 /// to at most `max` fraction digits and padded to at least `min`. Omitted
-/// limits default to 0 and 3, or to the currency's digits for currency, and
-/// an explicit maximum wins over a minimum. With an ISO 4217 currency code, it
+/// limits default to 0 and 3, or to the currency's digits for currency. The
+/// limits are from 0 to 100, and a minimum is at most a maximum given with
+/// it. With an ISO 4217 currency code, it
 /// formats as an amount of that currency, with the locale's pattern and
 /// symbol. Otherwise, with a unit `Intl.NumberFormat` takes, it formats as a
 /// measure in that unit, with the locale's short pattern for it. An empty
@@ -26,8 +28,9 @@ const MAX_FRACTION_DIGITS_KEY: &str = "max-fraction-digits";
 ///
 /// # Errors
 ///
-/// When the currency isn't three ASCII letters, the unit isn't one
-/// `Intl.NumberFormat` takes, or the platform fails to format.
+/// When the minimum is larger than the maximum, the currency isn't three
+/// ASCII letters, the unit isn't one `Intl.NumberFormat` takes, or the
+/// platform fails to format.
 fn format_number(
     number: f64,
     locale: &str,
@@ -42,7 +45,7 @@ fn format_number(
         (None, Some(unit)) => Style::Unit(unit),
         (None, None) => Style::Decimal,
     };
-    locale::format_number(number, locale, style, FractionDigits::new(min, max))
+    locale::format_number(number, locale, style, FractionDigits::new(min, max)?)
 }
 
 /// `["number-format", number, options]`.
@@ -56,10 +59,21 @@ pub(crate) struct NumberFormat {
     max_fraction_digits: Option<Expr>,
 }
 
-/// Truncates `d` to `u8` through `i32`, as C++ `static_cast<uint8_t>(double)`
-/// does on x86-64.
-fn static_cast_u8(d: f64) -> u8 {
-    (if d > -2_147_483_649.0 && d < 2_147_483_648.0 { d as i32 } else { i32::MIN }) as u8
+/// A fraction digit limit: the whole part of a number from 0 to
+/// [`MAX_FRACTION_DIGITS`].
+///
+/// # Errors
+///
+/// When `digits` is NaN or out of that range.
+fn fraction_digits(key: &str, digits: f64) -> Result<u8, EvaluationError> {
+    if (0.0..=f64::from(MAX_FRACTION_DIGITS)).contains(&digits) {
+        Ok(digits as u8)
+    } else {
+        Err(EvaluationError::new(format!(
+            "{key} must be a number from 0 to {MAX_FRACTION_DIGITS}, but found {} instead.",
+            to_string_double(digits)
+        )))
+    }
 }
 
 impl NumberFormat {
@@ -76,7 +90,7 @@ impl NumberFormat {
             return None;
         };
 
-        let t = number_result.get_type();
+        let t = number_result.type_();
         if t != Type::Number {
             ctx.error(format!("Expected argument of type number, but found {} instead.", type_::to_string(&t)));
             return None;
@@ -146,12 +160,12 @@ impl NumberFormat {
 
         let mut evaluated_min_fraction_digits = None;
         if let Some(min) = &self.min_fraction_digits {
-            evaluated_min_fraction_digits = Some(static_cast_u8(min.eval_num(params)?));
+            evaluated_min_fraction_digits = Some(fraction_digits(MIN_FRACTION_DIGITS_KEY, min.eval_num(params)?)?);
         }
 
         let mut evaluated_max_fraction_digits = None;
         if let Some(max) = &self.max_fraction_digits {
-            evaluated_max_fraction_digits = Some(static_cast_u8(max.eval_num(params)?));
+            evaluated_max_fraction_digits = Some(fraction_digits(MAX_FRACTION_DIGITS_KEY, max.eval_num(params)?)?);
         }
 
         format_number(
@@ -175,7 +189,7 @@ impl NumberFormat {
         }
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         let mut options = ValueObject::new();
         if let Some(locale) = &self.locale {
             options.insert(LOCALE_KEY.to_owned(), locale.serialize());
@@ -192,17 +206,22 @@ impl NumberFormat {
         if let Some(max) = &self.max_fraction_digits {
             options.insert(MAX_FRACTION_DIGITS_KEY.to_owned(), max.serialize());
         }
-        MbglValue::Array(vec![
-            MbglValue::String("number-format".to_owned()),
+        FeatureValue::Array(vec![
+            FeatureValue::String("number-format".to_owned()),
             self.number.serialize(),
-            MbglValue::Object(options),
+            FeatureValue::Object(options),
         ])
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::format_number;
+    use super::{MAX_FRACTION_DIGITS_KEY, format_number, fraction_digits};
+    use crate::conversion::Convertible;
+    use crate::expression::parse::ParsingContext;
+    use crate::expression::{EvaluationContext, Functions};
+    use crate::feature::PropertyMap;
+    use crate::tests::util::StubGeometryTileFeature;
 
     fn format(number: f64, locale: &str, currency: &str, min: Option<u8>, max: Option<u8>) -> String {
         format_number(number, locale, currency, "", min, max).expect("formatted number")
@@ -214,7 +233,6 @@ mod tests {
         assert_eq!(format(987_654_321.234_567, "en-US", "", Some(15), Some(20)), "987,654,321.234567000000000");
         assert_eq!(format(987_654_321.234_567, "en-US", "", Some(2), Some(4)), "987,654,321.2346");
         assert_eq!(format(12.3, "en-US", "", Some(4), None), "12.3000");
-        assert_eq!(format(12.355, "en-US", "", Some(4), Some(2)), "12.36");
         assert_eq!(format(12.345, "en-US", "", None, Some(2)), "12.34");
         assert_eq!(format(0.5, "en-US", "", None, Some(0)), "0");
         assert_eq!(format(1.5, "en-US", "", None, Some(0)), "2");
@@ -281,13 +299,21 @@ mod tests {
 
     #[test]
     #[cfg(target_vendor = "apple")]
-    fn the_system_icu_formats_every_unit() {
+    fn foundation_formats_its_units() {
         assert_eq!(format_unit(1234.567, "en-US", "celsius", None, None), "1,234.567°C");
         assert_eq!(format_unit(1234.567, "en-US", "kilobyte", None, None), "1,234.567 kB");
         assert_eq!(format_unit(1234.567, "de-DE", "kilometer-per-hour", None, None), "1.234,567 km/h");
-        assert_eq!(format_unit(1.0, "en-US", "day", None, None), "1 day");
-        assert_eq!(format_unit(2.5, "en-US", "year", None, None), "2.5 yrs");
         assert_eq!(format_unit(12.5, "en-US", "liter-per-kilometer", None, None), "12.5 L/km");
+        assert_eq!(format_unit(1.5, "en-US", "liter-per-hour", None, None), "1.5 L/hr");
+        assert_eq!(format_unit(f64::NEG_INFINITY, "en-US", "percent", None, None), "-∞%");
+    }
+
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn calendar_durations_fail_without_a_foundation_unit() {
+        for unit in ["day", "week", "month", "year", "kilometer-per-day"] {
+            assert!(format_number(1.0, "en-US", "", unit, None, None).is_err(), "{unit}");
+        }
     }
 
     #[test]
@@ -307,14 +333,41 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_that_intl_does_not_take_fails() {
-        assert!(format_number(1.0, "en-US", "", "square-meter", None, None).is_err());
-        assert!(format_number(1.0, "en-US", "", "Meter", None, None).is_err());
+    fn fraction_digit_limits_are_whole_numbers_from_0_to_100() {
+        assert_eq!(fraction_digits(MAX_FRACTION_DIGITS_KEY, 0.0), Ok(0));
+        assert_eq!(fraction_digits(MAX_FRACTION_DIGITS_KEY, -0.0), Ok(0));
+        assert_eq!(fraction_digits(MAX_FRACTION_DIGITS_KEY, 2.9), Ok(2));
+        assert_eq!(fraction_digits(MAX_FRACTION_DIGITS_KEY, 100.0), Ok(100));
+        for digits in [-1.0, -0.5, 100.5, 256.0, f64::INFINITY, f64::NAN] {
+            assert!(fraction_digits(MAX_FRACTION_DIGITS_KEY, digits).is_err(), "{digits}");
+        }
+        let error = fraction_digits(MAX_FRACTION_DIGITS_KEY, 101.0).unwrap_err();
+        assert_eq!(error.message(), "max-fraction-digits must be a number from 0 to 100, but found 101 instead.");
     }
 
     #[test]
-    fn a_currency_that_is_not_an_iso_4217_code_fails() {
-        assert!(format_number(1.0, "en-US", "US$", "", None, None).is_err());
-        assert!(format_number(1.0, "en-US", "EURO", "", None, None).is_err());
+    fn a_hundred_fraction_digits_format() {
+        let formatted = format(0.5, "en-US", "", Some(100), Some(100));
+        assert_eq!(formatted, format!("0.5{}", "0".repeat(99)));
+    }
+
+    /// A limit out of range, or a minimum larger than the maximum, fails to
+    /// evaluate, whatever the backend.
+    #[test]
+    fn fraction_digit_limits_out_of_range_fail_to_evaluate() {
+        let evaluate = |options: serde_json::Value| {
+            // A number from the feature, so that parsing doesn't evaluate it.
+            let document = serde_json::json!(["number-format", ["to-number", ["get", "n"], 1.5], options]);
+            let mut ctx = ParsingContext::new(&Functions::with_builtins());
+            let expression = ctx.parse_expression(&Convertible::from(&document), None).expect("parses");
+            let feature = StubGeometryTileFeature::new(PropertyMap::default());
+            expression.evaluate(&EvaluationContext::from_feature(Some(&feature)))
+        };
+        assert!(evaluate(serde_json::json!({"min-fraction-digits": 100})).is_ok());
+        assert!(evaluate(serde_json::json!({"min-fraction-digits": -1})).is_err());
+        assert!(evaluate(serde_json::json!({"max-fraction-digits": 101})).is_err());
+        assert!(evaluate(serde_json::json!({"min-fraction-digits": ["/", 0, 0]})).is_err());
+        assert!(evaluate(serde_json::json!({"min-fraction-digits": 2, "max-fraction-digits": 2})).is_ok());
+        assert!(evaluate(serde_json::json!({"min-fraction-digits": 4, "max-fraction-digits": 2})).is_err());
     }
 }

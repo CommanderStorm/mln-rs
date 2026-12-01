@@ -15,6 +15,7 @@ use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates, Identifier, PropertyMap, Value};
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
+use mln_style::sources::tileset::PromoteId;
 use mlt_core::wire::{Analyze as _, LogicalEncoding, PhysicalEncoding};
 use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 
@@ -25,6 +26,7 @@ use crate::tile::tile_data::FeatureGroups;
 struct MltData {
     bytes: Arc<Vec<u8>>,
     fast_pfor_enabled: bool,
+    promote_id: Option<Arc<PromoteId>>,
     /// The decoded layers, in tile order.
     layers: OnceLock<Vec<Layer>>,
 }
@@ -38,7 +40,20 @@ impl MltTile {
     /// that uses FastPFOR integer encoding has no layers.
     #[must_use]
     pub fn new(bytes: Arc<Vec<u8>>, fast_pfor_enabled: bool) -> Self {
-        MltTile(Arc::new(MltData { bytes, fast_pfor_enabled, layers: OnceLock::new() }))
+        Self::with_promote_id(bytes, fast_pfor_enabled, None)
+    }
+
+    /// Tile data whose features take their ids from the properties that
+    /// `promote_id` names.
+    #[must_use]
+    pub fn with_promote_id(bytes: Arc<Vec<u8>>, fast_pfor_enabled: bool, promote_id: Option<Arc<PromoteId>>) -> Self {
+        MltTile(Arc::new(MltData { bytes, fast_pfor_enabled, promote_id, layers: OnceLock::new() }))
+    }
+
+    /// The source's `promoteId` that the features take their ids from.
+    #[must_use]
+    pub(crate) fn promote_id(&self) -> Option<&Arc<PromoteId>> {
+        self.0.promote_id.as_ref()
     }
 
     /// The tile's bytes.
@@ -55,7 +70,7 @@ impl MltTile {
     fn layers(&self) -> &[Layer] {
         self.0.layers.get_or_init(|| {
             decode(&self.0.bytes, self.0.fast_pfor_enabled).unwrap_or_else(|e| {
-                log::warn!(target: log_target::PARSE_TILE, "MLT parse failed: {e}");
+                tracing::warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
                 Vec::new()
             })
         })
@@ -219,7 +234,7 @@ impl Column {
 /// The triangles of a layer's tessellated polygons.
 struct Triangles {
     /// Three indices per triangle, each into its feature's decoded vertices
-    /// (see [`GeometryCollection::get_triangles`]).
+    /// (see [`GeometryCollection::triangles`]).
     indices: Arc<[u32]>,
     /// Each feature's range of `indices`; `None` for a feature without
     /// triangles.
@@ -394,7 +409,7 @@ impl Layer {
         })
     }
 
-    /// The geometry of feature `index`, scaled to `util::EXTENT`. Decoding
+    /// The geometry of feature `index`, scaled to [`EXTENT`]. Decoding
     /// closes polygon rings, which the tile stores without their closing
     /// vertex.
     fn geometry(&self, index: usize) -> Result<GeometryCollection, TileError> {
@@ -469,7 +484,7 @@ impl Layer {
         Some(Triangles { indices: Arc::from(rebased), of_feature })
     }
 
-    /// Port-only: groups by geometry type and by each key's value code
+    /// Groups by geometry type and by each key's value code
     /// ([`Column::codes`]): equal codes are equal values, and equal values
     /// with distinct codes only split a group. A key without a column is
     /// absent from every feature.
@@ -527,7 +542,7 @@ impl<'a> MltLayer<'a> {
         if index < self.len() {
             Ok(MltFeature { layer: self.0, index })
         } else {
-            Err(TileError::vector_range_check(index, self.len()))
+            Err(TileError::out_of_range(index, self.len()))
         }
     }
 
@@ -544,21 +559,21 @@ pub struct MltFeature<'a> {
 }
 
 impl MltFeature<'_> {
-    pub(crate) fn get_type(&self) -> FeatureType {
+    pub(crate) fn feature_type(&self) -> FeatureType {
         self.layer.feature_type(self.index)
     }
 
-    pub(crate) fn get_id(&self) -> Identifier {
+    pub(crate) fn id(&self) -> Identifier {
         let id = self.layer.ids.as_ref().and_then(|ids| ids.get(self.index).copied().flatten());
         id.map_or(Identifier::Null, Identifier::Uint)
     }
 
-    pub(crate) fn get_value(&self, key: &str) -> Option<Value> {
+    pub(crate) fn value(&self, key: &str) -> Option<Value> {
         self.layer.column(key)?.values.get(self.index)
     }
 
     /// Every property; an absent value is a null.
-    pub(crate) fn get_properties(&self) -> PropertyMap {
+    pub(crate) fn properties(&self) -> PropertyMap {
         (self.layer.columns.iter())
             .map(|(key, column)| (key.clone(), column.values.get(self.index).unwrap_or(Value::Null)))
             .collect()
@@ -658,24 +673,24 @@ mod tests {
 
         // A multi-point is a point feature, its points one line; an extent
         // of twice `util::EXTENT` halves the coordinates.
-        assert_eq!(multi_point.get_type(), FeatureType::Point);
+        assert_eq!(multi_point.feature_type(), FeatureType::Point);
         assert_eq!(*multi_point.geometry().unwrap(), [vec![Point::new(1, 2), Point::new(3, 4)]]);
-        assert_eq!(multi_point.get_id(), Identifier::Uint(10));
+        assert_eq!(multi_point.id(), Identifier::Uint(10));
         // Decoding closes a polygon's rings.
-        assert_eq!(polygon.get_type(), FeatureType::Polygon);
+        assert_eq!(polygon.feature_type(), FeatureType::Polygon);
         assert_eq!(
             *polygon.geometry().unwrap(),
             [vec![Point::new(0, 0), Point::new(50, 0), Point::new(50, 50), Point::new(0, 0)]]
         );
-        assert_eq!(line.get_type(), FeatureType::LineString);
+        assert_eq!(line.feature_type(), FeatureType::LineString);
 
         // 8-bit integers read as integers; an absent value is none, and a
         // null among the properties.
-        assert_eq!(polygon.get_value("small"), Some(Value::Int(-1)));
-        assert_eq!(polygon.get_value("name"), Some(Value::String("n".to_owned())));
-        assert_eq!(line.get_value("name"), None);
-        assert_eq!(line.get_properties().get("name"), Some(&Value::Null));
-        assert_eq!(line.get_value("nothing"), None);
+        assert_eq!(polygon.value("small"), Some(Value::Int(-1)));
+        assert_eq!(polygon.value("name"), Some(Value::String("n".to_owned())));
+        assert_eq!(line.value("name"), None);
+        assert_eq!(line.properties().get("name"), Some(&Value::Null));
+        assert_eq!(line.value("nothing"), None);
     }
 
     /// Clones share one decoding, which threads may race to make.

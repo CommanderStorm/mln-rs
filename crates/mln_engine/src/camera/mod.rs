@@ -10,7 +10,6 @@ mod camera_momentum;
 mod elevation;
 mod frame_projection;
 mod ground;
-// gtests-core: MapProjection (test/map/map.test.cpp).
 pub(crate) mod map_projection;
 mod map_view;
 mod mode;
@@ -32,7 +31,7 @@ pub use frame_projection::{ClipDepthRange, FrameProjection};
 #[cfg(test)]
 pub(crate) use ground::GroundHit;
 pub use map_projection::MapProjection;
-pub use map_view::{Camera, LogicalExtent, MapView, Viewport};
+pub use map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
 pub use mode::ConstrainMode;
 pub use projection_mode::{AxonometricMode, ProjectionMode};
 mod camera_pose;

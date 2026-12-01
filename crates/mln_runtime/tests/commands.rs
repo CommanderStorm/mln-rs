@@ -1,11 +1,7 @@
-// Command order, completions and the lifecycle of runtimes and maps. They
-// follow the C ABI suite (tools/c-abi-test/testdata/tests/native/abi/runtime/
-// lifecycle.c, completion/completion.c and map/command_groups.c) where it
-// tests the same rules.
+// Command order, completions and the lifecycle of runtimes and maps.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, TryRecvError, channel};
 
 use approx::assert_abs_diff_eq;
 use mln_engine::camera::{CameraOptions, CameraUpdate};
@@ -13,7 +9,7 @@ use mln_runtime::{ErrorKind, LogicalExtent, MapOptions, ResourceRequest, Runtime
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
-use crate::support::{EMPTY_STYLE, TIMEOUT, TempDir, eventually, map, map_options, runtime, wait, wait_err};
+use crate::support::{EMPTY_STYLE, TempDir, map, map_options, runtime, wait, wait_err};
 
 /// `width` by `height` logical pixels at a scale factor of 1.
 fn extent(width: u32, height: u32) -> LogicalExtent {
@@ -27,7 +23,7 @@ fn commands_run_in_the_order_each_thread_sent_them() {
     // The gate holds the runtime's thread until every command is sent, so
     // each completion's callback runs there, in the order they apply.
     let (open, gate) = channel::<()>();
-    drop(map.with_core(move |_| gate.recv_timeout(TIMEOUT)).unwrap());
+    drop(map.with_core(move |_| gate.recv()).unwrap());
     let ran = Arc::new(Mutex::new(Vec::new()));
     let applied = Arc::new(Mutex::new(Vec::new()));
     let senders: Vec<_> = (0..4)
@@ -103,14 +99,14 @@ fn waiting_on_the_runtimes_thread_fails_instead_of_hanging() {
     // The gate holds the runtime's thread until the callback is registered,
     // so the callback runs there.
     let (open, gate) = channel::<()>();
-    drop(map.with_core(move |_| gate.recv_timeout(TIMEOUT)).unwrap());
+    drop(map.with_core(move |_| gate.recv()).unwrap());
     let (tx, rx) = channel();
     let inner = map.clone();
     map.request_repaint().unwrap().on_complete(move |_| {
         let _ = tx.send(inner.request_repaint().unwrap().wait());
     });
     open.send(()).unwrap();
-    assert_eq!(ErrorKind::InvalidState, rx.recv_timeout(TIMEOUT).unwrap().unwrap_err().kind);
+    assert_eq!(ErrorKind::InvalidState, rx.recv().unwrap().unwrap_err().kind);
 }
 
 #[test]
@@ -133,8 +129,8 @@ fn host_code_can_call_back_into_the_library() {
         let _ = inner.snapshot();
         let _ = done.send(inner.request_repaint().is_ok());
     });
-    rx.recv_timeout(TIMEOUT).unwrap();
-    assert!(finished.recv_timeout(TIMEOUT).unwrap());
+    rx.recv().unwrap();
+    assert!(finished.recv().unwrap());
     wait(runtime.clear_event_handler());
     wait(map.release());
 }
@@ -218,47 +214,37 @@ fn a_runtime_and_map_outlive_the_thread_that_made_them() {
     wait(runtime.release());
 }
 
-/// A provider that reports when it drops.
-struct DropFlag(Arc<AtomicBool>);
+/// A provider that holds a sender, whose receiver disconnects once the
+/// provider drops.
+struct DropSignal(#[expect(dead_code, reason = "held for its drop")] Sender<()>);
 
-impl mln_runtime::ResourceProvider for DropFlag {
+impl mln_runtime::ResourceProvider for DropSignal {
     fn request(&self, request: ResourceRequest) {
         let _ = request.pass_through();
     }
 }
 
-impl Drop for DropFlag {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
+/// A runtime that is disposed, or whose handles all drop, shuts down once
+/// its last map goes, which lets go of its provider.
+#[test]
+fn a_runtime_disposed_or_dropped_shuts_down_after_its_last_map() {
+    for dispose in [true, false] {
+        // Not the tests' runtime, whose drop waits for the runtime's maps.
+        let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+        let (held, dropped) = channel();
+        wait(runtime.set_resource_provider(DropSignal(held)));
+        let map = map(&runtime);
+        if dispose {
+            runtime.dispose().unwrap();
+            assert_eq!(ErrorKind::InvalidState, runtime.clear_resource_provider().unwrap_err().kind);
+        } else {
+            drop(runtime);
+        }
+        wait(map.request_repaint());
+        assert_eq!(Err(TryRecvError::Empty), dropped.try_recv(), "dispose {dispose}");
+        drop(map);
+        assert!(dropped.recv().is_err(), "dispose {dispose}: the provider drops");
     }
-}
-
-#[test]
-fn a_disposed_runtime_shuts_down_after_its_last_map() {
-    let runtime = runtime();
-    let dropped = Arc::new(AtomicBool::new(false));
-    wait(runtime.set_resource_provider(DropFlag(Arc::clone(&dropped))));
-    let map = map(&runtime);
-    runtime.dispose().unwrap();
-    assert_eq!(ErrorKind::InvalidState, runtime.clear_resource_provider().unwrap_err().kind);
-
-    wait(map.request_repaint());
-    assert!(!dropped.load(Ordering::SeqCst));
-    drop(map);
-    assert!(eventually(|| dropped.load(Ordering::SeqCst)));
-}
-
-#[test]
-fn a_runtime_whose_handles_all_drop_shuts_down() {
-    let runtime = runtime();
-    let dropped = Arc::new(AtomicBool::new(false));
-    wait(runtime.set_resource_provider(DropFlag(Arc::clone(&dropped))));
-    let map = map(&runtime);
-    drop(runtime);
-    wait(map.request_repaint());
-    assert!(!dropped.load(Ordering::SeqCst));
-    drop(map);
-    assert!(eventually(|| dropped.load(Ordering::SeqCst)));
 }
 
 #[test]
@@ -351,52 +337,42 @@ fn a_handle_that_discards_results_passes_on_only_failures() {
     assert_eq!(vec![ErrorKind::InvalidState], *FAILURES.lock());
 }
 
+/// The camera query and `with_core` see the commands sent before them.
 #[test]
-fn the_camera_query_sees_the_commands_before_it() {
+fn reads_see_the_commands_sent_before_them() {
     let runtime = runtime();
     let map = map(&runtime);
     let moved = map.update_camera(CameraUpdate {
         camera: CameraOptions { zoom: Some(5.0), bearing: Some(30.0), ..Default::default() },
         ..CameraUpdate::default()
     });
+    drop(map.resize(extent(128, 64)).unwrap());
     let camera = wait(map.camera());
     assert_eq!(5.0, camera.camera.zoom);
     assert_abs_diff_eq!(camera.camera.bearing, 30.0, epsilon = 1e-9);
     assert!(camera.generation >= wait(moved).generation);
-}
-
-#[test]
-fn with_core_runs_on_the_map_in_its_place() {
-    let runtime = runtime();
-    let map = map(&runtime);
-    drop(map.resize(extent(128, 64)).unwrap());
     let size = wait(map.with_core(|core| core.transform_state().view().size()));
     assert_eq!(Size::new(128, 64), size);
 }
 
+/// A resize sets the map's size and scale factor, and one to the extent
+/// that the map has renders nothing new. An empty size or a scale factor
+/// that isn't positive is refused, and leaves the map as it was.
 #[test]
-fn a_resize_to_the_same_size_renders_nothing() {
+fn a_resize_sets_the_extent_and_rejects_a_bad_one() {
     let runtime = runtime();
     let map = map(&runtime);
-    assert_eq!(ErrorKind::InvalidArgument, map.resize(extent(0, 64)).unwrap_err().kind);
-    let resized = wait(map.resize(extent(128, 64)));
-    let again = wait(map.resize(extent(128, 64)));
+    let resized = wait(map.resize(LogicalExtent::new(Size::new(128, 64), 2.0)));
+    let again = wait(map.resize(LogicalExtent::new(Size::new(128, 64), 2.0)));
     assert_eq!(resized.render_update_generation, again.render_update_generation);
-    assert_eq!(Size::new(128, 64), map.snapshot().unwrap().view.extent.size);
-}
-
-#[test]
-fn a_resize_sets_the_scale_factor_and_rejects_one_that_isnt_positive() {
-    let runtime = runtime();
-    let map = map(&runtime);
-    wait(map.resize(LogicalExtent::new(Size::new(128, 64), 2.0)));
+    assert_eq!(LogicalExtent::new(Size::new(128, 64), 2.0), map.snapshot().unwrap().view.extent);
     assert_eq!(2.0, map.scale_factor());
-    assert_eq!(2.0, wait(map.with_core(|core| core.snapshot().view.extent.scale_factor)));
     for scale_factor in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let rejected = map.resize(LogicalExtent::new(Size::new(128, 64), scale_factor));
-        assert_eq!(ErrorKind::InvalidArgument, rejected.unwrap_err().kind);
+        assert_eq!(ErrorKind::InvalidArgument, rejected.unwrap_err().kind, "{scale_factor}");
     }
-    assert_eq!(2.0, map.scale_factor());
+    assert_eq!(ErrorKind::InvalidArgument, map.resize(extent(0, 64)).unwrap_err().kind);
+    assert_eq!(LogicalExtent::new(Size::new(128, 64), 2.0), map.snapshot().unwrap().view.extent);
 }
 
 #[test]
@@ -430,19 +406,19 @@ fn a_panic_on_the_runtimes_thread_stops_the_runtime() {
     // The gate holds the runtime's thread until the commands after the panic
     // are sent, so they wait behind it.
     let (open, gate) = channel::<()>();
-    drop(map.with_core(move |_| gate.recv_timeout(TIMEOUT)).unwrap());
+    drop(map.with_core(move |_| gate.recv()).unwrap());
     let panicked = map.with_core(|_| panic!("a bug in the library")).unwrap();
     let waited = map.request_repaint().unwrap();
     open.send(()).unwrap();
 
     let error = panicked.wait().unwrap_err();
-    assert_eq!(ErrorKind::Native, error.kind, "{error:?}");
+    assert_eq!(ErrorKind::Failed, error.kind, "{error:?}");
     assert_eq!(ErrorKind::Cancelled, waited.wait().unwrap_err().kind);
     let error = map.request_repaint().unwrap_err();
-    assert_eq!(ErrorKind::Native, error.kind);
+    assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("a bug in the library"), "{error:?}");
-    assert_eq!(ErrorKind::Native, runtime.clear_event_handler().unwrap_err().kind);
-    assert_eq!(ErrorKind::Native, runtime.create_map(map_options()).unwrap_err().kind);
+    assert_eq!(ErrorKind::Failed, runtime.clear_event_handler().unwrap_err().kind);
+    assert_eq!(ErrorKind::Failed, runtime.create_map(map_options()).unwrap_err().kind);
     // The runtime and its maps release as usual.
     wait(map.release());
     wait(runtime.release());
@@ -452,10 +428,15 @@ fn a_panic_on_the_runtimes_thread_stops_the_runtime() {
 fn a_panic_in_a_pool_task_stops_the_runtime() {
     let runtime = runtime();
     let map = map(&runtime);
+    // The runtime lets go of its event handler as it stops.
+    let (held, stopped) = channel::<()>();
+    wait(runtime.set_event_handler(move |_| {
+        let _ = &held;
+    }));
     wait(map.with_core(|core| core.pool().spawn(|| panic!("a bug in the library"))));
-    assert!(eventually(|| map.request_repaint().is_err()));
+    assert!(stopped.recv().is_err(), "the runtime stops");
     let error = map.request_repaint().unwrap_err();
-    assert_eq!(ErrorKind::Native, error.kind);
+    assert_eq!(ErrorKind::Failed, error.kind);
     assert!(error.message.contains("a bug in the library"), "{error:?}");
     wait(map.release());
     wait(runtime.release());

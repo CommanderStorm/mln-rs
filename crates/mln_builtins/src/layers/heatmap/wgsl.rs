@@ -46,7 +46,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let projection = projectionVector[globalIndex.value];
     // Over terrain, the kernel lies flat at the height of the ground under
     // its center. The ground in front of it doesn't hide it: its density
-    // adds up in screen space, as GL JS's does.
+    // adds up in screen space.
 #ifdef TERRAIN
     let ele = in.ground_height;
 #else

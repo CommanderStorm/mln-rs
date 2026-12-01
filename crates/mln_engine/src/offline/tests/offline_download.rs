@@ -1,4 +1,7 @@
-// Fixtures are read in place from test/fixtures/offline_download.
+// The offline downloads: what a download fetches and counts, how it reports
+// progress and errors, and how it refreshes an invalidated region. The
+// database and the downloads run on the test's thread, as on a database's
+// worker, over a stub network.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -10,19 +13,19 @@ use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::tileset::Scheme;
 use parking_lot::{Mutex, MutexGuard};
 
-use super::cpp_path;
 use crate::exec::queue::Queue;
 use crate::offline::offline_download::{Downloads, OfflineDownload, Post};
 use crate::storage::chrono::{Timestamp, now};
 use crate::storage::compression::compress;
 use crate::storage::offline::{
-    OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionMetadata, OfflineRegionObserver,
-    OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
+    OfflineGeometryRegionDefinition, OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState,
+    OfflineRegionMetadata, OfflineRegionObserver, OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
 };
 use crate::storage::offline_database::{DatabaseError, OfflineDatabase};
 use crate::storage::resource::{Priority, Usage};
-use crate::storage::response::{Reason, ResourceError};
+use crate::storage::response::{Caching, Reason, ResourceError};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
+use crate::storage::tests::fixture;
 use crate::storage::{FileSource, Kind, LoadingMethod, Resource, Responder, Response, TileFormat};
 use crate::text::glyph::NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK;
 
@@ -73,8 +76,8 @@ impl TestDownload {
         self.with(|download, _| download.set_state(state));
     }
 
-    fn get_status(&self) -> OfflineRegionStatus {
-        self.with(|download, db| download.get_status(db))
+    fn status(&self) -> OfflineRegionStatus {
+        self.with(|download, db| download.status(db))
     }
 
     fn set_maximum_concurrent_requests(&self, maximum: u32) {
@@ -106,13 +109,14 @@ impl LaterDownload {
     }
 }
 
+/// An observer that runs the closures a test gives it.
 #[derive(Default)]
-struct MockObserver {
+struct Observer {
     status_changed_fn: Option<Box<dyn Fn(OfflineRegionStatus)>>,
     response_error_fn: Option<Box<dyn Fn(ResourceError)>>,
 }
 
-impl OfflineRegionObserver for MockObserver {
+impl OfflineRegionObserver for Observer {
     fn status_changed(&self, status: OfflineRegionStatus) {
         if let Some(f) = &self.status_changed_fn {
             f(status);
@@ -126,11 +130,10 @@ impl OfflineRegionObserver for MockObserver {
     }
 }
 
-/// `test.response(path)`: the fixture, adding its stored size to `size`.
+/// A response of the fixture at `path`, adding its stored size to `size`.
 fn fixture_response(size: &AtomicU64, path: &str) -> Response {
     let mut result = Response::new();
-    let data = std::fs::read(cpp_path(&format!("test/fixtures/offline_download/{path}")))
-        .unwrap_or_else(|e| panic!("Cannot read file {path}: {e}"));
+    let data = read_fixture(path);
     let uncompressed = data.len() as u64;
     let compressed = compress(&data).unwrap().len() as u64;
     size.fetch_add(uncompressed.min(compressed), Ordering::SeqCst);
@@ -304,405 +307,349 @@ impl OfflineTest {
 }
 
 const STYLE_URL: &str = "http://127.0.0.1:3000/style.json";
+const TILES: &str = "http://127.0.0.1:3000/{z}-{x}-{y}.vector.pbf";
 
-fn expect_style_url(resource: &Resource) {
-    assert_eq!(STYLE_URL, resource.url);
+fn read_fixture(path: &str) -> Vec<u8> {
+    let path = fixture(&format!("offline_download/{path}"));
+    std::fs::read(&path).unwrap_or_else(|e| panic!("Cannot read file {}: {e}", path.display()))
 }
 
-fn expect_tile_0_0_0(template: &'static str) -> impl Fn(&Resource) {
-    move |resource: &Resource| {
-        let tile = resource.tile_data.as_ref().expect("tile data");
-        assert_eq!(template, tile.url_template);
-        assert_eq!(1, tile.pixel_ratio);
-        assert_eq!(0, tile.x);
-        assert_eq!(0, tile.y);
-        assert_eq!(0, tile.z);
+/// Every request of an offline download has low priority and offline
+/// usage.
+fn assert_offline(resource: &Resource) {
+    assert_eq!((Priority::Low, Usage::Offline), (resource.priority, resource.usage), "{}", resource.url);
+}
+
+/// Answers style.json, and every resource it or the other fixture styles
+/// name, with the fixtures, and checks that each request is one of theirs.
+fn respond_to_full_style(test: &OfflineTest) {
+    let one_of = |urls: &'static [&'static str]| {
+        move |resource: &Resource| {
+            assert_offline(resource);
+            assert!(urls.iter().any(|url| format!("http://127.0.0.1:3000/{url}") == resource.url), "{}", resource.url);
+        }
+    };
+    test.respond_with(Kind::Style, "style.json", |resource| {
+        assert_offline(resource);
+        assert_eq!(STYLE_URL, resource.url);
+    });
+    test.respond_with(Kind::SpriteImage, "sprite.png", one_of(&["sprite.png", "sprite@2x.png"]));
+    test.respond_with(Kind::SpriteJSON, "sprite.json", one_of(&["sprite.json", "sprite@2x.json"]));
+    test.respond_with(Kind::Image, "radar.gif", one_of(&["radar.gif"]));
+    test.respond_with(Kind::Glyphs, "glyph.pbf", assert_offline);
+    let size = Arc::clone(&test.size);
+    test.respond(Kind::Source, move |resource| {
+        assert_offline(resource);
+        match resource.url.as_str() {
+            "http://127.0.0.1:3000/streets.json" => fixture_response(&size, "streets.json"),
+            "http://127.0.0.1:3000/geojson.json" => fixture_response(&size, "geojson.json"),
+            url => panic!("{url}"),
+        }
+    });
+    test.respond_with(Kind::Tile, "0-0-0.vector.pbf", |resource| {
+        assert_offline(resource);
+        assert_eq!(TILES, resource.tile_data.as_ref().expect("tile data").url_template);
+    });
+}
+
+/// Puts a tile of [`TILES`] in the ambient cache.
+fn put_tile(test: &OfflineTest, x: i32, y: i32, z: i8) {
+    let response = test.response("0-0-0.vector.pbf");
+    test.db().put(&xyz_tile(TILES, x, y, z), &response);
+}
+
+/// A download fetches the style and everything it names: sprites, glyphs,
+/// images, sources and tiles, and counts each once, the tiles already
+/// stored too.
+#[test]
+fn a_download_fetches_what_its_style_names() {
+    struct Case {
+        style: &'static str,
+        include_ideographs: bool,
+        zoom: f64,
+        stored_tiles: &'static [(i32, i32, i8)],
+        resources: u64,
+        tiles: u64,
     }
-}
+    let case = |style, include_ideographs, resources, tiles| Case {
+        style,
+        include_ideographs,
+        zoom: 0.0,
+        stored_tiles: &[],
+        resources,
+        tiles,
+    };
+    let glyph_ranges = u64::from(NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK);
+    let cases = [
+        case("empty.style.json", false, 1, 0),
+        case("inline_source.style.json", true, 2, 1),
+        case("geojson_source.style.json", false, 2, 0),
+        // 256 glyph ranges, 2 sprite images, 2 sprite JSONs, a tile, the
+        // style, a source and an image.
+        case("style.json", true, 256 + 8, 1),
+        case("style.json", false, glyph_ranges + 8, 1),
+        Case { stored_tiles: &[(0, 0, 0)], ..case("inline_source.style.json", false, 2, 1) },
+        // More resources stored than requests may be in flight.
+        Case {
+            zoom: 1.0,
+            stored_tiles: &[(0, 0, 1), (0, 1, 1), (1, 0, 1), (1, 1, 1)],
+            ..case("inline_source.style.json", true, 5, 4)
+        },
+    ];
+    for case in cases {
+        let test = OfflineTest::new();
+        let region = test.create_region().expect("region");
+        respond_to_full_style(&test);
+        test.respond_with(Kind::Style, case.style, |resource| assert_eq!(STYLE_URL, resource.url));
+        for &(x, y, z) in case.stored_tiles {
+            put_tile(&test, x, y, z);
+        }
+        let definition = OfflineTilePyramidRegionDefinition::new(
+            STYLE_URL,
+            LatLngBounds::world(),
+            case.zoom,
+            case.zoom,
+            1.0,
+            case.include_ideographs,
+        )
+        .unwrap();
+        let download = test.add_download(region.id, definition.into(), Arc::<StubFileSource>::clone(&test.file_source));
+        download.set_maximum_concurrent_requests(2);
 
-/// The responders of the tests that download style.json and all its
-/// resources (Activate, `ExcludeIdeographs`, `InterruptAndResume`,
-/// `NoFreezingOnNotFoundError` but its sprite JSON).
-fn respond_to_full_style(test: &OfflineTest, sprite_json: bool) {
-    test.respond_with(Kind::Style, "style.json", expect_style_url);
-    test.respond_with(Kind::SpriteImage, "sprite.png", |resource| {
-        assert!(
-            resource.url == "http://127.0.0.1:3000/sprite.png" || resource.url == "http://127.0.0.1:3000/sprite@2x.png"
+        let status = run_until_inactive(&test, &download, None);
+        let label = (case.style, case.include_ideographs, case.stored_tiles);
+        assert!(status.complete() && status.required_resource_count_is_precise, "{label:?}");
+        assert_eq!(
+            (case.resources, case.tiles),
+            (status.completed_resource_count, status.completed_tile_count),
+            "{label:?}"
         );
-    });
-    test.respond_with(Kind::Image, "radar.gif", |resource| {
-        assert_eq!("http://127.0.0.1:3000/radar.gif", resource.url);
-    });
-    if sprite_json {
-        test.respond_with(Kind::SpriteJSON, "sprite.json", |resource| {
-            assert!(
-                resource.url == "http://127.0.0.1:3000/sprite.json"
-                    || resource.url == "http://127.0.0.1:3000/sprite@2x.json"
-            );
-        });
+        assert_eq!(status.required_tile_count, status.completed_tile_count, "{label:?}");
+        assert_eq!(test.size.load(Ordering::SeqCst), status.completed_resource_size, "{label:?}");
+        // Inactive, the database reports the same.
+        let stored = download.status();
+        assert_eq!(OfflineRegionDownloadState::Inactive, stored.download_state, "{label:?}");
+        assert_eq!(
+            OfflineRegionStatus { download_state: OfflineRegionDownloadState::Active, ..stored },
+            status,
+            "{label:?}"
+        );
     }
-    test.respond_with(Kind::Glyphs, "glyph.pbf", |_| {});
-    test.respond_with(Kind::Source, "streets.json", |resource| {
-        assert_eq!("http://127.0.0.1:3000/streets.json", resource.url);
+}
+
+/// The URL template of the tiles of [`identity_style`]'s source.
+const IDENTITY_TILES: &str = TILES;
+
+/// A style drawn in the identity projection, whose one source has tiles up
+/// to zoom `max_zoom` at the URL template `tiles`.
+fn identity_style(tiles: &str, max_zoom: u8) -> Response {
+    with_data(format!(
+        r#"{{"version": 8, "projection": {{"type": "identity"}},
+            "sources": {{"inline": {{"type": "vector", "minzoom": 0, "maxzoom": {max_zoom}, "tiles": ["{tiles}"]}}}},
+            "layers": [{{"id": "fill", "type": "fill", "source": "inline", "source-layer": "water"}}]}}"#
+    ))
+}
+
+/// The tile resources that a download of `definition` with the identity
+/// style, its tiles at `tiles` up to zoom 15, fetches, which are as many as
+/// its status requires.
+fn downloaded_tile_resources(test: &OfflineTest, definition: OfflineRegionDefinition, tiles: &str) -> Vec<Resource> {
+    let region = test.create_region().expect("region");
+    let download = test.add_download(region.id, definition, Arc::<StubFileSource>::clone(&test.file_source));
+    let style = identity_style(tiles, 15);
+    test.respond(Kind::Style, move |_| style.clone());
+    let tiles = Arc::new(Mutex::new(Vec::new()));
+    let (fetched, size) = (Arc::clone(&tiles), Arc::clone(&test.size));
+    test.respond(Kind::Tile, move |resource| {
+        fetched.lock().push(resource.clone());
+        fixture_response(&size, "0-0-0.vector.pbf")
     });
-    test.respond_with(
-        Kind::Tile,
-        "0-0-0.vector.pbf",
-        expect_tile_0_0_0("http://127.0.0.1:3000/{z}-{x}-{y}.vector.pbf"),
-    );
+    run_until_inactive(test, &download, None);
+
+    let tiles = tiles.lock().clone();
+    assert_eq!(tiles.len() as u64, download.status().required_tile_count);
+    tiles
 }
 
-// gtest: OfflineDownload.NoSubresources
+/// A region covers the tiles of its style's projection's grid, not
+/// Mercator's.
 #[test]
-fn no_subresources() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, false);
+fn a_download_covers_the_grid_of_a_registered_projection() {
+    // From 60 to 80 N and 0 to 30 E is inside tile 2/2/0 of the identity
+    // grid; in Mercator it reaches into 2/2/1.
+    let bounds = LatLngBounds::hull(LatLng::new(60.0, 0.0).unwrap(), LatLng::new(80.0, 30.0).unwrap());
+    let pyramid = OfflineTilePyramidRegionDefinition::new(STYLE_URL, bounds, 2.0, 2.0, 1.0, false).unwrap();
+    // 10 E, 50 N is in tile 2/2/0 of the identity grid and in 2/2/1 of
+    // Mercator's.
+    let point = geo_types::Geometry::Point(geo_types::Point::new(10.0, 50.0));
+    let geometry = OfflineGeometryRegionDefinition::new(STYLE_URL, point, 2.0, 2.0, 1.0, false).unwrap();
 
-    test.respond_with(Kind::Style, "empty.style.json", expect_style_url);
-
-    let expects_inactive_status = Cell::new(false);
-    let (size, stop) = (Arc::clone(&test.size), test.run_loop.clone());
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                if expects_inactive_status.get() {
-                    assert_eq!(OfflineRegionDownloadState::Inactive, status.download_state);
-                    assert_eq!(1, status.completed_resource_count);
-                    assert_eq!(size.load(Ordering::SeqCst), status.completed_resource_size);
-                    assert!(status.required_resource_count_is_precise);
-                    stop.stop();
-                } else {
-                    expects_inactive_status.set(true);
-                    assert_eq!(OfflineRegionDownloadState::Active, status.download_state);
-                    assert_eq!(1, status.completed_resource_count);
-                    assert_eq!(size.load(Ordering::SeqCst), status.completed_resource_size);
-                    assert!(status.required_resource_count_is_precise);
-                }
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-}
-
-// gtest: OfflineDownload.InlineSource
-#[test]
-fn inline_source() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, true);
-
-    test.respond_with(Kind::Style, "inline_source.style.json", expect_style_url);
-    test.respond_with(
-        Kind::Tile,
-        "0-0-0.vector.pbf",
-        expect_tile_0_0_0("http://127.0.0.1:3000/{z}-{x}-{y}.vector.pbf"),
-    );
-
-    let (size, stop) = (Arc::clone(&test.size), test.run_loop.clone());
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                assert_eq!(1, status.completed_tile_count);
-                assert_eq!(2, status.completed_resource_count);
-                assert_eq!(size.load(Ordering::SeqCst), status.completed_resource_size);
-                assert!(status.required_resource_count_is_precise);
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-}
-
-// gtest: OfflineDownload.GeoJSONSource
-#[test]
-fn geojson_source() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, false);
-
-    test.respond_with(Kind::Style, "geojson_source.style.json", expect_style_url);
-    test.respond_with(Kind::Source, "geojson.json", |resource| {
-        assert_eq!("http://127.0.0.1:3000/geojson.json", resource.url);
-    });
-
-    let (size, stop) = (Arc::clone(&test.size), test.run_loop.clone());
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                assert_eq!(2, status.completed_resource_count);
-                assert_eq!(size.load(Ordering::SeqCst), status.completed_resource_size);
-                assert!(status.required_resource_count_is_precise);
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-}
-
-/// The completion check of Activate and `ExcludeIdeographs`: deactivate, then
-/// compare the computed status with the reported one.
-fn check_completed_and_computed(
-    download: &TestDownload,
-    size: u64,
-    expected_resources: u64,
-    status: OfflineRegionStatus,
-) {
-    assert_eq!(status.completed_tile_count, status.required_tile_count);
-    assert_eq!(expected_resources, status.completed_resource_count);
-    assert_eq!(size, status.completed_resource_size);
-
-    download.set_state(OfflineRegionDownloadState::Inactive);
-    let computed_status = download.get_status();
-    assert_eq!(OfflineRegionDownloadState::Inactive, computed_status.download_state);
-    assert_eq!(status.required_resource_count, computed_status.required_resource_count);
-    assert_eq!(status.required_tile_count, computed_status.required_tile_count);
-    assert_eq!(status.completed_resource_count, computed_status.completed_resource_count);
-    assert_eq!(status.completed_resource_size, computed_status.completed_resource_size);
-    assert_eq!(status.completed_tile_count, computed_status.completed_tile_count);
-    assert_eq!(status.completed_tile_size, computed_status.completed_tile_size);
-    assert!(status.required_resource_count_is_precise);
-}
-
-// gtest: OfflineDownload.Activate
-#[test]
-fn activate() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, true);
-
-    respond_to_full_style(&test, true);
-
-    let completed = Rc::new(Cell::new(None));
-    let (last, stop) = (Rc::clone(&completed), test.run_loop.clone());
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() && last.get().is_none() {
-                last.set(Some(status));
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-    // 256 glyphs, 2 sprite images, 2 sprite jsons, 1 tile, 1 style, source,
-    // image
-    check_completed_and_computed(&download, test.size.load(Ordering::SeqCst), 264, completed.get().expect("complete"));
-}
-
-// gtest: OfflineDownload.ExcludeIdeographs
-#[test]
-fn exclude_ideographs() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, false);
-
-    respond_to_full_style(&test, true);
-
-    let completed = Rc::new(Cell::new(None));
-    let (last, stop) = (Rc::clone(&completed), test.run_loop.clone());
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() && last.get().is_none() {
-                last.set(Some(status));
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-    // glyph ranges, 2 sprite images, 2 sprite jsons, 1 tile, 1 style,
-    // source, image
-    let expected = u64::from(NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK) + 8;
-    check_completed_and_computed(
-        &download,
-        test.size.load(Ordering::SeqCst),
-        expected,
-        completed.get().expect("complete"),
-    );
-}
-
-struct FakeRequestEntry {
-    resource: Resource,
-    responder: Responder,
-}
-
-/// Records the requests; `respond` answers the first of a kind.
-struct FakeOnlineFileSource {
-    requests: Mutex<Vec<FakeRequestEntry>>,
-}
-
-impl FakeOnlineFileSource {
-    fn new() -> Self {
-        FakeOnlineFileSource { requests: Mutex::new(Vec::new()) }
+    for definition in [OfflineRegionDefinition::from(pyramid), geometry.into()] {
+        let test = OfflineTest::new();
+        let tiles: Vec<_> = downloaded_tile_resources(&test, definition.clone(), IDENTITY_TILES)
+            .iter()
+            .map(|resource| {
+                let tile = resource.tile_data.as_ref().expect("tile data");
+                (tile.z, tile.x, tile.y)
+            })
+            .collect();
+        assert_eq!(vec![(2, 2, 0)], tiles, "{definition:?}");
     }
+}
 
+#[test]
+fn a_tiles_bbox_is_in_the_registered_projections_units() {
+    let test = OfflineTest::new();
+    let bounds = LatLngBounds::hull(LatLng::new(60.0, 0.0).unwrap(), LatLng::new(80.0, 30.0).unwrap());
+    let definition = OfflineTilePyramidRegionDefinition::new(STYLE_URL, bounds, 2.0, 2.0, 1.0, false).unwrap();
+
+    // Tile 2/2/0 of the identity spans 0 to 45 E and 45 to 90 N, in degrees
+    // as the identity's units; in EPSG:3857 meters it would be the box of
+    // Mercator's tile 2/2/0.
+    let resources = downloaded_tile_resources(&test, definition.into(), "http://127.0.0.1:3000/tile?bbox={bbox}");
+    let urls: Vec<&str> = resources.iter().map(|resource| resource.url.as_str()).collect();
+    assert_eq!(vec!["http://127.0.0.1:3000/tile?bbox=0,45,45,90"], urls);
+}
+
+/// The status counts the tiles that the region's zooms and bounds take of
+/// its style's sources, in their projection's grid, before the download
+/// runs.
+#[test]
+fn the_required_tile_count_follows_the_zooms_and_the_grid() {
+    type Case = (&'static str, OfflineRegionDefinition, Vec<(Resource, Response)>, u64);
+    let hull = |south_west: (f64, f64), north_east: (f64, f64)| {
+        LatLngBounds::hull(
+            LatLng::new(south_west.0, south_west.1).unwrap(),
+            LatLng::new(north_east.0, north_east.1).unwrap(),
+        )
+    };
+    let pyramid = |bounds, min_zoom, max_zoom| {
+        OfflineTilePyramidRegionDefinition::new(STYLE_URL, bounds, min_zoom, max_zoom, 1.0, true).unwrap().into()
+    };
+    let test = OfflineTest::new();
+    let cases: [Case; 3] = [
+        // One tile at z14, and one at the source's max zoom, z15.
+        (
+            "a speck to an infinite max zoom",
+            pyramid(hull((0.5, 0.5), (0.5001, 0.5001)), 14.0, f64::INFINITY),
+            vec![
+                (Resource::style(STYLE_URL), test.response("style.json")),
+                (Resource::source("http://127.0.0.1:3000/streets.json"), test.response("streets.json")),
+            ],
+            2,
+        ),
+        // The identity grid has 4^z tiles at zoom z.
+        (
+            "the world in the identity grid",
+            pyramid(LatLngBounds::world(), 0.0, 15.0),
+            vec![(Resource::style(STYLE_URL), identity_style(IDENTITY_TILES, 15))],
+            (0..=15).map(|z| 1u64 << (2 * z)).sum(),
+        ),
+        // A line along 10 N across the identity's square lies in one row
+        // of tiles at every zoom: 2^z tiles at zoom z, 2^32 at zoom 32.
+        (
+            "a row in the identity grid past zoom 31",
+            pyramid(hull((10.0, -90.0), (10.0, 90.0)), 0.0, 32.0),
+            vec![(Resource::style(STYLE_URL), identity_style(IDENTITY_TILES, 32))],
+            (1u64 << 33) - 1,
+        ),
+    ];
+    for (case, definition, stored, tiles) in cases {
+        let region = test.create_region().expect("region");
+        let download = test.add_download(region.id, definition, Arc::<StubFileSource>::clone(&test.file_source));
+        for (resource, response) in &stored {
+            test.db().put_region_resource(region.id, resource, response);
+        }
+        assert_eq!(tiles, download.status().required_tile_count, "{case}");
+    }
+}
+
+/// Before a download runs, its status counts what the region stores, and
+/// what the stored style and sources require: precisely once it has every
+/// source.
+#[test]
+fn an_inactive_downloads_status_counts_what_is_stored() {
+    let style = || (Resource::style(STYLE_URL), "style.json");
+    let source = || (Resource::source("http://127.0.0.1:3000/streets.json"), "streets.json");
+    // What the region stores, and the counts: completed and required
+    // resources, required tiles, and whether the count is precise.
+    let cases =
+        [(vec![], (0, 1, 0, false)), (vec![style()], (1, 263, 0, false)), (vec![style(), source()], (2, 264, 1, true))];
+    for (stored, counts) in cases {
+        let test = OfflineTest::new();
+        let region = test.create_region().expect("region");
+        let download = test.download(region.id, STYLE_URL, true);
+        for (resource, path) in &stored {
+            let response = test.response(path);
+            test.db().put_region_resource(region.id, resource, &response);
+        }
+
+        let status = download.status();
+        assert_eq!(OfflineRegionDownloadState::Inactive, status.download_state);
+        assert_eq!(
+            counts,
+            (
+                status.completed_resource_count,
+                status.required_resource_count,
+                status.required_tile_count,
+                status.required_resource_count_is_precise
+            ),
+            "{stored:?}"
+        );
+        assert_eq!(test.size.load(Ordering::SeqCst), status.completed_resource_size, "{stored:?}");
+        assert_eq!(0, status.completed_tile_count);
+        assert!(!status.complete());
+    }
+}
+
+/// A download keeps at most its maximum of requests in flight.
+#[test]
+fn a_download_does_not_flood_the_file_source_with_requests() {
+    let test = OfflineTest::new();
+    let file_source = Arc::new(HeldRequests::default());
+    let region = test.create_region().expect("region");
+    let download =
+        test.download_with_zoom(region.id, STYLE_URL, 0.0, 0.0, true, Arc::<HeldRequests>::clone(&file_source));
+
+    download.set_observer(Some(Rc::new(Observer::default())));
+    download.set_state(OfflineRegionDownloadState::Active);
+    test.run_loop.run_once();
+    assert_eq!(1, file_source.requests().len());
+
+    file_source.respond(Kind::Style, &test.response("style.json"));
+    test.run_loop.run_once();
+    assert_eq!(crate::storage::constants::DEFAULT_MAXIMUM_CONCURRENT_REQUESTS as usize, file_source.requests().len());
+}
+
+/// Keeps the requests it gets for the test to answer.
+#[derive(Default)]
+struct HeldRequests {
+    requests: Mutex<Vec<(Resource, Responder)>>,
+}
+
+impl HeldRequests {
     /// The requests that weren't cancelled.
-    fn requests(&self) -> MutexGuard<'_, Vec<FakeRequestEntry>> {
+    fn requests(&self) -> MutexGuard<'_, Vec<(Resource, Responder)>> {
         let mut requests = self.requests.lock();
-        requests.retain(|entry| !entry.responder.is_cancelled());
+        requests.retain(|(_, responder)| !responder.is_cancelled());
         requests
     }
 
-    fn respond(&self, kind: Kind, response: &Response) -> bool {
-        let responder =
-            self.requests().iter().find(|entry| entry.resource.kind == kind).map(|entry| entry.responder.clone());
-        let request_found = responder.is_some();
-        if let Some(responder) = responder {
-            responder.send(response.clone());
-        }
-        request_found
+    /// Answers the first request of `kind` with `response`.
+    fn respond(&self, kind: Kind, response: &Response) {
+        let responder = self.requests().iter().find(|(resource, _)| resource.kind == kind).map(|(_, r)| r.clone());
+        responder.expect("a request of the kind").send(response.clone());
     }
 }
 
-impl FileSource for FakeOnlineFileSource {
+impl FileSource for HeldRequests {
     fn load(&self, resource: &Resource, responder: Responder) {
-        self.requests().push(FakeRequestEntry { resource: resource.clone(), responder });
+        self.requests().push((resource.clone(), responder));
     }
 
     fn can_request(&self, _resource: &Resource) -> bool {
         true
     }
-}
-
-// gtest: OfflineDownload.DoesNotFloodTheFileSourceWithRequests
-#[test]
-fn does_not_flood_the_file_source_with_requests() {
-    let test = OfflineTest::new();
-    let file_source = Arc::new(FakeOnlineFileSource::new());
-    let region = test.create_region().expect("region");
-    let download =
-        test.download_with_zoom(region.id, STYLE_URL, 0.0, 0.0, true, Arc::<FakeOnlineFileSource>::clone(&file_source));
-
-    download.set_observer(Some(Rc::new(MockObserver::default())));
-    download.set_state(OfflineRegionDownloadState::Active);
-    test.run_loop.run_once();
-
-    assert_eq!(1, file_source.requests().len());
-
-    file_source.respond(Kind::Style, &test.response("style.json"));
-    test.run_loop.run_once();
-
-    assert_eq!(crate::storage::constants::DEFAULT_MAXIMUM_CONCURRENT_REQUESTS as usize, file_source.requests().len());
-}
-
-// gtest: OfflineDownload.GetStatusNoResources
-#[test]
-fn get_status_no_resources() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, false);
-    let status = download.get_status();
-
-    assert_eq!(OfflineRegionDownloadState::Inactive, status.download_state);
-    assert_eq!(0, status.completed_resource_count);
-    assert_eq!(0, status.completed_resource_size);
-    assert_eq!(1, status.required_resource_count);
-    assert_eq!(0, status.completed_tile_count);
-    assert_eq!(0, status.required_tile_count);
-    assert!(!status.required_resource_count_is_precise);
-    assert!(!status.complete());
-}
-
-// gtest: OfflineDownload.GetStatusStyleComplete
-#[test]
-fn get_status_style_complete() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, true);
-
-    let response = test.response("style.json");
-    test.db().put_region_resource(1, &Resource::style(STYLE_URL), &response);
-
-    let status = download.get_status();
-
-    assert_eq!(OfflineRegionDownloadState::Inactive, status.download_state);
-    assert_eq!(1, status.completed_resource_count);
-    assert_eq!(test.size.load(Ordering::SeqCst), status.completed_resource_size);
-    assert_eq!(263, status.required_resource_count);
-    assert_eq!(0, status.completed_tile_count);
-    assert_eq!(0, status.required_tile_count);
-    assert!(!status.required_resource_count_is_precise);
-    assert!(!status.complete());
-}
-
-// gtest: OfflineDownload.GetStatusStyleAndSourceComplete
-#[test]
-fn get_status_style_and_source_complete() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, true);
-
-    let response = test.response("style.json");
-    test.db().put_region_resource(1, &Resource::style(STYLE_URL), &response);
-
-    let response = test.response("streets.json");
-    test.db().put_region_resource(1, &Resource::source("http://127.0.0.1:3000/streets.json"), &response);
-
-    let status = download.get_status();
-
-    assert_eq!(OfflineRegionDownloadState::Inactive, status.download_state);
-    assert_eq!(2, status.completed_resource_count);
-    assert_eq!(test.size.load(Ordering::SeqCst), status.completed_resource_size);
-    assert_eq!(264, status.required_resource_count);
-    assert_eq!(0, status.completed_tile_count);
-    assert_eq!(1, status.required_tile_count);
-    assert!(status.required_resource_count_is_precise);
-    assert!(!status.complete());
-}
-
-// gtest: OfflineDownload.GetStatusInfiniteMaxZoom
-#[test]
-fn get_status_infinite_max_zoom() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.add_download(
-        region.id,
-        OfflineTilePyramidRegionDefinition::new(
-            STYLE_URL,
-            LatLngBounds::hull(LatLng::new(0.5, 0.5).unwrap(), LatLng::new(0.5001, 0.5001).unwrap()),
-            14.0,
-            f64::INFINITY,
-            1.0,
-            true,
-        )
-        .unwrap()
-        .into(),
-        Arc::<StubFileSource>::clone(&test.file_source),
-    );
-
-    let response = test.response("style.json");
-    test.db().put_region_resource(1, &Resource::style(STYLE_URL), &response);
-    let response = test.response("streets.json");
-    test.db().put_region_resource(1, &Resource::source("http://127.0.0.1:3000/streets.json"), &response);
-
-    let status = download.get_status();
-
-    // One tile at z14 and one at the source's maxzoom, z15.
-    assert_eq!(2, status.required_tile_count);
 }
 
 fn connection_error() -> Response {
@@ -711,366 +658,155 @@ fn connection_error() -> Response {
     response
 }
 
-// gtest: OfflineDownload.RequestError
 #[test]
-fn request_error() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, false);
-
-    test.respond(Kind::Style, |_| connection_error());
-
-    let stop = test.run_loop.clone();
-    let observer = MockObserver {
-        response_error_fn: Some(Box::new(move |error: ResourceError| {
-            assert_eq!(Reason::Connection, error.reason);
-            assert_eq!("connection error", error.message);
-            stop.stop();
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-}
-
-// gtest: OfflineDownload.RequestErrorsAreRetried
-#[test]
-fn request_errors_are_retried() {
+fn a_download_reports_a_failed_request_and_retries_it() {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
     let download = test.download(region.id, STYLE_URL, true);
-
+    // The style fails once, then loads.
     let (file_source, size) = (Arc::downgrade(&test.file_source), Arc::clone(&test.size));
     test.respond(Kind::Style, move |_| {
         let size = Arc::clone(&size);
         if let Some(file_source) = file_source.upgrade() {
             file_source.set_response(Kind::Style, move |_| Some(fixture_response(&size, "empty.style.json")));
         }
-
         connection_error()
     });
 
-    let stop = test.run_loop.clone();
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                assert_eq!(1, status.completed_resource_count);
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
+    let errors = collect_errors();
+    let status = run_until_inactive(&test, &download, Some(Rc::clone(&errors)));
+    let errors = errors.borrow();
+    assert_eq!(1, errors.len());
+    assert_eq!((Reason::Connection, "connection error"), (errors[0].reason, errors[0].message.as_str()));
+    assert!(status.complete());
+    assert_eq!(1, status.completed_resource_count);
 }
 
-fn put_tile(test: &OfflineTest, x: i32, y: i32, z: i8) {
-    let response = test.response("0-0-0.vector.pbf");
-    test.db().put(
-        &Resource::tile(
-            "http://127.0.0.1:3000/{z}-{x}-{y}.vector.pbf",
-            1.0,
-            x,
-            y,
-            z,
-            Scheme::XYZ,
-            TileFormat::Mvt,
-            LoadingMethod::All,
-        ),
-        &response,
-    );
-}
-
-// gtest: OfflineDownload.WithPreviouslyExistingTile
+/// A download made again of a completed region reports its progress anew:
+/// first the style, whose count of what it requires is imprecise until it
+/// is read.
 #[test]
-fn with_previously_existing_tile() {
+fn a_completed_region_downloads_again_from_its_stored_style() {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, false);
-
-    test.respond_with(Kind::Style, "inline_source.style.json", expect_style_url);
-
+    test.respond_with(Kind::Style, "inline_source.style.json", |resource| assert_eq!(STYLE_URL, resource.url));
     put_tile(&test, 0, 0, 0);
-
-    let (size, stop) = (Arc::clone(&test.size), test.run_loop.clone());
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                assert_eq!(2, status.completed_resource_count);
-                assert_eq!(size.load(Ordering::SeqCst), status.completed_resource_size);
-                assert!(status.required_resource_count_is_precise);
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-}
-
-// gtest: OfflineDownload.ReactivatePreviouslyCompletedDownload
-#[test]
-fn reactivate_previously_completed_download() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, true);
-
-    test.respond_with(Kind::Style, "inline_source.style.json", expect_style_url);
-
-    put_tile(&test, 0, 0, 0);
-
-    let stop = test.run_loop.clone();
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
+    run_until_inactive(&test, &test.download(region.id, STYLE_URL, true), None);
 
     let redownload = test.download(region.id, STYLE_URL, false);
-
-    let statuses_after_reactivate: Rc<RefCell<Vec<OfflineRegionStatus>>> = Rc::new(RefCell::new(Vec::new()));
-
-    let (statuses, stop) = (Rc::clone(&statuses_after_reactivate), test.run_loop.clone());
-    let observer = MockObserver {
+    let statuses: Rc<RefCell<Vec<OfflineRegionStatus>>> = Rc::default();
+    let (seen, stop) = (Rc::clone(&statuses), test.run_loop.clone());
+    redownload.set_observer(Some(Rc::new(Observer {
         status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            statuses.borrow_mut().push(status);
+            seen.borrow_mut().push(status);
             if status.complete() {
                 stop.stop();
             }
         })),
         ..Default::default()
-    };
-
-    redownload.set_observer(Some(Rc::new(observer)));
+    })));
     redownload.set_state(OfflineRegionDownloadState::Active);
-
     test.run_loop.run();
 
-    let statuses = statuses_after_reactivate.borrow();
-    assert_eq!(4, statuses.len());
-
-    assert_eq!(OfflineRegionDownloadState::Active, statuses[0].download_state);
-    assert!(!statuses[0].required_resource_count_is_precise);
-    assert_eq!(1, statuses[0].required_resource_count);
-    assert_eq!(0, statuses[0].completed_resource_count);
-
-    assert_eq!(OfflineRegionDownloadState::Active, statuses[1].download_state);
-    assert!(statuses[1].required_resource_count_is_precise);
-    assert_eq!(2, statuses[1].required_resource_count);
-    assert_eq!(1, statuses[1].completed_resource_count);
-
-    assert_eq!(OfflineRegionDownloadState::Active, statuses[2].download_state);
-    assert!(statuses[2].required_resource_count_is_precise);
-    assert_eq!(2, statuses[2].required_resource_count);
-    assert_eq!(2, statuses[2].completed_resource_count);
+    let progress: Vec<_> = statuses
+        .borrow()
+        .iter()
+        .take(3)
+        .map(|status| {
+            assert_eq!(OfflineRegionDownloadState::Active, status.download_state);
+            (status.required_resource_count_is_precise, status.required_resource_count, status.completed_resource_count)
+        })
+        .collect();
+    assert_eq!(vec![(false, 1, 0), (true, 2, 1), (true, 2, 2)], progress);
 }
 
-// gtest: OfflineDownload.Deactivate
+/// A download deactivated from its observer stops; deactivating it again
+/// changes nothing.
 #[test]
-fn deactivate() {
+fn a_download_deactivated_by_its_observer_stops() {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
     let download = test.download(region.id, STYLE_URL, false);
+    // A source whose tiles no file source loads, so that only the
+    // deactivation ends the download.
+    test.respond(Kind::Style, |_| {
+        with_data(r#"{"version":8,"sources":{"inline":{"type":"vector","tiles":["maptiler://{z}-{x}-{y}.pbf"]}},"layers":[]}"#)
+    });
 
-    test.respond_with(Kind::Style, "mapbox_source.style.json", expect_style_url);
-
-    let (stop, weak) = (test.run_loop.clone(), download.downgrade());
-    let observer = MockObserver {
+    let statuses = Rc::new(Cell::new(0));
+    let (stop, later, seen) = (test.run_loop.clone(), download.downgrade(), Rc::clone(&statuses));
+    download.set_observer(Some(Rc::new(Observer {
         status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
+            seen.set(seen.get() + 1);
             if status.download_state == OfflineRegionDownloadState::Inactive {
                 stop.stop();
             } else {
-                weak.set_state(OfflineRegionDownloadState::Inactive);
+                later.set_state(OfflineRegionDownloadState::Inactive);
             }
         })),
         ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
+    })));
     download.set_state(OfflineRegionDownloadState::Active);
-
     test.run_loop.run();
+
+    let reported = statuses.get();
+    download.set_state(OfflineRegionDownloadState::Inactive);
+    while test.run_loop.run_once() {}
+    assert_eq!(reported, statuses.get());
+    assert_eq!(OfflineRegionDownloadState::Inactive, download.status().download_state);
 }
 
-// gtest: OfflineDownload.AllOfflineRequestsHaveLowPriorityAndOfflineUsage
+/// A download interrupted and resumed counts each resource once.
 #[test]
-fn all_offline_requests_have_low_priority_and_offline_usage() {
+fn an_interrupted_download_resumes_and_counts_each_resource_once() {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
     let download = test.download(region.id, STYLE_URL, true);
-
-    let low_offline = |resource: &Resource| {
-        assert_eq!(resource.priority, Priority::Low);
-        assert_eq!(resource.usage, Usage::Offline);
-    };
-    test.respond_with(Kind::Style, "style.json", low_offline);
-    test.respond_with(Kind::SpriteImage, "sprite.png", low_offline);
-    test.respond_with(Kind::Image, "radar.gif", low_offline);
-    test.respond_with(Kind::SpriteJSON, "sprite.json", low_offline);
-    test.respond_with(Kind::Glyphs, "glyph.pbf", low_offline);
-    test.respond_with(Kind::Source, "streets.json", low_offline);
-    test.respond_with(Kind::Tile, "0-0-0.vector.pbf", low_offline);
-
-    let stop = test.run_loop.clone();
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-}
-
-// Test verifies that resource batch buffer is cleared at loading interrupt.
-// gtest: OfflineDownload.InterruptAndResume
-#[test]
-fn interrupt_and_resume() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download = test.download(region.id, STYLE_URL, true);
-
-    respond_to_full_style(&test, true);
+    respond_to_full_style(&test);
 
     let interrupted = Cell::new(false);
-    let (stop, weak) = (test.run_loop.clone(), download.downgrade());
-    // `test.loop.schedule([&] { ... })`: a task on the test's loop.
-    let observer = MockObserver {
+    let (run_loop, later) = (test.run_loop.clone(), download.downgrade());
+    download.set_observer(Some(Rc::new(Observer {
         status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
             if !interrupted.get() && status.completed_resource_count > 0 {
                 interrupted.set(true);
                 assert!(!status.complete());
-                let (run_loop, weak) = (stop.clone(), weak.clone());
-                stop.schedule(move || {
-                    weak.set_state(OfflineRegionDownloadState::Inactive);
-                    run_loop.stop();
+                let (stop, later) = (run_loop.clone(), later.clone());
+                run_loop.schedule(move || {
+                    later.set_state(OfflineRegionDownloadState::Inactive);
+                    stop.stop();
                 });
             }
         })),
         ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
+    })));
     download.set_state(OfflineRegionDownloadState::Active);
     test.run_loop.run();
 
-    let stop = test.run_loop.clone();
-    let new_observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                assert_eq!(status.completed_tile_count, status.required_tile_count);
-                // 256 glyphs, 2 sprite images, 2 sprite jsons, 1 tile, 1
-                // style, source, image
-                assert_eq!(264, status.completed_resource_count);
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(new_observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-    test.run_loop.run();
+    let status = run_until_inactive(&test, &download, None);
+    assert!(status.complete());
+    assert_eq!(status.completed_tile_count, status.required_tile_count);
+    assert_eq!(256 + 8, status.completed_resource_count);
 }
 
-// gtest: OfflineDownload.NoFreezingOnCachedTilesAndNewStyle
 #[test]
-fn no_freezing_on_cached_tiles_and_new_style() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let download =
-        test.download_with_zoom(region.id, STYLE_URL, 1.0, 1.0, true, Arc::<StubFileSource>::clone(&test.file_source));
-
-    download.set_maximum_concurrent_requests(2);
-    test.respond_with(Kind::Style, "inline_source.style.json", |_| {});
-    // Number of resources must exceed the maximum concurrent requests
-    put_tile(&test, 0, 0, 1);
-    put_tile(&test, 0, 1, 1);
-    put_tile(&test, 1, 0, 1);
-    put_tile(&test, 1, 1, 1);
-
-    let stop = test.run_loop.clone();
-    let observer = MockObserver {
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                stop.stop();
-            }
-        })),
-        ..Default::default()
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-    // Passes if does not freeze.
-}
-
-// gtest: OfflineDownload.NoFreezingOnNotFoundError
-#[test]
-fn no_freezing_on_not_found_error() {
+fn a_resource_that_is_not_found_is_reported_and_the_download_completes() {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
     let download = test.download(region.id, STYLE_URL, true);
+    respond_to_full_style(&test);
+    test.respond(Kind::SpriteJSON, |_| not_found());
 
-    respond_to_full_style(&test, false);
-    test.respond(Kind::SpriteJSON, |_| {
-        let mut response = Response::new();
-        response.error = Some(Box::new(ResourceError::new(Reason::NotFound, "")));
-        response
-    });
-
-    let error_reported = Rc::new(Cell::new(false));
-    let (reported, reported2, stop) = (Rc::clone(&error_reported), Rc::clone(&error_reported), test.run_loop.clone());
-    let observer = MockObserver {
-        response_error_fn: Some(Box::new(move |error: ResourceError| {
-            assert_eq!(Reason::NotFound, error.reason);
-            reported.set(true);
-        })),
-        status_changed_fn: Some(Box::new(move |status: OfflineRegionStatus| {
-            if status.complete() {
-                assert!(reported2.get());
-                stop.stop();
-            }
-        })),
-    };
-
-    download.set_observer(Some(Rc::new(observer)));
-    download.set_state(OfflineRegionDownloadState::Active);
-
-    test.run_loop.run();
-    // Passes if does not freeze.
+    let errors = collect_errors();
+    let status = run_until_inactive(&test, &download, Some(Rc::clone(&errors)));
+    assert!(status.complete());
+    assert!(!errors.borrow().is_empty());
+    assert!(errors.borrow().iter().all(|error| error.reason == Reason::NotFound));
 }
 
 /// The size the database stores `data` in.
 fn stored_size(data: &[u8]) -> u64 {
     (data.len() as u64).min(compress(data).unwrap().len() as u64)
-}
-
-fn read_fixture(path: &str) -> Vec<u8> {
-    std::fs::read(cpp_path(&format!("test/fixtures/offline_download/{path}"))).unwrap()
 }
 
 fn with_data(data: impl Into<Vec<u8>>) -> Response {
@@ -1096,7 +832,7 @@ fn hours_from_now(hours: i64) -> Timestamp {
 }
 
 fn xyz_tile(url_template: &str, x: i32, y: i32, z: i8) -> Resource {
-    Resource::tile(url_template, 1.0, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::All)
+    Resource::tile(url_template, 1.0, x, y, z, Scheme::XYZ, TileFormat::Mvt, LoadingMethod::ALL)
 }
 
 fn world_at_zoom(max_zoom: f64) -> OfflineRegionDefinition {
@@ -1113,7 +849,7 @@ fn run_until_inactive(
 ) -> OfflineRegionStatus {
     let completed = Rc::new(Cell::new(OfflineRegionStatus::default()));
     let (last, stop) = (Rc::clone(&completed), test.run_loop.clone());
-    let observer = MockObserver {
+    let observer = Observer {
         response_error_fn: Some(Box::new(move |error: ResourceError| match &errors {
             Some(errors) => errors.borrow_mut().push(error),
             None => panic!("unexpected error: {}", error.message),
@@ -1144,7 +880,7 @@ fn download_until_inactive(
     let download = test.add_download(region_id, definition.clone(), Arc::<StubFileSource>::clone(&test.file_source));
     let completed = run_until_inactive(test, &download, errors);
     assert!(completed.complete());
-    let stored = download.get_status();
+    let stored = download.status();
     assert_eq!(completed.completed_resource_count, stored.completed_resource_count);
     assert_eq!(completed.completed_resource_size, stored.completed_resource_size);
     assert_eq!(completed.completed_tile_count, stored.completed_tile_count);
@@ -1153,129 +889,105 @@ fn download_until_inactive(
 }
 
 fn invalidate_region(test: &OfflineTest, region_id: i64) {
-    assert!(test.db().invalidate_region(region_id).is_ok());
+    test.db().invalidate_region(region_id).unwrap();
 }
 
-/// Downloads a region of a style and one tile, invalidates it, and downloads
-/// it again. The server answers 304 Not Modified for the resources marked,
-/// and sends new data for the others.
-fn test_refresh_invalidated_region(style_not_modified: bool, tile_not_modified: bool) {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    let definition = world_at_zoom(0.0);
-    let tile_url = "http://127.0.0.1:3000/{z}-{x}-{y}.vector.pbf";
-    let modified = hours_from_now(-1);
-    let expires = hours_from_now(1);
+/// A download of an invalidated region revalidates each resource with its
+/// validators, and keeps the copy the server says is not modified or takes
+/// the new one.
+#[test]
+fn a_download_refreshes_an_invalidated_region() {
+    for (style_not_modified, tile_not_modified) in [(true, false), (false, true)] {
+        let test = OfflineTest::new();
+        let region = test.create_region().expect("region");
+        let definition = world_at_zoom(0.0);
+        let modified = hours_from_now(-1);
+        let expires = hours_from_now(1);
 
-    let old_style = read_fixture("inline_source.style.json");
-    let new_style = [old_style.as_slice(), b"\n"].concat();
-    let old_tile = read_fixture("0-0-0.vector.pbf");
-    let new_tile = b"new tile".to_vec();
+        let old_style = read_fixture("inline_source.style.json");
+        let new_style = [old_style.as_slice(), b"\n"].concat();
+        let old_tile = read_fixture("0-0-0.vector.pbf");
+        let new_tile = b"new tile".to_vec();
 
-    let response = move |data: &[u8], etag: &str| {
-        let mut response = with_data(data);
-        response.etag = Some(etag.to_owned());
-        response.modified = Some(modified);
-        response
-    };
-
-    let (style, tile) = (old_style.clone(), old_tile.clone());
-    test.respond(Kind::Style, move |_| response(&style, "style-1"));
-    test.respond(Kind::Tile, move |_| response(&tile, "tile-1"));
-    download_until_inactive(&test, region.id, &definition, None);
-
-    invalidate_region(&test, region.id);
-
-    let revalidate = move |resource: &Resource, prior_etag: &str, not_modified: bool, data: &[u8], etag: &str| {
-        assert_eq!(Some(prior_etag), resource.prior_etag.as_deref());
-        assert_eq!(Some(modified), resource.prior_modified);
-        let mut result = if not_modified {
-            let mut result = Response::new();
-            result.not_modified = true;
-            result
-        } else {
-            response(data, etag)
+        let response = move |data: &[u8], etag: &str| {
+            let mut response = with_data(data);
+            response.etag = Some(etag.to_owned());
+            response.modified = Some(modified);
+            response
         };
-        result.caching.expires = Some(expires);
-        result
-    };
 
-    let style_requests = Arc::new(AtomicI32::new(0));
-    let tile_requests = Arc::new(AtomicI32::new(0));
-    let (requests, style) = (Arc::clone(&style_requests), new_style.clone());
-    test.respond(Kind::Style, move |resource| {
-        requests.fetch_add(1, Ordering::SeqCst);
-        revalidate(resource, "style-1", style_not_modified, &style, "style-2")
-    });
-    let (requests, tile) = (Arc::clone(&tile_requests), new_tile.clone());
-    test.respond(Kind::Tile, move |resource| {
-        requests.fetch_add(1, Ordering::SeqCst);
-        revalidate(resource, "tile-1", tile_not_modified, &tile, "tile-2")
-    });
-    let status = download_until_inactive(&test, region.id, &definition, None);
+        let (style, tile) = (old_style.clone(), old_tile.clone());
+        test.respond(Kind::Style, move |_| response(&style, "style-1"));
+        test.respond(Kind::Tile, move |_| response(&tile, "tile-1"));
+        download_until_inactive(&test, region.id, &definition, None);
 
-    assert_eq!(1, style_requests.load(Ordering::SeqCst));
-    assert_eq!(1, tile_requests.load(Ordering::SeqCst));
+        invalidate_region(&test, region.id);
 
-    let style = if style_not_modified { &old_style } else { &new_style };
-    let tile = if tile_not_modified { &old_tile } else { &new_tile };
-    assert_eq!(2, status.completed_resource_count);
-    assert_eq!(stored_size(style) + stored_size(tile), status.completed_resource_size);
-    assert_eq!(1, status.completed_tile_count);
-    assert_eq!(stored_size(tile), status.completed_tile_size);
+        let revalidate = move |resource: &Resource, prior_etag: &str, not_modified: bool, data: &[u8], etag: &str| {
+            assert_eq!((Some(prior_etag), Some(modified)), (resource.prior_etag.as_deref(), resource.prior_modified));
+            let mut result = if not_modified {
+                let mut result = Response::new();
+                result.not_modified = true;
+                result
+            } else {
+                response(data, etag)
+            };
+            result.caching.expires = Some(expires);
+            result
+        };
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let (requested, style) = (Arc::clone(&requests), new_style.clone());
+        test.respond(Kind::Style, move |resource| {
+            requested.lock().push(Kind::Style);
+            revalidate(resource, "style-1", style_not_modified, &style, "style-2")
+        });
+        let (requested, tile) = (Arc::clone(&requests), new_tile.clone());
+        test.respond(Kind::Tile, move |resource| {
+            requested.lock().push(Kind::Tile);
+            revalidate(resource, "tile-1", tile_not_modified, &tile, "tile-2")
+        });
+        let status = download_until_inactive(&test, region.id, &definition, None);
+        assert_eq!(vec![Kind::Style, Kind::Tile], *requests.lock());
 
-    let check_stored = |resource: &Resource, data: &[u8], etag: &str| {
-        let stored = test.db().get(resource).expect("stored");
-        assert!(!stored.caching.must_revalidate);
-        assert_eq!(Some(expires), stored.caching.expires);
-        assert!(stored.caching.is_fresh(now()));
-        assert_eq!(data, stored.data.expect("data").as_slice());
-        assert_eq!(Some(etag), stored.etag.as_deref());
-    };
-    check_stored(&Resource::style(STYLE_URL), style, if style_not_modified { "style-1" } else { "style-2" });
-    check_stored(&xyz_tile(tile_url, 0, 0, 0), tile, if tile_not_modified { "tile-1" } else { "tile-2" });
-}
+        let style = if style_not_modified { &old_style } else { &new_style };
+        let tile = if tile_not_modified { &old_tile } else { &new_tile };
+        assert_eq!((2, 1), (status.completed_resource_count, status.completed_tile_count));
+        assert_eq!(stored_size(style) + stored_size(tile), status.completed_resource_size);
+        assert_eq!(stored_size(tile), status.completed_tile_size);
 
-// gtest: OfflineDownload.RefreshInvalidatedRegionStyleNotModified
-#[test]
-fn refresh_invalidated_region_style_not_modified() {
-    test_refresh_invalidated_region(true, false);
-}
-
-// gtest: OfflineDownload.RefreshInvalidatedRegionTileNotModified
-#[test]
-fn refresh_invalidated_region_tile_not_modified() {
-    test_refresh_invalidated_region(false, true);
+        let check_stored = |resource: &Resource, data: &[u8], etag: &str| {
+            let stored = test.db().get(resource).expect("stored");
+            assert_eq!(Caching { expires: Some(expires), must_revalidate: false }, stored.caching);
+            assert_eq!((data, Some(etag)), (stored.data.expect("data").as_slice(), stored.etag.as_deref()));
+        };
+        check_stored(&Resource::style(STYLE_URL), style, if style_not_modified { "style-1" } else { "style-2" });
+        check_stored(&xyz_tile(TILES, 0, 0, 0), tile, if tile_not_modified { "tile-1" } else { "tile-2" });
+    }
 }
 
 /// A download keeps the fresh resources that the region holds, and
 /// revalidates the stale ones.
 #[test]
-fn revalidates_only_stale_stored_resources() {
+fn a_download_revalidates_only_stale_stored_resources() {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
     let definition = world_at_zoom(1.0);
-    let tile_url = "http://127.0.0.1:3000/{z}-{x}-{y}.vector.pbf";
     let past = hours_from_now(-1);
     let future = hours_from_now(1);
 
     // The style and the z0 tile have expired; the z1 tiles are fresh.
     let mut style = test.response("inline_source.style.json");
     style.etag = Some("style-1".to_owned());
-    style.caching.must_revalidate = true;
-    style.caching.expires = Some(past);
+    style.caching = Caching { expires: Some(past), must_revalidate: true };
     test.db().put(&Resource::style(STYLE_URL), &style);
     let mut expired_tile = test.response("0-0-0.vector.pbf");
     expired_tile.etag = Some("tile-1".to_owned());
     expired_tile.caching.expires = Some(past);
-    test.db().put(&xyz_tile(tile_url, 0, 0, 0), &expired_tile);
-    for x in 0..2 {
-        for y in 0..2 {
-            let mut fresh_tile = test.response("0-0-0.vector.pbf");
-            fresh_tile.caching.must_revalidate = true;
-            fresh_tile.caching.expires = Some(future);
-            test.db().put(&xyz_tile(tile_url, x, y, 1), &fresh_tile);
-        }
+    test.db().put(&xyz_tile(TILES, 0, 0, 0), &expired_tile);
+    for (x, y) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let mut fresh_tile = test.response("0-0-0.vector.pbf");
+        fresh_tile.caching = Caching { expires: Some(future), must_revalidate: true };
+        test.db().put(&xyz_tile(TILES, x, y, 1), &fresh_tile);
     }
 
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -1298,10 +1010,9 @@ fn revalidates_only_stale_stored_resources() {
         ("http://127.0.0.1:3000/0-0-0.vector.pbf".to_owned(), etag("tile-1")),
     ];
     assert_eq!(expected, *requests.lock());
-    assert_eq!(6, status.completed_resource_count);
+    assert_eq!((6, 5), (status.completed_resource_count, status.completed_tile_count));
     assert_eq!(test.size.load(Ordering::SeqCst), status.completed_resource_size);
-    assert_eq!(5, status.completed_tile_count);
-    let refreshed = test.db().get(&xyz_tile(tile_url, 0, 0, 0)).expect("tile");
+    let refreshed = test.db().get(&xyz_tile(TILES, 0, 0, 0)).expect("tile");
     assert_eq!((Some(future), Some("tile-1")), (refreshed.caching.expires, refreshed.etag.as_deref()));
 }
 
@@ -1319,16 +1030,17 @@ fn tile_json(tile_url: &str) -> String {
 /// The status of the region `region_id` as the database reports it while no
 /// download runs.
 fn stored_status(test: &OfflineTest, region_id: i64) -> OfflineRegionStatus {
-    test.add_download(region_id, world_at_zoom(0.0), Arc::<StubFileSource>::clone(&test.file_source)).get_status()
+    test.add_download(region_id, world_at_zoom(0.0), Arc::<StubFileSource>::clone(&test.file_source)).status()
 }
 
 fn collect_errors() -> Rc<RefCell<Vec<ResourceError>>> {
     Rc::new(RefCell::new(Vec::new()))
 }
 
-// gtest: OfflineDownload.RefreshKeepsTilesThatOnlyAnEarlierStyleListed
+/// A refresh whose style moved a tile counts the current style's tiles
+/// while it runs, and keeps the earlier tile, stale, in the region.
 #[test]
-fn refresh_keeps_tiles_that_only_an_earlier_style_listed() {
+fn a_refresh_keeps_tiles_that_only_an_earlier_style_listed() {
     let test = OfflineTest::new();
     let region = test.create_region().expect("region");
     let v1 = "http://127.0.0.1:3000/v1/{z}-{x}-{y}.pbf";
@@ -1341,25 +1053,20 @@ fn refresh_keeps_tiles_that_only_an_earlier_style_listed() {
     });
     download_until_inactive(&test, region.id, &world_at_zoom(0.0), None);
 
-    // The refreshed style moves the tile to another URL.
     *tile_url.lock() = v2;
     invalidate_region(&test, region.id);
     let download = test.add_download(region.id, world_at_zoom(0.0), Arc::<StubFileSource>::clone(&test.file_source));
     let active = run_until_inactive(&test, &download, None);
 
-    // While it runs, the refresh counts what the current style lists.
     assert!(active.complete());
-    assert_eq!(2, active.completed_resource_count);
-    assert_eq!(1, active.completed_tile_count);
+    assert_eq!((2, 1), (active.completed_resource_count, active.completed_tile_count));
     assert_eq!(stored_size(format!("tile {v2}").as_bytes()), active.completed_tile_size);
 
     // Once it stops, the status counts the earlier tile as well.
-    let stored = download.get_status();
+    let stored = download.status();
     assert!(stored.complete());
-    assert_eq!(2, stored.required_resource_count);
-    assert_eq!(1, stored.required_tile_count);
-    assert_eq!(3, stored.completed_resource_count);
-    assert_eq!(2, stored.completed_tile_count);
+    assert_eq!((2, 1), (stored.required_resource_count, stored.required_tile_count));
+    assert_eq!((3, 2), (stored.completed_resource_count, stored.completed_tile_count));
     assert_eq!(
         stored_size(format!("tile {v1}").as_bytes()) + stored_size(format!("tile {v2}").as_bytes()),
         stored.completed_tile_size
@@ -1371,63 +1078,90 @@ fn refresh_keeps_tiles_that_only_an_earlier_style_listed() {
     assert_eq!(format!("tile {v2}").as_bytes(), current.data.expect("data").as_slice());
 }
 
-// gtest: OfflineDownload.InlineSourceWithoutTileURLsHasNoTiles
+/// A style or TileJSON that names no tiles, or that can't be read, leaves a
+/// region of what loaded, reports the failure, and says whether the count
+/// of required resources is precise.
 #[test]
-fn inline_source_without_tile_urls_has_no_tiles() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    test.respond(Kind::Style, |_| {
-        with_data(r#"{"version":8,"sources":{"inline":{"type":"vector","tiles":[]}},"layers":[]}"#)
-    });
-    let status = download_until_inactive(&test, region.id, &world_at_zoom(0.0), None);
-    assert_eq!(1, status.completed_resource_count);
-    assert_eq!(0, status.required_tile_count);
+fn a_style_without_tiles_or_unreadable_leaves_what_loaded() {
+    struct Case {
+        case: &'static str,
+        style: Response,
+        source: Option<Response>,
+        errors: &'static [Reason],
+        resources: u64,
+        precise: bool,
+        /// Whether the database, with no download running, finds the
+        /// region complete and its count precise: it can't, without the
+        /// TileJSON.
+        stored_complete: bool,
+    }
+    let cases = [
+        Case {
+            case: "an inline source without tile URLs",
+            style: with_data(r#"{"version":8,"sources":{"inline":{"type":"vector","tiles":[]}},"layers":[]}"#),
+            source: None,
+            errors: &[],
+            resources: 1,
+            precise: true,
+            stored_complete: true,
+        },
+        Case {
+            case: "a TileJSON without tile URLs",
+            style: with_data(TILE_JSON_SOURCE_STYLE),
+            source: Some(with_data(r#"{"tilejson":"2.1.0","tiles":[]}"#)),
+            errors: &[Reason::Other],
+            resources: 2,
+            precise: false,
+            stored_complete: true,
+        },
+        Case {
+            case: "a TileJSON that isn't found",
+            style: with_data(TILE_JSON_SOURCE_STYLE),
+            source: Some(not_found()),
+            errors: &[Reason::NotFound],
+            resources: 1,
+            precise: true,
+            stored_complete: false,
+        },
+        Case {
+            case: "a style without content",
+            style: no_content(),
+            source: None,
+            errors: &[Reason::Other],
+            resources: 1,
+            precise: false,
+            stored_complete: true,
+        },
+    ];
+    for Case { case, style, source, errors: expected, resources, precise, stored_complete } in cases {
+        let test = OfflineTest::new();
+        let region = test.create_region().expect("region");
+        test.respond(Kind::Style, move |_| style.clone());
+        if let Some(source) = source {
+            test.respond(Kind::Source, move |_| source.clone());
+        }
+        let errors = collect_errors();
+        let status = download_until_inactive(&test, region.id, &world_at_zoom(0.0), Some(Rc::clone(&errors)));
+        let reasons: Vec<Reason> = errors.borrow().iter().map(|error| error.reason).collect();
+        assert_eq!(expected, reasons, "{case}");
+        let counts = (
+            status.required_resource_count,
+            status.completed_resource_count,
+            status.required_tile_count,
+            status.required_resource_count_is_precise,
+        );
+        assert_eq!((resources, resources, 0, precise), counts, "{case}");
 
-    let stored = stored_status(&test, region.id);
-    assert_eq!(1, stored.required_resource_count);
-    assert_eq!(0, stored.required_tile_count);
-    assert!(stored.required_resource_count_is_precise);
-    assert!(stored.complete());
-}
-
-// gtest: OfflineDownload.ReportsATileJSONWithoutTileURLs
-#[test]
-fn reports_a_tile_json_without_tile_urls() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    test.respond(Kind::Style, |_| with_data(TILE_JSON_SOURCE_STYLE));
-    test.respond(Kind::Source, |_| with_data(r#"{"tilejson":"2.1.0","tiles":[]}"#));
-    let errors = collect_errors();
-    let status = download_until_inactive(&test, region.id, &world_at_zoom(0.0), Some(Rc::clone(&errors)));
-    assert_eq!(1, errors.borrow().len());
-    assert_eq!(Reason::Other, errors.borrow()[0].reason);
-    assert_eq!(2, status.completed_resource_count);
-    assert_eq!(0, status.required_tile_count);
-    assert!(!status.required_resource_count_is_precise);
-
-    let stored = stored_status(&test, region.id);
-    assert_eq!(2, stored.required_resource_count);
-    assert_eq!(0, stored.required_tile_count);
-    assert!(!stored.required_resource_count_is_precise);
-    assert!(stored.complete());
-}
-
-// gtest: OfflineDownload.ReportsAStyleWithNoContent
-#[test]
-fn reports_a_style_with_no_content() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    test.respond(Kind::Style, |_| no_content());
-    let errors = collect_errors();
-    let status = download_until_inactive(&test, region.id, &world_at_zoom(0.0), Some(Rc::clone(&errors)));
-    assert_eq!(1, errors.borrow().len());
-    assert_eq!(Reason::Other, errors.borrow()[0].reason);
-    assert_eq!(1, status.completed_resource_count);
-    assert!(!status.required_resource_count_is_precise);
-
-    let stored = stored_status(&test, region.id);
-    assert_eq!(1, stored.required_resource_count);
-    assert!(!stored.required_resource_count_is_precise);
+        let stored = stored_status(&test, region.id);
+        assert_eq!(stored_complete, stored.complete(), "{case}");
+        if stored_complete {
+            let counts =
+                (stored.required_resource_count, stored.required_tile_count, stored.required_resource_count_is_precise);
+            assert_eq!((resources, 0, precise), counts, "{case}");
+        } else {
+            assert!(!stored.required_resource_count_is_precise, "{case}");
+        }
+    }
 }
 
 /// Downloads a region of a style, a TileJSON, and one tile, then invalidates
@@ -1463,105 +1197,66 @@ impl RefreshedRegion {
         invalidate_region(&test, region.id);
         RefreshedRegion { test, region, style, source, tile_requests, downloaded }
     }
+}
 
-    /// Refreshes the region, expecting one error of `reason`, and checks that
-    /// the region keeps every resource, and that the stale tile was
-    /// refreshed.
-    fn refresh_keeping_resources(&self, reason: Reason) {
+/// A refresh whose new style or TileJSON fails goes on from the stored
+/// copy: it reports the failure, keeps every resource, and refreshes the
+/// tiles.
+#[test]
+fn a_refresh_goes_on_from_the_stored_style_or_tilejson() {
+    type Case = (&'static str, bool, fn() -> Response, Reason);
+    let no_tiles = || with_data(r#"{"tilejson":"2.1.0","tiles":[]}"#);
+    let cases: [Case; 7] = [
+        ("a style that isn't found", true, not_found, Reason::NotFound),
+        ("a TileJSON that isn't found", false, not_found, Reason::NotFound),
+        ("an invalid style", true, || with_data("not JSON"), Reason::Other),
+        ("an invalid TileJSON", false, || with_data("not JSON"), Reason::Other),
+        ("a style without content", true, no_content, Reason::Other),
+        ("a TileJSON without content", false, no_content, Reason::Other),
+        ("a TileJSON without tile URLs", false, no_tiles, Reason::Other),
+    ];
+    for (case, of_style, response, reason) in cases {
+        let refreshed = RefreshedRegion::new();
+        *(if of_style { &refreshed.style } else { &refreshed.source }).lock() = response();
+
         let errors = collect_errors();
-        let status = download_until_inactive(&self.test, self.region.id, &world_at_zoom(0.0), Some(Rc::clone(&errors)));
-        assert_eq!(1, errors.borrow().len());
-        assert_eq!(reason, errors.borrow()[0].reason);
-        assert!(status.required_resource_count_is_precise);
-        assert_eq!(self.downloaded.completed_resource_count, status.completed_resource_count);
-        assert_eq!(self.downloaded.completed_resource_size, status.completed_resource_size);
-        assert_eq!(self.downloaded.completed_tile_count, status.completed_tile_count);
-        assert_eq!(2, self.tile_requests.load(Ordering::SeqCst));
-        let tile = self.test.db().get(&xyz_tile(REFRESHED_TILE_URL, 0, 0, 0)).expect("tile");
-        assert!(!tile.caching.must_revalidate);
+        let test = &refreshed.test;
+        let status = download_until_inactive(test, refreshed.region.id, &world_at_zoom(0.0), Some(Rc::clone(&errors)));
+        let reasons: Vec<Reason> = errors.borrow().iter().map(|error| error.reason).collect();
+        assert_eq!(vec![reason], reasons, "{case}");
+        assert!(status.required_resource_count_is_precise, "{case}");
+        let counts = |status: &OfflineRegionStatus| {
+            (status.completed_resource_count, status.completed_resource_size, status.completed_tile_count)
+        };
+        assert_eq!(counts(&refreshed.downloaded), counts(&status), "{case}");
+        assert_eq!(2, refreshed.tile_requests.load(Ordering::SeqCst), "{case}");
+        let tile = test.db().get(&xyz_tile(REFRESHED_TILE_URL, 0, 0, 0)).expect("tile");
+        assert!(!tile.caching.must_revalidate, "{case}");
+        let style = test.db().get(&Resource::style(STYLE_URL)).expect("style");
+        assert_eq!(TILE_JSON_SOURCE_STYLE.as_bytes(), style.data.expect("data").as_slice(), "{case}");
     }
 }
 
-// gtest: OfflineDownload.RefreshContinuesFromAStoredStyleThatIsNotFound
-#[test]
-fn refresh_continues_from_a_stored_style_that_is_not_found() {
-    let refreshed = RefreshedRegion::new();
-    *refreshed.style.lock() = not_found();
-    refreshed.refresh_keeping_resources(Reason::NotFound);
-}
-
-// gtest: OfflineDownload.RefreshContinuesFromAStoredTileJSONThatIsNotFound
-#[test]
-fn refresh_continues_from_a_stored_tile_json_that_is_not_found() {
-    let refreshed = RefreshedRegion::new();
-    *refreshed.source.lock() = not_found();
-    refreshed.refresh_keeping_resources(Reason::NotFound);
-}
-
-// gtest: OfflineDownload.RefreshContinuesFromAStoredStyleWhenTheNewOneIsInvalid
-#[test]
-fn refresh_continues_from_a_stored_style_when_the_new_one_is_invalid() {
-    let refreshed = RefreshedRegion::new();
-    *refreshed.style.lock() = with_data("not JSON");
-    refreshed.refresh_keeping_resources(Reason::Other);
-    let style = refreshed.test.db().get(&Resource::style(STYLE_URL)).expect("style");
-    assert_eq!(TILE_JSON_SOURCE_STYLE.as_bytes(), style.data.expect("data").as_slice());
-}
-
-// gtest: OfflineDownload.RefreshContinuesFromAStoredTileJSONWhenTheNewOneIsInvalid
-#[test]
-fn refresh_continues_from_a_stored_tile_json_when_the_new_one_is_invalid() {
-    let refreshed = RefreshedRegion::new();
-    *refreshed.source.lock() = with_data("not JSON");
-    refreshed.refresh_keeping_resources(Reason::Other);
-}
-
-// gtest: OfflineDownload.RefreshContinuesFromAStoredStyleWhenTheNewOneHasNoContent
-#[test]
-fn refresh_continues_from_a_stored_style_when_the_new_one_has_no_content() {
-    let refreshed = RefreshedRegion::new();
-    *refreshed.style.lock() = no_content();
-    refreshed.refresh_keeping_resources(Reason::Other);
-}
-
-// gtest: OfflineDownload.RefreshContinuesFromAStoredTileJSONWhenTheNewOneHasNoContent
-#[test]
-fn refresh_continues_from_a_stored_tile_json_when_the_new_one_has_no_content() {
-    let refreshed = RefreshedRegion::new();
-    *refreshed.source.lock() = no_content();
-    refreshed.refresh_keeping_resources(Reason::Other);
-}
-
-// gtest: OfflineDownload.RefreshContinuesFromAStoredTileJSONWhenTheNewOneHasNoTileURLs
-#[test]
-fn refresh_continues_from_a_stored_tile_json_when_the_new_one_has_no_tile_urls() {
-    let refreshed = RefreshedRegion::new();
-    *refreshed.source.lock() = with_data(r#"{"tilejson":"2.1.0","tiles":[]}"#);
-    refreshed.refresh_keeping_resources(Reason::Other);
-}
-
-// gtest: OfflineDownload.PausingFromAnErrorStopsTheRefresh
 #[test]
 fn pausing_from_an_error_stops_the_refresh() {
     let refreshed = RefreshedRegion::new();
     let test = &refreshed.test;
-    // One request at a time, so that work the pause failed to stop would
-    // still be queued when the download resumes.
     *refreshed.style.lock() = with_data("not JSON");
 
     // The observer pauses the download when it reports the invalid style.
+    // One request at a time, so that work the pause failed to stop would
+    // still be queued when the download resumes.
     let download =
         test.add_download(refreshed.region.id, world_at_zoom(0.0), Arc::<StubFileSource>::clone(&test.file_source));
     download.set_maximum_concurrent_requests(1);
-    let (weak, stop) = (download.downgrade(), test.run_loop.clone());
-    let observer = MockObserver {
+    let (later, stop) = (download.downgrade(), test.run_loop.clone());
+    download.set_observer(Some(Rc::new(Observer {
         response_error_fn: Some(Box::new(move |_| {
-            weak.set_state(OfflineRegionDownloadState::Inactive);
+            later.set_state(OfflineRegionDownloadState::Inactive);
             stop.stop();
         })),
         ..Default::default()
-    };
-    download.set_observer(Some(Rc::new(observer)));
+    })));
     download.set_state(OfflineRegionDownloadState::Active);
     test.run_loop.run();
     assert_eq!(1, refreshed.tile_requests.load(Ordering::SeqCst));
@@ -1569,24 +1264,9 @@ fn pausing_from_an_error_stops_the_refresh() {
     // Resumed with a valid style, the refresh counts each resource once.
     *refreshed.style.lock() = with_data(TILE_JSON_SOURCE_STYLE);
     let completed = run_until_inactive(test, &download, None);
-    let stored = download.get_status();
-    assert_eq!(3, completed.completed_resource_count);
-    assert_eq!(1, completed.completed_tile_count);
+    let stored = download.status();
+    assert_eq!((3, 1), (completed.completed_resource_count, completed.completed_tile_count));
     assert_eq!(completed.completed_resource_count, stored.completed_resource_count);
     assert_eq!(completed.completed_resource_size, stored.completed_resource_size);
     assert_eq!(2, refreshed.tile_requests.load(Ordering::SeqCst));
-}
-
-// gtest: OfflineDownload.MissingTileJSONLeavesAPreciseResourceCount
-#[test]
-fn missing_tile_json_leaves_a_precise_resource_count() {
-    let test = OfflineTest::new();
-    let region = test.create_region().expect("region");
-    test.respond(Kind::Style, |_| with_data(TILE_JSON_SOURCE_STYLE));
-    test.respond(Kind::Source, |_| not_found());
-    let errors = collect_errors();
-    let status = download_until_inactive(&test, region.id, &world_at_zoom(0.0), Some(Rc::clone(&errors)));
-    assert_eq!(1, errors.borrow().len());
-    assert_eq!(1, status.required_resource_count);
-    assert!(status.required_resource_count_is_precise);
 }

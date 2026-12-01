@@ -32,23 +32,17 @@ use crate::{abi, acquired_frame, gpu_device, handles, map, render_session};
 
 abi::versioned!(mln_render_target);
 
-/// The pixels that a logical extent covers: each dimension times the scale
-/// factor, rounded up so that a target never has a fraction of a pixel too
-/// few.
+/// The pixels that a logical extent covers, by the rule the runtime sizes
+/// its targets by ([`LogicalExtent::physical_size`](::mln_runtime::LogicalExtent::physical_size)).
 pub(crate) fn physical_size(extent: mln_logical_extent) -> Result<(u32, u32), Error> {
     let mln_logical_extent { width, height, scale_factor } = extent;
     if width == 0 || height == 0 || !scale_factor.is_finite() || scale_factor <= 0.0 {
         return Err(Error::invalid_argument("extent dimensions and scale_factor must be positive"));
     }
-    let physical = |logical: u32| {
-        let pixels = (f64::from(logical) * scale_factor).ceil();
-        // `as` saturates, so the range check comes first.
-        (pixels <= f64::from(u32::MAX)).then_some(pixels as u32)
-    };
-    match (physical(width), physical(height)) {
-        (Some(width), Some(height)) => Ok((width, height)),
-        _ => Err(Error::invalid_argument("scaled extent dimensions are too large")),
-    }
+    let size = ::mln_runtime::LogicalExtent::new(Size::new(width, height), scale_factor)
+        .physical_size()
+        .ok_or_else(|| Error::invalid_argument("scaled extent dimensions are too large"))?;
+    Ok((size.width, size.height))
 }
 
 // MARK: - Targets
@@ -1203,35 +1197,7 @@ pub(crate) extern "C" fn mln_open_gl_supported_context_provider_mask() -> mln_op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK};
-
-    fn call(width: u32, height: u32, scale_factor: f64) -> (mln_status, u32, u32) {
-        let (mut out_width, mut out_height) = (7, 7);
-        let extent = mln_logical_extent { width, height, scale_factor };
-        // SAFETY: local outputs and a null diagnostic.
-        let status = unsafe {
-            mln_logical_extent_physical_size(extent, &raw mut out_width, &raw mut out_height, core::ptr::null_mut())
-        };
-        (status, out_width, out_height)
-    }
-
-    #[test]
-    fn physical_sizes_round_up_and_reject_overflow() {
-        assert_eq!(call(3, 5, 1.5), (MLN_STATUS_OK, 5, 8));
-        assert_eq!(call(1, 3, 0.25), (MLN_STATUS_OK, 1, 1));
-        assert_eq!(call(u32::MAX, 1, 1.0), (MLN_STATUS_OK, u32::MAX, 1));
-        // A failed call leaves the outputs alone.
-        assert_eq!(call(0x8000_0000, 1, 2.0), (MLN_STATUS_INVALID_ARGUMENT, 7, 7));
-        assert_eq!(call(1, 1, f64::NAN), (MLN_STATUS_INVALID_ARGUMENT, 7, 7));
-        assert_eq!(call(0, 1, 1.0), (MLN_STATUS_INVALID_ARGUMENT, 7, 7));
-        let mut height = 0;
-        let extent = mln_logical_extent { width: 1, height: 1, scale_factor: 1.0 };
-        // SAFETY: a null output, a local one, and a null diagnostic.
-        let status = unsafe {
-            mln_logical_extent_physical_size(extent, core::ptr::null_mut(), &raw mut height, core::ptr::null_mut())
-        };
-        assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
-    }
+    use crate::generated::types::MLN_STATUS_INVALID_ARGUMENT;
 
     fn target(kind: u32, data: crate::generated::types::mln_render_target_data) -> mln_render_target {
         mln_render_target { size: size_of::<mln_render_target>() as u32, kind, data }
@@ -1343,13 +1309,14 @@ mod tests {
     #[test]
     fn an_ohos_window_target_holds_its_window_and_presents_on_each_backend() {
         use std::os::fd::FromRawFd as _;
-        use std::time::{Duration, Instant};
+
+        use parking_lot::{Condvar, Mutex};
 
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
             MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
-            MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, mln_gpu_device_capabilities, mln_gpu_device_options,
-            mln_render_session_capabilities,
+            MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, MLN_STATUS_OK, mln_gpu_device_capabilities,
+            mln_gpu_device_options, mln_render_session_capabilities,
         };
         use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
         use crate::map::mln_map_set_style_json;
@@ -1368,6 +1335,12 @@ mod tests {
             usage: i32,
             stride: i32,
         }
+        /// `OH_OnFrameAvailableListener`.
+        #[repr(C)]
+        struct FrameListener {
+            context: *mut c_void,
+            on_frame_available: unsafe extern "C" fn(context: *mut c_void),
+        }
         #[repr(C)]
         struct PollFd {
             fd: i32,
@@ -1378,6 +1351,7 @@ mod tests {
         unsafe extern "C" {
             fn OH_ConsumerSurface_Create() -> *mut c_void;
             fn OH_ConsumerSurface_SetDefaultUsage(image: *mut c_void, usage: u64) -> i32;
+            fn OH_NativeImage_SetOnFrameAvailableListener(image: *mut c_void, listener: FrameListener) -> i32;
             fn OH_NativeImage_AcquireNativeWindow(image: *mut c_void) -> *mut c_void;
             fn OH_NativeImage_AcquireNativeWindowBuffer(
                 image: *mut c_void,
@@ -1406,24 +1380,36 @@ mod tests {
         const BGRX_8888: i32 = 19;
         const BGRA_8888: i32 = 20;
 
+        /// How many frames the consumer surfaces got, which their listener
+        /// counts.
+        static FRAMES: Mutex<u64> = Mutex::new(0);
+        static FRAME_ARRIVED: Condvar = Condvar::new();
+        unsafe extern "C" fn count_frame(_context: *mut c_void) {
+            *FRAMES.lock() += 1;
+            FRAME_ARRIVED.notify_all();
+        }
+
         /// The size and the center pixel, as RGB, of the newest frame that
-        /// `image` has, which comes within a few seconds of its present.
+        /// `image` has, once it has one.
         ///
         /// # Safety
         ///
-        /// `image` is a live consumer surface.
+        /// `image` is a live consumer surface, whose listener counts its
+        /// frames into `FRAMES`.
         unsafe fn newest_frame(image: *mut c_void) -> ((i32, i32), [u8; 3]) {
-            let deadline = Instant::now() + Duration::from_secs(10);
             let mut newest = None;
-            while newest.is_none() || Instant::now() < deadline {
+            loop {
+                let seen = *FRAMES.lock();
                 let (mut buffer, mut fence) = (core::ptr::null_mut(), -1);
                 // SAFETY: the live image, and local outputs.
                 if unsafe { OH_NativeImage_AcquireNativeWindowBuffer(image, &raw mut buffer, &raw mut fence) } != 0 {
                     if newest.is_some() {
                         break;
                     }
-                    assert!(Instant::now() < deadline, "the consumer got no frame");
-                    std::thread::sleep(Duration::from_millis(10));
+                    let mut frames = FRAMES.lock();
+                    while *frames == seen {
+                        FRAME_ARRIVED.wait(&mut frames);
+                    }
                     continue;
                 }
                 if fence >= 0 {
@@ -1511,9 +1497,12 @@ mod tests {
             // SAFETY: OpenHarmony's calls, whose image the test destroys.
             let mut image = unsafe { OH_ConsumerSurface_Create() };
             assert!(!image.is_null(), "a consumer surface");
-            // SAFETY: as above, of the live image.
+            // SAFETY: as above, of the live image, which it destroys with
+            // its listener.
             let window = unsafe {
                 assert_eq!(OH_ConsumerSurface_SetDefaultUsage(image, USAGE_CPU_READ | USAGE_HW_RENDER), 0);
+                let listener = FrameListener { context: core::ptr::null_mut(), on_frame_available: count_frame };
+                assert_eq!(OH_NativeImage_SetOnFrameAvailableListener(image, listener), 0);
                 OH_NativeImage_AcquireNativeWindow(image)
             };
             assert!(!window.is_null(), "the consumer surface's window");
@@ -1601,7 +1590,8 @@ mod tests {
 
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
-            MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, mln_gpu_device_options, mln_render_session_capabilities,
+            MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
+            mln_render_session_capabilities,
         };
         use crate::gpu_device::mln_gpu_device_create;
         use crate::map::mln_map_set_style_json;

@@ -66,11 +66,11 @@ impl SurfaceProvider for HeadlessSurface {
         let loader = ash::ext::headless_surface::Instance::new(entry, instance);
         self.made.set(self.made.get() + 1);
         if self.fail.get() {
-            return Err(Error::native("no surface now"));
+            return Err(Error::failed("no surface now"));
         }
         // SAFETY: the instance was created with VK_EXT_headless_surface.
         unsafe { loader.create_headless_surface(&vk::HeadlessSurfaceCreateInfoEXT::default(), None) }
-            .map_err(|e| Error::native(format!("Failed to create a headless surface: {e}")))
+            .map_err(|e| Error::failed(format!("Failed to create a headless surface: {e}")))
     }
 }
 
@@ -112,7 +112,7 @@ impl Window {
         self.target.resize(self.backend.gpu(), size);
     }
 
-    fn get_framebuffer_size(&self) -> Size {
+    fn framebuffer_size(&self) -> Size {
         self.target.size()
     }
 
@@ -159,7 +159,7 @@ fn surface_backend_on(provider: HeadlessSurface, size: Size, cap_frame_rate: boo
     let (backend, target) =
         SurfaceTarget::with_backend_from_provider(&device, Box::new(provider), size, frame_rate_mode)
             .expect("Vulkan backend");
-    eprintln!("rendering with {}", backend.get_device_name());
+    eprintln!("rendering with {}", backend.device_name());
     Some(Window { backend, target })
 }
 
@@ -433,8 +433,8 @@ fn frames_present_what_they_draw() {
         let Some(mut backend) = surface_backend(size, cap_frame_rate) else {
             return;
         };
-        assert_eq!(backend.get_framebuffer_size(), size);
-        assert_ne!(backend.target.get_color_format(), vk::Format::UNDEFINED);
+        assert_eq!(backend.framebuffer_size(), size);
+        assert_ne!(backend.target.color_format(), vk::Format::UNDEFINED);
         let scene = Scene::new(&mut backend);
         // More frames than the swapchain has images.
         for frame in 0..12 {
@@ -517,7 +517,7 @@ fn resize_rebuilds_the_swapchain() {
         draw(&mut backend, size, false);
         backend.set_framebuffer_size(next);
         size = next;
-        assert_eq!(backend.get_framebuffer_size(), size);
+        assert_eq!(backend.framebuffer_size(), size);
         draw(&mut backend, size, true);
         draw(&mut backend, size, false);
         draw(&mut backend, size, true);
@@ -543,7 +543,7 @@ fn empty_framebuffer_draws_nothing() {
     // A minimized window: no frame can be drawn, and the app draws none.
     for empty in [Size::new(0, 0), Size::new(0, 32), Size::new(64, 0)] {
         backend.set_framebuffer_size(empty);
-        assert_eq!(backend.get_framebuffer_size(), empty);
+        assert_eq!(backend.framebuffer_size(), empty);
         assert!(!backend.acquire_next_texture());
     }
     // A readback asked for meanwhile is of the next frame drawn.

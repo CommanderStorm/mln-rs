@@ -1,0 +1,162 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "At zoom 14, a view pitched over a 400 m ridge 180 m north of a center at sea level drapes three squares, 80 m across, alike on the globe and on Mercator, where the sphere's curvature moves the ground by a fraction of a pixel: its expected image is Mercator's. The red square on the crest draws higher than at sea level, where the ridge's slope hides part of it. Its allowance is the squares' edges, a fraction of a pixel apart on the globe.",
+      "width": 256,
+      "height": 256,
+      "maxPitch": 85,
+      "allowed": 0.0005
+    }
+  },
+  "center": [
+    10.0,
+    20.0
+  ],
+  "zoom": 14,
+  "pitch": 55,
+  "terrain": {
+    "source": "dem"
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/ridge-14/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 15
+    },
+    "squares": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#ff0000"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    9.999617185303435,
+                    20.001259048509215
+                  ],
+                  [
+                    10.000382814696565,
+                    20.001259048509215
+                  ],
+                  [
+                    10.000382814696565,
+                    20.001978504800196
+                  ],
+                  [
+                    9.999617185303435,
+                    20.001978504800196
+                  ],
+                  [
+                    9.999617185303435,
+                    20.001259048509215
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#00ff00"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    9.99818163019132,
+                    19.99856108741804
+                  ],
+                  [
+                    9.998947259584448,
+                    19.99856108741804
+                  ],
+                  [
+                    9.998947259584448,
+                    19.99928054370902
+                  ],
+                  [
+                    9.99818163019132,
+                    19.99928054370902
+                  ],
+                  [
+                    9.99818163019132,
+                    19.99856108741804
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "color": "#0000ff"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    10.001148444089694,
+                    20.00044966018186
+                  ],
+                  [
+                    10.001914073482821,
+                    20.00044966018186
+                  ],
+                  [
+                    10.001914073482821,
+                    20.00116911647284
+                  ],
+                  [
+                    10.001148444089694,
+                    20.00116911647284
+                  ],
+                  [
+                    10.001148444089694,
+                    20.00044966018186
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "squares",
+      "type": "fill",
+      "source": "squares",
+      "paint": {
+        "fill-color": [
+          "get",
+          "color"
+        ],
+        "fill-antialias": false
+      }
+    }
+  ],
+  "projection": {
+    "type": "vertical-perspective"
+  }
+}

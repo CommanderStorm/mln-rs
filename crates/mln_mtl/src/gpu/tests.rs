@@ -1,11 +1,6 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::Barrier;
 
-use mln_builtins::conformance::{
-    clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, pulled_walls, readbacks, resources_in_use, terrain_heights,
-    topologies, transparent_replace, vertex_layouts, written_vertex_texels,
-};
+use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures};
 use mln_builtins::layers::fill_extrusion::programs::FILL_EXTRUSION_INSTANCED;
 use mln_gfx::Rgba;
 use mln_gfx::gpu::{BufferUsage, ColorAttachment};
@@ -15,94 +10,19 @@ use objc2_metal::MTLSharedEvent as _;
 
 use super::*;
 
+/// Each check passes on a backend of its own. Metal runs none of its own,
+/// and not `wall_quads`: its devices never rasterize on the CPU
+/// (`Caps::cpu_rasterizer`), so the program of wall quads has no MSL.
 #[test]
-fn clip_mask_and_background_through_gpu() {
+fn the_backend_passes_the_conformance_checks() {
     let device = Device::new(None).expect("Metal device");
-    clip_mask_and_background(&mut MetalGpu::new(&device)).expect("the frame");
+    assert_checks_pass(&[], || Some(MetalGpu::new(&device)));
 }
 
 #[test]
-fn invalid_calls_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    invalid_calls(&mut MetalGpu::new(&device)).expect("the valid calls");
-}
-
-#[test]
-fn foreign_ids_through_gpu() {
+fn a_backend_rejects_another_backends_ids() {
     let device = Device::new(None).expect("Metal device");
     foreign_ids(&mut MetalGpu::new(&device), &mut MetalGpu::new(&device)).expect("the valid calls");
-}
-
-#[test]
-fn transparent_replace_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    transparent_replace(&mut MetalGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn topologies_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    topologies(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn readbacks_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    readbacks(&mut MetalGpu::new(&device)).expect("the readbacks");
-}
-
-#[test]
-fn resources_in_use_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    resources_in_use(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn depth_only_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    depth_only(&mut MetalGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn written_vertex_texels_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    written_vertex_texels(&mut MetalGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn drawn_vertex_texels_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    drawn_vertex_texels(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn terrain_heights_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    terrain_heights(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn mipmapped_targets_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    mipmapped_targets(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn vertex_layouts_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    vertex_layouts(&mut MetalGpu::new(&device)).expect("the frames");
-}
-
-#[test]
-fn instanced_walls_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    instanced_walls(&mut MetalGpu::new(&device)).expect("the frame");
-}
-
-#[test]
-fn pulled_walls_through_gpu() {
-    let device = Device::new(None).expect("Metal device");
-    pulled_walls(&mut MetalGpu::new(&device)).expect("the frame");
 }
 
 #[test]
@@ -195,20 +115,21 @@ fn a_flush_finishes_once_its_completed_handlers_run() {
     // Holds up the completed handlers of the next flush's command buffer,
     // after it reports that it completed, with a handler of Metal's own
     // command buffer under API validation's wrappers, which runs before
-    // theirs.
-    let held = Arc::new(AtomicBool::new(true));
+    // theirs. The handler meets the test at `gate` as it starts, and waits
+    // there again until the test has looked.
+    let gate = Arc::new(Barrier::new(2));
     gpu.before_commit = Some(Box::new({
-        let held = Arc::clone(&held);
+        let gate = Arc::clone(&gate);
         move |command_buffer| {
             let mut inner = command_buffer.retain();
             while inner.respondsToSelector(sel!(baseObject)) {
                 // SAFETY: API validation's wrappers wrap a command buffer.
                 inner = unsafe { msg_send![&*inner, baseObject] };
             }
-            let held = Arc::clone(&held);
+            let gate = Arc::clone(&gate);
             let hold = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-                std::thread::sleep(Duration::from_millis(100));
-                held.store(false, Ordering::SeqCst);
+                gate.wait();
+                gate.wait();
             });
             // SAFETY: the block is valid, and Metal copies it.
             unsafe { inner.addCompletedHandler(RcBlock::as_ptr(&hold)) };
@@ -218,16 +139,16 @@ fn a_flush_finishes_once_its_completed_handlers_run() {
     gpu.write_buffer(buffer, 0, &[1; 1008]).unwrap();
     gpu.flush(false).unwrap();
     gpu.before_commit = None;
-    while !gpu.in_flight.is_empty() {
-        gpu.retire();
-        assert!(!gpu.in_flight.is_empty() || !held.load(Ordering::SeqCst), "finished before the completed handlers");
-    }
-    assert!(!held.load(Ordering::SeqCst));
+    gate.wait();
+    gpu.retire();
+    assert!(!gpu.in_flight.is_empty(), "finished before the completed handlers");
+    gate.wait();
     gpu.flush(true).unwrap();
+    assert!(gpu.in_flight.is_empty());
 }
 
 #[test]
-fn custom_layers_through_gpu() {
+fn custom_layers_get_the_backends_encoder_and_pass() {
     let device = Device::new(None).expect("Metal device");
     custom_layers(
         &mut MetalGpu::new(&device),
@@ -242,7 +163,7 @@ fn custom_layers_through_gpu() {
 }
 
 #[test]
-fn imported_textures_through_gpu() {
+fn imported_textures_draw_like_the_backends_own() {
     let device = Device::new(None).expect("Metal device");
     imported_textures(&mut MetalGpu::new(&device), |gpu, texture| {
         let Texture { texture, format, .. } = gpu.texture(texture)?;

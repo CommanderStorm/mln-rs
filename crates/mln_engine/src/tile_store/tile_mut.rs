@@ -348,13 +348,6 @@ impl<'a> TileMut<'a> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn apply_decode_now(&mut self, result: JobResult) {
-        let id = JobId { tile: self.source.tile_key(self.tile), generation: self.tile.pipeline.generation() };
-        assert!(matches!(self.tile.pipeline, Pipeline::Decode(_)), "a raster or raster-dem tile");
-        self.apply_result(id, result);
-    }
-
     pub(crate) fn action(&mut self, op: TileOperation) {
         self.store.action(&self.source.id, self.tile.id, op);
     }
@@ -524,7 +517,7 @@ impl<'a> TileMut<'a> {
                     }
                     JobResult::Failed(error) => self.fail_work(error),
                     JobResult::Laid(_) | JobResult::NeedsDeps(_) | JobResult::NeedsData => {
-                        self.fail_work(Error::native("a raster tile's decode answered as a layout"));
+                        self.fail_work(Error::failed("a raster tile's decode answered as a layout"));
                     }
                 };
             }
@@ -582,12 +575,12 @@ impl<'a> TileMut<'a> {
             }
             JobResult::NeedsDeps(_) => {
                 layout.work = LayoutWork::Current;
-                log::error!(
+                tracing::error!(
                     target: log_target::GENERAL,
-                    "Tile {} asked again for the dependencies it was given",
-                    job.id.tile.id
+                    tile = %job.id.tile.id,
+                    "A tile asked again for the dependencies it was given"
                 );
-                self.fail_work(Error::native("a layout asked again for the dependencies it was given"));
+                self.fail_work(Error::failed("a layout asked again for the dependencies it was given"));
             }
             JobResult::Failed(error) => {
                 layout.work = LayoutWork::Current;
@@ -595,7 +588,7 @@ impl<'a> TileMut<'a> {
             }
             JobResult::Raster(_) | JobResult::Dem(_) => {
                 layout.work = LayoutWork::Current;
-                self.fail_work(Error::native("a geometry tile's layout answered as a decode"));
+                self.fail_work(Error::failed("a geometry tile's layout answered as a decode"));
             }
         }
     }

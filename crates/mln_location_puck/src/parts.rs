@@ -198,7 +198,7 @@ impl Ground {
             pixel,
             meter: anchor.tile_units_per_meter,
             lift: [up.sin() * lift, -up.cos() * lift],
-            heading: paint.puck_bearing.uniform().get_angle().to_radians().sin_cos(),
+            heading: paint.puck_bearing.uniform().angle().to_radians().sin_cos(),
         }
     }
 

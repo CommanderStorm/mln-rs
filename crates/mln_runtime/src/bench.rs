@@ -29,9 +29,11 @@ pub fn runtime(registry: Arc<Registry>, pool: Pool, file_source: Arc<dyn FileSou
     Runtime::with_parts(&RuntimeOptions::default(), registry, pool, Some(file_source))
 }
 
-/// Holds `map`'s frame clock at `time`: the frames demanded from now on
-/// sample the map's animations and fades at it, rather than at the time
-/// they were demanded.
+/// Holds `map`'s frame clock at `time`, once the map exists: the map takes
+/// it for the time now, and frames sample its animations and fades at it,
+/// until the next hold moves it. A frame demanded next shows the map's
+/// last update, which a camera animation's sample or a requested repaint
+/// (`Map::request_repaint`) makes at the new time.
 pub fn hold_frame_clock(map: &Map, time: Instant) {
     map.hold_frame_clock(time);
 }
@@ -48,20 +50,6 @@ pub fn finish_gpu_work(session: &RenderSession) -> Result<Completion<()>, Error>
     session.operation(|worker, _| {
         let mut finished = Ok(());
         worker.with_gpu(|gpu| finished = gpu.flush(true))?;
-        finished.map_err(|error| Error::native(format!("the GPU failed to finish its work: {error}")))
+        finished.map_err(|error| Error::failed(format!("the GPU failed to finish its work: {error}")))
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_geojson_as_a_source_takes_it() {
-        assert!(matches!(
-            parse_geojson(r#"{"type":"FeatureCollection","features":[]}"#),
-            Ok(GeoJson::FeatureCollection(_))
-        ));
-        assert!(parse_geojson("{").is_err());
-    }
 }

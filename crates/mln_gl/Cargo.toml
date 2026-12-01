@@ -23,7 +23,7 @@ bench = []
 [dependencies]
 bytemuck.workspace = true
 glow.workspace = true
-log.workspace = true
+tracing.workspace = true
 mln_gfx = { workspace = true, features = ["glsl-es"] }
 parking_lot.workspace = true
 

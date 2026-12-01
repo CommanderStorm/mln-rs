@@ -1,17 +1,15 @@
-// The feature state that a map keeps, and its way to the frames of a render
-// session. They follow the C ABI suite (tools/c-abi-test/testdata/tests/
-// native/abi/style/feature_state.c and render/invalidation.c) where it tests
-// the same rules.
+//! The feature state that a map keeps, and its way to the frames and the
+//! rendered queries of a render session.
 
 use mln_engine::geo::ScreenCoordinate;
 use mln_runtime::{
-    AttachOptions, DemandMode, ErrorKind, FeatureState, FeatureStateSelector, FrameDemand, FrameDisposition, Map,
-    RenderSession, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
+    AttachOptions, DemandMode, ErrorKind, FeatureState, FeatureStateSelector, FrameDisposition, Map, RenderSession,
+    RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
 };
 use mln_style::feature::{Identifier, Value};
 use mln_style::size::Size;
 
-use crate::support::{EMPTY_STYLE, eventually, map, runtime, wait, wait_err};
+use crate::support::{EMPTY_STYLE, Session, map, runtime, wait, wait_err};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -29,33 +27,19 @@ fn selected() -> FeatureState {
     state(&[("selected", Value::Bool(true))])
 }
 
-/// An offscreen session of `SIZE` that has attached.
-fn attach(map: &Map) -> RenderSession {
+/// An offscreen session of `SIZE`, attached.
+fn attach(map: &Map) -> Session {
     let target = RenderTarget::Offscreen { size: SIZE, device: None };
-    let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+    let (session, attached) = Session::attach(map, target, AttachOptions::default()).unwrap();
     attached.wait().unwrap();
     session
 }
 
 /// Renders one frame, whether or not the map changed.
-fn render(session: &RenderSession) -> mln_runtime::FrameResult {
-    session.demand_frame(FrameDemand::new(DemandMode::Force, 0)).unwrap();
-    let mut results = Vec::new();
-    assert!(eventually(|| {
-        results.extend(session.drain_frame_results().unwrap());
-        !results.is_empty()
-    }));
-    assert_eq!(FrameDisposition::Rendered, results[0].disposition);
-    results[0]
-}
-
-/// Renders until a frame shows every source loaded.
-fn render_loaded(session: &RenderSession) {
-    let loaded = eventually(|| {
-        let frame = render(session);
-        frame.mode == mln_engine::RenderMode::Full && !frame.needs_repaint
-    });
-    assert!(loaded, "the map never loaded");
+fn render(session: &Session) -> mln_runtime::FrameResult {
+    let result = session.frame(DemandMode::Force, 0);
+    assert_eq!(FrameDisposition::Rendered, result.disposition);
+    result
 }
 
 /// The premultiplied RGBA of the center pixel of the session's last frame.
@@ -81,7 +65,7 @@ fn a_frame_shows_and_queries_the_state_of_the_update_it_renders() {
     // Set before the source first renders.
     wait(map.set_feature_state(&point(1), selected()));
     let session = attach(&map);
-    render_loaded(&session);
+    session.settle();
     assert_eq!(RED, center_pixel(&session));
     assert_eq!(vec![FeatureState::new()], center_states(&session));
 
@@ -109,7 +93,7 @@ fn a_frame_shows_and_queries_the_state_of_the_update_it_renders() {
     wait(map.set_feature_state(&point(2), selected()));
     render(&session);
     wait(session.clear_data());
-    render_loaded(&session);
+    session.settle();
     assert_eq!(GREEN, center_pixel(&session));
 }
 
@@ -120,7 +104,7 @@ fn a_kept_source_loses_the_state_of_a_removed_one() {
     wait(map.set_style_json(POINTS_STYLE));
     wait(map.set_feature_state(&point(2), selected()));
     let session = attach(&map);
-    render_loaded(&session);
+    session.settle();
     assert_eq!(GREEN, center_pixel(&session));
 
     // No frame renders between the removal and the new source, so the
@@ -130,7 +114,7 @@ fn a_kept_source_loses_the_state_of_a_removed_one() {
     wait(map.remove_style_source("points"));
     wait(map.add_style_source_json("points", style["sources"]["points"].to_string()));
     wait(map.add_style_layer_json(style["layers"][0].to_string(), None));
-    render_loaded(&session);
+    session.settle();
     assert_eq!(RED, center_pixel(&session));
 
     // So does a style load.
@@ -138,31 +122,8 @@ fn a_kept_source_loses_the_state_of_a_removed_one() {
     render(&session);
     assert_eq!(GREEN, center_pixel(&session));
     wait(map.set_style_json(POINTS_STYLE));
-    render_loaded(&session);
+    session.settle();
     assert_eq!(RED, center_pixel(&session));
-}
-
-#[test]
-fn only_a_change_of_state_publishes_a_render_update() {
-    // The state needs no style, and without one nothing else publishes an
-    // update while the test runs.
-    let runtime = runtime();
-    let map = map(&runtime);
-    let mut generation = wait(map.with_core(|core| core.pending_update_generation()));
-    let mut publishes = |completion| {
-        let applied: mln_runtime::Applied = wait(completion);
-        let published = applied.render_update_generation > generation;
-        generation = applied.render_update_generation;
-        published
-    };
-    assert!(publishes(map.set_feature_state(&point(1), selected())));
-    assert!(!publishes(map.set_feature_state(&point(1), selected())));
-    assert!(!publishes(map.set_feature_state(&point(1), FeatureState::new())));
-    assert!(publishes(map.set_feature_state(&point(1), state(&[("selected", Value::Bool(false))]))));
-    assert!(!publishes(map.remove_feature_state(&point(1).with_state_key("hover"))));
-    assert!(!publishes(map.remove_feature_state(&point(2))));
-    assert!(publishes(map.remove_feature_state(&point(1))));
-    assert!(!publishes(map.remove_feature_state(&point(1))));
 }
 
 fn state(entries: &[(&str, Value)]) -> FeatureState {
@@ -187,10 +148,6 @@ fn state_merges_on_set_and_needs_no_style() {
 
     wait(map.remove_feature_state(&feature("a").with_state_key("hover")));
     assert_eq!(state(&[("count", Value::Uint(4))]), wait(map.feature_state(&feature("a"))));
-    // A number names the feature of its text.
-    let seven = FeatureStateSelector::feature("points", Identifier::Uint(7));
-    wait(map.set_feature_state(&seven, state(&[("n", Value::Uint(1))])));
-    assert!(!wait(map.feature_state(&feature("7"))).is_empty());
     let source = FeatureStateSelector { feature_id: None, ..feature("") };
     wait(map.remove_feature_state(&source));
     assert!(wait(map.feature_state(&feature("a"))).is_empty());

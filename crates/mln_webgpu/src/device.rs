@@ -8,7 +8,10 @@
 //! one thread names an object (`vkSetDebugUtilsObjectNameEXT`, which wgpu
 //! calls for each labeled object) while another thread destroys an instance.
 //! The instance takes wgpu's other variables too, such as
-//! `WGPU_DISCARD_HAL_LABELS`, which leaves the objects unnamed.
+//! `WGPU_DISCARD_HAL_LABELS`, which leaves the objects unnamed, and
+//! `WGPU_VALIDATION=1`, which turns on the backend's validation: Khronos'
+//! Vulkan validation layer, or Direct3D 12's debug layer. Debug builds leave
+//! it off, as release builds do.
 
 use std::sync::{Arc, OnceLock};
 
@@ -62,10 +65,18 @@ fn shared_instance(backends: wgpu::Backends) -> wgpu::Instance {
     if let Some((_, instance)) = instances.iter().find(|(made_for, _)| *made_for == backends) {
         return instance.clone();
     }
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends,
-        ..wgpu::InstanceDescriptor::new_without_display_handle_from_env()
-    });
+    let mut descriptor =
+        wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() };
+    // The library makes no indirect calls, so the devices skip the pipeline
+    // that validates them, which wgpu otherwise compiles for each device:
+    // on macOS, that compile can wait minutes for Metal's shader cache.
+    // `WGPU_VALIDATION_INDIRECT_CALL=1` turns it back on. The backend's
+    // validation, which wgpu's debug builds turn on wherever its layer is
+    // installed, waits for `WGPU_VALIDATION=1`: on a CPU rasterizer, Vulkan's
+    // layer can hold one frame's submit for over a minute.
+    let skipped = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL | wgpu::InstanceFlags::VALIDATION;
+    descriptor.flags = descriptor.flags.difference(skipped).with_env();
+    let instance = wgpu::Instance::new(descriptor);
     instances.push((backends, instance.clone()));
     instance
 }
@@ -119,7 +130,7 @@ impl Device {
     /// Fails with [`ErrorKind::NotFound`](mln_gfx::ErrorKind) when there is
     /// no adapter at `adapter_index`, with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when there is no
-    /// adapter at all, and with [`ErrorKind::Native`](mln_gfx::ErrorKind)
+    /// adapter at all, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when the adapter can't create the device.
     #[cfg(not(target_family = "wasm"))]
     pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
@@ -142,13 +153,13 @@ impl Device {
         };
 
         let (device, queue) = pollster::block_on(adapter.request_device(&device_descriptor(&adapter)))
-            .map_err(|e| Error::native(format!("Failed to create device: {e}")))?;
+            .map_err(|e| Error::failed(format!("Failed to create device: {e}")))?;
         let info = adapter.get_info();
-        log::info!(
+        tracing::info!(
             target: log_target::RENDER,
-            "graphics device uses WebGPU adapter {} on {}",
-            info.name,
-            backend_type_to_string(info.backend)
+            adapter = %info.name,
+            backend = backend_type_to_string(info.backend),
+            "Graphics device uses a WebGPU adapter"
         );
         Ok(Device::library(instance, adapter, device, queue))
     }
@@ -159,7 +170,7 @@ impl Device {
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// browser has no WebGPU adapter, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when the adapter can't
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the adapter can't
     /// create the device.
     #[cfg(target_family = "wasm")]
     pub async fn request() -> Result<Device, Error> {
@@ -177,7 +188,7 @@ impl Device {
         let (device, queue) = adapter
             .request_device(&device_descriptor(&adapter))
             .await
-            .map_err(|e| Error::native(format!("Failed to create device: {e}")))?;
+            .map_err(|e| Error::failed(format!("Failed to create device: {e}")))?;
         Ok(Device::library(instance, adapter, device, queue))
     }
 
@@ -185,7 +196,7 @@ impl Device {
     /// default handler panics.
     fn library(instance: wgpu::Instance, adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue) -> Device {
         device.on_uncaptured_error(Arc::new(|error: wgpu::Error| {
-            log::error!(target: log_target::RENDER, "WebGPU validation error: {error}");
+            tracing::error!(target: log_target::RENDER, error = %error, "WebGPU validation error");
         }));
         let lost = watch_for_loss(&device);
         Device { instance: Some(instance), adapter: Some(adapter), device, queue, surface_format: None, lost }

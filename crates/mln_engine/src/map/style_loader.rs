@@ -12,13 +12,15 @@
 //!
 //! The loader watches each version of the style ([`StyleLoader::watch_sources`])
 //! and loads the description of each source whose instance or
-//! [`load`](mln_style::source::SourceData::load) it hasn't seen, as the
-//! source's type in the map's registry says
+//! [`load`](mln_style::source::SourceData::load) it hasn't seen, or, for a
+//! type whose description is in the style's world square, whose world it
+//! hasn't seen, as the source's type in the map's registry says
 //! ([`SourceType::load`](crate::source::SourceType::load)). What a load finds goes back into the style as an
 //! [`Edit::SetSourceDescription`].
 
 use std::sync::Arc;
 
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
 use mln_style::source::ErasedDescription;
@@ -43,7 +45,7 @@ pub(crate) enum Reply {
     /// A response to a sprite's index or image request.
     Sprite { id: String, load: u64, part: SpritePart, response: Response },
     /// A sprite parsed, or why it didn't.
-    SpriteParsed { id: String, load: u64, result: Result<Vec<Arc<image::Impl>>, Error> },
+    SpriteParsed { id: String, load: u64, result: Result<Vec<Arc<image::StyleImage>>, Error> },
     /// A response to a source's description request, the `fetch`th
     /// request of the loader.
     Source { load: SourceLoadId, fetch: u64, response: Response },
@@ -59,6 +61,11 @@ pub(crate) struct SourceLoadId {
     pub(crate) id: Arc<str>,
     pub(crate) instance: SourceInstance,
     pub(crate) load: u64,
+    /// The style's world square that the description is in, for a type
+    /// whose description depends on it
+    /// ([`SourceType::DESCRIBES_IN_WORLD`](crate::source::SourceType::DESCRIBES_IN_WORLD)):
+    /// a description in another world is another load.
+    pub(crate) world: Option<WorldMapping>,
 }
 
 /// Which of a sprite's two resources a response is for.
@@ -69,17 +76,12 @@ pub(crate) enum SpritePart {
 }
 
 /// What the map does about a load, in the order the loader returns them.
-// A style is past the lint's threshold only where pointers are 64 bits.
-#[cfg_attr(
-    target_pointer_width = "64",
-    expect(clippy::large_enum_variant, reason = "the events are handled as they are returned, not stored")
-)]
 pub(crate) enum LoadEvent {
     /// A load began.
     Loading,
     /// A style document parsed, which replaces the style, with the faces
     /// the map draws its text with.
-    Parsed(Style, Option<Arc<FontFaces>>),
+    Parsed(Arc<Style>, Option<Arc<FontFaces>>),
     /// The style and its sprite requests are in place.
     Loaded,
     /// The style document failed to load or parse.
@@ -88,7 +90,7 @@ pub(crate) enum LoadEvent {
     ResourceError(Error),
     SpriteRequested(Option<Sprite>),
     /// A sprite's images, for the style.
-    SpriteImages(Option<Sprite>, Vec<Arc<image::Impl>>),
+    SpriteImages(Option<Sprite>, Vec<Arc<image::StyleImage>>),
     SpriteFailed(Option<Sprite>, Error),
     /// What a load of a source's description found, for the style as an
     /// [`Edit::SetSourceDescription`]. An `Err` is already the loader's last
@@ -311,12 +313,18 @@ impl StyleLoader {
     /// sources the descriptions their types know without a fetch, for the
     /// map to make before it publishes `style`.
     pub(crate) fn watch_sources(&mut self, registry: &Registry, style: &Style) -> Vec<Edit> {
-        let sources = style.get_sources();
+        let sources = style.sources();
         self.sources.retain(|id, entry| sources.get(id).is_some_and(|source| source.instance() == entry.load.instance));
+        let world = style.world();
         let mut edits = Vec::new();
         for source in sources.iter() {
-            let load =
-                SourceLoadId { id: Arc::from(source.id()), instance: source.instance(), load: source.data().load() };
+            let source_type = registry.source_type(source.info().name);
+            let load = SourceLoadId {
+                id: Arc::from(source.id()),
+                instance: source.instance(),
+                load: source.data().load(),
+                world: source_type.filter(|source_type| source_type.describes_in_world()).map(|_| world.clone()),
+            };
             if self.sources.get(&load.id).is_some_and(|entry| entry.load == load) {
                 continue;
             }
@@ -329,7 +337,6 @@ impl StyleLoader {
                 failing: false,
                 image: false,
             };
-            let source_type = registry.source_type(source.info().name);
             match source_type.map_or(Load::Done, |source_type| source_type.plan_load(source)) {
                 Load::Done => {}
                 Load::Ready(description) => edits.push(Edit::SetSourceDescription {
@@ -342,7 +349,7 @@ impl StyleLoader {
                     if let Some(source_type) = source_type {
                         entry.loaded = false;
                         entry.describing = 1;
-                        self.describe(source_type, source, load.clone(), 1, None);
+                        self.describe(source_type, source, &world, load.clone(), 1, None);
                     }
                 }
                 Load::Fetch(target) => {
@@ -384,12 +391,12 @@ impl StyleLoader {
         else {
             return;
         };
-        let Some(source) = style.get_source(&load.id).filter(|source| source.instance() == load.instance) else {
+        let Some(source) = style.source(&load.id).filter(|source| source.instance() == load.instance) else {
             return;
         };
         if let Err(error) = error_streak(&mut entry.failing, &res) {
             if let Some(error) = error {
-                let error = Error::native(error.message.clone());
+                let error = Error::failed(error.message.clone());
                 self.last_error = Some(error.clone());
                 events.push(LoadEvent::SourceDescribed { load, result: Err(error) });
             }
@@ -410,15 +417,17 @@ impl StyleLoader {
             self.jobs.spawn(move || describe_image(data, describe, respond));
             return;
         }
-        self.describe(source_type, source, load, describing, data);
+        self.describe(source_type, source, &style.world(), load, describing, data);
     }
 
     /// Describes `data`, the `describing`th data of `source`'s load `load`,
-    /// through its type: on the thread pool if the type asks for it.
+    /// in the style's world square `world`, through its type: on the thread
+    /// pool if the type asks for it.
     fn describe(
         &self,
         source_type: &dyn ErasedSourceType,
         source: &Source,
+        world: &WorldMapping,
         load: SourceLoadId,
         describing: u64,
         data: Option<Data>,
@@ -426,7 +435,7 @@ impl StyleLoader {
         let replies = self.replies.clone();
         let respond: Respond<_> =
             Box::new(move |result| replies.push(Reply::SourceDescribed { load, describing, result }));
-        let job: DescribeJob = source_type.describe_job(source, data);
+        let job: DescribeJob = source_type.describe_job(source, world, data);
         if source_type.describes_in_background() {
             self.jobs.spawn(move || job(respond));
         } else {
@@ -450,11 +459,11 @@ impl StyleLoader {
         if let Err(error) = error_streak(&mut self.failing, res) {
             if let Some(error) = error {
                 let message = format!("loading style failed: {}", error.message);
-                log::error!(target: log_target::SETUP, "{message}");
+                tracing::error!(target: log_target::SETUP, error = %error.message, "Loading the style failed");
                 if !self.delivered {
                     events.push(LoadEvent::Failed(StyleLoadError::Load(message)));
                 }
-                events.push(LoadEvent::ResourceError(Error::native(error.message.clone())));
+                events.push(LoadEvent::ResourceError(Error::failed(error.message.clone())));
             }
             return;
         }
@@ -469,9 +478,9 @@ impl StyleLoader {
                 "the style request returned not modified, but no earlier response delivered the style"
             };
             let message = format!("loading style failed: {error}");
-            log::error!(target: log_target::SETUP, "{message}");
+            tracing::error!(target: log_target::SETUP, error, "Loading the style failed");
             events.push(LoadEvent::Failed(StyleLoadError::Load(message)));
-            events.push(LoadEvent::ResourceError(Error::native(error)));
+            events.push(LoadEvent::ResourceError(Error::failed(error)));
         }
         if !empty && let Some(data) = &res.data {
             self.delivered = true;
@@ -486,7 +495,7 @@ impl StyleLoader {
             Ok(parsed) => parsed,
             Err(error) => {
                 let message = format!("Failed to parse style: {error}");
-                log::error!(target: log_target::PARSE_STYLE, "{message}");
+                tracing::error!(target: log_target::PARSE_STYLE, error = %error, "Failed to parse the style");
                 events.push(LoadEvent::Failed(StyleLoadError::Parse(message)));
                 events.push(LoadEvent::ResourceError(error));
                 return;
@@ -495,13 +504,13 @@ impl StyleLoader {
         self.document_loaded = true;
         self.edited = false;
         self.sprites.clear();
-        self.sprite_list = parsed.get_sprites().to_vec();
+        self.sprite_list = parsed.sprites().to_vec();
         let mut sprite_events = Vec::new();
         if self.file_source.is_none() {
             self.sprites.push(SpriteLoad::new(None, 0));
             self.sprite_failed(
                 None,
-                Error::native("Unable to find resource provider for sprite url."),
+                Error::failed("Unable to find resource provider for sprite url."),
                 &mut sprite_events,
             );
         } else if self.sprite_list.is_empty() {
@@ -518,8 +527,8 @@ impl StyleLoader {
         // The map publishes the parsed style once it knows where its sprites
         // stand.
         let font_faces =
-            style_font_faces(parsed.get_font_faces().map(|faces| &**faces), self.fallback_font_faces.as_deref());
-        events.push(LoadEvent::Parsed(parsed, font_faces));
+            style_font_faces(parsed.font_faces().map(|faces| &**faces), self.fallback_font_faces.as_deref());
+        events.push(LoadEvent::Parsed(Arc::new(parsed), font_faces));
         events.extend(sprite_events);
         events.push(LoadEvent::Loaded);
     }
@@ -566,7 +575,7 @@ impl StyleLoader {
         if let Err(error) = error_streak(&mut entry.failing[part as usize], &res) {
             if let Some(error) = error {
                 let sprite = entry.sprite.clone();
-                self.sprite_failed(sprite, Error::native(error.message.clone()), events);
+                self.sprite_failed(sprite, Error::failed(error.message.clone()), events);
             }
             return;
         }
@@ -600,7 +609,7 @@ impl StyleLoader {
     /// for a sprite the document names.
     fn sprite_failed(&mut self, sprite: Option<Sprite>, error: Error, events: &mut Vec<LoadEvent>) {
         self.last_error = Some(error.clone());
-        log::error!(target: log_target::STYLE, "Failed to load sprite: {error}");
+        tracing::error!(target: log_target::STYLE, error = %error, "Failed to load the sprite");
         let id = sprite.as_ref().map_or(DEFAULT_SPRITE, |sprite| sprite.id.as_str());
         if let Some(entry) = self.sprites.iter_mut().find(|entry| entry.id() == id) {
             entry.loaded = sprite.is_some();
@@ -640,7 +649,7 @@ impl StyleLoader {
     /// Whether each source of `style` loaded its description, or has none to
     /// load.
     pub(crate) fn sources_loaded(&self, style: &Style) -> bool {
-        style.get_sources().iter().all(|source| self.source_loaded(source.id()))
+        style.sources().iter().all(|source| self.source_loaded(source.id()))
     }
 
     /// Whether the source `id` loaded its description, or has none to load.
@@ -692,11 +701,11 @@ fn error_streak<'r>(failing: &mut bool, res: &'r Response) -> Result<(), Option<
 /// platform decodes images asynchronously (the browser), later.
 fn describe_image(data: Option<Data>, describe: DescribeImageJob, respond: Respond<Described<ErasedDescription>>) {
     let Some(data) = data else {
-        respond(Err(Error::native("unexpectedly empty image url")));
+        respond(Err(Error::failed("unexpectedly empty image url")));
         return;
     };
     decoder::decode(&data, move |result| {
-        respond(result.map_err(|error| Error::native(error.message)).and_then(describe));
+        respond(result.map_err(|error| Error::failed(error.message)).and_then(describe));
     });
 }
 

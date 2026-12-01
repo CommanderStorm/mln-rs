@@ -3,7 +3,6 @@
 //! frame only of an update whose camera stands as it would on its newest.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use approx::assert_abs_diff_eq;
@@ -79,45 +78,6 @@ impl Elevation for Plateau {
     }
 }
 
-/// Ground 500 m high with a floor of 300 m at `center`, as [`Flat`] gives,
-/// and far higher everywhere else, which counts the reads of anything but
-/// the height and floor at `center`.
-#[derive(Debug)]
-struct CenterOnly {
-    center: LatLng,
-    reads_elsewhere: AtomicU32,
-}
-
-impl CenterOnly {
-    fn read(&self, location: LatLng, at_center: f64) -> f64 {
-        if location == self.center {
-            return at_center;
-        }
-        self.reads_elsewhere.fetch_add(1, Ordering::SeqCst);
-        100_000.0
-    }
-}
-
-impl Elevation for CenterOnly {
-    fn at(&self, location: LatLng) -> Option<f64> {
-        Some(self.read(location, 500.0))
-    }
-
-    fn min_at(&self, location: LatLng) -> Option<f64> {
-        Some(self.read(location, 300.0))
-    }
-
-    fn surface_at(&self, _: DVec2) -> Option<f64> {
-        self.reads_elsewhere.fetch_add(1, Ordering::SeqCst);
-        Some(100_000.0)
-    }
-
-    fn range(&self) -> Option<(f64, f64)> {
-        self.reads_elsewhere.fetch_add(1, Ordering::SeqCst);
-        Some((100_000.0, 100_000.0))
-    }
-}
-
 /// Ground that rises `rise` meters for each unit of Web Mercator x at zoom
 /// 0 east of `x`, where it is `height` meters high, with a floor of
 /// `height` under every center.
@@ -170,8 +130,7 @@ pub(super) fn ground_event(elevation: &Arc<dyn Elevation>) -> RendererEvent {
 fn map(mode: MapMode, run_loop: &Queue<()>) -> Map {
     let file_source = StubFileSource::on_queue(run_loop, ResponseType::Asynchronous);
     let options = MapOptions { map_mode: mode, ..Default::default() };
-    let mut map =
-        Map::with_file_source(file_source, options, crate::tests::registry(), &crate::map::tests::pool()).expect("map");
+    let mut map = super::test_map(file_source, options);
     map.load_style_json(STYLE);
     map.process_events();
     map
@@ -181,8 +140,7 @@ fn map(mode: MapMode, run_loop: &Queue<()>) -> Map {
 pub(super) fn pitchable(style: &str, run_loop: &Queue<()>) -> Map {
     let file_source = StubFileSource::on_queue(run_loop, ResponseType::Asynchronous);
     let options = MapOptions { size: mln_style::size::Size::new(512, 512), ..Default::default() };
-    let mut map =
-        Map::with_file_source(file_source, options, crate::tests::registry(), &crate::map::tests::pool()).expect("map");
+    let mut map = super::test_map(file_source, options);
     map.load_style_json(style);
     map.process_events();
     map.set_bounds(&BoundOptions { max_pitch: Some(180.0), ..Default::default() }).unwrap();
@@ -299,6 +257,11 @@ fn ground_at_rest_emits_no_camera_events() {
     silent(&mut map, 500.0, "ground that loads");
     report(&mut map, ground_event(&flat(Some(800.0), 700.0)));
     silent(&mut map, 800.0, "ground that changes");
+    report(&mut map, ground_event(&flat(Some(0.0), 0.0)));
+    silent(&mut map, 0.0, "ground drawn flat");
+    assert_eq!(Some(0.0), ground(&map).1, "ground drawn flat floors the view at sea level");
+    report(&mut map, ground_event(&flat(Some(800.0), 700.0)));
+    silent(&mut map, 800.0, "ground that rises again");
     report(&mut map, ground_event(&flat(None, 0.0)));
     silent(&mut map, 800.0, "ground that loads again");
     map.set_center_clamped_to_ground(false);
@@ -363,17 +326,6 @@ fn an_unclamped_center_keeps_its_altitude() {
     // Clamping it again stands it on the ground.
     map.set_center_clamped_to_ground(true);
     assert_eq!((500.0, Some(300.0)), ground(&map));
-}
-
-/// Where the renderer draws the ground flat, as while its DEM loads, the
-/// center comes down to sea level: the camera stands on what is drawn.
-#[test]
-fn ground_drawn_flat_brings_the_center_to_sea_level() {
-    let run_loop = Queue::<()>::new();
-    let mut map = map(MapMode::Continuous, &run_loop);
-    report(&mut map, ground_event(&flat(Some(500.0), 300.0)));
-    report(&mut map, ground_event(&flat(Some(0.0), 0.0)));
-    assert_eq!((0.0, Some(0.0)), ground(&map));
 }
 
 /// Once terrain stops drawing, the planes fit the flat map and a clamped
@@ -571,8 +523,7 @@ fn a_pitch_animation_eases_onto_ground_that_lands() {
 
 /// A jump that would put the eye below sea level before the renderer drew
 /// any ground raises it to sea level by pitch and zoom, with the eye where
-/// it was across the ground and the center where the jump put it, as in GL
-/// JS: the style's camera of `high-pitch/terrain-pitch95`.
+/// it was across the ground and the center where the jump put it.
 #[test]
 fn a_jump_below_sea_level_before_any_ground_looks_from_sea_level() {
     let run_loop = Queue::<()>::new();
@@ -626,10 +577,11 @@ fn a_jump_into_raised_ground_keeps_the_eye_above_it() {
     let view = map.transform_state().view();
     let eye = view.eye_position();
     assert!(eye.z >= surface(eye), "the eye at {eye}");
-    // Each raise turns the near plane down a little, so after GL JS's three
-    // the near plane may stay a few millimeters short, out of sight.
+    // The raises only approach the ground: they leave the near plane less
+    // than a thousandth of a pixel short, out of sight.
+    let tolerance = view.meters_per_pixel() / 1000.0;
     for point in view.near_plane_points() {
-        assert!(point.z >= surface(point) - 0.01, "the near plane at {point}");
+        assert!(point.z >= surface(point) - tolerance, "the near plane at {point}");
     }
     let camera = map.transform_state().camera_options(None);
     assert!(camera.pitch.unwrap() < 70.0 && camera.zoom.unwrap() < 14.0, "{camera:?}");
@@ -652,12 +604,14 @@ fn without_terrain_a_pitch_95_jump_stays_at_95() {
     assert_eq!(Some(13.0), map.transform_state().camera_options(None).zoom);
 }
 
-/// A camera at rest reads only the height and floor at its center, which
-/// is all the renderer compares to tell whether a frame's camera stood on
-/// its newest ground: on ground that differs everywhere but there, it
-/// doesn't move, though its eye is far below that ground.
+/// Ground that loads above the eye of a camera at rest, or above its near
+/// plane, as under a camera that a jump placed before any ground drew,
+/// raises the eye by pitch and zoom without camera events, keeping the
+/// eye's place across the ground, the bearing and the center on the ground
+/// under it. The eye would be about 2,500 m below the plateau. Once clear,
+/// the camera stays where it is.
 #[test]
-fn a_camera_at_rest_reads_only_the_center() {
+fn ground_that_loads_over_a_resting_eye_raises_it() {
     let run_loop = Queue::<()>::new();
     for mode in [MapMode::Continuous, MapMode::Static] {
         let mut map = pitchable(STYLE, &run_loop);
@@ -665,17 +619,298 @@ fn a_camera_at_rest_reads_only_the_center() {
             map = self::map(mode, &run_loop);
             map.render_still().unwrap();
         }
-        map.jump_to(&CameraOptions { zoom: Some(12.0), pitch: Some(60.0), ..Default::default() });
-        report(&mut map, ground_event(&flat(Some(500.0), 300.0)));
-        assert_eq!((500.0, Some(300.0)), ground(&map), "{mode:?}");
-        let view = map.transform_state().view().clone();
+        let center = LatLng::new(20.0, 10.0).unwrap();
+        map.jump_to(&CameraOptions {
+            center: Some(center),
+            zoom: Some(14.0),
+            pitch: Some(60.0),
+            bearing: Some(30.0),
+            ..Default::default()
+        });
+        map.drain_events();
+        let eye = map.transform_state().view().eye_position();
 
-        let center = view.center(WrapMode::Wrapped);
-        let elsewhere = Arc::new(CenterOnly { center, reads_elsewhere: AtomicU32::new(0) });
-        let ground_: Arc<dyn Elevation> = Arc::<CenterOnly>::clone(&elsewhere);
+        let plateau = Plateau { y: world(&center).y + 1e-6, height: 4000.0 };
+        let surface = |point: glam::DVec3| plateau.surface_at(point.truncate()).unwrap();
+        let ground_: Arc<dyn Elevation> = Arc::new(Plateau { ..plateau });
         report(&mut map, ground_event(&ground_));
+
+        let view = map.transform_state().view().clone();
+        let raised = view.eye_position();
+        assert!(raised.z >= surface(raised), "{mode:?}: the eye at {raised}");
+        let tolerance = view.meters_per_pixel() / 1000.0;
+        for point in view.near_plane_points() {
+            assert!(point.z >= surface(point) - tolerance, "{mode:?}: the near plane at {point}");
+        }
+        assert_abs_diff_eq!(eye.truncate(), raised.truncate(), epsilon = 1e-12);
+        let camera = map.transform_state().camera_options(None);
+        assert!(camera.pitch.unwrap() < 60.0 && camera.zoom.unwrap() < 14.0, "{mode:?}: {camera:?}");
+        assert_abs_diff_eq!(30.0, camera.bearing.unwrap(), epsilon = 1e-9);
+        let moved = view.center(WrapMode::Unwrapped);
+        assert_abs_diff_eq!(center.latitude(), moved.latitude(), epsilon = 1e-9);
+        assert_abs_diff_eq!(center.longitude(), moved.longitude(), epsilon = 1e-9);
+        assert_eq!(0.0, camera.center_altitude.unwrap(), "{mode:?}");
+        assert_eq!(0, camera_events(&map.drain_events()), "{mode:?}");
+
         map.trigger_repaint();
         assert_eq!(view, *map.transform_state().view(), "{mode:?}");
-        assert_eq!(0, elsewhere.reads_elsewhere.load(Ordering::SeqCst), "{mode:?}");
     }
+}
+
+/// A resting eye that ground raised lowers again, back to the zoom and
+/// pitch that the camera was given, once the ground under its center rises
+/// to clear it: the camera comes to stand where the ground it ends on puts
+/// it, whatever order that ground loaded in. A still image then shows the
+/// camera that was asked for.
+#[test]
+fn a_raised_resting_eye_lowers_again_once_the_ground_clears_it() {
+    let run_loop = Queue::<()>::new();
+    let center = LatLng::new(20.0, 10.0).unwrap();
+    let camera = CameraOptions {
+        center: Some(center),
+        zoom: Some(14.0),
+        pitch: Some(60.0),
+        bearing: Some(30.0),
+        ..Default::default()
+    };
+    for mode in [MapMode::Continuous, MapMode::Static] {
+        let new_map = || {
+            let mut map = if mode == MapMode::Static { map(mode, &run_loop) } else { pitchable(STYLE, &run_loop) };
+            if mode == MapMode::Static {
+                map.render_still().unwrap();
+            }
+            map.jump_to(&camera);
+            map
+        };
+        let landed = flat(Some(4000.0), 4000.0);
+
+        // The ground toward the eye loads first, while the center's is at sea
+        // level, and raises the eye.
+        let mut map = new_map();
+        let plateau: Arc<dyn Elevation> = Arc::new(Plateau { y: world(&center).y + 1e-6, height: 4000.0 });
+        report(&mut map, ground_event(&plateau));
+        let raised = map.transform_state().camera_options(None);
+        assert!(raised.pitch.unwrap() < 60.0 && raised.zoom.unwrap() < 14.0, "{mode:?}: {raised:?}");
+
+        // The center's ground lands on the plateau too, with the eye clear
+        // of it at the camera that was asked for.
+        report(&mut map, ground_event(&landed));
+        let lowered = map.transform_state().camera_options(None);
+        assert_abs_diff_eq!(60.0, lowered.pitch.unwrap(), epsilon = 1e-9);
+        assert_abs_diff_eq!(14.0, lowered.zoom.unwrap(), epsilon = 1e-9);
+        assert_eq!(4000.0, lowered.center_altitude.unwrap(), "{mode:?}");
+
+        // As where the ground loaded at once, but for rounding.
+        let mut direct = new_map();
+        report(&mut direct, ground_event(&landed));
+        let eye = |map: &Map| map.transform_state().view().eye_position();
+        assert_abs_diff_eq!(eye(&direct), eye(&map), epsilon = 1e-6);
+    }
+}
+
+/// Sea level with a ledge `height` meters high under every center, and a
+/// plateau `plateau` meters high south of the world's `y` (Web Mercator at
+/// zoom 0), which only the surface shows.
+#[derive(Debug)]
+struct Ledge {
+    y: f64,
+    height: f64,
+    plateau: f64,
+}
+
+impl Elevation for Ledge {
+    fn at(&self, _: LatLng) -> Option<f64> {
+        Some(self.height)
+    }
+
+    fn min_at(&self, _: LatLng) -> Option<f64> {
+        Some(self.height)
+    }
+
+    fn surface_at(&self, world: DVec2) -> Option<f64> {
+        Some(if world.y > self.y { self.plateau } else { self.height })
+    }
+
+    fn range(&self) -> Option<(f64, f64)> {
+        Some((self.height, self.plateau))
+    }
+}
+
+/// Ground that stops drawing while the style keeps its terrain takes a
+/// clamped center back to sea level, and a resting eye that ground raised
+/// is placed again from the camera that was asked for: the ground under the
+/// center changed.
+#[test]
+fn a_raised_resting_eye_is_placed_again_once_the_ground_stops_drawing() {
+    let run_loop = Queue::<()>::new();
+    let mut map = pitchable(STYLE, &run_loop);
+    let center = LatLng::new(20.0, 10.0).unwrap();
+    map.jump_to(&CameraOptions { center: Some(center), zoom: Some(14.0), pitch: Some(60.0), ..Default::default() });
+    let ledge: Arc<dyn Elevation> = Arc::new(Ledge { y: world(&center).y + 1e-6, height: 500.0, plateau: 4500.0 });
+    report(&mut map, ground_event(&ledge));
+    let raised = map.transform_state().camera_options(None);
+    assert!(raised.zoom.unwrap() < 14.0, "{raised:?}");
+    assert_eq!(500.0, raised.center_altitude.unwrap());
+
+    report(&mut map, RendererEvent::TerrainElevation(None));
+    let placed = map.transform_state().camera_options(None);
+    assert_eq!(0.0, placed.center_altitude.unwrap());
+    assert_abs_diff_eq!(14.0, placed.zoom.unwrap(), epsilon = 1e-9);
+    assert_abs_diff_eq!(60.0, placed.pitch.unwrap(), epsilon = 1e-9);
+}
+
+/// Sea level whose surface hasn't drawn yet: the heights under the center
+/// are known, and the ground around it shows nothing.
+#[derive(Debug)]
+struct Undrawn;
+
+impl Elevation for Undrawn {
+    fn at(&self, _: LatLng) -> Option<f64> {
+        Some(0.0)
+    }
+
+    fn min_at(&self, _: LatLng) -> Option<f64> {
+        Some(0.0)
+    }
+
+    fn surface_at(&self, _: DVec2) -> Option<f64> {
+        None
+    }
+
+    fn range(&self) -> Option<(f64, f64)> {
+        Some((0.0, 0.0))
+    }
+}
+
+/// A 512 by 512 map at zoom 14 and pitch 60 over the center, whose eye a
+/// plateau toward it raised, and the zoom and pitch the plateau left.
+fn raised_by_a_plateau(run_loop: &Queue<()>) -> (Map, (f64, f64)) {
+    let mut map = pitchable(STYLE, run_loop);
+    let center = LatLng::new(20.0, 10.0).unwrap();
+    map.jump_to(&CameraOptions { center: Some(center), zoom: Some(14.0), pitch: Some(60.0), ..Default::default() });
+    let plateau: Arc<dyn Elevation> = Arc::new(Plateau { y: world(&center).y + 1e-6, height: 4000.0 });
+    report(&mut map, ground_event(&plateau));
+    let raised = map.transform_state().camera_options(None);
+    assert!(raised.zoom.unwrap() < 14.0 && raised.pitch.unwrap() < 60.0, "{raised:?}");
+    (map, (raised.zoom.unwrap(), raised.pitch.unwrap()))
+}
+
+/// The zoom and pitch of `map`'s camera.
+fn zoom_and_pitch(map: &Map) -> (f64, f64) {
+    let camera = map.transform_state().camera_options(None);
+    (camera.zoom.unwrap(), camera.pitch.unwrap())
+}
+
+/// Ground still loading under the eye of the camera that was asked for
+/// shows nothing about whether that camera clears it, and leaves a resting
+/// eye that ground raised where it is, as the ground under the camera's own
+/// moves would otherwise swing it up and down. Once the ground there is
+/// known to clear it, the camera that was asked for comes back.
+#[test]
+fn a_raised_resting_eye_lowers_only_on_ground_known_to_clear_it() {
+    let run_loop = Queue::<()>::new();
+    let (mut map, raised) = raised_by_a_plateau(&run_loop);
+
+    let undrawn: Arc<dyn Elevation> = Arc::new(Undrawn);
+    report(&mut map, ground_event(&undrawn));
+    assert_eq!(raised, zoom_and_pitch(&map));
+
+    report(&mut map, ground_event(&flat(Some(0.0), 0.0)));
+    let (zoom, pitch) = zoom_and_pitch(&map);
+    assert_abs_diff_eq!(14.0, zoom, epsilon = 1e-9);
+    assert_abs_diff_eq!(60.0, pitch, epsilon = 1e-9);
+}
+
+/// Turning the clamp off leaves a resting eye that ground still reaches
+/// raised as far as the ground needs.
+#[test]
+fn unclamping_a_raised_resting_eye_keeps_the_raise_its_ground_needs() {
+    let run_loop = Queue::<()>::new();
+    let (mut map, raised) = raised_by_a_plateau(&run_loop);
+    map.set_center_clamped_to_ground(false);
+    map.trigger_repaint();
+    let (zoom, pitch) = zoom_and_pitch(&map);
+    assert_abs_diff_eq!(raised.0, zoom, epsilon = 1e-9);
+    assert_abs_diff_eq!(raised.1, pitch, epsilon = 1e-9);
+}
+
+/// A style that drops its terrain gives a resting eye that only the terrain
+/// raised the zoom and pitch it was asked for again.
+#[test]
+fn a_raised_resting_eye_lowers_once_the_terrain_goes() {
+    let run_loop = Queue::<()>::new();
+    let (mut map, _) = raised_by_a_plateau(&run_loop);
+    map.edit_style(|style| style.apply(Edit::SetTerrain(None))).unwrap();
+    let (zoom, pitch) = zoom_and_pitch(&map);
+    assert_abs_diff_eq!(14.0, zoom, epsilon = 1e-9);
+    assert_abs_diff_eq!(60.0, pitch, epsilon = 1e-9);
+}
+
+/// Ground whose drawn surface is `drawn`, as a raised camera's coarser
+/// tiles draw it, and whose finest loaded DEM data is `finest`.
+#[derive(Debug)]
+struct Coarse {
+    drawn: Arc<dyn Elevation>,
+    finest: Arc<dyn Elevation>,
+}
+
+impl Elevation for Coarse {
+    fn at(&self, location: LatLng) -> Option<f64> {
+        self.drawn.at(location)
+    }
+
+    fn min_at(&self, location: LatLng) -> Option<f64> {
+        self.drawn.min_at(location)
+    }
+
+    fn surface_at(&self, world: DVec2) -> Option<f64> {
+        self.drawn.surface_at(world)
+    }
+
+    fn ground_at(&self, location: LatLng) -> Option<f64> {
+        self.finest.at(location)
+    }
+
+    fn clearance_at(&self, world: DVec2) -> Option<f64> {
+        self.finest.surface_at(world)
+    }
+
+    fn range(&self) -> Option<(f64, f64)> {
+        self.drawn.range()
+    }
+}
+
+/// Fine DEM data with a ridge toward the eye raises it, and the raised view
+/// draws coarser tiles, which smooth the ridge away: the eye clears the
+/// finest data loaded, which still has the ridge, and stays raised, or the
+/// camera would lower onto the ridge and rise again. Once the finest data
+/// clears the camera that was asked for, that camera comes back.
+#[test]
+fn a_raised_resting_eye_clears_the_finest_ground_whatever_draws() {
+    let run_loop = Queue::<()>::new();
+    let (mut map, raised) = raised_by_a_plateau(&run_loop);
+    let center = LatLng::new(20.0, 10.0).unwrap();
+    let ridge: Arc<dyn Elevation> = Arc::new(Plateau { y: world(&center).y + 1e-6, height: 4000.0 });
+
+    let coarse: Arc<dyn Elevation> = Arc::new(Coarse { drawn: flat(Some(0.0), 0.0), finest: ridge });
+    report(&mut map, ground_event(&coarse));
+    assert_eq!(raised, zoom_and_pitch(&map));
+
+    report(&mut map, ground_event(&flat(Some(0.0), 0.0)));
+    let (zoom, pitch) = zoom_and_pitch(&map);
+    assert_abs_diff_eq!(14.0, zoom, epsilon = 1e-9);
+    assert_abs_diff_eq!(60.0, pitch, epsilon = 1e-9);
+}
+
+/// A resting center stands on the finest DEM data loaded, though the frame
+/// draws the tile under it flat, as a zoomed-out view draws a tile whose
+/// own DEM is still loading: where it stands doesn't depend on which camera
+/// drew the frame.
+#[test]
+fn a_resting_center_stands_on_the_finest_ground_whatever_draws() {
+    let run_loop = Queue::<()>::new();
+    let mut map = map(MapMode::Continuous, &run_loop);
+    let coarse: Arc<dyn Elevation> = Arc::new(Coarse { drawn: flat(Some(0.0), 0.0), finest: flat(Some(500.0), 500.0) });
+    report(&mut map, ground_event(&coarse));
+    assert_eq!(500.0, ground(&map).0);
 }

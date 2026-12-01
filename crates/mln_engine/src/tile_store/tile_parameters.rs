@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use mln_style::expression::GlobalStateMap;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_style::time::Instant;
 
 use crate::camera::View;
 use crate::map::MapMode;
@@ -19,6 +20,8 @@ pub(crate) struct TileParameters<'a> {
     pub(crate) max_zoom: f64,
     pub(crate) file_source: Option<Arc<dyn FileSource>>,
     pub(crate) mode: MapMode,
+    /// The update's time; `None` in still modes, which fade no tiles.
+    pub(crate) time: Option<Instant>,
     pub(crate) prefetch_zoom_delta: u8,
     pub(crate) tile_lod_min_radius: f64,
     pub(crate) tile_lod_scale: f64,

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::util::parse_json;
+use super::util::{parse_json, start};
 use crate::conversion::{Convertible, Error};
 use crate::expression::{EvaluationContext, Functions};
 use crate::feature::Value;
@@ -12,9 +12,8 @@ use crate::geo::LatLng;
 use crate::property::convert::convert_property_value;
 use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
 use crate::property::set::Transitionable;
-use crate::property::transition::{TransitionOptions, TransitionParameters};
+use crate::property::transition::{PropertyTransition, TransitionOptions, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
-use crate::time::Instant;
 
 crate::properties!(
     #[expect(
@@ -33,7 +32,7 @@ fn lat_lng(lat: f64, lon: f64) -> LatLng {
     LatLng::new(lat, lon).unwrap()
 }
 
-fn set(position: LatLng, options: TransitionOptions) -> PositionProperties::Transitionable {
+fn set(position: LatLng, options: PropertyTransition) -> PositionProperties::Transitionable {
     PositionProperties::Transitionable {
         position: Transitionable { value: PropertyValue::Constant(position), options },
     }
@@ -46,6 +45,7 @@ fn convert(json: &str) -> Result<PropertyValue<LatLng>, Error> {
         &mut error,
         false,
         false,
+        true,
         &Functions::with_builtins(),
     )
     .ok_or(error)
@@ -55,7 +55,7 @@ fn convert(json: &str) -> Result<PropertyValue<LatLng>, Error> {
 fn converts_and_writes_longitude_first() {
     let value = convert("[170, 10]").unwrap();
     assert_eq!(value.as_constant(), Some(&lat_lng(10.0, 170.0)));
-    assert_eq!(*value.style_property().get_value(), Value::Array(vec![Value::Double(170.0), Value::Double(10.0)]));
+    assert_eq!(*value.style_property().value(), Value::Array(vec![Value::Double(170.0), Value::Double(10.0)]));
 
     let literal = convert(r#"["literal", [170, 10]]"#).unwrap();
     assert_eq!(literal.as_constant(), Some(&lat_lng(10.0, 170.0)));
@@ -70,7 +70,7 @@ fn converts_and_writes_longitude_first() {
 
 #[test]
 fn crosses_the_wire() {
-    let properties = set(lat_lng(-33.9, 151.2), TransitionOptions::default());
+    let properties = set(lat_lng(-33.9, 151.2), PropertyTransition::default());
     let decoded: PositionProperties::Transitionable =
         mln_wire::from_slice(&mln_wire::to_vec(&properties).unwrap()).unwrap();
     assert_eq!(decoded, properties);
@@ -78,15 +78,15 @@ fn crosses_the_wire() {
 
 #[test]
 fn transitions_across_the_antimeridian() {
-    let start = Instant::now();
+    let start = start();
     let parameters = |elapsed: Duration| {
         let mut zoom_history = ZoomHistory::default();
         zoom_history.update(0.0, Some(start + elapsed));
         PropertyEvaluationParameters::with_zoom_history(zoom_history, Some(start + elapsed), Duration::ZERO)
     };
 
-    let from = set(lat_lng(0.0, 170.0), TransitionOptions::default());
-    let to = set(lat_lng(0.0, -170.0), TransitionOptions::new(Some(Duration::from_secs(1)), None, false));
+    let from = set(lat_lng(0.0, 170.0), PropertyTransition::default());
+    let to = set(lat_lng(0.0, -170.0), PropertyTransition { duration: Some(Duration::from_secs(1)), delay: None });
     let mut unevaluated =
         to.transitioned(&TransitionParameters::new(Some(start), TransitionOptions::default()), from.untransitioned());
 

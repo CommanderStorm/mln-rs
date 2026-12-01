@@ -1,9 +1,9 @@
 use crate::conversion::Convertible;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type};
-use crate::expression::value::{ObjectType, Value, from_mbgl_value, to_mbgl_value, type_of};
+use crate::expression::value::{ObjectType, Value, from_feature_value, to_feature_value, type_of};
 use crate::expression::{Expr, Node};
-use crate::feature::Value as MbglValue;
+use crate::feature::Value as FeatureValue;
 
 /// A constant value, typed as the value is, or as the array type it was
 /// parsed as.
@@ -27,7 +27,7 @@ pub(crate) fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         value.each_member(|k, v| {
             if !error {
                 if let Some(member_value) = parse_value(v, ctx) {
-                    // unordered_map::emplace keeps the first value of a key.
+                    // A key given twice keeps its first value.
                     result.entry(k.to_owned()).or_insert(member_value);
                 } else {
                     error = true;
@@ -48,7 +48,7 @@ pub(crate) fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         return Some(Value::Array(result));
     }
 
-    value.to_value().map(|value| from_mbgl_value(&value))
+    value.to_value().map(|value| from_feature_value(&value))
 }
 
 impl Literal {
@@ -58,12 +58,12 @@ impl Literal {
     }
 
     #[must_use]
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
     #[must_use]
-    pub(crate) fn get_value(&self) -> &Value {
+    pub(crate) fn value(&self) -> &Value {
         &self.value
     }
 
@@ -86,7 +86,7 @@ impl Literal {
             }
             let parsed_value = parse_value(&value.array_member(1), ctx)?;
 
-            if let (Some(Type::Array(expected)), Value::Array(items)) = (ctx.get_expected(), &parsed_value)
+            if let (Some(Type::Array(expected)), Value::Array(items)) = (ctx.expected(), &parsed_value)
                 && let Type::Array(t) = type_of(&parsed_value)
                 && t.n == Some(0)
                 && (expected.n.is_none() || expected.n == Some(0))
@@ -101,14 +101,19 @@ impl Literal {
         }
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         if let Value::Image(image) = &self.value {
-            return MbglValue::String(image.id().to_owned());
+            return FeatureValue::String(image.id().to_owned());
         }
-        if self.type_.is_array() || self.type_ == Type::Object || self.type_ == Type::VariableAnchorOffsetCollection {
-            MbglValue::Array(vec![MbglValue::String("literal".to_owned()), to_mbgl_value(&self.value)])
+        if self.type_.is_array()
+            || matches!(
+                self.type_,
+                Type::Object | Type::VariableAnchorOffsetCollection | Type::NumberArray | Type::ColorArray
+            )
+        {
+            FeatureValue::Array(vec![FeatureValue::String("literal".to_owned()), to_feature_value(&self.value)])
         } else {
-            to_mbgl_value(&self.value)
+            to_feature_value(&self.value)
         }
     }
 }

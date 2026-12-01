@@ -259,7 +259,7 @@ impl<T> Drop for Resolver<T> {
         // A command whose work panicked drops its resolver as the panic
         // unwinds.
         let error = if std::thread::panicking() {
-            Error::native("a panic in the library stopped the command")
+            Error::failed("a panic in the library stopped the command")
         } else {
             Error::cancelled("the command was dropped before it ran")
         };

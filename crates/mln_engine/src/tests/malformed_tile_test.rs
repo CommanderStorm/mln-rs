@@ -1,13 +1,12 @@
-// Port-only tests: a malformed vector tile reaches the tile as its error
-// (`onTileError`), and never panics the tile worker.
+// A malformed vector tile reaches the tile store as its tile's error, and
+// never panics the tile's job.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::geo::LatLng;
-use mln_style::image::Impl as ImageImpl;
+use mln_style::image::StyleImage;
 use mln_style::layer::{LayerStyle, convert_layer};
 use mln_style::layers::{Circle, Fill, FillExtrusion, Line, Symbol};
 use mln_style::size::Size;
@@ -26,6 +25,7 @@ use crate::map::MapMode;
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{FileSource, Kind, Response};
 use crate::tile::OverscaledTileID;
+use crate::tile::vector_tile_test::{bytes_field, mutate, mutation, varint, varint_field};
 use crate::tile_store::TileLodMode;
 use crate::tile_store::store::StoreEvent;
 use crate::tile_store::tile_parameters::TileParameters;
@@ -78,7 +78,7 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
     let mut icon = PremultipliedImage::new(Size::new(1, 1));
     icon.data.fill(255);
     store.images_mut().add_image(Arc::new(
-        ImageImpl::new("v".to_owned(), icon, 1.0, false, Vec::new(), Vec::new(), None, None, None).unwrap(),
+        StyleImage::new("v".to_owned(), icon, 1.0, false, Vec::new(), Vec::new(), None, None, None).unwrap(),
     ));
     store.images_mut().set_loaded(true);
     let mut render_source = crate::tests::create_render_source(&style_source, &mut store);
@@ -96,6 +96,7 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
             max_zoom: transform.state().limits().max_zoom,
             file_source: Some(file_source),
             mode: MapMode::Continuous,
+            time: None,
             prefetch_zoom_delta: 0,
             tile_lod_min_radius: 3.0,
             tile_lod_scale: 1.0,
@@ -111,9 +112,9 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
         },
     );
 
-    // What the renderer's updates do, until the tile shows its layout or
-    // fails.
-    let deadline = mln_style::time::Instant::now() + Duration::from_secs(30);
+    // What the renderer's updates do, frame after frame, until the tile
+    // shows its layout or fails. A frame takes in what arrived, and answers
+    // the icons the last one asked for, which no reply announces.
     let outcome = loop {
         run_loop.run_once(&mut ());
         crate::tests::update(&mut store);
@@ -125,35 +126,12 @@ fn load(tile: Vec<u8>, layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Outcome {
         if let Some(outcome) = outcome {
             break outcome;
         }
-        if mln_style::time::Instant::now() > deadline {
-            break Outcome::Error("timeout".to_owned());
-        }
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::yield_now();
     };
     drop(render_source);
     drop(store);
     thread_pool.wait();
     outcome
-}
-
-// protobuf encoding for hand-made tiles.
-fn varint(out: &mut Vec<u8>, mut value: u64) {
-    while value >= 0x80 {
-        out.push((value as u8) | 0x80);
-        value >>= 7;
-    }
-    out.push(value as u8);
-}
-
-fn varint_field(out: &mut Vec<u8>, tag: u64, value: u64) {
-    varint(out, tag << 3);
-    varint(out, value);
-}
-
-fn bytes_field(out: &mut Vec<u8>, tag: u64, bytes: &[u8]) {
-    varint(out, (tag << 3) | 2);
-    varint(out, bytes.len() as u64);
-    out.extend_from_slice(bytes);
 }
 
 fn packed(values: &[u64]) -> Vec<u8> {
@@ -265,7 +243,6 @@ fn valid_tile_loads() {
     assert_eq!(load(valid_tile(), &all_layers()), Outcome::Loaded);
 }
 
-// As C++ Source.VectorTileCorrupt, with a truncated tile.
 #[test]
 fn truncated_tile_is_a_tile_error() {
     let tile = valid_tile();
@@ -285,47 +262,18 @@ fn bad_value_is_a_tile_error() {
     }
 }
 
-/// A truncation or some overwritten bytes.
-#[derive(Clone, Debug)]
-enum Mutation {
-    Truncate(prop::sample::Index),
-    Overwrite(Vec<(prop::sample::Index, u8)>),
-}
-
-fn mutation() -> impl Strategy<Value = Mutation> {
-    prop_oneof![
-        any::<prop::sample::Index>().prop_map(Mutation::Truncate),
-        prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..6).prop_map(Mutation::Overwrite),
-    ]
-}
-
-fn mutate(data: &[u8], mutation: &Mutation) -> Vec<u8> {
-    match mutation {
-        Mutation::Truncate(index) => data[..index.index(data.len())].to_vec(),
-        Mutation::Overwrite(bytes) => {
-            let mut data = data.to_vec();
-            for (index, byte) in bytes {
-                let index = index.index(data.len());
-                data[index] = *byte;
-            }
-            data
-        }
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    // Every mutation loads or errors the tile; a panic on the worker would
-    // leave it pending (the timeout).
+    // Every mutation loads or errors the tile, and none panics its job.
     #[test]
-    fn mutated_tiles_load_or_error(mutation in mutation()) {
+    fn mutated_tiles_load_or_error(mutation in mutation(6)) {
         let outcome = load(mutate(&valid_tile(), &mutation), &all_layers());
-        prop_assert_ne!(outcome, Outcome::Error("timeout".to_owned()));
+        prop_assert_ne!(outcome, Outcome::Error("the tile's job panicked".to_owned()));
     }
 }
 
-// querySourceFeatures returns the error of a feature it can't read.
+// A source query returns the error of a feature it can't read.
 #[test]
 fn query_of_a_bad_value_is_an_error() {
     let data = crate::tile::TileData::Mvt(crate::tile::MvtTile::new(Arc::new(tile_with_bad_value())));
@@ -337,6 +285,7 @@ fn query_of_a_bad_value_is_an_error() {
         &crate::query::SourceQueryOptions::default(),
         None,
         &OverscaledTileID::from_zxy(0, 0, 0),
+        &mln_style::crs::WorldMapping::default(),
     )
     .unwrap_err();
     assert_eq!(error.to_string(), "invalid value index 7");

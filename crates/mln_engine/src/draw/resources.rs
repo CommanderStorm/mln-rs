@@ -115,6 +115,20 @@ impl<'a> Resources<'a> {
         })
     }
 
+    /// A texture of `image` with a full chain of mips, sampled as `sampler`
+    /// says, which the first draw that binds it uploads, making the mips
+    /// from the image, as the upload of an image that
+    /// [`set_image`](Self::set_image) sets does. A
+    /// [`mipmapped`](SamplerState::mipmapped) sampler reads the mips.
+    #[must_use]
+    pub fn mipmapped_image_texture(&mut self, image: Rc<PremultipliedImage>, sampler: SamplerState) -> Texture {
+        self.context.add_texture_with(|texture| {
+            texture.set_image(Some(image));
+            texture.set_mipmapped(true);
+            texture.set_sampler(sampler);
+        })
+    }
+
     /// Makes `image` what `texture` holds, which the next draw that binds it
     /// uploads.
     pub fn set_image(&mut self, texture: &Texture, image: Rc<PremultipliedImage>) {
@@ -217,7 +231,7 @@ impl Device {
     /// Logs `message`, why something of the frame being encoded failed on
     /// the GPU, and keeps it as the frame's failure unless one came first.
     pub(crate) fn fail(&mut self, message: String) {
-        log::error!(target: log_target::RENDER, "{message}");
+        tracing::error!(target: log_target::RENDER, error = message, "A GPU operation of the frame failed");
         self.failure.get_or_insert(message);
     }
 

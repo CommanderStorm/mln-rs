@@ -58,7 +58,7 @@ pub(crate) fn catch(body: impl FnOnce() -> Result<(), Error>) -> Result<(), Erro
 
 /// The failure of a call that a panic with `message` stopped.
 pub(crate) fn panicked(message: &str) -> Error {
-    Error::native(format!("a panic in the library stopped the call: {message}"))
+    Error::failed(format!("a panic in the library stopped the call: {message}"))
 }
 
 /// Runs the `body` of an entry point that returns nothing, such as a
@@ -66,7 +66,7 @@ pub(crate) fn panicked(message: &str) -> Error {
 pub(crate) fn catch_and_log(body: impl FnOnce()) {
     crate::logging::install_logger();
     if let Err(message) = mln_engine::exec::panic::catch(body) {
-        log::error!(target: log_target::CRASH, "{}", panicked(&message).message());
+        tracing::error!(target: log_target::CRASH, error = panicked(&message).message(), "A panic in the library was caught");
     }
 }
 

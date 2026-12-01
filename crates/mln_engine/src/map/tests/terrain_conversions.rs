@@ -496,7 +496,7 @@ fn a_fit_over_terrain_shows_the_locations_as_high_as_the_center_inside_the_paddi
 
         map.jump_to(&fit);
         assert_eq!(2000.0, map.transform_state().view().center_altitude(), "{what}");
-        // A pitched view's fit is the flat map's estimate, as in GL JS.
+        // A pitched view's fit is the flat map's estimate.
         if map.transform_state().view().pitch() != 0.0 {
             continue;
         }

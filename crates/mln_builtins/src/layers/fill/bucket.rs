@@ -20,7 +20,7 @@ mln_engine::paint_property_binders!(
         fill_color: PaintPropertyBinder<Color> => ["color"],
         fill_opacity: PaintPropertyBinder<f32> => ["opacity"],
         fill_outline_color: PaintPropertyBinder<Color> => ["outline_color"],
-        fill_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to"],
+        fill_pattern: CrossFadedPaintPropertyBinder<Image> => ["pattern_from", "pattern_to", "pattern_pixel_ratio"],
     }
 );
 
@@ -114,9 +114,10 @@ impl FillBucket {
             }
             Some(&existing) => {
                 if existing != sdf && self.mixed_sdf_pattern_layers.insert(layer_id.to_owned()) {
-                    log::warn!(
+                    tracing::warn!(
                         target: log_target::STYLE,
-                        "Style sheet warning: Cannot mix SDF and non-SDF fill patterns in layer \"{layer_id}\""
+                        layer_id = %layer_id,
+                        "Cannot mix SDF and non-SDF fill patterns in a layer"
                     );
                 }
             }
@@ -144,3 +145,7 @@ impl Bucket for FillBucket {
         up.binders(&mut self.paint_property_binders);
     }
 }
+
+#[cfg(test)]
+#[path = "bucket_test.rs"]
+mod tests;

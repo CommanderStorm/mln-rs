@@ -1,6 +1,6 @@
 //! The lines' programs.
 
-use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4, Short2, UByte4, UShort4};
+use mln_gfx::gfx_types::AttributeDataType::{Byte2, Float2, Float4, Short2, UByte4, UShort4};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
 use mln_gfx::shaders::source::Sources;
@@ -29,8 +29,11 @@ const LINE_PROPS: ProgramBuffer = ProgramBuffer::uniform::<LineEvaluatedPropsUBO
 
 const LINE_POS_NORMAL: Attribute = Attribute::new("pos_normal", Short2);
 
-/// A vertex's extrusion, direction and distance along the line.
+/// A vertex's extrusion and distance along the line.
 const LINE_DATA: Attribute = Attribute::new("data", UByte4);
+
+/// The direction `line-offset` moves a vertex in.
+const LINE_OFFSET_NORMAL: Attribute = Attribute::new("offset_normal", Byte2);
 
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);
 
@@ -61,6 +64,7 @@ pub static LINE: Program = Program {
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
+        LINE_OFFSET_NORMAL,
         LINE_COLOR,
         LINE_BLUR,
         LINE_OPACITY,
@@ -86,7 +90,16 @@ pub static LINE_GRADIENT: Program = Program {
     buffers: &[line_drawable::<LineGradientDrawableUBO>(), LINE_PROPS],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
-    attributes: &[LINE_POS_NORMAL, LINE_DATA, LINE_BLUR, LINE_OPACITY, LINE_GAP_WIDTH, LINE_OFFSET, LINE_WIDTH],
+    attributes: &[
+        LINE_POS_NORMAL,
+        LINE_DATA,
+        LINE_OFFSET_NORMAL,
+        LINE_BLUR,
+        LINE_OPACITY,
+        LINE_GAP_WIDTH,
+        LINE_OFFSET,
+        LINE_WIDTH,
+    ],
     instance_attributes: &[],
     textures: &[IMAGE],
     properties: &[
@@ -111,6 +124,7 @@ pub static LINE_PATTERN: Program = Program {
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
+        LINE_OFFSET_NORMAL,
         LINE_BLUR,
         LINE_OPACITY,
         LINE_GAP_WIDTH,
@@ -145,6 +159,7 @@ pub static LINE_SDF: Program = Program {
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
+        LINE_OFFSET_NORMAL,
         LINE_COLOR,
         LINE_BLUR,
         LINE_OPACITY,
@@ -177,6 +192,7 @@ pub static LINE_GRADIENT_SDF: Program = Program {
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
+        LINE_OFFSET_NORMAL,
         LINE_BLUR,
         LINE_OPACITY,
         LINE_GAP_WIDTH,

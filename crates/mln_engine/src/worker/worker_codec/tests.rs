@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use mln_style::collections::VecSet;
 use mln_style::conversion::{Convertible, Error as ConversionError};
+use mln_style::crs::WorldMapping;
 use mln_style::layer::{Layer, convert_layer};
 use mln_style::layers::Fill;
 use mln_style::property::evaluation::PropertyEvaluationParameters;
@@ -50,12 +51,12 @@ fn convert(json: &str) -> Layer {
 
 /// A layer from its style JSON, evaluated at `z` by its render layer, as
 /// the `RenderOrchestrator` evaluates it.
-fn layer(json: &str, z: f32) -> Arc<dyn ErasedEvaluatedLayer> {
+fn layer(json: &str, z: f64) -> Arc<dyn ErasedEvaluatedLayer> {
     layer_of(&crate::tests::registry(), json, z)
 }
 
 /// [`layer`], of the type that `registry` registers under its type's name.
-fn layer_of(registry: &crate::Registry, json: &str, z: f32) -> Arc<dyn ErasedEvaluatedLayer> {
+fn layer_of(registry: &crate::Registry, json: &str, z: f64) -> Arc<dyn ErasedEvaluatedLayer> {
     let style = convert(json);
     let layer_type = registry.layer_type(style.info().name).expect("a layer type of the registry");
     let mut render_layer = layer_type.create_render_layer(style.style()).expect("a layer of its type");
@@ -68,12 +69,18 @@ fn layers(jsons: &[&str]) -> Vec<Arc<dyn ErasedEvaluatedLayer>> {
 }
 
 fn style(layers: &[Arc<dyn ErasedEvaluatedLayer>]) -> Arc<SourceStyle> {
+    style_in(layers, WorldMapping::default())
+}
+
+/// [`style`], of a map drawn in `world`.
+fn style_in(layers: &[Arc<dyn ErasedEvaluatedLayer>], world: WorldMapping) -> Arc<SourceStyle> {
     Arc::new(SourceStyle {
         version: 0,
         layers: layers.to_vec(),
         global_state: None,
         font_faces: None,
         glyph_pbfs: true,
+        world,
     })
 }
 
@@ -160,17 +167,12 @@ fn direct_result(run: Run) -> JobResult {
     InlineWorkers::run(run).result
 }
 
-/// Runs the job of `layers` and `data` until it lays out, answering its
+/// Runs the job of `style` and `data` until it lays out, answering its
 /// `NeedsDeps` with `run`.
-fn lay_out(
-    layers: &[Arc<dyn ErasedEvaluatedLayer>],
-    data: &TileData,
-    mut run: impl FnMut(Run) -> JobResult,
-) -> LayoutOutput {
-    let style = style(layers);
+fn lay_out(style: &Arc<SourceStyle>, data: &TileData, mut run: impl FnMut(Run) -> JobResult) -> LayoutOutput {
     let mut resolved = Resolved::default();
     loop {
-        match run(job(&style, full(data), resolved)) {
+        match run(job(style, full(data), resolved)) {
             JobResult::Laid(output) => return output,
             JobResult::NeedsDeps(needs) => resolved = answer(&needs),
             JobResult::NeedsData => panic!("the job carried its data"),
@@ -252,9 +254,10 @@ fn cross_of(
     data: &TileData,
 ) -> LayoutResult {
     let mut codec = ThroughCodec::of(registry);
-    let result = lay_out(layers, data, |run| codec.run(&run)).result;
+    let style = style(layers);
+    let result = lay_out(&style, data, |run| codec.run(&run)).result;
     assert_eq!(result.layer_render_data.len(), layers.len());
-    assert_eq!(comparable(&lay_out(layers, data, direct_result).result), comparable(&result));
+    assert_eq!(comparable(&lay_out(&style, data, direct_result).result), comparable(&result));
     // The tile attaches its own data.
     assert!(result.feature_index.data().is_none());
     result
@@ -485,6 +488,35 @@ fn geojson_tiles_cross() {
     cross(&layers(&[FILL, LINE, CIRCLE]), &data);
 }
 
+/// A `within` filter takes a tile's coordinates to lng/lat through the
+/// world of the map, which crosses to the worker by its projection's name:
+/// in the identity, the point three quarters across tile 0/0/0 and a
+/// quarter down is at 45 E, 45 N, inside the square around it, where Web
+/// Mercator's formulas put it at 90 E, 66.5 N, outside.
+#[test]
+fn filters_cross_in_the_world_of_the_map() {
+    use mln_style::feature::{Feature, Identifier, PropertyMap};
+
+    let point = Feature {
+        geometry: Some(geo_types::Geometry::Point(geo_types::Point::new(6144, 2048))),
+        properties: Arc::new(PropertyMap::new()),
+        id: Identifier::Null,
+    };
+    let data = TileData::Features(Arc::new(vec![point]));
+    let within = layers(&[r#"{"id": "within", "type": "circle", "source": "s", "filter": ["within",
+        {"type": "Polygon", "coordinates": [[[44, 44], [46, 44], [46, 46], [44, 46], [44, 44]]]}]}"#]);
+    let identity = crate::tests::registry().style().projection("identity").cloned().expect("the identity");
+
+    let style = style_in(&within, identity);
+    let mut codec = ThroughCodec::new();
+    let result = lay_out(&style, &data, |run| codec.run(&run)).result;
+    assert_eq!(result.layer_render_data.len(), 1);
+    assert_eq!(comparable(&lay_out(&style, &data, direct_result).result), comparable(&result));
+
+    let in_mercator = lay_out(&style_in(&within, WorldMapping::default()), &data, |run| codec.run(&run));
+    assert_eq!(in_mercator.result.layer_render_data.len(), 0);
+}
+
 /// A fill layer whose color the tile's render layer is transitioning from
 /// data-driven to constant: the job gets the properties as the render layer
 /// evaluated them, mid-transition, and the layout's render data has them
@@ -494,11 +526,10 @@ fn properties_cross_while_a_paint_property_transitions() {
     use std::time::Duration;
 
     use mln_style::property::evaluation::ZoomHistory;
-    use mln_style::time::Instant;
 
     let constant = FILL.replace(r#"["case", ["has", "class"], "red", "rgba(0, 0, 255, 0.678)"]"#, r#""red""#);
     let mut render_layer = crate::tests::render_layer(convert(FILL).style());
-    let start = Instant::now();
+    let start = crate::tests::start_time();
     let at = |now| PropertyEvaluationParameters::with_zoom_history(ZoomHistory::default(), Some(now), Duration::ZERO);
     render_layer.transition(&TransitionParameters::new(Some(start), TransitionOptions::default()));
     render_layer.evaluate(&at(start));

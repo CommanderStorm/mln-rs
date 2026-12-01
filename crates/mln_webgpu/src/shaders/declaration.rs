@@ -11,8 +11,7 @@ use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{
-    Attribute, BufferKind, PAINT_PARAMS, Program, ProgramBuffer, ProgramTexture, Stages, TERRAIN_DEFINE, Variants,
-    VertexWord,
+    Attribute, BufferKind, PAINT_PARAMS, Program, ProgramBuffer, ProgramTexture, Stages, Variants, VertexWord,
 };
 
 use crate::shaders::shader_program::{BindingInfo, BindingType};
@@ -172,21 +171,8 @@ struct Variant<'a> {
 }
 
 impl Variant<'_> {
-    fn defines(&self, name: &str) -> bool {
-        self.key.define_values().any(|(define, _)| define == name)
-    }
-
-    /// Whether the variant reads the property `name` from its uniform.
-    fn reads_uniform(&self, name: &str) -> bool {
-        self.key.define_values().any(|(define, _)| define.strip_prefix("HAS_UNIFORM_u_") == Some(name))
-    }
-
     fn includes(&self, variants: Variants) -> bool {
-        match variants {
-            Variants::All => true,
-            Variants::Standing => self.defines(TERRAIN_DEFINE),
-            Variants::PerVertex => self.program.properties.iter().any(|property| !self.reads_uniform(property.name)),
-        }
+        self.key.includes(variants)
     }
 
     fn is_property(&self, attribute: &Attribute) -> bool {
@@ -195,7 +181,7 @@ impl Variant<'_> {
 
     /// Whether the variant reads `attribute`.
     fn reads(&self, attribute: &Attribute) -> bool {
-        self.includes(attribute.variants) && !(self.is_property(attribute) && self.reads_uniform(attribute.name))
+        self.key.reads(attribute)
     }
 }
 

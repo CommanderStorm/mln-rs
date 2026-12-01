@@ -3,20 +3,18 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use mln_engine::RenderMode;
 use mln_engine::camera::CameraOptions;
 use mln_engine::map::MapEvent;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{Kind, ResourceError, Response, StoragePolicy};
-use mln_runtime::{
-    DemandMode, FrameDisposition, RenderedQueryOptions, ResourceRequest, RuntimeEvent, RuntimeEventKind,
-};
+use mln_runtime::{RenderedQueryOptions, ResourceRequest, RuntimeEvent, RuntimeEventKind};
 use parking_lot::Mutex;
 
-use crate::support::still::{StillMap, file_response, not_found, serve};
-use crate::support::{COMPLETION_TIMEOUT, wait};
+use crate::display::Display;
+use crate::support::still::{StillMap, StillOptions, file_response, not_found, serve};
+use crate::support::wait;
 
 /// A response that the server failed with `message`.
 fn server_error(message: &str) -> Response {
@@ -35,24 +33,18 @@ fn loading_finished(events: &[RuntimeEvent]) -> bool {
     events.iter().any(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::LoadingFinished)))
 }
 
-/// Draws frames of a continuous map whenever it changes, until `done` holds
-/// for the events so far.
+/// Draws the frames that a continuous map asks for until it has reported
+/// that it finished loading.
 #[track_caller]
-fn frames_until(map: &StillMap, done: impl Fn(&[RuntimeEvent]) -> bool) {
-    let deadline = Instant::now() + COMPLETION_TIMEOUT;
-    while !done(&map.events.events()) {
-        assert!(Instant::now() < deadline, "the map didn't get there within {COMPLETION_TIMEOUT:?}");
-        if map.frame_with(DemandMode::IfChanged).disposition != FrameDisposition::Rendered {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
+fn frames_until_loaded(map: &Display) {
+    map.frames_until(map.event_count(), loading_finished, |_| false);
 }
 
 /// A volatile source's tile requests ask to stay out of the persistent
 /// cache.
 #[test]
 fn a_volatile_source_requests_its_tiles_volatile() {
-    let map = StillMap::continuous();
+    let map = Display::new(StillOptions::default());
     let policies = Arc::new(Mutex::new(Vec::new()));
     {
         let policies = Arc::clone(&policies);
@@ -74,7 +66,7 @@ fn a_volatile_source_requests_its_tiles_volatile() {
         wait(group.end());
     }
     map.jump(CameraOptions { zoom: Some(16.0), ..Default::default() });
-    frames_until(&map, loading_finished);
+    frames_until_loaded(&map);
 
     let policies = policies.lock();
     assert!(!policies.is_empty(), "no tile was requested");
@@ -203,31 +195,33 @@ fn a_still_image_after_a_tile_error_reports_it_again() {
 /// again.
 #[test]
 fn a_continuous_map_finishes_loading_when_its_tile_requests_fail() {
-    let map = StillMap::continuous();
+    let map = Display::new(StillOptions::default());
     serve(&map.runtime, |_| server_error("Tile failed"));
     map.load_json(FAILING_VECTOR_STYLE);
-    frames_until(&map, loading_finished);
+    frames_until_loaded(&map);
 
     wait(map.map.add_style_layer_json(LINE_LAYER, None));
-    let deadline = Instant::now() + COMPLETION_TIMEOUT;
-    while map.frame_with(DemandMode::WaitForUpdate).mode != RenderMode::Full {
-        assert!(Instant::now() < deadline, "no full frame within {COMPLETION_TIMEOUT:?}");
-    }
+    map.frames_until(map.event_count(), |_| false, |status| status.mode == RenderMode::Full);
 }
 
 /// A continuous map whose tiles all fail to parse finishes loading, even
 /// when they fail after the map stopped drawing frames.
 #[test]
 fn a_continuous_map_finishes_loading_when_its_tiles_fail() {
-    let map = StillMap::continuous();
-    let held: Arc<Mutex<Vec<ResourceRequest>>> = Arc::default();
+    let map = Display::new(StillOptions::default());
+    // The tile requests the map made, until the map stopped drawing frames:
+    // then `None`, and the requests from then on are answered at once.
+    let held: Arc<Mutex<Option<Vec<ResourceRequest>>>> = Arc::new(Mutex::new(Some(Vec::new())));
+    let invalid = || file_response("test/fixtures/map/invalid_utf8/invalidutf8feature.mvt");
     {
         let held = Arc::clone(&held);
         wait(map.runtime.set_resource_provider(move |request: ResourceRequest| {
-            if request.resource().kind == Kind::Tile {
-                held.lock().push(request);
-            } else {
+            if request.resource().kind != Kind::Tile {
                 let _ = request.respond(not_found());
+            } else if let Some(held) = &mut *held.lock() {
+                held.push(request);
+            } else {
+                let _ = request.respond(invalid());
             }
         }));
     }
@@ -245,22 +239,12 @@ fn a_continuous_map_finishes_loading_when_its_tiles_fail() {
     }"#,
     );
 
-    // The tiles are answered only while the last frame needed no repaint,
-    // so no frame is coming when they fail.
-    let deadline = Instant::now() + COMPLETION_TIMEOUT;
-    let mut repainting = true;
-    while !loading_finished(&map.events.events()) {
-        assert!(Instant::now() < deadline, "the map didn't finish loading within {COMPLETION_TIMEOUT:?}");
-        if !repainting {
-            for request in held.lock().drain(..) {
-                let _ = request.respond(file_response("test/fixtures/map/invalid_utf8/invalidutf8feature.mvt"));
-            }
-        }
-        let frame = map.frame_with(DemandMode::IfChanged);
-        if frame.disposition == FrameDisposition::Rendered {
-            repainting = frame.needs_repaint;
-        } else {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+    // The tiles are answered once a frame needed no repaint, so no frame is
+    // coming when they fail.
+    map.frames_until(map.event_count(), |_| false, |status| !status.needs_repaint);
+    let since = map.event_count();
+    for request in held.lock().take().expect("the held requests") {
+        let _ = request.respond(invalid());
     }
+    map.frames_until(since, loading_finished, |_| false);
 }

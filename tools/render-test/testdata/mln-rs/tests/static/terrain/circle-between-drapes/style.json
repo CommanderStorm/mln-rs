@@ -1,0 +1,116 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Over flat terrain seen from above, a circle between two image layers splits the draped layers into two stacks: the red image below shows around it, and the blue image above covers its east half, as without terrain.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 2,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/sea-level.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 10
+    },
+    "red": {
+      "type": "image",
+      "url": "local://image/red.png",
+      "coordinates": [
+        [
+          -8,
+          8
+        ],
+        [
+          8,
+          8
+        ],
+        [
+          8,
+          -8
+        ],
+        [
+          -8,
+          -8
+        ]
+      ]
+    },
+    "point": {
+      "type": "geojson",
+      "data": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          0
+        ]
+      }
+    },
+    "blue": {
+      "type": "image",
+      "url": "local://image/blue.png",
+      "coordinates": [
+        [
+          -1,
+          5
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          5,
+          -5
+        ],
+        [
+          -1,
+          -5
+        ]
+      ]
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "red",
+      "type": "raster",
+      "source": "red",
+      "paint": {
+        "raster-fade-duration": 0
+      }
+    },
+    {
+      "id": "circle",
+      "type": "circle",
+      "source": "point",
+      "paint": {
+        "circle-color": "lime",
+        "circle-radius": 15
+      }
+    },
+    {
+      "id": "blue",
+      "type": "raster",
+      "source": "blue",
+      "paint": {
+        "raster-fade-duration": 0
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 160,
+      "height": 128
+    }
+  },
+  "zoom": 1,
+  "bearing": 30,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "map"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -10,
+                8
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "align": "viewport"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                10,
+                8
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                0,
+                -8
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "sprite": "local://sprites/icon-text-fit",
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "symbol",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "text-field": "\u00dcgt",
+        "text-size": 16,
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-allow-overlap": true,
+        "icon-image": "small-box",
+        "icon-text-fit": "both",
+        "icon-text-fit-padding": [
+          2,
+          4,
+          2,
+          4
+        ],
+        "icon-allow-overlap": true,
+        "icon-rotation-alignment": [
+          "match",
+          [
+            "get",
+            "align"
+          ],
+          "map",
+          "map",
+          "viewport",
+          "viewport",
+          "auto"
+        ]
+      }
+    }
+  ]
+}

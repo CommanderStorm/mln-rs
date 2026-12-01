@@ -161,7 +161,7 @@ impl Pump {
         let pools: Vec<Rc<Pool>> = self.pools.try_borrow().map(|pools| pools.clone()).unwrap_or_default();
         let mut more = false;
         for pool in pools {
-            more |= pool.run_until(Some(deadline));
+            more |= pool.run_until(|| Instant::now() >= deadline);
         }
         more
     }

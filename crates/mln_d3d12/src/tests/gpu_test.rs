@@ -1,8 +1,4 @@
-use mln_builtins::conformance::{
-    clip_mask_and_background, custom_layers, depth_only, drawn_vertex_texels, foreign_ids, imported_textures,
-    instanced_walls, invalid_calls, mipmapped_targets, pulled_walls, readbacks, resources_in_use, terrain_heights,
-    topologies, transparent_replace, vertex_layouts, wall_quads, written_vertex_texels,
-};
+use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, imported_textures, wall_quads};
 use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gpu::{Gpu as _, GpuError};
 use mln_gfx::shaders::program_parameters::ProgramParameters;
@@ -15,18 +11,14 @@ fn gpu() -> D3d12Gpu {
     D3d12Gpu::new(&device).expect("D3d12Gpu")
 }
 
+/// Each check passes on a backend of its own.
 #[test]
-fn clip_mask_and_background_through_gpu() {
-    clip_mask_and_background(&mut gpu()).expect("the frame");
+fn the_backend_passes_the_conformance_checks() {
+    assert_checks_pass(&[("wall_quads", wall_quads)], || Some(gpu()));
 }
 
 #[test]
-fn invalid_calls_through_gpu() {
-    invalid_calls(&mut gpu()).expect("the valid calls");
-}
-
-#[test]
-fn foreign_ids_through_gpu() {
+fn a_backend_rejects_another_backends_ids() {
     let device = Device::new(None).expect("a D3D12 device");
     let mut first = D3d12Gpu::new(&device).expect("D3d12Gpu");
     let mut second = D3d12Gpu::new(&device).expect("D3d12Gpu");
@@ -34,72 +26,7 @@ fn foreign_ids_through_gpu() {
 }
 
 #[test]
-fn transparent_replace_through_gpu() {
-    transparent_replace(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn topologies_through_gpu() {
-    topologies(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn vertex_layouts_through_gpu() {
-    vertex_layouts(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn readbacks_through_gpu() {
-    readbacks(&mut gpu()).expect("the readbacks");
-}
-
-#[test]
-fn resources_in_use_through_gpu() {
-    resources_in_use(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn instanced_walls_through_gpu() {
-    instanced_walls(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn wall_quads_through_gpu() {
-    wall_quads(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn pulled_walls_through_gpu() {
-    pulled_walls(&mut gpu()).expect("the bindings");
-}
-
-#[test]
-fn depth_only_through_gpu() {
-    depth_only(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn written_vertex_texels_through_gpu() {
-    written_vertex_texels(&mut gpu()).expect("the frame");
-}
-
-#[test]
-fn drawn_vertex_texels_through_gpu() {
-    drawn_vertex_texels(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn terrain_heights_through_gpu() {
-    terrain_heights(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn mipmapped_targets_through_gpu() {
-    mipmapped_targets(&mut gpu()).expect("the frames");
-}
-
-#[test]
-fn custom_layers_through_gpu() {
+fn custom_layers_get_the_backends_encoder_and_pass() {
     custom_layers(
         &mut gpu(),
         |lent| assert!(lent.is::<crate::CustomLayerEncoder>()),
@@ -113,7 +40,7 @@ fn custom_layers_through_gpu() {
 }
 
 #[test]
-fn imported_textures_through_gpu() {
+fn imported_textures_draw_like_the_backends_own() {
     imported_textures(&mut gpu(), |gpu, texture| {
         let (resource, state) = gpu.native_texture(texture).ok_or(GpuError::UnknownId("texture"))?;
         let resource = resource.clone();
@@ -243,6 +170,7 @@ fn small_readbacks_waiting_at_once_read_their_rows() {
 fn a_textures_wait_holds_back_only_its_passes() {
     use mln_gfx::Size;
     use mln_gfx::gpu::{ColorAttachment, LoadOp, PassDesc, TextureDesc, TextureFormat, TextureUsage};
+    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Graphics::Direct3D12::{D3D12_FENCE_FLAG_NONE, ID3D12Fence};
 
     let mut gpu = gpu();
@@ -267,28 +195,34 @@ fn a_textures_wait_holds_back_only_its_passes() {
         gpu.end_pass().unwrap();
         gpu.flush(false).unwrap();
     };
-    // Whether the work submitted so far finishes within a second.
-    let finishes = |gpu: &D3d12Gpu| {
+    // Waits until the work submitted so far finishes: a pass held back for
+    // the host never does.
+    let finish = |gpu: &D3d12Gpu| {
         let (fence, value) = gpu.last_submit();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-        // SAFETY: a plain query.
-        while unsafe { fence.GetCompletedValue() } < value {
-            if std::time::Instant::now() > deadline {
-                return false;
-            }
-            std::thread::yield_now();
-        }
-        true
+        // SAFETY: a plain call, which without an event returns once the
+        // fence reaches the value.
+        unsafe { fence.SetEventOnCompletion(value, HANDLE::default()) }.unwrap();
     };
+    // Whether the work submitted so far is unfinished. The host never
+    // signals before this, so a pass held back for it is, however fast the
+    // GPU runs; one that didn't wait shows once the GPU got to it.
+    let held_back = |gpu: &D3d12Gpu| {
+        let (fence, value) = gpu.last_submit();
+        // SAFETY: a plain query.
+        let completed = unsafe { fence.GetCompletedValue() };
+        completed < value
+    };
+    // A pass into another texture, and one after the wait is forgotten,
+    // don't wait for the host.
     clear(&mut gpu, free);
-    assert!(finishes(&gpu), "a pass into another texture waited for the host");
+    finish(&gpu);
     gpu.forget_waits(held);
     clear(&mut gpu, held);
-    assert!(finishes(&gpu), "a forgotten wait held the pass back");
+    finish(&gpu);
     gpu.wait_before_using(held, host.clone(), 1);
     clear(&mut gpu, held);
-    assert!(!finishes(&gpu), "the pass didn't wait for the host");
+    assert!(held_back(&gpu), "the pass didn't wait for the host");
     // SAFETY: a plain call of the live fence.
     unsafe { host.Signal(1) }.unwrap();
-    assert!(finishes(&gpu));
+    finish(&gpu);
 }

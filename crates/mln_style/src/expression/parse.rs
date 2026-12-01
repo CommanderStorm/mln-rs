@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::collections::VecMap;
-use crate::conversion::{Convertible, get_json_type};
+use crate::conversion::{Convertible, json_type};
 use crate::expression::forms::assertion::Assertion;
 use crate::expression::forms::at::At;
 use crate::expression::forms::boolean_operator::{parse_all, parse_any};
@@ -30,7 +30,7 @@ use crate::expression::forms::within::Within;
 use crate::expression::functions::Functions;
 use crate::expression::type_::{Type, check_subtype};
 use crate::expression::value::Value;
-use crate::expression::zoom_curve::{ZoomCurve, find_zoom_curve};
+use crate::expression::zoom_curve::find_zoom_curve;
 use crate::expression::{Dependency, EvaluationContext, Expr, Node};
 
 /// An expression parsing error. `Display` writes `key: message`, or the
@@ -138,12 +138,12 @@ fn is_constant(expression: &Expr) -> bool {
     let mut children_constant = true;
     expression.each_child(&mut |child| {
         // We can _almost_ assume that if `expressions` children are constant,
-        // they would already have been evaluated to Literal values when they
+        // they would already have been evaluated to literals when they
         // were parsed. Type annotations are the exception, because they might
         // have been inferred and added after a child was parsed.
 
-        // So we recurse into isConstant() for the children of type
-        // annotations, but otherwise simply check whether they are Literals.
+        // So we recurse into `is_constant` for the children of type
+        // annotations, but otherwise simply check whether they are literals.
         if is_type_annotation {
             children_constant = children_constant && is_constant(child);
         } else {
@@ -241,12 +241,12 @@ impl ParsingContext {
     }
 
     #[must_use]
-    pub(crate) fn get_expected(&self) -> Option<Type> {
+    pub(crate) fn expected(&self) -> Option<Type> {
         self.expected.clone()
     }
 
     #[must_use]
-    pub fn get_errors(&self) -> Vec<ParsingError> {
+    pub fn errors(&self) -> Vec<ParsingError> {
         self.errors.borrow().clone()
     }
 
@@ -256,7 +256,7 @@ impl ParsingContext {
     }
 
     #[must_use]
-    pub fn get_combined_errors(&self) -> String {
+    pub fn combined_errors(&self) -> String {
         self.errors.borrow().iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
     }
 
@@ -283,12 +283,12 @@ impl ParsingContext {
             && p.has(Dependency::ZOOM)
         {
             match find_zoom_curve(p) {
-                Some(ZoomCurve::Error(err)) => {
+                Err(err) => {
                     self.error(err.message);
                     return None;
                 }
-                Some(_) => {}
-                None => {
+                Ok(Some(_)) => {}
+                Ok(None) => {
                     self.error(
                         r#""zoom" expression may only be used as input to a top-level "step" or "interpolate" expression."#
                             .to_owned(),
@@ -300,8 +300,7 @@ impl ParsingContext {
         parsed
     }
 
-    /// Parse a child expression. For use by individual `Expression::parse()`
-    /// methods.
+    /// Parse a child expression. For use by the forms' parsers.
     pub(crate) fn parse(
         &mut self,
         value: &Convertible<'_>,
@@ -336,7 +335,7 @@ impl ParsingContext {
     }
 
     #[must_use]
-    pub(crate) fn get_binding(&self, name: &str) -> Option<Arc<Expr>> {
+    pub(crate) fn binding(&self, name: &str) -> Option<Arc<Expr>> {
         self.scope.as_ref()?.get(name)
     }
 
@@ -363,11 +362,8 @@ impl ParsingContext {
         self.errors.borrow_mut().clear();
     }
 
-    /// Parse the given style-spec JSON value into an Expression object.
-    /// Specifically, this function is responsible for determining the
-    /// expression type (either Literal, or the one named in value[0]) and
-    /// dispatching to the appropriate `ParseXxxx::parse(const` V&,
-    /// `ParsingContext`) method.
+    /// Parse the given style-spec JSON value as an expression: a literal, or
+    /// the form or function that `value[0]` names.
     fn parse_value(
         &mut self,
         value: &Convertible<'_>,
@@ -387,7 +383,7 @@ impl ParsingContext {
                 self.error_at(
                     format!(
                         r#"Expression name must be a string, but found {} instead. If you wanted a literal array, use ["literal", [...]]."#,
-                        get_json_type(&value.array_member(0))
+                        json_type(&value.array_member(0))
                     ),
                     0,
                 );
@@ -417,7 +413,7 @@ impl ParsingContext {
         };
 
         if let Some(expected) = self.expected.clone() {
-            let actual = expr.get_type();
+            let actual = expr.type_();
             if (expected == Type::String
                 || expected == Type::Number
                 || expected == Type::Boolean
@@ -429,13 +425,17 @@ impl ParsingContext {
             } else if ((expected == Type::Color || expected == Type::Formatted || expected == Type::Image)
                 && (actual == Type::Value || actual == Type::String))
                 || (expected == Type::Padding && (actual == Type::Value || actual == Type::Number || actual.is_array()))
+                || (expected == Type::NumberArray
+                    && (actual == Type::Value || actual == Type::Number || actual.is_array()))
+                || (expected == Type::ColorArray
+                    && (actual == Type::Value || actual == Type::Color || actual == Type::String || actual.is_array()))
                 || (expected == Type::ProjectionDefinition
                     && (actual == Type::Value || actual == Type::String || actual.is_array()))
                 || (expected == Type::VariableAnchorOffsetCollection && (actual == Type::Value || actual.is_array()))
             {
                 expr = annotate(expr, expected, type_annotation_option.unwrap_or(TypeAnnotationOption::Coerce));
             } else {
-                let t = expr.get_type();
+                let t = expr.type_();
                 self.check_type(&t);
                 if !self.errors.borrow().is_empty() {
                     return None;
@@ -447,7 +447,7 @@ impl ParsingContext {
         // immediately and replace it with a literal value in the
         // parsed/compiled result. Expressions that expect an image should not
         // be resolved here so we can later get the available images.
-        if expr.literal_value().is_none() && expr.get_type() != Type::Image && is_constant(&expr) {
+        if expr.literal_value().is_none() && expr.type_() != Type::Image && is_constant(&expr) {
             let params = EvaluationContext::from_feature(None);
             let evaluated = expr.evaluate(&params);
             let evaluated = match evaluated {
@@ -460,7 +460,7 @@ impl ParsingContext {
 
             // Keep the original expression's array type, even if the
             // evaluated type is more specific.
-            return Some(match (expr.get_type(), evaluated) {
+            return Some(match (expr.type_(), evaluated) {
                 (Type::Array(array), Value::Array(items)) => Literal::array(*array, items),
                 (_, evaluated) => Expr::literal(evaluated),
             });

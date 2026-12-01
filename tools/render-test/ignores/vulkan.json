@@ -1,0 +1,5 @@
+{
+  "placement/icon-text-fit/textFit-grid-long": "C++ Vulkan fails it too (metrics/ignores/platform-linux-vulkan.json, windows-vulkan.json): the stretched box's half-pixel edges rasterize differently per backend (GL/Metal/iOS/Android-Vulkan baselines all differ in that cell; ours has the iOS box height)",
+  "static/projection/globe/fill-planet-pole": "fill outline anti-aliasing differs from the Metal expectation",
+  "static/projection/globe/fill-planet-tiles": "fill outline anti-aliasing differs from the Metal expectation"
+}

@@ -7,12 +7,12 @@ use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 
 crate::properties!(
     /// The layout properties of a line layer.
-    #[expect(non_snake_case, reason = "named for the C++ `LineLayoutProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod LineLayoutProperties: layout {
         line_cap: data_driven LineCapType = LineCapType::Butt,
         line_join: data_driven LineJoinType = LineJoinType::Miter,
         line_miter_limit: data_driven f32 = 2.0_f32,
-        line_round_limit: data_driven f32 = 1.0_f32,
+        line_round_limit: data_driven f32 = 1.05_f32,
         line_sort_key: data_driven f32 = 0.0_f32,
     }
     use crate::types::LineCapType, crate::types::LineJoinType;
@@ -20,7 +20,7 @@ crate::properties!(
 
 crate::properties!(
     /// The paint properties of a line layer.
-    #[expect(non_snake_case, reason = "named for the C++ `LinePaintProperties` type list")]
+    #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
     pub mod LinePaintProperties: paint {
         line_blur: data_driven f32 = 0.0_f32,
         line_color: data_driven Color = Color::black(),
@@ -45,23 +45,23 @@ crate::properties!(
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
-        PropertyInfo::paint("line-blur").data_driven(),
-        PropertyInfo::paint("line-color").data_driven(),
+        PropertyInfo::paint("line-blur").data_driven().interpolated(),
+        PropertyInfo::paint("line-color").data_driven().interpolated(),
         PropertyInfo::paint("line-dasharray").data_driven().cross_faded(),
-        PropertyInfo::paint("line-gap-width").data_driven(),
-        PropertyInfo::paint("line-gradient"),
+        PropertyInfo::paint("line-gap-width").data_driven().interpolated(),
+        PropertyInfo::paint("line-gradient").interpolated(),
         PropertyInfo::paint("line-layer-blend"),
-        PropertyInfo::paint("line-layer-opacity"),
-        PropertyInfo::paint("line-offset").data_driven(),
-        PropertyInfo::paint("line-opacity").data_driven(),
+        PropertyInfo::paint("line-layer-opacity").interpolated(),
+        PropertyInfo::paint("line-offset").data_driven().interpolated(),
+        PropertyInfo::paint("line-opacity").data_driven().interpolated(),
         PropertyInfo::paint("line-pattern").data_driven().cross_faded(),
-        PropertyInfo::paint("line-translate"),
+        PropertyInfo::paint("line-translate").interpolated(),
         PropertyInfo::paint("line-translate-anchor"),
-        PropertyInfo::paint("line-width").data_driven(),
+        PropertyInfo::paint("line-width").data_driven().interpolated(),
         PropertyInfo::layout("line-cap").data_driven(),
         PropertyInfo::layout("line-join").data_driven(),
-        PropertyInfo::layout("line-miter-limit").data_driven(),
-        PropertyInfo::layout("line-round-limit").data_driven(),
+        PropertyInfo::layout("line-miter-limit").data_driven().interpolated(),
+        PropertyInfo::layout("line-round-limit").data_driven().interpolated(),
         PropertyInfo::layout("line-sort-key").data_driven(),
     ],
     &[0, 13, 1, 2, 3, 4, 14, 5, 6, 15, 7, 8, 9, 16, 17, 10, 11, 12],

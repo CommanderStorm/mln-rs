@@ -38,7 +38,7 @@ fn set_properties(
         match invalid {
             InvalidProperty::Fail => Some(error),
             InvalidProperty::Skip => {
-                log::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+                tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer property is invalid");
                 None
             }
         }
@@ -52,7 +52,7 @@ pub(crate) fn set_paint_properties(
 ) -> Option<Error> {
     let paint_value = value.object_member("paint")?;
     if !paint_value.is_object() {
-        return Some(Error::new(format!("layer '{}': paint must be an object", layer.get_id())));
+        return Some(Error::new(format!("layer '{}': paint must be an object", layer.id())));
     }
     set_properties(layer, &paint_value, PropertyScope::Paint, invalid)
 }
@@ -153,11 +153,11 @@ fn set_members(
                 None
             }
             Err(error) => {
-                let error = Error::new(format!("layer '{}': {}", layer.get_id(), error.message));
+                let error = Error::new(format!("layer '{}': {}", layer.id(), error.message));
                 match invalid {
                     InvalidProperty::Fail => Some(error),
                     InvalidProperty::Skip => {
-                        log::warn!(target: log_target::PARSE_STYLE, "{}", error.message);
+                        tracing::warn!(target: log_target::PARSE_STYLE, error = %error.message, "Layer property is invalid");
                         None
                     }
                 }
@@ -165,3 +165,7 @@ fn set_members(
         }
     })
 }
+
+#[cfg(test)]
+#[path = "convert_test.rs"]
+mod tests;

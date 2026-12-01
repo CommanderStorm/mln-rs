@@ -22,19 +22,19 @@ impl At {
         }
 
         let index = ctx.parse(&value.array_member(1), 1, Some(Type::Number), None);
-        let input_type = Type::array(ctx.get_expected().unwrap_or(Type::Value));
+        let input_type = Type::array(ctx.expected().unwrap_or(Type::Value));
         let input = ctx.parse(&value.array_member(2), 2, Some(input_type), None);
 
         let (Some(index), Some(input)) = (index, input) else {
             return None;
         };
-        debug_assert!(input.get_type().is_array());
+        debug_assert!(input.type_().is_array());
         Some(Expr::new(Node::At(Box::new(At { index, input }))))
     }
 
     /// The array's item type.
-    pub(crate) fn get_type(&self) -> Type {
-        self.input.get_type().as_array().map_or(Type::Value, |array| array.item_type.clone())
+    pub(crate) fn type_(&self) -> Type {
+        self.input.type_().as_array().map_or(Type::Value, |array| array.item_type.clone())
     }
 
     pub(crate) fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
@@ -48,7 +48,7 @@ impl At {
         let i = evaluated_index?;
         let evaluated_input = evaluated_input?;
         let Value::Array(input_array) = &*evaluated_input else {
-            return Err(EvaluationError::type_mismatch(&self.input.get_type(), &evaluated_input));
+            return Err(EvaluationError::type_mismatch(&self.input.type_(), &evaluated_input));
         };
 
         if i < 0.0 {
@@ -59,7 +59,7 @@ impl At {
             return Err(EvaluationError::new(format!(
                 "Array index out of bounds: {} > {}.",
                 to_string_double(i),
-                (input_array.len() as u64).wrapping_sub(1)
+                to_string_double(input_array.len() as f64 - 1.0)
             )));
         }
         if i != i.floor() {

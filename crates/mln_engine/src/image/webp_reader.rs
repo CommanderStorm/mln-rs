@@ -1,37 +1,25 @@
-// libwebp (`WebPGetInfo` + `WebPDecodeRGBAInto`) is replaced by the
-// `image-webp` crate: lossless (VP8L) images
-// decode to the same pixels; lossy (VP8) images use its bilinear ("fancy")
-// chroma upsampling, which libwebp also uses by default.
+// The `image-webp` crate decodes. Lossy (VP8) images use its bilinear
+// ("fancy") chroma upsampling.
 
 use std::io::Cursor;
 
 use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
+use mln_style::error::Error;
 use mln_style::size::Size;
 
 use crate::image::premultiply::premultiply;
-use crate::log_target;
 
-/// Decodes WebP `data`. Logs a warning and returns an empty image when the
-/// data can't be decoded, as C++ does.
-#[must_use]
-pub(crate) fn decode_webp(data: &[u8]) -> PremultipliedImage {
-    let Ok(mut decoder) = image_webp::WebPDecoder::new(Cursor::new(data)) else {
-        log::warn!(target: log_target::IMAGE, "Failed to decode WebP image header!");
-        return PremultipliedImage::default();
-    };
+pub(crate) fn decode_webp(data: &[u8]) -> Result<PremultipliedImage, Error> {
+    let invalid = |e: image_webp::DecodingError| Error::invalid_argument(format!("invalid WebP: {e}"));
+    let mut decoder = image_webp::WebPDecoder::new(Cursor::new(data)).map_err(invalid)?;
 
     let (width, height) = decoder.dimensions();
-    let Some(buffer_size) = decoder.output_buffer_size() else {
-        log::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
-        return PremultipliedImage::default();
-    };
+    let buffer_size =
+        decoder.output_buffer_size().ok_or_else(|| Error::invalid_argument("invalid WebP: image too large"))?;
     let mut buffer = vec![0u8; buffer_size];
-    if decoder.read_image(&mut buffer).is_err() {
-        log::warn!(target: log_target::IMAGE, "Failed to decode WebP image contents!");
-        return PremultipliedImage::default();
-    }
+    decoder.read_image(&mut buffer).map_err(invalid)?;
 
-    // `WebPDecodeRGBAInto`: RGBA, opaque alpha for images without alpha.
+    // RGBA, with opaque alpha for images without alpha.
     let rgba = if decoder.has_alpha() {
         buffer
     } else {
@@ -42,5 +30,5 @@ pub(crate) fn decode_webp(data: &[u8]) -> PremultipliedImage {
         rgba
     };
 
-    premultiply(UnassociatedImage::from_vec(Size::new(width, height), rgba))
+    Ok(premultiply(UnassociatedImage::from_vec(Size::new(width, height), rgba)))
 }

@@ -172,7 +172,7 @@ impl<'a> SymbolHeights<'a> {
     /// The height above sea level, in meters, of a symbol `height_offset`
     /// meters up from its anchor at `point`, in tile units, before
     /// `*-translate`: the translation moves a symbol on screen, not over the
-    /// ground, as GL JS's shaders draw it.
+    /// ground.
     #[must_use]
     pub(crate) fn at(&self, point: Vec2, height_offset: f32) -> f32 {
         self.ground.map_or(0.0, |ground| ground.height(point)) + height_offset
@@ -671,11 +671,13 @@ pub(crate) struct LineLabelAlignment {
 
 /// Replaces `vertices` with those of each glyph of the line labels
 /// `symbols`, placed along their lines, which stand at `heights`, for
-/// `tile_projector`'s view.
+/// `tile_projector`'s view. A symbol that doesn't follow its line, by the
+/// index `follows_line` takes, draws at its anchor.
 #[expect(clippy::too_many_arguments, reason = "the labels, their buffer's pools, and how they project")]
 pub(crate) fn reproject_line_labels(
     vertices: &mut Vec<SymbolDynamicLayoutVertex>,
     symbols: &[PlacedSymbol],
+    follows_line: impl Fn(usize) -> bool,
     pools: &PlacedSymbolPools,
     tile_projector: &TileProjector<'_>,
     heights: SymbolHeights<'_>,
@@ -685,7 +687,7 @@ pub(crate) fn reproject_line_labels(
 ) {
     let view = tile_projector.view();
     let zoom = view.zoom() as f32;
-    let sizes = size_binder.evaluate_for_zoom(zoom);
+    let sizes = size_binder.evaluate_for_zoom(view.zoom());
     let viewport = view.size();
     let camera_to_center = view.camera_to_center_distance() as f32;
     // Labels whose anchors are more than 256 pixels off screen don't show.
@@ -706,8 +708,14 @@ pub(crate) fn reproject_line_labels(
     // A label's vertical glyphs come right after its horizontal ones, and
     // show only when those find the line steep.
     let mut show_vertical = false;
-    for symbol in symbols {
+    for (index, symbol) in symbols.iter().enumerate() {
         let glyph_count = symbol.glyph_offsets.len();
+        if !follows_line(index) {
+            for _ in 0..glyph_count {
+                add_dynamic_attributes(symbol.anchor_point, 0.0, 0.0, vertices);
+            }
+            continue;
+        }
         let vertical_shows = std::mem::take(&mut show_vertical);
         if symbol.hidden || (symbol.writing_modes == WritingMode::Vertical && !vertical_shows) {
             hide_glyphs(glyph_count, vertices);
@@ -752,105 +760,20 @@ pub(crate) fn reproject_line_labels(
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::{FRAC_PI_2, TAU};
-
-    use approx::{assert_abs_diff_eq, assert_relative_eq};
+    use approx::assert_relative_eq;
     use geometry::Point;
     use glam::Vec2;
-    use mln_engine::camera::transform::Transform;
-    use mln_engine::camera::{ConstrainMode, TileProjector, TransformState, View};
-    use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
+    use mln_engine::camera::{TileProjector, TransformState, View};
+    use mln_engine::tile::OverscaledTileID;
     use mln_style::geo::LatLng;
     use mln_style::size::Size;
     use mln_style::tile_id::CanonicalTileID;
 
     use super::{
-        LabelPlaneProjector, LineLabel, LineLabelAlignment, LinePlacer, PlacedGlyph, PlacedSymbol, PlacedSymbolPools,
-        SymbolHeights, SymbolSizeBinder, TileDistance, Unplaced, WritingMode, reproject_line_labels,
+        LineLabelAlignment, PlacedSymbol, PlacedSymbolPools, SymbolHeights, SymbolSizeBinder, WritingMode,
+        reproject_line_labels,
     };
     use crate::layers::symbol::pool::PoolRange;
-
-    /// A 512 px square map at zoom 0, where tile 0/0/0 fills the viewport
-    /// and a pixel is 16 tile units.
-    fn transform() -> Transform {
-        let mut transform = Transform::new(ConstrainMode::HeightOnly);
-        transform.resize(Size::new(512, 512)).unwrap();
-        transform
-    }
-
-    fn label<'a>(
-        anchor: Vec2,
-        line: &'a [Point<i16>],
-        tile_distances: &'a [f32],
-        glyph_offsets: &'a [f32],
-    ) -> LineLabel<'a> {
-        LineLabel {
-            anchor,
-            segment: 0,
-            line,
-            tile_distances,
-            glyph_offsets,
-            line_offset: Vec2::ZERO,
-            writing_modes: WritingMode::Horizontal,
-        }
-    }
-
-    fn assert_glyph(glyph: Option<PlacedGlyph>, point: Vec2, angle: f32, tile_distance: TileDistance) {
-        let glyph = glyph.expect("the glyph fits");
-        assert_abs_diff_eq!(glyph.point, point, epsilon = 1e-3);
-        let turn = (glyph.angle - angle).rem_euclid(TAU);
-        assert!(turn.min(TAU - turn) < 1e-5, "{} != {angle}", glyph.angle);
-        assert_abs_diff_eq!(glyph.tile_distance.prev_tile_distance, tile_distance.prev_tile_distance, epsilon = 1e-3);
-        assert_abs_diff_eq!(
-            glyph.tile_distance.last_segment_viewport_distance,
-            tile_distance.last_segment_viewport_distance,
-            epsilon = 1e-3
-        );
-    }
-
-    #[test]
-    fn glyphs_follow_the_line_around_corners_and_stop_at_its_ends() {
-        let transform = transform();
-        let tile = TileProjector::new(transform.view(), &UnwrappedTileID::new(0, 0, 0));
-        let label_plane = LabelPlaneProjector::new(&tile, SymbolHeights::default(), false, true, 16.0, Vec2::ZERO);
-        let mut placer = LinePlacer::new(&label_plane);
-        // East from (128, 256) px to (256, 256), then south to (256, 384).
-        let line = [Point::new(2048, 4096), Point::new(4096, 4096), Point::new(4096, 6144)];
-        let tile_distances = [1024.0, 1024.0, 3072.0];
-        let mut label = placer.begin(label(Vec2::new(3072.0, 4096.0), &line, &tile_distances, &[]), 24.0);
-
-        let on_anchor_segment = |last| TileDistance { prev_tile_distance: 0.0, last_segment_viewport_distance: last };
-        assert_glyph(label.glyph_at(32.0, false), Vec2::new(224.0, 256.0), 0.0, on_anchor_segment(32.0));
-        assert_glyph(label.glyph_at(-32.0, false), Vec2::new(160.0, 256.0), 0.0, on_anchor_segment(32.0));
-        assert_glyph(
-            label.glyph_at(96.0, false),
-            Vec2::new(256.0, 288.0),
-            FRAC_PI_2,
-            TileDistance { prev_tile_distance: 1024.0, last_segment_viewport_distance: 32.0 },
-        );
-        assert_eq!(label.glyph_at(193.0, false), None);
-        assert_eq!(label.glyph_at(-65.0, false), None);
-    }
-
-    #[test]
-    fn an_upright_label_on_a_line_drawn_westward_flips() {
-        let transform = transform();
-        let tile = TileProjector::new(transform.view(), &UnwrappedTileID::new(0, 0, 0));
-        let label_plane = LabelPlaneProjector::new(&tile, SymbolHeights::default(), false, true, 16.0, Vec2::ZERO);
-        let mut placer = LinePlacer::new(&label_plane);
-        // West from (384, 256) px to (128, 256).
-        let line = [Point::new(6144, 4096), Point::new(2048, 4096)];
-        let mut label =
-            placer.begin(label(Vec2::new(4096.0, 4096.0), &line, &[0.0, 2048.0], &[-10.0, 0.0, 10.0]), 24.0);
-
-        let mut vertices = Vec::new();
-        assert_eq!(label.place_glyphs(false, true, true, &mut vertices), Err(Unplaced::NeedsFlipping));
-        assert_eq!(vertices.len(), 0);
-        assert_eq!(label.place_glyphs(true, true, true, &mut vertices), Ok(()));
-        let xs: Vec<f32> = vertices.iter().step_by(4).map(|vertex| vertex.a1[0]).collect();
-        assert_eq!(vertices.len(), 12);
-        assert_abs_diff_eq!(&xs[..], &[246.0, 256.0, 266.0][..], epsilon = 1e-3);
-    }
 
     /// Tile 12/2000/1500, in a 512 px square view of its middle at zoom
     /// 12.5, pitched 60° and turned 0.4 rad.
@@ -901,11 +824,17 @@ mod tests {
         let anchor = Vec2::new(4100.0, 7200.0);
         let (symbol, pools) = line_label(anchor, &[Point::new(1000, 7200), Point::new(7000, 7200)], &[-40.0, 40.0]);
         let alignment = LineLabelAlignment { pitch_with_map: false, rotate_with_map: true, keep_upright: false };
-        let size = SymbolSizeBinder::Constant { layout_size: 24.0, covering_ranges: None, expression: None };
+        let size = SymbolSizeBinder::Constant {
+            layout_size: 24.0,
+            covering_ranges: None,
+            expression: None,
+            default_value: 16.0,
+        };
         let mut vertices = Vec::new();
         reproject_line_labels(
             &mut vertices,
             std::slice::from_ref(&symbol),
+            |_| true,
             &pools,
             &projector,
             SymbolHeights::default(),

@@ -14,6 +14,7 @@ use geometry::Point;
 use glam::Vec2;
 use mln_style::collections::VecMap;
 use mln_style::constants;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, GlobalStateMap};
 use mln_style::feature::{
@@ -46,6 +47,9 @@ pub(crate) struct FeatureSelection<'a> {
     pub(crate) global_state: Option<&'a GlobalStateMap>,
     pub(crate) tile_id: &'a OverscaledTileID,
     pub(crate) feature_state: Option<&'a SourceFeatureState>,
+    /// How the map's lng/lat maps to its world square, which the features'
+    /// tile coordinates are in.
+    pub(crate) world: &'a WorldMapping,
 }
 
 /// The ground a frame drew of the terrain, which a query finds the features
@@ -65,6 +69,11 @@ pub(crate) struct QueryGround<'a> {
 /// the camera.
 #[derive(Clone, Copy)]
 pub struct QueryRegion<'a> {
+    /// The query's geometry. For a layer that draws 3D geometry
+    /// ([`Layer::VOLUME`](crate::layer::Layer::VOLUME)), it reaches along
+    /// the lines of sight to where the view starts drawing, so that it holds
+    /// the footprints of what they meet; the layer's hit test follows the
+    /// lines of sight from `screen`.
     pub geometry: &'a GeometryCoordinates,
     /// The screen points of `geometry`, from the view's top left: where the
     /// query's lines of sight start.
@@ -110,8 +119,20 @@ impl QueryRegion<'_> {
             .iter()
             .filter_map(|p| {
                 let up = ScreenCoordinate::new(p.x, height - p.y);
-                let location = self.view.screen_coordinate_to_lat_lng_at(&up, elevation, WrapMode::Unwrapped).ok()?;
-                let world = TileCoordinate::from_lat_lng(0.0, &location).p;
+                let world = if self.view.is_globe() {
+                    // On the globe, the line of sight meets the sphere at a
+                    // location, whose place in Web Mercator's square the
+                    // tiles are in.
+                    let location =
+                        self.view.screen_coordinate_to_lat_lng_at(&up, elevation, WrapMode::Unwrapped).ok()?;
+                    TileCoordinate::from_lat_lng(0.0, &location).p
+                } else {
+                    let world = self.view.screen_coordinate_to_world_at(&up, elevation);
+                    if !world.x.is_finite() || !world.y.is_finite() {
+                        return None;
+                    }
+                    world
+                };
                 Some(TileCoordinate::to_geometry_coordinate(self.projector.tile_id(), &world))
             })
             .collect();
@@ -217,7 +238,44 @@ pub(crate) fn query_screen_geometry<'a>(
 }
 
 /// The features a query found, by layer id.
-pub(crate) type QueryResults = HashMap<String, Vec<Feature>>;
+pub(crate) type QueryResults = HashMap<String, Vec<Found>>;
+
+/// A feature a query found, and how far from the camera where it hits
+/// what a layer draws in 3D ([`Hit::At`]).
+#[derive(Clone, Debug)]
+pub(crate) struct Found {
+    pub(crate) feature: Feature,
+    pub(crate) distance: Option<f64>,
+}
+
+impl From<Feature> for Found {
+    fn from(feature: Feature) -> Self {
+        Found { feature, distance: None }
+    }
+}
+
+/// Whether and where a query hits a feature
+/// ([`Layer::hit`](crate::layer::Layer::hit)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    /// The query misses the feature.
+    Miss,
+    /// The query hits the feature, which takes its layer's place in the
+    /// results.
+    Hit,
+    /// The query hits what a layer draws of the feature in 3D
+    /// ([`Layer::VOLUME`](crate::layer::Layer::VOLUME)) this far from the
+    /// camera, as [`ProjectedTilePoint::signed_distance_from_camera`](crate::camera::ProjectedTilePoint::signed_distance_from_camera)
+    /// measures it: the results of such layers' features go nearest first,
+    /// none above its layer's place.
+    At(f64),
+}
+
+impl From<bool> for Hit {
+    fn from(hit: bool) -> Self {
+        if hit { Hit::Hit } else { Hit::Miss }
+    }
+}
 
 /// The deepest tile, down to zoom 13, that holds all of `geometry`: where a
 /// query's filter places a feature that has no tile, as `within` and
@@ -473,11 +531,11 @@ impl FeatureIndex {
         let Some((min, max)) = candidates else {
             return Ok(());
         };
-        // The padded box's corners are tile coordinates, which wrap in i16.
-        let (min_x, min_y) = (min.x.wrapping_sub(additional_padding), min.y.wrapping_sub(additional_padding));
-        let (max_x, max_y) = (max.x.wrapping_add(additional_padding), max.y.wrapping_add(additional_padding));
-        // Only a box that reaches into the tile finds features, and one that
-        // wrapped around is empty.
+        // The padded box's corners are tile coordinates, clamped to i16 as the
+        // query's are.
+        let (min_x, min_y) = (min.x.saturating_sub(additional_padding), min.y.saturating_sub(additional_padding));
+        let (max_x, max_y) = (max.x.saturating_add(additional_padding), max.y.saturating_add(additional_padding));
+        // Only a box that reaches into the tile finds features.
         let extent = constants::EXTENT;
         if min_x > max_x
             || min_y > max_y
@@ -558,7 +616,7 @@ impl FeatureIndex {
         selection: &FeatureSelection<'_>,
         region: Option<&QueryRegion<'_>>,
     ) -> Result<(), Error> {
-        let FeatureSelection { layers, options, global_state, tile_id, feature_state } = *selection;
+        let FeatureSelection { layers, options, global_state, tile_id, feature_state, world } = *selection;
         let Some(tile_data) = &self.tile_data else {
             return Ok(());
         };
@@ -583,7 +641,7 @@ impl FeatureIndex {
         let source_layer_id = source_layer.name().to_owned();
         let mut state = FeatureState::default();
         if let Some(source_feature_state) = feature_state
-            && let Some(id_str) = feature_id_to_string(&feature.get_id())
+            && let Some(id_str) = feature_id_to_string(&feature.id())
         {
             state = source_feature_state.state(Some(&source_layer_id), &id_str);
         }
@@ -597,27 +655,32 @@ impl FeatureIndex {
             // we use the float camera zoom here, not the integer tile ID zoom,
             // because for the query we take into account the actual rendered
             // size of the geometry (#2781)
-            let intersects = needs_cross_tile_index
-                || region.is_some_and(|region| render_layer.hit(region, &feature, &geometry, &state));
-            if !intersects {
-                continue;
-            }
+            let hit = match region {
+                _ if needs_cross_tile_index => Hit::Hit,
+                Some(region) => render_layer.hit(region, &feature, &geometry, &state),
+                None => Hit::Miss,
+            };
+            let distance = match hit {
+                Hit::Miss => continue,
+                Hit::Hit => None,
+                Hit::At(distance) => Some(distance),
+            };
 
             // Match layer filters and source queries, including overzoomed tiles.
             if let Some(filter) = &options.filter {
-                let context = EvaluationContext::with_zoom_feature(f32::from(tile_id.overscaled_z), Some(&feature))
+                let context = EvaluationContext::with_zoom_feature(f64::from(tile_id.overscaled_z), Some(&feature))
                     .with_global_state(global_state);
                 if !filter.evaluate(&context) {
                     continue;
                 }
             }
 
-            let converted = crate::tile::convert_feature(&feature, &geometry, &tile_id.canonical)?;
+            let converted = crate::tile::convert_feature(&feature, &geometry, &tile_id.canonical, world)?;
             let mut converted = Feature::from(converted);
             converted.source = render_layer.base().style.base().source.clone();
             converted.source_layer = source_layer_id.clone();
             converted.state = state.clone();
-            result.entry(layer_id.clone()).or_default().push(converted);
+            result.entry(layer_id.clone()).or_default().push(Found { feature: converted, distance });
         }
         Ok(())
     }
@@ -762,16 +825,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn translate_query_geometry() {
+    fn a_translated_layer_queries_the_geometry_moved_against_its_translation() {
         let query: GeometryCoordinates = vec![Point::new(10, 10), Point::new(20, 20)];
-        assert_eq!(super::translate_query_geometry(&query, [0.0, 0.0], TranslateAnchorType::Map, 0.0, 8.0), None);
+        assert_eq!(translate_query_geometry(&query, [0.0, 0.0], TranslateAnchorType::Map, 0.0, 8.0), None);
         assert_eq!(
-            super::translate_query_geometry(&query, [1.0, -2.0], TranslateAnchorType::Map, 1.0, 8.0),
+            translate_query_geometry(&query, [1.0, -2.0], TranslateAnchorType::Map, 1.0, 8.0),
             Some(vec![Point::new(2, 26), Point::new(12, 36)])
         );
         // Viewport anchor: the translation is rotated by -bearing.
         assert_eq!(
-            super::translate_query_geometry(
+            translate_query_geometry(
                 &query,
                 [1.0, 0.0],
                 TranslateAnchorType::Viewport,
@@ -782,17 +845,23 @@ mod tests {
         );
     }
 
+    /// A feature is indexed by the box of each of its rings that reaches
+    /// into the tile; a ring outside the tile or without points adds none.
     #[test]
-    fn insert_records_leaders_and_skips_rings_outside_the_tile() {
+    fn insert_indexes_the_rings_that_reach_into_the_tile() {
         let mut builder = FeatureIndexBuilder::new(None);
         builder.set_bucket_layer_ids("a", &["a".to_owned(), "b".to_owned()]);
-        let inside = GeometryCollection::from(vec![vec![Point::new(10, 10)]]);
-        let outside = GeometryCollection::from(vec![vec![Point::new(9000, 10)]]);
-        builder.insert(&inside, 0, "layer", "a");
-        builder.insert(&outside, 1, "layer", "a");
+        let inside = vec![Point::new(10, 10), Point::new(20, 30)];
+        let outside = vec![Point::new(9000, 10)];
+        builder.insert(&GeometryCollection::from(vec![inside.clone()]), 0, "layer", "a");
+        builder.insert(&GeometryCollection::from(vec![outside]), 1, "layer", "a");
+        builder.insert(&GeometryCollection::from(vec![Vec::new()]), 2, "layer", "a");
+        builder.insert(&GeometryCollection::from(vec![Vec::new(), inside]), 3, "layer", "a");
         let index = builder.finish();
         assert_eq!(index.bucket_layer_ids()["a"], vec!["a".to_owned(), "b".to_owned()]);
-        assert_eq!(index.leaders(), ["a"]);
+        assert_eq!(index.leaders(), ["a", "a"]);
+        assert_eq!(index.entries.iter().map(|entry| entry.index).collect::<Vec<_>>(), [0, 3]);
+        assert_eq!(index.boxes, [[10, 10, 20, 30], [10, 10, 20, 30]]);
     }
 
     #[test]

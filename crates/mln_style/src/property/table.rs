@@ -17,7 +17,7 @@ use crate::expression::Functions;
 use crate::feature::{Value, ValueObject};
 use crate::layer::PropertyScope;
 use crate::property::set::Transitionable;
-use crate::property::transition::TransitionOptions;
+use crate::property::transition::PropertyTransition;
 use crate::property::value::StyleValue;
 
 /// One property in a [`PropertyTable`].
@@ -37,6 +37,11 @@ pub struct PropertyInfo {
     /// values (patterns and dash arrays) are dependencies of the layout, so
     /// any change to one lays the layer out again.
     pub(crate) cross_faded: bool,
+    /// Whether a legacy function for this property may interpolate between
+    /// stops.
+    pub(crate) interpolated: bool,
+    /// Whether the value may be an expression that reads `["elevation"]`.
+    pub(crate) elevation: bool,
 }
 
 impl PropertyInfo {
@@ -49,6 +54,8 @@ impl PropertyInfo {
             tokens: false,
             overridable: false,
             cross_faded: false,
+            interpolated: false,
+            elevation: false,
         }
     }
 
@@ -61,6 +68,8 @@ impl PropertyInfo {
             tokens: false,
             overridable: false,
             cross_faded: false,
+            interpolated: false,
+            elevation: false,
         }
     }
 
@@ -82,6 +91,16 @@ impl PropertyInfo {
     #[must_use]
     pub const fn cross_faded(self) -> Self {
         PropertyInfo { cross_faded: true, ..self }
+    }
+
+    #[must_use]
+    pub const fn interpolated(self) -> Self {
+        PropertyInfo { interpolated: true, ..self }
+    }
+
+    #[must_use]
+    pub const fn elevation(self) -> Self {
+        PropertyInfo { elevation: true, ..self }
     }
 }
 
@@ -217,7 +236,7 @@ pub enum SetPropertyError {
 
 /// The property `name` (or a paint property's `<name>-transition`) of `owner`,
 /// undefined for a name the table lacks.
-pub(crate) fn get_property<S: Properties>(owner: &S, name: &str) -> StyleProperty {
+pub(crate) fn property<S: Properties>(owner: &S, name: &str) -> StyleProperty {
     match S::TABLE.resolve(name) {
         Some((slot, transition)) => style_property(owner, slot, transition),
         None => StyleProperty::default(),
@@ -390,7 +409,7 @@ fn changed_value<V: StyleValue>(
 enum PaintChange<V> {
     None,
     Value(V),
-    Options(TransitionOptions),
+    Options(PropertyTransition),
 }
 
 /// Sets `change` to what setting a paint property's value, or with
@@ -408,7 +427,7 @@ fn paint_change<V: StyleValue>(
 ) -> bool {
     if transition {
         let mut conversion_error = Error::default();
-        match <TransitionOptions as Converter>::convert(value, &mut conversion_error) {
+        match <PropertyTransition as Converter>::convert(value, &mut conversion_error) {
             Some(options) if current.options != options => *change = PaintChange::Options(options),
             Some(_) => {}
             None => *error = Some(conversion_error),
@@ -513,7 +532,7 @@ fn defined_properties_in(
     let layout = layout.map(|(slot, info)| (slot, info, false));
     for (slot, info, transition) in values.chain(transitions).chain(layout) {
         let property = get(slot, transition);
-        if property.get_kind() == Kind::Undefined {
+        if property.kind() == Kind::Undefined {
             continue;
         }
         let name = if transition { format!("{}-transition", info.name) } else { info.name.to_owned() };
@@ -535,10 +554,10 @@ fn insert_properties(defined: Vec<(String, PropertyScope, StyleProperty)>, out: 
             PropertyScope::Layout => "layout",
         };
         if let Some(Value::Object(existing)) = out.get_mut(key) {
-            existing.entry(name).or_insert_with(|| property.get_value().clone());
+            existing.entry(name).or_insert_with(|| property.value().clone());
         } else {
             let mut inner = ValueObject::new();
-            inner.insert(name, property.get_value().clone());
+            inner.insert(name, property.value().clone());
             out.insert(key.to_owned(), Value::Object(inner));
         }
     }
@@ -577,12 +596,12 @@ impl StyleProperty {
     }
 
     #[must_use]
-    pub fn get_value(&self) -> &Value {
+    pub fn value(&self) -> &Value {
         &self.value
     }
 
     #[must_use]
-    pub fn get_kind(&self) -> Kind {
+    pub fn kind(&self) -> Kind {
         self.kind
     }
 }

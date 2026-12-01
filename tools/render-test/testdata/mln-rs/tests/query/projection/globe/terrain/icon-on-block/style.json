@@ -1,0 +1,68 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A rendered query finds an icon that stands on a block of high ground north of the center where it draws, raised in the view.",
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [
+        127.5,
+        88
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 6,
+  "pitch": 50,
+  "sprite": "local://sprites/lime",
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/icon-block-globe/{z}-{x}-{y}.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            0,
+            0.5
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": "lime",
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true
+      }
+    }
+  ],
+  "projection": {
+    "type": "globe"
+  },
+  "terrain": {
+    "source": "dem"
+  }
+}

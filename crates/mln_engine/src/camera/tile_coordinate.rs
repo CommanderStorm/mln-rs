@@ -10,8 +10,7 @@ use crate::tile::UnwrappedTileID;
 pub(crate) type TileCoordinatePoint = Point<f64>;
 
 /// Has floating point x/y coordinates. Used for computing the tiles that
-/// need to be visible in the viewport. In mapbox-gl-js, this is named
-/// `MercatorCoordinate`.
+/// need to be visible in the viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileCoordinate {
     pub p: TileCoordinatePoint,
@@ -45,11 +44,8 @@ impl TileCoordinate {
     pub fn to_geometry_coordinate(tile_id: &UnwrappedTileID, point: &TileCoordinatePoint) -> Point<i16> {
         let scale = 2.0f64.powf(f64::from(tile_id.canonical.z));
         let zoomed = TileCoordinate { p: *point, z: 0.0 }.zoom_to(f64::from(tile_id.canonical.z));
-        let clamp = |v: f64| -> i16 {
-            // util::clamp<int64_t>(static_cast<int64_t>(v), INT16_MIN, INT16_MAX)
-            let v = v as i64;
-            v.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
-        };
+        // Truncates toward zero and saturates to the `i16` range.
+        let clamp = |v: f64| v as i16;
         Point::new(
             clamp(
                 (zoomed.p.x - f64::from(tile_id.canonical.x) - f64::from(tile_id.wrap) * scale)
@@ -59,3 +55,7 @@ impl TileCoordinate {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "tile_coordinate_test.rs"]
+mod tests;

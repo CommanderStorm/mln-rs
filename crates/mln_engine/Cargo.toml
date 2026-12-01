@@ -32,10 +32,9 @@ font-face-shaper = []
 # SQLite: OfflineDatabase, the Database file source (the ambient cache and
 # offline regions, under ResourceOptions::cache_path), the MBTiles file
 # source and offline downloads (`offline`). examples/web leaves it out and
-# relies on the browser's HTTP cache, like MapLibre GL JS. Without it, the
+# relies on the browser's HTTP cache. Without it, the
 # ResourceLoader has neither file source, so it serves no cache-only
-# requests and no mbtiles:// URLs (as the C++ MainResourceLoader without
-# them).
+# requests and no mbtiles:// URLs.
 sqlite = ["dep:rusqlite"]
 # `bench`, the entry points to internal stages that the benchmarks
 # (tools/bench) measure, and `storage::simulated_network`, the online file
@@ -77,7 +76,7 @@ httpdate.workspace = true
 harfrust.workspace = true
 i_overlay.workspace = true
 image-webp.workspace = true
-log = { workspace = true, features = ["kv"] }
+tracing.workspace = true
 mln_gfx.workspace = true
 mln_style.workspace = true
 mln_wire = { workspace = true, features = ["geo-types", "glam", "parking_lot"] }
@@ -169,6 +168,7 @@ glam = { workspace = true, features = ["approx-05"] }
 httpmock.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 
 # A layer type that another crate declares on the public layer contract.
 [[test]]

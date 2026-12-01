@@ -1,13 +1,23 @@
 //! GeoJSON sources: features from GeoJSON data that the style or the API
 //! gives, or that the source's URL points to, cut into tiles or clustered.
+//!
+//! The data is tiled and clustered in the world square of the map that
+//! draws the source, Mercator's or a registered projection's; it stays
+//! lng/lat to the app. When the style's projection changes, the map tiles a
+//! source's data again in the new one from its URL's GeoJSON or the
+//! style's. A source keeps no GeoJSON set on it, in any projection.
+
+mod reproject;
 
 use std::sync::{Arc, OnceLock};
 
 use geojson::GeoJson;
+pub use reproject::features_to_world;
 
 use crate::collections::VecMap;
 use crate::conversion::{Convertible, Error as ConversionError};
 use crate::expression::{Expr, Functions};
+use crate::filter::Filter;
 use crate::layer::SourceKind;
 use crate::range::Range;
 use crate::source::{Source, SourceData, SourceTypeInfo, StyleSourceType};
@@ -35,6 +45,20 @@ pub struct GeoJSONOptions {
     pub cluster_min_points: usize,
     pub cluster_properties: ClusterProperties,
 
+    // Feature ids
+    /// Whether each feature's id is its index in the data, in place of the
+    /// id it has.
+    pub generate_id: bool,
+    /// The property whose value is each feature's id, in place of the id it
+    /// has or [`generate_id`](Self::generate_id) gives it. A feature without
+    /// the property has no id.
+    pub promote_id: Option<String>,
+
+    /// The filter a feature must pass, evaluated at zoom 0, to be tiled or
+    /// clustered, and to take an index under
+    /// [`generate_id`](Self::generate_id).
+    pub filter: Option<Filter>,
+
     // Update options
     pub synchronous_update: bool,
 
@@ -57,6 +81,9 @@ impl Default for GeoJSONOptions {
             cluster_max_zoom: 17,
             cluster_min_points: 2,
             cluster_properties: ClusterProperties::new(),
+            generate_id: false,
+            promote_id: None,
+            filter: None,
             synchronous_update: false,
             attribution: None,
         }
@@ -77,6 +104,9 @@ impl std::fmt::Debug for GeoJSONOptions {
             .field("cluster_max_zoom", &self.cluster_max_zoom)
             .field("cluster_min_points", &self.cluster_min_points)
             .field("cluster_properties", &self.cluster_properties.keys().collect::<Vec<_>>())
+            .field("generate_id", &self.generate_id)
+            .field("promote_id", &self.promote_id)
+            .field("filter", &self.filter.as_ref().map(Filter::serialize))
             .field("synchronous_update", &self.synchronous_update)
             .field("attribution", &self.attribution)
             .finish()
@@ -117,8 +147,15 @@ impl GeoJsonSourceOptions {
         GeoJsonSourceOptions { options, url: None, inline: None, synchronous_update }
     }
 
+    /// Whether the source has GeoJSON to tile again when the style's
+    /// projection changes: a URL to request it from, or the style's.
     #[must_use]
-    pub fn get_zoom_range(&self) -> Range<u8> {
+    pub fn tiles_again(&self) -> bool {
+        self.url.is_some() || self.inline.is_some()
+    }
+
+    #[must_use]
+    pub fn zoom_range(&self) -> Range<u8> {
         Range::new(self.options.minzoom, self.options.maxzoom)
     }
 }
@@ -167,3 +204,7 @@ impl GeoJsonSourceType {
 pub fn geojson_source(id: &str, options: Arc<GeoJSONOptions>) -> Source {
     Source::new(id, SourceData::<GeoJsonSourceType>::new(GeoJsonSourceOptions::new(options)))
 }
+
+#[cfg(test)]
+#[path = "geojson_test.rs"]
+mod tests;

@@ -15,9 +15,8 @@ fn strip_number(num: f64) -> f64 {
         return num;
     }
 
-    // std::max(0.0, x) == (0.0 < x) ? x : 0.0
     let e = decimal_sig_figs - num.abs().log10().ceil();
-    let multiplier = 10f64.powf(if 0.0 < e { e } else { 0.0 });
+    let multiplier = 10f64.powf(e.max(0.0));
 
     // We strip precision twice in a row here to avoid cases where stripping
     // an already stripped number will modify its value due to bad floating
@@ -27,8 +26,8 @@ fn strip_number(num: f64) -> f64 {
     (first_strip * multiplier).floor() / multiplier
 }
 
-/// Strip precision for numbers, so that we can compare evaluated results with
-/// fixtures. Copied from JS expression harness.
+/// `value` with its numbers truncated to 6 significant figures, as the
+/// suite's expected outputs hold them, so that results compare with them.
 pub(crate) fn strip_precision(value: &Value) -> Value {
     if let Some(num) = numeric_value(value) {
         if num == 0.0 {
@@ -44,12 +43,12 @@ pub(crate) fn strip_precision(value: &Value) -> Value {
     }
 }
 
-/// `tokenize`: split at newlines.
+/// Splits at newlines.
 pub(crate) fn tokenize(s: &str) -> Vec<String> {
     s.split('\n').map(str::to_owned).collect()
 }
 
-fn which(v: &Value) -> usize {
+fn kind(v: &Value) -> usize {
     match v {
         Value::Null => 0,
         Value::Bool(_) => 1,
@@ -62,21 +61,15 @@ fn which(v: &Value) -> usize {
     }
 }
 
-/// The number at the start of `s`, after leading whitespace, if there is one.
-fn stod(s: &str) -> Option<f64> {
-    mln_style::string::float_prefix(s).parse().ok()
-}
-
 #[must_use]
 pub(crate) fn deep_equal(a: &Value, b: &Value) -> bool {
     let anum = numeric_value(a);
     let bnum = numeric_value(b);
     if let (Some(anum), Some(bnum)) = (anum, bnum) {
-        // `stripPrecision(Value) == stripPrecision(Value)`: double compare.
         return strip_precision(&Value::Double(anum)) == strip_precision(&Value::Double(bnum));
     }
 
-    if which(a) != which(b) {
+    if kind(a) != kind(b) {
         return false;
     }
 
@@ -102,41 +95,29 @@ pub(crate) fn deep_equal(a: &Value, b: &Value) -> bool {
         return true;
     }
 
-    if a == b {
-        return true;
-    }
-
-    if let (Value::String(str_a), Value::String(str_b)) = (a, b) {
-        if str_a == str_b {
-            return true;
-        }
-
-        if let (Some(num_a), Some(num_b)) = (stod(str_a), stod(str_b)) {
-            return strip_precision(&Value::Double(num_a)) == strip_precision(&Value::Double(num_b));
-        }
-    }
-
-    false
+    a == b
 }
 
 /// How far a color channel in [0, 1] may be from the fixture's. The fixtures
-/// hold GL JS's f64 results truncated to 6 significant figures; this port
+/// hold GL JS's f64 results truncated to 6 significant figures; mln-rs
 /// converts Lab and Oklab colors in f32, so a channel can land a couple of
 /// 1e-6 away and truncate to a different 6th digit. A difference of one 8-bit
 /// step, 1/255, is far outside the tolerance.
 pub(crate) const COLOR_CHANNEL_TOLERANCE: f64 = 1e-5;
 
-/// `deep_equal` for an output of a color expression, an `[r, g, b, a]` array
-/// or an error, except that channels within `COLOR_CHANNEL_TOLERANCE` of each
-/// other are equal.
+/// `deep_equal` for an output of a color or colorArray expression, except that
+/// numeric channels within `COLOR_CHANNEL_TOLERANCE` of each other are equal.
 #[must_use]
 pub(crate) fn color_output_equal(a: &Value, b: &Value) -> bool {
-    let close = |x: &Value, y: &Value| {
-        numeric_value(x).zip(numeric_value(y)).is_some_and(|(x, y)| (x - y).abs() <= COLOR_CHANNEL_TOLERANCE)
-    };
+    if let (Some(x), Some(y)) = (numeric_value(a), numeric_value(b)) {
+        return deep_equal(a, b) || (x - y).abs() <= COLOR_CHANNEL_TOLERANCE;
+    }
     match (a, b) {
         (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| deep_equal(x, y) || close(x, y))
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| color_output_equal(x, y))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|other| color_output_equal(v, other)))
         }
         _ => deep_equal(a, b),
     }

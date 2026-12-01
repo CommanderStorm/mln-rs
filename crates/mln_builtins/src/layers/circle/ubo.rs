@@ -24,7 +24,7 @@ uniform_block! {
 
 uniform_block! {
     /// Evaluated properties that do not depend on the tile. The
-    /// colors are the premultiplied `mln::Color` as r, g, b, a floats.
+    /// colors are premultiplied, as r, g, b, a floats.
     pub struct CircleEvaluatedPropsUBO {
         pub color: [f32; 4],
         pub stroke_color: [f32; 4],

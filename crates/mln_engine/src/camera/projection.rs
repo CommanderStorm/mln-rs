@@ -140,8 +140,10 @@ impl Projection {
     /// How much smaller the globe draws what is sized in pixels and aligned
     /// with the map than Mercator draws it at the equator: the cosine of the
     /// center's latitude, so that it keeps the size it has on Mercator at the
-    /// center, which the globe keeps everywhere; blended with Mercator's 1
-    /// through the projection transition as GL JS blends it.
+    /// center, which the globe keeps everywhere; 1 on Mercator. Through the
+    /// projection transition it stays the globe's: the shaders blend the
+    /// globe's geometry, sized at this scale, with Mercator's, so the blend
+    /// keeps the size both have at the center.
     #[must_use]
     pub fn map_aligned_scale(self, view: &View) -> f64 {
         match self {
@@ -151,7 +153,7 @@ impl Projection {
     }
 
     /// Ratio of a screen pixel at the map center to one at the same zoom on
-    /// Mercator, blended the same way.
+    /// Mercator, blended with Mercator's 1 through the projection transition.
     #[must_use]
     pub fn pixel_scale(self, view: &View) -> f64 {
         match self {
@@ -164,7 +166,8 @@ impl Projection {
     /// `point` of `tile_id`, over the tile's `pixels_to_tile_units`: on the
     /// globe, [`map_aligned_scale`](Self::map_aligned_scale) over the cosine
     /// of the point's latitude, as Mercator's tile units shrink toward the
-    /// poles; 1 on Mercator; blended the same way.
+    /// poles; 1 on Mercator; blended with Mercator's 1 through the
+    /// projection transition.
     #[must_use]
     pub(crate) fn map_aligned_scale_at(self, view: &View, point: &Point<f64>, tile_id: &UnwrappedTileID) -> f64 {
         match self {

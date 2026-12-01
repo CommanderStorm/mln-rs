@@ -281,10 +281,7 @@ impl Placer<'_> {
         let symbol_crossing = |symbol: &SymbolInstance| {
             let text = symbol.text.as_ref();
             let first_anchor = text.and_then(|text| text.variable_anchors.as_ref()).and_then(|offsets| {
-                offsets
-                    .into_iter()
-                    .next()
-                    .map(|pair| (pair.anchor_type, offsets.get_offset_by_anchor(&pair.anchor_type)))
+                offsets.into_iter().next().map(|pair| (pair.anchor_type, offsets.offset_by_anchor(&pair.anchor_type)))
             });
             // Shifted to the first variable anchor, for the text and for an
             // icon fitted to it.

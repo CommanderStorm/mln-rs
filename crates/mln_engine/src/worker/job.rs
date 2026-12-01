@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::collections::VecSet;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::GlobalStateMap;
 use mln_style::hash::HashMap;
@@ -137,6 +138,10 @@ pub(crate) struct SourceStyle {
     pub(crate) font_faces: Option<Arc<FontFaces>>,
     /// Whether the style has a `glyphs` URL.
     pub(crate) glyph_pbfs: bool,
+    /// The mapping of the map's world square, which the source's tiles
+    /// divide and `within` and `distance` take their features to lng/lat
+    /// through.
+    pub(crate) world: WorldMapping,
 }
 
 impl SourceStyle {
@@ -147,6 +152,7 @@ impl SourceStyle {
         global_state: Option<&Arc<GlobalStateMap>>,
         font_faces: Option<&Arc<FontFaces>>,
         glyph_pbfs: bool,
+        world: &WorldMapping,
     ) -> bool {
         fn same<T: ?Sized>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
             match (a, b) {
@@ -160,6 +166,7 @@ impl SourceStyle {
             && same(self.global_state.as_ref(), global_state)
             && same(self.font_faces.as_ref(), font_faces)
             && self.glyph_pbfs == glyph_pbfs
+            && self.world == *world
     }
 }
 
@@ -219,7 +226,7 @@ pub(crate) fn run_job(
             guard.finish(result, JobTimes::default());
         }),
         Job::Dem { data, encoding } => decoder::decode(&data, move |image| {
-            let dem = image.and_then(|image| DEMData::new(&image, encoding).map_err(Error::native));
+            let dem = image.and_then(|image| DEMData::new(&image, encoding).map_err(Error::failed));
             guard.finish(dem.map_or_else(JobResult::Failed, JobResult::Dem), JobTimes::default());
         }),
     }
@@ -243,7 +250,7 @@ impl<F: FnOnce(Reply, JobTimes)> ReplyGuard<F> {
 impl<F: FnOnce(Reply, JobTimes)> Drop for ReplyGuard<F> {
     fn drop(&mut self) {
         if let Some(done) = self.done.take() {
-            let result = JobResult::Failed(Error::native("the tile's job panicked"));
+            let result = JobResult::Failed(Error::failed("the tile's job panicked"));
             done(Reply { id: self.id, result }, JobTimes::default());
         }
     }
@@ -272,7 +279,7 @@ fn layout(
     };
 
     let tile_id = id.tile.id;
-    let zoom = f32::from(tile_id.overscaled_z);
+    let zoom = f64::from(tile_id.overscaled_z);
     let layers: Vec<Arc<dyn ErasedEvaluatedLayer>> = style
         .layers
         .iter()
@@ -286,6 +293,7 @@ fn layout(
         global_state: style.global_state.as_ref(),
         font_faces: style.font_faces.as_ref(),
         glyph_pbfs: style.glyph_pbfs,
+        world: &style.world,
         available_images: &available_images,
         params,
     };
@@ -382,6 +390,10 @@ impl DiscoveryMemo {
         drop(evicted);
     }
 }
+
+#[cfg(test)]
+#[path = "job_test.rs"]
+mod tests;
 
 /// What a worker's data cache keeps by default.
 pub(crate) const DEFAULT_DATA_CACHE_BYTES: usize = 32 << 20;

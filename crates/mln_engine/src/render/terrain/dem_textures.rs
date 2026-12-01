@@ -68,7 +68,7 @@ impl DemTextures {
 
 #[cfg(test)]
 mod tests {
-    use mln_gfx::gpu::{Caps, ClipDepthRange};
+    use mln_gfx::gpu::Gpu as _;
     use mln_style::tileset::RasterEncoding;
 
     use super::*;
@@ -76,20 +76,7 @@ mod tests {
     use crate::tile_store::dem::Offset;
 
     fn context() -> Context {
-        Context::new(
-            Caps {
-                buffer_offset_alignment: 256,
-                max_texture_size: 4096,
-                half_float_render_targets: false,
-                clip_depth: ClipDepthRange::ZeroToOne,
-                render_target_depth: None,
-                clear_stencil_with_pass: false,
-                cpu_rasterizer: false,
-                max_line_width: 1.0,
-                binds_vertex_buffers: false,
-            },
-            1.0,
-        )
+        Context::new(*crate::tests::fake_gpu::FakeGpu::default().caps(), 1.0)
     }
 
     fn dem() -> DemContents {

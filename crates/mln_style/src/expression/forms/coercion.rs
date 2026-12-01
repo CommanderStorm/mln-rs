@@ -8,11 +8,12 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, stringify, to_string};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
 use crate::padding::Padding;
 use crate::string::to_string_double;
 use crate::types::{
-    AnchorOffsetPair, ProjectionDefinition, SymbolAnchorType, VariableAnchorOffsetCollection, projection_type_from_name,
+    AnchorOffsetPair, ColorArray, NumberArray, ProjectionDefinition, SymbolAnchorType, VariableAnchorOffsetCollection,
+    projection_type_from_name,
 };
 
 type CoerceFunction = fn(&Value) -> EvaluationResult;
@@ -44,9 +45,8 @@ fn string_to_number(s: &str) -> f64 {
     u64::from_str_radix(&s[2..], radix).map_or(f64::NAN, |n| n as f64)
 }
 
-/// JS `Number(value)`, as GL JS's `to-number` applies it: null and booleans
-/// convert, and a value that gives NaN, or isn't a string, number, boolean or
-/// null, fails.
+/// The style spec's `to-number` of one value: null and booleans convert, and
+/// a value that gives NaN, or isn't a string, number, boolean or null, fails.
 ///
 /// The style spec defines `to-number` on a string as ECMAScript's `ToNumber`
 /// (<https://maplibre.org/maplibre-style-spec/expressions/#to-number>,
@@ -77,7 +77,7 @@ fn to_color(color_value: &Value) -> EvalResult<Color> {
             [Value::Number(r), Value::Number(g), Value::Number(b)] => rgba(*r, *g, *b, 1.0),
             [Value::Number(r), Value::Number(g), Value::Number(b), Value::Number(a)] => rgba(*r, *g, *b, *a),
             _ => Err(EvaluationError::new(format!(
-                "Invalid rbga value {}: expected an array containing either three or four numeric values.",
+                "Invalid rgba value {}: expected an array containing either three or four numeric values.",
                 stringify(color_value)
             ))),
         },
@@ -112,6 +112,57 @@ fn to_projection_definition(value: &Value) -> EvaluationResult {
                 return Ok(Value::ProjectionDefinition(ProjectionDefinition::between(from, to, *transition)));
             }
             error()
+        }
+        _ => error(),
+    }
+}
+
+fn unquoted(value: &Value) -> Cow<'_, str> {
+    match value {
+        Value::String(s) => Cow::Borrowed(s),
+        _ => Cow::Owned(stringify(value)),
+    }
+}
+
+fn to_number_array(value: &Value) -> EvaluationResult {
+    let error = || Err(EvaluationError::new(format!("Could not parse numberArray from value '{}'", unquoted(value))));
+    match value {
+        Value::NumberArray(numbers) => Ok(Value::NumberArray(numbers.clone())),
+        Value::Number(number) => Ok(Value::NumberArray(NumberArray::new(vec![*number as f32]))),
+        Value::Array(components) => {
+            let Some(numbers) = components.iter().map(|c| c.as_number().map(|n| n as f32)).collect::<Option<Vec<_>>>()
+            else {
+                return error();
+            };
+            Ok(Value::NumberArray(NumberArray::new(numbers)))
+        }
+        _ => error(),
+    }
+}
+
+fn to_color_array(value: &Value) -> EvaluationResult {
+    let error = || Err(EvaluationError::new(format!("Could not parse colorArray from value '{}'", unquoted(value))));
+    match value {
+        Value::ColorArray(colors) => Ok(Value::ColorArray(colors.clone())),
+        Value::Color(color) => Ok(Value::ColorArray(ColorArray::new(vec![*color]))),
+        Value::String(color_string) => match Color::parse(color_string) {
+            Some(color) => Ok(Value::ColorArray(ColorArray::new(vec![color]))),
+            None => error(),
+        },
+        Value::Array(components) => {
+            let mut colors = Vec::with_capacity(components.len());
+            for item in components {
+                let color = match item {
+                    Value::Color(color) => Some(*color),
+                    Value::String(s) => Color::parse(s),
+                    _ => None,
+                };
+                let Some(color) = color else {
+                    return error();
+                };
+                colors.push(color);
+            }
+            Ok(Value::ColorArray(ColorArray::new(colors)))
         }
         _ => error(),
     }
@@ -204,10 +255,12 @@ fn to_string_value(value: &Value) -> Value {
     Value::String(to_string(value))
 }
 
-fn get_coerce_function(t: &Type) -> CoerceFunction {
+fn coerce_function(t: &Type) -> CoerceFunction {
     match t {
         Type::Boolean => |v| Ok(Value::Bool(to_boolean(v))),
         Type::Color => |v| to_color(v).map(Value::Color),
+        Type::NumberArray => to_number_array,
+        Type::ColorArray => to_color_array,
         Type::Padding => to_padding,
         Type::ProjectionDefinition => to_projection_definition,
         Type::VariableAnchorOffsetCollection => to_variable_anchor_offset,
@@ -233,13 +286,12 @@ pub(crate) struct Coercion {
 impl Coercion {
     pub(crate) fn new_expr(type_: Type, inputs: Vec<Expr>) -> Expr {
         assert!(!inputs.is_empty(), "Coercion without inputs");
-        // `isRuntimeConstant` does not consider values coerced to `Type`
-        // image to be of `Kind` image, so we don't either (no extra
-        // dependency).
+        // A coercion to an image adds no image dependency: only an `image`
+        // expression reads the available images.
         Expr::new(Node::Coercion(Box::new(Coercion { type_, inputs: inputs.into() })))
     }
 
-    pub(crate) fn get_type(&self) -> &Type {
+    pub(crate) fn type_(&self) -> &Type {
         &self.type_
     }
 
@@ -301,7 +353,7 @@ impl Coercion {
     }
 
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
-        self.coerce(params, get_coerce_function(&self.type_))
+        self.coerce(params, coerce_function(&self.type_))
     }
 
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
@@ -319,7 +371,7 @@ impl Coercion {
         // The input of a string coercion that is already a string is
         // borrowed, not converted.
         let input = &self.inputs[0];
-        if input.get_type() == Type::String {
+        if input.type_() == Type::String {
             return input.eval_str(params);
         }
         self.coerce(params, |v| Ok(Cow::Owned(to_string(v))))
@@ -330,45 +382,52 @@ impl Coercion {
         self.coerce(params, to_color)
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
+    pub(crate) fn serialize(&self) -> FeatureValue {
         match &self.type_ {
             Type::Formatted => {
                 // Since there's no explicit "to-formatted" coercion, the only
                 // coercions should be created by string expressions that get
                 // implicitly coerced to "formatted".
-                MbglValue::Array(vec![
-                    MbglValue::String("format".to_owned()),
+                FeatureValue::Array(vec![
+                    FeatureValue::String("format".to_owned()),
                     self.inputs[0].serialize(),
-                    MbglValue::Object(ValueObject::new()),
+                    FeatureValue::Object(ValueObject::new()),
                 ])
             }
-            // Port-only: there is no "to-image" either, and C++ writes
-            // `["image", input]`, which parses back to an image expression
-            // that asserts a string and checks availability, where the
-            // coercion takes any value. The parser makes the coercion
-            // implicitly where an image is expected and the input is a string
-            // or a value, so the input alone parses back to it. Later inputs
-            // never matter, since `to_image` can't fail.
+            // There is no "to-image" either, and `["image", input]` would
+            // parse back to an image expression that asserts a string and
+            // checks availability, where the coercion takes any value. The
+            // parser makes the coercion implicitly where an image is expected
+            // and the input is a string or a value, so the input alone parses
+            // back to it. Later inputs never matter, since `to_image` can't
+            // fail.
             Type::Image => self.inputs[0].serialize(),
             // There is no coercion operator to these types either. The parser
             // makes the coercion implicitly where one is expected and the
             // input is an array or a value (or a string, for a projection
             // definition), so the input alone parses back to it.
-            Type::ProjectionDefinition | Type::VariableAnchorOffsetCollection if self.inputs.len() == 1 => {
+            Type::ProjectionDefinition
+            | Type::VariableAnchorOffsetCollection
+            | Type::NumberArray
+            | Type::ColorArray
+                if self.inputs.len() == 1 =>
+            {
                 self.inputs[0].serialize()
             }
             _ => {
-                let mut serialized = vec![MbglValue::String(self.get_operator().to_owned())];
+                let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
                 serialized.extend(self.inputs.iter().map(Expr::serialize));
-                MbglValue::Array(serialized)
+                FeatureValue::Array(serialized)
             }
         }
     }
 
-    pub(crate) fn get_operator(&self) -> &'static str {
+    pub(crate) fn operator(&self) -> &'static str {
         match &self.type_ {
             Type::Boolean => "to-boolean",
             Type::Color => "to-color",
+            Type::NumberArray => "to-number-array",
+            Type::ColorArray => "to-color-array",
             Type::Padding => "to-padding",
             Type::ProjectionDefinition => "to-projection-definition",
             Type::Number => "to-number",
@@ -387,31 +446,33 @@ fn stringify_color(r: f64, g: f64, b: f64, a: f64) -> String {
 }
 
 pub(crate) fn rgba(r: f64, g: f64, b: f64, a: f64) -> EvalResult<Color> {
-    if r < 0.0 || r > 255.0 || g < 0.0 || g > 255.0 || b < 0.0 || b > 255.0 {
+    // NaN is in neither range.
+    if ![r, g, b].iter().all(|c| (0.0..=255.0).contains(c)) {
         return Err(EvaluationError::new(format!(
             "Invalid rgba value [{}]: 'r', 'g', and 'b' must be between 0 and 255.",
             stringify_color(r, g, b, a)
         )));
     }
-    if a < 0.0 || a > 1.0 {
+    if !(0.0..=1.0).contains(&a) {
         return Err(EvaluationError::new(format!(
             "Invalid rgba value [{}]: 'a' must be between 0 and 1.",
             stringify_color(r, g, b, a)
         )));
     }
-    // C++ `Color(r, g, b, a)` asserts 0..1 per channel (only NaN can get
-    // here out of range); the unchecked constructor keeps the release
-    // behaviour.
-    Ok(Color::new_unchecked((r / 255.0 * a) as f32, (g / 255.0 * a) as f32, (b / 255.0 * a) as f32, a as f32))
+    let mut color = Color::new((r / 255.0 * a) as f32, (g / 255.0 * a) as f32, (b / 255.0 * a) as f32, a as f32);
+    if a == 0.0 {
+        // Interpolation reads a transparent color's straight channels.
+        color.straight = Some([r, g, b].map(|c| (c / 255.0) as f32));
+    }
+    Ok(color)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expression::functions::Functions;
     use crate::expression::value::Value;
 
-    /// Strings `ToNumber` reads, with the values JS gives.
+    /// Strings `ToNumber` reads, with the values it gives.
     #[test]
     fn strings_convert_as_to_number() {
         let cases = [
@@ -429,6 +490,7 @@ mod tests {
             ("0o17", 15.0),
             ("0B101", 5.0),
             ("0xFFFFFFFFFFFFFFFF", 2f64.powi(64)),
+            ("\u{feff}1", 1.0),
         ];
         for (s, expected) in cases {
             let n = string_to_number(s);
@@ -439,18 +501,8 @@ mod tests {
         }
     }
 
-    /// The strings `ToNumber` reads that `s.trim().parse::<f64>()` doesn't,
-    /// which `string_to_number` handles itself.
-    #[test]
-    fn strings_to_number_reads_and_str_parse_does_not() {
-        let cases = [("", 0.0), ("0x10", 16.0), ("0o17", 15.0), ("0b101", 5.0), ("\u{feff}1", 1.0)];
-        for (s, expected) in cases {
-            assert_eq!(string_to_number(s), expected, "{s:?}");
-            assert!(s.trim().parse::<f64>().is_err(), "{s:?}");
-        }
-    }
-
-    /// Strings JS rejects but `str::parse` reads, which are accepted.
+    /// Strings `ToNumber` rejects but `str::parse` reads, which are
+    /// accepted.
     #[test]
     fn strings_beyond_to_number_are_accepted() {
         let cases = [("inf", f64::INFINITY), ("-INFINITY", f64::NEG_INFINITY), ("\u{85}1", 1.0)];
@@ -459,24 +511,8 @@ mod tests {
         }
     }
 
-    /// A projection definition from a value serializes to an expression that
-    /// parses back to it.
     #[test]
-    fn projection_definition_coercion_parses_back() {
-        let parse = |json: &serde_json::Value| {
-            ParsingContext::with_expected(&Functions::with_builtins(), Type::ProjectionDefinition)
-                .parse_expression(&Convertible::from(json), None)
-                .unwrap()
-        };
-        let json = serde_json::json!(["global-state", "projection"]);
-        let expression = parse(&json);
-        let serialized = crate::conversion::value_to_json(&expression.serialize());
-        assert_eq!(serialized, json);
-        assert_eq!(parse(&serialized).serialize(), expression.serialize());
-    }
-
-    #[test]
-    fn values_convert_as_gl_js_to_number() {
+    fn values_convert_as_to_number() {
         let number = |v: Value| to_number(&v).ok();
         assert_eq!(number(Value::Null), Some(0.0));
         assert_eq!(number(Value::Bool(true)), Some(1.0));

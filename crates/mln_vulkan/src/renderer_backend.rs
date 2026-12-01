@@ -32,7 +32,7 @@ impl RendererBackend {
     /// A backend on `device` for offscreen and borrowed targets, with one
     /// frame in flight.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when a Vulkan
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a Vulkan
     /// call fails.
     pub fn new(device: &Device) -> Result<Self, Error> {
         Self::with_frames(device, 1)
@@ -52,7 +52,7 @@ impl RendererBackend {
     }
 
     fn with_frames(device: &Device, max_frames: u32) -> Result<Self, Error> {
-        let gpu = VulkanGpu::with_frames(device, max_frames).map_err(|error| Error::native(error.to_string()))?;
+        let gpu = VulkanGpu::with_frames(device, max_frames).map_err(|error| Error::failed(error.to_string()))?;
         Ok(RendererBackend { gpu })
     }
 
@@ -63,7 +63,7 @@ impl RendererBackend {
 
     /// The name of the GPU.
     #[must_use]
-    pub fn get_device_name(&self) -> String {
+    pub fn device_name(&self) -> String {
         self.device()
             .shared
             .properties()

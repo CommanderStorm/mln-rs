@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 pub(crate) struct Property {
     pub(crate) name: String,
     pub(crate) spec: Map<String, Value>,
-    /// `property['light-property'] === true` (set for light properties).
+    /// Whether this is a light property, whose enum types are named
+    /// `Light...Type`.
     pub(crate) light: bool,
 }
 
@@ -14,17 +15,17 @@ impl Property {
         self.spec.get("type").and_then(Value::as_str).unwrap_or_else(|| panic!("{}: no type", self.name))
     }
 
-    /// `property.value` (the element type of an array).
+    /// The element type of an array.
     pub(crate) fn value(&self) -> Option<&str> {
         self.spec.get("value").and_then(Value::as_str)
     }
 
-    /// `property.length`.
+    /// The length of a fixed-length array.
     pub(crate) fn length(&self) -> Option<usize> {
         self.spec.get("length").and_then(Value::as_u64).map(|n| n as usize)
     }
 
-    /// `property['property-type']`.
+    /// How the property is evaluated: `data-driven`, `cross-faded`, ....
     pub(crate) fn property_type(&self) -> Option<&str> {
         self.spec.get("property-type").and_then(Value::as_str)
     }
@@ -35,7 +36,13 @@ impl Property {
         self.spec.get(key).and_then(Value::as_bool) == Some(true)
     }
 
-    /// `property.default` (None when the key is absent, i.e. `undefined`).
+    /// Whether `expression.interpolated` is true in the spec.
+    #[must_use]
+    pub(crate) fn interpolated(&self) -> bool {
+        self.spec.get("expression").and_then(|e| e.get("interpolated")).and_then(Value::as_bool) == Some(true)
+    }
+
+    /// The spec's default, if it has one.
     #[must_use]
     pub(crate) fn default(&self) -> Option<&Value> {
         self.spec.get("default")
@@ -46,12 +53,23 @@ impl Property {
         self.spec.get("period")
     }
 
+    /// Whether the property's expressions may read `parameter`, one of the
+    /// spec's `expression.parameters`.
+    #[must_use]
+    pub(crate) fn expression_parameter(&self, parameter: &str) -> bool {
+        self.spec
+            .get("expression")
+            .and_then(|expression| expression.get("parameters"))
+            .and_then(Value::as_array)
+            .is_some_and(|parameters| parameters.iter().any(|p| p == parameter))
+    }
+
     pub(crate) fn units(&self) -> Option<&str> {
         self.spec.get("units").and_then(Value::as_str)
     }
 }
 
-/// One entry of the `layers` array in generate-style-code.mjs.
+/// A layer type's properties.
 #[derive(Clone, Debug)]
 pub(crate) struct LayerSpec {
     pub(crate) type_: String,
@@ -62,18 +80,13 @@ pub(crate) struct LayerSpec {
 }
 
 /// Parses the style spec and applies the generator's changes to it: removes
-/// or narrows the properties MapLibre Native doesn't support, and adds the
-/// internal `symbol-screen-space` property.
+/// the properties the renderer doesn't support, and adds the internal
+/// `symbol-screen-space` property.
 pub(crate) fn load(text: &str) -> Result<Value, String> {
     let mut spec: Value = serde_json::from_str(text).map_err(|e| format!("v8.json: {e}"))?;
 
-    // https://github.com/maplibre/maplibre-native/issues/4517
-    zoom_only(&mut spec, "layout_symbol", "icon-rotation-alignment", "data-constant")?;
-
-    // Each extrusion's own opacity needs translucent extrusions sorted or
-    // resolved per pixel; one opacity for the layer is drawn as one surface.
-    // https://github.com/maplibre/maplibre-native/issues/5047
-    zoom_only(&mut spec, "paint_fill-extrusion", "fill-extrusion-opacity", "data-constant")?;
+    // Fills don't round their corners.
+    remove(&mut spec, &["paint_fill"], "fill-rounded-corner-distance")?;
 
     // internal use
     spec["layout_symbol"]["symbol-screen-space"] = json!({
@@ -86,39 +99,20 @@ pub(crate) fn load(text: &str) -> Result<Value, String> {
     Ok(spec)
 }
 
-/// Makes a data-driven property follow zoom (and global state) only, as
-/// `property_type`.
-fn zoom_only(spec: &mut Value, group: &str, property: &str, property_type: &str) -> Result<(), String> {
-    let entry = spec
-        .get_mut(group)
-        .and_then(|g| g.get_mut(property))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| format!("spec has no {group}.{property}"))?;
-    entry.insert("property-type".to_owned(), json!(property_type));
-    let parameters = entry
-        .get_mut("expression")
-        .and_then(|e| e.get_mut("parameters"))
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| format!("{group}.{property} has no expression parameters"))?;
-    parameters.retain(|p| p != "feature" && p != "feature-state");
-    Ok(())
+/// Removes the property `key` under `path`.
+fn remove(spec: &mut Value, path: &[&str], key: &str) -> Result<(), String> {
+    let mut node = &mut *spec;
+    for p in path {
+        node = node.get_mut(*p).ok_or_else(|| format!("spec has no {}", path.join(".")))?;
+    }
+    let object = node.as_object_mut().ok_or_else(|| format!("{} is not an object", path.join(".")))?;
+    object.shift_remove(key).map(|_| ()).ok_or_else(|| format!("spec has no {}.{key}", path.join(".")))
 }
 
-/// JSON doesn't have a defined order, so generate-style-code.mjs sorts the
-/// properties with `new Intl.Collator("en-US").compare`. For names made of
-/// lowercase ASCII letters, digits and '-', ICU's root collation (which en-US
-/// uses; punctuation is not ignorable) orders them like their bytes: '-'
-/// sorts before digits, digits before letters, and a prefix first. Other
-/// characters are rejected rather than guessed.
-pub(crate) fn sort_like_collator(properties: &mut [Property]) {
-    for p in properties.iter() {
-        assert!(
-            p.name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
-            "property name {:?} needs ICU collation, which the generator does not implement",
-            p.name
-        );
-    }
-    properties.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+/// Sorts properties by name, so that their order doesn't depend on the
+/// spec's.
+fn sort_by_name(properties: &mut [Property]) {
+    properties.sort_by(|a, b| a.name.cmp(&b.name));
 }
 
 /// The properties under `key`, in the spec's order.
@@ -137,12 +131,11 @@ fn spec_properties(spec: &Value, key: &str, skip_visibility: bool) -> Result<Vec
 
 fn properties_of(spec: &Value, key: &str, skip_visibility: bool) -> Result<Vec<Property>, String> {
     let mut result = spec_properties(spec, key, skip_visibility)?;
-    sort_like_collator(&mut result);
+    sort_by_name(&mut result);
     Ok(result)
 }
 
-/// The `layers` array of generate-style-code.mjs, in `spec.layer.type.values`
-/// order.
+/// Each layer type's properties, in the spec's order of layer types.
 pub(crate) fn layers(spec: &Value) -> Result<Vec<LayerSpec>, String> {
     let types = spec["layer"]["type"]["values"].as_object().ok_or("spec has no layer.type.values")?;
     let mut result = Vec::new();

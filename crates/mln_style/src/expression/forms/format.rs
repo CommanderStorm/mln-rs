@@ -8,7 +8,7 @@ use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, from_expression_value, to_string};
 use crate::expression::{EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
 use crate::types::VerticalAlign;
 
 /// A section of a `format` expression: its content and options.
@@ -78,7 +78,7 @@ impl FormatExpression {
     }
 
     #[must_use]
-    pub fn get_sections(&self) -> &[FormatExpressionSection] {
+    pub fn sections(&self) -> &[FormatExpressionSection] {
         &self.sections
     }
 
@@ -166,7 +166,7 @@ impl FormatExpression {
                 // Image sections take no text options.
                 continue;
             }
-            // `toString(Value)` always produces a string.
+            // Any value converts to a string.
             let evaluated_text = to_string(&content_result);
 
             let mut evaluated_font_scale = None;
@@ -222,8 +222,8 @@ impl FormatExpression {
         }
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        let mut serialized = vec![MbglValue::String("format".to_owned())];
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        let mut serialized = vec![FeatureValue::String("format".to_owned())];
         for section in &self.sections {
             serialized.push(section.content.serialize());
             let mut options = ValueObject::new();
@@ -239,8 +239,8 @@ impl FormatExpression {
             if let Some(vertical_align) = &section.vertical_align {
                 options.insert(K_FORMATTED_SECTION_VERTICAL_ALIGN.to_owned(), vertical_align.serialize());
             }
-            serialized.push(MbglValue::Object(options));
+            serialized.push(FeatureValue::Object(options));
         }
-        MbglValue::Array(serialized)
+        FeatureValue::Array(serialized)
     }
 }

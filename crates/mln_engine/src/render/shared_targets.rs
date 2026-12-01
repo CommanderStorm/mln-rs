@@ -102,10 +102,10 @@ impl Routing {
             |name: &Arc<str>| targets.iter().position(|(declared, _)| declared == name).ok_or_else(|| Arc::clone(name));
         // In the style's order, which is the render layers'.
         let routes = style
-            .get_layers()
+            .layers()
             .filter_map(|layer| {
-                let to = routes.get(layer.get_id())?;
-                Some((*indexes.get(layer.get_id())?, target(to)))
+                let to = routes.get(layer.id())?;
+                Some((*indexes.get(layer.id())?, target(to)))
             })
             .collect();
         Routing { targets, routes }
@@ -144,17 +144,36 @@ enum Warning {
 }
 
 impl Warning {
-    fn message(self, id: &str, name: &str) -> String {
+    fn log(self, id: &str, name: &str) {
         match self {
-            Warning::Undeclared => format!("Layer \"{id}\" draws on the map: \"{name}\" is no shared target"),
-            Warning::Unroutable => format!("Layer \"{id}\" draws on the map: its type draws on the map alone"),
-            Warning::Backdrop => {
-                format!("Layer \"{id}\" draws on the map: its blend reads what is behind it, which needs the map")
-            }
-            Warning::Cycle => {
-                format!("Layer \"{id}\" draws on the map: drawing into \"{name}\" would make it read what it draws")
-            }
-            Warning::UndeclaredRead => format!("Layer \"{id}\" reads nothing: \"{name}\" is no shared target"),
+            Warning::Undeclared => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                shared_target = name,
+                "Layer draws on the map: its shared target isn't declared"
+            ),
+            Warning::Unroutable => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                "Layer draws on the map: its type draws on the map alone"
+            ),
+            Warning::Backdrop => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                "Layer draws on the map: its blend reads what is behind it, which needs the map"
+            ),
+            Warning::Cycle => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                shared_target = name,
+                "Layer draws on the map: drawing into its shared target would make it read what it draws"
+            ),
+            Warning::UndeclaredRead => tracing::warn!(
+                target: log_target::RENDER,
+                layer_id = id,
+                shared_target = name,
+                "Layer reads nothing: its shared target isn't declared"
+            ),
         }
     }
 }
@@ -184,7 +203,7 @@ impl Warnings {
             return false;
         }
         self.this.push((Box::from(id), warning));
-        log::warn!(target: log_target::RENDER, "{}", warning.message(id, name));
+        warning.log(id, name);
         true
     }
 
@@ -460,25 +479,10 @@ impl SharedTargets {
 
 #[cfg(test)]
 mod tests {
-    use mln_gfx::gpu::{Caps, ClipDepthRange};
-
     use super::*;
 
     fn context() -> Context {
-        Context::new(
-            Caps {
-                buffer_offset_alignment: 256,
-                max_texture_size: 4096,
-                half_float_render_targets: false,
-                clip_depth: ClipDepthRange::ZeroToOne,
-                render_target_depth: None,
-                clear_stencil_with_pass: false,
-                cpu_rasterizer: false,
-                max_line_width: 1.0,
-                binds_vertex_buffers: false,
-            },
-            1.0,
-        )
+        Context::new(*crate::tests::fake_gpu::FakeGpu::default().caps(), 1.0)
     }
 
     /// Shared targets of `names`, as a frame begins them.

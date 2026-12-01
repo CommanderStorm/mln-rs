@@ -12,6 +12,7 @@ use std::sync::Arc;
 use mln_engine::image::ImageType;
 use mln_engine::layer::binders::{PatternDependency, PatternLayerMap};
 use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, Image};
 use mln_style::feature::{GeometryCollection, GeometryTileFeature};
@@ -52,14 +53,23 @@ pub(crate) trait PatternLayoutSpec: Send + Sized + 'static {
 
     fn evaluate_layout(layer: &EvaluatedLayer<Self::Type>, parameters: &PropertyEvaluationParameters) -> Self::Layout;
     fn pattern_property(layer: &EvaluatedLayer<Self::Type>) -> &Evaluated<Image>;
+    /// Whether the layer type draws `feature`'s kind of geometry. A feature
+    /// it doesn't draw stays out of the bucket and the feature index. The
+    /// default draws every feature.
+    fn draws(_feature: &dyn GeometryTileFeature) -> bool {
+        true
+    }
     /// Whether the layout of a group led by `leader` sorts its features by
     /// key (see the file comment).
     fn sorted(leader: &EvaluatedLayer<Self::Type>) -> bool;
+    /// The sort key of `feature`, in the tile `canonical` of the world
+    /// square of `world`, at `zoom`.
     fn sort_key(
         layout: &Self::Layout,
         feature: &dyn GeometryTileFeature,
-        zoom: f32,
+        zoom: f64,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
     ) -> f32;
     /// The sort key when it is the same for every feature.
     fn constant_sort_key(layout: &Self::Layout) -> Option<f32>;
@@ -105,6 +115,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
         let unavailable_images = cx.unavailable_images();
         let zoom = cx.zoom();
         let canonical = cx.tile().canonical;
+        let world = cx.world();
         let layout = S::evaluate_layout(&group[0], &cx.parameters());
 
         let has_pattern = uses_pattern::<S>(group);
@@ -128,7 +139,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                 continue;
             }
             let feature = tile_layer.feature(i)?;
-            if !selection.selects(&feature) {
+            if !S::draws(&feature) || !selection.selects(&feature) {
                 continue;
             }
             let mut pattern_dependency_map = PatternLayerMap::default();
@@ -146,7 +157,8 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                                     &EvaluationContext::with_zoom_feature(zoom, Some(&feature))
                                         .with_available_images(Some(available_images))
                                         .with_unavailable_images(Some(unavailable_images))
-                                        .with_canonical_tile_id(Some(&canonical)),
+                                        .with_canonical_tile_id(Some(&canonical))
+                                        .with_world(Some(world)),
                                 )
                             };
                             let [min, mid, max] = [at(zoom - 1.0), at(zoom), at(zoom + 1.0)];
@@ -154,7 +166,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
                             // An empty pattern name means no pattern, so it is not an
                             // image dependency.
                             for pattern in [&min, &mid, &max] {
-                                if !pattern.to.empty() {
+                                if !pattern.to.is_empty() {
                                     cx.need_image(pattern.to.id(), ImageType::Pattern);
                                 }
                             }
@@ -171,7 +183,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
             if let Some(sort_key) = constant_sort_key {
                 features.push(PatternFeature { i, sort_key, patterns: pattern_dependency_map });
             } else if sorted {
-                let sort_key = S::sort_key(&layout, &feature, zoom, &canonical);
+                let sort_key = S::sort_key(&layout, &feature, zoom, &canonical, world);
                 let pattern_feature = PatternFeature { i, sort_key, patterns: pattern_dependency_map };
                 // Before the first feature whose key is not less.
                 let lower_bound = features.partition_point(|f| f.sort_key < sort_key);
@@ -249,11 +261,14 @@ impl PatternLayoutSpec for FillLayoutSpec {
     fn sort_key(
         layout: &Self::Layout,
         feature: &dyn GeometryTileFeature,
-        zoom: f32,
+        zoom: f64,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
     ) -> f32 {
         layout.fill_sort_key.evaluate(
-            &EvaluationContext::with_zoom_feature(zoom, Some(feature)).with_canonical_tile_id(Some(canonical)),
+            &EvaluationContext::with_zoom_feature(zoom, Some(feature))
+                .with_canonical_tile_id(Some(canonical))
+                .with_world(Some(world)),
         )
     }
     fn constant_sort_key(layout: &Self::Layout) -> Option<f32> {
@@ -303,11 +318,14 @@ impl PatternLayoutSpec for LineLayoutSpec {
     fn sort_key(
         layout: &Self::Layout,
         feature: &dyn GeometryTileFeature,
-        zoom: f32,
+        zoom: f64,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
     ) -> f32 {
         layout.line_sort_key.evaluate(
-            &EvaluationContext::with_zoom_feature(zoom, Some(feature)).with_canonical_tile_id(Some(canonical)),
+            &EvaluationContext::with_zoom_feature(zoom, Some(feature))
+                .with_canonical_tile_id(Some(canonical))
+                .with_world(Some(world)),
         )
     }
     fn constant_sort_key(layout: &Self::Layout) -> Option<f32> {
@@ -326,7 +344,7 @@ impl PatternLayoutSpec for LineLayoutSpec {
         tessellator: &mut Tessellator,
     ) {
         for line in geometry.iter() {
-            bucket.add_geometry(line, feature, cx.canonical(), tessellator);
+            bucket.add_geometry(line, feature, cx.canonical(), cx.world(), tessellator);
         }
         let length = bucket.vertices.len();
         cx.populate(&mut bucket.paint_property_binders, index, feature, length, None, Some(patterns));

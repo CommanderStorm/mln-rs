@@ -106,6 +106,7 @@ impl Session {
         let pool = super::pool();
         let options = MapOptions { map_mode: MapMode::Continuous, size: SIZE, ..Default::default() };
         let mut map = Map::new(options, Arc::clone(&registry), &pool).unwrap();
+        super::hold_clock(&map);
         let gpu = FakeGpu::default();
         let mut renderer = Renderer::new(
             &gpu,

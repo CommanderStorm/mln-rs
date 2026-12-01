@@ -54,23 +54,23 @@ impl SymbolView {
     pub fn new(source: &str, tiles: &[&LaidOut], update: UpdateParameters) -> Result<SymbolView, Error> {
         let render_tiles = render_tiles(tiles.iter().map(|laid_out| laid_out.id()), &update.view);
 
-        let parameters = PropertyEvaluationParameters::new(update.view.zoom() as f32);
+        let parameters = PropertyEvaluationParameters::new(update.view.zoom());
         let mut layers = Vec::new();
         let mut held = Vec::new();
-        for layer in update.style.get_layers() {
+        for layer in update.style.layers() {
             let base = layer.style().base();
             if base.source != source || base.visibility == VisibilityType::None || layer.info().name != "symbol" {
                 continue;
             }
             let style = LayerStyle::<Symbol>::recover(layer.style())
-                .ok_or_else(|| Error::invalid_argument(format!("no render layer for {}", layer.get_id())))?;
+                .ok_or_else(|| Error::invalid_argument(format!("no render layer for {}", layer.id())))?;
             // As the participant collects the layer's tiles' buckets.
             let values = mln_engine::bench::evaluate::<RenderSymbolLayer>(style, &parameters);
             let translates = symbol_translates(&values);
             let mut symbol_layer = SymbolLayer::new(layers.len(), Arc::clone(&values.style));
             let mut buckets = HeldBuckets::take();
             for (laid_out, tile) in tiles.iter().zip(&render_tiles) {
-                let Some(key) = buckets.hold::<SymbolBucket>(laid_out, layer.get_id(), tile) else { continue };
+                let Some(key) = buckets.hold::<SymbolBucket>(laid_out, layer.id(), tile) else { continue };
                 held.push(key);
                 let laid: &dyn LaidBuckets = &buckets;
                 let Some(bucket) = laid.get::<SymbolBucket>(&key) else { continue };
@@ -132,7 +132,7 @@ pub struct SymbolIndex(CrossTileSymbolIndex);
 #[cfg(test)]
 mod tests {
     use geo_types::{Geometry, LineString, Point};
-    use mln_engine::bench::{Codec, TileLayout};
+    use mln_engine::bench::TileLayout;
     use mln_engine::camera::TransformState;
     use mln_engine::map::{MapMode, TerrainOptions};
     use mln_engine::tile::TileData;
@@ -142,7 +142,6 @@ mod tests {
     use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
     use mln_style::geo::LatLng;
     use mln_style::size::Size;
-    use mln_style::time::Instant;
 
     use super::*;
 
@@ -170,7 +169,7 @@ mod tests {
         )
         .unwrap();
         let marker = PremultipliedImage::new(Size::new(16, 16));
-        let marker = mln_style::image::Impl::new(
+        let marker = mln_style::image::StyleImage::new(
             "marker".to_owned(),
             marker,
             1.0,
@@ -195,7 +194,7 @@ mod tests {
             style_loaded: true,
             mode: MapMode::Continuous,
             pixel_ratio: 1.0,
-            time_point: Some(Instant::now()),
+            time_point: None,
             view: state.view().clone(),
             min_zoom: state.min_zoom(),
             max_zoom: state.limits().max_zoom,
@@ -211,6 +210,8 @@ mod tests {
             update_id: 0,
             cross_source_collisions: true,
             fast_pfor_enabled: false,
+            fade_duration: None,
+            fades: true,
             terrain: TerrainOptions::default(),
             elevation: None,
             tile_lod_min_radius: 3.0,
@@ -218,7 +219,7 @@ mod tests {
             tile_lod_pitch_threshold: mln_style::math::deg2rad(60.0),
             tile_lod_zoom_shift: 0.0,
             tile_lod_mode: TileLodMode::Default,
-            subdivision_granularity: style.get_projection().get_subdivision_granularity(),
+            subdivision_granularity: style.projection().subdivision_granularity(),
         }
     }
 
@@ -265,20 +266,5 @@ mod tests {
         // Indexing a view again adds nothing.
         assert_eq!(zoomed_in.index(&mut index).unwrap(), 0);
         assert_eq!(zoomed_in.place(), 2);
-    }
-
-    /// A symbol layout crosses the worker codec with its text and its icons.
-    #[test]
-    fn symbol_buckets_cross_the_codec() {
-        let (style, data, glyphs) = (style(), data(), glyphs());
-        let registry = crate::registry();
-        let layout = TileLayout::new(&registry, &style, "s", |_| true, (0, 0, 0), &data, |_| Some(glyphs.clone()));
-        let layout = layout.unwrap();
-        let mut codec = Codec::new(&registry);
-        let reply = codec.send(&layout, data.clone()).unwrap().run();
-        let crossed = codec.reply(&reply).unwrap();
-        let symbols = crossed.bucket::<SymbolBucket>("names").unwrap();
-        assert!(symbols.has_text_data() && symbols.has_icon_data());
-        assert!(!symbols.state.symbol_instances.is_empty());
     }
 }

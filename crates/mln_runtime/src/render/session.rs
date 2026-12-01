@@ -637,9 +637,11 @@ impl SessionShared {
             } else {
                 "only a detach frees OpenGL and WebGPU objects"
             };
-            log::warn!(
+            tracing::warn!(
                 target: log_target::RENDER,
-                "An abandoned render session keeps {kept} graphics objects until the process exits: {reason}"
+                count = kept,
+                reason,
+                "An abandoned render session keeps graphics objects until the process exits"
             );
         }
         let lost = || Error::target_lost("the render session was abandoned");
@@ -675,7 +677,7 @@ fn check_usable(state: &SessionState) -> Result<(), Error> {
     match state.lifecycle {
         RenderSessionState::Attaching | RenderSessionState::Attached => Ok(()),
         RenderSessionState::Failed => {
-            Err(state.failure.clone().unwrap_or_else(|| Error::native("the render session failed")))
+            Err(state.failure.clone().unwrap_or_else(|| Error::failed("the render session failed")))
         }
         RenderSessionState::Detaching | RenderSessionState::Detached | RenderSessionState::Abandoned => {
             Err(Error::invalid_state("the render session is not attached: it was detached or abandoned"))
@@ -741,9 +743,12 @@ fn wake_unlocked(wake: &Wake) {
     }
 }
 
-/// Sizes in pixels a target of `size` logical pixels at `pixel_ratio`.
-pub(crate) fn physical_size(size: Size, pixel_ratio: f32) -> Size {
-    Size::new((size.width as f32 * pixel_ratio) as u32, (size.height as f32 * pixel_ratio) as u32)
+/// Sizes in pixels a target of `size` logical pixels at `scale_factor`, by
+/// [`LogicalExtent::physical_size`].
+pub(crate) fn physical_size(size: Size, scale_factor: f64) -> Result<Size, Error> {
+    LogicalExtent::new(size, scale_factor)
+        .physical_size()
+        .ok_or_else(|| Error::invalid_argument(format!("{size:?} at scale factor {scale_factor} has no physical size")))
 }
 
 /// A render session: a renderer that draws a map into a target, on a thread
@@ -1028,7 +1033,7 @@ fn start_thread(shared: Arc<SessionShared>) -> Result<(ThreadId, Option<Joined>)
         queue.close();
         drop(worker);
     })
-    .map_err(|error| Error::native(format!("can't start the render session's thread: {error}")))?;
+    .map_err(|error| Error::failed(format!("can't start the render session's thread: {error}")))?;
     let thread_id = thread.thread().id();
     // The thread ends by itself once the session ends.
     Ok((thread_id, Some(Joined::new(thread))))
@@ -1433,7 +1438,7 @@ impl RenderSession {
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for an
     /// offscreen session or an exported ring, whose targets are their own.
-    /// Completes with [`ErrorKind::Native`](mln_style::error::ErrorKind) when a ring
+    /// Completes with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when a ring
     /// can't submit its work on the textures, which it keeps then.
     pub fn release_target(&self) -> Result<Completion<Option<GpuSync>>, Error> {
         if self.shared().capabilities.export_kind.is_some() {
@@ -1613,7 +1618,7 @@ impl RenderSession {
     ) -> Result<Completion<Vec<mln_style::feature::Feature<f64>>>, Error> {
         let source_id = source_id_of(source_id)?;
         self.operation(move |worker, _| {
-            worker.cluster(&source_id, cluster_id, |index, _| index.get_leaves(cluster_id, limit, offset))
+            worker.cluster(&source_id, cluster_id, |index, _| index.leaves(cluster_id, limit, offset))
         })
     }
 
@@ -1627,7 +1632,7 @@ impl RenderSession {
     ) -> Result<Completion<u8>, Error> {
         let source_id = source_id_of(source_id)?;
         self.operation(move |worker, _| {
-            worker.cluster(&source_id, cluster_id, |index, _| index.get_cluster_expansion_zoom(cluster_id))
+            worker.cluster(&source_id, cluster_id, |index, _| index.cluster_expansion_zoom(cluster_id))
         })
     }
 

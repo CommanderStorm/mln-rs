@@ -1,10 +1,9 @@
 //! A map whose size changes renders as a map made at the new size.
 
 use mln_runtime::LogicalExtent;
-use mln_style::bitmap::PremultipliedImage;
 use mln_style::size::Size;
 
-use crate::support::still::{StillMap, StillOptions};
+use crate::support::still::{StillMap, StillOptions, assert_same};
 use crate::support::wait;
 
 /// A heatmap over a grid of points that reaches every edge of the map: a
@@ -43,12 +42,6 @@ fn heatmap_map(size: Size) -> StillMap {
     let map = StillMap::new(StillOptions { size, ..StillOptions::default() });
     map.load_json(&heatmap_style());
     map
-}
-
-fn assert_same(actual: &PremultipliedImage, expected: &PremultipliedImage) {
-    assert_eq!(actual.size, expected.size);
-    let differing = actual.data.chunks(4).zip(expected.data.chunks(4)).filter(|(a, b)| a != b).count();
-    assert_eq!(differing, 0, "{differing} pixels differ");
 }
 
 /// A heatmap whose session resizes to each size in turn, and back to the

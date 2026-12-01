@@ -1,0 +1,7 @@
+{
+  "static/fill-extrusion-opacity/function": "Single pixels along the extrusions' edges differ from the expected image, as in MapLibre Native (mapbox/mapbox-gl-js#9202); Apple's GPUs match it",
+  "static/fill-extrusion-opacity/literal": "Single pixels along the extrusions' edges differ from the expected image, as in MapLibre Native (mapbox/mapbox-gl-js#9202); Apple's GPUs match it",
+  "static/hillshade-flat/high-latitude": "Flat terrain at a high latitude shades in horizontal bands instead of one gray; Apple's GPUs shade it evenly",
+  "static/projection/globe/atmosphere/zoom": "Single pixels along the atmosphere's edge differ on Windows' GPU",
+  "static/resampling/color-relief/default": "The color relief's steps land a pixel from the expected image's; Apple's GPUs match it"
+}

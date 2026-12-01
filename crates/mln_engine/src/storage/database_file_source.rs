@@ -157,7 +157,9 @@ impl<E: 'static> DatabaseFileSource<E> {
             own.close();
             drop(worker);
         })
-        .inspect_err(|error| log::error!(target: log_target::DATABASE, "The database's thread didn't start: {error}"))
+        .inspect_err(
+            |error| tracing::error!(target: log_target::DATABASE, error = %error, "The database's thread didn't start"),
+        )
         .ok();
         if thread.is_none() {
             queue.close();
@@ -176,31 +178,6 @@ impl<E: 'static> DatabaseFileSource<E> {
     #[cfg(test)]
     pub(crate) fn has_timed_task(&self) -> bool {
         self.queue.next_deadline().is_some()
-    }
-
-    /// Switches to the database at `path`, creating it if needed. The
-    /// callback runs on the database thread.
-    #[cfg(test)]
-    pub(crate) fn set_database_path(&self, path: &str, callback: Option<Box<dyn FnOnce() + Send>>) {
-        let path = path.to_owned();
-        self.invoke(move |t| {
-            t.db.change_path(&path);
-            if let Some(callback) = callback {
-                callback();
-            }
-        });
-    }
-
-    /// Stores a response to `resource`, then runs `then` on the database
-    /// thread.
-    #[cfg(test)]
-    pub(crate) fn put_then(&self, resource: &Resource, response: &Response, then: Box<dyn FnOnce() + Send>) {
-        let resource = resource.clone();
-        let response = response.clone();
-        self.invoke(move |t| {
-            t.db.put(&resource, &response);
-            then();
-        });
     }
 
     /// Deletes the database file and starts an empty one. The callback runs
@@ -300,7 +277,7 @@ impl<E: 'static> FileSource for DatabaseFileSource<E> {
     }
 
     fn can_request(&self, resource: &Resource) -> bool {
-        resource.has_loading_method(LoadingMethod::Cache)
+        resource.has_loading_method(LoadingMethod::CACHE)
             && !resource.url.starts_with(ASSET_PROTOCOL)
             && !resource.url.starts_with(FILE_PROTOCOL)
     }
@@ -317,10 +294,7 @@ mod tests {
         let database = DatabaseFileSource::new(":memory:", None);
         let ran = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&ran);
-        database.invoke(move |_| {
-            std::thread::sleep(Duration::from_millis(50));
-            flag.store(true, Ordering::SeqCst);
-        });
+        database.invoke(move |_| flag.store(true, Ordering::SeqCst));
         drop(database);
         assert!(ran.load(Ordering::SeqCst));
     }
@@ -335,6 +309,6 @@ mod tests {
             drop(database);
             dropped.send(()).unwrap();
         });
-        done.recv_timeout(Duration::from_secs(10)).expect("the drop returns");
+        done.recv().expect("the drop returns");
     }
 }

@@ -96,9 +96,9 @@ impl Router for TargetRouter {
         for (name, type_) in style.members().get(&TARGETS).map_or(&[][..], |targets| &targets.0) {
             routes.target(name, *type_);
         }
-        for layer in style.get_layers() {
+        for layer in style.layers() {
             if let Some(TargetName(to)) = layer.members().get(&DESTINATION) {
-                routes.route(layer.get_id(), to);
+                routes.route(layer.id(), to);
             }
         }
     }
@@ -167,7 +167,7 @@ fn param<T: Converter + ValueConverter + Clone>(
 ) -> Result<Option<PropertyValue<T>>, Error> {
     let Some(member) = object.object_member(name) else { return Ok(None) };
     let mut error = Error::default();
-    match convert_property_value(&member, &mut error, false, false, functions) {
+    match convert_property_value::<T>(&member, &mut error, false, false, T::INTERPOLATED, functions) {
         Some(PropertyValue::Undefined) => Ok(None),
         Some(value) => Ok(Some(value)),
         None => Err(Error::new(format!("{name}: {}", error.message))),
@@ -331,7 +331,7 @@ mod tests {
         // A layer's JSON adds back as the same layer.
         let mut copy = self::style("");
         copy.add_layer_json(&layer, None).unwrap();
-        let (layer, copied) = (style.get_layer("process").unwrap(), copy.get_layer("process").unwrap());
+        let (layer, copied) = (style.layer("process").unwrap(), copy.layer("process").unwrap());
         assert_eq!(layer.members(), copied.members());
         let parsed = copied.members().get(&OPERATIONS).unwrap();
         assert_eq!(layer.members().get(&OPERATIONS), Some(parsed));
@@ -349,7 +349,7 @@ mod tests {
         let json = r#"[{"type":"threshold","cutoff":["interpolate",["linear"],["zoom"],0,0,10,255]}]"#;
         let mut style = style(PROCESS);
         style.set_layer_property_json("process", "org.maplibre:operations", json).unwrap();
-        let operations = style.get_layer("process").unwrap().members().get(&OPERATIONS).unwrap();
+        let operations = style.layer("process").unwrap().members().get(&OPERATIONS).unwrap();
         let size = Size::new(4, 4);
         let cutoff = |zoom| plan(&operations.0, zoom, size, size)[0].block.ops[0][1];
         assert_eq!([cutoff(0.0), cutoff(5.0), cutoff(10.0)], [0.0, 0.5, 1.0]);

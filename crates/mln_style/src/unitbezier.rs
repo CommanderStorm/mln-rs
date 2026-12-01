@@ -36,9 +36,6 @@ impl UnitBezier {
     /// Calculate the polynomial coefficients.
     #[must_use]
     pub const fn new(p1x: f64, p1y: f64, p2x: f64, p2y: f64) -> Self {
-        // C++ spells each coefficient out: bx = 3.0 * (p2x - p1x) - (3.0 *
-        // p1x), ax = 1.0 - (3.0 * p1x) - (3.0 * (p2x - p1x) - (3.0 * p1x));
-        // reusing the identical subexpressions gives the same values.
         let cx = 3.0 * p1x;
         let bx = 3.0 * (p2x - p1x) - cx;
         let ax = 1.0 - cx - bx;
@@ -123,13 +120,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn linear() {
+    fn the_linear_curve_is_the_identity() {
         let b = UnitBezier::new(0.0, 0.0, 1.0, 1.0);
         assert_abs_diff_eq!(b.solve(0.5, 1e-6), 0.5, epsilon = 1e-6);
     }
 
     #[test]
-    fn ease() {
+    fn the_ease_curve_rises_above_the_diagonal() {
         // The style spec's default ease curve.
         let b = UnitBezier::new(0.25, 0.1, 0.25, 1.0);
         assert_abs_diff_eq!(b.solve(0.0, 1e-6), 0.0, epsilon = 1e-6);

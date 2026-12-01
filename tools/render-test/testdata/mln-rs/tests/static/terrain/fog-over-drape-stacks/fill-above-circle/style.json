@@ -1,0 +1,101 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A magenta fog over flat terrain lands once on each pixel however many stacks of draped layers the circle near the camera splits the layers into: with the blue fill in the stack above the circle, the map draws as with it in the stack below it.",
+      "width": 256,
+      "height": 256,
+      "maxPitch": 85
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 4,
+  "pitch": 75,
+  "terrain": {
+    "source": "dem"
+  },
+  "sky": {
+    "fog-color": "magenta",
+    "fog-ground-blend": 0,
+    "horizon-fog-blend": 1
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/sea-level.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 10
+    },
+    "point": {
+      "type": "geojson",
+      "data": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          -4
+        ]
+      }
+    },
+    "blue": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -170,
+              -80
+            ],
+            [
+              -1,
+              -80
+            ],
+            [
+              -1,
+              80
+            ],
+            [
+              -170,
+              80
+            ],
+            [
+              -170,
+              -80
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circle",
+      "type": "circle",
+      "source": "point",
+      "paint": {
+        "circle-color": "lime"
+      }
+    },
+    {
+      "id": "blue",
+      "type": "fill",
+      "source": "blue",
+      "paint": {
+        "fill-color": "blue",
+        "fill-antialias": false
+      }
+    }
+  ]
+}

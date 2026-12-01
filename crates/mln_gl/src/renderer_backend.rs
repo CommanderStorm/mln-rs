@@ -143,7 +143,7 @@ pub struct RendererBackend {
 impl RendererBackend {
     /// A backend on a context of `device`'s share group.
     ///
-    /// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when EGL makes
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when EGL makes
     /// no context, and with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind)
     /// on the host's device.
     #[cfg(not(target_family = "wasm"))]
@@ -166,7 +166,7 @@ impl RendererBackend {
 
     /// `GL_RENDERER`: the name of the GL implementation.
     #[must_use]
-    pub fn get_renderer_name(&self) -> String {
+    pub fn renderer_name(&self) -> String {
         self.gpu.renderer_name().to_owned()
     }
 

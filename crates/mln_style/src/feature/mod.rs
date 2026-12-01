@@ -1,9 +1,7 @@
 //! Features and what expressions read of them.
 //!
 //! - [`Value`], [`Identifier`] and [`Feature`], whose geometry is
-//!   `geo_types`': a port of `mapbox::feature` (mapbox/feature.hpp of
-//!   geometry.hpp, which `include/mln/util/feature.hpp` re-exports into the
-//!   `mln` namespace), and [`geojson`], which converts the `geojson` crate's
+//!   `geo_types`', and [`geojson`], which converts the `geojson` crate's
 //!   features to these. Deliberately not `serde_json::Value`: [`Value`]
 //!   keeps the `u64`/`i64`/`f64` distinction that the expression and
 //!   conversion code relies on.
@@ -19,7 +17,8 @@ mod tile_feature;
 mod value;
 
 pub use convert::{
-    OutOfRange, classify_rings, convert_geometry, convert_geometry_to_tile, signed_area, to_geometry_collection,
+    OutOfRange, classify_rings, convert_geometry, convert_geometry_to_tile, convert_geometry_to_world, signed_area,
+    to_geometry_collection,
 };
 pub use item::{Feature, Identifier, PropertyMap};
 pub use tile_feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};

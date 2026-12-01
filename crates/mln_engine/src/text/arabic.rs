@@ -197,63 +197,35 @@ fn mark_form(c: char, on_tatweel: bool) -> char {
 mod tests {
     use super::*;
 
-    fn u(s: &str) -> Vec<char> {
-        s.chars().collect()
-    }
-
-    fn shape(s: &str) -> Vec<char> {
-        shape_arabic(&u(s)).into_owned()
-    }
-
-    // These three mirror the unit tests in mapbox-gl-rtl-text's
-    // arabic.test.js.
     #[test]
-    fn arabic_shaping() {
-        assert_eq!(shape("اليَمَن\u{200E}\u{200E}"), u("ﺍﻟﻴﹷﻤﹷﻦ\u{200E}\u{200E}"));
-    }
-
-    #[test]
-    fn tashkeel() {
-        assert_eq!(shape("سلام۳۹"), u("ﺳﻼﻡ۳۹"));
-    }
-
-    #[test]
-    fn mixed_shaping() {
-        assert_eq!(
-            shape("مكتبة الإسكندرية\u{200E}\u{200E} Maktabat al-Iskandarīyah"),
-            u("ﻣﻜﺘﺒﺔ ﺍﻹﺳﻜﻨﺪﺭﻳﺔ\u{200E}\u{200E} Maktabat al-Iskandarīyah")
-        );
-    }
-
-    #[test]
-    fn marks_beyond_the_bmp_dont_break_a_join() {
-        assert_eq!(shape("ب\u{E0100}ب"), ['\u{FE91}', '\u{E0100}', '\u{FE90}']);
-    }
-
-    #[test]
-    fn hamza_takes_its_isolated_form() {
-        assert_eq!(shape("ء"), ['\u{FE80}']);
-        assert_eq!(shape("\u{FE80}"), ['\u{FE80}']);
-    }
-
-    #[test]
-    fn lam_alef_with_a_mark_between_them() {
-        assert_eq!(shape("لَا"), ['\u{FEFB}', '\u{FE76}']);
-    }
-
-    #[test]
-    fn zero_width_non_joiner_breaks_a_join() {
-        assert_eq!(shape("ب\u{200C}ب"), ['\u{FE8F}', '\u{200C}', '\u{FE8F}']);
-    }
-
-    #[test]
-    fn letters_without_forms_dont_join() {
-        assert_eq!(shape("ب\u{0750}ب"), ['\u{FE8F}', '\u{0750}', '\u{FE8F}']);
+    fn letters_take_the_presentation_forms_of_their_joins() {
+        // (text, shaped)
+        let cases = [
+            ("اليَمَن\u{200E}\u{200E}", "ﺍﻟﻴﹷﻤﹷﻦ\u{200E}\u{200E}"),
+            ("سلام۳۹", "ﺳﻼﻡ۳۹"),
+            (
+                "مكتبة الإسكندرية\u{200E}\u{200E} Maktabat al-Iskandarīyah",
+                "ﻣﻜﺘﺒﺔ ﺍﻹﺳﻜﻨﺪﺭﻳﺔ\u{200E}\u{200E} Maktabat al-Iskandarīyah",
+            ),
+            // A mark beyond the BMP doesn't break a join.
+            ("ب\u{E0100}ب", "\u{FE91}\u{E0100}\u{FE90}"),
+            ("ء", "\u{FE80}"),
+            ("\u{FE80}", "\u{FE80}"),
+            // Lam and alef with a mark between them.
+            ("لَا", "\u{FEFB}\u{FE76}"),
+            // A zero width non-joiner and a letter without forms break a join.
+            ("ب\u{200C}ب", "\u{FE8F}\u{200C}\u{FE8F}"),
+            ("ب\u{0750}ب", "\u{FE8F}\u{0750}\u{FE8F}"),
+        ];
+        for (text, expected) in cases {
+            let text: Vec<char> = text.chars().collect();
+            assert_eq!(shape_arabic(&text).into_owned(), expected.chars().collect::<Vec<_>>(), "{text:?}");
+        }
     }
 
     #[test]
     fn text_without_arabic_is_borrowed() {
-        let text = u("Maktabat al-Iskandarīyah");
+        let text: Vec<char> = "Maktabat al-Iskandarīyah".chars().collect();
         assert!(matches!(shape_arabic(&text), Cow::Borrowed(t) if t == text));
     }
 }

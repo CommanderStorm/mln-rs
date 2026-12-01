@@ -10,6 +10,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::source::SourceData;
 use mln_style::sources::tileset::{
@@ -71,12 +72,17 @@ impl<K: TestTilesetKind> SourceType for TestTileset<K> {
         }
     }
 
-    fn describe(options: &TilesetSourceOptions, data: Option<Data>, respond: Respond<Described<Tileset>>) {
+    fn describe(
+        options: &TilesetSourceOptions,
+        _world: &WorldMapping,
+        data: Option<Data>,
+        respond: Respond<Described<Tileset>>,
+    ) {
         let tileset = match data {
             None => Err("unexpectedly empty TileJSON".to_owned()),
             Some(data) => options.tileset_with_tilejson(&data, K::INFO.layer_kind),
         };
-        respond(tileset.map(Some).map_err(Error::native));
+        respond(tileset.map(Some).map_err(Error::failed));
     }
 
     fn metadata_changed(old: Option<&Tileset>, new: Option<&Tileset>) -> bool {
@@ -142,7 +148,7 @@ impl<K: TestTilesetKind> TestTilesetOrigin<K> {
     /// Requests the tile's data, or fails it without a file source.
     fn request(&self, tile: &mut TestTilesetTile, cx: &mut LoadContext<'_, '_, Self>) {
         let Some(file_source) = &self.file_source else {
-            cx.fail(Error::native("Can't load tile."));
+            cx.fail(Error::failed("Can't load tile."));
             return;
         };
         cx.report(TileOperation::RequestedFromNetwork);
@@ -216,7 +222,7 @@ impl<K: TestTilesetKind> DataOrigin for TestTilesetOrigin<K> {
         let canonical = cx.id().canonical;
         let format = if K::VECTOR { TileFormat::Mvt } else { TileFormat::Image };
         let (x, y, z) = (canonical.x as i32, canonical.y as i32, canonical.z as i8);
-        let mut resource = Resource::tile(url, self.pixel_ratio, x, y, z, scheme, format, LoadingMethod::NetworkOnly);
+        let mut resource = Resource::tile(url, self.pixel_ratio, x, y, z, scheme, format, LoadingMethod::NETWORK);
         resource.order = cx.order();
         let mut tile =
             TestTilesetTile { resource, request: None, failed: false, has_data: false, caching: Caching::default() };
@@ -229,7 +235,7 @@ impl<K: TestTilesetKind> DataOrigin for TestTilesetOrigin<K> {
                 (tile.caching, tile.has_data, tile.resource.prior_caching) =
                     (copy.caching, true, copy.resource.prior_caching);
             }
-            None if self.tileset.is_some() && self.file_source.is_none() => cx.fail(Error::native("Can't load tile.")),
+            None if self.tileset.is_some() && self.file_source.is_none() => cx.fail(Error::failed("Can't load tile.")),
             None => {}
         }
         tile
@@ -245,7 +251,7 @@ impl<K: TestTilesetKind> DataOrigin for TestTilesetOrigin<K> {
         if let Some(error) = res.error.as_ref().filter(|error| error.reason != Reason::NotFound) {
             if !std::mem::replace(&mut tile.failed, true) {
                 tile.has_data = false;
-                cx.fail_retrying(Error::native(error.message.clone()));
+                cx.fail_retrying(Error::failed(error.message.clone()));
             }
             return;
         }

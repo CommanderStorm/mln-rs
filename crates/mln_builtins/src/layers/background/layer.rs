@@ -46,10 +46,11 @@ pub(crate) struct RenderBackgroundLayer {
 
 impl RenderBackgroundLayer {
     /// The passes a tile's draw draws in with the layer's `values`, and
-    /// whether it draws a pattern.
+    /// whether it draws a pattern: whenever `background-pattern` is set,
+    /// even to a name that no image has, which draws nothing.
     fn built_for(values: &LayerValues<Background>) -> (RenderPass, bool) {
         let layer = &*values.evaluated;
-        let has_pattern = !layer.paint.background_pattern.faded().to.empty();
+        let has_pattern = !values.unevaluated.background_pattern.is_undefined();
         (RenderPass(layer.render_passes), has_pattern)
     }
 
@@ -185,7 +186,7 @@ impl Layer for RenderBackgroundLayer {
 
         let variant = base.projection_variant;
         let color_mode =
-            if draw_passes == RenderPass::Translucent { ColorMode::alpha_blended() } else { ColorMode::unblended() };
+            if draw_passes == RenderPass::TRANSLUCENT { ColorMode::alpha_blended() } else { ColorMode::unblended() };
         for &tile_id in *picked {
             let Some(entry) = tiles.entry(&tile_id) else { continue };
             let cached = entry.value.get_or_insert_with(|| BackgroundTile {
@@ -201,7 +202,7 @@ impl Layer for RenderBackgroundLayer {
             }
             let draw = Draw {
                 order: cached.mesh.seq(),
-                opaque: draw_passes & RenderPass::Opaque != RenderPass::None,
+                opaque: draw_passes & RenderPass::OPAQUE != RenderPass::NONE,
                 depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadWrite },
                 ..Draw::DEFAULT
             };
@@ -256,14 +257,14 @@ impl Layer for RenderBackgroundLayer {
         let evaluated = &cx.evaluated.paint;
         let opacity = *evaluated.background_opacity.uniform();
         let color = *evaluated.background_color.uniform();
+        let pattern = !cx.values.unevaluated.background_pattern.is_undefined();
         let evaluation = if opacity == 0.0 {
             Evaluation::NONE
-        } else if !cx.values.unevaluated.background_pattern.is_undefined() || opacity < 1.0 || color.a < 1.0 {
+        } else if pattern || opacity < 1.0 || color.a < 1.0 {
             Evaluation::TRANSLUCENT
         } else {
             Evaluation::OPAQUE
         };
-        let pattern = !evaluated.background_pattern.faded().from.empty();
         let solid = (!pattern && opacity > 0.0).then(|| color * opacity);
         Evaluation { solid, ..evaluation }
     }
@@ -294,7 +295,7 @@ impl Layer for RenderBackgroundLayer {
 
         let evaluated = &cx.values.evaluated.paint;
         let faded = evaluated.background_pattern.faded();
-        if !faded.to.empty() {
+        if !faded.to.is_empty() {
             // The encode uploads the atlas image with the patterns.
             self.patterns.remove_stale(images);
             self.patterns.add(faded.from.id(), images);

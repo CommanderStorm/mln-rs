@@ -563,7 +563,7 @@ impl Placement for SymbolPlacement {
         }
         self.placing.clear();
         self.placing.extend_from_slice(layers);
-        let longitude = cx.view.center(mln_style::geo::WrapMode::Unwrapped).longitude() as f32;
+        let longitude = cx.view.world_copy_longitude() as f32;
         let mut added = false;
         let mut removed = false;
         for placing in layers.iter().rev() {
@@ -846,7 +846,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opacity_state() {
+    fn an_opacity_settles_once_it_reaches_its_target() {
         let state = OpacityState::new(true, true);
         assert_eq!(state.opacity, 1.0);
         assert!(state.is_settled());
@@ -877,3 +877,6 @@ mod tests {
         assert_eq!(placed, Placed { changed: true, settled: false }, "a symbol fading out");
     }
 }
+
+#[cfg(test)]
+mod terrain_labels_test;

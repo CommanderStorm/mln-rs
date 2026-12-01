@@ -1,5 +1,5 @@
 use crate::conversion::{Convertible, Error};
-use crate::feature::{Value as MbglValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject};
 
 /// An image ID plus whether it is available.
 #[derive(Clone, Debug, Default, PartialEq, Eq, mln_wire::Wire)]
@@ -18,11 +18,11 @@ impl Image {
     }
 
     #[must_use]
-    pub fn to_value(&self) -> MbglValue {
+    pub fn to_value(&self) -> FeatureValue {
         let mut object = ValueObject::new();
-        object.insert("name".to_owned(), MbglValue::String(self.image_id.clone()));
-        object.insert("available".to_owned(), MbglValue::Bool(self.available));
-        MbglValue::Object(object)
+        object.insert("name".to_owned(), FeatureValue::String(self.image_id.clone()));
+        object.insert("available".to_owned(), FeatureValue::Bool(self.available));
+        FeatureValue::Object(object)
     }
 
     #[must_use]
@@ -36,7 +36,7 @@ impl Image {
     }
 
     #[must_use]
-    pub fn empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.image_id.is_empty()
     }
 }

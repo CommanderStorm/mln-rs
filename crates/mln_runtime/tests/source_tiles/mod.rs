@@ -2,5 +2,6 @@
 //! them: the requests its resource provider sees, and the map's tile
 //! events, frames and features.
 
+mod geojson;
 mod host;
 mod tileset;

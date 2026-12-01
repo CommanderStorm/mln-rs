@@ -15,19 +15,15 @@ impl ExponentialInterpolator {
 
     #[must_use]
     pub(crate) fn interpolation_factor(self, input_levels: Range<f64>, input: f64) -> f64 {
-        f64::from(interpolation_factor(
-            self.base as f32,
-            Range::new(input_levels.min as f32, input_levels.max as f32),
-            input as f32,
-        ))
+        interpolation_factor(self.base, input_levels, input)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CubicBezierInterpolator {
-    pub(crate) ub: UnitBezier,
+    pub(crate) bezier: UnitBezier,
     /// The control points as given, for serialization. Recomputing them from
-    /// `ub`'s polynomial coefficients has rounding errors (0.1 comes back as
+    /// `bezier`'s polynomial coefficients has rounding errors (0.1 comes back as
     /// 0.10000000000000002, 1 as 1.0000000000000002), so the serialized
     /// expression might not parse back ("values between 0 and 1") or might
     /// parse to another curve.
@@ -59,7 +55,7 @@ impl From<CubicBezierInterpolator> for [f64; 4] {
 impl CubicBezierInterpolator {
     #[must_use]
     pub(crate) fn new(x1: f64, y1: f64, x2: f64, y2: f64) -> Self {
-        CubicBezierInterpolator { ub: UnitBezier::new(x1, y1, x2, y2), control_points: [x1, y1, x2, y2] }
+        CubicBezierInterpolator { bezier: UnitBezier::new(x1, y1, x2, y2), control_points: [x1, y1, x2, y2] }
     }
 
     /// The control points (x1, y1, x2, y2) as given.
@@ -70,18 +66,11 @@ impl CubicBezierInterpolator {
 
     #[must_use]
     pub(crate) fn interpolation_factor(&self, input_levels: Range<f64>, input: f64) -> f64 {
-        self.ub.solve(
-            f64::from(interpolation_factor(
-                1.0,
-                Range::new(input_levels.min as f32, input_levels.max as f32),
-                input as f32,
-            )),
-            1e-6,
-        )
+        self.bezier.solve(interpolation_factor(1.0, input_levels, input), 1e-6)
     }
 }
 
-/// `Interpolator`: `variant<ExponentialInterpolator, CubicBezierInterpolator>`.
+/// How an `interpolate` expression eases between its stops.
 #[derive(Clone, Copy, Debug, PartialEq, mln_wire::Wire)]
 pub enum Interpolator {
     Exponential(ExponentialInterpolator),

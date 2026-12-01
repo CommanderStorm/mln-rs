@@ -24,11 +24,14 @@
 // which the roofs and instanced walls read as an attribute, the walls'
 // quads in a copy four times over, and the pulled walls by index.
 //
-// A translucent layer blends only its nearest surface over each pixel. Where
-// the layer composite's texture can draw with the frame's depth, the layer
-// draws into it once, opaque, and composites at its opacity. Elsewhere, and
-// with a pattern, whose texels may be translucent themselves, it draws into
-// the frame's depth first and then in color where that depth is its own.
+// A translucent layer blends only its nearest surface over each pixel, at
+// that extrusion's opacity. Where the layer composite's texture can draw
+// with the frame's depth, the layer draws into it once, unblended, so that
+// the nearest surface's color replaces those behind it, and composites at
+// the opacity its extrusions share. Elsewhere, and with a pattern, whose texels may be
+// translucent themselves, it draws into the frame's depth first and then in
+// color where that depth is its own. An extrusion at opacity 0 draws
+// nothing, so it hides nothing behind it.
 
 use std::mem::offset_of;
 
@@ -37,11 +40,11 @@ use mln_engine::draw::ground::{FrameGround, GroundHeights, height_binding};
 use mln_engine::draw::projection::{TileTransform, tile_projection, zero_to_one_clip_z};
 use mln_engine::draw::{
     Composite, Depth, Draw, DrawRange, Draws, EvaluatedLight, IndexBuffer, LayerFrame, Mesh, MeshDesc, RenderPass,
-    Resources, VertexAttribute, VertexBinding, VertexBuffer,
+    Resources, Texture, VertexAttribute, VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain,
+    BucketGeometry, EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain,
     PrepareCx, QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, derived_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
@@ -59,6 +62,7 @@ use crate::layers::fill_extrusion::bucket::{
     FillExtrusionBinders, FillExtrusionBucket, FillExtrusionLayoutSpec, FillExtrusionLayoutVertex,
     FillExtrusionStaticVertex, FillExtrusionWallVertex, wall_quad_paint,
 };
+use crate::layers::fill_extrusion::elevation::ELEVATION_COLOR_DEFINE;
 use crate::layers::fill_extrusion::programs;
 use crate::layers::fill_extrusion::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
 use crate::layers::pattern_layout::PatternLayout;
@@ -72,9 +76,10 @@ const WALL_HEIGHTS_ID: usize = programs::FILL_EXTRUSION_PULLED.buffer_id("wallHe
 
 /// The slots of the programs' textures that the draws bind.
 const IMAGE_SLOT: usize = programs::FILL_EXTRUSION_PATTERN.texture_slot("image");
+const ELEVATION_COLORS_SLOT: usize = programs::FILL_EXTRUSION.texture_slot("elevation_colors");
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 /// How far behind its surfaces a draw into depth only writes their depth, in
 /// the clip space depth that runs from 0 to 1: 16 steps of a 24-bit depth
@@ -219,13 +224,13 @@ impl Walls {
 /// the vertices that `paint`, the paint attributes, reads
 /// (`FillExtrusionDrawableUBO::paint_layout`).
 pub(crate) fn paint_layout(paint: Option<&VertexBinding>) -> u32 {
-    let (base, height, color) = ("base", "height", "color");
+    let (base, height, color, opacity) = ("base", "height", "color", "opacity");
     let attribute = |name: &str| paint.and_then(|paint| paint.attribute(name));
-    let words = |bytes: u32| (bytes / 4) & 0xff;
+    let words = |bytes: u32| (bytes / 4) & 0x3f;
     let offset = |name: &str| attribute(name).map_or(0, |attribute| words(attribute.offset));
-    let reads = [base, height, color].into_iter().any(|name| attribute(name).is_some());
+    let reads = [base, height, color, opacity].into_iter().any(|name| attribute(name).is_some());
     let stride = paint.filter(|_| reads).map_or(0, |paint| words(paint.stride));
-    stride | offset(base) << 8 | offset(height) << 16 | offset(color) << 24
+    stride | offset(base) << 6 | offset(height) << 12 | offset(color) << 18 | offset(opacity) << 24
 }
 
 /// `paint`, the paint attributes of the bucket's vertices, read from
@@ -286,9 +291,17 @@ fn read_wall_instances(corners: &VertexBuffer, vertices: &VertexBuffer) -> (Vert
     )
 }
 
+/// The textures a draw binds: those of its pattern's atlases, and its
+/// bucket's colors by elevation.
+#[derive(Clone, Copy)]
+struct DrawTextures<'a> {
+    atlases: Option<&'a AtlasBinding>,
+    elevation_colors: Option<&'a Texture>,
+}
+
 /// A draw of `geometry` with `shader`, in color with `color_mode` or, without
-/// one, into depth only, which binds the textures of `atlases`, those it
-/// was made with and again before each frame draws it.
+/// one, into depth only, which binds `textures`: of the atlases, those it was
+/// made with and again before each frame draws it.
 fn extrusion_draw(
     res: &mut Resources<'_>,
     shader: &ShaderKey,
@@ -296,11 +309,15 @@ fn extrusion_draw(
     color_mode: Option<ColorMode>,
     clip: bool,
     geometry: &SharedGeometry<'_>,
-    atlases: Option<&AtlasBinding>,
+    textures: DrawTextures<'_>,
 ) -> ExtrusionDraw {
     let in_color = color_mode.is_some();
     let color_mode = color_mode.unwrap_or_else(ColorMode::disabled);
-    let textures = atlases.map(|atlases| atlases.textures(shader)).unwrap_or_default();
+    let atlases = textures.atlases;
+    let mut bound = atlases.map(|atlases| atlases.textures(shader)).unwrap_or_default();
+    if let Some(elevation_colors) = textures.elevation_colors {
+        bound[ELEVATION_COLORS_SLOT] = Some(elevation_colors.clone());
+    }
     let mesh = res.mesh(MeshDesc {
         shader: shader.clone(),
         color_mode,
@@ -311,7 +328,7 @@ fn extrusion_draw(
         instances: geometry.instances.map(<[VertexBinding]>::to_vec),
         indexes: geometry.indexes.clone(),
         ranges: geometry.ranges.to_vec(),
-        textures,
+        textures: bound,
     });
     ExtrusionDraw { mesh, priority: i64::from(in_color), walls, clip, atlases: atlases.cloned() }
 }
@@ -327,24 +344,30 @@ pub(crate) struct RenderFillExtrusionLayer {
     wall_indices: Option<IndexBuffer>,
 }
 
-/// The layer's opacity: as `fill-extrusion-opacity` is the same for every
-/// extrusion, both opacities apply to the layer drawn as one surface.
+/// The opacity every extrusion of the layer draws at: a constant
+/// `fill-extrusion-opacity`, or 1 where each extrusion has its own, which
+/// its draws then apply.
 fn opacity(evaluated: &EvaluatedLayer<FillExtrusion>) -> f32 {
-    evaluated.paint.fill_extrusion_layer_opacity.uniform() * evaluated.paint.fill_extrusion_opacity.uniform()
+    evaluated.paint.fill_extrusion_opacity.constant_or(&1.0)
+}
+
+/// Whether the layer may draw translucent surfaces: its opacity is below 1
+/// or each extrusion has its own.
+fn translucent(evaluated: &EvaluatedLayer<FillExtrusion>) -> bool {
+    opacity(evaluated) < 1.0 || !evaluated.paint.fill_extrusion_opacity.is_constant()
 }
 
 /// The composite the layer of the values `evaluated`, with or without a
-/// pattern, draws into in `frame`: one at its opacity where it is
-/// translucent without a pattern and the composite's texture can draw with
-/// the frame's depth.
+/// pattern, draws into in `frame`: one at a constant
+/// `fill-extrusion-opacity`, where it is translucent without a pattern and
+/// the composite's texture can draw with the frame's depth.
 fn composite(
     evaluated: &EvaluatedLayer<FillExtrusion>,
     has_pattern: bool,
     frame: &LayerFrame<'_>,
 ) -> Option<Composite> {
-    let opacity = opacity(evaluated);
-    (opacity < 1.0 && !has_pattern && frame.composites_with_frame_depth).then_some(Composite {
-        opacity,
+    (translucent(evaluated) && !has_pattern && frame.composites_with_frame_depth).then_some(Composite {
+        opacity: opacity(evaluated),
         blend: LayerBlendType::Normal,
         frame_depth: true,
     })
@@ -396,7 +419,6 @@ impl Layer for RenderFillExtrusionLayer {
         };
 
         let layer = &*cx.values.evaluated;
-        let opacity = opacity(layer);
         let composite = composite(layer, has_pattern, cx.frame);
 
         let res = &mut cx.res;
@@ -420,7 +442,8 @@ impl Layer for RenderFillExtrusionLayer {
             has_pattern,
             // The layer draws into depth before it draws in color where it
             // is translucent or has a pattern, unless it composites.
-            depth_pass: composite.is_none() && (opacity < 1.0 || has_pattern),
+            depth_pass: composite.is_none() && (translucent(layer) || has_pattern),
+            composites: composite.is_some(),
         };
         Some(builder.build(res, render_data, binders, &layer.paint))
     }
@@ -472,7 +495,7 @@ impl Layer for RenderFillExtrusionLayer {
                     // By priority, then in the order the meshes were made: a
                     // mesh's seq stays far below 2^56.
                     order: (draw.priority << 56) + draw.mesh.seq(),
-                    opaque: RENDER_PASS & RenderPass::Opaque != RenderPass::None,
+                    opaque: RENDER_PASS & RenderPass::OPAQUE != RenderPass::NONE,
                     depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                     clip: draw.clip,
                 };
@@ -491,8 +514,8 @@ impl Layer for RenderFillExtrusionLayer {
         }
 
         let (light, state) = (cx.frame.light, cx.frame.view);
-        // The draws that composite draw opaque: the composite has the
-        // layer's opacity.
+        // The composite has the opacity every extrusion shares, so the
+        // draws into it leave it out.
         let opacity = if composite.is_some() { 1.0 } else { opacity };
         out.main().composite(composite).block(&Self::props(layer, light, state, opacity));
     }
@@ -502,23 +525,24 @@ impl Layer for RenderFillExtrusionLayer {
         &self,
         values: &LayerValues<FillExtrusion>,
         region: &QueryRegion<'_>,
-        _feature: &dyn mln_style::feature::GeometryTileFeature,
+        feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
-        _feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+        feature_state: &mln_style::feature::FeatureState,
+    ) -> Hit {
         let evaluated = &values.evaluated.paint;
-        let translated_query_geometry = mln_engine::query::translate_query_geometry(
-            region.geometry,
-            *evaluated.fill_extrusion_translate.uniform(),
-            *evaluated.fill_extrusion_translate_anchor.uniform(),
-            region.view.angle() as f32,
-            region.pixels_to_tile_units,
+        let context = mln_style::expression::EvaluationContext::with_zoom_feature_state(
+            region.view.zoom(),
+            Some(feature),
+            Some(feature_state),
         );
-
-        mln_engine::geo::intersection_tests::polygon_intersects_multi_polygon(
-            translated_query_geometry.as_ref().unwrap_or(region.geometry),
-            geometry,
-        )
+        // The shaders draw no less than 0 m up.
+        let base = f64::from(evaluated.fill_extrusion_base.evaluate(&context)).max(0.0);
+        let height = f64::from(evaluated.fill_extrusion_height.evaluate(&context)).max(0.0);
+        let mut offset = glam::Vec2::from(*evaluated.fill_extrusion_translate.uniform()) * region.pixels_to_tile_units;
+        if *evaluated.fill_extrusion_translate_anchor.uniform() == mln_style::types::TranslateAnchorType::Viewport {
+            offset = glam::Vec2::from_angle(-(region.view.angle() as f32)).rotate(offset);
+        }
+        super::query::hit(region, geometry, base, height, offset)
     }
 }
 
@@ -536,6 +560,9 @@ struct TileBuilder<'a> {
     has_pattern: bool,
     /// Whether the layer draws into depth before it draws in color.
     depth_pass: bool,
+    /// Whether the layer draws into its composite, where the nearest
+    /// surface's color replaces the others rather than blends over them.
+    composites: bool,
 }
 
 impl TileBuilder<'_> {
@@ -605,9 +632,16 @@ impl TileBuilder<'_> {
             (Some(instances), self.static_vertices.count(), ranges)
         };
 
-        let shader = res.shader_key(self.program, uniforms, self.projection_variant);
-        let wall_shader = res.shader_key(self.wall_program, uniforms, self.projection_variant);
-        let color = Some(ColorMode::alpha_blended());
+        let mut shader = res.shader_key(self.program, uniforms, self.projection_variant);
+        let mut wall_shader = res.shader_key(self.wall_program, uniforms, self.projection_variant);
+        // A pattern draws over the color.
+        let elevation_colors = binders.fill_extrusion_color.elevation().filter(|_| !self.has_pattern);
+        let elevation_colors = elevation_colors.map(|colors| {
+            shader = shader.with_define(ELEVATION_COLOR_DEFINE);
+            wall_shader = wall_shader.with_define(ELEVATION_COLOR_DEFINE);
+            colors.texture(res)
+        });
+        let color = Some(if self.composites { ColorMode::unblended() } else { ColorMode::alpha_blended() });
 
         let roof_vertices: Vec<VertexBinding> =
             paint_binding.iter().cloned().chain([VertexBinding::of::<FillExtrusionLayoutVertex>(&vertices)]).collect();
@@ -624,6 +658,7 @@ impl TileBuilder<'_> {
                 false,
             )
         });
+        let textures = DrawTextures { atlases: atlases.as_ref(), elevation_colors: elevation_colors.as_ref() };
         let mut draws = Vec::new();
         // The draws in color clip where the layer draws into depth first.
         let clip = self.depth_pass;
@@ -638,9 +673,9 @@ impl TileBuilder<'_> {
         };
         if !bucket.triangles.is_empty() && vertex_count > 0 {
             if self.depth_pass {
-                draws.push(extrusion_draw(res, &shader, false, None, false, &roofs, atlases.as_ref()));
+                draws.push(extrusion_draw(res, &shader, false, None, false, &roofs, textures));
             }
-            draws.push(extrusion_draw(res, &shader, false, color, clip, &roofs, atlases.as_ref()));
+            draws.push(extrusion_draw(res, &shader, false, color, clip, &roofs, textures));
         }
         // A tile with one vertex has no wall.
         let walls_geometry = SharedGeometry {
@@ -653,9 +688,9 @@ impl TileBuilder<'_> {
         };
         if walls > 0 && wall_vertex_count > 0 {
             if self.depth_pass {
-                draws.push(extrusion_draw(res, &wall_shader, true, None, false, &walls_geometry, atlases.as_ref()));
+                draws.push(extrusion_draw(res, &wall_shader, true, None, false, &walls_geometry, textures));
             }
-            draws.push(extrusion_draw(res, &wall_shader, true, color, clip, &walls_geometry, atlases.as_ref()));
+            draws.push(extrusion_draw(res, &wall_shader, true, color, clip, &walls_geometry, textures));
         }
         if self.walls == Walls::Pulled {
             for draw in draws.iter_mut().filter(|draw| draw.walls) {
@@ -786,6 +821,7 @@ impl RenderFillExtrusionLayer {
             draw.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
         let pattern = evaluated.fill_extrusion_pattern.faded();
         let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| position.tlbr().map(f32::from));
+        let pixel_ratio = |id: &str| tile_bucket.pattern(id).map_or(1.0, |position| position.pixel_ratio);
 
         let pattern_t = binders.fill_extrusion_pattern.interpolation_factor(zoom).0;
         let drawable = FillExtrusionDrawableUBO {
@@ -797,22 +833,25 @@ impl RenderFillExtrusionLayer {
             base_t: binders.fill_extrusion_base.interpolation_factor(zoom),
             height_t: binders.fill_extrusion_height.interpolation_factor(zoom),
             color_t: binders.fill_extrusion_color.interpolation_factor(zoom),
+            opacity_t: binders.fill_extrusion_opacity.interpolation_factor(zoom),
             pattern_from_t: pattern_t,
             pattern_to_t: pattern_t,
             paint_layout,
+            pad1: 0.0,
+            pad2: [0.0; 2],
         };
         let tile_props = FillExtrusionTilePropsUBO {
             pattern_from: tlbr(pattern.from.id()),
             pattern_to: tlbr(pattern.to.id()),
             texsize: [texture_size.width as f32, texture_size.height as f32],
-            pad1: 0.0,
-            pad2: 0.0,
+            pixel_ratio_from: pixel_ratio(pattern.from.id()),
+            pixel_ratio_to: pixel_ratio(pattern.to.id()),
         };
         (drawable, tile_props, projection.ubo())
     }
 
     /// The block of the layer's values that its draws share, which draw at
-    /// `opacity`.
+    /// `opacity`, times each extrusion's own where it has one.
     fn props(
         layer: &EvaluatedLayer<FillExtrusion>,
         light: &EvaluatedLight,
@@ -848,47 +887,72 @@ impl RenderFillExtrusionLayer {
 
 #[cfg(test)]
 mod tests {
-    use geometry::Point;
+    use mln_engine::draw::{DrawRange, MeshDesc, Uniforms, VertexAttribute, VertexBinding};
+    use mln_gfx::AttributeDataType::{Float, Float4};
+    use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 
-    use super::*;
-    use crate::layers::fill_extrusion::bucket::wall_quad_vertices;
+    use super::paint_layout;
+    use crate::layers::fill_extrusion::programs::FILL_EXTRUSION_PULLED;
+    use crate::layers::test_support::with_resources;
 
-    // A wall's quad is the static quad's corners, each with the wall's
-    // vertex, and the next four are the next vertex's. Its paint values are
-    // its instance's, in each corner.
+    // A draw binds the buffer of the vertices it reads as a storage buffer as
+    // a buffer of its own, which its uploads write the vertices' updates to.
     #[test]
-    fn wall_quads_are_the_instances() {
-        let vertices: Vec<FillExtrusionLayoutVertex> = (0..4)
-            .map(|i| FillExtrusionBucket::layout_vertex(Point::new(i as i16, 1), i as u16, i == 3, None))
-            .collect();
-        let quads = wall_quad_vertices(&vertices);
-        assert_eq!(quads.len(), 4 * 4);
-        let corners = crate::layers::fill_extrusion::fill_extrusion_vertices();
-        for (vertex, quad) in vertices.iter().zip(quads.chunks(4)) {
-            for (&corner, wall_vertex) in corners.iter().zip(quad) {
-                assert_eq!(*wall_vertex, FillExtrusionWallVertex { corner, vertex: *vertex });
-            }
-        }
+    fn a_draw_binds_the_vertices_it_reads_as_a_storage_buffer() {
+        const ID: usize = FILL_EXTRUSION_PULLED.buffer_id("wallVertices");
+        with_resources(|res| {
+            let variant = mln_gfx::projection_variant::ProjectionVariant::Mercator;
+            let shader = res.shader_key(&FILL_EXTRUSION_PULLED, Uniforms::default(), variant);
+            let vertices = res.dynamic_vertices(&[[0u32; 2], [1; 2]]);
+            let indexes = res.indexes(&[0, 2, 1, 1, 2, 3]);
+            let mesh = res.mesh(MeshDesc {
+                shader,
+                color_mode: ColorMode::alpha_blended(),
+                cull_face_mode: CullFaceMode::back_ccw(),
+                mode: DrawMode::Triangles(),
+                vertices: Vec::new(),
+                vertex_count: 4,
+                instances: None,
+                indexes,
+                ranges: vec![DrawRange::indexes(0)],
+                textures: Default::default(),
+            });
+            mesh.read_as_storage(res, ID, Some(vertices.clone()));
+            assert!(res.test_storage_buffer(&mesh, ID).is_none(), "bound before the upload");
 
-        // Four vertices of three bytes: the last one's starts no wall.
-        let paint: Vec<u8> = (0..12).collect();
-        let quad_paint = wall_quad_paint(&paint, 3, 3);
-        let expected: Vec<u8> = paint[..9].chunks(3).flat_map(|values| values.repeat(4)).collect();
-        assert_eq!(quad_paint, expected);
-        assert_eq!(wall_quad_paint(&[], 0, 3).len(), 0);
+            res.test_upload_mesh(&mesh);
+            let buffer = res.test_upload_vertices(&vertices);
+            assert!(buffer.is_some() && res.test_storage_buffer(&mesh, ID) == buffer);
+            let uploaded = res.test_rendering_stats().buffer_updates;
+
+            // An update goes to the same buffer.
+            assert!(res.update_vertices(&vertices, &[[2u32; 2], [3; 2]]));
+            res.test_upload_mesh(&mesh);
+            assert_eq!(res.test_rendering_stats().buffer_updates, uploaded + 1);
+            assert_eq!(res.test_storage_buffer(&mesh, ID), buffer);
+
+            mesh.read_as_storage(res, ID, None);
+            res.test_upload_mesh(&mesh);
+            assert!(res.test_storage_buffer(&mesh, ID).is_none());
+        });
     }
 
-    // The ranges draw every wall, each from the start of the quad indexes,
-    // which address no more vertices than 16 bits do.
+    // The pulled walls' shader finds a vertex's paint values where the paint
+    // attributes read them.
     #[test]
-    fn wall_ranges_draw_every_wall() {
-        let most = crate::layers::segments::MAX_SEGMENT_VERTICES / 4;
-        assert_eq!(quads_ranges(0).len(), 0);
-        let lengths: Vec<_> = quads_ranges(most + 2)
-            .iter()
-            .map(|r| (r.base_vertex, r.first_index, r.index_count, r.instance_count))
-            .collect();
-        let most = most as u32;
-        assert_eq!(lengths, [(0, 0, 6 * most, 1), (4 * most as i32, 0, 12, 1)]);
+    fn the_paint_layout_of_pulled_walls_is_the_paint_attributes() {
+        with_resources(|res| {
+            assert_eq!(paint_layout(None), 0, "every property a uniform");
+
+            // A vertex's base, its color's four floats, its height, then its
+            // opacity.
+            let paint = res.vertices(&[[0f32; 7]]);
+            let attributes = [("base", Float, 0), ("color", Float4, 4), ("height", Float, 20), ("opacity", Float, 24)]
+                .map(|(name, format, offset)| VertexAttribute { name, format, offset });
+            // Seven words a vertex, six bits each: the base at 0, the height at
+            // 5, the color at 1, the opacity at 6.
+            let layout = 7 | 5 << 12 | 1 << 18 | 6 << 24;
+            assert_eq!(paint_layout(Some(&VertexBinding::new(&paint, 28, attributes.to_vec()))), layout);
+        });
     }
 }

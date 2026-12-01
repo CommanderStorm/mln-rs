@@ -11,6 +11,7 @@ use mln_engine::tile::OverscaledTileID;
 use mln_engine::tile::feature::numeric_value_f64;
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::color::Color;
+use mln_style::crs::WorldMapping;
 use mln_style::expression::{EvaluationContext, Image, Value};
 use mln_style::feature::GeometryTileFeature;
 use mln_style::geometry::FeatureType;
@@ -127,6 +128,7 @@ impl PaintPropertyBinderBase for DashArrayBinder {
         _pattern_positions: &ImagePositions,
         _pattern_dependencies: Option<&PatternDependency>,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         _formatted_section: &Value,
     ) {
         let DashArrayBinder::PerFeature(dashes) = self else {
@@ -136,8 +138,9 @@ impl PaintPropertyBinderBase for DashArrayBinder {
         let Some(vertex_offset) = vertex_data.offset() else {
             return;
         };
-        let context =
-            EvaluationContext::with_zoom_feature(*zoom, Some(feature)).with_canonical_tile_id(Some(canonical));
+        let context = EvaluationContext::with_zoom_feature(f64::from(*zoom), Some(feature))
+            .with_canonical_tile_id(Some(canonical))
+            .with_world(Some(world));
         let dasharray = expression.evaluate(&context, default_value.clone());
         let cap =
             if cap.evaluate(&context) == LineCapType::Round { LinePatternCap::Round } else { LinePatternCap::Square };
@@ -150,7 +153,7 @@ impl PaintPropertyBinderBase for DashArrayBinder {
         if self.vertex_offset().is_some() { buffer.vertex_count } else { 0 }
     }
 
-    fn attribute(&self, _buffer: &InterleavedVertexBuffer) -> Option<(AttributeDataType, u32)> {
+    fn attribute(&self, _buffer: &InterleavedVertexBuffer, _index: usize) -> Option<(AttributeDataType, u32)> {
         Some((AttributeDataType::Float4, self.vertex_offset()? as u32))
     }
 }
@@ -227,21 +230,23 @@ impl LineBucket {
         !self.segments.is_empty()
     }
 
-    /// Adds `line`, a line of `feature`'s geometry in the tile `canonical`.
+    /// Adds `line`, a line of `feature`'s geometry in the tile `canonical`
+    /// of the world square of `world`.
     pub(crate) fn add_geometry(
         &mut self,
         line: &[Point<i16>],
         feature: &dyn GeometryTileFeature,
         canonical: &CanonicalTileID,
+        world: &WorldMapping,
         tessellator: &mut Tessellator,
     ) {
-        let closed = feature.get_type() == FeatureType::Polygon;
+        let closed = feature.feature_type() == FeatureType::Polygon;
         if line.len() < if closed { 3 } else { 2 } {
             // A line layer can't draw a source's points, such as a GeoJSON
             // `MultiPoint`. The layer and source aren't known here.
             static WARNED_INVALID_GEOMETRY: Once = Once::new();
             WARNED_INVALID_GEOMETRY
-                .call_once(|| log::warn!(target: log_target::GENERAL, "Invalid geometry in line layer"));
+                .call_once(|| tracing::warn!(target: log_target::GENERAL, "Invalid geometry in line layer"));
             return;
         }
         let granularity = self.subdivision_granularity.line.granularity_for_zoom_level(canonical.z);
@@ -253,12 +258,13 @@ impl LineBucket {
             line
         };
 
-        let clip = match (feature.get_value("mapbox_clip_start"), feature.get_value("mapbox_clip_end")) {
+        let clip = match (feature.value("mapbox_clip_start"), feature.value("mapbox_clip_end")) {
             (Some(start), Some(end)) => numeric_value_f64(&start).zip(numeric_value_f64(&end)),
             _ => None,
         };
-        let context =
-            EvaluationContext::with_zoom_feature(self.zoom, Some(feature)).with_canonical_tile_id(Some(canonical));
+        let context = EvaluationContext::with_zoom_feature(f64::from(self.zoom), Some(feature))
+            .with_canonical_tile_id(Some(canonical))
+            .with_world(Some(world));
         let options = LineOptions {
             closed,
             join: self.layout.line_join.evaluate(&context),
@@ -289,3 +295,7 @@ impl Bucket for LineBucket {
         up.binders(&mut self.paint_property_binders);
     }
 }
+
+#[cfg(test)]
+#[path = "bucket_test.rs"]
+mod tests;

@@ -413,6 +413,11 @@ async function run({
     return () => {};
   }
   rendering = map;
+  const reportCanvasSize = () => {
+    const [width = 0, height = 0] = map.canvas_size();
+    post({ type: "canvasSize", width, height, ratio: map.scale_factor() });
+  };
+  reportCanvasSize();
 
   if (panic) panic_for_check(panic);
 
@@ -560,9 +565,11 @@ async function run({
           break;
         case "resize":
           map.resize(data.width, data.height);
+          reportCanvasSize();
           break;
         case "pixelRatio":
           map.set_pixel_ratio(data.ratio);
+          reportCanvasSize();
           break;
         case "style":
           applyStyle(map, data.style, data.terrain);

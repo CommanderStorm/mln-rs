@@ -297,6 +297,11 @@ static void check_camera_change(
     mode == MLN_CAMERA_CHANGE_MODE_IMMEDIATE ||
     mode == MLN_CAMERA_CHANGE_MODE_ANIMATED
   );
+  // The scenario's changes are commands, which report no parts.
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_CAMERA_CHANGE_SOURCE_COMMAND, record->event.payload.camera_change.source
+  );
+  TEST_ASSERT_EQUAL_UINT32(0, record->event.payload.camera_change.parts);
 }
 
 // The scenario's only failed load is a style JSON that doesn't parse.

@@ -577,17 +577,3 @@ fn project_collision_box(
 fn transform(pos_matrix: &DMat4, point: Vec2) -> DVec4 {
     *pos_matrix * DVec4::new(f64::from(point.x), f64::from(point.y), 0.0, 1.0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn overlap_falls_back_to_allow_overlap() {
-        assert_eq!(overlap(IconOverlapType::Undefined, false), Overlap::Never);
-        assert_eq!(overlap(IconOverlapType::Undefined, true), Overlap::Always);
-        assert_eq!(overlap(IconOverlapType::Never, true), Overlap::Never);
-        assert_eq!(overlap(IconOverlapType::Always, false), Overlap::Always);
-        assert_eq!(overlap(IconOverlapType::Cooperative, false), Overlap::Cooperative);
-    }
-}

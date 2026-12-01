@@ -66,19 +66,19 @@ fn main(in: VertexInput) -> VertexOutput {
     let pattern_tl_b = pattern_to.xy;
     let pattern_br_b = pattern_to.zw;
 
-    let pixelRatio = paintParams.pixel_ratio;
+#ifdef HAS_UNIFORM_u_pattern_pixel_ratio
+    let pixel_ratio_a = tileProps.pixel_ratio_from;
+    let pixel_ratio_b = tileProps.pixel_ratio_to;
+#else
+    let pixel_ratio_a = in.pattern_pixel_ratio.x;
+    let pixel_ratio_b = in.pattern_pixel_ratio.x;
+#endif
     let tileZoomRatio = drawable.tile_ratio;
     let fromScale = props.from_scale;
     let toScale = props.to_scale;
 
-    let display_size_a = vec2<f32>(
-        (pattern_br_a.x - pattern_tl_a.x) / pixelRatio,
-        (pattern_br_a.y - pattern_tl_a.y) / pixelRatio
-    );
-    let display_size_b = vec2<f32>(
-        (pattern_br_b.x - pattern_tl_b.x) / pixelRatio,
-        (pattern_br_b.y - pattern_tl_b.y) / pixelRatio
-    );
+    let display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
+    let display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
     let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
@@ -203,8 +203,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         let sdf_alpha_b = smoothstep(sdf_edge - sdf_gamma_b, sdf_edge + sdf_gamma_b, color_b.a);
         return mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade) * alpha * opacity;
     }
-    // The outline fades over a pixel from the line, as in the GL and Vulkan
-    // shaders; the C++ WebGPU source leaves `alpha` out here.
+    // The outline fades over a pixel from the line, as in the GLSL shaders.
     return mix(color_a, color_b, props.fade) * alpha * opacity;
 }
 ",
@@ -279,8 +278,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     opacity = in.opacity;
 #endif
 
-    // The outline fades over a pixel from the line, as in the GL and Vulkan
-    // shaders; the C++ WebGPU source leaves `alpha` out here.
+    // The outline fades over a pixel from the line, as in the GLSL shaders.
     let dist = length(in.pos - in.position.xy);
     let alpha = 1.0 - smoothstep(0.0, 1.0, dist);
     return color * alpha * opacity;
@@ -338,19 +336,19 @@ fn main(in: VertexInput) -> VertexOutput {
     let pattern_tl_b = pattern_to.xy;
     let pattern_br_b = pattern_to.zw;
 
-    let pixelRatio = paintParams.pixel_ratio;
+#ifdef HAS_UNIFORM_u_pattern_pixel_ratio
+    let pixel_ratio_a = tileProps.pixel_ratio_from;
+    let pixel_ratio_b = tileProps.pixel_ratio_to;
+#else
+    let pixel_ratio_a = in.pattern_pixel_ratio.x;
+    let pixel_ratio_b = in.pattern_pixel_ratio.x;
+#endif
     let tileZoomRatio = drawable.tile_ratio;
     let fromScale = props.from_scale;
     let toScale = props.to_scale;
 
-    let display_size_a = vec2<f32>(
-        (pattern_br_a.x - pattern_tl_a.x) / pixelRatio,
-        (pattern_br_a.y - pattern_tl_a.y) / pixelRatio
-    );
-    let display_size_b = vec2<f32>(
-        (pattern_br_b.x - pattern_tl_b.x) / pixelRatio,
-        (pattern_br_b.y - pattern_tl_b.y) / pixelRatio
-    );
+    let display_size_a = (pattern_br_a - pattern_tl_a) / pixel_ratio_a;
+    let display_size_b = (pattern_br_b - pattern_tl_b) / pixel_ratio_b;
 
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
     let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
@@ -760,9 +758,15 @@ fn main(in: VertexInput) -> VertexOutput {
     pattern_to = vec4<f32>(in.pattern_to);
 #endif
 
-    let pixelRatio = paintParams.pixel_ratio;
-    let display_size_a = (pattern_from.zw - pattern_from.xy) / pixelRatio;
-    let display_size_b = (pattern_to.zw - pattern_to.xy) / pixelRatio;
+#ifdef HAS_UNIFORM_u_pattern_pixel_ratio
+    let pixel_ratio_a = tileProps.pixel_ratio_from;
+    let pixel_ratio_b = tileProps.pixel_ratio_to;
+#else
+    let pixel_ratio_a = in.pattern_pixel_ratio.x;
+    let pixel_ratio_b = in.pattern_pixel_ratio.x;
+#endif
+    let display_size_a = (pattern_from.zw - pattern_from.xy) / pixel_ratio_a;
+    let display_size_b = (pattern_to.zw - pattern_to.xy) / pixel_ratio_b;
 
     let start = vec2<f32>(in.outline_pos);
     let end = vec2<f32>(in.outline_end);

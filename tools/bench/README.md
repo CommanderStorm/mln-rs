@@ -17,16 +17,16 @@ inherits another's heap, threads or caches.
 
 A third kind runs outside `mln-bench`: the desktop example's **presented**
 benchmark (`mise run desktop -- --benchmark[=<path>]`, where the path is
-`street`, `overzoom`, `globe`, `antimeridian`, `earthquakes`, `terrain`,
-`terrain-3d` or `labels`) draws the camera path of a `macro/frame` scenario in a
-window, over the same fixtures, and prints the times between the frames the
-window presents. It shows what a user sees of a frame, the backend's surface and
-the display's compositor included, which a headless frame leaves out. Nothing
-runs it but a person at a machine with a display: run it on both sides of a
-change by hand, and compare the summaries. Use `--profile release` when
-measuring shipping performance. `--laps <n>` sets how long it runs (10 laps of
-120 frames; 0 draws until the window closes, for a profiler). The fixtures and
-the paths come from `workload/`, a crate both programs share.
+`street`, `overzoom`, `globe`, `identity`, `antimeridian`, `earthquakes`,
+`terrain`, `terrain-3d` or `labels`) draws the camera path of a `macro/frame`
+scenario in a window, over the same fixtures, and prints the times between the
+frames the window presents. It shows what a user sees of a frame, the backend's
+surface and the display's compositor included, which a headless frame leaves
+out. Nothing runs it but a person at a machine with a display: run it on both
+sides of a change by hand, and compare the summaries. Use `--profile release`
+when measuring shipping performance. `--laps <n>` sets how long it runs (10 laps
+of 120 frames; 0 draws until the window closes, for a profiler). The fixtures
+and the paths come from `workload/`, a crate both programs share.
 
 ## Running
 
@@ -120,6 +120,7 @@ its sizes are the ones it uses.
 | `micro/draw/color-relief/terrain`       | What does tinting a city's hills by elevation cost?                                                                                                     |
 | `macro/load/street`                     | What does showing a city's streets from nothing take, until the first complete frame?                                                                   |
 | `macro/load/globe`                      | What does showing the whole world on the globe from nothing take, until the first complete frame?                                                       |
+| `macro/load/geojson-identity`           | What does showing a GeoJSON source of the world's countries in a registered projection from nothing take, until the first complete frame?               |
 | `macro/load/cjk`                        | What does showing a city labelled in Japanese script from nothing take, until the first complete frame?                                                 |
 | `macro/load/street-4g`                  | How long does a city's streets take to show complete from nothing over a mobile link, and how much of the view is blank meanwhile?                      |
 | `macro/load/street-z16-4g`              | How long does a city's streets take to show complete from nothing over a mobile link, closer in than its tileset's last zoom?                           |
@@ -131,6 +132,7 @@ its sizes are the ones it uses.
 | `macro/frame/street`                    | What does a frame of a city's streets cost while the camera pans, turns and tilts over loaded tiles?                                                    |
 | `macro/frame/overzoom`                  | What does a frame of a city's streets cost far past its tiles' maximum zoom, tilted, while the camera turns over loaded tiles?                          |
 | `macro/frame/globe`                     | What does a frame of the globe cost while it turns and tilts over loaded tiles?                                                                         |
+| `macro/frame/identity`                  | What does a frame of the world in a registered projection cost while the camera circles, turns and tilts over loaded tiles?                             |
 | `macro/frame/antimeridian`              | What does a frame of the world on a flat map cost while the view crosses the antimeridian over loaded tiles?                                            |
 | `macro/frame/earthquakes`               | What does a frame of a map of earthquakes cost, a heatmap that gives way to circles, while the camera circles and zooms in and out?                     |
 | `macro/frame/terrain`                   | What does a frame of a city's hills cost, tinted by elevation and hillshaded, while the camera circles, turns and tilts over loaded tiles?              |

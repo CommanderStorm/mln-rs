@@ -8,13 +8,13 @@
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AcquiredFrame, AttachOptions, BackendType, ConsumerSync, DemandMode, Device, DeviceOptions, DmaBufFormat,
-    ErrorKind, ExportKind, ExportKinds, ExportedImage, ExportedRing, FrameDemand, FrameDisposition, FrameTextureKind,
-    GpuSync, LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, Runtime, SyncKind, SyncKinds,
+    AcquiredFrame, AttachOptions, BackendType, ConsumerSync, DemandMode, Device, DmaBufFormat, ErrorKind, ExportKind,
+    ExportKinds, ExportedImage, ExportedRing, FrameDisposition, FrameTextureKind, GpuSync, LogicalExtent, Map,
+    RenderSession, RenderTarget, Runtime, SyncKind, SyncKinds,
 };
 use mln_style::size::Size;
 
-use crate::support::{eventually, runtime, wait};
+use crate::support::{Session, device_of, runtime, solid_map, wait};
 
 const SIZE: Size = Size { width: 64, height: 48 };
 const DEPTH: usize = 3;
@@ -22,21 +22,8 @@ const ABGR8888: u32 = u32::from_le_bytes(*b"AB24");
 const LINEAR: u64 = 0;
 const EVERY_KIND: [ExportKind; 5] = ExportKind::BY_PREFERENCE;
 
-fn style(color: &str) -> String {
-    format!(
-        r#"{{"version":8,"transition":{{"duration":0,"delay":0}},"sources":{{}},"layers":[{{"id":"bg","type":"background","paint":{{"background-color":"{color}"}}}}]}}"#
-    )
-}
-
 fn red_map(runtime: &Runtime) -> Map {
-    let options = MapOptions {
-        map: mln_engine::map::MapOptions { size: SIZE, map_mode: MapMode::Continuous, ..Default::default() },
-        ..Default::default()
-    };
-    let (map, created) = runtime.create_map(options).unwrap();
-    created.wait().unwrap();
-    wait(map.set_style_json(style("#ff0000")));
-    map
+    solid_map(runtime, MapMode::Continuous, "#ff0000")
 }
 
 fn ring(kinds: &[ExportKind]) -> ExportedRing {
@@ -54,42 +41,32 @@ fn attach(
     ring: ExportedRing,
     device: Option<Device>,
     producer_sync_kinds: SyncKinds,
-) -> Result<RenderSession, mln_runtime::Error> {
+) -> Result<Session, mln_runtime::Error> {
     let options = AttachOptions { producer_sync_kinds, ..AttachOptions::default() };
-    let (session, attached) = map.attach(RenderTarget::Exported { size: SIZE, ring, device }, options)?;
+    let (session, attached) = Session::attach(map, RenderTarget::Exported { size: SIZE, ring, device }, options)?;
     attached.wait()?;
     Ok(session)
 }
 
 /// Renders a forced frame and acquires it.
-fn render_and_acquire(session: &RenderSession, token: u64) -> AcquiredFrame {
-    session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
-    let mut results = Vec::new();
-    assert!(eventually(|| {
-        results.extend(session.drain_frame_results().unwrap());
-        results.iter().any(|result| result.token == Some(token))
-    }));
-    let result = results.iter().find(|result| result.token == Some(token)).unwrap();
+fn render_and_acquire(session: &Session, token: u64) -> AcquiredFrame {
+    let result = session.frame(DemandMode::Force, token);
     assert_eq!(FrameDisposition::Rendered, result.disposition);
+    session.acquire_frame().unwrap().expect("the rendered frame waits for the host")
+}
+
+/// Renders frames until one shows the map loaded with nothing left to draw,
+/// and acquires it.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn render_loaded_and_acquire(session: &Session) -> AcquiredFrame {
+    assert_eq!(FrameDisposition::Rendered, session.settle().disposition);
     session.acquire_frame().unwrap().expect("the rendered frame waits for the host")
 }
 
 /// Detaches `session`, so that its map takes another.
 #[expect(clippy::needless_pass_by_value, reason = "a detached session is done with")]
-fn detach(session: RenderSession) {
+fn detach(session: Session) {
     wait(session.detach());
-}
-
-/// A device of `backend`, or `None` where this build or machine has none.
-fn device_of(backend: BackendType) -> Option<Device> {
-    match Device::with_backend(backend, DeviceOptions::default()) {
-        Ok(device) => Some(device),
-        Err(error) if error.kind == ErrorKind::Unsupported => {
-            eprintln!("skipped: no {backend:?} device: {error}");
-            None
-        }
-        Err(error) => panic!("a {backend:?} device: {error}"),
-    }
 }
 
 /// The backends, in the order that `Device::new` tries them.
@@ -185,7 +162,7 @@ fn an_exported_ring_rejects_what_it_cannot_take() {
 
 /// Sessions of red maps whose devices export `kind`, one for each backend
 /// that does.
-fn sessions_exporting(runtime: &Runtime, kind: ExportKind, producer: SyncKinds) -> Vec<(BackendType, RenderSession)> {
+fn sessions_exporting(runtime: &Runtime, kind: ExportKind, producer: SyncKinds) -> Vec<(BackendType, Session)> {
     BACKENDS
         .into_iter()
         .filter_map(device_of)
@@ -473,23 +450,15 @@ mod linux {
             drop(session);
             let device = device_of(backend).unwrap();
             let session = attach(&map, ring(&[ExportKind::DmaBuf]), Some(device), SyncKinds::NONE).unwrap();
-            let mut frame = render_and_acquire(&session, 1);
             // The fill loads after the first frame.
-            for token in 2..50 {
-                if dma_buf_pixel(&frame, SIZE.width / 2, SIZE.height / 4) != RED {
-                    break;
-                }
-                drop(frame);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                frame = render_and_acquire(&session, token);
-            }
+            let frame = render_loaded_and_acquire(&session);
             assert_eq!([0, 0, 255, 255], dma_buf_pixel(&frame, SIZE.width / 2, SIZE.height / 4), "{backend:?}");
             assert_eq!(RED, dma_buf_pixel(&frame, SIZE.width / 2, SIZE.height * 3 / 4), "{backend:?}");
         }
     }
 
     fn session_map(runtime: &Runtime, style: &str) -> Map {
-        let options = MapOptions {
+        let options = mln_runtime::MapOptions {
             map: mln_engine::map::MapOptions { size: SIZE, map_mode: MapMode::Continuous, ..Default::default() },
             ..Default::default()
         };
@@ -1028,13 +997,13 @@ mod android {
     /// A session of a map of `style` on a device of `backend`, whose ring of
     /// hardware buffers the CPU reads, or `None` where the device exports
     /// none.
-    fn session(runtime: &Runtime, backend: BackendType, style: &str, producer: SyncKinds) -> Option<RenderSession> {
+    fn session(runtime: &Runtime, backend: BackendType, style: &str, producer: SyncKinds) -> Option<Session> {
         let device = device_of(backend)?;
         if !device.export_kinds().contains(ExportKind::AndroidHardwareBuffer) {
             eprintln!("skipped: the {backend:?} device exports no hardware buffers");
             return None;
         }
-        let options = MapOptions {
+        let options = mln_runtime::MapOptions {
             map: mln_engine::map::MapOptions { size: SIZE, map_mode: MapMode::Continuous, ..Default::default() },
             ..Default::default()
         };
@@ -1104,7 +1073,9 @@ mod android {
         for backend in EXPORTING {
             let runtime = runtime();
             let producer = SyncKinds::of(&[SyncKind::SyncFd, SyncKind::CpuComplete]);
-            let Some(session) = session(&runtime, backend, &style("#ff0000"), producer) else { continue };
+            let Some(session) = session(&runtime, backend, &crate::support::solid_style("#ff0000"), producer) else {
+                continue;
+            };
             let capabilities = session.capabilities().unwrap();
             assert_eq!(Some(ExportKind::AndroidHardwareBuffer), capabilities.export_kind, "{backend:?}");
             eprintln!(
@@ -1131,16 +1102,8 @@ mod android {
         for backend in EXPORTING {
             let runtime = runtime();
             let Some(session) = session(&runtime, backend, north, SyncKinds::NONE) else { continue };
-            let mut frame = render_and_acquire(&session, 1);
             // The fill loads after the first frame.
-            for token in 2..50 {
-                if pixel(&frame, SIZE.width / 2, SIZE.height / 4) != RED {
-                    break;
-                }
-                drop(frame);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                frame = render_and_acquire(&session, token);
-            }
+            let frame = render_loaded_and_acquire(&session);
             assert_eq!([0, 0, 255, 255], pixel(&frame, SIZE.width / 2, SIZE.height / 4), "{backend:?}");
             assert_eq!(RED, pixel(&frame, SIZE.width / 2, SIZE.height * 3 / 4), "{backend:?}");
             drop(frame);

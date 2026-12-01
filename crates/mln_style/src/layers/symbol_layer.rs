@@ -61,11 +61,11 @@ impl StyleLayerType for Symbol {
                     if let Some(value) = value {
                         font_stack.insert(value);
                     } else {
-                        log::warn!(
+                        tracing::warn!(
                             target: log_target::PARSE_STYLE,
-                            "Layer '{}' has an invalid value for text-font and will not render text. Output \
-                             values must be contained as literals within the expression.",
-                            style.id
+                            layer_id = %style.id,
+                            "Layer has an invalid value for text-font and will not render text. Output \
+                             values must be contained as literals within the expression."
                         );
                         break;
                     }
@@ -143,7 +143,7 @@ impl SymbolLayerPaintPropertyOverrides {
                     }
 
                     if let Some(literal) = e.literal_value()
-                        && e.get_type() == Type::Formatted
+                        && e.type_() == Type::Formatted
                     {
                         let formatted_value = from_expression_value::<Formatted>(literal);
                         if let Some(formatted_value) = formatted_value
@@ -152,7 +152,7 @@ impl SymbolLayerPaintPropertyOverrides {
                             *found = true;
                         }
                     } else if let Some(format_expr) = e.as_format() {
-                        for section in format_expr.get_sections() {
+                        for section in format_expr.sections() {
                             if expression_section_has_override(section) {
                                 *found = true;
                                 break;
@@ -167,7 +167,7 @@ impl SymbolLayerPaintPropertyOverrides {
 
                 let mut expression_has_overrides = false;
                 check_expression(
-                    property.get_expression(),
+                    property.expression(),
                     &mut expression_has_overrides,
                     &check_literal,
                     expression_section_has_override,
@@ -185,24 +185,6 @@ impl SymbolLayerPaintPropertyOverrides {
             Self::has_override(formatted, FormattedSection::has_text_color, FormatExpressionSection::has_text_color);
         result
     }
-
-    /// Carries a `FormatSectionOverride` wrapper of `text-color` over from
-    /// `evaluated` to `updated`.
-    #[cfg(test)]
-    // gtests-data: ported for Layer.SymbolLayerOverrides.
-    pub(crate) fn update_overrides(
-        evaluated: &SymbolPaintProperties::PossiblyEvaluated,
-        updated: &mut SymbolPaintProperties::PossiblyEvaluated,
-    ) {
-        let property = evaluated.text_color.clone();
-        if !property.is_constant() {
-            let has_format_section_override =
-                property.expression().is_some_and(|e| e.get_expression().as_format_section_override().is_some());
-            if has_format_section_override {
-                updated.text_color = property;
-            }
-        }
-    }
 }
 
 /// A `format-section-override` of the color property `property_name`, whose
@@ -213,7 +195,7 @@ pub(crate) fn format_section_override(default_value: Evaluated<crate::color::Col
         Evaluated::CrossFaded(faded) => OverrideDefault::Constant(faded.to),
         Evaluated::PerFeature { expression, .. } => OverrideDefault::Expression {
             expression: Arc::clone(expression.shared_expression()),
-            captured_global_state: expression.get_captured_global_state().cloned(),
+            captured_global_state: expression.captured_global_state().cloned(),
         },
     };
     FormatSectionOverride::new_expr(default_value, property_name)
@@ -232,9 +214,9 @@ pub fn set_overrides(
     // Wrapping a folded constant would drop the GlobalState dependency from
     // the wrapper and exempt the bucket from relayout tracking.
     if value.is_constant() {
-        let unevaluated_value = unevaluated.text_color.get_value();
+        let unevaluated_value = unevaluated.text_color.value();
         if let Some(expression) = unevaluated_value.as_expression()
-            && unevaluated_value.get_dependencies().intersects(Dependency::GLOBAL_STATE)
+            && unevaluated_value.dependencies().intersects(Dependency::GLOBAL_STATE)
         {
             let mut retained = expression.clone();
             retained.capture_global_state(global_state.clone());

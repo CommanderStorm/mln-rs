@@ -58,7 +58,7 @@ impl Filter {
         expression.eval_bool(context).unwrap_or(false)
     }
 
-    /// Port-only: the property keys the filter reads, sorted, if they and
+    /// The property keys the filter reads, sorted, if they and
     /// the geometry type are all it reads of a feature
     /// ([`feature_property_keys`]). The filter then selects features with
     /// the same geometry type and the same values under those keys alike.
@@ -71,7 +71,7 @@ impl Filter {
         keys.as_deref()
     }
 
-    /// Port-only: a hash of the expression's structure
+    /// A hash of the expression's structure
     /// ([`Expr::hash_structure`]), so that filters whose expressions
     /// are equal hash alike, whether or not they share them.
     pub fn expression_hash(&self) -> u64 {
@@ -84,7 +84,7 @@ impl Filter {
         })
     }
 
-    /// Port-only: the operand and literal of a filter `["==", operand,
+    /// The operand and literal of a filter `["==", operand,
     /// literal]`, which selects the features whose operand evaluates to a
     /// value equal to the literal. Filters over one source layer that
     /// compare the same operand can then share its value for each feature.
@@ -132,51 +132,71 @@ pub fn convert_filter(value: &Convertible<'_>, functions: &Arc<Functions>, error
     };
     let Some(parsed) = parsed else {
         error.message =
-            if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.get_combined_errors() };
+            if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.combined_errors() };
         return None;
     };
     let legacy_filter = legacy.is_some().then(|| owned(value)).filter(|_| !value.is_undefined());
     Some(Filter::new(Some(Arc::new(parsed)), legacy_filter))
 }
 
-// This is a port from
-// https://github.com/mapbox/mapbox-gl-js/blob/master/src/style-spec/feature_filter/index.js
+/// Which of the two filter syntaxes a filter belongs to, as the style
+/// specification classifies them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Syntax {
+    /// Valid only as an expression, such as `["==", ["get", "x"], 1]`.
+    Expression,
+    /// Valid only as a legacy filter, such as `["!in", "x", 1]`.
+    Legacy,
+    /// Valid as both with the same meaning, such as `true` or
+    /// `["has", "x"]`, so no evidence of either.
+    Neutral,
+}
+
 fn is_expression(filter: &Convertible<'_>) -> bool {
+    classify(filter) != Syntax::Legacy
+}
+
+fn classify(filter: &Convertible<'_>) -> Syntax {
     if filter.to_bool().is_some() {
-        return true;
+        return Syntax::Neutral;
     }
     if !filter.is_array() || filter.array_length() == 0 {
-        return false;
+        return Syntax::Legacy;
     }
-
     let Some(op) = filter.array_member(0).to_string() else {
-        return false;
+        return Syntax::Expression;
     };
-
-    if op == "has" {
-        if filter.array_length() < 2 {
-            return false;
-        }
-        let operand = filter.array_member(1).to_string();
-        operand.is_some_and(|operand| operand != "$id" && operand != "$type")
-    } else if op == "!in" || op == "!has" || op == "none" {
-        false
-    } else if op == "in" {
-        let str_ = filter.array_member(1).to_string();
-
-        filter.array_length() >= 3 && (str_.is_none() || filter.array_member(2).is_array())
-    } else if op == "==" || op == "!=" || op == ">" || op == ">=" || op == "<" || op == "<=" {
-        filter.array_length() != 3 || filter.array_member(1).is_array() || filter.array_member(2).is_array()
-    } else if op == "any" || op == "all" {
-        for i in 1..filter.array_length() {
-            let f = filter.array_member(i);
-            if !is_expression(&f) {
-                return false;
+    let expression_if = |is_expression: bool| if is_expression { Syntax::Expression } else { Syntax::Legacy };
+    match op.as_str() {
+        "has" => match filter.array_member(1).to_string().as_deref() {
+            _ if filter.array_length() < 2 => Syntax::Legacy,
+            Some("$id" | "$type") => Syntax::Legacy,
+            _ if filter.array_length() == 2 => Syntax::Neutral,
+            _ => Syntax::Expression,
+        },
+        // Legacy `in` tests a property against a set of values, the `in`
+        // expression for a substring, so the scalar form stays legacy.
+        "in" => expression_if(
+            filter.array_length() >= 3
+                && (filter.array_member(1).to_string().is_none() || filter.array_member(2).is_array()),
+        ),
+        "!in" | "!has" | "none" => Syntax::Legacy,
+        "==" | "!=" | ">" | ">=" | "<" | "<=" => expression_if(
+            filter.array_length() != 3 || filter.array_member(1).is_array() || filter.array_member(2).is_array(),
+        ),
+        // One expression child makes the whole tree an expression.
+        "any" | "all" => {
+            let mut syntax = Syntax::Neutral;
+            for i in 1..filter.array_length() {
+                match classify(&filter.array_member(i)) {
+                    Syntax::Expression => return Syntax::Expression,
+                    Syntax::Legacy => syntax = Syntax::Legacy,
+                    Syntax::Neutral => {}
+                }
             }
+            syntax
         }
-        true
-    } else {
-        true
+        _ => Syntax::Expression,
     }
 }
 
@@ -267,6 +287,10 @@ fn legacy_filter_expression(filter: &Convertible<'_>, error: &mut Error) -> Opti
     if filter.is_undefined() {
         return Some(true.into());
     }
+    // A boolean means itself in either syntax.
+    if let Some(value) = filter.to_bool() {
+        return Some(value.into());
+    }
     if !filter.is_array() || filter.array_length() == 0 {
         return fail(error, "filter value must be a non empty array");
     }
@@ -291,3 +315,7 @@ fn legacy_filter_expression(filter: &Convertible<'_>, error: &mut Error) -> Opti
         _ => Some(true.into()),
     }
 }
+
+#[cfg(test)]
+#[path = "filter_test.rs"]
+mod tests;

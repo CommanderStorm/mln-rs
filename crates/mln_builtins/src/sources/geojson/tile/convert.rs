@@ -1,5 +1,5 @@
-//! Projects GeoJSON features onto Web Mercator's unit square, and ranks
-//! their lines' points for simplification.
+//! Takes GeoJSON features in the world square apart into the tiler's
+//! geometry, and ranks their lines' points for simplification.
 
 use std::sync::Arc;
 
@@ -9,13 +9,12 @@ use smallvec::smallvec;
 
 use super::geometry::{Feature, Geometry, Line, Ring, Vertex};
 use super::simplify::simplify;
-use crate::sources::geojson::mercator;
 
-/// The features of `features`, simplified with `tolerance` (in the unit
-/// square). A feature without geometry or points has none. A geometry
-/// collection becomes a feature for each of its geometries, and, with
-/// `line_metrics`, a multi line string one for each line, so that each line
-/// has its own metrics.
+/// The features of `features`, whose positions are in the world square,
+/// simplified with `tolerance` (in the world square). A feature without
+/// geometry or points has none. A geometry collection becomes a feature for
+/// each of its geometries, and, with `line_metrics`, a multi line string one
+/// for each line, so that each line has its own metrics.
 pub(super) fn convert(
     features: &[mln_style::feature::Feature<f64>],
     tolerance: f64,
@@ -104,7 +103,6 @@ impl Converter<'_> {
     }
 }
 
-fn vertex(lng_lat: Coord) -> Vertex {
-    let p = mercator::project(lng_lat);
-    Vertex::new(p.x, p.y, 0.0)
+fn vertex(c: Coord) -> Vertex {
+    Vertex::new(c.x, c.y, 0.0)
 }

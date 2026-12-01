@@ -12,7 +12,7 @@ use crate::device::Device;
 
 /// An allocator of `device`'s memory.
 ///
-/// Fails with [`ErrorKind::Native`](mln_gfx::ErrorKind) when
+/// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when
 /// gpu-allocator can't make one.
 pub(crate) fn allocator(device: &Device) -> Result<Allocator, Error> {
     const MB: u64 = 1024 * 1024;
@@ -27,7 +27,7 @@ pub(crate) fn allocator(device: &Device) -> Result<Allocator, Error> {
             .with_max_device_memblock_size(256 * MB)
             .with_max_host_memblock_size(64 * MB),
     })
-    .map_err(|e| Error::native(format!("Vulkan allocator init failed: {e}")))
+    .map_err(|e| Error::failed(format!("Vulkan allocator init failed: {e}")))
 }
 
 /// A buffer and its memory, which [`destroy`](Self::destroy) frees: in

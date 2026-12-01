@@ -8,8 +8,8 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, QueryRegion,
-    TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices, paint_vertices,
+    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
+    QueryRegion, TileCx, TileData, UpdateCx, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::TextureFormat;
@@ -126,7 +126,7 @@ fn dash_pattern_cap(bucket: &LineBucket) -> LinePatternCap {
 /// The passes the layer of `values` draws its lines in: those of its values
 /// of the frame but the opaque one.
 fn render_pass(values: &LayerValues<Line>) -> RenderPass {
-    RenderPass(values.evaluated.render_passes & !RenderPass::Opaque.underlying_type())
+    RenderPass(values.evaluated.render_passes & !RenderPass::OPAQUE.bits())
 }
 
 /// The texels of a color ramp that blends between its colors.
@@ -159,7 +159,7 @@ pub(crate) fn color_ramp_image(
 /// Whether `color_value` is a `step` expression, whose colors change at its
 /// stops without blending.
 fn color_ramp_steps(color_value: &ColorRampPropertyValue) -> bool {
-    color_value.get_expression().is_some_and(|expression| expression.get_operator() == "step")
+    color_value.expression().is_some_and(|expression| expression.operator() == "step")
 }
 
 /// A texture of the bucket's dash patterns, for a `line-dasharray` that
@@ -202,7 +202,7 @@ impl RenderLineLayer {
     fn line_width(
         evaluated: &LinePaintProperties::PossiblyEvaluated,
         feature: &dyn mln_style::feature::GeometryTileFeature,
-        zoom: f32,
+        zoom: f64,
         feature_state: &mln_style::feature::FeatureState,
     ) -> f32 {
         let line_width = evaluated.line_width.evaluate(&EvaluationContext::with_zoom_feature_state(
@@ -286,12 +286,12 @@ impl Layer for RenderLineLayer {
             (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
             _ => true,
         };
-        let ramp_value = cx.values.unevaluated.line_gradient.get_value();
+        let ramp_value = cx.values.unevaluated.line_gradient.value();
         let ramp_affected = parameters.layer_changed
             || (global_state_differs
-                && ramp_value.get_dependencies().intersects(Dependency::GLOBAL_STATE)
+                && ramp_value.dependencies().intersects(Dependency::GLOBAL_STATE)
                 && global_state_refs_intersect(
-                    ramp_value.get_global_state_refs(),
+                    ramp_value.global_state_refs(),
                     parameters.changed_global_state_keys.as_deref(),
                 ));
         self.color_ramp_global_state = parameters.global_state.clone();
@@ -392,7 +392,7 @@ impl Layer for RenderLineLayer {
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {
                     order: cached.mesh.seq(),
-                    opaque: cached.pass & RenderPass::Opaque != RenderPass::None,
+                    opaque: cached.pass & RenderPass::OPAQUE != RenderPass::NONE,
                     clip: true,
                     ..Draw::DEFAULT
                 };
@@ -408,8 +408,12 @@ impl Layer for RenderLineLayer {
 
     /// Adds the dash patterns of the tiles' buckets to the layer's dash
     /// textures, then the layer's own, which the encode draws a dashed tile
-    /// with when its bucket has no per-feature patterns.
+    /// with when its bucket has no per-feature patterns. A layer with a
+    /// `line-pattern` draws no dashes.
     fn update(&mut self, cx: UpdateCx<'_, '_, Self>, tiles: &[FrameTile<'_, RenderLineLayer>]) {
+        if !cx.values.unevaluated.line_pattern.is_undefined() {
+            return;
+        }
         for tile in tiles {
             let Some(bucket) = tile.data() else {
                 continue;
@@ -449,9 +453,9 @@ impl Layer for RenderLineLayer {
         feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+    ) -> Hit {
         let QueryRegion { geometry: query_geometry, view, pixels_to_tile_units, .. } = *region;
-        let zoom = view.zoom() as f32;
+        let zoom = view.zoom();
         let evaluated = &values.evaluated.paint;
         // Translate query geometry
         let translated_query_geometry = mln_engine::query::translate_query_geometry(
@@ -479,10 +483,11 @@ impl Layer for RenderLineLayer {
                 query,
                 &offset_line(geometry, f64::from(offset)),
                 half_width,
-            );
+            )
+            .into();
         }
 
-        mln_engine::geo::intersection_tests::polygon_intersects_buffered_multi_line(query, geometry, half_width)
+        mln_engine::geo::intersection_tests::polygon_intersects_buffered_multi_line(query, geometry, half_width).into()
     }
 }
 
@@ -503,13 +508,18 @@ impl RenderLineLayer {
         let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
         let paint = binders.paint(evaluated, paint.as_ref());
 
-        let has_dasharray =
-            !evaluated.line_dasharray.is_constant() || !evaluated.line_dasharray.faded().from.is_empty();
+        // A pattern disables the dash array.
+        let has_pattern = !cx.values.unevaluated.line_pattern.is_undefined();
+        let has_dasharray = !has_pattern
+            && (!evaluated.line_dasharray.is_constant() || !evaluated.line_dasharray.faded().from.is_empty());
         // A constant dash array's texture is the layer's, bound with the
         // draw's uniforms.
-        let dash_texture =
-            if evaluated.line_dasharray.is_constant() { None } else { Some(dash_atlas_texture(res, binders)?) };
-        let has_gradient = !cx.values.unevaluated.line_gradient.get_value().is_undefined();
+        let dash_texture = if has_dasharray && !evaluated.line_dasharray.is_constant() {
+            Some(dash_atlas_texture(res, binders)?)
+        } else {
+            None
+        };
+        let has_gradient = !cx.values.unevaluated.line_gradient.value().is_undefined();
 
         let mut textures = Textures::default();
         let mut atlases = None;
@@ -520,7 +530,7 @@ impl RenderLineLayer {
         } else if has_dasharray {
             textures[IMAGE_SLOT] = dash_texture;
             (LineType::Sdf, &programs::LINE_SDF)
-        } else if !cx.values.unevaluated.line_pattern.is_undefined() {
+        } else if has_pattern {
             let icons = Some(tile_bucket.atlas_textures()).filter(|atlases| atlases.icon().is_some())?;
             atlases = Some(AtlasBinding::new(
                 icons,
@@ -549,7 +559,7 @@ impl RenderLineLayer {
         let vertices = [VertexBinding::of::<LineLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect();
         let indexes = bucket_indexes(geometry, &bucket.triangles)?;
         let color_mode =
-            if pass == RenderPass::Translucent { ColorMode::alpha_blended() } else { ColorMode::unblended() };
+            if pass == RenderPass::TRANSLUCENT { ColorMode::alpha_blended() } else { ColorMode::unblended() };
         let color_ramp = matches!(line_type, LineType::Gradient | LineType::GradientSdf)
             .then(|| textures[IMAGE_SLOT].clone())
             .flatten();
@@ -574,7 +584,7 @@ impl RenderLineLayer {
     /// [`STEP_RAMP_WIDTH`], so that each step lands where it should.
     fn color_ramp_texture(&mut self, res: &mut Resources<'_>, values: &LayerValues<Line>) -> Option<Texture> {
         if self.color_ramp_texture.is_none() {
-            let color_value = values.unevaluated.line_gradient.get_value();
+            let color_value = values.unevaluated.line_gradient.value();
             let steps = color_ramp_steps(color_value);
             let width = if steps { STEP_RAMP_WIDTH.min(res.caps().max_texture_size) } else { BLENDED_RAMP_WIDTH };
             let image = color_ramp_image(color_value, width, self.color_ramp_global_state.as_deref())?;

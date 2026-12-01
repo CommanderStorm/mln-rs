@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use mln_style::collections::VecSet;
+use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{GlobalStateMap, UnavailableImages};
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
@@ -48,6 +49,8 @@ pub(crate) struct LayoutInput<'a> {
     pub(crate) font_faces: Option<&'a Arc<FontFaces>>,
     /// Whether the style has a `glyphs` URL.
     pub(crate) glyph_pbfs: bool,
+    /// The mapping of the map's world square, which the tile divides.
+    pub(crate) world: &'a WorldMapping,
     /// The images that exist, which `image` expressions branch on.
     pub(crate) available_images: &'a VecSet<String>,
     pub(crate) params: LayoutParams,
@@ -61,6 +64,7 @@ impl LayoutInput<'_> {
             pixel_ratio: self.params.pixel_ratio,
             global_state: self.global_state.cloned(),
             subdivision_granularity: self.params.subdivision_granularity,
+            world: self.world.clone(),
         }
     }
 }
@@ -278,3 +282,7 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
     built.buckets.shrink_to_fit();
     Ok(built)
 }
+
+#[cfg(test)]
+#[path = "tile_layout_test.rs"]
+mod tests;

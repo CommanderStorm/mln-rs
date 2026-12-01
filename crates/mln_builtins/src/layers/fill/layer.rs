@@ -5,8 +5,8 @@ use mln_engine::draw::{
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
-    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Layer, LayerValues, OnTerrain, PrepareCx, QueryRegion,
-    TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
+    EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
+    QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::gpu::{Caps, ShaderKey};
@@ -106,7 +106,7 @@ const OUTLINE_END: &[VertexAttribute] =
     &[VertexAttribute { name: "outline_end", format: AttributeDataType::Short2, offset: 0 }];
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::Translucent;
+const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 /// A draw the layer keeps of a tile.
 struct FillDraw {
@@ -489,6 +489,7 @@ impl RenderFillLayer {
 
         let faded = evaluated.fill_pattern.faded();
         let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| position.tlbr().map(f32::from));
+        let pixel_ratio = |id: &str| tile_bucket.pattern(id).map_or(1.0, |position| position.pixel_ratio);
         let texture_size =
             draw.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
         // A pattern has nothing to sample before its tile has an atlas, and
@@ -501,7 +502,11 @@ impl RenderFillLayer {
             pattern_to: tlbr(faded.to.id()),
             texsize: [texture_size.width as f32, texture_size.height as f32],
             sdf: if tile_bucket.bucket.is_sdf_pattern(layer_id) { 1.0 } else { 0.0 },
+            pixel_ratio_from: pixel_ratio(faded.from.id()),
+            pixel_ratio_to: pixel_ratio(faded.to.id()),
+            pad1: 0.0,
             pad2: 0.0,
+            pad3: 0.0,
         };
         Some((FillBlocks::Pattern(drawable, tile_props), projection))
     }
@@ -699,7 +704,7 @@ impl Layer for RenderFillLayer {
                 // The draws draw in the order their meshes were made.
                 let tile_draw = Draw {
                     order: draw.mesh.seq(),
-                    opaque: RENDER_PASS & RenderPass::Opaque != RenderPass::None,
+                    opaque: RENDER_PASS & RenderPass::OPAQUE != RenderPass::NONE,
                     depth: Depth::Layer { sub_layer: draw.sub_layer, mask: draw.depth },
                     clip: true,
                 };
@@ -728,7 +733,7 @@ impl Layer for RenderFillLayer {
         _feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         _feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+    ) -> Hit {
         let evaluated = &values.evaluated.paint;
         let translated_query_geometry = mln_engine::query::translate_query_geometry(
             region.geometry,
@@ -742,5 +747,37 @@ impl Layer for RenderFillLayer {
             translated_query_geometry.as_ref().unwrap_or(region.geometry),
             geometry,
         )
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_engine::draw::{VertexAttribute, VertexBinding};
+    use mln_gfx::AttributeDataType::{Float, Float2, Float4};
+
+    use super::outline_paint_layout;
+    use crate::layers::test_support::with_resources;
+
+    // The pulled outlines' shader finds a vertex's paint values where the
+    // paint attributes read them.
+    #[test]
+    fn the_paint_layout_of_pulled_outlines_is_the_paint_attributes() {
+        with_resources(|res| {
+            assert_eq!(outline_paint_layout(None), 0, "every property a uniform");
+
+            // A vertex's fill color, its opacity, then its outline color.
+            let paint = res.vertices(&[[0f32; 5]]);
+            let attributes = [("color", Float2, 0), ("opacity", Float, 8), ("outline_color", Float2, 12)]
+                .map(|(name, format, offset)| VertexAttribute { name, format, offset });
+            // Five words a vertex: the outline color at 3, the opacity at 2.
+            let binding = VertexBinding::new(&paint, 20, attributes.to_vec());
+            assert_eq!(outline_paint_layout(Some(&binding)), 0x0002_0305);
+
+            // An interpolated outline color alone.
+            let paint = res.vertices(&[[0f32; 4]]);
+            let outline_color = vec![VertexAttribute { name: "outline_color", format: Float4, offset: 0 }];
+            assert_eq!(outline_paint_layout(Some(&VertexBinding::new(&paint, 16, outline_color))), 4);
+        });
     }
 }

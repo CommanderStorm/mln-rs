@@ -10,14 +10,15 @@ use geometry::Point;
 
 use super::within::BoundaryMode;
 use crate::conversion::{Convertible, Error};
+use crate::crs::WorldMapping;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::{GeometryTileFeature, Value as MbglValue, convert_geometry};
+use crate::feature::{GeometryTileFeature, Value as FeatureValue, convert_geometry};
 use crate::geometry::{FeatureType, to_feature_type};
 use crate::log_target;
 use crate::tile_id::CanonicalTileID;
 
-// The algorithms work on `mapbox::geometry`'s shapes, as in C++: a polygon
+// The algorithms work on `geometry`'s points, in the shapes below: a polygon
 // is its rings, the exterior first. `Geometry::from_geo` converts to them.
 type LineString<T> = Vec<Point<T>>;
 type MultiPoint<T> = Vec<Point<T>>;
@@ -63,7 +64,7 @@ impl Geometry<f64> {
     }
 }
 
-/// A cheap ruler in meters, over the port's points.
+/// A cheap ruler in meters, over `geometry`'s points.
 struct Ruler(CheapRuler<f64>);
 
 impl Ruler {
@@ -75,8 +76,6 @@ impl Ruler {
         self.0.distance(&(a.x, a.y).into(), &(b.x, b.y).into())
     }
 }
-
-// --- util/geometry_util ---
 
 /// A bounding box: min x, min y, max x, max y.
 type DistanceBBox = [f64; 4];
@@ -180,14 +179,14 @@ const INFINITE_DISTANCE: f64 = f64::INFINITY;
 /// Inclusive index range for a multipoint or linestring container.
 type IndexRange = (usize, usize);
 
-fn get_range_size(range: &IndexRange) -> usize {
+fn range_size(range: &IndexRange) -> usize {
     range.1 - range.0 + 1
 }
 
 fn is_range_safe(range: &IndexRange, threshold: usize) -> bool {
     let ret = range.1 >= range.0 && range.1 < threshold;
     if !ret {
-        log::error!(target: log_target::STYLE, "Index is out of range");
+        tracing::error!(target: log_target::STYLE, "Index is out of range");
     }
     ret
 }
@@ -196,7 +195,7 @@ fn split_range(range: &IndexRange, is_line: bool) -> (Option<IndexRange>, Option
     if range.0 > range.1 {
         return (None, None);
     }
-    let size = get_range_size(range);
+    let size = range_size(range);
     if is_line {
         if size == 2 {
             return (Some(*range), None);
@@ -213,7 +212,7 @@ fn split_range(range: &IndexRange, is_line: bool) -> (Option<IndexRange>, Option
 }
 
 /// The bounding box of `points[range]` (a multipoint or a linestring).
-fn get_range_bbox(points: &[Point<f64>], range: &IndexRange) -> DistanceBBox {
+fn range_bbox(points: &[Point<f64>], range: &IndexRange) -> DistanceBBox {
     if !is_range_safe(range, points.len()) {
         return DEFAULT_DISTANCE_BBOX;
     }
@@ -225,7 +224,7 @@ fn get_range_bbox(points: &[Point<f64>], range: &IndexRange) -> DistanceBBox {
     bbox
 }
 
-fn get_polygon_bbox(polygon: &Polygon<f64>) -> DistanceBBox {
+fn polygon_bbox(polygon: &Polygon<f64>) -> DistanceBBox {
     let mut bbox = DEFAULT_DISTANCE_BBOX;
     for p in polygon.iter().flatten() {
         update_bbox(&mut bbox, p);
@@ -235,7 +234,7 @@ fn get_polygon_bbox(polygon: &Polygon<f64>) -> DistanceBBox {
 
 fn is_multi_point_valid(points: &MultiPoint<f64>) -> bool {
     if points.is_empty() {
-        log::error!(target: log_target::STYLE, "Invalid MultiPoint with empty geometry points");
+        tracing::error!(target: log_target::STYLE, "Invalid MultiPoint with empty geometry points");
         return false;
     }
     true
@@ -243,7 +242,7 @@ fn is_multi_point_valid(points: &MultiPoint<f64>) -> bool {
 
 fn is_line_string_valid(line: &LineString<f64>) -> bool {
     if line.len() < 2 {
-        log::error!(target: log_target::STYLE, "Invalid LineString with fewer than 2 geometry points");
+        tracing::error!(target: log_target::STYLE, "Invalid LineString with fewer than 2 geometry points");
         return false;
     }
     true
@@ -251,12 +250,12 @@ fn is_line_string_valid(line: &LineString<f64>) -> bool {
 
 fn is_polygon_valid(polygon: &Polygon<f64>) -> bool {
     if polygon.is_empty() {
-        log::error!(target: log_target::STYLE, "Invalid Polygon with empty rings");
+        tracing::error!(target: log_target::STYLE, "Invalid Polygon with empty rings");
         return false;
     }
     for ring in polygon {
         if ring.len() < 3 {
-            log::error!(target: log_target::STYLE, "Invalid Polygon with ring having fewer than 3 geometry points");
+            tracing::error!(target: log_target::STYLE, "Invalid Polygon with ring having fewer than 3 geometry points");
             return false;
         }
     }
@@ -428,8 +427,8 @@ fn polygon_to_polygon_distance(
     ruler: &Ruler,
     current_mini_dist: f64,
 ) -> Option<f64> {
-    let bbox1 = get_polygon_bbox(polygon1);
-    let bbox2 = get_polygon_bbox(polygon2);
+    let bbox1 = polygon_bbox(polygon1);
+    let bbox2 = polygon_bbox(polygon2);
     if current_mini_dist != INFINITE_DISTANCE && bbox_to_bbox_distance(&bbox1, &bbox2, ruler)? >= current_mini_dist {
         return Some(current_mini_dist);
     }
@@ -508,7 +507,7 @@ fn points_to_polygon_distance(
     let mut dist_queue = dist_queue();
     dist_queue.push(DistPair(0.0, (0, points.len() - 1), (0, 0)));
 
-    let poly_bbox = get_polygon_bbox(polygon);
+    let poly_bbox = polygon_bbox(polygon);
     while let Some(DistPair(dist, range, _)) = dist_queue.pop() {
         if dist >= mini_dist {
             continue;
@@ -516,9 +515,9 @@ fn points_to_polygon_distance(
 
         // In case the set size are relatively small, we could use
         // brute-force directly
-        if get_range_size(&range) <= MIN_LINE_POINTS_SIZE {
+        if range_size(&range) <= MIN_LINE_POINTS_SIZE {
             if !is_range_safe(&range, points.len()) {
-                log::error!(target: log_target::STYLE, "Index is out of range");
+                tracing::error!(target: log_target::STYLE, "Index is out of range");
                 return None;
             }
             for p in &points[range.0..=range.1] {
@@ -531,7 +530,7 @@ fn points_to_polygon_distance(
         } else {
             let new_ranges_a = split_range(&range, false);
             for range_a in [new_ranges_a.0, new_ranges_a.1].into_iter().flatten() {
-                let temp_dist = bbox_to_bbox_distance(&get_range_bbox(points, &range_a), &poly_bbox, ruler)?;
+                let temp_dist = bbox_to_bbox_distance(&range_bbox(points, &range_a), &poly_bbox, ruler)?;
                 // Insert new pair to the queue if the bbox distance is less
                 // than miniDist, The pair with biggest distance will be at
                 // the top
@@ -559,7 +558,7 @@ fn line_to_polygon_distance(
     let mut dist_queue = dist_queue();
     dist_queue.push(DistPair(0.0, (0, line.len() - 1), (0, 0)));
 
-    let poly_bbox = get_polygon_bbox(polygon);
+    let poly_bbox = polygon_bbox(polygon);
     while let Some(DistPair(dist, range, _)) = dist_queue.pop() {
         if dist >= mini_dist {
             continue;
@@ -567,7 +566,7 @@ fn line_to_polygon_distance(
 
         // In case the set size are relatively small, we could use
         // brute-force directly
-        if get_range_size(&range) <= MIN_LINE_POINTS_SIZE {
+        if range_size(&range) <= MIN_LINE_POINTS_SIZE {
             let temp_dist = line_to_polygon_range_distance(line, &range, polygon, ruler)?;
             if temp_dist == 0.0 {
                 return Some(temp_dist);
@@ -576,7 +575,7 @@ fn line_to_polygon_distance(
         } else {
             let new_ranges_a = split_range(&range, true);
             for range_a in [new_ranges_a.0, new_ranges_a.1].into_iter().flatten() {
-                let temp_dist = bbox_to_bbox_distance(&get_range_bbox(line, &range_a), &poly_bbox, ruler)?;
+                let temp_dist = bbox_to_bbox_distance(&range_bbox(line, &range_a), &poly_bbox, ruler)?;
                 if temp_dist < mini_dist {
                     dist_queue.push(DistPair(temp_dist, range_a, (0, 0)));
                 }
@@ -586,7 +585,7 @@ fn line_to_polygon_distance(
     Some(mini_dist)
 }
 
-/// The four pairs of the halves of two split ranges, in the C++ order.
+/// The four pairs of the halves of two split ranges.
 fn split_pairs(
     a: (Option<IndexRange>, Option<IndexRange>),
     b: (Option<IndexRange>, Option<IndexRange>),
@@ -616,7 +615,7 @@ fn line_to_line_distance(
 
         // In case the set size are relatively small, we could use
         // brute-force directly
-        if get_range_size(&range_a) <= MIN_LINE_POINTS_SIZE && get_range_size(&range_b) <= MIN_LINE_POINTS_SIZE {
+        if range_size(&range_a) <= MIN_LINE_POINTS_SIZE && range_size(&range_b) <= MIN_LINE_POINTS_SIZE {
             let temp_dist = line_to_line_range_distance(line1, &range_a, line2, &range_b, ruler)?;
             if temp_dist == 0.0 {
                 return Some(temp_dist);
@@ -625,8 +624,7 @@ fn line_to_line_distance(
         } else {
             let pairs = split_pairs(split_range(&range_a, true), split_range(&range_b, true));
             for (range1, range2) in pairs {
-                let temp_dist =
-                    bbox_to_bbox_distance(&get_range_bbox(line1, &range1), &get_range_bbox(line2, &range2), ruler)?;
+                let temp_dist = bbox_to_bbox_distance(&range_bbox(line1, &range1), &range_bbox(line2, &range2), ruler)?;
                 if temp_dist < mini_dist {
                     dist_queue.push(DistPair(temp_dist, range1, range2));
                 }
@@ -653,7 +651,7 @@ fn points_to_points_distance(point_set1: &MultiPoint<f64>, point_set2: &MultiPoi
 
         // In case the set size are relatively small, we could use
         // brute-force directly
-        if get_range_size(&range_a) <= MIN_POINTS_SIZE && get_range_size(&range_b) <= MIN_POINTS_SIZE {
+        if range_size(&range_a) <= MIN_POINTS_SIZE && range_size(&range_b) <= MIN_POINTS_SIZE {
             let temp_dist = points_to_points_range_distance(point_set1, &range_a, point_set2, &range_b, ruler)?;
             if temp_dist == 0.0 {
                 return Some(temp_dist);
@@ -662,11 +660,8 @@ fn points_to_points_distance(point_set1: &MultiPoint<f64>, point_set2: &MultiPoi
         } else {
             let pairs = split_pairs(split_range(&range_a, false), split_range(&range_b, false));
             for (range1, range2) in pairs {
-                let temp_dist = bbox_to_bbox_distance(
-                    &get_range_bbox(point_set1, &range1),
-                    &get_range_bbox(point_set2, &range2),
-                    ruler,
-                )?;
+                let temp_dist =
+                    bbox_to_bbox_distance(&range_bbox(point_set1, &range1), &range_bbox(point_set2, &range2), ruler)?;
                 if temp_dist < mini_dist {
                     dist_queue.push(DistPair(temp_dist, range1, range2));
                 }
@@ -698,9 +693,9 @@ fn points_to_line_distance(
 
         // In case the set size are relatively small, we could use
         // brute-force directly
-        if get_range_size(&range_a) <= MIN_POINTS_SIZE && get_range_size(&range_b) <= MIN_LINE_POINTS_SIZE {
+        if range_size(&range_a) <= MIN_POINTS_SIZE && range_size(&range_b) <= MIN_LINE_POINTS_SIZE {
             if !is_range_safe(&range_a, points.len()) || !is_range_safe(&range_b, line.len()) {
-                log::error!(target: log_target::STYLE, "Index is out of range");
+                tracing::error!(target: log_target::STYLE, "Index is out of range");
                 return None;
             }
             let sub_line: LineString<f64> = line[range_b.0..=range_b.1].to_vec();
@@ -713,8 +708,7 @@ fn points_to_line_distance(
         } else {
             let pairs = split_pairs(split_range(&range_a, false), split_range(&range_b, true));
             for (range1, range2) in pairs {
-                let temp_dist =
-                    bbox_to_bbox_distance(&get_range_bbox(points, &range1), &get_range_bbox(line, &range2), ruler)?;
+                let temp_dist = bbox_to_bbox_distance(&range_bbox(points, &range1), &range_bbox(line, &range2), ruler)?;
                 if temp_dist < mini_dist {
                     dist_queue.push(DistPair(temp_dist, range1, range2));
                 }
@@ -907,29 +901,45 @@ fn polygon_to_geometry_distance(polygon: &Polygon<f64>, geo_set: &Geometry<f64>)
     }
 }
 
-/// The distance from the feature to `geo_set`; None when either geometry is
-/// invalid. Fails for a feature geometry that can't be decoded, and with the
-/// error of `convert_geometry` for a point feature without rings.
+/// The distance from the feature, in `canonical` of the world square of
+/// `world`, to the nearest of `geo_sets`; None when the feature's geometry
+/// or one of theirs is invalid. Fails for a feature geometry that can't be
+/// decoded, and with the error of `convert_geometry` for a point feature
+/// without rings.
 fn calculate_distance(
     feature: &dyn GeometryTileFeature,
     canonical: &CanonicalTileID,
-    geo_set: &Geometry<f64>,
+    world: &WorldMapping,
+    geo_sets: &[Geometry<f64>],
 ) -> Result<Option<f64>, EvaluationError> {
-    let geometries = feature.get_geometries().map_err(|e| EvaluationError::new(e.to_string()))?;
-    let geometry = convert_geometry(feature.get_type(), &geometries, canonical)
+    let geometries = feature.geometries().map_err(|e| EvaluationError::new(e.to_string()))?;
+    let geometry = convert_geometry(feature.feature_type(), &geometries, canonical, world)
         .map_err(|e| EvaluationError::new(e.to_string()))?;
-    Ok(match &Geometry::from_geo(&geometry) {
+    let geometry = Geometry::from_geo(&geometry);
+    let mut dist = INFINITE_DISTANCE;
+    for geo_set in geo_sets {
+        let Some(temp_dist) = geometry_to_geometry_distance(&geometry, geo_set) else {
+            return Ok(None);
+        };
+        if temp_dist == 0.0 {
+            return Ok(Some(temp_dist));
+        }
+        dist = dist.min(temp_dist);
+    }
+    Ok(Some(dist))
+}
+
+fn geometry_to_geometry_distance(geometry: &Geometry<f64>, geo_set: &Geometry<f64>) -> Option<f64> {
+    match geometry {
         Geometry::Point(point) => points_to_geometry_distance(&vec![*point], geo_set),
         Geometry::MultiPoint(points) => points_to_geometry_distance(points, geo_set),
         Geometry::LineString(line) => line_to_geometry_distance(line, geo_set),
         Geometry::MultiLineString(lines) => {
             let mut dist = INFINITE_DISTANCE;
             for line in lines {
-                let Some(temp_dist) = line_to_geometry_distance(line, geo_set) else {
-                    return Ok(None);
-                };
+                let temp_dist = line_to_geometry_distance(line, geo_set)?;
                 if temp_dist == 0.0 {
-                    return Ok(Some(temp_dist));
+                    return Some(temp_dist);
                 }
                 dist = dist.min(temp_dist);
             }
@@ -939,18 +949,16 @@ fn calculate_distance(
         Geometry::MultiPolygon(polygons) => {
             let mut dist = INFINITE_DISTANCE;
             for polygon in polygons {
-                let Some(temp_dist) = polygon_to_geometry_distance(polygon, geo_set) else {
-                    return Ok(None);
-                };
+                let temp_dist = polygon_to_geometry_distance(polygon, geo_set)?;
                 if temp_dist == 0.0 {
-                    return Ok(Some(temp_dist));
+                    return Some(temp_dist);
                 }
                 dist = dist.min(temp_dist);
             }
             Some(dist)
         }
         Geometry::Collection => None,
-    })
+    }
 }
 
 fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJson> {
@@ -958,10 +966,7 @@ fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJ
         // object value, quoted with ["distance", GeoJSONObj]
         let length = value.array_length();
         if length != 2 {
-            ctx.error(format!(
-                "'distance' expression requires one argument, but found {} instead.",
-                length.wrapping_sub(1)
-            ));
+            ctx.error(format!("'distance' expression requires one argument, but found {} instead.", length - 1));
             return None;
         }
 
@@ -985,34 +990,12 @@ fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJ
 const NO_SUPPORTED_GEOMETRY: &str =
     "'distance' expression requires valid geojson that contains Point/LineString/Polygon geometries.";
 
-fn get_geometry(geometry: Option<&geojson::Geometry>, ctx: &mut ParsingContext) -> Option<Geometry<f64>> {
-    match geometry.map(|g| crate::feature::geojson::geometry(g.clone())) {
-        Some(Ok(geometry))
-            if matches!(
-                to_feature_type(Some(&geometry)),
-                FeatureType::Point | FeatureType::LineString | FeatureType::Polygon
-            ) =>
-        {
-            return Some(Geometry::from_geo(&geometry));
-        }
-        Some(Err(e)) => {
-            ctx.error(e.to_string());
-            return None;
-        }
-        _ => {}
-    }
-    ctx.error(
-        "'distance' expression requires valid geojson object with valid geometry type: Point, LineString or Polygon."
-            .to_owned(),
-    );
-    None
-}
-
-/// The distance in meters from the feature to a GeoJSON geometry.
+/// The distance in meters from the feature to the nearest of a GeoJSON
+/// value's geometries.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Distance {
     geojson_source: GeoJson,
-    geometries: Geometry<f64>,
+    geometries: Vec<Geometry<f64>>,
 }
 
 /// A `distance` crosses as the style writes it, and finds its geometry again.
@@ -1022,22 +1005,22 @@ impl mln_wire::Wire for Distance {
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        Distance::try_from(MbglValue::read(r)?).ok().or_else(|| r.fail("invalid distance GeoJSON"))
+        Distance::try_from(FeatureValue::read(r)?).ok().or_else(|| r.fail("invalid distance GeoJSON"))
     }
 }
 
-impl TryFrom<MbglValue> for Distance {
+impl TryFrom<FeatureValue> for Distance {
     type Error = String;
 
-    fn try_from(value: MbglValue) -> Result<Self, String> {
+    fn try_from(value: FeatureValue) -> Result<Self, String> {
         let mut ctx = ParsingContext::without_functions();
         parse_value(&Convertible::from(&value), &mut ctx)
             .and_then(|geojson_source| Distance::from_source(geojson_source, &mut ctx))
-            .ok_or_else(|| ctx.get_combined_errors())
+            .ok_or_else(|| ctx.combined_errors())
     }
 }
 
-impl From<Distance> for MbglValue {
+impl From<Distance> for FeatureValue {
     fn from(distance: Distance) -> Self {
         distance.serialize()
     }
@@ -1049,16 +1032,33 @@ impl Distance {
         Distance::from_source(parsed_value, ctx).map(|distance| Expr::new(Node::Distance(Box::new(distance))))
     }
 
-    /// The `distance` to a GeoJSON value's first supported geometry. Every
-    /// unsupported one before it reports an error.
+    /// The `distance` to every Point, `LineString` and Polygon geometry (or a
+    /// multi- one) in a GeoJSON value, skipping its other geometries. One
+    /// without such a geometry, or with an invalid geometry, is an error.
     fn from_source(geojson_source: GeoJson, ctx: &mut ParsingContext) -> Option<Distance> {
-        let candidates = crate::expression::forms::within::geojson_geometries(&geojson_source);
-        let found = candidates.iter().find_map(|geometry| get_geometry(*geometry, ctx));
-        // An empty collection has no geometry to report an error about.
-        if candidates.is_empty() {
-            ctx.error(NO_SUPPORTED_GEOMETRY.to_owned());
+        let mut geometries = Vec::new();
+        for geometry in crate::expression::forms::within::geojson_geometries(&geojson_source) {
+            match crate::feature::geojson::geometry(geometry.clone()) {
+                Ok(geometry)
+                    if matches!(
+                        to_feature_type(Some(&geometry)),
+                        FeatureType::Point | FeatureType::LineString | FeatureType::Polygon
+                    ) =>
+                {
+                    geometries.push(Geometry::from_geo(&geometry));
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    ctx.error(e.to_string());
+                    return None;
+                }
+            }
         }
-        Some(Distance { geometries: found?, geojson_source })
+        if geometries.is_empty() {
+            ctx.error(NO_SUPPORTED_GEOMETRY.to_owned());
+            return None;
+        }
+        Some(Distance { geojson_source, geometries })
     }
 }
 
@@ -1067,9 +1067,9 @@ impl Distance {
         let (Some(feature), Some(canonical)) = (params.feature, params.canonical) else {
             return Err(EvaluationError::new("distance expression requires valid feature and canonical information."));
         };
-        let geometry_type = feature.get_type();
+        let geometry_type = feature.feature_type();
         if matches!(geometry_type, FeatureType::Point | FeatureType::LineString | FeatureType::Polygon)
-            && let Some(distance) = calculate_distance(feature, canonical, &self.geometries)?
+            && let Some(distance) = calculate_distance(feature, canonical, params.world(), &self.geometries)?
         {
             debug_assert!(distance >= 0.0);
             return Ok(distance);
@@ -1079,12 +1079,12 @@ impl Distance {
         ))
     }
 
-    pub(crate) fn serialize(&self) -> MbglValue {
-        MbglValue::Array(vec![MbglValue::String("distance".to_owned()), self.source_value()])
+    pub(crate) fn serialize(&self) -> FeatureValue {
+        FeatureValue::Array(vec![FeatureValue::String("distance".to_owned()), self.source_value()])
     }
 
     /// The GeoJSON, as a style value.
-    fn source_value(&self) -> MbglValue {
+    fn source_value(&self) -> FeatureValue {
         crate::conversion::json_to_value(&serde_json::to_value(&self.geojson_source).unwrap_or_default())
     }
 }
@@ -1100,7 +1100,7 @@ mod tests {
     use crate::expression::value::Value;
     use crate::expression::{EvaluationResult, Functions};
     use crate::feature::{
-        GeometryCollection, GeometryCoordinate, Identifier, Value as MbglValue, convert_geometry_to_tile,
+        GeometryCollection, GeometryCoordinate, Identifier, Value as FeatureValue, convert_geometry_to_tile,
     };
 
     struct Feature {
@@ -1109,19 +1109,19 @@ mod tests {
     }
 
     impl GeometryTileFeature for Feature {
-        fn get_type(&self) -> FeatureType {
+        fn feature_type(&self) -> FeatureType {
             self.type_
         }
 
-        fn get_value(&self, _key: &str) -> Option<MbglValue> {
+        fn value(&self, _key: &str) -> Option<FeatureValue> {
             None
         }
 
-        fn get_id(&self) -> Identifier {
+        fn id(&self) -> Identifier {
             Identifier::Null
         }
 
-        fn get_geometries(&self) -> Result<Cow<'_, GeometryCollection>, crate::error::Error> {
+        fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, crate::error::Error> {
             Ok(Cow::Borrowed(&self.geometry))
         }
     }
@@ -1139,7 +1139,7 @@ mod tests {
         let mut ctx = ParsingContext::new(&Functions::with_builtins());
         let parsed = ctx.parse_expression(&Convertible::from(&document), None);
         assert!(parsed.is_none(), "{expression} parsed");
-        ctx.get_errors().into_iter().map(|e| e.message).collect()
+        ctx.errors().into_iter().map(|e| e.message).collect()
     }
 
     fn tile_feature(type_: FeatureType, rings: Vec<Vec<(i16, i16)>>) -> Feature {
@@ -1172,15 +1172,28 @@ mod tests {
         assert_eq!(errors, [NO_SUPPORTED_GEOMETRY]);
     }
 
+    /// A collection's distance is to its nearest supported geometry, wherever
+    /// it lies in the collection.
     #[test]
-    fn first_supported_feature_of_a_collection_wins() {
-        let expression = r#"["distance", {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "properties": {}, "geometry": {"type": "GeometryCollection", "geometries": []}},
-            {"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [24.93, 60.17]}}
-        ]}]"#;
+    fn distance_to_a_collection_is_to_its_nearest_geometry() {
+        let near = r#"{"type": "Point", "coordinates": [24.93, 60.17]}"#;
+        let far = r#"{"type": "LineString", "coordinates": [[25.0, 60.0], [25.1, 60.0]]}"#;
+        let skipped = r#"{"type": "GeometryCollection", "geometries": []}"#;
         let feature = tile_feature(FeatureType::Point, vec![vec![(10, 10)]]);
-        let distance = evaluate(expression, &feature).expect("distance");
-        assert!(matches!(distance, Value::Number(d) if d > 0.0), "{distance:?}");
+        let Ok(Value::Number(to_near)) = evaluate(&format!(r#"["distance", {near}]"#), &feature) else {
+            panic!("distance to the near point");
+        };
+        let Ok(Value::Number(to_far)) = evaluate(&format!(r#"["distance", {far}]"#), &feature) else {
+            panic!("distance to the far line");
+        };
+        assert!(to_near < to_far, "{to_near} >= {to_far}");
+        let feature_of =
+            |geometry: &str| format!(r#"{{"type": "Feature", "properties": {{}}, "geometry": {geometry}}}"#);
+        for features in [[skipped, far, near], [near, skipped, far]] {
+            let features = features.map(feature_of).join(", ");
+            let expression = format!(r#"["distance", {{"type": "FeatureCollection", "features": [{features}]}}]"#);
+            assert_eq!(evaluate(&expression, &feature), Ok(Value::Number(to_near)), "{expression}");
+        }
     }
 
     /// Degenerate geometries on either side give an evaluation error, never a
@@ -1228,14 +1241,14 @@ mod tests {
     fn serializes_its_geojson() {
         let expression = r#"["distance", {"type": "LineString", "coordinates": [[0, 0], [0, 5], [5, 5]]}]"#;
         let parsed = create_expression_from_str(expression, &Functions::with_builtins()).expect("expression parses");
-        let MbglValue::Array(serialized) = parsed.serialize() else {
+        let FeatureValue::Array(serialized) = parsed.serialize() else {
             panic!("not an array");
         };
-        assert_eq!(serialized[0], MbglValue::String("distance".to_owned()));
-        let MbglValue::Object(geojson) = &serialized[1] else {
+        assert_eq!(serialized[0], FeatureValue::String("distance".to_owned()));
+        let FeatureValue::Object(geojson) = &serialized[1] else {
             panic!("not an object");
         };
-        assert_eq!(geojson.get("type"), Some(&MbglValue::String("LineString".to_owned())));
+        assert_eq!(geojson.get("type"), Some(&FeatureValue::String("LineString".to_owned())));
     }
 
     /// Pseudo-random points around Helsinki, deterministic.
@@ -1254,7 +1267,7 @@ mod tests {
         let line = points(2, 7, 24.90);
         let polygon = vec![points(3, 8, 24.94)];
         let valid = (0, 1);
-        let bbox = get_range_bbox(&line, &valid);
+        let bbox = range_bbox(&line, &valid);
         assert_eq!(bbox_to_bbox_distance(&DEFAULT_DISTANCE_BBOX, &bbox, &ruler), None);
         assert_eq!(bbox_to_bbox_distance(&bbox, &DEFAULT_DISTANCE_BBOX, &ruler), None);
         assert_eq!(bbox_to_bbox_distance(&bbox, &bbox, &ruler), Some(0.0));
@@ -1303,6 +1316,30 @@ mod tests {
         .expect("expression parses");
         let params = EvaluationContext::from_feature(Some(&feature)).with_canonical_tile_id(Some(&canonical));
         assert_eq!(expression.evaluate(&params).expect("distance"), Value::Number(0.0));
+    }
+
+    /// A feature's tile coordinates are a place in the world square of its
+    /// map's projection: in the identity's, where tile 0/0/0 spans -90 to 90
+    /// on both axes, the point three quarters across and a quarter down is
+    /// at 45 E, 45 N, which Web Mercator's formulas would put at 90 E,
+    /// 66.5 N.
+    #[test]
+    fn distance_is_from_the_place_in_the_world_of_the_tile() {
+        let canonical = CanonicalTileID::new(0, 0, 0);
+        let feature = tile_feature(FeatureType::Point, vec![vec![(6144, 2048)]]);
+        let expression = create_expression_from_str(
+            r#"["distance", {"type": "Point", "coordinates": [45, 45]}]"#,
+            &Functions::with_builtins(),
+        )
+        .expect("expression parses");
+        let identity = WorldMapping::new(std::sync::Arc::new(crate::crs::Crs::identity()));
+        let params = EvaluationContext::from_feature(Some(&feature)).with_canonical_tile_id(Some(&canonical));
+        let distance = |params: &EvaluationContext<'_>| match expression.evaluate(params) {
+            Ok(Value::Number(meters)) => meters,
+            other => panic!("not a distance: {other:?}"),
+        };
+        assert_relative_eq!(distance(&params.with_world(Some(&identity))), 0.0);
+        assert!(distance(&params) > 2_500_000.0, "{}", distance(&params));
     }
 
     /// The divide-and-conquer searches find the brute-force minimum.
@@ -1372,5 +1409,84 @@ mod tests {
             format!(r#"["distance", {{"type": "MultiPoint", "coordinates": [{}]}}]"#, coordinates.join(", "));
         let distance = evaluate(&expression, &feature).expect("distance");
         assert!(matches!(distance, Value::Number(d) if d.is_finite() && d >= 0.0), "{distance:?}");
+    }
+
+    /// GeoJSON as written, or the fixture of `geometry_data/` it names.
+    fn geojson(source: &str) -> String {
+        if source.ends_with(".geojson") {
+            crate::tests::util::read_file(&format!("geometry_data/{source}"))
+        } else {
+            source.to_owned()
+        }
+    }
+
+    /// The distance in meters from each kind of geometry to each kind, and 0
+    /// where one overlaps the other, within 1 cm; between the two multipoints,
+    /// whose distance differs by centimeters across platforms, within 10 cm.
+    #[test]
+    fn distances_between_kinds_of_geometry() {
+        let point = r#"{"type": "Point", "coordinates": [24.938492774963375, 60.16980226227959]}"#;
+        let line = "[[24.93621826171875, 60.17131789507754], [24.941453933715817, 60.170229208170014], [24.941110610961914, 60.16850004304534]]";
+        let square = r#"{"type": "Polygon", "coordinates": [[[24.937891960144043, 60.16730451765011], [24.94892120361328, 60.16730451765011], [24.94892120361328, 60.17010112498546], [24.937891960144043, 60.17010112498546], [24.937891960144043, 60.16730451765011]]]}"#;
+        let multi_point = r#"{"type": "MultiPoint", "coordinates": [[24.931159615516663, 60.16733387258923], [24.936089515686035, 60.169033745694826]]}"#;
+        let multi_line = format!(
+            r#"{{"type": "MultiLineString", "coordinates": [{line}, [[24.937773942947388, 60.16940199546824], [24.933900833129883, 60.17007977773949]]]}}"#
+        );
+        let line = format!(r#"{{"type": "LineString", "coordinates": {line}}}"#);
+        let polygon = |ring: &str| format!(r#"{{"type": "Polygon", "coordinates": [{ring}]}}"#);
+        let inside_square = polygon(
+            "[[24.941797256469727, 60.16850004304534], [24.94235515594482, 60.16850004304534], [24.94235515594482, 60.169439353910285], [24.941797256469727, 60.169439353910285], [24.941797256469727, 60.16850004304534]]",
+        );
+        let across_square = polygon(
+            "[[24.943385124206543, 60.166066249059554], [24.94596004486084, 60.166066249059554], [24.94596004486084, 60.1714246271462], [24.943385124206543, 60.1714246271462], [24.943385124206543, 60.166066249059554]]",
+        );
+        let corner_in_square = polygon(
+            "[[24.94797706604004, 60.1694607015724], [24.952354431152344, 60.1694607015724], [24.952354431152344, 60.17082692309542], [24.94797706604004, 60.17082692309542], [24.94797706604004, 60.1694607015724]]",
+        );
+        let near_multi_polygon = polygon(
+            "[[24.94171142578125, 60.16777419352904], [24.948577880859375, 60.16777419352904], [24.948577880859375, 60.170122472217564], [24.94171142578125, 60.170122472217564], [24.94171142578125, 60.16777419352904]]",
+        );
+        let line_in_square = r#"{"type": "LineString", "coordinates": [[24.947097301483154, 60.16921520262075], [24.947311878204346, 60.1680197032483]]}"#;
+        let line_across_square = r#"{"type": "LineString", "coordinates": [[24.93999481201172, 60.17116846959888], [24.940037727355957, 60.16542574699484]]}"#;
+        let point_feature = r#"{"type": "Point", "coordinates": [24.931159615516663, 60.16733387258923]}"#;
+        for (argument, feature, meters, within) in [
+            (point, point_feature, 491.307, 0.01),
+            (point, multi_point, 158.541, 0.01),
+            (point, line.as_str(), 107.211, 0.01),
+            (point, multi_line.as_str(), 59.845, 0.01),
+            ("multi_point_1.geojson", "multi_point_2.geojson", 283.60, 0.1),
+            ("multi_point_1.geojson", "line_string_2.geojson", 258.691, 0.01),
+            ("line_string_2.geojson", "multi_point_1.geojson", 258.691, 0.01),
+            ("line_string_1.geojson", "line_string_2.geojson", 180.408, 0.01),
+            ("multi_point_2.geojson", "multi_line_string_1.geojson", 937.632, 0.01),
+            ("line_string_1.geojson", "multi_line_string_2.geojson", 17.511, 0.01),
+            ("multi_line_string_1.geojson", "multi_line_string_2.geojson", 384.109, 0.01),
+            ("multi_polygon_1.geojson", "multi_point_3.geojson", 27.917, 0.01),
+            ("multi_polygon_1.geojson", "multi_point_2.geojson", 0.0, 0.01),
+            ("multi_polygon_1.geojson", "multi_line_string_1.geojson", 193.450, 0.01),
+            ("multi_polygon_1.geojson", "multi_line_string_2.geojson", 0.0, 0.01),
+            ("multi_polygon_1.geojson", near_multi_polygon.as_str(), 203.876, 0.01),
+            ("multi_polygon_1.geojson", "multi_polygon_2.geojson", 21.446, 0.01),
+            (square, inside_square.as_str(), 0.0, 0.01),
+            (square, across_square.as_str(), 0.0, 0.01),
+            (square, corner_in_square.as_str(), 0.0, 0.01),
+            (square, line_in_square, 0.0, 0.01),
+            (square, line_across_square, 0.0, 0.01),
+        ] {
+            let features =
+                crate::feature::geojson::features(geojson(feature).parse().expect("GeoJSON")).expect("geometry");
+            let geometry = features[0].geometry.as_ref().expect("a geometry");
+            let type_ = match geometry {
+                geo_types::Geometry::Point(_) | geo_types::Geometry::MultiPoint(_) => FeatureType::Point,
+                geo_types::Geometry::LineString(_) | geo_types::Geometry::MultiLineString(_) => FeatureType::LineString,
+                _ => FeatureType::Polygon,
+            };
+            let feature_tile = Feature { type_, geometry: convert_geometry_to_tile(geometry, &CANONICAL) };
+            let expression = format!(r#"["distance", {}]"#, geojson(argument));
+            let Ok(Value::Number(distance)) = evaluate(&expression, &feature_tile) else {
+                panic!("{argument} to {feature}: no distance");
+            };
+            assert!((distance - meters).abs() < within, "{argument} to {feature}: {distance}, not {meters}");
+        }
     }
 }

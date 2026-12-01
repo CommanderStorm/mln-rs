@@ -21,7 +21,7 @@ doctest = false
 bench = []
 
 [dependencies]
-log.workspace = true
+tracing.workspace = true
 mln_gfx = { workspace = true, features = ["wgsl"] }
 web-time.workspace = true
 parking_lot.workspace = true

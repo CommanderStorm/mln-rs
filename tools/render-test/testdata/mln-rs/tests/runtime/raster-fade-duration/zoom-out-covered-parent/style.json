@@ -1,0 +1,44 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Zoomed out, a translucent raster tile that the tiles shown before cover whole, as they fade out to it, doesn't also draw under them.",
+      "width": 512,
+      "height": 512,
+      "operations": [
+        ["wait"],
+        ["wait", 1000],
+        ["setZoom", 0],
+        ["wait", 50]
+      ]
+    }
+  },
+  "center": [-90, 66.51],
+  "zoom": 1,
+  "sources": {
+    "source": {
+      "type": "raster",
+      "tiles": ["local://tiles/{z}-{x}-{y}.fade-cover.png"],
+      "maxzoom": 2,
+      "tileSize": 256
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "black"
+      }
+    },
+    {
+      "id": "raster",
+      "type": "raster",
+      "source": "source",
+      "paint": {
+        "raster-fade-duration": 300,
+        "raster-opacity": 0.5
+      }
+    }
+  ]
+}

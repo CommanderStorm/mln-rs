@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use mln_gfx::gpu::Gpu;
 use mln_gfx::projection_variant::ProjectionVariant;
@@ -29,12 +30,12 @@ use crate::layer::layer_drawing::{ChangedBuckets, TileMap};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer, entry};
 use crate::layer::tile_input::input::Find;
 use crate::layer::tile_input::{TileData, TileInput};
-use crate::query::feature_index::QueryRegion;
+use crate::query::feature_index::{Hit, QueryRegion};
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::RenderPass;
 use crate::render::shared_targets::SharedTargets;
 use crate::render::terrain::{SurfaceLight, TerrainElevation, TileGround};
-use crate::render::tile::{FoundTile, FrameTile, RenderTile, TILE_BOUNDS, TileContent, TileStamp, overlaps};
+use crate::render::tile::{FoundTile, FrameTile, RenderTile, TILE_BOUNDS, TileContent, TileFade, TileStamp, overlaps};
 use crate::render::update_parameters::UpdateParameters;
 use crate::source::render_source::{RenderSource, TileOrder};
 use crate::tile::feature::Feature;
@@ -92,7 +93,7 @@ impl<'a> FrameSourceTiles<'a> {
         for &index in order {
             let Some(tile) = self.tiles.get(index) else { continue };
             let (frame_tile, view) = FrameTile::find(tile, self.content(index), layer_id);
-            tiles.push(frame_tile);
+            tiles.push(frame_tile.with_fade(self.fade(tile, layer_id)));
             found.push(FoundTile { tile: index, view });
         }
         tiles
@@ -115,9 +116,23 @@ impl<'a> FrameSourceTiles<'a> {
             .filter_map(|&FoundTile { tile, view }| {
                 let render_tile = self.tiles.get(tile);
                 debug_assert!(render_tile.is_some(), "a tile found past the frame's render tiles");
-                Some(FrameTile::at(render_tile?, self.content(tile), layer_id, view))
+                let render_tile = render_tile?;
+                let fade = self.fade(render_tile, layer_id);
+                Some(FrameTile::at(render_tile, self.content(tile), layer_id, view).with_fade(fade))
             })
             .collect()
+    }
+
+    /// How `tile` fades for the layer `layer_id` of the type `L`, with what
+    /// its parent holds for the layer.
+    fn fade<L: Layer>(self, tile: &RenderTile, layer_id: &str) -> Option<TileFade<'a, L>> {
+        let fade = tile.fade?;
+        let parent = fade.parent.and_then(|index| {
+            let parent = self.tiles.get(index)?;
+            let (parent_tile, _) = FrameTile::<L>::find(parent, self.content(index), layer_id);
+            Some((*parent.overscaled_tile_id(), parent_tile.data()?))
+        });
+        Some(TileFade::new(parent, fade.elapsed, fade.fade_in))
     }
 
     /// The tiles of the found tiles at `found`, as [`at`](Self::at) gives
@@ -253,7 +268,7 @@ impl RenderLayerBase {
         RenderLayerBase {
             evaluated_properties: properties,
             style,
-            passes: RenderPass::None,
+            passes: RenderPass::NONE,
             evaluation: Evaluation::NONE,
             style_dependencies: Dependency::NONE,
             is_renderable: false,
@@ -299,14 +314,14 @@ impl<T: StyleLayerType> LayerValues<T> {
         let layer_type = self.evaluated.layer_type;
         let mut evaluated = EvaluatedLayer::with_paint(Arc::clone(&self.style), paint, layer_type);
         if crossfades {
-            evaluated.crossfade = parameters.get_crossfade_parameters();
+            evaluated.crossfade = parameters.crossfade_parameters();
         }
         evaluated
     }
 
     /// Makes `evaluated` the layer's values, drawing in `base`'s passes.
     pub(crate) fn set_evaluated(&mut self, base: &mut RenderLayerBase, mut evaluated: EvaluatedLayer<T>) {
-        evaluated.render_passes = base.passes.underlying_type();
+        evaluated.render_passes = base.passes.bits();
         self.evaluated = Arc::new(evaluated);
         base.evaluated_properties = Arc::<EvaluatedLayer<T>>::clone(&self.evaluated);
     }
@@ -339,9 +354,9 @@ impl Evaluation {
     /// The passes a layer of this evaluation draws in.
     fn passes(self) -> RenderPass {
         match self {
-            Evaluation { draws: false, .. } => RenderPass::None,
-            Evaluation { opaque: true, .. } => RenderPass::Opaque | RenderPass::Translucent,
-            Evaluation { opaque: false, .. } => RenderPass::Translucent,
+            Evaluation { draws: false, .. } => RenderPass::NONE,
+            Evaluation { opaque: true, .. } => RenderPass::OPAQUE | RenderPass::TRANSLUCENT,
+            Evaluation { opaque: false, .. } => RenderPass::TRANSLUCENT,
         }
     }
 }
@@ -540,6 +555,14 @@ pub trait Layer: Sized + 'static {
     /// while a placement fades their marks out.
     const FADES_TILES: bool = false;
 
+    /// How long a tile that a layer of `values` draws takes to fade in once
+    /// it can draw, from the tile it replaces or from nothing, and a tile it
+    /// replaces takes to fade out (`FrameTile::fade`); zero for none, the
+    /// default. A source's tiles fade for the longest of its layers'.
+    fn tile_fade(_values: &EvaluatedLayer<Self::Style>) -> Duration {
+        Duration::ZERO
+    }
+
     /// Whether the type's layers place their marks, with a participant in
     /// placement ([`Placement`](crate::placement::Placement)) that registers
     /// with the type
@@ -645,10 +668,12 @@ pub trait Layer: Sized + 'static {
 
     /// Whether a query hits the feature `feature` with `geometry`, with
     /// `feature_state`: whether it intersects `region` of its tile as the
-    /// layer of `values` draws it at the view's zoom; false unless a layer
+    /// layer of `values` draws it at the view's zoom; a miss unless a layer
     /// type overrides it. A type whose features stand at points and hide
     /// behind the ground ([`OnTerrain::Stands`]) hits only those that show,
-    /// which [`QueryRegion::shows`] tells.
+    /// which [`QueryRegion::shows`] tells. A type that draws 3D geometry
+    /// ([`Layer::VOLUME`]) tells how far from the camera it hits
+    /// ([`Hit::At`]).
     fn hit(
         &self,
         _values: &LayerValues<Self::Style>,
@@ -656,8 +681,8 @@ pub trait Layer: Sized + 'static {
         _feature: &dyn mln_style::feature::GeometryTileFeature,
         _geometry: &mln_style::feature::GeometryCollection,
         _feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
-        false
+    ) -> Hit {
+        Hit::Miss
     }
 
     /// Adds to `hits` the features that `query`'s geometry hits of what the
@@ -817,7 +842,7 @@ impl<L: Layer> Hosted<L> {
         tiles: &[FrameTile<'_, L>],
         into: DrawsFor<'_>,
     ) {
-        if self.values.evaluated.render_passes == RenderPass::None.underlying_type() {
+        if self.values.evaluated.render_passes == RenderPass::NONE.bits() {
             match into {
                 DrawsFor::Map(_) => self.draws.begin(),
                 DrawsFor::Drape(draws, _) => draws.begin(),
@@ -1033,7 +1058,7 @@ pub trait RenderLayer {
         feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
-    ) -> bool;
+    ) -> Hit;
 
     /// See [`Layer::hit_frame`]: what `geometry`, in `view`'s logical pixels,
     /// hits of what the layer shows, over `ground` where the map has
@@ -1048,14 +1073,15 @@ pub trait RenderLayer {
 
     /// Whether the layer draws in a pass and is visible.
     fn needs_rendering(&self) -> bool {
-        self.base().passes != RenderPass::None && self.base().style.base().visibility != VisibilityType::None
+        self.base().passes != RenderPass::NONE && self.base().style.base().visibility != VisibilityType::None
     }
 
     /// Whether the layer draws at `zoom`. A minimum zoom of 0 is no
     /// minimum: the globe zooms below 0 toward the poles.
-    fn supports_zoom(&self, zoom: f32) -> bool {
+    fn supports_zoom(&self, zoom: f64) -> bool {
         let zoom_or_zero = if zoom < 0.0 { 0.0 } else { zoom };
-        self.base().style.base().min_zoom <= zoom_or_zero && zoom < self.base().style.base().max_zoom
+        let style = self.base().style.base();
+        style.min_zoom <= zoom_or_zero && zoom < style.max_zoom
     }
 
     /// Whether the frame draws the layer.
@@ -1273,7 +1299,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         if base.is_renderable && base.route.is_some() != routed {
             draws.skip(parameters, order);
         } else if base.is_renderable {
-            let lends = draws.lends(LendAt::Pass) && parameters.pass == RenderPass::Translucent;
+            let lends = draws.lends(LendAt::Pass) && parameters.pass == RenderPass::TRANSLUCENT;
             let mut lend_pass = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
                 lend(layer, gpu, parameters, LendAt::Pass);
             };
@@ -1296,7 +1322,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         feature: &dyn mln_style::feature::GeometryTileFeature,
         geometry: &mln_style::feature::GeometryCollection,
         feature_state: &mln_style::feature::FeatureState,
-    ) -> bool {
+    ) -> Hit {
         self.layer.hit(&self.values, region, feature, geometry, feature_state)
     }
 

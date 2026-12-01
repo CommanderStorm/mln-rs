@@ -209,7 +209,7 @@ impl BorrowedTarget {
     ///
     /// Fails with [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) once the
     /// target let go of its textures, and with
-    /// [`ErrorKind::Native`](mln_gfx::ErrorKind) when it can't submit its
+    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when it can't submit its
     /// work, or wait for it for [`SyncKind::CpuComplete`]. It keeps its
     /// textures then.
     pub fn release_textures(&mut self, gpu: &mut WebGpu) -> Result<GpuSync, Error> {
@@ -229,7 +229,7 @@ impl BorrowedTarget {
             destroy_imports(gpu, image);
         }
         let wait = self.producer == SyncKind::CpuComplete;
-        gpu.flush(wait).map_err(|error| Error::native(format!("Submitting a ring's frames failed: {error}")))?;
+        gpu.flush(wait).map_err(|error| Error::failed(format!("Submitting a ring's frames failed: {error}")))?;
         Ok(GpuSync::of(self.producer))
     }
 }
@@ -308,9 +308,10 @@ impl FrameTarget for BorrowedTarget {
             GpuSync::of(SyncKind::QueueOrder)
         } else {
             if let Err(error) = gpu.flush(true) {
-                log::error!(
+                tracing::error!(
                     target: log_target::RENDER,
-                    "WebGPU: waiting for a borrowed texture's frame failed: {error}"
+                    error = %error,
+                    "WebGPU: waiting for a borrowed texture's frame failed"
                 );
                 return Handoff::Dropped;
             }

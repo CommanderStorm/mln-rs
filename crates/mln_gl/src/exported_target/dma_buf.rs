@@ -167,19 +167,19 @@ impl Allocator {
                     )
                 };
                 if object.is_null() {
-                    return Err(Error::native("GBM can't allocate the dmabuf"));
+                    return Err(Error::failed("GBM can't allocate the dmabuf"));
                 }
                 // The descriptors keep the memory once the buffer object goes.
                 let result = (|| {
                     // SAFETY: plain queries of the new buffer object.
                     let (modifier, count) = unsafe { ((gbm.modifier)(object), (gbm.plane_count)(object)) };
                     if !choice.modifiers.contains(&modifier) {
-                        return Err(Error::native(format!(
+                        return Err(Error::failed(format!(
                             "GBM chose the modifier {modifier:#x}, which the host doesn't import"
                         )));
                     }
                     if !(1..=DMA_BUF_MAX_PLANES as i32).contains(&count) {
-                        return Err(Error::native("GBM made a dmabuf of too many planes"));
+                        return Err(Error::failed("GBM made a dmabuf of too many planes"));
                     }
                     let mut fds: Vec<OwnedFd> = Vec::new();
                     let mut planes = Vec::new();
@@ -193,7 +193,7 @@ impl Allocator {
                             )
                         };
                         if fd < 0 {
-                            return Err(Error::native("GBM can't export the dmabuf"));
+                            return Err(Error::failed("GBM can't export the dmabuf"));
                         }
                         // SAFETY: the export made the descriptor.
                         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
@@ -279,7 +279,7 @@ fn udmabuf_allocate(device: &OwnedFd, size: Size) -> Result<Memory, Error> {
         libc::syscall(libc::SYS_memfd_create, c"mln-dma-buf".as_ptr(), libc::MFD_ALLOW_SEALING | libc::MFD_CLOEXEC)
     } as libc::c_int;
     if memory < 0 {
-        return Err(Error::native("allocating the dmabuf's memory failed"));
+        return Err(Error::failed("allocating the dmabuf's memory failed"));
     }
     // SAFETY: the descriptor is new.
     let memory = unsafe { OwnedFd::from_raw_fd(memory) };
@@ -290,7 +290,7 @@ fn udmabuf_allocate(device: &OwnedFd, size: Size) -> Result<Memory, Error> {
             && libc::fcntl(memory.as_raw_fd(), libc::F_ADD_SEALS, libc::F_SEAL_SHRINK) == 0
     };
     if !sized {
-        return Err(Error::native("sizing the dmabuf's memory failed"));
+        return Err(Error::failed("sizing the dmabuf's memory failed"));
     }
     let create = Create { memfd: memory.as_raw_fd() as u32, flags: UDMABUF_FLAGS_CLOEXEC, offset: 0, size: bytes };
     // SAFETY: the ioctl reads a udmabuf_create, and returns a new descriptor.
@@ -303,7 +303,7 @@ fn udmabuf_allocate(device: &OwnedFd, size: Size) -> Result<Memory, Error> {
     )]
     let fd = unsafe { libc::ioctl(device.as_raw_fd(), UDMABUF_CREATE as _, &create) };
     if fd < 0 {
-        return Err(Error::native("udmabuf can't share the dmabuf's memory"));
+        return Err(Error::failed("udmabuf can't share the dmabuf's memory"));
     }
     // SAFETY: the ioctl made the descriptor.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
@@ -388,7 +388,7 @@ impl Source {
         attributes.push(egl::NONE);
         // SAFETY: the attributes name the buffer's live descriptors.
         let image = unsafe { images.create(LINUX_DMA_BUF, std::ptr::null_mut(), &attributes) }
-            .ok_or_else(|| Error::native("EGL can't make an image of the dmabuf"))?;
+            .ok_or_else(|| Error::failed("EGL can't make an image of the dmabuf"))?;
         Ok((buffer, image))
     }
 

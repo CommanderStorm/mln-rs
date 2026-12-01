@@ -54,8 +54,7 @@ fn ideal_near_far_plane_distance(horizon_plane: DVec4, near_plane: DVec4) -> f64
 }
 
 /// Moves the far corners in along the frustum's edges until the far plane
-/// reaches no further than the horizon, as GL JS's
-/// `adjustFarPlaneByHorizonPlane` does. The near corners are the first four.
+/// reaches no further than the horizon. The near corners are the first four.
 fn adjust_far_plane_by_horizon_plane(corners: &mut [DVec3; 8], near_plane_indices: [usize; 3], horizon_plane: DVec4) {
     const NEAR_OFFSET: usize = 0;
     const FAR_OFFSET: usize = 4;
@@ -132,6 +131,27 @@ impl Aabb {
         (self.closest_point(point) - point).abs()
     }
 
+    /// The box's corners: those at its minimum z, then those at its maximum.
+    fn corners(&self) -> [DVec3; 8] {
+        let (min, max) = (self.min, self.max);
+        [
+            DVec3::new(min.x, min.y, min.z),
+            DVec3::new(max.x, min.y, min.z),
+            DVec3::new(max.x, max.y, min.z),
+            DVec3::new(min.x, max.y, min.z),
+            DVec3::new(min.x, min.y, max.z),
+            DVec3::new(max.x, min.y, max.z),
+            DVec3::new(max.x, max.y, max.z),
+            DVec3::new(min.x, max.y, max.z),
+        ]
+    }
+
+    /// How many of the first [`corners`](Self::corners) are distinct: four
+    /// for a flat box, as its corners repeat.
+    fn corner_count(&self) -> usize {
+        if self.min.z == self.max.z { 4 } else { 8 }
+    }
+
     /// The quadrant `idx` of the box on its XY-plane: 0 is the minimum x and
     /// y, 1 the maximum x, 2 the maximum y and 3 both maxima.
     #[must_use]
@@ -180,8 +200,14 @@ pub(crate) struct Frustum {
     bounds: Aabb,
     points: [DVec3; 8],
     planes: [DVec4; 6],
-    projections: [Projection; 12],
+    /// The separating axes the box's edges along x, then y, then z make with
+    /// the frustum's edges, each with the frustum's extent along it.
+    projections: [Projection; 18],
 }
+
+/// The separating axes from a box's edges along x and y. A box with height
+/// adds the ones from its edges along z.
+const FLAT_BOX_AXES: usize = 12;
 
 impl Frustum {
     #[must_use]
@@ -206,10 +232,11 @@ impl Frustum {
             p[FAR_BL] - p[NEAR_BL],
         ];
 
-        let mut projections = [Projection::default(); 12];
-        for (i, edge) in frustum_edges.iter().enumerate() {
-            for (j, axis) in [DVec3::X.cross(*edge), DVec3::Y.cross(*edge)].into_iter().enumerate() {
-                projections[i * 2 + j] =
+        let mut projections = [Projection::default(); 18];
+        for (i, box_edge) in [DVec3::X, DVec3::Y, DVec3::Z].into_iter().enumerate() {
+            for (j, edge) in frustum_edges.iter().enumerate() {
+                let axis = box_edge.cross(*edge);
+                projections[i * frustum_edges.len() + j] =
                     Projection { axis, projection: project_points_to_axis(&points, points[0], axis) };
             }
         }
@@ -234,7 +261,7 @@ impl Frustum {
 
     /// The frustum that `inv_proj` takes clip space's cube to, with x and y
     /// in the tile units of `zoom` and z left in the units `inv_proj` gives
-    /// it, meters for a map's projection matrix (GL JS `createFrustum`). Boxes
+    /// it, meters for a map's projection matrix. Boxes
     /// tested against it with [`intersects_box`](Self::intersects_box) take
     /// the same units.
     #[must_use]
@@ -290,25 +317,18 @@ impl Frustum {
     /// A conservative intersection test by the separating axis theorem: it
     /// may report an intersection where there is none (in under 1% of cases)
     /// for speed. A box that only touches the frustum is separate from it,
-    /// and one that touches it from inside is within it. `aabb` must lie on
-    /// the plane z = 0.
+    /// and one that touches it from inside is within it.
     #[must_use]
     pub(crate) fn intersects(&self, aabb: &Aabb) -> IntersectionResult {
         // Each frustum plane together with 3 major axes define the separating
-        // axes. Both points of the box have zero elevation, so testing its 4
-        // corners on the plane is enough.
-        debug_assert!(aabb.min.z == 0.0 && aabb.max.z == 0.0);
-
+        // axes.
         if !self.bounds.intersects(aabb) {
             return IntersectionResult::Separate;
         }
 
-        let aabb_points = [
-            DVec4::new(aabb.min.x, aabb.min.y, 0.0, 1.0),
-            DVec4::new(aabb.max.x, aabb.min.y, 0.0, 1.0),
-            DVec4::new(aabb.max.x, aabb.max.y, 0.0, 1.0),
-            DVec4::new(aabb.min.x, aabb.max.y, 0.0, 1.0),
-        ];
+        let corners = aabb.corners();
+        let aabb_points = corners.map(|corner| corner.extend(1.0));
+        let aabb_points = &aabb_points[..aabb.corner_count()];
 
         let mut fully_inside = true;
 
@@ -317,12 +337,15 @@ impl Frustum {
         let magnitude = self.points.iter().fold(DVec3::ZERO, |magnitude, point| magnitude.max(point.abs()));
         for plane in &self.planes {
             let rounding = 1e-12 * plane.xyz().abs().dot(magnitude);
-            let sides = aabb_points.map(|point| plane_side(*plane, point, rounding));
-            if !sides.contains(&PlaneSide::Inside) {
+            let sides = aabb_points.iter().map(|point| plane_side(*plane, *point, rounding));
+            let (inside, outside) = sides.fold((false, false), |(inside, outside), side| {
+                (inside || side == PlaneSide::Inside, outside || side == PlaneSide::Outside)
+            });
+            if !inside {
                 // Separating axis found, no intersection
                 return IntersectionResult::Separate;
             }
-            if sides.contains(&PlaneSide::Outside) {
+            if outside {
                 fully_inside = false;
             }
         }
@@ -343,17 +366,14 @@ impl Frustum {
             }
         }
 
-        let aabb_points = [
-            DVec3::new(aabb.min.x, aabb.min.y, 0.0),
-            DVec3::new(aabb.max.x, aabb.min.y, 0.0),
-            DVec3::new(aabb.max.x, aabb.max.y, 0.0),
-            DVec3::new(aabb.min.x, aabb.max.y, 0.0),
-        ];
+        let corners = aabb.corners();
+        let aabb_points = &corners[..aabb.corner_count()];
+        let axes = if aabb.min.z == aabb.max.z { FLAT_BOX_AXES } else { self.projections.len() };
 
         // For a precise SAT-test all edge cases needs to be covered
         // Projections of the frustum on separating axis candidates have been precomputed already
-        for proj in &self.projections {
-            let projected_aabb = project_points_to_axis(&aabb_points, self.points[0], proj.axis);
+        for proj in &self.projections[..axes] {
+            let projected_aabb = project_points_to_axis(aabb_points, self.points[0], proj.axis);
             let projected_frustum = &proj.projection;
 
             if projected_frustum.y < projected_aabb.x || projected_frustum.x > projected_aabb.y {
@@ -364,17 +384,16 @@ impl Frustum {
         IntersectionResult::Intersects
     }
 
-    /// A conservative intersection test of a box of any height, as GL JS's
-    /// `Aabb.intersectsFrustum`: the box is separate if all of it is behind
-    /// one plane, or outside the frustum's bounds along an axis. It may
-    /// report an intersection where there is none. A box that only touches a
-    /// plane from outside intersects it.
+    /// A conservative intersection test of a box of any height: the box is
+    /// separate if all of it is behind one plane, or outside the frustum's
+    /// bounds along an axis. It may report an intersection where there is
+    /// none. A box that only touches a plane from outside intersects it.
     #[must_use]
     pub(crate) fn intersects_box(&self, aabb: &Aabb) -> IntersectionResult {
         let mut fully_inside = true;
         for plane in &self.planes {
             // The plane's distance to the box's corners nearest and farthest
-            // along its normal, summed in GL JS's order.
+            // along its normal, from the plane's offset, summed x, y, then z.
             let mut distance_min = plane.w;
             let mut distance_max = plane.w;
             for axis in 0..3 {
@@ -409,9 +428,9 @@ impl Frustum {
         &self.planes
     }
 
-    /// This frustum with its far plane `distance` farther from `camera`, GL
-    /// JS's `pushFrustumFarPlane`. Each far corner moves along its ray from
-    /// the camera to the moved plane, so the frustum stays a pyramid.
+    /// This frustum with its far plane `distance` farther from `camera`. Each
+    /// far corner moves along its ray from the camera to the moved plane, so
+    /// the frustum stays a pyramid.
     #[must_use]
     pub(crate) fn with_far_plane_pushed(&self, distance: f64, camera: DVec3) -> Frustum {
         const FAR: usize = 5;

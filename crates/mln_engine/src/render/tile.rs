@@ -7,6 +7,8 @@
 // the store changes them only in the frame's update, before the layers read
 // them.
 
+use std::time::Duration;
+
 use glam::{DMat4, Vec2};
 use mln_style::constants;
 use mln_style::types::TranslateAnchorType;
@@ -38,6 +40,21 @@ pub struct RenderTile {
     /// Where the tile is among its source's, which finds its contents
     /// first; `None` for a tile that isn't among a source's.
     slot: Option<usize>,
+    /// How the tile fades, while it does.
+    pub(crate) fade: Option<RenderFade>,
+    /// Whether the frame has the tile only for another that fades with its
+    /// image: no layer draws it.
+    pub(crate) fade_parent_only: bool,
+}
+
+/// How a render tile fades
+/// ([`TileFade`](crate::tile_store::source_tiles::TileFade)), with its
+/// parent's index among its source's render tiles.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RenderFade {
+    pub(crate) parent: Option<usize>,
+    pub(crate) elapsed: Duration,
+    pub(crate) fade_in: bool,
 }
 
 impl RenderTile {
@@ -58,6 +75,8 @@ impl RenderTile {
             tile_id,
             tile_hold_for_fade: hold_for_fade,
             slot: None,
+            fade: None,
+            fade_parent_only: false,
         }
     }
 
@@ -222,6 +241,49 @@ pub struct FrameTile<'a, T: Layer> {
     /// one by the drape's.
     wrap: i16,
     data: Option<TileData<'a, T>>,
+    fade: Option<TileFade<'a, T>>,
+}
+
+/// How a frame's tile fades in, from its parent's image or from nothing,
+/// or out to the parent's image, as its parent replaces it, for a layer of
+/// the type `T` that fades tiles
+/// ([`Layer::tile_fade`](crate::layer::Layer::tile_fade)).
+pub struct TileFade<'a, T: Layer> {
+    parent: Option<(OverscaledTileID, TileData<'a, T>)>,
+    elapsed: Duration,
+    fade_in: bool,
+}
+
+impl<T: Layer> Clone for TileFade<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: Layer> Copy for TileFade<'_, T> {}
+
+impl<'a, T: Layer> TileFade<'a, T> {
+    pub(crate) fn new(parent: Option<(OverscaledTileID, TileData<'a, T>)>, elapsed: Duration, fade_in: bool) -> Self {
+        TileFade { parent, elapsed, fade_in }
+    }
+
+    /// The loaded tile above the tile, whose image it blends with, and what
+    /// that holds for the layer; `None` for a tile that fades in over what
+    /// is under it.
+    #[must_use]
+    pub fn parent(self) -> Option<(OverscaledTileID, TileData<'a, T>)> {
+        self.parent
+    }
+
+    /// How much of the tile shows at the frame's time, from 0 to 1, for a
+    /// layer that fades tiles over `duration`: of its own image rather than
+    /// its parent's where it has a parent, and otherwise its opacity.
+    #[must_use]
+    pub fn shown(self, duration: Duration) -> f32 {
+        let done =
+            if duration.is_zero() { 1.0 } else { (self.elapsed.as_secs_f32() / duration.as_secs_f32()).min(1.0) };
+        if self.fade_in { done } else { 1.0 - done }
+    }
 }
 
 impl<T: Layer> Clone for FrameTile<'_, T> {
@@ -242,7 +304,7 @@ impl<'a, T: Layer> FrameTile<'a, T> {
         layer_id: &str,
     ) -> (Self, Option<ViewPlace>) {
         let found = content.and_then(|content| <T::Input as Find<T::Style>>::find(content, layer_id));
-        let frame_tile = FrameTile { tile, wrap: tile.id.wrap, data: found.map(|(data, _)| data) };
+        let frame_tile = FrameTile { tile, wrap: tile.id.wrap, data: found.map(|(data, _)| data), fade: None };
         (frame_tile, found.map(|(_, place)| place))
     }
 
@@ -262,7 +324,20 @@ impl<'a, T: Layer> FrameTile<'a, T> {
             data.is_none_or(|data| <T::Input as Find<T::Style>>::is_for(data, layer_id)),
             "a layer found at another's place"
         );
-        FrameTile { tile, wrap: tile.id.wrap, data }
+        FrameTile { tile, wrap: tile.id.wrap, data, fade: None }
+    }
+
+    /// The tile, which fades as `fade` says.
+    #[must_use]
+    pub(crate) fn with_fade(self, fade: Option<TileFade<'a, T>>) -> Self {
+        FrameTile { fade, ..self }
+    }
+
+    /// How the tile fades in the map's frame, while it does; never in a
+    /// drape.
+    #[must_use]
+    pub fn fade(self) -> Option<TileFade<'a, T>> {
+        self.fade
     }
 
     /// The tile, drawn in the world copy `wrap`.
@@ -290,7 +365,7 @@ impl<'a, T: Layer> FrameTile<'a, T> {
 
     /// [`data`](Self::data), if it was laid out to draw in `pass`.
     pub fn data_for_pass(self, pass: RenderPass) -> Option<TileData<'a, T>> {
-        self.data.filter(|&data| <T::Input as Find<T::Style>>::passes(data) & pass != RenderPass::None)
+        self.data.filter(|&data| <T::Input as Find<T::Style>>::passes(data) & pass != RenderPass::NONE)
     }
 
     /// The tile's id.
@@ -304,5 +379,65 @@ impl<'a, T: Layer> FrameTile<'a, T> {
     #[must_use]
     pub fn draw_id(self) -> OverscaledTileID {
         OverscaledTileID { wrap: self.wrap, ..self.id() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_style::constants::EXTENT;
+    use mln_style::tile_id::CanonicalTileID;
+
+    use super::*;
+
+    fn tile(wrap: i16, z: u8, x: u32, y: u32) -> UnwrappedTileID {
+        UnwrappedTileID::with_wrap(wrap, CanonicalTileID::new(z, x, y))
+    }
+
+    /// A box overlaps the tiles it covers part of, in its tile's world copy:
+    /// the neighbors it reaches into, but not those it only touches, and
+    /// coarser tiles that hold part of it and finer tiles it covers part of.
+    #[test]
+    fn a_box_overlaps_the_tiles_it_covers_part_of() {
+        let inside = [1000, 1000, 7000, 7000];
+        // From the tile's west half to a quarter into its eastern neighbor.
+        let east = [EXTENT / 2, 0, EXTENT + EXTENT / 4, EXTENT];
+        // West of its tile, in the next world copy's westernmost tile.
+        let west = [-EXTENT / 4, 0, EXTENT / 4, EXTENT];
+        // The tile's north-east quarter, and a sliver past its east edge.
+        let sliver = [EXTENT / 2, 0, EXTENT + 8, EXTENT / 2];
+        let cases = [
+            // Each world copy of a box overlaps the tiles of its own.
+            (tile(0, 3, 5, 2), inside, tile(0, 3, 5, 2), true),
+            (tile(0, 3, 5, 2), inside, tile(-1, 3, 5, 2), false),
+            (tile(-1, 3, 5, 2), inside, tile(-1, 3, 5, 2), true),
+            (tile(-1, 3, 5, 2), inside, tile(0, 3, 5, 2), false),
+            (tile(0, 3, 5, 2), east, tile(0, 3, 6, 2), true),
+            (tile(0, 3, 5, 2), east, tile(0, 3, 4, 2), false),
+            (tile(0, 3, 5, 2), east, tile(0, 3, 5, 3), false),
+            (tile(0, 3, 5, 2), east, tile(0, 3, 5, 1), false),
+            (tile(1, 3, 0, 2), west, tile(0, 3, 7, 2), true),
+            (tile(1, 3, 0, 2), west, tile(1, 3, 0, 2), true),
+            (tile(1, 3, 0, 2), west, tile(1, 3, 7, 2), false),
+            // The parent and the world hold the sliver's box, and so does
+            // the parent's eastern neighbor, which the sliver reaches.
+            (tile(0, 3, 5, 2), sliver, tile(0, 2, 2, 1), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 0, 0, 0), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 2, 3, 1), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 2, 2, 0), false),
+            // Of the tile's children only the north-east one, and of the
+            // eastern neighbor's only the north-west one.
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 11, 4), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 10, 4), false),
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 11, 5), false),
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 12, 4), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 4, 12, 5), false),
+            // At zoom 10, the sliver is the first of eight columns of the
+            // eastern neighbor's tiles.
+            (tile(0, 3, 5, 2), sliver, tile(0, 10, 6 * 128, 2 * 128), true),
+            (tile(0, 3, 5, 2), sliver, tile(0, 10, 6 * 128 + 1, 2 * 128), false),
+        ];
+        for (tile, bounds, other, expected) in cases {
+            assert_eq!(expected, overlaps(&tile, bounds, &other), "{bounds:?} of {tile:?} over {other:?}");
+        }
     }
 }

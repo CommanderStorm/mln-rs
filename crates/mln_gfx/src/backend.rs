@@ -1,4 +1,4 @@
-// The backends the port builds, which a host picks a device of. The
+// The backends the library builds, which a host picks a device of. The
 // renderer reads what it needs of one from its `Gpu`'s `Caps`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

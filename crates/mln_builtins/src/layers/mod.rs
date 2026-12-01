@@ -42,4 +42,4 @@ pub fn register_layer_types(builder: &mut RegistryBuilder) -> Result<(), Registe
 }
 
 #[cfg(test)]
-mod tests;
+mod test_support;

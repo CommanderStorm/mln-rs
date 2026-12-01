@@ -166,7 +166,7 @@ impl TerrainDraws {
             }
             let drawable = TerrainDrawableUBO { dem_coords };
             let projection = projection.ubo();
-            let latrange = lat_range(&tile.id.to_unwrapped());
+            let latrange = lat_range(&tile.id.to_unwrapped(), view.world());
             // The ground's depth is the surface's without the skirts, which
             // fill the cracks between tiles: a skirt that the camera sees
             // edge-on draws the depth of no ground, as a rasterizer makes it.
@@ -259,7 +259,7 @@ impl TerrainDraws {
             .map(|program| context.shader_key(program, Uniforms::default(), variant));
         if let Err(error) = shaders.iter().try_for_each(|shader| context.shader(gpu, shader).map(|_| ())) {
             self.failed = true;
-            log::warn!(target: log_target::RENDER, "Terrain draws nothing on this backend: {error}");
+            tracing::warn!(target: log_target::RENDER, error = %error, "Terrain draws nothing on this backend");
             return None;
         }
         Some(self.shaders.insert((variant, shaders)).1.clone())

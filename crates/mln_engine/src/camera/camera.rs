@@ -67,17 +67,16 @@ pub struct CameraFitOptions {
 pub struct AnimationOptions {
     /// Time to animate to the viewpoint defined herein.
     pub duration: Option<Duration>,
-    /// Average velocity of a `flyTo()` transition, measured in screenfuls per
-    /// second, assuming a linear timing curve.
+    /// Average velocity of a [`CameraUpdateMode::Fly`] transition, measured
+    /// in screenfuls per second, assuming a linear timing curve.
     pub velocity: Option<f64>,
-    /// Zero-based zoom level at the peak of the `flyTo()` transition's flight
-    /// path.
+    /// Zero-based zoom level at the peak of a [`CameraUpdateMode::Fly`]
+    /// transition's flight path.
     pub min_zoom: Option<f64>,
-    /// The longest a `flyTo()` transition may take, as GL JS's `maxDuration`:
-    /// a flight whose duration, set or derived from the velocity, exceeds it
-    /// jumps instead. `None` caps nothing beyond what [`Duration`] holds: a
-    /// derived duration it can't hold jumps too. Other camera commands
-    /// ignore it.
+    /// The longest a [`CameraUpdateMode::Fly`] transition may take: a flight
+    /// whose duration, set or derived from the velocity, exceeds it jumps
+    /// instead. `None` caps nothing beyond what [`Duration`] holds: a derived
+    /// duration it can't hold jumps too. Other camera commands ignore it.
     pub max_duration: Option<Duration>,
     /// The easing timing curve of the transition.
     pub easing: Option<UnitBezier>,
@@ -125,8 +124,7 @@ pub struct CameraVelocity {
 
 /// How a camera command ended, once every field of it has: completed,
 /// cancelled, replaced by later commands, or closed with the map. Other
-/// commands may still be animating. It replaces C++'s `transitionFinishFn`,
-/// which can't tell those apart; the C API reports the same outcomes.
+/// commands may still be animating. The C API reports the same outcomes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TransitionEnd {
     pub outcome: TransitionOutcome,
@@ -154,14 +152,19 @@ impl AnimationOptions {
 /// interchangeable with `CameraOptions`. All fields are optional.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FreeCameraOptions {
-    /// Position of the camera in slightly modified web mercator coordinates.
-    /// The size of 1 unit is the width of the projected world instead of the
-    /// "mercator meter". Coordinate [0, 0, 0] is the north-west corner and
-    /// [1, 1, 0] is the south-east corner. Z coordinate is conformal and must
-    /// respect minimum and maximum zoom values. Zoom is automatically
+    /// Position of the camera in the map's world square, whose unit is the
+    /// width of tile 0/0/0: slightly modified web mercator coordinates on a
+    /// Mercator map, where 1 unit is the width of the projected world instead
+    /// of the "mercator meter", and a registered projection's on a map drawn
+    /// in one. Coordinate [0, 0, 0] is the north-west (top-left) corner and
+    /// [1, 1, 0] is the south-east (bottom-right) corner. Z coordinate is the
+    /// altitude in the same units, at the scale the map draws heights at, and
+    /// must respect minimum and maximum zoom values. Zoom is automatically
     /// computed from the altitude (z).
     pub position: Option<DVec3>,
-    /// Orientation of the camera as a unit quaternion.
+    /// Orientation of the camera as a unit quaternion. On a map in a
+    /// registered projection, it turns from the north of the projection's
+    /// grid.
     pub orientation: Option<DQuat>,
 }
 
@@ -205,8 +208,7 @@ pub struct CameraDelta {
     pub pitch: Option<f64>,
     /// The screen point that `scale`, `bearing` and `pitch` keep in place,
     /// and that a drag's `offset` holds: on the globe the location under it
-    /// follows the drag, as the C++ globe's `moveBy(offset, anchor)` does,
-    /// and over terrain, in a delta of [`GesturePhase::None`], the ground
+    /// follows the drag, and over terrain, in a delta of [`GesturePhase::None`], the ground
     /// drawn under it does, while a flat map moves the same wherever it is
     /// held. It needs one of them, and it combines with `offset` and one of
     /// the others only in a delta without a duration.
