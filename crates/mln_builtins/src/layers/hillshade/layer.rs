@@ -308,7 +308,7 @@ impl Layer for RenderHillshadeLayer {
         } else {
             Evaluation::NONE
         };
-        Evaluation { drapes_by_bearing: lit_by_bearing(evaluated), ..evaluation }
+        Evaluation { drapes_by_bearing: lit_by_bearing(evaluated), drapes_by_zoom: false, ..evaluation }
     }
 
     /// The draw that shades the slopes of a tile's DEM, with the DEM's

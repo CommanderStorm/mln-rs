@@ -16,8 +16,8 @@ use mln_gfx::shaders::program::{Program, ProgramBuffer, Projection, Stages};
 use mln_gfx::shaders::source::{Sources, WgslSource};
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::error::Error;
-use mln_style::expression::EvaluationContext;
 use mln_style::expression::functions::RegisterError;
+use mln_style::expression::{Dependency, EvaluationContext};
 use mln_style::feature::GeometryTileFeature;
 use mln_style::layer::{PaintSet, StyleLayerType};
 use mln_style::layers::{
@@ -163,6 +163,15 @@ pub(crate) trait TestGeometry: StyleLayerType + Sized {
         false
     }
 
+    /// Whether the layer draws a drape by the map's zoom beyond its evaluated
+    /// paint properties.
+    fn drapes_by_zoom(
+        _unevaluated: &<Self::PaintProperties as PaintSet>::Unevaluated,
+        _paint: &<Self::PaintProperties as PaintSet>::Evaluated,
+    ) -> bool {
+        true
+    }
+
     /// Whether a layout of `group` may ask for glyphs or images.
     fn needs_resources(group: &[Arc<EvaluatedLayer<Self>>]) -> bool {
         group.iter().any(|layer| Self::pattern(layer).is_some())
@@ -236,6 +245,18 @@ impl TestGeometry for Fill {
     fn pattern(layer: &EvaluatedLayer<Self>) -> Option<String> {
         let pattern = layer.paint.fill_pattern.faded().to.id();
         (!pattern.is_empty()).then(|| pattern.to_owned())
+    }
+
+    fn drapes_by_zoom(
+        unevaluated: &<Self::PaintProperties as PaintSet>::Unevaluated,
+        paint: &<Self::PaintProperties as PaintSet>::Evaluated,
+    ) -> bool {
+        !unevaluated.fill_pattern.is_undefined()
+            || *paint.fill_translate.uniform() != [0.0, 0.0]
+            || (paint.fill_color.dependencies()
+                | paint.fill_outline_color.dependencies()
+                | paint.fill_opacity.dependencies())
+            .intersects(Dependency::ZOOM)
     }
 }
 
@@ -396,7 +417,11 @@ impl<S: TestGeometry> Layer for TestFeatures<S> {
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
-        Evaluation { drapes_by_bearing: S::drapes_by_bearing(&cx.evaluated.paint), ..Evaluation::TRANSLUCENT }
+        Evaluation {
+            drapes_by_bearing: S::drapes_by_bearing(&cx.evaluated.paint),
+            drapes_by_zoom: S::drapes_by_zoom(&cx.values.unevaluated, &cx.evaluated.paint),
+            ..Evaluation::TRANSLUCENT
+        }
     }
 
     fn tile(
@@ -452,6 +477,10 @@ impl Layer for TestRaster {
     /// The style's `raster-fade-duration`, as the raster layer type fades.
     fn tile_fade(values: &EvaluatedLayer<Raster>) -> std::time::Duration {
         std::time::Duration::from_secs_f64(f64::from(values.paint.raster_fade_duration.uniform().max(0.0)) / 1000.0)
+    }
+
+    fn evaluate(&mut self, _cx: EvaluateCx<'_, Self>) -> Evaluation {
+        Evaluation { drapes_by_zoom: false, ..Evaluation::TRANSLUCENT }
     }
 
     fn tile(
@@ -510,7 +539,11 @@ impl<S: TestDemStyle> Layer for TestDem<S> {
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
-        Evaluation { drapes_by_bearing: S::lit_by_bearing(cx.evaluated), ..Evaluation::TRANSLUCENT }
+        Evaluation {
+            drapes_by_bearing: S::lit_by_bearing(cx.evaluated),
+            drapes_by_zoom: false,
+            ..Evaluation::TRANSLUCENT
+        }
     }
 
     fn tile(
@@ -542,6 +575,11 @@ impl Layer for TestBackground {
 
     fn new(_values: &LayerValues<Background>) -> Self {
         TestBackground
+    }
+
+    fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
+        let pattern = !cx.values.unevaluated.background_pattern.is_undefined();
+        Evaluation { drapes_by_zoom: pattern, ..Evaluation::TRANSLUCENT }
     }
 
     fn update(&mut self, mut cx: UpdateCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>]) {

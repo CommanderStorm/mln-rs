@@ -266,7 +266,7 @@ impl Layer for RenderBackgroundLayer {
             Evaluation::OPAQUE
         };
         let solid = (!pattern && opacity > 0.0).then(|| color * opacity);
-        Evaluation { solid, ..evaluation }
+        Evaluation { solid, drapes_by_zoom: opacity > 0.0 && pattern, ..evaluation }
     }
 
     /// Picks the tiles that cover the view, which the layer draws, having no

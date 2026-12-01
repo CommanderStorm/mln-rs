@@ -285,7 +285,11 @@ impl Layer for RenderColorReliefLayer {
             self.update_color_ramp(cx.values);
         }
         let evaluated = &*cx.evaluated;
-        if *evaluated.paint.color_relief_opacity.uniform() > 0.0 { Evaluation::TRANSLUCENT } else { Evaluation::NONE }
+        if *evaluated.paint.color_relief_opacity.uniform() > 0.0 {
+            Evaluation { drapes_by_zoom: false, ..Evaluation::TRANSLUCENT }
+        } else {
+            Evaluation::NONE
+        }
     }
 
     /// The draw that colors a tile's DEM with the ramps, with the DEM's

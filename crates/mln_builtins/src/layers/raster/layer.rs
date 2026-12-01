@@ -319,7 +319,11 @@ impl Layer for RenderRasterLayer {
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let evaluated = &*cx.evaluated;
-        if *evaluated.paint.raster_opacity.uniform() > 0.0 { Evaluation::TRANSLUCENT } else { Evaluation::NONE }
+        if *evaluated.paint.raster_opacity.uniform() > 0.0 {
+            Evaluation { drapes_by_zoom: false, ..Evaluation::TRANSLUCENT }
+        } else {
+            Evaluation::NONE
+        }
     }
 
     /// The draw of a tile's image, with the texture of the tile's previous

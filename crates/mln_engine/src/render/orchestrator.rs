@@ -1363,7 +1363,8 @@ impl RenderOrchestrator {
                     drapes.key_layer(stack, &*self.layers[*index as usize], layer_source, lit);
                 }
             }
-            drapes.choose(paint_parameters);
+            let allow_defer = update_parameters.mode == MapMode::Continuous && !update_parameters.still_image_request;
+            drapes.choose(paint_parameters, update_parameters.style.global_state(), allow_defer);
             for stack in 0..self.stacks.len() {
                 for index in self.stacks.layers(stack) {
                     let layer_source = layer_source(

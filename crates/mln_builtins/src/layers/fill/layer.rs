@@ -16,6 +16,7 @@ use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::color::Color;
 use mln_style::constants::TILE_SIZE_D;
+use mln_style::expression::Dependency;
 use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
 use mln_style::types::{AlignmentType, TranslateAnchorType};
@@ -600,9 +601,17 @@ impl Layer for RenderFillLayer {
         } else {
             Evaluation::NONE
         };
-        let drapes_by_bearing = *evaluated.fill_translate_anchor.uniform() == TranslateAnchorType::Viewport
+        let drapes_by_bearing = shows
+            && *evaluated.fill_translate_anchor.uniform() == TranslateAnchorType::Viewport
             && *evaluated.fill_translate.uniform() != [0.0, 0.0];
-        Evaluation { drapes_by_bearing, ..evaluation }
+        let drapes_by_zoom = shows
+            && (!cx.values.unevaluated.fill_pattern.is_undefined()
+                || *evaluated.fill_translate.uniform() != [0.0, 0.0]
+                || (evaluated.fill_color.dependencies()
+                    | evaluated.fill_outline_color.dependencies()
+                    | evaluated.fill_opacity.dependencies())
+                .intersects(Dependency::ZOOM));
+        Evaluation { drapes_by_bearing, drapes_by_zoom, ..evaluation }
     }
 
     /// The draws of a tile's fill and outline, if its bucket has any to

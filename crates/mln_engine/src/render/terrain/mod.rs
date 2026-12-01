@@ -407,6 +407,12 @@ impl RenderTerrain {
         self.draws.update(gpu, parameters, cover, (self.surface, fog), (&self.drapes, stacks), (depth_first, ground));
     }
 
+    /// Whether any drape deferred a zoom-only redraw in the last frame and
+    /// needs a follow-up frame once zoom settles.
+    pub(crate) fn drapes_deferred(&self) -> bool {
+        self.drapes.deferred()
+    }
+
     /// Makes the drapes that show the buckets in `changed`, which changed,
     /// draw again.
     pub(crate) fn mark_changed(&mut self, changed: &ChangedBuckets) {

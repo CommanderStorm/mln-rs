@@ -661,7 +661,7 @@ impl Encoder {
         DrawnFrame {
             mode: if frame.loaded { RenderMode::Full } else { RenderMode::Partial },
             error,
-            needs_repaint: frame.needs_repaint,
+            needs_repaint: frame.needs_repaint || orchestrator.terrain().drapes_deferred(),
             repaint_at: frame.repaint_at,
             placement_changed: frame.placement_changed,
             still_image_request_id: if update_parameters.still_image_request {

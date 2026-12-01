@@ -341,13 +341,18 @@ pub struct Evaluation {
     /// Whether the layer draws a drape by the map's bearing: something of
     /// it is anchored to the viewport.
     pub drapes_by_bearing: bool,
+    /// Whether the layer draws a drape by the map's zoom beyond its evaluated
+    /// paint properties (e.g. screen-space line widths, patterns, or
+    /// translations).
+    pub drapes_by_zoom: bool,
 }
 
 impl Evaluation {
     /// The layer draws nothing.
-    pub const NONE: Evaluation = Evaluation { draws: false, opaque: false, solid: None, drapes_by_bearing: false };
+    pub const NONE: Evaluation =
+        Evaluation { draws: false, opaque: false, solid: None, drapes_by_bearing: false, drapes_by_zoom: false };
     /// The layer draws, translucent.
-    pub const TRANSLUCENT: Evaluation = Evaluation { draws: true, ..Evaluation::NONE };
+    pub const TRANSLUCENT: Evaluation = Evaluation { draws: true, drapes_by_zoom: true, ..Evaluation::NONE };
     /// The layer draws, and may draw in the opaque pass.
     pub const OPAQUE: Evaluation = Evaluation { opaque: true, ..Evaluation::TRANSLUCENT };
 
