@@ -170,7 +170,7 @@ mod probe {
             &self,
             position: u32,
             length: *mut u32,
-            substitution: OutRef<IDWriteNumberSubstitution>,
+            substitution: OutRef<'_, IDWriteNumberSubstitution>,
         ) -> Result<()> {
             // SAFETY: as in `GetTextAtPosition`.
             unsafe { *length = (self.text.len() as u32).saturating_sub(position) };
