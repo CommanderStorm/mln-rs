@@ -51,6 +51,16 @@ pub enum LayerBlendType {
     PlusLighter,
     Screen,
     Overlay,
+    Difference,
+    Exclusion,
+    SoftLight,
+    HardLight,
+    Darken,
+    Lighten,
+    ColorDodge,
+    ColorBurn,
+    Hue,
+    Saturation,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, mln_wire::Wire)]
@@ -299,6 +309,16 @@ style_spec_names!(LayerBlendType {
     PlusLighter => "plus-lighter",
     Screen => "screen",
     Overlay => "overlay",
+    Difference => "difference",
+    Exclusion => "exclusion",
+    SoftLight => "soft-light",
+    HardLight => "hard-light",
+    Darken => "darken",
+    Lighten => "lighten",
+    ColorDodge => "color-dodge",
+    ColorBurn => "color-burn",
+    Hue => "hue",
+    Saturation => "saturation",
 });
 
 style_spec_names!(ResamplingType {

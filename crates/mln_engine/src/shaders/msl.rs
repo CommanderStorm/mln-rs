@@ -207,23 +207,62 @@ static float3 set_lum(float3 c, float l) {
     return clip_color(c + (l - lum(c)));
 }
 
+static float sat(float3 c) {
+    return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+}
+
+// Scales a color to a saturation, keeping its hue: a gray gives black.
+static float3 set_sat(float3 c, float s) {
+    const float n = min(min(c.r, c.g), c.b);
+    const float x = max(max(c.r, c.g), c.b);
+    return x > n ? (c - n) * s / (x - n) : float3(0.0);
+}
+
+// The blend modes that the shader computes on straight colors: the
+// source's `cs` over the backdrop's `cb`.
+static float3 blend(float3 cs, float3 cb, int mode) {
+    if (mode == 3) return set_lum(cs, lum(cb));
+    if (mode == 4) return set_lum(cb, lum(cs));
+    if (mode == 10) {
+        const float3 d = mix(sqrt(cb), ((16.0 * cb - 12.0) * cb + 4.0) * cb, step(cb, float3(0.25)));
+        const float3 darkened = cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb);
+        const float3 lightened = cb + (2.0 * cs - 1.0) * (d - cb);
+        return mix(darkened, lightened, step(float3(0.5), cs));
+    }
+    // Color dodge and burn keep their divisors above zero, which gives the
+    // spec's results where the source or backdrop is 0 or 1.
+    if (mode == 11) return min(float3(1.0), cb / max(1.0 - cs, float3(1e-6)));
+    if (mode == 12) return 1.0 - min(float3(1.0), (1.0 - cb) / max(cs, float3(1e-6)));
+    if (mode == 13) return set_lum(set_sat(cs, sat(cb)), lum(cb));
+    return set_lum(set_sat(cb, sat(cs)), lum(cb));
+}
+
 static float4 composite(float4 src, float4 dst, int mode) {
     const float inv_dst_a = 1.0 - dst.a;
     const float inv_src_a = 1.0 - src.a;
     float3 co;
     if (mode == 1) {
         co = inv_dst_a * src.rgb + inv_src_a * dst.rgb + src.rgb * dst.rgb;
-    } else if (mode == 2) {
-        const float3 screen = step(float3(dst.a), 2.0 * dst.rgb);
+    } else if (mode == 2 || mode == 5) {
+        // Overlay multiplies or screens by the backdrop, and hard light by
+        // the source.
+        const float3 screen = mode == 2 ? step(float3(dst.a), 2.0 * dst.rgb) : step(float3(src.a), 2.0 * src.rgb);
         const float3 multiplied = inv_dst_a * src.rgb + inv_src_a * dst.rgb + 2.0 * dst.rgb * src.rgb;
         const float3 screened = src.rgb + dst.rgb + dst.a * src.rgb + src.a * dst.rgb - float3(src.a * dst.a) - 2.0 * dst.rgb * src.rgb;
         co = mix(multiplied, screened, screen);
+    } else if (mode == 6) {
+        co = src.rgb + dst.rgb - 2.0 * min(src.rgb * dst.a, dst.rgb * src.a);
+    } else if (mode == 7) {
+        co = src.rgb + dst.rgb - 2.0 * src.rgb * dst.rgb;
+    } else if (mode == 8) {
+        co = src.rgb + dst.rgb - max(src.rgb * dst.a, dst.rgb * src.a);
+    } else if (mode == 9) {
+        co = src.rgb + dst.rgb - min(src.rgb * dst.a, dst.rgb * src.a);
     } else {
         // Rounding to 8 bits can leave a premultiplied channel above its alpha.
         const float3 cs = src.a > 0.0 ? saturate(src.rgb / src.a) : float3(0.0);
         const float3 cb = dst.a > 0.0 ? saturate(dst.rgb / dst.a) : float3(0.0);
-        const float3 blended = mode == 3 ? set_lum(cs, lum(cb)) : set_lum(cb, lum(cs));
-        co = inv_dst_a * src.rgb + inv_src_a * dst.rgb + src.a * dst.a * blended;
+        co = inv_dst_a * src.rgb + inv_src_a * dst.rgb + src.a * dst.a * blend(cs, cb, mode);
     }
     return float4(co, src.a + dst.a * inv_src_a);
 }

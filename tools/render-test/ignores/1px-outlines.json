@@ -1,4 +1,5 @@
 {
+  "static/fill-layer-blend/hard-light": "On a CPU rasterizer (lavapipe), fill outlines are drawn as lines, whose edge pixels rasterize differently from GL JS's; this blend shows the difference on a few of them",
   "static/fill-layer-blend/luminosity": "On a CPU rasterizer (lavapipe), fill outlines are drawn as lines, whose edge pixels rasterize differently from GL JS's; this blend shows the difference on a few of them",
   "static/fill-layer-blend/overlay": "On a CPU rasterizer (lavapipe), fill outlines are drawn as lines, whose edge pixels rasterize differently from GL JS's; this blend shows the difference on a few of them"
 }

@@ -218,17 +218,73 @@ fn set_lum(c: vec3<f32>, l: f32) -> vec3<f32> {
     return clip_color(c + (l - lum(c)));
 }
 
+fn sat(c: vec3<f32>) -> f32 {
+    return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+}
+
+// Scales a color to a saturation, keeping its hue: a gray gives black.
+fn set_sat(c: vec3<f32>, s: f32) -> vec3<f32> {
+    let n = min(min(c.r, c.g), c.b);
+    let x = max(max(c.r, c.g), c.b);
+    if (x > n) {
+        return (c - n) * s / (x - n);
+    }
+    return vec3<f32>(0.0);
+}
+
+// The blend modes that the shader computes on straight colors: the
+// source's `cs` over the backdrop's `cb`.
+fn blend(cs: vec3<f32>, cb: vec3<f32>, mode: i32) -> vec3<f32> {
+    if (mode == 3) {
+        return set_lum(cs, lum(cb));
+    }
+    if (mode == 4) {
+        return set_lum(cb, lum(cs));
+    }
+    if (mode == 10) {
+        let d = mix(sqrt(cb), ((16.0 * cb - 12.0) * cb + 4.0) * cb, step(cb, vec3<f32>(0.25)));
+        let darkened = cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb);
+        let lightened = cb + (2.0 * cs - 1.0) * (d - cb);
+        return mix(darkened, lightened, step(vec3<f32>(0.5), cs));
+    }
+    // Color dodge and burn keep their divisors above zero, which gives the
+    // spec's results where the source or backdrop is 0 or 1.
+    if (mode == 11) {
+        return min(vec3<f32>(1.0), cb / max(1.0 - cs, vec3<f32>(1e-6)));
+    }
+    if (mode == 12) {
+        return 1.0 - min(vec3<f32>(1.0), (1.0 - cb) / max(cs, vec3<f32>(1e-6)));
+    }
+    if (mode == 13) {
+        return set_lum(set_sat(cs, sat(cb)), lum(cb));
+    }
+    return set_lum(set_sat(cb, sat(cs)), lum(cb));
+}
+
 fn composite(src: vec4<f32>, dst: vec4<f32>, mode: i32) -> vec4<f32> {
     let inv_dst_a = 1.0 - dst.a;
     let inv_src_a = 1.0 - src.a;
     var co: vec3<f32>;
     if (mode == 1) {
         co = inv_dst_a * src.rgb + inv_src_a * dst.rgb + src.rgb * dst.rgb;
-    } else if (mode == 2) {
-        let screen = step(vec3<f32>(dst.a), 2.0 * dst.rgb);
+    } else if (mode == 2 || mode == 5) {
+        // Overlay multiplies or screens by the backdrop, and hard light by
+        // the source.
+        var screen = step(vec3<f32>(src.a), 2.0 * src.rgb);
+        if (mode == 2) {
+            screen = step(vec3<f32>(dst.a), 2.0 * dst.rgb);
+        }
         let multiplied = inv_dst_a * src.rgb + inv_src_a * dst.rgb + 2.0 * dst.rgb * src.rgb;
         let screened = src.rgb + dst.rgb + dst.a * src.rgb + src.a * dst.rgb - vec3<f32>(src.a * dst.a) - 2.0 * dst.rgb * src.rgb;
         co = mix(multiplied, screened, screen);
+    } else if (mode == 6) {
+        co = src.rgb + dst.rgb - 2.0 * min(src.rgb * dst.a, dst.rgb * src.a);
+    } else if (mode == 7) {
+        co = src.rgb + dst.rgb - 2.0 * src.rgb * dst.rgb;
+    } else if (mode == 8) {
+        co = src.rgb + dst.rgb - max(src.rgb * dst.a, dst.rgb * src.a);
+    } else if (mode == 9) {
+        co = src.rgb + dst.rgb - min(src.rgb * dst.a, dst.rgb * src.a);
     } else {
         // Rounding to 8 bits can leave a premultiplied channel above its alpha.
         var cs = vec3<f32>(0.0);
@@ -239,13 +295,7 @@ fn composite(src: vec4<f32>, dst: vec4<f32>, mode: i32) -> vec4<f32> {
         if (dst.a > 0.0) {
             cb = saturate(dst.rgb / dst.a);
         }
-        var blended: vec3<f32>;
-        if (mode == 3) {
-            blended = set_lum(cs, lum(cb));
-        } else {
-            blended = set_lum(cb, lum(cs));
-        }
-        co = inv_dst_a * src.rgb + inv_src_a * dst.rgb + src.a * dst.a * blended;
+        co = inv_dst_a * src.rgb + inv_src_a * dst.rgb + src.a * dst.a * blend(cs, cb, mode);
     }
     return vec4<f32>(co, src.a + dst.a * inv_src_a);
 }

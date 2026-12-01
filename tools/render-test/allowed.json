@@ -127,6 +127,10 @@
     "allowed": 0.0012,
     "reason": "Single texels of the imagery, which CPU rasterizers sample a little into the tiles' mips."
   },
+  "static/raster-layer-blend/hue": {
+    "allowed": 0.0025,
+    "reason": "Hue takes its hue from the satellite image's near-gray pixels, where one level of difference in the resampled texels gives another hue, and GPUs resample them differently. Their luminosity matches."
+  },
   "static/raster-npot-mipmap/pitch-60": {
     "allowed": 0.03,
     "reason": "The checkerboard's texels where its mips take over towards the horizon, sampled with mips and anisotropy, whose level of detail isn't specified and which CPU rasterizers pick furthest from the expected image."

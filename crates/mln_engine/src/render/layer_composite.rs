@@ -105,6 +105,16 @@ impl Composite {
             LayerBlendType::Overlay => LayerCompositeBlendMode::Overlay,
             LayerBlendType::Color => LayerCompositeBlendMode::Color,
             LayerBlendType::Luminosity => LayerCompositeBlendMode::Luminosity,
+            LayerBlendType::HardLight => LayerCompositeBlendMode::HardLight,
+            LayerBlendType::Difference => LayerCompositeBlendMode::Difference,
+            LayerBlendType::Exclusion => LayerCompositeBlendMode::Exclusion,
+            LayerBlendType::Darken => LayerCompositeBlendMode::Darken,
+            LayerBlendType::Lighten => LayerCompositeBlendMode::Lighten,
+            LayerBlendType::SoftLight => LayerCompositeBlendMode::SoftLight,
+            LayerBlendType::ColorDodge => LayerCompositeBlendMode::ColorDodge,
+            LayerBlendType::ColorBurn => LayerCompositeBlendMode::ColorBurn,
+            LayerBlendType::Hue => LayerCompositeBlendMode::Hue,
+            LayerBlendType::Saturation => LayerCompositeBlendMode::Saturation,
         }
     }
 
@@ -121,9 +131,7 @@ impl Composite {
             LayerBlendType::Normal => add(ColorBlendFactorType::OneMinusSrcAlpha),
             LayerBlendType::Screen => add(ColorBlendFactorType::OneMinusSrcColor),
             LayerBlendType::PlusLighter => add(ColorBlendFactorType::One),
-            LayerBlendType::Multiply | LayerBlendType::Overlay | LayerBlendType::Color | LayerBlendType::Luminosity => {
-                BlendFunction::Replace
-            }
+            _ => BlendFunction::Replace,
         }
     }
 }
