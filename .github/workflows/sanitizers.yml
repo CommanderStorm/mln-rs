@@ -35,6 +35,7 @@ jobs:
   # the ci workflow's vulkan leg runs them. No Rust cache: the build is a
   # nightly one with its own std, and the cache stays the ci workflow's.
   asan:
+    name: asan
     runs-on: >-
       ${{ github.event_name == 'schedule' &&
       'blacksmith-4vcpu-ubuntu-2604;scheduling=flex' ||

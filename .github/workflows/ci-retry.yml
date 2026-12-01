@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   retry:
+    name: retry
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 5
     permissions:

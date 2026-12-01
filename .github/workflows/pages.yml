@@ -28,6 +28,7 @@ env:
 
 jobs:
   build:
+    name: build
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     permissions:
@@ -51,6 +52,7 @@ jobs:
           path: examples/web/dist
 
   deploy:
+    name: deploy
     needs: build
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15
