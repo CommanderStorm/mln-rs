@@ -14,7 +14,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::support::still::{
-    StillMap, StillOptions, center_pixel, differing, file_response, ll, not_found, recv, serve,
+    StillMap, StillOptions, center_pixel, differing, file_response, ll, not_found, read_file, recv, serve,
 };
 use crate::support::{EventLog, TempDir, TestRuntime, map, wait};
 
@@ -220,6 +220,14 @@ fn online_fixture(file: &str) -> Response {
     }
 }
 
+/// The network's copy of the expired test's sprite sheet index: the cached
+/// copy's images "a", "b" and "c", and a new one, "d".
+fn revalidated_sprite_json() -> Response {
+    let mut index: Value = serde_json::from_str(&read_file("test/fixtures/map/online/sprite.json")).unwrap();
+    index["d"] = index["a"].clone();
+    Response { data: Some(Arc::new(index.to_string().into_bytes())), ..Response::default() }
+}
+
 /// A sprite sheet that expired in the cache loads again once the network
 /// answers, after the map has loaded from the cache, and its images stay in
 /// the style.
@@ -228,8 +236,8 @@ fn an_expired_sprite_sheet_loads_again_once_the_network_answers() {
     let style_url = "http://127.0.0.1:3000/online/style.json";
     let dir = TempDir::new();
     {
-        // The cache gets fresh copies of the style, its source and tile, and
-        // expired ones of the sprite sheet.
+        // The cache gets copies of the style, its source and tile that never
+        // expire, and expired ones of the sprite sheet.
         let seeding = StillMap::on(cached_runtime(&dir), StillOptions::default());
         serve(&seeding.runtime, |resource| {
             let response = online_fixture(file_name(&resource.url));
@@ -246,21 +254,37 @@ fn an_expired_sprite_sheet_loads_again_once_the_network_answers() {
         move |request: &ResourceRequest| {
             let resource = request.resource();
             let file = file_name(&resource.url).to_owned();
-            let response = online_fixture(&file);
-            if matches!(resource.kind, Kind::SpriteJSON | Kind::SpriteImage) {
-                sprites_served.lock().insert(file);
+            match resource.kind {
+                Kind::SpriteJSON | Kind::SpriteImage => {
+                    sprites_served.lock().insert(file.clone());
+                    if resource.kind == Kind::SpriteJSON { revalidated_sprite_json() } else { online_fixture(&file) }
+                }
+                // The cache asks the network about every copy. These are
+                // current: a new style would replace the one loaded, and its
+                // images, until its own sprite sheet loads.
+                _ => Response { not_modified: true, ..Response::default() },
             }
-            response
         }
     });
     map.load_url(style_url);
     map.settle();
     assert!(sprites_served.lock().is_empty());
+    assert!(wait(map.map.style_image("a")).is_some(), "the cached sprite sheet loads");
+    assert!(wait(map.map.style_image("d")).is_none());
 
     // The network answers once the map has loaded from the cache, as it
-    // would coming online then.
+    // would coming online then. Each sprite sheet that loads ends with a
+    // `SpriteLoaded`, and the network's has "d".
+    let mut from = map.events.events().len();
     gate.open();
-    map.settle();
+    while wait(map.map.style_image("d")).is_none() {
+        map.events.wait_until(|events| {
+            let loaded = events[from..]
+                .iter()
+                .position(|event| matches!(event.kind, RuntimeEventKind::Map(MapEvent::SpriteLoaded(_))));
+            loaded.inspect(|index| from += index + 1).is_some()
+        });
+    }
     assert_eq!(BTreeSet::from(["sprite.json".to_owned(), "sprite.png".to_owned()]), *sprites_served.lock());
     for image in ["a", "b", "c"] {
         assert!(wait(map.map.style_image(image)).is_some(), "{image}");
