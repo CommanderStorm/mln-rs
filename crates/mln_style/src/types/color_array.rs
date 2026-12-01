@@ -63,7 +63,7 @@ mod tests {
         let a = ColorArray::new(vec![Color::black(), Color::white()]);
         let b = ColorArray::new(vec![Color::white(), Color::black()]);
         let short = ColorArray::new(vec![Color::white()]);
-        let gray = Color::new(0.5, 0.5, 0.5, 1.0);
+        let gray = Color::rgba(0.5, 0.5, 0.5, 1.0);
 
         assert_eq!(
             ColorArray::interpolate_in_space(&a, &b, 0.5, ColorSpace::Rgb).unwrap(),
@@ -79,14 +79,21 @@ mod tests {
         use crate::conversion::{Convertible, Error, convert};
 
         let original = ColorArray::new(vec![
-            Color::new(0.5, 0.5, 0.5, 1.0),
+            Color::rgba(0.5, 0.5, 0.5, 1.0),
             Color::parse("rgba(1, 2, 3, 0.678)").unwrap(),
+            Color::parse("rgba(9, 0, 0, 0.2)").unwrap(),
             Color::parse("rgba(255, 0, 0, 0)").unwrap(),
+            Color::parse("color(display-p3 0 1 0)").unwrap(),
+            Color::parse("color(display-p3 0 1 0 / 0.5)").unwrap(),
+            Color::parse("color(display-p3 0 1 0 / 0)").unwrap(),
+            Color::parse("color(display-p3 -0.1 -0.1 -0.1)").unwrap(),
+            Color::parse("oklch(0.7 0.3 140)").unwrap(),
         ]);
         let serialized = original.serialize();
         let mut error = Error::default();
         let reparsed = convert::<ColorArray>(&Convertible::from(&serialized), &mut error)
             .unwrap_or_else(|| panic!("{}", error.message));
         assert_eq!(reparsed, original);
+        assert_eq!(reparsed.serialize(), serialized);
     }
 }

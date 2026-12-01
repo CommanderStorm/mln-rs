@@ -386,7 +386,8 @@ fn formatted_to_value(formatted: &mln_style::expression::Formatted) -> Value {
         object
             .insert("fontStack".to_owned(), optional(section.font_stack.as_ref().map(|f| Value::String(f.join(",")))));
         let color = section.text_color.map(|c| {
-            let channels = [("r", c.r), ("g", c.g), ("b", c.b), ("a", c.a)];
+            let [r, g, b, a] = c.to_premultiplied();
+            let channels = [("r", r), ("g", g), ("b", b), ("a", a)];
             Value::Object(channels.into_iter().map(|(k, v)| (k.to_owned(), Value::Double(f64::from(v)))).collect())
         });
         object.insert("textColor".to_owned(), optional(color));
@@ -405,12 +406,9 @@ fn formatted_to_value(formatted: &mln_style::expression::Formatted) -> Value {
 pub(crate) fn expression_value_to_value(expr_value: &mln_style::expression::Value) -> Value {
     use mln_style::expression::value::to_feature_value;
     match expr_value {
-        mln_style::expression::Value::Color(c) => Value::Array(vec![
-            Value::Double(f64::from(c.r)),
-            Value::Double(f64::from(c.g)),
-            Value::Double(f64::from(c.b)),
-            Value::Double(f64::from(c.a)),
-        ]),
+        mln_style::expression::Value::Color(c) => {
+            Value::Array(c.to_premultiplied().into_iter().map(|v| Value::Double(f64::from(v))).collect())
+        }
         mln_style::expression::Value::Formatted(formatted) => formatted_to_value(formatted),
         // GL JS's ProjectionDefinition and VariableAnchorOffsetCollection
         // objects; a single projection is its name.
@@ -438,7 +436,8 @@ pub(crate) fn expression_value_to_value(expr_value: &mln_style::expression::Valu
             let values = colors
                 .iter()
                 .map(|c| {
-                    let channels = [("r", c.r), ("g", c.g), ("b", c.b), ("a", c.a)];
+                    let [r, g, b, a] = c.to_premultiplied();
+                    let channels = [("r", r), ("g", g), ("b", b), ("a", a)];
                     Value::Object(
                         channels.into_iter().map(|(k, v)| (k.to_owned(), Value::Double(f64::from(v)))).collect(),
                     )

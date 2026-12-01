@@ -122,10 +122,8 @@ impl BinderValue for Color {
     ///
     /// Also note that colors come in as floats 0..1, so we scale by 255.
     fn attribute_value(&self) -> [f32; 2] {
-        [
-            f32::from(pack_uint8_pair(255.0 * self.r, 255.0 * self.g)),
-            f32::from(pack_uint8_pair(255.0 * self.b, 255.0 * self.a)),
-        ]
+        let [r, g, b, a] = self.to_premultiplied();
+        [f32::from(pack_uint8_pair(255.0 * r, 255.0 * g)), f32::from(pack_uint8_pair(255.0 * b, 255.0 * a))]
     }
 }
 

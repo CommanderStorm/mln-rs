@@ -296,7 +296,7 @@ impl TileBuilder<'_> {
             (DepthMaskType::ReadWrite, 2)
         } else {
             // Only opaque fills write depth.
-            let opaque = evaluated.fill_color.constant_or(&Color::default()).a >= 1.0
+            let opaque = evaluated.fill_color.constant_or(&Color::default()).alpha() >= 1.0
                 && evaluated.fill_opacity.constant_or(&0.0) >= 1.0;
             let depth = if opaque { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly };
             (*self.fill_depth.get_or_insert(depth), if self.outline_is_fill_color { 2 } else { 0 })
@@ -553,11 +553,11 @@ impl RenderFillLayer {
     fn props(layer: &EvaluatedLayer<Fill>) -> FillEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         FillEvaluatedPropsUBO {
-            color: evaluated.fill_color.constant_or(&FillPaintProperties::Defaults::fill_color()).to_float_array(),
+            color: evaluated.fill_color.constant_or(&FillPaintProperties::Defaults::fill_color()).to_premultiplied(),
             outline_color: evaluated
                 .fill_outline_color
                 .constant_or(&FillPaintProperties::Defaults::fill_outline_color())
-                .to_float_array(),
+                .to_premultiplied(),
             opacity: evaluated.fill_opacity.constant_or(&FillPaintProperties::Defaults::fill_opacity()),
             fade: layer.crossfade.t,
             from_scale: layer.crossfade.from_scale,
@@ -591,7 +591,7 @@ impl Layer for RenderFillLayer {
             evaluated.fill_outline_color = evaluated.fill_color.clone();
         }
         let opaque = cx.values.unevaluated.fill_pattern.is_undefined()
-            && evaluated.fill_color.constant_or(&Color::default()).a >= 1.0
+            && evaluated.fill_color.constant_or(&Color::default()).alpha() >= 1.0
             && evaluated.fill_opacity.constant_or(&0.0) >= 1.0;
         let shows = *evaluated.fill_layer_opacity.uniform() > 0.0;
         let evaluation = if shows && opaque {

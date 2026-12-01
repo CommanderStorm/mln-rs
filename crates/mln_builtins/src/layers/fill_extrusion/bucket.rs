@@ -316,8 +316,8 @@ impl FillExtrusionBucket {
 
     #[must_use]
     pub(crate) fn light_color(light: &EvaluatedLight) -> [f32; 3] {
-        let color = light.light_color.uniform();
-        [color.r, color.g, color.b]
+        let [r, g, b, _] = light.light_color.uniform().to_premultiplied();
+        [r, g, b]
     }
 
     pub(crate) fn light_position(light: &EvaluatedLight, state: &View) -> [f32; 3] {

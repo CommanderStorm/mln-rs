@@ -5,7 +5,6 @@ use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, TargetF
 use mln_gfx::rendering_stats::{RenderingStats, TerrainStats};
 use mln_gfx::shaders::bindings::PAINT_PARAMS_ID;
 use mln_gfx::{FrameImage, Handoff, Rgba, ScissorRect};
-use mln_style::color::Color;
 use mln_style::error::Error;
 use mln_style::time::Instant;
 
@@ -776,7 +775,7 @@ fn draw(
 
     // The frame's pass, cleared to the backdrop, which shows where there are
     // no tiles.
-    let Color { r, g, b, a, .. } = frame.background_color;
+    let [r, g, b, a] = frame.background_color.to_premultiplied();
     let color = Rgba::new(r, g, b, a);
     let pass = OpenPass {
         label: "main buffer",

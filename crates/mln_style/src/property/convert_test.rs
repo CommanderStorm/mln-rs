@@ -126,7 +126,7 @@ fn array_properties_interpolate_and_coerce_as_their_spec_says() {
             .evaluate(&EvaluationContext::new(5.0), NumberArray::default()),
         NumberArray::new(vec![30.0])
     );
-    let gray = crate::color::Color::new(0.5, 0.5, 0.5, 1.0);
+    let gray = crate::color::Color::rgba(0.5, 0.5, 0.5, 1.0);
     assert_eq!(
         paint
             .hillshade_shadow_color
@@ -186,6 +186,100 @@ fn array_properties_interpolate_and_coerce_as_their_spec_says() {
     .unwrap();
     assert_eq!(before, ColorArray::new(vec![gray]));
     assert_eq!(reparsed.as_expression().unwrap().evaluate(&EvaluationContext::new(0.0), ColorArray::default()), before);
+}
+
+/// Wide-gamut stops and `["rgba", ...]` stops preserve exact interpolation and
+/// channel values across JSON serialization round-trips on both `color` and
+/// `colorArray` properties, while `to-string` stays clipped to integer sRGB.
+#[test]
+fn wide_gamut_and_rgba_stops_round_trip_through_json() {
+    use crate::color::Color;
+    use crate::expression::value::{Value as ExprValue, to_string};
+    use crate::types::ColorArray;
+
+    for op in ["interpolate", "interpolate-hcl", "interpolate-lab", "interpolate-oklch", "interpolate-oklab"] {
+        let color_json = format!(
+            r#"["{op}", ["linear"], ["zoom"], 0, "color(display-p3 0 1 0)", 10, "color(display-p3 -0.1 -0.1 -0.1)"]"#
+        );
+        let original = convert_json::<Color>(&color_json, false).unwrap();
+        let serialized = original.as_expression().unwrap().expression().serialize();
+        let reparsed = convert_property_value::<Color>(
+            &Convertible::from(&serialized),
+            &mut Error::default(),
+            false,
+            false,
+            true,
+            &Functions::with_builtins(),
+        )
+        .unwrap();
+        assert_eq!(reparsed.as_expression().unwrap().expression().serialize(), serialized, "{op}");
+        for zoom in [0.0, 5.0, 10.0] {
+            let cx = EvaluationContext::new(zoom);
+            assert_eq!(
+                reparsed.as_expression().unwrap().evaluate(&cx, Color::default()),
+                original.as_expression().unwrap().evaluate(&cx, Color::default()),
+                "{op} color at zoom {zoom}"
+            );
+        }
+
+        let array_json = format!(
+            r#"["{op}", ["linear"], ["zoom"], 0, ["literal", ["color(display-p3 0 1 0)", "rgba(9,0,0,0.2)"]], 10, ["literal", ["white", "color(display-p3 0 1 0 / 0)"]]]"#
+        );
+        let original = convert_json::<ColorArray>(&array_json, false).unwrap();
+        let serialized = original.as_expression().unwrap().expression().serialize();
+        let reparsed = convert_property_value::<ColorArray>(
+            &Convertible::from(&serialized),
+            &mut Error::default(),
+            false,
+            false,
+            true,
+            &Functions::with_builtins(),
+        )
+        .unwrap();
+        assert_eq!(reparsed.as_expression().unwrap().expression().serialize(), serialized, "{op}");
+        for zoom in [0.0, 5.0, 10.0] {
+            let cx = EvaluationContext::new(zoom);
+            assert_eq!(
+                reparsed.as_expression().unwrap().evaluate(&cx, ColorArray::default()),
+                original.as_expression().unwrap().evaluate(&cx, ColorArray::default()),
+                "{op} colorArray at zoom {zoom}"
+            );
+        }
+    }
+
+    // `["rgba", 9, 0, 0, 0.2]` matches `"rgba(9,0,0,0.2)"` bit-for-bit across
+    // `ColorArray` round-trips.
+    let rgba_expr = convert_json::<ColorArray>(
+        r#"["interpolate", ["linear"], ["zoom"], 0, ["rgba", 9, 0, 0, 0.2], 10, "white"]"#,
+        false,
+    )
+    .unwrap();
+    let expected = ColorArray::new(vec![Color::parse("rgba(9,0,0,0.2)").unwrap()]);
+    let serialized = rgba_expr.as_expression().unwrap().expression().serialize();
+    let reparsed = convert_property_value::<ColorArray>(
+        &Convertible::from(&serialized),
+        &mut Error::default(),
+        false,
+        false,
+        true,
+        &Functions::with_builtins(),
+    )
+    .unwrap();
+    assert_eq!(
+        rgba_expr.as_expression().unwrap().evaluate(&EvaluationContext::new(0.0), ColorArray::default()),
+        expected
+    );
+    assert_eq!(
+        reparsed.as_expression().unwrap().evaluate(&EvaluationContext::new(0.0), ColorArray::default()),
+        expected
+    );
+
+    // `to-string` of a `ColorArray` stays sRGB-clipped with integer channels.
+    let wide = ColorArray::new(vec![
+        Color::parse("color(display-p3 0 1 0)").unwrap(),
+        Color::parse("rgba(127.4, 0, 0, 0.5)").unwrap(),
+    ]);
+    assert_eq!(to_string(&ExprValue::ColorArray(wide)), r#"["rgba(0,255,0,1)","rgba(127,0,0,0.5)"]"#);
 }
 
 /// `["elevation"]` reads in the properties whose spec gives it, and fails in

@@ -139,7 +139,7 @@ impl Style {
     /// or `None` if the layer doesn't set it. `name` is one of the names
     /// [`set_layer_property_json`](Self::set_layer_property_json) takes. The
     /// value can differ in form from the value that was set: a color set as
-    /// `"#ff0000"` reads back as `["rgba",255.0,0.0,0.0,1.0]`.
+    /// `"#ff0000"` reads back as `"rgba(255,0,0,1)"`.
     ///
     /// Fails with [`ErrorKind::NotFound`](crate::error::ErrorKind) if the style
     /// has no layer named `layer_id`.

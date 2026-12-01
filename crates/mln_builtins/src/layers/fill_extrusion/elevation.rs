@@ -217,7 +217,7 @@ impl ElevationColors {
 
 /// The premultiplied RGBA texel of `color`.
 fn texel(color: &Color) -> [u8; 4] {
-    [color.r, color.g, color.b, color.a].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+    color.to_premultiplied().map(|c| (c * 255.0).round() as u8)
 }
 
 /// The alpha of the texel of a step whose color is `here` and the next
@@ -225,7 +225,10 @@ fn texel(color: &Color) -> [u8; 4] {
 /// the color in between is about the blend of the two, or else where it
 /// changes from nearer `here` to nearer `next`.
 fn change(at: &impl Fn(f32) -> Color, here: &Color, next: &Color) -> u8 {
-    let rgb = |color: &Color| [color.r, color.g, color.b];
+    let rgb = |color: &Color| {
+        let [r, g, b, _] = color.to_premultiplied();
+        [r, g, b]
+    };
     let distance = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
     let (here, next) = (rgb(here), rgb(next));
     let span = distance(here, next);

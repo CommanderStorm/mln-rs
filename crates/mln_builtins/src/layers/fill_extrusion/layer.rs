@@ -867,7 +867,7 @@ impl RenderFillExtrusionLayer {
             color: evaluated
                 .fill_extrusion_color
                 .constant_or(&FillExtrusionPaintProperties::Defaults::fill_extrusion_color())
-                .to_float_array(),
+                .to_premultiplied(),
             light_color: FillExtrusionBucket::light_color(light),
             pad1: 0.0,
             light_position: FillExtrusionBucket::light_position(light, state),

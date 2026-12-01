@@ -131,7 +131,7 @@ fn layer_properties_and_filters_round_trip_through_json() {
     set_property(&mut style, "dots", "circle-radius", "4");
     assert_eq!(property(&style, "dots", "circle-radius").as_deref(), Some("4.0"));
     set_property(&mut style, "dots", "circle-color", r##""#ff0000""##);
-    assert_eq!(property(&style, "dots", "circle-color").as_deref(), Some("[\"rgba\",255.0,0.0,0.0,1.0]"));
+    assert_eq!(property(&style, "dots", "circle-color").as_deref(), Some(r#""rgba(255,0,0,1)""#));
 
     assert_fails(
         style.set_layer_property_json("dots", "fill-color", r##""#00ff00""##),
@@ -194,12 +194,9 @@ fn layer_json_serializes_the_current_layer() {
     set_property(&mut style, "paper", "minzoom", "2.0");
 
     let json = style.layer_json("paper").unwrap();
-    for part in [
-        r#""id":"paper""#,
-        r#""type":"background""#,
-        r#""background-color":["rgba",255.0,0.0,0.0,1.0]"#,
-        r#""minzoom":2.0"#,
-    ] {
+    for part in
+        [r#""id":"paper""#, r#""type":"background""#, r#""background-color":"rgba(255,0,0,1)""#, r#""minzoom":2.0"#]
+    {
         assert!(json.contains(part), "{json} doesn't contain {part}");
     }
 
@@ -337,7 +334,7 @@ fn the_sky_and_the_projection_change_and_reset() {
     style.set_root_property_json("sky", r##"{"sky-color":"#ff0000","atmosphere-blend":0.5}"##).unwrap();
     assert_eq!(
         root_property(&style, "sky").as_deref(),
-        Some(r#"{"sky-color":["rgba",255.0,0.0,0.0,1.0],"atmosphere-blend":0.5}"#)
+        Some(r#"{"sky-color":"rgba(255,0,0,1)","atmosphere-blend":0.5}"#)
     );
     style.set_root_property_json("projection", r#"{"type":"globe"}"#).unwrap();
     assert_eq!(root_property(&style, "projection").as_deref(), Some(r#"{"type":"globe"}"#));

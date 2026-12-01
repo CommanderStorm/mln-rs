@@ -273,7 +273,7 @@ fn to_json(value: &Value) -> serde_json::Value {
         Value::String(s) => Json::String(s.clone()),
         Value::Color(c) => Json::String(c.stringify()),
         Value::NumberArray(v) => value_to_json(&v.serialize()),
-        Value::ColorArray(v) => value_to_json(&v.serialize()),
+        Value::ColorArray(v) => Json::Array(v.iter().map(|c| Json::String(c.stringify())).collect()),
         // `toArray()`: top, right, bottom, left.
         Value::Padding(p) => Json::Array([p.top, p.right, p.bottom, p.left].map(|v| json_number(v.into())).into()),
         Value::ProjectionDefinition(p) => value_to_json(&p.serialize()),

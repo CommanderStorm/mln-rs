@@ -79,16 +79,16 @@ fn value_expr(value: &Value, t: &EvaluatedType) -> Option<String> {
 }
 
 /// A CSS color: the named constants for opaque black and white, the default
-/// for transparent black, else the premultiplied components.
+/// for transparent black, else the straight components.
 fn color_expr(s: &str) -> String {
     let [r, g, b, a] =
         mln_style::color::Color::parse_straight(s).unwrap_or_else(|| panic!("Could not parse CSS color {s:?}"));
-    match [r * a, g * a, b * a, a] {
+    match [r, g, b, a] {
         [0.0, 0.0, 0.0, 0.0] => "Color::default()".into(),
         [0.0, 0.0, 0.0, 1.0] => "Color::black()".into(),
         [1.0, 1.0, 1.0, 1.0] => "Color::white()".into(),
         c => format!(
-            "Color::new({}, {}, {}, {})",
+            "Color::rgba({}, {}, {}, {})",
             f32_literal(c[0] as f32),
             f32_literal(c[1] as f32),
             f32_literal(c[2] as f32),

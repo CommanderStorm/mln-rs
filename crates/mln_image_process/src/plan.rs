@@ -74,7 +74,7 @@ pub(crate) fn plan(operations: &[Operation], zoom: f64, frame: Size, logical: Si
             }
             Operation::Color { value } => {
                 let color = at(value, zoom, Color::white());
-                last(&mut passes, frame, has_room).push(2.0, 0.0, color.to_float_array());
+                last(&mut passes, frame, has_room).push(2.0, 0.0, color.to_premultiplied());
             }
             Operation::Opacity { value } => {
                 let opacity = at(value, zoom, 1.0).clamp(0.0, 1.0);

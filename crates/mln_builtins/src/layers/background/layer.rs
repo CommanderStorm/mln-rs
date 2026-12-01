@@ -240,7 +240,7 @@ impl Layer for RenderBackgroundLayer {
             group.block(&props);
         } else {
             let props = BackgroundPropsUBO {
-                color: evaluated.background_color.uniform().to_float_array(),
+                color: evaluated.background_color.uniform().to_premultiplied(),
                 opacity,
                 pad1: 0.0,
                 pad2: 0.0,
@@ -260,7 +260,7 @@ impl Layer for RenderBackgroundLayer {
         let pattern = !cx.values.unevaluated.background_pattern.is_undefined();
         let evaluation = if opacity == 0.0 {
             Evaluation::NONE
-        } else if pattern || opacity < 1.0 || color.a < 1.0 {
+        } else if pattern || opacity < 1.0 || color.alpha() < 1.0 {
             Evaluation::TRANSLUCENT
         } else {
             Evaluation::OPAQUE

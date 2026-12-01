@@ -459,12 +459,7 @@ pub(crate) fn rgba(r: f64, g: f64, b: f64, a: f64) -> EvalResult<Color> {
             stringify_color(r, g, b, a)
         )));
     }
-    let mut color = Color::new((r / 255.0 * a) as f32, (g / 255.0 * a) as f32, (b / 255.0 * a) as f32, a as f32);
-    if a == 0.0 {
-        // Interpolation reads a transparent color's straight channels.
-        color.straight = Some([r, g, b].map(|c| (c / 255.0) as f32));
-    }
-    Ok(color)
+    Ok(Color::from_straight([r / 255.0, g / 255.0, b / 255.0], a))
 }
 
 #[cfg(test)]

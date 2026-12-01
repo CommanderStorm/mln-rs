@@ -151,7 +151,7 @@ pub(crate) fn color_ramp_image(
     let mut image = PremultipliedImage::new(Size::new(width, 1));
     for (i, texel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let color = color_value.evaluate_ramp(i as f64 / f64::from(width), global_state);
-        *texel = [color.r, color.g, color.b, color.a].map(|c| (c * 255.0).floor() as u8);
+        *texel = color.to_premultiplied().map(|c| (c * 255.0).floor() as u8);
     }
     Some(image)
 }
@@ -303,7 +303,7 @@ impl Layer for RenderLineLayer {
             && *evaluated.line_translate.uniform() != [0.0, 0.0];
         let evaluation = if *evaluated.line_layer_opacity.uniform() > 0.0
             && evaluated.line_opacity.constant_or(&1.0) > 0.0
-            && evaluated.line_color.constant_or(&Color::black()).a > 0.0
+            && evaluated.line_color.constant_or(&Color::black()).alpha() > 0.0
             && evaluated.line_width.constant_or(&1.0) > 0.0
         {
             Evaluation::TRANSLUCENT
@@ -765,7 +765,7 @@ impl RenderLineLayer {
     fn props(layer: &EvaluatedLayer<Line>) -> LineEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         LineEvaluatedPropsUBO {
-            color: evaluated.line_color.constant_or(&LinePaintProperties::Defaults::line_color()).to_float_array(),
+            color: evaluated.line_color.constant_or(&LinePaintProperties::Defaults::line_color()).to_premultiplied(),
             blur: evaluated.line_blur.constant_or(&LinePaintProperties::Defaults::line_blur()),
             opacity: evaluated.line_opacity.constant_or(&LinePaintProperties::Defaults::line_opacity()),
             gapwidth: evaluated.line_gap_width.constant_or(&LinePaintProperties::Defaults::line_gap_width()),

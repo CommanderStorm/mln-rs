@@ -100,8 +100,8 @@ impl RenderCircleLayer {
     fn props(layer: &EvaluatedLayer<Circle>) -> CircleEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         CircleEvaluatedPropsUBO {
-            color: evaluated.circle_color.uniform().to_float_array(),
-            stroke_color: evaluated.circle_stroke_color.uniform().to_float_array(),
+            color: evaluated.circle_color.uniform().to_premultiplied(),
+            stroke_color: evaluated.circle_stroke_color.uniform().to_premultiplied(),
             radius: *evaluated.circle_radius.uniform(),
             blur: *evaluated.circle_blur.uniform(),
             opacity: *evaluated.circle_opacity.uniform(),
@@ -132,8 +132,8 @@ impl Layer for RenderCircleLayer {
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let evaluated = &cx.evaluated.paint;
         if (evaluated.circle_radius.constant_or(&1.0) > 0.0 || evaluated.circle_stroke_width.constant_or(&1.0) > 0.0)
-            && (evaluated.circle_color.constant_or(&Color::black()).a > 0.0
-                || evaluated.circle_stroke_color.constant_or(&Color::black()).a > 0.0)
+            && (evaluated.circle_color.constant_or(&Color::black()).alpha() > 0.0
+                || evaluated.circle_stroke_color.constant_or(&Color::black()).alpha() > 0.0)
             && (evaluated.circle_opacity.constant_or(&1.0) > 0.0
                 || evaluated.circle_stroke_opacity.constant_or(&1.0) > 0.0)
         {

@@ -59,7 +59,7 @@ impl Frame {
             light: EvaluatedLight::default(),
             sky: None,
             terrain: false,
-            background_color: Color::new_unchecked(0.0, 0.0, 0.0, 0.0),
+            background_color: Color::default(),
             symbol_fade_change: 0.0,
             needs_repaint: false,
             repaint_at: None,

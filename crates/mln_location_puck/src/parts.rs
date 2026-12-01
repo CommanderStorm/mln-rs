@@ -102,7 +102,7 @@ pub(crate) fn parts(paint: &paint::PossiblyEvaluated) -> impl Iterator<Item = Pa
         border_width: Border::Pixels(0.0),
         half_width: 0.0,
         fill,
-        border: Color::new(0.0, 0.0, 0.0, 0.0),
+        border: Color::default(),
         hit: false,
     };
 
@@ -156,7 +156,7 @@ pub(crate) fn parts(paint: &paint::PossiblyEvaluated) -> impl Iterator<Item = Pa
     [Some(accuracy), heading[0], Some(shadow), heading[1], Some(puck)]
         .into_iter()
         .flatten()
-        .filter(|part| part.fill.a > 0.0 || (part.border.a > 0.0 && part.border_width.is_positive()))
+        .filter(|part| part.fill.alpha() > 0.0 || (part.border.alpha() > 0.0 && part.border_width.is_positive()))
         .filter(|part| match part.radius {
             Radius::Pixels(radius) | Radius::Meters(radius) => radius > 0.0,
         })
@@ -230,8 +230,8 @@ impl Ground {
         let [x, y] = self.point.map(|v| v as f32);
         PartDraw {
             style: [f32::from(part.shape as u8), border_width, part.half_width, share],
-            fill: part.fill.to_float_array(),
-            border: part.border.to_float_array(),
+            fill: part.fill.to_premultiplied(),
+            border: part.border.to_premultiplied(),
             ground: [x, y, self.height as f32, 0.0],
             center,
             axis_x,
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(expected.to_vec(), shapes(&paint).into_iter().map(|(shape, _)| shape).collect::<Vec<_>>());
 
         // A transparent puck shows only with a border that has a width.
-        paint.puck_color = Evaluated::Constant(Color::new(0.0, 0.0, 0.0, 0.0));
+        paint.puck_color = Evaluated::Constant(Color::default());
         paint.puck_border_color = Evaluated::Constant(Color::black());
         paint.puck_border_width = Evaluated::Constant(0.0);
         assert_eq!(Some(&(Shape::Arrow, true)), shapes(&paint).last());

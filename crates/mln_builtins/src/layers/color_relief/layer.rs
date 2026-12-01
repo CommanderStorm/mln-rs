@@ -125,8 +125,8 @@ impl RenderColorReliefLayer {
 
                 // Default to transparent black
                 let color = match expr.evaluate(&context) {
-                    Ok(result) => from_expression_value::<Color>(&result).unwrap_or(Color::new(0.0, 0.0, 0.0, 0.0)),
-                    Err(_) => Color::new(0.0, 0.0, 0.0, 0.0),
+                    Ok(result) => from_expression_value::<Color>(&result).unwrap_or_default(),
+                    Err(_) => Color::default(),
                 };
 
                 color_stops_vector.push(color);
@@ -170,13 +170,11 @@ impl RenderColorReliefLayer {
             self.elevation_stops_data[i * 4 + 2] = 0.0; // B = unused
             self.elevation_stops_data[i * 4 + 3] = 1.0; // A = unused
 
-            // Store colors without premultiplication for proper
-            // interpolation
-            let color = color_stops_vector[i];
-            color_stops.data[i * 4] = (color.r * 255.0) as u8;
-            color_stops.data[i * 4 + 1] = (color.g * 255.0) as u8;
-            color_stops.data[i * 4 + 2] = (color.b * 255.0) as u8;
-            color_stops.data[i * 4 + 3] = (color.a * 255.0) as u8;
+            let [r, g, b, a] = color_stops_vector[i].to_premultiplied();
+            color_stops.data[i * 4] = (r * 255.0) as u8;
+            color_stops.data[i * 4 + 1] = (g * 255.0) as u8;
+            color_stops.data[i * 4 + 2] = (b * 255.0) as u8;
+            color_stops.data[i * 4 + 3] = (a * 255.0) as u8;
         }
         self.color_stops = color_stops;
 

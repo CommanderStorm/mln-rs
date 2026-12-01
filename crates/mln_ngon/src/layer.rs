@@ -85,8 +85,8 @@ impl NgonLayer {
     fn props(layer: &EvaluatedLayer<Ngon>) -> NgonEvaluatedPropsUBO {
         let paint = &layer.paint;
         NgonEvaluatedPropsUBO {
-            color: paint.ngon_color.uniform().to_float_array(),
-            stroke_color: paint.ngon_stroke_color.uniform().to_float_array(),
+            color: paint.ngon_color.uniform().to_premultiplied(),
+            stroke_color: paint.ngon_stroke_color.uniform().to_premultiplied(),
             radius: *paint.ngon_radius.uniform(),
             corners: *paint.ngon_corners.uniform(),
             rotate: *paint.ngon_rotate.uniform(),
@@ -121,8 +121,8 @@ impl Layer for NgonLayer {
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let paint = &cx.evaluated.paint;
         let sized = paint.ngon_radius.constant_or(&1.0) > 0.0 || paint.ngon_stroke_width.constant_or(&1.0) > 0.0;
-        let colored = paint.ngon_color.constant_or(&Color::black()).a > 0.0
-            || paint.ngon_stroke_color.constant_or(&Color::black()).a > 0.0;
+        let colored = paint.ngon_color.constant_or(&Color::black()).alpha() > 0.0
+            || paint.ngon_stroke_color.constant_or(&Color::black()).alpha() > 0.0;
         let opaque = paint.ngon_opacity.constant_or(&1.0) > 0.0 || paint.ngon_stroke_opacity.constant_or(&1.0) > 0.0;
         if sized && colored && opaque { Evaluation::TRANSLUCENT } else { Evaluation::NONE }
     }

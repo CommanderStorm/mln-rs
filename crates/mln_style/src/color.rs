@@ -1,9 +1,10 @@
-// Color stores a *premultiplied* color, all four channels 0..1. `parse` premultiplies; `to_array` /
-// `stringify` un-premultiply back to 0..255 channels (with alpha rounded to
-// two decimals). A color outside sRGB is clipped to it channel by channel, and
-// keeps its unclipped red, green and blue for interpolation, as the style
-// spec's Color does; so does a transparent color, whose premultiplied channels
-// are all 0.
+// Color stores straight, unclipped extended-sRGB channels (`r`, `g`, `b` in
+// `0..=1` inside sRGB and outside it for wide-gamut colors) plus `a` in `0..=1`.
+// `to_premultiplied` clips to sRGB and premultiplies for GPU rendering;
+// `to_array` / `stringify` clip to sRGB `0..=255` as the style spec's `to-rgba`
+// and `to-string` require; `serialize` / `serialize_string` preserve wide-gamut
+// channels as `color(display-p3 ...)` so JSON round-trips keep interpolation
+// intact.
 
 use std::f64::consts::{PI, TAU};
 
@@ -25,18 +26,14 @@ pub enum ColorSpace {
     Oklab,
 }
 
-/// Stores a premultiplied color, with all four channels ranging from 0..1.
+/// A straight, unclipped extended-sRGB color: `r`, `g` and `b` are in `0..=1`
+/// inside sRGB and outside it for wide-gamut colors, and `a` is in `0..=1`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct Color {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
-    /// The straight red, green and blue, which interpolation reads, when `r`,
-    /// `g` and `b` can't give them back: a color outside sRGB's before they
-    /// were clipped to 0..1 (the style spec's `unclippedRgb`), and a
-    /// transparent color's. `None` otherwise.
-    pub straight: Option<[f32; 3]>,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
 }
 
 // Below these chromas a hue is missing: for HCL, a chroma that rounds to 0
@@ -88,6 +85,11 @@ const LINEAR_DISPLAY_P3_TO_XYZ: Matrix3 = [
     [608_311.0 / 1_250_200.0, 189_793.0 / 714_400.0, 198_249.0 / 1_000_160.0],
     [35_783.0 / 156_275.0, 247_089.0 / 357_200.0, 198_249.0 / 2_500_400.0],
     [0.0, 32_229.0 / 714_400.0, 5_220_557.0 / 5_000_800.0],
+];
+const XYZ_TO_LINEAR_DISPLAY_P3: Matrix3 = [
+    [446_124.0 / 178_915.0, -333_277.0 / 357_830.0, -72_051.0 / 178_915.0],
+    [-14_852.0 / 17_905.0, 63_121.0 / 35_810.0, 423.0 / 17_905.0],
+    [11_844.0 / 330_415.0, -50_337.0 / 660_830.0, 316_169.0 / 330_415.0],
 ];
 
 /// Past this chroma an Oklch color clips to the same sRGB color: the style
@@ -141,6 +143,11 @@ fn oklab_via_oklch_to_srgb(l: f64, a: f64, b: f64) -> Vector3 {
 fn display_p3_to_srgb(rgb: Vector3) -> Vector3 {
     let linear = rgb.map(|c| srgb_to_linear(c.clamp(-MAX_DISPLAY_P3_COMPONENT, MAX_DISPLAY_P3_COMPONENT)));
     multiply(&XYZ_TO_LINEAR_SRGB, multiply(&LINEAR_DISPLAY_P3_TO_XYZ, linear)).map(linear_to_srgb)
+}
+
+fn srgb_to_display_p3(rgb: Vector3) -> Vector3 {
+    let xyz = multiply(&LINEAR_SRGB_TO_XYZ, rgb.map(srgb_to_linear));
+    multiply(&XYZ_TO_LINEAR_DISPLAY_P3, xyz).map(linear_to_srgb)
 }
 
 // CIE Lab (D50) and its polar form, HCL, as the style spec converts them
@@ -317,69 +324,85 @@ fn interpolate_rgb(from: &Color, to: &Color, t: f64) -> Color {
     Color::from_straight([r, g, b], alpha)
 }
 
+const fn normalize_zero(v: f32) -> f32 {
+    if v == 0.0 { 0.0 } else { v }
+}
+
+/// Scales a straight sRGB channel in `0..=1` to `0..=255`, returning the exact
+/// integer when `c` is its `f32` representation.
+fn channel_255(c: f32) -> f64 {
+    let scaled = f64::from(c) * 255.0;
+    let rounded = scaled.round();
+    if (rounded / 255.0) as f32 == c { rounded } else { scaled }
+}
+
 impl Color {
+    /// A straight extended-sRGB color with alpha in `0..=1`.
     #[must_use]
-    pub fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
-        debug_assert!((0.0..=1.0).contains(&r));
-        debug_assert!((0.0..=1.0).contains(&g));
-        debug_assert!((0.0..=1.0).contains(&b));
-        debug_assert!((0.0..=1.0).contains(&a));
-        Color { r, g, b, a, straight: None }
+    pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Self {
+        debug_assert!(a >= 0.0 && a <= 1.0);
+        Color { r: normalize_zero(r), g: normalize_zero(g), b: normalize_zero(b), a: normalize_zero(a) }
     }
 
-    /// Internal constructor without range asserts (interpolation can
-    /// transiently leave 0..1).
+    /// A straight extended-sRGB color from `f64` channels.
     #[must_use]
-    pub const fn new_unchecked(r: f32, g: f32, b: f32, a: f32) -> Self {
-        Color { r, g, b, a, straight: None }
+    pub(crate) fn from_straight(rgb: [f64; 3], alpha: f64) -> Color {
+        Color::rgba(rgb[0] as f32, rgb[1] as f32, rgb[2] as f32, alpha as f32)
     }
 
-    /// A straight color, its channels clipped to 0..1 and premultiplied, and
-    /// kept unclipped when any is outside or it's transparent: the style
-    /// spec's `new Color(r, g, b, alpha, false)`.
-    fn from_straight(rgb: [f64; 3], alpha: f64) -> Color {
-        let a = alpha as f32;
-        let [r, g, b] = rgb.map(|c| c.clamp(0.0, 1.0) as f32);
-        let mut color = Color::new(r * a, g * a, b * a, a);
-        if a == 0.0 || rgb.iter().any(|c| !(0.0..=1.0).contains(c)) {
-            color.straight = Some(rgb.map(|c| c as f32));
-        }
-        color
+    /// The alpha channel, in `0..=1`.
+    #[must_use]
+    pub const fn alpha(self) -> f32 {
+        self.a
     }
 
     /// The straight color, unclipped (the style spec's `unclippedRgb`).
-    fn straight_rgba(&self) -> [f32; 4] {
-        match self.straight {
-            Some([r, g, b]) => [r, g, b, self.a],
-            None if self.a == 0.0 => [0.0; 4],
-            None => [self.r / self.a, self.g / self.a, self.b / self.a, self.a],
-        }
+    #[must_use]
+    pub const fn straight_rgba(self) -> [f32; 4] {
+        [self.r, self.g, self.b, self.a]
+    }
+
+    /// The straight color, clipped channel by channel to sRGB (`0..=1`).
+    #[must_use]
+    pub fn to_srgb(self) -> [f32; 4] {
+        [self.r.clamp(0.0, 1.0), self.g.clamp(0.0, 1.0), self.b.clamp(0.0, 1.0), self.a]
+    }
+
+    /// Premultiplied sRGB `[r*a, g*a, b*a, a]`, clipped to `0..=1`.
+    #[must_use]
+    pub fn to_premultiplied(self) -> [f32; 4] {
+        let [r, g, b, a] = self.to_srgb();
+        [r * a, g * a, b * a, a]
+    }
+
+    /// Whether every RGB channel lies within the sRGB gamut (`0..=1`).
+    fn is_in_srgb(self) -> bool {
+        [self.r, self.g, self.b].iter().all(|c| (0.0..=1.0).contains(c))
     }
 
     #[must_use]
     pub const fn black() -> Self {
-        Color::new_unchecked(0.0, 0.0, 0.0, 1.0)
+        Color::rgba(0.0, 0.0, 0.0, 1.0)
     }
     #[must_use]
     pub const fn white() -> Self {
-        Color::new_unchecked(1.0, 1.0, 1.0, 1.0)
+        Color::rgba(1.0, 1.0, 1.0, 1.0)
     }
     #[must_use]
     pub const fn red() -> Self {
-        Color::new_unchecked(1.0, 0.0, 0.0, 1.0)
+        Color::rgba(1.0, 0.0, 0.0, 1.0)
     }
     #[must_use]
     pub const fn green() -> Self {
-        Color::new_unchecked(0.0, 1.0, 0.0, 1.0)
+        Color::rgba(0.0, 1.0, 0.0, 1.0)
     }
     #[must_use]
     pub const fn blue() -> Self {
-        Color::new_unchecked(0.0, 0.0, 1.0, 1.0)
+        Color::rgba(0.0, 0.0, 1.0, 1.0)
     }
 
-    /// Parse a CSS color string as the style spec does, returning a
-    /// premultiplied Color. It keeps the channels' precision rather than
-    /// rounding them to 8 bits.
+    /// Parse a CSS color string as the style spec does, keeping straight
+    /// extended-sRGB channel precision rather than rounding to 8 bits.
     #[must_use]
     pub fn parse(s: &str) -> Option<Color> {
         let (rgb, alpha) = css::parse(s)?;
@@ -406,41 +429,16 @@ impl Color {
         }
     }
 
-    /// Un-premultiplied `[r*255, g*255, b*255, a]`, clipped to sRGB.
+    /// Straight `[r*255, g*255, b*255, a]`, clipped to sRGB (`0..=255`).
     #[must_use]
     pub fn to_array(self) -> [f64; 4] {
-        if self.a == 0.0 {
-            let [r, g, b] = self.straight.unwrap_or_default().map(|c| f64::from(c.clamp(0.0, 1.0)) * 255.0);
-            [r, g, b, 0.0]
-        } else {
-            let a = f64::from(self.a);
-            let channel = |c: f32| f64::from(c) * 255.0 / a;
-            [channel(self.r), channel(self.g), channel(self.b), a]
-        }
-    }
-
-    /// `to_array` dividing in the other order, and clamped to 0..255.
-    fn exact_array(&self) -> [f64; 4] {
-        let a = f64::from(self.a);
-        let channel = |c: f32| (f64::from(c) / a * 255.0).clamp(0.0, 255.0);
-        [channel(self.r), channel(self.g), channel(self.b), a]
-    }
-
-    /// Whether the "rgba" expression of these values makes this color: the
-    /// premultiplication of `mln_style`'s `rgba` expression.
-    fn is_made_by(&self, [r, g, b, a]: [f64; 4]) -> bool {
-        let premultiplied = |c: f64| (c / 255.0 * a) as f32;
-        premultiplied(r) == self.r && premultiplied(g) == self.g && premultiplied(b) == self.b && a as f32 == self.a
-    }
-
-    #[must_use]
-    pub fn to_float_array(self) -> [f32; 4] {
-        [self.r, self.g, self.b, self.a]
+        let [r, g, b, a] = self.to_srgb();
+        [channel_255(r), channel_255(g), channel_255(b), f64::from(a)]
     }
 
     #[must_use]
     pub fn stringify(&self) -> String {
-        // The style spec's `rgba(r,g,b,a)`: whole channels, alpha as is.
+        // The style spec's `rgba(r,g,b,a)`: whole sRGB channels, alpha as is.
         let array = self.to_array();
         let channel = |value: f64| to_string_double((value + 0.5).floor());
         format!(
@@ -452,47 +450,53 @@ impl Color {
         )
     }
 
-    /// The `[r, g, b, a]` values that [`Self::serialize`] and
-    /// [`Self::serialize_string`] write: `to_array` when it reproduces this
-    /// color, otherwise `exact_array`.
-    fn serialize_array(&self) -> [f64; 4] {
-        let mut array = self.to_array();
-        if !self.is_made_by(array) {
-            let exact = self.exact_array();
-            if self.is_made_by(exact) {
-                array = exact;
-            }
-        }
-        array
-    }
-
-    /// `rgba(r,g,b,a)` with the same precision as [`Self::serialize`], so
-    /// [`Self::parse`] recovers this color without rounding channels to whole
-    /// numbers.
+    /// A CSS color string that [`Self::parse`] recovers with full channel
+    /// precision: `rgba(r,g,b,a)` inside sRGB and `color(display-p3 ...)`
+    /// outside it.
     #[must_use]
     pub(crate) fn serialize_string(&self) -> String {
-        let [r, g, b, a] = self.serialize_array();
-        format!("rgba({},{},{},{})", to_string_double(r), to_string_double(g), to_string_double(b), to_string_double(a))
+        if self.is_in_srgb() {
+            let [r, g, b, a] = self.to_array();
+            format!(
+                "rgba({},{},{},{})",
+                to_string_double(r),
+                to_string_double(g),
+                to_string_double(b),
+                to_string_double(a)
+            )
+        } else {
+            let [r, g, b] = srgb_to_display_p3([f64::from(self.r), f64::from(self.g), f64::from(self.b)]);
+            if self.a == 1.0 {
+                format!("color(display-p3 {} {} {})", to_string_double(r), to_string_double(g), to_string_double(b))
+            } else {
+                format!(
+                    "color(display-p3 {} {} {} / {})",
+                    to_string_double(r),
+                    to_string_double(g),
+                    to_string_double(b),
+                    to_string_double(f64::from(self.a))
+                )
+            }
+        }
     }
 
-    /// Emit as an rgba expression array for expression serialization (avoids
-    /// "Bare objects invalid" parse errors in expression round trips).
-    ///
-    /// It writes the `to_array` values when they make this color again (the
-    /// "rgba" expression premultiplies them back), and otherwise values that
-    /// do, so that a serialized layer parses back to the same colors: a tile
-    /// worker in another wasm instance gets its layers that way, and writes
-    /// their colors into its buckets.
+    /// Emit as a color-typed expression for expression serialization:
+    /// `["rgba", r, g, b, a]` inside sRGB, or `["to-color", "color(display-p3 ...)"]`
+    /// outside sRGB so unclipped channels survive JSON round-trips.
     #[must_use]
     pub fn serialize(&self) -> Value {
-        let array = self.serialize_array();
-        Value::Array(vec![
-            Value::String("rgba".to_owned()),
-            Value::Double(array[0]),
-            Value::Double(array[1]),
-            Value::Double(array[2]),
-            Value::Double(array[3]),
-        ])
+        if self.is_in_srgb() {
+            let [r, g, b, a] = self.to_array();
+            Value::Array(vec![
+                Value::String("rgba".to_owned()),
+                Value::Double(r),
+                Value::Double(g),
+                Value::Double(b),
+                Value::Double(a),
+            ])
+        } else {
+            Value::Array(vec![Value::String("to-color".to_owned()), Value::String(self.serialize_string())])
+        }
     }
 }
 
@@ -500,8 +504,7 @@ impl std::ops::Mul<f32> for Color {
     type Output = Color;
     fn mul(self, alpha: f32) -> Color {
         debug_assert!((0.0..=1.0).contains(&alpha));
-        // The straight color, and so its unclipped channels, stay as they are.
-        Color { r: self.r * alpha, g: self.g * alpha, b: self.b * alpha, a: self.a * alpha, ..self }
+        Color { a: normalize_zero(self.a * alpha), ..self }
     }
 }
 
@@ -511,23 +514,24 @@ mod tests {
 
     use super::*;
 
-    /// `parse` premultiplies; `to_array` gives the straight 0..255 channels
-    /// back, even where alpha is 0.
+    /// `parse` keeps straight channels; `to_premultiplied` premultiplies and
+    /// `to_array` scales to 0..255, even where alpha is 0.
     #[test]
-    fn parse_premultiplies_and_to_array_straightens() {
+    fn parse_and_views_preserve_straight_and_premultiplied_channels() {
         for (css, premultiplied, straight) in [
             ("rgba(255, 0, 0, 0.5)", [0.5, 0.0, 0.0, 0.5], [255.0, 0.0, 0.0, 0.5]),
             ("rgba(255, 51, 0, 1)", [1.0, 0.2, 0.0, 1.0], [255.0, 51.0, 0.0, 1.0]),
             ("rgba(255, 0, 0, 0)", [0.0, 0.0, 0.0, 0.0], [255.0, 0.0, 0.0, 0.0]),
         ] {
             let c = Color::parse(css).unwrap();
-            assert_abs_diff_eq!(&[c.r, c.g, c.b, c.a][..], &premultiplied[..], epsilon = 1e-6);
+            assert_abs_diff_eq!(&c.to_premultiplied()[..], &premultiplied[..], epsilon = 1e-6);
             assert_abs_diff_eq!(&c.to_array()[..], &straight[..], epsilon = 1e-3);
         }
     }
 
-    fn serialized(c: &Color) -> [f64; 4] {
+    fn serialized_rgba(c: &Color) -> [f64; 4] {
         let Value::Array(a) = c.serialize() else { panic!("not an array") };
+        assert_eq!(a[0], Value::String("rgba".to_owned()));
         let n = |v: &Value| match v {
             Value::Double(d) => *d,
             _ => panic!("not a number"),
@@ -535,32 +539,71 @@ mod tests {
         [n(&a[1]), n(&a[2]), n(&a[3]), n(&a[4])]
     }
 
-    /// What `serialize` writes makes the same color again, premultiplied as
-    /// the "rgba" expression does; and it is `to_array` when that does.
+    /// What `serialize` and `serialize_string` write parses back to the exact
+    /// same color, for sRGB, translucent, transparent, and wide-gamut colors.
     #[test]
-    fn serialize_makes_the_same_color() {
-        for css in ["red", "rgba(255, 0, 0, 0.5)", "rgba(170, 255, 0, 0.6)", "rgba(1, 2, 3, 0.678)", "#123456"] {
+    fn serialize_round_trips_srgb_and_wide_gamut_colors() {
+        for css in [
+            "red",
+            "rgba(255, 0, 0, 0.5)",
+            "rgba(170, 255, 0, 0.6)",
+            "rgba(1, 2, 3, 0.678)",
+            "rgba(9, 0, 0, 0.2)",
+            "rgba(255, 0, 0, 0)",
+            "#123456",
+        ] {
             let c = Color::parse(css).unwrap();
-            let [r, g, b, a] = serialized(&c);
-            let premultiplied = |v: f64| (v / 255.0 * a) as f32;
-            assert_eq!((premultiplied(r), premultiplied(g), premultiplied(b), a as f32), (c.r, c.g, c.b, c.a), "{css}");
+            let [r, g, b, a] = serialized_rgba(&c);
+            assert_eq!(Color::from_straight([r / 255.0, g / 255.0, b / 255.0], a), c, "{css}");
+            assert_eq!(Color::parse(&c.serialize_string()), Some(c), "{css}");
         }
-        assert_eq!(serialized(&Color::parse("rgba(255, 0, 0, 0.5)").unwrap()), [255.0, 0.0, 0.0, 0.5]);
-        assert_eq!(serialized(&Color::parse("rgba(1, 2, 3, 0.678)").unwrap())[3], f64::from(0.678f32));
+        assert_eq!(serialized_rgba(&Color::parse("rgba(255, 0, 0, 0.5)").unwrap()), [255.0, 0.0, 0.0, 0.5]);
+        assert_eq!(
+            serialized_rgba(&Color::parse("rgba(1, 2, 3, 0.678)").unwrap()),
+            [1.0, 2.0, 3.0, f64::from(0.678f32)]
+        );
+
+        let wide_gamut = [
+            Color::parse("color(display-p3 0 1 0)").unwrap(),
+            Color::parse("color(display-p3 0 1 0 / 0.5)").unwrap(),
+            Color::parse("color(display-p3 0 1 0 / 0)").unwrap(),
+            Color::parse("color(display-p3 -0.1 -0.1 -0.1)").unwrap(),
+            Color::parse("color(display-p3 1.2 -0.1 0.3)").unwrap(),
+            Color::parse("oklch(0.7 0.3 140)").unwrap(),
+            Color::parse("oklab(0.7 -0.229813 0.192836)").unwrap(),
+        ];
+        for c in wide_gamut {
+            let css = c.serialize_string();
+            assert!(css.starts_with("color(display-p3 "), "{css}");
+            let Value::Array(expr) = c.serialize() else { panic!("not an array") };
+            assert_eq!(expr, vec![Value::String("to-color".to_owned()), Value::String(css.clone())]);
+            let reparsed = Color::parse(&css).unwrap_or_else(|| panic!("failed to reparse {css}"));
+            assert_eq!(reparsed, c, "{css}");
+            assert_eq!(reparsed.serialize_string(), css);
+        }
+
+        // Exact-zero channels alongside out-of-gamut channels, and large
+        // channel ratios, round-trip through Display P3 within f32 matrix noise.
+        for c in [Color::rgba(0.0, 1.2, 0.0, 1.0), Color::rgba(80_000.0, 0.5, 0.2, 1.0)] {
+            let css = c.serialize_string();
+            let reparsed = Color::parse(&css).unwrap_or_else(|| panic!("failed to reparse {css}"));
+            assert_abs_diff_eq!(&reparsed.straight_rgba()[..], &c.straight_rgba()[..], epsilon = 1e-5);
+        }
     }
 
-    /// `actual` is the premultiplied color `r, g, b, a`, within 1e-5.
+    /// `actual` is the premultiplied sRGB color `r, g, b, a`, within 1e-5.
     #[track_caller]
     fn assert_color(actual: Color, [r, g, b, a]: [f32; 4]) {
-        assert_abs_diff_eq!(&[r, g, b, a][..], &[actual.r, actual.g, actual.b, actual.a][..], epsilon = 1e-5);
+        assert_abs_diff_eq!(&[r, g, b, a][..], &actual.to_premultiplied()[..], epsilon = 1e-5);
     }
 
-    /// A transparent color keeps its straight channels: they blend, and
-    /// they cross the wire to a worker with the color.
+    /// A transparent color keeps its straight channels: they blend, survive
+    /// multiplying alpha to 0, and cross the wire to a worker with the color.
     #[test]
     fn a_transparent_color_keeps_its_channels() {
         let red = Color::parse("rgba(255,0,0,0)").unwrap();
         assert_color(Color::interpolate(&red, &Color::blue(), 0.5, ColorSpace::Rgb), [0.25, 0.0, 0.25, 0.5]);
+        assert_eq!(Color::red() * 0.0, red);
         let transparent = Color::interpolate(&red, &Color::parse("rgba(0,0,255,0)").unwrap(), 0.5, ColorSpace::Rgb);
         assert_eq!(transparent.to_array(), [127.5, 0.0, 127.5, 0.0]);
         let crossed: Color = mln_wire::from_slice(&mln_wire::to_vec(&red).unwrap()).unwrap();

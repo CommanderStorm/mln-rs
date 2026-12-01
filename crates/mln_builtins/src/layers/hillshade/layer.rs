@@ -145,7 +145,7 @@ fn illumination_properties(evaluated: &HillshadePaintProperties::PossiblyEvaluat
 fn pack_evaluated_props(illumination: &IlluminationProperties, accent_color: &Color) -> HillshadeEvaluatedPropsUBO {
     let mut ubo = HillshadeEvaluatedPropsUBO {
         // Pack accent color
-        accent: [accent_color.r, accent_color.g, accent_color.b, accent_color.a],
+        accent: accent_color.to_premultiplied(),
         ..HillshadeEvaluatedPropsUBO::default()
     };
 
@@ -161,10 +161,10 @@ fn pack_evaluated_props(illumination: &IlluminationProperties, accent_color: &Co
 
     // Pack shadow and highlight colors (up to 4)
     for (shadow, color) in ubo.shadows.iter_mut().zip(&illumination.shadow_colors) {
-        *shadow = [color.r, color.g, color.b, color.a];
+        *shadow = color.to_premultiplied();
     }
     for (highlight, color) in ubo.highlights.iter_mut().zip(&illumination.highlight_colors) {
-        *highlight = [color.r, color.g, color.b, color.a];
+        *highlight = color.to_premultiplied();
     }
 
     ubo

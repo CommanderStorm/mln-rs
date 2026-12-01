@@ -1479,7 +1479,7 @@ MLN_API mln_status mln_map_set_style_root_property(
  * the map's style.
  *
  * The value can differ in form from the value that was set: a color set as
- * `"#ff0000"` reads back as `["rgba", 255, 0, 0, 1]`.
+ * `"#ff0000"` reads back as `"rgba(255,0,0,1)"`.
  *
  * Completes with no value when neither the style nor the library sets the
  * property. The library can give a property a value of its own, such as a
@@ -1542,7 +1542,7 @@ MLN_API mln_status mln_map_set_style_layer_property(
  * Reads a property of a layer in the map's style.
  *
  * The value can differ in form from the value that was set: a color set as
- * `"#ff0000"` reads back as `["rgba", 255, 0, 0, 1]`.
+ * `"#ff0000"` reads back as `"rgba(255,0,0,1)"`.
  *
  * Completes with no value when the layer doesn't set the property.
  *

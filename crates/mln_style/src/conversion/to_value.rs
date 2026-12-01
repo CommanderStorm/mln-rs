@@ -13,11 +13,6 @@ use crate::types::{ColorArray, NumberArray, Position, ProjectionDefinition, Rota
 /// Makes a `Value` from a style value.
 pub(crate) trait ValueFactory {
     fn make_value(&self) -> Value;
-
-    /// The value as an element of an array value.
-    fn make_element_value(&self) -> Value {
-        self.make_value()
-    }
 }
 
 impl ValueFactory for TransitionOptions {
@@ -28,13 +23,7 @@ impl ValueFactory for TransitionOptions {
 
 impl ValueFactory for Color {
     fn make_value(&self) -> Value {
-        self.serialize()
-    }
-
-    /// A color string, since a color array's elements are constants, not
-    /// expressions.
-    fn make_element_value(&self) -> Value {
-        Value::String(self.stringify())
+        Value::String(self.serialize_string())
     }
 }
 
@@ -131,13 +120,13 @@ impl ValueFactory for Formatted {
 /// An array of the elements' values.
 impl<T: ValueFactory, const N: usize> ValueFactory for [T; N] {
     fn make_value(&self) -> Value {
-        Value::Array(self.iter().map(ValueFactory::make_element_value).collect())
+        Value::Array(self.iter().map(ValueFactory::make_value).collect())
     }
 }
 
 impl<T: ValueFactory> ValueFactory for Vec<T> {
     fn make_value(&self) -> Value {
-        Value::Array(self.iter().map(ValueFactory::make_element_value).collect())
+        Value::Array(self.iter().map(ValueFactory::make_value).collect())
     }
 }
 

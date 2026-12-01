@@ -380,7 +380,7 @@ mod tests {
 
     fn background() -> Arc<dyn ErasedEvaluatedLayer> {
         let paint = BackgroundPaintProperties::PossiblyEvaluated {
-            background_color: Evaluated::Constant(Color::new(0.25, 0.5, 0.75, 1.0)),
+            background_color: Evaluated::Constant(Color::rgba(0.25, 0.5, 0.75, 1.0)),
             background_opacity: Evaluated::Constant(0.5),
             ..BackgroundPaintProperties::PossiblyEvaluated::default()
         };
@@ -395,7 +395,7 @@ mod tests {
         let layer = background();
         let recovered = EvaluatedLayer::<Background>::recover(&layer).unwrap();
         assert!(std::ptr::addr_eq(Arc::as_ptr(&recovered), Arc::as_ptr(&layer)));
-        assert_eq!(*recovered.paint.background_color.uniform(), Color::new(0.25, 0.5, 0.75, 1.0));
+        assert_eq!(*recovered.paint.background_color.uniform(), Color::rgba(0.25, 0.5, 0.75, 1.0));
         assert_eq!(*recovered.paint.background_opacity.uniform(), 0.5);
         assert_eq!(recovered.crossfade.t, 0.25);
         assert!(EvaluatedLayer::<Circle>::recover(&layer).is_none());

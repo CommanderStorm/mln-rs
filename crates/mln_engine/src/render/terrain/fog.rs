@@ -32,15 +32,15 @@ pub(crate) fn terrain_fog(sky: Option<&EvaluatedSky>, view: &View) -> TerrainFog
     }
 }
 
-/// `color`, premultiplied, in linear components through a gamma of 2.2,
-/// premultiplied by its alpha times `opacity`.
+/// `color` in linear sRGB components through a gamma of 2.2, premultiplied by
+/// its alpha times `opacity`.
 fn linear(color: &Color, opacity: f32) -> [f32; 4] {
-    let alpha = color.a * opacity;
+    let [r, g, b, a] = color.to_srgb();
+    let alpha = a * opacity;
     if alpha <= 0.0 {
         return [0.0; 4];
     }
-    let linear = |component: f32| (component / color.a).powf(2.2) * alpha;
-    [linear(color.r), linear(color.g), linear(color.b), alpha]
+    [r.powf(2.2) * alpha, g.powf(2.2) * alpha, b.powf(2.2) * alpha, alpha]
 }
 
 #[cfg(test)]
@@ -58,8 +58,8 @@ mod tests {
     /// depth, toward a blue horizon from 0.8.
     fn sky() -> EvaluatedSky {
         EvaluatedSky {
-            sky_fog_color: Evaluated::Constant(Color::new(0.5, 0.25, 0.0, 0.5)),
-            sky_horizon_color: Evaluated::Constant(Color::new(0.0, 0.0, 1.0, 1.0)),
+            sky_fog_color: Evaluated::Constant(Color::rgba(1.0, 0.5, 0.0, 0.5)),
+            sky_horizon_color: Evaluated::Constant(Color::rgba(0.0, 0.0, 1.0, 1.0)),
             sky_fog_ground_blend: Evaluated::Constant(0.5),
             sky_horizon_fog_blend: Evaluated::Constant(0.8),
             ..EvaluatedSky::default()
@@ -107,7 +107,7 @@ mod tests {
     /// unpremultiplying it.
     #[test]
     fn a_transparent_fog_color_has_no_color() {
-        let sky = EvaluatedSky { sky_fog_color: Evaluated::Constant(Color::new(0.0, 0.0, 0.0, 0.0)), ..sky() };
+        let sky = EvaluatedSky { sky_fog_color: Evaluated::Constant(Color::default()), ..sky() };
         assert_eq!([0.0; 4], terrain_fog(Some(&sky), pitched(75.0).view()).fog_color);
     }
 

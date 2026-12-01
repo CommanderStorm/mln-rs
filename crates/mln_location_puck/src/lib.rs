@@ -51,17 +51,16 @@ mln_style::layer_properties!(
         puck_border_width: constant f32 = 2.0,
         puck_border_color: constant Color = Color::white(),
         puck_shadow_radius: constant f32 = 0.0,
-        puck_shadow_color: constant Color = Color::new(0.0, 0.0, 0.0, 0.25),
+        puck_shadow_color: constant Color = Color::rgba(0.0, 0.0, 0.0, 0.25),
         puck_perspective_compensation: constant f32 = 0.85,
         puck_tilt_displacement: constant f32 = 0.0,
     }
     use crate::blue, mln_style::color::Color, mln_style::geo::LatLng, mln_style::types::Rotation;
 );
 
-/// The puck's blue, `#2b8af0`, at `alpha`, premultiplied.
+/// The puck's blue, `#2b8af0`, at `alpha`.
 fn blue(alpha: f32) -> Color {
-    let [r, g, b] = [43.0, 138.0, 240.0].map(|channel: f32| channel / 255.0 * alpha);
-    Color::new(r, g, b, alpha)
+    Color::rgba(43.0 / 255.0, 138.0 / 255.0, 240.0 / 255.0, alpha)
 }
 
 /// The `org.maplibre.location-puck` layer type's style half.

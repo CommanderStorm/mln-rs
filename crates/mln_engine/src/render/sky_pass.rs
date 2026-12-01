@@ -82,7 +82,7 @@ fn atmosphere_altitude_blend(altitude: f64) -> f64 {
 }
 
 fn color_components(color: &Color) -> [f32; 4] {
-    [color.r, color.g, color.b, color.a]
+    color.to_premultiplied()
 }
 
 /// Owns the source-independent fullscreen passes used by the root `sky` style property.

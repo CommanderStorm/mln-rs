@@ -628,14 +628,14 @@ impl RenderSymbolLayer {
 /// `evaluated` share.
 fn props(evaluated: &SymbolPaintProperties::PossiblyEvaluated) -> SymbolEvaluatedPropsUBO {
     SymbolEvaluatedPropsUBO {
-        text_fill_color: evaluated.text_color.uniform().to_float_array(),
-        text_halo_color: evaluated.text_halo_color.uniform().to_float_array(),
+        text_fill_color: evaluated.text_color.uniform().to_premultiplied(),
+        text_halo_color: evaluated.text_halo_color.uniform().to_premultiplied(),
         text_opacity: *evaluated.text_opacity.uniform(),
         text_halo_width: *evaluated.text_halo_width.uniform(),
         text_halo_blur: *evaluated.text_halo_blur.uniform(),
         pad1: 0.0,
-        icon_fill_color: evaluated.icon_color.uniform().to_float_array(),
-        icon_halo_color: evaluated.icon_halo_color.uniform().to_float_array(),
+        icon_fill_color: evaluated.icon_color.uniform().to_premultiplied(),
+        icon_halo_color: evaluated.icon_halo_color.uniform().to_premultiplied(),
         icon_opacity: *evaluated.icon_opacity.uniform(),
         icon_halo_width: *evaluated.icon_halo_width.uniform(),
         icon_halo_blur: *evaluated.icon_halo_blur.uniform(),
@@ -681,10 +681,12 @@ impl Layer for RenderSymbolLayer {
             );
         }
         let evaluated = &cx.evaluated.paint;
-        let has_icon_opacity = evaluated.icon_color.constant_or(&SymbolPaintProperties::Defaults::icon_color()).a > 0.0
-            || evaluated.icon_halo_color.constant_or(&SymbolPaintProperties::Defaults::icon_halo_color()).a > 0.0;
-        let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaintProperties::Defaults::text_color()).a > 0.0
-            || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::Defaults::text_halo_color()).a > 0.0;
+        let has_icon_opacity = evaluated.icon_color.constant_or(&SymbolPaintProperties::Defaults::icon_color()).alpha()
+            > 0.0
+            || evaluated.icon_halo_color.constant_or(&SymbolPaintProperties::Defaults::icon_halo_color()).alpha() > 0.0;
+        let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaintProperties::Defaults::text_color()).alpha()
+            > 0.0
+            || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::Defaults::text_halo_color()).alpha() > 0.0;
 
         if (evaluated.icon_opacity.constant_or(&1.0) > 0.0 && has_icon_opacity && self.icon_size > 0.0)
             || (evaluated.text_opacity.constant_or(&1.0) > 0.0 && has_text_opacity && self.text_size > 0.0)
@@ -908,13 +910,13 @@ impl Layer for RenderSymbolLayer {
                 evaluated,
             );
 
-            let text_halo = evaluated.text_halo_color.constant_or(&Color::black()).a > 0.0
+            let text_halo = evaluated.text_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.text_halo_width.constant_or(&1.0) != 0.0;
-            let text_fill = evaluated.text_color.constant_or(&Color::black()).a > 0.0;
+            let text_fill = evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0;
 
-            let icon_halo = evaluated.icon_halo_color.constant_or(&Color::black()).a > 0.0
+            let icon_halo = evaluated.icon_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.icon_halo_width.constant_or(&1.0) != 0.0;
-            let icon_fill = evaluated.icon_color.constant_or(&Color::black()).a > 0.0;
+            let icon_fill = evaluated.icon_color.constant_or(&Color::black()).alpha() > 0.0;
 
             // The programs, halo first, with whether each is a halo's and
             // draws.

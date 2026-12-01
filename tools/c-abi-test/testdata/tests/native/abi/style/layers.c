@@ -210,7 +210,7 @@ static void layer_properties_and_filters_round_trip_through_json(void) {
     MLN_BUFFER_LITERAL("\"#ff0000\""), &completion.descriptor, NULL
   ));
   EXPECT_LAYER_PROPERTY(
-    "[\"rgba\",255.0,0.0,0.0,1.0]", map, "dots", "circle-color"
+    "\"rgba(255,0,0,1)\"", map, "dots", "circle-color"
   );
 
   MLN_TEST_EXPECT_COMMAND_FAILED(
@@ -325,7 +325,7 @@ static void layer_json_serializes_the_current_layer(void) {
   TEST_ASSERT_NOT_NULL(strstr(json, "\"id\":\"paper\""));
   TEST_ASSERT_NOT_NULL(strstr(json, "\"type\":\"background\""));
   TEST_ASSERT_NOT_NULL(
-    strstr(json, "\"background-color\":[\"rgba\",255.0,0.0,0.0,1.0]")
+    strstr(json, "\"background-color\":\"rgba(255,0,0,1)\"")
   );
   TEST_ASSERT_NOT_NULL(strstr(json, "\"minzoom\":2.0"));
 
