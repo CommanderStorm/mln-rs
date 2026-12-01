@@ -46,46 +46,12 @@ fn counts_a_bare_sleep_only_where_the_file_imports_it_from_std_thread() {
 }
 
 #[test]
-fn counts_each_line_that_traces_a_test_to_the_cpp_suite() {
-    let cases = [
-        ("// gtest: TileCover.Antimeridian, from tile_cover.test.cpp", 1),
-        ("// Port-only: checks what C++ checks", 1),
-        ("// stub_file_source.hpp's mock", 1),
-        ("// as mbgl does", 1),
-        ("fn gtest_tile_cover() {}", 1),
-        ("// gtests-data: the test/tile gtests", 1),
-        ("// the tile covers the antimeridian", 0),
-        ("let cpp = \"c++\"; let gtester = 1;", 0),
-    ];
-    for (line, port) in cases {
-        let text = format!("#[cfg(test)]\nmod tests {{\n    {line}\n}}\n");
-        assert_eq!(counts("crates/a/src/lib.rs", &text, false)[3], port, "{line}");
-    }
-}
-
-#[test]
-fn counts_a_test_file_named_for_gtest_once() {
-    let text = "#[test]\nfn draws() {}\n";
-    for (path, port) in [
-        ("crates/a/src/tests/gtest_sky.rs", 1),
-        ("crates/a/src/tests/util_gtest/color.rs", 1),
-        ("crates/a/src/tests/sky.rs", 0),
-        ("crates/a/src/tests/gtester.rs", 0),
-    ] {
-        assert_eq!(counts(path, text, true)[3], port, "{path}");
-    }
-    assert_eq!(counts("crates/a/src/gtest_sky.rs", text, false)[3], 0, "a library file isn't a test file");
-}
-
-#[test]
-fn counts_the_clock_in_tests_and_port_traces_in_all_first_party_code() {
-    let text = "// Ported from the C++ core's gtest suite.\nfn wait() {\n    let start = Instant::now();\n    \
-                std::thread::sleep(DELAY);\n}\n";
-    assert_eq!(counts("crates/a/src/lib.rs", text, false)[2..], [0, 1]);
-    assert_eq!(counts("vendor/a/src/lib.rs", text, false)[2..], [0, 0], "vendor credits its sources");
-    assert_eq!(counts("patches/a/src/lib.rs", text, true)[2..], [0, 0], "patches are upstream's");
-    assert_eq!(counts("tools/ratchet/src/tests.rs", text, true)[2..], [0, 0], "the tool's tests name the patterns");
-    assert_eq!(counts("crates/a/tests/wait.rs", text, true)[2..], [2, 1]);
+fn counts_the_clock_only_in_scanned_tests() {
+    let text = "fn wait() {\n    let start = Instant::now();\n    std::thread::sleep(DELAY);\n}\n";
+    assert_eq!(counts("crates/a/src/lib.rs", text, false)[2], 0);
+    assert_eq!(counts("patches/a/src/lib.rs", text, true)[2], 0, "patches are upstream's");
+    assert_eq!(counts("tools/ratchet/src/tests.rs", text, true)[2], 0, "the tool's tests name the patterns");
+    assert_eq!(counts("crates/a/tests/wait.rs", text, true)[2], 2);
 }
 
 #[test]

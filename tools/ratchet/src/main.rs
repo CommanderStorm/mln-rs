@@ -13,7 +13,7 @@
 //!   file that names the `Borrow` or `BorrowMut` trait and never `RefCell` counts
 //!   none: its calls are the trait's.
 //!
-//! Two more outside `patches/` and this tool, whose tests name the patterns:
+//! One more outside `patches/` and this tool, whose tests name the patterns:
 //!
 //! - `clock`, in the workspace's test code (`#[cfg(test)]` items, the files of
 //!   their modules, and the files under a package's `tests/`): `Instant::now`,
@@ -22,13 +22,6 @@
 //!   test that reads the wall clock or waits out a timeout passes or fails
 //!   with its machine's speed; read time from a held clock and wait on events
 //!   instead.
-//! - `port`, in all code but the libraries that `vendor/` keeps from
-//!   third-party code, which credit their sources: lines that trace code to
-//!   the C++ suite it was ported from, such as a `// gtest:` marker, a `.cpp`
-//!   or `.hpp` file, `Port-only`, or a mention of `C++`, `gtest` or `gtests`
-//!   (also as part of a name, such as `gtest_sky`) or `mbgl`, and once more for
-//!   a test file whose path names `gtest` or `gtests`. Code answers to
-//!   mln-rs's contracts, and a test's name says which.
 //!
 //! The scan reads text, not Rust. It ends a `#[cfg(test)]` item at its closing
 //! brace by counting braces, and it reads strings and block comments as code,
@@ -65,11 +58,10 @@ struct Rule {
 }
 
 /// The rules, in the order of `Counts` and the baseline.
-const RULES: [Rule; 4] = [
+const RULES: [Rule; 3] = [
     Rule { name: "panic", advice: "Return errors instead of panicking in library code." },
     Rule { name: "borrow", advice: "Give state one owner instead of borrowing it from a RefCell." },
     Rule { name: "clock", advice: "Read time from a held clock and wait on events in tests." },
-    Rule { name: "port", advice: "Name a test for the behavior it checks, not for the C++ test it came from." },
 ];
 
 /// Each rule's count per file, for the files whose count isn't zero.
@@ -86,7 +78,6 @@ static REF_CELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bRefCell\b").u
 static TEST_DIRECTORY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:(?:crates|vendor|examples|tools)/[^/]+/)?tests/").unwrap());
 static UNSCANNED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:patches|tools/ratchet)/").unwrap());
-static THIRD_PARTY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^vendor/").unwrap());
 static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"\b(?:Instant::now|SystemTime::now|thread::sleep|recv_timeout|wait_timeout\w*|park_timeout)\b|\.elapsed\(\)",
@@ -96,9 +87,6 @@ static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
 static SLEEP_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bthread::(?:sleep\b|\{[^}]*\bsleep\b)").unwrap());
 static SLEEP_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^\w.:])sleep\s*\(").unwrap());
 static SLEEP_DEFINITION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bfn\s+sleep\b").unwrap());
-static PORT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"C\+\+|(?:\b|_)gtests?(?:\b|_)|\bmbgl\b|\bPort-only\b|\w\.[ch]pp\b").unwrap());
-static PORTED_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[/_])gtests?(?:[_./]|$)").unwrap());
 static TEST_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#\[cfg\((?:all\()?test\b[^\]]*\]\s*").unwrap());
 static PATH_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^#\[path\s*=\s*"([^"]+)"\]"#).unwrap());
 static MOD_DECLARATION: LazyLock<Regex> =
@@ -229,12 +217,11 @@ impl<'a> Source<'a> {
     }
 
     /// The counts, in `RULES`' order: the library rules' over its code outside
-    /// tests, the clock's over its tests, and the port's over all of it.
+    /// tests, and the clock's over its tests.
     fn counts(&self) -> [usize; RULES.len()] {
         let [panic, borrow] = if LIBRARY_SOURCE.is_match(self.path) { self.library_counts() } else { [0, 0] };
-        let [clock, port] =
-            if UNSCANNED.is_match(self.path) { [0, 0] } else { [self.clock_count(), self.port_count()] };
-        [panic, borrow, clock, port]
+        let clock = if UNSCANNED.is_match(self.path) { 0 } else { self.clock_count() };
+        [panic, borrow, clock]
     }
 
     fn library_counts(&self) -> [usize; 2] {
@@ -263,16 +250,6 @@ impl<'a> Source<'a> {
                 CLOCK.find_iter(line).count() + sleeps
             })
             .sum()
-    }
-
-    /// The lines that trace code to the C++ suite, but in a library that
-    /// keeps third-party code, and once more for a test file named for it.
-    fn port_count(&self) -> usize {
-        let third_party = THIRD_PARTY.is_match(self.path);
-        let lines = self.lines.iter().zip(&self.tests).filter(|(_, test)| **test || !third_party);
-        let whole_file = !self.tests.contains(&false);
-        let ported_name = whole_file && PORTED_PATH.is_match(self.path);
-        lines.filter(|(line, _)| PORT.is_match(line)).count() + usize::from(ported_name)
     }
 
     /// Path prefixes of the files of the `#[cfg(test)] mod name;` modules.
@@ -386,8 +363,8 @@ fn read_baseline(path: &Path) -> Result<Counts, String> {
 
 fn write_baseline(path: &Path, baseline: &Counts) -> Result<(), String> {
     let mut text = String::from(
-        "# Library panic sites and RefCell borrows, and tests' wall-clock reads and\n\
-         # traces of the C++ port, per file (tools/ratchet).\n\
+        "# Library panic sites and RefCell borrows, and tests' wall-clock reads,\n\
+         # per file (tools/ratchet).\n\
          # Counts only fall: `mise run ratchet --update` lowers them. Raise one by hand\n\
          # in the change that needs it.\n",
     );

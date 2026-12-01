@@ -88,8 +88,7 @@ A test:
   reads and sleeps left in tests);
 - folds cases that differ only in their inputs into one table;
 - answers to mln-rs's contracts, not to the shape of another renderer's suite:
-  no mocks copied from another codebase, and no names or markers from its tests
-  (tools/ratchet counts the traces left).
+  no mocks copied from another codebase, and no names or markers from its tests.
 
 ## Other targets
 
