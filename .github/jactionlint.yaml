@@ -1,19 +1,14 @@
-# jactionlint (https://jactionlint.jdx.dev), which hk runs: the default
-# profile, with these of the pedantic one.
-profile: default
+# jactionlint (https://jactionlint.jdx.dev), which hk runs, with the pedantic
+# profile.
+profile: pedantic
 rules:
-  # Every workflow sets `defaults.run.shell: bash`, which runs with pipefail.
-  require-shell: error
-  # Also an expression that no attacker controls, such as a matrix value.
-  template-injection:
-    pedantic: true
   secrets-outside-env:
-    level: warn
     # Uploads coverage only.
     allow: [CODECOV_TOKEN]
-  undocumented-permissions: warn
-  concurrency-limits: warn
-  dependabot-missing-actions-update: warn
+  # Blacksmith's runners are ephemeral virtual machines, one per job.
+  self-hosted-runner: off
+  # The workflows write if: conditions without ${{ }}, which GitHub accepts.
+  require-expression-wrapping: off
 # Blacksmith runner labels are not in the GitHub-hosted catalog.
 self-hosted-runner:
   labels:
@@ -25,24 +20,17 @@ self-hosted-runner:
     - blacksmith-4vcpu-windows-2025
     - blacksmith-6vcpu-macos-26
 ignores:
-  - rule: use-trusted-publishing
-    file: .github/workflows/release.yml
-    job: release
+  - rule: stale-action-refs
+    file: .github/workflows/ci.yml
+    uses: sargunv/rubberstamp/actions/plan
     reason:
-      Trusted publishing needs each crate configured on crates.io first. Until
-      then the token lives in the release environment.
+      sargunv/rubberstamp has no tags, so it is pinned to a commit on main.
   - rule: dangerous-triggers
     file: .github/workflows/ci-retry.yml
     reason: >-
       Reacts to completed `ci` runs via `workflow_run`, checks out only the
       trusted default-branch commit (`github.sha`), and reads only GitHub API
       job/step conclusions without touching untrusted PR code or artifacts.
-  - rule: excessive-permissions
-    file: .github/workflows/ci-retry.yml
-    job: retry
-    reason: >-
-      Needs `actions: write` to call `rerun-failed-jobs` on failed `ci` runs;
-      the job executes only trusted default-branch code (`tools/ci/retry.py`).
   - rule: dangerous-triggers
     file: .github/workflows/ci-comment.yml
     reason: >-

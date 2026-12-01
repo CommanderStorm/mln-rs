@@ -6,7 +6,7 @@ name: ci-comment
 # write permissions or executing untrusted PR code with a write token.
 
 on:
-  workflow_run: # zizmor: ignore[dangerous-triggers]
+  workflow_run:
     workflows:
       - ci
     types:

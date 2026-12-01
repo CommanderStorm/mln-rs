@@ -9,11 +9,14 @@ on:
       - synchronize
       - reopened
   workflow_dispatch:
+    # tools/ci/plan.py reads the inputs from the event payload.
     inputs:
+      # jactionlint ignore=unused-workflow-input
       units:
         description: JSON array of coverage units to run (empty runs all)
         type: string
         default: ""
+      # jactionlint ignore=unused-workflow-input
       secrets:
         description: Allow repository secrets (e.g. preview deployments)
         type: boolean
@@ -59,7 +62,7 @@ jobs:
       - name: Plan coverage
         id: rubberstamp
         if: github.event_name == 'pull_request'
-        uses: sargunv/rubberstamp/actions/plan@c8f1458d614fde78815ef07288cd7c12149da954 # main # zizmor: ignore[stale-action-refs]
+        uses: sargunv/rubberstamp/actions/plan@c8f1458d614fde78815ef07288cd7c12149da954 # main
 
       - name: Check out planner
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -103,9 +106,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev
 
+      # jactionlint's online checks ask GitHub about the pinned actions.
       - name: Lint
         env:
           GH_TOKEN: ${{ github.token }}
+          JACTIONLINT_ONLINE: "1"
         run: mise run ci:lint
 
   # Each crates.io package built from its packaged sources with every test
@@ -262,7 +267,7 @@ jobs:
           fromJSON(needs.plan.outputs.secrets) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          token: ${{ secrets.CODECOV_TOKEN }}
           files: target/llvm-cov/lcov.info
           flags: test-${{ matrix.os }}-${{ matrix.backend }}
 
@@ -390,7 +395,7 @@ jobs:
           fromJSON(needs.plan.outputs.secrets) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }} # zizmor: ignore[secrets-outside-env]
+          token: ${{ secrets.CODECOV_TOKEN }}
           files: target/llvm-cov/lcov.info
           flags: backend-${{ matrix.os }}-${{ matrix.backend }}
 

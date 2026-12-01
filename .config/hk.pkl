@@ -11,14 +11,14 @@ import "package://github.com/jdx/hk/releases/download/v2.12.0/hk@2.12.0#/Builtin
 local fileSteps = new Mapping<String, Step> {
   // .config/dprint.jsonc
   ["dprint"] = Builtins.dprint
-  // .github/jactionlint.yaml
-  ["jactionlint"] = Builtins.jactionlint
+  // .github/jactionlint.yaml. Findings of every level fail.
+  ["jactionlint"] = (Builtins.jactionlint) {
+    check {
+      command { argv = List("jactionlint", "--format", "gcc", "--strict-exit", "{{files}}") }
+    }
+  }
   // The tasks in .config/mise/tasks/ and the scripts they source.
   ["shellcheck"] = Builtins.shellcheck
-  ["zizmor"] = (Builtins.zizmor) {
-    check = "zizmor --no-progress --persona=auditor {{files}}"
-    fix = "zizmor --no-progress --persona=auditor --fix {{files}}"
-  }
 }
 
 // The whole workspace at once: `check` and `fix` only.

@@ -8,7 +8,7 @@ runs:
   steps:
     - name: Install DXC
       shell: pwsh
-      run: | # zizmor: ignore[github-env]
+      run: |
         $ErrorActionPreference = "Stop"
         $ProgressPreference = "SilentlyContinue"
 
