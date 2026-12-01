@@ -63,7 +63,6 @@ ab_glyph_rasterizer.workspace = true
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 buffa.workspace = true
 bytes.workspace = true
-earcut.workspace = true
 etagere.workspace = true
 fast-mvt.workspace = true
 flate2.workspace = true

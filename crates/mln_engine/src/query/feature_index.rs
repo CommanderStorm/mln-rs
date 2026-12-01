@@ -654,7 +654,7 @@ impl FeatureIndex {
             let needs_cross_tile_index = render_layer.base().evaluated_properties.entry().places();
             // we use the float camera zoom here, not the integer tile ID zoom,
             // because for the query we take into account the actual rendered
-            // size of the geometry (#2781)
+            // size of the geometry
             let hit = match region {
                 _ if needs_cross_tile_index => Hit::InPlace,
                 Some(region) => render_layer.hit(region, &feature, &geometry, &state),

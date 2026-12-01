@@ -100,8 +100,6 @@ pub mod wire;
 
 pub use layer::{Layer, LayerList, LayerTypeInfo};
 pub use property::evaluation::{CrossfadeParameters, PropertyEvaluationParameters};
-// The property macros, at the root so that the generated code and the
-// macros themselves name them as `crate::name!`.
 pub use property::transition::{GlobalStateChange, TransitionOptions, TransitionParameters};
 pub use property::value::{PropertyValue, StyleValue};
 pub use registry::StyleRegistry;
@@ -110,8 +108,6 @@ pub use style::edit::{Edit, SourceUpdate};
 pub use style::parse::{Parser, parse_fallback_font_faces};
 pub use style::{Style, StyleCamera, StyleLoadError, diff};
 
-/// The `tracing` targets of this crate's events. Each names the event that
-/// `mln_c` reports it under (`mln_c::logging`).
 /// What the expansions of [`properties!`] and [`layer_properties!`] name,
 /// so that a crate that invokes them needn't depend on it.
 #[doc(hidden)]
@@ -121,6 +117,8 @@ pub mod __private {
     pub use crate::property::table::{property_name, slots_by_name};
 }
 
+/// The `tracing` targets of this crate's events. Each names the event that
+/// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_style::general";
     pub(crate) const PARSE_STYLE: &str = "mln_style::parse_style";

@@ -1093,18 +1093,6 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fast-mvt"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "852aa4708f6b1b09274ac76f91faa312ce7ff736ac458f41cb9ac1f5329c2933"
-dependencies = [
- "buffa",
- "geo-types",
- "thiserror 2.0.21",
- "usize_cast",
-]
-
-[[package]]
-name = "fast-mvt"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c22f09443fe017cce60faf6750511b6084eee628e21af9d028c1c389e59d9089"
@@ -2611,7 +2599,6 @@ dependencies = [
  "bytemuck",
  "earcut",
  "etagere",
- "foldhash 0.2.0",
  "geo-index",
  "geo-types",
  "geojson",
@@ -2745,9 +2732,8 @@ dependencies = [
  "buffa",
  "bytemuck",
  "bytes",
- "earcut",
  "etagere",
- "fast-mvt 0.7.3",
+ "fast-mvt",
  "flate2",
  "geo-index",
  "geo-types",
@@ -2925,7 +2911,6 @@ name = "mln-rs-mtl"
 version = "0.0.21"
 dependencies = [
  "block2 0.6.2",
- "bytemuck",
  "mln-rs-builtins",
  "mln-rs-engine",
  "mln-rs-gfx",
@@ -3202,7 +3187,7 @@ dependencies = [
  "derive-debug",
  "earcut",
  "enum_dispatch",
- "fast-mvt 0.8.1",
+ "fast-mvt",
  "fastpfor",
  "fsst-rs",
  "geo",

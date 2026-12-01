@@ -3,16 +3,17 @@
 // from the tile's bytes.
 //
 // Errors: a tile whose layers can't be found, or a layer that fast-mvt can't
-// decode, fails `MvtTile::layer`; a feature it can't decode, or whose tags
-// are malformed, fails `MvtLayer::feature`, so reading a value afterwards
-// can't fail; a malformed geometry fails `MvtFeature::geometry`.
+// decode, fails `MvtTile::layer`; a feature it can't decode (including
+// malformed packed tags or geometry varints) or whose tags are malformed fails
+// `MvtLayer::feature`, so reading a value afterwards can't fail; a malformed
+// geometry command stream fails `MvtFeature::geometry`.
 
 #[cfg(test)]
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use fast_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtResult, MvtValueRef};
+use fast_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtValueRef};
 use geometry::Point;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, Value};
@@ -187,7 +188,7 @@ impl MvtLayer<'_> {
             codes[keys.len()] = feature.geom_type_value().unwrap_or(0) as u32;
             let mut tags = feature.tags();
             while let Some(key) = tags.next() {
-                let (key, value) = (key.ok()?, tags.next()?.ok()?);
+                let value = tags.next()?;
                 let slot = *slots.get(key as usize)?;
                 if value as usize >= value_count {
                     return None;
@@ -298,12 +299,9 @@ fn to_value(value: MvtValueRef<'_>) -> Value {
 /// coordinate by `scale` and rounding it. A `MoveTo` starts a new ring
 /// (each point of a multipoint is a ring of its own), a `ClosePath` repeats
 /// the ring's first point, and no commands give one empty ring. Fails for
-/// an unknown command, a command short of its parameters, a coordinate
-/// outside the `i16` range, or fast-mvt's error for malformed commands.
-fn decode_geometry(
-    mut commands: impl Iterator<Item = MvtResult<u32>>,
-    scale: f32,
-) -> Result<Vec<Vec<Point<i16>>>, String> {
+/// an unknown command, a command short of its parameters, or a coordinate
+/// outside the `i16` range.
+fn decode_geometry(mut commands: impl Iterator<Item = u32>, scale: f32) -> Result<Vec<Vec<Point<i16>>>, String> {
     #[derive(Clone, Copy, PartialEq, Eq)]
     #[repr(u32)]
     enum MvtCommand {
@@ -328,12 +326,11 @@ fn decode_geometry(
     /// than it holds.
     const MAX_RESERVE: usize = 1024 * 1024 / 16;
 
-    let mut next = || commands.next().transpose().map_err(|e| e.to_string());
     let (min, max) = (f32::from(i16::MIN), f32::from(i16::MAX));
     let mut rings = Vec::new();
     let mut ring: Vec<Point<i16>> = Vec::new();
     let (mut x, mut y) = (0i64, 0i64);
-    while let Some(command) = next()? {
+    while let Some(command) = commands.next() {
         let count = (command >> 3) as usize;
         match MvtCommand::from_u32(command & 0x7) {
             Some(id @ (MvtCommand::MoveTo | MvtCommand::LineTo)) => {
@@ -342,7 +339,7 @@ fn decode_geometry(
                     ring.reserve(count.min(MAX_RESERVE) + 1);
                 }
                 for _ in 0..count {
-                    let (Some(dx), Some(dy)) = (next()?, next()?) else {
+                    let (Some(dx), Some(dy)) = (commands.next(), commands.next()) else {
                         return Err("geometry command parameters past the end".to_owned());
                     };
                     if id == MvtCommand::MoveTo && !ring.is_empty() {
@@ -382,7 +379,7 @@ mod tests {
     use super::decode_geometry;
 
     fn rings(commands: &[u32], scale: f32) -> Vec<Vec<(i16, i16)>> {
-        let rings = decode_geometry(commands.iter().copied().map(Ok), scale).unwrap();
+        let rings = decode_geometry(commands.iter().copied(), scale).unwrap();
         rings.iter().map(|ring| ring.iter().map(|p: &Point<i16>| (p.x, p.y)).collect()).collect()
     }
 
@@ -403,7 +400,7 @@ mod tests {
 
     #[test]
     fn rejects_malformed_commands() {
-        let error = |commands: &[u32], scale| decode_geometry(commands.iter().copied().map(Ok), scale).unwrap_err();
+        let error = |commands: &[u32], scale| decode_geometry(commands.iter().copied(), scale).unwrap_err();
         assert_eq!(error(&[3], 1.0), "unknown command");
         assert_eq!(error(&[17, 2, 4, 2], 1.0), "geometry command parameters past the end");
         assert_eq!(error(&[9, 2, 0], 40000.0), "geometry coordinates outside the i16 range");

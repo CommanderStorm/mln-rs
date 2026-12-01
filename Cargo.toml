@@ -79,7 +79,6 @@ image_diff = { package = "mln-rs-image-diff", path = "tools/image-diff" }
 # types outside mln_builtins (the tests of crates/mln_ngon,
 # crates/mln_image_process and crates/mln_location_puck). Not published.
 render_test = { package = "mln-rs-render-test", path = "tools/render-test" }
-style_codegen = { package = "mln-rs-style-codegen", path = "tools/style-codegen", version = "=0.0.21" }
 
 # Third-party crates, for both builds (Cargo.lock pins their versions).
 #
@@ -125,7 +124,7 @@ windows-sys = { version = "0.61.2", features = [
 # crates/mln_gl's window backend: loads libwayland-egl at run time.
 libloading = { version = "0.8.9" }
 memmap2 = { version = "0.9.12" }
-# Polygon triangulation (mln_engine's fills and fill extrusions): earcut, the
+# Polygon triangulation (mln_builtins's fills and fill extrusions): earcut, the
 # triangulation GL JS uses.
 earcut = { version = "0.4.5" }
 # MLT decoding: the Rust implementation of the MapLibre Tile spec.
@@ -143,12 +142,13 @@ glam = { version = "0.34.3", default-features = false, features = [
 # sources, queries, the `within` and `distance` expressions). Tile geometry is
 # mln-rs-geometry's `Point`. mlt-core already depends on it.
 geo-types = { version = "0.7.20" }
-# The k-d tree that GeoJSON sources cluster their points with (mln_builtins).
+# The spatial index used by GeoJSON clustering (mln_builtins) and feature
+# queries (mln_engine).
 geo-index = { version = "0.4.0", default-features = false }
 # GeoJSON: the sources, the C API and the expressions take its types.
 geojson = { version = "1.0.0" }
 # MVT decoding (mln_engine).
-fast-mvt = { version = "0.7.3", default-features = false, features = [
+fast-mvt = { version = "0.8.1", default-features = false, features = [
   "reader",
 ] }
 # Glyph PBFs: fast-mvt's protobuf runtime, whose wire format functions read

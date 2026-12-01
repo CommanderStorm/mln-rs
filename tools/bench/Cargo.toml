@@ -54,8 +54,13 @@ mln_webgpu = { package = "mln-rs-webgpu", path = "../../crates/mln_webgpu", feat
   "bench",
 ] }
 # The libraries' warnings and errors, which the harness prints.
-tracing.workspace = true
-tracing-subscriber.workspace = true
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+  "fmt",
+  "registry",
+  "std",
+  "tracing-log",
+] }
 # The latency file source's held answers (support/latency.rs), and the
 # waits for the runtime (support/map.rs).
 parking_lot = "0.12"
@@ -92,7 +97,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-approx.workspace = true
+approx = "0.5"
 
 [lints]
 workspace = true

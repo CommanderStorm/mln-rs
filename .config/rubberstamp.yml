@@ -62,8 +62,8 @@ labels:
         area:tooling: >-
           Building, checking, and shipping: CI workflows, test harnesses (render
           tests, expression tests, C ABI tests, device hosts), benchmarks,
-          lints, mise/Nix/Bazel setup, packaging, releases, and documentation
-          when docs are the subject.
+          lints, mise/Nix setup, packaging, releases, and documentation when
+          docs are the subject.
     dependencies:
       rules:
         - if: { is: pr }
@@ -126,9 +126,9 @@ ci:
         - if:
             files:
               - crates/mln_mtl/**
-              - crates/mln_engine/src/**/msl.rs
-              - crates/mln_engine/src/conformance.rs
-              - crates/mln_engine/src/conformance/**
+              - crates/*/src/**/msl.rs
+              - crates/mln_builtins/src/conformance.rs
+              - crates/mln_builtins/src/conformance/**
           then: apply
     android:
       covers: >-
@@ -169,9 +169,9 @@ ci:
         - if:
             files:
               - crates/mln_mtl/**
-              - crates/mln_engine/src/**/msl.rs
-              - crates/mln_engine/src/conformance.rs
-              - crates/mln_engine/src/conformance/**
+              - crates/*/src/**/msl.rs
+              - crates/mln_builtins/src/conformance.rs
+              - crates/mln_builtins/src/conformance/**
               - .config/mise/*.target-apple.*
               - .config/mise/tasks/check/ios-symbols
           then: apply
@@ -199,8 +199,8 @@ ci:
         - if:
             files:
               - crates/mln_d3d12/**
-              - crates/mln_engine/src/conformance.rs
-              - crates/mln_engine/src/conformance/**
+              - crates/mln_builtins/src/conformance.rs
+              - crates/mln_builtins/src/conformance/**
               - .github/actions/setup-windows-*/**
           then: apply
     freebsd:

@@ -888,12 +888,8 @@ impl Device {
         }
 
         let mut enabled = vk::PhysicalDeviceFeatures::default();
-        // TODO
-        // - WideLines disabled on Android (20.77% device coverage
-        //   https://vulkan.gpuinfo.org/listfeaturescore10.php) and macOS
-        //   (Metal has no wide lines)
-        // - Rework this to a dynamic toggle based on
-        //   MLN_TRIANGULATE_FILL_OUTLINES/MLN_ENABLE_POLYLINE_DRAWABLES
+        // WideLines is left off on Android (limited device support) and macOS
+        // (Metal has no wide lines).
         if !cfg!(any(target_os = "android", target_os = "macos")) {
             if supported.wide_lines == vk::TRUE {
                 enabled.wide_lines = vk::TRUE;

@@ -60,16 +60,17 @@ changelog_include = [
   "mln-rs-mtl",
   "mln-rs-ngon",
   "mln-rs-runtime",
-  "mln-rs-shelf-pack",
   "mln-rs-style",
   "mln-rs-vulkan",
   "mln-rs-webgpu",
+  "mln-rs-wire",
+  "mln-rs-wire-derive",
 ]
 
 # Each release's commits, newest first, by their subjects with links to their
-# pull requests: the commits aren't conventional commits, which release-plz's
-# default groups by type. release-plz gives the commits package by package, so
-# each one's commit time goes first in its message, for the body to sort by.
+# pull requests, rather than grouped by type as release-plz's default does.
+# release-plz gives the commits package by package, so each one's commit time
+# goes first in its message, for the body to sort by.
 [changelog]
 header = "# Changelog"
 # The body says where its blank lines go.

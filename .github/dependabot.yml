@@ -1,8 +1,6 @@
 # Keeps the actions in .github/workflows and .github/actions up to date: at
-# most one grouped pull request a week, for releases at least a week old. The
-# Rust crates are updated by hand (`cargo update`): Cargo.lock also sets
-# Bazel's crates (MODULE.bazel), so an update needs MODULE.bazel.lock
-# refreshed with it.
+# most one grouped pull request a week, for releases at least a week old. Rust
+# crates are updated by hand (`cargo update`).
 version: 2
 updates:
   - package-ecosystem: github-actions

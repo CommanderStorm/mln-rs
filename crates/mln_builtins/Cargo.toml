@@ -29,7 +29,6 @@ bench = ["mln_engine/bench"]
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 earcut.workspace = true
 etagere.workspace = true
-foldhash.workspace = true
 geo-index.workspace = true
 geo-types.workspace = true
 geojson.workspace = true

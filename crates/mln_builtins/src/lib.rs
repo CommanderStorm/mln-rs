@@ -2,8 +2,8 @@
 //! types ([`layers`]) and source types ([`sources`]), through the engine's
 //! layer and source type contracts (`mln_engine::layer`,
 //! `mln_engine::source`), and [`register_builtins`], which fills a registry
-//! with them, the specification's expression functions, the layer types
-//! that the engine holds and the built-in projections.
+//! with them, the specification's expression functions, and the built-in
+//! projections.
 
 use std::sync::{Arc, LazyLock};
 

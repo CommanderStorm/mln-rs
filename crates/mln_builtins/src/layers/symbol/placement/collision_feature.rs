@@ -14,10 +14,6 @@ pub(crate) struct CollisionBox {
     /// the box is centered around the anchor point
     pub(crate) anchor: Vec2,
 
-    // the offset of the box from the label's anchor point.
-    // TODO: might be needed for #13526
-    // Point<float> offset;
-
     // distances to the edges from the anchor
     pub(crate) x1: f32,
     pub(crate) y1: f32,

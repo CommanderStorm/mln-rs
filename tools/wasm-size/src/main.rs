@@ -7,11 +7,11 @@
 //!
 //! The module needs its name section, which rustc writes and wasm-opt keeps
 //! with `-g`. rustc writes demangled names there, with each crate's
-//! disambiguator (`mln_util[0123abcd]::geo::Point`). The report drops the
+//! disambiguator (`mln_style[0123abcd]::color::Color`). The report drops the
 //! disambiguators, which differ between checkouts, so that functions match
 //! across builds. A function counts toward the first crate in its name that
-//! isn't the standard library, so `core::ptr::drop_in_place::<mln_map::Map>`
-//! counts toward `mln_map`. Code that was inlined counts toward its caller,
+//! isn't the standard library, so `core::ptr::drop_in_place::<mln_engine::map::Map>`
+//! counts toward `mln_engine`. Code that was inlined counts toward its caller,
 //! and data segments, which hold every crate's constants, count as one item.
 //! The name section, which the shipped module doesn't have, is left out, and
 //! the module's total is also given compressed with brotli, as a server sends

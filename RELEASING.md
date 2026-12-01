@@ -58,10 +58,10 @@ that has commits besides its own with a new one.
 ### Releasing 0.1.0
 
 From a 0.0.x version, release-plz bumps only the patch, breaking change or not:
-it leaves the step to 0.1.0 to the maintainers. Take it on the first release
-pull request, which proposes 0.0.12: run `release-plz set-version 0.1.0` on its
-branch, push, and merge it. From 0.1.0 on, a patch release is compatible, so a
-dependency on `mln-rs = "0.1"` takes it.
+it leaves the step to 0.1.0 to the maintainers. When ready, run
+`release-plz set-version 0.1.0` on a release pull request's branch, push, and
+merge it. From 0.1.0 on, a patch release is compatible, so a dependency on
+`mln-rs = "0.1"` takes it.
 
 ## When a release fails
 
@@ -88,10 +88,10 @@ hand. In a fork, it does nothing.
 2. If it doesn't, or the workflow was run by hand, `release`:
    1. Checks out the commit that set the version: the latest on the branch whose
       change to `Cargo.toml` adds the version's line.
-   2. Installs stable Rust and runs `cargo package --workspace --locked`
-      (without the desktop app). It packages every crate and builds each one
-      from its packaged sources. The packages resolve each other locally, so
-      this works before any of them is on crates.io.
+   2. Installs stable Rust and packages every published crate (`publish` unset)
+      in one `cargo package --locked --package=<name> …` invocation, building
+      each one from its packaged sources. The packages resolve each other
+      locally, so this works before any of them is on crates.io.
    3. Publishes the packages crates.io does not have at this version, one at a
       time in the order step 2 packaged them, each after the ones it depends on
       (`cargo publish --package …`). A crate that requires Trusted Publishing
@@ -142,8 +142,8 @@ A new library under `crates/` or `vendor/` needs:
 - an entry in `[workspace.dependencies]` in the root `Cargo.toml`;
 - an entry in mln-rs's `changelog_include` in `release-plz.toml`, so that its
   commits are in the changelog;
-- a dependency of mln-rs (root `[dependencies]`) and a `pub use` in
-  `src/lib.rs`.
+- if the crate is part of the `mln-rs` facade, a dependency in the root
+  `[dependencies]` and a `pub use` in `src/lib.rs`.
 
 Its first release publishes it with `CARGO_REGISTRY_TOKEN`. Then a crate owner
 runs `mise run release:setup-trusted-publishing`

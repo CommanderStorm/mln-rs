@@ -1,7 +1,7 @@
-//! The map engine: the renderer and its frames (`render`), sources
-//! (`source`), tiles and their workers (`tile_store`, `worker`), layers'
-//! layouts and buckets (`layer`), the symbol layer type (`symbol`),
-//! placement, queries, and what draws them (`draw`).
+//! The map engine: the map and camera (`map`, `camera`, `gestures`),
+//! renderer and frames (`render`, `draw`), sources (`source`), tiles and
+//! workers (`tile`, `tile_store`, `worker`), layers' layouts and buckets
+//! (`layer`), placement, queries, text/images, and storage/offline caching.
 
 #[cfg(feature = "bench")]
 #[doc(hidden)]
@@ -13,9 +13,6 @@ pub mod geo;
 pub mod gestures;
 pub mod image;
 pub mod layer;
-// Each layer type's programs and the engine's, public for the backends'
-// tests, which compile them. Not API.
-#[doc(hidden)]
 pub mod map;
 mod map_mode;
 #[cfg(feature = "sqlite")]
@@ -44,8 +41,6 @@ pub use render::renderer::{DrawnFrame, RenderTimings, Renderer, UpdatedFrame};
 pub use render::update_parameters::UpdateParameters;
 pub use render::update_slot::{Update, UpdateReader, UpdateSlot};
 
-/// The `tracing` targets of this crate's events. Each names the event that
-/// `mln_c` reports it under (`mln_c::logging`).
 /// What the expansions of the crate's macros and of `#[derive(Wire)]` name,
 /// so that a crate that invokes them needn't depend on it.
 #[doc(hidden)]
@@ -55,6 +50,8 @@ pub mod __private {
     pub use mln_wire;
 }
 
+/// The `tracing` targets of this crate's events. Each names the event that
+/// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_engine::general";
     #[cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "only the database logs"))]

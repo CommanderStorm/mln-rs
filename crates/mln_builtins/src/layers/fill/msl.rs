@@ -230,7 +230,6 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
         color2 = image.sample(image_sampler, pos2);
     }
 
-    // TODO: Should triangate the lines into triangles to support thick line and edge antialiased.
     const float dist = length(in.v_pos - in.position.xy);
     const float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
 

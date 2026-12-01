@@ -1128,9 +1128,10 @@ impl Map {
         self.on_update();
     }
 
-    /// Cancels the commands whose [`AnimationOptions::transition_id`] equals
-    /// `transition_id`, and leaves the others running. Requests an update only
-    /// when a command ended.
+    /// Cancels the commands whose
+    /// [`AnimationOptions::transition_id`](crate::camera::AnimationOptions::transition_id)
+    /// equals `transition_id`, and leaves the others running. Requests an
+    /// update only when a command ended.
     pub fn cancel_transitions_with_id(&mut self, transition_id: u64) {
         let ended = self.transform.cancel_transitions_with_id(transition_id);
         if ended {
@@ -1184,14 +1185,12 @@ impl Map {
 
     /// Samples the camera's animations at the host's frame time, from now on,
     /// and starts new ones from it: call it at the start of each frame with
-    /// `Instant::now()`, before rendering. One older than
-    /// [`STALE_FRAME_TIME`](crate::camera::transform::STALE_FRAME_TIME) counts as
+    /// `Instant::now()`, before rendering. A stale frame time counts as
     /// unset, so commands made while the host isn't drawing start now. If an
     /// animation runs, the map updates for this frame at once. `None` goes
     /// back to sampling at `Instant::now()` whenever the map updates. A
     /// [held](FrameClock::hold) frame clock keeps its time. Still images
-    /// ignore it. See
-    /// [`Transform::set_frame_time`](crate::camera::transform::Transform::set_frame_time).
+    /// ignore it.
     pub fn set_frame_time(&mut self, time: Option<Instant>) {
         self.transform.set_frame_time(time);
         self.sample_frame();
@@ -1245,7 +1244,8 @@ impl Map {
     }
 
     /// The camera that fits `bounds` in the view: on the flat map, the box
-    /// sampled in the world square as [`WorldMapping::lng_lat_box_samples`]
+    /// sampled in the world square as
+    /// [`WorldMapping::lng_lat_box_samples`](mln_style::crs::WorldMapping::lng_lat_box_samples)
     /// samples it, at the bearing, grown by how far its edges curve between
     /// samples, since the corners alone miss most of a box whose edges
     /// curve, as a polar cap's do in a polar projection; on the globe, its

@@ -18,20 +18,11 @@ use std::sync::Arc;
 
 use clip::clip as clip_axis;
 use geometry::{Bbox, Feature, X, Y};
+use mln_style::hash::HashMap;
 use output::Tile;
 use parking_lot::{Mutex, RwLock};
 
 use crate::sources::geojson::TileFeatures;
-
-/// foldhash's hasher, with a fixed seed in the benchmarks' builds, as
-/// `mln_style::hash`'s.
-#[cfg(not(mln_bench_fixed_hash))]
-type Hasher = foldhash::fast::RandomState;
-#[cfg(mln_bench_fixed_hash)]
-type Hasher = foldhash::fast::FixedState;
-
-#[expect(clippy::disallowed_types, reason = "mln_style::hash's map, which this crate doesn't depend on")]
-type HashMap<K, V> = std::collections::HashMap<K, V, Hasher>;
 
 /// How tiles are cut and written.
 #[derive(Clone, Copy, Debug, PartialEq)]
