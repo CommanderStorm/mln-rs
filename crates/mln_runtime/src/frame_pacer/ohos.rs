@@ -98,7 +98,8 @@ pub(super) mod native_vsync {
     }
 }
 
-#[cfg(all(test, target_env = "ohos"))]
+#[cfg(test)]
+#[cfg(target_env = "ohos")]
 mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::Duration;

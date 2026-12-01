@@ -4,6 +4,8 @@
 // and images between jobs, and jobs lost with their lane run again. Raster
 // and raster-dem tiles' decodes go the same way.
 
+#![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;

@@ -16,7 +16,6 @@ members = [
   "tools/expression-test",
   "tools/image-diff",
   "tools/native-size",
-  "tools/ratchet",
   "tools/render-test",
   "tools/style-codegen",
   "tools/unicode-tables",
@@ -509,8 +508,8 @@ cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
 float_cmp = "allow"
-# `assert!` for `if c { panic!(..) }` would take the panic out of
-# tools/ratchet's count of library panic sites.
+# `assert!` for `if c { panic!(..) }` would bypass `clippy::panic` in the
+# library crates.
 manual_assert = "allow"
 # Their fixes are redesigns: functions split by length, flags turned into
 # enums, coordinates and their deltas (`x`, `dx`, `x0`) renamed apart.

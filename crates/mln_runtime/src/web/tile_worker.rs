@@ -10,7 +10,6 @@
 //! each port instead when the instance panics, which it sees as an `error`
 //! event: nothing may call into the instance after that.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -33,7 +32,8 @@ struct Connection {
 }
 
 thread_local! {
-    static CONNECTIONS: RefCell<Vec<Rc<Connection>>> = const { RefCell::new(Vec::new()) };
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send worker connections on single-threaded wasm32")]
+    static CONNECTIONS: std::cell::RefCell<Vec<Rc<Connection>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Runs tile workers for the map side at the other end of `port`, until it

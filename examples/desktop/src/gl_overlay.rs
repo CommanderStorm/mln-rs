@@ -5,13 +5,10 @@
 
 #![expect(unsafe_code, reason = "glow's queries of the context are FFI")]
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use egui_glow::glow::{self, HasContext as _};
 use mln_gl::surface_target::{Overlay, OverlayTarget};
 
-use crate::overlay::Paint;
+use crate::overlay::SharedPaint;
 
 /// egui's painter, whose GL objects go with it.
 struct Painter(egui_glow::Painter);
@@ -25,7 +22,7 @@ impl Drop for Painter {
 
 /// The overlay that paints the controls on OpenGL ES: egui's painter, made
 /// with the first frame.
-pub(crate) fn gl_overlay(paint: Rc<RefCell<Paint>>) -> Overlay {
+pub(crate) fn gl_overlay(paint: SharedPaint) -> Overlay {
     let mut painter: Option<Painter> = None;
     let mut failed = false;
     Box::new(move |target: &OverlayTarget<'_>| {

@@ -366,6 +366,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_types, reason = "single-threaded test harness")]
     fn a_generation_stays_until_its_held_slots_come_back() {
         let mut generations = Generations::new("first");
         let gone = std::cell::RefCell::new(Vec::new());

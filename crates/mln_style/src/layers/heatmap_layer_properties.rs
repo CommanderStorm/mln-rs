@@ -66,6 +66,7 @@ pub fn default_heatmap_color() -> ColorRampPropertyValue {
         1,
         "red"
     ]);
+    #[expect(clippy::expect_used, reason = "the generated style-spec default always converts")]
     convert_color_ramp_property_value(&Convertible::from(&raw_value), &mut error, &Functions::with_builtins())
         .expect("the heatmap-color default converts")
 }

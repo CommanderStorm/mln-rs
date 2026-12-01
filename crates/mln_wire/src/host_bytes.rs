@@ -10,12 +10,13 @@
 //! neither, so a `HostBytes` is a key into a table of its thread. The
 //! instance has only that thread.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use crate::hash::HashMap;
 
 thread_local! {
-    static ARRAYS: RefCell<HashMap<u64, js_sys::Uint8Array>> = RefCell::default();
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS Uint8Array table on single-threaded wasm32")]
+    static ARRAYS: std::cell::RefCell<HashMap<u64, js_sys::Uint8Array>> = std::cell::RefCell::default();
     static NEXT_KEY: Cell<u64> = const { Cell::new(0) };
 }
 

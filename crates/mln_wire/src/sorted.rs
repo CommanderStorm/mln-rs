@@ -1,12 +1,11 @@
 //! Hash maps and sets written in key order, so that the same
 //! value always encodes to the same bytes.
 
-#![expect(clippy::disallowed_types, reason = "maps and sets of every hasher, mln_style's among them")]
-
 /// `#[wire(with)]` for a `HashMap` with ordered keys.
 pub mod map {
-    use std::collections::HashMap;
     use std::hash::{BuildHasher, Hash};
+
+    use crate::hash::HashMap;
 
     /// Writes the entries in key order. Keys are unique, so an unstable sort
     /// gives the same order.
@@ -38,8 +37,9 @@ pub mod map {
 
 /// `#[wire(with)]` for a `HashSet` of ordered values.
 pub mod set {
-    use std::collections::HashSet;
     use std::hash::{BuildHasher, Hash};
+
+    use crate::hash::HashSet;
 
     /// Writes the values in order.
     pub fn write<T: Ord + crate::Wire, S>(set: &HashSet<T, S>, w: &mut crate::Writer<'_>) {

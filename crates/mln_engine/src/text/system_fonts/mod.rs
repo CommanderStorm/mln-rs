@@ -212,7 +212,8 @@ impl Finder {
     }
 }
 
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(test)]
+#[cfg(not(target_family = "wasm"))]
 mod tests {
     // Which fonts it finds depends on the machine, so the tests check the
     // fonts it finds, and pass with none; `--nocapture` lists them.

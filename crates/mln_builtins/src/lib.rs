@@ -5,6 +5,9 @@
 //! with them, the specification's expression functions, and the built-in
 //! projections.
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+
 use std::sync::{Arc, LazyLock};
 
 use mln_engine::{Registry, RegistryBuilder, register_builtin_projections};

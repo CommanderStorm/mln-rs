@@ -154,6 +154,7 @@ struct Pool {
 }
 
 thread_local! {
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send Web Worker pool on single-threaded wasm32")]
     static POOL: std::cell::RefCell<Pool> = std::cell::RefCell::new(Pool::default());
 }
 

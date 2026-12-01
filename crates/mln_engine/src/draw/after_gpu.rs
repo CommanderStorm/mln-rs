@@ -110,6 +110,7 @@ impl Drop for AfterGpuQueue {
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;

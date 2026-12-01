@@ -1,5 +1,7 @@
 //! The runner over generated suites, with a mock map.
 
+#![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
+
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

@@ -6,8 +6,6 @@
 //! instance beside it. Once it is loaded, calls go to it synchronously,
 //! through JavaScript.
 
-use std::cell::RefCell;
-
 use mln_engine::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
 use mln_engine::text::glyph::{FontData, Glyph, GlyphID, GlyphIDType, GlyphMetrics};
 use mln_engine::text::{GlyphAdjust, ShapedText};
@@ -67,7 +65,8 @@ enum Module {
 }
 
 thread_local! {
-    static MODULE: RefCell<Option<Module>> = const { RefCell::new(None) };
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send wasm shaper module on single-threaded wasm32")]
+    static MODULE: std::cell::RefCell<Option<Module>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Sets how this instance loads the shaper module: `loader()` returns a

@@ -10,6 +10,9 @@
 //! (`layer.rs`), with its program (`program.rs`, with its text in each
 //! shading language).
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+
 #[rustfmt::skip]
 mod glsl;
 #[rustfmt::skip]

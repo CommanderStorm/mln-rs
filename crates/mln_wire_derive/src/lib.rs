@@ -20,6 +20,9 @@
 //! - `#[wire(skip)]` on a field leaves it out; it reads as its `Default`, or
 //!   with `#[wire(skip, default = "path")]` as what `path()` returns.
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+
 use proc_macro::TokenStream;
 use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Span, TokenStream as TokenStream2};

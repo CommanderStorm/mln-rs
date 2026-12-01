@@ -1,6 +1,8 @@
 // Render sessions that the host's thread drives: the driver work, its wake,
 // and the session's lifecycle without a thread of its own.
 
+#![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
+
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};

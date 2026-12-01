@@ -18,6 +18,8 @@
 //! The crate is empty on Apple platforms other than macOS and in the browser
 //! build.
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
 #![cfg_attr(
     any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"),
     expect(rustdoc::broken_intra_doc_links, reason = "the crate docs link to items that these targets compile out")

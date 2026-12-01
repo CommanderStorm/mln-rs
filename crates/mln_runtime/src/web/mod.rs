@@ -35,7 +35,7 @@ pub mod shaper;
 pub mod tile_worker;
 pub mod tile_workers;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -150,7 +150,8 @@ impl Sessions {
 }
 
 thread_local! {
-    static SESSIONS: RefCell<Sessions> = RefCell::default();
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send browser render session map on single-threaded wasm32")]
+    static SESSIONS: std::cell::RefCell<Sessions> = std::cell::RefCell::default();
 }
 
 /// Runs `f` with the sessions' sides, unless this thread is ending. `f`

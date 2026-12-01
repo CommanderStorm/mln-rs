@@ -349,6 +349,7 @@ impl<K: Ord + Borrow<Q>, Q: Ord + ?Sized, V> Index<&Q> for VecMap<K, V> {
 
     /// Panics on a missing key, as `BTreeMap`'s `Index` does (with its
     /// message): the panic site those lookups had inside std, now here.
+    #[expect(clippy::expect_used, reason = "Index::index's contract is to panic when the key is missing")]
     fn index(&self, key: &Q) -> &V {
         self.get(key).expect("no entry found for key")
     }

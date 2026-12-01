@@ -17,6 +17,9 @@
 //! devices, frames and presenting, and `<crate>::graphics_backend` for the
 //! calls of a graphics API's platform layer, such as EGL's or WGL's.
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+
 pub mod backend;
 pub mod color_mode;
 pub mod cull_face_mode;

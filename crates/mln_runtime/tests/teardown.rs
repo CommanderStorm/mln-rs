@@ -1,6 +1,8 @@
 // Dropping a runtime or a render session waits for the threads that it owns
 // to end, and a drop on one of the library's threads doesn't wait there.
 
+#![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
+
 use std::cell::RefCell;
 use std::sync::mpsc::{Sender, channel};
 

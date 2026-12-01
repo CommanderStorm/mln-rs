@@ -24,6 +24,8 @@
 //! tools/c-abi-gen generates. Everything runs on the thread that loaded the
 //! module, and nothing waits.
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
 #![expect(unsafe_code, reason = "every export takes raw pointers from C callers")]
 // Whether a cast between C's types is trivial depends on the target, so
 // no `expect` holds on every one.
@@ -46,7 +48,8 @@ mod camera;
 mod completion;
 mod custom_layer;
 mod custom_source;
-#[cfg(all(test, backend_d3d12))]
+#[cfg(test)]
+#[cfg(backend_d3d12)]
 mod d3d12_tests;
 mod delivery;
 mod diagnostic;
@@ -74,7 +77,8 @@ mod texture;
 mod transforms;
 mod url_rules;
 mod web;
-#[cfg(all(test, windows))]
+#[cfg(test)]
+#[cfg(windows)]
 mod wgl_tests;
 
 /// The `tracing` targets of this crate's events. Each names the event that

@@ -13,8 +13,6 @@
 // OpenGL ES is Linux's only: EGL is no system library on Windows, and macOS
 // has neither it nor OpenGL ES.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,7 +26,7 @@ use mln_style::error::Error;
 use mln_style::size::Size;
 
 use crate::host::Inbox;
-use crate::overlay::Paint;
+use crate::overlay::{Paint, SharedPaint};
 
 /// A backend --backend names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,7 +124,7 @@ impl Kind {
     }
 
     /// The overlay that paints the controls' `paint` over each frame.
-    fn overlay(self, paint: Rc<RefCell<Paint>>) -> SurfaceOverlay {
+    fn overlay(self, paint: SharedPaint) -> SurfaceOverlay {
         match self {
             #[cfg(target_os = "macos")]
             Kind::Metal => SurfaceOverlay::Metal(crate::metal_overlay::metal_overlay(paint)),
@@ -260,7 +258,7 @@ impl WindowSession {
         map: &Map,
         surfaces: &WindowSurfaces,
         size: Size,
-        paint: Rc<RefCell<Paint>>,
+        paint: SharedPaint,
         inbox: &Arc<Inbox>,
     ) -> Result<WindowSession, Error> {
         let device = match device {

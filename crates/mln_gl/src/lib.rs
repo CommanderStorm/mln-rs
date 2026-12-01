@@ -26,6 +26,8 @@
 //! The backend and its targets make their context current inside each call
 //! that uses it.
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
 #![expect(unsafe_code, reason = "OpenGL through glow is the FFI here")]
 
 #[cfg(feature = "bench")]

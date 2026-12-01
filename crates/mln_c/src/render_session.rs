@@ -2,7 +2,6 @@
 //! results, and the work it runs on its driver.
 
 use core::ffi::c_char;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -715,7 +714,8 @@ thread_local! {
 /// it didn't finish leaks it, with the graphics objects, since freeing them
 /// needs the thread's other locals, which may be gone by then.
 #[derive(Default)]
-struct Drivers(RefCell<HashMap<mln_render_session, Rc<DriverWork>>>);
+#[expect(clippy::disallowed_types, reason = "thread-local !Send driver work map")]
+struct Drivers(std::cell::RefCell<HashMap<mln_render_session, Rc<DriverWork>>>);
 
 impl Drop for Drivers {
     fn drop(&mut self) {

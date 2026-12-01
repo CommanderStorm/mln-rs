@@ -24,7 +24,6 @@
 //! and spend bandwidth, on a resource nobody wants. A name lookup or a TCP
 //! connect under way still runs to its end.
 
-use std::cell::RefCell;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak, mpsc};
@@ -214,7 +213,8 @@ fn connect_interruptible<A: Connector>(
 
 thread_local! {
     /// The interrupt of the transfer this worker thread runs.
-    static TRANSFER: RefCell<Option<Arc<Interrupt>>> = const { RefCell::new(None) };
+    #[expect(clippy::disallowed_types, reason = "thread-local active transfer interrupt for ureq connector")]
+    static TRANSFER: std::cell::RefCell<Option<Arc<Interrupt>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Stops a worker's transfer when its request is cancelled, by shutting

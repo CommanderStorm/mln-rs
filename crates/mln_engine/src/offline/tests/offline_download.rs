@@ -3,6 +3,8 @@
 // database and the downloads run on the test's thread, as on a database's
 // worker, over a stub network.
 
+#![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
+
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;

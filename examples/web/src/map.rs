@@ -43,9 +43,11 @@ pub fn set_preloads(take: js_sys::Function) {
 
 thread_local! {
     /// What `set_preloads` set, for the runtimes made after.
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS callback on single-threaded wasm32")]
     static PRELOADS: std::cell::RefCell<Option<js_sys::Function>> = const { std::cell::RefCell::new(None) };
     /// The `on_frame` of this Web Worker's map, which its session's frame
     /// wake calls on this thread.
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS callback on single-threaded wasm32")]
     static ON_FRAME: std::cell::RefCell<Option<js_sys::Function>> = const { std::cell::RefCell::new(None) };
 }
 

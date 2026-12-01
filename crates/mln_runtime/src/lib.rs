@@ -25,6 +25,9 @@
 //! to a canvas (`Surface::web_canvas`) with the browser's WebGPU or WebGL2,
 //! and put their tiles' workers in Web Workers.
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+
 #[cfg(not(any(
     feature = "webgpu",
     feature = "metal",

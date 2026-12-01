@@ -1,4 +1,7 @@
 avoid-breaking-exported-api = false
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
 
 # Proper names in doc comments that `clippy::doc_markdown` would otherwise
 # want in backticks. `..` keeps clippy's own list.
@@ -38,4 +41,5 @@ disallowed-types = [
   { path = "std::sync::Condvar", reason = "use parking_lot::Condvar" },
   { path = "std::sync::Mutex", reason = "use parking_lot::Mutex, which doesn't poison" },
   { path = "std::sync::RwLock", reason = "use parking_lot::RwLock, which doesn't poison" },
+  { path = "std::cell::RefCell", reason = "give state one owner instead of borrowing it from a RefCell; use Cell or parking_lot::Mutex for shared interior mutability" },
 ]

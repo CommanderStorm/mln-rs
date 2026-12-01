@@ -316,6 +316,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_types, reason = "single-threaded test harness")]
     fn a_discarded_completion_passes_on_only_failures() {
         thread_local! {
             static FAILURES: std::cell::RefCell<Vec<ErrorKind>> = const { std::cell::RefCell::new(Vec::new()) };

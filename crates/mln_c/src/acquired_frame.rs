@@ -841,7 +841,8 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dxgi_shared_texture(
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::os::fd::{IntoRawFd as _, OwnedFd};
 
@@ -871,7 +872,8 @@ mod tests {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
+#[cfg(windows)]
 mod windows_tests {
     use super::*;
     use crate::generated::types::{

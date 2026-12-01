@@ -13,7 +13,7 @@
 //! time, such as a request's retry, asks for a slice then with [`wake_at`],
 //! which arms one timeout, for the earliest such time.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,7 +31,8 @@ const SLICE: Duration = Duration::from_millis(4);
 type StepFn = Box<dyn FnMut() -> bool>;
 
 struct Entry {
-    run: RefCell<StepFn>,
+    #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step closure")]
+    run: std::cell::RefCell<StepFn>,
     live: Cell<bool>,
 }
 
@@ -46,8 +47,10 @@ struct Pump {
     /// The time the slices spent on the pools' tasks since
     /// [`take_pool_time`] last took it.
     pool_time: Cell<Duration>,
-    steps: RefCell<Vec<Rc<Entry>>>,
-    pools: RefCell<Vec<Rc<Pool>>>,
+    #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step list")]
+    steps: std::cell::RefCell<Vec<Rc<Entry>>>,
+    #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump pool list")]
+    pools: std::cell::RefCell<Vec<Rc<Pool>>>,
     /// The timeout armed for the earliest time that [`wake_at`] was given
     /// since the last one fired: that time, and the timeout's id.
     timeout: Cell<Option<(Instant, JsValue)>>,
@@ -100,8 +103,10 @@ impl Pump {
                 running: Cell::new(false),
                 stopped: Cell::new(false),
                 pool_time: Cell::new(Duration::ZERO),
-                steps: RefCell::new(Vec::new()),
-                pools: RefCell::new(Vec::new()),
+                #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step list")]
+                steps: std::cell::RefCell::new(Vec::new()),
+                #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump pool list")]
+                pools: std::cell::RefCell::new(Vec::new()),
                 timeout: Cell::new(None),
                 _on_message: on_message,
                 on_timeout,
@@ -212,7 +217,8 @@ impl Drop for Step {
 /// returns whether it should keep running. It runs on this thread and may
 /// add or drop steps, but must not run a slice itself.
 pub fn add(step: impl FnMut() -> bool + 'static) -> Step {
-    let entry = Rc::new(Entry { run: RefCell::new(Box::new(step)), live: Cell::new(true) });
+    #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step closure")]
+    let entry = Rc::new(Entry { run: std::cell::RefCell::new(Box::new(step)), live: Cell::new(true) });
     PUMP.with(|pump| {
         pump.steps.borrow_mut().push(Rc::clone(&entry));
         pump.wake();

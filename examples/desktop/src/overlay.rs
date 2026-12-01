@@ -4,8 +4,11 @@
 // and D3D12 egui's meshes drawn in the frame's command buffer or list
 // (metal_overlay.rs, vulkan_overlay.rs, d3d12_overlay.rs).
 
-use std::cell::RefCell;
 use std::rc::Rc;
+
+/// Render-thread paint state shared between the UI loop and the overlay.
+#[expect(clippy::disallowed_types, reason = "single-threaded render-thread paint state shared with the overlay")]
+pub(crate) type SharedPaint = Rc<std::cell::RefCell<Paint>>;
 
 /// The controls' last frame, which the overlay paints over each frame of the
 /// map until the next.
@@ -48,7 +51,7 @@ impl Drop for Paint {
 
 /// The overlay that paints the controls on WebGPU: egui's renderer on the
 /// map's device, made with the first frame.
-pub(crate) fn webgpu_overlay(paint: Rc<RefCell<Paint>>) -> mln_webgpu::Overlay {
+pub(crate) fn webgpu_overlay(paint: SharedPaint) -> mln_webgpu::Overlay {
     let mut renderer: Option<egui_wgpu::Renderer> = None;
     Box::new(move |target: &mln_webgpu::OverlayTarget<'_>| {
         let renderer = renderer.get_or_insert_with(|| {

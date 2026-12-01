@@ -7,8 +7,6 @@
 //! back from for a character the others lack. The weight and style come from
 //! the stack's first name ([`font_name`](crate::text::font_name)).
 
-use std::cell::RefCell;
-
 use js_sys::Reflect;
 use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
@@ -38,7 +36,8 @@ pub struct BrowserGlyphRasterizer {
 
 thread_local! {
     /// The thread's canvas, created at its first glyph.
-    static CANVAS: RefCell<CanvasState> = const { RefCell::new(CanvasState::Unmade) };
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send OffscreenCanvas on single-threaded wasm32")]
+    static CANVAS: std::cell::RefCell<CanvasState> = const { std::cell::RefCell::new(CanvasState::Unmade) };
 }
 
 enum CanvasState {

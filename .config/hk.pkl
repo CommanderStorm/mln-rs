@@ -23,10 +23,6 @@ local fileSteps = new Mapping<String, Step> {
 
 // The whole workspace at once: `check` and `fix` only.
 local workspaceSteps = new Mapping<String, Step> {
-  ["ratchet"] {
-    glob = List("**/*.rs", "tools/ratchet/**")
-    check = "mise run ratchet"
-  }
   ["clippy"] {
     glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "clippy.toml")
     check = "mise run clippy"

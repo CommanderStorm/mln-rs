@@ -11,8 +11,6 @@
 
 #[cfg(target_family = "wasm")]
 mod table {
-    use std::cell::RefCell;
-
     use wasm_bindgen::prelude::*;
 
     use crate::error::Error;
@@ -24,7 +22,9 @@ mod table {
     }
 
     thread_local! {
-        static TABLE: RefCell<Table> = const { RefCell::new(Table { objects: Vec::new(), free: Vec::new() }) };
+        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS object table on single-threaded wasm32")]
+        static TABLE: std::cell::RefCell<Table> =
+            const { std::cell::RefCell::new(Table { objects: Vec::new(), free: Vec::new() }) };
     }
 
     /// Puts `value` in the table, and returns its handle: an
@@ -93,14 +93,13 @@ pub(crate) use table::{release, required};
 /// dispatcher returns. The dispatcher's result is the callback's.
 #[cfg(target_family = "wasm")]
 mod upcalls {
-    use std::cell::RefCell;
-
     use wasm_bindgen::prelude::*;
 
     use crate::log_target;
 
     thread_local! {
-        static DISPATCHER: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
+        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS callback dispatcher on single-threaded wasm32")]
+        static DISPATCHER: std::cell::RefCell<Option<js_sys::Function>> = const { std::cell::RefCell::new(None) };
     }
 
     /// Sets the function that the trampolines call: `dispatcher(name,

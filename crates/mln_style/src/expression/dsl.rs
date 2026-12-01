@@ -21,6 +21,7 @@ use crate::expression::value::Value;
 
 /// The call of the built-in function `op` with `args`, for the calls this
 /// module makes, which are always valid.
+#[expect(clippy::expect_used, reason = "test-only expression DSL builds only valid built-in calls")]
 fn compound(op: &str, args: Vec<Expr>) -> Expr {
     let mut ctx = ParsingContext::new(&Functions::with_builtins());
     create_compound_expression(op, args, &mut ctx).expect("the dsl builds only valid built-in calls")

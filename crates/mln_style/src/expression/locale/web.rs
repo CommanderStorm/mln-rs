@@ -11,7 +11,6 @@
 //! JavaScript objects stay on the thread that made them, so each thread keeps
 //! its own `Intl` objects, made on first use.
 
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 
@@ -118,9 +117,12 @@ impl CollatorSettings {
 }
 
 thread_local! {
-    static COLLATORS: RefCell<HashMap<CollatorSettings, intl::Collator>> = RefCell::new(HashMap::default());
-    static NUMBER_FORMATS: RefCell<HashMap<NumberFormatSettings, intl::NumberFormat>> =
-        RefCell::new(HashMap::default());
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS Intl.Collator cache on single-threaded wasm32")]
+    static COLLATORS: std::cell::RefCell<HashMap<CollatorSettings, intl::Collator>> =
+        std::cell::RefCell::new(HashMap::default());
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS Intl.NumberFormat cache on single-threaded wasm32")]
+    static NUMBER_FORMATS: std::cell::RefCell<HashMap<NumberFormatSettings, intl::NumberFormat>> =
+        std::cell::RefCell::new(HashMap::default());
 }
 
 /// An `Intl.Collator`'s settings, with the collator in each thread's cache.

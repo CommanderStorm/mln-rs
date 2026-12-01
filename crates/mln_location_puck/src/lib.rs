@@ -11,6 +11,9 @@
 //! shape over a quad with its program (`program.rs`, with its text in each
 //! shading language) and hit-tests the puck and the arrow (`layer.rs`).
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+
 mod anchor;
 #[rustfmt::skip]
 mod glsl;

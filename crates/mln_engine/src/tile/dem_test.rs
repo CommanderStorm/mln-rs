@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
+
 use super::*;
 
 const MAPBOX: RasterEncoding = RasterEncoding::Mapbox;

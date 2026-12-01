@@ -5,6 +5,9 @@
 //! GeoJSON and feature geometry is `geo_types`'; [`Point`] converts to and
 //! from its [`Coord`].
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+
 use geo_types::{Coord, CoordNum};
 
 /// `mapbox::geometry::point<T>`

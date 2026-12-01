@@ -4,10 +4,8 @@
 
 #![expect(unsafe_code, reason = "Metal through objc2 is the FFI here")]
 
-use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::rc::Rc;
 
 use mln_mtl::surface_target::{Overlay, OverlayTarget};
 use mln_style::hash::HashMap;
@@ -23,7 +21,7 @@ use objc2_metal::{
     MTLVertexStepFunction,
 };
 
-use crate::overlay::Paint;
+use crate::overlay::SharedPaint;
 
 const SHADER: &str = r"
 #include <metal_stdlib>
@@ -73,7 +71,7 @@ struct Painter {
 }
 
 /// The overlay that paints the controls on Metal, made with the first frame.
-pub(crate) fn metal_overlay(paint: Rc<RefCell<Paint>>) -> Overlay {
+pub(crate) fn metal_overlay(paint: SharedPaint) -> Overlay {
     let mut painter: Option<Painter> = None;
     let mut failed = false;
     Box::new(move |target: &OverlayTarget<'_>| {

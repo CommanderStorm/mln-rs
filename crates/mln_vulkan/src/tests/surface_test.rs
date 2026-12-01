@@ -1,4 +1,5 @@
 #![expect(unsafe_code, reason = "creating the headless surface through ash is the FFI here")]
+#![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 
 // The window target (`SurfaceTarget`) without a window: on a surface of
 // VK_EXT_headless_surface, whose swapchain takes and gives images like a

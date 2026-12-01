@@ -31,6 +31,9 @@
 //! written with their tables in its context; otherwise the value is written
 //! in full, in the message.
 
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+
 extern crate self as mln_wire;
 
 #[cfg(target_family = "wasm")]
@@ -714,9 +717,6 @@ impl<K: Wire + Ord, V: Wire> Wire for BTreeMap<K, V> {
 /// between maps of the same entries: [`sorted`] writes one in key order.
 /// And the map of this crate's own tables.
 mod hash {
-    #![expect(clippy::disallowed_types, reason = "impls for every hasher, mln_style's among them")]
-
-    use std::collections::HashSet;
     use std::hash::{BuildHasher, Hash};
 
     use super::{Reader, Wire, Writer, write_len};
@@ -729,7 +729,12 @@ mod hash {
     type Hasher = foldhash::fast::FixedState;
 
     /// std's map, with foldhash's hasher for this crate's own tables.
+    #[expect(clippy::disallowed_types, reason = "impls for every hasher, mln_style's among them")]
     pub(crate) type HashMap<K, V, S = Hasher> = std::collections::HashMap<K, V, S>;
+
+    /// std's set, parameterized over any hasher for wire impls and [`crate::sorted`].
+    #[expect(clippy::disallowed_types, reason = "impls for every hasher, mln_style's among them")]
+    pub(crate) type HashSet<T, S = Hasher> = std::collections::HashSet<T, S>;
 
     impl<K: Wire + Eq + Hash, V: Wire, S: BuildHasher + Default> Wire for HashMap<K, V, S> {
         fn write(&self, w: &mut Writer<'_>) {

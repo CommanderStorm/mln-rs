@@ -726,6 +726,7 @@ impl<E: Exporter> FrameTarget for ExportedTarget<E> {
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 mod tests {
     use std::any::Any;
     use std::cell::RefCell;

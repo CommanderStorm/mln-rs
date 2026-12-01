@@ -2,6 +2,8 @@
 // the waits of its tiles, takes in what arrives in its inbox, and asks the
 // store again whenever the store wakes it.
 
+#![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
+
 use std::cell::{RefCell, RefMut};
 use std::collections::VecDeque;
 use std::num::NonZeroU16;

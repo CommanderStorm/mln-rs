@@ -47,6 +47,7 @@ fn platform_decode(data: &[u8], kind: ImageType, done: impl FnOnce(DecodeResult)
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;

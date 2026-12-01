@@ -13,7 +13,6 @@
 
 #![expect(unsafe_code, reason = "D3D12 through the windows crate is the FFI here")]
 
-use std::cell::RefCell;
 use std::mem::ManuallyDrop;
 use std::rc::Rc;
 
@@ -49,7 +48,10 @@ use mln_gfx::gpu::{
 };
 use mln_style::hash::HashMap;
 
-use crate::overlay::Paint;
+use crate::overlay::SharedPaint;
+
+#[expect(clippy::disallowed_types, reason = "single-threaded render-thread descriptor slot free list")]
+type FreeSlots = Rc<std::cell::RefCell<Vec<u32>>>;
 
 // `screen_size` is in points, as the vertices are. D3D's clip space has y up,
 // and egui's points y down. Each texture's sampler is one of the four static
@@ -138,7 +140,7 @@ struct Painter {
     heap: ID3D12DescriptorHeap,
     descriptor_size: u32,
     /// The heap's slots that no texture or frame uses.
-    free_slots: Rc<RefCell<Vec<u32>>>,
+    free_slots: FreeSlots,
     textures: HashMap<egui::TextureId, Texture>,
     /// The buffers of the last frame, which the next `prepare` destroys.
     buffers: Vec<BufferId>,
@@ -148,12 +150,12 @@ struct Painter {
 /// The overlay that paints the controls on D3D12, with a painter made with
 /// the first frame.
 struct D3d12Overlay {
-    paint: Rc<RefCell<Paint>>,
+    paint: SharedPaint,
     painter: Option<Painter>,
     failed: bool,
 }
 
-pub(crate) fn d3d12_overlay(paint: Rc<RefCell<Paint>>) -> Box<dyn Overlay> {
+pub(crate) fn d3d12_overlay(paint: SharedPaint) -> Box<dyn Overlay> {
     Box::new(D3d12Overlay { paint, painter: None, failed: false })
 }
 
@@ -388,7 +390,8 @@ impl Painter {
             format,
             heap,
             descriptor_size,
-            free_slots: Rc::new(RefCell::new((0..HEAP_SIZE).rev().collect())),
+            #[expect(clippy::disallowed_types, reason = "single-threaded render-thread descriptor slot free list")]
+            free_slots: Rc::new(std::cell::RefCell::new((0..HEAP_SIZE).rev().collect())),
             textures: HashMap::default(),
             buffers: Vec::new(),
             frame: None,
@@ -618,7 +621,7 @@ impl Painter {
 /// when the `Gpu` drops it: once the frames that read it are done.
 struct FreeSlot {
     slot: u32,
-    free: Rc<RefCell<Vec<u32>>>,
+    free: FreeSlots,
 }
 
 impl Drop for FreeSlot {

@@ -40,7 +40,8 @@ pub(crate) unsafe extern "C" fn mln_android_init(
     })
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(test)]
+#[cfg(not(target_os = "android"))]
 mod init_tests {
     use super::*;
     use crate::diagnostic::tests::{diagnostic, message};
@@ -128,7 +129,8 @@ mod window {
 // Windows and hardware buffers made without Java: an `AImageReader`'s
 // window, whose images the tests read back, and the hardware buffers of
 // exported rings, which they lock.
-#[cfg(all(test, target_os = "android"))]
+#[cfg(test)]
+#[cfg(target_os = "android")]
 mod tests {
     use core::ffi::{c_int, c_void};
 

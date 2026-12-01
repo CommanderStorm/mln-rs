@@ -58,6 +58,7 @@ pub struct StubFileSource {
     state: Mutex<State>,
 }
 
+#[expect(clippy::panic, reason = "test-only stub file source fails the test on unexpected requests")]
 fn unexpected(resource: &Resource) -> Option<Response> {
     panic!("unexpected {:?} request: {}", resource.kind, resource.url)
 }

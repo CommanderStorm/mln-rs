@@ -5,7 +5,6 @@
 //! the check alone, since the map's own is its render session's. The cases
 //! test how the backend takes bytes, not the map.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use mln_builtins::conformance;
@@ -38,7 +37,8 @@ enum Case {
 
 /// The check, which a task of its own starts.
 #[derive(Clone, Default)]
-pub(crate) struct GpuCheck(Rc<RefCell<State>>);
+#[expect(clippy::disallowed_types, reason = "single-threaded wasm32 browser check state")]
+pub(crate) struct GpuCheck(Rc<std::cell::RefCell<State>>);
 
 impl GpuCheck {
     /// Makes the backend and runs the first case on it, in a task of its

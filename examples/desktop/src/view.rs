@@ -32,7 +32,6 @@
 // window's device renders it, without the controls; `--quit-after <seconds>`
 // closes the window.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -62,7 +61,7 @@ use crate::backend::{self, Kind, WindowSession, WindowSurfaces};
 use crate::benchmark::Benchmark;
 use crate::host::{Inbox, Message, UserEvent};
 use crate::network::Network;
-use crate::overlay::Paint;
+use crate::overlay::SharedPaint;
 use crate::pacing::{Pacing, Ready, Refreshes};
 use crate::settings::Settings;
 use crate::styles::{self, Projection, Style, StyleSource};
@@ -204,7 +203,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     log_failure(map.update_camera(CameraUpdate { camera, ..Default::default() }));
     log_failure(map.set_viewport_options(free_bearing_options(settings.free_bearing)));
 
-    let paint = Rc::new(RefCell::new(Paint::default()));
+    let paint = SharedPaint::default();
     let (kind, device) = match args.backend {
         Some(kind) => (kind, None),
         None => backend::default_device().map(|(kind, device)| (kind, Some(device))).map_err(|e| e.message)?,
@@ -428,7 +427,7 @@ struct View {
     ui_repaint_at: Option<Instant>,
     /// The controls' last frame, to tell whether a frame changed them.
     ui_shapes: Vec<egui::epaint::ClippedShape>,
-    paint: Rc<RefCell<Paint>>,
+    paint: SharedPaint,
     style_info: StyleInfo,
     styles: Vec<Style>,
     style: Style,

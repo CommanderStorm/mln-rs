@@ -10,7 +10,6 @@
 
 #![expect(unsafe_code, reason = "Vulkan through ash is the FFI here")]
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use ash::vk;
@@ -24,7 +23,10 @@ use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_style::hash::HashMap;
 use mln_vulkan::{Overlay, OverlayTarget, ShaderStage, VulkanGpu, compile_glsl};
 
-use crate::overlay::Paint;
+use crate::overlay::SharedPaint;
+
+#[expect(clippy::disallowed_types, reason = "single-threaded render-thread descriptor set free list")]
+type FreeSets = Rc<std::cell::RefCell<Vec<vk::DescriptorSet>>>;
 
 // `screen_size` is in points, as the vertices are. Vulkan's clip space has y
 // down, as egui's points have.
@@ -88,19 +90,19 @@ struct Painter {
     /// The sets the newest pool has left.
     pool_sets_left: u32,
     /// The sets of freed textures that no frame uses any more.
-    free_sets: Rc<RefCell<Vec<vk::DescriptorSet>>>,
+    free_sets: FreeSets,
     textures: HashMap<egui::TextureId, Texture>,
 }
 
 /// The overlay that paints the controls on Vulkan, with a painter made with
 /// the first frame.
 struct VulkanOverlay {
-    paint: Rc<RefCell<Paint>>,
+    paint: SharedPaint,
     painter: Option<Painter>,
     failed: bool,
 }
 
-pub(crate) fn vulkan_overlay(paint: Rc<RefCell<Paint>>) -> Box<dyn Overlay> {
+pub(crate) fn vulkan_overlay(paint: SharedPaint) -> Box<dyn Overlay> {
     Box::new(VulkanOverlay { paint, painter: None, failed: false })
 }
 
