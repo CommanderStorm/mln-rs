@@ -159,13 +159,9 @@ impl Layer {
             result.insert("maxzoom".to_owned(), Value::Double(self.max_zoom()));
         }
 
-        if let Some(expression) = &self.style.base().visibility_expression {
+        if let Some(visibility) = self.visibility_value() {
             let mut layout = ValueObject::new();
-            layout.insert("visibility".to_owned(), expression.serialize());
-            result.insert("layout".to_owned(), Value::Object(layout));
-        } else if self.visibility() == VisibilityType::None {
-            let mut layout = ValueObject::new();
-            layout.insert("visibility".to_owned(), Value::String("none".to_owned()));
+            layout.insert("visibility".to_owned(), visibility);
             result.insert("layout".to_owned(), Value::Object(layout));
         }
 
@@ -371,6 +367,17 @@ impl Layer {
             return;
         }
         self.mutate_base(&mut |base| base.visibility = value);
+    }
+
+    /// The `visibility` layout value as the layer's JSON has it: the
+    /// visibility expression, `"none"`, or `None` for the default `"visible"`.
+    #[must_use]
+    pub fn visibility_value(&self) -> Option<Value> {
+        if let Some(expression) = &self.style.base().visibility_expression {
+            Some(expression.serialize())
+        } else {
+            (self.visibility() == VisibilityType::None).then(|| Value::String("none".to_owned()))
+        }
     }
 
     /// The serialized visibility expression, or a null value when the

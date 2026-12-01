@@ -164,6 +164,7 @@ impl Style {
                 let zoom = layer.max_zoom();
                 (zoom != f64::INFINITY).then_some(Value::Double(zoom))
             }
+            "visibility" => layer.visibility_value(),
             _ if is_extension_member(name) => layer.members().json(name).cloned(),
             _ => {
                 let property = layer.property(name);

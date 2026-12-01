@@ -237,6 +237,23 @@ fn source_bindings_change_only_on_layers_that_take_a_source() {
     assert_eq!(property(&style, "paper", "source-layer"), None);
 }
 
+// A layer's visibility reads back as the layer's JSON writes it: "visible"
+// is the default and reads back as no value.
+#[test]
+fn layer_visibility_round_trips_through_json() {
+    let mut style = style_with_dots();
+    assert_eq!(property(&style, "dots", "visibility"), None);
+    for (json, expected) in [
+        (r#""none""#, Some(r#""none""#)),
+        (r#""visible""#, None),
+        (r#"["global-state","shown"]"#, Some(r#"["string",["global-state","shown"]]"#)),
+        ("null", None),
+    ] {
+        set_property(&mut style, "dots", "visibility", json);
+        assert_eq!(property(&style, "dots", "visibility").as_deref(), expected, "after setting {json}");
+    }
+}
+
 #[test]
 fn the_style_light_round_trips_through_json() {
     let mut style = loaded_style();
