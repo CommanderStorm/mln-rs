@@ -583,8 +583,22 @@ fsst-rs = { path = "patches/fsst-rs" }
 # (`CARGO_PROFILE_DEV_DEBUG=true` brings them back). Full debug info makes a
 # checkout's test build gigabytes larger, more so where it goes into the
 # binaries, as on Linux and Android.
+#
+# Incremental compilation is off: its caches hold a second copy of every
+# workspace crate's code for each feature set and target it builds for, and
+# take half of a checkout's test build. Without it a workspace crate builds
+# from scratch after an edit, taking seconds longer, and sccache can share it
+# between checkouts. `CARGO_INCREMENTAL=1` turns it back on.
 [profile.dev]
 debug = "line-tables-only"
+incremental = false
+
+# Dependencies build without debug info, so a backtrace names their frames
+# without files and lines, and at opt-level 1, which shrinks the test binaries
+# that link them and speeds up the tests.
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
 
 # Interactive apps keep debug checks and line tables, with optimized code
 # and incremental compilation for development.
@@ -594,6 +608,10 @@ opt-level = 2
 lto = false
 codegen-units = 16
 incremental = true
+
+# Overrides the opt-level that dev-opt inherits from dev's dependencies.
+[profile.dev-opt.package."*"]
+opt-level = 2
 
 # Fat LTO with one codegen unit: smaller release binaries, for a longer
 # build. The browser build adds opt-level "s" (`mise run web:build`).
