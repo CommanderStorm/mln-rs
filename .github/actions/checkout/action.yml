@@ -1,0 +1,45 @@
+name: Check out repository
+description: >-
+  Checks out the repository without persisting credentials, using
+  useblacksmith/checkout on Linux runners and actions/checkout on macOS and
+  Windows runners.
+
+inputs:
+  fetch-depth:
+    description: Number of commits to fetch (0 for all history).
+    required: false
+    default: "1"
+  filter:
+    description: Optional Git partial-clone filter (such as blob:none).
+    required: false
+    default: ""
+  sparse-checkout:
+    description: Optional newline-separated paths for sparse checkout.
+    required: false
+    default: ""
+  sparse-checkout-cone-mode:
+    description: Whether to use cone mode for sparse-checkout.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # Blacksmith's checkout mirrors only on its Linux runners.
+    - if: ${{ runner.os == 'Linux' }}
+      uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      with:
+        persist-credentials: false
+        fetch-depth: ${{ inputs.fetch-depth }}
+        filter: ${{ inputs.filter }}
+        sparse-checkout: ${{ inputs.sparse-checkout }}
+        sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}
+
+    - if: ${{ runner.os != 'Linux' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: ${{ inputs.fetch-depth }}
+        filter: ${{ inputs.filter }}
+        sparse-checkout: ${{ inputs.sparse-checkout }}
+        sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}

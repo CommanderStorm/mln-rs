@@ -6,7 +6,7 @@
 #USAGE arg "[base]" help="A Git ref to compare with, uncommitted changes against it"
 # The module is built as `c-web:build --profile release` or `web:build
 # --profile release` builds it, but keeps its function names (wasm-opt -g),
-# which tools/wasm-size reads. The C library's package is the default because
+# which tools/binary-size reads. The C library's package is the default because
 # it exports the whole C API, so all of it is linked, as for a host that ships
 # it; the demo links only the parts it calls. The base is
 # checked out in a worktree under target/web-size, which the next comparison
@@ -57,7 +57,7 @@ if [[ -t 1 ]]; then
     COLUMNS=$(tput cols 2> /dev/null || echo 100)
     export COLUMNS
 fi
-cargo run --release -q -p mln-rs-wasm-size -- "${args[@]}"
+cargo run --release -q -p mln-rs-binary-size -- "${args[@]}"
 if [[ -n "${page:-}" ]]; then
     case "$(uname -s)" in
         Darwin) open "$page" ;;

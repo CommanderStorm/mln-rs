@@ -555,7 +555,7 @@ class RenderExpectationsTest(unittest.TestCase):
         self.assertIn("- static/b (macos\\-metal)", body)
 
     def test_status_comes_from_the_images_before_and_after(self) -> None:
-        import tools.ci.pr_comment as pr_comment
+        import tools.ci.pr_comment.expectations as expectations_mod
 
         prefix = "tools/render-test/expectations/"
         changed = [
@@ -573,10 +573,10 @@ class RenderExpectationsTest(unittest.TestCase):
         def urls(repo: str, directory: str, ref: str) -> list[str]:
             return images.get((repo, directory.removeprefix(prefix), ref), [])
 
-        with mock.patch.object(pr_comment, "_expected_image_urls", side_effect=urls), mock.patch.object(
-            pr_comment, "_reasons", return_value={}
-        ), mock.patch.object(pr_comment, "_style_spec_commit", return_value=None):
-            expectations = pr_comment.load_render_expectations(
+        with mock.patch.object(expectations_mod, "_expected_image_urls", side_effect=urls), mock.patch.object(
+            expectations_mod, "_reasons", return_value={}
+        ), mock.patch.object(expectations_mod, "_style_spec_commit", return_value=None):
+            expectations = expectations_mod.load_render_expectations(
                 "maplibre/mln-rs", "maplibre/mln-rs", "base", "head", changed, {}
             )
         assert expectations is not None

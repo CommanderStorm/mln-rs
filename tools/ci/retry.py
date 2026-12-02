@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 
 # Steps that provision the runner, check out code, install packages, or boot a
@@ -18,8 +19,8 @@ INFRASTRUCTURE_STEPS = {
 }
 # `Set up ` covers the runner's own setup and setup actions, `Boot ` every
 # emulator/simulator/VM boot step, `Install ` system/browser/lavapipe installs,
-# `Post ` cleanup/cache-save hooks, and `Run <action>` unnamed checkout/cache/
-# setup-ci-deps steps in ci.yml.
+# `Post ` cleanup/cache-save hooks, and `Run <action>` unnamed checkout/cache
+# steps in ci.yml.
 INFRASTRUCTURE_PREFIXES = (
     "Set up ",
     "Boot ",
@@ -28,12 +29,20 @@ INFRASTRUCTURE_PREFIXES = (
     "Run useblacksmith/checkout@",
     "Run actions/checkout@",
     "Run actions/cache@",
-    "Run ./.github/actions/setup-ci-deps",
+)
+# GitHub reports unnamed `$/` composite action steps as
+# `Run <owner>/<repo>/.github/actions/<name>@<sha>`, while `./` stays local.
+INFRASTRUCTURE_LOCAL_ACTION_RE = re.compile(
+    r"^Run (?:[.$]|[^/\s]+/[^/\s]+)/\.github/actions/(?:checkout|setup-ci-deps)(?:@|$)"
 )
 
 
 def infrastructure_step(name: str) -> bool:
-    return name in INFRASTRUCTURE_STEPS or name.startswith(INFRASTRUCTURE_PREFIXES)
+    return (
+        name in INFRASTRUCTURE_STEPS
+        or name.startswith(INFRASTRUCTURE_PREFIXES)
+        or bool(INFRASTRUCTURE_LOCAL_ACTION_RE.match(name))
+    )
 
 
 def failed_in_infrastructure(job: dict) -> bool:

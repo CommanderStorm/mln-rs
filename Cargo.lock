@@ -2591,6 +2591,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-binary-size"
+version = "0.0.21"
+dependencies = [
+ "brotli",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "wasmparser",
+]
+
+[[package]]
 name = "mln-rs-builtins"
 version = "0.0.21"
 dependencies = [
@@ -2917,16 +2929,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mln-rs-native-size"
-version = "0.0.21"
-dependencies = [
- "flate2",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "mln-rs-ngon"
 version = "0.0.21"
 dependencies = [
@@ -3072,16 +3074,6 @@ dependencies = [
  "parking_lot",
  "tracing",
  "windows",
-]
-
-[[package]]
-name = "mln-rs-wasm-size"
-version = "0.0.21"
-dependencies = [
- "brotli",
- "serde",
- "serde_json",
- "wasmparser",
 ]
 
 [[package]]

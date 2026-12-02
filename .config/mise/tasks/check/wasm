@@ -22,10 +22,11 @@ set -euo pipefail
 source tools/dev-shell.sh
 
 # SQLite's C compiler and archiver for wasm32: Zig's clang
-# (tools/zig-cc-wasm32.sh), unless CC_wasm32_unknown_unknown and
+# (tools/zig-cc.sh), unless CC_wasm32_unknown_unknown and
 # AR_wasm32_unknown_unknown name others.
-export CC_wasm32_unknown_unknown="${CC_wasm32_unknown_unknown:-$PWD/tools/zig-cc-wasm32.sh}"
+export CC_wasm32_unknown_unknown="${CC_wasm32_unknown_unknown:-$PWD/tools/zig-cc.sh}"
 export AR_wasm32_unknown_unknown="${AR_wasm32_unknown_unknown:-zig ar}"
+export MLN_ZIG_CC_TARGET="wasm32-freestanding"
 
 # `lacks <pattern> <cargo tree arguments>...` fails when the dependency tree
 # for wasm32-unknown-unknown has a package whose line matches the pattern.

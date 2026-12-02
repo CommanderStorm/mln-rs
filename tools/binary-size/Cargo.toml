@@ -1,23 +1,26 @@
 [package]
-name = "mln-rs-native-size"
+name = "mln-rs-binary-size"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description.workspace = true
 license.workspace = true
 repository.workspace = true
-# Native shared-library size reporting for CI and local inspection; never released.
+# Binary size reporting for browser WASM modules (`mise run web:size`) and
+# native shared libraries in CI; never released.
 publish = false
 
 [[bin]]
-name = "native-size"
+name = "binary-size"
 path = "src/main.rs"
 
 [dependencies]
+brotli.workspace = true
 flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+wasmparser.workspace = true
 
 [lints]
 workspace = true

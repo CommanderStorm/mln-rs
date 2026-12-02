@@ -1,7 +1,7 @@
 name: ci-comment
 
 # Posts or updates a single PR summary comment from the data artifacts that a
-# completed `ci` workflow run uploaded (tools/ci/pr_comment.py). Runs via
+# completed `ci` workflow run uploaded (tools/ci/pr_comment/). Runs via
 # workflow_run so fork pull requests get the comment without giving `ci.yml`
 # write permissions or executing untrusted PR code with a write token.
 

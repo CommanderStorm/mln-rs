@@ -65,9 +65,8 @@ jobs:
         uses: sargunv/rubberstamp/actions/plan@c8f1458d614fde78815ef07288cd7c12149da954 # main
 
       - name: Check out planner
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        uses: $/.github/actions/checkout
         with:
-          persist-credentials: false
           sparse-checkout: |
             .config/mise/tasks/ci
             tools/ci
@@ -91,9 +90,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
       - uses: $/.github/actions/setup-ci-deps
         with:
@@ -124,9 +121,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
       - uses: $/.github/actions/setup-ci-deps
         with:
@@ -153,15 +148,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      # Blacksmith's checkout mirrors only on its Linux runners.
-      - if: ${{ runner.os == 'Linux' }}
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
-      - if: ${{ runner.os != 'Linux' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
       - uses: $/.github/actions/setup-ci-deps
         with:
@@ -199,7 +186,7 @@ jobs:
         run: |
           if [[ "$MATRIX_OS" == linux ]]; then
             mise run check:glibc --release
-            cargo run --release -q -p mln-rs-native-size -- \
+            cargo run --release -q -p mln-rs-binary-size -- \
               target/x86_64-unknown-linux-gnu/release/libmaplibre_native_c.so \
               --emit-json "$RUNNER_TEMP/size-native/libmaplibre_native_c.so.json" >/dev/null
           else
@@ -217,64 +204,16 @@ jobs:
           retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 7 }}
           if-no-files-found: ignore
 
-      # The render suites' reports and actual/diff images.
-      - name: Upload the render test results
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload test artifacts and coverage
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/upload-test-artifacts
         with:
-          name: render-tests-${{ matrix.os }}-${{ matrix.backend }}
-          path: |
-            target/llvm-cov-target/tmp/render_tests*
-            target/tmp/render_tests*
-          if-no-files-found: ignore
-
-      # The render runs' results, whose unneeded expectations the PR comment
-      # lists (tools/ci/pr_comment.py).
-      - name: Upload the render results for the PR comment
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-report-render-${{ matrix.os }}-${{ matrix.backend }}
-          path: |
-            target/llvm-cov-target/tmp/render_tests*/*.json
-            target/tmp/render_tests*/*.json
-          retention-days: 1
-          if-no-files-found: ignore
-
-      - name: Record diff for patch coverage
-        if: >-
-          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
-          'pull_request' }}
-        run: |
-          if [[ -f target/llvm-cov/lcov.info ]]; then
-            base=$(git cat-file commit HEAD | awk '/^parent / {print $2; exit}')
-            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
-              git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
-            fi
-          fi
-
-      - name: Upload coverage for the PR comment
-        if: >-
-          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
-          'pull_request' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-report-lcov-test-${{ matrix.os }}-${{ matrix.backend }}
-          path: |
-            target/llvm-cov/lcov.info
-            target/llvm-cov/pr.diff
-          retention-days: 1
-          if-no-files-found: ignore
-
-      - name: Upload the coverage to Codecov
-        if: >-
-          ${{ !cancelled() && matrix.coverage == 'true' &&
-          fromJSON(needs.plan.outputs.secrets) }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: target/llvm-cov/lcov.info
-          flags: test-${{ matrix.os }}-${{ matrix.backend }}
+          job: test
+          os: ${{ matrix.os }}
+          backend: ${{ matrix.backend }}
+          coverage: ${{ matrix.coverage }}
+          upload-codecov: ${{ fromJSON(needs.plan.outputs.secrets) }}
+          codecov-token: ${{ secrets.CODECOV_TOKEN }}
 
   # The tests that depend on the backend (`mise run ci:test --backend-only`,
   # .config/nextest.toml) on the backends the test jobs don't run, with their
@@ -298,14 +237,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - if: ${{ runner.os == 'Linux' }}
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
-      - if: ${{ runner.os != 'Linux' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
       - uses: $/.github/actions/setup-ci-deps
         with:
@@ -374,63 +306,16 @@ jobs:
             ${{ matrix.backend == 'gl' && 'opengl' || 'vulkan' }}
         run: mise run test:c-abi
 
-      - name: Upload the render test results
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload test artifacts and coverage
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/upload-test-artifacts
         with:
-          name: render-tests-${{ matrix.os }}-${{ matrix.backend }}
-          path: |
-            target/llvm-cov-target/tmp/render_tests*
-            target/tmp/render_tests*
-          if-no-files-found: ignore
-
-      # The render runs' results, whose unneeded expectations the PR comment
-      # lists (tools/ci/pr_comment.py).
-      - name: Upload the render results for the PR comment
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-report-render-${{ matrix.os }}-${{ matrix.backend }}
-          path: |
-            target/llvm-cov-target/tmp/render_tests*/*.json
-            target/tmp/render_tests*/*.json
-          retention-days: 1
-          if-no-files-found: ignore
-
-      - name: Record diff for patch coverage
-        if: >-
-          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
-          'pull_request' }}
-        run: |
-          if [[ -f target/llvm-cov/lcov.info ]]; then
-            base=$(git cat-file commit HEAD | awk '/^parent / {print $2; exit}')
-            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
-              git diff --unified=0 "$base" HEAD > target/llvm-cov/pr.diff || true
-            fi
-          fi
-
-      - name: Upload coverage for the PR comment
-        if: >-
-          ${{ !cancelled() && matrix.coverage == 'true' && github.event_name ==
-          'pull_request' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-report-lcov-backend-${{ matrix.os }}-${{ matrix.backend }}
-          path: |
-            target/llvm-cov/lcov.info
-            target/llvm-cov/pr.diff
-          retention-days: 1
-          if-no-files-found: ignore
-
-      - name: Upload the coverage to Codecov
-        if: >-
-          ${{ !cancelled() && matrix.coverage == 'true' &&
-          fromJSON(needs.plan.outputs.secrets) }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: target/llvm-cov/lcov.info
-          flags: backend-${{ matrix.os }}-${{ matrix.backend }}
+          job: backend
+          os: ${{ matrix.os }}
+          backend: ${{ matrix.backend }}
+          coverage: ${{ matrix.coverage }}
+          upload-codecov: ${{ fromJSON(needs.plan.outputs.secrets) }}
+          codecov-token: ${{ secrets.CODECOV_TOKEN }}
 
   # Cross-compiled targets linted with clippy and tested on their simulator,
   # emulator, or virtual machine through devices-cli (`mise run ci:target`).
@@ -448,14 +333,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
-      - if: ${{ runner.os == 'Linux' }}
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
-      - if: ${{ runner.os != 'Linux' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
       - uses: $/.github/actions/setup-ci-deps
         with:
@@ -529,14 +407,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
-      - if: ${{ runner.os == 'Linux' }}
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
-      - if: ${{ runner.os != 'Linux' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
       - uses: $/.github/actions/setup-ci-deps
         with:
@@ -575,9 +446,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 40
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-        with:
-          persist-credentials: false
+      - uses: $/.github/actions/checkout
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -641,7 +510,7 @@ jobs:
           for wasm in "$RUNNER_TEMP/wasm-named"/*.wasm; do
             [[ -f "$wasm" ]] || continue
             name=$(basename "$wasm" .wasm)
-            cargo run --release -q -p mln-rs-wasm-size -- \
+            cargo run --release -q -p mln-rs-binary-size -- \
               "$wasm" --emit-json "$RUNNER_TEMP/size-wasm/${name}.json" >/dev/null
           done
 
@@ -772,10 +641,9 @@ jobs:
       contents: read # check out repository and compare against base commit
       actions: read # download main benchmark baseline artifact
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: $/.github/actions/checkout
         with:
           fetch-depth: 0
-          persist-credentials: false
 
       - uses: $/.github/actions/setup-ci-deps
         with:
@@ -864,11 +732,10 @@ jobs:
     timeout-minutes: 5
     steps:
       # Every commit, without their files' contents.
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: $/.github/actions/checkout
         with:
           fetch-depth: 0
           filter: blob:none
-          persist-credentials: false
 
       - name: Check the pull request's author
         if: ${{ github.event_name == 'pull_request' }}
@@ -929,9 +796,8 @@ jobs:
       # saved after this step reads it goes unchecked.
       - name: Check out the author check
         if: ${{ github.event_name == 'pull_request' }}
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        uses: $/.github/actions/checkout
         with:
-          persist-credentials: false
           sparse-checkout: tools/check-commit-authors.sh
           sparse-checkout-cone-mode: false
 

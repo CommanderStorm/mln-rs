@@ -1,8 +1,11 @@
-//! The report as text for a terminal: aligned columns with the name last.
+//! Terminal size reports for both WebAssembly and native binaries: aligned
+//! columns with the name last.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::{Sizes, changes, closing, largest, top_level_find};
+use crate::wasm::{closing, top_level_find};
+use crate::{changes, largest, native, wasm};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Style {
@@ -14,30 +17,10 @@ pub(crate) struct Style {
 
 const BAR_WIDTH: usize = 16;
 
-pub(crate) fn report(title: &str, sizes: &Sizes, top: usize, style: Style) -> String {
+pub(crate) fn report_wasm(title: &str, sizes: &wasm::Sizes, top: usize, style: Style) -> String {
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "{}: {} without its name section, {} with brotli",
-        paint(title, Tone::Bold, style),
-        kib(sizes.total),
-        kib(sizes.brotli)
-    );
-
-    let groups = largest(&sizes.groups());
-    let max = groups.first().map_or(1, |(_, bytes)| *bytes);
-    let share = |bytes: u64| format!("{:.1}%", 100.0 * bytes as f64 / sizes.total as f64);
-    let mut rows: Vec<Row> = groups
-        .iter()
-        .take(top)
-        .map(|&(name, bytes)| Row::new([plain(kib(bytes)), plain(share(bytes)), plain(bar(bytes, max))], name))
-        .collect();
-    if groups.len() > top {
-        let rest = groups[top..].iter().map(|(_, bytes)| bytes).sum();
-        let name = format!("{} more", groups.len() - top);
-        rows.push(Row::new([plain(kib(rest)), plain(share(rest)), plain(bar(0, max))], &name));
-    }
-    table(&mut out, "Crates", &[], &rows, style);
+    write_report_header(&mut out, title, "without its name section", sizes.total, "brotli", sizes.brotli, style);
+    write_group_table(&mut out, "Crates", &sizes.groups(), sizes.total, Some(top), style);
 
     let rows: Vec<Row> = largest(&sizes.functions())
         .into_iter()
@@ -48,49 +31,133 @@ pub(crate) fn report(title: &str, sizes: &Sizes, top: usize, style: Style) -> St
     out
 }
 
-pub(crate) fn compare(title: &str, base: &Sizes, sizes: &Sizes, top: usize, style: Style) -> String {
+pub(crate) fn compare_wasm(title: &str, base: &wasm::Sizes, sizes: &wasm::Sizes, top: usize, style: Style) -> String {
     let mut out = String::new();
-    let (delta, percent) = change(base.total, sizes.total, kib, style);
+    write_compare_header(&mut out, title, (base.total, sizes.total), ("brotli", base.brotli, sizes.brotli), style);
+    write_diff_table(&mut out, "Crates", &base.groups(), &sizes.groups(), Some(top), kib, style);
+    write_diff_table(
+        &mut out,
+        "Functions",
+        &base.functions(),
+        &sizes.functions(),
+        Some(top),
+        |n| format!("{} B", group(n)),
+        style,
+    );
+    out
+}
+
+pub(crate) fn report_native(title: &str, sizes: &native::Sizes, style: Style) -> String {
+    let mut out = String::new();
+    write_report_header(&mut out, title, "stripped", sizes.total, "gzip", sizes.gzip, style);
+    let sections = sizes.sections_map();
+    if !sections.is_empty() {
+        write_group_table(&mut out, "Sections", &sections, sizes.total, None, style);
+    }
+    out
+}
+
+pub(crate) fn compare_native(title: &str, base: &native::Sizes, sizes: &native::Sizes, style: Style) -> String {
+    let mut out = String::new();
+    write_compare_header(&mut out, title, (base.total, sizes.total), ("gzip", base.gzip, sizes.gzip), style);
+    write_diff_table(&mut out, "Sections", &base.sections_map(), &sizes.sections_map(), None, kib, style);
+    out
+}
+
+fn write_report_header(
+    out: &mut String,
+    title: &str,
+    raw_label: &str,
+    total: u64,
+    compressed_label: &str,
+    compressed: u64,
+    style: Style,
+) {
+    let _ = writeln!(
+        out,
+        "{}: {} {raw_label}, {} with {compressed_label}",
+        paint(title, Tone::Bold, style),
+        kib(total),
+        kib(compressed)
+    );
+}
+
+fn write_compare_header(
+    out: &mut String,
+    title: &str,
+    (base_total, now_total): (u64, u64),
+    (compressed_label, base_compressed, now_compressed): (&str, u64, u64),
+    style: Style,
+) {
+    let (delta, percent) = change(base_total, now_total, kib, style);
     let _ = writeln!(
         out,
         "{}: {}, {} ({}) from {}",
         paint(title, Tone::Bold, style),
-        kib(sizes.total),
+        kib(now_total),
         delta.painted,
         percent.painted,
-        kib(base.total)
+        kib(base_total)
     );
-    let (delta, percent) = change(base.brotli, sizes.brotli, kib, style);
+    let (delta, percent) = change(base_compressed, now_compressed, kib, style);
     let _ = writeln!(
         out,
-        "with brotli: {}, {} ({}) from {}",
-        kib(sizes.brotli),
+        "with {compressed_label}: {}, {} ({}) from {}",
+        kib(now_compressed),
         delta.painted,
         percent.painted,
-        kib(base.brotli)
+        kib(base_compressed)
     );
+}
 
-    let rows: Vec<Row> = changes(&base.groups(), &sizes.groups())
+fn write_group_table(
+    out: &mut String,
+    heading: &str,
+    entries: &BTreeMap<&str, u64>,
+    total: u64,
+    top: Option<usize>,
+    style: Style,
+) {
+    let groups = largest(entries);
+    let max = groups.first().map_or(1, |(_, bytes)| *bytes);
+    let share = |bytes: u64| {
+        let pct = if total == 0 { 0.0 } else { 100.0 * bytes as f64 / total as f64 };
+        format!("{pct:.1}%")
+    };
+    let limit = top.unwrap_or(groups.len());
+    let mut rows: Vec<Row> = groups
+        .iter()
+        .take(limit)
+        .map(|&(name, bytes)| Row::new([plain(kib(bytes)), plain(share(bytes)), plain(bar(bytes, max))], name))
+        .collect();
+    if groups.len() > limit {
+        let rest = groups[limit..].iter().map(|(_, bytes)| bytes).sum();
+        let name = format!("{} more", groups.len() - limit);
+        rows.push(Row::new([plain(kib(rest)), plain(share(rest)), plain(bar(0, max))], &name));
+    }
+    table(out, heading, &[], &rows, style);
+}
+
+fn write_diff_table(
+    out: &mut String,
+    heading: &str,
+    base: &BTreeMap<&str, u64>,
+    now: &BTreeMap<&str, u64>,
+    top: Option<usize>,
+    unit: impl Fn(u64) -> String,
+    style: Style,
+) {
+    let diff = changes(base, now);
+    let limit = top.unwrap_or(diff.len());
+    let rows: Vec<Row> = diff
         .into_iter()
-        .take(top)
+        .take(limit)
         .map(|(name, old, new)| {
-            let (delta, percent) = change(old, new, kib, style);
-            Row::new([plain(kib(old)), plain(kib(new)), delta, percent], name)
+            let (delta, percent) = change(old, new, &unit, style);
+            Row::new([plain(unit(old)), plain(unit(new)), delta, percent], name)
         })
         .collect();
-    table(&mut out, "Crates", &["base", "now", "change", ""], &rows, style);
-
-    let bytes = |n: u64| format!("{} B", group(n));
-    let rows: Vec<Row> = changes(&base.functions(), &sizes.functions())
-        .into_iter()
-        .take(top)
-        .map(|(name, old, new)| {
-            let (delta, percent) = change(old, new, bytes, style);
-            Row::new([plain(bytes(old)), plain(bytes(new)), delta, percent], name)
-        })
-        .collect();
-    table(&mut out, "Functions", &["base", "now", "change", ""], &rows, style);
-    out
+    table(out, heading, &["base", "now", "change", ""], &rows, style);
 }
 
 /// A cell: its text, and the text to print, which may carry escapes.
@@ -283,14 +350,14 @@ fn group(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::module;
+    use crate::wasm::tests::module;
 
     const PLAIN: Style = Style { width: None, color: false };
 
     #[test]
     fn reports_crates_and_functions() {
-        let sizes = Sizes::parse(&module([10, 4], true)).unwrap();
-        let report = report("m.wasm", &sizes, 2, PLAIN);
+        let sizes = wasm::Sizes::parse(&module([10, 4], true)).unwrap();
+        let report = report_wasm("m.wasm", &sizes, 2, PLAIN);
         assert!(report.contains("0.0 KiB") && report.contains("mln_util\n"), "{report}");
         assert!(report.lines().next().unwrap().ends_with("KiB with brotli"), "{report}");
         assert!(report.lines().any(|line| line.split_whitespace().eq(["12", "B", "mln_util::f"])), "{report}");
@@ -298,17 +365,32 @@ mod tests {
     }
 
     #[test]
-    fn compares_with_a_base() {
-        let base = Sizes::parse(&module([10, 4], true)).unwrap();
-        let sizes = Sizes::parse(&module([30, 4], true)).unwrap();
-        let report = compare("m.wasm", &base, &sizes, 5, PLAIN);
+    fn compares_wasm_with_a_base() {
+        let base = wasm::Sizes::parse(&module([10, 4], true)).unwrap();
+        let sizes = wasm::Sizes::parse(&module([30, 4], true)).unwrap();
+        let report = compare_wasm("m.wasm", &base, &sizes, 5, PLAIN);
         let row = ["12", "B", "32", "B", "+20", "B", "+166.7%", "mln_util::f"];
         assert!(report.lines().any(|line| line.split_whitespace().eq(row)), "{report}");
         assert!(!report.contains("drop_glue"), "unchanged functions are left out: {report}");
         assert!(report.lines().nth(1).unwrap().starts_with("with brotli: "), "{report}");
-        let same = compare("m.wasm", &base, &base, 5, PLAIN);
+        let same = compare_wasm("m.wasm", &base, &base, 5, PLAIN);
         assert!(same.contains("no change"), "{same}");
         assert!(paint("x", Tone::Grow, Style { width: None, color: true }).starts_with("\x1b[31m"));
+    }
+
+    #[test]
+    fn reports_and_compares_native_sections() {
+        let base =
+            native::Sizes { total: 10_240, gzip: 4_096, sections: BTreeMap::from([(".text".to_owned(), 8_192)]) };
+        let now =
+            native::Sizes { total: 12_288, gzip: 4_608, sections: BTreeMap::from([(".text".to_owned(), 10_240)]) };
+        let single = report_native("libmaplibre_native_c.so", &base, PLAIN);
+        assert!(single.contains("10.0 KiB stripped, 4.0 KiB with gzip"), "{single}");
+        assert!(single.contains(".text"), "{single}");
+        let diff = compare_native("libmaplibre_native_c.so", &base, &now, PLAIN);
+        assert!(diff.contains("+2.0 KiB (+20.0%)"), "{diff}");
+        assert!(diff.contains("with gzip:"), "{diff}");
+        assert!(diff.contains(".text"), "{diff}");
     }
 
     #[test]

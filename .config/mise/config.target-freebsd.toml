@@ -6,7 +6,7 @@
 # package).
 
 [tools]
-# The C compiler and linker: Zig's clang (tools/zig-cc-freebsd.sh).
+# The C compiler and linker: Zig's clang (tools/zig-cc.sh).
 "core:zig" = "0.17.1"
 # devices-cli gives this checkout its own virtual machine, which anyvm boots
 # with the checkout mounted at its own path, and runs each test there. The go
@@ -24,9 +24,10 @@
 # libkvm.
 MLN_FREEBSD_RELEASE = "14.4"
 MLN_FREEBSD_SYSROOT = "{{ xdg_data_home }}/mln-rs/freebsd-{{ env.MLN_FREEBSD_RELEASE }}-base"
-CC_x86_64_unknown_freebsd = "{{ config_root }}/tools/zig-cc-freebsd.sh"
+MLN_ZIG_CC_TARGET = "x86_64-freebsd"
+CC_x86_64_unknown_freebsd = "{{ config_root }}/tools/zig-cc.sh"
 AR_x86_64_unknown_freebsd = "zig ar"
-CARGO_TARGET_X86_64_UNKNOWN_FREEBSD_LINKER = "{{ config_root }}/tools/zig-cc-freebsd.sh"
+CARGO_TARGET_X86_64_UNKNOWN_FREEBSD_LINKER = "{{ config_root }}/tools/zig-cc.sh"
 ANYVM = { value = "{{ tools['http:anyvm'].path }}/anyvm.py", tools = true }
 # Cargo's runner: the virtual machine sees the checkout at its own path, so a
 # test gets its package directory and the RUST_ and MLN_ variables.

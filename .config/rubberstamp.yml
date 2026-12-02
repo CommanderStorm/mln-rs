@@ -213,7 +213,7 @@ ci:
             files:
               - .config/mise/*.target-freebsd.*
               - tools/ci/boot-freebsd.sh
-              - tools/zig-cc-freebsd.sh
+              - tools/zig-cc.sh
           then: apply
     ohos:
       covers: >-

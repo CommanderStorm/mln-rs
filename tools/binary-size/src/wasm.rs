@@ -1,9 +1,5 @@
-//! `wasm-size <module> [--base <module>] [--top <n>] [--html <path>] [--emit-json <path>]`:
-//! how many bytes of a wasm module each crate and function takes, or how they
-//! changed from a base module, as text for a terminal and optionally as a
-//! treemap page (`mise run web:size`) or a JSON snapshot for CI comparisons.
-//! Either `<module>` or `--base` may be a `.wasm` binary or a JSON snapshot
-//! previously written by `--emit-json`.
+//! WebAssembly module size analysis: function/crate attribution, name-section
+//! stripping, and brotli compression sizing.
 //!
 //! The module needs its name section, which rustc writes and wasm-opt keeps
 //! with `-g`. rustc writes demangled names there, with each crate's
@@ -17,104 +13,37 @@
 //! the module's total is also given compressed with brotli, as a server sends
 //! it; compression doesn't split by crate.
 
-mod text;
-mod treemap;
-
 use std::collections::BTreeMap;
-use std::io::{IsTerminal as _, Write as _};
 use std::ops::Range;
-use std::path::Path;
-use std::process::ExitCode;
 
 use serde::{Deserialize, Serialize};
 use wasmparser::{BinaryReader, Name, NameSectionReader, Parser, Payload, TypeRef};
 
+use crate::SNAPSHOT_FORMAT;
+
 /// Crates whose generic code counts toward the crate it's instantiated for.
 const STD_CRATES: &[&str] = &["alloc", "compiler_builtins", "core", "dlmalloc", "hashbrown", "std"];
 
-const SNAPSHOT_FORMAT: u32 = 1;
-
-const USAGE: &str = "usage: wasm-size <module> [--base <module>] [--top <n>] [--html <path>] [--emit-json <path>]
-
-Reads COLUMNS for the width to cut names to, and colors changes on a terminal
-unless NO_COLOR is set.";
-
-fn main() -> ExitCode {
-    match run() {
-        Ok(report) => {
-            // A closed pipe (`| head`) isn't an error.
-            let _ = std::io::stdout().write_all(report.as_bytes());
-            ExitCode::SUCCESS
-        }
-        Err(message) => {
-            eprintln!("wasm-size: {message}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn run() -> Result<String, String> {
-    let mut module = None;
-    let mut base = None;
-    let mut html = None;
-    let mut emit_json = None;
-    let mut top = 20;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--base" => base = Some(args.next().ok_or(USAGE)?),
-            "--html" => html = Some(args.next().ok_or(USAGE)?),
-            "--emit-json" => emit_json = Some(args.next().ok_or(USAGE)?),
-            "--top" => top = args.next().and_then(|n| n.parse().ok()).ok_or(USAGE)?,
-            "-h" | "--help" => return Ok(format!("{USAGE}\n")),
-            _ if module.is_none() && !arg.starts_with('-') => module = Some(arg),
-            _ => return Err(USAGE.into()),
-        }
-    }
-    let module = module.ok_or(USAGE)?;
-    let (title, sizes) = Sizes::read(&module)?;
-    let base = base.map(|base| Sizes::read(&base).map(|(_, sizes)| sizes)).transpose()?;
-    if let Some(path) = emit_json {
-        let json = sizes.to_snapshot_json(&title)?;
-        if let Some(parent) = Path::new(&path).parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        std::fs::write(&path, json).map_err(|e| format!("{path}: {e}"))?;
-    }
-    if let Some(path) = html {
-        std::fs::write(&path, treemap::page(&title, &sizes, base.as_ref())).map_err(|e| format!("{path}: {e}"))?;
-        eprintln!("wasm-size: wrote {path}");
-    }
-    let style = text::Style {
-        width: std::env::var("COLUMNS").ok().and_then(|columns| columns.parse().ok()),
-        color: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
-    };
-    Ok(match &base {
-        Some(base) => text::compare(&title, base, &sizes, top, style),
-        None => text::report(&title, &sizes, top, style),
-    })
-}
-
 /// A module's bytes by item.
 #[derive(Debug, Default)]
-struct Sizes {
+pub(crate) struct Sizes {
     /// The module's size, without its name section.
-    total: u64,
+    pub(crate) total: u64,
     /// The size of that module compressed with brotli at its best quality
     /// and largest window, the `brotli` command's defaults.
-    brotli: u64,
+    pub(crate) brotli: u64,
     /// Each function name, the data segments and each other section.
     /// Functions of the same name, closures among them, add up.
-    items: BTreeMap<String, Item>,
+    pub(crate) items: BTreeMap<String, Item>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Item {
-    bytes: u64,
+pub(crate) struct Item {
+    pub(crate) bytes: u64,
     /// The crate a function counts toward; `None` for an item that isn't a
     /// named function, which is a group of its own.
     #[serde(rename = "crate")]
-    krate: Option<String>,
+    pub(crate) krate: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -135,24 +64,13 @@ impl Item {
 }
 
 impl Sizes {
-    fn read(path: &str) -> Result<(String, Self), String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-        let fallback_title =
-            Path::new(path).file_name().map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into_owned());
-        if bytes.starts_with(b"\0asm") {
-            let sizes = Self::parse(&bytes).map_err(|e| format!("{path}: {e}"))?;
-            Ok((fallback_title, sizes))
-        } else {
-            let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|e| format!("{path}: {e}"))?;
-            if snapshot.format != SNAPSHOT_FORMAT {
-                return Err(format!("{path}: unsupported snapshot format {}", snapshot.format));
-            }
-            let title = if snapshot.name.is_empty() { fallback_title } else { snapshot.name };
-            Ok((title, Self { total: snapshot.total, brotli: snapshot.brotli, items: snapshot.items }))
-        }
+    pub(crate) fn from_snapshot_json(bytes: &[u8], fallback_title: String) -> Result<(String, Self), String> {
+        let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let title = if snapshot.name.is_empty() { fallback_title } else { snapshot.name };
+        Ok((title, Self { total: snapshot.total, brotli: snapshot.brotli, items: snapshot.items }))
     }
 
-    fn to_snapshot_json(&self, name: &str) -> Result<String, String> {
+    pub(crate) fn to_snapshot_json(&self, name: &str) -> Result<String, String> {
         let crates = self.groups().into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
         let snapshot = Snapshot {
             format: SNAPSHOT_FORMAT,
@@ -166,7 +84,7 @@ impl Sizes {
         serde_json::to_string(&snapshot).map_err(|e| e.to_string())
     }
 
-    fn parse(bytes: &[u8]) -> Result<Self, String> {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, String> {
         let mut imported_functions = 0;
         let mut bodies = Vec::new();
         let mut names = BTreeMap::new();
@@ -231,7 +149,7 @@ impl Sizes {
     }
 
     /// The bytes of each crate, and of each item that isn't a named function.
-    fn groups(&self) -> BTreeMap<&str, u64> {
+    pub(crate) fn groups(&self) -> BTreeMap<&str, u64> {
         let mut groups = BTreeMap::new();
         for (name, item) in &self.items {
             *groups.entry(item.group(name)).or_default() += item.bytes;
@@ -240,7 +158,7 @@ impl Sizes {
     }
 
     /// The bytes of each named function.
-    fn functions(&self) -> BTreeMap<&str, u64> {
+    pub(crate) fn functions(&self) -> BTreeMap<&str, u64> {
         self.items
             .iter()
             .filter(|(_, item)| item.krate.is_some())
@@ -338,28 +256,6 @@ pub(crate) fn top_level_find(text: &str, needle: &str) -> Option<usize> {
     None
 }
 
-/// The entries, largest first.
-fn largest<'a>(sizes: &BTreeMap<&'a str, u64>) -> Vec<(&'a str, u64)> {
-    let mut entries: Vec<_> = sizes.iter().map(|(name, bytes)| (*name, *bytes)).collect();
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
-    entries
-}
-
-/// The entries whose size changed, as (name, base, size), largest change
-/// first; an entry one side lacks has size 0 there.
-fn changes<'a>(base: &BTreeMap<&'a str, u64>, sizes: &BTreeMap<&'a str, u64>) -> Vec<(&'a str, u64, u64)> {
-    let mut names: Vec<&str> = base.keys().chain(sizes.keys()).copied().collect();
-    names.sort_unstable();
-    names.dedup();
-    let mut changes: Vec<_> = names
-        .into_iter()
-        .map(|name| (name, base.get(name).copied().unwrap_or(0), sizes.get(name).copied().unwrap_or(0)))
-        .filter(|(_, old, new)| old != new)
-        .collect();
-    changes.sort_by_key(|(_, old, new)| std::cmp::Reverse(new.abs_diff(*old)));
-    changes
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -444,22 +340,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn changes_put_the_largest_first() {
-        let base = BTreeMap::from([("a", 10), ("b", 100), ("c", 5)]);
-        let sizes = BTreeMap::from([("a", 50), ("b", 100), ("d", 1)]);
-        assert_eq!(changes(&base, &sizes), [("a", 10, 50), ("c", 5, 0), ("d", 0, 1)]);
-    }
-
-    #[test]
     fn snapshot_json_round_trips() {
         let sizes = Sizes::parse(&module([10, 4], true)).unwrap();
         let json = sizes.to_snapshot_json("maplibre_native_c_bg.wasm").unwrap();
-        let dir = std::env::temp_dir().join(format!("wasm-size-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("snapshot.json");
-        std::fs::write(&path, &json).unwrap();
-        let (title, loaded) = Sizes::read(path.to_str().unwrap()).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let (title, loaded) = Sizes::from_snapshot_json(json.as_bytes(), "fallback".to_owned()).unwrap();
         assert_eq!(title, "maplibre_native_c_bg.wasm");
         assert_eq!(loaded.total, sizes.total);
         assert_eq!(loaded.brotli, sizes.brotli);

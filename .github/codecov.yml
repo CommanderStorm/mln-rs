@@ -1,5 +1,5 @@
 # Codecov (.github/workflows/ci.yml) tracks project coverage in its web UI but
-# posts no PR comments or commit statuses: tools/ci/pr_comment.py owns the PR
+# posts no PR comments or commit statuses: tools/ci/pr_comment/ owns the PR
 # comment, and carryforward avoids phantom drops when Rubberstamp skips a job.
 codecov:
   require_ci_to_pass: false

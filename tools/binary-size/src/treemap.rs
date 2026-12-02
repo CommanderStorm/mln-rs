@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::{Sizes, closing, top_level_find};
+use crate::wasm::{Sizes, closing, top_level_find};
 
 const TEMPLATE: &str = include_str!("treemap.html");
 
