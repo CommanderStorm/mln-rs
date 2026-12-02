@@ -578,11 +578,13 @@ impl Encoder {
             &mut self.context,
             &mut self.clip_masks,
             &mut self.layer_composite,
-            composites_with_frame_depth,
             &frame,
-            self.pixel_ratio,
-            renderable_size,
-            scissor_rect,
+            crate::render::paint_parameters::PaintTarget {
+                pixel_ratio: self.pixel_ratio,
+                renderable_size,
+                scissor_rect,
+                composites_with_frame_depth,
+            },
         );
 
         // - UPLOAD --------------------------------------------------------

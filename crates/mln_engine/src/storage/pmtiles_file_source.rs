@@ -459,22 +459,16 @@ impl State {
         );
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the request, tile and directory location of one step of the directory walk, how to read it, and its callback"
-    )]
     fn find_tile_address(
         self: &Arc<Self>,
         url: &str,
         req: &Task,
         tile_id: TileId,
-        directory_offset: u64,
-        directory_length: u32,
-        directory_depth: u32,
+        dir: DirectorySlice,
         cache_only: bool,
         callback: AsyncTileCallback,
     ) {
-        if directory_depth > 3 {
+        if dir.depth > 3 {
             callback(
                 (0, 0),
                 Some(Box::new(error(
@@ -492,8 +486,8 @@ impl State {
         self.fetch_directory(
             &url.clone(),
             req,
-            directory_offset,
-            directory_length,
+            dir.offset,
+            dir.length,
             cache_only,
             Arc::new(move |directory: Result<Arc<Directory>, Box<ResourceError>>| {
                 let Some(this) = this.upgrade() else { return };
@@ -526,9 +520,7 @@ impl State {
                         &url,
                         &task,
                         tile_id,
-                        offset,
-                        entry.length(),
-                        directory_depth + 1,
+                        DirectorySlice { offset, length: entry.length(), depth: dir.depth + 1 },
                         cache_only,
                         Arc::clone(&callback),
                     );
@@ -539,6 +531,14 @@ impl State {
             }),
         );
     }
+}
+
+/// Byte slice and recursion depth of one directory in a PMTiles archive.
+#[derive(Clone, Copy)]
+struct DirectorySlice {
+    offset: u64,
+    length: u32,
+    depth: u32,
 }
 
 impl State {
@@ -630,9 +630,7 @@ impl State {
                     &url2,
                     &task,
                     tile_id,
-                    header.root_offset(),
-                    root_length,
-                    0,
+                    DirectorySlice { offset: header.root_offset(), length: root_length, depth: 0 },
                     cache_only,
                     Arc::new(move |tile_address: (u64, u32), tile_error: ErrorPtr| {
                         let Some(this2) = this2.upgrade() else { return };

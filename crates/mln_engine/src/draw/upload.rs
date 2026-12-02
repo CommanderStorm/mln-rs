@@ -80,24 +80,29 @@ impl AttributeSlots {
     }
 }
 
-/// Makes `bindings` the vertex bindings of a draw, indexed by shader
+/// Mutable per-draw attribute arrays updated by [`update_attribute_bindings`].
+pub(crate) struct AttributeBindingState<'a> {
+    pub(crate) overrides: &'a mut VertexAttributeArray,
+    pub(crate) slots: &'a mut AttributeSlots,
+    pub(crate) bindings: &'a mut AttributeBindingArray,
+}
+
+/// Makes `state.bindings` the vertex bindings of a draw, indexed by shader
 /// attribute index: one for each of the program's `attributes` that the
 /// variant `shader` reads, read from the draw's attribute of its name in
-/// `overrides` where it has one, which `slots` finds. An attribute the draw
-/// doesn't have, or has no data for, binds a buffer of its default's value
-/// for `vertex_count` vertices. Returns whether a binding changed; after an
-/// error, some may have.
-#[expect(clippy::too_many_arguments, reason = "the draw's shader, attributes and bindings, and the GPU's")]
+/// `state.overrides` where it has one, which `state.slots` finds. An attribute
+/// the draw doesn't have, or has no data for, binds a buffer of its default's
+/// value for `vertex_count` vertices. Returns whether a binding changed; after
+/// an error, some may have.
 pub(crate) fn update_attribute_bindings(
     gpu: &mut dyn Gpu,
     context: &mut Context,
     shader: &ShaderKey,
     attributes: &[Attribute],
-    overrides: &mut VertexAttributeArray,
-    slots: &mut AttributeSlots,
     vertex_count: usize,
-    bindings: &mut AttributeBindingArray,
+    state: AttributeBindingState<'_>,
 ) -> Result<bool, GpuError> {
+    let AttributeBindingState { overrides, slots, bindings } = state;
     bindings.reserve_exact(attributes.len().saturating_sub(bindings.len()));
     slots.update(shader, attributes, overrides);
     let mut changed = false;

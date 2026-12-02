@@ -17,61 +17,63 @@ use crate::image::decoder;
 use crate::log_target;
 use crate::storage::Data;
 
+/// Metrics and metadata describing one image in a spritesheet.
+#[derive(Default)]
+pub(crate) struct SpriteImageSpec {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+    pub(crate) ratio: f64,
+    pub(crate) sdf: bool,
+    pub(crate) stretch_x: ImageStretches,
+    pub(crate) stretch_y: ImageStretches,
+    pub(crate) content: Option<ImageContent>,
+    pub(crate) text_fit_width: Option<TextFit>,
+    pub(crate) text_fit_height: Option<TextFit>,
+}
+
 /// Extracts an individual image from a spritesheet at the given location.
 /// Logs and returns `None` for invalid metrics or metadata.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the sprite sheet, the image's rectangle, and the metadata of one sprite entry"
-)]
 #[must_use]
-pub(crate) fn create_style_image(
-    id: &str,
-    image: &PremultipliedImage,
-    src_x: i32,
-    src_y: i32,
-    width: i32,
-    height: i32,
-    ratio: f64,
-    sdf: bool,
-    stretch_x: ImageStretches,
-    stretch_y: ImageStretches,
-    content: Option<ImageContent>,
-    text_fit_width: Option<TextFit>,
-    text_fit_height: Option<TextFit>,
-) -> Option<StyleImage> {
+pub(crate) fn create_style_image(id: &str, image: &PremultipliedImage, spec: SpriteImageSpec) -> Option<StyleImage> {
     // Disallow invalid parameter configurations.
-    if width <= 0
-        || height <= 0
-        || width > 1024
-        || height > 1024
-        || ratio <= 0.0
-        || ratio > 10.0
-        || src_x < 0
-        || src_y < 0
-        || i64::from(src_x) + i64::from(width) > i64::from(image.size.width)
-        || i64::from(src_y) + i64::from(height) > i64::from(image.size.height)
+    if spec.width <= 0
+        || spec.height <= 0
+        || spec.width > 1024
+        || spec.height > 1024
+        || spec.ratio <= 0.0
+        || spec.ratio > 10.0
+        || spec.x < 0
+        || spec.y < 0
+        || i64::from(spec.x) + i64::from(spec.width) > i64::from(image.size.width)
+        || i64::from(spec.y) + i64::from(spec.height) > i64::from(image.size.height)
     {
         tracing::error!(
             target: log_target::SPRITE,
-            width,
-            height,
-            x = src_x,
-            y = src_y,
+            width = spec.width,
+            height = spec.height,
+            x = spec.x,
+            y = spec.y,
             image_width = image.size.width,
             image_height = image.size.height,
-            ratio = %to_string_double(ratio),
+            ratio = %to_string_double(spec.ratio),
             "Can't create an image with invalid metrics"
         );
         return None;
     }
 
-    let size = Size::new(width as u32, height as u32);
+    let size = Size::new(spec.width as u32, spec.height as u32);
     let mut dst_image = PremultipliedImage::new(size);
 
     // Copy from the source image into our individual sprite image
-    if let Err(err) =
-        PremultipliedImage::copy(image, &mut dst_image, Point::new(src_x as u32, src_y as u32), Point::new(0, 0), size)
-    {
+    if let Err(err) = PremultipliedImage::copy(
+        image,
+        &mut dst_image,
+        Point::new(spec.x as u32, spec.y as u32),
+        Point::new(0, 0),
+        size,
+    ) {
         tracing::error!(target: log_target::SPRITE, error = %err, "Can't copy sprite image");
         return None;
     }
@@ -79,13 +81,13 @@ pub(crate) fn create_style_image(
     match StyleImage::new(
         id.to_owned(),
         dst_image,
-        ratio as f32,
-        sdf,
-        stretch_x,
-        stretch_y,
-        content,
-        text_fit_width,
-        text_fit_height,
+        spec.ratio as f32,
+        spec.sdf,
+        spec.stretch_x,
+        spec.stretch_y,
+        spec.content,
+        spec.text_fit_width,
+        spec.text_fit_height,
     ) {
         Ok(image) => Some(image),
         Err(ex) => {
@@ -190,21 +192,20 @@ pub fn parse_sprite(id: &str, image: &PremultipliedImage, json: &[u8]) -> Result
         let Some(entry) = value.as_object() else { continue };
         let complete_name = if id == "default" { name.clone() } else { format!("{id}:{name}") };
         // The members are read, and their warnings logged, in this order.
-        let image = create_style_image(
-            &complete_name,
-            image,
-            i32::from(integer(entry, name, "x")),
-            i32::from(integer(entry, name, "y")),
-            i32::from(integer(entry, name, "width")),
-            i32::from(integer(entry, name, "height")),
-            member(entry, name, "pixelRatio", "a number", JSValue::as_f64).unwrap_or(1.0),
-            member(entry, name, "sdf", "a boolean", JSValue::as_bool).unwrap_or(false),
-            stretches(entry, name, "stretchX"),
-            stretches(entry, name, "stretchY"),
-            content(entry, name, "content"),
-            text_fit(entry, name, "textFitWidth"),
-            text_fit(entry, name, "textFitHeight"),
-        );
+        let spec = SpriteImageSpec {
+            x: i32::from(integer(entry, name, "x")),
+            y: i32::from(integer(entry, name, "y")),
+            width: i32::from(integer(entry, name, "width")),
+            height: i32::from(integer(entry, name, "height")),
+            ratio: member(entry, name, "pixelRatio", "a number", JSValue::as_f64).unwrap_or(1.0),
+            sdf: member(entry, name, "sdf", "a boolean", JSValue::as_bool).unwrap_or(false),
+            stretch_x: stretches(entry, name, "stretchX"),
+            stretch_y: stretches(entry, name, "stretchY"),
+            content: content(entry, name, "content"),
+            text_fit_width: text_fit(entry, name, "textFitWidth"),
+            text_fit_height: text_fit(entry, name, "textFitHeight"),
+        };
+        let image = create_style_image(&complete_name, image, spec);
         if let Some(image) = image {
             images.push(Arc::new(image));
         }

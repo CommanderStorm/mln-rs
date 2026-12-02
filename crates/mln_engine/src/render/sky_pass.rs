@@ -18,6 +18,7 @@ use crate::draw::objects::{DrawGeometry, Mesh, Textures, raw_vertices};
 use crate::draw::range::DrawRange;
 use crate::draw::vertex_attribute::Uniforms;
 use crate::render::light::EvaluatedLight;
+use crate::render::paint_parameters::PaintParameters;
 use crate::render::sky::EvaluatedSky;
 use crate::render::static_data::RenderStaticData;
 use crate::shaders::programs;
@@ -98,20 +99,18 @@ pub(crate) struct SkyPass {
 }
 
 impl SkyPass {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the context and camera, the viewport, and the evaluated sky and light that the pass draws"
-    )]
     pub(crate) fn update(
         &mut self,
         gpu: &mut dyn Gpu,
-        context: &mut Context,
-        state: &View,
-        viewport_size: mln_gfx::Size,
-        pixel_ratio: f32,
+        parameters: &mut PaintParameters<'_>,
         evaluated: Option<&EvaluatedSky>,
-        light: &EvaluatedLight,
     ) {
+        let state = parameters.view;
+        let viewport_size = parameters.renderable_size;
+        let pixel_ratio = parameters.pixel_ratio;
+        let light = parameters.light;
+        let context = &mut *parameters.context;
+
         let Some(evaluated) = evaluated.filter(|_| !viewport_size.is_empty()) else {
             self.sky = None;
             self.atmosphere = None;

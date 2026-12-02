@@ -3,7 +3,7 @@ use mln_style::image::{ImageContent, StyleImage, TextFit};
 use tracing::Level;
 
 use crate::image::decode_image;
-use crate::image::sprite::sprite_parser::{create_style_image, parse_sprite};
+use crate::image::sprite::sprite_parser::{SpriteImageSpec, create_style_image, parse_sprite};
 use crate::tests::log_capture::LogCapture;
 
 fn read_file(name: &str) -> Vec<u8> {
@@ -22,8 +22,8 @@ fn emerald() -> PremultipliedImage {
     read_image("emerald.png")
 }
 
-fn create(image: &PremultipliedImage, x: i32, y: i32, w: i32, h: i32, ratio: f64) -> Option<StyleImage> {
-    create_style_image("test", image, x, y, w, h, ratio, false, Vec::new(), Vec::new(), None, None, None)
+fn create(image: &PremultipliedImage, x: i32, y: i32, width: i32, height: i32, ratio: f64) -> Option<StyleImage> {
+    create_style_image("test", image, SpriteImageSpec { x, y, width, height, ratio, ..Default::default() })
 }
 
 fn sprite_error(log: &LogCapture, msg: &str) -> usize {
@@ -69,15 +69,21 @@ fn an_image_outside_its_sheet_or_of_invalid_metrics_is_an_error() {
         assert_eq!(0, log.unchecked_count(), "{metrics}");
     }
 
-    let stretch =
-        create_style_image("test", &sheet, 0, 0, 16, 16, 1.0, false, vec![(-1.0, 3.0)], Vec::new(), None, None, None);
+    let stretch = create_style_image(
+        "test",
+        &sheet,
+        SpriteImageSpec { width: 16, height: 16, ratio: 1.0, stretch_x: vec![(-1.0, 3.0)], ..Default::default() },
+    );
     assert!(stretch.is_none());
     let error = "Can't create an image with invalid metadata error=stretchX is out of bounds or overlapping";
     assert_eq!(1, sprite_error(&log, error));
 
     let content = Some(ImageContent { left: 14.0, top: 14.0, right: 12.0, bottom: 10.0 });
-    let content =
-        create_style_image("test", &sheet, 0, 0, 16, 16, 1.0, false, Vec::new(), Vec::new(), content, None, None);
+    let content = create_style_image(
+        "test",
+        &sheet,
+        SpriteImageSpec { width: 16, height: 16, ratio: 1.0, content, ..Default::default() },
+    );
     assert!(content.is_none());
     assert_eq!(1, sprite_error(&log, "Can't create an image with invalid metadata error=content area is invalid"));
     assert_eq!(0, log.unchecked_count());

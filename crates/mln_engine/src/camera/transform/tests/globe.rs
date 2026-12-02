@@ -473,7 +473,7 @@ fn camera_for_bounds_fits_the_globe() {
     {
         let mut flat = sized(512, 512);
         flat.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), zoom: Some(0.0), ..Default::default() });
-        let flat_fit = crate::map::map::camera_for_lat_lngs(
+        let flat_fit = crate::camera::fit::camera_for_lat_lngs(
             &corners,
             &flat,
             &EdgeInsets::default(),
@@ -485,7 +485,7 @@ fn camera_for_bounds_fits_the_globe() {
         assert_abs_diff_eq!(2.469_485_283_301_220_4, flat_fit.zoom.unwrap(), epsilon = 1e-7);
     }
 
-    let mut fit = crate::map::map::camera_for_lat_lngs(
+    let mut fit = crate::camera::fit::camera_for_lat_lngs(
         &corners,
         &transform,
         &EdgeInsets::default(),
@@ -498,7 +498,7 @@ fn camera_for_bounds_fits_the_globe() {
     assert_abs_diff_eq!(34.717_077_774_070_77, fit.center.unwrap().latitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(2.496_471_116_313_455, fit.zoom.unwrap(), epsilon = 1e-7);
 
-    fit = crate::map::map::camera_for_lat_lngs(
+    fit = crate::camera::fit::camera_for_lat_lngs(
         &corners,
         &transform,
         &insets(15.0, 15.0, 15.0, 15.0),
@@ -512,7 +512,7 @@ fn camera_for_bounds_fits_the_globe() {
     assert_abs_diff_eq!(2.398_525_327_285_389, fit.zoom.unwrap(), epsilon = 1e-7);
 
     transform.jump_to(&CameraOptions { bearing: Some(45.0), ..Default::default() });
-    fit = crate::map::map::camera_for_lat_lngs(
+    fit = crate::camera::fit::camera_for_lat_lngs(
         &corners,
         &transform,
         &EdgeInsets::default(),
@@ -527,7 +527,7 @@ fn camera_for_bounds_fits_the_globe() {
 
     // A cap below the minimum zoom gives the minimum, which the camera can take.
     let none = EdgeInsets::default();
-    fit = crate::map::map::camera_for_lat_lngs(&corners, &transform, &none, &none, -1.0).unwrap();
+    fit = crate::camera::fit::camera_for_lat_lngs(&corners, &transform, &none, &none, -1.0).unwrap();
     assert_abs_diff_eq!(transform.state().min_zoom(), fit.zoom.unwrap(), epsilon = 1e-9);
 }
 
@@ -559,7 +559,8 @@ fn camera_for_bounds_fits_the_padded_view() {
         (none, insets(150.0, 60.0, 0.0, 0.0)),
         (insets(100.0, 0.0, 0.0, 0.0), insets(50.0, 60.0, 20.0, 0.0)),
     ] {
-        let fit = crate::map::map::camera_for_lat_lngs(&corners, &transform, &padding, &margin, f64::INFINITY).unwrap();
+        let fit =
+            crate::camera::fit::camera_for_lat_lngs(&corners, &transform, &padding, &margin, f64::INFINITY).unwrap();
         assert!(fit.center.is_some() && fit.zoom.is_some());
         let mut shown = Transform::from_state(transform.state().clone());
         shown.jump_to(&CameraOptions { padding: Some(padding), ..fit });

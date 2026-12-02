@@ -384,6 +384,17 @@ pub struct GeometryContents {
     pub(crate) bucket_geometry: BucketGeometry,
 }
 
+/// Shared camera, layer, ground, and option context for a rendered-feature query.
+pub(crate) struct RenderedFeatureQuery<'a> {
+    pub(crate) screen: &'a [crate::geo::ScreenCoordinate],
+    pub(crate) ground: Option<crate::query::feature_index::QueryGround<'a>>,
+    pub(crate) view: &'a crate::camera::View,
+    pub(crate) layers: &'a QueryLayers<'a>,
+    pub(crate) options: &'a RenderedQueryOptions,
+    pub(crate) global_state: Option<&'a GlobalStateMap>,
+    pub(crate) proj_matrix: &'a DMat4,
+}
+
 impl GeometryContents {
     pub(crate) fn new(result: LayoutResult, missing: bool, answer: Answer, deps: Dependencies) -> Self {
         let textures = answer.atlases.as_ref().map_or_else(TileAtlasTextures::default, |atlases| {
@@ -441,58 +452,48 @@ impl GeometryContents {
     }
 
     /// Adds the rendered features of tile `id` in `query_geometry` to
-    /// `result`. Over `ground`, where the query's `screen` points meet it,
+    /// `result`. Over `query.ground`, where `query.screen` points meet it,
     /// the features of layers that stand on it are found where they stand.
     /// With `whole_tile`, every feature of the tile is a candidate.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the results, tile, query geometry, screen points and ground, camera, layers, options, global and feature state and projection of a feature query"
-    )]
     pub(crate) fn query_rendered_features(
         &self,
         id: &OverscaledTileID,
         result: &mut QueryResults,
         query_geometry: &mln_style::feature::GeometryCoordinates,
-        (screen, ground, whole_tile): (
-            &[crate::geo::ScreenCoordinate],
-            Option<crate::query::feature_index::QueryGround<'_>>,
-            bool,
-        ),
-        view: &crate::camera::View,
-        layers: &QueryLayers<'_>,
-        options: &RenderedQueryOptions,
-        global_state: Option<&GlobalStateMap>,
-        proj_matrix: &DMat4,
+        whole_tile: bool,
+        query: &RenderedFeatureQuery<'_>,
         feature_state: &SourceFeatureState,
     ) -> Result<(), Error> {
         if self.result.feature_index.data().is_none() {
             return Ok(());
         }
-        let query_padding = self.query_padding(layers);
+        let query_padding = self.query_padding(query.layers);
         let projector = crate::camera::TileProjector::with_data(
-            view,
+            query.view,
             &id.to_unwrapped(),
-            view.projection_data_with(&id.to_unwrapped(), proj_matrix),
+            query.view.projection_data_with(&id.to_unwrapped(), query.proj_matrix),
         );
         let selection = FeatureSelection {
-            layers,
-            options,
-            global_state,
+            layers: query.layers,
+            options: query.options,
+            global_state: query.global_state,
             tile_id: id,
             feature_state: Some(feature_state),
-            world: view.world(),
+            world: query.view.world(),
         };
         let tile_size = mln_style::constants::TILE_SIZE_D * f64::from(id.overscale_factor());
-        let scale = 2f64.powf(view.zoom() - f64::from(id.overscaled_z));
+        let scale = 2f64.powf(query.view.zoom() - f64::from(id.overscaled_z));
         let region = QueryRegion {
             geometry: query_geometry,
-            screen,
-            ground: ground.map(|ground| crate::render::terrain::TileGround::new(ground.elevation, id.to_unwrapped())),
+            screen: query.screen,
+            ground: query
+                .ground
+                .map(|ground| crate::render::terrain::TileGround::new(ground.elevation, id.to_unwrapped())),
             whole_tile,
-            view,
+            view: query.view,
             projector: &projector,
             pixels_to_tile_units: (f64::from(mln_style::constants::EXTENT) / tile_size / scale) as f32,
-            padding: query_padding * view.max_pitch_scale_factor() as f32,
+            padding: query_padding * query.view.max_pitch_scale_factor() as f32,
         };
         self.result.feature_index.query(result, &selection, &region)
     }

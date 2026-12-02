@@ -51,8 +51,18 @@ fn a_drape_clears_its_stencil_over_its_whole_target() {
         let (mut clip_masks, mut layer_composite) = (ClipMasks::default(), LayerComposite::default());
         let size = mln_gfx::Size::new(512, 512);
         let scissor = Scissor::whole(size);
-        let mut parameters =
-            PaintParameters::new(context, &mut clip_masks, &mut layer_composite, false, &frame, 1.0, size, scissor);
+        let mut parameters = PaintParameters::new(
+            context,
+            &mut clip_masks,
+            &mut layer_composite,
+            &frame,
+            crate::render::paint_parameters::PaintTarget {
+                pixel_ratio: 1.0,
+                renderable_size: size,
+                scissor_rect: scissor,
+                composites_with_frame_depth: false,
+            },
+        );
         assert!(!parameters.context.caps().clear_stencil_with_pass);
         let drape = tile(1, 3, 5, 2);
         let transform = TransformParameters::for_drape(view, &drape);

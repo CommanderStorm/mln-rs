@@ -8,6 +8,7 @@ mod camera;
 mod camera_limits;
 mod camera_momentum;
 mod elevation;
+pub(crate) mod fit;
 mod frame_projection;
 mod ground;
 pub(crate) mod map_projection;

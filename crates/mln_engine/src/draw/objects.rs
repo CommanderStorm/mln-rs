@@ -123,19 +123,25 @@ impl Entries {
 /// vertex 0.
 type SegmentGeometry = (usize, Owned<GeometryId>);
 
-/// The geometry of `slots`, with `index_buffer`, whose per-vertex buffers
-/// start `start` vertices into theirs, holding what it is made of.
-#[expect(clippy::too_many_arguments, reason = "the parts of a mesh that its geometry is made of")]
+/// The shader, layouts, vertex slots, and index buffer that [`segment_geometry`]
+/// binds into a GPU geometry.
+struct GeometryParts<'a> {
+    shader: ShaderId,
+    layouts: &'a [VertexBufferLayout],
+    slots: &'a [VertexSlot],
+    index_buffer: BufferId,
+    index_held: Option<Held>,
+}
+
+/// The geometry of `parts.slots`, with `parts.index_buffer`, whose per-vertex
+/// buffers start `start` vertices into theirs, holding what it is made of.
 fn segment_geometry(
     gpu: &mut dyn Gpu,
     context: &Context,
-    shader: ShaderId,
-    layouts: &[VertexBufferLayout],
-    slots: &[VertexSlot],
-    index_buffer: BufferId,
-    index_held: Option<Held>,
+    parts: GeometryParts<'_>,
     start: usize,
 ) -> Result<Owned<GeometryId>, GpuError> {
+    let GeometryParts { shader, layouts, slots, index_buffer, index_held } = parts;
     // On the stack: the geometry's handles take the allocation.
     let mut buffers = [(BufferId::default(), 0); MAX_VERTEX_BUFFERS];
     for (buffer, slot) in buffers.iter_mut().zip(slots) {
@@ -464,10 +470,12 @@ impl DrawObjects {
                 context,
                 &self.shader,
                 program.attributes,
-                &mut self.vertex_attributes,
-                &mut self.vertex_slots_of,
                 self.vertex_count,
-                &mut self.attribute_bindings,
+                upload::AttributeBindingState {
+                    overrides: &mut self.vertex_attributes,
+                    slots: &mut self.vertex_slots_of,
+                    bindings: &mut self.attribute_bindings,
+                },
             );
             if !matches!(updated, Ok(false)) {
                 self.vertex_slots = None;
@@ -488,10 +496,12 @@ impl DrawObjects {
                 context,
                 &self.shader,
                 program.instance_attributes,
-                attrs,
-                &mut self.instance_slots_of,
                 instance_count,
-                &mut self.instance_bindings,
+                upload::AttributeBindingState {
+                    overrides: attrs,
+                    slots: &mut self.instance_slots_of,
+                    bindings: &mut self.instance_bindings,
+                },
             );
             if !matches!(updated, Ok(false)) {
                 self.vertex_slots = None;
@@ -636,11 +646,13 @@ impl DrawObjects {
                 let geometry = segment_geometry(
                     gpu,
                     context,
-                    shader_id,
-                    &self.pipeline_layouts,
-                    slots,
-                    index_buffer,
-                    self.indexes.held(),
+                    GeometryParts {
+                        shader: shader_id,
+                        layouts: &self.pipeline_layouts,
+                        slots,
+                        index_buffer,
+                        index_held: self.indexes.held(),
+                    },
                     start,
                 )?;
                 let id = geometry.id();

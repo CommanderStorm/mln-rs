@@ -243,26 +243,28 @@ pub struct PaintParameters<'a> {
     pub(crate) lent_projection: Option<crate::camera::FrameProjection>,
 }
 
+/// The render target's dimensions, pixel ratio, scissor, and depth-compositing capability.
+#[derive(Clone, Copy)]
+pub(crate) struct PaintTarget {
+    pub(crate) pixel_ratio: f32,
+    pub(crate) renderable_size: Size,
+    pub(crate) scissor_rect: Scissor,
+    pub(crate) composites_with_frame_depth: bool,
+}
+
 impl<'a> PaintParameters<'a> {
     pub(crate) const NUM_SUBLAYERS: i32 = 3;
     pub(crate) const DEPTH_EPSILON: f32 = 1.0 / (1 << 16) as f32;
     pub(crate) const MAX_STENCIL_VALUE: i32 = 255;
 
-    /// The parameters of the encode of `frame`, into a target of
-    /// `renderable_size` device pixels at `pixel_ratio`, drawn within
-    /// `scissor_rect`, which clips with `clip_masks` and composites with
-    /// `layer_composite`, with the frame's depth where
-    /// `composites_with_frame_depth` says it can.
-    #[expect(clippy::too_many_arguments, reason = "the renderer's GPU state, the frame and where it draws")]
+    /// The parameters of the encode of `frame` into `target`, which clips with
+    /// `clip_masks` and composites with `layer_composite`.
     pub(crate) fn new(
         context: &'a mut Context,
         clip_masks: &'a mut ClipMasks,
         layer_composite: &'a mut LayerComposite,
-        composites_with_frame_depth: bool,
         frame: &'a Frame,
-        pixel_ratio: f32,
-        renderable_size: Size,
-        scissor_rect: Scissor,
+        target: PaintTarget,
     ) -> Self {
         let transform_params = &frame.transform;
         let state = &transform_params.view;
@@ -276,12 +278,12 @@ impl<'a> PaintParameters<'a> {
             camera_moving: frame.camera_moving,
             light: &frame.light,
             pass: RenderPass::OPAQUE,
-            pixel_ratio,
-            renderable_size,
+            pixel_ratio: target.pixel_ratio,
+            renderable_size: target.renderable_size,
             pixels_to_gl_units,
             clip_masks,
             layer_composite,
-            composites_with_frame_depth,
+            composites_with_frame_depth: target.composites_with_frame_depth,
             tile_clipping_mask_ids: VecMap::new(),
             next_stencil_id: 1,
             drape_tile: None,
@@ -294,7 +296,7 @@ impl<'a> PaintParameters<'a> {
             ground: None,
             opaque_pass_cutoff: 0,
             symbol_fade_change: frame.symbol_fade_change,
-            scissor_rect,
+            scissor_rect: target.scissor_rect,
             lent_projection: None,
         }
     }

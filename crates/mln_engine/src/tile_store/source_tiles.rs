@@ -34,7 +34,7 @@ use crate::source::erased::UpdateParts;
 use crate::source::{Cover, MapSettings};
 use crate::tile::tile_range::TileRange;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
-use crate::tile_store::contents::Contents;
+use crate::tile_store::contents::{Contents, RenderedFeatureQuery};
 use crate::tile_store::store::{SourceInfo, StoreContext};
 use crate::tile_store::tile::{Tile, TileLoadOrder, TileNecessity};
 use crate::tile_store::tile_cover::{
@@ -245,6 +245,14 @@ impl WantedTiles {
     }
 }
 
+/// The ideal and prefetched tile covers and source-bounds range computed for
+/// one cover update.
+struct DesiredCovers {
+    ideal: Vec<OverscaledTileID>,
+    pan: Vec<OverscaledTileID>,
+    tile_range: Option<TileRange>,
+}
+
 struct CoverContext<'s, 'a, 'p> {
     source: &'s mut SourceTiles,
     ctx: &'s mut StoreContext,
@@ -255,7 +263,7 @@ struct CoverContext<'s, 'a, 'p> {
     /// The tiles the passes cover: the coarse cover's, the terrain's reads
     /// and the view's.
     pass_tiles: &'s HashSet<OverscaledTileID>,
-    tile_range: Option<TileRange>,
+    tile_range: Option<&'s TileRange>,
     needs_relayout: bool,
     /// The ideal pass renders; the pan pass doesn't.
     render: bool,
@@ -371,7 +379,7 @@ impl RenderablesContext for CoverContext<'_, '_, '_> {
     }
 
     fn create_tile(&mut self, id: &OverscaledTileID) -> Option<OverscaledTileID> {
-        if let Some(tile_range) = &self.tile_range
+        if let Some(tile_range) = self.tile_range
             && !tile_range.contains(&id.canonical)
         {
             return None;
@@ -756,38 +764,66 @@ impl SourceTiles {
         // Nothing renders or reads them: the cover's tiles go to the cache,
         // or go.
         if !update.needs_rendering && update.terrain_reads.is_empty() {
-            let cover: Vec<OverscaledTileID> = self.cover().map(|tile| tile.id).collect();
-            for id in cover {
-                if relayout {
-                    self.release(&id, ctx);
-                    continue;
-                }
-                // Optional, so that their expiry requests nothing; one that
-                // hasn't loaded stops loading, and goes.
-                self.set_necessity(&id, ctx, TileNecessity::Optional);
-                if self.tile(&id).is_some_and(Tile::is_renderable) {
-                    self.cache_add(id, ctx);
-                } else {
-                    self.release(&id, ctx);
-                }
-            }
-            // So are the tiles that went on loading in the cache.
-            self.cache_release_loading(ctx, |_| false);
-            self.rendered.clear();
-            #[cfg(feature = "bench")]
-            self.ideal.clear();
-            if self.info.kind != SourceKind::Geometry {
-                std::mem::swap(&mut self.masked, &mut self.masked_before);
-                self.masked.clear();
-                self.unmask_stopped();
-            }
+            self.release_cover_when_idle(relayout, ctx);
             return;
         }
 
         self.handle_wrap_jump(parameters.view.world_copy_longitude() as f32, ctx);
 
         let fade = self.tile_fade(update);
+        let desired = self.compute_desired_covers(update);
 
+        #[cfg(feature = "bench")]
+        {
+            self.ideal.clear();
+            let inside =
+                |id: &&OverscaledTileID| desired.tile_range.as_ref().is_none_or(|range| range.contains(&id.canonical));
+            self.ideal.extend(desired.ideal.iter().filter(inside));
+        }
+
+        // A tile that failed in the cache goes before the cover could take it
+        // back: there it would wait for a retry that may never come.
+        self.cache_release_loading(ctx, |_| true);
+
+        if parameters.view.is_globe() {
+            self.move_tiles_to_wanted_wraps(&desired.ideal, &desired.pan, ctx);
+        }
+
+        let retain = self.apply_cover_passes(update, &desired, relayout, fade, ctx);
+        self.reconcile_cache_and_stale_tiles(update, &desired, &retain, relayout, ctx);
+        self.update_rendered_layers_and_masks(update.layers);
+    }
+
+    fn release_cover_when_idle(&mut self, relayout: bool, ctx: &mut StoreContext) {
+        let cover: Vec<OverscaledTileID> = self.cover().map(|tile| tile.id).collect();
+        for id in cover {
+            if relayout {
+                self.release(&id, ctx);
+                continue;
+            }
+            // Optional, so that their expiry requests nothing; one that
+            // hasn't loaded stops loading, and goes.
+            self.set_necessity(&id, ctx, TileNecessity::Optional);
+            if self.tile(&id).is_some_and(Tile::is_renderable) {
+                self.cache_add(id, ctx);
+            } else {
+                self.release(&id, ctx);
+            }
+        }
+        // So are the tiles that went on loading in the cache.
+        self.cache_release_loading(ctx, |_| false);
+        self.rendered.clear();
+        #[cfg(feature = "bench")]
+        self.ideal.clear();
+        if self.info.kind != SourceKind::Geometry {
+            std::mem::swap(&mut self.masked, &mut self.masked_before);
+            self.masked.clear();
+            self.unmask_stopped();
+        }
+    }
+
+    fn compute_desired_covers(&mut self, update: &CoverUpdate<'_, '_>) -> DesiredCovers {
+        let parameters = update.parameters;
         let zoom = mln_style::math::clamp_f64(
             parameters.view.zoom() + parameters.tile_lod_zoom_shift,
             parameters.min_zoom,
@@ -889,16 +925,11 @@ impl SourceTiles {
             }
         }
 
-        // The ideal tiles, which may still be loading, and the tiles that
-        // stand in for them.
-        let mut retain: BTreeSet<OverscaledTileID> = BTreeSet::new();
-
         // `update_renderables` creates tiles at the ideal zoom or lower, and
         // only uses children from the cache. A cover that picks each tile's
         // zoom by its distance from the camera, as the globe's does, asks for
         // tiles finer than the nominal zoom, up to the source's maximum.
-        let mut tile_range: Option<TileRange> = None;
-        if let Some(bounds) = &update.cover.bounds {
+        let tile_range = update.cover.bounds.as_ref().map(|bounds| {
             let variable_zoom = parameters.tile_lod_mode == TileLodMode::Distance
                 || parameters.view.is_globe()
                 || parameters.terrain.is_some();
@@ -907,87 +938,101 @@ impl SourceTiles {
             } else {
                 std::cmp::min(tile_zoom, i32::from(zoom_range.max))
             };
-            tile_range = Some(self.tile_range(parameters.view.world(), bounds, zoom_range.min, max_zoom as u8));
-        }
+            self.tile_range(parameters.view.world(), bounds, zoom_range.min, max_zoom as u8)
+        });
 
-        #[cfg(feature = "bench")]
-        {
-            self.ideal.clear();
-            let inside = |id: &&OverscaledTileID| tile_range.as_ref().is_none_or(|range| range.contains(&id.canonical));
-            self.ideal.extend(ideal_tiles.iter().filter(inside));
-        }
+        DesiredCovers { ideal: ideal_tiles, pan: pan_tiles, tile_range }
+    }
 
-        // A tile that failed in the cache goes before the cover could take it
-        // back: there it would wait for a retry that may never come.
-        self.cache_release_loading(ctx, |_| true);
+    fn apply_cover_passes(
+        &mut self,
+        update: &CoverUpdate<'_, '_>,
+        desired: &DesiredCovers,
+        relayout: bool,
+        fade: Option<(Instant, Duration)>,
+        ctx: &mut StoreContext,
+    ) -> BTreeSet<OverscaledTileID> {
+        let parameters = update.parameters;
+        let zoom_range = update.cover.zoom_range;
+        let max_parent_tile_overscale_factor = update.style_source.common().max_overscale_factor;
 
-        if parameters.view.is_globe() {
-            self.move_tiles_to_wanted_wraps(&ideal_tiles, &pan_tiles, ctx);
-        }
-
+        // The ideal tiles, which may still be loading, and the tiles that
+        // stand in for them.
+        let mut retain: BTreeSet<OverscaledTileID> = BTreeSet::new();
         let mut previously_rendered = std::mem::take(&mut self.rendered);
-
         let style = self.source_style(update.layers, parameters);
         let pass_tiles: HashSet<OverscaledTileID> =
-            pan_tiles.iter().chain(update.terrain_reads).chain(&ideal_tiles).copied().collect();
-        {
-            let mut cover = CoverContext {
-                source: self,
-                ctx,
-                previously_rendered: &mut previously_rendered,
-                retain: &mut retain,
-                style: &style,
-                update,
-                pass_tiles: &pass_tiles,
-                tile_range,
-                needs_relayout: relayout,
-                render: false,
-                pass_rank: 0,
+            desired.pan.iter().chain(update.terrain_reads).chain(&desired.ideal).copied().collect();
+
+        let mut cover = CoverContext {
+            source: self,
+            ctx,
+            previously_rendered: &mut previously_rendered,
+            retain: &mut retain,
+            style: &style,
+            update,
+            pass_tiles: &pass_tiles,
+            tile_range: desired.tile_range.as_ref(),
+            needs_relayout: relayout,
+            render: false,
+            pass_rank: 0,
+        };
+
+        if !desired.pan.is_empty() {
+            // `[](const UnwrappedTileID&, Tile&) {}` and no prefetched tiles.
+            cover.render = false;
+            update_renderables(&mut cover, &desired.pan, zoom_range, max_parent_tile_overscale_factor);
+        }
+
+        // The terrain's DEM tiles load with the coarse ones, and stand in
+        // for each other as the view's do, but render nothing.
+        if !update.terrain_reads.is_empty() {
+            cover.render = false;
+            update_renderables(&mut cover, update.terrain_reads, zoom_range, max_parent_tile_overscale_factor);
+        }
+
+        cover.render = true;
+        cover.pass_rank = 0;
+        update_renderables(&mut cover, &desired.ideal, zoom_range, max_parent_tile_overscale_factor);
+
+        // An entry the view left stays, held, until enough placements
+        // have committed since it left.
+        let commits = parameters.placement_commits;
+        let previously: Vec<(UnwrappedTileID, Rendered)> =
+            cover.previously_rendered.iter().map(|(id, entry)| (*id, *entry)).collect();
+        for (unwrapped, entry) in previously {
+            let key = entry.key;
+            let Some(tile) = cover.tile(&key) else {
+                continue;
             };
-
-            if !pan_tiles.is_empty() {
-                // `[](const UnwrappedTileID&, Tile&) {}` and no prefetched tiles.
-                cover.render = false;
-                update_renderables(&mut cover, &pan_tiles, zoom_range, max_parent_tile_overscale_factor);
-            }
-
-            // The terrain's DEM tiles load with the coarse ones, and stand in
-            // for each other as the view's do, but render nothing.
-            if !update.terrain_reads.is_empty() {
-                cover.render = false;
-                update_renderables(&mut cover, update.terrain_reads, zoom_range, max_parent_tile_overscale_factor);
-            }
-
-            cover.render = true;
-            cover.pass_rank = 0;
-            update_renderables(&mut cover, &ideal_tiles, zoom_range, max_parent_tile_overscale_factor);
-
-            // An entry the view left stays, held, until enough placements
-            // have committed since it left.
-            let commits = parameters.placement_commits;
-            let previously: Vec<(UnwrappedTileID, Rendered)> =
-                cover.previously_rendered.iter().map(|(id, entry)| (*id, *entry)).collect();
-            for (unwrapped, entry) in previously {
-                let key = entry.key;
-                let Some(tile) = cover.tile(&key) else {
-                    continue;
-                };
-                let held_since = entry.held_since.unwrap_or(commits);
-                if tile.fades_out() && commits < held_since + PLACEMENTS_HELD_FOR_FADE {
-                    let entry = Rendered { held_since: Some(held_since), needs_rendering: false, fade: None, ..entry };
-                    // Optional, so that it requests nothing.
-                    cover.retain_tile(&key, TileNecessity::Optional);
-                    debug_assert!(cover.is_renderable(&key));
-                    cover.source.rendered.entry(unwrapped).or_insert(entry);
-                }
-            }
-
-            match fade {
-                Some((now, duration)) => cover.fade_tiles(now, duration),
-                None => cover.source.rendered.values_mut().for_each(|entry| entry.fade = None),
+            let held_since = entry.held_since.unwrap_or(commits);
+            if tile.fades_out() && commits < held_since + PLACEMENTS_HELD_FOR_FADE {
+                let entry = Rendered { held_since: Some(held_since), needs_rendering: false, fade: None, ..entry };
+                // Optional, so that it requests nothing.
+                cover.retain_tile(&key, TileNecessity::Optional);
+                debug_assert!(cover.is_renderable(&key));
+                cover.source.rendered.entry(unwrapped).or_insert(entry);
             }
         }
 
+        match fade {
+            Some((now, duration)) => cover.fade_tiles(now, duration),
+            None => cover.source.rendered.values_mut().for_each(|entry| entry.fade = None),
+        }
+
+        retain
+    }
+
+    fn reconcile_cache_and_stale_tiles(
+        &mut self,
+        update: &CoverUpdate<'_, '_>,
+        desired: &DesiredCovers,
+        retain: &BTreeSet<OverscaledTileID>,
+        relayout: bool,
+        ctx: &mut StoreContext,
+    ) {
+        let parameters = update.parameters;
+        let tile_size = update.cover.tile_size;
         if self.cache_enabled {
             let size = parameters.view.size();
             let conservative_cache_size = (f64::max(f64::from(size.width) / f64::from(tile_size), 1.0)
@@ -996,7 +1041,7 @@ impl SourceTiles {
                 * 0.5) as usize;
             // A tilted view holds more tiles than its size suggests, and as it
             // turns it passes over more again.
-            let view_cache_size = (ideal_tiles.len() + update.terrain_reads.len()) * VIEWS_CACHED;
+            let view_cache_size = (desired.ideal.len() + update.terrain_reads.len()) * VIEWS_CACHED;
             self.cache_set_size(conservative_cache_size.max(view_cache_size), ctx);
         } else {
             self.cache_set_size(0, ctx);
@@ -1010,7 +1055,7 @@ impl SourceTiles {
         // it would hold up the requests and workers the view's tiles need. A
         // tile whose load failed isn't loading: it goes, and is requested
         // anew if the view comes back, rather than wait out a backoff.
-        let wanted = WantedTiles::new(ideal_tiles.iter().chain(&pan_tiles).chain(update.terrain_reads));
+        let wanted = WantedTiles::new(desired.ideal.iter().chain(&desired.pan).chain(update.terrain_reads));
         self.cache_release_loading(ctx, |id| wanted.is_near(id));
 
         // The cover's tiles that weren't retained go to the cache, or go.
@@ -1040,7 +1085,9 @@ impl SourceTiles {
                 self.release(&id, ctx);
             }
         }
+    }
 
+    fn update_rendered_layers_and_masks(&mut self, layers: &[Arc<dyn ErasedEvaluatedLayer>]) {
         let SourceTiles { tiles, rendered, .. } = self;
         for entry in rendered.values_mut() {
             entry.needs_rendering = false;
@@ -1048,7 +1095,7 @@ impl SourceTiles {
                 continue;
             };
             debug_assert!(tile.is_renderable());
-            for layer_properties in update.layers {
+            for layer_properties in layers {
                 if entry.is_held() && !layer_properties.entry().fades_tiles() {
                     continue;
                 }
@@ -1290,10 +1337,10 @@ impl SourceTiles {
         );
     }
 
-    /// The features the source's rendered tiles draw in `geometry`, screen
+    /// The features the source's rendered tiles draw in `query.screen`, screen
     /// points from the top left, traced past the globe's limb
     /// ([`query_screen_geometry`](crate::query::feature_index::query_screen_geometry)).
-    /// With `ground`, the ground a frame drew of the terrain, a point finds
+    /// With `query.ground`, the ground a frame drew of the terrain, a point finds
     /// features where its line of sight first meets the ground; else, and
     /// where it meets none, on the flat map at sea level. Every rendered
     /// tile is a candidate for layers that stand on the ground
@@ -1301,20 +1348,14 @@ impl SourceTiles {
     /// For `volume` layers, which draw 3D geometry, the candidates are those
     /// that stand anywhere along the query's lines of sight
     /// ([`QueryRegion::geometry`](crate::query::feature_index::QueryRegion::geometry)).
-    #[expect(clippy::too_many_arguments, reason = "the query's geometry, ground, camera, layers and options")]
     pub(crate) fn query_rendered_features(
         &self,
-        geometry: &[crate::geo::ScreenCoordinate],
-        ground: Option<crate::query::feature_index::QueryGround<'_>>,
+        query: &RenderedFeatureQuery<'_>,
         volume: bool,
-        view: &crate::camera::View,
-        layers: &crate::query::feature_index::QueryLayers<'_>,
-        options: &crate::query::RenderedQueryOptions,
-        global_state: Option<&mln_style::expression::GlobalStateMap>,
-        proj_matrix: &glam::DMat4,
     ) -> Result<crate::query::feature_index::QueryResults, mln_style::error::Error> {
         use crate::camera::tile_coordinate::TileCoordinate;
 
+        let &RenderedFeatureQuery { screen: geometry, ground, view, layers, .. } = query;
         let feature_state = &self.info.feature_state;
 
         let mut result = crate::query::feature_index::QueryResults::default();
@@ -1501,12 +1542,8 @@ impl SourceTiles {
                     &tile.id,
                     &mut found,
                     &tile_space_query_geometry,
-                    (geometry, ground, whole_tiles),
-                    view,
-                    layers,
-                    options,
-                    global_state,
-                    proj_matrix,
+                    whole_tiles,
+                    query,
                     feature_state,
                 )?;
                 for (layer_id, features) in found {
