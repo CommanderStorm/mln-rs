@@ -19,11 +19,7 @@ mod feature_state;
 // The fallback font faces of a map's options.
 mod font_faces;
 // Rings and surfaces of the backends that report a frame's depth.
-#[cfg(any(
-    all(feature = "webgpu", not(target_family = "wasm")),
-    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
-    all(feature = "gl", target_os = "linux"),
-))]
+#[cfg(any(has_native_webgpu, has_vulkan, all(feature = "gl", target_os = "linux")))]
 mod frame_depth;
 mod gestures;
 // The style's global state, as layers draw it.

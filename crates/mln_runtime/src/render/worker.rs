@@ -135,7 +135,7 @@ impl TargetInit {
         }
     }
 
-    #[cfg(all(target_family = "wasm", feature = "webgpu"))]
+    #[cfg(has_wasm_webgpu)]
     fn set_device(&mut self, made: Device) {
         match self {
             TargetInit::Offscreen(device @ None) | TargetInit::Surface { device: device @ None, .. } => {

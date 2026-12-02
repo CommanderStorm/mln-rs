@@ -119,11 +119,7 @@ fn a_device_names_its_gpu_by_index() {
 /// A host of a ring of its own textures, which hands frames back with a
 /// sync object of its own, of [`SyncingHost::KIND`], and takes the
 /// session's of the same kind.
-#[cfg(any(
-    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
-    all(feature = "d3d12", windows),
-    all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
-))]
+#[cfg(any(has_vulkan, has_d3d12, all(has_metal, target_arch = "aarch64")))]
 trait SyncingHost {
     const KIND: SyncKind;
     type Texture: Clone;
@@ -148,11 +144,7 @@ trait SyncingHost {
 ///
 /// The caller holds `device` past the end, so that `host` destroys its
 /// objects before the device goes.
-#[cfg(any(
-    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
-    all(feature = "d3d12", windows),
-    all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"),
-))]
+#[cfg(any(has_vulkan, has_d3d12, all(has_metal, target_arch = "aarch64")))]
 fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames<H: SyncingHost>(device: &Device, mut host: H) {
     let (old, new) = ([host.texture()], [host.texture()]);
     let runtime = runtime();
@@ -184,10 +176,7 @@ fn a_new_ring_or_a_release_hands_over_the_sync_after_its_frames<H: SyncingHost>(
     wait(session.detach());
 }
 
-#[cfg(all(
-    feature = "vulkan",
-    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-))]
+#[cfg(has_vulkan)]
 mod vulkan {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -756,7 +745,7 @@ mod vulkan {
 
 // Rings of the host's D3D12 textures, which the host reads on the device's
 // queue: after the session's shared fence, or in the queue's order.
-#[cfg(all(feature = "d3d12", windows))]
+#[cfg(has_d3d12)]
 mod d3d12_ring {
     use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE};
     use windows::Win32::Graphics::Direct3D12::{
@@ -1655,7 +1644,7 @@ mod gl {
     }
 }
 
-#[cfg(all(feature = "metal", target_vendor = "apple", target_arch = "aarch64"))]
+#[cfg(all(has_metal, target_arch = "aarch64"))]
 mod metal {
     use mln_mtl::objc2::rc::Retained;
     use mln_mtl::objc2::runtime::ProtocolObject;

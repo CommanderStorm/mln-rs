@@ -28,14 +28,7 @@
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable))]
 
-#[cfg(not(any(
-    feature = "webgpu",
-    feature = "metal",
-    feature = "vulkan",
-    // Outside Windows, `d3d12` builds no backend.
-    all(feature = "d3d12", windows),
-    feature = "gl"
-)))]
+#[cfg(not(any(feature = "webgpu", has_metal, has_vulkan, has_d3d12, feature = "gl")))]
 compile_error!(
     "mln_runtime renders with at least one backend: enable `webgpu`, `metal`, `vulkan`, `gl` or, on Windows, `d3d12`"
 );

@@ -41,7 +41,7 @@ impl Display {
 
     /// `map`, a continuous map of `runtime`, drawn into `target`, with the
     /// runtime's events from now on recorded.
-    #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+    #[cfg(has_native_webgpu)]
     pub(crate) fn of(
         runtime: crate::support::TestRuntime,
         map: mln_runtime::Map,

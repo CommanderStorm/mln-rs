@@ -4,7 +4,7 @@
 // the error, and a continuous map reports it once, shows what drew, and
 // draws again later.
 
-#![cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+#![cfg(has_native_webgpu)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

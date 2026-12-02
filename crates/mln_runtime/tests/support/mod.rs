@@ -481,7 +481,7 @@ impl Drop for TempDir {
 
 /// Loads the system's EGL library, or `MLN_EGL_LIBRARY` / `libEGL.dylib` on
 /// macOS.
-#[cfg(all(feature = "gl", unix, not(all(target_vendor = "apple", not(target_os = "macos")))))]
+#[cfg(all(has_gl_device, unix))]
 #[expect(unsafe_code, reason = "loading EGL through khronos-egl is FFI")]
 pub(crate) fn load_egl() -> Option<khronos_egl::DynamicInstance<khronos_egl::EGL1_4>> {
     type Egl = khronos_egl::DynamicInstance<khronos_egl::EGL1_4>;

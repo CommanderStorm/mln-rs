@@ -1,5 +1,6 @@
 //! Render sessions: the renderers that draw maps into their targets.
 
+mod backends;
 mod driver;
 mod frame;
 mod local;

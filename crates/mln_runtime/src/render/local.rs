@@ -34,14 +34,14 @@ use mln_style::size::Size;
 use super::target::{
     BorrowedRing, Device, DeviceOptions, FrameTexture, RingKind, Surface, SurfaceKind, SurfaceOverlay,
 };
-use super::{gfx_error, gfx_size};
+use super::{backends, gfx_error, gfx_size};
 
 /// A target of the backend `B` that a session draws into.
-type Target<B> = Box<dyn FrameTarget<Gpu = <B as RendererBackend>::Gpu>>;
+pub(super) type Target<B> = Box<dyn FrameTarget<Gpu = <B as RendererBackend>::Gpu>>;
 
 /// Frames given back to the host: a ring of its textures, on the backend
 /// `B`.
-trait Borrowed<B: LocalBackend>: FrameTarget<Gpu = B::Gpu> {
+pub(super) trait Borrowed<B: LocalBackend>: FrameTarget<Gpu = B::Gpu> {
     fn select(&mut self, slot: usize);
     fn release(&mut self, gpu: &mut B::Gpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error>;
     fn discard(&mut self, gpu: &mut B::Gpu, slot: usize);
@@ -56,7 +56,7 @@ trait Borrowed<B: LocalBackend>: FrameTarget<Gpu = B::Gpu> {
 
 /// Frames queued for the host: a ring of the target's own images, which it
 /// exports, on the backend `B`.
-trait Exported<B: RendererBackend>: FrameTarget<Gpu = B::Gpu> {
+pub(super) trait Exported<B: RendererBackend>: FrameTarget<Gpu = B::Gpu> {
     fn select(&mut self, slot: usize);
     fn release(&mut self, gpu: &mut B::Gpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error>;
     fn discard(&mut self, gpu: &mut B::Gpu, slot: usize);
@@ -118,7 +118,7 @@ impl<E: Exporter> Exported<<E::Ring as RingBackend>::Renderer> for ring::Exporte
 }
 
 /// What a [`BackendGfx`] draws into, which it makes on its backend.
-enum FramesInit<'a> {
+pub(super) enum FramesInit<'a> {
     Offscreen(mln_gfx::Size),
     Borrowed(BorrowedRing, SyncKind),
     Exported { device: &'a Device, ring: &'a ExportedRing, kind: ExportKind, size: mln_gfx::Size, producer: SyncKind },
@@ -129,13 +129,13 @@ fn no_ring() -> Error {
     Error::unsupported("the session's backend renders into no ring of this kind")
 }
 
-fn no_surface() -> Error {
+pub(super) fn no_surface() -> Error {
     Error::unsupported("the session's backend presents to no surface of this kind")
 }
 
 /// A backend of the build, and the targets that the session makes on it.
 /// A kind of target that a backend has none of fails with `Unsupported`.
-trait LocalBackend: RendererBackend + Sized {
+pub(super) trait LocalBackend: RendererBackend + Sized {
     /// The host's textures of a ring that the backend renders into.
     type RingTextures;
 
@@ -182,262 +182,9 @@ trait LocalBackend: RendererBackend + Sized {
     }
 }
 
-#[cfg(feature = "webgpu")]
-impl LocalBackend for mln_webgpu::RendererBackend {
-    #[cfg(not(target_family = "wasm"))]
-    type RingTextures = mln_webgpu::BorrowedTextures;
-    #[cfg(target_family = "wasm")]
-    type RingTextures = std::convert::Infallible;
-
-    fn ring_textures(ring: RingKind) -> Option<Self::RingTextures> {
-        match ring {
-            #[cfg(not(target_family = "wasm"))]
-            RingKind::WebGpu(textures) => Some(textures),
-            _ => None,
-        }
-    }
-
-    fn by_type(&self) -> BackendRef<'_> {
-        BackendRef::WebGpu(self)
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
-        Ok(Box::new(mln_webgpu::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)?))
-    }
-
-    fn surface(
-        &mut self,
-        surface: Surface,
-        overlay: Option<SurfaceOverlay>,
-        size: mln_gfx::Size,
-    ) -> Result<Target<Self>, Error> {
-        let kind = surface.kind;
-        #[cfg(target_family = "wasm")]
-        let format = match &kind {
-            SurfaceKind::WebCanvas { format: Some(format), .. } => Some(match format {
-                super::target::CanvasFormat::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
-                super::target::CanvasFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
-                super::target::CanvasFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
-            }),
-            _ => None,
-        };
-        #[cfg(not(target_family = "wasm"))]
-        let format = None;
-        let overlay = overlay_of(overlay, |overlay| {
-            if let SurfaceOverlay::WebGpu(overlay) = overlay { Ok(overlay) } else { Err(overlay) }
-        })?;
-        let target = webgpu_surface(self, kind)?;
-        let options = mln_webgpu::SurfaceOptions {
-            cap_frame_rate: surface.cap_frame_rate,
-            format,
-            ..mln_webgpu::SurfaceOptions::default()
-        };
-        let mut target = mln_webgpu::SurfaceTarget::new(self, target, size, options).map_err(gfx_error)?;
-        target.set_overlay(overlay);
-        Ok(Box::new(target))
-    }
-}
-
-#[cfg(all(feature = "metal", target_vendor = "apple"))]
-impl LocalBackend for mln_mtl::RendererBackend {
-    type RingTextures = mln_mtl::BorrowedTextures;
-
-    fn ring_textures(ring: RingKind) -> Option<Self::RingTextures> {
-        if let RingKind::Metal(textures) = ring { Some(textures) } else { None }
-    }
-
-    fn by_type(&self) -> BackendRef<'_> {
-        BackendRef::Metal(self)
-    }
-
-    fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
-        Ok(Box::new(mln_mtl::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)?))
-    }
-
-    fn exported(
-        &mut self,
-        _device: &Device,
-        ring: &ExportedRing,
-        kind: ExportKind,
-        size: mln_gfx::Size,
-        producer: SyncKind,
-    ) -> Result<Box<dyn Exported<Self>>, Error> {
-        Ok(Box::new(mln_mtl::ExportedTarget::new(self, ring, kind, size, producer).map_err(gfx_error)?))
-    }
-
-    fn surface(
-        &mut self,
-        surface: Surface,
-        overlay: Option<SurfaceOverlay>,
-        size: mln_gfx::Size,
-    ) -> Result<Target<Self>, Error> {
-        let layer = match surface.kind {
-            SurfaceKind::MetalLayer(layer) => layer,
-            SurfaceKind::Window(window) => mln_mtl::Layer::of_window(&*window).map_err(gfx_error)?,
-            _ => return Err(no_surface()),
-        };
-        let overlay =
-            overlay_of(
-                overlay,
-                |overlay| {
-                    if let SurfaceOverlay::Metal(overlay) = overlay { Ok(overlay) } else { Err(overlay) }
-                },
-            )?;
-        let mut target = mln_mtl::SurfaceTarget::new(self, layer, size, surface.cap_frame_rate);
-        target.set_overlay(overlay);
-        Ok(Box::new(target))
-    }
-}
-
-#[cfg(all(
-    feature = "vulkan",
-    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-))]
-impl LocalBackend for mln_vulkan::RendererBackend {
-    type RingTextures = mln_vulkan::BorrowedImages;
-
-    fn ring_textures(ring: RingKind) -> Option<Self::RingTextures> {
-        if let RingKind::Vulkan(images) = ring { Some(images) } else { None }
-    }
-
-    fn by_type(&self) -> BackendRef<'_> {
-        BackendRef::Vulkan(self)
-    }
-
-    fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
-        Ok(Box::new(mln_vulkan::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)?))
-    }
-
-    fn exported(
-        &mut self,
-        _device: &Device,
-        ring: &ExportedRing,
-        kind: ExportKind,
-        size: mln_gfx::Size,
-        producer: SyncKind,
-    ) -> Result<Box<dyn Exported<Self>>, Error> {
-        Ok(Box::new(mln_vulkan::ExportedTarget::new(self, ring, kind, size, producer).map_err(gfx_error)?))
-    }
-
-    fn surface(
-        &mut self,
-        surface: Surface,
-        overlay: Option<SurfaceOverlay>,
-        size: mln_gfx::Size,
-    ) -> Result<Target<Self>, Error> {
-        let overlay = vulkan_overlay(overlay)?;
-        let mut target = match surface.kind {
-            SurfaceKind::Window(window) => {
-                mln_vulkan::SurfaceTarget::new(self, window, size, surface.cap_frame_rate).map_err(gfx_error)?
-            }
-            SurfaceKind::Vulkan(host) => {
-                mln_vulkan::SurfaceTarget::on_host_surface(self, host, size, surface.cap_frame_rate)
-                    .map_err(gfx_error)?
-            }
-            _ => return Err(no_surface()),
-        };
-        target.set_overlay(self.gpu(), overlay);
-        Ok(Box::new(target))
-    }
-}
-
-#[cfg(all(feature = "d3d12", windows))]
-impl LocalBackend for mln_d3d12::RendererBackend {
-    type RingTextures = mln_d3d12::BorrowedTextures;
-
-    fn ring_textures(ring: RingKind) -> Option<Self::RingTextures> {
-        if let RingKind::D3d12(textures) = ring { Some(textures) } else { None }
-    }
-
-    fn by_type(&self) -> BackendRef<'_> {
-        BackendRef::D3d12(self)
-    }
-
-    fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
-        Ok(Box::new(mln_d3d12::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)?))
-    }
-
-    fn exported(
-        &mut self,
-        _device: &Device,
-        ring: &ExportedRing,
-        kind: ExportKind,
-        size: mln_gfx::Size,
-        producer: SyncKind,
-    ) -> Result<Box<dyn Exported<Self>>, Error> {
-        Ok(Box::new(mln_d3d12::ExportedTarget::new(self, ring, kind, size, producer).map_err(gfx_error)?))
-    }
-
-    fn surface(
-        &mut self,
-        surface: Surface,
-        overlay: Option<SurfaceOverlay>,
-        size: mln_gfx::Size,
-    ) -> Result<Target<Self>, Error> {
-        let overlay = || {
-            overlay_of(overlay, |overlay| match overlay {
-                SurfaceOverlay::D3d12(overlay) => Ok(overlay),
-                other => Err(other),
-            })
-        };
-        let (mut target, overlay) = match surface.kind {
-            SurfaceKind::Window(window) => {
-                let overlay = overlay()?;
-                (mln_d3d12::SurfaceTarget::new(self, window, size).map_err(gfx_error)?, overlay)
-            }
-            SurfaceKind::D3d12Composition { composition, thread } => {
-                if composition.is_swap_chain_panel() && thread != std::thread::current().id() {
-                    return Err(Error::unsupported(
-                        "a SwapChainPanel takes its swap chain on its UI thread, which made the surface: attach it \
-                         with Driver::CallerThread, serviced there",
-                    ));
-                }
-                let overlay = overlay()?;
-                (mln_d3d12::SurfaceTarget::for_composition(self, composition, size).map_err(gfx_error)?, overlay)
-            }
-            _ => return Err(no_surface()),
-        };
-        target.set_overlay(self.gpu(), overlay);
-        Ok(Box::new(target))
-    }
-}
-
-#[cfg(feature = "gl")]
-impl LocalBackend for mln_gl::RendererBackend {
-    type RingTextures = mln_gl::BorrowedTextures;
-
-    fn ring_textures(ring: RingKind) -> Option<Self::RingTextures> {
-        match ring {
-            RingKind::Gl(textures) => Some(textures),
-            _ => None,
-        }
-    }
-
-    fn by_type(&self) -> BackendRef<'_> {
-        BackendRef::Gl(self)
-    }
-
-    fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
-        Ok(Box::new(mln_gl::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)?))
-    }
-
-    #[cfg(all(unix, not(target_vendor = "apple")))]
-    fn exported(
-        &mut self,
-        _device: &Device,
-        ring: &ExportedRing,
-        kind: ExportKind,
-        size: mln_gfx::Size,
-        producer: SyncKind,
-    ) -> Result<Box<dyn Exported<Self>>, Error> {
-        Ok(Box::new(mln_gl::ExportedTarget::new(self, ring, kind, size, producer).map_err(gfx_error)?))
-    }
-}
-
 /// What a session draws with and into, whatever its backend: the methods of
 /// [`LocalTarget`] that reach the backend, each one dynamic call.
-trait Gfx {
+pub(super) trait Gfx {
     fn backend(&self) -> BackendRef<'_>;
     fn frames(&self) -> FramesKind;
     fn renderer(&self) -> Option<&Renderer>;
@@ -468,7 +215,7 @@ trait Gfx {
 
 /// What a session draws into.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FramesKind {
+pub(super) enum FramesKind {
     Offscreen,
     Presenting,
     Borrowed { released: bool },
@@ -529,7 +276,7 @@ impl<B: LocalBackend> Frames<B> {
 }
 
 /// `backend`, and what `init` says it draws into, made on it.
-fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
+pub(super) fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
     let frames = match init {
         #[cfg(not(target_family = "wasm"))]
         FramesInit::Offscreen(size) => Frames::Offscreen(OffscreenTarget::new(size)),
@@ -554,16 +301,13 @@ fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Result<Box<dyn 
 
 /// `backend`, presenting with `target`.
 #[cfg_attr(
-    not(any(
-        feature = "gl",
-        all(
-            feature = "vulkan",
-            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-        )
-    )),
+    not(any(feature = "gl", has_vulkan)),
     expect(dead_code, reason = "only Vulkan and OpenGL make backends of a surface's own")
 )]
-fn presenting<B: LocalBackend>(backend: B, target: impl FrameTarget<Gpu = B::Gpu> + 'static) -> Box<dyn Gfx> {
+pub(super) fn presenting<B: LocalBackend>(
+    backend: B,
+    target: impl FrameTarget<Gpu = B::Gpu> + 'static,
+) -> Box<dyn Gfx> {
     Box::new(BackendGfx { backend, frames: Frames::Presenting(Some(Box::new(target))), renderer: None })
 }
 
@@ -770,46 +514,27 @@ impl<B: LocalBackend> Drop for BackendGfx<B> {
 fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
     match device {
         #[cfg(feature = "webgpu")]
-        Device::WebGpu(device) => gfx(mln_webgpu::RendererBackend::new(device), init),
-        #[cfg(all(feature = "metal", target_vendor = "apple"))]
-        Device::Metal(device) => gfx(mln_mtl::RendererBackend::new(device), init),
-        #[cfg(all(
-            feature = "vulkan",
-            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-        ))]
-        Device::Vulkan(device) => gfx(mln_vulkan::RendererBackend::new(device).map_err(gfx_error)?, init),
-        #[cfg(all(feature = "d3d12", windows))]
-        Device::D3d12(device) => gfx(mln_d3d12::RendererBackend::new(device).map_err(gfx_error)?, init),
-        #[cfg(all(feature = "gl", not(target_family = "wasm")))]
-        Device::Gl(device) => gfx(mln_gl::RendererBackend::new(device).map_err(gfx_error)?, init),
-        #[cfg(all(feature = "gl", target_family = "wasm"))]
-        Device::WebGl(Some(device)) => gfx(mln_gl::RendererBackend::from_web_gl(device), init),
-        #[cfg(all(feature = "gl", target_family = "wasm"))]
-        Device::WebGl(None) => {
-            drop(init);
-            Err(Error::unsupported(
-                "WebGL2 renders into a canvas, or into borrowed textures on a wrapped WebGL2 context",
-            ))
-        }
+        Device::WebGpu(device) => backends::webgpu::new_gfx(device, init),
+        #[cfg(has_metal)]
+        Device::Metal(device) => backends::metal::new_gfx(device, init),
+        #[cfg(has_vulkan)]
+        Device::Vulkan(device) => backends::vulkan::new_gfx(device, init),
+        #[cfg(has_d3d12)]
+        Device::D3d12(device) => backends::d3d12::new_gfx(device, init),
+        #[cfg(has_native_gl)]
+        Device::Gl(device) => backends::gl::new_gfx_native(device, init),
+        #[cfg(has_webgl)]
+        Device::WebGl(device) => backends::gl::new_gfx_webgl(device.as_ref(), init),
     }
 }
 
 /// The overlay of the backend that `own` picks out of `overlay`. Fails with
 /// `Unsupported` for another backend's.
 #[cfg_attr(
-    not(any(
-        feature = "webgpu",
-        all(feature = "metal", target_vendor = "apple"),
-        all(
-            feature = "vulkan",
-            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-        ),
-        all(feature = "d3d12", windows),
-        all(feature = "gl", any(windows, all(unix, not(target_vendor = "apple")))),
-    )),
+    not(any(feature = "webgpu", has_metal, has_vulkan, has_d3d12, has_gl_window)),
     expect(dead_code, reason = "a build without a backend that takes overlays uses none")
 )]
-fn overlay_of<T>(
+pub(super) fn overlay_of<T>(
     overlay: Option<SurfaceOverlay>,
     own: impl FnOnce(SurfaceOverlay) -> Result<T, SurfaceOverlay>,
 ) -> Result<Option<T>, Error> {
@@ -817,57 +542,6 @@ fn overlay_of<T>(
         .map(own)
         .transpose()
         .map_err(|_| Error::unsupported("the surface's overlay is for another backend than the session's"))
-}
-
-#[cfg(all(
-    feature = "vulkan",
-    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-))]
-fn vulkan_overlay(overlay: Option<SurfaceOverlay>) -> Result<Option<Box<dyn mln_vulkan::Overlay>>, Error> {
-    overlay_of(overlay, |overlay| match overlay {
-        SurfaceOverlay::Vulkan(overlay) => Ok(overlay),
-        other => Err(other),
-    })
-}
-
-/// A wgpu surface of `kind`, made with the instance of `backend`'s device
-/// where the host didn't make it.
-#[cfg(feature = "webgpu")]
-fn webgpu_surface(backend: &mln_webgpu::RendererBackend, kind: SurfaceKind) -> Result<wgpu::Surface<'static>, Error> {
-    let instance = || {
-        backend
-            .device()
-            .instance()
-            .ok_or_else(|| Error::invalid_argument("the session's device has no instance to make a surface with"))
-    };
-    let made = match kind {
-        #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
-        SurfaceKind::Wgpu(surface) => return Ok(surface),
-        SurfaceKind::Window(window) => instance()?.create_surface(window),
-        #[cfg(target_family = "wasm")]
-        SurfaceKind::WebCanvas { canvas, .. } => {
-            use wasm_bindgen::JsCast as _;
-            let target = match canvas.dyn_into::<web_sys::OffscreenCanvas>() {
-                Ok(canvas) => wgpu::SurfaceTarget::OffscreenCanvas(canvas),
-                Err(canvas) => wgpu::SurfaceTarget::Canvas(canvas.unchecked_into()),
-            };
-            instance()?.create_surface(target)
-        }
-        #[cfg(all(feature = "metal", target_vendor = "apple"))]
-        SurfaceKind::MetalLayer(_) => return Err(Error::unsupported("a Metal layer presents on a Metal device")),
-        #[cfg(all(
-            feature = "vulkan",
-            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-        ))]
-        SurfaceKind::Vulkan(_) => return Err(Error::unsupported("a Vulkan surface presents on a Vulkan device")),
-        #[cfg(all(feature = "gl", not(target_family = "wasm")))]
-        SurfaceKind::Gl(_) => return Err(Error::unsupported("an EGL surface presents on an OpenGL device")),
-        #[cfg(all(feature = "d3d12", windows))]
-        SurfaceKind::D3d12Composition { .. } => {
-            return Err(Error::unsupported("a composition swap chain presents on a D3D12 device"));
-        }
-    };
-    made.map_err(|error| Error::failed(format!("can't make a surface on the window: {error}")))
 }
 
 /// A backend of the target's own on `device` and a target that presents to
@@ -883,58 +557,25 @@ fn surface_backend(
 ) -> Result<Box<dyn Gfx>, Error> {
     let cap_frame_rate = surface.cap_frame_rate;
     match (device, surface.kind) {
-        #[cfg(all(
-            feature = "vulkan",
-            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-        ))]
+        #[cfg(has_vulkan)]
         (Device::Vulkan(device), SurfaceKind::Window(window)) => {
-            let overlay = vulkan_overlay(overlay)?;
-            let (mut backend, mut target) =
-                mln_vulkan::SurfaceTarget::with_backend(device, window, size, cap_frame_rate).map_err(gfx_error)?;
-            target.set_overlay(backend.gpu(), overlay);
-            Ok(presenting(backend, target))
+            backends::vulkan::window_surface_gfx(device, window, overlay, size, cap_frame_rate)
         }
-        #[cfg(all(
-            feature = "vulkan",
-            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-        ))]
-        (Device::Vulkan(device), kind @ SurfaceKind::Vulkan(_)) => gfx(
-            mln_vulkan::RendererBackend::presenting(device).map_err(gfx_error)?,
-            FramesInit::Surface(Surface { kind, cap_frame_rate }, overlay, size),
-        ),
-        #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+        #[cfg(has_vulkan)]
+        (Device::Vulkan(device), kind @ SurfaceKind::Vulkan(_)) => {
+            backends::vulkan::host_surface_gfx(device, kind, overlay, size, cap_frame_rate)
+        }
+        #[cfg(has_native_gl)]
         (Device::Gl(device), SurfaceKind::Gl(host)) => {
-            if overlay.is_some() {
-                return Err(Error::unsupported("a host's EGL surface takes no overlay"));
-            }
-            let (backend, target) = mln_gl::HostSurfaceTarget::with_backend(device, host, size).map_err(gfx_error)?;
-            Ok(presenting(backend, target))
+            backends::gl::host_surface_gfx(device, host, overlay.as_ref(), size)
         }
-        #[cfg(all(feature = "gl", any(windows, all(unix, not(target_vendor = "apple")))))]
+        #[cfg(has_gl_window)]
         (Device::Gl(_), SurfaceKind::Window(window)) => {
-            let overlay = overlay_of(overlay, |overlay| match overlay {
-                SurfaceOverlay::Gl(overlay) => Ok(overlay),
-                other => Err(other),
-            })?;
-            let (mut backend, mut target) =
-                mln_gl::SurfaceTarget::with_backend(window, size, cap_frame_rate).map_err(gfx_error)?;
-            target.set_overlay(&mut backend.gpu(), overlay);
-            Ok(presenting(backend, target))
+            backends::gl::window_surface_gfx(window, overlay, size, cap_frame_rate)
         }
-        #[cfg(all(feature = "gl", target_family = "wasm"))]
+        #[cfg(has_webgl)]
         (Device::WebGl(wrapped), SurfaceKind::WebCanvas { canvas, .. }) => {
-            use wasm_bindgen::JsCast as _;
-            // WebGL draws no overlay.
-            let canvas = match canvas.dyn_into::<web_sys::OffscreenCanvas>() {
-                Ok(canvas) => mln_gl::WebCanvas::Offscreen(canvas),
-                Err(canvas) => mln_gl::WebCanvas::Element(canvas.unchecked_into()),
-            };
-            let (backend, target) = match wrapped {
-                Some(device) => mln_gl::CanvasTarget::with_wrapped(device, canvas, size),
-                None => mln_gl::CanvasTarget::with_backend(canvas, size),
-            }
-            .map_err(gfx_error)?;
-            Ok(presenting(backend, target))
+            backends::gl::web_canvas_gfx(wrapped.as_ref(), canvas, size)
         }
         (_, kind) => new_gfx(device, FramesInit::Surface(Surface { kind, cap_frame_rate }, overlay, size)),
     }
@@ -946,14 +587,11 @@ fn surface_backend(
 pub enum BackendRef<'a> {
     #[cfg(feature = "webgpu")]
     WebGpu(&'a mln_webgpu::RendererBackend),
-    #[cfg(all(feature = "metal", target_vendor = "apple"))]
+    #[cfg(has_metal)]
     Metal(&'a mln_mtl::RendererBackend),
-    #[cfg(all(
-        feature = "vulkan",
-        not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-    ))]
+    #[cfg(has_vulkan)]
     Vulkan(&'a mln_vulkan::RendererBackend),
-    #[cfg(all(feature = "d3d12", windows))]
+    #[cfg(has_d3d12)]
     D3d12(&'a mln_d3d12::RendererBackend),
     #[cfg(feature = "gl")]
     Gl(&'a mln_gl::RendererBackend),
@@ -1292,23 +930,20 @@ impl LocalTarget {
 fn default_surface_device(surface: &Surface) -> Result<Device, Error> {
     match surface.kind {
         SurfaceKind::Window(_) => Device::new(DeviceOptions::default()),
-        #[cfg(all(feature = "metal", target_vendor = "apple"))]
+        #[cfg(has_metal)]
         SurfaceKind::MetalLayer(_) => Device::with_backend(super::target::BackendType::Metal, DeviceOptions::default()),
-        #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+        #[cfg(has_native_webgpu)]
         SurfaceKind::Wgpu(_) => Err(Error::invalid_argument("a surface that the host made needs the host's device")),
-        #[cfg(all(
-            feature = "vulkan",
-            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-        ))]
+        #[cfg(has_vulkan)]
         SurfaceKind::Vulkan(_) => Err(Error::invalid_argument("a surface that the host made needs the host's device")),
-        #[cfg(all(feature = "gl", not(target_family = "wasm")))]
+        #[cfg(has_native_gl)]
         SurfaceKind::Gl(_) => Err(Error::invalid_argument("a surface that the host made needs the host's device")),
-        #[cfg(all(feature = "d3d12", windows))]
+        #[cfg(has_d3d12)]
         SurfaceKind::D3d12Composition { .. } => {
             Device::with_backend(super::target::BackendType::D3D12, DeviceOptions::default())
         }
         // A WebGPU build asked the browser for a device before the build.
-        #[cfg(all(target_family = "wasm", feature = "gl"))]
+        #[cfg(has_webgl)]
         SurfaceKind::WebCanvas { .. } => Ok(Device::WebGl(None)),
         #[cfg(all(target_family = "wasm", not(feature = "gl")))]
         SurfaceKind::WebCanvas { .. } => Err(Error::invalid_state("the browser's WebGPU device isn't there yet")),

@@ -30,10 +30,7 @@ const STYLE: &str = r##"{
 }"##;
 
 /// The quad's corners in clip space: the middle half of the frame.
-#[cfg(any(
-    all(feature = "webgpu", not(target_family = "wasm")),
-    all(feature = "vulkan", not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))),
-))]
+#[cfg(any(has_native_webgpu, has_vulkan))]
 const QUAD_WGSL: &str = "
 @vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     var corners = array<vec2<f32>, 6>(
@@ -142,7 +139,7 @@ fn check(backend: BackendType, host: impl Fn() -> (Arc<dyn LendingHost>, Arc<Cal
     assert_near(pixel(&image, 2, 2), [128, 0, 128, 255], "the map around the quad");
 }
 
-#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+#[cfg(has_native_webgpu)]
 mod webgpu {
     use super::{
         Arc, BackendType, Calls, LendingHost, Mutex, Ordering, PrerenderParameters, QUAD_WGSL, RenderParameters, check,
@@ -216,10 +213,7 @@ mod webgpu {
     }
 }
 
-#[cfg(all(
-    feature = "vulkan",
-    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-))]
+#[cfg(has_vulkan)]
 #[expect(unsafe_code, reason = "the host draws through ash")]
 mod vulkan {
     use mln_vulkan::ash::{self, vk};
@@ -375,7 +369,7 @@ mod vulkan {
     }
 }
 
-#[cfg(all(feature = "gl", unix, not(all(target_vendor = "apple", not(target_os = "macos")))))]
+#[cfg(all(has_gl_device, unix))]
 #[expect(unsafe_code, reason = "the host draws through glow")]
 mod gl {
     use std::sync::OnceLock;
@@ -508,7 +502,7 @@ void main() { color = vec4(0.0, 1.0, 0.0, 1.0); }
     }
 }
 
-#[cfg(all(feature = "metal", target_vendor = "apple"))]
+#[cfg(has_metal)]
 #[expect(unsafe_code, reason = "the host draws through objc2-metal")]
 mod metal {
     use std::sync::atomic::AtomicUsize;
@@ -616,7 +610,7 @@ fragment float4 fs() { return float4(0.0, 1.0, 0.0, 1.0); }
     }
 }
 
-#[cfg(all(feature = "d3d12", windows))]
+#[cfg(has_d3d12)]
 #[expect(unsafe_code, reason = "the host draws through the windows crate's D3D12")]
 mod d3d12 {
     use std::mem::ManuallyDrop;
@@ -785,18 +779,15 @@ mod ending {
 
     /// The backends that this platform builds.
     const BACKENDS: &[BackendType] = &[
-        #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+        #[cfg(has_native_webgpu)]
         BackendType::WebGPU,
-        #[cfg(all(feature = "metal", target_vendor = "apple"))]
+        #[cfg(has_metal)]
         BackendType::Metal,
-        #[cfg(all(
-            feature = "vulkan",
-            not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-        ))]
+        #[cfg(has_vulkan)]
         BackendType::Vulkan,
         #[cfg(feature = "gl")]
         BackendType::OpenGL,
-        #[cfg(all(feature = "d3d12", windows))]
+        #[cfg(has_d3d12)]
         BackendType::D3D12,
     ];
 

@@ -28,7 +28,7 @@ const WALL: f64 = -74.0;
 const HEIGHT: f64 = 4.0;
 /// The height of [`serve_level_dem`]'s ground, in meters, which the
 /// extrusion stands on over terrain.
-#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+#[cfg(has_native_webgpu)]
 const LEVEL_GROUND: f64 = 1000.0;
 
 /// An opaque fill, the ground, under a fill extrusion that covers the map
@@ -199,10 +199,7 @@ fn check_frame_depth(
     wait(session.detach());
 }
 
-#[cfg(all(
-    feature = "vulkan",
-    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-))]
+#[cfg(has_vulkan)]
 #[expect(unsafe_code, reason = "the tests make the host's images and read back their depth through ash")]
 mod vulkan {
     use mln_runtime::{BackendType, BorrowedRing, ExportKind, ExportKinds, ExportedImage, ExportedRing, NativeTexture};
@@ -517,7 +514,7 @@ mod vulkan {
 }
 
 // A WebGPU ring's depth textures get the frame's depth.
-#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+#[cfg(has_native_webgpu)]
 #[test]
 fn a_webgpu_rings_depth_textures_hold_the_frames_depth() {
     webgpu_ring_depth(false);
@@ -525,7 +522,7 @@ fn a_webgpu_rings_depth_textures_hold_the_frames_depth() {
 
 // Over terrain, the frame's projection is the one that the terrain's
 // surface and the extrusion standing on it write depth with.
-#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+#[cfg(has_native_webgpu)]
 #[test]
 fn a_webgpu_rings_depth_over_terrain_holds_the_frames_depth() {
     webgpu_ring_depth(true);
@@ -533,7 +530,7 @@ fn a_webgpu_rings_depth_over_terrain_holds_the_frames_depth() {
 
 /// Checks the depth that a frame of a WebGPU ring holds, of the map over
 /// [`serve_level_dem`]'s terrain if `terrain`.
-#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+#[cfg(has_native_webgpu)]
 fn webgpu_ring_depth(terrain: bool) {
     let Some(device) = device_of(mln_runtime::BackendType::WebGPU) else { return };
     let Device::WebGpu(webgpu) = &device else { unreachable!() };
@@ -572,7 +569,7 @@ fn webgpu_ring_depth(terrain: bool) {
 
 /// The depth of a WebGPU depth texture of the ring's size at each pixel, row
 /// by row from the top.
-#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+#[cfg(has_native_webgpu)]
 fn read_webgpu_depth(wgpu_device: &wgpu::Device, queue: &wgpu::Queue, depth: &wgpu::Texture) -> Vec<f64> {
     // 64 pixels of 4 bytes, a row of the 256 bytes that copies align to.
     let bytes_per_row = SIZE.width * 4;

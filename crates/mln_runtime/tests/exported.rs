@@ -315,10 +315,7 @@ fn a_resize_that_makes_no_images_fails_the_session() {
 /// A wrap of the host's device offers sync files, D3D12 fences and exports
 /// only through the extensions that the host lists, since Vulkan can't say
 /// which it enabled.
-#[cfg(all(
-    feature = "vulkan",
-    not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm"))
-))]
+#[cfg(has_vulkan)]
 #[test]
 fn a_wrapped_device_exports_through_the_extensions_that_the_host_lists() {
     let Some(Device::Vulkan(library)) = device_of(BackendType::Vulkan) else { return };
@@ -905,7 +902,7 @@ mod win32 {
     }
 }
 
-#[cfg(all(feature = "metal", target_vendor = "apple"))]
+#[cfg(has_metal)]
 mod apple {
     use std::ffi::c_void;
 

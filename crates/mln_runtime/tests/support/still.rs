@@ -265,7 +265,7 @@ impl StillMap {
 
     /// `map`, a continuous map of `runtime`, drawn into `target`, with the
     /// runtime's events from now on recorded.
-    #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+    #[cfg(has_native_webgpu)]
     pub(crate) fn of(runtime: TestRuntime, map: Map, target: RenderTarget) -> StillMap {
         let (events, signals) = record_events(&runtime);
         StillMap::attached(runtime, map, target, events, signals, true)
