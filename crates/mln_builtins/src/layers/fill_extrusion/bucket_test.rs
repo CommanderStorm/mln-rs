@@ -1,7 +1,7 @@
-use geometry::Point;
 use mln_engine::layer::binders::LayerBinders;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates};
+use mln_style::geometry::Point;
 use mln_style::layers::fill_extrusion_layer_properties::FillExtrusionLayoutProperties;
 use mln_style::property::evaluated::Evaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;

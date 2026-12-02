@@ -242,7 +242,7 @@ fn line_circles<'a>(
 
 #[cfg(test)]
 mod tests {
-    use geometry::Point;
+    use mln_style::geometry::Point;
 
     use super::*;
 

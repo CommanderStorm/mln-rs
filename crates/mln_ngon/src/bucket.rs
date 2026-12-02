@@ -2,7 +2,6 @@
 // indexes of the features the filter selects and gets them again from the
 // source layer when it builds the bucket.
 
-use geometry::Point;
 use mln_engine::MapMode;
 use mln_engine::draw::DrawRange;
 use mln_engine::draw::ground::point_center;
@@ -11,6 +10,7 @@ use mln_engine::layer::{Bucket, BuildCx, EvaluatedLayer, GeometryVec, Layout, La
 use mln_style::color::Color;
 use mln_style::constants::EXTENT;
 use mln_style::error::Error;
+use mln_style::geometry::Point;
 
 use crate::{Ngon, paint};
 

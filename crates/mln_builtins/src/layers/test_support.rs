@@ -3,9 +3,8 @@
 
 use std::borrow::Cow;
 
-use geometry::Point;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, PropertyMap, Value};
-use mln_style::geometry::FeatureType;
+use mln_style::geometry::{FeatureType, Point};
 
 /// Runs `f` with resources over the `Gpu` of a headless WebGPU backend,
 /// which it then tears down. Skipped where no WebGPU adapter is available

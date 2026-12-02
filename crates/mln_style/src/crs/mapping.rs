@@ -2,11 +2,11 @@
 
 use std::sync::{Arc, OnceLock};
 
-use geometry::Point;
 use smallvec::{SmallVec, smallvec};
 
 use super::{Crs, NO_ANSWER, TileMatrixSet, is_answer};
 use crate::geo::LatLngBounds;
+use crate::geometry::Point;
 
 /// How far `forward` may take an inverse from the position it came from, as
 /// a fraction of the zoom 0 extent, for the inverse to count as that

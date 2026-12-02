@@ -1,11 +1,11 @@
 //! Fill meshes: the triangles that fill polygons, and the lines that
 //! outline them, over the same vertices.
 
-use geometry::Point;
 use glam::DVec2;
 use mln_engine::tile::geometry_tile_data::limit_holes;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, classify_rings, signed_area};
+use mln_style::geometry::Point;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::layers::fill::bucket::FillLayoutVertex;

@@ -5,13 +5,13 @@
 use std::f32::consts::PI;
 use std::iter;
 
-use geometry::Point;
 use glam::{DMat4, DVec2, DVec3, DVec4, Vec2};
 use mln_engine::camera::{ProjectedTilePoint, TileProjector, View};
 use mln_engine::draw::ground::{TerrainElevation, TileGround};
 use mln_engine::text::constants::ONE_EM;
 use mln_engine::tile::UnwrappedTileID;
 use mln_style::feature::GeometryCoordinate;
+use mln_style::geometry::Point;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::types::SymbolHeightAnchorType;
 
@@ -773,11 +773,11 @@ pub(crate) fn reproject_line_labels(
 #[cfg(test)]
 mod tests {
     use approx::assert_relative_eq;
-    use geometry::Point;
     use glam::Vec2;
     use mln_engine::camera::{TileProjector, TransformState, View};
     use mln_engine::tile::OverscaledTileID;
     use mln_style::geo::LatLng;
+    use mln_style::geometry::Point;
     use mln_style::size::Size;
     use mln_style::tile_id::CanonicalTileID;
 

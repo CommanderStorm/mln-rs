@@ -3,13 +3,13 @@
 
 use std::f64::consts::PI;
 
-use geometry::Point;
 use glam::dcamera::rh::proj::opengl::perspective;
 use glam::{DMat4, DVec2, DVec3, DVec4};
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geometry::Point;
 use mln_style::size::Size;
 use mln_style::types::ProjectionDefinition;
 

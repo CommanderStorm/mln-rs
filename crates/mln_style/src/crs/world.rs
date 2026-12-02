@@ -5,7 +5,6 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-use geometry::Point;
 use mln_wire::Wire;
 
 use super::mapping::{BoxSamples, CrsMapping, WorldBox};
@@ -13,6 +12,7 @@ use super::{Crs, NO_ANSWER, TileMatrixSet, is_answer};
 use crate::constants::{DEGREES_MAX, EARTH_RADIUS_M, LATITUDE_MAX, TILE_SIZE_D};
 use crate::error::Error;
 use crate::geo::{LatLng, LatLngBounds, WrapMode};
+use crate::geometry::Point;
 use crate::math::{clamp_f64, deg2rad, rad2deg};
 
 /// How a map's lng/lat maps to and from its world square, where tile 0/0/0

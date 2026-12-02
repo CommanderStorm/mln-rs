@@ -32,7 +32,6 @@ etagere.workspace = true
 geo-index.workspace = true
 geo-types.workspace = true
 geojson.workspace = true
-geometry.workspace = true
 glam.workspace = true
 tracing.workspace = true
 mln_engine.workspace = true

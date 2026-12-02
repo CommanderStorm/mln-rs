@@ -1332,15 +1332,15 @@ impl SourceTiles {
         let mut whole_tiles = ground.is_some_and(|ground| ground.standing);
         let to_world = |p: &crate::geo::ScreenCoordinate| match on_ground(p) {
             // On the main world, where the globe's sea-level points are.
-            Some(hit) if globe => geometry::Point::new(hit.world.x.rem_euclid(1.0), hit.world.y),
-            Some(hit) => geometry::Point::new(hit.world.x, hit.world.y),
+            Some(hit) if globe => mln_style::geometry::Point::new(hit.world.x.rem_euclid(1.0), hit.world.y),
+            Some(hit) => mln_style::geometry::Point::new(hit.world.x, hit.world.y),
             None => TileCoordinate::from_screen_coordinate(view, 0, &up(p)).p,
         };
         let on_planet = |p: &crate::geo::ScreenCoordinate| {
             VerticalPerspectiveProjection::screen_coordinate_hits_globe(view, &up(p), 0.0) || on_ground(p).is_some()
         };
 
-        let mut query_geometry: Vec<geometry::Point<f64>> = geometry.iter().map(to_world).collect();
+        let mut query_geometry: Vec<mln_style::geometry::Point<f64>> = geometry.iter().map(to_world).collect();
 
         // The bounding box of points, of which the geometry has at least one.
         let envelope = |points: &mut dyn Iterator<Item = (f64, f64)>| {
@@ -1413,9 +1413,9 @@ impl SourceTiles {
         // globe, which draws no straight lines of sight to the ground, every
         // feature of a rendered tile is a candidate.
         if volume {
-            let near_ends: Option<Vec<geometry::Point<f64>>> = geometry
+            let near_ends: Option<Vec<mln_style::geometry::Point<f64>>> = geometry
                 .iter()
-                .map(|p| view.line_of_sight(&up(p)).map(|(near, _)| geometry::Point::new(near.x, near.y)))
+                .map(|p| view.line_of_sight(&up(p)).map(|(near, _)| mln_style::geometry::Point::new(near.x, near.y)))
                 .collect();
             match near_ends {
                 Some(near_ends) => query_geometry.extend(near_ends),
@@ -1425,8 +1425,8 @@ impl SourceTiles {
 
         // The bounding box of the query.
         let (box_min, box_max) = envelope(&mut query_geometry.iter().map(|p| (p.x, p.y)));
-        let box_min = geometry::Point::new(box_min.0, box_min.1);
-        let box_max = geometry::Point::new(box_max.0, box_max.1);
+        let box_min = mln_style::geometry::Point::new(box_min.0, box_min.1);
+        let box_max = mln_style::geometry::Point::new(box_max.0, box_max.1);
 
         // Sorted by (z, y, x, wrap), so that a tile's world copies follow
         // one another.

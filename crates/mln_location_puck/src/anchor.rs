@@ -2,7 +2,6 @@
 //! copy that what draws around it can reach the view from, and where a
 //! point around one shows on the screen.
 
-use geometry::Point;
 use mln_engine::camera::{TileProjector, View};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::tile::UnwrappedTileID;
@@ -10,6 +9,7 @@ use mln_engine::tile_store::TileLodMode;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_style::constants::{EXTENT, TILE_SIZE};
 use mln_style::geo::LatLng;
+use mln_style::geometry::Point;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 

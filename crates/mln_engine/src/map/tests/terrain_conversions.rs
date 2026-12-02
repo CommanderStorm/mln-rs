@@ -253,7 +253,7 @@ fn a_projection_reads_the_height_of_its_ground() {
 
     let at = |pixels_south: f64| {
         let point = world(&center()) + DVec2::new(0.0, pixels_south * PIXEL);
-        let point = geometry::Point::new(point.x, point.y);
+        let point = mln_style::geometry::Point::new(point.x, point.y);
         crate::geo::projection::Projection::unproject(
             &point,
             1.0 / mln_style::constants::TILE_SIZE_D,

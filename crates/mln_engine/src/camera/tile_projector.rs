@@ -1,4 +1,4 @@
-use geometry::Point;
+use mln_style::geometry::Point;
 
 use crate::camera::projection::{ProjectedTilePoint, ProjectionData};
 use crate::camera::view::View;

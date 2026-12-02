@@ -20,7 +20,6 @@ name = "mln_location_puck"
 [dependencies]
 bytemuck.workspace = true
 geo-types.workspace = true
-geometry.workspace = true
 glam.workspace = true
 mln_engine.workspace = true
 mln_gfx.workspace = true

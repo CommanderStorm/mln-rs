@@ -281,7 +281,7 @@ impl Wire for TileData {
 mod tests {
     use std::path::Path;
 
-    use geometry::Point;
+    use mln_style::geometry::Point;
 
     use super::*;
 

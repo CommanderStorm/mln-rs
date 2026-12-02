@@ -1,4 +1,3 @@
-use geometry::Point;
 use mln_engine::draw::ground::{FrameGround, StandingDraw};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
 use mln_engine::draw::{
@@ -14,6 +13,7 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
+use mln_style::geometry::Point;
 use mln_style::layers::Circle;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 

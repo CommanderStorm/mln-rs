@@ -6,7 +6,6 @@ use std::collections::BinaryHeap;
 
 use cheap_ruler::{CheapRuler, DistanceUnit};
 use geojson::GeoJson;
-use geometry::Point;
 
 use super::spatial::{
     BBox, BoundaryMode, Scalar, box_within_box, geojson_geometries, point_within_polygon, segment_intersect_segment,
@@ -17,7 +16,7 @@ use crate::crs::WorldMapping;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
 use crate::feature::{GeometryTileFeature, Value as FeatureValue, convert_geometry};
-use crate::geometry::{FeatureType, to_feature_type};
+use crate::geometry::{FeatureType, Point, to_feature_type};
 use crate::log_target;
 use crate::tile_id::CanonicalTileID;
 

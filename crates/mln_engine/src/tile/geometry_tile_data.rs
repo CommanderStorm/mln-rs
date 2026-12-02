@@ -2,7 +2,6 @@
 // and the conversions to and from longitude/latitude are in
 // `mln_style::feature`, where expressions reach them.
 
-use geometry::Point;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -11,6 +10,7 @@ use mln_style::crs::WorldMapping;
 use mln_style::feature::{
     Feature, GeometryCollection, GeometryCoordinates, GeometryTileFeature, convert_geometry, signed_area,
 };
+use mln_style::geometry::Point;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::tile::TileError;

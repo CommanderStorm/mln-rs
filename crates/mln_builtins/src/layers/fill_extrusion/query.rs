@@ -1,11 +1,11 @@
 //! Where a query's lines of sight meet the extrusions: against the roofs and
 //! walls projected into the view.
 
-use geometry::Point;
 use glam::Vec2;
 use mln_engine::geo::intersection_tests::{polygons_intersect, ring_contains, rings_cross};
 use mln_engine::layer::{Hit, QueryRegion};
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, classify_rings};
+use mln_style::geometry::Point;
 
 use crate::layers::fill_extrusion::bucket::polygon_centroid;
 use crate::layers::fill_extrusion::rings::is_boundary_edge;

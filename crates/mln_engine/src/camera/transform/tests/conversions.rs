@@ -3,10 +3,10 @@
 //! transform's answers.
 
 use approx::{assert_abs_diff_eq, assert_relative_eq, assert_ulps_eq};
-use geometry::Point;
 use glam::{DVec4, dvec3};
 use mln_style::constants::{EXTENT, LATITUDE_MAX};
 use mln_style::geo::LatLngBounds;
+use mln_style::geometry::Point;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::*;

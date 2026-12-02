@@ -5,12 +5,12 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
-use geometry::Point;
 use glam::Vec2;
 use mln_engine::camera::{TileProjector, View};
 use mln_engine::draw::ground::TerrainElevation;
 use mln_engine::placement::Overlap;
 use mln_engine::text::constants::ONE_EM;
+use mln_style::geometry::Point;
 use mln_style::types::{AlignmentType, IconTextFitType, TextRotationAlignmentType, TextWritingModeType};
 
 use super::collision::{icon_overlap, text_overlap};

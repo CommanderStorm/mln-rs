@@ -18,7 +18,6 @@ name = "mln_ngon"
 
 [dependencies]
 bytemuck.workspace = true
-geometry.workspace = true
 glam.workspace = true
 mln_engine.workspace = true
 mln_gfx.workspace = true

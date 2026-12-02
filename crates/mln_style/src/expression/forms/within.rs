@@ -4,7 +4,6 @@
 
 use geo_types::{Coord, Geometry, LineString, Polygon};
 use geojson::GeoJson;
-use geometry::Point;
 
 use super::spatial::{
     BBox, BoundaryMode, Scalar, box_within_box, geojson_geometries, point_within_polygon, segment_intersect_segment,
@@ -16,7 +15,7 @@ use crate::crs::WorldMapping;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::{EvaluationContext, Expr, Node};
 use crate::feature::{Feature, GeometryCoordinates, GeometryTileFeature, Value as FeatureValue};
-use crate::geometry::FeatureType;
+use crate::geometry::{FeatureType, Point};
 use crate::log_target;
 use crate::sources::geojson::features_to_world;
 use crate::tile_id::CanonicalTileID;

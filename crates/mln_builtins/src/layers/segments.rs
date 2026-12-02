@@ -2,9 +2,9 @@
 //! 16-bit indices address at most [`MAX_SEGMENT_VERTICES`] vertices from
 //! its first.
 
-use geometry::Point;
 use mln_engine::draw::DrawRange;
 use mln_engine::layer::Wire;
+use mln_style::geometry::Point;
 
 /// A range of a mesh's vertices and indexes that one draw call draws,
 /// within the 16-bit indexes of one segment, and its instances.

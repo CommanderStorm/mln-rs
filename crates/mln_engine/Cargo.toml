@@ -69,7 +69,6 @@ flate2.workspace = true
 geo-types.workspace = true
 geo-index.workspace = true
 geojson.workspace = true
-geometry.workspace = true
 glam.workspace = true
 httpdate.workspace = true
 harfrust.workspace = true

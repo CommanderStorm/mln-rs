@@ -1,10 +1,10 @@
 use std::f64::consts::PI;
 
-use geometry::Point;
 use glam::dcamera::rh::proj::opengl::perspective;
 use glam::{DMat3, DMat4, DQuat, DVec3, DVec4, EulerRot, Vec3Swizzles, Vec4Swizzles};
 use mln_style::constants::{EXTENT, LATITUDE_MAX, TILE_SIZE_D};
 use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geometry::Point;
 use mln_style::interpolate::interpolate;
 
 use crate::camera::projection::{ProjectedTilePoint, ProjectionData, mercator_tile_coords};

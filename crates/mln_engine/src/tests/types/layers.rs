@@ -11,10 +11,11 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::block::uniform_block;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, Projection, Stages};
 use mln_gfx::shaders::source::{Sources, WgslSource};
-use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
+use mln_gfx::{ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::error::Error;
 use mln_style::expression::functions::RegisterError;
 use mln_style::expression::{Dependency, EvaluationContext};
@@ -29,10 +30,10 @@ use mln_style::types::{HillshadeIlluminationAnchorType, TranslateAnchorType};
 use crate::RegistryBuilder;
 use crate::draw::POS;
 use crate::draw::draws::{Depth, Draw, Draws, LayerFrame};
-use crate::draw::indexes::DrawIndexes;
-use crate::draw::objects::{DrawGeometry, Mesh, MeshDesc, Textures, raw_vertices};
+use crate::draw::objects::{Mesh, MeshDesc, Textures};
 use crate::draw::projection::{TileTransform, tile_projection};
 use crate::draw::range::DrawRange;
+use crate::draw::resources::Resources;
 use crate::draw::vertex::VertexBinding;
 use crate::draw::vertex_attribute::Uniforms;
 use crate::image::image_store::ImageType;
@@ -94,7 +95,7 @@ fn main() -> @location(0) vec4<f32> {
 
 /// The tests' layers' program, of WebGPU alone: a mesh of tile positions in
 /// one color.
-pub(crate) static TEST: Program = Program {
+static TEST: Program = Program {
     name: "TestShader",
     buffers: &[ProgramBuffer::uniform::<TestPropsUBO>("props", 0, Stages::Fragment)],
     paint_params: None,
@@ -124,11 +125,10 @@ fn push_draws<L: Layer<Tile = Mesh>>(cx: &mut PrepareCx<'_, '_, L>, ids: &[Overs
 }
 
 /// The square of a tile, of the test program.
-fn square(cx: &mut TileCx<'_, '_, impl Layer>) -> Mesh {
+fn square(res: &mut Resources<'_>, projection_variant: ProjectionVariant) -> Mesh {
     let vertices = RenderStaticData::tile_vertices();
     let vertices: Vec<TestVertex> = vertices.into_iter().map(|pos| TestVertex { pos }).collect();
-    let res = &mut cx.res;
-    let shader = res.shader_key(&TEST, Uniforms::default(), cx.base.projection_variant);
+    let shader = res.shader_key(&TEST, Uniforms::default(), projection_variant);
     let buffer = res.vertices(&vertices);
     let indexes = res.indexes(&RenderStaticData::quad_triangle_indices());
     res.mesh(MeshDesc {
@@ -490,7 +490,7 @@ impl Layer for TestRaster {
         _data: TileData<'_, Self>,
         _previous: Option<Mesh>,
     ) -> Option<Mesh> {
-        Some(square(cx))
+        Some(square(&mut cx.res, cx.base.projection_variant))
     }
 
     fn prepare(&mut self, cx: &mut PrepareCx<'_, '_, Self>, tiles: &[FrameTile<'_, Self>], out: &mut Draws) {
@@ -553,7 +553,7 @@ impl<S: TestDemStyle> Layer for TestDem<S> {
         dem: TileData<'_, Self>,
         _previous: Option<Mesh>,
     ) -> Option<Mesh> {
-        dem.has_data().then(|| square(cx))
+        dem.has_data().then(|| square(&mut cx.res, cx.base.projection_variant))
     }
 
     fn prepare(&mut self, cx: &mut PrepareCx<'_, '_, Self>, tiles: &[FrameTile<'_, Self>], out: &mut Draws) {
@@ -608,32 +608,7 @@ impl Layer for TestBackground {
         for &tile_id in &picked {
             let Some(entry) = cx.tiles.entry(&tile_id) else { continue };
             if entry.value.is_none() {
-                let vertices = RenderStaticData::tile_vertices();
-                let count = vertices.len();
-                let geometry = DrawGeometry {
-                    vertices: raw_vertices(
-                        "pos",
-                        bytemuck::cast_slice(&vertices).to_vec(),
-                        count,
-                        AttributeDataType::Short2,
-                    ),
-                    vertex_count: count,
-                    mode: DrawMode::Triangles(),
-                    indexes: DrawIndexes::new(RenderStaticData::quad_triangle_indices()),
-                    ranges: vec![DrawRange::indexes(6)],
-                    instances: None,
-                };
-                let context = &mut *cx.res.context;
-                let shader = context.shader_key(&TEST, Uniforms::default(), cx.base.projection_variant);
-                let mesh = Mesh::new(
-                    context,
-                    shader,
-                    ColorMode::alpha_blended(),
-                    CullFaceMode::disabled(),
-                    geometry,
-                    Textures::default(),
-                );
-                *entry.value = Some(mesh);
+                *entry.value = Some(square(&mut cx.res, cx.base.projection_variant));
             }
         }
         push_draws(cx, &picked, out);

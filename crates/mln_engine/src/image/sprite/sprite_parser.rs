@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use geometry::Point;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
+use mln_style::geometry::Point;
 use mln_style::image::{ImageContent, ImageStretches, StyleImage, TextFit};
 use mln_style::size::Size;
 use mln_style::string::to_string_double;

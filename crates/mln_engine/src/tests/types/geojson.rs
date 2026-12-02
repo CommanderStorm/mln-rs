@@ -173,11 +173,6 @@ impl SourceType for TestGeoJsonSource {
     }
 }
 
-/// The features of `geojson`, cut into tiles with `options`.
-pub(crate) fn create_geojson_data(geojson: GeoJson, options: &GeoJSONOptions) -> Result<Arc<TestGeoJson>, Error> {
-    TestGeoJson::new(geojson, options)
-}
-
 /// The data of `source`, if it's a GeoJSON source with data.
 pub(crate) fn geojson_data(source: &Source) -> Option<&Arc<TestGeoJson>> {
     SourceData::<GeoJsonSourceType>::recover(source)?.description::<Arc<TestGeoJson>>()

@@ -3,7 +3,6 @@
 
 use std::f64::consts::PI;
 
-use geometry::Point;
 use mln_engine::camera::View;
 use mln_engine::geo::constants::{EARTH_RADIUS_M, M2PI};
 use mln_engine::layer::binders::{
@@ -16,7 +15,7 @@ use mln_style::constants::EXTENT;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::Image;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates, GeometryTileFeature, classify_rings};
-use mln_style::geometry::FeatureType;
+use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::{FillExtrusionLayoutProperties, FillExtrusionPaintProperties};
 use mln_style::property::evaluated::Evaluated;

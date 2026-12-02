@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use geometry::Point;
+use mln_style::geometry::Point;
 
 /// A closed ring of points.
 pub(crate) type LinearRing<T> = Vec<Point<T>>;

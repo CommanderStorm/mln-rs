@@ -2,12 +2,12 @@
 // a worker fills and the bucket's upload moves into the context's stores,
 // which its draws read.
 
-use geometry::Point;
 use mln_engine::draw::ground::point_center;
 use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, GeometryVec, Upload};
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate};
+use mln_style::geometry::Point;
 use mln_style::layers::heatmap_layer_properties::HeatmapPaintProperties;
 
 use crate::layers::segments::{Indexed, SegmentBase, add_point_quads};

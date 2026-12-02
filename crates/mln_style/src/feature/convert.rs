@@ -4,12 +4,11 @@
 use std::f64::consts::PI;
 
 use geo_types::{Coord, CoordNum, Geometry, LineString, MultiLineString, MultiPolygon, Polygon};
-use geometry::Point;
 
 use super::GeometryCollection;
 use crate::constants::EXTENT;
 use crate::crs::WorldMapping;
-use crate::geometry::FeatureType;
+use crate::geometry::{FeatureType, Point};
 use crate::tile_id::CanonicalTileID;
 
 /// An index past the end of a list.

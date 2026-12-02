@@ -1,10 +1,10 @@
 use constants::TILE_SIZE_D;
-use geometry::Point;
 use glam::{DQuat, DVec3};
 use mln_style::constants;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_style::geometry::Point;
 use mln_style::size::Size;
 
 use crate::camera::camera::{CameraOptions, FreeCameraOptions};

@@ -1,11 +1,11 @@
 #[cfg(any(test, feature = "sqlite"))]
 use geo_types::{Coord, Geometry, LineString, Polygon};
-use geometry::Point;
 use glam::DVec3;
 use mln_style::constants;
 #[cfg(any(test, feature = "sqlite"))]
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_style::geometry::Point;
 use mln_style::math::{fmax, fmin};
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
@@ -277,9 +277,9 @@ mod globe {
     use std::cmp::Ordering;
     use std::f64::consts::PI;
 
-    use geometry::Point;
     use glam::{DVec3, DVec4, Vec4Swizzles};
     use mln_style::constants;
+    use mln_style::geometry::Point;
     use mln_style::range::Range;
     use mln_style::tile_id::CanonicalTileID;
 

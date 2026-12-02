@@ -218,7 +218,8 @@ impl mln_style::feature::GeometryTileFeature for TileFeature {
 }
 
 fn tile_feature(type_: mln_style::feature::FeatureType, rings: &[&[(i16, i16)]]) -> TileFeature {
-    let rings = rings.iter().map(|ring| ring.iter().map(|&(x, y)| geometry::Point::new(x, y)).collect::<Vec<_>>());
+    let rings =
+        rings.iter().map(|ring| ring.iter().map(|&(x, y)| mln_style::geometry::Point::new(x, y)).collect::<Vec<_>>());
     TileFeature { type_, rings: mln_style::feature::GeometryCollection::from(rings.collect::<Vec<_>>()) }
 }
 
@@ -500,7 +501,8 @@ fn ground_hits_are_located_through_the_registered_projection() {
         let point = ScreenCoordinate::new(x, y);
         let hit = view.ground_under(&point, &ground).expect("the ground");
         let location = view.screen_coordinate_to_lat_lng_on(&point, &ground, WrapMode::Unwrapped).unwrap();
-        let expected = view.world().lat_lng_from_world(&geometry::Point::new(hit.world.x, hit.world.y)).unwrap();
+        let expected =
+            view.world().lat_lng_from_world(&mln_style::geometry::Point::new(hit.world.x, hit.world.y)).unwrap();
         assert_eq!(expected, location);
         assert_eq!(expected, hit.location(view.world(), WrapMode::Unwrapped));
 

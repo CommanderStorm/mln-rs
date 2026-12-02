@@ -25,7 +25,6 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use geometry::Point;
 use glam::{I64Vec2, Vec2};
 use mln_engine::camera::{TileProjector, View};
 use mln_engine::draw::ground::TerrainElevation;
@@ -33,6 +32,7 @@ use mln_engine::placement::PlacementBuckets;
 use mln_engine::tile::OverscaledTileID;
 use mln_style::collections::VecMap;
 use mln_style::constants::EXTENT;
+use mln_style::geometry::Point;
 use mln_style::hash::HashSet;
 use mln_style::tile_id::CanonicalTileID;
 

@@ -19,7 +19,7 @@ use crate::map::{Map, MapEvent, MapOptions};
 use crate::storage::response::{Reason, ResourceError};
 use crate::storage::stub_file_source::{ResponseType, StubFileSource};
 use crate::storage::{Kind, Response};
-use crate::tests::types::geojson::{create_geojson_data, geojson_data, set_data};
+use crate::tests::types::geojson::{TestGeoJson, geojson_data, set_data};
 use crate::tests::types::image::set_image;
 
 const EMPTY_GEOJSON_SOURCE: &str = r#"{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}"#;
@@ -248,7 +248,7 @@ fn geojson_data_set_during_a_url_build_wins() {
 
     let source = map.source("source").unwrap();
     let options = &SourceData::<GeoJsonSourceType>::recover(source).unwrap().options.options;
-    let data = create_geojson_data(serde_json::from_slice(&geojson_points(2)).unwrap(), options).unwrap();
+    let data = TestGeoJson::new(serde_json::from_slice(&geojson_points(2)).unwrap(), options).unwrap();
     let edit = set_data("source", Some(data));
     map.edit_style(|style| style.apply(edit)).unwrap();
     assert!(map.style_loaded());

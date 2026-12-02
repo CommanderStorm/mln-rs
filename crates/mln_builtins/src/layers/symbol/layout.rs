@@ -7,7 +7,6 @@ use std::borrow::Cow;
 use std::range::RangeInclusive;
 use std::sync::Arc;
 
-use geometry::Point;
 use glam::Vec2;
 use mln_engine::MapMode;
 use mln_engine::image::ImageType;
@@ -28,7 +27,7 @@ use mln_style::error::Error;
 use mln_style::expression::formatted::K_FORMATTED_SECTION_TEXT_COLOR;
 use mln_style::expression::{EvaluationContext, GlobalStateMap, Value};
 use mln_style::feature::{GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};
-use mln_style::geometry::FeatureType;
+use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::padding::Padding;
@@ -1664,8 +1663,8 @@ impl SymbolLayout {
 mod tests {
     use std::num::NonZeroU16;
 
-    use geometry::Point;
     use mln_engine::text::glyph::{FontFace, FontFaces, GlyphIDType};
+    use mln_style::geometry::Point;
     use mln_style::i18n::char_in_supported_script;
 
     use super::{GlyphTypeTable, SymbolLayout};

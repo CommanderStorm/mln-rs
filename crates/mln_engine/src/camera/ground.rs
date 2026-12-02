@@ -1,11 +1,11 @@
 //! Where a line of sight meets the ground a frame drew.
 
-use geometry::Point;
 use glam::{DVec2, DVec3};
 use mln_style::constants::{LATITUDE_MAX, TILE_SIZE_D};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geometry::Point;
 
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::{Elevation, View};

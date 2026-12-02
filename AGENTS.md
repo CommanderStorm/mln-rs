@@ -13,7 +13,6 @@ correctness, not another renderer's code.
 
 - `src/`: the `mln-rs` facade crate.
 - `crates/`: the libraries, for native and the browser.
-- `vendor/`: libraries mln-rs keeps from third-party code.
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 

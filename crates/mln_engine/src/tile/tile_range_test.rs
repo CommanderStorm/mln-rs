@@ -1,6 +1,6 @@
-use geometry::Point;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::geo::{LatLng, LatLngBounds};
+use mln_style::geometry::Point;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::TileRange;

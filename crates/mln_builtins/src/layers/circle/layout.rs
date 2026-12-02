@@ -2,13 +2,13 @@
 // accepted and gets the features again from the source layer when it
 // builds the bucket.
 
-use geometry::Point;
 use mln_engine::MapMode;
 use mln_engine::layer::{BuildCx, Layout, LayoutCx};
 use mln_style::StyleValue as _;
 use mln_style::constants::EXTENT;
 use mln_style::error::Error;
 use mln_style::expression::EvaluationContext;
+use mln_style::geometry::Point;
 use mln_style::layers::{Circle, CircleLayoutProperties};
 
 use crate::layers::circle::bucket::{CircleBucket, CircleLayoutVertex};

@@ -4,8 +4,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use geometry::Point;
-
+use crate::geometry::Point;
 use crate::size::Size;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

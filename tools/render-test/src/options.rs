@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use geometry::Point;
+use mln_style::geometry::Point;
 use mln_style::size::Size;
 use serde::Deserialize;
 

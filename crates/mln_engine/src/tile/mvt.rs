@@ -14,10 +14,9 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use fast_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtValueRef};
-use geometry::Point;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, Value};
-use mln_style::geometry::FeatureType;
+use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
 
@@ -374,7 +373,7 @@ fn zigzag(value: u32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use geometry::Point;
+    use mln_style::geometry::Point;
 
     use super::decode_geometry;
 

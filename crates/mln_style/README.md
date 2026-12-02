@@ -16,9 +16,10 @@ tile decoders.
 
 Licensed under the BSD 2-Clause License, as the rest of mln-rs is
 ([LICENSE.md](../../LICENSE.md)), except `unitbezier.rs`, from WebKit, which
-keeps its own BSD 2-Clause License (Apple) in its header, and the feature
-values, identifiers and features of `feature`, from Mapbox's feature.hpp, under
-the ISC License ([LICENSE-ISC](LICENSE-ISC)).
+keeps its own BSD 2-Clause License (Apple) in its header, and `geometry::Point`
+and the feature values, identifiers and features of `feature`, from Mapbox's
+geometry.hpp and feature.hpp, under the ISC License
+([LICENSE-ISC](LICENSE-ISC)).
 
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust. All its crates are released together, at the same version.

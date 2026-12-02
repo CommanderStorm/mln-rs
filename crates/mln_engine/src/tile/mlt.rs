@@ -627,7 +627,7 @@ fn rebase_triangles(
 mod tests {
     use std::path::Path;
 
-    use geometry::Point;
+    use mln_style::geometry::Point;
     use mlt_core::encoder::{EncoderConfig, Network, Profile};
     use mlt_core::geo_types::Coord;
     use mlt_core::{LayerWriter, PropKind};

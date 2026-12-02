@@ -10,7 +10,6 @@ use std::sync::{Arc, OnceLock};
 
 use geo_index::rtree::sort::HilbertSort;
 use geo_index::rtree::{RTree, RTreeBuilder, RTreeIndex};
-use geometry::Point;
 use glam::Vec2;
 use mln_style::collections::VecMap;
 use mln_style::constants;
@@ -22,6 +21,7 @@ use mln_style::feature::{
     convert_geometry_to_tile,
 };
 use mln_style::geo::WrapMode;
+use mln_style::geometry::Point;
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::{AlignmentType, CirclePitchScaleType, TranslateAnchorType};

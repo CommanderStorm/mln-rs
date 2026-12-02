@@ -1,4 +1,3 @@
-use geometry::Point;
 use glam::Vec2;
 use mln_engine::draw::ground::FrameGround;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
@@ -13,6 +12,7 @@ use mln_engine::tile::OverscaledTileID;
 use mln_engine::tile::feature::Feature;
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
+use mln_style::geometry::Point;
 use mln_style::types::TranslateAnchorType;
 
 use crate::LocationPuck;

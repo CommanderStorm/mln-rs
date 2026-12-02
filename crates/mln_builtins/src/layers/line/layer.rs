@@ -198,8 +198,8 @@ fn offset_line(
     rings: &mln_style::feature::GeometryCollection,
     offset: f64,
 ) -> Vec<mln_style::feature::GeometryCoordinates> {
-    use geometry::Point;
     use mln_engine::geo::math::{perp, unit};
+    use mln_style::geometry::Point;
 
     debug_assert!(offset != 0.0);
     debug_assert!(!rings.is_empty());

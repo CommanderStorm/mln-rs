@@ -25,7 +25,6 @@ cheap-ruler.workspace = true
 foldhash.workspace = true
 geojson.workspace = true
 geo-types.workspace = true
-geometry.workspace = true
 tracing.workspace = true
 parking_lot.workspace = true
 mln_wire = { workspace = true, features = ["geo-types"] }

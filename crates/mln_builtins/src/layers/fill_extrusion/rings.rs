@@ -3,9 +3,9 @@
 
 use std::f64::consts::PI;
 
-use geometry::Point;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates};
+use mln_style::geometry::Point;
 
 /// Whether the edge from `a` to `b` runs along a line the tile was clipped
 /// at. Clipping cuts on the buffer around the tile, so such an edge lies

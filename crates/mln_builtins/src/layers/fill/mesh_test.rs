@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use geometry::Point;
 use glam::DVec2;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates};
+use mln_style::geometry::Point;
 use mln_style::tile_id::CanonicalTileID;
 
 use super::{FillBuffers, point, subdivide_rounded, tile_point};

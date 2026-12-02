@@ -43,7 +43,7 @@ impl SourceType for TestImageSource {
 }
 
 /// The image of `source`, if it is an image source.
-pub(crate) fn image_of(source: &Source) -> Option<SourceImage> {
+fn image_of(source: &Source) -> Option<SourceImage> {
     let data = SourceData::<ImageSourceType>::recover(source)?;
     let image = data.description.clone().and_then(|image| image.downcast::<PremultipliedImage>().ok());
     Some(SourceImage { image, coordinates: data.options.coordinates })

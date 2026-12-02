@@ -389,7 +389,7 @@ fn new_data_draws_the_drapes_whose_tiles_changed_again() {
     }"#
     .parse()
     .unwrap();
-    let data = crate::tests::types::geojson::create_geojson_data(geojson, &GeoJSONOptions::default_options()).unwrap();
+    let data = crate::tests::types::geojson::TestGeoJson::new(geojson, &GeoJSONOptions::default_options()).unwrap();
     map.edit(crate::tests::types::geojson::set_data("shapes", Some(data)));
     // The source indexes its new data in the background before its tiles
     // lay out again.

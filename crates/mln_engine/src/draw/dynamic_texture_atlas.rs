@@ -7,10 +7,10 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use geometry::Point;
 use mln_gfx::gpu::Gpu;
 use mln_gfx::types::TexturePixelType;
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::geometry::Point;
 use mln_style::hash::{HashMap, RandomState};
 use mln_style::image::StyleImage;
 use mln_style::size::Size;

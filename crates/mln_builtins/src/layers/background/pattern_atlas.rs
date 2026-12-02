@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use etagere::{AllocId, BucketedAtlasAllocator, size2};
-use geometry::Point;
 use mln_engine::draw::{Resources, Texture};
 use mln_engine::image::ImageStore;
 use mln_engine::text::atlas::{ImagePosition, RectU16};
 use mln_gfx::gpu::TextureFormat;
 use mln_gfx::texture2d::SamplerState;
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::geometry::Point;
 use mln_style::hash::HashMap;
 use mln_style::image::StyleImage;
 use mln_style::size::Size;

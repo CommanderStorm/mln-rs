@@ -21,7 +21,7 @@ use crate::exec::pool::{Pool, TaskGroup};
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::map::MapMode;
 use crate::source::render_source::RenderSource;
-use crate::tests::types::geojson::{TestGeoJson, create_geojson_data, set_data};
+use crate::tests::types::geojson::{TestGeoJson, set_data};
 use crate::tests::{OneTile, map_settings};
 use crate::tile::OverscaledTileID;
 use crate::tile_store::store::TileStore;
@@ -29,7 +29,7 @@ use crate::worker::tile_workers::{PoolWorkers, TileWorkers};
 
 /// The GeoJSON of `text`, cut into tiles.
 fn data(text: &str, options: &GeoJSONOptions) -> Arc<TestGeoJson> {
-    create_geojson_data(text.parse::<GeoJson>().unwrap(), options).unwrap()
+    TestGeoJson::new(text.parse::<GeoJson>().unwrap(), options).unwrap()
 }
 
 /// A point at 1.1, 1.1.

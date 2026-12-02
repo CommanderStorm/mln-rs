@@ -3,8 +3,8 @@
 // this util file needs no tile types. Integer arithmetic is in `i64`, wide
 // enough for any product of differences of `i16` coordinates.
 
-use geometry::Point;
 use glam::Vec2;
+use mln_style::geometry::Point;
 
 use crate::geo::math::{dist_sqr_i16, dist_sqr_i16_f32};
 

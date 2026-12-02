@@ -3,11 +3,11 @@
 use std::fmt;
 use std::sync::Arc;
 
-use geometry::Point;
 use glam::{DVec2, DVec3, Vec2};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::WorldMapping;
 use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geometry::Point;
 use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 

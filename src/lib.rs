@@ -41,7 +41,6 @@
 
 pub use geo_types;
 pub use geojson;
-pub use geometry;
 pub use glam;
 pub mod layer;
 pub use mln_builtins;

@@ -258,7 +258,7 @@ fn world_position(transform: &Transform, location: LatLng, altitude: f64) -> gla
 /// `position` in the world square of `transform`'s projection.
 fn location_at(transform: &Transform, position: glam::DVec3) -> (LatLng, f64) {
     let world = transform.view().world();
-    let place = geometry::Point::new(position.x, position.y);
+    let place = mln_style::geometry::Point::new(position.x, position.y);
     let location = world.lat_lng_from_world(&place).unwrap();
     (location, position.z * world.height_meters_per_world_unit(&location))
 }

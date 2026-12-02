@@ -1,8 +1,7 @@
-use geometry::Point;
-
 use crate::color::{Color, ColorSpace};
 use crate::constants::{DEGREES_MAX, LONGITUDE_MAX};
 use crate::geo::{LatLng, WrapMode};
+use crate::geometry::Point;
 use crate::padding::Padding;
 use crate::range::Range;
 

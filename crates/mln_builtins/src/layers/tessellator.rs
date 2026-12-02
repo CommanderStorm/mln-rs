@@ -1,6 +1,6 @@
 //! The scratch of tessellating a bucket's features.
 
-use geometry::Point;
+use mln_style::geometry::Point;
 
 use crate::layers::line::mesh::LineScratch;
 

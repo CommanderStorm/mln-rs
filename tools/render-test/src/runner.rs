@@ -4,9 +4,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use geometry::Point;
 use mln_engine::image::{decode_image, encode_png};
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::geometry::Point;
 use mln_style::size::Size;
 use regex::Regex;
 

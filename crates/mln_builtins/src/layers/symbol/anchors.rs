@@ -151,7 +151,7 @@ pub(crate) fn center_anchor(line: &[GeometryCoordinate], label: &LineLabel, max_
 mod tests {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-    use geometry::Point;
+    use mln_style::geometry::Point;
 
     use super::*;
 

@@ -1,4 +1,4 @@
-use geometry::Point;
+use mln_style::geometry::Point;
 
 use super::{Polygon, polylabel};
 

@@ -1,4 +1,4 @@
-use geometry::Point;
+use mln_style::geometry::Point;
 
 /// `perp(a)` for `Point<double>`.
 #[must_use]

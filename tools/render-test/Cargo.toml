@@ -23,7 +23,6 @@ path = "src/main.rs"
 
 [dependencies]
 geojson.workspace = true
-geometry.workspace = true
 image_diff.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

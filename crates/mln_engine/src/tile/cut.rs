@@ -7,12 +7,11 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use geometry::Point;
 use mln_style::constants::EXTENT;
 use mln_style::feature::{
     GeometryCollection, GeometryCoordinates, GeometryTileFeature, Identifier, PropertyMap, Value,
 };
-use mln_style::geometry::FeatureType;
+use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 use mln_wire::{Reader, Wire, Writer, shared};

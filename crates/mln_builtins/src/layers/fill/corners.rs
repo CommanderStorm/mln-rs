@@ -17,8 +17,8 @@
 //! each corner's triangles move with one corner only, they stay whole at
 //! every distance, and so do the pieces that the globe subdivides them into.
 
-use geometry::Point;
 use glam::DVec2;
+use mln_style::geometry::Point;
 
 use crate::layers::fill::bucket::FillLayoutVertex;
 use crate::layers::fill_extrusion::rings::is_boundary_edge;

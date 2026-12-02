@@ -2,9 +2,9 @@
 //! directions to extrude and offset them in, so that the line shaders draw
 //! one mesh at any line width, gap width and offset.
 
-use geometry::Point;
 use glam::DVec2;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
+use mln_style::geometry::Point;
 use mln_style::types::{LineCapType, LineJoinType};
 
 use crate::layers::segments::Indexed;

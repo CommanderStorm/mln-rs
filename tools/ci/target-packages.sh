@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the packages that the cross-target tests lint and test, one per line
 # (.config/mise/tasks/ci/target, .config/mise/tasks/device-farm/package): every
-# library crate (root, crates/*, vendor/*) plus the expression and render test
+# library crate (root, crates/*) plus the expression and render test
 # suites, without the desktop apps and the host-only CLI tools.
 set -euo pipefail
 cargo metadata --no-deps --format-version 1 --locked | jq -r '
@@ -11,7 +11,6 @@ cargo metadata --no-deps --format-version 1 --locked | jq -r '
     select(
         $rel == "Cargo.toml"
         or ($rel | startswith("crates/"))
-        or ($rel | startswith("vendor/"))
         or $rel == "tools/expression-test/Cargo.toml"
         or $rel == "tools/render-test/Cargo.toml"
     ) |

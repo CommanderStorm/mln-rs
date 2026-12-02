@@ -1,7 +1,7 @@
 use approx::assert_abs_diff_eq;
-use geometry::Point;
 use mln_style::constants::{LATITUDE_MAX, LONGITUDE_MAX, TILE_SIZE_D};
 use mln_style::geo::LatLng;
+use mln_style::geometry::Point;
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
 

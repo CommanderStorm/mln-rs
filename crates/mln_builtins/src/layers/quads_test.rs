@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
-use geometry::Point;
 use mln_engine::draw::globe::{NORTH_POLE_Y, tile_mesh};
 use mln_engine::layer::RasterLayoutVertex;
 use mln_style::constants::EXTENT;
+use mln_style::geometry::Point;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 

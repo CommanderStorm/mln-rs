@@ -1,5 +1,5 @@
-use geometry::Point;
 use glam::{DMat4, DVec3, DVec4, Vec4Swizzles};
+use mln_style::geometry::Point;
 
 fn ray_plane_intersection(origin: DVec3, direction: DVec3, plane: DVec4) -> Option<f64> {
     let normal = plane.xyz();

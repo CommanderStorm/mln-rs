@@ -66,7 +66,7 @@ pub(crate) fn check_max_angle(
 mod tests {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
-    use geometry::Point;
+    use mln_style::geometry::Point;
 
     use super::*;
 

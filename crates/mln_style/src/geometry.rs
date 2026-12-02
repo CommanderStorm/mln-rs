@@ -1,8 +1,37 @@
-// Tile geometry's point is the `geometry` crate's, re-exported here.
-// GeoJSON and feature geometry is `geo_types`'.
+//! Tile geometry's [`Point`] and helpers over `geo_types` feature geometry.
+//!
+//! GeoJSON and feature geometry use `geo_types`; [`Point`] is the 2D coordinate
+//! of tile geometry and renderer vectors, converting to and from [`Coord`].
 
 use geo_types::{Coord, CoordNum, Geometry};
-pub use geometry::Point;
+
+/// A 2D point in tile or renderer coordinates.
+///
+/// Converts to and from [`Coord`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
+pub struct Point<T> {
+    pub x: T,
+    pub y: T,
+}
+
+impl<T> Point<T> {
+    #[must_use]
+    pub const fn new(x: T, y: T) -> Self {
+        Point { x, y }
+    }
+}
+
+impl<T: CoordNum> From<Coord<T>> for Point<T> {
+    fn from(c: Coord<T>) -> Self {
+        Point { x: c.x, y: c.y }
+    }
+}
+
+impl<T: CoordNum> From<Point<T>> for Coord<T> {
+    fn from(p: Point<T>) -> Self {
+        Coord { x: p.x, y: p.y }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]

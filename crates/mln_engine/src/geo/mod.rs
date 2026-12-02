@@ -14,8 +14,8 @@ pub mod projection;
 #[path = "world_test.rs"]
 mod world_test;
 
-use geometry::Point;
 use mln_style::geo::LatLng;
+use mln_style::geometry::Point;
 use mln_style::size::Size;
 
 pub type ScreenCoordinate = Point<f64>;

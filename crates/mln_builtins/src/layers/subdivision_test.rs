@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use approx::assert_ulps_eq;
-use geometry::Point;
 use mln_engine::draw::globe::{NORTH_POLE_Y, SOUTH_POLE_Y};
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate};
+use mln_style::geometry::Point;
 use mln_style::subdivision_granularity::SubdivisionGranularityExpression;
 use mln_style::tile_id::CanonicalTileID;
 

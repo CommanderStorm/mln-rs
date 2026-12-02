@@ -2,11 +2,9 @@ use std::borrow::Cow;
 use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
 
-use geometry::Point;
-
 use crate::error::Error;
 use crate::feature::{Identifier, PropertyMap, Value};
-use crate::geometry::FeatureType;
+use crate::geometry::{FeatureType, Point};
 
 /// Normalized vector tile coordinates. Each geometry coordinate represents a
 /// point in a bidimensional space, varying from -V...0...+V, where V is the

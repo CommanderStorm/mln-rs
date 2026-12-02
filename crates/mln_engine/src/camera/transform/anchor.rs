@@ -8,9 +8,9 @@
 //! on the plane or the sphere at the center's altitude, which keeps the
 //! center where it draws.
 
-use geometry::Point;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
+use mln_style::geometry::Point;
 
 use super::{Transform, flip_y};
 use crate::camera::{VerticalPerspectiveProjection, View};

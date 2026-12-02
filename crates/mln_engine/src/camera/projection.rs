@@ -1,6 +1,6 @@
-use geometry::Point;
 use glam::{DMat4, DVec2, DVec3, DVec4};
 use mln_style::constants;
+use mln_style::geometry::Point;
 
 use crate::camera::vertical_perspective_projection::VerticalPerspectiveProjection;
 use crate::camera::view::View;

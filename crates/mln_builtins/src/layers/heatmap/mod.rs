@@ -14,7 +14,7 @@ mod wgsl;
 
 #[must_use]
 pub(crate) fn heatmap_texture_vertices() -> Vec<bucket::HeatmapTextureLayoutVertex> {
-    use geometry::Point;
+    use mln_style::geometry::Point;
 
     use crate::layers::heatmap::bucket::HeatmapBucket;
     vec![

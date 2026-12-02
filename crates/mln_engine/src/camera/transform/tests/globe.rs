@@ -5,10 +5,10 @@
 use std::rc::Rc;
 
 use approx::{assert_abs_diff_eq, assert_ulps_eq};
-use geometry::Point;
 use glam::DVec3;
 use mln_style::constants::{EXTENT, LATITUDE_MAX, TILE_SIZE_D};
 use mln_style::geo::LatLngBounds;
+use mln_style::geometry::Point;
 use mln_style::math::deg2rad;
 use mln_style::types::ProjectionType;
 

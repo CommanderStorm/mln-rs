@@ -3,13 +3,13 @@
 The root `Cargo.toml` is the workspace that goes to crates.io, all at one
 version:
 
-- **mln-rs**, the package in the repository root. It re-exports the libraries
-  under their crate names: `mln_rs::mln_engine`, `mln_rs::mln_style`,
-  `mln_rs::geometry`, and so on. Users depend on this one.
-- **`mln-rs-<name>`**, one package per library under `crates/` and `vendor/`
-  (for example `mln-rs-engine` for `mln_engine`, `mln-rs-geometry` for
-  `geometry`). Their library names are unchanged, so the code still says
-  `mln_engine::`. They exist for mln-rs only.
+- **mln-rs**, the package in the repository root. It re-exports the core
+  libraries under their crate names: `mln_rs::mln_engine`, `mln_rs::mln_style`,
+  `mln_rs::mln_builtins`, and so on. Users depend on this one.
+- **`mln-rs-<name>`**, one package per library under `crates/` (for example
+  `mln-rs-engine` for `mln_engine`, `mln-rs-style` for `mln_style`). Their
+  library names are unchanged, so the code still says `mln_engine::`. They exist
+  for mln-rs only.
 
 The `publish = false` packages (the desktop app, the browser build in
 examples/web and crates/mln_web_shaper, and the test tools) are not released.
@@ -128,7 +128,7 @@ out another branch.
 
 ## Adding a library
 
-A new library under `crates/` or `vendor/` needs:
+A new library under `crates/` needs:
 
 - a `Cargo.toml`: copy one from another library and set the package name
   (`mln-rs-<name>`), `[lib] name` and the dependencies (as

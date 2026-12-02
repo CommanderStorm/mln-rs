@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use geometry::Point;
 use glam::{DVec2, Vec2};
 use mln_style::feature::GeometryCoordinates;
+use mln_style::geometry::Point;
 use mln_style::hash::{HashMap, HashSet};
 use smallvec::SmallVec;
 

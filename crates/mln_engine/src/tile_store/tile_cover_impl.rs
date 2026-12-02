@@ -7,11 +7,10 @@ use std::convert::Infallible;
 use std::iter::Peekable;
 
 use geo_types::{Coord, Geometry, Polygon};
-use geometry::Point;
 use mln_style::collections::VecMap;
 use mln_style::error::Error;
 use mln_style::geo::LatLng;
-use mln_style::geometry::{FeatureType, to_feature_type};
+use mln_style::geometry::{FeatureType, Point, to_feature_type};
 use mln_style::math::clamp_f64;
 
 use crate::geo::projection::Projection;

@@ -1,6 +1,6 @@
-use geometry::Point;
 use mln_style::constants;
 use mln_style::geo::LatLng;
+use mln_style::geometry::Point;
 
 use crate::camera::view::View;
 use crate::geo::ScreenCoordinate;

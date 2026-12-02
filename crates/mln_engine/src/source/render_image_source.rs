@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use geometry::Point;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::WorldBox;
 use mln_style::feature::GeometryCoordinates;
 use mln_style::geo::LatLngBounds;
+use mln_style::geometry::Point;
 use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::{Source, constants};

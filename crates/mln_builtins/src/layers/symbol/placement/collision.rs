@@ -1,11 +1,11 @@
 //! How a symbol's text and icon collide: their boxes, and a line label's
 //! circles, projected into the placement's collision index.
 
-use geometry::Point;
 use glam::{DMat4, DVec4, Vec2};
 use mln_engine::camera::{ProjectedTilePoint, TileProjector};
 use mln_engine::placement::{Aabb, CollisionGroup, CollisionIndex, Item, Overlap, Shape};
 use mln_style::constants::EXTENT;
+use mln_style::geometry::Point;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::types::IconOverlapType;
 

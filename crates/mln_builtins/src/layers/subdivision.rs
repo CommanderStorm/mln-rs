@@ -2,11 +2,11 @@
 //! grid of cells over the tile, so that they bend with the sphere. The
 //! algorithm derives from MapLibre GL JS's.
 
-use geometry::Point;
 use glam::DVec2;
 use mln_engine::draw::globe::{NORTH_POLE_Y, SOUTH_POLE_Y};
 use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinates};
+use mln_style::geometry::Point;
 use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 

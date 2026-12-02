@@ -5,7 +5,8 @@
 use std::ops::{Mul, Sub};
 
 use geojson::GeoJson;
-use geometry::Point;
+
+use crate::geometry::Point;
 
 /// A bounding box: `[min_x, min_y, max_x, max_y]`.
 pub(super) type BBox<T> = [T; 4];

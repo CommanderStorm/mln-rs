@@ -1,6 +1,5 @@
 use std::f32::consts::PI;
 
-use geometry::Point;
 use glam::Vec2;
 use mln_engine::draw::ground::{FrameGround, StandingDraw};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
@@ -21,6 +20,7 @@ use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryCoordinate, GeometryTileFeature};
+use mln_style::geometry::Point;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
 use crate::Ngon;

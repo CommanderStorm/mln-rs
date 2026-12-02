@@ -94,7 +94,10 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
     // An east-west line across the tile's middle, up the DEM's slope, and a
     // 24 px label of 41 glyphs, 480 px long, at its middle.
     let (y, anchor) = (f32::from(EXTENT as i16) / 2.0, Vec2::splat(EXTENT as f32 / 2.0));
-    let line = [geometry::Point::new(200i16, y as i16), geometry::Point::new(EXTENT as i16 - 200, y as i16)];
+    let line = [
+        mln_style::geometry::Point::new(200i16, y as i16),
+        mln_style::geometry::Point::new(EXTENT as i16 - 200, y as i16),
+    ];
     let glyph_offsets: Vec<f32> = (-20..=20).map(|i| i as f32 * 12.0).collect();
     let mut pools = PlacedSymbolPools::default();
     let symbol = PlacedSymbol {

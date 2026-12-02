@@ -40,7 +40,7 @@ fn eased() -> AnimationOptions {
 /// The location `north` meters north of the start.
 fn north_of_start(north: f64) -> LatLng {
     let point = world(&start()) - DVec2::new(0.0, north / meters());
-    Projection::unproject(&geometry::Point::new(point.x, point.y), 1.0 / 512.0, WrapMode::Unwrapped).unwrap()
+    Projection::unproject(&mln_style::geometry::Point::new(point.x, point.y), 1.0 / 512.0, WrapMode::Unwrapped).unwrap()
 }
 
 /// What a camera shows: its eye, and the ground drawn under three points of

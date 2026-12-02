@@ -1,7 +1,7 @@
 # mln-rs and its crates.io release (RELEASING.md). Each library under
-# crates/ and vendor/ is the package mln-rs-<name> (library name unchanged,
-# so the code still says `mln_engine::`), and the package here, mln-rs,
-# re-exports them all. Users depend on mln-rs only.
+# crates/ is the package mln-rs-<name> (library name unchanged, so the code
+# still says `mln_engine::`), and the package here, mln-rs, re-exports the core
+# libraries. Users depend on mln-rs only.
 [workspace]
 resolver = "3"
 # The packages with `publish = false` are test helpers or unused by mln-rs.
@@ -20,7 +20,6 @@ members = [
   "tools/style-codegen",
   "tools/unicode-tables",
   "tools/wasm-size",
-  "vendor/*",
 ]
 # Patched copies of crates.io packages ([patch.crates-io] below), not ours.
 exclude = ["patches/*"]
@@ -48,7 +47,6 @@ categories = ["graphics", "science::geo"]
 
 [workspace.dependencies]
 # In-repo libraries. The exact version keeps a release's packages together.
-geometry = { package = "mln-rs-geometry", path = "vendor/geometry", version = "=0.0.21" }
 mln_builtins = { package = "mln-rs-builtins", path = "crates/mln_builtins", version = "=0.0.21" }
 mln_d3d12 = { package = "mln-rs-d3d12", path = "crates/mln_d3d12", version = "=0.0.21" }
 mln_bench_workload = { package = "mln-rs-bench-workload", path = "tools/bench/workload" }
@@ -139,7 +137,7 @@ glam = { version = "0.34.3", default-features = false, features = [
 ] }
 # The GeoJSON and feature geometry (mln_style's `feature::Feature`, the GeoJSON
 # sources, queries, the `within` and `distance` expressions). Tile geometry is
-# mln-rs-geometry's `Point`. mlt-core already depends on it.
+# mln_style::geometry::Point. mlt-core already depends on it.
 geo-types = { version = "0.7.20" }
 # The spatial index used by GeoJSON clustering (mln_builtins) and feature
 # queries (mln_engine).
@@ -553,7 +551,6 @@ gl = ["mln_runtime/gl", "dep:mln_gl"]
 [dependencies]
 geo-types.workspace = true
 geojson.workspace = true
-geometry.workspace = true
 glam.workspace = true
 mln_builtins.workspace = true
 mln_d3d12 = { workspace = true, optional = true }

@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
-use geometry::Point;
 use mln_style::constants::{LATITUDE_MAX, TILE_SIZE_D};
 use mln_style::crs::{Crs, CrsConverter, WorldMapping};
 use mln_style::geo::{LatLng, LatLngBounds};
+use mln_style::geometry::Point;
 
 use crate::geo::constants::EARTH_RADIUS_M;
 use crate::geo::projection::Projection;
