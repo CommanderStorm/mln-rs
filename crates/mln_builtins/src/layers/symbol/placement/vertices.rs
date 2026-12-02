@@ -19,8 +19,8 @@ use super::{BucketPlacementData, JointOpacityState, Symbols, VariableOffset};
 use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolBucketState, icons_pitch_with_map};
 use crate::layers::symbol::instance::{Justification, SymbolInstance, TextPart};
 use crate::layers::symbol::projection::{
-    LabelPlaneProjector, LineLabelAlignment, SymbolHeights, add_dynamic_attributes, evaluate_size_for_feature,
-    hide_glyphs, reproject_line_labels, tile_skew_vectors,
+    LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, SymbolHeights, add_dynamic_attributes,
+    evaluate_size_for_feature, hide_glyphs, reproject_line_labels, tile_skew_vectors,
 };
 
 /// Appends `n` copies of `value` to `v`.
@@ -196,37 +196,33 @@ impl Shown<'_> {
                     }
                 }
                 let (positions, runs, pools) = buffer.positions_and_symbols(layer_id);
-                reproject_line_labels(
-                    positions,
-                    runs,
-                    |run| follows.get(run).is_none_or(|&follows| follows),
-                    pools,
-                    &tile_projector,
+                let projection = LineLabelProjection {
+                    projector: &tile_projector,
                     heights,
-                    &bucket.icon_size_binder,
-                    icon_translation,
+                    size_binder: &bucket.icon_size_binder,
+                    translation: icon_translation,
                     alignment,
-                );
+                };
+                reproject_line_labels(positions, runs, pools, &projection, |run| {
+                    follows.get(run).is_none_or(|&follows| follows)
+                });
                 laid_out = true;
             }
             let rotation_alignment = *layout.text_rotation_alignment.uniform();
             if has_text && rotation_alignment != TextRotationAlignmentType::Viewport {
                 let (positions, runs, pools) = bucket.state.text.positions_and_symbols(layer_id);
-                reproject_line_labels(
-                    positions,
-                    runs,
-                    |_| true,
-                    pools,
-                    &tile_projector,
+                let projection = LineLabelProjection {
+                    projector: &tile_projector,
                     heights,
-                    &bucket.text_size_binder,
-                    text_translation,
-                    LineLabelAlignment {
+                    size_binder: &bucket.text_size_binder,
+                    translation: text_translation,
+                    alignment: LineLabelAlignment {
                         pitch_with_map: *layout.text_pitch_alignment.uniform() == AlignmentType::Map,
                         rotate_with_map: rotation_alignment == TextRotationAlignmentType::Map,
                         keep_upright: *layout.text_keep_upright.uniform(),
                     },
-                );
+                };
+                reproject_line_labels(positions, runs, pools, &projection, |_| true);
                 laid_out = true;
             }
             laid_out

@@ -305,107 +305,101 @@ fn texture_size(res: &Resources<'_>, mesh: &Mesh, slot: usize) -> [f32; 2] {
     })
 }
 
-/// Copies again what placement, sorting or feature state changed of the
-/// bucket into the draws of a tile, `draws`, all of which read the same
-/// attributes (a halo and a fill): their triangles, and the attributes,
-/// which the first of them that is visible copies and the others then read.
-fn refresh_draws(
-    res: &mut Resources<'_>,
-    draws: &mut [SymbolDraw],
-    geometry: &BucketGeometry,
-    bucket: &SymbolBucket,
-    layer_id: &str,
-    evaluated: &SymbolPaintProperties::PossiblyEvaluated,
+/// The tile bucket, layer paint values and dirty flags for refreshing draws.
+struct RefreshCx<'a> {
+    geometry: &'a BucketGeometry,
+    bucket: &'a SymbolBucket,
+    layer_id: &'a str,
+    evaluated: &'a SymbolPaintProperties::PossiblyEvaluated,
     refresh: BucketChanges,
-) {
-    let mut source = None;
-    for (index, draw) in draws.iter_mut().enumerate() {
-        if refresh_draw(res, draw, geometry, bucket, layer_id, evaluated, refresh, source.is_none()) {
-            source = Some(index);
-        }
-    }
-    let Some(source) = source else { return };
-    let (before, rest) = draws.split_at_mut(source);
-    let Some((source, after)) = rest.split_first_mut() else { return };
-    for draw in before.iter_mut().chain(after) {
-        draw.mesh.set_vertices(res, source.vertices.bindings());
-        draw.vertices = source.vertices.clone();
-    }
 }
 
-/// Copies again what placement, sorting or feature state changed of the
-/// bucket into a draw of it: its triangles, and where `copy_attributes`, its
-/// attributes. Returns whether it copied the attributes.
-#[expect(clippy::too_many_arguments, reason = "the draw and its tile's bucket, what changed of it, and the resources")]
-fn refresh_draw(
-    res: &mut Resources<'_>,
-    draw: &mut SymbolDraw,
-    geometry: &BucketGeometry,
-    bucket: &SymbolBucket,
-    layer_id: &str,
-    evaluated: &SymbolPaintProperties::PossiblyEvaluated,
-    refresh: BucketChanges,
-    copy_attributes: bool,
-) -> bool {
-    let is_text = draw.data.symbol_type == SymbolType::Text;
-    let sdf_icons = draw.data.symbol_type == SymbolType::IconSDF;
-
-    let state = &bucket.state;
-
-    // This property can be set after the initial appearance of the tile, as
-    // part of the layout process.
-    draw.data.bucket_variable_placement = state.has_variable_placement;
-
-    let buffer = if is_text {
-        &state.text
-    } else if sdf_icons {
-        &state.sdf_icon
-    } else {
-        &state.icon
-    };
-
-    let was_visible = draw.visible;
-    if refresh.opacity || refresh.sort {
-        draw.visible = buffer.segment_has_visible_vertices(draw.data.map_aligned, draw.data.segment);
-    }
-    if !draw.visible {
-        return false;
-    }
-    let refresh = if was_visible { refresh } else { BucketChanges::ALL };
-
-    if !refresh.any() {
-        return false;
-    }
-
-    if copy_attributes {
-        let vertices = &mut draw.vertices;
-        if refresh.dynamic {
-            vertices.set_projected_pos(res, buffer, layer_id);
+impl RefreshCx<'_> {
+    /// Copies again what placement, sorting or feature state changed of the
+    /// bucket into the draws of a tile, `draws`, all of which read the same
+    /// attributes (a halo and a fill): their triangles, and the attributes,
+    /// which the first of them that is visible copies and the others then read.
+    fn refresh_draws(&self, res: &mut Resources<'_>, draws: &mut [SymbolDraw]) {
+        let mut source = None;
+        for (index, draw) in draws.iter_mut().enumerate() {
+            if self.refresh_draw(res, draw, source.is_none()) {
+                source = Some(index);
+            }
         }
-        if refresh.opacity {
-            vertices.set_fade_opacity(res, buffer);
-            vertices.set_elevation(res, geometry, buffer);
+        let Some(source) = source else { return };
+        let (before, rest) = draws.split_at_mut(source);
+        let Some((source, after)) = rest.split_first_mut() else { return };
+        for draw in before.iter_mut().chain(after) {
+            draw.mesh.set_vertices(res, source.vertices.bindings());
+            draw.vertices = source.vertices.clone();
         }
-        if refresh.paint
-            && let Some(paint_props) = bucket.paint_properties.get(layer_id)
-            && let Some(paint) = binder_attributes(res, geometry, is_text, paint_props, evaluated).vertices
-        {
-            vertices.paint = Some(paint);
-        }
-        draw.mesh.set_vertices(res, vertices.bindings());
     }
 
-    let triangles = buffer.triangles(draw.data.map_aligned);
-    if refresh.sort && !triangles.indexes.is_empty() {
-        let segments = match draw.data.segment {
-            Some(i) => triangles.segments.get(i..=i).unwrap_or_default(),
-            None => &triangles.segments,
+    /// Copies again what placement, sorting or feature state changed of the
+    /// bucket into a draw of it: its triangles, and where `copy_attributes`, its
+    /// attributes. Returns whether it copied the attributes.
+    fn refresh_draw(&self, res: &mut Resources<'_>, draw: &mut SymbolDraw, copy_attributes: bool) -> bool {
+        let is_text = draw.data.symbol_type == SymbolType::Text;
+        let sdf_icons = draw.data.symbol_type == SymbolType::IconSDF;
+
+        let state = &self.bucket.state;
+
+        // This property can be set after the initial appearance of the tile, as
+        // part of the layout process.
+        draw.data.bucket_variable_placement = state.has_variable_placement;
+
+        let buffer = if is_text {
+            &state.text
+        } else if sdf_icons {
+            &state.sdf_icon
+        } else {
+            &state.icon
         };
-        let ranges = segments.iter().map(SegmentBase::range).collect();
-        let indexes = res.indexes(&triangles.indexes);
-        draw.mesh.replace_indexes(res, indexes, ranges);
+
+        let was_visible = draw.visible;
+        if self.refresh.opacity || self.refresh.sort {
+            draw.visible = buffer.segment_has_visible_vertices(draw.data.map_aligned, draw.data.segment);
+        }
+        if !draw.visible {
+            return false;
+        }
+        let refresh = if was_visible { self.refresh } else { BucketChanges::ALL };
+
+        if !refresh.any() {
+            return false;
+        }
+
+        if copy_attributes {
+            let vertices = &mut draw.vertices;
+            if refresh.dynamic {
+                vertices.set_projected_pos(res, buffer, self.layer_id);
+            }
+            if refresh.opacity {
+                vertices.set_fade_opacity(res, buffer);
+                vertices.set_elevation(res, self.geometry, buffer);
+            }
+            if refresh.paint
+                && let Some(paint_props) = self.bucket.paint_properties.get(self.layer_id)
+                && let Some(paint) =
+                    binder_attributes(res, self.geometry, is_text, paint_props, self.evaluated).vertices
+            {
+                vertices.paint = Some(paint);
+            }
+            draw.mesh.set_vertices(res, vertices.bindings());
+        }
+
+        let triangles = buffer.triangles(draw.data.map_aligned);
+        if refresh.sort && !triangles.indexes.is_empty() {
+            let segments = match draw.data.segment {
+                Some(i) => triangles.segments.get(i..=i).unwrap_or_default(),
+                None => &triangles.segments,
+            };
+            let ranges = segments.iter().map(SegmentBase::range).collect();
+            let indexes = res.indexes(&triangles.indexes);
+            draw.mesh.replace_indexes(res, indexes, ranges);
+        }
+        copy_attributes
     }
-    copy_attributes
 }
 
 /// One segment, or all the segments, of the triangles of a buffer of a
@@ -771,8 +765,9 @@ impl Layer for RenderSymbolLayer {
                 // The draws that read the same attributes are next to each
                 // other, as the update builds them.
                 let (res, geometry) = (&mut cx.res, render_data.geometry());
+                let refresh_cx = RefreshCx { geometry, bucket, layer_id, evaluated, refresh };
                 for draws in cached.draws.chunk_by_mut(|a, b| a.attributes_key() == b.attributes_key()) {
-                    refresh_draws(res, draws, geometry, bucket, layer_id, evaluated, refresh);
+                    refresh_cx.refresh_draws(res, draws);
                 }
                 continue;
             }
@@ -941,29 +936,23 @@ impl Layer for RenderSymbolLayer {
                     tile_atlases.text.get_or_insert_with(|| {
                         let text_size_is_zoom_constant =
                             bucket.text_size_binder.evaluate_for_zoom(transform.zoom()).kind.is_zoom_constant();
-                        AtlasBinding::new(
+                        AtlasBinding::text(
                             atlases,
-                            Some(TEXTURE_ICON_SLOT),
-                            Some(TEXTURE_SLOT),
-                            is_text,
-                            false,
+                            TEXTURE_ICON_SLOT,
+                            TEXTURE_SLOT,
                             values.rotation_alignment,
-                            false,
                             text_size_is_zoom_constant,
                         )
                     })
                 } else {
                     tile_atlases.icons[usize::from(group.map_aligned)].get_or_insert_with(|| {
                         let icon_scaled = bucket_layout.icon_size.constant_or(&1.0) != 1.0 || bucket.icons_need_linear;
-                        AtlasBinding::new(
+                        AtlasBinding::icon(
                             atlases,
-                            Some(TEXTURE_ICON_SLOT),
-                            Some(TEXTURE_SLOT),
-                            is_text,
-                            sdf_icons,
+                            TEXTURE_ICON_SLOT,
+                            TEXTURE_SLOT,
                             values.rotation_alignment,
-                            icon_scaled,
-                            false,
+                            sdf_icons || icon_scaled,
                         )
                     })
                 };

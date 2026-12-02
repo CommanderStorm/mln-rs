@@ -23,7 +23,7 @@ use mln_style::layer::ErasedLayerStyle as _;
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::LinePaintProperties;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
-use mln_style::types::{AlignmentType, LineCapType, TranslateAnchorType};
+use mln_style::types::{LineCapType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
@@ -341,16 +341,8 @@ impl Layer for RenderLineLayer {
                 let paint = paint_vertices(res, render_data.geometry(), buffer, binders.depends_on_feature_state());
                 binders.paint(evaluated, paint.as_ref()).vertices
             });
-            if let Some((blocks, projection)) = Self::uniforms(
-                &cx.values.evaluated,
-                tile_id.to_unwrapped(),
-                render_data,
-                binders,
-                cached,
-                cx.frame,
-                res,
-                &self.dashes,
-            ) {
+            let tile = LineUniformTile { tile_id: tile_id.to_unwrapped(), bucket: render_data, binders };
+            if let Some((blocks, projection)) = self.uniforms(&cx.values.evaluated, &tile, cached, cx.frame, res) {
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {
                     order: cached.mesh.seq(),
@@ -453,6 +445,13 @@ impl Layer for RenderLineLayer {
     }
 }
 
+/// The tile ID, bucket data and binders used to build a line tile's uniforms.
+struct LineUniformTile<'a> {
+    tile_id: UnwrappedTileID,
+    bucket: TileData<'a, RenderLineLayer>,
+    binders: &'a LineBinders,
+}
+
 impl RenderLineLayer {
     /// The draw of the tile's `bucket`, laid out with `evaluated`, in
     /// `pass`, if the layer has what it draws with.
@@ -494,16 +493,7 @@ impl RenderLineLayer {
             (LineType::Sdf, &programs::LINE_SDF)
         } else if has_pattern {
             let icons = Some(tile_bucket.atlas_textures()).filter(|atlases| atlases.icon().is_some())?;
-            atlases = Some(AtlasBinding::new(
-                icons,
-                None,
-                Some(IMAGE_SLOT),
-                /*is_text*/ false,
-                /*sdf_icons*/ true, // to force linear filter
-                AlignmentType::Auto,
-                /*icon_scaled*/ false,
-                /*text_size_is_zoom_constant*/ false,
-            ));
+            atlases = Some(AtlasBinding::pattern(icons, IMAGE_SLOT, true));
             (LineType::Pattern, &programs::LINE_PATTERN)
         } else if has_gradient {
             textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values)?);
@@ -561,27 +551,21 @@ impl RenderLineLayer {
         self.color_ramp_texture.clone()
     }
 
-    /// The blocks and the projection of `cached`, the draw of
-    /// the tile `tile_id` of `tile_bucket`, whose binders are `binders`, with
-    /// the layer's values
-    /// `layer`: its matrix, the interpolation of the layer's values, and
-    /// where its patterns are, in textures of `res`. A dashed draw of a
-    /// constant dash array takes the layer's texture of it here; `None`
+    /// The blocks and the projection of `cached`, the draw of `tile`, with the
+    /// layer's values `layer`: its matrix, the interpolation of the layer's
+    /// values, and where its patterns are, in textures of `res`. A dashed draw
+    /// of a constant dash array takes the layer's texture of it here; `None`
     /// where it has none yet, and doesn't draw.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the layer, the draw, its tile and bucket, the frame, the resources and the dashes"
-    )]
     fn uniforms(
+        &self,
         layer: &EvaluatedLayer<Line>,
-        tile_id: UnwrappedTileID,
-        tile_bucket: TileData<'_, RenderLineLayer>,
-        binders: &LineBinders,
+        tile: &LineUniformTile<'_>,
         cached: &LineTile,
         frame: &LayerFrame<'_>,
         res: &mut Resources<'_>,
-        line_atlas: &LineAtlas,
     ) -> Option<(LineBlocks, ProjectionUBO)> {
+        let LineUniformTile { tile_id, bucket: tile_bucket, binders } = *tile;
+        let line_atlas = &self.dashes;
         let evaluated = &layer.paint;
         let crossfade = layer.crossfade;
         let state = frame.view;

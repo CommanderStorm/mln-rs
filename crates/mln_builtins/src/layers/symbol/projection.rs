@@ -669,22 +669,26 @@ pub(crate) struct LineLabelAlignment {
     pub(crate) keep_upright: bool,
 }
 
+/// How a tile's line labels project onto the label plane.
+pub(crate) struct LineLabelProjection<'a> {
+    pub(crate) projector: &'a TileProjector<'a>,
+    pub(crate) heights: SymbolHeights<'a>,
+    pub(crate) size_binder: &'a SymbolSizeBinder,
+    pub(crate) translation: Vec2,
+    pub(crate) alignment: LineLabelAlignment,
+}
+
 /// Replaces `vertices` with those of each glyph of the line labels
-/// `symbols`, placed along their lines, which stand at `heights`, for
-/// `tile_projector`'s view. A symbol that doesn't follow its line, by the
-/// index `follows_line` takes, draws at its anchor.
-#[expect(clippy::too_many_arguments, reason = "the labels, their buffer's pools, and how they project")]
+/// `symbols`, placed along their lines by `projection`. A symbol that doesn't
+/// follow its line, by the index `follows_line` takes, draws at its anchor.
 pub(crate) fn reproject_line_labels(
     vertices: &mut Vec<SymbolDynamicLayoutVertex>,
     symbols: &[PlacedSymbol],
-    follows_line: impl Fn(usize) -> bool,
     pools: &PlacedSymbolPools,
-    tile_projector: &TileProjector<'_>,
-    heights: SymbolHeights<'_>,
-    size_binder: &SymbolSizeBinder,
-    translation: Vec2,
-    alignment: LineLabelAlignment,
+    projection: &LineLabelProjection<'_>,
+    follows_line: impl Fn(usize) -> bool,
 ) {
+    let LineLabelProjection { projector: tile_projector, heights, size_binder, translation, alignment } = *projection;
     let view = tile_projector.view();
     let zoom = view.zoom() as f32;
     let sizes = size_binder.evaluate_for_zoom(view.zoom());
@@ -782,8 +786,8 @@ mod tests {
     use mln_style::tile_id::CanonicalTileID;
 
     use super::{
-        LineLabelAlignment, PlacedSymbol, PlacedSymbolPools, SymbolHeights, SymbolSizeBinder, WritingMode,
-        reproject_line_labels,
+        LineLabelAlignment, LineLabelProjection, PlacedSymbol, PlacedSymbolPools, SymbolHeights, SymbolSizeBinder,
+        WritingMode, reproject_line_labels,
     };
     use crate::layers::symbol::pool::PoolRange;
 
@@ -846,13 +850,15 @@ mod tests {
         reproject_line_labels(
             &mut vertices,
             std::slice::from_ref(&symbol),
-            |_| true,
             &pools,
-            &projector,
-            SymbolHeights::default(),
-            &size,
-            Vec2::ZERO,
-            alignment,
+            &LineLabelProjection {
+                projector: &projector,
+                heights: SymbolHeights::default(),
+                size_binder: &size,
+                translation: Vec2::ZERO,
+                alignment,
+            },
+            |_| true,
         );
         let glyphs: Vec<Vec2> =
             vertices.iter().step_by(4).map(|vertex| Vec2::new(vertex.a1[0], vertex.a1[1])).collect();
@@ -904,13 +910,15 @@ mod tests {
         reproject_line_labels(
             &mut vertices,
             std::slice::from_ref(&symbol),
-            |_| true,
             &pools,
-            &projector,
-            SymbolHeights::default(),
-            &size,
-            Vec2::ZERO,
-            alignment,
+            &LineLabelProjection {
+                projector: &projector,
+                heights: SymbolHeights::default(),
+                size_binder: &size,
+                translation: Vec2::ZERO,
+                alignment,
+            },
+            |_| true,
         );
         assert!(vertices.iter().all(|v| !v.a1[0].is_finite() && !v.a1[1].is_finite()), "glyphs should be hidden");
     }

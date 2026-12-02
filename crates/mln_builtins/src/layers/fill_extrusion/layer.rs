@@ -55,7 +55,7 @@ use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMod
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::FillExtrusionPaintProperties;
-use mln_style::types::{AlignmentType, LayerBlendType};
+use mln_style::types::LayerBlendType;
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::fill_extrusion::bucket::{
@@ -492,6 +492,13 @@ impl Layer for RenderFillExtrusionLayer {
             if let Some(ground) = ground {
                 cached.stand(res, ground, tile_id.to_unwrapped(), &bucket.centroids, walls);
             }
+            let uniforms = ExtrusionTileUniforms {
+                layer,
+                tile_id,
+                bucket: render_data,
+                binders,
+                paint_layout: cached.paint_layout,
+            };
             for draw in &cached.draws {
                 draw.mesh.set_cull_face_mode(res, cull_face_mode);
                 let frame_draw = Draw {
@@ -502,9 +509,7 @@ impl Layer for RenderFillExtrusionLayer {
                     depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                     clip: draw.clip,
                 };
-                let layout = cached.paint_layout;
-                let (drawable, tile_props, projection) =
-                    Self::uniforms(layer, tile_id, render_data, binders, draw, layout, res, cx.frame);
+                let (drawable, tile_props, projection) = uniforms.build(draw, res, cx.frame);
                 if let Some(atlases) = &draw.atlases {
                     atlases.bind(&draw.mesh, res, cx.frame);
                 }
@@ -649,18 +654,10 @@ impl TileBuilder<'_> {
         let roof_vertices: Vec<VertexBinding> =
             paint_binding.iter().cloned().chain([VertexBinding::of::<FillExtrusionLayoutVertex>(&vertices)]).collect();
 
-        let atlases = self.has_pattern.then(|| tile_bucket.atlas_textures()).map(|atlases| {
-            AtlasBinding::new(
-                atlases,
-                None,
-                Some(IMAGE_SLOT),
-                /*is_text=*/ false,
-                false,
-                AlignmentType::Auto,
-                false,
-                false,
-            )
-        });
+        let atlases = self
+            .has_pattern
+            .then(|| tile_bucket.atlas_textures())
+            .map(|atlases| AtlasBinding::pattern(atlases, IMAGE_SLOT, false));
         let textures = DrawTextures { atlases: atlases.as_ref(), elevation_colors: elevation_colors.as_ref() };
         let mut draws = Vec::new();
         // The draws in color clip where the layer draws into depth first.
@@ -754,26 +751,26 @@ impl ExtrusionTile {
     }
 }
 
-impl RenderFillExtrusionLayer {
-    /// The blocks and the projection of `draw`, a draw of `tile`, whose
-    /// bucket's binders are `binders` and whose pulled walls find their
-    /// paint values by `paint_layout`, with the layer's values `layer`, in
-    /// `frame`, whose textures `res` has. The tile's block is read
-    /// only with a pattern.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the layer, the tile, its bucket and binders, the draw, its paint layout, the resources and the frame"
-    )]
-    fn uniforms(
-        layer: &EvaluatedLayer<FillExtrusion>,
-        tile_id: OverscaledTileID,
-        tile_bucket: TileData<'_, RenderFillExtrusionLayer>,
-        binders: &FillExtrusionBinders,
+/// The layer, tile, bucket, binders and pulled-wall paint layout shared across
+/// a tile's fill-extrusion draws.
+struct ExtrusionTileUniforms<'a> {
+    layer: &'a EvaluatedLayer<FillExtrusion>,
+    tile_id: OverscaledTileID,
+    bucket: TileData<'a, RenderFillExtrusionLayer>,
+    binders: &'a FillExtrusionBinders,
+    paint_layout: u32,
+}
+
+impl ExtrusionTileUniforms<'_> {
+    /// The blocks and the projection of `draw` in `frame`, whose textures `res`
+    /// has. The tile's block is read only with a pattern.
+    fn build(
+        &self,
         draw: &ExtrusionDraw,
-        paint_layout: u32,
         res: &Resources<'_>,
         frame: &LayerFrame<'_>,
     ) -> (FillExtrusionDrawableUBO, FillExtrusionTilePropsUBO, ProjectionUBO) {
+        let ExtrusionTileUniforms { layer, tile_id, bucket: tile_bucket, binders, paint_layout } = *self;
         // The near-clipped projection keeps the depth buffer's precision for
         // the extrusions, but over terrain they test the frame's depth of the
         // ground, which the surface's projection draws, and the frame reports
@@ -852,7 +849,9 @@ impl RenderFillExtrusionLayer {
         };
         (drawable, tile_props, projection.ubo())
     }
+}
 
+impl RenderFillExtrusionLayer {
     /// The block of the layer's values that its draws share, which draw at
     /// `opacity`, times each extrusion's own where it has one.
     fn props(

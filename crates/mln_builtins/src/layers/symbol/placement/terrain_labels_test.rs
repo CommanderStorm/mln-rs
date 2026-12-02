@@ -23,7 +23,7 @@ use crate::layers::symbol::placement::collision::{self, LabelRun, PartCollision}
 use crate::layers::symbol::placement::collision_feature::{CollisionBox, CollisionFeature};
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::projection::{
-    LabelPlaneProjector, LineLabelAlignment, SymbolHeights, reproject_line_labels,
+    LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, SymbolHeights, reproject_line_labels,
 };
 
 /// A DEM tile: 16 pixels a side, rising 7 m a pixel eastward and 3 m
@@ -127,13 +127,9 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
     reproject_line_labels(
         &mut vertices,
         std::slice::from_ref(&symbol),
-        |_| true,
         &pools,
-        &projector,
-        heights,
-        &size,
-        Vec2::ZERO,
-        alignment,
+        &LineLabelProjection { projector: &projector, heights, size_binder: &size, translation: Vec2::ZERO, alignment },
+        |_| true,
     );
     let pixels_to_tile_units = unwrapped.pixels_to_tile_units(1.0, zoom);
     let label_plane =

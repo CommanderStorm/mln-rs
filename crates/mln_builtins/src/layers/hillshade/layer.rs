@@ -183,18 +183,20 @@ fn log2_world_width(world: &WorldMapping) -> f32 {
     world.tile_matrix_set().extent_at_zoom0.log2() as f32
 }
 
+struct HillshadeGeometry<'a> {
+    vertices: &'a VertexBuffer,
+    vertex_count: usize,
+    indexes: IndexBuffer,
+    ranges: Vec<DrawRange>,
+}
+
 /// The mesh of a hillshade (or prepare) draw with `shader` in `color_mode`
-/// of `vertex_count` of `vertices`, and `ranges` of `indexes`, binding
-/// `texture` as its image.
-#[expect(clippy::too_many_arguments, reason = "the mesh's program, geometry and texture")]
+/// over `geometry`, binding `texture` as its image.
 fn hillshade_mesh(
     res: &mut Resources<'_>,
     shader: ShaderKey,
     color_mode: ColorMode,
-    vertices: &VertexBuffer,
-    vertex_count: usize,
-    indexes: IndexBuffer,
-    ranges: Vec<DrawRange>,
+    geometry: HillshadeGeometry<'_>,
     texture: &Texture,
 ) -> Mesh {
     let mut textures = Textures::default();
@@ -204,11 +206,11 @@ fn hillshade_mesh(
         color_mode,
         cull_face_mode: CullFaceMode::disabled(),
         mode: DrawMode::Triangles(),
-        vertices: vec![VertexBinding::of::<RasterLayoutVertex>(vertices)],
-        vertex_count,
+        vertices: vec![VertexBinding::of::<RasterLayoutVertex>(geometry.vertices)],
+        vertex_count: geometry.vertex_count,
         instances: None,
-        indexes,
-        ranges,
+        indexes: geometry.indexes,
+        ranges: geometry.ranges,
         textures,
     })
 }
@@ -365,8 +367,8 @@ impl Layer for RenderHillshadeLayer {
             };
         let vertex_count = if ranges.is_empty() { 0 } else { vertex_count };
         let color_mode = ColorMode::alpha_blended();
-        let mesh =
-            hillshade_mesh(res, hillshade_shader, color_mode, &vertices, vertex_count, indexes, ranges, target_texture);
+        let geometry = HillshadeGeometry { vertices: &vertices, vertex_count, indexes, ranges };
+        let mesh = hillshade_mesh(res, hillshade_shader, color_mode, geometry, target_texture);
         Some(HillshadeTile { mesh, dem: target })
     }
 
@@ -476,8 +478,9 @@ impl DemTarget {
             ..Default::default()
         };
         let dem = res.image_texture(Rc::new(dem_image), sampler);
-        let prepare =
-            hillshade_mesh(res, shader, ColorMode::unblended(), vertices, 4, indexes.clone(), vec![QUAD_RANGE], &dem);
+        let geometry =
+            HillshadeGeometry { vertices, vertex_count: 4, indexes: indexes.clone(), ranges: vec![QUAD_RANGE] };
+        let prepare = hillshade_mesh(res, shader, ColorMode::unblended(), geometry, &dem);
         let extent = f64::from(EXTENT);
         let m =
             orthographic(0.0, extent, -extent, 0.0, -1.0, 1.0) * DMat4::from_translation(DVec3::new(0.0, -extent, 0.0));

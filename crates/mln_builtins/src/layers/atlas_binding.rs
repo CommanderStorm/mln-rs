@@ -18,43 +18,62 @@ pub(crate) struct AtlasBinding {
     icon_slot: Option<u8>,
     glyph_slot: Option<u8>,
     is_text: bool,
-    sdf_icons: bool,
+    always_linear_icons: bool,
     rotation_alignment: AlignmentType,
-    icon_scaled: bool,
     text_size_is_zoom_constant: bool,
 }
 
 impl AtlasBinding {
-    /// The binding of a tile's glyph and icon atlas textures, `atlases`, to
-    /// the slots of a program that samples them, for a draw of text
-    /// (`is_text`) or icons laid out as the other arguments say.
-    #[expect(clippy::too_many_arguments, reason = "each argument is a field of the binding")]
-    #[must_use]
-    pub(crate) fn new(
-        atlases: &TileAtlasTextures,
-        icon_slot: Option<usize>,
-        glyph_slot: Option<usize>,
-        is_text: bool,
-        sdf_icons: bool,
-        rotation_alignment: AlignmentType,
-        icon_scaled: bool,
-        text_size_is_zoom_constant: bool,
-    ) -> Self {
+    fn base(atlases: &TileAtlasTextures, icon_slot: Option<usize>, glyph_slot: Option<usize>) -> Self {
         debug_assert_ne!(icon_slot, glyph_slot);
-        let slot = |slot: Option<usize>| {
-            let slot = slot?;
-            u8::try_from(slot).ok()
-        };
         AtlasBinding {
             glyph: atlases.glyph().cloned(),
             icon: atlases.icon().cloned(),
-            icon_slot: slot(icon_slot),
-            glyph_slot: slot(glyph_slot),
-            is_text,
-            sdf_icons,
+            icon_slot: icon_slot.and_then(|slot| u8::try_from(slot).ok()),
+            glyph_slot: glyph_slot.and_then(|slot| u8::try_from(slot).ok()),
+            is_text: false,
+            always_linear_icons: false,
+            rotation_alignment: AlignmentType::Auto,
+            text_size_is_zoom_constant: false,
+        }
+    }
+
+    /// The binding of a tile's pattern atlas texture to `slot`.
+    #[must_use]
+    pub(crate) fn pattern(atlases: &TileAtlasTextures, slot: usize, linear: bool) -> Self {
+        AtlasBinding { always_linear_icons: linear, ..Self::base(atlases, None, Some(slot)) }
+    }
+
+    /// The binding of a tile's glyph and icon atlas textures for a text draw.
+    #[must_use]
+    pub(crate) fn text(
+        atlases: &TileAtlasTextures,
+        icon_slot: usize,
+        glyph_slot: usize,
+        rotation_alignment: AlignmentType,
+        text_size_is_zoom_constant: bool,
+    ) -> Self {
+        AtlasBinding {
+            is_text: true,
             rotation_alignment,
-            icon_scaled,
             text_size_is_zoom_constant,
+            ..Self::base(atlases, Some(icon_slot), Some(glyph_slot))
+        }
+    }
+
+    /// The binding of a tile's glyph and icon atlas textures for an icon draw.
+    #[must_use]
+    pub(crate) fn icon(
+        atlases: &TileAtlasTextures,
+        icon_slot: usize,
+        glyph_slot: usize,
+        rotation_alignment: AlignmentType,
+        always_linear: bool,
+    ) -> Self {
+        AtlasBinding {
+            always_linear_icons: always_linear,
+            rotation_alignment,
+            ..Self::base(atlases, Some(icon_slot), Some(glyph_slot))
         }
     }
 
@@ -75,7 +94,7 @@ impl AtlasBinding {
         let linear_filter_for_icons = if self.is_text {
             frame.camera_moving || transformed || !self.text_size_is_zoom_constant
         } else {
-            self.sdf_icons || frame.camera_moving || self.icon_scaled || transformed
+            self.always_linear_icons || frame.camera_moving || transformed
         };
         let sampler = |filter| SamplerState {
             filter,

@@ -8,7 +8,7 @@ use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
     QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
-use mln_engine::tile::OverscaledTileID;
+use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{Caps, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -19,7 +19,7 @@ use mln_style::constants::TILE_SIZE_D;
 use mln_style::expression::Dependency;
 use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
-use mln_style::types::{AlignmentType, TranslateAnchorType};
+use mln_style::types::TranslateAnchorType;
 
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::fill::bucket::{FillBinders, FillLayoutVertex};
@@ -306,18 +306,7 @@ impl TileBuilder<'_> {
         }
 
         let atlases = Some(tile_bucket.atlas_textures()).filter(|atlases| self.pattern && atlases.icon().is_some());
-        let atlases = atlases.map(|atlases| {
-            AtlasBinding::new(
-                atlases,
-                None,
-                Some(IMAGE_SLOT),
-                /*is_text*/ false,
-                /*sdf_icons*/ true, // to force linear filter
-                AlignmentType::Auto,
-                /*icon_scaled*/ false,
-                /*text_size_is_zoom_constant*/ false,
-            )
-        });
+        let atlases = atlases.map(|atlases| AtlasBinding::pattern(atlases, IMAGE_SLOT, true));
 
         let fill = (!bucket.triangles.is_empty()).then(|| bucket_indexes(geometry, &bucket.triangles)).flatten();
         let fill = fill.map(|indexes| {
@@ -435,32 +424,33 @@ pub(crate) struct RenderFillLayer {
     fill_depth: Option<DepthMaskType>,
 }
 
-impl RenderFillLayer {
-    /// The blocks and the projection of `draw`, the fill or the
-    /// `outline` of `tile`, with or without a `pattern`, of the layer
-    /// `layer_id` with the values `layer`: its matrix and the interpolation
-    /// of the layer's values, and for a pattern, where the pattern is in the
-    /// tile's atlas, whose texture `res` has. `None` for a pattern
-    /// while the tile has no atlas.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the layer, the draw, its tile and bucket, the frame and the resources"
-    )]
-    fn uniforms(
-        layer_id: &str,
-        layer: &EvaluatedLayer<Fill>,
-        tile: FrameTile<'_, RenderFillLayer>,
-        tile_bucket: TileData<'_, RenderFillLayer>,
-        binders: &FillBinders,
-        pattern: bool,
+/// The layer, tile, bucket and binders shared across a tile's fill and
+/// outline uniform computations.
+struct FillTileUniforms<'a, 't> {
+    layer_id: &'a str,
+    layer: &'a EvaluatedLayer<Fill>,
+    tile_id: UnwrappedTileID,
+    bucket: TileData<'t, RenderFillLayer>,
+    binders: &'t FillBinders,
+    pattern: bool,
+}
+
+impl FillTileUniforms<'_, '_> {
+    /// The blocks and the projection of `draw`, the fill or the `outline`:
+    /// its matrix and the interpolation of the layer's values, and for a
+    /// pattern, where the pattern is in the tile's atlas, whose texture `res`
+    /// has. `None` for a pattern while the tile has no atlas.
+    fn build(
+        &self,
         draw: &FillDraw,
         outline: bool,
         frame: &LayerFrame<'_>,
         res: &Resources<'_>,
     ) -> Option<(FillBlocks, ProjectionUBO)> {
-        let evaluated = &layer.paint;
+        let evaluated = &self.layer.paint;
+        let binders = self.binders;
         let zoom = frame.view.zoom() as f32;
-        let tile_id = tile.draw_id().to_unwrapped();
+        let tile_id = self.tile_id;
         // The tile's units are of its own latitude's meters. An expression
         // can evaluate below the property's minimum of 0.
         let corner_distance = (f64::from(evaluated.fill_rounded_corner_distance.uniform().max(0.0))
@@ -478,7 +468,7 @@ impl RenderFillLayer {
         let matrix = projection.fallback_matrix.as_mat4().to_cols_array();
         let projection = projection.ubo();
 
-        if !pattern {
+        if !self.pattern {
             let blocks = if outline {
                 FillBlocks::Outline(FillOutlineDrawableUBO {
                     matrix,
@@ -526,8 +516,8 @@ impl RenderFillLayer {
         };
 
         let faded = evaluated.fill_pattern.faded();
-        let tlbr = |id: &str| tile_bucket.pattern(id).map_or([0.0; 4], |position| position.tlbr().map(f32::from));
-        let pixel_ratio = |id: &str| tile_bucket.pattern(id).map_or(1.0, |position| position.pixel_ratio);
+        let tlbr = |id: &str| self.bucket.pattern(id).map_or([0.0; 4], |position| position.tlbr().map(f32::from));
+        let pixel_ratio = |id: &str| self.bucket.pattern(id).map_or(1.0, |position| position.pixel_ratio);
         let texture_size =
             draw.mesh.texture(res, IMAGE_SLOT).map(|texture| res.texture_size(texture)).unwrap_or_default();
         // A pattern has nothing to sample before its tile has an atlas, and
@@ -539,7 +529,7 @@ impl RenderFillLayer {
             pattern_from: tlbr(faded.from.id()),
             pattern_to: tlbr(faded.to.id()),
             texsize: [texture_size.width as f32, texture_size.height as f32],
-            sdf: if tile_bucket.bucket.is_sdf_pattern(layer_id) { 1.0 } else { 0.0 },
+            sdf: if self.bucket.bucket.is_sdf_pattern(self.layer_id) { 1.0 } else { 0.0 },
             pixel_ratio_from: pixel_ratio(faded.from.id()),
             pixel_ratio_to: pixel_ratio(faded.to.id()),
             pad1: 0.0,
@@ -548,7 +538,9 @@ impl RenderFillLayer {
         };
         Some((FillBlocks::Pattern(drawable, tile_props), projection))
     }
+}
 
+impl RenderFillLayer {
     /// The block of the layer's values that its draws share.
     fn props(layer: &EvaluatedLayer<Fill>) -> FillEvaluatedPropsUBO {
         let evaluated = &layer.paint;
@@ -728,23 +720,20 @@ impl Layer for RenderFillLayer {
                 }
             }
 
+            let uniforms = FillTileUniforms {
+                layer_id,
+                layer,
+                tile_id: tile_id.to_unwrapped(),
+                bucket: render_data,
+                binders,
+                pattern: cached.pattern,
+            };
             let tile_draws = [(&cached.fill, false), (&cached.outline, true)];
             for (draw, outline) in tile_draws {
                 let Some(draw) = draw else {
                     continue;
                 };
-                let Some((blocks, projection)) = Self::uniforms(
-                    layer_id,
-                    layer,
-                    tile,
-                    render_data,
-                    binders,
-                    cached.pattern,
-                    draw,
-                    outline,
-                    cx.frame,
-                    &cx.res,
-                ) else {
+                let Some((blocks, projection)) = uniforms.build(draw, outline, cx.frame, &cx.res) else {
                     continue;
                 };
                 // The draws draw in the order their meshes were made.
