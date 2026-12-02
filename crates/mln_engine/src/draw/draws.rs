@@ -88,6 +88,16 @@ impl LayerFrame<'_> {
         self.view
     }
 
+    /// The pixel scale that the frame's draws size what they size in pixels
+    /// at ([`Projection::pixel_scale`]): the view's, or in a drape over the
+    /// globe the globe's.
+    ///
+    /// [`Projection::pixel_scale`]: crate::camera::Projection::pixel_scale
+    #[must_use]
+    pub fn pixel_scale(&self) -> f64 {
+        self.transform_params.pixel_scale
+    }
+
     /// The device pixels of the frame's target per logical pixel.
     #[must_use]
     pub fn pixel_ratio(&self) -> f32 {

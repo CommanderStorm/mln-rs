@@ -587,7 +587,7 @@ impl RenderLineLayer {
         let state = frame.view;
         let zoom = state.zoom() as f32;
         let int_zoom = state.integer_zoom();
-        let pixel_scale = state.projection().pixel_scale(state) as f32;
+        let pixel_scale = frame.pixel_scale() as f32;
 
         let projection = tile_projection(
             &tile_id,

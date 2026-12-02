@@ -6,7 +6,9 @@
 //! line widths are the map's, through a projection of the tile's square of the
 //! world onto its texture ([`TransformParameters::for_drape`]). On the globe
 //! the camera is the map's on Mercator ([`View::mercator`]), so the layers draw
-//! as flat as on a Mercator map. A drape draws the tiles over its own tile: on
+//! as flat as on a Mercator map, but size what they size in pixels at the
+//! globe's pixel scale, as the globe shows it at the equator
+//! ([`LayerFrame::pixel_scale`]). A drape draws the tiles over its own tile: on
 //! Mercator those of its world copy; on the globe, which has no copies, those
 //! of any, in its own, so that near the antimeridian it holds the tiles that
 //! the cover puts in the next copy. Each draped layer has draws of its own in
@@ -464,9 +466,10 @@ impl Drapes {
         let mut kept = std::mem::take(&mut self.drapes);
         self.drapes.reserve(cover.tiles.len());
         let flat = view.mercator();
+        let pixel_scale = view.projection().pixel_scale(view);
         for tile in &cover.tiles {
             let unwrapped = tile.id.to_unwrapped();
-            let transform = TransformParameters::for_drape(&flat, &unwrapped);
+            let transform = TransformParameters::for_drape(&flat, pixel_scale, &unwrapped);
             let mut drape = match kept.iter().position(|drape| drape.tile == tile.id) {
                 Some(index) => Drape { transform, ..kept.swap_remove(index) },
                 None => {
@@ -1221,7 +1224,7 @@ mod tests {
         assert!(!transform.view.is_globe());
         let tile = id.to_unwrapped();
         let projection = transform.projection_data_for_tile(&tile, false);
-        let mercator = TransformParameters::for_drape(&view.mercator(), &tile);
+        let mercator = TransformParameters::for_drape(&view.mercator(), 1.0, &tile);
         assert_eq!(mercator.proj_matrix * view.mercator().tile_matrix(&tile), projection.main_matrix);
         assert_eq!(0.0, projection.projection_transition);
     }

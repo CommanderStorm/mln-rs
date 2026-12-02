@@ -1,9 +1,9 @@
 //! A map over terrain draws a drape again only when what it shows changed:
 //! its layers or their values, the tiles or image they draw, their feature
-//! state, the style's images, the zoom, or the bearing for a layer that draws
-//! by it, but not for a hillshade lit from the viewport, which the surface
-//! shades. A byte cap halves the drapes of the tiles farthest from the center
-//! first.
+//! state, the style's images, the zoom and the globe's scale, or the bearing
+//! for a layer that draws by it, but not for a hillshade lit from the
+//! viewport, which the surface shades. A byte cap halves the drapes of the
+//! tiles farthest from the center first.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -16,6 +16,7 @@ use mln_style::size::Size;
 use mln_style::sources::GeoJSONOptions;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
+use mln_style::types::{ProjectionDefinition, ProjectionType};
 use mln_style::{Edit, Style};
 use parking_lot::Mutex;
 
@@ -345,6 +346,27 @@ fn a_pan_keeps_the_drapes() {
     let drawn = map.settle();
     assert_eq!(drapes, map.textured(), "the same drapes cover the view");
     assert!(drawn.is_empty(), "drapes drawn again: {drawn:?}");
+}
+
+/// On the globe, a drape's lines take their width from the globe's pixel
+/// scale, so a change of it at the same zoom, as through the projection's
+/// transition, draws the drapes again, once.
+#[test]
+fn a_change_of_the_globes_scale_draws_every_drape_again() {
+    let globe = |transition| ProjectionDefinition {
+        from: ProjectionType::Mercator,
+        to: ProjectionType::VerticalPerspective,
+        transition,
+    };
+    let mut map = DrapedMap::new(Tiles::default());
+    map.transform.set_projection(globe(1.0).into());
+    map.settle();
+    let drapes = map.textured();
+    map.transform.set_projection(globe(0.5).into());
+    let (_, drawn) = map.frame();
+    assert_eq!(drapes, map.textured(), "the same drapes cover the view");
+    assert_eq!(drapes, drawn);
+    assert!(map.frame().1.is_empty(), "the drapes are drawn again once only");
 }
 
 /// A circle at one point, in the north-west drape's tile.

@@ -1,0 +1,197 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A 3 px graticule draped on sea-level terrain, centered at 82.3°N: on the globe, a draped line is 3 px wide at the equator and narrows with the cosine of its latitude, whatever the center's latitude, so the Arctic Circle is 1.2 px wide.",
+      "width": 512,
+      "height": 512
+    }
+  },
+  "center": [
+    -40.0,
+    82.3
+  ],
+  "zoom": 0,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "graticule": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -180,
+              66.5622
+            ],
+            [
+              180,
+              66.5622
+            ]
+          ],
+          [
+            [
+              -180,
+              80
+            ],
+            [
+              180,
+              80
+            ]
+          ],
+          [
+            [
+              -180,
+              50
+            ],
+            [
+              -180,
+              85
+            ]
+          ],
+          [
+            [
+              -150,
+              50
+            ],
+            [
+              -150,
+              85
+            ]
+          ],
+          [
+            [
+              -120,
+              50
+            ],
+            [
+              -120,
+              85
+            ]
+          ],
+          [
+            [
+              -90,
+              50
+            ],
+            [
+              -90,
+              85
+            ]
+          ],
+          [
+            [
+              -60,
+              50
+            ],
+            [
+              -60,
+              85
+            ]
+          ],
+          [
+            [
+              -30,
+              50
+            ],
+            [
+              -30,
+              85
+            ]
+          ],
+          [
+            [
+              0,
+              50
+            ],
+            [
+              0,
+              85
+            ]
+          ],
+          [
+            [
+              30,
+              50
+            ],
+            [
+              30,
+              85
+            ]
+          ],
+          [
+            [
+              60,
+              50
+            ],
+            [
+              60,
+              85
+            ]
+          ],
+          [
+            [
+              90,
+              50
+            ],
+            [
+              90,
+              85
+            ]
+          ],
+          [
+            [
+              120,
+              50
+            ],
+            [
+              120,
+              85
+            ]
+          ],
+          [
+            [
+              150,
+              50
+            ],
+            [
+              150,
+              85
+            ]
+          ]
+        ]
+      }
+    },
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/sea-level.terrain.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#cceeff"
+      }
+    },
+    {
+      "id": "graticule",
+      "type": "line",
+      "source": "graticule",
+      "paint": {
+        "line-color": "#1f6fb5",
+        "line-width": 3
+      }
+    }
+  ],
+  "terrain": {
+    "source": "dem"
+  }
+}

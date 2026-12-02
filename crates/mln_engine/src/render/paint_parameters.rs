@@ -70,6 +70,12 @@ pub(crate) struct TransformParameters {
     /// The near plane of `near_clipped_proj_matrix`, in pixels.
     pub(crate) near_clipped_near_z: f64,
     pub(crate) view: View,
+    /// The pixel scale that the draws size what they size in pixels at
+    /// ([`Projection::pixel_scale`]): `view`'s, or in a drape over the globe
+    /// the globe's.
+    ///
+    /// [`Projection::pixel_scale`]: crate::camera::Projection::pixel_scale
+    pub(crate) pixel_scale: f64,
 }
 
 impl TransformParameters {
@@ -94,6 +100,7 @@ impl TransformParameters {
             aligned_proj_matrix,
             near_clipped_proj_matrix,
             near_clipped_near_z,
+            pixel_scale: state.projection().pixel_scale(&state),
             view: state,
         }
     }
@@ -103,8 +110,9 @@ impl TransformParameters {
     /// projection of the tile's square of the world, in pixels at the
     /// view's scale, onto the whole target, the tile's north edge at clip
     /// y = 1, every depth at clip z = 0. The view stays `view`, so zoom and
-    /// bearing are its own.
-    pub(crate) fn for_drape(view: &View, tile: &UnwrappedTileID) -> Self {
+    /// bearing are its own; `pixel_scale` is that of the map the drape
+    /// shows on, the globe's where `view` is its Mercator camera.
+    pub(crate) fn for_drape(view: &View, pixel_scale: f64, tile: &UnwrappedTileID) -> Self {
         // The tile's square of the world: its corner, and its side.
         let tile_matrix = view.tile_matrix(tile);
         let (x, y) = (tile_matrix.w_axis.x, tile_matrix.w_axis.y);
@@ -121,6 +129,7 @@ impl TransformParameters {
             near_clipped_proj_matrix: proj_matrix,
             near_clipped_near_z: 0.0,
             view: view.clone(),
+            pixel_scale,
         }
     }
 
@@ -308,8 +317,10 @@ impl<'a> PaintParameters<'a> {
     /// values, its layers drawn as a whole into and composited by
     /// `layer_composite`, of `size`, with their own depth, and the whole
     /// target as the scissor. The layers draw with depth, front to back in
-    /// the opaque pass. A map pixel is a pixel of the projection, so
-    /// [`pixels_to_gl_units`](Self::pixels_to_gl_units) are its scale.
+    /// the opaque pass. A map pixel is a pixel of the projection over the
+    /// transform's pixel scale, so
+    /// [`pixels_to_gl_units`](Self::pixels_to_gl_units) are the projection's
+    /// scale over the pixel scale.
     pub(crate) fn drape<'b>(
         &'b mut self,
         transform: &'b TransformParameters,
@@ -329,7 +340,10 @@ impl<'a> PaintParameters<'a> {
             pass: RenderPass::OPAQUE,
             pixel_ratio: self.pixel_ratio,
             renderable_size: size,
-            pixels_to_gl_units: [proj_matrix.x_axis.x as f32, proj_matrix.y_axis.y as f32],
+            pixels_to_gl_units: [
+                (proj_matrix.x_axis.x / transform.pixel_scale) as f32,
+                (proj_matrix.y_axis.y / transform.pixel_scale) as f32,
+            ],
             clip_masks,
             layer_composite,
             composites_with_frame_depth: false,
