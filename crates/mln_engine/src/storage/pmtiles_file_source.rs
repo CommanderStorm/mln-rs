@@ -6,7 +6,7 @@
 //
 // The first read takes the archive's first 16 KiB, which hold the header and
 // the root directory. A cache-only request reads only the cache, and a miss
-// at any step answers that the cache has nothing.
+// at any step answers no content and a `NotFound` error, as the cache does.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -135,12 +135,14 @@ impl Directories {
     }
 }
 
-/// Answers `r` with `response`: for a cache-only request, an error at any
-/// step means that the cache lacks what the request needs.
+/// Answers `r` with `response`. For a cache-only request, an error at any
+/// step means that the cache lacks what the request needs, so the answer is
+/// a cache miss: no content and a `NotFound` error.
 fn answer(r: &Responder, cache_only: bool, response: Response) {
     if cache_only && response.error.is_some() {
         let mut nothing = Response::new();
         nothing.no_content = true;
+        nothing.error = Some(Box::new(error(Reason::NotFound, "PMTiles archive data not in the cache")));
         r.send(nothing);
     } else {
         r.send(response);
@@ -856,7 +858,7 @@ mod tests {
     }
 
     /// A cache-only request reads only the cache, at every step, and a miss
-    /// there answers that the cache has nothing, not an error.
+    /// there answers as a cache miss: no content and a `NotFound` error.
     #[test]
     fn a_cache_only_request_reads_only_the_cache() {
         let (held, archive) = source();
@@ -867,7 +869,8 @@ mod tests {
         assert!(matches!(tile[..], [((first, _), LoadingMethod::CACHE)] if first > 16_383), "{tile:?}");
         held.answer(Some(Reason::NotFound));
         let answers = answers.lock();
-        assert!(answers[0].no_content && answers[0].error.is_none());
+        assert!(answers[0].no_content);
+        assert_eq!(answers[0].error.as_ref().map(|error| error.reason), Some(Reason::NotFound));
 
         let (held, archive) = source();
         let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CACHE);
@@ -875,7 +878,9 @@ mod tests {
         let mut miss = Response::new();
         miss.no_content = true;
         responder.send(miss);
-        assert!(answers.lock()[0].no_content, "a miss of the header");
+        let answers = answers.lock();
+        assert!(answers[0].no_content, "a miss of the header");
+        assert_eq!(answers[0].error.as_ref().map(|error| error.reason), Some(Reason::NotFound));
     }
 
     /// A directory stored again keeps its one place in the order, and the
