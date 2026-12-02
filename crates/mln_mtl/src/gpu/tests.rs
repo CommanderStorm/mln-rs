@@ -4,7 +4,6 @@ use mln_builtins::conformance::{assert_checks_pass, custom_layers, foreign_ids, 
 use mln_builtins::layers::fill_extrusion::programs::FILL_EXTRUSION_INSTANCED;
 use mln_gfx::Rgba;
 use mln_gfx::gpu::ColorAttachment;
-use objc2::runtime::NSObjectProtocol as _;
 use objc2::{msg_send, sel};
 use objc2_metal::MTLSharedEvent as _;
 

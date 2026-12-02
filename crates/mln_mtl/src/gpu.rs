@@ -29,9 +29,9 @@ use mln_gfx::types::{
     StencilOpType, TextureFilterType, TextureWrapType,
 };
 use mln_gfx::util_hash::HashMap;
-use objc2::Message;
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::{NSObject, ProtocolObject};
+use objc2::runtime::{NSObject, NSObjectProtocol as _, ProtocolObject};
+use objc2::{Message, sel};
 use objc2_foundation::{NSDictionary, NSString};
 use objc2_metal::{
     MTLBinding, MTLBindingType, MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder, MTLBuffer, MTLBufferBinding,
@@ -711,7 +711,11 @@ impl MetalGpu {
         let reflection =
             reflection.ok_or_else(|| GpuError::Invalid(format!("{name}: Metal gave no pipeline reflection")))?;
         if shader.table.is_none() {
-            let (bindings, reads) = shader_bindings(&reflection, shader.program, &vertex_buffer_indices)?;
+            let reflected = reflected(&reflection);
+            // Each pipeline of the tests reads as iOS 15 reads it, too.
+            #[cfg(test)]
+            assert_eq!(reflected_arguments(&reflection), reflected, "{name}'s MTLArguments");
+            let (bindings, reads) = shader_bindings(&reflected, shader.program, &vertex_buffer_indices)?;
             if let Some(shader) = self.shaders.get_mut(desc.shader) {
                 shader.table = Some(ShaderTable { bindings, reads });
             }
@@ -895,15 +899,105 @@ fn active_attributes(function: &ProtocolObject<dyn MTLFunction>) -> u32 {
     })
 }
 
-/// What the pipeline of `reflection` reads, besides its vertex buffers at
-/// `vertex_buffer_indices`: where in its argument tables, and by the
-/// shaders' ids, as the shared checks read it.
+/// A resource that a pipeline's vertex or fragment function takes, as Metal
+/// reflects it.
+#[derive(Debug, PartialEq, Eq)]
+struct Reflected {
+    vertex: bool,
+    /// Whether the function reads it.
+    used: bool,
+    /// Whether it is an argument of the function, not a buffer of the vertex
+    /// descriptor that its `[[stage_in]]` reads.
+    argument: bool,
+    index: usize,
+    kind: ReflectedKind,
+    /// The size of a buffer's data, 0 for another resource.
+    buffer_size: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReflectedKind {
+    Buffer,
+    Texture,
+    Sampler,
+    Other,
+}
+
+/// What the functions of the pipeline of `reflection` take. Metal reflects
+/// them as `MTLBinding`s from macOS 13 and iOS 16, and before that as the
+/// `MTLArgument`s those replace.
+fn reflected(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
+    if !reflection.respondsToSelector(sel!(vertexBindings)) {
+        return reflected_arguments(reflection);
+    }
+    let mut reflected = Vec::new();
+    for (vertex, stage) in [(true, reflection.vertexBindings()), (false, reflection.fragmentBindings())] {
+        for binding in stage.to_vec() {
+            let kind = match binding.r#type() {
+                MTLBindingType::Buffer => ReflectedKind::Buffer,
+                MTLBindingType::Texture => ReflectedKind::Texture,
+                MTLBindingType::Sampler => ReflectedKind::Sampler,
+                _ => ReflectedKind::Other,
+            };
+            let buffer_size = if kind == ReflectedKind::Buffer {
+                // SAFETY: Metal reflects a buffer binding as an
+                // MTLBufferBinding, which ProtocolObject wraps alike.
+                let buffer = unsafe { &*std::ptr::from_ref(&*binding).cast::<ProtocolObject<dyn MTLBufferBinding>>() };
+                buffer.bufferDataSize()
+            } else {
+                0
+            };
+            reflected.push(Reflected {
+                vertex,
+                used: binding.isUsed(),
+                argument: binding.isArgument(),
+                index: binding.index(),
+                kind,
+                buffer_size,
+            });
+        }
+    }
+    reflected
+}
+
+/// [`reflected`] from the `MTLArgument`s of `reflection`.
+#[expect(deprecated, reason = "MTLBinding, which replaces MTLArgument, needs iOS 16")]
+fn reflected_arguments(reflection: &MTLRenderPipelineReflection) -> Vec<Reflected> {
+    use objc2_metal::MTLArgumentType;
+
+    let mut reflected = Vec::new();
+    for (vertex, stage) in [(true, reflection.vertexArguments()), (false, reflection.fragmentArguments())] {
+        for argument in stage.iter().flat_map(|arguments| arguments.to_vec()) {
+            let kind = match argument.r#type() {
+                MTLArgumentType::Buffer => ReflectedKind::Buffer,
+                MTLArgumentType::Texture => ReflectedKind::Texture,
+                MTLArgumentType::Sampler => ReflectedKind::Sampler,
+                _ => ReflectedKind::Other,
+            };
+            reflected.push(Reflected {
+                vertex,
+                used: argument.isActive(),
+                // Metal names a buffer of the vertex descriptor
+                // `vertexBuffer.N`, which no MSL identifier can be.
+                argument: !argument.name().to_string().starts_with("vertexBuffer."),
+                index: argument.index(),
+                kind,
+                buffer_size: if kind == ReflectedKind::Buffer { argument.bufferDataSize() } else { 0 },
+            });
+        }
+    }
+    reflected
+}
+
+/// What a pipeline reads by its `reflected` resources, besides its vertex
+/// buffers at `vertex_buffer_indices`: where in its argument tables, and by
+/// the shaders' ids, as the shared checks read it.
 ///
 /// Fails for a vertex function that reads a buffer from the indexes the
 /// vertex buffers bind at other than through its attributes: which slot's
 /// buffer it would read depends on the layouts, and no check bounds it.
 fn shader_bindings(
-    reflection: &MTLRenderPipelineReflection,
+    reflected: &[Reflected],
     program: &Program,
     vertex_buffer_indices: &[Option<usize>],
 ) -> Result<(Vec<Binding>, Vec<ShaderBinding>), GpuError> {
@@ -911,51 +1005,40 @@ fn shader_bindings(
     let first_vertex_buffer = first_vertex_buffer(program);
     let mut bindings: Vec<Binding> = Vec::new();
     let mut reads: Vec<ShaderBinding> = Vec::new();
-    for (vertex, stage) in [(true, reflection.vertexBindings()), (false, reflection.fragmentBindings())] {
-        for binding in stage.to_vec() {
-            if !binding.isUsed() {
-                continue;
+    for &Reflected { vertex, used, argument, index, kind, buffer_size } in reflected {
+        if !used {
+            continue;
+        }
+        let texture_id = || match program.textures.get(index) {
+            Some(texture) if !texture.is_unused() => Ok(index as u32),
+            _ => Err(GpuError::Invalid(format!("{name} reads texture {index}, which it doesn't declare"))),
+        };
+        let resource = match kind {
+            // An argument of the vertex function, not its `[[stage_in]]`.
+            ReflectedKind::Buffer if vertex && argument && first_vertex_buffer.is_some_and(|first| index >= first) => {
+                return Err(GpuError::Invalid(format!(
+                    "{name} reads buffer {index}, where the vertex buffers bind, other than as attributes"
+                )));
             }
-            let index = binding.index();
-            let texture_id = || match program.textures.get(index) {
-                Some(texture) if !texture.is_unused() => Ok(index as u32),
-                _ => Err(GpuError::Invalid(format!("{name} reads texture {index}, which it doesn't declare"))),
-            };
-            let resource = match binding.r#type() {
-                // An argument of the vertex function, not its `[[stage_in]]`.
-                MTLBindingType::Buffer
-                    if vertex && binding.isArgument() && first_vertex_buffer.is_some_and(|first| index >= first) =>
-                {
-                    return Err(GpuError::Invalid(format!(
-                        "{name} reads buffer {index}, where the vertex buffers bind, other than as attributes"
-                    )));
-                }
-                MTLBindingType::Buffer if vertex && vertex_buffer_indices.contains(&Some(index)) => continue,
-                MTLBindingType::Buffer if index == GLOBAL_INDEX_ID => Resource::GlobalIndex,
-                MTLBindingType::Buffer => Resource::Buffer(index as u32),
-                MTLBindingType::Texture => Resource::Texture(texture_id()?),
-                MTLBindingType::Sampler => Resource::Sampler(texture_id()?),
-                _ => continue,
-            };
-            let read = match resource {
-                Resource::GlobalIndex => None,
-                Resource::Buffer(id) => {
-                    // SAFETY: Metal reflects a buffer binding as an
-                    // MTLBufferBinding, which ProtocolObject wraps alike.
-                    let buffer =
-                        unsafe { &*std::ptr::from_ref(&*binding).cast::<ProtocolObject<dyn MTLBufferBinding>>() };
-                    Some(ShaderBinding::Buffer { id, min_size: buffer.bufferDataSize() as u64 })
-                }
-                Resource::Texture(slot) | Resource::Sampler(slot) => Some(ShaderBinding::Texture { slot }),
-            };
-            if let Some(read) = read {
-                ShaderBinding::merge(&mut reads, read);
-            }
-            match bindings.iter_mut().find(|binding| binding.resource == resource && binding.index == index) {
-                Some(binding) if vertex => binding.vertex = true,
-                Some(binding) => binding.fragment = true,
-                None => bindings.push(Binding { resource, index, vertex, fragment: !vertex }),
-            }
+            ReflectedKind::Buffer if vertex && vertex_buffer_indices.contains(&Some(index)) => continue,
+            ReflectedKind::Buffer if index == GLOBAL_INDEX_ID => Resource::GlobalIndex,
+            ReflectedKind::Buffer => Resource::Buffer(index as u32),
+            ReflectedKind::Texture => Resource::Texture(texture_id()?),
+            ReflectedKind::Sampler => Resource::Sampler(texture_id()?),
+            ReflectedKind::Other => continue,
+        };
+        let read = match resource {
+            Resource::GlobalIndex => None,
+            Resource::Buffer(id) => Some(ShaderBinding::Buffer { id, min_size: buffer_size as u64 }),
+            Resource::Texture(slot) | Resource::Sampler(slot) => Some(ShaderBinding::Texture { slot }),
+        };
+        if let Some(read) = read {
+            ShaderBinding::merge(&mut reads, read);
+        }
+        match bindings.iter_mut().find(|binding| binding.resource == resource && binding.index == index) {
+            Some(binding) if vertex => binding.vertex = true,
+            Some(binding) => binding.fragment = true,
+            None => bindings.push(Binding { resource, index, vertex, fragment: !vertex }),
         }
     }
     Ok((bindings, reads))
