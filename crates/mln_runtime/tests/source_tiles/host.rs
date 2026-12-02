@@ -4,9 +4,10 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use mln_engine::RenderMode;
-use mln_engine::camera::{CameraOptions, CameraUpdate};
+use mln_engine::camera::{CameraOptions, CameraUpdate, FrameClock};
 use mln_engine::map::{MapEvent, MapMode};
 use mln_engine::source::TileOperation;
 use mln_engine::storage::{Resource, Response};
@@ -19,7 +20,7 @@ use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
 
-use crate::support::still::test_device;
+use crate::support::still::{FRAME, test_device};
 use crate::support::{EventLog, Session, result_of, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
@@ -126,6 +127,8 @@ pub(crate) struct Host {
     events: EventLog,
     /// How many of the events the test has read.
     read: Mutex<usize>,
+    /// The map's held frame clock, for continuous maps.
+    clock: Option<FrameClock>,
     /// The map update that shows the test's last command.
     update: AtomicU64,
 }
@@ -139,15 +142,25 @@ impl Host {
         let provider = Arc::clone(&network);
         wait(runtime.set_resource_provider(move |request| provider.serve(request)));
         let events = EventLog::install(&runtime);
-        let map = mln_engine::map::MapOptions { map_mode: mode, size: SIZE, ..Default::default() };
+        let map = mln_engine::map::MapOptions {
+            map_mode: mode,
+            size: SIZE,
+            fade_duration: Some(Duration::ZERO),
+            ..Default::default()
+        };
         let options = MapOptions { map, event_mask: EventMask::ALL_MAP_EVENTS, ..Default::default() };
         let (map, created) = runtime.create_map(options).unwrap();
         result_of(created).unwrap();
+        let clock = (mode == MapMode::Continuous).then(|| {
+            let clock = wait(map.with_core(|core| core.frame_clock()));
+            clock.hold(Some(Instant::now()));
+            clock
+        });
         let update = AtomicU64::new(wait(map.set_style_json(style)).render_update_generation);
         let target = RenderTarget::Offscreen { size: SIZE, device: test_device() };
         let (session, attached) = Session::attach(&map, target, AttachOptions::default()).unwrap();
         result_of(attached).unwrap();
-        Host { map, session, network, runtime, events, read: Mutex::new(0), update }
+        Host { map, session, network, runtime, events, read: Mutex::new(0), clock, update }
     }
 
     /// Waits for a command to the map, whose change the next frame shows.
@@ -181,9 +194,21 @@ impl Host {
     }
 
     /// Renders a continuous map until a frame shows everything it needs
-    /// loaded.
+    /// loaded, advancing a held clock by [`FRAME`] after each animating frame.
     pub(crate) fn settle(&self) {
-        self.frames_until(|frame| (frame.mode == RenderMode::Full && !frame.needs_repaint).then_some(()));
+        self.frames_until(|frame| {
+            if frame.mode == RenderMode::Full && !frame.needs_repaint {
+                return Some(());
+            }
+            if frame.needs_repaint
+                && let Some(clock) = &self.clock
+                && let Some(now) = clock.held()
+            {
+                clock.hold(Some(now + FRAME));
+                self.command(self.map.request_repaint());
+            }
+            None
+        });
     }
 
     /// Sets how the map picks its tiles, which the next frame shows.

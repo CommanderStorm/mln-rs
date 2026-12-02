@@ -4,14 +4,17 @@
 //! images the session renders.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
-use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
+use mln_engine::RenderMode;
+use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode, FrameClock};
 use mln_engine::map::{MapEvent, MapMode, RenderFrameStatus};
 use mln_engine::storage::{Kind, Resource, Response};
 use mln_engine::tile::feature::Feature;
 use mln_runtime::{
-    AttachOptions, BackendType, DemandMode, Device, DeviceOptions, Error, FrameResult, GlApi, Map, MapOptions,
+    Applied, AttachOptions, BackendType, DemandMode, Device, DeviceOptions, Error, FrameResult, GlApi, Map, MapOptions,
     RenderTarget, RenderedQueryGeometry, RenderedQueryOptions, ResourceRequest, Runtime, RuntimeEventKind,
     RuntimeOptions, SourceQueryOptions,
 };
@@ -161,6 +164,10 @@ pub(crate) fn serve(runtime: &Runtime, answer: impl Fn(&Resource) -> Response + 
 
 // MARK: - Maps
 
+/// How far a continuous test map's held frame clock moves on after a frame
+/// that animates.
+pub(crate) const FRAME: Duration = Duration::from_millis(16);
+
 /// How [`StillMap::new`] makes its map.
 pub(crate) struct StillOptions {
     pub(crate) size: Size,
@@ -188,7 +195,9 @@ impl Default for StillOptions {
 }
 
 /// A runtime, a map on it, and an offscreen render session that draws the
-/// map, with the runtime's events recorded.
+/// map, with the runtime's events recorded. Continuous maps hold their frame
+/// clock so fades and transitions step deterministically instead of spinning
+/// on the wall clock.
 pub(crate) struct StillMap {
     // The session before the map, and the map before the runtime.
     pub(crate) session: Session,
@@ -200,6 +209,10 @@ pub(crate) struct StillMap {
     /// Grows after each call of the session's redraw wake and each batch of
     /// the runtime's events.
     pub(crate) signals: Count,
+    /// The map's held frame clock, for continuous maps.
+    clock: Option<FrameClock>,
+    /// The map update that shows the test's last command through `StillMap`.
+    update: AtomicU64,
 }
 
 /// Sets the runtime's event handler to one that records the events, and
@@ -247,18 +260,30 @@ impl StillMap {
         let (map, created) = runtime.create_map(map_options).expect("a map");
         result_of(created).expect("the map");
         let target = RenderTarget::Offscreen { size: options.size, device: test_device() };
-        StillMap::attached(runtime, map, target, events, signals)
+        StillMap::attached(runtime, map, target, events, signals, options.mode == MapMode::Continuous)
     }
 
-    /// `map`, a map of `runtime`, drawn into `target`, with the runtime's
-    /// events from now on recorded.
+    /// `map`, a continuous map of `runtime`, drawn into `target`, with the
+    /// runtime's events from now on recorded.
     #[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
     pub(crate) fn of(runtime: TestRuntime, map: Map, target: RenderTarget) -> StillMap {
         let (events, signals) = record_events(&runtime);
-        StillMap::attached(runtime, map, target, events, signals)
+        StillMap::attached(runtime, map, target, events, signals, true)
     }
 
-    fn attached(runtime: TestRuntime, map: Map, target: RenderTarget, events: EventLog, signals: Count) -> StillMap {
+    fn attached(
+        runtime: TestRuntime,
+        map: Map,
+        target: RenderTarget,
+        events: EventLog,
+        signals: Count,
+        continuous: bool,
+    ) -> StillMap {
+        let clock = continuous.then(|| {
+            let clock = wait(map.with_core(|core| core.frame_clock()));
+            clock.hold(Some(Instant::now()));
+            clock
+        });
         let redraws = Count::default();
         let attach = AttachOptions {
             // The redraw count grows before the signal that wakes a wait.
@@ -267,26 +292,46 @@ impl StillMap {
         };
         let (session, attached) = Session::attach(&map, target, attach).expect("a render session");
         result_of(attached).expect("the session attaches");
-        StillMap { session, map, events, runtime, redraws, signals }
+        StillMap { session, map, events, runtime, redraws, signals, clock, update: AtomicU64::new(0) }
+    }
+
+    fn record(&self, applied: Applied) {
+        self.update.fetch_max(applied.render_update_generation, Ordering::SeqCst);
+    }
+
+    /// Moves a continuous map's held frame clock on by `duration`, and has
+    /// the map show itself at the new time.
+    pub(crate) fn advance(&self, duration: Duration) {
+        let clock = self.clock.as_ref().expect("a continuous map holds its clock");
+        clock.hold(Some(clock.held().expect("a held clock") + duration));
+        self.record(wait(self.map.request_repaint()));
+    }
+
+    /// Lets go of a continuous map's held frame clock: frame demands set it
+    /// from then on, and the runtime schedules what the last frame waits for
+    /// on the system's clock.
+    pub(crate) fn release_clock(&self) {
+        // A command, so that the runtime schedules the map's repaint then.
+        wait(self.map.with_core(|core| core.frame_clock().hold(None)));
     }
 
     /// Loads the style from JSON text, and waits until it has parsed.
     #[track_caller]
     pub(crate) fn load_json(&self, json: &str) {
-        wait(self.map.set_style_json(json));
+        self.record(wait(self.map.set_style_json(json)));
     }
 
     /// Loads the style from `url`, and waits until it has parsed.
     #[track_caller]
     pub(crate) fn load_url(&self, url: &str) {
-        wait(self.map.set_style_url(url));
+        self.record(wait(self.map.set_style_url(url)));
     }
 
     /// Jumps the camera to `camera`.
     #[track_caller]
     pub(crate) fn jump(&self, camera: CameraOptions) {
         let update = CameraUpdate { mode: CameraUpdateMode::Jump, camera, ..CameraUpdate::default() };
-        wait(self.map.update_camera(update));
+        self.record(wait(self.map.update_camera(update)));
     }
 
     /// A still image of the static or tile map, once it has loaded what it
@@ -338,13 +383,13 @@ impl StillMap {
         self.frame_with(DemandMode::Force)
     }
 
-    /// Draws frames of a continuous map until one shows everything loaded
-    /// with nothing left to animate, starting with the first update that
-    /// the last frame didn't draw: it waits for the map's next update when
-    /// nothing changed since. Returns that frame's result.
+    /// Draws frames of a continuous map until one shows the test's last
+    /// command and everything loaded with nothing left to animate, advancing
+    /// a held clock by [`FRAME`] after each animating frame. Starts with the
+    /// first update that the last frame didn't draw.
     #[track_caller]
     pub(crate) fn settle(&self) -> FrameResult {
-        self.session.settle_from(DemandMode::WaitForUpdate)
+        self.settle_from(DemandMode::WaitForUpdate)
     }
 
     /// [`settle`](Self::settle), starting with a frame drawn even if nothing
@@ -352,7 +397,26 @@ impl StillMap {
     /// has no update left to wait for.
     #[track_caller]
     pub(crate) fn settle_forced(&self) -> FrameResult {
-        self.session.settle()
+        self.settle_from(DemandMode::Force)
+    }
+
+    #[track_caller]
+    fn settle_from(&self, mode: DemandMode) -> FrameResult {
+        self.session.frames_from(mode, |result| {
+            if result.map_update_generation < self.update.load(Ordering::SeqCst) {
+                return None;
+            }
+            if result.mode == RenderMode::Full && !result.needs_repaint {
+                return Some(result);
+            }
+            if result.needs_repaint
+                && let Some(clock) = &self.clock
+                && clock.held().is_some()
+            {
+                self.advance(FRAME);
+            }
+            None
+        })
     }
 
     /// The features drawn in `geometry` in the last frame.

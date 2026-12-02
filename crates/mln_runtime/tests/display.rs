@@ -6,17 +6,12 @@
 //! test waits only on the map's wakes and events.
 
 use std::cell::Cell;
-use std::time::Duration;
 
-use mln_engine::camera::FrameClock;
 use mln_engine::map::{MapEvent, MapMode, RenderFrameStatus};
 use mln_runtime::{DemandMode, FrameDisposition, FrameResult, RuntimeEvent, RuntimeEventKind};
 
-use crate::support::still::{StillMap, StillOptions};
-use crate::support::{until, wait};
-
-/// How far the clock moves on after a frame that animates.
-const FRAME: Duration = Duration::from_millis(16);
+use crate::support::still::{FRAME, StillMap, StillOptions};
+use crate::support::until;
 
 /// Whether `event` reports that the map went idle.
 pub(crate) fn is_idle(event: &RuntimeEvent) -> bool {
@@ -26,7 +21,6 @@ pub(crate) fn is_idle(event: &RuntimeEvent) -> bool {
 /// A [`StillMap`] of a continuous map whose frame clock is held.
 pub(crate) struct Display {
     still: StillMap,
-    clock: FrameClock,
     /// The calls of the redraw wake that a frame demanded since drew.
     redraws_drawn: Cell<usize>,
 }
@@ -56,13 +50,10 @@ impl Display {
         Display::held(StillMap::of(runtime, map, target))
     }
 
-    /// Draws the map's first frame, and holds its clock at that frame's
-    /// time.
+    /// Draws the map's first frame on its held clock.
     fn held(still: StillMap) -> Display {
-        let clock = wait(still.map.with_core(|core| core.frame_clock()));
-        let display = Display { still, clock, redraws_drawn: Cell::new(0) };
+        let display = Display { still, redraws_drawn: Cell::new(0) };
         display.frame(DemandMode::Force);
-        display.clock.hold(Some(display.clock.get().expect("the demand sets the map's clock")));
         display
     }
 
@@ -85,22 +76,6 @@ impl Display {
             found.is_some()
         });
         found.expect("the wait ends with the event")
-    }
-
-    /// Moves the clock on by `duration`, and has the map show itself at the
-    /// new time.
-    pub(crate) fn advance(&self, duration: Duration) {
-        self.clock.hold(Some(self.clock.held().expect("a held clock") + duration));
-        wait(self.map.request_repaint());
-    }
-
-    /// Lets go of the clock: frame demands set it from then on, and the
-    /// runtime schedules what the last frame waits for, such as a placement
-    /// or a retry, on the system's clock. [`advance`](Self::advance) and
-    /// [`frames_until`](Self::frames_until) need the clock held.
-    pub(crate) fn release_clock(&self) {
-        // A command, so that the runtime schedules the map's repaint then.
-        wait(self.map.with_core(|core| core.frame_clock().hold(None)));
     }
 
     /// Draws each frame that the map asks for, as a display does, until
