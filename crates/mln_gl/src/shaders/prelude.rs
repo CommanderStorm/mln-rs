@@ -21,6 +21,11 @@ precision highp float;
 
 #endif
 
+#define MLN_GL
+#define MLN_LOC(n)
+#define MLN_ELEM(buf) buf
+#define MLN_PROJECTION projection
+
 const float PI = 3.141592653589793;
 
 // Unpack a pair of values that have been packed into a single float.
@@ -45,7 +50,7 @@ vec4 decode_color(const vec2 encodedColor) {
 }
 
 // Unpack a pair of paint values and interpolate between them.
-float unpack_mix_vec2(const vec2 packedValue, const float t) {
+float unpack_mix_float(const vec2 packedValue, const float t) {
     return mix(packedValue[0], packedValue[1], t);
 }
 
@@ -271,6 +276,12 @@ precision mediump float;
 #endif
 
 #endif
+
+#define MLN_GL
+#define MLN_LOC(n)
+#define MLN_ELEM(buf) buf
+
+const float PI = 3.141592653589793;
 
 out highp vec4 fragColor;
 

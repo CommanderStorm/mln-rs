@@ -131,6 +131,23 @@ pub enum VertexWord {
     Float,
 }
 
+/// A shader stage of a [`Program`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The vertex stage.
+    Vertex,
+    /// The fragment stage.
+    Fragment,
+}
+
+impl Stage {
+    /// Whether `stages` includes this stage.
+    #[must_use]
+    pub const fn reads(self, stages: Stages) -> bool {
+        stages.includes(self)
+    }
+}
+
 /// The stages of a program that read an item of it. Those that read a block
 /// of each draw's values give the block its id: a program has one such
 /// block for each, and the block that both stages read takes the id of
@@ -156,6 +173,15 @@ impl Stages {
     #[must_use]
     pub const fn fragment(self) -> bool {
         matches!(self, Stages::Fragment | Stages::Both)
+    }
+
+    /// Whether `stage` is one of these.
+    #[must_use]
+    pub const fn includes(self, stage: Stage) -> bool {
+        match stage {
+            Stage::Vertex => self.vertex(),
+            Stage::Fragment => self.fragment(),
+        }
     }
 
     /// The id of a block of each draw's values that these stages read.
@@ -278,9 +304,9 @@ pub const OWN_PROJECTION: ProgramBuffer =
     ProgramBuffer::new(PROJECTION_ID, "projection", BufferKind::DrawUniform(ProjectionUBO::BLOCK), Stages::Vertex);
 
 /// A vertex or instance attribute of a program, which its vertex stage
-/// reads, and GLSL ES as `a_<name>`: of a paint property's values where it
-/// has the property's name, which only the variants that read the property
-/// per vertex read.
+/// reads (in GLSL and GLSL ES, as `a_<name>`): of a paint property's values
+/// where it has the property's name, which only the variants that read the
+/// property per vertex read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attribute {
     pub name: &'static str,
@@ -303,8 +329,7 @@ impl Attribute {
     }
 }
 
-/// A texture a program reads, which GLSL ES reads as the sampler
-/// `u_<name>`.
+/// A texture a program reads (in GLSL and GLSL ES, as `u_<name>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProgramTexture {
     pub name: &'static str,
@@ -493,6 +518,53 @@ impl Program {
         }
     }
 
+    /// Every buffer the program reads: the paint parameters (with the stages
+    /// that read them), the projection buffer if any, and its own buffers.
+    pub fn all_buffers(&self) -> impl Iterator<Item = ProgramBuffer> + use<'_> {
+        let paint_params = self.paint_params.map(|stages| ProgramBuffer { stages, ..PAINT_PARAMS });
+        paint_params.into_iter().chain(self.projection_buffer().copied()).chain(self.buffers.iter().copied())
+    }
+
+    /// Whether `attribute` carries the per-vertex values of one of this
+    /// program's [`properties`](Program::properties).
+    #[must_use]
+    pub fn is_property(&self, attribute: &Attribute) -> bool {
+        self.properties.iter().any(|property| property.name == attribute.name)
+    }
+
+    /// The preprocessor `#if` directive that guards items read only in
+    /// `variants`, or `None` when every variant reads them.
+    #[must_use]
+    pub fn variant_condition(&self, variants: Variants) -> Option<String> {
+        match variants {
+            Variants::All => None,
+            Variants::Standing => Some(format!("#if defined({TERRAIN_DEFINE})")),
+            Variants::PerVertex if self.properties.is_empty() => None,
+            Variants::PerVertex => {
+                let uniforms: Vec<String> = self
+                    .properties
+                    .iter()
+                    .map(|property| format!("!defined(HAS_UNIFORM_u_{})", property.name))
+                    .collect();
+                Some(format!("#if {}", uniforms.join(" || ")))
+            }
+            Variants::Defined(name) => Some(format!("#if defined({name})")),
+        }
+    }
+
+    /// The preprocessor `#if` directives (one per line) that guard
+    /// `attribute`: its [`Variants`] condition and, when it backs a paint
+    /// property, `!defined(HAS_UNIFORM_u_<name>)`.
+    #[must_use]
+    pub fn attribute_condition(&self, attribute: &Attribute) -> Option<String> {
+        let property = self.is_property(attribute).then(|| format!("#if !defined(HAS_UNIFORM_u_{})", attribute.name));
+        match (self.variant_condition(attribute.variants), property) {
+            (None, None) => None,
+            (Some(condition), None) | (None, Some(condition)) => Some(condition),
+            (Some(variants), Some(property)) => Some(format!("{variants}\n{property}")),
+        }
+    }
+
     /// The key of the variant compiled with `parameters` that reads
     /// `uniforms`, properties of the program, from their uniforms, for
     /// `variant`'s projection. It has the parameters' defines
@@ -515,6 +587,33 @@ impl Program {
         let terrain = variant.stands().then(|| TERRAIN_DEFINE.to_owned());
         ShaderKey::new(self, parameters.chain(uniforms).chain(globe).chain(terrain))
     }
+}
+
+/// Writes what `write` appends to `out`, wrapped in the `#if` lines of
+/// `condition` and matching `#endif` lines when `condition` is `Some`.
+pub fn write_conditional(out: &mut String, condition: Option<&str>, write: impl FnOnce(&mut String)) {
+    let Ok(()) = try_write_conditional::<std::convert::Infallible>(out, condition, |out| {
+        write(out);
+        Ok(())
+    });
+}
+
+/// Fallible counterpart of [`write_conditional`].
+pub fn try_write_conditional<E>(
+    out: &mut String,
+    condition: Option<&str>,
+    write: impl FnOnce(&mut String) -> Result<(), E>,
+) -> Result<(), E> {
+    let Some(condition) = condition else {
+        return write(out);
+    };
+    out.push_str(condition);
+    out.push('\n');
+    write(out)?;
+    for _ in condition.lines() {
+        out.push_str("#endif\n");
+    }
+    Ok(())
 }
 
 /// The index of the attribute `name` in `attributes`.
@@ -562,5 +661,97 @@ impl Hash for Program {
 impl fmt::Debug for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx_types::AttributeDataType::{Float, Float2};
+
+    crate::uniform_block! {
+        struct SampleUBO {
+            pub value: [f32; 4],
+        }
+    }
+
+    static TEST_PROGRAM: Program = Program {
+        name: "TestProgram",
+        buffers: &[ProgramBuffer::uniform::<SampleUBO>("sample", 0, Stages::Fragment)],
+        paint_params: Some(Stages::Vertex),
+        projection: Projection::PerDraw,
+        attributes: &[
+            Attribute::new("pos", Float2),
+            Attribute::new("opacity", Float),
+            Attribute::new("ground_height", Float).only_in(Variants::Standing),
+            Attribute::new("elevation", Float).only_in(Variants::Defined("ELEVATION_COLOR")),
+        ],
+        instance_attributes: &[],
+        textures: &[],
+        properties: &[Property::new("opacity"), Property::new("elevation")],
+        sources: Sources::NONE,
+    };
+
+    #[test]
+    fn stage_and_stages_membership_agree() {
+        let cases = [
+            (Stage::Vertex, Stages::Vertex, true),
+            (Stage::Vertex, Stages::Fragment, false),
+            (Stage::Vertex, Stages::Both, true),
+            (Stage::Fragment, Stages::Vertex, false),
+            (Stage::Fragment, Stages::Fragment, true),
+            (Stage::Fragment, Stages::Both, true),
+        ];
+        for (stage, stages, expected) in cases {
+            assert_eq!(stage.reads(stages), expected, "{stage:?} vs {stages:?}");
+            assert_eq!(stages.includes(stage), expected, "{stages:?} vs {stage:?}");
+        }
+    }
+
+    #[test]
+    fn all_buffers_lists_paint_params_projection_and_own_buffers() {
+        let names: Vec<(&str, Stages)> = TEST_PROGRAM.all_buffers().map(|b| (b.name, b.stages)).collect();
+        assert_eq!(
+            names,
+            vec![("paintParams", Stages::Vertex), ("projectionVector", Stages::Vertex), ("sample", Stages::Fragment),]
+        );
+    }
+
+    #[test]
+    fn variant_and_attribute_conditions_format_guards() {
+        assert_eq!(TEST_PROGRAM.variant_condition(Variants::All), None);
+        assert_eq!(TEST_PROGRAM.variant_condition(Variants::Standing).as_deref(), Some("#if defined(TERRAIN)"));
+        assert_eq!(
+            TEST_PROGRAM.variant_condition(Variants::PerVertex).as_deref(),
+            Some("#if !defined(HAS_UNIFORM_u_opacity) || !defined(HAS_UNIFORM_u_elevation)")
+        );
+        assert_eq!(
+            TEST_PROGRAM.variant_condition(Variants::Defined("ELEVATION_COLOR")).as_deref(),
+            Some("#if defined(ELEVATION_COLOR)")
+        );
+
+        let expected_attrs = [
+            None,
+            Some("#if !defined(HAS_UNIFORM_u_opacity)"),
+            Some("#if defined(TERRAIN)"),
+            Some("#if defined(ELEVATION_COLOR)\n#if !defined(HAS_UNIFORM_u_elevation)"),
+        ];
+        for (attr, expected) in TEST_PROGRAM.attributes.iter().zip(expected_attrs) {
+            assert_eq!(TEST_PROGRAM.attribute_condition(attr).as_deref(), expected, "{}", attr.name);
+        }
+    }
+
+    #[test]
+    fn write_conditional_matches_endif_count_and_propagates_errors() {
+        let mut out = String::new();
+        write_conditional(&mut out, None, |s| s.push_str("body;\n"));
+        assert_eq!(out, "body;\n");
+
+        out.clear();
+        write_conditional(&mut out, Some("#if A\n#if B"), |s| s.push_str("body;\n"));
+        assert_eq!(out, "#if A\n#if B\nbody;\n#endif\n#endif\n");
+
+        let err: Result<(), &str> = try_write_conditional(&mut out, Some("#if A"), |_| Err("boom"));
+        assert_eq!(err, Err("boom"));
     }
 }

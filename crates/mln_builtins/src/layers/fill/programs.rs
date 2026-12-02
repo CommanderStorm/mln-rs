@@ -11,7 +11,7 @@ use super::ubo::{
     FillDrawableUBO, FillDrawableUnionUBO, FillEvaluatedPropsUBO, FillOutlineDrawableUBO, FillPatternDrawableUBO,
     FillPatternTilePropsUBO, FillTilePropsUnionUBO,
 };
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 use crate::shaders::IMAGE;
 
 /// The fills' buffers: the draws of a layer's fill programs write one buffer
@@ -108,7 +108,7 @@ pub static FILL: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: FILL_PROPERTIES,
-    sources: Sources::NONE.wgsl(&wgsl::FILL).msl(&msl::FILL).glsl(&glsl::FILL).glsl_es(&glsl_es::FILL),
+    sources: Sources::NONE.wgsl(&wgsl::FILL).msl(&msl::FILL).glsl(&glsl::FILL).glsl_es(&glsl::FILL_ES),
 };
 
 pub static FILL_OUTLINE: Program = Program {
@@ -122,7 +122,7 @@ pub static FILL_OUTLINE: Program = Program {
     properties: FILL_OUTLINE_PROPERTIES,
     // No MSL: Metal draws no lines wider than 1 px, so it draws every
     // outline as quads.
-    sources: Sources::NONE.wgsl(&wgsl::FILL_OUTLINE).glsl(&glsl::FILL_OUTLINE).glsl_es(&glsl_es::FILL_OUTLINE),
+    sources: Sources::NONE.wgsl(&wgsl::FILL_OUTLINE).glsl(&glsl::FILL_OUTLINE).glsl_es(&glsl::FILL_OUTLINE_ES),
 };
 
 pub static FILL_PATTERN: Program = Program {
@@ -146,7 +146,7 @@ pub static FILL_PATTERN: Program = Program {
         .wgsl(&wgsl::FILL_PATTERN)
         .msl(&msl::FILL_PATTERN)
         .glsl(&glsl::FILL_PATTERN)
-        .glsl_es(&glsl_es::FILL_PATTERN),
+        .glsl_es(&glsl::FILL_PATTERN_ES),
 };
 
 pub static FILL_OUTLINE_PATTERN: Program = Program {
@@ -170,7 +170,7 @@ pub static FILL_OUTLINE_PATTERN: Program = Program {
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_OUTLINE_PATTERN)
         .glsl(&glsl::FILL_OUTLINE_PATTERN)
-        .glsl_es(&glsl_es::FILL_OUTLINE_PATTERN),
+        .glsl_es(&glsl::FILL_OUTLINE_PATTERN_ES),
 };
 
 pub static FILL_OUTLINE_INSTANCED: Program = Program {
@@ -193,7 +193,7 @@ pub static FILL_OUTLINE_INSTANCED: Program = Program {
         .wgsl(&wgsl::FILL_OUTLINE_INSTANCED)
         .msl(&msl::FILL_OUTLINE_INSTANCED)
         .glsl(&glsl::FILL_OUTLINE_INSTANCED)
-        .glsl_es(&glsl_es::FILL_OUTLINE_INSTANCED),
+        .glsl_es(&glsl::FILL_OUTLINE_INSTANCED_ES),
 };
 
 /// The outlines of [`FILL_OUTLINE_INSTANCED`] as quads without vertex
@@ -244,5 +244,5 @@ pub static FILL_OUTLINE_PATTERN_INSTANCED: Program = Program {
         .wgsl(&wgsl::FILL_OUTLINE_PATTERN_INSTANCED)
         .msl(&msl::FILL_OUTLINE_PATTERN_INSTANCED)
         .glsl(&glsl::FILL_OUTLINE_PATTERN_INSTANCED)
-        .glsl_es(&glsl_es::FILL_OUTLINE_PATTERN_INSTANCED),
+        .glsl_es(&glsl::FILL_OUTLINE_PATTERN_INSTANCED_ES),
 };

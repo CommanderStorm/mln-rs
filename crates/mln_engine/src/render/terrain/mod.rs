@@ -42,7 +42,6 @@ mod draws;
 mod elevation;
 mod fog;
 pub(crate) mod glsl;
-pub(crate) mod glsl_es;
 mod ground;
 mod mesh;
 pub(crate) mod msl;

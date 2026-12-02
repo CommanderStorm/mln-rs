@@ -10,7 +10,7 @@ use mln_gfx::shaders::source::Sources;
 
 use super::elevation::ELEVATION_COLOR_DEFINE;
 use super::ubo::{FillExtrusionDrawableUBO, FillExtrusionPropsUBO, FillExtrusionTilePropsUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 use crate::shaders::IMAGE;
 
 /// The fill extrusions' buffers. The uniform block is at slot 1, which
@@ -93,7 +93,7 @@ pub static FILL_EXTRUSION: Program = Program {
         .wgsl(&wgsl::FILL_EXTRUSION)
         .msl(&msl::FILL_EXTRUSION)
         .glsl(&glsl::FILL_EXTRUSION)
-        .glsl_es(&glsl_es::FILL_EXTRUSION),
+        .glsl_es(&glsl::FILL_EXTRUSION_ES),
 };
 
 pub static FILL_EXTRUSION_INSTANCED: Program = Program {
@@ -119,7 +119,7 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
         .wgsl(&wgsl::FILL_EXTRUSION_INSTANCED)
         .msl(&msl::FILL_EXTRUSION_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_INSTANCED)
-        .glsl_es(&glsl_es::FILL_EXTRUSION_INSTANCED),
+        .glsl_es(&glsl::FILL_EXTRUSION_INSTANCED_ES),
 };
 
 /// The walls of [`FILL_EXTRUSION_INSTANCED`] with every attribute per
@@ -149,7 +149,7 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_INSTANCED)
-        .glsl_es(&glsl_es::FILL_EXTRUSION_INSTANCED),
+        .glsl_es(&glsl::FILL_EXTRUSION_INSTANCED_ES),
 };
 
 /// The walls of [`FILL_EXTRUSION_INSTANCED`] as quads without vertex
@@ -200,7 +200,7 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN)
         .msl(&msl::FILL_EXTRUSION_PATTERN)
         .glsl(&glsl::FILL_EXTRUSION_PATTERN)
-        .glsl_es(&glsl_es::FILL_EXTRUSION_PATTERN),
+        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_ES),
 };
 
 pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
@@ -228,7 +228,7 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .msl(&msl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED)
-        .glsl_es(&glsl_es::FILL_EXTRUSION_PATTERN_INSTANCED),
+        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED_ES),
 };
 
 /// [`FILL_EXTRUSION_WALL`] of the pattern walls.
@@ -258,5 +258,5 @@ pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
     sources: Sources::NONE
         .wgsl(&wgsl::FILL_EXTRUSION_PATTERN_INSTANCED)
         .glsl(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED)
-        .glsl_es(&glsl_es::FILL_EXTRUSION_PATTERN_INSTANCED),
+        .glsl_es(&glsl::FILL_EXTRUSION_PATTERN_INSTANCED_ES),
 };

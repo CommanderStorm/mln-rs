@@ -2,6 +2,7 @@
 // programs' GLSL avoids: combined image samplers, `bool` members of buffers, precision
 // qualifiers and samplers as function parameters.
 
+use mln_gfx::shaders::program::Stage;
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 
 use crate::prelude::{PRELUDE_FRAGMENT, PRELUDE_VERTEX};
@@ -9,36 +10,28 @@ use crate::prelude::{PRELUDE_FRAGMENT, PRELUDE_VERTEX};
 /// The GLSL version every source is compiled as.
 const GLSL_VERSION: u32 = 450;
 
-/// The stages of a program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    Vertex,
-    Fragment,
+/// Maps `stage` to naga's shader stage.
+#[must_use]
+pub fn naga_stage(stage: Stage) -> naga::ShaderStage {
+    match stage {
+        Stage::Vertex => naga::ShaderStage::Vertex,
+        Stage::Fragment => naga::ShaderStage::Fragment,
+    }
 }
 
-impl Stage {
-    #[must_use]
-    pub fn naga(self) -> naga::ShaderStage {
-        match self {
-            Stage::Vertex => naga::ShaderStage::Vertex,
-            Stage::Fragment => naga::ShaderStage::Fragment,
-        }
-    }
-
-    /// The prelude of every shader of the stage.
-    fn prelude(self) -> &'static str {
-        match self {
-            Stage::Vertex => PRELUDE_VERTEX,
-            Stage::Fragment => PRELUDE_FRAGMENT,
-        }
+/// The prelude of every shader of `stage`.
+fn prelude(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Vertex => PRELUDE_VERTEX,
+        Stage::Fragment => PRELUDE_FRAGMENT,
     }
 }
 
 /// The source of a stage: the version, the program's defines (`#define`
-/// lines), the engine's declarations, the stage's prelude, which reads them,
-/// and the program's declarations and source.
+/// lines), the engine's declarations, the program's declarations, the stage's
+/// prelude (which reads them), and the stage's source.
 pub(crate) fn compose(stage: Stage, defines: &str, engine: &str, declarations: &str, source: &str) -> String {
-    format!("#version {GLSL_VERSION}\n{defines}\n{engine}{}\n{declarations}{source}", stage.prelude())
+    format!("#version {GLSL_VERSION}\n{defines}\n{engine}{declarations}{}\n{source}", prelude(stage))
 }
 
 /// A resource that a stage's entry point uses.
@@ -102,6 +95,6 @@ impl Module {
 pub(crate) fn parse(stage: Stage, source: &str) -> Result<naga::Module, String> {
     let mut frontend = naga::front::glsl::Frontend::default();
     frontend
-        .parse(&naga::front::glsl::Options::from(stage.naga()), source)
+        .parse(&naga::front::glsl::Options::from(naga_stage(stage)), source)
         .map_err(|errors| errors.emit_to_string(source))
 }

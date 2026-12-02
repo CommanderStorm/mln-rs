@@ -6,7 +6,7 @@ use mln_gfx::shaders::program::{Program, ProgramBuffer, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{HillshadeDrawableUBO, HillshadePrepareDrawableUBO, HillshadePrepareTilePropsUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 use crate::shaders::{IMAGE, TEXTURE_POS};
 
 pub static HILLSHADE: Program = Program {
@@ -26,7 +26,7 @@ pub static HILLSHADE: Program = Program {
         .wgsl(&wgsl::HILLSHADE)
         .msl(&msl::HILLSHADE)
         .glsl(&glsl::HILLSHADE)
-        .glsl_es(&glsl_es::HILLSHADE),
+        .glsl_es(&glsl::HILLSHADE_ES),
 };
 
 pub static HILLSHADE_PREPARE: Program = Program {
@@ -45,5 +45,5 @@ pub static HILLSHADE_PREPARE: Program = Program {
         .wgsl(&wgsl::HILLSHADE_PREPARE)
         .msl(&msl::HILLSHADE_PREPARE)
         .glsl(&glsl::HILLSHADE_PREPARE)
-        .glsl_es(&glsl_es::HILLSHADE_PREPARE),
+        .glsl_es(&glsl::HILLSHADE_PREPARE_ES),
 };

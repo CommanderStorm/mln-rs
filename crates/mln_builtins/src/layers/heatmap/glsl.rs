@@ -1,6 +1,18 @@
-//! The GLSL, for Vulkan and D3D12, of the heatmaps' programs.
+//! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the heatmaps'
+//! programs.
 
-use mln_gfx::shaders::source::GlslSource;
+use mln_gfx::shaders::block::UniformBlock;
+use mln_gfx::shaders::source::Precision::{Low, Medium};
+use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
+
+use super::ubo::HeatmapDrawableUBO;
+
+/// The precisions of the heatmaps' values.
+const HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
+    members: &[(HeatmapDrawableUBO::BLOCK, Low, &["weight_t", "radius_t"])],
+    attributes: &[(Medium, &["radius"])],
+    ..GlslEsDeclarations::DEFAULT
+};
 
 pub(crate) const HEATMAP: GlslSource = GlslSource {
     vertex: r#"
@@ -8,33 +20,31 @@ pub(crate) const HEATMAP: GlslSource = GlslSource {
 // Effective "0" in the kernel density texture to adjust the kernel size to;
 // this empirically chosen number minimizes artifacts on overlapping kernels
 // for typical heatmap cases (assuming clustered source)
-const float ZERO = 1.0 / 255.0 / 16.0;
+const highp float ZERO = 1.0 / 255.0 / 16.0;
 
 // Gaussian kernel coefficient: 1 / sqrt(2 * PI)
 #define GAUSS_COEF 0.3989422804014327
 
 #if !defined(HAS_UNIFORM_u_weight)
-layout(location = 0) out float frag_weight;
+MLN_LOC(0) out highp float v_weight;
 #endif
-layout(location = 1) out vec2 frag_extrude;
+MLN_LOC(1) out vec2 v_extrude;
 
 void main() {
-    const HeatmapDrawableUBO drawable = drawableVector.elements[constant.ubo_index];
-
 #if defined(HAS_UNIFORM_u_weight)
-    const float weight = props.weight;
+    highp float weight = props.weight;
 #else
-    const float weight = unpack_mix_float(in_weight, drawable.weight_t);
+    highp float weight = unpack_mix_float(a_weight, MLN_ELEM(drawableVector).weight_t);
 #endif
 
 #if defined(HAS_UNIFORM_u_radius)
-    const float radius = props.radius;
+    mediump float radius = props.radius;
 #else
-    const float radius = unpack_mix_float(in_radius, drawable.radius_t);
+    mediump float radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
 #endif
 
     // unencode the extrusion vector that we snuck into the a_pos vector
-    const vec2 unscaled_extrude = mod(in_pos, 2.0) * 2.0 - 1.0;
+    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;
 
     // This 'extrude' comes in ranging from [-1, -1], to [1, 1].  We'll use
     // it to produce the vertices of a square mesh framing the point feature
@@ -44,42 +54,41 @@ void main() {
     // Before we do so, we need to scale it up sufficiently so that the
     // kernel falls effectively to zero at the edge of the mesh.
     // That is, we want to know S such that
-    // weight * u_intensity * GAUSS_COEF * exp(-0.5 * 3.0^2 * S^2) == ZERO
+    // weight * intensity * GAUSS_COEF * exp(-0.5 * 3.0^2 * S^2) == ZERO
     // Which solves to:
-    // S = sqrt(-2.0 * log(ZERO / (weight * u_intensity * GAUSS_COEF))) / 3.0
-    const float S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
+    // S = sqrt(-2.0 * log(ZERO / (weight * intensity * GAUSS_COEF))) / 3.0
+    float S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
 
     // Pass the varying in units of radius
-    const vec2 extrude = S * unscaled_extrude;
+    vec2 extrude = S * unscaled_extrude;
 
     // Scale by radius and the zoom-based scale factor to produce actual
     // mesh position
-    const vec2 scaled_extrude = extrude * radius * drawable.extrude_scale;
+    vec2 scaled_extrude = extrude * radius * MLN_ELEM(drawableVector).extrude_scale;
 
     // multiply a_pos by 0.5, since we had it * 2 in order to sneak
     // in extrusion data
-    const vec2 circle_center = floor(in_pos * 0.5);
-    const ProjectionUBO projection = projectionVector.elements[constant.ubo_index];
+    vec2 circle_center = floor(vec2(a_pos) * 0.5);
     // Over terrain, the kernel lies flat at the height of the ground under
     // its center. The ground in front of it doesn't hide it: its density
     // adds up in screen space.
 #ifdef TERRAIN
-    const float ele = in_ground_height;
+    highp float ele = a_ground_height;
 #else
-    const float ele = 0.0;
+    highp float ele = 0.0;
 #endif
 #ifdef PROJECTION_GLOBE
-    const vec3 center_vector = projectToSphere(circle_center, vec2(0.0, 0.0), projection);
-    const vec3 corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale, projection);
-    gl_Position = interpolateProjection(circle_center + scaled_extrude, corner_vector, ele, projection);
+    vec3 center_vector = projectToSphere(circle_center, vec2(0.0, 0.0));
+    vec3 corner_vector = globeRotateVector(center_vector, extrude * radius * MLN_ELEM(drawableVector).globe_extrude_scale);
+    gl_Position = interpolateProjection(circle_center + scaled_extrude, corner_vector, ele);
 #else
-    gl_Position = drawable.matrix * vec4(circle_center + scaled_extrude, ele, 1);
+    gl_Position = MLN_ELEM(drawableVector).matrix * vec4(circle_center + scaled_extrude, ele, 1.0);
 #endif
 
 #if !defined(HAS_UNIFORM_u_weight)
-    frag_weight = weight;
+    v_weight = weight;
 #endif
-    frag_extrude = extrude;
+    v_extrude = extrude;
 }
 "#,
     fragment: r"
@@ -88,50 +97,53 @@ void main() {
 #define GAUSS_COEF 0.3989422804014327
 
 #if !defined(HAS_UNIFORM_u_weight)
-layout(location = 0) in float frag_weight;
+MLN_LOC(0) in highp float v_weight;
 #endif
-layout(location = 1) in vec2 frag_extrude;
-
-layout(location = 0) out vec4 out_color;
+MLN_LOC(1) in vec2 v_extrude;
 
 void main() {
-
     // Kernel density estimation with a Gaussian kernel of size 5x5
-    const float d = -0.5 * 3.0 * 3.0 * dot(frag_extrude, frag_extrude);
+    float d = -0.5 * 3.0 * 3.0 * dot(v_extrude, v_extrude);
 #if defined(HAS_UNIFORM_u_weight)
-    const float weight = props.weight;
+    highp float weight = props.weight;
 #else
-    const float weight = frag_weight;
+    highp float weight = v_weight;
 #endif
-    const float val = weight * props.intensity * GAUSS_COEF * exp(d);
+    float val = weight * props.intensity * GAUSS_COEF * exp(d);
 
-    out_color = vec4(val, 1.0, 1.0, 1.0);
+    fragColor = vec4(val, 1.0, 1.0, 1.0);
 }
 ",
 };
+
+pub(crate) const HEATMAP_ES: GlslEsSource = HEATMAP.es(&HEATMAP_DECLARATIONS);
 
 pub(crate) const HEATMAP_TEXTURE: GlslSource = GlslSource {
     vertex: r"
 
-layout(location = 0) out vec2 frag_position;
+MLN_LOC(0) out highp vec2 v_pos;
 
 void main() {
+    vec2 pos = vec2(a_pos);
+    gl_Position = ubo.matrix * vec4(pos * paintParams.world_size, 0.0, 1.0);
 
-    gl_Position = ubo.matrix * vec4(in_pos * paintParams.world_size, 0, 1);
-
-    frag_position = in_pos;
+#ifdef MLN_GL
+    v_pos = vec2(pos.x, 1.0 - pos.y);
+#else
+    v_pos = pos;
+#endif
 }
 ",
     fragment: r"
 
-layout(location = 0) in vec2 frag_position;
-layout(location = 0) out vec4 out_color;
+MLN_LOC(0) in highp vec2 v_pos;
 
 void main() {
-
-    const float t = texture(sampler2D(image_texture, image_sampler), frag_position).r;
-    const vec4 color = texture(sampler2D(color_ramp_texture, color_ramp_sampler), vec2(t, 0.5));
-    out_color = color * ubo.opacity;
+    float t = texture(u_image, v_pos).r;
+    vec4 color = texture(u_color_ramp, vec2(t, 0.5));
+    fragColor = color * ubo.opacity;
 }
 ",
 };
+
+pub(crate) const HEATMAP_TEXTURE_ES: GlslEsSource = HEATMAP_TEXTURE.es(&GlslEsDeclarations::DEFAULT);

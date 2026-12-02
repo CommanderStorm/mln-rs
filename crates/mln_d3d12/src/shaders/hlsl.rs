@@ -96,7 +96,8 @@ pub(crate) struct Hlsl {
 
 /// Writes a parsed stage as HLSL.
 pub(crate) fn write(stage: Stage, module: &Module) -> Result<Hlsl, String> {
-    let pipeline_options = hlsl::PipelineOptions { entry_point: Some((stage.naga(), "main".to_owned())) };
+    let pipeline_options =
+        hlsl::PipelineOptions { entry_point: Some((mln_glsl::naga_stage(stage), "main".to_owned())) };
     let mut source = String::new();
     let reflection = hlsl::Writer::new(&mut source, &OPTIONS, &pipeline_options)
         .write(&module.module, &module.info, None)

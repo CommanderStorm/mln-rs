@@ -5,7 +5,7 @@ use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projecti
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 use crate::shaders::TEXTURE_POS;
 
 pub static RASTER: Program = Program {
@@ -20,5 +20,5 @@ pub static RASTER: Program = Program {
     instance_attributes: &[],
     textures: &[ProgramTexture::new("image0", Stages::Fragment), ProgramTexture::new("image1", Stages::Fragment)],
     properties: &[],
-    sources: Sources::NONE.wgsl(&wgsl::RASTER).msl(&msl::RASTER).glsl(&glsl::RASTER).glsl_es(&glsl_es::RASTER),
+    sources: Sources::NONE.wgsl(&wgsl::RASTER).msl(&msl::RASTER).glsl(&glsl::RASTER).glsl_es(&glsl::RASTER_ES),
 };

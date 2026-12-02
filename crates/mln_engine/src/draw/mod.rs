@@ -128,14 +128,6 @@ pub mod ground {
         };
     }
 
-    /// [`glsl`]'s snippets in GLSL ES.
-    pub mod glsl_es {
-        pub use crate::{
-            terrain_glsl_es_ground_visibility as ground_visibility,
-            terrain_glsl_es_hillshade_shading as hillshade_shading,
-        };
-    }
-
     /// [`glsl`]'s snippets in MSL.
     pub mod msl {
         pub use crate::{

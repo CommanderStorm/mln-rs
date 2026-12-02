@@ -7,7 +7,7 @@ use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTextur
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 
 pub static CIRCLE: Program = Program {
     name: "CircleShader",
@@ -39,5 +39,5 @@ pub static CIRCLE: Program = Program {
         Property::new("stroke_width"),
         Property::new("stroke_opacity"),
     ],
-    sources: Sources::NONE.wgsl(&wgsl::CIRCLE).msl(&msl::CIRCLE).glsl(&glsl::CIRCLE).glsl_es(&glsl_es::CIRCLE),
+    sources: Sources::NONE.wgsl(&wgsl::CIRCLE).msl(&msl::CIRCLE).glsl(&glsl::CIRCLE).glsl_es(&glsl::CIRCLE_ES),
 };

@@ -27,8 +27,7 @@ use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{
-    Attribute, BufferKind, PAINT_PARAMS, Program, ProgramBuffer, ProgramTexture, Stages, TERRAIN_DEFINE, Variants,
-    VertexWord,
+    Attribute, BufferKind, Program, ProgramBuffer, ProgramTexture, Stage, VertexWord, write_conditional,
 };
 
 /// The placeholder that a vertex function's source names after its own
@@ -36,22 +35,6 @@ use mln_gfx::shaders::program::{
 pub(crate) const VERTEX_BINDINGS: &str = "MLN_VERTEX_BINDINGS";
 /// The fragment function's counterpart of [`VERTEX_BINDINGS`].
 pub(crate) const FRAGMENT_BINDINGS: &str = "MLN_FRAGMENT_BINDINGS";
-
-/// A stage of a program.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Stage {
-    Vertex,
-    Fragment,
-}
-
-impl Stage {
-    fn reads(self, stages: Stages) -> bool {
-        match self {
-            Stage::Vertex => stages.vertex(),
-            Stage::Fragment => stages.fragment(),
-        }
-    }
-}
 
 /// The structs of the blocks that `program` reads, the engine's paint
 /// parameters and projection first, which the prelude reads too, each once.
@@ -114,9 +97,10 @@ pub(crate) fn vertex_input(program: &Program) -> Result<String, GpuError> {
     }
     out.push_str("struct VertexStage {\n");
     for (location, _, attribute) in program.locations() {
-        let ty = input_type(attribute, is_property(program, attribute))?;
-        let line = format!("    {ty} {} [[attribute({location})]];\n", attribute.name);
-        conditional(&mut out, attribute_condition(program, attribute).as_deref(), &line);
+        let ty = input_type(attribute, program.is_property(attribute))?;
+        write_conditional(&mut out, program.attribute_condition(attribute).as_deref(), |out| {
+            let _ = writeln!(out, "    {ty} {} [[attribute({location})]];", attribute.name);
+        });
     }
     out.push_str("};\n");
     Ok(out)
@@ -126,13 +110,7 @@ pub(crate) fn vertex_input(program: &Program) -> Result<String, GpuError> {
 /// engine's and `program`'s buffers and textures, each on a line of its own
 /// after a comma, to follow the function's own parameters.
 pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
-    let paint_params = program.paint_params.map(|stages| ProgramBuffer { stages, ..PAINT_PARAMS });
-    let mut buffers: Vec<ProgramBuffer> = paint_params
-        .into_iter()
-        .chain(program.projection_buffer().copied())
-        .chain(program.buffers.iter().copied())
-        .filter(|buffer| stage.reads(buffer.stages))
-        .collect();
+    let mut buffers: Vec<ProgramBuffer> = program.all_buffers().filter(|buffer| stage.reads(buffer.stages)).collect();
     buffers.sort_by_key(|buffer| buffer.id);
     let mut out = String::new();
     let mut index = buffers.iter().any(|buffer| matches!(buffer.kind, BufferKind::Storage { .. }));
@@ -155,13 +133,17 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
                 format!(", device const {word}* {name} [[buffer({id})]]\n")
             }
         };
-        conditional(&mut out, condition(program, buffer.variants).as_deref(), &line);
+        write_conditional(&mut out, program.variant_condition(buffer.variants).as_deref(), |out| {
+            out.push_str(&line);
+        });
     }
     for (slot, texture) in program.textures.iter().enumerate() {
         if texture.is_unused() || !stage.reads(texture.stages) {
             continue;
         }
-        conditional(&mut out, condition(program, texture.variants).as_deref(), &texture_parameters(texture, slot));
+        write_conditional(&mut out, program.variant_condition(texture.variants).as_deref(), |out| {
+            out.push_str(&texture_parameters(texture, slot));
+        });
     }
     out
 }
@@ -176,54 +158,6 @@ fn texture_parameters(texture: &ProgramTexture, slot: usize) -> String {
         )
     } else {
         format!(", texture2d<float, access::read> {name} [[texture({slot})]]\n")
-    }
-}
-
-fn is_property(program: &Program, attribute: &Attribute) -> bool {
-    program.properties.iter().any(|property| property.name == attribute.name)
-}
-
-/// The `#if` that holds what only `variants` of `program` read, if they
-/// aren't all of its variants.
-fn condition(program: &Program, variants: Variants) -> Option<String> {
-    match variants {
-        Variants::All => None,
-        Variants::Standing => Some(format!("#if defined({TERRAIN_DEFINE})")),
-        Variants::PerVertex if program.properties.is_empty() => None,
-        Variants::PerVertex => {
-            let uniforms: Vec<String> = program
-                .properties
-                .iter()
-                .map(|property| format!("!defined(HAS_UNIFORM_u_{})", property.name))
-                .collect();
-            Some(format!("#if {}", uniforms.join(" || ")))
-        }
-        Variants::Defined(name) => Some(format!("#if defined({name})")),
-    }
-}
-
-/// The `#if`s that hold `attribute`: its variants', and for a property's,
-/// that the variant reads the property per vertex.
-fn attribute_condition(program: &Program, attribute: &Attribute) -> Option<String> {
-    let property = is_property(program, attribute).then(|| format!("#if !defined(HAS_UNIFORM_u_{})", attribute.name));
-    match (condition(program, attribute.variants), property) {
-        (None, None) => None,
-        (Some(condition), None) | (None, Some(condition)) => Some(condition),
-        (Some(variants), Some(property)) => Some(format!("{variants}\n{property}")),
-    }
-}
-
-/// Writes `text`, within the `#if`s of `condition`, a line each, if there
-/// are any.
-fn conditional(out: &mut String, condition: Option<&str>, text: &str) {
-    let Some(condition) = condition else {
-        out.push_str(text);
-        return;
-    };
-    let _ = writeln!(out, "{condition}");
-    out.push_str(text);
-    for _ in condition.lines() {
-        out.push_str("#endif\n");
     }
 }
 

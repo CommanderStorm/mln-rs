@@ -4,7 +4,7 @@ use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projecti
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{AtmospherePropsUBO, LayerCompositeUBO, SkyPropsUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 use crate::draw::POS;
 
 pub static CLIPPING_MASK: Program = Program {
@@ -20,7 +20,7 @@ pub static CLIPPING_MASK: Program = Program {
         .wgsl(&wgsl::CLIPPING_MASK)
         .msl(&msl::CLIPPING_MASK)
         .glsl(&glsl::CLIPPING_MASK)
-        .glsl_es(&glsl_es::CLIPPING_MASK),
+        .glsl_es(&glsl::CLIPPING_MASK_ES),
 };
 
 pub static GLOBE_DEPTH: Program = Program {
@@ -36,7 +36,7 @@ pub static GLOBE_DEPTH: Program = Program {
         .wgsl(&wgsl::GLOBE_DEPTH)
         .msl(&msl::GLOBE_DEPTH)
         .glsl(&glsl::GLOBE_DEPTH)
-        .glsl_es(&glsl_es::GLOBE_DEPTH),
+        .glsl_es(&glsl::GLOBE_DEPTH_ES),
 };
 
 pub static SKY: Program = Program {
@@ -48,7 +48,7 @@ pub static SKY: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: &[],
-    sources: Sources::NONE.wgsl(&wgsl::SKY).msl(&msl::SKY).glsl(&glsl::SKY).glsl_es(&glsl_es::SKY),
+    sources: Sources::NONE.wgsl(&wgsl::SKY).msl(&msl::SKY).glsl(&glsl::SKY).glsl_es(&glsl::SKY_ES),
 };
 
 pub static ATMOSPHERE: Program = Program {
@@ -64,7 +64,7 @@ pub static ATMOSPHERE: Program = Program {
         .wgsl(&wgsl::ATMOSPHERE)
         .msl(&msl::ATMOSPHERE)
         .glsl(&glsl::ATMOSPHERE)
-        .glsl_es(&glsl_es::ATMOSPHERE),
+        .glsl_es(&glsl::ATMOSPHERE_ES),
 };
 
 /// A layer drawn into a texture, composited onto the frame.
@@ -84,5 +84,5 @@ pub static LAYER_COMPOSITE: Program = Program {
         .wgsl(&wgsl::LAYER_COMPOSITE)
         .msl(&msl::LAYER_COMPOSITE)
         .glsl(&glsl::LAYER_COMPOSITE)
-        .glsl_es(&glsl_es::LAYER_COMPOSITE),
+        .glsl_es(&glsl::LAYER_COMPOSITE_ES),
 };

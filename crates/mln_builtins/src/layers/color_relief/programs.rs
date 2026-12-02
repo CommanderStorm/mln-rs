@@ -5,7 +5,7 @@ use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projecti
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{ColorReliefDrawableUBO, ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 use crate::shaders::{IMAGE, TEXTURE_POS};
 
 pub static COLOR_RELIEF: Program = Program {
@@ -29,5 +29,5 @@ pub static COLOR_RELIEF: Program = Program {
         .wgsl(&wgsl::COLOR_RELIEF)
         .msl(&msl::COLOR_RELIEF)
         .glsl(&glsl::COLOR_RELIEF)
-        .glsl_es(&glsl_es::COLOR_RELIEF),
+        .glsl_es(&glsl::COLOR_RELIEF_ES),
 };

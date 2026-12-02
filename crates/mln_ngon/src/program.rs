@@ -6,7 +6,7 @@ use mln_gfx::gfx_types::AttributeDataType::{Float2, Float4};
 use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
 use mln_gfx::shaders::source::Sources;
 
-use crate::{glsl, glsl_es, msl, wgsl};
+use crate::{glsl, msl, wgsl};
 
 mln_gfx::uniform_block! {
     /// A draw's block: its tile's matrix, how far a pixel reaches in the
@@ -85,5 +85,5 @@ pub(crate) static NGON: Program = Program {
         Property::new("stroke_color"),
         Property::new("stroke_opacity"),
     ],
-    sources: Sources::NONE.wgsl(&wgsl::NGON).msl(&msl::NGON).glsl(&glsl::NGON).glsl_es(&glsl_es::NGON),
+    sources: Sources::NONE.wgsl(&wgsl::NGON).msl(&msl::NGON).glsl(&glsl::NGON).glsl_es(&glsl::NGON_ES),
 };

@@ -17,8 +17,6 @@
 mod anchor;
 #[rustfmt::skip]
 mod glsl;
-#[rustfmt::skip]
-mod glsl_es;
 mod layer;
 #[rustfmt::skip]
 mod msl;

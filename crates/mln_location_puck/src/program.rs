@@ -5,7 +5,7 @@ use mln_engine::draw::ground::GROUND_DEPTH;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
-use crate::{glsl, glsl_es, msl, wgsl};
+use crate::{glsl, msl, wgsl};
 
 mln_gfx::uniform_block! {
     /// A part's block: its shape and colors, and where its anchor and its
@@ -44,5 +44,5 @@ pub(crate) static PUCK: Program = Program {
     instance_attributes: &[],
     textures: &[ProgramTexture::UNUSED, GROUND_DEPTH],
     properties: &[],
-    sources: Sources::NONE.wgsl(&wgsl::PUCK).msl(&msl::PUCK).glsl(&glsl::PUCK).glsl_es(&glsl_es::PUCK),
+    sources: Sources::NONE.wgsl(&wgsl::PUCK).msl(&msl::PUCK).glsl(&glsl::PUCK).glsl_es(&glsl::PUCK_ES),
 };

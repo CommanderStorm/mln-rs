@@ -61,8 +61,6 @@
 #[rustfmt::skip]
 mod glsl;
 #[rustfmt::skip]
-mod glsl_es;
-#[rustfmt::skip]
 mod msl;
 pub mod programs;
 pub mod ubo;
@@ -71,8 +69,8 @@ mod wgsl;
 /// The terrain's programs and the blocks they read, which the terrain keeps
 /// with its text, and its surface's prelude in each language, for a program
 /// that reads the surface as the terrain's programs do: `ground_height!()`,
-/// with `terrain_fog!()` and `terrain_props!()` in GLSL, the names of the
-/// terrain's blocks in GLSL ES, and the prelude as one text in WGSL.
+/// with `terrain_fog!()` and `terrain_props!()` in GLSL, and the prelude as
+/// one text in WGSL.
 pub mod terrain {
     pub use crate::render::terrain::{programs, ubo};
 
@@ -80,13 +78,6 @@ pub mod terrain {
         pub use crate::{
             terrain_glsl_ground_height as ground_height, terrain_glsl_terrain_fog as terrain_fog,
             terrain_glsl_terrain_props as terrain_props,
-        };
-    }
-
-    pub mod glsl_es {
-        pub use crate::render::terrain::glsl_es::TERRAIN_NAMES;
-        pub use crate::{
-            terrain_glsl_es_ground_height as ground_height, terrain_glsl_es_terrain_props as terrain_props,
         };
     }
 

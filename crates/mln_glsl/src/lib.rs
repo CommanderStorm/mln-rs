@@ -36,7 +36,8 @@ mod program;
 #[cfg(any(test, feature = "variants"))]
 pub mod variants;
 
-pub use front_end::{Module, ResourceUse, Stage};
+pub use front_end::{Module, ResourceUse, naga_stage};
+pub use mln_gfx::shaders::program::Stage;
 pub use program::compose;
 
 #[cfg(test)]

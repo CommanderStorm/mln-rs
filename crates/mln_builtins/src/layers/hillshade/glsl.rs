@@ -1,89 +1,102 @@
-//! The GLSL, for Vulkan and D3D12, of the hillshades' programs.
+//! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the hillshades'
+//! programs.
 
 use mln_engine::draw::ground::glsl::hillshade_shading;
-use mln_gfx::shaders::source::GlslSource;
+use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
+
+/// The DEM, which GL ES samples at `highp`.
+const HILLSHADE_PREPARE_DECLARATIONS: GlslEsDeclarations =
+    GlslEsDeclarations { highp_samplers: &["image"], ..GlslEsDeclarations::DEFAULT };
 
 pub(crate) const HILLSHADE: GlslSource = GlslSource {
     vertex: r"
 
-layout(location = 0) out vec2 frag_position;
+MLN_LOC(0) out vec2 v_pos;
 
 void main() {
-    const HillshadeDrawableUBO drawable = drawableVector.elements[constant.ubo_index];
+#ifndef MLN_GL
+    const HillshadeDrawableUBO drawable = MLN_ELEM(drawableVector);
+#endif
 
-    gl_Position = projectTile(vec2(in_pos), vec2(in_pos), projectionVector.elements[constant.ubo_index]);
+    gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
 
-    frag_position = vec2(in_texture_pos) / 8192.0;
-    frag_position.y = 1.0 - frag_position.y;
+    v_pos = vec2(a_texture_pos) / 8192.0;
+#ifndef MLN_GL
+    v_pos.y = 1.0 - v_pos.y;
+#endif
 }
 ",
     fragment: concat!(
         r"
 
-layout(location = 0) in vec2 frag_position;
-layout(location = 0) out vec4 out_color;
+MLN_LOC(0) in vec2 v_pos;
 
 ",
         hillshade_shading!(),
         r"
 void main() {
-
-    const HillshadeTilePropsUBO tileProps = tilePropsVector.elements[constant.ubo_index];
-
-    vec4 pixel = texture(sampler2D(image_texture, image_sampler), frag_position);
+    vec4 pixel = texture(u_image, v_pos);
+    int num_lights = MLN_ELEM(tilePropsVector).num_lights;
     // Without lights, the slopes as they were prepared, which the terrain's
     // surface shades.
-    if (tileProps.num_lights == 0) {
-        out_color = pixel;
+    if (num_lights == 0) {
+        fragColor = pixel;
         return;
     }
 
     // Scale the derivative based on the mercator distortion at this latitude
-    float scaleFactor = cos(radians((tileProps.latrange[0] - tileProps.latrange[1]) * frag_position.y + tileProps.latrange[1]));
+    vec2 latrange = MLN_ELEM(tilePropsVector).latrange;
+#ifdef MLN_GL
+    float lat_t = 1.0 - v_pos.y;
+#else
+    float lat_t = v_pos.y;
+#endif
+    float scaleFactor = cos(radians((latrange.x - latrange.y) * lat_t + latrange.y));
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
     vec2 deriv = ((pixel.rg * 8.0) - 4.0) / scaleFactor;
 
-    hillshade(deriv, tileProps);
+    hillshade(deriv, MLN_ELEM(tilePropsVector).exaggeration, num_lights, MLN_ELEM(tilePropsVector).method);
 }
 "
     ),
 };
 
+pub(crate) const HILLSHADE_ES: GlslEsSource = HILLSHADE.es(&GlslEsDeclarations::DEFAULT);
+
 pub(crate) const HILLSHADE_PREPARE: GlslSource = GlslSource {
     vertex: r"
 
-layout(location = 0) out vec2 frag_position;
+MLN_LOC(0) out vec2 v_pos;
 
 void main() {
+    gl_Position = drawable.matrix * vec4(vec2(a_pos), 0.0, 1.0);
 
-    gl_Position = drawable.matrix * vec4(in_pos, 0.0, 1.0);
-
-    const vec2 epsilon = vec2(1.0) / tileProps.dimension;
-    const float scale = (tileProps.dimension.x - 2.0) / tileProps.dimension.x;
-    frag_position = in_texture_pos / 8192.0 * scale + epsilon;
+    highp vec2 epsilon = vec2(1.0) / tileProps.dimension;
+    float scale = (tileProps.dimension.x - 2.0) / tileProps.dimension.x;
+    v_pos = vec2(a_texture_pos) / 8192.0 * scale + epsilon;
 }
 ",
-    fragment: r"
+    fragment: r"#ifdef GL_ES
+precision highp float;
+#endif
 
-layout(location = 0) in vec2 frag_position;
-layout(location = 0) out vec4 out_color;
+MLN_LOC(0) in vec2 v_pos;
 
 // The height in meters of the DEM at `coord`, by the rule of
 // `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
 // them, so where a linear sampler interpolates them, it interpolates the
 // heights.
 float getElevation(vec2 coord) {
-    const vec3 rgb = texture(sampler2D(image_texture, image_sampler), coord).rgb * 255.0;
-    const vec4 unpack = tileProps.unpack;
+    vec3 rgb = texture(u_image, coord).rgb * 255.0;
+    vec4 unpack = tileProps.unpack;
     return (rgb.r * unpack.x + rgb.g * unpack.y + rgb.b * unpack.z + unpack.w) * tileProps.unpack_scale;
 }
 
 void main() {
-
-    const vec2 epsilon = 1.0 / tileProps.dimension;
-    const float tileSize = tileProps.dimension.x - 2.0;
+    vec2 epsilon = 1.0 / tileProps.dimension;
+    float tileSize = tileProps.dimension.x - 2.0;
 
     // queried pixels (using Sobel operator kernel):
     // +-----------+
@@ -100,15 +113,15 @@ void main() {
     // |   |   |   |
     // +-----------+
 
-    float a = getElevation(frag_position + vec2(-epsilon.x, -epsilon.y));
-    float b = getElevation(frag_position + vec2(0, -epsilon.y));
-    float c = getElevation(frag_position + vec2(epsilon.x, -epsilon.y));
-    float d = getElevation(frag_position + vec2(-epsilon.x, 0));
-  //float e = getElevation(frag_position);
-    float f = getElevation(frag_position + vec2(epsilon.x, 0));
-    float g = getElevation(frag_position + vec2(-epsilon.x, epsilon.y));
-    float h = getElevation(frag_position + vec2(0, epsilon.y));
-    float i = getElevation(frag_position + vec2(epsilon.x, epsilon.y));
+    float a = getElevation(v_pos + vec2(-epsilon.x, -epsilon.y));
+    float b = getElevation(v_pos + vec2(0.0, -epsilon.y));
+    float c = getElevation(v_pos + vec2(epsilon.x, -epsilon.y));
+    float d = getElevation(v_pos + vec2(-epsilon.x, 0.0));
+  //float e = getElevation(v_pos);
+    float f = getElevation(v_pos + vec2(epsilon.x, 0.0));
+    float g = getElevation(v_pos + vec2(-epsilon.x, epsilon.y));
+    float h = getElevation(v_pos + vec2(0.0, epsilon.y));
+    float i = getElevation(v_pos + vec2(epsilon.x, epsilon.y));
 
     // Convert the raw pixel-space derivative (slope) into world-space slope:
     // divide it by 8 times the meters a DEM pixel spans, the zoom 0 world's
@@ -126,7 +139,7 @@ void main() {
     // Encode the derivative into the color channels (r and g)
     // The derivative is scaled from world-space slope to the range [0, 1] for texture storage.
     // The maximum possible world-space derivative is assumed to be 4 (hence division by 8.0).
-    out_color = clamp(vec4(
+    fragColor = clamp(vec4(
         deriv.x / 8.0 + 0.5,
         deriv.y / 8.0 + 0.5,
         1.0,
@@ -134,3 +147,5 @@ void main() {
 }
 ",
 };
+
+pub(crate) const HILLSHADE_PREPARE_ES: GlslEsSource = HILLSHADE_PREPARE.es(&HILLSHADE_PREPARE_DECLARATIONS);

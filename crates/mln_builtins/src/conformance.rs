@@ -30,8 +30,6 @@
 mod cases;
 #[rustfmt::skip]
 mod glsl;
-#[rustfmt::skip]
-mod glsl_es;
 #[cfg(not(target_family = "wasm"))]
 pub mod logs;
 #[rustfmt::skip]

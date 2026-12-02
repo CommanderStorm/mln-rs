@@ -6,7 +6,7 @@ use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTextur
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{HillshadeEvaluatedPropsUBO, HillshadeTilePropsUBO, TerrainDrawableUBO, TerrainSurfaceUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 
 /// Over terrain, the height of the ground under a feature's anchor, in
 /// meters with the exaggeration, which the terrain variants of the programs
@@ -49,7 +49,7 @@ pub static TERRAIN: Program = Program {
     instance_attributes: &[],
     textures: &[ProgramTexture::UNUSED, ProgramTexture::new("drape", Stages::Fragment), GROUND_DEM],
     properties: &[],
-    sources: Sources::NONE.wgsl(&wgsl::TERRAIN).msl(&msl::TERRAIN).glsl(&glsl::TERRAIN).glsl_es(&glsl_es::TERRAIN),
+    sources: Sources::NONE.wgsl(&wgsl::TERRAIN).msl(&msl::TERRAIN).glsl(&glsl::TERRAIN).glsl_es(&glsl::TERRAIN_ES),
 };
 
 /// The ground's depth: the terrain's surface, as [`TERRAIN`] raises it,
@@ -68,5 +68,5 @@ pub static TERRAIN_DEPTH: Program = Program {
         .wgsl(&wgsl::TERRAIN_DEPTH)
         .msl(&msl::TERRAIN_DEPTH)
         .glsl(&glsl::TERRAIN_DEPTH)
-        .glsl_es(&glsl_es::TERRAIN_DEPTH),
+        .glsl_es(&glsl::TERRAIN_DEPTH_ES),
 };

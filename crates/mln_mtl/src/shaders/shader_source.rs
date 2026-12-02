@@ -6,10 +6,10 @@
 
 use mln_gfx::gpu::GpuError;
 use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::{Program, Stage};
 use mln_gfx::shaders::source::MslSource;
 
-use super::declarations::{self, FRAGMENT_BINDINGS, Stage, VERTEX_BINDINGS};
+use super::declarations::{self, FRAGMENT_BINDINGS, VERTEX_BINDINGS};
 use super::prelude::{HEADER, PRELUDE};
 
 /// The MSL that `program`'s library compiles from, whose MSL `source` is:

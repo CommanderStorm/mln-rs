@@ -7,8 +7,6 @@ pub(crate) mod layout;
 #[rustfmt::skip]
 mod glsl;
 #[rustfmt::skip]
-mod glsl_es;
-#[rustfmt::skip]
 mod msl;
 pub mod programs;
 pub mod ubo;

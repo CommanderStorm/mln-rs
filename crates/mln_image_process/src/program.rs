@@ -4,7 +4,7 @@ use mln_engine::draw::POS;
 use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
-use crate::{glsl, glsl_es, msl, wgsl};
+use crate::{glsl, msl, wgsl};
 
 mln_gfx::uniform_block! {
     /// A pass's block: how it samples its input, and the operations it then
@@ -44,5 +44,5 @@ pub(crate) static IMAGE_PROCESS: Program = Program {
         .wgsl(&wgsl::IMAGE_PROCESS)
         .msl(&msl::IMAGE_PROCESS)
         .glsl(&glsl::IMAGE_PROCESS)
-        .glsl_es(&glsl_es::IMAGE_PROCESS),
+        .glsl_es(&glsl::IMAGE_PROCESS_ES),
 };

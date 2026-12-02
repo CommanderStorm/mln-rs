@@ -11,10 +11,11 @@
 //   block's struct padded to the buffer's stride, `elements`; a vertex
 //   buffer one of its `words`.
 // - A texture is `<name>_texture`, and the sampler of one that a stage
-//   samples `<name>_sampler`, combined where it is sampled.
+//   samples `<name>_sampler`, combined via `#define u_<name>` so shared GLSL
+//   can sample or fetch `u_<name>` as GL ES does.
 // - A stage that reads a storage buffer reads the draw's index into it from
 //   the push constants, `constant.ubo_index`.
-// - An attribute is `in_<name>`. A property's attribute is in the variants
+// - An attribute is `a_<name>`. A property's attribute is in the variants
 //   that read the property per vertex, as the pair of values that its
 //   zoom-dependent values are: a `vec2` of a property of one value.
 
@@ -24,10 +25,10 @@ use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::{
-    Attribute, BufferKind, PAINT_PARAMS, Program, ProgramBuffer, Stages, TERRAIN_DEFINE, Variants, VertexWord,
+    Attribute, BufferKind, PAINT_PARAMS, Program, ProgramBuffer, Projection, Stage, VertexWord, try_write_conditional,
+    write_conditional,
 };
 
-use crate::front_end::Stage;
 use crate::layout::{
     DescriptorSetType, drawable_uniform_binding, drawable_vertex_binding, global_uniform_binding,
     image_sampler_binding, image_texture_binding, layer_storage_binding, layer_uniform_binding,
@@ -38,7 +39,7 @@ use crate::layout::{
 /// stage, and the struct of a projection block, in a vertex stage.
 pub(crate) fn engine(program: &Program, stage: Stage) -> Result<String, String> {
     let mut out = String::new();
-    if program.paint_params.is_some_and(|stages| reads(stages, stage)) {
+    if program.paint_params.is_some_and(|stages| stage.reads(stages)) {
         declare_buffer(&mut out, &PAINT_PARAMS, &[])?;
     }
     if stage == Stage::Vertex {
@@ -58,109 +59,54 @@ pub(crate) fn program(program: &Program, stage: Stage) -> Result<String, String>
     if stage == Stage::Vertex {
         structs.push(ProjectionUBO::BLOCK.name);
         for (location, _, attribute) in program.locations() {
-            let ty = input_type(attribute, is_property(program, attribute))?;
-            let condition = attribute_condition(program, attribute);
-            conditional(&mut out, condition.as_deref(), |out| {
-                let _ = writeln!(out, "layout(location = {location}) in {ty} in_{};", attribute.name);
-                Ok(())
-            })?;
+            let ty = input_type(attribute, program.is_property(attribute))?;
+            let condition = program.attribute_condition(attribute);
+            write_conditional(&mut out, condition.as_deref(), |out| {
+                let _ = writeln!(out, "layout(location = {location}) in {ty} a_{};", attribute.name);
+            });
         }
     }
-    let mut buffers: Vec<&ProgramBuffer> = program
-        .buffers
-        .iter()
-        .chain(program.projection_buffer())
-        .filter(|buffer| reads(buffer.stages, stage))
-        .collect();
+    let mut buffers: Vec<&ProgramBuffer> =
+        program.buffers.iter().chain(program.projection_buffer()).filter(|buffer| stage.reads(buffer.stages)).collect();
     buffers.sort_by_key(|buffer| buffer.id);
     if buffers.iter().any(|buffer| matches!(buffer.kind, BufferKind::Storage { .. })) {
         out.push_str("layout(push_constant) uniform Constants {\n    int ubo_index;\n} constant;\n");
     }
     for buffer in buffers {
-        let condition = condition(program, buffer.variants);
-        conditional(&mut out, condition.as_deref(), |out| declare_buffer(out, buffer, &structs))?;
+        let condition = program.variant_condition(buffer.variants);
+        try_write_conditional(&mut out, condition.as_deref(), |out| declare_buffer(out, buffer, &structs))?;
         if let BufferKind::Storage { block, .. } = buffer.kind {
             structs.push(block.name);
         }
     }
+    if stage == Stage::Vertex {
+        match program.projection {
+            Projection::None => {}
+            Projection::PerDraw => {
+                out.push_str("#define MLN_PROJECTION projectionVector.elements[constant.ubo_index]\n");
+            }
+            Projection::Own => out.push_str("#define MLN_PROJECTION projection\n"),
+        }
+    }
     let image_set = DescriptorSetType::DrawableImage.set_index();
     for (slot, texture) in program.textures.iter().enumerate() {
-        if texture.is_unused() || !reads(texture.stages, stage) {
+        if texture.is_unused() || !stage.reads(texture.stages) {
             continue;
         }
-        let condition = condition(program, texture.variants);
-        conditional(&mut out, condition.as_deref(), |out| {
+        let condition = program.variant_condition(texture.variants);
+        write_conditional(&mut out, condition.as_deref(), |out| {
             let (name, binding) = (texture.name, image_texture_binding(slot));
             let _ = writeln!(out, "layout(set = {image_set}, binding = {binding}) uniform texture2D {name}_texture;");
             if texture.sampled() {
                 let binding = image_sampler_binding(slot);
                 let _ = writeln!(out, "layout(set = {image_set}, binding = {binding}) uniform sampler {name}_sampler;");
+                let _ = writeln!(out, "#define u_{name} sampler2D({name}_texture, {name}_sampler)");
+            } else {
+                let _ = writeln!(out, "#define u_{name} {name}_texture");
             }
-            Ok(())
-        })?;
+        });
     }
     Ok(out)
-}
-
-/// Whether `stages` has `stage`.
-fn reads(stages: Stages, stage: Stage) -> bool {
-    match stage {
-        Stage::Vertex => stages.vertex(),
-        Stage::Fragment => stages.fragment(),
-    }
-}
-
-fn is_property(program: &Program, attribute: &Attribute) -> bool {
-    program.properties.iter().any(|property| property.name == attribute.name)
-}
-
-/// The `#if` that holds what only `variants` of `program` read, if they
-/// aren't all of its variants.
-fn condition(program: &Program, variants: Variants) -> Option<String> {
-    match variants {
-        Variants::All => None,
-        Variants::Standing => Some(format!("#ifdef {TERRAIN_DEFINE}")),
-        Variants::PerVertex if program.properties.is_empty() => None,
-        Variants::PerVertex => {
-            let uniforms: Vec<String> = program
-                .properties
-                .iter()
-                .map(|property| format!("!defined(HAS_UNIFORM_u_{})", property.name))
-                .collect();
-            Some(format!("#if {}", uniforms.join(" || ")))
-        }
-        Variants::Defined(name) => Some(format!("#ifdef {name}")),
-    }
-}
-
-/// The `#if` that holds `attribute`: its variants', and for a property's,
-/// that the variant reads the property per vertex.
-fn attribute_condition(program: &Program, attribute: &Attribute) -> Option<String> {
-    let property = is_property(program, attribute).then(|| format!("!defined(HAS_UNIFORM_u_{})", attribute.name));
-    match (condition(program, attribute.variants), property) {
-        (None, None) => None,
-        (None, Some(property)) => Some(format!("#if {property}")),
-        (Some(variants), None) => Some(variants),
-        (Some(variants), Some(property)) => Some(format!("{variants}\n#if {property}")),
-    }
-}
-
-/// Writes what `write` writes, within `condition` if there is one.
-fn conditional(
-    out: &mut String,
-    condition: Option<&str>,
-    write: impl FnOnce(&mut String) -> Result<(), String>,
-) -> Result<(), String> {
-    let Some(condition) = condition else {
-        return write(out);
-    };
-    out.push_str(condition);
-    out.push('\n');
-    write(out)?;
-    for _ in condition.lines() {
-        out.push_str("#endif\n");
-    }
-    Ok(())
 }
 
 /// The GLSL type that reads `attribute`, a property's if `property`.

@@ -6,7 +6,7 @@ use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTextur
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO, SymbolTilePropsUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 
 const SYMBOL_BUFFERS: &[ProgramBuffer] = &[
     ProgramBuffer::storage::<SymbolDrawableUBO>("drawableVector", Stages::Vertex),
@@ -74,7 +74,7 @@ pub static SYMBOL_ICON: Program = Program {
         .wgsl(&wgsl::SYMBOL_ICON)
         .msl(&msl::SYMBOL_ICON)
         .glsl(&glsl::SYMBOL_ICON)
-        .glsl_es(&glsl_es::SYMBOL_ICON),
+        .glsl_es(&glsl::SYMBOL_ICON_ES),
 };
 
 pub static SYMBOL_SDF: Program = Program {
@@ -103,7 +103,7 @@ pub static SYMBOL_SDF: Program = Program {
         .wgsl(&wgsl::SYMBOL_SDF)
         .msl(&msl::SYMBOL_SDF)
         .glsl(&glsl::SYMBOL_SDF)
-        .glsl_es(&glsl_es::SYMBOL_SDF),
+        .glsl_es(&glsl::SYMBOL_SDF_ES),
 };
 
 pub static SYMBOL_TEXT_AND_ICON: Program = Program {
@@ -131,5 +131,5 @@ pub static SYMBOL_TEXT_AND_ICON: Program = Program {
         .wgsl(&wgsl::SYMBOL_TEXT_AND_ICON)
         .msl(&msl::SYMBOL_TEXT_AND_ICON)
         .glsl(&glsl::SYMBOL_TEXT_AND_ICON)
-        .glsl_es(&glsl_es::SYMBOL_TEXT_AND_ICON),
+        .glsl_es(&glsl::SYMBOL_TEXT_AND_ICON_ES),
 };

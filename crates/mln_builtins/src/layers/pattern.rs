@@ -42,29 +42,9 @@ inline float2 get_pattern_pos(const float2 pixel_coord_upper, const float2 pixel
 pub(crate) use pattern_pos;
 }
 
-/// The GLSL, for Vulkan and D3D12 snippets.
+/// The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) snippets.
 #[rustfmt::skip]
 pub(crate) mod glsl {
-/// `get_pattern_pos`, the position in a pattern of a point in a tile, for
-/// the programs that draw a pattern.
-macro_rules! pattern_pos {
-    () => {
-        r"
-// unpack pattern position
-vec2 get_pattern_pos(const vec2 pixel_coord_upper, const vec2 pixel_coord_lower,
-                        const vec2 pattern_size, const float tile_units_to_pixels, const vec2 pos) {
-    const vec2 offset = mod(mod(mod(pixel_coord_upper, pattern_size) * 256.0, pattern_size) * 256.0 + pixel_coord_lower, pattern_size);
-    return (tile_units_to_pixels * pos + offset) / pattern_size;
-}
-"
-    };
-}
-pub(crate) use pattern_pos;
-}
-
-/// The GLSL ES, for OpenGL snippets.
-#[rustfmt::skip]
-pub(crate) mod glsl_es {
 /// `get_pattern_pos`, the position in a pattern of a point in a tile, for
 /// the programs that draw a pattern.
 macro_rules! pattern_pos {
@@ -82,8 +62,7 @@ macro_rules! pattern_pos {
 //
 // The offset is calculated in a series of steps that should preserve this precision:
 vec2 get_pattern_pos(const vec2 pixel_coord_upper, const vec2 pixel_coord_lower,
-    const vec2 pattern_size, const float tile_units_to_pixels, const vec2 pos) {
-
+                     const vec2 pattern_size, const float tile_units_to_pixels, const vec2 pos) {
     vec2 offset = mod(mod(mod(pixel_coord_upper, pattern_size) * 256.0, pattern_size) * 256.0 + pixel_coord_lower, pattern_size);
     return (tile_units_to_pixels * pos + offset) / pattern_size;
 }

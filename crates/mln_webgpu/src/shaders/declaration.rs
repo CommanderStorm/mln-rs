@@ -10,9 +10,7 @@ use mln_gfx::gpu::{GpuError, ShaderKey};
 use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
-use mln_gfx::shaders::program::{
-    Attribute, BufferKind, PAINT_PARAMS, Program, ProgramBuffer, ProgramTexture, Stages, Variants, VertexWord,
-};
+use mln_gfx::shaders::program::{Attribute, BufferKind, ProgramBuffer, ProgramTexture, Stages, VertexWord};
 
 use crate::shaders::shader_program::{BindingInfo, BindingType};
 
@@ -61,19 +59,13 @@ impl Declaration {
     /// between two of its buffers.
     pub(crate) fn new(key: &ShaderKey) -> Result<Declaration, GpuError> {
         let program = key.program();
-        let variant = Variant { program, key };
-        let paint_params = program.paint_params.map(|stages| ProgramBuffer { stages, ..PAINT_PARAMS });
-        let buffers: Vec<ProgramBuffer> = paint_params
-            .into_iter()
-            .chain(program.projection_buffer().copied())
-            .chain(program.buffers.iter().copied())
-            .filter(|buffer| variant.includes(buffer.variants))
-            .collect();
+        let buffers: Vec<ProgramBuffer> =
+            program.all_buffers().filter(|buffer| key.includes(buffer.variants)).collect();
         let textures: Vec<(usize, &ProgramTexture)> = program
             .textures
             .iter()
             .enumerate()
-            .filter(|(_, texture)| !texture.is_unused() && variant.includes(texture.variants))
+            .filter(|(_, texture)| !texture.is_unused() && key.includes(texture.variants))
             .collect();
 
         let mut structs = Structs::default();
@@ -145,11 +137,11 @@ impl Declaration {
         });
 
         let mut vertex_input = String::new();
-        let mut inputs = program.locations().filter(|(_, _, attribute)| variant.reads(attribute)).peekable();
+        let mut inputs = program.locations().filter(|(_, _, attribute)| key.reads(attribute)).peekable();
         if inputs.peek().is_some() {
             vertex_input.push_str("struct VertexInput {\n");
             for (location, _, attribute) in inputs {
-                let ty = input_type(attribute, variant.is_property(attribute))?;
+                let ty = input_type(attribute, program.is_property(attribute))?;
                 _ = writeln!(vertex_input, "    @location({location}) {}: {ty},", attribute.name);
             }
             vertex_input.push_str("};\n");
@@ -161,27 +153,6 @@ impl Declaration {
         }
         text.push_str(&declarations);
         Ok(Declaration { declarations: text, vertex_input, bindings, index_group })
-    }
-}
-
-/// A variant of a program, by its key's defines.
-struct Variant<'a> {
-    program: &'static Program,
-    key: &'a ShaderKey,
-}
-
-impl Variant<'_> {
-    fn includes(&self, variants: Variants) -> bool {
-        self.key.includes(variants)
-    }
-
-    fn is_property(&self, attribute: &Attribute) -> bool {
-        self.program.properties.iter().any(|property| property.name == attribute.name)
-    }
-
-    /// Whether the variant reads `attribute`.
-    fn reads(&self, attribute: &Attribute) -> bool {
-        self.key.reads(attribute)
     }
 }
 
@@ -277,7 +248,7 @@ mod tests {
     use mln_builtins::layers::fill_extrusion::programs::FILL_EXTRUSION_PULLED;
     use mln_engine::shaders::programs::CLIPPING_MASK;
     use mln_gfx::projection_variant::ProjectionVariant;
-    use mln_gfx::shaders::program::Property;
+    use mln_gfx::shaders::program::{Program, Property};
     use mln_gfx::shaders::program_parameters::ProgramParameters;
 
     use super::*;

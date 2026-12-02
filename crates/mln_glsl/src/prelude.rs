@@ -3,7 +3,13 @@
 /// The start of every vertex stage: the engine's helpers, which any program
 /// can use.
 pub(crate) const PRELUDE_VERTEX: &str = r"
+#define lowp
+#define mediump
+#define highp
+#define MLN_LOC(n) layout(location = n)
+#define MLN_ELEM(buf) buf.elements[constant.ubo_index]
 
+const float PI = 3.141592653589793;
 #define M_PI 3.1415926535897932384626433832795
 
 // Unpack a pair of values that have been packed into a single float.
@@ -251,12 +257,64 @@ float projectLineThickness(float tileY, ProjectionUBO projection) {
 
 #endif
 
+#ifdef MLN_PROJECTION
+#ifdef PROJECTION_GLOBE
+vec3 projectToSphere(vec2 translatedPos, vec2 rawPos) {
+    return projectToSphere(translatedPos, rawPos, MLN_PROJECTION);
+}
+
+vec3 globeRotateVector(vec3 offset, vec2 angles) {
+    return globeRotateVector(offset, angles, MLN_PROJECTION);
+}
+
+float circumferenceRatioAtTileY(float tileY) {
+    return circumferenceRatioAtTileY(tileY, MLN_PROJECTION);
+}
+
+vec4 interpolateProjection(vec2 posInTile, vec3 sphereOffset, float elevation) {
+    return interpolateProjection(posInTile, sphereOffset, elevation, MLN_PROJECTION);
+}
+
+float antimeridianClipX(vec2 posInTile) {
+    return antimeridianClipX(posInTile, MLN_PROJECTION);
+}
+#endif
+
+vec4 projectTile(vec2 pos) {
+    return projectTile(pos, MLN_PROJECTION);
+}
+
+vec4 projectTile(vec2 pos, vec2 rawPos) {
+    return projectTile(pos, rawPos, MLN_PROJECTION);
+}
+
+vec4 projectTileWithElevation(vec2 pos, float elevation) {
+    return projectTileWithElevation(pos, elevation, MLN_PROJECTION);
+}
+
+vec4 projectTileFor3D(vec2 pos, float elevation) {
+    return projectTileFor3D(pos, elevation, MLN_PROJECTION);
+}
+
+float projectLineThickness(float tileY) {
+    return projectLineThickness(tileY, MLN_PROJECTION);
+}
+#endif
+
 ";
 
 /// The start of every fragment stage: the engine's helpers, which any
 /// program can use.
 pub(crate) const PRELUDE_FRAGMENT: &str = r"
+#define lowp
+#define mediump
+#define highp
+#define MLN_LOC(n) layout(location = n)
+#define MLN_ELEM(buf) buf.elements[constant.ubo_index]
 
+layout(location = 0) out vec4 fragColor;
+
+const float PI = 3.141592653589793;
 #define M_PI 3.1415926535897932384626433832795
 
 #ifdef PROJECTION_GLOBE

@@ -96,10 +96,17 @@ pub struct GlslSource {
     pub fragment: &'static str,
 }
 
+impl GlslSource {
+    /// This GLSL as a [`GlslEsSource`] with `declarations`.
+    #[must_use]
+    pub const fn es(&self, declarations: &'static GlslEsDeclarations) -> GlslEsSource {
+        GlslEsSource { vertex: self.vertex, fragment: self.fragment, declarations }
+    }
+}
+
 /// A program's GLSL ES 3.00, which `mln_gl` composes for OpenGL ES, and as
 /// GLSL 3.30 for desktop OpenGL: its stages, which read what the program's
-/// GL ES declarations name, and how those declarations qualify and name
-/// what it reads.
+/// GL ES declarations name, and how those declarations qualify what it reads.
 #[derive(Debug)]
 pub struct GlslEsSource {
     pub vertex: &'static str,
@@ -107,8 +114,7 @@ pub struct GlslEsSource {
     pub declarations: &'static GlslEsDeclarations,
 }
 
-/// The precisions that GL ES reads a program's values at, and the names of
-/// the members of its blocks that GL ES names otherwise. They are
+/// The precisions that GL ES reads a program's values at. They are
 /// MapLibre's, which keep paint values that don't need more in `lowp` or
 /// `mediump` registers on phones' GPUs. Only GL ES has precision
 /// qualifiers. What they don't name is `highp`, but a pad, which no shader
@@ -123,17 +129,11 @@ pub struct GlslEsDeclarations {
     /// The textures that GL ES samples at `highp`, such as DEMs, whose
     /// texels encode heights in their bytes.
     pub highp_samplers: &'static [&'static str],
-    /// The GL ES names of the members of the program's blocks whose
-    /// `u_<member>` another block of a program that has theirs has too: the
-    /// block, the member and its name.
-    pub names: &'static [(&'static Block, &'static str, &'static str)],
 }
 
 impl GlslEsDeclarations {
-    /// Every value at `highp`, every sampler at GL ES's default, and every
-    /// member as `u_<member>`.
-    pub const DEFAULT: GlslEsDeclarations =
-        GlslEsDeclarations { members: &[], attributes: &[], highp_samplers: &[], names: &[] };
+    /// Every value at `highp` and every sampler at GL ES's default.
+    pub const DEFAULT: GlslEsDeclarations = GlslEsDeclarations { members: &[], attributes: &[], highp_samplers: &[] };
 }
 
 /// A GL ES precision qualifier.

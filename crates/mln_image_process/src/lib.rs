@@ -15,8 +15,6 @@
 
 #[rustfmt::skip]
 mod glsl;
-#[rustfmt::skip]
-mod glsl_es;
 mod layer;
 mod members;
 #[rustfmt::skip]

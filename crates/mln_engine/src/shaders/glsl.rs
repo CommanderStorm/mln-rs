@@ -1,51 +1,50 @@
-//! The GLSL, for Vulkan and D3D12, of the engine's programs.
+//! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the engine's
+//! programs.
 
-use mln_gfx::shaders::source::GlslSource;
+use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
 
 pub(crate) const CLIPPING_MASK: GlslSource = GlslSource {
     vertex: r"
-        void main() {
-            gl_Position = projectTile(vec2(in_pos), vec2(in_pos), projection);
-        }
-    ",
+void main() {
+    gl_Position = projectTile(vec2(a_pos), vec2(a_pos));
+}
+",
     fragment: r"
-        layout(location = 0) out vec4 outColor;
-
-        void main() {
-            outColor = vec4(0.0f);
-        }
-    ",
+void main() {
+    fragColor = vec4(1.0);
+}
+",
 };
+
+pub(crate) const CLIPPING_MASK_ES: GlslEsSource = CLIPPING_MASK.es(&GlslEsDeclarations::DEFAULT);
 
 pub(crate) const GLOBE_DEPTH: GlslSource = GlslSource {
     vertex: r"
 
 void main() {
-    gl_Position = projectTileFor3D(vec2(in_pos), 0.0, projectionVector.elements[constant.ubo_index]);
+    gl_Position = projectTileFor3D(vec2(a_pos), 0.0);
 }
 ",
     fragment: r"
-layout(location = 0) out vec4 out_color;
-
 void main() {
-    out_color = vec4(0.0);
+    fragColor = vec4(0.0);
 }
 ",
 };
 
+pub(crate) const GLOBE_DEPTH_ES: GlslEsSource = GLOBE_DEPTH.es(&GlslEsDeclarations::DEFAULT);
+
 /// A layer's texture, the size of the frame, composited onto it
 /// texel for texel, with its opacity and, for the blend modes that no blend
-/// function expresses, against a copy of the frame (`backdrop_texture`).
+/// function expresses, against a copy of the frame (`u_backdrop`).
 pub(crate) const LAYER_COMPOSITE: GlslSource = GlslSource {
     vertex: r"
 
 void main() {
-    gl_Position = vec4(vec2(in_pos) * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = vec4(vec2(a_pos) * 2.0 - 1.0, 0.0, 1.0);
 }
 ",
     fragment: r"
-
-layout(location = 0) out vec4 out_color;
 
 // The blend modes that no blend function expresses, of the W3C compositing
 // spec, on premultiplied colors.
@@ -128,48 +127,52 @@ vec4 composite(vec4 src, vec4 dst, int mode) {
 }
 
 void main() {
-    const ivec2 texel = ivec2(gl_FragCoord.xy);
-    const vec4 color = texelFetch(image_texture, texel, 0);
+    ivec2 texel = ivec2(gl_FragCoord.xy);
+    vec4 color = texelFetch(u_image, texel, 0);
 
-    const vec4 src = color * props.opacity;
+    vec4 src = color * props.opacity;
     if (props.blend == 0) {
-        out_color = src;
+        fragColor = src;
     } else {
-        out_color = composite(src, texelFetch(backdrop_texture, texel, 0), props.blend);
+        fragColor = composite(src, texelFetch(u_backdrop, texel, 0), props.blend);
     }
 }
 ",
 };
 
+pub(crate) const LAYER_COMPOSITE_ES: GlslEsSource = LAYER_COMPOSITE.es(&GlslEsDeclarations::DEFAULT);
+
 pub(crate) const SKY: GlslSource = GlslSource {
     vertex: r"
-layout(location = 0) out vec2 frag_pos;
-layout(location = 1) out vec3 frag_view_direction;
+MLN_LOC(0) out vec2 v_pos;
+MLN_LOC(1) out vec3 v_view_direction;
 
 void main() {
-    frag_pos = vec2(in_pos);
-    vec4 view_position = sky.inv_view_projection * vec4(frag_pos, 0.0, 1.0);
-    frag_view_direction = view_position.xyz / view_position.w;
-    gl_Position = vec4(frag_pos, 1.0, 1.0);
+    v_pos = vec2(a_pos);
+    vec4 view_position = sky.inv_view_projection * vec4(v_pos, 0.0, 1.0);
+    v_view_direction = view_position.xyz / view_position.w;
+    gl_Position = vec4(v_pos, 1.0, 1.0);
 }
 ",
-    fragment: r"
-layout(location = 0) in vec2 frag_pos;
-layout(location = 1) in vec3 frag_view_direction;
-layout(location = 0) out vec4 out_color;
+    fragment: r"#ifdef GL_ES
+precision highp float;
+#endif
+
+MLN_LOC(0) in vec2 v_pos;
+MLN_LOC(1) in vec3 v_view_direction;
 
 // The atmosphere's height in the planet's radii: 100 km over the Earth's.
 const float ATMOSPHERE_HEIGHT = 100000.0 / 6371000.0;
 
 void main() {
-    vec2 pixel = (frag_pos * 0.5 + 0.5) * sky.viewport_size;
+    vec2 pixel = (v_pos * 0.5 + 0.5) * sky.viewport_size;
     float distance_to_horizon = dot(pixel - sky.horizon, sky.horizon_normal);
     float opacity = 1.0;
     if (sky.sky_blend > 0.0) {
         // On the globe the horizon is the planet's limb, and the sky shows
         // where the ray passes through the atmosphere, from a camera within
         // ten times its height.
-        vec3 ray = normalize(frag_view_direction);
+        vec3 ray = normalize(v_view_direction);
         vec3 center = sky.globe_center.xyz;
         float center_distance = length(center);
         float angle_to_center = acos(clamp(dot(ray, center) / center_distance, -1.0, 1.0));
@@ -192,29 +195,36 @@ void main() {
             color = sky.sky_color;
         }
     }
-    out_color = color * mix(1.0, opacity, sky.sky_blend);
+    fragColor = color * mix(1.0, opacity, sky.sky_blend);
 }
 ",
 };
 
+pub(crate) const SKY_ES: GlslEsSource = SKY.es(&GlslEsDeclarations::DEFAULT);
+
 pub(crate) const ATMOSPHERE: GlslSource = GlslSource {
     vertex: r"
-layout(location = 0) out vec3 frag_view_direction;
+MLN_LOC(0) out vec3 v_view_direction;
 
 void main() {
-    vec2 pos = vec2(in_pos);
+    vec2 pos = vec2(a_pos);
     vec4 target = atmosphere.inv_view_projection * vec4(pos, 0.0, 1.0);
-    frag_view_direction = target.xyz / target.w - atmosphere.camera_position.xyz;
-    // Vulkan uses a zero-to-one NDC depth range, so 0.5 matches WebGL's
-    // framebuffer depth for clip-space z=0.
+    v_view_direction = target.xyz / target.w - atmosphere.camera_position.xyz;
+    // OpenGL maps NDC z=0 to framebuffer depth 0.5; Vulkan/D3D12 use a
+    // zero-to-one NDC depth range, so z=0.5 matches it.
+#ifdef MLN_GL
+    gl_Position = vec4(pos, 0.0, 1.0);
+#else
     gl_Position = vec4(pos, 0.5, 1.0);
+#endif
 }
 ",
-    fragment: r"
-layout(location = 0) in vec3 frag_view_direction;
-layout(location = 0) out vec4 out_color;
+    fragment: r"#ifdef GL_ES
+precision highp float;
+#endif
 
-const float PI = 3.141592653589793;
+MLN_LOC(0) in vec3 v_view_direction;
+
 const int PRIMARY_STEPS = 5;
 const int LIGHT_STEPS = 3;
 const float EARTH_RADIUS = 6371000.0;
@@ -293,10 +303,12 @@ vec4 scatter(vec3 direction, vec3 origin, vec3 sun) {
 
 void main() {
     vec3 camera = atmosphere.camera_position.xyz * EARTH_RADIUS;
-    vec4 color = scatter(frag_view_direction, camera, atmosphere.sun_position.xyz);
+    vec4 color = scatter(v_view_direction, camera, atmosphere.sun_position.xyz);
     color.rgb = 1.0 - exp(-color.rgb);
     color = pow(color, vec4(1.0 / 2.2));
-    out_color = vec4(color.rgb, 1.0 - color.a) * atmosphere.sun_position.w;
+    fragColor = vec4(color.rgb, 1.0 - color.a) * atmosphere.sun_position.w;
 }
 ",
 };
+
+pub(crate) const ATMOSPHERE_ES: GlslEsSource = ATMOSPHERE.es(&GlslEsDeclarations::DEFAULT);

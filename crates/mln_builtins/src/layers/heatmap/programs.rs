@@ -7,7 +7,7 @@ use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTextur
 use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
-use super::{glsl, glsl_es, msl, wgsl};
+use super::{glsl, msl, wgsl};
 use crate::shaders::IMAGE;
 
 pub static HEATMAP: Program = Program {
@@ -22,7 +22,7 @@ pub static HEATMAP: Program = Program {
     instance_attributes: &[],
     textures: &[],
     properties: &[Property::new("weight"), Property::new("radius")],
-    sources: Sources::NONE.wgsl(&wgsl::HEATMAP).msl(&msl::HEATMAP).glsl(&glsl::HEATMAP).glsl_es(&glsl_es::HEATMAP),
+    sources: Sources::NONE.wgsl(&wgsl::HEATMAP).msl(&msl::HEATMAP).glsl(&glsl::HEATMAP).glsl_es(&glsl::HEATMAP_ES),
 };
 
 pub static HEATMAP_TEXTURE: Program = Program {
@@ -38,5 +38,5 @@ pub static HEATMAP_TEXTURE: Program = Program {
         .wgsl(&wgsl::HEATMAP_TEXTURE)
         .msl(&msl::HEATMAP_TEXTURE)
         .glsl(&glsl::HEATMAP_TEXTURE)
-        .glsl_es(&glsl_es::HEATMAP_TEXTURE),
+        .glsl_es(&glsl::HEATMAP_TEXTURE_ES),
 };

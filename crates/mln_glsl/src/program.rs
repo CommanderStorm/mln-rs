@@ -1,7 +1,5 @@
-use mln_gfx::shaders::program::Program;
+use mln_gfx::shaders::program::{Program, Stage};
 use mln_gfx::shaders::source::GlslSource;
-
-use crate::front_end::Stage;
 
 /// The source of `stage` of `program`, whose GLSL `source` is, for naga's
 /// GLSL front end, with `defines` (`#define` lines): the version, the
