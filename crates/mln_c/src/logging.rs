@@ -32,16 +32,15 @@ use crate::buffer::LentText;
 use crate::callback::Registration;
 use crate::error::Error;
 use crate::export::ForbidReentry;
+use crate::generated::abi::KNOWN_LOG_SEVERITY_FLAGS;
 use crate::generated::types::{
     MLN_LOG_EVENT_CRASH, MLN_LOG_EVENT_DATABASE, MLN_LOG_EVENT_GENERAL, MLN_LOG_EVENT_GLYPH,
     MLN_LOG_EVENT_GRAPHICS_BACKEND, MLN_LOG_EVENT_HTTP_REQUEST, MLN_LOG_EVENT_IMAGE, MLN_LOG_EVENT_PARSE_STYLE,
     MLN_LOG_EVENT_PARSE_TILE, MLN_LOG_EVENT_RENDER, MLN_LOG_EVENT_SETUP, MLN_LOG_EVENT_SPRITE, MLN_LOG_EVENT_STYLE,
-    MLN_LOG_EVENT_TIMING, MLN_LOG_SEVERITY_ERROR, MLN_LOG_SEVERITY_FLAG_ALL, MLN_LOG_SEVERITY_FLAG_DEFAULT,
-    MLN_LOG_SEVERITY_INFO, MLN_LOG_SEVERITY_WARNING, mln_buffer_view, mln_diagnostic, mln_log_event, mln_log_handler,
-    mln_log_severity, mln_log_severity_flags, mln_status,
+    MLN_LOG_EVENT_TIMING, MLN_LOG_SEVERITY_ERROR, MLN_LOG_SEVERITY_FLAG_DEFAULT, MLN_LOG_SEVERITY_INFO,
+    MLN_LOG_SEVERITY_WARNING, mln_buffer_view, mln_diagnostic, mln_log_event, mln_log_handler, mln_log_severity,
+    mln_log_severity_flags, mln_status,
 };
-
-abi::versioned!(mln_log_handler);
 
 /// A log callback can't call the library: the record's thread may hold this
 /// module's lock.
@@ -395,7 +394,7 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
         }
         // SAFETY: the caller's contract.
         let handler = unsafe { abi::read_sized(handler) }?;
-        Fields::new(handler.platform_severities, MLN_LOG_SEVERITY_FLAG_ALL, "log handler platform_severities")?;
+        Fields::new(handler.platform_severities, KNOWN_LOG_SEVERITY_FLAGS, "log handler platform_severities")?;
         let Some(callback) = handler.callback else {
             return Err(Error::invalid_argument("log handler requires a callback"));
         };
@@ -433,7 +432,7 @@ pub(crate) unsafe extern "C" fn mln_log_set_async_severity_mask(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        Fields::new(mask, MLN_LOG_SEVERITY_FLAG_ALL, "log async severity mask")?;
+        Fields::new(mask, KNOWN_LOG_SEVERITY_FLAGS, "log async severity mask")?;
         ASYNC_SEVERITIES.store(mask, Ordering::Release);
         Ok(())
     })

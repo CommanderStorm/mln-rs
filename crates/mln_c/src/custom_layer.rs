@@ -29,8 +29,6 @@ use crate::generated::types::{
 };
 use crate::{abi, map, projection, render_session};
 
-abi::versioned!(mln_custom_layer_host);
-
 /// The style half of the `custom` layer type. Its layers aren't made from
 /// style JSON: `mln_map_add_custom_layer()` makes one ([`layer`]).
 pub(crate) struct Custom;

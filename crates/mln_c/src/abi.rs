@@ -3,9 +3,10 @@
 //! option members are set, and enum values from a closed range.
 
 use core::ops::RangeInclusive;
+use core::time::Duration;
 
 use crate::error::Error;
-use crate::generated::types::{mln_completion, mln_delivery_queue_options};
+use crate::generated::types::mln_unit_bezier;
 
 /// A header struct that starts with a `uint32_t size`.
 ///
@@ -21,22 +22,6 @@ pub(crate) unsafe trait Versioned: Copy {
     /// the headers first published it.
     const FIRST_SIZE: usize = size_of::<Self>();
 }
-
-macro_rules! versioned {
-    ($($ty:ident),+ $(,)?) => {$(
-        const _: () = assert!(core::mem::offset_of!($ty, size) == 0);
-        // SAFETY: a bindgen struct of the headers, whose first field is
-        // `size` (asserted above) and whose fields are integers, pointers and
-        // nullable function pointers.
-        unsafe impl $crate::abi::Versioned for $ty {
-            const NAME: &'static str = stringify!($ty);
-        }
-    )+};
-}
-
-pub(crate) use versioned;
-
-versioned!(mln_completion, mln_delivery_queue_options);
 
 /// The `size` that `pointer`'s struct declares, checked against
 /// [`Versioned::FIRST_SIZE`].
@@ -180,6 +165,42 @@ pub(crate) fn enum_value(value: u32, valid: RangeInclusive<u32>, name: &str) -> 
     }
 }
 
+/// Converts `milliseconds` to a [`Duration`] of whole nanoseconds: finite, not
+/// negative, and below `u64::MAX` nanoseconds (which the nearest `f64` rounds
+/// up past).
+pub(crate) fn duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
+    let nanos = milliseconds * 1e6;
+    if milliseconds.is_finite() && milliseconds >= 0.0 && nanos < u64::MAX as f64 {
+        Ok(Duration::from_nanos(nanos.round() as u64))
+    } else {
+        Err(Error::invalid_argument(format!("{name} must be finite, not negative, and fit the native duration range")))
+    }
+}
+
+/// As [`duration_ms`], rejecting zero as well.
+pub(crate) fn positive_duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
+    let nanos = milliseconds * 1e6;
+    if milliseconds.is_finite() && milliseconds > 0.0 && nanos < u64::MAX as f64 {
+        Ok(Duration::from_nanos(nanos.round() as u64))
+    } else {
+        Err(Error::invalid_argument(format!("{name} must be positive and fit the native duration range")))
+    }
+}
+
+/// Checks a cubic Bézier curve's control points: every coordinate finite, and
+/// `x1` and `x2` within `[0, 1]`.
+pub(crate) fn unit_bezier(bezier: mln_unit_bezier, name: &str) -> Result<[f64; 4], Error> {
+    let points = [bezier.x1, bezier.y1, bezier.x2, bezier.y2];
+    if points.iter().all(|value| value.is_finite())
+        && (0.0..=1.0).contains(&bezier.x1)
+        && (0.0..=1.0).contains(&bezier.x2)
+    {
+        Ok(points)
+    } else {
+        Err(Error::invalid_argument(format!("{name} x values must be within [0, 1] and all values must be finite")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,5 +273,31 @@ mod tests {
         assert_eq!(enum_value(2, 1..=3, "mode").unwrap(), 2);
         assert_eq!(enum_value(0, 1..=3, "mode").unwrap_err().message(), "mode 0 is out of range");
         assert!(enum_value(4, 1..=3, "mode").is_err());
+    }
+
+    #[test]
+    fn durations_stay_within_the_native_range() {
+        assert_eq!(duration_ms(0.0, "d").unwrap(), Duration::ZERO);
+        assert_eq!(duration_ms(1.5, "d").unwrap(), Duration::from_micros(1_500));
+        assert_eq!(duration_ms(300.0, "d").unwrap(), Duration::from_millis(300));
+        for bad in [-1.0, f64::NAN, f64::INFINITY, 1e300, u64::MAX as f64 / 1e6] {
+            assert!(duration_ms(bad, "d").is_err(), "{bad}");
+        }
+        assert!(positive_duration_ms(0.0, "d").is_err());
+        assert_eq!(positive_duration_ms(2.5, "d").unwrap(), Duration::from_micros(2_500));
+    }
+
+    #[test]
+    fn unit_beziers_check_finite_and_x_bounds() {
+        let valid = mln_unit_bezier { x1: 0.1, y1: -0.5, x2: 0.9, y2: 1.5 };
+        assert_eq!(unit_bezier(valid, "easing").unwrap(), [0.1, -0.5, 0.9, 1.5]);
+        for bad in [
+            mln_unit_bezier { x1: -0.1, ..valid },
+            mln_unit_bezier { x2: 1.1, ..valid },
+            mln_unit_bezier { y1: f64::NAN, ..valid },
+            mln_unit_bezier { y2: f64::INFINITY, ..valid },
+        ] {
+            assert!(unit_bezier(bad, "easing").is_err());
+        }
     }
 }

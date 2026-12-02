@@ -103,6 +103,7 @@ mod generated {
         clippy::pedantic,
         reason = "tools/c-abi-gen declares every item of the C headers, with C's names"
     )]
+    pub(crate) mod abi;
     pub(crate) mod types;
     mod stubs;
     mod signatures;

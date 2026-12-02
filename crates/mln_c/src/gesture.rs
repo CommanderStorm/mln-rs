@@ -6,7 +6,6 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::Duration;
 
 use ::mln_engine::camera::{MomentumDecay, MomentumDecayModel, MomentumEasing, MomentumSnap};
 use mln_engine::geo::ScreenCoordinate;
@@ -18,8 +17,14 @@ use mln_engine::gestures::{
 use parking_lot::Mutex;
 
 use crate::abi::{self, Fields};
-use crate::camera::{duration, is_duration_ms};
 use crate::error::Error;
+use crate::generated::abi::{
+    KNOWN_GESTURE_AXIS_OPTION_FIELDS, KNOWN_GESTURE_BOX_ZOOM_OPTION_FIELDS, KNOWN_GESTURE_DELTA_OPTION_FIELDS,
+    KNOWN_GESTURE_DRAG_OPTION_FIELDS, KNOWN_GESTURE_METRIC_FIELDS, KNOWN_GESTURE_MODES,
+    KNOWN_GESTURE_PAN_OPTION_FIELDS, KNOWN_GESTURE_PINCH_OPTION_FIELDS, KNOWN_GESTURE_POINTER_FLAGS,
+    KNOWN_GESTURE_TAP_DRAG_OPTION_FIELDS, KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS, KNOWN_MOMENTUM_DECAY_FIELDS,
+    KNOWN_MOMENTUM_SNAP_FIELDS,
+};
 use crate::generated::types::{
     MLN_GESTURE_ANCHOR_CAMERA_CENTER, MLN_GESTURE_ANCHOR_FOCAL_POINT, MLN_GESTURE_AXIS_BEARING,
     MLN_GESTURE_AXIS_OPTION_ENABLED, MLN_GESTURE_AXIS_OPTION_GLIDES, MLN_GESTURE_AXIS_OPTION_MOMENTUM,
@@ -60,8 +65,6 @@ use crate::generated::types::{
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{geo, map};
 
-abi::versioned!(mln_gesture_options, mln_gesture_input, mln_gesture_result);
-
 /// A recognizer, the map it moves, and the events that a call couldn't fit
 /// in its result, which the next one reports first.
 struct Recognizer {
@@ -79,20 +82,6 @@ fn anchor(value: mln_gesture_anchor, name: &str) -> Result<GestureAnchor, Error>
         MLN_GESTURE_ANCHOR_CAMERA_CENTER => Ok(GestureAnchor::CameraCenter),
         _ => Ok(GestureAnchor::FocalPoint),
     }
-}
-
-fn duration_field(ms: f64, name: &str) -> Result<Duration, Error> {
-    if !is_duration_ms(ms) {
-        return Err(Error::invalid_argument(format!("{name} needs a duration in the native range")));
-    }
-    Ok(duration(ms))
-}
-
-fn positive_duration_field(ms: f64, name: &str) -> Result<Duration, Error> {
-    if !(ms.is_finite() && ms > 0.0 && is_duration_ms(ms)) {
-        return Err(Error::invalid_argument(format!("{name} needs a positive duration in the native range")));
-    }
-    Ok(duration(ms))
 }
 
 /// `options` over `current`, checked.
@@ -136,11 +125,7 @@ unsafe fn options(options: *const mln_gesture_options, current: &GestureOptions)
 unsafe fn pan(options: *const mln_gesture_pan_options, next: &mut GestureOptions) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_PAN_OPTION_ENABLED | MLN_GESTURE_PAN_OPTION_GLIDES | MLN_GESTURE_PAN_OPTION_MOMENTUM,
-        "mln_gesture_pan_options.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_PAN_OPTION_FIELDS, "mln_gesture_pan_options.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(enabled) = fields.read(MLN_GESTURE_PAN_OPTION_ENABLED, &raw const (*options).enabled) {
@@ -172,16 +157,7 @@ unsafe fn axis(
 ) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_AXIS_OPTION_ENABLED
-            | MLN_GESTURE_AXIS_OPTION_GLIDES
-            | MLN_GESTURE_AXIS_OPTION_MOMENTUM
-            | MLN_GESTURE_AXIS_OPTION_SNAPS
-            | MLN_GESTURE_AXIS_OPTION_SNAP
-            | MLN_GESTURE_AXIS_OPTION_NOTCHES,
-        "mln_gesture_axis_options.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_AXIS_OPTION_FIELDS, "mln_gesture_axis_options.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(enabled) = fields.read(MLN_GESTURE_AXIS_OPTION_ENABLED, &raw const (*options).enabled) {
@@ -248,14 +224,7 @@ unsafe fn behavior(options: *const mln_gesture_behavior_options, next: &mut Gest
 unsafe fn drag(options: *const mln_gesture_drag_options, next: &mut DragOptions) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_DRAG_OPTION_PAN
-            | MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX
-            | MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX
-            | MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR,
-        "mln_gesture_drag_options.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_DRAG_OPTION_FIELDS, "mln_gesture_drag_options.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(pan) = fields.read(MLN_GESTURE_DRAG_OPTION_PAN, &raw const (*options).pan) {
@@ -285,18 +254,7 @@ unsafe fn drag(options: *const mln_gesture_drag_options, next: &mut DragOptions)
 unsafe fn pinch(options: *const mln_gesture_pinch_options, next: &mut PinchOptions) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_PINCH_OPTION_PAN
-            | MLN_GESTURE_PINCH_OPTION_ZOOM
-            | MLN_GESTURE_PINCH_OPTION_ROTATE
-            | MLN_GESTURE_PINCH_OPTION_PITCH
-            | MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM
-            | MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR
-            | MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR
-            | MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX,
-        "mln_gesture_pinch_options.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_PINCH_OPTION_FIELDS, "mln_gesture_pinch_options.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(pan) = fields.read(MLN_GESTURE_PINCH_OPTION_PAN, &raw const (*options).pan) {
@@ -336,13 +294,7 @@ unsafe fn pinch(options: *const mln_gesture_pinch_options, next: &mut PinchOptio
 unsafe fn tap_drag(options: *const mln_gesture_tap_drag_options, next: &mut TapDragOptions) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_TAP_DRAG_OPTION_ENABLED
-            | MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX
-            | MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR,
-        "mln_gesture_tap_drag_options.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_TAP_DRAG_OPTION_FIELDS, "mln_gesture_tap_drag_options.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(enabled) = fields.read(MLN_GESTURE_TAP_DRAG_OPTION_ENABLED, &raw const (*options).enabled) {
@@ -369,13 +321,7 @@ unsafe fn tap_zoom(
 ) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED
-            | MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS
-            | MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR,
-        "mln_gesture_tap_zoom_options.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS, "mln_gesture_tap_zoom_options.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(enabled) = fields.read(MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED, &raw const (*options).enabled) {
@@ -398,18 +344,14 @@ unsafe fn tap_zoom(
 unsafe fn box_zoom(options: *const mln_gesture_box_zoom_options, next: &mut BoxZoomOptions) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED | MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS,
-        "mln_gesture_box_zoom_options.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_BOX_ZOOM_OPTION_FIELDS, "mln_gesture_box_zoom_options.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(enabled) = fields.read(MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED, &raw const (*options).enabled) {
             next.enabled = enabled;
         }
         if let Some(ms) = fields.read(MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS, &raw const (*options).duration_ms) {
-            next.duration = duration_field(ms, "box_zoom.duration_ms")?;
+            next.duration = abi::duration_ms(ms, "box_zoom.duration_ms")?;
         }
     }
     Ok(())
@@ -422,25 +364,19 @@ unsafe fn box_zoom(options: *const mln_gesture_box_zoom_options, next: &mut BoxZ
 unsafe fn deltas(options: *const mln_gesture_delta_options, next: &mut DeltaOptions) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS
-            | MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM
-            | MLN_GESTURE_DELTA_OPTION_IDLE_MS,
-        "mln_gesture_delta_options.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_DELTA_OPTION_FIELDS, "mln_gesture_delta_options.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(ms) = fields.read(MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS, &raw const (*options).step_duration_ms)
         {
-            next.step_duration = duration_field(ms, "deltas.step_duration_ms")?;
+            next.step_duration = abi::duration_ms(ms, "deltas.step_duration_ms")?;
         }
         if let Some(max_zoom) = fields.read(MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM, &raw const (*options).max_step_zoom)
         {
             next.max_step_zoom = max_zoom;
         }
         if let Some(ms) = fields.read(MLN_GESTURE_DELTA_OPTION_IDLE_MS, &raw const (*options).idle_ms) {
-            next.idle = duration_field(ms, "deltas.idle_ms")?;
+            next.idle = abi::duration_ms(ms, "deltas.idle_ms")?;
         }
     }
     Ok(())
@@ -453,18 +389,7 @@ unsafe fn deltas(options: *const mln_gesture_delta_options, next: &mut DeltaOpti
 unsafe fn metrics(options: *const mln_gesture_metrics, next: &mut GestureMetrics) -> Result<(), Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_GESTURE_METRIC_TOUCH_SLOP
-            | MLN_GESTURE_METRIC_POINTER_SLOP
-            | MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP
-            | MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS
-            | MLN_GESTURE_METRIC_LONG_PRESS_MS
-            | MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD
-            | MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD
-            | MLN_GESTURE_METRIC_PINCH_PITCH_SLOP,
-        "mln_gesture_metrics.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_GESTURE_METRIC_FIELDS, "mln_gesture_metrics.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         if let Some(value) = fields.read(MLN_GESTURE_METRIC_TOUCH_SLOP, &raw const (*options).touch_slop) {
@@ -479,10 +404,10 @@ unsafe fn metrics(options: *const mln_gesture_metrics, next: &mut GestureMetrics
         if let Some(ms) =
             fields.read(MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS, &raw const (*options).double_tap_interval_ms)
         {
-            next.double_tap_interval = duration_field(ms, "metrics.double_tap_interval_ms")?;
+            next.double_tap_interval = abi::duration_ms(ms, "metrics.double_tap_interval_ms")?;
         }
         if let Some(ms) = fields.read(MLN_GESTURE_METRIC_LONG_PRESS_MS, &raw const (*options).long_press_ms) {
-            next.long_press = positive_duration_field(ms, "metrics.long_press_ms")?;
+            next.long_press = abi::positive_duration_ms(ms, "metrics.long_press_ms")?;
         }
         if let Some(value) =
             fields.read(MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD, &raw const (*options).pinch_zoom_threshold)
@@ -548,16 +473,7 @@ unsafe fn decay(
         | MLN_MOMENTUM_DECAY_EASING;
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_MOMENTUM_DECAY_MODEL
-            | friction_bits
-            | curve_bits
-            | MLN_MOMENTUM_DECAY_MIN_SPEED
-            | MLN_MOMENTUM_DECAY_MAX_SPEED
-            | MLN_MOMENTUM_DECAY_MAX_DISTANCE,
-        "mln_momentum_decay.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_MOMENTUM_DECAY_FIELDS, "mln_momentum_decay.fields")?;
     // SAFETY: each read is guarded by its field bit.
     let mut decay = unsafe {
         match fields.read(MLN_MOMENTUM_DECAY_MODEL, &raw const (*options).model) {
@@ -571,7 +487,6 @@ unsafe fn decay(
             Some(model) => return Err(fail(&format!("has an invalid model {model}"))),
         }
     };
-    let positive_ms = |ms: f64| (ms.is_finite() && ms > 0.0 && is_duration_ms(ms)).then(|| duration(ms));
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         match &mut decay.model {
@@ -580,8 +495,7 @@ unsafe fn decay(
                     return Err(fail("sets a setting of a curve on friction"));
                 }
                 if let Some(ms) = fields.read(MLN_MOMENTUM_DECAY_HALF_LIFE_MS, &raw const (*options).half_life_ms) {
-                    *half_life =
-                        positive_ms(ms).ok_or_else(|| fail("needs a positive half-life in the native range"))?;
+                    *half_life = abi::positive_duration_ms(ms, &format!("the momentum of {part} half_life_ms"))?;
                 }
                 *stop_speed =
                     fields.read(MLN_MOMENTUM_DECAY_STOP_SPEED, &raw const (*options).stop_speed).unwrap_or(*stop_speed);
@@ -594,8 +508,7 @@ unsafe fn decay(
                     .read(MLN_MOMENTUM_DECAY_REFERENCE_SPEED, &raw const (*options).reference_speed)
                     .unwrap_or(*reference_speed);
                 if let Some(ms) = fields.read(MLN_MOMENTUM_DECAY_DURATION_MS, &raw const (*options).duration_ms) {
-                    *curve_duration =
-                        positive_ms(ms).ok_or_else(|| fail("needs a positive duration in the native range"))?;
+                    *curve_duration = abi::positive_duration_ms(ms, &format!("the momentum of {part} duration_ms"))?;
                 }
                 *exponent = fields
                     .read(MLN_MOMENTUM_DECAY_DURATION_EXPONENT, &raw const (*options).duration_exponent)
@@ -626,14 +539,7 @@ unsafe fn decay(
 unsafe fn snap(options: *const mln_momentum_snap, mut snap: MomentumSnap) -> Result<MomentumSnap, Error> {
     // SAFETY: `options.fields` is initialized.
     let raw_fields = unsafe { (*options).fields };
-    let fields = Fields::new(
-        raw_fields,
-        MLN_MOMENTUM_SNAP_SPACING
-            | MLN_MOMENTUM_SNAP_OFFSET
-            | MLN_MOMENTUM_SNAP_TOLERANCE
-            | MLN_MOMENTUM_SNAP_DURATION_MS,
-        "mln_momentum_snap.fields",
-    )?;
+    let fields = Fields::new(raw_fields, KNOWN_MOMENTUM_SNAP_FIELDS, "mln_momentum_snap.fields")?;
     // SAFETY: each read is guarded by its field bit.
     unsafe {
         snap.spacing = fields.read(MLN_MOMENTUM_SNAP_SPACING, &raw const (*options).spacing).unwrap_or(snap.spacing);
@@ -641,10 +547,7 @@ unsafe fn snap(options: *const mln_momentum_snap, mut snap: MomentumSnap) -> Res
         snap.tolerance =
             fields.read(MLN_MOMENTUM_SNAP_TOLERANCE, &raw const (*options).tolerance).unwrap_or(snap.tolerance);
         if let Some(ms) = fields.read(MLN_MOMENTUM_SNAP_DURATION_MS, &raw const (*options).duration_ms) {
-            if !is_duration_ms(ms) {
-                return Err(Error::invalid_argument("a momentum snap needs a duration in the native range"));
-            }
-            snap.duration = duration(ms);
+            snap.duration = abi::duration_ms(ms, "momentum snap duration_ms")?;
         }
     }
     snap.validate().map_err(|error| Error::invalid_argument(error.to_string()))?;
@@ -654,11 +557,7 @@ unsafe fn snap(options: *const mln_momentum_snap, mut snap: MomentumSnap) -> Res
 // MARK: - Inputs and results
 
 fn pointer_flags(bits: u32) -> Result<PointerFlags, Error> {
-    let fields = Fields::new(
-        bits,
-        MLN_GESTURE_POINTER_ALLOW_PINCH | MLN_GESTURE_POINTER_ALLOW_TAP_DRAG | MLN_GESTURE_POINTER_ZOOM_OUT,
-        "mln_gesture_pointer_flags",
-    )?;
+    let fields = Fields::new(bits, KNOWN_GESTURE_POINTER_FLAGS, "mln_gesture_pointer_flags")?;
     Ok(PointerFlags {
         allow_pinch: fields.get(MLN_GESTURE_POINTER_ALLOW_PINCH, ()).is_some(),
         allow_tap_drag: fields.get(MLN_GESTURE_POINTER_ALLOW_TAP_DRAG, ()).is_some(),
@@ -667,11 +566,7 @@ fn pointer_flags(bits: u32) -> Result<PointerFlags, Error> {
 }
 
 fn modes(bits: u32) -> Result<Modes, Error> {
-    let fields = Fields::new(
-        bits,
-        MLN_GESTURE_MODE_ROTATE | MLN_GESTURE_MODE_BOX_ZOOM | MLN_GESTURE_MODE_ZOOM_OUT,
-        "mln_gesture_modes",
-    )?;
+    let fields = Fields::new(bits, KNOWN_GESTURE_MODES, "mln_gesture_modes")?;
     Ok(Modes {
         rotate: fields.get(MLN_GESTURE_MODE_ROTATE, ()).is_some(),
         box_zoom: fields.get(MLN_GESTURE_MODE_BOX_ZOOM, ()).is_some(),

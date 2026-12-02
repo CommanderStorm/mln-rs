@@ -11,6 +11,9 @@
 //!   it returns another value, and leaves every out-parameter as it found it.
 //! - `signatures.rs`: a compile-time check that each function `crates/mln_c`
 //!   defines itself has the header's signature.
+//! - `abi.rs`: `crate::abi::Versioned` implementations for every header struct
+//!   that begins with `uint32_t size`, and `KNOWN_*` bitmasks for every bitmask
+//!   enum (`T` paired with its plural `Ts` typedef).
 //! - `trampolines.rs`: for the browser build, a function for each callback
 //!   typedef, with its signature, that forwards its call to the JavaScript
 //!   host's dispatcher (`crates/mln_c/src/web.rs`): the host can't put its own
@@ -68,11 +71,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    let abi_items = abi_items(&types, &aliases)?;
     let trampolines = trampolines(&types, &aliases)?;
 
     let (function_count, stub_count) = (functions.len(), stubs.len());
     fs::create_dir_all(&out_dir)?;
     write(&out_dir.join("types.rs"), "", types)?;
+    write(&out_dir.join("abi.rs"), "use super::types::*;\n\n", abi_items)?;
     // Without a stub, the import would be unused.
     let stubs_prelude = if stubs.is_empty() { "" } else { "use super::types::*;\n\n" };
     write(&out_dir.join("stubs.rs"), stubs_prelude, stubs)?;
@@ -461,4 +466,180 @@ fn trampolines(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<I
         }
     })?);
     Ok(items)
+}
+
+/// Generates `crate::abi::Versioned` implementations for every header struct
+/// that begins with `size: u32`, and `KNOWN_*` masks for every bitmask enum.
+fn abi_items(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<Item>, Box<dyn Error>> {
+    let mut items = versioned_impls(types, aliases)?;
+    items.extend(known_masks(types, aliases)?);
+    Ok(items)
+}
+
+fn versioned_impls(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<Item>, Box<dyn Error>> {
+    let mut structs: Vec<&syn::Ident> = types
+        .iter()
+        .filter_map(|item| match item {
+            Item::Struct(structure) if is_versioned_struct(structure, aliases) => Some(&structure.ident),
+            _ => None,
+        })
+        .collect();
+    structs.sort_by_key(ToString::to_string);
+
+    let mut items = Vec::with_capacity(structs.len() * 2);
+    for ident in structs {
+        let name = ident.to_string();
+        items.push(syn::parse2(quote! {
+            const _: () = assert!(core::mem::offset_of!(#ident, size) == 0);
+        })?);
+        items.push(syn::parse2(quote! {
+            unsafe impl crate::abi::Versioned for #ident {
+                const NAME: &'static str = #name;
+            }
+        })?);
+    }
+    Ok(items)
+}
+
+fn is_versioned_struct(structure: &syn::ItemStruct, aliases: &BTreeMap<String, Type>) -> bool {
+    let repr_c = structure
+        .attrs
+        .iter()
+        .any(|attr| attr.path().is_ident("repr") && attr.meta.to_token_stream().to_string().contains('C'));
+    if !repr_c {
+        return false;
+    }
+    let syn::Fields::Named(fields) = &structure.fields else {
+        return false;
+    };
+    let Some(first) = fields.named.first() else {
+        return false;
+    };
+    first.ident.as_ref().is_some_and(|ident| ident == "size")
+        && type_ident(resolve(&first.ty, aliases)).is_some_and(|ident| ident == "u32")
+}
+
+/// `KNOWN_*` bitmask constants for every bitmask enum (`T` with plural typedef
+/// `Ts`, both resolving to `u32` or `u64`, with at least one constant of type
+/// `T`).
+fn known_masks(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<Item>, Box<dyn Error>> {
+    let mut consts_by_type: BTreeMap<String, Vec<&syn::Ident>> = BTreeMap::new();
+    for item in types {
+        if let Item::Const(constant) = item
+            && let Some(ty) = type_ident(&constant.ty)
+        {
+            consts_by_type.entry(ty.to_string()).or_default().push(&constant.ident);
+        }
+    }
+
+    let mut items = Vec::new();
+    for (singular, singular_ty) in aliases {
+        let plural = format!("{singular}s");
+        let Some(plural_ty) = aliases.get(&plural) else {
+            continue;
+        };
+        let Some(underlying) = type_ident(resolve(singular_ty, aliases)) else {
+            continue;
+        };
+        if (underlying != "u32" && underlying != "u64") || type_ident(resolve(plural_ty, aliases)) != Some(underlying) {
+            continue;
+        }
+        let Some(consts) = consts_by_type.get(singular) else {
+            continue;
+        };
+        let mut expr = TokenStream::new();
+        for (index, constant) in consts.iter().enumerate() {
+            if index > 0 {
+                expr.extend(quote! { | });
+            }
+            expr.extend(quote! { #constant });
+        }
+        let stem = plural.strip_prefix("mln_").unwrap_or(&plural).to_ascii_uppercase();
+        let mask_ident = format_ident!("KNOWN_{stem}");
+        let plural_ident = format_ident!("{plural}");
+        items.push(syn::parse2(quote! {
+            pub const #mask_ident: #plural_ident = #expr;
+        })?);
+    }
+    Ok(items)
+}
+
+fn type_ident(ty: &Type) -> Option<&syn::Ident> {
+    match ty {
+        Type::Path(path) if path.qself.is_none() => path.path.get_ident(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_types(source: &str) -> (Vec<Item>, BTreeMap<String, Type>) {
+        let file = syn::parse_file(source).unwrap();
+        let aliases = file
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Type(alias) => Some((alias.ident.to_string(), (*alias.ty).clone())),
+                _ => None,
+            })
+            .collect();
+        (file.items, aliases)
+    }
+
+    #[test]
+    fn generates_versioned_impls_only_for_leading_u32_size_structs() {
+        let (types, aliases) = parse_types(
+            r"
+            #[repr(C)]
+            pub struct mln_b { pub size: u32, pub value: u64 }
+            #[repr(C)]
+            pub struct mln_a { pub size: u32 }
+            #[repr(C)]
+            pub struct mln_buffer_view { pub data: *const core::ffi::c_void, pub size: usize }
+            #[repr(C)]
+            pub struct mln_wrong_type { pub size: u64 }
+            pub struct mln_not_repr_c { pub size: u32 }
+            ",
+        );
+        let generated = prettyplease::unparse(&syn::File {
+            shebang: None,
+            attrs: Vec::new(),
+            items: versioned_impls(&types, &aliases).unwrap(),
+        });
+        assert!(generated.contains("impl crate::abi::Versioned for mln_a"));
+        assert!(generated.contains("impl crate::abi::Versioned for mln_b"));
+        assert!(generated.find("mln_a").unwrap() < generated.find("mln_b").unwrap());
+        assert!(!generated.contains("mln_buffer_view"));
+        assert!(!generated.contains("mln_wrong_type"));
+        assert!(!generated.contains("mln_not_repr_c"));
+    }
+
+    #[test]
+    fn generates_known_masks_for_bitmask_enums_only() {
+        let (types, aliases) = parse_types(
+            r"
+            pub const MLN_OPT_A: mln_opt_field = 1;
+            pub const MLN_OPT_B: mln_opt_field = 2;
+            pub type mln_opt_field = u32;
+            pub type mln_opt_fields = u32;
+
+            pub const MLN_WIDE_A: mln_wide_flag = 1;
+            pub type mln_wide_flag = u64;
+            pub type mln_wide_flags = u64;
+
+            pub const MLN_PLAIN_A: mln_plain = 0;
+            pub type mln_plain = u32;
+            ",
+        );
+        let generated = prettyplease::unparse(&syn::File {
+            shebang: None,
+            attrs: Vec::new(),
+            items: known_masks(&types, &aliases).unwrap(),
+        });
+        assert!(generated.contains("pub const KNOWN_OPT_FIELDS: mln_opt_fields = MLN_OPT_A | MLN_OPT_B;"));
+        assert!(generated.contains("pub const KNOWN_WIDE_FLAGS: mln_wide_flags = MLN_WIDE_A;"));
+        assert!(!generated.contains("PLAIN"));
+    }
 }

@@ -16,6 +16,7 @@ use mln_style::tile_id::CanonicalTileID;
 
 use crate::abi::{self, Fields};
 use crate::error::Error;
+use crate::generated::abi::{KNOWN_STYLE_EXPRESSION_INPUT_FIELDS, KNOWN_STYLE_EXPRESSION_OPTION_FIELDS};
 use crate::generated::types::{
     MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID, MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER,
     MLN_STYLE_EXPRESSION_INPUT_ZOOM, MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, MLN_STYLE_EXPRESSION_TYPE_ARRAY,
@@ -28,8 +29,6 @@ use crate::generated::types::{
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{buffer, geo, parse_thread};
-
-abi::versioned!(mln_style_expression_info, mln_style_expression_inputs, mln_style_expression_options);
 
 /// Parsed expressions, which only evaluation reads, so any number of threads
 /// may evaluate one at once.
@@ -109,7 +108,7 @@ unsafe fn read_expected_type(options: *const mln_style_expression_options) -> Re
     // SAFETY: non-null, and the caller's contract.
     let options = unsafe { abi::read_sized(options) }?;
     let fields =
-        Fields::new(options.fields, MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, "mln_style_expression_options.fields")?;
+        Fields::new(options.fields, KNOWN_STYLE_EXPRESSION_OPTION_FIELDS, "mln_style_expression_options.fields")?;
     fields.get(MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, options.expected_type).map(expected_type).transpose()
 }
 
@@ -228,13 +227,7 @@ unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inpu
     }
     // SAFETY: non-null, and the caller's contract.
     let inputs = unsafe { abi::read_sized(inputs) }?;
-    let fields = Fields::new(
-        inputs.fields,
-        MLN_STYLE_EXPRESSION_INPUT_ZOOM
-            | MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER
-            | MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID,
-        "mln_style_expression_inputs.fields",
-    )?;
+    let fields = Fields::new(inputs.fields, KNOWN_STYLE_EXPRESSION_INPUT_FIELDS, "mln_style_expression_inputs.fields")?;
     let zoom = finite(fields.get(MLN_STYLE_EXPRESSION_INPUT_ZOOM, inputs.zoom), "zoom")?;
     let color_ramp_parameter = finite(
         fields.get(MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER, inputs.color_ramp_parameter),

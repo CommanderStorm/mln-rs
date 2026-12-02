@@ -10,6 +10,7 @@ use crate::abi::{self, Fields};
 use crate::buffer;
 use crate::callback::UserData;
 use crate::error::Error;
+use crate::generated::abi::KNOWN_GPU_DEVICE_OPTION_FIELDS;
 use crate::generated::types;
 use crate::generated::types::{
     MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX, MLN_GPU_DEVICE_OPTION_ADAPTER_LUID, MLN_GPU_DEVICE_OPTION_ADAPTER_UUID,
@@ -26,16 +27,6 @@ use crate::generated::types::{
     mln_web_gpu_context_descriptor,
 };
 use crate::handles::{self, HandleKind, HandleTable};
-
-abi::versioned!(
-    mln_gpu_device_options,
-    mln_gpu_device_capabilities,
-    mln_vulkan_device_descriptor,
-    mln_metal_device_descriptor,
-    mln_d3d12_device_descriptor,
-    mln_gpu_device_vulkan_context_result,
-    mln_gpu_device_d3d12_context_result
-);
 
 static DEVICES: HandleTable<Device> = HandleTable::new(HandleKind::GpuDevice);
 
@@ -194,16 +185,7 @@ unsafe fn request(options: *const mln_gpu_device_options) -> Result<Request, Err
     }
     // SAFETY: non-null, and the caller's contract.
     let options = unsafe { abi::read_sized(options) }?;
-    let fields = Fields::new(
-        options.fields,
-        MLN_GPU_DEVICE_OPTION_BACKEND
-            | MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX
-            | MLN_GPU_DEVICE_OPTION_ADAPTER_UUID
-            | MLN_GPU_DEVICE_OPTION_ADAPTER_LUID
-            | MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API
-            | MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT,
-        "mln_gpu_device_options.fields",
-    )?;
+    let fields = Fields::new(options.fields, KNOWN_GPU_DEVICE_OPTION_FIELDS, "mln_gpu_device_options.fields")?;
     let backend = fields
         .get(MLN_GPU_DEVICE_OPTION_BACKEND, options.backend)
         .map(|backend| match backend {

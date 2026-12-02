@@ -22,22 +22,6 @@ use crate::generated::types::{
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, render_session};
 
-abi::versioned!(
-    mln_render_frame_result,
-    mln_gpu_sync,
-    mln_vulkan_texture_frame,
-    mln_metal_texture_frame,
-    mln_open_gl_texture_frame,
-    mln_web_gl_texture_frame,
-    mln_web_gpu_texture_frame,
-    mln_io_surface_frame,
-    mln_dma_buf_frame,
-    mln_android_hardware_buffer_frame,
-    mln_dxgi_shared_texture_frame,
-    mln_opaque_fd_frame,
-    mln_d3d12_texture_frame
-);
-
 /// An acquired frame, until the host releases or discards it.
 struct FrameObject {
     frame: Mutex<Held>,
@@ -397,20 +381,90 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_view_end(scope: *mut c_void) 
     });
 }
 
-/// The texture of the frame `frame` names, the scale factor it rendered at,
-/// and its slot.
-fn frame_texture(frame: mln_acquired_frame) -> Result<(FrameTexture, f64, u32), Error> {
-    with_live_frame(frame, |object, acquired| {
-        let texture = acquired.texture().cloned().ok_or_else(|| unsupported("the frame has no texture"))?;
-        let scale_factor = acquired.result().view.as_ref().map_or(object.initial_scale_factor, |view| {
-            crate::map::exact_scale_factor(object.initial_scale_factor, view.extent.scale_factor)
-        });
-        Ok((texture, scale_factor, acquired.slot() as u32))
-    })
+/// Common metadata written into every texture and exported-image frame struct.
+struct TextureMeta {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+}
+
+/// Constructs a texture or exported-image frame struct with its common header
+/// fields populated from `meta`.
+macro_rules! frame_record {
+    ($meta:expr, $ty:ident { $($field:ident $(: $value:expr)?),* $(,)? }) => {
+        $ty {
+            size: size_of::<$ty>() as u32,
+            width: $meta.width,
+            height: $meta.height,
+            scale_factor: $meta.scale_factor,
+            slot: $meta.slot,
+            $($field $(: $value)?),*
+        }
+    };
 }
 
 fn different_backend() -> Error {
     unsupported("the frame's texture is of a different render backend")
+}
+
+fn other_export() -> Error {
+    unsupported("the frame's ring shares its textures in another way")
+}
+
+/// Checks `out_frame`, resolves the live frame's texture and common metadata,
+/// constructs the backend-specific struct via `build`, and writes it.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+unsafe fn get_frame_texture<T: abi::Versioned>(
+    frame: mln_acquired_frame,
+    out_frame: *mut T,
+    out_diagnostic: *mut mln_diagnostic,
+    build: impl FnOnce(&FrameObject, &FrameTexture, TextureMeta) -> Result<T, Error>,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_frame), {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let record = with_live_frame(frame, |object, acquired| {
+            let texture = acquired.texture().ok_or_else(|| unsupported("the frame has no texture"))?;
+            let scale_factor = acquired.result().view.as_ref().map_or(object.initial_scale_factor, |view| {
+                crate::map::exact_scale_factor(object.initial_scale_factor, view.extent.scale_factor)
+            });
+            let meta = TextureMeta {
+                width: texture.size.width,
+                height: texture.size.height,
+                scale_factor,
+                slot: acquired.slot() as u32,
+            };
+            build(object, texture, meta)
+        })?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &record) }
+    })
+}
+
+/// As [`get_frame_texture`], for an exported-ring image getter.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+unsafe fn get_exported_frame<T: abi::Versioned>(
+    frame: mln_acquired_frame,
+    out_frame: *mut T,
+    out_diagnostic: *mut mln_diagnostic,
+    build: impl FnOnce(&FrameObject, &ExportedImage, Option<&FrameDepth>, TextureMeta) -> Result<T, Error>,
+) -> mln_status {
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_frame_texture(frame, out_frame, out_diagnostic, |object, texture, meta| {
+            let FrameTextureKind::Exported(image) = &texture.kind else {
+                return Err(unsupported("the frame's texture isn't of an exported ring"));
+            };
+            build(object, image, texture.depth.as_ref(), meta)
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_vulkan_texture()`.
@@ -424,38 +478,34 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_vulkan_texture(
     out_frame: *mut mln_vulkan_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot) = frame_texture(frame)?;
-        let (depth_image, depth_image_view, depth_format, depth_layout) = match texture.depth {
-            Some(FrameDepth { texture: NativeTexture::Vulkan { image, view, format, layout }, .. }) => {
-                (image, view, format as u32, layout as u32)
-            }
-            _ => (0, 0, 0, 0),
-        };
-        let record = match texture.native_kind() {
-            Some(&FrameTextureKind::Vulkan { image, view, device, format, layout }) => mln_vulkan_texture_frame {
-                size: size_of::<mln_vulkan_texture_frame>() as u32,
-                width: texture.size.width,
-                height: texture.size.height,
-                scale_factor,
-                slot,
-                image,
-                image_view: view,
-                device: device as *mut c_void,
-                format: format as u32,
-                layout: layout as u32,
-                depth_image,
-                depth_image_view,
-                depth_format,
-                depth_layout,
-            },
-            _ => return Err(different_backend()),
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_frame_texture(frame, out_frame, out_diagnostic, |_, texture, meta| {
+            let Some(&FrameTextureKind::Vulkan { image, view, device, format, layout }) = texture.native_kind() else {
+                return Err(different_backend());
+            };
+            let (depth_image, depth_image_view, depth_format, depth_layout) = match &texture.depth {
+                Some(FrameDepth { texture: NativeTexture::Vulkan { image, view, format, layout }, .. }) => {
+                    (*image, *view, *format as u32, *layout as u32)
+                }
+                _ => (0, 0, 0, 0),
+            };
+            Ok(frame_record!(
+                meta,
+                mln_vulkan_texture_frame {
+                    image,
+                    image_view: view,
+                    device: device as *mut c_void,
+                    format: format as u32,
+                    layout: layout as u32,
+                    depth_image,
+                    depth_image_view,
+                    depth_format,
+                    depth_layout,
+                }
+            ))
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_d3d12_texture()`.
@@ -469,45 +519,32 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_d3d12_texture(
     out_frame: *mut mln_d3d12_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot) = frame_texture(frame)?;
-        let (depth_resource, depth_format, depth_state) = match texture.depth {
-            Some(FrameDepth { texture: NativeTexture::D3d12 { resource, format, state }, .. }) => {
-                (resource as usize as *mut c_void, format, state)
-            }
-            _ => (core::ptr::null_mut(), 0, 0),
-        };
-        let record = match texture.native_kind() {
-            Some(&FrameTextureKind::D3d12 { resource, device, format, state }) => mln_d3d12_texture_frame {
-                size: size_of::<mln_d3d12_texture_frame>() as u32,
-                width: texture.size.width,
-                height: texture.size.height,
-                scale_factor,
-                slot,
-                resource: resource as usize as *mut c_void,
-                device: device as usize as *mut c_void,
-                format,
-                state,
-                depth_resource,
-                depth_format,
-                depth_state,
-            },
-            _ => return Err(different_backend()),
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
-}
-
-/// Fails as a getter of a backend's texture does for a frame of another
-/// backend.
-fn other_backend<T: abi::Versioned>(frame: mln_acquired_frame, out_frame: *mut T) -> Result<(), Error> {
     // SAFETY: the caller's contract.
-    unsafe { abi::check_out_size(out_frame) }?;
-    frame_texture(frame)?;
-    Err(different_backend())
+    unsafe {
+        get_frame_texture(frame, out_frame, out_diagnostic, |_, texture, meta| {
+            let Some(&FrameTextureKind::D3d12 { resource, device, format, state }) = texture.native_kind() else {
+                return Err(different_backend());
+            };
+            let (depth_resource, depth_format, depth_state) = match &texture.depth {
+                Some(FrameDepth { texture: NativeTexture::D3d12 { resource, format, state }, .. }) => {
+                    (*resource as usize as *mut c_void, *format, *state)
+                }
+                _ => (core::ptr::null_mut(), 0, 0),
+            };
+            Ok(frame_record!(
+                meta,
+                mln_d3d12_texture_frame {
+                    resource: resource as usize as *mut c_void,
+                    device: device as usize as *mut c_void,
+                    format,
+                    state,
+                    depth_resource,
+                    depth_format,
+                    depth_state,
+                }
+            ))
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_metal_texture()`.
@@ -521,34 +558,30 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_metal_texture(
     out_frame: *mut mln_metal_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot) = frame_texture(frame)?;
-        let (depth_texture, depth_pixel_format) = match texture.depth {
-            Some(FrameDepth { texture: NativeTexture::Metal { texture, pixel_format }, .. }) => {
-                (texture as usize as *mut c_void, pixel_format)
-            }
-            _ => (core::ptr::null_mut(), 0),
-        };
-        let record = match texture.native_kind() {
-            Some(&FrameTextureKind::Metal { texture: object, device, pixel_format }) => mln_metal_texture_frame {
-                size: size_of::<mln_metal_texture_frame>() as u32,
-                width: texture.size.width,
-                height: texture.size.height,
-                scale_factor,
-                slot,
-                texture: object as usize as *mut c_void,
-                device: device as usize as *mut c_void,
-                pixel_format,
-                depth_texture,
-                depth_pixel_format,
-            },
-            _ => return Err(different_backend()),
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_frame_texture(frame, out_frame, out_diagnostic, |_, texture, meta| {
+            let Some(&FrameTextureKind::Metal { texture: object, device, pixel_format }) = texture.native_kind() else {
+                return Err(different_backend());
+            };
+            let (depth_texture, depth_pixel_format) = match &texture.depth {
+                Some(FrameDepth { texture: NativeTexture::Metal { texture, pixel_format }, .. }) => {
+                    (*texture as usize as *mut c_void, *pixel_format)
+                }
+                _ => (core::ptr::null_mut(), 0),
+            };
+            Ok(frame_record!(
+                meta,
+                mln_metal_texture_frame {
+                    texture: object as usize as *mut c_void,
+                    device: device as usize as *mut c_void,
+                    pixel_format,
+                    depth_texture,
+                    depth_pixel_format,
+                }
+            ))
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_open_gl_texture()`.
@@ -562,33 +595,24 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_open_gl_texture(
     out_frame: *mut mln_open_gl_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot) = frame_texture(frame)?;
-        let (depth_texture, depth_internal_format) = match texture.depth {
-            Some(FrameDepth { texture: NativeTexture::OpenGl { texture, internal_format, .. }, .. }) => {
-                (texture, internal_format)
-            }
-            _ => (0, 0),
-        };
-        let record = match texture.native_kind() {
-            Some(&FrameTextureKind::OpenGl { texture: name, target }) => mln_open_gl_texture_frame {
-                size: size_of::<mln_open_gl_texture_frame>() as u32,
-                width: texture.size.width,
-                height: texture.size.height,
-                scale_factor,
-                slot,
-                texture: name,
-                target,
-                depth_texture,
-                depth_internal_format,
-            },
-            _ => return Err(different_backend()),
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_frame_texture(frame, out_frame, out_diagnostic, |_, texture, meta| {
+            let Some(&FrameTextureKind::OpenGl { texture: name, target }) = texture.native_kind() else {
+                return Err(different_backend());
+            };
+            let (depth_texture, depth_internal_format) = match &texture.depth {
+                Some(FrameDepth { texture: NativeTexture::OpenGl { texture, internal_format, .. }, .. }) => {
+                    (*texture, *internal_format)
+                }
+                _ => (0, 0),
+            };
+            Ok(frame_record!(
+                meta,
+                mln_open_gl_texture_frame { texture: name, target, depth_texture, depth_internal_format }
+            ))
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_web_gl_texture()`.
@@ -602,37 +626,30 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gl_texture(
     out_frame: *mut mln_web_gl_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        #[cfg(all(target_family = "wasm", feature = "gl"))]
-        {
-            // SAFETY: the caller's contract.
-            unsafe { abi::check_out_size(out_frame) }?;
-            let (texture, scale_factor, slot, handles) = with_live_frame(frame, |object, acquired| {
-                let texture = acquired.texture().cloned().ok_or_else(|| unsupported("the frame has no texture"))?;
-                let scale_factor = acquired.result().view.as_ref().map_or(object.initial_scale_factor, |view| {
-                    crate::map::exact_scale_factor(object.initial_scale_factor, view.extent.scale_factor)
-                });
-                Ok((texture, scale_factor, acquired.slot() as u32, object.web_gl_textures))
-            })?;
-            let record = match texture.native_kind() {
-                Some(&FrameTextureKind::WebGl { target, .. }) => mln_web_gl_texture_frame {
-                    size: size_of::<mln_web_gl_texture_frame>() as u32,
-                    width: texture.size.width,
-                    height: texture.size.height,
-                    scale_factor,
-                    slot,
-                    texture: handles.0,
-                    target,
-                    depth_texture: handles.1,
-                },
-                _ => return Err(different_backend()),
-            };
-            // SAFETY: the caller's contract.
-            unsafe { abi::write_sized(out_frame, &record) }
-        }
-        #[cfg(not(all(target_family = "wasm", feature = "gl")))]
-        other_backend(frame, out_frame)
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_frame_texture(frame, out_frame, out_diagnostic, |object, texture, meta| {
+            #[cfg(all(target_family = "wasm", feature = "gl"))]
+            {
+                let Some(&FrameTextureKind::WebGl { target, .. }) = texture.native_kind() else {
+                    return Err(different_backend());
+                };
+                Ok(frame_record!(
+                    meta,
+                    mln_web_gl_texture_frame {
+                        texture: object.web_gl_textures.0,
+                        target,
+                        depth_texture: object.web_gl_textures.1,
+                    }
+                ))
+            }
+            #[cfg(not(all(target_family = "wasm", feature = "gl")))]
+            {
+                let _ = (object, texture, meta);
+                Err(different_backend())
+            }
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_web_gpu_texture()`.
@@ -646,23 +663,8 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gpu_texture(
     out_frame: *mut mln_web_gpu_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), { other_backend(frame, out_frame) })
-}
-
-/// The exported image of the frame `frame` names, the scale factor it
-/// rendered at, its slot, and the planes of a dmabuf, which stay in place
-/// while the frame lives.
-fn exported_image(frame: mln_acquired_frame) -> Result<(FrameTexture, f64, u32, *const mln_dma_buf_plane), Error> {
-    let object = FRAMES.get(frame)?;
-    let (texture, scale_factor, slot) = frame_texture(frame)?;
-    if !matches!(texture.kind, FrameTextureKind::Exported(_)) {
-        return Err(unsupported("the frame's texture isn't of an exported ring"));
-    }
-    Ok((texture, scale_factor, slot, object.dma_buf_planes.as_ptr()))
-}
-
-fn other_export() -> Error {
-    unsupported("the frame's ring shares its textures in another way")
+    // SAFETY: the caller's contract.
+    unsafe { get_frame_texture(frame, out_frame, out_diagnostic, |_, _, _| Err(different_backend())) }
 }
 
 /// `mln_acquired_frame_get_io_surface()`.
@@ -676,24 +678,15 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_io_surface(
     out_frame: *mut mln_io_surface_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot, _) = exported_image(frame)?;
-        let FrameTextureKind::Exported(ExportedImage::IoSurface { surface }) = texture.kind else {
-            return Err(other_export());
-        };
-        let record = mln_io_surface_frame {
-            size: size_of::<mln_io_surface_frame>() as u32,
-            width: texture.size.width,
-            height: texture.size.height,
-            scale_factor,
-            slot,
-            surface: surface as usize as *mut c_void,
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _, meta| {
+            let &ExportedImage::IoSurface { surface } = image else {
+                return Err(other_export());
+            };
+            Ok(frame_record!(meta, mln_io_surface_frame { surface: surface as usize as *mut c_void }))
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_dma_buf()`.
@@ -707,28 +700,23 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dma_buf(
     out_frame: *mut mln_dma_buf_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot, planes) = exported_image(frame)?;
-        let FrameTextureKind::Exported(ExportedImage::DmaBuf { fourcc, modifier, planes: listed }) = texture.kind
-        else {
-            return Err(other_export());
-        };
-        let record = mln_dma_buf_frame {
-            size: size_of::<mln_dma_buf_frame>() as u32,
-            width: texture.size.width,
-            height: texture.size.height,
-            scale_factor,
-            slot,
-            fourcc,
-            modifier,
-            planes,
-            plane_count: listed.len(),
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_exported_frame(frame, out_frame, out_diagnostic, |object, image, _, meta| {
+            let ExportedImage::DmaBuf { fourcc, modifier, planes: listed } = image else {
+                return Err(other_export());
+            };
+            Ok(frame_record!(
+                meta,
+                mln_dma_buf_frame {
+                    fourcc: *fourcc,
+                    modifier: *modifier,
+                    planes: object.dma_buf_planes.as_ptr(),
+                    plane_count: listed.len(),
+                }
+            ))
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_opaque_fd()`.
@@ -742,40 +730,34 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_opaque_fd(
     out_frame: *mut mln_opaque_fd_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot, _) = exported_image(frame)?;
-        let FrameTextureKind::Exported(ExportedImage::OpaqueFd { fd, allocation_size, dedicated, format }) =
-            texture.kind
-        else {
-            return Err(other_export());
-        };
-        let (depth_fd, depth_allocation_size, depth_dedicated, depth_format) = match texture.depth {
-            Some(FrameDepth {
-                export: Some(ExportedImage::OpaqueFd { fd, allocation_size, dedicated, format }),
-                ..
-            }) => (fd, allocation_size, dedicated, format),
-            _ => (-1, 0, false, 0),
-        };
-        let record = mln_opaque_fd_frame {
-            size: size_of::<mln_opaque_fd_frame>() as u32,
-            width: texture.size.width,
-            height: texture.size.height,
-            scale_factor,
-            slot,
-            fd,
-            allocation_size,
-            dedicated,
-            format,
-            depth_fd,
-            depth_allocation_size,
-            depth_dedicated,
-            depth_format,
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_exported_frame(frame, out_frame, out_diagnostic, |_, image, depth, meta| {
+            let &ExportedImage::OpaqueFd { fd, allocation_size, dedicated, format } = image else {
+                return Err(other_export());
+            };
+            let (depth_fd, depth_allocation_size, depth_dedicated, depth_format) = match depth {
+                Some(FrameDepth {
+                    export: Some(ExportedImage::OpaqueFd { fd, allocation_size, dedicated, format }),
+                    ..
+                }) => (*fd, *allocation_size, *dedicated, *format),
+                _ => (-1, 0, false, 0),
+            };
+            Ok(frame_record!(
+                meta,
+                mln_opaque_fd_frame {
+                    fd,
+                    allocation_size,
+                    dedicated,
+                    format,
+                    depth_fd,
+                    depth_allocation_size,
+                    depth_dedicated,
+                    depth_format,
+                }
+            ))
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_android_hardware_buffer()`.
@@ -789,24 +771,15 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_android_hardware_buffer(
     out_frame: *mut mln_android_hardware_buffer_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot, _) = exported_image(frame)?;
-        let FrameTextureKind::Exported(ExportedImage::AndroidHardwareBuffer { buffer }) = texture.kind else {
-            return Err(other_export());
-        };
-        let record = mln_android_hardware_buffer_frame {
-            size: size_of::<mln_android_hardware_buffer_frame>() as u32,
-            width: texture.size.width,
-            height: texture.size.height,
-            scale_factor,
-            slot,
-            buffer: buffer as usize as *mut c_void,
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _, meta| {
+            let &ExportedImage::AndroidHardwareBuffer { buffer } = image else {
+                return Err(other_export());
+            };
+            Ok(frame_record!(meta, mln_android_hardware_buffer_frame { buffer: buffer as usize as *mut c_void }))
+        })
+    }
 }
 
 /// `mln_acquired_frame_get_dxgi_shared_texture()`.
@@ -820,25 +793,15 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dxgi_shared_texture(
     out_frame: *mut mln_dxgi_shared_texture_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, non_null(out_frame), {
-        // SAFETY: the caller's contract.
-        unsafe { abi::check_out_size(out_frame) }?;
-        let (texture, scale_factor, slot, _) = exported_image(frame)?;
-        let FrameTextureKind::Exported(ExportedImage::DxgiSharedTexture { handle, format }) = texture.kind else {
-            return Err(other_export());
-        };
-        let record = mln_dxgi_shared_texture_frame {
-            size: size_of::<mln_dxgi_shared_texture_frame>() as u32,
-            width: texture.size.width,
-            height: texture.size.height,
-            scale_factor,
-            slot,
-            format,
-            handle: handle as usize as *mut c_void,
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_frame, &record) }
-    })
+    // SAFETY: the caller's contract.
+    unsafe {
+        get_exported_frame(frame, out_frame, out_diagnostic, |_, image, _, meta| {
+            let &ExportedImage::DxgiSharedTexture { handle, format } = image else {
+                return Err(other_export());
+            };
+            Ok(frame_record!(meta, mln_dxgi_shared_texture_frame { format, handle: handle as usize as *mut c_void }))
+        })
+    }
 }
 
 #[cfg(test)]

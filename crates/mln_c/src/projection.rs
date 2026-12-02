@@ -27,8 +27,6 @@ use crate::generated::types::{
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, camera, geo};
 
-abi::versioned!(mln_map_projection_camera_result, mln_map_projection_terrain_elevation_result, mln_map_view);
-
 /// A projection's calls run one at a time, on whichever thread makes them.
 static PROJECTIONS: HandleTable<Mutex<MapProjection>> = HandleTable::new(HandleKind::MapProjection);
 

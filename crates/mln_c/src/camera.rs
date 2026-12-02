@@ -4,7 +4,6 @@
 use core::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use ::mln_engine::camera::{
     AnimationOptions, AxonometricMode, BoundOptions, Camera, CameraDelta, CameraOptions, CameraUpdate,
@@ -26,6 +25,11 @@ use crate::abi::{self, Fields};
 use crate::callback::Registration;
 use crate::completion::Plain;
 use crate::error::Error;
+use crate::generated::abi::{
+    KNOWN_ANIMATION_OPTION_FIELDS, KNOWN_BOUND_OPTION_FIELDS, KNOWN_CAMERA_DELTA_FIELDS,
+    KNOWN_CAMERA_FIT_OPTION_FIELDS, KNOWN_CAMERA_OPTION_FIELDS, KNOWN_FREE_CAMERA_OPTION_FIELDS,
+    KNOWN_MAP_TILE_OPTION_FIELDS, KNOWN_MAP_VIEWPORT_OPTION_FIELDS, KNOWN_PROJECTION_MODE_OPTION_FIELDS,
+};
 use crate::generated::types::{
     MLN_ANIMATION_OPTION_DURATION, MLN_ANIMATION_OPTION_EASING, MLN_ANIMATION_OPTION_MAX_DURATION,
     MLN_ANIMATION_OPTION_MIN_ZOOM, MLN_ANIMATION_OPTION_TRANSITION_ID, MLN_ANIMATION_OPTION_VELOCITY,
@@ -56,33 +60,10 @@ use crate::generated::types::{
 use crate::map::{command, query};
 use crate::{buffer, geo, handles};
 
-abi::versioned!(
-    mln_bound_options,
-    mln_camera_delta,
-    mln_camera_fit_options,
-    mln_camera_fit_update,
-    mln_camera_options,
-    mln_camera_update,
-    mln_free_camera_options,
-    mln_map_tile_options,
-    mln_map_viewport_options,
-    mln_projection_mode_options,
-);
-
-const KNOWN_CAMERA_FIELDS: u32 = MLN_CAMERA_OPTION_CENTER
-    | MLN_CAMERA_OPTION_ZOOM
-    | MLN_CAMERA_OPTION_BEARING
-    | MLN_CAMERA_OPTION_PITCH
-    | MLN_CAMERA_OPTION_CENTER_ALTITUDE
-    | MLN_CAMERA_OPTION_PADDING
-    | MLN_CAMERA_OPTION_ANCHOR
-    | MLN_CAMERA_OPTION_ROLL
-    | MLN_CAMERA_OPTION_FOV;
-
 /// The change that a caller's camera options make, with each member that
 /// `fields` sets checked.
 pub(crate) fn camera_options(camera: &mln_camera_options) -> Result<CameraOptions, Error> {
-    let fields = Fields::new(camera.fields, KNOWN_CAMERA_FIELDS, "mln_camera_options.fields")?;
+    let fields = Fields::new(camera.fields, KNOWN_CAMERA_OPTION_FIELDS, "mln_camera_options.fields")?;
     let number = |bit, value: f64| match fields.get(bit, value) {
         Some(value) if !value.is_finite() => {
             Err(Error::invalid_argument("enabled camera numeric fields must be finite"))
@@ -169,18 +150,6 @@ unsafe fn read_struct<T: abi::Versioned>(pointer: *const T, message: &'static st
 }
 
 // MARK: - Animations
-
-/// Whether `milliseconds` converts to a [`Duration`] of whole nanoseconds:
-/// finite, not negative, and below `u64::MAX` nanoseconds, which the nearest
-/// double rounds up past.
-pub(crate) fn is_duration_ms(milliseconds: f64) -> bool {
-    milliseconds.is_finite() && milliseconds >= 0.0 && milliseconds * 1e6 < u64::MAX as f64
-}
-
-/// `milliseconds`, which [`is_duration_ms`] accepts, in whole nanoseconds.
-pub(crate) fn duration(milliseconds: f64) -> Duration {
-    Duration::from_nanos((milliseconds * 1e6) as u64)
-}
 
 type EndCallback = unsafe extern "C" fn(*mut c_void, *const mln_camera_transition_end);
 
@@ -272,24 +241,15 @@ struct Animation {
 
 impl Animation {
     fn new(animation: &mln_animation_options) -> Result<Self, Error> {
-        let fields = Fields::new(
-            animation.fields,
-            MLN_ANIMATION_OPTION_DURATION
-                | MLN_ANIMATION_OPTION_VELOCITY
-                | MLN_ANIMATION_OPTION_MIN_ZOOM
-                | MLN_ANIMATION_OPTION_EASING
-                | MLN_ANIMATION_OPTION_TRANSITION_ID
-                | MLN_ANIMATION_OPTION_MAX_DURATION,
-            "mln_animation_options.fields",
-        )?;
-        let duration_ms = fields.get(MLN_ANIMATION_OPTION_DURATION, animation.duration_ms);
-        if duration_ms.is_some_and(|duration_ms| !is_duration_ms(duration_ms)) {
-            return Err(Error::invalid_argument("animation duration_ms must fit the native duration range"));
-        }
-        let max_duration_ms = fields.get(MLN_ANIMATION_OPTION_MAX_DURATION, animation.max_duration_ms);
-        if max_duration_ms.is_some_and(|max_duration_ms| !is_duration_ms(max_duration_ms)) {
-            return Err(Error::invalid_argument("animation max_duration_ms must fit the native duration range"));
-        }
+        let fields = Fields::new(animation.fields, KNOWN_ANIMATION_OPTION_FIELDS, "mln_animation_options.fields")?;
+        let duration = fields
+            .get(MLN_ANIMATION_OPTION_DURATION, animation.duration_ms)
+            .map(|ms| abi::duration_ms(ms, "animation duration_ms"))
+            .transpose()?;
+        let max_duration = fields
+            .get(MLN_ANIMATION_OPTION_MAX_DURATION, animation.max_duration_ms)
+            .map(|ms| abi::duration_ms(ms, "animation max_duration_ms"))
+            .transpose()?;
         let velocity = fields.get(MLN_ANIMATION_OPTION_VELOCITY, animation.velocity);
         if velocity.is_some_and(|velocity| !velocity.is_finite() || velocity <= 0.0) {
             return Err(Error::invalid_argument("animation velocity must be positive and finite"));
@@ -298,24 +258,19 @@ impl Animation {
         if min_zoom.is_some_and(|min_zoom| !min_zoom.is_finite()) {
             return Err(Error::invalid_argument("animation min_zoom must be finite"));
         }
-        let easing = fields.get(MLN_ANIMATION_OPTION_EASING, animation.easing);
-        if let Some(easing) = easing
-            && (![easing.x1, easing.y1, easing.x2, easing.y2].iter().all(|value| value.is_finite())
-                || !(0.0..=1.0).contains(&easing.x1)
-                || !(0.0..=1.0).contains(&easing.x2))
-        {
-            return Err(Error::invalid_argument(
-                "animation easing x values must be within [0, 1] and all easing values must be finite",
-            ));
-        }
+        let easing = fields
+            .get(MLN_ANIMATION_OPTION_EASING, animation.easing)
+            .map(|easing| abi::unit_bezier(easing, "animation easing"))
+            .transpose()?
+            .map(|[x1, y1, x2, y2]| UnitBezier::new(x1, y1, x2, y2));
         let handler = EndHandler::new(&animation.end_handler)?;
         Ok(Self {
             options: AnimationOptions {
-                duration: duration_ms.map(duration),
-                max_duration: max_duration_ms.map(duration),
+                duration,
+                max_duration,
                 velocity,
                 min_zoom,
-                easing: easing.map(|easing| UnitBezier::new(easing.x1, easing.y1, easing.x2, easing.y2)),
+                easing,
                 transition_id: fields.get(MLN_ANIMATION_OPTION_TRANSITION_ID, animation.transition_id),
             },
             handler,
@@ -394,15 +349,7 @@ fn frustum_offset(offset: mln_edge_insets) -> Result<EdgeInsets, Error> {
 }
 
 fn viewport_options(options: &mln_map_viewport_options) -> Result<ViewportOptions, Error> {
-    let fields = Fields::new(
-        options.fields,
-        MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION
-            | MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE
-            | MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET
-            | MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND
-            | MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING,
-        "mln_map_viewport_options.fields",
-    )?;
+    let fields = Fields::new(options.fields, KNOWN_MAP_VIEWPORT_OPTION_FIELDS, "mln_map_viewport_options.fields")?;
     let invalid = |name: &str| Error::invalid_argument(format!("{name} is invalid"));
     let north_orientation = match fields.get(MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, options.north_orientation) {
         None => None,
@@ -455,16 +402,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_viewport_options(
 }
 
 fn tile_options(options: &mln_map_tile_options) -> Result<TileOptions, Error> {
-    let fields = Fields::new(
-        options.fields,
-        MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA
-            | MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS
-            | MLN_MAP_TILE_OPTION_LOD_SCALE
-            | MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD
-            | MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT
-            | MLN_MAP_TILE_OPTION_LOD_MODE,
-        "mln_map_tile_options.fields",
-    )?;
+    let fields = Fields::new(options.fields, KNOWN_MAP_TILE_OPTION_FIELDS, "mln_map_tile_options.fields")?;
     let prefetch_zoom_delta = fields
         .get(MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA, options.prefetch_zoom_delta)
         .map(|delta| {
@@ -539,12 +477,6 @@ pub(crate) unsafe extern "C" fn mln_map_update_camera(
     })
 }
 
-const KNOWN_DELTA_FIELDS: u32 = MLN_CAMERA_DELTA_OFFSET
-    | MLN_CAMERA_DELTA_SCALE
-    | MLN_CAMERA_DELTA_BEARING
-    | MLN_CAMERA_DELTA_PITCH
-    | MLN_CAMERA_DELTA_ANCHOR;
-
 /// `mln_map_apply_camera_delta()`.
 ///
 /// # Safety
@@ -560,7 +492,7 @@ pub(crate) unsafe extern "C" fn mln_map_apply_camera_delta(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let delta = unsafe { read_struct(delta, "camera delta must have a valid size") }?;
-        let fields = Fields::new(delta.fields, KNOWN_DELTA_FIELDS, "mln_camera_delta.fields")?;
+        let fields = Fields::new(delta.fields, KNOWN_CAMERA_DELTA_FIELDS, "mln_camera_delta.fields")?;
         let offset = fields.get(MLN_CAMERA_DELTA_OFFSET, delta.offset).map(geo::screen_point).transpose()?;
         let anchor = fields.get(MLN_CAMERA_DELTA_ANCHOR, delta.anchor);
         let Animation { options: animation, handler } = Animation::new(&delta.animation)?;
@@ -670,15 +602,7 @@ pub(crate) unsafe extern "C" fn mln_map_lat_lng_bounds_for_camera(
 /// The members of fit options, whose size the struct that holds them
 /// versions.
 fn fit_fields(fit: &mln_camera_fit_options) -> Result<CameraFitOptions, Error> {
-    let fields = Fields::new(
-        fit.fields,
-        MLN_CAMERA_FIT_OPTION_MARGIN
-            | MLN_CAMERA_FIT_OPTION_PADDING
-            | MLN_CAMERA_FIT_OPTION_BEARING
-            | MLN_CAMERA_FIT_OPTION_PITCH
-            | MLN_CAMERA_FIT_OPTION_MAX_ZOOM,
-        "mln_camera_fit_options.fields",
-    )?;
+    let fields = Fields::new(fit.fields, KNOWN_CAMERA_FIT_OPTION_FIELDS, "mln_camera_fit_options.fields")?;
     let margin = fields
         .get(MLN_CAMERA_FIT_OPTION_MARGIN, fit.margin)
         .map(|margin| geo::edge_insets(margin, "margin"))
@@ -909,16 +833,7 @@ pub(crate) unsafe extern "C" fn mln_map_fit_camera_to_geometry(
 // MARK: - Limits and placement
 
 fn bound_options(options: &mln_bound_options) -> Result<BoundOptions, Error> {
-    let fields = Fields::new(
-        options.fields,
-        MLN_BOUND_OPTION_BOUNDS
-            | MLN_BOUND_OPTION_MIN_ZOOM
-            | MLN_BOUND_OPTION_MAX_ZOOM
-            | MLN_BOUND_OPTION_MIN_PITCH
-            | MLN_BOUND_OPTION_MAX_PITCH
-            | MLN_BOUND_OPTION_UNBOUNDED,
-        "mln_bound_options.fields",
-    )?;
+    let fields = Fields::new(options.fields, KNOWN_BOUND_OPTION_FIELDS, "mln_bound_options.fields")?;
     let unbounded = fields.get(MLN_BOUND_OPTION_UNBOUNDED, LatLngBounds::infinite());
     let bounds = fields.get(MLN_BOUND_OPTION_BOUNDS, options.bounds);
     if bounds.is_some() && unbounded.is_some() {
@@ -968,11 +883,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_bounds(
 }
 
 fn free_camera_options(options: &mln_free_camera_options) -> Result<FreeCameraOptions, Error> {
-    let fields = Fields::new(
-        options.fields,
-        MLN_FREE_CAMERA_OPTION_POSITION | MLN_FREE_CAMERA_OPTION_ORIENTATION,
-        "mln_free_camera_options.fields",
-    )?;
+    let fields = Fields::new(options.fields, KNOWN_FREE_CAMERA_OPTION_FIELDS, "mln_free_camera_options.fields")?;
     let position = fields
         .get(MLN_FREE_CAMERA_OPTION_POSITION, options.position)
         .map(|position| glam::DVec3::new(position.x, position.y, position.z));
@@ -1014,11 +925,8 @@ pub(crate) unsafe extern "C" fn mln_map_set_free_camera_options(
 }
 
 fn projection_mode(options: &mln_projection_mode_options) -> Result<ProjectionMode, Error> {
-    let fields = Fields::new(
-        options.fields,
-        MLN_PROJECTION_MODE_OPTION_AXONOMETRIC | MLN_PROJECTION_MODE_OPTION_X_SKEW | MLN_PROJECTION_MODE_OPTION_Y_SKEW,
-        "mln_projection_mode_options.fields",
-    )?;
+    let fields =
+        Fields::new(options.fields, KNOWN_PROJECTION_MODE_OPTION_FIELDS, "mln_projection_mode_options.fields")?;
     let x_skew = fields.get(MLN_PROJECTION_MODE_OPTION_X_SKEW, options.x_skew);
     let y_skew = fields.get(MLN_PROJECTION_MODE_OPTION_Y_SKEW, options.y_skew);
     if !x_skew.is_none_or(f64::is_finite) || !y_skew.is_none_or(f64::is_finite) {
@@ -1168,14 +1076,6 @@ mod tests {
         assert_eq!(returned.fields, sent.fields);
         assert_eq!((returned.center.longitude, returned.zoom, returned.padding.top), (20.0, 3.0, 1.0));
         assert_eq!(from_camera_options(&CameraOptions::default()).fields, 0);
-    }
-
-    #[test]
-    fn durations_stay_within_the_native_range() {
-        assert!(is_duration_ms(0.0) && is_duration_ms(300.0));
-        assert!(!is_duration_ms(-1.0) && !is_duration_ms(f64::NAN) && !is_duration_ms(1e300));
-        assert!(!is_duration_ms(u64::MAX as f64 / 1e6));
-        assert_eq!(duration(1.5), Duration::from_micros(1_500));
     }
 
     fn animation(fields: u32) -> mln_animation_options {

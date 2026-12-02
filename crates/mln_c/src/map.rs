@@ -12,6 +12,7 @@ use mln_style::size::Size;
 use crate::buffer::LentText;
 use crate::completion::{self, CompletionValue, Generations, PendingCompletion};
 use crate::error::Error;
+use crate::generated::abi::{KNOWN_FEATURE_STATE_SELECTOR_FIELDS, KNOWN_MAP_OPTION_FIELDS};
 use crate::generated::types::{
     MLN_FEATURE_ID_TYPE_DOUBLE, MLN_FEATURE_ID_TYPE_INT, MLN_FEATURE_ID_TYPE_STRING, MLN_FEATURE_ID_TYPE_UINT,
     MLN_FEATURE_STATE_SELECTOR_FEATURE_ID, MLN_MAP_MODE_CONTINUOUS, MLN_MAP_MODE_STATIC, MLN_MAP_MODE_TILE,
@@ -26,8 +27,6 @@ use crate::generated::types::{
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::runtime::{self, MapHandles};
 use crate::{abi, buffer, geo, parse_thread, projection};
-
-abi::versioned!(mln_map_options, mln_map_snapshot, mln_feature_state_selector);
 
 pub(crate) struct MapObject {
     pub(crate) map: ::mln_runtime::Map,
@@ -130,16 +129,7 @@ pub(crate) unsafe fn query<T: Send + 'static, V: CompletionValue>(
 unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f64), Error> {
     // SAFETY: the caller's contract.
     let options = unsafe { abi::read_sized(options) }?;
-    let fields = abi::Fields::new(
-        options.fields,
-        MLN_MAP_OPTION_EVENT_MASK
-            | MLN_MAP_OPTION_TILE_CACHE_ENABLED
-            | MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED
-            | MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED
-            | MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH
-            | MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT,
-        "mln_map_options.fields",
-    )?;
+    let fields = abi::Fields::new(options.fields, KNOWN_MAP_OPTION_FIELDS, "mln_map_options.fields")?;
     let event_mask = match fields.get(MLN_MAP_OPTION_EVENT_MASK, options.event_mask) {
         None => EventMask::ALL,
         Some(bits) => EventMask::from_bits(bits)
@@ -587,7 +577,7 @@ unsafe fn selector(selector: *const mln_feature_state_selector) -> Result<Featur
     }
     // SAFETY: the caller's contract.
     let selector = unsafe { abi::read_sized(selector) }?;
-    if selector.fields & !MLN_FEATURE_STATE_SELECTOR_FEATURE_ID != 0 {
+    if selector.fields & !KNOWN_FEATURE_STATE_SELECTOR_FIELDS != 0 {
         return Err(Error::invalid_argument("feature state selector has unknown fields"));
     }
     // SAFETY: the caller's contract, for each view.

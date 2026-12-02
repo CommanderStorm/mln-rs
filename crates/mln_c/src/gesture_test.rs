@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use approx::assert_abs_diff_eq;
 use mln_runtime::Completion;
 

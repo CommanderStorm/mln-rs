@@ -15,6 +15,7 @@ use mln_engine::storage::resource::Kind;
 
 use crate::buffer;
 use crate::error::Error;
+use crate::generated::abi::{KNOWN_RESOURCE_KIND_FLAGS, KNOWN_URL_MATCH_FLAGS};
 use crate::generated::types::{
     MLN_RESOURCE_KIND_FLAG_ALL, MLN_RESOURCE_KIND_GLYPHS, MLN_RESOURCE_KIND_IMAGE, MLN_RESOURCE_KIND_SOURCE,
     MLN_RESOURCE_KIND_SPRITE_IMAGE, MLN_RESOURCE_KIND_SPRITE_JSON, MLN_RESOURCE_KIND_STYLE, MLN_RESOURCE_KIND_TILE,
@@ -192,10 +193,10 @@ impl UrlPattern {
         let reject = |reason: &str| Error::invalid_argument(format!("{what} {index} {reason}"));
         // SAFETY: the caller's contract.
         let url = unsafe { c_bytes(url, "url") }.map_err(|_| reject("has an invalid url"))?;
-        if kinds & !MLN_RESOURCE_KIND_FLAG_ALL != 0 {
+        if kinds & !KNOWN_RESOURCE_KIND_FLAGS != 0 {
             return Err(reject("has unknown kind bits"));
         }
-        if flags & !MLN_URL_MATCH_GLOB != 0 {
+        if flags & !KNOWN_URL_MATCH_FLAGS != 0 {
             return Err(reject("has unknown flag bits"));
         }
         let matcher = if flags & MLN_URL_MATCH_GLOB != 0 {

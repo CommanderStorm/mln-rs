@@ -20,6 +20,7 @@ use crate::buffer::LentText;
 use crate::callback::{Registration, UserData};
 use crate::completion::PendingCompletion;
 use crate::error::Error;
+use crate::generated::abi::KNOWN_RESOURCE_TRANSFORM_ERROR_FIELDS;
 use crate::generated::types::{
     MLN_RESOURCE_TRANSFORM_ERROR_RETRY_AFTER, MLN_STATUS_OK, mln_buffer_view, mln_completion, mln_diagnostic,
     mln_http_header_transform, mln_http_header_transform_response, mln_resource_kind, mln_resource_transform,
@@ -28,13 +29,6 @@ use crate::generated::types::{
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::url_rules::{self, HeaderRules, QueryRules, abi_kind};
 use crate::{abi, resources, runtime};
-
-abi::versioned!(
-    mln_resource_transform,
-    mln_resource_transform_error,
-    mln_http_header_transform,
-    mln_http_header_transform_response
-);
 
 /// A transform's request that waits for the host's answer.
 struct TransformRequest(Mutex<Option<FinishedCallback>>);
@@ -231,7 +225,7 @@ pub(crate) unsafe extern "C" fn mln_resource_transform_request_fail(
         let error = unsafe { abi::read_sized(error) }?;
         let fields = abi::Fields::new(
             error.fields,
-            MLN_RESOURCE_TRANSFORM_ERROR_RETRY_AFTER,
+            KNOWN_RESOURCE_TRANSFORM_ERROR_FIELDS,
             "mln_resource_transform_error.fields",
         )?;
         if !resources::is_error_reason(error.reason) {

@@ -26,8 +26,6 @@ use crate::generated::types::{
 };
 use crate::{abi, buffer, geo, runtime};
 
-abi::versioned!(mln_offline_region_definition);
-
 /// What a region's definition covers, as a completion lends it.
 enum Shape {
     TilePyramid(mln_lat_lng_bounds),

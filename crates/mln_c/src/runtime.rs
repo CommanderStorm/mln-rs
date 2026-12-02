@@ -22,8 +22,6 @@ use crate::generated::types::{
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, buffer};
 
-abi::versioned!(mln_runtime_options, mln_runtime_event_handler);
-
 /// The handles of a runtime's maps, by the runtime layer's IDs, which its
 /// events name. A map's entry goes once its release has delivered the map's
 /// last events.

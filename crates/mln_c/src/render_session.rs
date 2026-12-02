@@ -21,16 +21,14 @@ use crate::abi::{self, Fields};
 use crate::callback::Wake;
 use crate::completion::{self, CompletionValue, Generations, PendingCompletion, Plain};
 use crate::error::Error;
+use crate::generated::abi::{KNOWN_FRAME_DEMAND_FLAGS, KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIND_FLAGS};
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, MLN_FRAME_DEMAND_FORCE,
     MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
-    MLN_GPU_SYNC_KIND_FLAG_METAL_SHARED_EVENT, MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE,
-    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_KIND_FLAG_SYNC_FD,
-    MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN,
-    MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
-    MLN_RENDER_DRIVER_CORE_WORKER, MLN_RENDER_RESULT_FAILED, MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED,
-    MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
+    MLN_GPU_SYNC_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
+    MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
+    MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
+    MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
     MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_READBACK,
     MLN_RENDER_SESSION_STATE_ABANDONED, MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING,
     MLN_RENDER_SESSION_STATE_DETACHED, MLN_RENDER_SESSION_STATE_DETACHING, MLN_RENDER_SESSION_STATE_FAILED,
@@ -43,16 +41,6 @@ use crate::generated::types::{
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::map::{self, MapObject};
 use crate::{acquired_frame, buffer, events, projection, render_target};
-
-abi::versioned!(
-    mln_render_session_attach_options,
-    mln_render_session_capabilities,
-    mln_render_session_snapshot,
-    mln_frame_demand,
-    mln_frame_pacing_options,
-    mln_render_frame_batch_view,
-    mln_render_abandon_result,
-);
 
 pub(crate) struct SessionObject {
     pub(crate) session: RenderSession,
@@ -91,14 +79,6 @@ const STILL_IMAGE_TOKEN: u64 = u64::MAX;
 
 // MARK: - Attach
 
-const KNOWN_SYNC_KINDS: u32 = MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE
-    | MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE
-    | MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER
-    | MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE
-    | MLN_GPU_SYNC_KIND_FLAG_SYNC_FD
-    | MLN_GPU_SYNC_KIND_FLAG_METAL_SHARED_EVENT
-    | MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE;
-
 /// A caller's checked `mln_render_session_attach_options`.
 pub(crate) struct AttachRequest {
     driver: Driver,
@@ -123,7 +103,7 @@ pub(crate) unsafe fn attach_options(options: *const mln_render_session_attach_op
         MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD => Driver::CallerThread,
         _ => return Err(Error::invalid_argument("render driver kind is invalid")),
     };
-    if options.producer_sync_kinds & !KNOWN_SYNC_KINDS != 0 {
+    if options.producer_sync_kinds & !KNOWN_GPU_SYNC_KIND_FLAGS != 0 {
         return Err(Error::invalid_argument("producer synchronization kinds are invalid"));
     }
     Ok(AttachRequest {
@@ -345,11 +325,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let demand = unsafe { abi::read_sized(demand) }?;
-        let flags = Fields::new(
-            demand.flags,
-            MLN_FRAME_DEMAND_FORCE | MLN_FRAME_DEMAND_WAIT_FOR_UPDATE,
-            "mln_frame_demand.flags",
-        )?;
+        let flags = Fields::new(demand.flags, KNOWN_FRAME_DEMAND_FLAGS, "mln_frame_demand.flags")?;
         let mode = match (flags.get(MLN_FRAME_DEMAND_FORCE, ()), flags.get(MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, ())) {
             (None, None) => DemandMode::IfChanged,
             (Some(()), None) => DemandMode::Force,
@@ -393,11 +369,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_frame_pacing(
 
 /// A pacer of the display that `options` names, at its frame rate limit.
 fn frame_pacer(options: &mln_frame_pacing_options) -> Result<Arc<FramePacer>, Error> {
-    let fields = Fields::new(
-        options.fields,
-        MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND | MLN_FRAME_PACING_OPTION_VIEW,
-        "mln_frame_pacing_options.fields",
-    )?;
+    let fields = Fields::new(options.fields, KNOWN_FRAME_PACING_OPTION_FIELDS, "mln_frame_pacing_options.fields")?;
     let limit = match fields.get(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, options.maximum_frames_per_second) {
         Some(frames_per_second) => Some(Limit::new(frames_per_second).ok_or_else(|| {
             Error::invalid_argument("mln_frame_pacing_options.maximum_frames_per_second must be greater than zero")

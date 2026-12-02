@@ -30,8 +30,6 @@ use crate::generated::types::{
 };
 use crate::{abi, acquired_frame, gpu_device, handles, map, render_session};
 
-abi::versioned!(mln_render_target);
-
 /// The pixels that a logical extent covers, by the rule the runtime sizes
 /// its targets by ([`LogicalExtent::physical_size`](::mln_runtime::LogicalExtent::physical_size)).
 pub(crate) fn physical_size(extent: mln_logical_extent) -> Result<(u32, u32), Error> {

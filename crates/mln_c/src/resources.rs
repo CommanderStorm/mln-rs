@@ -19,6 +19,7 @@ use crate::buffer::LentText;
 use crate::callback::Registration;
 use crate::completion::PendingCompletion;
 use crate::error::Error;
+use crate::generated::abi::KNOWN_RESOURCE_RESPONSE_FIELDS;
 use crate::generated::types::{
     MLN_RESOURCE_ERROR_REASON_CONNECTION, MLN_RESOURCE_ERROR_REASON_NOT_FOUND, MLN_RESOURCE_ERROR_REASON_RATE_LIMIT,
     MLN_RESOURCE_ERROR_REASON_SERVER, MLN_RESOURCE_LOADING_METHOD_ALL, MLN_RESOURCE_LOADING_METHOD_CACHE_ONLY,
@@ -35,8 +36,6 @@ use crate::generated::types::{
 use crate::handles::{HandleKind, HandleTable};
 use crate::url_rules::{self, Routes, abi_kind};
 use crate::{abi, runtime};
-
-abi::versioned!(mln_resource_provider, mln_resource_request_cancel_handler);
 
 /// A request that the host holds a handle to, until it answers or releases
 /// it.
@@ -346,8 +345,7 @@ unsafe fn host_response(response: *const mln_resource_response) -> Result<Respon
     // SAFETY: the caller's contract.
     let error_message = unsafe { url_rules::c_text(error_message, "error_message") }?;
 
-    let known = MLN_RESOURCE_RESPONSE_MODIFIED | MLN_RESOURCE_RESPONSE_EXPIRES | MLN_RESOURCE_RESPONSE_RETRY_AFTER;
-    if fields & !known != 0 {
+    if fields & !KNOWN_RESOURCE_RESPONSE_FIELDS != 0 {
         return Ok(failed("mln_resource_response.fields contains unknown bits"));
     }
     if !(MLN_RESOURCE_RESPONSE_STATUS_OK..=MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED).contains(&status) {

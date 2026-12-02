@@ -79,6 +79,16 @@ impl<T: Send + 'static> CompletionValue for Option<Plain<T>> {
     }
 }
 
+/// A fixed array of C structs of the header's result type: `value` points to
+/// its elements.
+impl<T: Send + 'static, const N: usize> CompletionValue for [T; N] {
+    type Item = T;
+
+    fn lend<R>(&self, f: impl FnOnce(&[T]) -> R) -> R {
+        f(self)
+    }
+}
+
 /// A count or a level: `value` is one `uint32_t`.
 impl CompletionValue for u32 {
     type Item = u32;

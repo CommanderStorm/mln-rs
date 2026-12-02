@@ -12,6 +12,7 @@ use crate::abi::{self, Fields};
 use crate::buffer::LentText;
 use crate::completion::CompletionValue;
 use crate::error::Error;
+use crate::generated::abi::{KNOWN_RENDERED_FEATURE_QUERY_OPTION_FIELDS, KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS};
 use crate::generated::types::{
     MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS, MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
     MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING, MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
@@ -20,8 +21,6 @@ use crate::generated::types::{
     mln_screen_point, mln_source_feature, mln_source_feature_query_options, mln_status,
 };
 use crate::{buffer, parse_thread, render_session};
-
-abi::versioned!(mln_rendered_query_geometry, mln_rendered_feature_query_options, mln_source_feature_query_options);
 
 fn point(point: mln_screen_point) -> ScreenCoordinate {
     ScreenCoordinate::new(point.x, point.y)
@@ -129,7 +128,7 @@ unsafe fn rendered_options(
     let options = unsafe { abi::read_sized(options) }?;
     let fields = Fields::new(
         options.fields,
-        MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS,
+        KNOWN_RENDERED_FEATURE_QUERY_OPTION_FIELDS,
         "mln_rendered_feature_query_options.fields",
     )?;
     let layer_ids = fields
@@ -159,7 +158,7 @@ unsafe fn source_options(
     let options = unsafe { abi::read_sized(options) }?;
     let fields = Fields::new(
         options.fields,
-        MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS,
+        KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS,
         "mln_source_feature_query_options.fields",
     )?;
     let source_layers = fields
