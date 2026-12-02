@@ -31,6 +31,7 @@ use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{BufferKind, Program, Projection};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::DepthMaskType;
+use mln_style::time::Instant;
 
 use crate::camera::{FrameProjection, View};
 use crate::draw::after_gpu::AfterGpu;
@@ -78,6 +79,9 @@ pub struct LayerFrame<'a> {
     /// The ground that the layers that stand on terrain stand on, where the
     /// frame has terrain and such layers.
     pub ground: Option<Rc<FrameGround>>,
+    /// The frame's time, from the host's clock; `None` in still modes, which
+    /// have no clock and show transitions and animations as ended.
+    pub time_point: Option<Instant>,
     pub(crate) into: DrawsInto,
 }
 
@@ -108,6 +112,12 @@ impl LayerFrame<'_> {
     #[must_use]
     pub fn size(&self) -> Size {
         self.renderable_size
+    }
+
+    /// The frame's time, from the host's clock; `None` in still modes.
+    #[must_use]
+    pub fn time_point(&self) -> Option<Instant> {
+        self.time_point
     }
 
     /// Whether the frame is a drape whose shading the terrain's surface

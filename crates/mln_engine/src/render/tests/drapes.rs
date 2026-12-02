@@ -47,7 +47,7 @@ fn a_drape_clears_its_stencil_over_its_whole_target() {
             ..Default::default()
         });
         let view = transform.view();
-        let frame = Frame::new(view, false);
+        let frame = Frame::new(view, false, None);
         let (mut clip_masks, mut layer_composite) = (ClipMasks::default(), LayerComposite::default());
         let size = mln_gfx::Size::new(512, 512);
         let scissor = Scissor::whole(size);

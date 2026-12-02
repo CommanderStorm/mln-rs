@@ -5,6 +5,7 @@
 mod crossfade;
 mod drape_redraws;
 mod drapes;
+mod layer_repaint;
 mod orchestrator;
 mod terrain;
 
@@ -104,15 +105,15 @@ pub(super) struct TestRenderer {
 impl TestRenderer {
     /// A renderer of `size` pixels whose background work runs on `pool`.
     pub(super) fn new(size: Size, pool: &Pool) -> Self {
+        Self::with_registry(size, crate::tests::registry(), pool)
+    }
+
+    /// A renderer of `size` pixels with `registry` whose background work runs
+    /// on `pool`.
+    pub(super) fn with_registry(size: Size, registry: Arc<crate::Registry>, pool: &Pool) -> Self {
         let gpu = FakeGpu::default();
-        let mut renderer = Renderer::new(
-            &gpu,
-            1.0,
-            crate::text::local_fonts::LocalGlyphs::default(),
-            crate::tests::registry(),
-            Arc::new(|| {}),
-            pool,
-        );
+        let mut renderer =
+            Renderer::new(&gpu, 1.0, crate::text::local_fonts::LocalGlyphs::default(), registry, Arc::new(|| {}), pool);
         let events = RendererEvents::new();
         renderer.set_event_queue(Some(events.clone()));
         let target = OffscreenTarget::new(mln_gfx::Size::new(size.width, size.height));

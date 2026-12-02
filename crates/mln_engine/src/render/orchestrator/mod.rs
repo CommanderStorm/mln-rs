@@ -200,7 +200,8 @@ impl RenderOrchestrator {
     /// only what draws it on the GPU, uploading the tiles' atlas and
     /// buckets and making the layers' draws.
     pub(crate) fn update(&mut self, update_parameters: &Arc<UpdateParameters>) -> Option<Frame> {
-        let mut frame = Frame::new(&update_parameters.view, update_parameters.camera_moving);
+        let mut frame =
+            Frame::new(&update_parameters.view, update_parameters.camera_moving, update_parameters.time_point);
         let mut clock = self.advance_clock(update_parameters);
         let style = &update_parameters.style;
 

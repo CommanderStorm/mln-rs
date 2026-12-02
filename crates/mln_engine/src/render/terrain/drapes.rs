@@ -259,8 +259,8 @@ struct DrapeKey {
     /// Whether the terrain surface shades this stack's drapes (slopes rather
     /// than shaded colors).
     lit: bool,
-    /// Whether any layer in this stack had an active paint transition when
-    /// keyed.
+    /// Whether any layer in this stack had an active paint transition or
+    /// continuous/scheduled repaint when keyed.
     has_transition: bool,
 }
 
@@ -545,7 +545,7 @@ impl Drapes {
         let base = layer.base();
         let by_bearing = !lit && base.evaluation.drapes_by_bearing;
         let by_zoom = !lit && base.evaluation.drapes_by_zoom;
-        let transitioning = layer.has_transition();
+        let transitioning = layer.has_transition() || layer.needs_repaint() || layer.repaint_at().is_some();
         let found = source.zip(layer.found());
         for drape in &mut self.drapes {
             let Some(StackDrape { key, by_zoom: stack_by_zoom, .. }) = drape.stacks.get_mut(stack) else {
@@ -1319,5 +1319,105 @@ mod tests {
         let same_copy = tile(2, 0, 2, 1);
         let other_copy = tile(2, 0, 2, 0);
         assert!(tile_distance_sq(same_copy, (1.1, 0.6), false) < tile_distance_sq(other_copy, (1.1, 0.6), false));
+    }
+
+    #[test]
+    fn scheduled_repaint_disables_zoom_deferral() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use mln_style::layer::{LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
+        use mln_style::property::evaluation::PropertyEvaluationParameters;
+        use mln_style::property::table::{PropertyTable, PropertyVisitor};
+        use mln_style::time::Instant;
+
+        use crate::layer::{EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, PrepareCx};
+        use crate::registry::RegistryBuilder;
+
+        static PROPS: PropertyTable = PropertyTable::new(&[], &[]);
+
+        struct ScheduledStyle;
+        impl StyleLayerType for ScheduledStyle {
+            const INFO: LayerTypeInfo =
+                LayerTypeInfo { name: "test.drape-scheduled", source: SourceKind::None, from_json: false };
+            const PROPERTIES: &'static PropertyTable = &PROPS;
+            type LayoutProperties = NoProperties;
+            type PaintProperties = NoProperties;
+            type Extra = Arc<AtomicBool>;
+
+            fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
+                None
+            }
+        }
+
+        struct ScheduledLayer(Arc<AtomicBool>);
+        impl Layer for ScheduledLayer {
+            type Style = ScheduledStyle;
+            type Input = NoTiles;
+            type Tile = ();
+
+            fn new(values: &LayerValues<Self::Style>) -> Self {
+                ScheduledLayer(Arc::clone(&values.style.extra))
+            }
+
+            fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
+                let repaint_at =
+                    self.0.load(Ordering::Relaxed).then(|| cx.time_point().unwrap() + Duration::from_millis(50));
+                Evaluation { repaint_at, ..Evaluation::TRANSLUCENT }
+            }
+
+            fn prepare(&mut self, _cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], _out: &mut Draws) {
+            }
+        }
+
+        let mut builder = RegistryBuilder::new();
+        builder.add_layer_type::<ScheduledLayer>().unwrap();
+        let registry = builder.build();
+        let layer_type = registry.layer_type(ScheduledStyle::INFO.name).unwrap();
+
+        let scheduled = Arc::new(AtomicBool::new(true));
+        let mut style = LayerStyle::<ScheduledStyle>::new("scheduled".to_owned(), String::new());
+        style.extra = Arc::clone(&scheduled);
+        let style: Arc<dyn ErasedLayerStyle> = Arc::new(style);
+        let mut render_layer = layer_type.create_render_layer(&style).unwrap();
+
+        let key_at = |layer: &dyn RenderLayer, zoom: f64| {
+            let view = globe(LatLng::new(30.0, 20.0).unwrap(), zoom);
+            let id = OverscaledTileID::new(3, 0, CanonicalTileID::new(3, 4, 3));
+            let cover = TerrainCover {
+                source_id: "dem".to_owned(),
+                tile_size: 512,
+                tiles: vec![TerrainTile { id, dem: None }],
+                center: None,
+                dem_tiles: Vec::new(),
+                ranges: ElevationRanges::default(),
+                world: mln_style::crs::WorldMapping::default(),
+            };
+            let mut drapes = Drapes::default();
+            drapes.begin(&view, &cover, 1, (u64::MAX, 4096));
+            drapes.key_layer(0, layer, None, false);
+            drapes.drapes[0].stacks[0].key.zoom = zoom;
+            std::mem::take(&mut drapes.drapes[0].stacks[0].key)
+        };
+
+        let t0 = Instant::now();
+        let mut eval_params = PropertyEvaluationParameters::new(3.0);
+        eval_params.now = Some(t0);
+        render_layer.evaluate(&eval_params);
+        let drawn_with_deadline = key_at(&*render_layer, 3.0);
+        assert!(drawn_with_deadline.has_transition);
+
+        // When the scheduled deadline fires during an active zoom gesture and
+        // the animation finishes (returning repaint_at: None), the cached drape
+        // must not stand in for the updated evaluation.
+        scheduled.store(false, Ordering::Relaxed);
+        eval_params.now = Some(t0 + Duration::from_millis(50));
+        render_layer.evaluate(&eval_params);
+        let after_deadline = key_at(&*render_layer, 3.05);
+        assert!(!after_deadline.has_transition);
+        assert!(!after_deadline.same_except_zoom(&drawn_with_deadline));
+
+        // Once redrawn in the idle state, normal zoom deferral resumes.
+        let idle_next = key_at(&*render_layer, 3.10);
+        assert!(idle_next.same_except_zoom(&after_deadline));
     }
 }

@@ -22,6 +22,8 @@ pub(crate) struct Frame {
     pub(crate) transform: TransformParameters,
     /// Whether a gesture or an animation moves the camera.
     pub(crate) camera_moving: bool,
+    /// The frame's time, from the host's clock; `None` in still modes.
+    pub(crate) time_point: Option<Instant>,
     pub(crate) light: EvaluatedLight,
     pub(crate) sky: Option<EvaluatedSky>,
     /// Whether the frame draws terrain, which the layers that drape over it
@@ -50,12 +52,13 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    /// A frame of `state` that draws no layers, started now.
-    pub(crate) fn new(state: &View, camera_moving: bool) -> Self {
+    /// A frame of `state` at `time_point` that draws no layers, started now.
+    pub(crate) fn new(state: &View, camera_moving: bool, time_point: Option<Instant>) -> Self {
         let started = Instant::now();
         Frame {
             transform: TransformParameters::new(state),
             camera_moving,
+            time_point,
             light: EvaluatedLight::default(),
             sky: None,
             terrain: false,

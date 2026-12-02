@@ -9,6 +9,7 @@ use mln_gfx::{DepthMaskType, DepthMode, Size, StencilMode};
 use mln_style::collections::VecMap;
 use mln_style::constants::EXTENT;
 use mln_style::tile_id::CanonicalTileID;
+use mln_style::time::Instant;
 use smallvec::SmallVec;
 
 use crate::camera::{ProjectionData, View};
@@ -199,6 +200,8 @@ pub struct PaintParameters<'a> {
     /// Whether a gesture or an animation moves the camera: draws favor speed
     /// over crispness then.
     pub(crate) camera_moving: bool,
+    /// The frame's time, from the host's clock; `None` in still modes.
+    pub(crate) time_point: Option<Instant>,
     /// The light of the frame.
     pub(crate) light: &'a crate::render::light::EvaluatedLight,
 
@@ -285,6 +288,7 @@ impl<'a> PaintParameters<'a> {
             transform_params,
             view: state,
             camera_moving: frame.camera_moving,
+            time_point: frame.time_point,
             light: &frame.light,
             pass: RenderPass::OPAQUE,
             pixel_ratio: target.pixel_ratio,
@@ -336,6 +340,7 @@ impl<'a> PaintParameters<'a> {
             transform_params: transform,
             view: &transform.view,
             camera_moving: self.camera_moving,
+            time_point: self.time_point,
             light: self.light,
             pass: RenderPass::OPAQUE,
             pixel_ratio: self.pixel_ratio,
@@ -378,6 +383,7 @@ impl<'a> PaintParameters<'a> {
             terrain: self.terrain,
             composites_with_frame_depth: self.composites_with_frame_depth,
             ground: self.ground.clone(),
+            time_point: self.time_point,
             into: if self.drape_tile.is_some() { DrawsInto::Drape { lit: self.drape_lit } } else { DrawsInto::Map },
         }
     }

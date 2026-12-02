@@ -56,6 +56,11 @@ fn ptr_eq_option<T: ?Sized>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
     }
 }
 
+/// Whether `layer` is visible and within its zoom range at `zoom`.
+fn is_visible_at(layer: &dyn RenderLayer, zoom: f64) -> bool {
+    layer.base().style.base().visibility != mln_style::types::VisibilityType::None && layer.supports_zoom(zoom)
+}
+
 /// The render layer of the layer `style`, from its type in `registry`. A
 /// type that the registry lacks breaks the contract that a map and its
 /// renderer register alike; the layer isn't drawn.
@@ -367,15 +372,17 @@ impl RenderOrchestrator {
 
     /// Transitions and evaluates the layers whose values may have changed:
     /// the added and changed ones, the ones whose values depend on a zoom or
-    /// global state that changed, and the ones still transitioning or
-    /// crossfading. Returns the ids of the layers whose evaluated constants
-    /// changed, which lays their sources out again.
+    /// global state that changed, the ones still transitioning or crossfading,
+    /// and the visible ones that asked for another frame or reached their
+    /// scheduled repaint time. Returns the ids of the layers whose evaluated
+    /// constants changed, which lays their sources out again.
     pub(super) fn evaluate_layers(
         &mut self,
         layer_changes: &LayerChanges,
         render_layers_remade: bool,
         clock: &mut FrameClock,
     ) -> VecSet<String> {
+        let zoom = self.zoom_history.last_zoom;
         let mut constants_mask_changed: VecSet<String> = VecSet::new();
         for layer in &mut self.layers {
             let id = layer.id().to_owned();
@@ -405,11 +412,16 @@ impl RenderOrchestrator {
                 layer.transition(parameters);
             }
 
+            let repaint_due = is_visible_at(layer.as_ref(), zoom)
+                && (layer.needs_repaint()
+                    || layer.repaint_at().is_some_and(|at| clock.evaluation.now.is_none_or(|now| now >= at)));
+
             if layer_added_or_changed
                 || zoom_changed_and_matters
                 || global_state_changed_and_matters
                 || clock.evaluation.has_crossfade
                 || layer.has_transition()
+                || repaint_due
             {
                 let previous_mask = layer.base().evaluated_properties.constants_mask();
                 layer.evaluate(&clock.evaluation);
@@ -626,12 +638,27 @@ impl RenderOrchestrator {
             self.placements.place(update_parameters, self.terrain.ground(), &mut self.tile_store, fading_tiles);
         frame.placement_changed = placed.changed;
         frame.symbol_fade_change = placed.fade;
-        if placed.repaint_at.is_some() {
-            frame.repaint_at = placed.repaint_at;
+        if update_parameters.mode == MapMode::Continuous {
+            let layer_repaint_at = self.layer_repaint_at();
+            frame.repaint_at = match (placed.repaint_at, layer_repaint_at) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            frame.needs_repaint = self.has_transitions(update_parameters.time_point);
         }
-        frame.needs_repaint =
-            update_parameters.mode == MapMode::Continuous && self.has_transitions(update_parameters.time_point);
         placed.changed
+    }
+
+    /// The earliest scheduled repaint requested by a visible layer at the
+    /// current zoom whose last evaluation didn't already ask for an immediate
+    /// repaint.
+    fn layer_repaint_at(&self) -> Option<Instant> {
+        let zoom = self.zoom_history.last_zoom;
+        self.layers
+            .iter()
+            .filter(|layer| is_visible_at(layer.as_ref(), zoom) && !layer.needs_repaint())
+            .filter_map(|layer| layer.repaint_at())
+            .min()
     }
 
     pub(crate) fn has_transitions(&self, time_point: Option<Instant>) -> bool {
@@ -643,7 +670,12 @@ impl RenderOrchestrator {
             return true;
         }
 
-        if self.layers.iter().any(|layer| layer.has_transition()) {
+        let zoom = self.zoom_history.last_zoom;
+        if self
+            .layers
+            .iter()
+            .any(|layer| layer.has_transition() || (is_visible_at(layer.as_ref(), zoom) && layer.needs_repaint()))
+        {
             return true;
         }
 

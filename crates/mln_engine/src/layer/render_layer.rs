@@ -15,6 +15,7 @@ use mln_gfx::projection_variant::ProjectionVariant;
 use mln_style::color::Color;
 use mln_style::expression::Dependency;
 use mln_style::layer::{ErasedLayerStyle, LayerStyle, PaintSet, SourceKind, StyleLayerType};
+use mln_style::time::Instant;
 use mln_style::types::{LayerBlendType, VisibilityType};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 use smallvec::SmallVec;
@@ -345,12 +346,25 @@ pub struct Evaluation {
     /// paint properties (e.g. screen-space line widths, patterns, or
     /// translations).
     pub drapes_by_zoom: bool,
+    /// Whether the layer animates continuously and needs another frame on
+    /// the next vsync (in continuous mode).
+    pub needs_repaint: bool,
+    /// When, without `needs_repaint`, the layer changes next on its own
+    /// (in continuous mode): the map schedules a repaint then.
+    pub repaint_at: Option<Instant>,
 }
 
 impl Evaluation {
     /// The layer draws nothing.
-    pub const NONE: Evaluation =
-        Evaluation { draws: false, opaque: false, solid: None, drapes_by_bearing: false, drapes_by_zoom: false };
+    pub const NONE: Evaluation = Evaluation {
+        draws: false,
+        opaque: false,
+        solid: None,
+        drapes_by_bearing: false,
+        drapes_by_zoom: false,
+        needs_repaint: false,
+        repaint_at: None,
+    };
     /// The layer draws, translucent.
     pub const TRANSLUCENT: Evaluation = Evaluation { draws: true, drapes_by_zoom: true, ..Evaluation::NONE };
     /// The layer draws, and may draw in the opaque pass.
@@ -376,6 +390,15 @@ pub struct EvaluateCx<'a, L: Layer> {
     /// The new evaluation of the values, which becomes the layer's once the
     /// hook returns.
     pub evaluated: &'a mut EvaluatedLayer<L::Style>,
+}
+
+impl<L: Layer> EvaluateCx<'_, L> {
+    /// The frame's time, from the host's clock; `None` in still modes, which
+    /// have no clock and show transitions and animations as ended.
+    #[must_use]
+    pub fn time_point(&self) -> Option<Instant> {
+        self.parameters.now
+    }
 }
 
 /// How a layer type meets terrain.
@@ -1079,6 +1102,18 @@ pub trait RenderLayer {
     /// Whether the layer draws in a pass and is visible.
     fn needs_rendering(&self) -> bool {
         self.base().passes != RenderPass::NONE && self.base().style.base().visibility != VisibilityType::None
+    }
+
+    /// Whether the layer's last evaluation asked for another frame on the
+    /// next vsync.
+    fn needs_repaint(&self) -> bool {
+        self.base().evaluation.needs_repaint
+    }
+
+    /// When, without [`needs_repaint`](Self::needs_repaint), the layer's last
+    /// evaluation said it changes next on its own.
+    fn repaint_at(&self) -> Option<Instant> {
+        self.base().evaluation.repaint_at
     }
 
     /// Whether the layer draws at `zoom`. A minimum zoom of 0 is no
