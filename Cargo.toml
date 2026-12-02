@@ -183,7 +183,11 @@ serde = { version = "1.0.229", features = ["derive", "rc"] }
 # SQLite (crates/mln_engine), built from source where the platform has
 # none. A range, because an app
 # links only one sqlite3 and picks the rusqlite version for all its crates.
-rusqlite = ">=0.39.0, <0.44"
+# Apple platforms link the system's SQLite, so the range ends before 0.41,
+# which calls sqlite3_set_clientdata (SQLite 3.44) and sqlite3_error_offset
+# (3.38) unconditionally: iOS 15 ships SQLite 3.36, and macOS 14 3.43. 0.39
+# and 0.40 call neither while their modern_sqlite feature is off.
+rusqlite = ">=0.39.0, <0.41"
 # preserve_order: objects keep their members in document order, which the
 # conversions of serde_json values (the C API's filters and expressions) and
 # the order of their expression errors rely on.
