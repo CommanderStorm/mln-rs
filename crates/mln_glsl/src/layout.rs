@@ -14,9 +14,11 @@
 // - The global set has no platform parameters: swapchains have the identity
 //   transform.
 
+use mln_gfx::gpu::GpuError;
 use mln_gfx::shaders::bindings::{
     BUFFER_IDS, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, GLOBAL_INDEX_ID, MAX_TEXTURES, VERTEX_DRAW_ID, VERTICES_SLOTS,
 };
+use mln_gfx::shaders::program::Program;
 
 /// The descriptor sets of a pipeline layout, by set index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -177,3 +179,61 @@ pub const fn image_sampler_binding(slot: usize) -> u32 {
 /// The size of the push constants of the general pipeline layout: the
 /// drawable's index into its layer's consolidated buffers (`int ubo_index`).
 pub const UBO_INDEX_PUSH_CONSTANT_SIZE: u32 = size_of::<u32>() as u32;
+
+/// What a descriptor binding in the shared layout names: a buffer by its id,
+/// or a texture or its sampler by the texture's slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Resource {
+    Buffer(u32),
+    Texture(u32),
+    Sampler(u32),
+}
+
+/// The set and resource of `binding` in `set` of the shared layout: the
+/// inverse of the `*_binding` functions. `None` for an unknown set or a
+/// binding past its set's range.
+#[must_use]
+pub const fn resource(set: u32, binding: u32) -> Option<(DescriptorSetType, Resource)> {
+    let start = VERTEX_DRAW_ID as u32;
+    let storage = LAYER_STORAGE_COUNT as u32;
+    let set = match set {
+        0 => DescriptorSetType::Global,
+        1 => DescriptorSetType::Layer,
+        2 => DescriptorSetType::DrawableUniform,
+        3 => DescriptorSetType::DrawableImage,
+        _ => return None,
+    };
+    let resource = match set {
+        DescriptorSetType::Global if (binding as usize) < GLOBAL_UNIFORM_COUNT => Resource::Buffer(binding),
+        DescriptorSetType::Layer if binding < storage => Resource::Buffer(binding + start),
+        DescriptorSetType::Layer if (binding as usize) < LAYER_STORAGE_COUNT + LAYER_UNIFORM_COUNT => {
+            Resource::Buffer(binding - storage + FIRST_UNIFORM_ID as u32)
+        }
+        DescriptorSetType::DrawableUniform if (binding as usize) < DRAWABLE_UNIFORM_COUNT + DRAWABLE_VERTEX_COUNT => {
+            Resource::Buffer(binding + start)
+        }
+        DescriptorSetType::DrawableImage if (binding as usize) < IMAGE_TEXTURE_COUNT => Resource::Texture(binding),
+        DescriptorSetType::DrawableImage if (binding as usize) < IMAGE_SAMPLER_START + IMAGE_TEXTURE_COUNT => {
+            Resource::Sampler(binding - IMAGE_SAMPLER_START as u32)
+        }
+        _ => return None,
+    };
+    Some((set, resource))
+}
+
+/// The set and resource of `binding` in `set` of the shared layout, checked
+/// against `program`'s declared textures.
+pub fn resource_for(program: &Program, set: u32, binding: u32) -> Result<(DescriptorSetType, Resource), GpuError> {
+    let Some((set_type, resource)) = resource(set, binding) else {
+        return Err(GpuError::Invalid(format!("{}: no binding {binding} in descriptor set {set}", program.name)));
+    };
+    if let Resource::Texture(slot) | Resource::Sampler(slot) = resource {
+        match program.textures.get(slot as usize) {
+            Some(texture) if !texture.is_unused() => {}
+            _ => {
+                return Err(GpuError::Invalid(format!("{}: no texture at slot {slot} of set {set}", program.name)));
+            }
+        }
+    }
+    Ok((set_type, resource))
+}

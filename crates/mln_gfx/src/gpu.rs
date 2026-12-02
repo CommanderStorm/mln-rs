@@ -19,7 +19,9 @@
 //! locations.
 
 mod ids;
+mod pass;
 pub mod validation;
+mod windows;
 
 use std::any::Any;
 use std::sync::Arc;
@@ -28,6 +30,8 @@ pub use self::ids::{
     BindingsId, BufferId, GeometryId, Id, IdData, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, SlotMap,
     TextureId,
 };
+pub use self::pass::{DynamicChanges, PassState};
+pub use self::windows::{BufferWindows, WindowRing, WindowSync};
 use crate::color_mode::{BlendFunction, Mask, Rgba};
 use crate::cull_face_mode::CullFaceMode;
 use crate::depth_mode::DepthMode;
@@ -37,7 +41,7 @@ use crate::shaders::program::{Attribute, Program, TERRAIN_DEFINE, Variants};
 use crate::size::Size;
 use crate::stencil_mode::{StencilMode, Test};
 use crate::texture2d::SamplerState;
-use crate::types::{DepthFunctionType, DepthMaskType, StencilOpType};
+use crate::types::{CompareFunction, DepthMaskType, StencilOpType};
 
 /// Why a [`Gpu`] call failed.
 #[derive(Debug, thiserror::Error)]
@@ -385,7 +389,7 @@ impl ShaderKey {
 /// ([`DynamicState::depth_range`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DepthState {
-    pub compare: DepthFunctionType,
+    pub compare: CompareFunction,
     pub write: bool,
 }
 
@@ -510,6 +514,30 @@ pub struct BindingsDesc<'a> {
     pub entries: &'a [BindGroupEntry],
 }
 
+impl BindingsDesc<'_> {
+    /// The buffer bound at `id`: `(buffer, offset, size)`.
+    #[must_use]
+    pub fn buffer(&self, id: u32) -> Option<(BufferId, u64, u64)> {
+        self.entries.iter().find_map(|entry| match *entry {
+            BindGroupEntry::Buffer { id: entry_id, buffer, offset, size } if entry_id == id => {
+                Some((buffer, offset, size))
+            }
+            _ => None,
+        })
+    }
+
+    /// The texture and sampler bound at `slot`.
+    #[must_use]
+    pub fn texture(&self, slot: u32) -> Option<(TextureId, SamplerId)> {
+        self.entries.iter().find_map(|entry| match *entry {
+            BindGroupEntry::Texture { slot: entry_slot, texture, sampler } if entry_slot == slot => {
+                Some((texture, sampler))
+            }
+            _ => None,
+        })
+    }
+}
+
 /// What [`Gpu::create_geometry`] makes geometry of.
 #[derive(Clone, Copy, Debug)]
 pub struct GeometryDesc<'a> {
@@ -558,7 +586,7 @@ pub struct PassDesc<'a> {
 
 /// The area of the attachments that draws may write to, in pixels from the
 /// top left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Scissor {
     pub x: u32,
     pub y: u32,
@@ -567,6 +595,18 @@ pub struct Scissor {
 }
 
 impl Scissor {
+    /// The whole of an attachment of `size`.
+    #[must_use]
+    pub fn whole(size: Size) -> Self {
+        Self { x: 0, y: 0, width: size.width, height: size.height }
+    }
+
+    /// Whether the area covers no pixels.
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
     /// This area clipped to an attachment of `size`.
     #[must_use]
     pub fn clamp(self, size: Size) -> Self {

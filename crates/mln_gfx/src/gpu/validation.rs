@@ -13,8 +13,8 @@
 
 use super::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferId, BufferUsage, Draw, GeometryDesc, GeometryId, GpuError,
-    MAX_BASE_VERTEX, PassDesc, PipelineId, ResourceId, SamplerId, ShaderId, TargetFormats, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
+    MAX_BASE_VERTEX, PassDesc, PipelineId, ResourceId, SamplerId, ShaderId, SlotMap, TargetFormats, TextureDesc,
+    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
 };
 use crate::size::Size;
 use crate::util_hash::HashMap;
@@ -49,6 +49,40 @@ pub enum ShaderBinding {
     Buffer { id: u32, min_size: u64 },
     /// The texture at texture slot `slot`, and its sampler.
     Texture { slot: u32 },
+}
+
+impl ShaderBinding {
+    /// Adds `binding` to `reads`, or raises the existing entry's `min_size`
+    /// when `reads` already has a buffer of the same `id` (such as when both
+    /// stages read it). Returns `true` when `binding` was newly inserted.
+    pub fn merge(reads: &mut Vec<ShaderBinding>, binding: ShaderBinding) -> bool {
+        for earlier in reads.iter_mut() {
+            match (earlier, binding) {
+                (ShaderBinding::Buffer { id, min_size }, ShaderBinding::Buffer { id: new_id, min_size: new_size })
+                    if *id == new_id =>
+                {
+                    *min_size = (*min_size).max(new_size);
+                    return false;
+                }
+                (earlier, new) if *earlier == new => return false,
+                _ => {}
+            }
+        }
+        reads.push(binding);
+        true
+    }
+}
+
+/// An error for an operation `what` that requires an open render pass.
+#[must_use]
+pub fn no_pass(what: &str) -> GpuError {
+    GpuError::Invalid(format!("{what} outside a pass"))
+}
+
+/// An error for an operation `what` that cannot run while a render pass is open.
+#[must_use]
+pub fn open_pass(what: &str) -> GpuError {
+    GpuError::Invalid(format!("{what} while a pass is open"))
 }
 
 /// A backend's resources, as the checks of bindings and geometry see them:
@@ -183,7 +217,10 @@ pub struct GeometryRanges {
 /// [`Vertex`](BufferUsage::Vertex) usage from an offset inside it, and an
 /// index buffer of [`Index`](BufferUsage::Index) usage. Returns what the
 /// buffers hold.
-pub fn check_geometry(desc: &GeometryDesc<'_>, lookup: &Lookup<'_>) -> Result<GeometryRanges, GpuError> {
+pub fn check_geometry(
+    desc: &GeometryDesc<'_>,
+    buffer: &dyn Fn(BufferId) -> Option<BufferInfo>,
+) -> Result<GeometryRanges, GpuError> {
     if desc.vertex_buffers.len() != desc.layouts.len() {
         return Err(GpuError::Invalid(format!(
             "{} vertex buffers for {} layouts",
@@ -192,8 +229,8 @@ pub fn check_geometry(desc: &GeometryDesc<'_>, lookup: &Lookup<'_>) -> Result<Ge
         )));
     }
     let mut instances = u32::MAX;
-    for (slot, (&(buffer, offset), layout)) in desc.vertex_buffers.iter().zip(desc.layouts).enumerate() {
-        let info = (lookup.buffer)(buffer).ok_or(GpuError::UnknownId("buffer"))?;
+    for (slot, (&(id, offset), layout)) in desc.vertex_buffers.iter().zip(desc.layouts).enumerate() {
+        let info = buffer(id).ok_or(GpuError::UnknownId("buffer"))?;
         if info.usage != BufferUsage::Vertex {
             return Err(GpuError::Invalid(format!("a {:?} buffer in vertex buffer slot {slot}", info.usage)));
         }
@@ -204,7 +241,7 @@ pub fn check_geometry(desc: &GeometryDesc<'_>, lookup: &Lookup<'_>) -> Result<Ge
             instances = instances.min(elements(layout, info.size - offset));
         }
     }
-    let index = (lookup.buffer)(desc.index_buffer).ok_or(GpuError::UnknownId("buffer"))?;
+    let index = buffer(desc.index_buffer).ok_or(GpuError::UnknownId("buffer"))?;
     if index.usage != BufferUsage::Index {
         return Err(GpuError::Invalid(format!("indices in a {:?} buffer", index.usage)));
     }
@@ -323,6 +360,45 @@ impl Dependents {
         self.made_of.insert(dependent, of);
     }
 
+    /// Inserts `pipeline` into `table`, records that it was made of `shader`,
+    /// and returns its id.
+    pub fn insert_pipeline<P>(
+        &mut self,
+        table: &mut SlotMap<PipelineId, P>,
+        shader: ShaderId,
+        pipeline: P,
+    ) -> PipelineId {
+        let id = table.insert(pipeline);
+        self.pipeline(id, shader);
+        id
+    }
+
+    /// Inserts `bindings` into `table`, records what `desc` made them of, and
+    /// returns their id.
+    pub fn insert_bindings<B>(
+        &mut self,
+        table: &mut SlotMap<BindingsId, B>,
+        desc: &BindingsDesc<'_>,
+        bindings: B,
+    ) -> BindingsId {
+        let id = table.insert(bindings);
+        self.bindings(id, desc);
+        id
+    }
+
+    /// Inserts `geometry` into `table`, records what `desc` made it of, and
+    /// returns its id.
+    pub fn insert_geometry<G>(
+        &mut self,
+        table: &mut SlotMap<GeometryId, G>,
+        desc: &GeometryDesc<'_>,
+        geometry: G,
+    ) -> GeometryId {
+        let id = table.insert(geometry);
+        self.geometry(id, desc);
+        id
+    }
+
     /// Checks that `resource` may be destroyed, and forgets it: fails with
     /// [`GpuError::InUse`] in debug builds for a buffer, texture, sampler
     /// or shader that live pipelines, bindings or geometry were made of.
@@ -332,11 +408,12 @@ impl Dependents {
     pub fn destroy(&mut self, resource: ResourceId) -> Result<(), GpuError> {
         #[cfg(debug_assertions)]
         {
-            let kind = match resource {
-                ResourceId::Buffer(_) => "buffer",
-                ResourceId::Texture(_) => "texture",
-                ResourceId::Sampler(_) => "sampler",
-                ResourceId::Shader(_) => "shader",
+            match resource {
+                ResourceId::Buffer(_) | ResourceId::Texture(_) | ResourceId::Sampler(_) | ResourceId::Shader(_) => {
+                    if self.counts.contains_key(&resource) {
+                        return Err(GpuError::InUse(resource.kind()));
+                    }
+                }
                 ResourceId::Pipeline(_) | ResourceId::Bindings(_) | ResourceId::Geometry(_) => {
                     for of in self.made_of.remove(&resource).into_iter().flatten() {
                         if let Some(count) = self.counts.get_mut(&of) {
@@ -346,12 +423,8 @@ impl Dependents {
                             }
                         }
                     }
-                    return Ok(());
                 }
-                ResourceId::Readback(_) => return Ok(()),
-            };
-            if self.counts.contains_key(&resource) {
-                return Err(GpuError::InUse(kind));
+                ResourceId::Readback(_) => {}
             }
         }
         Ok(())
@@ -536,7 +609,7 @@ pub fn check_readback(info: Option<TextureInfo>, region: TextureRegion) -> Resul
 mod tests {
     use super::*;
     use crate::gfx_types::AttributeDataType;
-    use crate::gpu::{ColorAttachment, LoadOp, SlotMap, VertexAttribute as Attribute};
+    use crate::gpu::{ColorAttachment, LoadOp, VertexAttribute as Attribute};
 
     fn lookup(buffers: &SlotMap<BufferId, BufferInfo>) -> impl Fn(BufferId) -> Option<BufferInfo> + '_ {
         |id| buffers.get(id).copied()
@@ -596,8 +669,7 @@ mod tests {
         };
         let check = |layouts: &[VertexBufferLayout], vertex_buffers: &[(BufferId, u64)], index_buffer| {
             let buffer = lookup(&buffers);
-            let lookup = Lookup { buffer: &buffer, texture: &|_| None, sampler: &|_| false };
-            check_geometry(&GeometryDesc { shader, layouts, vertex_buffers, index_buffer }, &lookup)
+            check_geometry(&GeometryDesc { shader, layouts, vertex_buffers, index_buffer }, &buffer)
         };
         let ranges = check(&[layout(VertexStep::Instance)], &[(vertices, 0)], indices).unwrap();
         assert_eq!(ranges, GeometryRanges { indices: 6, instances: 2 });
@@ -700,5 +772,16 @@ mod tests {
         assert!(matches!(check_readback(depth, region), Err(GpuError::Invalid(_))), "depth");
         assert!(matches!(check_readback(target, region), Err(GpuError::Invalid(_))), "not copy_src");
         assert!(matches!(check_readback(None, region), Err(GpuError::UnknownId("texture"))));
+    }
+
+    #[test]
+    fn shader_binding_merge_keeps_largest_buffer_size() {
+        let mut reads = Vec::new();
+        assert!(ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: 2, min_size: 32 }));
+        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: 2, min_size: 64 }));
+        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: 2, min_size: 16 }));
+        assert!(ShaderBinding::merge(&mut reads, ShaderBinding::Texture { slot: 1 }));
+        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Texture { slot: 1 }));
+        assert_eq!(reads, [ShaderBinding::Buffer { id: 2, min_size: 64 }, ShaderBinding::Texture { slot: 1 }]);
     }
 }

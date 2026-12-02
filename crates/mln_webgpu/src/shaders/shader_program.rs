@@ -11,8 +11,7 @@ use mln_gfx::gpu::{FixedState, GpuError, ShaderKey, VertexBufferLayout, VertexSt
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::WgslSource;
 use mln_gfx::types::{
-    ColorBlendEquationType, ColorBlendFactorType, CullFaceSideType, CullFaceWindingType, DepthFunctionType,
-    StencilFunctionType, StencilOpType,
+    ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType, StencilOpType,
 };
 use mln_gfx::util_hash::HashMap;
 
@@ -140,31 +139,17 @@ fn to_primitive_topology(draw_mode_type: DrawModeType) -> Option<wgpu::Primitive
     })
 }
 
-fn depth_compare_function(func: DepthFunctionType) -> wgpu::CompareFunction {
-    use DepthFunctionType as D;
+fn compare_function(func: CompareFunction) -> wgpu::CompareFunction {
+    use CompareFunction as C;
     match func {
-        D::Never => wgpu::CompareFunction::Never,
-        D::Less => wgpu::CompareFunction::Less,
-        D::Equal => wgpu::CompareFunction::Equal,
-        D::LessEqual => wgpu::CompareFunction::LessEqual,
-        D::Greater => wgpu::CompareFunction::Greater,
-        D::NotEqual => wgpu::CompareFunction::NotEqual,
-        D::GreaterEqual => wgpu::CompareFunction::GreaterEqual,
-        D::Always => wgpu::CompareFunction::Always,
-    }
-}
-
-fn stencil_compare_function(func: StencilFunctionType) -> wgpu::CompareFunction {
-    use StencilFunctionType as S;
-    match func {
-        S::Never => wgpu::CompareFunction::Never,
-        S::Less => wgpu::CompareFunction::Less,
-        S::Equal => wgpu::CompareFunction::Equal,
-        S::LessEqual => wgpu::CompareFunction::LessEqual,
-        S::Greater => wgpu::CompareFunction::Greater,
-        S::NotEqual => wgpu::CompareFunction::NotEqual,
-        S::GreaterEqual => wgpu::CompareFunction::GreaterEqual,
-        S::Always => wgpu::CompareFunction::Always,
+        C::Never => wgpu::CompareFunction::Never,
+        C::Less => wgpu::CompareFunction::Less,
+        C::Equal => wgpu::CompareFunction::Equal,
+        C::LessEqual => wgpu::CompareFunction::LessEqual,
+        C::Greater => wgpu::CompareFunction::Greater,
+        C::NotEqual => wgpu::CompareFunction::NotEqual,
+        C::GreaterEqual => wgpu::CompareFunction::GreaterEqual,
+        C::Always => wgpu::CompareFunction::Always,
     }
 }
 
@@ -213,7 +198,7 @@ pub(crate) fn vertex_format(type_: AttributeDataType) -> Option<wgpu::VertexForm
         A::Float2 => F::Float32x2,
         A::Float3 => F::Float32x3,
         A::Float4 => F::Float32x4,
-        _ => return None,
+        A::Byte3 | A::UByte3 | A::Short3 | A::UShort3 => return None,
     })
 }
 
@@ -452,7 +437,7 @@ impl ShaderProgram {
                 wgpu::StencilState::default()
             } else {
                 let face = wgpu::StencilFaceState {
-                    compare: stencil_compare_function(state.stencil.test.func()),
+                    compare: compare_function(state.stencil.test.func()),
                     fail_op: to_stencil_op(state.stencil.fail),
                     depth_fail_op: to_stencil_op(state.stencil.depth_fail),
                     pass_op: to_stencil_op(state.stencil.pass),
@@ -467,7 +452,7 @@ impl ShaderProgram {
             wgpu::DepthStencilState {
                 format,
                 depth_write_enabled: Some(state.depth.write),
-                depth_compare: Some(depth_compare_function(state.depth.compare)),
+                depth_compare: Some(compare_function(state.depth.compare)),
                 stencil,
                 bias: wgpu::DepthBiasState::default(),
             }

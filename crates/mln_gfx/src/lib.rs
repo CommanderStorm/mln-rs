@@ -35,7 +35,6 @@ pub mod projection_variant;
 pub mod renderer_backend;
 pub mod rendering_stats;
 pub mod ring;
-pub mod scissor_rect;
 pub mod shaders;
 mod size;
 pub mod stencil_mode;
@@ -61,7 +60,6 @@ pub use export::{
 pub use frame::{ConsumerSync, FrameImage, FramePixels, FrameTarget, GpuSync, Handoff, SyncKind, SyncKinds};
 pub use gfx_types::{AttributeDataType, DrawModeType, PrimitiveType};
 pub use renderer_backend::RendererBackend;
-pub use scissor_rect::ScissorRect;
 pub use size::Size;
 pub use stencil_mode::StencilMode;
 pub use types::DepthMaskType;

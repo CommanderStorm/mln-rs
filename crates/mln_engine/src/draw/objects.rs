@@ -79,7 +79,7 @@ pub(crate) fn raw_vertices(
     data_type: AttributeDataType,
 ) -> VertexAttributeArray {
     let mut attributes = VertexAttributeArray::new();
-    if count == 0 || data_type == AttributeDataType::Invalid || data.is_empty() {
+    if count == 0 || data.is_empty() {
         return attributes;
     }
     attributes.set_own(name, data_type, data);

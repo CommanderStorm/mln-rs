@@ -16,7 +16,7 @@ use mln_gfx::gpu::{
 use mln_gfx::shaders::bindings::PROJECTION_ID;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::stencil_mode::StencilMode;
-use mln_gfx::types::DepthFunctionType;
+use mln_gfx::types::CompareFunction;
 use mln_gfx::{Rgba, Size};
 
 use crate::gpu::GlGpu;
@@ -310,7 +310,7 @@ fn imported_framebuffers_draw_as_they_are() {
     let green = BackgroundPropsUBO { color: [0.0, 1.0, 0.0, 1.0], opacity: 1.0, ..BackgroundPropsUBO::default() };
     let background = background(&mut gpu, &green);
     let state =
-        FixedState { depth: DepthState { compare: DepthFunctionType::Always, write: true }, ..background_state() };
+        FixedState { depth: DepthState { compare: CompareFunction::Always, write: true }, ..background_state() };
     let targets = TargetFormats { color: None, depth_stencil: Some(TextureFormat::Depth24PlusStencil8) };
     let layouts = layouts();
     let depth_only = gpu

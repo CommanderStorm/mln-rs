@@ -5,12 +5,12 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use mln_gfx::gpu::validation::{
-    self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PassTarget, PipelineTags, ShaderBinding,
-    TextureInfo,
+    self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding, TextureInfo,
+    no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw,
-    DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId, ReadbackId,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw, DynamicState,
+    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
     ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, TextureDesc, TextureFormat, TextureId, TextureRegion,
     TextureUsage,
 };
@@ -132,35 +132,24 @@ struct OpenPass {
     /// Whether a pipeline statistics query counts the pass's work.
     #[cfg(feature = "bench")]
     counted: bool,
-    target: PassTarget,
+    state: PassState,
     /// The wgpu formats of its attachments, which a custom layer's pass
     /// tells.
     color_format: Option<wgpu::TextureFormat>,
     depth_stencil_format: Option<wgpu::TextureFormat>,
-    /// The pipeline, bindings, global index and geometry set, `None` where
-    /// a draw sets them again.
-    pipeline: Option<PipelineId>,
-    bindings: Option<BindingsId>,
-    global_index: Option<u32>,
-    geometry: Option<GeometryId>,
     /// The vertex buffers bound, by slot, and the index buffer, as
     /// [`Geometry::vertex_ids`]: geometries of other indices or attributes often
     /// share vertex buffers.
     vertex_buffers: Vec<(BufferId, u64)>,
     index_buffer: Option<(BufferId, u64)>,
-    dynamic: Option<DynamicState>,
 }
 
 impl OpenPass {
     /// Forgets what the draws set, as after a custom layer drew.
     fn forget_state(&mut self) {
-        self.pipeline = None;
-        self.bindings = None;
-        self.global_index = None;
-        self.geometry = None;
+        self.state.forget();
         self.vertex_buffers.clear();
         self.index_buffer = None;
-        self.dynamic = None;
     }
 }
 
@@ -391,14 +380,6 @@ impl WebGpu {
         Ok((pass, color_format, depth_stencil_format))
     }
 
-    fn no_pass(what: &str) -> GpuError {
-        GpuError::Invalid(format!("{what} outside a pass"))
-    }
-
-    fn open_pass(what: &str) -> GpuError {
-        GpuError::Invalid(format!("{what} while a pass is open"))
-    }
-
     /// Blocks until the GPU has finished `submission`, or everything
     /// submitted with `None`.
     #[cfg(not(target_family = "wasm"))]
@@ -547,9 +528,7 @@ fn shader_bindings(shader: &ShaderProgram) -> Vec<ShaderBinding> {
                     ShaderBinding::Texture { slot: declaration::texture_slot(info.binding) as u32 }
                 }
             };
-            if !bindings.contains(&binding) {
-                bindings.push(binding);
-            }
+            ShaderBinding::merge(&mut bindings, binding);
         }
     }
     bindings
@@ -752,7 +731,7 @@ impl Gpu for WebGpu {
     /// Draws each level from the one before, in a pass of its own.
     fn generate_mipmaps(&mut self, texture: TextureId) -> Result<(), GpuError> {
         if self.pass.is_some() {
-            return Err(Self::open_pass("generating mips"));
+            return Err(open_pass("generating mips"));
         }
         let texture = self.textures.get_mut(texture).ok_or(GpuError::UnknownId("texture"))?;
         if texture.levels.is_empty() {
@@ -828,7 +807,7 @@ impl Gpu for WebGpu {
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
-        let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
+        let shader = self.shaders.require(desc.shader)?;
         let pipeline = shader.program.render_pipeline(
             desc.vertex_buffers,
             &desc.state,
@@ -837,13 +816,11 @@ impl Gpu for WebGpu {
         )?;
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
-        let id = self.pipelines.insert(Pipeline { pipeline, tags });
-        self.dependents.pipeline(id, desc.shader);
-        Ok(id)
+        Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, Pipeline { pipeline, tags }))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
-        let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
+        let shader = self.shaders.require(desc.shader)?;
         let elements = {
             let (buffer, texture) = self.info();
             let sampler = |id| self.samplers.contains_key(id);
@@ -877,17 +854,8 @@ impl Gpu for WebGpu {
                 };
                 let resource = match info.type_ {
                     BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
-                        let (buffer, offset, size) = desc
-                            .entries
-                            .iter()
-                            .find_map(|entry| match *entry {
-                                BindGroupEntry::Buffer { id, buffer, offset, size } if id == info.binding => {
-                                    Some((buffer, offset, size))
-                                }
-                                _ => None,
-                            })
-                            .ok_or_else(missing)?;
-                        let buffer = self.buffers.get(buffer).ok_or(GpuError::UnknownId("buffer"))?;
+                        let (buffer, offset, size) = desc.buffer(info.binding).ok_or_else(missing)?;
+                        let buffer = self.buffers.require(buffer)?;
                         wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                             buffer: &buffer.buffer,
                             offset: buffer.offset + offset,
@@ -900,24 +868,11 @@ impl Gpu for WebGpu {
                     | BindingType::UnfilterableTexture => {
                         let sampler = matches!(info.type_, BindingType::Sampler | BindingType::NonFilteringSampler);
                         let texture_slot = declaration::texture_slot(info.binding) as u32;
-                        let (texture, texture_sampler) = desc
-                            .entries
-                            .iter()
-                            .find_map(|entry| match *entry {
-                                BindGroupEntry::Texture { slot, texture, sampler } if slot == texture_slot => {
-                                    Some((texture, sampler))
-                                }
-                                _ => None,
-                            })
-                            .ok_or_else(missing)?;
+                        let (texture, texture_sampler) = desc.texture(texture_slot).ok_or_else(missing)?;
                         if sampler {
-                            wgpu::BindingResource::Sampler(
-                                self.samplers.get(texture_sampler).ok_or(GpuError::UnknownId("sampler"))?,
-                            )
+                            wgpu::BindingResource::Sampler(self.samplers.require(texture_sampler)?)
                         } else {
-                            wgpu::BindingResource::TextureView(
-                                &self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?.view,
-                            )
+                            wgpu::BindingResource::TextureView(&self.textures.require(texture)?.view)
                         }
                     }
                 };
@@ -933,37 +888,34 @@ impl Gpu for WebGpu {
             groups.push((group, bind_group));
         }
         let tags = BindingsTags { shader: desc.shader, elements };
-        let id = self.bindings.insert(Bindings { groups, index_slot, tags });
-        self.dependents.bindings(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_bindings(&mut self.bindings, desc, Bindings { groups, index_slot, tags }))
     }
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
-        if !self.shaders.contains_key(desc.shader) {
-            return Err(GpuError::UnknownId("shader"));
-        }
+        self.shaders.check(desc.shader)?;
         let ranges = {
-            let (buffer, texture) = self.info();
-            let lookup = Lookup { buffer: &buffer, texture: &texture, sampler: &|_| false };
-            validation::check_geometry(desc, &lookup)?
+            let (buffer, _) = self.info();
+            validation::check_geometry(desc, &buffer)?
         };
         let native = |id: BufferId, offset: u64| {
-            let buffer = self.buffers.get(id).ok_or(GpuError::UnknownId("buffer"))?;
+            let buffer = self.buffers.require(id)?;
             Ok::<_, GpuError>((buffer.buffer.clone(), buffer.offset + offset..buffer.offset + buffer.size))
         };
         let vertex_buffers =
             desc.vertex_buffers.iter().map(|&(id, offset)| native(id, offset)).collect::<Result<Vec<_>, _>>()?;
         let index_buffer = native(desc.index_buffer, 0)?;
         let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
-        let id = self.geometries.insert(Geometry {
-            vertex_buffers,
-            index_buffer,
-            vertex_ids: desc.vertex_buffers.to_vec(),
-            index_id: (desc.index_buffer, 0),
-            tags,
-        });
-        self.dependents.geometry(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_geometry(
+            &mut self.geometries,
+            desc,
+            Geometry {
+                vertex_buffers,
+                index_buffer,
+                vertex_ids: desc.vertex_buffers.to_vec(),
+                index_id: (desc.index_buffer, 0),
+                tags,
+            },
+        ))
     }
 
     /// Drops this backend's references: wgpu keeps a resource while
@@ -985,7 +937,7 @@ impl Gpu for WebGpu {
 
     fn begin_pass(&mut self, desc: &PassDesc<'_>) -> Result<(), GpuError> {
         if self.pass.is_some() {
-            return Err(Self::open_pass("a pass"));
+            return Err(open_pass("a pass"));
         }
         let target = {
             let (_, texture) = self.info();
@@ -999,46 +951,42 @@ impl Gpu for WebGpu {
             #[cfg(feature = "bench")]
             counted,
             pass,
-            target,
+            state: PassState::with_dynamic(
+                target,
+                DynamicState {
+                    depth_range: (0.0, 1.0),
+                    scissor: Scissor::whole(target.size),
+                    stencil_reference: 0,
+                    blend_constant: Rgba::new(0.0, 0.0, 0.0, 0.0),
+                    line_width: 1.0,
+                },
+            ),
             color_format,
             depth_stencil_format,
-            pipeline: None,
-            bindings: None,
-            global_index: None,
-            geometry: None,
             vertex_buffers: Vec::new(),
             index_buffer: None,
-            dynamic: Some(DynamicState {
-                depth_range: (0.0, 1.0),
-                scissor: Scissor { x: 0, y: 0, width: target.size.width, height: target.size.height },
-                stencil_reference: 0,
-                blend_constant: Rgba::new(0.0, 0.0, 0.0, 0.0),
-                line_width: 1.0,
-            }),
         });
         Ok(())
     }
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
-        let open = self.pass.as_mut().ok_or_else(|| Self::no_pass("a draw"))?;
-        let pipeline = self.pipelines.get(draw.pipeline).ok_or(GpuError::UnknownId("pipeline"))?;
-        let bindings = self.bindings.get(draw.bindings).ok_or(GpuError::UnknownId("bindings"))?;
-        let geometry = self.geometries.get(draw.geometry).ok_or(GpuError::UnknownId("geometry"))?;
-        validation::check_draw(draw, open.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
+        let open = self.pass.as_mut().ok_or_else(|| no_pass("a draw"))?;
+        let pipeline = self.pipelines.require(draw.pipeline)?;
+        let bindings = self.bindings.require(draw.bindings)?;
+        let geometry = self.geometries.require(draw.geometry)?;
+        validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
         let pass = &mut open.pass;
-        if open.pipeline != Some(draw.pipeline) {
+        if open.state.set_pipeline(draw.pipeline) {
             pass.set_pipeline(&pipeline.pipeline);
-            open.pipeline = Some(draw.pipeline);
         }
-        let bindings_changed = open.bindings != Some(draw.bindings);
+        let bindings_changed = open.state.set_bindings(draw.bindings);
         if bindings_changed {
             for (slot, group) in &bindings.groups {
                 pass.set_bind_group(*slot, group, &[]);
             }
-            open.bindings = Some(draw.bindings);
         }
         if let Some(slot) = bindings.index_slot
-            && (bindings_changed || open.global_index != Some(draw.global_index))
+            && (bindings_changed || open.state.global_index != Some(draw.global_index))
         {
             self.index_table.reserve(self.device.device(), self.device.queue(), draw.global_index);
             let (group, offset) = self
@@ -1046,9 +994,9 @@ impl Gpu for WebGpu {
                 .get(draw.global_index)
                 .ok_or_else(|| GpuError::Invalid(format!("global index {}", draw.global_index)))?;
             pass.set_bind_group(slot, group, &[offset]);
-            open.global_index = Some(draw.global_index);
+            open.state.global_index = Some(draw.global_index);
         }
-        if open.geometry != Some(draw.geometry) {
+        if open.state.set_geometry(draw.geometry) {
             for (slot, ((buffer, range), id)) in geometry.vertex_buffers.iter().zip(&geometry.vertex_ids).enumerate() {
                 if open.vertex_buffers.get(slot) != Some(id) {
                     pass.set_vertex_buffer(slot as u32, buffer.slice(range.clone()));
@@ -1063,25 +1011,20 @@ impl Gpu for WebGpu {
                 pass.set_index_buffer(buffer.slice(range.clone()), wgpu::IndexFormat::Uint16);
                 open.index_buffer = Some(geometry.index_id);
             }
-            open.geometry = Some(draw.geometry);
         }
-        let dynamic = draw.dynamic;
-        let last = open.dynamic.replace(dynamic);
-        let changed = |same: fn(&DynamicState, &DynamicState) -> bool| last.is_none_or(|last| !same(&last, &dynamic));
-        if changed(|a, b| a.depth_range == b.depth_range) {
-            let size = open.target.size;
-            let (min, max) = dynamic.depth_range;
+        let changes = open.state.update_dynamic(draw.dynamic);
+        if let Some((min, max)) = changes.depth_range {
+            let size = open.state.target.size;
             pass.set_viewport(0.0, 0.0, size.width as f32, size.height as f32, min, max);
         }
-        if changed(|a, b| a.scissor == b.scissor) {
-            let Scissor { x, y, width, height } = dynamic.scissor.clamp(open.target.size);
+        if let Some(Scissor { x, y, width, height }) = changes.scissor {
             pass.set_scissor_rect(x, y, width, height);
         }
-        if changed(|a, b| a.stencil_reference == b.stencil_reference) {
-            pass.set_stencil_reference(dynamic.stencil_reference);
+        if let Some(reference) = changes.stencil_reference {
+            pass.set_stencil_reference(reference);
         }
-        if changed(|a, b| a.blend_constant == b.blend_constant) {
-            pass.set_blend_constant(wgpu_color(dynamic.blend_constant));
+        if let Some(color) = changes.blend_constant {
+            pass.set_blend_constant(wgpu_color(color));
         }
         // WebGPU draws lines 1 pixel wide.
         let indices = draw.first_index..draw.first_index + draw.index_count;
@@ -1120,7 +1063,7 @@ impl Gpu for WebGpu {
 
     fn end_pass(&mut self) -> Result<(), GpuError> {
         #[cfg_attr(not(feature = "bench"), expect(unused_mut, reason = "only the benchmarks' builds count the pass"))]
-        let mut open = self.pass.take().ok_or_else(|| Self::no_pass("the end of a pass"))?;
+        let mut open = self.pass.take().ok_or_else(|| no_pass("the end of a pass"))?;
         #[cfg(feature = "bench")]
         if open.counted {
             crate::bench::Queries::end(&mut open.pass);
@@ -1131,7 +1074,7 @@ impl Gpu for WebGpu {
 
     fn flush(&mut self, wait: bool) -> Result<(), GpuError> {
         if self.pass.is_some() {
-            return Err(Self::open_pass("a flush"));
+            return Err(open_pass("a flush"));
         }
         if !wait && self.encoder.is_none() && self.writes.is_empty() {
             return Ok(());
@@ -1149,7 +1092,7 @@ impl Gpu for WebGpu {
     /// readback's where it's as big, else a new one.
     fn read_texture(&mut self, texture: TextureId, region: TextureRegion) -> Result<ReadbackId, GpuError> {
         if self.pass.is_some() {
-            return Err(Self::open_pass("a readback"));
+            return Err(open_pass("a readback"));
         }
         let texture = self.textures.get(texture).map(|texture| texture.texture.clone());
         let readback = validation::check_readback(texture.as_ref().map(texture_info), region)?;

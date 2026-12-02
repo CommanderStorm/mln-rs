@@ -4,8 +4,7 @@ use mln_gfx::color_mode::BlendFunction;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{FixedState, TextureFormat};
 use mln_gfx::types::{
-    ColorBlendEquationType, ColorBlendFactorType, CullFaceSideType, CullFaceWindingType, DepthFunctionType,
-    StencilFunctionType, StencilOpType,
+    ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType, StencilOpType,
 };
 use windows::Win32::Foundation::FALSE;
 use windows::Win32::Graphics::Direct3D::{
@@ -108,7 +107,7 @@ pub(crate) fn vertex_format(value: AttributeDataType) -> Option<DXGI_FORMAT> {
         A::Float2 => DXGI_FORMAT_R32G32_FLOAT,
         A::Float3 => DXGI_FORMAT_R32G32B32_FLOAT,
         A::Float4 => DXGI_FORMAT_R32G32B32A32_FLOAT,
-        _ => return None,
+        A::Byte3 | A::UByte3 | A::Short3 | A::UShort3 => return None,
     })
 }
 
@@ -214,29 +213,16 @@ pub(crate) fn rasterizer(state: &FixedState) -> D3D12_RASTERIZER_DESC {
     }
 }
 
-fn depth_func(value: DepthFunctionType) -> D3D12_COMPARISON_FUNC {
+fn compare_func(value: CompareFunction) -> D3D12_COMPARISON_FUNC {
     match value {
-        DepthFunctionType::Never => D3D12_COMPARISON_FUNC_NEVER,
-        DepthFunctionType::Less => D3D12_COMPARISON_FUNC_LESS,
-        DepthFunctionType::Equal => D3D12_COMPARISON_FUNC_EQUAL,
-        DepthFunctionType::LessEqual => D3D12_COMPARISON_FUNC_LESS_EQUAL,
-        DepthFunctionType::Greater => D3D12_COMPARISON_FUNC_GREATER,
-        DepthFunctionType::NotEqual => D3D12_COMPARISON_FUNC_NOT_EQUAL,
-        DepthFunctionType::GreaterEqual => D3D12_COMPARISON_FUNC_GREATER_EQUAL,
-        DepthFunctionType::Always => D3D12_COMPARISON_FUNC_ALWAYS,
-    }
-}
-
-fn stencil_func(value: StencilFunctionType) -> D3D12_COMPARISON_FUNC {
-    match value {
-        StencilFunctionType::Never => D3D12_COMPARISON_FUNC_NEVER,
-        StencilFunctionType::Less => D3D12_COMPARISON_FUNC_LESS,
-        StencilFunctionType::Equal => D3D12_COMPARISON_FUNC_EQUAL,
-        StencilFunctionType::LessEqual => D3D12_COMPARISON_FUNC_LESS_EQUAL,
-        StencilFunctionType::Greater => D3D12_COMPARISON_FUNC_GREATER,
-        StencilFunctionType::NotEqual => D3D12_COMPARISON_FUNC_NOT_EQUAL,
-        StencilFunctionType::GreaterEqual => D3D12_COMPARISON_FUNC_GREATER_EQUAL,
-        StencilFunctionType::Always => D3D12_COMPARISON_FUNC_ALWAYS,
+        CompareFunction::Never => D3D12_COMPARISON_FUNC_NEVER,
+        CompareFunction::Less => D3D12_COMPARISON_FUNC_LESS,
+        CompareFunction::Equal => D3D12_COMPARISON_FUNC_EQUAL,
+        CompareFunction::LessEqual => D3D12_COMPARISON_FUNC_LESS_EQUAL,
+        CompareFunction::Greater => D3D12_COMPARISON_FUNC_GREATER,
+        CompareFunction::NotEqual => D3D12_COMPARISON_FUNC_NOT_EQUAL,
+        CompareFunction::GreaterEqual => D3D12_COMPARISON_FUNC_GREATER_EQUAL,
+        CompareFunction::Always => D3D12_COMPARISON_FUNC_ALWAYS,
     }
 }
 
@@ -261,12 +247,12 @@ pub(crate) fn depth_stencil(state: &FixedState, has_depth_stencil: bool) -> D3D1
         StencilFailOp: stencil_op(stencil.fail),
         StencilDepthFailOp: stencil_op(stencil.depth_fail),
         StencilPassOp: stencil_op(stencil.pass),
-        StencilFunc: stencil_func(stencil.test.func()),
+        StencilFunc: compare_func(stencil.test.func()),
     };
     D3D12_DEPTH_STENCIL_DESC {
         DepthEnable: has_depth_stencil.into(),
         DepthWriteMask: if state.depth.write { D3D12_DEPTH_WRITE_MASK_ALL } else { D3D12_DEPTH_WRITE_MASK_ZERO },
-        DepthFunc: depth_func(state.depth.compare),
+        DepthFunc: compare_func(state.depth.compare),
         StencilEnable: (has_depth_stencil && !stencil.is_disabled()).into(),
         StencilReadMask: stencil.test.masked().unwrap_or(0xFF) as u8,
         StencilWriteMask: stencil.write_mask as u8,

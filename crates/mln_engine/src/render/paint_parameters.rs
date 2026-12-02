@@ -4,8 +4,8 @@ use glam::{DMat4, DVec4};
 use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, PassDesc, Scissor, TargetFormats};
 use mln_gfx::shaders::layer_ubo::GlobalPaintParamsUBO;
 use mln_gfx::stencil_mode::Test;
-use mln_gfx::types::{DepthFunctionType, StencilOpType};
-use mln_gfx::{DepthMaskType, DepthMode, ScissorRect, Size, StencilMode};
+use mln_gfx::types::{CompareFunction, StencilOpType};
+use mln_gfx::{DepthMaskType, DepthMode, Size, StencilMode};
 use mln_style::collections::VecMap;
 use mln_style::constants::EXTENT;
 use mln_style::tile_id::CanonicalTileID;
@@ -236,7 +236,7 @@ pub struct PaintParameters<'a> {
     pub(crate) opaque_pass_cutoff: u32,
     pub(crate) symbol_fade_change: f32,
 
-    pub(crate) scissor_rect: ScissorRect,
+    pub(crate) scissor_rect: Scissor,
     /// Where the frame draws the map as it lends layers the backend's
     /// commands ([`Lent::projection`](crate::draw::draws::Lent::projection)),
     /// set before the first lend.
@@ -262,7 +262,7 @@ impl<'a> PaintParameters<'a> {
         frame: &'a Frame,
         pixel_ratio: f32,
         renderable_size: Size,
-        scissor_rect: ScissorRect,
+        scissor_rect: Scissor,
     ) -> Self {
         let transform_params = &frame.transform;
         let state = &transform_params.view;
@@ -343,7 +343,7 @@ impl<'a> PaintParameters<'a> {
             opaque_pass_cutoff: 0,
             // A drape draws no symbols, and keeps no fade of theirs.
             symbol_fade_change: 1.0,
-            scissor_rect: ScissorRect { x: 0, y: 0, width: size.width, height: size.height },
+            scissor_rect: Scissor::whole(size),
             lent_projection: None,
         }
     }
@@ -401,7 +401,8 @@ impl<'a> PaintParameters<'a> {
     /// Where draws draw now, `None` outside a pass.
     pub(crate) fn draw_target(&self) -> Option<DrawTarget> {
         let (size, targets) = self.pass_target()?;
-        Some(DrawTarget { size, targets, scissor: clamped_scissor(self.scissor_rect, size) })
+        let clamped = self.scissor_rect.clamp(size);
+        Some(DrawTarget { size, targets, scissor: (!clamped.is_empty()).then_some(clamped) })
     }
 
     /// Begins `pass` on `gpu`, the context's, which draws then draw
@@ -549,7 +550,7 @@ impl<'a> PaintParameters<'a> {
         let steps =
             (1u32.wrapping_add(self.current_layer)).wrapping_mul(Self::NUM_SUBLAYERS as u32).wrapping_add(u32::from(n));
         let depth = self.depth_range_size + steps as f32 * Self::DEPTH_EPSILON;
-        DepthMode { func: DepthFunctionType::LessEqual, mask, range: (depth, depth) }
+        DepthMode { func: CompareFunction::LessEqual, mask, range: (depth, depth) }
     }
 
     /// The depth of `depth_mode_for_sublayer(0, ..)` where 2D layers write
@@ -562,7 +563,7 @@ impl<'a> PaintParameters<'a> {
 
     #[must_use]
     pub(crate) fn depth_mode_for_3d(&self, mask: DepthMaskType) -> DepthMode {
-        DepthMode { func: DepthFunctionType::LessEqual, mask, range: (0.0, self.depth_range_size) }
+        DepthMode { func: CompareFunction::LessEqual, mask, range: (0.0, self.depth_range_size) }
     }
 
     pub(crate) fn clear_stencil(&mut self, gpu: &mut dyn Gpu) {
@@ -681,12 +682,4 @@ impl<'a> PaintParameters<'a> {
             pass: StencilOpType::Replace,
         }
     }
-}
-
-/// `rect` within a target of `size`, `None` where nothing of it is.
-fn clamped_scissor(rect: ScissorRect, size: Size) -> Option<Scissor> {
-    let (x, y) = (rect.x as u32, rect.y as u32);
-    let width = if x < size.width { rect.width.min(size.width - x) } else { 0 };
-    let height = if y < size.height { rect.height.min(size.height - y) } else { 0 };
-    (width > 0 && height > 0).then_some(Scissor { x, y, width, height })
 }

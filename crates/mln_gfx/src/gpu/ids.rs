@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use slotmap::{DefaultKey, Key as _, KeyData};
 
+use super::GpuError;
+
 /// What an id is made of: its slot and the slot's version, and a tag of the
 /// [`SlotMap`] that made it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -15,17 +17,23 @@ pub struct IdData {
 
 /// An id that a [`SlotMap`] hands out.
 pub trait Id: Copy {
+    /// The resource kind name used in [`GpuError::UnknownId`] and
+    /// [`GpuError::InUse`].
+    const KIND: &'static str;
+
     fn from_data(data: IdData) -> Self;
     fn data(self) -> IdData;
 }
 
 macro_rules! ids {
-    ($($(#[$attribute:meta])* $name:ident;)*) => {$(
+    ($($(#[$attribute:meta])* $name:ident => $kind:literal;)*) => {$(
         $(#[$attribute])*
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name(IdData);
 
         impl Id for $name {
+            const KIND: &'static str = $kind;
+
             fn from_data(data: IdData) -> $name {
                 $name(data)
             }
@@ -39,21 +47,21 @@ macro_rules! ids {
 
 ids! {
     /// A buffer a [`Gpu`](super::Gpu) owns.
-    BufferId;
+    BufferId => "buffer";
     /// A texture a [`Gpu`](super::Gpu) owns.
-    TextureId;
+    TextureId => "texture";
     /// A sampler a [`Gpu`](super::Gpu) owns.
-    SamplerId;
+    SamplerId => "sampler";
     /// A compiled program a [`Gpu`](super::Gpu) owns.
-    ShaderId;
+    ShaderId => "shader";
     /// A render pipeline a [`Gpu`](super::Gpu) owns.
-    PipelineId;
+    PipelineId => "pipeline";
     /// The buffers and textures a shader's draws bind, which a [`Gpu`](super::Gpu) owns.
-    BindingsId;
+    BindingsId => "bindings";
     /// The vertex and index buffers draws read, which a [`Gpu`](super::Gpu) owns.
-    GeometryId;
+    GeometryId => "geometry";
     /// A copy of a texture's texels out of a [`Gpu`](super::Gpu), which [`take_readback`](super::Gpu::take_readback) reads.
-    ReadbackId;
+    ReadbackId => "readback";
 }
 
 /// Any id, which [`Gpu::destroy`](super::Gpu::destroy) takes.
@@ -67,6 +75,24 @@ pub enum ResourceId {
     Bindings(BindingsId),
     Geometry(GeometryId),
     Readback(ReadbackId),
+}
+
+impl ResourceId {
+    /// The resource kind name used in [`GpuError::UnknownId`] and
+    /// [`GpuError::InUse`].
+    #[must_use]
+    pub const fn kind(self) -> &'static str {
+        match self {
+            ResourceId::Buffer(_) => BufferId::KIND,
+            ResourceId::Texture(_) => TextureId::KIND,
+            ResourceId::Sampler(_) => SamplerId::KIND,
+            ResourceId::Shader(_) => ShaderId::KIND,
+            ResourceId::Pipeline(_) => PipelineId::KIND,
+            ResourceId::Bindings(_) => BindingsId::KIND,
+            ResourceId::Geometry(_) => GeometryId::KIND,
+            ResourceId::Readback(_) => ReadbackId::KIND,
+        }
+    }
 }
 
 macro_rules! resource_ids {
@@ -131,6 +157,21 @@ impl<K: Id, V> SlotMap<K, V> {
         self.map.get_mut(slot)
     }
 
+    /// The entry for `key`, or [`GpuError::UnknownId`] naming `K::KIND`.
+    pub fn require(&self, key: K) -> Result<&V, GpuError> {
+        self.get(key).ok_or(GpuError::UnknownId(K::KIND))
+    }
+
+    /// The mutable entry for `key`, or [`GpuError::UnknownId`] naming `K::KIND`.
+    pub fn require_mut(&mut self, key: K) -> Result<&mut V, GpuError> {
+        self.get_mut(key).ok_or(GpuError::UnknownId(K::KIND))
+    }
+
+    /// Fails with [`GpuError::UnknownId`] if `key` isn't in this map.
+    pub fn check(&self, key: K) -> Result<(), GpuError> {
+        if self.contains_key(key) { Ok(()) } else { Err(GpuError::UnknownId(K::KIND)) }
+    }
+
     pub fn contains_key(&self, key: K) -> bool {
         self.get(key).is_some()
     }
@@ -138,6 +179,12 @@ impl<K: Id, V> SlotMap<K, V> {
     pub fn remove(&mut self, key: K) -> Option<V> {
         let slot = self.slot(key)?;
         self.map.remove(slot)
+    }
+
+    /// Removes and returns the entry for `key`, or [`GpuError::UnknownId`]
+    /// naming `K::KIND`.
+    pub fn take(&mut self, key: K) -> Result<V, GpuError> {
+        self.remove(key).ok_or(GpuError::UnknownId(K::KIND))
     }
 
     #[must_use]

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, TargetFormats};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, TargetFormats};
 use mln_gfx::rendering_stats::{RenderingStats, TerrainStats};
 use mln_gfx::shaders::bindings::PAINT_PARAMS_ID;
-use mln_gfx::{FrameImage, Handoff, Rgba, ScissorRect};
+use mln_gfx::{FrameImage, Handoff, Rgba};
 use mln_style::error::Error;
 use mln_style::time::Instant;
 
@@ -561,15 +561,15 @@ impl Encoder {
         let renderable_size = image.size;
         let frustum_offset = state.frustum_offset();
         let pixel_ratio = f64::from(self.pixel_ratio);
-        let scissor_rect = ScissorRect {
-            x: (frustum_offset.left * pixel_ratio) as i32,
-            y: (frustum_offset.top * pixel_ratio) as i32,
+        let scissor_rect = Scissor {
+            x: (frustum_offset.left * pixel_ratio) as u32,
+            y: (frustum_offset.top * pixel_ratio) as u32,
             width: renderable_size
                 .width
-                .wrapping_sub(((frustum_offset.left + frustum_offset.right) * pixel_ratio) as u32),
+                .saturating_sub(((frustum_offset.left + frustum_offset.right) * pixel_ratio) as u32),
             height: renderable_size
                 .height
-                .wrapping_sub(((frustum_offset.top + frustum_offset.bottom) * pixel_ratio) as u32),
+                .saturating_sub(((frustum_offset.top + frustum_offset.bottom) * pixel_ratio) as u32),
         };
 
         let composites_with_frame_depth =

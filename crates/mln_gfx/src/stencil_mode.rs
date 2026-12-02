@@ -1,4 +1,4 @@
-use crate::types::{StencilFunctionType, StencilOpType};
+use crate::types::{CompareFunction, StencilOpType};
 
 /// A stencil test. `Never` and `Always` have no mask; the others carry one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -16,16 +16,16 @@ pub enum Test {
 impl Test {
     /// The static `func` of the active alternative.
     #[must_use]
-    pub fn func(self) -> StencilFunctionType {
+    pub fn func(self) -> CompareFunction {
         match self {
-            Test::Never => StencilFunctionType::Never,
-            Test::Less { .. } => StencilFunctionType::Less,
-            Test::Equal { .. } => StencilFunctionType::Equal,
-            Test::LessEqual { .. } => StencilFunctionType::LessEqual,
-            Test::Greater { .. } => StencilFunctionType::Greater,
-            Test::NotEqual { .. } => StencilFunctionType::NotEqual,
-            Test::GreaterEqual { .. } => StencilFunctionType::GreaterEqual,
-            Test::Always => StencilFunctionType::Always,
+            Test::Never => CompareFunction::Never,
+            Test::Less { .. } => CompareFunction::Less,
+            Test::Equal { .. } => CompareFunction::Equal,
+            Test::LessEqual { .. } => CompareFunction::LessEqual,
+            Test::Greater { .. } => CompareFunction::Greater,
+            Test::NotEqual { .. } => CompareFunction::NotEqual,
+            Test::GreaterEqual { .. } => CompareFunction::GreaterEqual,
+            Test::Always => CompareFunction::Always,
         }
     }
 

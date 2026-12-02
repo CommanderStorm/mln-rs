@@ -48,14 +48,13 @@ pub(crate) fn engine(stage: Stage) -> String {
 
 /// The declarations of what `stage` of `program` reads: its attributes, its
 /// blocks, with the paint parameters', and its textures' samplers, as the
-/// program's GL ES `declarations` qualify them. Fails for an attribute of a
-/// format that GL can't bind and for a vertex buffer, which GL ES binds as
-/// attributes.
+/// program's GL ES `declarations` qualify them. Fails for a vertex buffer,
+/// which GL ES binds as attributes.
 pub(crate) fn program(program: &Program, declarations: &GlslEsDeclarations, stage: Stage) -> Result<String, String> {
     let mut out = String::new();
     if stage == Stage::Vertex {
         for (location, _, attribute) in program.locations() {
-            let ty = input_type(program, attribute)?;
+            let ty = input_type(program, attribute);
             let precision = precision::attribute(declarations, attribute).qualifier();
             write_conditional(&mut out, program.attribute_condition(attribute).as_deref(), |out| {
                 let _ = writeln!(out, "layout(location = {location}) in {precision} {ty} a_{};", attribute.name);
@@ -120,14 +119,13 @@ fn declare_member(out: &mut String, declarations: &GlslEsDeclarations, block: &B
 
 /// The GLSL type that reads `program`'s `attribute`: floats, as many as its
 /// format has, or two of a property of one.
-fn input_type(program: &Program, attribute: &Attribute) -> Result<&'static str, String> {
-    let format = attribute_format(attribute.format)
-        .ok_or_else(|| format!("GL binds no attribute of {:?}, as {} is", attribute.format, attribute.name))?;
-    Ok(match format.components {
+fn input_type(program: &Program, attribute: &Attribute) -> &'static str {
+    let format = attribute_format(attribute.format);
+    match format.components {
         1 if program.is_property(attribute) => "vec2",
         1 => "float",
         2 => "vec2",
         3 => "vec3",
         _ => "vec4",
-    })
+    }
 }

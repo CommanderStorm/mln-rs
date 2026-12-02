@@ -11,23 +11,22 @@ use mln_gfx::color_mode::{BlendFunction, Mask};
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::validation::{
-    self, BindingsTags, BufferInfo, Dependents, GeometryTags, LayoutTags, Lookup, PassTarget, PipelineTags,
-    ShaderBinding, TextureInfo,
+    self, BindingsTags, BufferInfo, Dependents, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding,
+    TextureInfo, no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState,
-    Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc,
-    PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilState, TargetFormats,
-    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute,
-    VertexBufferLayout, VertexStep,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState, Draw, FixedState,
+    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
+    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilState, TargetFormats, TextureDesc, TextureFormat,
+    TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{
-    ColorBlendEquationType, ColorBlendFactorType, CullFaceSideType, CullFaceWindingType, DepthFunctionType,
-    StencilFunctionType, StencilOpType, TextureFilterType, TextureWrapType,
+    ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType,
+    StencilOpType, TextureFilterType, TextureWrapType,
 };
 use mln_gfx::util_hash::HashMap;
 use objc2::Message;
@@ -189,20 +188,15 @@ struct Readback {
     number: u64,
 }
 
-/// The open pass's encoder, and what the draws in it set so far: `None`
-/// where a draw sets it again.
+/// The open pass's encoder, and what the draws in it set so far.
+///
+/// The geometry key includes, when emulating base vertex/instance offsets on
+/// devices without `base_vertex_instance`, the `(base_vertex, first_instance)`
+/// whose offsets are currently bound.
 struct OpenPass {
     encoder: Id<dyn MTLRenderCommandEncoder>,
-    target: PassTarget,
+    state: PassState<(GeometryId, i32, u32)>,
     formats: AttachmentFormats,
-    pipeline: Option<PipelineId>,
-    bindings: Option<BindingsId>,
-    global_index: Option<u32>,
-    /// The bound geometry and, when emulating base vertex/instance offsets on
-    /// devices without `base_vertex_instance`, the `(base_vertex, first_instance)`
-    /// whose offsets are currently bound.
-    geometry: Option<(GeometryId, i32, u32)>,
-    dynamic: Option<DynamicState>,
 }
 
 /// A copy out of the staging buffer of a flush.
@@ -630,7 +624,7 @@ impl MetalGpu {
             cull: CullFaceMode::disabled(),
             blend: BlendFunction::Replace,
             color_mask: Mask { r: true, g: true, b: true, a: true },
-            depth: DepthState { compare: DepthFunctionType::Always, write: false },
+            depth: DepthState { compare: CompareFunction::Always, write: false },
             stencil: StencilState::from(&StencilMode::disabled()),
         };
         let targets = TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: None };
@@ -654,11 +648,11 @@ impl MetalGpu {
         }
         let descriptor = MTLDepthStencilDescriptor::new();
         if let Some(format) = format {
-            descriptor.setDepthCompareFunction(map_depth_func(depth.compare));
+            descriptor.setDepthCompareFunction(map_compare_func(depth.compare));
             descriptor.setDepthWriteEnabled(depth.write);
             if format.has_stencil() {
                 let face = MTLStencilDescriptor::new();
-                face.setStencilCompareFunction(map_stencil_func(stencil.test.func()));
+                face.setStencilCompareFunction(map_compare_func(stencil.test.func()));
                 face.setReadMask(stencil.test.masked().unwrap_or(u32::MAX));
                 face.setWriteMask(stencil.write_mask);
                 face.setStencilFailureOperation(map_operation(stencil.fail));
@@ -866,8 +860,7 @@ fn vertex_descriptor(
             GpuError::Unsupported(format!("{name}: vertex buffer slot {slot} past Metal's buffer indexes"))
         })?;
         for (attribute, location) in attributes {
-            let format = vertex_format(attribute.format)
-                .ok_or_else(|| GpuError::Unsupported(format!("vertex attribute format {:?}", attribute.format)))?;
+            let format = vertex_format(attribute.format);
             // SAFETY: the shaders' attribute indexes are below Metal's 31,
             // and the buffer index below MAX_BUFFERS.
             unsafe {
@@ -956,7 +949,7 @@ fn shader_bindings(
                 Resource::Texture(slot) | Resource::Sampler(slot) => Some(ShaderBinding::Texture { slot }),
             };
             if let Some(read) = read {
-                merge_read(&mut reads, read);
+                ShaderBinding::merge(&mut reads, read);
             }
             match bindings.iter_mut().find(|binding| binding.resource == resource && binding.index == index) {
                 Some(binding) if vertex => binding.vertex = true,
@@ -966,24 +959,6 @@ fn shader_bindings(
         }
     }
     Ok((bindings, reads))
-}
-
-/// Adds `read` to `reads`: of a buffer that a shader's two stages read, as
-/// many bytes as either reads.
-fn merge_read(reads: &mut Vec<ShaderBinding>, read: ShaderBinding) {
-    for earlier in reads.iter_mut() {
-        match (earlier, read) {
-            (ShaderBinding::Buffer { id, min_size }, ShaderBinding::Buffer { id: read_id, min_size: read_size })
-                if *id == read_id =>
-            {
-                *min_size = (*min_size).max(read_size);
-                return;
-            }
-            (earlier, read) if *earlier == read => return,
-            _ => {}
-        }
-    }
-    reads.push(read);
 }
 
 /// A shader's vertex function, and its fragment function, if it has one.
@@ -1100,29 +1075,16 @@ fn blend_factor(factor: ColorBlendFactorType) -> MTLBlendFactor {
     }
 }
 
-pub(crate) fn map_depth_func(func: DepthFunctionType) -> MTLCompareFunction {
+pub(crate) fn map_compare_func(func: CompareFunction) -> MTLCompareFunction {
     match func {
-        DepthFunctionType::Never => MTLCompareFunction::Never,
-        DepthFunctionType::Less => MTLCompareFunction::Less,
-        DepthFunctionType::Equal => MTLCompareFunction::Equal,
-        DepthFunctionType::LessEqual => MTLCompareFunction::LessEqual,
-        DepthFunctionType::Greater => MTLCompareFunction::Greater,
-        DepthFunctionType::NotEqual => MTLCompareFunction::NotEqual,
-        DepthFunctionType::GreaterEqual => MTLCompareFunction::GreaterEqual,
-        DepthFunctionType::Always => MTLCompareFunction::Always,
-    }
-}
-
-pub(crate) fn map_stencil_func(func: StencilFunctionType) -> MTLCompareFunction {
-    match func {
-        StencilFunctionType::Never => MTLCompareFunction::Never,
-        StencilFunctionType::Less => MTLCompareFunction::Less,
-        StencilFunctionType::Equal => MTLCompareFunction::Equal,
-        StencilFunctionType::LessEqual => MTLCompareFunction::LessEqual,
-        StencilFunctionType::Greater => MTLCompareFunction::Greater,
-        StencilFunctionType::NotEqual => MTLCompareFunction::NotEqual,
-        StencilFunctionType::GreaterEqual => MTLCompareFunction::GreaterEqual,
-        StencilFunctionType::Always => MTLCompareFunction::Always,
+        CompareFunction::Never => MTLCompareFunction::Never,
+        CompareFunction::Less => MTLCompareFunction::Less,
+        CompareFunction::Equal => MTLCompareFunction::Equal,
+        CompareFunction::LessEqual => MTLCompareFunction::LessEqual,
+        CompareFunction::Greater => MTLCompareFunction::Greater,
+        CompareFunction::NotEqual => MTLCompareFunction::NotEqual,
+        CompareFunction::GreaterEqual => MTLCompareFunction::GreaterEqual,
+        CompareFunction::Always => MTLCompareFunction::Always,
     }
 }
 
@@ -1166,10 +1128,10 @@ pub(crate) fn primitive_type(mode: DrawModeType) -> Option<MTLPrimitiveType> {
     }
 }
 
-pub(crate) fn vertex_format(type_: AttributeDataType) -> Option<MTLVertexFormat> {
+pub(crate) fn vertex_format(type_: AttributeDataType) -> MTLVertexFormat {
     use AttributeDataType as A;
     use MTLVertexFormat as F;
-    Some(match type_ {
+    match type_ {
         A::Byte => F::Char,
         A::Byte2 => F::Char2,
         A::Byte3 => F::Char3,
@@ -1199,8 +1161,7 @@ pub(crate) fn vertex_format(type_: AttributeDataType) -> Option<MTLVertexFormat>
         A::Float2 => F::Float2,
         A::Float3 => F::Float3,
         A::Float4 => F::Float4,
-        _ => return None,
-    })
+    }
 }
 
 /// The format of textures of `pixel_format`, `None` for a format the
@@ -1411,14 +1372,12 @@ impl Gpu for MetalGpu {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
         let pipeline = autoreleasepool(|_| self.make_pipeline(desc))?;
-        let id = self.pipelines.insert(pipeline);
-        self.dependents.pipeline(id, desc.shader);
-        Ok(id)
+        Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, pipeline))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
         self.reflect(desc.shader)?;
-        let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
+        let shader = self.shaders.require(desc.shader)?;
         let name = shader.program.name;
         let table = shader.table.as_ref().ok_or_else(|| GpuError::Invalid(format!("{name}: no reflection")))?;
         let elements = {
@@ -1437,15 +1396,6 @@ impl Gpu for MetalGpu {
         };
         let missing =
             |what: &str, id: u32| GpuError::Invalid(format!("{name} reads {what} {id}, which no entry binds"));
-        let texture_entry = |id: u32| {
-            desc.entries
-                .iter()
-                .find_map(|entry| match *entry {
-                    BindGroupEntry::Texture { slot, texture, sampler } if slot == id => Some((texture, sampler)),
-                    _ => None,
-                })
-                .ok_or_else(|| missing("texture", id))
-        };
         let mut bindings = Bindings {
             buffers: Vec::new(),
             textures: Vec::new(),
@@ -1458,46 +1408,34 @@ impl Gpu for MetalGpu {
             match binding.resource {
                 Resource::GlobalIndex => bindings.global_index.push(slot),
                 Resource::Buffer(id) => {
-                    let (buffer, offset) = desc
-                        .entries
-                        .iter()
-                        .find_map(|entry| match *entry {
-                            BindGroupEntry::Buffer { id: entry_id, buffer, offset, .. } if entry_id == id => {
-                                Some((buffer, offset as usize))
-                            }
-                            _ => None,
-                        })
-                        .ok_or_else(|| missing("buffer", id))?;
-                    let buffer = &self.buffers.get(buffer).ok_or(GpuError::UnknownId("buffer"))?.buffer;
-                    bindings.buffers.push((slot, buffer.clone(), offset));
+                    let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing("buffer", id))?;
+                    let buffer = &self.buffers.require(buffer)?.buffer;
+                    bindings.buffers.push((slot, buffer.clone(), offset as usize));
                 }
                 Resource::Texture(id) => {
-                    let (texture, _) = texture_entry(id)?;
+                    let (texture, _) = desc.texture(id).ok_or_else(|| missing("texture", id))?;
                     bindings.textures.push((slot, self.texture(texture)?.texture.clone()));
                 }
                 Resource::Sampler(id) => {
-                    let (_, sampler) = texture_entry(id)?;
-                    let sampler = self.samplers.get(sampler).ok_or(GpuError::UnknownId("sampler"))?;
+                    let (_, sampler) = desc.texture(id).ok_or_else(|| missing("texture", id))?;
+                    let sampler = self.samplers.require(sampler)?;
                     bindings.samplers.push((slot, sampler.clone()));
                 }
             }
         }
-        let id = self.bindings.insert(bindings);
-        self.dependents.bindings(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_bindings(&mut self.bindings, desc, bindings))
     }
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
-        let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
+        let shader = self.shaders.require(desc.shader)?;
         let (program, active_attributes) = (shader.program, shader.active_attributes);
         let ranges = {
             let buffer =
                 |id| self.buffers.get(id).map(|buffer: &Buffer| BufferInfo { usage: buffer.usage, size: buffer.size });
-            let lookup = Lookup { buffer: &buffer, texture: &|_| None, sampler: &|_| false };
-            validation::check_geometry(desc, &lookup)?
+            validation::check_geometry(desc, &buffer)?
         };
         let (_, indices) = vertex_descriptor(program, active_attributes, desc.layouts)?;
-        let native = |id| self.buffers.get(id).map(|buffer| buffer.buffer.clone()).ok_or(GpuError::UnknownId("buffer"));
+        let native = |id| Ok::<_, GpuError>(self.buffers.require(id)?.buffer.clone());
         let mut vertex_buffers = Vec::with_capacity(desc.vertex_buffers.len());
         for ((&(buffer, offset), layout), index) in desc.vertex_buffers.iter().zip(desc.layouts).zip(indices) {
             if let Some(index) = index {
@@ -1512,9 +1450,7 @@ impl Gpu for MetalGpu {
         }
         let index_buffer = native(desc.index_buffer)?;
         let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
-        let id = self.geometries.insert(Geometry { vertex_buffers, index_buffer, tags });
-        self.dependents.geometry(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_geometry(&mut self.geometries, desc, Geometry { vertex_buffers, index_buffer, tags }))
     }
 
     /// Drops this backend's reference: the command buffers that use a
@@ -1556,26 +1492,17 @@ impl Gpu for MetalGpu {
                 depth,
                 stencil: depth.filter(|&format| has_stencil(format)),
             };
-            self.pass = Some(OpenPass {
-                encoder,
-                target,
-                formats,
-                pipeline: None,
-                bindings: None,
-                global_index: None,
-                geometry: None,
-                dynamic: None,
-            });
+            self.pass = Some(OpenPass { encoder, state: PassState::new(target), formats });
             Ok(())
         })
     }
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
         let open = self.pass.as_mut().ok_or_else(|| no_pass("a draw"))?;
-        let pipeline = self.pipelines.get(draw.pipeline).ok_or(GpuError::UnknownId("pipeline"))?;
-        let bindings = self.bindings.get(draw.bindings).ok_or(GpuError::UnknownId("bindings"))?;
-        let geometry = self.geometries.get(draw.geometry).ok_or(GpuError::UnknownId("geometry"))?;
-        validation::check_draw(draw, open.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
+        let pipeline = self.pipelines.require(draw.pipeline)?;
+        let bindings = self.bindings.require(draw.bindings)?;
+        let geometry = self.geometries.require(draw.geometry)?;
+        validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
         let (bind_base_vertex, bind_first_instance) =
             if self.base_vertex_instance { (0, 0) } else { (draw.base_vertex, draw.first_instance) };
         if !self.base_vertex_instance {
@@ -1593,16 +1520,15 @@ impl Gpu for MetalGpu {
             return Ok(());
         }
         let encoder = &open.encoder;
-        if open.pipeline != Some(draw.pipeline) {
+        if open.state.set_pipeline(draw.pipeline) {
             encoder.setRenderPipelineState(&pipeline.state);
             encoder.setDepthStencilState(Some(&pipeline.depth_stencil));
             encoder.setCullMode(pipeline.cull);
             encoder.setFrontFacingWinding(pipeline.winding);
-            open.pipeline = Some(draw.pipeline);
         }
         // SAFETY (each set): the bindings and geometry keep what they bind
         // alive, and the command buffer keeps what it uses.
-        let bindings_changed = open.bindings != Some(draw.bindings);
+        let bindings_changed = open.state.set_bindings(draw.bindings);
         if bindings_changed {
             for (slot, buffer, offset) in &bindings.buffers {
                 unsafe {
@@ -1634,9 +1560,9 @@ impl Gpu for MetalGpu {
                     }
                 }
             }
-            open.bindings = Some(draw.bindings);
         }
-        if bindings_changed || open.global_index != Some(draw.global_index) {
+        let global_changed = open.state.set_global_index(draw.global_index);
+        if bindings_changed || global_changed {
             let bytes = NonNull::from(&draw.global_index).cast();
             let length = size_of::<u32>();
             for slot in &bindings.global_index {
@@ -1651,22 +1577,16 @@ impl Gpu for MetalGpu {
                     }
                 }
             }
-            open.global_index = Some(draw.global_index);
         }
-        let geometry_key = (draw.geometry, bind_base_vertex, bind_first_instance);
-        if open.geometry != Some(geometry_key) {
+        if open.state.set_geometry((draw.geometry, bind_base_vertex, bind_first_instance)) {
             for vb in &geometry.vertex_buffers {
                 let offset = shifted_offset(vb, bind_base_vertex, bind_first_instance)?;
                 unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&vb.buffer), offset, vb.index) };
             }
-            open.geometry = Some(geometry_key);
         }
-        let dynamic = draw.dynamic;
-        let last = open.dynamic.replace(dynamic);
-        let changed = |same: fn(&DynamicState, &DynamicState) -> bool| last.is_none_or(|last| !same(&last, &dynamic));
-        let (width, height) = (open.target.size.width as usize, open.target.size.height as usize);
-        if changed(|a, b| a.depth_range == b.depth_range) {
-            let (near, far) = dynamic.depth_range;
+        let changes = open.state.update_dynamic(draw.dynamic);
+        let (width, height) = (open.state.target.size.width as usize, open.state.target.size.height as usize);
+        if let Some((near, far)) = changes.depth_range {
             encoder.setViewport(MTLViewport {
                 originX: 0.0,
                 originY: 0.0,
@@ -1676,9 +1596,8 @@ impl Gpu for MetalGpu {
                 zfar: f64::from(far),
             });
         }
-        if changed(|a, b| a.scissor == b.scissor) {
+        if let Some(scissor) = changes.scissor {
             // Metal rejects a scissor past the attachments.
-            let scissor = dynamic.scissor.clamp(Size { width: width as u32, height: height as u32 });
             encoder.setScissorRect(MTLScissorRect {
                 x: scissor.x as usize,
                 y: scissor.y as usize,
@@ -1686,11 +1605,10 @@ impl Gpu for MetalGpu {
                 height: scissor.height as usize,
             });
         }
-        if changed(|a, b| a.stencil_reference == b.stencil_reference) {
-            encoder.setStencilReferenceValue(dynamic.stencil_reference);
+        if let Some(reference) = changes.stencil_reference {
+            encoder.setStencilReferenceValue(reference);
         }
-        if changed(|a, b| a.blend_constant == b.blend_constant) {
-            let color = dynamic.blend_constant;
+        if let Some(color) = changes.blend_constant {
             encoder.setBlendColorRed_green_blue_alpha(color.r, color.g, color.b, color.a);
         }
         // Metal draws no wide lines.
@@ -1736,11 +1654,7 @@ impl Gpu for MetalGpu {
                 formats: open.formats,
                 sample_count: 1,
             });
-            open.pipeline = None;
-            open.bindings = None;
-            open.global_index = None;
-            open.geometry = None;
-            open.dynamic = None;
+            open.state.forget();
             Ok(())
         })
     }
@@ -1812,14 +1726,6 @@ fn texture_info(texture: &Texture) -> TextureInfo {
             copy_src: texture.copy_src,
         },
     }
-}
-
-fn no_pass(what: &str) -> GpuError {
-    GpuError::Invalid(format!("{what} outside a pass"))
-}
-
-fn open_pass(what: &str) -> GpuError {
-    GpuError::Invalid(format!("{what} while a pass is open"))
 }
 
 impl Drop for MetalGpu {

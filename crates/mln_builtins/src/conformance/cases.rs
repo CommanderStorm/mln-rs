@@ -18,7 +18,7 @@ use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{DepthFunctionType, TextureFilterType};
+use mln_gfx::types::{CompareFunction, TextureFilterType};
 use mln_gfx::{Rgba, Size};
 
 use super::{EXTENT, SIZE, buffer, draw, dynamic, fixed, location, position_layout, quad, slot, tile_matrix, whole};
@@ -469,7 +469,7 @@ pub fn depth_only(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let mut depth_desc =
         background(left.shader, TargetFormats { color: None, depth_stencil: Some(TextureFormat::Depth32Float) });
     depth_desc.state.color_mask = ColorMode::disabled().mask;
-    depth_desc.state.depth = DepthState { compare: DepthFunctionType::Always, write: true };
+    depth_desc.state.depth = DepthState { compare: CompareFunction::Always, write: true };
     let depth_pipeline = gpu.create_pipeline(&depth_desc)?;
     gpu.begin_pass(&PassDesc {
         label: "depth only",
@@ -487,7 +487,7 @@ pub fn depth_only(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     // holds: the right half, which the depth-only pass left cleared.
     let mut desc =
         background(frame.shader, TargetFormats { depth_stencil: Some(TextureFormat::Depth32Float), ..RGBA8 });
-    desc.state.depth = DepthState { compare: DepthFunctionType::Less, write: false };
+    desc.state.depth = DepthState { compare: CompareFunction::Less, write: false };
     let tested = gpu.create_pipeline(&desc)?;
     gpu.begin_pass(&PassDesc {
         depth_stencil: Some(DepthStencilAttachment { texture: depth, depth: LoadOp::Load, stencil: LoadOp::Load }),

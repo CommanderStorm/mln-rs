@@ -31,10 +31,10 @@ pub enum ColorBlendFactorType {
     OneMinusConstantAlpha,
 }
 
-/// Depth function type
+/// Comparison function for depth and stencil tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
-pub enum DepthFunctionType {
+pub enum CompareFunction {
     Never,
     Less,
     Equal,
@@ -52,20 +52,6 @@ pub enum DepthMaskType {
     ReadOnly = 0,
     /// The depth buffer is updated by the new fragments' depth
     ReadWrite = 1,
-}
-
-/// Stencil function type
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum StencilFunctionType {
-    Never,
-    Less,
-    Equal,
-    LessEqual,
-    Greater,
-    NotEqual,
-    GreaterEqual,
-    Always,
 }
 
 /// Stencil operation type

@@ -3,8 +3,7 @@
 use ash::vk;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::types::{
-    ColorBlendEquationType, ColorBlendFactorType, CullFaceSideType, CullFaceWindingType, DepthFunctionType,
-    StencilFunctionType, StencilOpType,
+    ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType, StencilOpType,
 };
 
 #[must_use]
@@ -40,7 +39,6 @@ pub(crate) fn format(value: AttributeDataType) -> vk::Format {
         A::Float2 => vk::Format::R32G32_SFLOAT,
         A::Float3 => vk::Format::R32G32B32_SFLOAT,
         A::Float4 => vk::Format::R32G32B32A32_SFLOAT,
-        _ => vk::Format::UNDEFINED,
     }
 }
 
@@ -105,30 +103,16 @@ pub(crate) fn blend_factor(value: ColorBlendFactorType) -> vk::BlendFactor {
 }
 
 #[must_use]
-pub(crate) fn depth_compare_op(value: DepthFunctionType) -> vk::CompareOp {
+pub(crate) fn compare_op(value: CompareFunction) -> vk::CompareOp {
     match value {
-        DepthFunctionType::Never => vk::CompareOp::NEVER,
-        DepthFunctionType::Less => vk::CompareOp::LESS,
-        DepthFunctionType::Equal => vk::CompareOp::EQUAL,
-        DepthFunctionType::LessEqual => vk::CompareOp::LESS_OR_EQUAL,
-        DepthFunctionType::Greater => vk::CompareOp::GREATER,
-        DepthFunctionType::NotEqual => vk::CompareOp::NOT_EQUAL,
-        DepthFunctionType::GreaterEqual => vk::CompareOp::GREATER_OR_EQUAL,
-        DepthFunctionType::Always => vk::CompareOp::ALWAYS,
-    }
-}
-
-#[must_use]
-pub(crate) fn stencil_compare_op(value: StencilFunctionType) -> vk::CompareOp {
-    match value {
-        StencilFunctionType::Never => vk::CompareOp::NEVER,
-        StencilFunctionType::Less => vk::CompareOp::LESS,
-        StencilFunctionType::Equal => vk::CompareOp::EQUAL,
-        StencilFunctionType::LessEqual => vk::CompareOp::LESS_OR_EQUAL,
-        StencilFunctionType::Greater => vk::CompareOp::GREATER,
-        StencilFunctionType::NotEqual => vk::CompareOp::NOT_EQUAL,
-        StencilFunctionType::GreaterEqual => vk::CompareOp::GREATER_OR_EQUAL,
-        StencilFunctionType::Always => vk::CompareOp::ALWAYS,
+        CompareFunction::Never => vk::CompareOp::NEVER,
+        CompareFunction::Less => vk::CompareOp::LESS,
+        CompareFunction::Equal => vk::CompareOp::EQUAL,
+        CompareFunction::LessEqual => vk::CompareOp::LESS_OR_EQUAL,
+        CompareFunction::Greater => vk::CompareOp::GREATER,
+        CompareFunction::NotEqual => vk::CompareOp::NOT_EQUAL,
+        CompareFunction::GreaterEqual => vk::CompareOp::GREATER_OR_EQUAL,
+        CompareFunction::Always => vk::CompareOp::ALWAYS,
     }
 }
 

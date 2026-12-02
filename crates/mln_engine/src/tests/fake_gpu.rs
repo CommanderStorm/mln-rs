@@ -70,20 +70,20 @@ impl FakeGpu {
     }
 
     fn buffer(&self, buffer: BufferId) -> Result<BufferInfo, GpuError> {
-        self.buffers.get(buffer).copied().ok_or(GpuError::UnknownId("buffer"))
+        self.buffers.require(buffer).copied()
     }
 
     fn texture(&self, texture: TextureId) -> Result<TextureInfo, GpuError> {
-        self.textures.get(texture).copied().ok_or(GpuError::UnknownId("texture"))
+        self.textures.require(texture).copied()
     }
 
     fn shader(&self, shader: ShaderId) -> Result<(), GpuError> {
-        self.shaders.get(shader).copied().ok_or(GpuError::UnknownId("shader"))
+        self.shaders.check(shader)
     }
 
     fn outside_pass(&self, call: &str) -> Result<(), GpuError> {
         if self.in_pass {
-            return Err(GpuError::Invalid(format!("{call} while a pass is open")));
+            return Err(validation::open_pass(call));
         }
         Ok(())
     }
@@ -143,9 +143,7 @@ impl Gpu for FakeGpu {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
         self.shader(desc.shader)?;
-        let pipeline = self.pipelines.insert(());
-        self.dependents.pipeline(pipeline, desc.shader);
-        Ok(pipeline)
+        Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, ()))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
@@ -155,13 +153,11 @@ impl Gpu for FakeGpu {
                 BindGroupEntry::Buffer { buffer, .. } => drop(self.buffer(buffer)?),
                 BindGroupEntry::Texture { texture, sampler, .. } => {
                     self.texture(texture)?;
-                    self.samplers.get(sampler).ok_or(GpuError::UnknownId("sampler"))?;
+                    self.samplers.check(sampler)?;
                 }
             }
         }
-        let bindings = self.bindings.insert(());
-        self.dependents.bindings(bindings, desc);
-        Ok(bindings)
+        Ok(self.dependents.insert_bindings(&mut self.bindings, desc, ()))
     }
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
@@ -170,9 +166,7 @@ impl Gpu for FakeGpu {
             self.buffer(buffer)?;
         }
         self.buffer(desc.index_buffer)?;
-        let geometry = self.geometry.insert(());
-        self.dependents.geometry(geometry, desc);
-        Ok(geometry)
+        Ok(self.dependents.insert_geometry(&mut self.geometry, desc, ()))
     }
 
     fn destroy(&mut self, resource: ResourceId) -> Result<(), GpuError> {
@@ -206,11 +200,11 @@ impl Gpu for FakeGpu {
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
         if !self.in_pass {
-            return Err(GpuError::Invalid("a draw outside a pass".to_owned()));
+            return Err(validation::no_pass("a draw"));
         }
-        self.pipelines.get(draw.pipeline).ok_or(GpuError::UnknownId("pipeline"))?;
-        self.bindings.get(draw.bindings).ok_or(GpuError::UnknownId("bindings"))?;
-        self.geometry.get(draw.geometry).ok_or(GpuError::UnknownId("geometry"))?;
+        self.pipelines.check(draw.pipeline)?;
+        self.bindings.check(draw.bindings)?;
+        self.geometry.check(draw.geometry)?;
         Ok(())
     }
 
@@ -221,7 +215,7 @@ impl Gpu for FakeGpu {
 
     fn end_pass(&mut self) -> Result<(), GpuError> {
         if !self.in_pass {
-            return Err(GpuError::Invalid("end_pass without a pass".to_owned()));
+            return Err(validation::no_pass("end_pass"));
         }
         self.in_pass = false;
         Ok(())
@@ -238,7 +232,7 @@ impl Gpu for FakeGpu {
     }
 
     fn take_readback(&mut self, readback: ReadbackId, _wait: bool) -> Result<Option<Vec<u8>>, GpuError> {
-        let len = self.readbacks.remove(readback).ok_or(GpuError::UnknownId("readback"))?;
+        let len = self.readbacks.take(readback)?;
         Ok(Some(vec![0; len]))
     }
 }

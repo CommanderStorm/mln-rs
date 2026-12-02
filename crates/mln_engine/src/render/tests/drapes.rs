@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use glam::DVec4;
-use mln_gfx::ScissorRect;
+use mln_gfx::gpu::Scissor;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::constants::EXTENT;
 use mln_style::geo::LatLng;
@@ -50,7 +50,7 @@ fn a_drape_clears_its_stencil_over_its_whole_target() {
         let frame = Frame::new(view, false);
         let (mut clip_masks, mut layer_composite) = (ClipMasks::default(), LayerComposite::default());
         let size = mln_gfx::Size::new(512, 512);
-        let scissor = ScissorRect { x: 0, y: 0, width: size.width, height: size.height };
+        let scissor = Scissor::whole(size);
         let mut parameters =
             PaintParameters::new(context, &mut clip_masks, &mut layer_composite, false, &frame, 1.0, size, scissor);
         assert!(!parameters.context.caps().clear_stencil_with_pass);

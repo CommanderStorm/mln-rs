@@ -88,22 +88,21 @@ fn declare_struct(out: &mut String, block: &Block, size: usize) {
 }
 
 /// The vertex stage's input, `VertexStage`, of `program`'s attributes; empty
-/// for a program without attributes. Fails for an attribute of a format that
-/// no MSL type reads.
-pub(crate) fn vertex_input(program: &Program) -> Result<String, GpuError> {
+/// for a program without attributes.
+pub(crate) fn vertex_input(program: &Program) -> String {
     let mut out = String::new();
     if program.locations().next().is_none() {
-        return Ok(out);
+        return out;
     }
     out.push_str("struct VertexStage {\n");
     for (location, _, attribute) in program.locations() {
-        let ty = input_type(attribute, program.is_property(attribute))?;
+        let ty = input_type(attribute, program.is_property(attribute));
         write_conditional(&mut out, program.attribute_condition(attribute).as_deref(), |out| {
             let _ = writeln!(out, "    {ty} {} [[attribute({location})]];", attribute.name);
         });
     }
     out.push_str("};\n");
-    Ok(out)
+    out
 }
 
 /// The parameters of `stage`'s main function for what it reads of the
@@ -162,13 +161,12 @@ fn texture_parameters(texture: &ProgramTexture, slot: usize) -> String {
 }
 
 /// The MSL type that reads `attribute`, a property's if `property`.
-fn input_type(attribute: &Attribute, property: bool) -> Result<&'static str, GpuError> {
+fn input_type(attribute: &Attribute, property: bool) -> &'static str {
     use AttributeDataType::{
-        Byte, Byte2, Byte3, Byte4, Float, Float2, Float3, Float4, Int, Int2, Int3, Int4, Invalid, Short, Short2,
-        Short3, Short4, UByte, UByte2, UByte3, UByte4, UByte4Normalized, UInt, UInt2, UInt3, UInt4, UShort, UShort2,
-        UShort3, UShort4, UShort8,
+        Byte, Byte2, Byte3, Byte4, Float, Float2, Float3, Float4, Int, Int2, Int3, Int4, Short, Short2, Short3, Short4,
+        UByte, UByte2, UByte3, UByte4, UByte4Normalized, UInt, UInt2, UInt3, UInt4, UShort, UShort2, UShort3, UShort4,
     };
-    Ok(match attribute.format {
+    match attribute.format {
         Float if property => "float2",
         Float => "float",
         Float2 => "float2",
@@ -198,13 +196,7 @@ fn input_type(attribute: &Attribute, property: bool) -> Result<&'static str, Gpu
         UInt2 => "uint2",
         UInt3 => "uint3",
         UInt4 => "uint4",
-        UShort8 | Invalid => {
-            return Err(GpuError::Unsupported(format!(
-                "no MSL type reads attribute {} of {:?}",
-                attribute.name, attribute.format
-            )));
-        }
-    })
+    }
 }
 
 #[cfg(test)]
@@ -246,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_variant_reads_a_property_per_vertex_where_it_has_no_uniform() {
-        let input = vertex_input(&CIRCLE).unwrap();
+        let input = vertex_input(&CIRCLE);
         assert!(input.contains("    short2 pos [[attribute(0)]];\n"), "{input}");
         assert!(input.contains("#if !defined(HAS_UNIFORM_u_color)\n    float4 color [[attribute(1)]];\n#endif\n"));
         assert!(input.contains("#if defined(TERRAIN)\n    float ground_height [[attribute(8)]];\n#endif\n"));
@@ -259,6 +251,6 @@ mod tests {
         let paint = "#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_opacity)\n\
                      , device const float* wallPaint [[buffer(8)]]\n#endif\n";
         assert!(vertex.contains(paint), "{vertex}");
-        assert_eq!(vertex_input(&FILL_EXTRUSION_PULLED).unwrap(), "");
+        assert_eq!(vertex_input(&FILL_EXTRUSION_PULLED), "");
     }
 }

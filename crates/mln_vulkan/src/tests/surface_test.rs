@@ -40,7 +40,7 @@ use mln_gfx::shaders::bindings::PROJECTION_ID;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::stencil_mode::StencilMode;
-use mln_gfx::types::DepthFunctionType;
+use mln_gfx::types::CompareFunction;
 use mln_gfx::{Error, FramePixels, RendererBackend as _, Rgba, Size};
 
 use crate::renderer_backend::SurfaceProvider;
@@ -277,7 +277,7 @@ impl Scene {
                     cull: CullFaceMode::disabled(),
                     blend: color_mode.blend_function,
                     color_mask: color_mode.mask,
-                    depth: DepthState { compare: DepthFunctionType::LessEqual, write: true },
+                    depth: DepthState { compare: CompareFunction::LessEqual, write: true },
                     stencil: StencilState::from(&StencilMode::disabled()),
                 },
                 targets,

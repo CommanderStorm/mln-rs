@@ -141,7 +141,7 @@ impl Declaration {
         if inputs.peek().is_some() {
             vertex_input.push_str("struct VertexInput {\n");
             for (location, _, attribute) in inputs {
-                let ty = input_type(attribute, program.is_property(attribute))?;
+                let ty = input_type(attribute, program.is_property(attribute));
                 _ = writeln!(vertex_input, "    @location({location}) {}: {ty},", attribute.name);
             }
             vertex_input.push_str("};\n");
@@ -167,7 +167,7 @@ fn visibility(stages: Stages) -> wgpu::ShaderStages {
 
 /// The WGSL type that the vertex stage reads `attribute` as: of its
 /// format, but a property's float values as a pair, to mix by zoom.
-fn input_type(attribute: &Attribute, property: bool) -> Result<String, GpuError> {
+fn input_type(attribute: &Attribute, property: bool) -> String {
     use AttributeDataType as A;
     let (scalar, count) = match attribute.format {
         A::Byte | A::Short | A::Int => ("i32", 1),
@@ -183,14 +183,8 @@ fn input_type(attribute: &Attribute, property: bool) -> Result<String, GpuError>
         A::Float2 => ("f32", 2),
         A::Float3 => ("f32", 3),
         A::Float4 | A::UByte4Normalized => ("f32", 4),
-        A::UShort8 | A::Invalid => {
-            return Err(GpuError::Unsupported(format!(
-                "no WGSL type reads attribute {} of {:?}",
-                attribute.name, attribute.format
-            )));
-        }
     };
-    Ok(if count == 1 { scalar.to_owned() } else { format!("vec{count}<{scalar}>") })
+    if count == 1 { scalar.to_owned() } else { format!("vec{count}<{scalar}>") }
 }
 
 /// The structs of the blocks a variant reads, each once.

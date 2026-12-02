@@ -50,8 +50,7 @@ pub(crate) fn engine(program: &Program, stage: Stage) -> Result<String, String> 
 
 /// The declarations of what `stage` reads of `program`: its attributes, its
 /// buffers with its projection and the push constants, and its textures.
-/// Fails for an attribute of a format that no GLSL type reads, and for a
-/// buffer whose id has no binding of its kind in the layout.
+/// Fails for a buffer whose id has no binding of its kind in the layout.
 pub(crate) fn program(program: &Program, stage: Stage) -> Result<String, String> {
     let mut out = String::new();
     // The structs the stage declares.
@@ -59,7 +58,7 @@ pub(crate) fn program(program: &Program, stage: Stage) -> Result<String, String>
     if stage == Stage::Vertex {
         structs.push(ProjectionUBO::BLOCK.name);
         for (location, _, attribute) in program.locations() {
-            let ty = input_type(attribute, program.is_property(attribute))?;
+            let ty = input_type(attribute, program.is_property(attribute));
             let condition = program.attribute_condition(attribute);
             write_conditional(&mut out, condition.as_deref(), |out| {
                 let _ = writeln!(out, "layout(location = {location}) in {ty} a_{};", attribute.name);
@@ -110,13 +109,12 @@ pub(crate) fn program(program: &Program, stage: Stage) -> Result<String, String>
 }
 
 /// The GLSL type that reads `attribute`, a property's if `property`.
-fn input_type(attribute: &Attribute, property: bool) -> Result<&'static str, String> {
+fn input_type(attribute: &Attribute, property: bool) -> &'static str {
     use AttributeDataType::{
-        Byte, Byte2, Byte3, Byte4, Float, Float2, Float3, Float4, Int, Int2, Int3, Int4, Invalid, Short, Short2,
-        Short3, Short4, UByte, UByte2, UByte3, UByte4, UByte4Normalized, UInt, UInt2, UInt3, UInt4, UShort, UShort2,
-        UShort3, UShort4, UShort8,
+        Byte, Byte2, Byte3, Byte4, Float, Float2, Float3, Float4, Int, Int2, Int3, Int4, Short, Short2, Short3, Short4,
+        UByte, UByte2, UByte3, UByte4, UByte4Normalized, UInt, UInt2, UInt3, UInt4, UShort, UShort2, UShort3, UShort4,
     };
-    Ok(match attribute.format {
+    match attribute.format {
         Float if property => "vec2",
         Float => "float",
         Float2 => "vec2",
@@ -130,10 +128,7 @@ fn input_type(attribute: &Attribute, property: bool) -> Result<&'static str, Str
         UByte2 | UShort2 | UInt2 => "uvec2",
         UByte3 | UShort3 | UInt3 => "uvec3",
         UByte4 | UShort4 | UInt4 => "uvec4",
-        UShort8 | Invalid => {
-            return Err(format!("no GLSL type reads attribute {} of {:?}", attribute.name, attribute.format));
-        }
-    })
+    }
 }
 
 /// Writes the declaration of `buffer`, and the struct of its block where

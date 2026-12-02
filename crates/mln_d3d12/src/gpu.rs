@@ -8,20 +8,18 @@ use std::sync::Arc;
 use gpu_allocator::MemoryLocation;
 use mln_gfx::Size;
 use mln_gfx::gpu::validation::{
-    self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PassTarget, PipelineTags, ShaderBinding,
-    TextureInfo,
+    self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding, TextureInfo,
+    no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw,
-    DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId, ReadbackId,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
+    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
     ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, TextureDesc, TextureFormat, TextureId, TextureRegion,
-    TextureUsage, VertexStep, destroy_unused,
+    TextureUsage, VertexStep, WindowRing, destroy_unused,
 };
-use mln_gfx::shaders::bindings::{FIRST_UNIFORM_ID, VERTEX_DRAW_ID};
-use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
-use mln_glsl::layout::{DescriptorSetType, IMAGE_SAMPLER_START, LAYER_STORAGE_COUNT};
+use mln_glsl::layout;
 use windows::Win32::Foundation::{HANDLE, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
 use windows::Win32::Graphics::Direct3D12::{
@@ -81,28 +79,7 @@ struct Buffer {
     memory: BufferMemory,
     usage: BufferUsage,
     size: u64,
-    windows: Option<Windows>,
-}
-
-/// A uniform or storage buffer's contents, and a window of them for each
-/// batch that may be in flight, so that the CPU writes the window of the
-/// batch being recorded while the GPU reads the others.
-struct Windows {
-    contents: Vec<u8>,
-    /// The bytes from the start of one window to the next.
-    stride: u64,
-    /// A bit for each window that holds `contents`.
-    current: u32,
-}
-
-impl Windows {
-    /// Copies `contents[start..end]` into `window` of `memory`.
-    fn copy(&self, memory: &BufferMemory, window: usize, start: usize, end: usize) {
-        let at = window * self.stride as usize;
-        // SAFETY: the batches that read the window have finished
-        // (`D3d12Gpu::open_window`).
-        unsafe { memory.write(at + start, &self.contents[start..end]) };
-    }
+    windows: Option<BufferWindows>,
 }
 
 struct Texture {
@@ -199,35 +176,26 @@ struct Attachment {
 /// The render pass draws record into, and what the draws so far set on it.
 struct OpenPass {
     list: ID3D12GraphicsCommandList4,
-    target: PassTarget,
+    state: PassState,
     /// The window of uniform and storage buffers that the batch reads.
     window: usize,
     color: Option<Attachment>,
     depth_stencil: Option<Attachment>,
-    pipeline: Option<PipelineId>,
-    bindings: Option<BindingsId>,
-    global_index: Option<u32>,
     /// The base vertex and the first instance in the special constants.
     draw_offsets: Option<(i32, u32)>,
-    geometry: Option<GeometryId>,
     /// The views of the vertex buffers bound, by slot, and of the index
     /// buffer: geometries of other indices or attributes often share them.
     vertex_buffers: Vec<D3D12_VERTEX_BUFFER_VIEW>,
     index_buffer: Option<D3D12_INDEX_BUFFER_VIEW>,
-    dynamic: Option<DynamicState>,
 }
 
 impl OpenPass {
     /// Forgets what the draws set, as after a custom layer drew.
     fn forget_state(&mut self) {
-        self.pipeline = None;
-        self.bindings = None;
-        self.global_index = None;
+        self.state.forget();
         self.draw_offsets = None;
-        self.geometry = None;
         self.vertex_buffers.clear();
         self.index_buffer = None;
-        self.dynamic = None;
     }
 }
 
@@ -269,12 +237,9 @@ pub struct D3d12Gpu {
     fence: ID3D12Fence,
     /// The batch that the work being recorded will be.
     serial: u64,
-    /// The batch whose window of uniform and storage buffers is ready, and
-    /// its window.
-    window: (u64, usize),
+    /// The windows of uniform and storage buffers across batches in flight.
+    windows: WindowRing,
     buffers: SlotMap<BufferId, Buffer>,
-    /// The buffers that some window doesn't hold the contents of.
-    stale: Vec<BufferId>,
     upload: UploadRing,
     /// The resources of the vertex and index buffers that the copies of the
     /// batch write, which they transition to and from the copy state.
@@ -402,34 +367,6 @@ fn preserve() -> D3D12_RENDER_PASS_ENDING_ACCESS {
     D3D12_RENDER_PASS_ENDING_ACCESS { Type: D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE, ..Default::default() }
 }
 
-/// A resource of a shader's set and binding: the inverse of
-/// `mln_glsl::layout`'s `*_binding` functions.
-enum Resource {
-    /// A buffer, by its id.
-    Buffer(u32),
-    /// A texture or its sampler, by the texture's slot.
-    Texture(u32),
-}
-
-fn resource_of(program: &Program, set: u32, binding: u32) -> Result<Resource, GpuError> {
-    let name = program.name;
-    let texture = |slot: u32| match program.textures.get(slot as usize) {
-        Some(texture) if !texture.is_unused() => Ok(Resource::Texture(slot)),
-        _ => Err(GpuError::Invalid(format!("{name}: no texture at slot {slot} of set {set}"))),
-    };
-    let start = VERTEX_DRAW_ID as u32;
-    let storage = LAYER_STORAGE_COUNT as u32;
-    match DescriptorSetType::ALL.get(set as usize) {
-        Some(DescriptorSetType::Global) => Ok(Resource::Buffer(binding)),
-        Some(DescriptorSetType::Layer) if binding < storage => Ok(Resource::Buffer(binding + start)),
-        Some(DescriptorSetType::Layer) => Ok(Resource::Buffer(binding - storage + FIRST_UNIFORM_ID as u32)),
-        Some(DescriptorSetType::DrawableUniform) => Ok(Resource::Buffer(binding + start)),
-        Some(DescriptorSetType::DrawableImage) if binding < IMAGE_SAMPLER_START as u32 => texture(binding),
-        Some(DescriptorSetType::DrawableImage) => texture(binding - IMAGE_SAMPLER_START as u32),
-        None => Err(GpuError::Invalid(format!("{name}: no descriptor set {set}"))),
-    }
-}
-
 impl D3d12Gpu {
     /// A backend on `device`. Fails without DXC, or if the device can't
     /// make the root signature, the fence, the descriptor heaps or the
@@ -464,9 +401,8 @@ impl D3d12Gpu {
             caps,
             fence,
             serial: 1,
-            window: (0, 0),
+            windows: WindowRing::new(WINDOWS),
             buffers: SlotMap::with_key(),
-            stale: Vec::new(),
             upload: UploadRing::default(),
             copied: HashSet::default(),
             copied_resources: Vec::new(),
@@ -543,7 +479,7 @@ impl D3d12Gpu {
             return Vec::new();
         };
         let bytes = memory.read();
-        (0..WINDOWS).map(|window| bytes[window * windows.stride as usize..][..*size as usize].to_vec()).collect()
+        (0..WINDOWS).map(|window| bytes[window * windows.stride() as usize..][..*size as usize].to_vec()).collect()
     }
 
     /// How many pages the slabs of small buffers have.
@@ -755,26 +691,21 @@ impl D3d12Gpu {
     /// read the window before, then brings the window up to date.
     fn open_window(&mut self) -> Result<usize, GpuError> {
         let serial = self.serial;
-        if self.window.0 == serial {
-            return Ok(self.window.1);
+        if let Some(window) = self.windows.opened(serial) {
+            return Ok(window);
         }
-        let count = WINDOWS as u64;
-        if serial > count {
-            self.wait_for(serial - count)?;
+        if let Some(wait) = self.windows.wait_serial(serial) {
+            self.wait_for(wait)?;
         }
-        let window = (serial % count) as usize;
-        let all = (1 << WINDOWS) - 1;
         let buffers = &mut self.buffers;
-        self.stale.retain(|&id| {
-            let Some(Buffer { memory, windows: Some(windows), .. }) = buffers.get_mut(id) else { return false };
-            if windows.current & (1 << window) == 0 {
-                windows.copy(memory, window, 0, windows.contents.len());
-                windows.current |= 1 << window;
+        Ok(self.windows.activate(serial, |id, sync| {
+            if let Some(Buffer { memory, windows: Some(windows), .. }) = buffers.get_mut(id) {
+                sync.sync(windows, |at, bytes| {
+                    // SAFETY: the batches that read this window have finished.
+                    unsafe { memory.write(at, bytes) };
+                });
             }
-            windows.current != all
-        });
-        self.window = (serial, window);
-        Ok(window)
+        }))
     }
 
     /// A command list to record into: a finished one's again, or a new one.
@@ -974,14 +905,6 @@ impl D3d12Gpu {
         self.sampler_indices.insert(indices, memory);
         Ok(address)
     }
-
-    fn no_pass(what: &str) -> GpuError {
-        GpuError::Invalid(format!("{what} outside a pass"))
-    }
-
-    fn open_pass(what: &str) -> GpuError {
-        GpuError::Invalid(format!("{what} while a pass is open"))
-    }
 }
 
 impl Gpu for D3d12Gpu {
@@ -993,13 +916,13 @@ impl Gpu for D3d12Gpu {
         let size = desc.size.max(4).next_multiple_of(4);
         let (memory, windows) = match desc.usage {
             BufferUsage::Uniform | BufferUsage::Storage => {
-                let stride = size.next_multiple_of(BUFFER_ALIGNMENT);
-                let memory = self.memory.buffer(MemoryLocation::CpuToGpu, stride * WINDOWS as u64)?;
+                let windows = self.windows.new_buffer(size, BUFFER_ALIGNMENT);
+                let total = windows.stride() * self.windows.count() as u64;
+                let memory = self.memory.buffer(MemoryLocation::CpuToGpu, total)?;
                 // Every window holds the contents, zeros, as reused memory
                 // holds another buffer's bytes.
                 // SAFETY: no work reads the new memory.
-                unsafe { memory.write(0, &vec![0; (stride * WINDOWS as u64) as usize]) };
-                let windows = Windows { contents: vec![0; size as usize], stride, current: (1 << WINDOWS) - 1 };
+                unsafe { memory.write(0, &vec![0; total as usize]) };
                 (memory, Some(windows))
             }
             BufferUsage::Vertex | BufferUsage::Index => (self.memory.buffer(MemoryLocation::GpuOnly, size)?, None),
@@ -1008,32 +931,25 @@ impl Gpu for D3d12Gpu {
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
-        let entry = self.buffers.get(buffer).ok_or(GpuError::UnknownId("buffer"))?;
+        let entry = self.buffers.require(buffer)?;
         validation::check_write(offset, data.len(), entry.size)?;
         let length = data.len() as u64;
         if data.is_empty() {
             return Ok(());
         }
-        let (start, end) = (offset as usize, (offset + length) as usize);
+        let start = offset as usize;
         if let Some(windows) = &entry.windows {
-            if windows.contents[start..end] == *data {
+            if windows.matches(start, data) {
                 return Ok(());
             }
             let window = self.open_window()?;
-            let all = (1 << WINDOWS) - 1;
-            let Some(Buffer { memory, windows: Some(windows), .. }) = self.buffers.get_mut(buffer) else {
+            let Buffer { memory, windows: Some(windows), .. } = self.buffers.require_mut(buffer)? else {
                 return Err(GpuError::UnknownId("buffer"));
             };
-            windows.contents[start..end].copy_from_slice(data);
-            // The window holds the rest of the contents already, or gets
-            // all of them.
-            let (start, end) =
-                if windows.current & (1 << window) != 0 { (start, end) } else { (0, windows.contents.len()) };
-            windows.copy(memory, window, start, end);
-            if windows.current == all {
-                self.stale.push(buffer);
-            }
-            windows.current = 1 << window;
+            self.windows.write(buffer, windows, window, start, data, |at, bytes| {
+                // SAFETY: the batches that read this window have finished (`D3d12Gpu::open_window`).
+                unsafe { memory.write(at, bytes) };
+            });
             return Ok(());
         }
         let (resource, at) = (entry.memory.resource.clone(), entry.memory.offset + offset);
@@ -1174,7 +1090,7 @@ impl Gpu for D3d12Gpu {
     /// Draws each level from the one before, in the frame's commands.
     fn generate_mipmaps(&mut self, texture: TextureId) -> Result<(), GpuError> {
         if self.pass.is_some() {
-            return Err(Self::open_pass("generating mips"));
+            return Err(open_pass("generating mips"));
         }
         let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
         if !entry.mipmapped {
@@ -1252,8 +1168,8 @@ impl Gpu for D3d12Gpu {
         let mut buffers = Vec::new();
         let mut textures = Vec::new();
         for resource in &program.resources {
-            match resource_of(key.program(), resource.set, resource.binding)? {
-                Resource::Buffer(id) => {
+            match layout::resource_for(key.program(), resource.set, resource.binding)?.1 {
+                layout::Resource::Buffer(id) => {
                     let (parameter, view) = root_signature::buffer_parameter(resource.set, resource.binding)
                         .ok_or_else(|| {
                             GpuError::Invalid(format!(
@@ -1261,20 +1177,13 @@ impl Gpu for D3d12Gpu {
                                 program.name, resource.set, resource.binding
                             ))
                         })?;
-                    if let Some(ShaderBinding::Buffer { min_size, .. }) = reads
-                        .iter_mut()
-                        .find(|read| matches!(read, ShaderBinding::Buffer { id: read_id, .. } if *read_id == id))
-                    {
-                        *min_size = (*min_size).max(resource.size);
-                    } else {
-                        reads.push(ShaderBinding::Buffer { id, min_size: resource.size });
+                    if ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id, min_size: resource.size }) {
                         buffers.push((id, parameter, view));
                     }
                 }
-                Resource::Texture(slot) => {
-                    if !textures.contains(&slot) {
+                layout::Resource::Texture(slot) | layout::Resource::Sampler(slot) => {
+                    if ShaderBinding::merge(&mut reads, ShaderBinding::Texture { slot }) {
                         textures.push(slot);
-                        reads.push(ShaderBinding::Texture { slot });
                     }
                 }
             }
@@ -1292,13 +1201,15 @@ impl Gpu for D3d12Gpu {
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
         let reads_draw_offsets = program.reads_draw_offsets;
-        let id = self.pipelines.insert(Pipeline { state, topology, reads_draw_offsets, tags });
-        self.dependents.pipeline(id, desc.shader);
-        Ok(id)
+        Ok(self.dependents.insert_pipeline(
+            &mut self.pipelines,
+            desc.shader,
+            Pipeline { state, topology, reads_draw_offsets, tags },
+        ))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
-        let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
+        let shader = self.shaders.require(desc.shader)?;
         let elements = {
             let (buffer, texture) = self.info();
             let sampler = |id| self.samplers.contains_key(id);
@@ -1316,18 +1227,9 @@ impl Gpu for D3d12Gpu {
         };
         let mut buffers = Vec::new();
         for &(id, parameter, view) in &shader.buffers {
-            let (buffer, offset) = desc
-                .entries
-                .iter()
-                .find_map(|entry| match *entry {
-                    BindGroupEntry::Buffer { id: entry_id, buffer, offset, .. } if entry_id == id => {
-                        Some((buffer, offset))
-                    }
-                    _ => None,
-                })
-                .ok_or_else(|| missing("buffer", id))?;
-            let buffer = self.buffers.get(buffer).ok_or(GpuError::UnknownId("buffer"))?;
-            let stride = buffer.windows.as_ref().map_or(0, |windows| windows.stride);
+            let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing("buffer", id))?;
+            let buffer = self.buffers.require(buffer)?;
+            let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);
             buffers.push(BoundBuffer { parameter, view, address: buffer.memory.address() + offset, stride });
         }
         let textures = if shader.textures.is_empty() {
@@ -1336,21 +1238,12 @@ impl Gpu for D3d12Gpu {
             let mut views = [None; TABLE_SIZE as usize];
             let mut indices = [0; TABLE_SIZE as usize];
             for &slot in &shader.textures {
-                let (texture, sampler) = desc
-                    .entries
-                    .iter()
-                    .find_map(|entry| match *entry {
-                        BindGroupEntry::Texture { slot: entry_slot, texture, sampler } if entry_slot == slot => {
-                            Some((texture, sampler))
-                        }
-                        _ => None,
-                    })
-                    .ok_or_else(|| missing("texture", slot))?;
-                let texture = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
+                let (texture, sampler) = desc.texture(slot).ok_or_else(|| missing("texture", slot))?;
+                let texture = self.textures.require(texture)?;
                 let srv =
                     texture.srv.ok_or_else(|| GpuError::Invalid("a texture that shaders can't sample".to_owned()))?;
                 views[slot as usize] = Some(srv.handle);
-                indices[slot as usize] = *self.samplers.get(sampler).ok_or(GpuError::UnknownId("sampler"))?;
+                indices[slot as usize] = *self.samplers.require(sampler)?;
             }
             let table = self.tables.allocate(self.device.device(), &views)?;
             match self.sampler_index_address(indices) {
@@ -1362,39 +1255,32 @@ impl Gpu for D3d12Gpu {
             }
         };
         let tags = BindingsTags { shader: desc.shader, elements };
-        let id = self.bindings.insert(Bindings { buffers, textures, tags });
-        self.dependents.bindings(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_bindings(&mut self.bindings, desc, Bindings { buffers, textures, tags }))
     }
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
-        if !self.shaders.contains_key(desc.shader) {
-            return Err(GpuError::UnknownId("shader"));
-        }
+        self.shaders.check(desc.shader)?;
         let ranges = {
-            let (buffer, texture) = self.info();
-            let lookup = Lookup { buffer: &buffer, texture: &texture, sampler: &|_| false };
-            validation::check_geometry(desc, &lookup)?
+            let (buffer, _) = self.info();
+            validation::check_geometry(desc, &buffer)?
         };
         let mut vertex_views = Vec::new();
         for (&(id, offset), layout) in desc.vertex_buffers.iter().zip(desc.layouts) {
-            let buffer = self.buffers.get(id).ok_or(GpuError::UnknownId("buffer"))?;
+            let buffer = self.buffers.require(id)?;
             vertex_views.push(D3D12_VERTEX_BUFFER_VIEW {
                 BufferLocation: buffer.memory.address() + offset,
                 SizeInBytes: (buffer.size - offset) as u32,
                 StrideInBytes: layout.stride,
             });
         }
-        let index = self.buffers.get(desc.index_buffer).ok_or(GpuError::UnknownId("buffer"))?;
+        let index = self.buffers.require(desc.index_buffer)?;
         let index_view = D3D12_INDEX_BUFFER_VIEW {
             BufferLocation: index.memory.address(),
             SizeInBytes: index.size as u32,
             Format: DXGI_FORMAT_R16_UINT,
         };
         let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
-        let id = self.geometries.insert(Geometry { vertex_views, index_view, tags });
-        self.dependents.geometry(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_geometry(&mut self.geometries, desc, Geometry { vertex_views, index_view, tags }))
     }
 
     /// Forgets `resource`. What it leaves in memory and descriptor heaps
@@ -1438,7 +1324,7 @@ impl Gpu for D3d12Gpu {
 
     fn begin_pass(&mut self, desc: &PassDesc<'_>) -> Result<(), GpuError> {
         if self.pass.is_some() {
-            return Err(Self::open_pass("a pass"));
+            return Err(open_pass("a pass"));
         }
         let target = {
             let (_, texture) = self.info();
@@ -1553,40 +1439,34 @@ impl Gpu for D3d12Gpu {
         }
         self.pass = Some(OpenPass {
             list,
-            target,
+            state: PassState::new(target),
             window,
             color: color.map(|(attachment, _)| attachment),
             depth_stencil: depth_stencil.map(|(attachment, _)| attachment),
-            pipeline: None,
-            bindings: None,
-            global_index: None,
             draw_offsets: None,
-            geometry: None,
             vertex_buffers: Vec::new(),
             index_buffer: None,
-            dynamic: None,
         });
         Ok(())
     }
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
-        let open = self.pass.as_mut().ok_or_else(|| Self::no_pass("a draw"))?;
-        let pipeline = self.pipelines.get(draw.pipeline).ok_or(GpuError::UnknownId("pipeline"))?;
-        let bindings = self.bindings.get(draw.bindings).ok_or(GpuError::UnknownId("bindings"))?;
-        let geometry = self.geometries.get(draw.geometry).ok_or(GpuError::UnknownId("geometry"))?;
-        validation::check_draw(draw, open.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
+        let open = self.pass.as_mut().ok_or_else(|| no_pass("a draw"))?;
+        let pipeline = self.pipelines.require(draw.pipeline)?;
+        let bindings = self.bindings.require(draw.bindings)?;
+        let geometry = self.geometries.require(draw.geometry)?;
+        validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
         let list = &open.list;
         // SAFETY: what the draw binds lives until its work finishes: the
         // memory and tables that the bindings and geometry point at are
         // destroyed after them, and freed once the work recorded before has
         // finished, and the device keeps the pipeline's state.
         unsafe {
-            if open.pipeline != Some(draw.pipeline) {
+            if open.state.set_pipeline(draw.pipeline) {
                 list.SetPipelineState(&pipeline.state);
                 list.IASetPrimitiveTopology(pipeline.topology);
-                open.pipeline = Some(draw.pipeline);
             }
-            if open.bindings != Some(draw.bindings) {
+            if open.state.set_bindings(draw.bindings) {
                 for buffer in &bindings.buffers {
                     let address = buffer.address + buffer.stride * open.window as u64;
                     match buffer.view {
@@ -1598,11 +1478,9 @@ impl Gpu for D3d12Gpu {
                     list.SetGraphicsRootDescriptorTable(TEXTURE_TABLE, self.tables.gpu(table));
                     list.SetGraphicsRootShaderResourceView(SAMPLER_INDICES, indices);
                 }
-                open.bindings = Some(draw.bindings);
             }
-            if open.global_index != Some(draw.global_index) {
+            if open.state.set_global_index(draw.global_index) {
                 list.SetGraphicsRoot32BitConstant(ROOT_CONSTANTS, draw.global_index, 0);
-                open.global_index = Some(draw.global_index);
             }
             let offsets = (draw.base_vertex, draw.first_instance);
             if pipeline.reads_draw_offsets && open.draw_offsets != Some(offsets) {
@@ -1610,7 +1488,7 @@ impl Gpu for D3d12Gpu {
                 list.SetGraphicsRoot32BitConstant(SPECIAL_CONSTANTS, draw.first_instance, 1);
                 open.draw_offsets = Some(offsets);
             }
-            if open.geometry != Some(draw.geometry) {
+            if open.state.set_geometry(draw.geometry) {
                 for (slot, view) in geometry.vertex_views.iter().enumerate() {
                     if open.vertex_buffers.get(slot) != Some(view) {
                         list.IASetVertexBuffers(slot as u32, Some(std::slice::from_ref(view)));
@@ -1624,15 +1502,10 @@ impl Gpu for D3d12Gpu {
                     list.IASetIndexBuffer(Some(&raw const geometry.index_view));
                     open.index_buffer = Some(geometry.index_view);
                 }
-                open.geometry = Some(draw.geometry);
             }
-            let dynamic = draw.dynamic;
-            let last = open.dynamic.replace(dynamic);
-            let changed =
-                |same: fn(&DynamicState, &DynamicState) -> bool| last.is_none_or(|last| !same(&last, &dynamic));
-            if changed(|a, b| a.depth_range == b.depth_range) {
-                let size = open.target.size;
-                let (min, max) = dynamic.depth_range;
+            let changes = open.state.update_dynamic(draw.dynamic);
+            if let Some((min, max)) = changes.depth_range {
+                let size = open.state.target.size;
                 list.RSSetViewports(&[D3D12_VIEWPORT {
                     TopLeftX: 0.0,
                     TopLeftY: 0.0,
@@ -1642,8 +1515,7 @@ impl Gpu for D3d12Gpu {
                     MaxDepth: max,
                 }]);
             }
-            if changed(|a, b| a.scissor == b.scissor) {
-                let Scissor { x, y, width, height } = dynamic.scissor.clamp(open.target.size);
+            if let Some(Scissor { x, y, width, height }) = changes.scissor {
                 list.RSSetScissorRects(&[RECT {
                     left: x as i32,
                     top: y as i32,
@@ -1651,11 +1523,11 @@ impl Gpu for D3d12Gpu {
                     bottom: (y + height) as i32,
                 }]);
             }
-            if changed(|a, b| a.stencil_reference == b.stencil_reference) {
-                list.OMSetStencilRef(dynamic.stencil_reference);
+            if let Some(reference) = changes.stencil_reference {
+                list.OMSetStencilRef(reference);
             }
-            if changed(|a, b| a.blend_constant == b.blend_constant) {
-                list.OMSetBlendFactor(Some(&color(dynamic.blend_constant)));
+            if let Some(blend) = changes.blend_constant {
+                list.OMSetBlendFactor(Some(&color(blend)));
             }
             // D3D12 draws lines 1 pixel wide.
             list.DrawIndexedInstanced(
@@ -1704,7 +1576,7 @@ impl Gpu for D3d12Gpu {
     }
 
     fn end_pass(&mut self) -> Result<(), GpuError> {
-        let open = self.pass.take().ok_or_else(|| Self::no_pass("the end of a pass"))?;
+        let open = self.pass.take().ok_or_else(|| no_pass("the end of a pass"))?;
         let attachments = [
             open.color.as_ref().map(|color| (color, D3D12_RESOURCE_STATE_RENDER_TARGET)),
             open.depth_stencil.as_ref().map(|depth| (depth, D3D12_RESOURCE_STATE_DEPTH_WRITE)),
@@ -1732,7 +1604,7 @@ impl Gpu for D3d12Gpu {
 
     fn flush(&mut self, wait: bool) -> Result<(), GpuError> {
         if self.pass.is_some() {
-            return Err(Self::open_pass("a flush"));
+            return Err(open_pass("a flush"));
         }
         let serial = self.submit()?;
         if wait {
@@ -1746,7 +1618,7 @@ impl Gpu for D3d12Gpu {
     /// readback's where it's as big.
     fn read_texture(&mut self, texture: TextureId, region: TextureRegion) -> Result<ReadbackId, GpuError> {
         if self.pass.is_some() {
-            return Err(Self::open_pass("a readback"));
+            return Err(open_pass("a readback"));
         }
         let entry = self.textures.get(texture);
         let readback = validation::check_readback(entry.map(|texture| texture.info), region)?;

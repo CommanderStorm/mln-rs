@@ -13,23 +13,22 @@ use mln_gfx::Size;
 use mln_gfx::color_mode::BlendFunction;
 use mln_gfx::gfx_types::DrawModeType;
 use mln_gfx::gpu::validation::{
-    self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PassTarget, PipelineTags, ShaderBinding,
-    TextureInfo as Info,
+    self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding, TextureInfo as Info,
+    no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw,
-    DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId, ReadbackId,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
+    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
     ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, TargetFormats, TextureDesc, TextureFormat, TextureId,
-    TextureRegion, TextureUsage, VertexStep,
+    TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
-use mln_gfx::shaders::bindings::{FIRST_UNIFORM_ID, VERTEX_DRAW_ID};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{DepthFunctionType, TextureFilterType, TextureWrapType};
+use mln_gfx::types::{CompareFunction, TextureFilterType, TextureWrapType};
 use mln_gfx::util_hash::HashMap;
 use mln_glsl::layout::{
-    DescriptorSetType, IMAGE_SAMPLER_START, IMAGE_TEXTURE_COUNT, LAYER_STORAGE_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE,
-    image_sampler_binding, image_texture_binding,
+    self, DescriptorSetType, IMAGE_TEXTURE_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE, image_sampler_binding,
+    image_texture_binding,
 };
 use mln_glsl::{ResourceUse, Stage};
 
@@ -57,36 +56,18 @@ struct Buffer {
     /// writes reach through `uploads`.
     written: u64,
     /// The windows of a uniform or storage buffer.
-    windows: Option<Windows>,
+    windows: Option<BufferWindows>,
 }
 
-/// A uniform or storage buffer's contents, and its windows in host-visible
-/// memory: one for each batch that may be in flight, so that the CPU writes
-/// the window of the batch being built while the GPU reads the others.
-struct Windows {
-    contents: Vec<u8>,
-    /// The bytes from the start of one window to the next.
-    stride: u64,
-    /// A bit for each window that holds `contents`.
-    current: u32,
-}
-
-impl Windows {
-    /// Copies `contents[start..end]` into `window` of `allocation`, in
-    /// host-visible memory.
-    fn copy(&self, allocation: &BufferAllocation, window: usize, start: usize, end: usize) {
-        let into = allocation.mapped_buffer();
-        debug_assert!(!into.is_null() && end <= self.contents.len());
-        // SAFETY: the mapping holds `stride` bytes for each window, each at
-        // least `contents.len()`, outside `contents`. The batches that read
-        // this window have finished (`VulkanGpu::open_window`).
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                self.contents.as_ptr().add(start),
-                into.add(window * self.stride as usize + start),
-                end - start,
-            );
-        }
+/// Copies `bytes` into `allocation` at `offset` in host-visible memory.
+fn copy_mapped(allocation: &BufferAllocation, offset: usize, bytes: &[u8]) {
+    let into = allocation.mapped_buffer();
+    debug_assert!(!into.is_null());
+    // SAFETY: the mapping holds `stride` bytes for each window, each at
+    // least `contents.len()`, outside `bytes`. The batches that read
+    // this window have finished (`VulkanGpu::open_window`).
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), into.add(offset), bytes.len());
     }
 }
 
@@ -168,22 +149,13 @@ pub struct ImportedImage {
     pub release_to: Option<u32>,
 }
 
-/// What a shader binding reads: a buffer by its id, a texture or its
-/// sampler by the texture's slot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Binding {
-    Buffer(u32),
-    Texture(u32),
-    Sampler(u32),
-}
-
 /// A compiled program.
 pub(crate) struct Shader {
     program: &'static Program,
     vertex: vk::ShaderModule,
     fragment: vk::ShaderModule,
     /// The bindings its stages use, by descriptor set.
-    bindings: [Vec<(u32, Binding)>; DescriptorSetType::COUNT],
+    bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT],
     /// What its stages read from its bindings.
     reads: Vec<ShaderBinding>,
 }
@@ -305,26 +277,19 @@ enum Garbage {
 /// The open render pass, and what the draws in it set so far: `None` or a
 /// null set where a draw sets it again.
 struct OpenPass {
-    target: PassTarget,
+    state: PassState,
     render_pass: vk::RenderPass,
     extent: vk::Extent2D,
     color_format: vk::Format,
     depth_stencil_format: vk::Format,
-    pipeline: Option<PipelineId>,
     sets: [vk::DescriptorSet; DescriptorSetType::COUNT],
-    global_index: Option<u32>,
-    geometry: Option<GeometryId>,
-    dynamic: Option<DynamicState>,
 }
 
 impl OpenPass {
     /// Forgets what the draws set, as after a custom layer drew.
     fn forget_state(&mut self) {
-        self.pipeline = None;
+        self.state.forget();
         self.sets = [vk::DescriptorSet::null(); DescriptorSetType::COUNT];
-        self.global_index = None;
-        self.geometry = None;
-        self.dynamic = None;
     }
 }
 
@@ -388,12 +353,8 @@ pub struct VulkanGpu {
     render_passes: HashMap<RenderPassKey, vk::RenderPass>,
     framebuffers: HashMap<FramebufferKey, vk::Framebuffer>,
 
-    /// The windows of each uniform and storage buffer.
-    window_count: usize,
-    /// The serial of the batch whose window is ready, and its window.
-    window: (u64, usize),
-    /// The buffers that some window doesn't hold the contents of.
-    stale: Vec<BufferId>,
+    /// The windows of uniform and storage buffers across batches in flight.
+    windows: WindowRing,
     /// The commands of the writes since the last flush.
     uploads: Option<vk::CommandBuffer>,
     /// A number that changes at each barrier between writes in `uploads`,
@@ -462,59 +423,6 @@ fn levels(aspect: vk::ImageAspectFlags, base_mip_level: u32, level_count: u32) -
 
 fn clear_color(color: mln_gfx::Rgba) -> vk::ClearValue {
     vk::ClearValue { color: vk::ClearColorValue { float32: [color.r, color.g, color.b, color.a] } }
-}
-
-/// The resource of `binding` in `set` of the shared layout, for `program`:
-/// the inverse of `mln_glsl::layout`'s `*_binding` functions.
-fn binding_of(program: &Program, set: u32, binding: u32) -> Result<(DescriptorSetType, Binding), GpuError> {
-    let texture_id = |slot: u32| match program.textures.get(slot as usize) {
-        Some(texture) if !texture.is_unused() => Ok(slot),
-        _ => Err(GpuError::Invalid(format!("{}: no texture at slot {slot} of set {set}", program.name))),
-    };
-    let start = VERTEX_DRAW_ID as u32;
-    let storage = LAYER_STORAGE_COUNT as u32;
-    let resource = match DescriptorSetType::ALL.get(set as usize) {
-        Some(DescriptorSetType::Global) => (DescriptorSetType::Global, Binding::Buffer(binding)),
-        Some(DescriptorSetType::Layer) if binding < storage => {
-            (DescriptorSetType::Layer, Binding::Buffer(binding + start))
-        }
-        Some(DescriptorSetType::Layer) => {
-            (DescriptorSetType::Layer, Binding::Buffer(binding - storage + FIRST_UNIFORM_ID as u32))
-        }
-        Some(DescriptorSetType::DrawableUniform) => {
-            (DescriptorSetType::DrawableUniform, Binding::Buffer(binding + start))
-        }
-        Some(DescriptorSetType::DrawableImage) if binding < IMAGE_SAMPLER_START as u32 => {
-            (DescriptorSetType::DrawableImage, Binding::Texture(texture_id(binding)?))
-        }
-        Some(DescriptorSetType::DrawableImage) => {
-            (DescriptorSetType::DrawableImage, Binding::Sampler(texture_id(binding - IMAGE_SAMPLER_START as u32)?))
-        }
-        None => return Err(GpuError::Invalid(format!("{}: no descriptor set {set}", program.name))),
-    };
-    Ok(resource)
-}
-
-/// Adds `resource`, which a stage reads `size` bytes of, to what a shader
-/// `reads`: a buffer that both stages read, as many bytes as either reads.
-fn read(reads: &mut Vec<ShaderBinding>, resource: Binding, size: u64) {
-    let read = match resource {
-        Binding::Buffer(id) => ShaderBinding::Buffer { id, min_size: size },
-        Binding::Texture(slot) | Binding::Sampler(slot) => ShaderBinding::Texture { slot },
-    };
-    for earlier in reads.iter_mut() {
-        match (earlier, read) {
-            (ShaderBinding::Buffer { id, min_size }, ShaderBinding::Buffer { id: read_id, min_size: read_size })
-                if *id == read_id =>
-            {
-                *min_size = (*min_size).max(read_size);
-                return;
-            }
-            (earlier, read) if *earlier == read => return,
-            _ => {}
-        }
-    }
-    reads.push(read);
 }
 
 impl VulkanGpu {
@@ -649,9 +557,7 @@ impl VulkanGpu {
             descriptor_sets: HashMap::default(),
             render_passes: HashMap::default(),
             framebuffers: HashMap::default(),
-            window_count,
-            window: (0, 0),
-            stale: Vec::new(),
+            windows: WindowRing::new(window_count),
             uploads: None,
             uploads_epoch: 0,
             frame: None,
@@ -997,26 +903,18 @@ impl VulkanGpu {
     /// window before, then brings the window up to date.
     fn open_window(&mut self) -> Result<usize, GpuError> {
         let serial = self.next_serial;
-        if self.window.0 == serial {
-            return Ok(self.window.1);
+        if let Some(window) = self.windows.opened(serial) {
+            return Ok(window);
         }
-        let count = self.window_count as u64;
-        if serial > count {
-            self.wait_for(serial - count)?;
+        if let Some(wait) = self.windows.wait_serial(serial) {
+            self.wait_for(wait)?;
         }
-        let window = (serial % count) as usize;
-        let all = (1 << self.window_count) - 1;
         let buffers = &mut self.buffers;
-        self.stale.retain(|&id| {
-            let Some(Buffer { allocation, windows: Some(windows), .. }) = buffers.get_mut(id) else { return false };
-            if windows.current & (1 << window) == 0 {
-                windows.copy(allocation, window, 0, windows.contents.len());
-                windows.current |= 1 << window;
+        Ok(self.windows.activate(serial, |id, sync| {
+            if let Some(Buffer { allocation, windows: Some(windows), .. }) = buffers.get_mut(id) {
+                sync.sync(windows, |offset, bytes| copy_mapped(allocation, offset, bytes));
             }
-            windows.current != all
-        });
-        self.window = (serial, window);
-        Ok(window)
+        }))
     }
 
     /// Takes back what the finished submits used, and destroys what waited
@@ -1069,7 +967,7 @@ impl VulkanGpu {
             let _ = writeln!(defines, "#define {name} {value}");
         }
 
-        let mut bindings: [Vec<(u32, Binding)>; DescriptorSetType::COUNT] = Default::default();
+        let mut bindings: [Vec<(u32, layout::Resource)>; DescriptorSetType::COUNT] = Default::default();
         let mut reads: Vec<ShaderBinding> = Vec::new();
         let mut modules = Vec::with_capacity(2);
         let destroy = |modules: &[vk::ShaderModule]| {
@@ -1086,12 +984,18 @@ impl VulkanGpu {
                 .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))
                 .and_then(|compiled| {
                     for &ResourceUse { set, binding, size } in &compiled.resources {
-                        let (type_, resource) = binding_of(key.program(), set, binding)?;
+                        let (type_, resource) = layout::resource_for(key.program(), set, binding)?;
                         let set_bindings = &mut bindings[type_ as usize];
                         if !set_bindings.contains(&(binding, resource)) {
                             set_bindings.push((binding, resource));
                         }
-                        read(&mut reads, resource, size);
+                        let shader_binding = match resource {
+                            layout::Resource::Buffer(id) => ShaderBinding::Buffer { id, min_size: size },
+                            layout::Resource::Texture(slot) | layout::Resource::Sampler(slot) => {
+                                ShaderBinding::Texture { slot }
+                            }
+                        };
+                        ShaderBinding::merge(&mut reads, shader_binding);
                     }
                     let create_info = vk::ShaderModuleCreateInfo::default().code(&compiled.spirv);
                     // SAFETY: the code is the SPIR-V module naga wrote.
@@ -1239,15 +1143,11 @@ impl VulkanGpu {
                 ),
             );
             for attribute in &layout.attributes {
-                let format = vk_state::format(attribute.format);
-                if format == vk::Format::UNDEFINED {
-                    return Err(GpuError::Unsupported(format!("vertex attribute format {:?}", attribute.format)));
-                }
                 input_attributes.push(
                     vk::VertexInputAttributeDescription::default()
                         .location(shader.location(layout.step, attribute.location)?)
                         .binding(slot as u32)
-                        .format(format)
+                        .format(vk_state::format(attribute.format))
                         .offset(attribute.offset),
                 );
             }
@@ -1274,7 +1174,7 @@ impl VulkanGpu {
         let has_depth_stencil = desc.targets.depth_stencil.is_some();
         let stencil = &state.stencil;
         let stencil_op = vk::StencilOpState::default()
-            .compare_op(vk_state::stencil_compare_op(stencil.test.func()))
+            .compare_op(vk_state::compare_op(stencil.test.func()))
             .compare_mask(stencil.test.masked().unwrap_or(0xFF))
             .write_mask(stencil.write_mask)
             .pass_op(vk_state::stencil_op(stencil.pass))
@@ -1282,11 +1182,11 @@ impl VulkanGpu {
             .depth_fail_op(vk_state::stencil_op(stencil.depth_fail));
         let depth = &state.depth;
         // Vulkan writes depth only where it tests it.
-        let depth_test = has_depth_stencil && (depth.write || depth.compare != DepthFunctionType::Always);
+        let depth_test = has_depth_stencil && (depth.write || depth.compare != CompareFunction::Always);
         let depth_stencil_state = vk::PipelineDepthStencilStateCreateInfo::default()
             .depth_test_enable(depth_test)
             .depth_write_enable(has_depth_stencil && depth.write)
-            .depth_compare_op(vk_state::depth_compare_op(depth.compare))
+            .depth_compare_op(vk_state::compare_op(depth.compare))
             .stencil_test_enable(has_depth_stencil && !stencil.is_disabled())
             .front(stencil_op)
             .back(stencil_op)
@@ -1430,7 +1330,7 @@ impl VulkanGpu {
                             buffer.usage
                         )));
                     }
-                    strides.push(buffer.windows.as_ref().map_or(0, |windows| windows.stride));
+                    strides.push(buffer.windows.as_ref().map_or(0, BufferWindows::stride));
                     vk::DescriptorBufferInfo::default().buffer(buffer.allocation.buffer()).offset(offset).range(size)
                 } else {
                     strides.push(0);
@@ -1447,7 +1347,7 @@ impl VulkanGpu {
         }
 
         let device = self.device.shared.device();
-        let windows = if strides.iter().any(|&stride| stride > 0) { self.window_count } else { 1 };
+        let windows = if strides.iter().any(|&stride| stride > 0) { self.windows.count() } else { 1 };
         let mut sets = Vec::with_capacity(windows);
         for window in 0..windows {
             let Some((set, pool)) =
@@ -1807,15 +1707,14 @@ impl VulkanGpu {
         }
     }
 
-    /// Takes a share of each descriptor set of `shader` that binds what
-    /// `entries` bind, and returns their keys.
+    /// Takes a share of each descriptor set of `desc`'s shader that binds what
+    /// `desc` binds, and returns their keys.
     fn descriptor_sets(
         &mut self,
-        shader: ShaderId,
-        entries: &[BindGroupEntry],
+        desc: &BindingsDesc<'_>,
     ) -> Result<[Option<SetKey>; DescriptorSetType::COUNT], GpuError> {
         let mut sets: [Option<SetKey>; DescriptorSetType::COUNT] = Default::default();
-        if let Err(error) = self.take_sets(shader, entries, &mut sets) {
+        if let Err(error) = self.take_sets(desc, &mut sets) {
             self.release_sets(sets.into_iter().flatten());
             return Err(error);
         }
@@ -1826,30 +1725,28 @@ impl VulkanGpu {
     /// `sets`, up to the first that fails.
     fn take_sets(
         &mut self,
-        shader: ShaderId,
-        entries: &[BindGroupEntry],
+        desc: &BindingsDesc<'_>,
         sets: &mut [Option<SetKey>; DescriptorSetType::COUNT],
     ) -> Result<(), GpuError> {
         for type_ in DescriptorSetType::ALL {
-            let shader = self.shaders.get(shader).ok_or(GpuError::UnknownId("shader"))?;
+            let shader = self.shaders.require(desc.shader)?;
             let bindings = &shader.bindings[type_ as usize];
             if bindings.is_empty() {
                 continue;
             }
             let mut resources = Vec::with_capacity(bindings.len());
             for &(binding, read) in bindings {
-                let resource = entries.iter().find_map(|entry| match (*entry, read) {
-                    (BindGroupEntry::Buffer { id, buffer, offset, size }, Binding::Buffer(wanted)) if id == wanted => {
-                        Some(Resource::Buffer(buffer, offset, size))
+                let resource = match read {
+                    layout::Resource::Buffer(id) => {
+                        desc.buffer(id).map(|(buffer, offset, size)| Resource::Buffer(buffer, offset, size))
                     }
-                    (BindGroupEntry::Texture { slot, texture, .. }, Binding::Texture(wanted)) if slot == wanted => {
-                        Some(Resource::Texture(texture))
+                    layout::Resource::Texture(slot) => {
+                        desc.texture(slot).map(|(texture, _)| Resource::Texture(texture))
                     }
-                    (BindGroupEntry::Texture { slot, sampler, .. }, Binding::Sampler(wanted)) if slot == wanted => {
-                        Some(Resource::Sampler(sampler))
+                    layout::Resource::Sampler(slot) => {
+                        desc.texture(slot).map(|(_, sampler)| Resource::Sampler(sampler))
                     }
-                    _ => None,
-                });
+                };
                 let resource = resource.ok_or_else(|| {
                     GpuError::Invalid(format!("{} reads {read:?}, which no entry binds", shader.program.name))
                 })?;
@@ -1874,14 +1771,6 @@ impl VulkanGpu {
 /// What the checks read of `texture`.
 fn texture_info(texture: &Texture) -> Info {
     Info { format: Some(texture.format), size: texture.size, usage: texture.usage }
-}
-
-fn no_pass(what: &str) -> GpuError {
-    GpuError::Invalid(format!("{what} outside a pass"))
-}
-
-fn open_pass(what: &str) -> GpuError {
-    GpuError::Invalid(format!("{what} while a pass is open"))
 }
 
 /// A barrier that moves `texture` between queue families, in its resting
@@ -1942,12 +1831,13 @@ impl Gpu for VulkanGpu {
         };
         let size = desc.size.max(4).next_multiple_of(4);
         let windowed = matches!(desc.usage, BufferUsage::Uniform | BufferUsage::Storage);
-        let stride = size.next_multiple_of(u64::from(self.caps.buffer_offset_alignment));
+        let windows = windowed.then(|| self.windows.new_buffer(size, u64::from(self.caps.buffer_offset_alignment)));
+        let total = windows.as_ref().map_or(size, |w| w.stride() * self.windows.count() as u64) as usize;
         let allocation = if windowed {
             BufferAllocation::create(
                 self.device.shared.device(),
                 &mut self.allocator,
-                (stride * self.window_count as u64) as usize,
+                total,
                 usage,
                 MemoryLocation::CpuToGpu,
                 desc.label,
@@ -1964,44 +1854,31 @@ impl Gpu for VulkanGpu {
         }
         .ok_or_else(|| GpuError::Invalid(format!("{}: Vulkan couldn't make the buffer", desc.label)))?;
         self.device.set_debug_name(allocation.buffer(), desc.label);
-        let windows = windowed.then(|| {
-            // SAFETY: the mapping holds every window, which nothing reads
-            // yet.
+        if windows.is_some() {
+            // SAFETY: the mapping holds every window, which nothing reads yet.
             unsafe {
-                std::ptr::write_bytes(allocation.mapped_buffer(), 0, (stride * self.window_count as u64) as usize);
+                std::ptr::write_bytes(allocation.mapped_buffer(), 0, total);
             };
-            Windows { contents: vec![0; size as usize], stride, current: (1 << self.window_count) - 1 }
-        });
+        }
         Ok(self.buffers.insert(Buffer { allocation, size, usage: desc.usage, written: 0, windows }))
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
-        let entry = self.buffers.get(buffer).ok_or(GpuError::UnknownId("buffer"))?;
+        let entry = self.buffers.require(buffer)?;
         validation::check_write(offset, data.len(), entry.size)?;
-        let length = data.len() as u64;
         if data.is_empty() {
             return Ok(());
         }
-        let (start, end) = (offset as usize, (offset + length) as usize);
+        let start = offset as usize;
         if let Some(windows) = &entry.windows {
-            if windows.contents[start..end] == *data {
+            if windows.matches(start, data) {
                 return Ok(());
             }
             let window = self.open_window()?;
-            let all = (1 << self.window_count) - 1;
-            let Some(Buffer { allocation, windows: Some(windows), .. }) = self.buffers.get_mut(buffer) else {
+            let Buffer { allocation, windows: Some(windows), .. } = self.buffers.require_mut(buffer)? else {
                 return Err(GpuError::UnknownId("buffer"));
             };
-            windows.contents[start..end].copy_from_slice(data);
-            // The window holds the rest of the contents already, or gets
-            // all of them.
-            let (start, end) =
-                if windows.current & (1 << window) != 0 { (start, end) } else { (0, windows.contents.len()) };
-            windows.copy(allocation, window, start, end);
-            if windows.current == all {
-                self.stale.push(buffer);
-            }
-            windows.current = 1 << window;
+            self.windows.write(buffer, windows, window, start, data, |at, bytes| copy_mapped(allocation, at, bytes));
             return Ok(());
         }
         let target = entry.allocation.buffer();
@@ -2037,7 +1914,7 @@ impl Gpu for VulkanGpu {
         // SAFETY: the mapping holds `data.len()` bytes, which nothing reads
         // until the copy runs.
         unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), staging.mapped_buffer(), data.len()) };
-        let region = vk::BufferCopy { src_offset: 0, dst_offset: offset, size: length };
+        let region = vk::BufferCopy { src_offset: 0, dst_offset: offset, size: data.len() as u64 };
         // SAFETY: the command buffer is recording outside a render pass,
         // and the copy fits both buffers.
         unsafe { self.vk().cmd_copy_buffer(uploads, staging.buffer(), target, &[region]) };
@@ -2389,13 +2266,11 @@ impl Gpu for VulkanGpu {
         let pipeline = self.create_vk_pipeline(desc)?;
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
-        let id = self.pipelines.insert(Pipeline { pipeline, tags });
-        self.dependents.pipeline(id, desc.shader);
-        Ok(id)
+        Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, Pipeline { pipeline, tags }))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
-        let shader = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
+        let shader = self.shaders.require(desc.shader)?;
         let elements = {
             let (buffer, texture) = self.lookup();
             let sampler = |id| self.samplers.contains_key(id);
@@ -2408,8 +2283,8 @@ impl Gpu for VulkanGpu {
                 &lookup,
             )?
         };
-        let sets = self.descriptor_sets(desc.shader, desc.entries)?;
-        let mut handles = vec![[vk::DescriptorSet::null(); DescriptorSetType::COUNT]; self.window_count];
+        let sets = self.descriptor_sets(desc)?;
+        let mut handles = vec![[vk::DescriptorSet::null(); DescriptorSetType::COUNT]; self.windows.count()];
         for (index, key) in sets.iter().enumerate() {
             let Some(set) = key.as_ref().and_then(|key| self.descriptor_sets.get(key)) else { continue };
             for (window, handles) in handles.iter_mut().enumerate() {
@@ -2417,29 +2292,25 @@ impl Gpu for VulkanGpu {
             }
         }
         let tags = BindingsTags { shader: desc.shader, elements };
-        let id = self.bindings.insert(Bindings { sets, handles, tags });
-        self.dependents.bindings(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_bindings(&mut self.bindings, desc, Bindings { sets, handles, tags }))
     }
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
-        if !self.shaders.contains_key(desc.shader) {
-            return Err(GpuError::UnknownId("shader"));
-        }
+        self.shaders.check(desc.shader)?;
         let ranges = {
-            let (buffer, texture) = self.lookup();
-            let lookup = Lookup { buffer: &buffer, texture: &texture, sampler: &|_| false };
-            validation::check_geometry(desc, &lookup)?
+            let (buffer, _) = self.lookup();
+            validation::check_geometry(desc, &buffer)?
         };
-        let native =
-            |id| self.buffers.get(id).map(|buffer| buffer.allocation.buffer()).ok_or(GpuError::UnknownId("buffer"));
+        let native = |id| Ok::<_, GpuError>(self.buffers.require(id)?.allocation.buffer());
         let buffers = desc.vertex_buffers.iter().map(|&(buffer, _)| native(buffer)).collect::<Result<_, _>>()?;
         let offsets = desc.vertex_buffers.iter().map(|&(_, offset)| offset).collect();
         let index_buffer = native(desc.index_buffer)?;
         let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
-        let id = self.geometries.insert(Geometry { buffers, offsets, index_buffer, tags });
-        self.dependents.geometry(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_geometry(
+            &mut self.geometries,
+            desc,
+            Geometry { buffers, offsets, index_buffer, tags },
+        ))
     }
 
     /// Forgets `resource`, whose native objects go once the submits that
@@ -2524,26 +2395,22 @@ impl Gpu for VulkanGpu {
             attachment.and_then(|id| self.textures.get(id)).map_or(vk::Format::UNDEFINED, |texture| texture.vk_format)
         };
         self.pass = Some(OpenPass {
-            target,
+            state: PassState::new(target),
             render_pass,
             extent,
             color_format: format(desc.color.map(|attachment| attachment.texture)),
             depth_stencil_format: format(desc.depth_stencil.map(|attachment| attachment.texture)),
-            pipeline: None,
             sets: [vk::DescriptorSet::null(); DescriptorSetType::COUNT],
-            global_index: None,
-            geometry: None,
-            dynamic: None,
         });
         Ok(())
     }
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
         let open = self.pass.as_mut().ok_or_else(|| no_pass("a draw"))?;
-        let pipeline = self.pipelines.get(draw.pipeline).ok_or(GpuError::UnknownId("pipeline"))?;
-        let bindings = self.bindings.get(draw.bindings).ok_or(GpuError::UnknownId("bindings"))?;
-        let geometry = self.geometries.get(draw.geometry).ok_or(GpuError::UnknownId("geometry"))?;
-        validation::check_draw(draw, open.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
+        let pipeline = self.pipelines.require(draw.pipeline)?;
+        let bindings = self.bindings.require(draw.bindings)?;
+        let geometry = self.geometries.require(draw.geometry)?;
+        validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
         let Some(command_buffer) = self.frame else {
             return Err(no_pass("a draw"));
         };
@@ -2553,11 +2420,10 @@ impl Gpu for VulkanGpu {
         // the draw names is live, and its checks passed. The descriptor
         // sets have the layouts of their indices in the shared pipeline
         // layout.
-        if open.pipeline != Some(draw.pipeline) {
+        if open.state.set_pipeline(draw.pipeline) {
             unsafe { device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline.pipeline) };
-            open.pipeline = Some(draw.pipeline);
         }
-        let handles = &bindings.handles[self.window.1];
+        let handles = &bindings.handles[self.windows.current_window()];
         for type_ in DescriptorSetType::ALL {
             let set = handles[type_ as usize];
             if set != vk::DescriptorSet::null() && open.sets[type_ as usize] != set {
@@ -2574,7 +2440,7 @@ impl Gpu for VulkanGpu {
                 open.sets[type_ as usize] = set;
             }
         }
-        if open.global_index != Some(draw.global_index) {
+        if open.state.set_global_index(draw.global_index) {
             unsafe {
                 device.cmd_push_constants(
                     command_buffer,
@@ -2584,23 +2450,18 @@ impl Gpu for VulkanGpu {
                     &draw.global_index.to_ne_bytes(),
                 );
             }
-            open.global_index = Some(draw.global_index);
         }
-        if open.geometry != Some(draw.geometry) {
+        if open.state.set_geometry(draw.geometry) {
             unsafe {
                 if !geometry.buffers.is_empty() {
                     device.cmd_bind_vertex_buffers(command_buffer, 0, &geometry.buffers, &geometry.offsets);
                 }
                 device.cmd_bind_index_buffer(command_buffer, geometry.index_buffer, 0, vk::IndexType::UINT16);
             }
-            open.geometry = Some(draw.geometry);
         }
-        let dynamic = draw.dynamic;
-        let last = open.dynamic.replace(dynamic);
-        let changed = |same: fn(&DynamicState, &DynamicState) -> bool| last.is_none_or(|last| !same(&last, &dynamic));
+        let changes = open.state.update_dynamic(draw.dynamic);
         let extent = open.extent;
-        if changed(|a, b| a.depth_range == b.depth_range) {
-            let (min_depth, max_depth) = dynamic.depth_range;
+        if let Some((min_depth, max_depth)) = changes.depth_range {
             let viewport = vk::Viewport {
                 x: 0.0,
                 y: 0.0,
@@ -2611,32 +2472,26 @@ impl Gpu for VulkanGpu {
             };
             unsafe { device.cmd_set_viewport(command_buffer, 0, &[viewport]) };
         }
-        if changed(|a, b| a.scissor == b.scissor) {
-            let scissor = dynamic.scissor.clamp(Size { width: extent.width, height: extent.height });
+        if let Some(scissor) = changes.scissor {
             let rect = vk::Rect2D {
                 offset: vk::Offset2D { x: scissor.x as i32, y: scissor.y as i32 },
                 extent: vk::Extent2D { width: scissor.width, height: scissor.height },
             };
             unsafe { device.cmd_set_scissor(command_buffer, 0, &[rect]) };
         }
-        if changed(|a, b| a.stencil_reference == b.stencil_reference) {
+        if let Some(reference) = changes.stencil_reference {
             unsafe {
-                device.cmd_set_stencil_reference(
-                    command_buffer,
-                    vk::StencilFaceFlags::FRONT_AND_BACK,
-                    dynamic.stencil_reference,
-                );
+                device.cmd_set_stencil_reference(command_buffer, vk::StencilFaceFlags::FRONT_AND_BACK, reference);
             }
         }
-        if changed(|a, b| a.blend_constant == b.blend_constant) {
-            let color = dynamic.blend_constant;
+        if let Some(color) = changes.blend_constant {
             unsafe { device.cmd_set_blend_constants(command_buffer, &[color.r, color.g, color.b, color.a]) };
         }
         // Every pipeline has the line width dynamic, which only lines read.
         if let Some((min, max)) = self.line_widths
-            && changed(|a, b| a.line_width == b.line_width)
+            && let Some(width) = changes.line_width
         {
-            unsafe { device.cmd_set_line_width(command_buffer, dynamic.line_width.clamp(min, max)) };
+            unsafe { device.cmd_set_line_width(command_buffer, width.clamp(min, max)) };
         }
         unsafe {
             device.cmd_draw_indexed(

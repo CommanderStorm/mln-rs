@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    FIRST_UNIFORM_ID, FRAGMENT_DRAW_ID, MAX_ATTRIBUTES, PAINT_PARAMS_ID, PROJECTION_ID, VERTEX_DRAW_ID,
+    BUFFER_IDS, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, FRAGMENT_DRAW_ID, MAX_ATTRIBUTES, PAINT_PARAMS_ID, PROJECTION_ID,
+    VERTEX_DRAW_ID,
 };
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{Attribute, BufferKind, PAINT_PARAMS, Program, Variants};
@@ -24,7 +25,7 @@ use naga::{AddressSpace, ArraySize, Binding, Interpolation, Module, ScalarKind, 
 
 use crate::front_end::parse;
 use crate::layout::{
-    DRAWABLE_UNIFORM_COUNT, DRAWABLE_VERTEX_COUNT, DescriptorSetType, GLOBAL_UNIFORM_COUNT, IMAGE_SAMPLER_START,
+    self, DRAWABLE_UNIFORM_COUNT, DRAWABLE_VERTEX_COUNT, DescriptorSetType, GLOBAL_UNIFORM_COUNT, IMAGE_SAMPLER_START,
     IMAGE_TEXTURE_COUNT, LAYER_STORAGE_COUNT, LAYER_UNIFORM_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE,
     drawable_uniform_binding, drawable_vertex_binding, global_uniform_binding, image_sampler_binding,
     image_texture_binding, layer_storage_binding, layer_uniform_binding,
@@ -622,6 +623,56 @@ fn bindings_follow_from_the_packed_ids() {
     assert_eq!(IMAGE_SAMPLER_START, 3);
     assert_eq!(image_texture_binding(0), 0);
     assert_eq!(image_sampler_binding(0), 3);
+
+    // Inverse (set, binding) -> Resource round-trip for every valid slot.
+    for id in 0..GLOBAL_UNIFORM_COUNT {
+        let binding = global_uniform_binding(id).unwrap();
+        assert_eq!(
+            layout::resource(DescriptorSetType::Global.set_index(), binding),
+            Some((DescriptorSetType::Global, layout::Resource::Buffer(id as u32)))
+        );
+    }
+    for id in VERTEX_DRAW_ID..VERTEX_DRAW_ID + LAYER_STORAGE_COUNT {
+        let binding = layer_storage_binding(id).unwrap();
+        assert_eq!(
+            layout::resource(DescriptorSetType::Layer.set_index(), binding),
+            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id as u32)))
+        );
+    }
+    for id in FIRST_UNIFORM_ID..BUFFER_IDS {
+        let binding = layer_uniform_binding(id).unwrap();
+        assert_eq!(
+            layout::resource(DescriptorSetType::Layer.set_index(), binding),
+            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id as u32)))
+        );
+    }
+    for id in VERTEX_DRAW_ID..BUFFER_IDS {
+        let binding = drawable_uniform_binding(id).unwrap();
+        assert_eq!(
+            layout::resource(DescriptorSetType::DrawableUniform.set_index(), binding),
+            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id as u32)))
+        );
+    }
+    for id in FIRST_VERTICES_ID..FIRST_VERTICES_ID + DRAWABLE_VERTEX_COUNT {
+        let binding = drawable_vertex_binding(id).unwrap();
+        assert_eq!(
+            layout::resource(DescriptorSetType::DrawableUniform.set_index(), binding),
+            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id as u32)))
+        );
+    }
+    for slot in 0..IMAGE_TEXTURE_COUNT {
+        assert_eq!(
+            layout::resource(DescriptorSetType::DrawableImage.set_index(), image_texture_binding(slot)),
+            Some((DescriptorSetType::DrawableImage, layout::Resource::Texture(slot as u32)))
+        );
+        assert_eq!(
+            layout::resource(DescriptorSetType::DrawableImage.set_index(), image_sampler_binding(slot)),
+            Some((DescriptorSetType::DrawableImage, layout::Resource::Sampler(slot as u32)))
+        );
+    }
+    assert_eq!(layout::resource(4, 0), None);
+    assert_eq!(layout::resource(0, GLOBAL_UNIFORM_COUNT as u32), None);
+    assert_eq!(layout::resource(3, (IMAGE_SAMPLER_START + IMAGE_TEXTURE_COUNT) as u32), None);
 }
 
 // No program has more attributes and textures than a shader can have. Only

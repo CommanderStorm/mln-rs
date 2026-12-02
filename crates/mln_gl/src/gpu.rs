@@ -9,14 +9,14 @@ use mln_gfx::Size;
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gpu::validation::{
-    self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PassTarget, PipelineTags, ShaderBinding,
-    TextureInfo,
+    self, BindingsTags, BufferInfo, GeometryTags, LayoutTags, Lookup, PipelineTags, ShaderBinding, TextureInfo,
+    no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState,
-    Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, Id, IdData, LoadOp, PassDesc,
-    PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilState,
-    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState, Draw, DynamicState,
+    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, Id, IdData, LoadOp, PassDesc, PassState, PipelineDesc,
+    PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilState, TextureDesc,
+    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::{MAX_ACTIVE_TEXTURE_UNITS, SamplerState};
@@ -121,6 +121,8 @@ impl Elements {
 struct ElementsId(IdData);
 
 impl Id for ElementsId {
+    const KIND: &'static str = "buffer";
+
     fn from_data(data: IdData) -> ElementsId {
         ElementsId(data)
     }
@@ -344,10 +346,12 @@ struct Geometry {
     tags: GeometryTags,
 }
 
-/// The open pass, and what the draws in it set so far: `None` where a draw
-/// sets it again. The context is current while it is open, for its draws.
+/// The open pass, and what the draws in it set so far. The context is
+/// current while it is open, for its draws.
+///
+/// The geometry key includes its base vertex and first instance.
 struct OpenPass {
-    target: PassTarget,
+    state: PassState<(GeometryId, (i32, u32))>,
     framebuffer: Option<FramebufferID>,
     /// Whether the pass names a color and a depth-stencil attachment.
     attachments: (bool, bool),
@@ -357,23 +361,6 @@ struct OpenPass {
     /// framebuffers, and GL textures if the backend made them, go when it
     /// ends: deleting an attachment of the bound framebuffer detaches it.
     destroyed: Vec<(TextureId, Option<TextureID>)>,
-    pipeline: Option<PipelineId>,
-    bindings: Option<BindingsId>,
-    global_index: Option<u32>,
-    /// The geometry, with its base vertex and first instance.
-    geometry: Option<(GeometryId, (i32, u32))>,
-    dynamic: Option<DynamicState>,
-}
-
-impl OpenPass {
-    /// Forgets what the draws set, as after a custom layer drew.
-    fn forget_state(&mut self) {
-        self.pipeline = None;
-        self.bindings = None;
-        self.global_index = None;
-        self.geometry = None;
-        self.dynamic = None;
-    }
 }
 
 /// The internal format, format and type of a texture of `format` on a
@@ -592,7 +579,7 @@ impl GlGpu {
         let mut current = self.enter();
         let gpu = &mut *current;
         if let Some(pass) = &mut gpu.pass {
-            pass.forget_state();
+            pass.state.forget();
         }
         if gpu.vertex_array.is_none() {
             // SAFETY: the context is current. A failure leaves no vertex
@@ -1049,7 +1036,7 @@ impl GlGpu {
     fn bind_pass(&mut self) {
         let Some(pass) = &self.pass else { return };
         let (gl, state) = self.context.parts();
-        let size = pass.target.size;
+        let size = pass.state.target.size;
         state.bind_framebuffer(gl, pass.framebuffer);
         state.set_viewport(gl, (0, 0, size.width as i32, size.height as i32));
     }
@@ -1068,24 +1055,23 @@ fn set_state(
     dynamic: &DynamicState,
     line_widths: &RangeInclusive<f32>,
 ) {
-    let (last, (color, depth_stencil)) = (open.dynamic.as_ref(), open.attachments);
-    let differs =
-        |same: fn(&DynamicState, &DynamicState) -> bool| changed || last.is_none_or(|last| !same(last, dynamic));
+    let (color, depth_stencil) = open.attachments;
+    let changes = open.state.diff_dynamic(*dynamic, changed);
     let fixed = &pipeline.state;
     // An imported framebuffer keeps the attachment that a pass leaves
     // out bound, which the draw leaves alone.
-    if differs(|a, b| a.depth_range == b.depth_range) {
+    if let Some(range) = changes.depth_range {
         let depth = if depth_stencil { fixed.depth } else { DepthState::from(&DepthMode::disabled()) };
         let mask = if depth.write { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly };
-        state.set_depth_mode(gl, &DepthMode { func: depth.compare, mask, range: dynamic.depth_range });
+        state.set_depth_mode(gl, &DepthMode { func: depth.compare, mask, range });
     }
-    if differs(|a, b| a.stencil_reference == b.stencil_reference) {
+    if let Some(reference) = changes.stencil_reference {
         let stencil = if depth_stencil { fixed.stencil } else { StencilState::from(&StencilMode::disabled()) };
         state.set_stencil_mode(
             gl,
             &StencilMode {
                 test: stencil.test,
-                ref_: dynamic.stencil_reference as i32,
+                ref_: reference as i32,
                 mask: stencil.write_mask,
                 fail: stencil.fail,
                 depth_fail: stencil.depth_fail,
@@ -1093,18 +1079,17 @@ fn set_state(
             },
         );
     }
-    if differs(|a, b| a.blend_constant == b.blend_constant) {
+    if let Some(blend_color) = changes.blend_constant {
         let mask = if color { fixed.color_mask } else { ColorMode::disabled().mask };
-        let color_mode = ColorMode { blend_function: fixed.blend, blend_color: dynamic.blend_constant, mask };
+        let color_mode = ColorMode { blend_function: fixed.blend, blend_color, mask };
         state.set_color_mode(gl, &color_mode);
     }
-    if differs(|a, b| a.line_width == b.line_width) {
-        state.set_line_width(gl, dynamic.line_width.clamp(*line_widths.start(), *line_widths.end()));
+    if let Some(width) = changes.line_width {
+        state.set_line_width(gl, width.clamp(*line_widths.start(), *line_widths.end()));
     }
-    if differs(|a, b| a.scissor == b.scissor) {
+    if let Some(scissor) = changes.scissor {
         // A rectangle counted from the top, from the bottom as GL counts it.
-        let scissor = dynamic.scissor.clamp(open.target.size);
-        let height = open.target.size.height as i32;
+        let height = open.state.target.size.height as i32;
         let rect = (
             scissor.x as i32,
             height - scissor.y as i32 - scissor.height as i32,
@@ -1153,8 +1138,7 @@ fn attribute_pointers(
             let Some(location) = program.location(layout.step, attribute.location) else {
                 continue;
             };
-            let format = enums::attribute_format(attribute.format)
-                .ok_or_else(|| GpuError::Unsupported(format!("vertex attribute format {:?}", attribute.format)))?;
+            let format = enums::attribute_format(attribute.format);
             let start = offset as i64 + i64::from(attribute.offset) + i64::from(layout.stride) * first;
             // OpenGL ES 3.0 can't read before where the pointer starts, as
             // a negative base vertex would.
@@ -1266,7 +1250,7 @@ impl Gpu for GlGpu {
                 elements.dirty = true;
                 // The open pass's next draw uploads them.
                 if let Some(pass) = &mut self.pass {
-                    pass.bindings = None;
+                    pass.state.bindings = None;
                 }
                 return Ok(());
             }
@@ -1477,13 +1461,15 @@ impl Gpu for GlGpu {
         }
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
-        let id = self.pipelines.insert(Pipeline { program: program.object, state: desc.state, tags });
-        self.dependents.pipeline(id, desc.shader);
-        Ok(id)
+        Ok(self.dependents.insert_pipeline(
+            &mut self.pipelines,
+            desc.shader,
+            Pipeline { program: program.object, state: desc.state, tags },
+        ))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
-        let program = self.shaders.get(desc.shader).ok_or(GpuError::UnknownId("shader"))?;
+        let program = self.shaders.require(desc.shader)?;
         // A block that reads a storage buffer reads one element of it.
         let blocks = program.blocks.iter().map(|block| ShaderBinding::Buffer {
             id: block.id as u32,
@@ -1508,17 +1494,9 @@ impl Gpu for GlGpu {
         };
         let mut blocks = Vec::with_capacity(program.blocks.len());
         for block in &program.blocks {
-            let (buffer, offset, size) = desc
-                .entries
-                .iter()
-                .find_map(|entry| match *entry {
-                    BindGroupEntry::Buffer { id, buffer, offset, size } if id as usize == block.id => {
-                        Some((buffer, offset, size))
-                    }
-                    _ => None,
-                })
-                .ok_or_else(|| invalid(block, "no entry binds it"))?;
-            let buffer = self.buffers.get(buffer).ok_or(GpuError::UnknownId("buffer"))?;
+            let (buffer, offset, size) =
+                desc.buffer(block.id as u32).ok_or_else(|| invalid(block, "no entry binds it"))?;
+            let buffer = self.buffers.require(buffer)?;
             let range = match buffer.object {
                 BufferObject::Elements(elements) => {
                     let element_size = block.element_size;
@@ -1536,20 +1514,11 @@ impl Gpu for GlGpu {
         }
         let mut textures = Vec::with_capacity(program.textures.len());
         for &texture_slot in &program.textures {
-            let (texture, sampler) = desc
-                .entries
-                .iter()
-                .find_map(|entry| match *entry {
-                    BindGroupEntry::Texture { slot, texture, sampler } if slot as usize == texture_slot => {
-                        Some((texture, sampler))
-                    }
-                    _ => None,
-                })
-                .ok_or_else(|| {
-                    GpuError::Invalid(format!("{} samples texture {texture_slot}, which no entry binds", program.name))
-                })?;
-            let texture_entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
-            let sampler_entry = self.samplers.get(sampler).ok_or(GpuError::UnknownId("sampler"))?;
+            let (texture, sampler) = desc.texture(texture_slot as u32).ok_or_else(|| {
+                GpuError::Invalid(format!("{} samples texture {texture_slot}, which no entry binds", program.name))
+            })?;
+            let texture_entry = self.textures.require(texture)?;
+            let sampler_entry = self.samplers.require(sampler)?;
             textures.push(TextureBinding {
                 unit: texture_slot as u32,
                 texture: texture_entry.object.name(),
@@ -1562,24 +1531,22 @@ impl Gpu for GlGpu {
         }
         let has_elements = blocks.iter().any(|block| matches!(block.range, BlockRange::Element { .. }));
         let tags = BindingsTags { shader: desc.shader, elements };
-        let id = self.bindings.insert(Bindings { blocks, textures, elements: has_elements, tags });
-        self.dependents.bindings(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_bindings(
+            &mut self.bindings,
+            desc,
+            Bindings { blocks, textures, elements: has_elements, tags },
+        ))
     }
 
     fn create_geometry(&mut self, desc: &GeometryDesc<'_>) -> Result<GeometryId, GpuError> {
-        if !self.shaders.contains_key(desc.shader) {
-            return Err(GpuError::UnknownId("shader"));
-        }
+        self.shaders.check(desc.shader)?;
         let ranges = {
-            let (buffer, texture) = self.lookup();
-            let lookup = Lookup { buffer: &buffer, texture: &texture, sampler: &|_| false };
-            validation::check_geometry(desc, &lookup)?
+            let (buffer, _) = self.lookup();
+            validation::check_geometry(desc, &buffer)?
         };
-        let native = |id| match self.buffers.get(id).map(|buffer| buffer.object) {
-            Some(BufferObject::Buffer(object)) => Ok(object),
-            Some(BufferObject::Elements(_)) => Err(GpuError::Invalid("geometry of a storage buffer".to_owned())),
-            None => Err(GpuError::UnknownId("buffer")),
+        let native = |id| match self.buffers.require(id)?.object {
+            BufferObject::Buffer(object) => Ok(object),
+            BufferObject::Elements(_) => Err(GpuError::Invalid("geometry of a storage buffer".to_owned())),
         };
         let vertex_buffers = desc
             .vertex_buffers
@@ -1588,16 +1555,18 @@ impl Gpu for GlGpu {
             .collect::<Result<Vec<_>, GpuError>>()?;
         let index_buffer = native(desc.index_buffer)?;
         let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
-        let id = self.geometries.insert(Geometry {
-            shader: desc.shader,
-            layouts: desc.layouts.to_vec(),
-            vertex_buffers,
-            index_buffer,
-            vertex_arrays: Vec::new(),
-            tags,
-        });
-        self.dependents.geometry(id, desc);
-        Ok(id)
+        Ok(self.dependents.insert_geometry(
+            &mut self.geometries,
+            desc,
+            Geometry {
+                shader: desc.shader,
+                layouts: desc.layouts.to_vec(),
+                vertex_buffers,
+                index_buffer,
+                vertex_arrays: Vec::new(),
+                tags,
+            },
+        ))
     }
 
     /// Deletes the GL objects of `resource`, which GL keeps until the
@@ -1672,16 +1641,11 @@ impl Gpu for GlGpu {
         // Ended by `end_pass`.
         self.context.make_current();
         self.pass = Some(OpenPass {
-            target,
+            state: PassState::new(target),
             framebuffer,
             attachments: (color.is_some(), depth_stencil.is_some()),
             textures,
             destroyed: Vec::new(),
-            pipeline: None,
-            bindings: None,
-            global_index: None,
-            geometry: None,
-            dynamic: None,
         });
         #[cfg(feature = "bench")]
         if let Some(timer) = &mut self.timer {
@@ -1714,29 +1678,29 @@ impl Gpu for GlGpu {
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
         let open = self.pass.as_ref().ok_or_else(|| no_pass("a draw"))?;
-        let pipeline = self.pipelines.get(draw.pipeline).ok_or(GpuError::UnknownId("pipeline"))?;
-        let bindings = self.bindings.get(draw.bindings).ok_or(GpuError::UnknownId("bindings"))?;
-        let geometry = self.geometries.get(draw.geometry).ok_or(GpuError::UnknownId("geometry"))?;
-        validation::check_draw(draw, open.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
-        let changed = open.pipeline != Some(draw.pipeline);
+        let pipeline = self.pipelines.require(draw.pipeline)?;
+        let bindings = self.bindings.require(draw.bindings)?;
+        let geometry = self.geometries.require(draw.geometry)?;
+        validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
+        let changed = open.state.pipeline != Some(draw.pipeline);
         set_state(self.context.parts(), open, pipeline, changed, &draw.dynamic, &self.line_widths);
         let alignment = self.caps.buffer_offset_alignment;
-        if open.bindings != Some(draw.bindings) {
+        if open.state.bindings != Some(draw.bindings) {
             bindings.bind(self.context.parts_with_bytes(), &mut self.elements, alignment, draw.global_index, true)?;
-        } else if bindings.elements && open.global_index != Some(draw.global_index) {
+        } else if bindings.elements && open.state.global_index != Some(draw.global_index) {
             bindings.bind(self.context.parts_with_bytes(), &mut self.elements, alignment, draw.global_index, false)?;
         }
         let bases = (draw.base_vertex, draw.first_instance);
         let mode = enums::draw_mode(pipeline.state.primitive);
-        if open.geometry != Some((draw.geometry, bases)) {
+        if open.state.geometry != Some((draw.geometry, bases)) {
             self.bind_vertex_array(draw.geometry, bases)?;
         }
         if let Some(open) = &mut self.pass {
-            open.pipeline = Some(draw.pipeline);
-            open.bindings = Some(draw.bindings);
-            open.global_index = Some(draw.global_index);
-            open.geometry = Some((draw.geometry, bases));
-            open.dynamic = Some(draw.dynamic);
+            open.state.pipeline = Some(draw.pipeline);
+            open.state.bindings = Some(draw.bindings);
+            open.state.global_index = Some(draw.global_index);
+            open.state.geometry = Some((draw.geometry, bases));
+            open.state.record_dynamic(draw.dynamic);
         }
         let gl = self.context.gl();
         let (count, offset) = (draw.index_count as i32, (u64::from(draw.first_index) * 2) as i32);
@@ -1763,7 +1727,7 @@ impl Gpu for GlGpu {
                 Ok(())
             });
         };
-        let (framebuffer, size) = (open.framebuffer, open.target.size);
+        let (framebuffer, size) = (open.framebuffer, open.state.target.size);
         let mut current = self.enter();
         let gpu = &mut *current;
         gpu.bind_pass();
@@ -1773,7 +1737,7 @@ impl Gpu for GlGpu {
         lend_context(gl, state, || f(&mut lent));
         gpu.bind_pass();
         if let Some(open) = &mut gpu.pass {
-            open.forget_state();
+            open.state.forget();
         }
         Ok(())
     }
@@ -1846,16 +1810,8 @@ impl Gpu for GlGpu {
     }
 
     fn take_readback(&mut self, readback: ReadbackId, _wait: bool) -> Result<Option<Vec<u8>>, GpuError> {
-        self.readbacks.remove(readback).map(Some).ok_or(GpuError::UnknownId("readback"))
+        self.readbacks.take(readback).map(Some)
     }
-}
-
-fn no_pass(what: &str) -> GpuError {
-    GpuError::Invalid(format!("{what} outside a pass"))
-}
-
-fn open_pass(what: &str) -> GpuError {
-    GpuError::Invalid(format!("{what} while a pass is open"))
 }
 
 impl Drop for GlGpu {

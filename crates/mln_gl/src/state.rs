@@ -10,8 +10,8 @@ use mln_gfx::shaders::bindings::BUFFER_IDS;
 use mln_gfx::stencil_mode::{StencilMode, Test};
 use mln_gfx::texture2d::MAX_ACTIVE_TEXTURE_UNITS;
 use mln_gfx::types::{
-    ColorBlendEquationType, ColorBlendFactorType, CullFaceSideType, CullFaceWindingType, DepthFunctionType,
-    DepthMaskType, StencilFunctionType, StencilOpType,
+    ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType,
+    DepthMaskType, StencilOpType,
 };
 
 use crate::enums;
@@ -51,12 +51,12 @@ pub(crate) struct State {
     uniform_buffers: [Cached<(BufferID, i32, i32)>; BUFFER_IDS],
 
     depth_test: Cached<bool>,
-    depth_func: Cached<DepthFunctionType>,
+    depth_func: Cached<CompareFunction>,
     depth_mask: Cached<bool>,
     depth_range: Cached<(f32, f32)>,
 
     stencil_test: Cached<bool>,
-    stencil_func: Cached<(StencilFunctionType, i32, u32)>,
+    stencil_func: Cached<(CompareFunction, i32, u32)>,
     stencil_mask: Cached<u32>,
     stencil_op: Cached<(StencilOpType, StencilOpType, StencilOpType)>,
 
@@ -220,7 +220,7 @@ impl State {
     }
 
     pub(crate) fn set_depth_mode(&mut self, gl: &Gl, depth: &DepthMode) {
-        if depth.func == DepthFunctionType::Always && depth.mask != DepthMaskType::ReadWrite {
+        if depth.func == CompareFunction::Always && depth.mask != DepthMaskType::ReadWrite {
             Self::capability(gl, &mut self.depth_test, glow::DEPTH_TEST, false);
             // Depth-related state should not matter when the depth test is
             // disabled, but on Adreno 2xx GPUs it apparently does
@@ -230,7 +230,7 @@ impl State {
         }
         if changed(&mut self.depth_func, depth.func) {
             // SAFETY: a depth function of GL ES 3.0.
-            unsafe { gl.depth_func(enums::depth_function(depth.func)) };
+            unsafe { gl.depth_func(enums::compare_function(depth.func)) };
         }
         self.set_depth_mask(gl, depth.mask == DepthMaskType::ReadWrite);
         if changed(&mut self.depth_range, depth.range) {
@@ -270,7 +270,7 @@ impl State {
         let mask = stencil.test.masked().unwrap_or(0);
         if changed(&mut self.stencil_func, (func, stencil.ref_, mask)) {
             // SAFETY: a stencil function of GL ES 3.0.
-            unsafe { gl.stencil_func(enums::stencil_function(func), stencil.ref_, mask) };
+            unsafe { gl.stencil_func(enums::compare_function(func), stencil.ref_, mask) };
         }
     }
 

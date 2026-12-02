@@ -12,8 +12,9 @@
 //! into it ([`Target::holds`]), so that a layer whose target holds the same
 //! from frame to frame draws into it once.
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, TargetFormats, TextureFormat};
-use mln_gfx::scissor_rect::ScissorRect;
+use mln_gfx::gpu::{
+    ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, Scissor, TargetFormats, TextureFormat,
+};
 use mln_gfx::texture2d::{SamplerState, texture_format};
 use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TexturePixelType, TextureWrapType};
 use mln_gfx::{Rgba, Size};
@@ -123,7 +124,7 @@ impl Target {
             }
         };
         let frame = (parameters.scissor_rect, parameters.pass, parameters.depth_range_size, parameters.current_layer);
-        parameters.scissor_rect = ScissorRect { x: 0, y: 0, width: pass.size.width, height: pass.size.height };
+        parameters.scissor_rect = Scissor::whole(pass.size);
         let num_sublayers = PaintParameters::NUM_SUBLAYERS as usize;
         let mut drawn = true;
         for pass in [RenderPass::OPAQUE, RenderPass::TRANSLUCENT] {

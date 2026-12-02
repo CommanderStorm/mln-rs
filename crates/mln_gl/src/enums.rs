@@ -2,8 +2,8 @@
 
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::types::{
-    ColorBlendEquationType, ColorBlendFactorType, CullFaceSideType, CullFaceWindingType, DepthFunctionType,
-    StencilFunctionType, StencilOpType, TextureFilterType, TextureWrapType,
+    ColorBlendEquationType, ColorBlendFactorType, CompareFunction, CullFaceSideType, CullFaceWindingType,
+    StencilOpType, TextureFilterType, TextureWrapType,
 };
 
 #[must_use]
@@ -50,30 +50,16 @@ pub(crate) fn color_blend_factor(value: ColorBlendFactorType) -> u32 {
 }
 
 #[must_use]
-pub(crate) fn depth_function(value: DepthFunctionType) -> u32 {
+pub(crate) fn compare_function(value: CompareFunction) -> u32 {
     match value {
-        DepthFunctionType::Never => glow::NEVER,
-        DepthFunctionType::Less => glow::LESS,
-        DepthFunctionType::Equal => glow::EQUAL,
-        DepthFunctionType::LessEqual => glow::LEQUAL,
-        DepthFunctionType::Greater => glow::GREATER,
-        DepthFunctionType::NotEqual => glow::NOTEQUAL,
-        DepthFunctionType::GreaterEqual => glow::GEQUAL,
-        DepthFunctionType::Always => glow::ALWAYS,
-    }
-}
-
-#[must_use]
-pub(crate) fn stencil_function(value: StencilFunctionType) -> u32 {
-    match value {
-        StencilFunctionType::Never => glow::NEVER,
-        StencilFunctionType::Less => glow::LESS,
-        StencilFunctionType::Equal => glow::EQUAL,
-        StencilFunctionType::LessEqual => glow::LEQUAL,
-        StencilFunctionType::Greater => glow::GREATER,
-        StencilFunctionType::NotEqual => glow::NOTEQUAL,
-        StencilFunctionType::GreaterEqual => glow::GEQUAL,
-        StencilFunctionType::Always => glow::ALWAYS,
+        CompareFunction::Never => glow::NEVER,
+        CompareFunction::Less => glow::LESS,
+        CompareFunction::Equal => glow::EQUAL,
+        CompareFunction::LessEqual => glow::LEQUAL,
+        CompareFunction::Greater => glow::GREATER,
+        CompareFunction::NotEqual => glow::NOTEQUAL,
+        CompareFunction::GreaterEqual => glow::GEQUAL,
+        CompareFunction::Always => glow::ALWAYS,
     }
 }
 
@@ -133,7 +119,7 @@ pub(crate) struct AttributeFormat {
 }
 
 #[must_use]
-pub(crate) fn attribute_format(value: AttributeDataType) -> Option<AttributeFormat> {
+pub(crate) fn attribute_format(value: AttributeDataType) -> AttributeFormat {
     use AttributeDataType as A;
     let (components, type_, normalized) = match value {
         A::Byte => (1, glow::BYTE, false),
@@ -165,7 +151,6 @@ pub(crate) fn attribute_format(value: AttributeDataType) -> Option<AttributeForm
         A::Float2 => (2, glow::FLOAT, false),
         A::Float3 => (3, glow::FLOAT, false),
         A::Float4 => (4, glow::FLOAT, false),
-        A::UShort8 | A::Invalid => return None,
     };
-    Some(AttributeFormat { components, type_, normalized })
+    AttributeFormat { components, type_, normalized }
 }
