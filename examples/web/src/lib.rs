@@ -29,13 +29,11 @@
 
 #![cfg(target_arch = "wasm32")]
 
+#[cfg(feature = "gpu-check")]
 mod gpu_check;
 mod map;
 
-use std::sync::Arc;
-
 pub use map::{WebMap, set_preloads};
-use mln_runtime::registry::{Registry, RegistryBuilder, register_builtins};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record as SpanRecord};
 use tracing::{Event, Level, Metadata, Subscriber};
@@ -53,28 +51,17 @@ fn start() {
     }
 }
 
-/// The registrations of the map's runtime and of the tile workers, which
-/// must agree: the built-ins, and EPSG:3413, which the catalog's Arctic style
-/// draws in.
-fn registry() -> Arc<Registry> {
-    let mut builder = RegistryBuilder::new();
-    register_builtins(&mut builder).expect("the built-ins register into no registrations");
-    builder
-        .add_projection(mln_example_projections::epsg3413())
-        .expect("EPSG:3413 registers once, under a name with a colon");
-    builder.build()
-}
-
 /// Runs tile workers for the map side at the other end of `port`, until it
 /// disconnects. web/tile-worker.ts calls it for each port that a map's Web
 /// Worker sends it.
 #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
 pub fn serve_tile_worker(port: &web_sys::MessagePort) {
-    mln_runtime::web::tile_worker::serve(port, registry());
+    mln_runtime::web::tile_worker::serve(port, mln_example_common::registry());
 }
 
 /// Panics with `message`. Only check/check.mjs calls it (the page's `panic`
 /// parameter), to test that a panic stops the page.
+#[cfg(feature = "gpu-check")]
 #[wasm_bindgen]
 pub fn panic_for_check(message: &str) {
     panic!("{message}");

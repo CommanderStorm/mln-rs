@@ -30,6 +30,8 @@ import type {
   Bindings,
   Box,
   Camera,
+  CheckBindings,
+  CheckWebMap,
   FromMap,
   Input,
   Loaded,
@@ -86,12 +88,9 @@ const webgl2 = self.name === "webgl2";
 // wait for it.
 const bindings: Promise<
   Bindings<
-    | "WebMap"
-    | "set_preloads"
-    | "panic_for_check"
-    | "mlnWebStopPump"
-    | "mlnWebConfigureTileWorkers"
-  >
+    "WebMap" | "set_preloads" | "mlnWebStopPump" | "mlnWebConfigureTileWorkers"
+  > &
+    CheckBindings
 > = webgl2 ? import("./pkg/webgl/mln_web.js") : import("./pkg/mln_web.js");
 
 type Handle = (message: ToMap) => void;
@@ -419,7 +418,13 @@ async function run({
   };
   reportCanvasSize();
 
-  if (panic) panic_for_check(panic);
+  if (panic) {
+    if (!panic_for_check) {
+      throw new Error("panic_for_check requires a gpu-check build");
+    }
+    panic_for_check(panic);
+  }
+  const checkMap: WebMap & CheckWebMap = map;
 
   applyStyle(map, style, terrain);
   map.jump_to(...camera);
@@ -516,7 +521,7 @@ async function run({
       for (; idle > 0; idle--) post({ type: "idle", camera });
     }
     for (; nextFrames > 0; nextFrames--) post({ type: "nextFrame" });
-    if (gpuChecks > 0 && map.take_gpu_check()) {
+    if (gpuChecks > 0 && checkMap.take_gpu_check?.()) {
       for (; gpuChecks > 0; gpuChecks--) post({ type: "gpuChecked" });
     }
     if (loaded === null && map.is_fully_loaded()) {
@@ -561,7 +566,10 @@ async function run({
           nextFrames++;
           break;
         case "checkGpu":
-          if (gpuChecks++ === 0) map.start_gpu_check();
+          if (!checkMap.start_gpu_check || !checkMap.take_gpu_check) {
+            throw new Error("GPU check requires a gpu-check build");
+          }
+          if (gpuChecks++ === 0) checkMap.start_gpu_check();
           break;
         case "resize":
           map.resize(data.width, data.height);

@@ -19,6 +19,7 @@
 
 import type {
   Bindings,
+  CheckBindings,
   FromTileWorker,
   StartTileWorker,
   TileWorkerConnect,
@@ -30,7 +31,7 @@ export function serve({
   default: init,
   mlnWebServeTileWorker,
   panic_for_check,
-}: Bindings<"mlnWebServeTileWorker" | "panic_for_check">) {
+}: Bindings<"mlnWebServeTileWorker"> & CheckBindings) {
   let control: MessagePort | null = null;
   const ports: MessagePort[] = [];
   // Once the instance panicked, the panic's message.
@@ -81,7 +82,12 @@ export function serve({
     await init({ module_or_path: data.module });
     if (data.panic) {
       const panic = data.panic;
-      call(() => panic_for_check(panic));
+      call(() => {
+        if (!panic_for_check) {
+          throw new Error("panic_for_check requires a gpu-check build");
+        }
+        panic_for_check(panic);
+      });
     }
     // The control port keeps the connections that arrive before the
     // instance starts.

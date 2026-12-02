@@ -14,16 +14,14 @@ use std::rc::Rc;
 
 use ash::vk;
 use mln_gfx::Size;
-use mln_gfx::gpu::{
-    BufferDesc, BufferId, BufferUsage, Gpu as _, GpuError, ResourceId, SamplerId, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage, destroy_unused,
-};
+use mln_gfx::gpu::{Gpu as _, GpuError, ResourceId, SamplerId, TextureId, TextureRegion, destroy_unused};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_style::hash::HashMap;
 use mln_vulkan::{Overlay, OverlayTarget, ShaderStage, VulkanGpu, compile_glsl};
 
-use crate::overlay::SharedPaint;
+use crate::overlay::mesh::{self, VERTEX_STRIDE};
+use crate::overlay::{SharedPaint, init_painter};
 
 #[expect(clippy::disallowed_types, reason = "single-threaded render-thread descriptor set free list")]
 type FreeSets = Rc<std::cell::RefCell<Vec<vk::DescriptorSet>>>;
@@ -63,9 +61,6 @@ void main() {
 }
 ";
 
-/// The size of an `epaint::Vertex`: position and texture coordinates as f32
-/// pairs, then the color as four bytes.
-const VERTEX_STRIDE: u32 = 20;
 /// The descriptor sets of a pool, one for each of egui's textures.
 const POOL_SETS: u32 = 16;
 /// The bindings of a texture's descriptor set.
@@ -120,20 +115,9 @@ pub(crate) fn device_name(device: &mln_vulkan::Device) -> String {
 
 impl Overlay for VulkanOverlay {
     fn draw(&mut self, target: &mut OverlayTarget<'_>) {
-        if self.failed {
+        let Some(painter) = init_painter(&mut self.painter, &mut self.failed, || Painter::new(target)) else {
             return;
-        }
-        if self.painter.is_none() {
-            match Painter::new(target) {
-                Ok(new) => self.painter = Some(new),
-                Err(e) => {
-                    tracing::error!(error = %e, "The controls can't be drawn");
-                    self.failed = true;
-                    return;
-                }
-            }
-        }
-        let Some(painter) = self.painter.as_mut() else { return };
+        };
         let mut paint = self.paint.borrow_mut();
         let mut textures = std::mem::take(&mut paint.textures);
         for (id, deltas) in &textures.set {
@@ -264,7 +248,7 @@ impl Painter {
         );
         let vertex_bindings = [vk::VertexInputBindingDescription::default()
             .binding(0)
-            .stride(VERTEX_STRIDE)
+            .stride(VERTEX_STRIDE as u32)
             .input_rate(vk::VertexInputRate::VERTEX)];
         let vertex_attributes =
             [(0, vk::Format::R32G32_SFLOAT, 0), (1, vk::Format::R32G32_SFLOAT, 8), (2, vk::Format::R8G8B8A8_UNORM, 16)]
@@ -368,13 +352,10 @@ impl Painter {
         id: egui::TextureId,
         delta: &egui::epaint::ImageDelta,
     ) -> Result<(), GpuError> {
-        let egui::ImageData::Color(image) = &delta.image;
-        let [width, height] = image.size;
-        if width == 0 || height == 0 {
+        let Some(([width, height], pixels)) = mesh::texture_pixels(delta) else {
             return Ok(());
-        }
-        let pixels: Vec<u8> = image.pixels.iter().flat_map(egui::Color32::to_array).collect();
-        let size = Size::new(width as u32, height as u32);
+        };
+        let size = Size::new(width, height);
         let gpu = &mut *target.gpu;
         if let Some([x, y]) = delta.pos {
             if let Some(texture) = self.textures.get(&id) {
@@ -385,13 +366,7 @@ impl Painter {
         if let Some(old) = self.textures.remove(&id) {
             self.free_texture(gpu, old);
         }
-        let texture = gpu.create_texture(&TextureDesc {
-            label: "egui",
-            size,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsage { sampled: true, ..TextureUsage::default() },
-            mipmapped: false,
-        })?;
+        let texture = mesh::create_texture(gpu, size, &pixels)?;
         let sampler = match gpu.create_sampler(sampler_state(delta.options)) {
             Ok(sampler) => sampler,
             Err(e) => {
@@ -400,7 +375,7 @@ impl Painter {
             }
         };
         let texture = Texture { texture, sampler, set: vk::DescriptorSet::null() };
-        match self.fill(target.device, gpu, &texture, size, &pixels) {
+        match self.bind_texture(target.device, gpu, &texture) {
             Ok(set) => {
                 self.textures.insert(id, Texture { set, ..texture });
                 Ok(())
@@ -412,17 +387,13 @@ impl Painter {
         }
     }
 
-    /// Writes `pixels` to a new texture of `size`, and returns a descriptor
-    /// set that binds it and its sampler.
-    fn fill(
+    /// Returns a descriptor set that binds `texture` and its sampler.
+    fn bind_texture(
         &mut self,
         device: &ash::Device,
-        gpu: &mut VulkanGpu,
+        gpu: &VulkanGpu,
         texture: &Texture,
-        size: Size,
-        pixels: &[u8],
     ) -> Result<vk::DescriptorSet, GpuError> {
-        gpu.write_texture(texture.texture, TextureRegion::whole(size), pixels)?;
         let invalid = |what: &str| GpuError::Invalid(format!("egui's texture: {what}"));
         let (view, layout) = gpu.raw_texture(texture.texture).ok_or_else(|| invalid("no view"))?;
         let sampler = gpu.raw_sampler(texture.sampler).ok_or_else(|| invalid("no sampler"))?;
@@ -455,53 +426,34 @@ impl Painter {
         primitives: &[egui::ClippedPrimitive],
         pixels_per_point: f32,
     ) -> Result<(), String> {
-        let meshes: Vec<(&egui::Rect, &egui::Mesh)> = primitives
-            .iter()
-            .filter_map(|p| match &p.primitive {
-                egui::epaint::Primitive::Mesh(mesh) if !mesh.indices.is_empty() => Some((&p.clip_rect, mesh)),
-                _ => None,
+        let Some(frame) =
+            mesh::prepare_frame(primitives, [target.size.width, target.size.height], pixels_per_point, |id| {
+                self.textures.contains_key(&id)
             })
-            .collect();
-        if meshes.is_empty() {
+        else {
             return Ok(());
-        }
+        };
         self.set_render_pass(target)?;
 
-        // All the meshes' vertices and indexes, each mesh's after the last.
-        let mut vertices: Vec<u8> = Vec::new();
-        let mut indexes: Vec<u8> = Vec::new();
-        let mut draws = Vec::with_capacity(meshes.len());
-        for (clip, mesh) in &meshes {
-            let first_vertex = vertices.len() / VERTEX_STRIDE as usize;
-            let first_index = indexes.len() / size_of::<u32>();
-            draws.push((*clip, mesh.texture_id, first_vertex, first_index, mesh.indices.len()));
-            for vertex in &mesh.vertices {
-                for value in [vertex.pos.x, vertex.pos.y, vertex.uv.x, vertex.uv.y] {
-                    vertices.extend_from_slice(&value.to_ne_bytes());
-                }
-                vertices.extend_from_slice(&vertex.color.to_array());
-            }
-            for index in &mesh.indices {
-                indexes.extend_from_slice(&index.to_ne_bytes());
-            }
-        }
         // Destroyed once the draws are recorded, which the `Gpu` does when
         // the frame is done.
-        let vertex_buffer = buffer(target.gpu, BufferUsage::Vertex, &vertices)?;
-        let index_buffer = buffer(target.gpu, BufferUsage::Index, &indexes);
-        let raw = index_buffer
-            .as_ref()
-            .ok()
-            .and_then(|&index_buffer| target.gpu.raw_buffer(vertex_buffer).zip(target.gpu.raw_buffer(index_buffer)));
-        let (Ok(index_buffer), Some((raw_vertex_buffer, raw_index_buffer))) = (index_buffer, raw) else {
-            destroy_unused(target.gpu, [ResourceId::Buffer(vertex_buffer)]);
+        let (vertex_buffer, index_buffer) = mesh::create_mesh_buffers(target.gpu, &frame)?;
+        let Some((raw_vertex_buffer, raw_index_buffer)) =
+            target.gpu.raw_buffer(vertex_buffer).zip(target.gpu.raw_buffer(index_buffer))
+        else {
+            destroy_unused(target.gpu, [ResourceId::Buffer(vertex_buffer), ResourceId::Buffer(index_buffer)]);
             return Err("the meshes' buffers".to_owned());
         };
 
         let (device, command_buffer) = (target.device, target.command_buffer);
-        let (width, height) = (target.size.width as f32, target.size.height as f32);
-        let screen_size = [width / pixels_per_point, height / pixels_per_point];
-        let viewport = vk::Viewport { x: 0.0, y: 0.0, width, height, min_depth: 0.0, max_depth: 1.0 };
+        let viewport = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: target.size.width as f32,
+            height: target.size.height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
         // SAFETY: the command buffer is in the render pass the pipeline was
         // made for, the buffers hold the meshes' vertices and indexes, and
         // the screen size fills the push constants of the layout.
@@ -513,24 +465,17 @@ impl Painter {
                 self.pipeline_layout,
                 vk::ShaderStageFlags::VERTEX,
                 0,
-                &screen_size.map(f32::to_ne_bytes).concat(),
+                &frame.screen_size.map(f32::to_ne_bytes).concat(),
             );
             device.cmd_bind_vertex_buffers(command_buffer, 0, &[raw_vertex_buffer], &[0]);
             device.cmd_bind_index_buffer(command_buffer, raw_index_buffer, 0, vk::IndexType::UINT32);
         }
 
-        for (clip, texture_id, first_vertex, first_index, index_count) in draws {
-            // The clip rectangle in pixels, inside the target.
-            let x0 = (clip.min.x * pixels_per_point).round().clamp(0.0, width) as u32;
-            let y0 = (clip.min.y * pixels_per_point).round().clamp(0.0, height) as u32;
-            let x1 = (clip.max.x * pixels_per_point).round().clamp(0.0, width) as u32;
-            let y1 = (clip.max.y * pixels_per_point).round().clamp(0.0, height) as u32;
-            if x1 <= x0 || y1 <= y0 {
-                continue;
-            }
-            let Some(texture) = self.textures.get(&texture_id) else {
+        for draw in frame.draws {
+            let Some(texture) = self.textures.get(&draw.texture_id) else {
                 continue;
             };
+            let [x0, y0, x1, y1] = draw.clip;
             let scissor = vk::Rect2D {
                 offset: vk::Offset2D { x: x0 as i32, y: y0 as i32 },
                 extent: vk::Extent2D { width: x1 - x0, height: y1 - y0 },
@@ -551,10 +496,10 @@ impl Painter {
                 );
                 device.cmd_draw_indexed(
                     command_buffer,
-                    index_count as u32,
+                    draw.index_count,
                     1,
-                    first_index as u32,
-                    first_vertex as i32,
+                    draw.first_index,
+                    draw.first_vertex as i32,
                     0,
                 );
             }
@@ -584,17 +529,6 @@ impl Painter {
             }
         });
     }
-}
-
-/// A buffer of `usage` holding `data`.
-fn buffer(gpu: &mut VulkanGpu, usage: BufferUsage, data: &[u8]) -> Result<BufferId, String> {
-    let buffer = gpu.create_buffer(&BufferDesc { label: "egui", usage, size: data.len() as u64 });
-    let buffer = buffer.map_err(|e| e.to_string())?;
-    if let Err(e) = gpu.write_buffer(buffer, 0, data) {
-        destroy_unused(gpu, [ResourceId::Buffer(buffer)]);
-        return Err(e.to_string());
-    }
-    Ok(buffer)
 }
 
 /// The backend's sampler configuration for egui's texture options. The

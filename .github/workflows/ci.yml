@@ -598,8 +598,6 @@ jobs:
           pnpm -C examples/web exec playwright-core install --no-shell chromium
 
       - name: Check
-        env:
-          MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run: mise run web:check --profile release --out "$RUNNER_TEMP/web-check"
 
       # The build and the native runner are the ones the step above made.
@@ -607,6 +605,13 @@ jobs:
         run:
           node examples/web/check/check.mjs --backend webgl2 --out
           "$RUNNER_TEMP/web-check-webgl2"
+
+      # Rebuild the shipping demo without `gpu-check` so size snapshots,
+      # typechecking, and Cloudflare Pages use the default release bundle.
+      - name: Build the browser demo
+        env:
+          MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
+        run: mise run web:build --profile release
 
       # A CJK font for the browser's sans-serif, in which the C library's
       # check draws its CJK label: the runner has none.
@@ -652,7 +657,7 @@ jobs:
           if-no-files-found: ignore
 
       # The page's TypeScript, against the modules' wasm-bindgen typings that
-      # the check's build wrote.
+      # the browser demo build wrote.
       - name: Typecheck the page
         run: pnpm -C examples/web typecheck
 

@@ -8,6 +8,7 @@
 use std::sync::mpsc;
 
 use mln_engine::map::MapEvent;
+use mln_example_common::style::TERRAIN_SOURCE;
 use mln_runtime::{Completion, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions};
 use mln_style::size::Size;
 
@@ -109,7 +110,7 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
 
     let json = map.style_root_property("terrain").and_then(Completion::wait).unwrap().unwrap();
     let set: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(set["source"], styles::TERRAIN_SOURCE);
+    assert_eq!(set["source"], TERRAIN_SOURCE);
     assert!((1.0..=2.0).contains(&set["exaggeration"].as_f64().unwrap()), "{set}");
     assert_eq!(before, layers());
 
@@ -117,7 +118,7 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
     loop {
         let attribution = map
             .with_core(|map| {
-                let source = map.source(styles::TERRAIN_SOURCE)?;
+                let source = map.source(TERRAIN_SOURCE)?;
                 map.registry().source_attribution(source)
             })
             .and_then(Completion::wait)
@@ -126,7 +127,7 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
             assert!(attribution.contains("Mapterhorn"), "{attribution}");
             break;
         }
-        while changes.recv().unwrap() != styles::TERRAIN_SOURCE {}
+        while changes.recv().unwrap() != TERRAIN_SOURCE {}
     }
 }
 
@@ -148,7 +149,7 @@ fn liberty_3d_shades_the_ground_under_libertys_buildings() {
     assert_eq!(layers[building - 1], "terrain-hillshade", "{layers:?}");
     let json = map.style_root_property("terrain").and_then(Completion::wait).unwrap().unwrap();
     let set: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(set["source"], styles::TERRAIN_SOURCE);
+    assert_eq!(set["source"], TERRAIN_SOURCE);
     // The catalog's sky: the properties it sets, whose colors the style
     // writes back as `rgba` expressions.
     let json = map.style_root_property("sky").and_then(Completion::wait).unwrap().expect("Liberty 3D's sky");

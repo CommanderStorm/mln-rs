@@ -109,7 +109,7 @@ const lavapipe = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json";
 const icd =
   process.env.VK_DRIVER_FILES ?? (existsSync(lavapipe) ? lavapipe : undefined);
 if (!existsSync(path.join(root, "index.html")))
-  throw new Error("no dist: run `mise run web:build` first");
+  throw new Error("no dist: run `mise run web:build --gpu-check` first");
 
 const fixtures = openFixtures(assets);
 const views = selectViews(options.filter, { suites, fixtures }).filter(

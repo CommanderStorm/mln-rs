@@ -9,6 +9,6 @@
 # `--profile release`.
 set -euo pipefail
 eval "set -- ${usage_args:-}"
-mise run web:build --profile "$usage_profile"
+mise run web:build --profile "$usage_profile" --gpu-check
 cargo build -p mln-rs-render-test --bin render-test
 node examples/web/check/check.mjs "$@"

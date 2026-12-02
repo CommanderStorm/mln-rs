@@ -21,7 +21,8 @@ use objc2_metal::{
     MTLVertexStepFunction,
 };
 
-use crate::overlay::SharedPaint;
+use crate::overlay::mesh::{self, VERTEX_STRIDE};
+use crate::overlay::{SharedPaint, init_painter};
 
 const SHADER: &str = r"
 #include <metal_stdlib>
@@ -58,9 +59,6 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
 /// The vertex buffer's slot; the screen size takes the next.
 const VERTEX_BUFFER: usize = 0;
 const SCREEN_SIZE_BUFFER: usize = 1;
-/// The size of an `epaint::Vertex`: position and texture coordinates as f32
-/// pairs, then the color as four bytes.
-const VERTEX_STRIDE: usize = 20;
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 type Sampler = Retained<ProtocolObject<dyn MTLSamplerState>>;
@@ -72,23 +70,14 @@ struct Painter {
 
 /// The overlay that paints the controls on Metal, made with the first frame.
 pub(crate) fn metal_overlay(paint: SharedPaint) -> Overlay {
-    let mut painter: Option<Painter> = None;
+    let mut painter = None;
     let mut failed = false;
     Box::new(move |target: &OverlayTarget<'_>| {
-        if failed {
+        let Some(painter) =
+            init_painter(&mut painter, &mut failed, || Painter::new(target.device, target.texture.pixelFormat()))
+        else {
             return;
-        }
-        if painter.is_none() {
-            match Painter::new(target.device, target.texture.pixelFormat()) {
-                Ok(new) => painter = Some(new),
-                Err(e) => {
-                    tracing::error!(error = %e, "The controls can't be drawn");
-                    failed = true;
-                    return;
-                }
-            }
-        }
-        let Some(painter) = painter.as_mut() else { return };
+        };
         let mut paint = paint.borrow_mut();
         let mut textures = std::mem::take(&mut paint.textures);
         for (id, deltas) in &textures.set {
@@ -163,12 +152,10 @@ impl Painter {
         id: egui::TextureId,
         delta: &egui::epaint::ImageDelta,
     ) {
-        let egui::ImageData::Color(image) = &delta.image;
-        let [width, height] = image.size;
-        if width == 0 || height == 0 {
+        let Some(([width, height], pixels)) = mesh::texture_pixels(delta) else {
             return;
-        }
-        let pixels: Vec<u8> = image.pixels.iter().flat_map(egui::Color32::to_array).collect();
+        };
+        let (width, height) = (width as usize, height as usize);
         let origin = if let Some([x, y]) = delta.pos {
             MTLOrigin { x, y, z: 0 }
         } else {
@@ -213,35 +200,15 @@ impl Painter {
     /// Encodes the controls' meshes over the target, clipped to their
     /// rectangles.
     fn paint(&self, target: &OverlayTarget<'_>, primitives: &[egui::ClippedPrimitive], pixels_per_point: f32) {
-        let meshes: Vec<(&egui::Rect, &egui::Mesh)> = primitives
-            .iter()
-            .filter_map(|p| match &p.primitive {
-                egui::epaint::Primitive::Mesh(mesh) if !mesh.indices.is_empty() => Some((&p.clip_rect, mesh)),
-                _ => None,
+        let Some(frame) =
+            mesh::prepare_frame(primitives, [target.size.width, target.size.height], pixels_per_point, |id| {
+                self.textures.contains_key(&id)
             })
-            .collect();
-        if meshes.is_empty() {
+        else {
             return;
-        }
-
-        // All the meshes' vertices and indexes, each mesh's after the last.
-        let mut vertices = Vec::new();
-        let mut indexes: Vec<u8> = Vec::new();
-        let mut draws = Vec::with_capacity(meshes.len());
-        for (clip, mesh) in &meshes {
-            draws.push((*clip, mesh.texture_id, vertices.len(), indexes.len(), mesh.indices.len()));
-            for vertex in &mesh.vertices {
-                for value in [vertex.pos.x, vertex.pos.y, vertex.uv.x, vertex.uv.y] {
-                    vertices.extend_from_slice(&value.to_ne_bytes());
-                }
-                vertices.extend_from_slice(&vertex.color.to_array());
-            }
-            for index in &mesh.indices {
-                indexes.extend_from_slice(&index.to_ne_bytes());
-            }
-        }
+        };
         let (Some(vertex_buffer), Some(index_buffer)) =
-            (new_buffer(target.device, &vertices), new_buffer(target.device, &indexes))
+            (new_buffer(target.device, &frame.vertices), new_buffer(target.device, &frame.indices))
         else {
             return;
         };
@@ -258,44 +225,40 @@ impl Painter {
         encoder.pushDebugGroup(&NSString::from_str("controls"));
         encoder.setRenderPipelineState(&self.pipeline);
 
-        let (width, height) = (target.size.width as f32, target.size.height as f32);
-        let screen_size = [width / pixels_per_point, height / pixels_per_point];
         // SAFETY: Metal copies the size; the slots are below Metal's 31.
         unsafe {
             encoder.setVertexBytes_length_atIndex(
-                NonNull::from(&screen_size).cast::<c_void>(),
-                size_of_val(&screen_size),
+                NonNull::from(&frame.screen_size).cast::<c_void>(),
+                size_of_val(&frame.screen_size),
                 SCREEN_SIZE_BUFFER,
             );
             encoder.setVertexBuffer_offset_atIndex(Some(&vertex_buffer), 0, VERTEX_BUFFER);
         }
 
-        for (clip, texture_id, vertex_offset, index_offset, index_count) in draws {
-            // The clip rectangle in pixels, inside the target.
-            let x0 = (clip.min.x * pixels_per_point).round().clamp(0.0, width) as usize;
-            let y0 = (clip.min.y * pixels_per_point).round().clamp(0.0, height) as usize;
-            let x1 = (clip.max.x * pixels_per_point).round().clamp(0.0, width) as usize;
-            let y1 = (clip.max.y * pixels_per_point).round().clamp(0.0, height) as usize;
-            if x1 <= x0 || y1 <= y0 {
-                continue;
-            }
-            let Some((texture, sampler)) = self.textures.get(&texture_id) else {
+        for draw in frame.draws {
+            let Some((texture, sampler)) = self.textures.get(&draw.texture_id) else {
                 continue;
             };
-            encoder.setScissorRect(MTLScissorRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+            let [x0, y0, x1, y1] = draw.clip;
+            encoder.setScissorRect(MTLScissorRect {
+                x: x0 as usize,
+                y: y0 as usize,
+                width: (x1 - x0) as usize,
+                height: (y1 - y0) as usize,
+            });
             // SAFETY: the texture, sampler and buffers live until the command
             // buffer, which retains them, completes; the offsets and the
             // index count are inside the buffers.
             unsafe {
                 encoder.setFragmentTexture_atIndex(Some(texture), 0);
                 encoder.setFragmentSamplerState_atIndex(Some(sampler), 0);
-                encoder.setVertexBufferOffset_atIndex(vertex_offset, VERTEX_BUFFER);
+                encoder.setVertexBufferOffset_atIndex(draw.first_vertex as usize * VERTEX_STRIDE, VERTEX_BUFFER);
                 encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(
                     MTLPrimitiveType::Triangle,
-                    index_count,
+                    draw.index_count as usize,
                     MTLIndexType::UInt32,
                     &index_buffer,
-                    index_offset,
+                    draw.first_index as usize * size_of::<u32>(),
                 );
             }
         }

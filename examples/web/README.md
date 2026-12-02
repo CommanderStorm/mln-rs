@@ -29,20 +29,20 @@ mice and trackpads in each browser yet.
 Serve dist/ over HTTP and open `index.html`. It takes these URL parameters
 (web/main.ts):
 
-| Parameter                                | Effect                                                                                               |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `style=<key or URL>`                     | a style from [examples/styles.json](../styles.json), or any style URL (default: OpenFreeMap Liberty) |
-| `lat`, `lon`, `zoom`, `bearing`, `pitch` | the starting camera, unless the URL hash has one (`#zoom/lat/lon[/bearing/pitch]`)                   |
-| `backend=webgpu` or `webgl2`             | the renderer (default: WebGPU where the browser has it)                                              |
-| `workers=<n>`                            | the number of tile workers (default: up to 4)                                                        |
-| `width`, `height`, `ratio`               | a fixed map size in CSS pixels, and pixel ratio                                                      |
-| `compare`                                | overlay MapLibre GL JS's map of the same style, right of a draggable divider                         |
-| `debug`                                  | the debug overlay: frame rate, frame time by phase, draw calls, memory, requests                     |
-| `projection=flat`, `globe` or `handoff`  | Mercator, the sphere at every zoom, or the sphere until zoom 11–12, over the style's                 |
-| `freeBearing`                            | free bearing on the globe                                                                            |
-| `localIdeographFontFamily=false`         | download CJK glyphs rather than draw them with the browser's fonts                                   |
-| `fallbackFontFaces=<json>`               | font files that every font stack falls back to, as a style's `font-faces` entry, unnamed             |
-| `panic=map` or `panic=tile`              | make the map's or the first tile worker's wasm instance panic at startup, for the check              |
+| Parameter                                | Effect                                                                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `style=<key or URL>`                     | a style from [examples/styles.json](../styles.json), or any style URL (default: OpenFreeMap Liberty)                       |
+| `lat`, `lon`, `zoom`, `bearing`, `pitch` | the starting camera, unless the URL hash has one (`#zoom/lat/lon[/bearing/pitch]`)                                         |
+| `backend=webgpu` or `webgl2`             | the renderer (default: WebGPU where the browser has it)                                                                    |
+| `workers=<n>`                            | the number of tile workers (default: up to 4)                                                                              |
+| `width`, `height`, `ratio`               | a fixed map size in CSS pixels, and pixel ratio                                                                            |
+| `compare`                                | overlay MapLibre GL JS's map of the same style, right of a draggable divider                                               |
+| `debug`                                  | the debug overlay: frame rate, frame time by phase, draw calls, memory, requests                                           |
+| `projection=flat`, `globe` or `handoff`  | Mercator, the sphere at every zoom, or the sphere until zoom 11–12, over the style's                                       |
+| `freeBearing`                            | free bearing on the globe                                                                                                  |
+| `localIdeographFontFamily=false`         | download CJK glyphs rather than draw them with the browser's fonts                                                         |
+| `fallbackFontFaces=<json>`               | font files that every font stack falls back to, as a style's `font-faces` entry, unnamed                                   |
+| `panic=map` or `panic=tile`              | make the map's or the first tile worker's wasm instance panic at startup, for the check (requires `web:build --gpu-check`) |
 
 The page draws its own controls over the map: a style picker, a backend
 indicator that switches between WebGPU and WebGL2 where both are available, zoom
@@ -52,9 +52,9 @@ The style picker's Satellite 3D and Liberty 3D are VersaTiles' Satellite and
 OpenFreeMap's Liberty with [Mapterhorn](https://mapterhorn.com)'s terrain added
 once they load, and Liberty 3D with a hillshade of it and a sky (web/styles.ts).
 Its Arctic draws NASA GIBS's imagery in EPSG:3413, a polar stereographic
-projection that the demo registers ([examples/projections](../projections)), and
-opens over Greenland. The camera tilts up to 85°, past the map's default of 60°,
-to look across terrain.
+projection that the demo registers ([examples/common](../common)), and opens
+over Greenland. The camera tilts up to 85°, past the map's default of 60°, to
+look across terrain.
 
 ## How it runs
 
@@ -143,7 +143,8 @@ ones from the first device ANGLE's Vulkan finds, and the native ones from
 lavapipe, which match in most views. Where lavapipe isn't installed
 (`/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`) and `VK_DRIVER_FILES` isn't set,
 the native runner draws on the machine's default device, and the check says so.
-check/check.mjs documents the options, and check/views.mjs lists the views.
+check/check.mjs documents the options (run `mise run web:build --gpu-check`
+first if invoking it directly), and check/views.mjs lists the views.
 
 Last, the check crashes Chromium's GPU process under a map drawn with WebGPU,
 and fails unless the page loads again by itself and draws the same frame with

@@ -23,6 +23,17 @@ export type Bindings<Names extends keyof Module> = Pick<Module, Names> & {
   }) => Promise<unknown>;
 };
 
+/** Optional check-only bindings present only in `gpu-check` builds. */
+export interface CheckBindings {
+  panic_for_check?: (message: string) => void;
+}
+
+/** Optional check-only methods on `WebMap`, present only in `gpu-check` builds. */
+export interface CheckWebMap {
+  start_gpu_check?: () => void;
+  take_gpu_check?: () => boolean;
+}
+
 /** A camera: degrees, but for the zoom. */
 export type Camera = [
   lat: number,

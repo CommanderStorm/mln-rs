@@ -42,13 +42,11 @@ use mln_d3d12::windows::Win32::Graphics::Dxgi::Common::{
 use mln_d3d12::windows::core::{PCSTR, s};
 use mln_d3d12::{CustomLayerPass, D3d12Gpu, Overlay, OverlayTarget, ShaderCompiler, ShaderStage};
 use mln_gfx::Size;
-use mln_gfx::gpu::{
-    BufferDesc, BufferId, BufferUsage, Gpu as _, GpuError, ResourceId, TextureDesc, TextureFormat, TextureId,
-    TextureRegion, TextureUsage, destroy_unused,
-};
+use mln_gfx::gpu::{BufferId, Gpu as _, GpuError, ResourceId, TextureId, TextureRegion, destroy_unused};
 use mln_style::hash::HashMap;
 
-use crate::overlay::SharedPaint;
+use crate::overlay::mesh::{self, VERTEX_STRIDE};
+use crate::overlay::{SharedPaint, init_painter};
 
 #[expect(clippy::disallowed_types, reason = "single-threaded render-thread descriptor slot free list")]
 type FreeSlots = Rc<std::cell::RefCell<Vec<u32>>>;
@@ -95,9 +93,6 @@ float4 ps(Varyings in_) : SV_Target {
 }
 ";
 
-/// The size of an `epaint::Vertex`: position and texture coordinates as f32
-/// pairs, then the color as four bytes.
-const VERTEX_STRIDE: u32 = 20;
 /// The descriptors of the painter's heap: one for each of egui's textures.
 const HEAP_SIZE: u32 = 64;
 /// The root parameters: the constants, then the texture's table.
@@ -113,23 +108,13 @@ struct Texture {
     sampler: u32,
 }
 
-/// A draw of a mesh: its clip rectangle in pixels, its texture, and its
-/// vertices and indexes in the frame's buffers.
-struct MeshDraw {
-    scissor: RECT,
-    slot: u32,
-    sampler: u32,
-    first_vertex: i32,
-    first_index: u32,
-    index_count: u32,
-}
-
 /// What a frame's draws read, which `prepare` made.
 struct Frame {
     vertex_buffer: D3D12_VERTEX_BUFFER_VIEW,
     index_buffer: D3D12_INDEX_BUFFER_VIEW,
     screen_size: [f32; 2],
-    draws: Vec<MeshDraw>,
+    /// Each draw with the texture slot and static sampler resolved in `prepare`.
+    draws: Vec<(mesh::MeshDraw, u32, u32)>,
 }
 
 struct Painter {
@@ -161,20 +146,11 @@ pub(crate) fn d3d12_overlay(paint: SharedPaint) -> Box<dyn Overlay> {
 
 impl Overlay for D3d12Overlay {
     fn prepare(&mut self, target: &mut OverlayTarget<'_>) {
-        if self.failed {
+        let Some(painter) = init_painter(&mut self.painter, &mut self.failed, || {
+            Painter::new(target.gpu.device().device(), target.format)
+        }) else {
             return;
-        }
-        if self.painter.is_none() {
-            match Painter::new(target.gpu.device().device(), target.format) {
-                Ok(new) => self.painter = Some(new),
-                Err(e) => {
-                    tracing::error!(error = %e, "The controls can't be drawn");
-                    self.failed = true;
-                    return;
-                }
-            }
-        }
-        let Some(painter) = self.painter.as_mut() else { return };
+        };
         for buffer in painter.buffers.drain(..) {
             destroy_unused(target.gpu, [ResourceId::Buffer(buffer)]);
         }
@@ -440,13 +416,10 @@ impl Painter {
         id: egui::TextureId,
         delta: &egui::epaint::ImageDelta,
     ) -> Result<(), GpuError> {
-        let egui::ImageData::Color(image) = &delta.image;
-        let [width, height] = image.size;
-        if width == 0 || height == 0 {
+        let Some(([width, height], pixels)) = mesh::texture_pixels(delta) else {
             return Ok(());
-        }
-        let pixels: Vec<u8> = image.pixels.iter().flat_map(egui::Color32::to_array).collect();
-        let size = Size::new(width as u32, height as u32);
+        };
+        let size = Size::new(width, height);
         if let Some([x, y]) = delta.pos {
             if let Some(texture) = self.textures.get(&id) {
                 gpu.write_texture(texture.texture, TextureRegion { x: x as u32, y: y as u32, size }, &pixels)?;
@@ -459,18 +432,7 @@ impl Painter {
         let Some(slot) = self.free_slots.borrow_mut().pop() else {
             return Err(GpuError::Invalid("egui's textures fill the painter's descriptor heap".to_owned()));
         };
-        let texture = gpu.create_texture(&TextureDesc {
-            label: "egui",
-            size,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsage { sampled: true, ..TextureUsage::default() },
-            mipmapped: false,
-        });
-        let texture = match texture.and_then(|texture| {
-            gpu.write_texture(texture, TextureRegion::whole(size), &pixels).map(|()| texture).inspect_err(|_| {
-                destroy_unused(gpu, [ResourceId::Texture(texture)]);
-            })
-        }) {
+        let texture = match mesh::create_texture(gpu, size, &pixels) {
             Ok(texture) => texture,
             Err(e) => {
                 self.free_slots.borrow_mut().push(slot);
@@ -499,68 +461,38 @@ impl Painter {
         primitives: &[egui::ClippedPrimitive],
         pixels_per_point: f32,
     ) -> Result<(), String> {
-        let (width, height) = (target.size.width as f32, target.size.height as f32);
-        let mut vertices: Vec<u8> = Vec::new();
-        let mut indexes: Vec<u8> = Vec::new();
-        let mut draws = Vec::new();
-        for primitive in primitives {
-            let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive else { continue };
-            let Some(texture) = self.textures.get(&mesh.texture_id) else { continue };
-            if mesh.indices.is_empty() {
-                continue;
-            }
-            // The clip rectangle in pixels, inside the target.
-            let clip = primitive.clip_rect;
-            let x0 = (clip.min.x * pixels_per_point).round().clamp(0.0, width) as i32;
-            let y0 = (clip.min.y * pixels_per_point).round().clamp(0.0, height) as i32;
-            let x1 = (clip.max.x * pixels_per_point).round().clamp(0.0, width) as i32;
-            let y1 = (clip.max.y * pixels_per_point).round().clamp(0.0, height) as i32;
-            if x1 <= x0 || y1 <= y0 {
-                continue;
-            }
-            draws.push(MeshDraw {
-                scissor: RECT { left: x0, top: y0, right: x1, bottom: y1 },
-                slot: texture.slot,
-                sampler: texture.sampler,
-                first_vertex: (vertices.len() / VERTEX_STRIDE as usize) as i32,
-                first_index: (indexes.len() / size_of::<u32>()) as u32,
-                index_count: mesh.indices.len() as u32,
-            });
-            for vertex in &mesh.vertices {
-                for value in [vertex.pos.x, vertex.pos.y, vertex.uv.x, vertex.uv.y] {
-                    vertices.extend_from_slice(&value.to_ne_bytes());
-                }
-                vertices.extend_from_slice(&vertex.color.to_array());
-            }
-            for index in &mesh.indices {
-                indexes.extend_from_slice(&index.to_ne_bytes());
-            }
-        }
-        if draws.is_empty() {
+        let Some(frame) =
+            mesh::prepare_frame(primitives, [target.size.width, target.size.height], pixels_per_point, |id| {
+                self.textures.contains_key(&id)
+            })
+        else {
             return Ok(());
-        }
+        };
         let gpu = &mut *target.gpu;
-        let vertex_buffer = buffer(gpu, BufferUsage::Vertex, &vertices)?;
-        self.buffers.push(vertex_buffer);
-        let index_buffer = buffer(gpu, BufferUsage::Index, &indexes)?;
-        self.buffers.push(index_buffer);
+        let (vertex_buffer, index_buffer) = mesh::create_mesh_buffers(gpu, &frame)?;
+        self.buffers.extend([vertex_buffer, index_buffer]);
         let (Some(vertex_address), Some(index_address)) =
             (gpu.buffer_address(vertex_buffer), gpu.buffer_address(index_buffer))
         else {
             return Err("the meshes' buffers".to_owned());
         };
+        let draws = frame
+            .draws
+            .into_iter()
+            .filter_map(|draw| self.textures.get(&draw.texture_id).map(|tex| (draw, tex.slot, tex.sampler)))
+            .collect();
         self.frame = Some(Frame {
             vertex_buffer: D3D12_VERTEX_BUFFER_VIEW {
                 BufferLocation: vertex_address,
-                SizeInBytes: vertices.len() as u32,
-                StrideInBytes: VERTEX_STRIDE,
+                SizeInBytes: frame.vertices.len() as u32,
+                StrideInBytes: VERTEX_STRIDE as u32,
             },
             index_buffer: D3D12_INDEX_BUFFER_VIEW {
                 BufferLocation: index_address,
-                SizeInBytes: indexes.len() as u32,
+                SizeInBytes: frame.indices.len() as u32,
                 Format: DXGI_FORMAT_R32_UINT,
             },
-            screen_size: [width / pixels_per_point, height / pixels_per_point],
+            screen_size: frame.screen_size,
             draws,
         });
         Ok(())
@@ -595,11 +527,12 @@ impl Painter {
                 [screen_width.to_bits(), screen_height.to_bits()].as_ptr().cast(),
                 0,
             );
-            for draw in &frame.draws {
-                list.RSSetScissorRects(&[draw.scissor]);
-                list.SetGraphicsRoot32BitConstant(CONSTANTS, draw.sampler, 2);
-                list.SetGraphicsRootDescriptorTable(TEXTURE, self.gpu_slot(draw.slot));
-                list.DrawIndexedInstanced(draw.index_count, 1, draw.first_index, draw.first_vertex, 0);
+            for &(draw, slot, sampler) in &frame.draws {
+                let [left, top, right, bottom] = draw.clip.map(|v| v as i32);
+                list.RSSetScissorRects(&[RECT { left, top, right, bottom }]);
+                list.SetGraphicsRoot32BitConstant(CONSTANTS, sampler, 2);
+                list.SetGraphicsRootDescriptorTable(TEXTURE, self.gpu_slot(slot));
+                list.DrawIndexedInstanced(draw.index_count, 1, draw.first_index, draw.first_vertex as i32, 0);
             }
         }
     }
@@ -628,15 +561,4 @@ impl Drop for FreeSlot {
     fn drop(&mut self) {
         self.free.borrow_mut().push(self.slot);
     }
-}
-
-/// A buffer of `usage` holding `data`.
-fn buffer(gpu: &mut D3d12Gpu, usage: BufferUsage, data: &[u8]) -> Result<BufferId, String> {
-    let buffer = gpu.create_buffer(&BufferDesc { label: "egui", usage, size: data.len() as u64 });
-    let buffer = buffer.map_err(|e| e.to_string())?;
-    if let Err(e) = gpu.write_buffer(buffer, 0, data) {
-        destroy_unused(gpu, [ResourceId::Buffer(buffer)]);
-        return Err(e.to_string());
-    }
-    Ok(buffer)
 }

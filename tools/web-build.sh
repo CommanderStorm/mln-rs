@@ -3,8 +3,8 @@
 # so that each module is built one way, and the module web:size measures is
 # the one the release build ships.
 #
-# `web_build <checkout> <target dir> <profile> <build>` builds one of the
-# browser builds for wasm32-unknown-unknown with cargo:
+# `web_build <checkout> <target dir> <profile> <build> [cargo flag]...` builds
+# one of the browser builds for wasm32-unknown-unknown with cargo:
 #
 # - c-webgpu or c-gl: the C library's browser package for that backend, and
 #   the font-face shaper (crates/mln_web_shaper);
@@ -22,6 +22,7 @@
 
 web_build() {
     local checkout="$1" target="$2" profile="$3" build="$4" packages
+    shift 4
     case "$build" in
         c-webgpu | c-gl)
             packages=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features "mln-rs-c/${build#c-}")
@@ -41,7 +42,7 @@ web_build() {
         # native release builds keep theirs.
         local -x CARGO_PROFILE_RELEASE_OPT_LEVEL=s
     fi
-    cargo build --profile "$profile" --target wasm32-unknown-unknown "${packages[@]}" \
+    cargo build --profile "$profile" --target wasm32-unknown-unknown "${packages[@]}" "$@" \
         --manifest-path "$checkout/Cargo.toml" --target-dir "$target"
 }
 

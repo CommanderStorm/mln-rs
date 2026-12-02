@@ -3,6 +3,7 @@
 // some of them open. And the projections it draws them with.
 
 use mln_engine::camera::CameraOptions;
+pub(crate) use mln_example_common::style::{Terrain, add_terrain};
 use mln_style::error::Error;
 use mln_style::geo::LatLng;
 
@@ -60,55 +61,6 @@ impl Camera {
     }
 }
 
-/// 3D terrain that the app adds to a style that has none, from a catalog
-/// entry's `terrain`, as the web demo does (examples/web/web/styles.ts): a
-/// `raster-dem` source, the style's `terrain` on it, and optionally a
-/// hillshade of it and a sky for a style that has none.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Terrain {
-    /// The `raster-dem` source's JSON.
-    pub source: String,
-    pub exaggeration: f64,
-    pub hillshade: Option<Hillshade>,
-    /// The style's `sky` where it has none, as JSON.
-    pub sky: Option<String>,
-}
-
-/// A hillshade layer of a [`Terrain`]'s source.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Hillshade {
-    /// The layer's paint, as JSON.
-    pub paint: String,
-    /// The layer that the hillshade goes under, if the style has it, such as
-    /// the first that stands on the ground; else it goes on top.
-    pub before: Option<String>,
-}
-
-impl Terrain {
-    /// A catalog entry's `terrain`, or `None` where it lacks a part.
-    fn parse(entry: &serde_json::Value) -> Option<Terrain> {
-        let object = |value: &serde_json::Value, key: &str| {
-            value.get(key).filter(|value| value.is_object()).map(ToString::to_string)
-        };
-        let hillshade = match entry.get("hillshade") {
-            Some(hillshade) => Some(Hillshade {
-                paint: object(hillshade, "paint").unwrap_or_else(|| "{}".to_owned()),
-                before: match hillshade.get("before") {
-                    Some(before) => Some(before.as_str()?.to_owned()),
-                    None => None,
-                },
-            }),
-            None => None,
-        };
-        Some(Terrain {
-            source: object(entry, "source")?,
-            exaggeration: entry.get("exaggeration")?.as_f64()?,
-            hillshade,
-            sky: object(entry, "sky"),
-        })
-    }
-}
-
 fn parse_catalog() -> (String, Vec<Style>) {
     let Ok(root) = serde_json::from_str::<serde_json::Value>(STYLES_JSON) else {
         return (String::new(), Vec::new());
@@ -130,7 +82,7 @@ fn parse_catalog() -> (String, Vec<Style>) {
             };
             let dark = entry.get("dark").and_then(serde_json::Value::as_bool).unwrap_or(false);
             let terrain = match entry.get("terrain") {
-                Some(terrain) => Some(Terrain::parse(terrain)?),
+                Some(terrain) => Some(Terrain::parse(&terrain.to_string()).ok()?),
                 None => None,
             };
             let camera = match entry.get("camera") {
@@ -195,38 +147,6 @@ pub(crate) fn style_for(spec: &str) -> Style {
     }
 }
 
-/// The ID of the source that [`add_terrain`] adds.
-pub(crate) const TERRAIN_SOURCE: &str = "terrain";
-
-/// The ID of the hillshade layer that [`add_terrain`] adds.
-const TERRAIN_HILLSHADE: &str = "terrain-hillshade";
-
-/// Adds `terrain` to the style that `map` loaded, unless it has the source
-/// already: the source, the style's `terrain` on it, the hillshade, if any,
-/// and the sky, if any and the style has none. Fails while no style is loaded.
-pub(crate) fn add_terrain(map: &mut mln_engine::map::Map, terrain: &Terrain) -> Result<(), Error> {
-    if map.source(TERRAIN_SOURCE).is_some() {
-        return Ok(());
-    }
-    map.add_source_json(TERRAIN_SOURCE, &terrain.source)?;
-    map.edit_loaded_style(|style| {
-        if let Some(hillshade) = &terrain.hillshade {
-            let layer = format!(
-                r#"{{"id":"{TERRAIN_HILLSHADE}","type":"hillshade","source":"{TERRAIN_SOURCE}","paint":{}}}"#,
-                hillshade.paint
-            );
-            let before = hillshade.before.as_deref().filter(|id| style.layer(id).is_some());
-            style.add_layer_json(&layer, before)?;
-        }
-        let root = format!(r#"{{"source":"{TERRAIN_SOURCE}","exaggeration":{}}}"#, terrain.exaggeration);
-        style.set_root_property_json("terrain", &root)?;
-        match &terrain.sky {
-            Some(sky) if style.sky().is_none() => style.set_root_property_json("sky", sky),
-            _ => Ok(()),
-        }
-    })
-}
-
 /// The projection the app draws the map with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Projection {
@@ -268,20 +188,13 @@ impl Projection {
     /// style document's own. Does nothing while no style is loaded; the app
     /// sets it again once one loads.
     pub(crate) fn apply(self, map: &mut mln_engine::map::Map) -> Result<(), Error> {
-        if !map.style_document_loaded() {
-            return Ok(());
-        }
-        let projection = match self {
-            Projection::Style => serde_json::from_str::<serde_json::Value>(map.style().json())
-                .ok()
-                .and_then(|document| document.get("projection").cloned())
-                .unwrap_or_default()
-                .to_string(),
-            Projection::Flat => r#"{"type":"mercator"}"#.to_owned(),
-            Projection::Globe => r#"{"type":"vertical-perspective"}"#.to_owned(),
-            Projection::Handoff => r#"{"type":"globe"}"#.to_owned(),
+        let kind = match self {
+            Projection::Style => None,
+            Projection::Flat => Some("mercator"),
+            Projection::Globe => Some("vertical-perspective"),
+            Projection::Handoff => Some("globe"),
         };
-        map.edit_loaded_style(|style| style.set_root_property_json("projection", &projection))
+        mln_example_common::style::set_projection(map, kind)
     }
 }
 
@@ -348,31 +261,5 @@ mod tests {
         assert_eq!(parse(r#"{"center":[-40,78]}"#), None);
         assert_eq!(parse(r#"{"center":[-40],"zoom":1}"#), None);
         assert_eq!(parse(r#"{"center":[0,91],"zoom":1}"#), None);
-    }
-
-    #[test]
-    fn terrain_takes_an_optional_hillshade_and_sky() {
-        let parse = |json: &str| Terrain::parse(&serde_json::from_str(json).unwrap());
-        let source = r#""source":{"type":"raster-dem","url":"https://example.com/dem.json"}"#;
-        let bare = parse(&format!(r#"{{{source},"exaggeration":1.5}}"#)).unwrap();
-        assert_eq!(bare.exaggeration, 1.5);
-        assert_eq!(bare.hillshade, None);
-        assert_eq!(bare.sky, None);
-        let shaded = parse(&format!(
-            r#"{{{source},"exaggeration":1,"hillshade":{{"paint":{{"hillshade-exaggeration":0.3}},"before":"building"}}}}"#
-        ))
-        .unwrap();
-        let hillshade = shaded.hillshade.unwrap();
-        assert_eq!(hillshade.paint, r#"{"hillshade-exaggeration":0.3}"#);
-        assert_eq!(hillshade.before.as_deref(), Some("building"));
-        assert_eq!(
-            parse(&format!(r#"{{{source},"exaggeration":1,"hillshade":{{}}}}"#)).unwrap().hillshade.unwrap().paint,
-            "{}"
-        );
-        let sky = parse(&format!(r##"{{{source},"exaggeration":1,"sky":{{"fog-color":"#fff"}}}}"##)).unwrap().sky;
-        assert_eq!(sky.as_deref(), Some(r##"{"fog-color":"#fff"}"##));
-        // An entry without its source or exaggeration has no terrain.
-        assert_eq!(parse(r#"{"exaggeration":1}"#), None);
-        assert_eq!(parse(&format!("{{{source}}}")), None);
     }
 }

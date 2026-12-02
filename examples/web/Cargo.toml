@@ -28,28 +28,25 @@ crate-type = ["cdylib", "rlib"]
 default = ["webgpu"]
 webgpu = ["mln_runtime/webgpu", "dep:mln_webgpu"]
 webgl = ["mln_runtime/gl", "dep:mln_gl"]
+# Test-only hooks for `mise run web:check` (examples/web/check/check.mjs):
+# GPU conformance checks (src/gpu_check.rs) and `panic_for_check`.
+gpu-check = ["dep:mln_builtins", "mln_builtins/gpu-conformance", "dep:mln_gfx"]
 
 # Only the browser target has anything to build.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
-mln_gfx.workspace = true
-mln_gl = { workspace = true, optional = true }
+mln_builtins = { workspace = true, optional = true }
 mln_engine.workspace = true
-# gpu-conformance: the host writes and memory growth cases, which
-# check/check.mjs runs on a backend of the map's kind (src/gpu_check.rs).
-mln_builtins = { workspace = true, features = ["gpu-conformance"] }
+# Shared example helpers: EPSG:3413 projection, runtime registry, terrain and projection edits.
+mln_example_common = { package = "mln-rs-example-common", path = "../common" }
+mln_gfx = { workspace = true, optional = true }
+mln_gl = { workspace = true, optional = true }
 mln_runtime.workspace = true
-# The Arctic style's projection, which the demo registers.
-mln_example_projections = { package = "mln-rs-example-projections", path = "../projections" }
 mln_style.workspace = true
 mln_webgpu = { workspace = true, optional = true }
 parking_lot.workspace = true
 tracing.workspace = true
 tracing-log.workspace = true
-# The terrain the page adds to a style, and the style document's own
-# projection (WebMap::set_projection).
-serde_json.workspace = true
-serde_json_borrow.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = ["MessagePort"] }

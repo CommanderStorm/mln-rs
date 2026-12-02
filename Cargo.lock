@@ -2698,7 +2698,7 @@ dependencies = [
  "mln-rs-bench-workload",
  "mln-rs-d3d12",
  "mln-rs-engine",
- "mln-rs-example-projections",
+ "mln-rs-example-common",
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-mtl",
@@ -2783,19 +2783,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-example-common"
+version = "0.0.21"
+dependencies = [
+ "mln-rs-engine",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "serde_json",
+ "serde_json_borrow",
+]
+
+[[package]]
 name = "mln-rs-example-custom-layer"
 version = "0.0.21"
 dependencies = [
  "mln-rs",
  "mln-rs-ngon",
-]
-
-[[package]]
-name = "mln-rs-example-projections"
-version = "0.0.21"
-dependencies = [
- "mln-rs-style",
- "serde_json",
 ]
 
 [[package]]
@@ -3088,15 +3091,13 @@ dependencies = [
  "js-sys",
  "mln-rs-builtins",
  "mln-rs-engine",
- "mln-rs-example-projections",
+ "mln-rs-example-common",
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-webgpu",
  "parking_lot",
- "serde_json",
- "serde_json_borrow",
  "tracing",
  "tracing-log",
  "wasm-bindgen",

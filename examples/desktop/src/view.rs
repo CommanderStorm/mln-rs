@@ -44,7 +44,6 @@ use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, N
 use mln_engine::map::MapEvent;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
-use mln_runtime::registry::{Registry, RegistryBuilder, register_builtins};
 use mln_runtime::{
     CacheDatabaseOperation, Completion, DemandMode, Device, ErrorKind, EventMask, EventType, FrameDemand,
     FrameDisposition, LogicalExtent, Map, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions, ViewportOptions,
@@ -145,7 +144,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         let cache_db = args.cache.clone().map_or_else(|| std::env::temp_dir().join("mln-rs-cache.db"), PathBuf::from);
         RuntimeOptions { cache_path: Some(cache_db), ..RuntimeOptions::default() }
     };
-    let runtime = Runtime::with_registry(&runtime_options, registry()).map_err(|e| e.message)?;
+    let runtime = Runtime::with_registry(&runtime_options, mln_example_common::registry()).map_err(|e| e.message)?;
     let network = if benchmark.is_some() { Network::Offline } else { settings.network };
     if network != Network::Online {
         log_failure(network.apply(&runtime));
@@ -312,17 +311,6 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     // open; the map and the runtime go after it.
     view.close_window();
     Ok(())
-}
-
-/// The registrations of the app's runtime: the built-ins, and EPSG:3413,
-/// which the catalog's Arctic style draws in.
-fn registry() -> Arc<Registry> {
-    let mut builder = RegistryBuilder::new();
-    register_builtins(&mut builder).expect("the built-ins register into no registrations");
-    builder
-        .add_projection(mln_example_projections::epsg3413())
-        .expect("EPSG:3413 registers once, under a name with a colon");
-    builder.build()
 }
 
 /// A physical size in the map's logical pixels.

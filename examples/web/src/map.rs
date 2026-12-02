@@ -18,6 +18,7 @@ use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUp
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, Modes, PointerFlags, PointerKind};
 use mln_engine::map::MapEvent;
+use mln_example_common::style::{Terrain, add_terrain, set_projection};
 use mln_runtime::web::{pump, shaper};
 use mln_runtime::{
     AttachOptions, DemandMode, Error, ErrorKind, EventMask, EventType, FrameDemand, FrameDisposition, LogicalExtent,
@@ -29,6 +30,7 @@ use mln_style::size::Size;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "gpu-check")]
 use crate::gpu_check::GpuCheck;
 use crate::js_error;
 
@@ -131,6 +133,7 @@ pub struct WebMap {
     /// (`frame_timings`).
     phases: [f64; PHASES],
     /// The check of the GPU that `start_gpu_check` started.
+    #[cfg(feature = "gpu-check")]
     gpu_check: GpuCheck,
     /// The terrain that the page adds to the style (`set_style_url`).
     terrain: Option<Terrain>,
@@ -178,7 +181,7 @@ impl WebMap {
             fetch_preloads: PRELOADS.with(|preloads| preloads.borrow().clone()),
             ..RuntimeOptions::default()
         };
-        let runtime = Runtime::with_registry(&options, crate::registry()).map_err(js_error)?;
+        let runtime = Runtime::with_registry(&options, mln_example_common::registry()).map_err(js_error)?;
         let reports = Arc::new(Mutex::new(Reports::default()));
         let handler_reports = Arc::clone(&reports);
         sent(runtime.set_event_handler(move |events| handler_reports.lock().handle(events)));
@@ -234,6 +237,7 @@ impl WebMap {
             notched: false,
             tasks: 0.0,
             phases: [0.0; PHASES],
+            #[cfg(feature = "gpu-check")]
             gpu_check: GpuCheck::default(),
             terrain: None,
             projection: None,
@@ -626,7 +630,11 @@ impl WebMap {
     pub fn request_pixels(&mut self) {
         self.force = true;
     }
+}
 
+#[cfg(feature = "gpu-check")]
+#[wasm_bindgen]
+impl WebMap {
     /// Starts `mln_engine`'s conformance cases of writes from JS arrays, and
     /// of writes while the instance's memory grows, on a `Gpu` of the map's
     /// backend made for the check, whose frames `take_gpu_check` checks.
@@ -695,103 +703,6 @@ fn not_supported(reason: &impl std::fmt::Display) -> JsValue {
 /// How far the page lets the camera tilt, in degrees; compare.ts's GL JS
 /// map tilts as far.
 const MAX_PITCH: f64 = 85.0;
-
-/// web/styles.ts's `Terrain`.
-#[derive(Clone)]
-struct Terrain {
-    /// The `raster-dem` source's JSON.
-    source: String,
-    exaggeration: f64,
-    hillshade: Option<Hillshade>,
-    /// The style's `sky` where it has none, as JSON.
-    sky: Option<String>,
-}
-
-/// A hillshade layer of a [`Terrain`]'s source.
-#[derive(Clone)]
-struct Hillshade {
-    /// The layer's paint, as JSON.
-    paint: String,
-    /// The layer that the hillshade goes under, if the style has it; else it
-    /// goes on top.
-    before: Option<String>,
-}
-
-impl Terrain {
-    fn parse(json: &str) -> Result<Terrain, String> {
-        // The style parser's JSON tree, which the module has already.
-        let value: serde_json_borrow::Value<'_> = serde_json::from_str(json).map_err(|e| format!("terrain: {e}"))?;
-        let json = |value: &serde_json_borrow::Value<'_>| serde_json::to_string(value).unwrap_or_default();
-        let source = value.get("source");
-        if !source.is_object() {
-            return Err("terrain: no source".to_owned());
-        }
-        let hillshade = value.get("hillshade");
-        let hillshade = (!hillshade.is_null()).then(|| {
-            let paint = hillshade.get("paint");
-            Hillshade {
-                paint: if paint.is_object() { json(paint) } else { "{}".to_owned() },
-                before: hillshade.get("before").as_str().map(str::to_owned),
-            }
-        });
-        let sky = value.get("sky");
-        Ok(Terrain {
-            source: json(source),
-            exaggeration: value.get("exaggeration").as_f64().ok_or("terrain: no exaggeration")?,
-            hillshade,
-            sky: sky.is_object().then(|| json(sky)),
-        })
-    }
-}
-
-/// The ID of the source that `add_terrain` adds.
-const TERRAIN_SOURCE: &str = "terrain";
-
-/// Adds `terrain` to the style that `map` loaded, unless it has the source
-/// already: the source, the style's `terrain` on it, the hillshade, if any,
-/// and the sky, if any and the style has none. Fails while no style is loaded.
-fn add_terrain(map: &mut mln_engine::map::Map, terrain: &Terrain) -> Result<(), Error> {
-    if map.source(TERRAIN_SOURCE).is_some() {
-        return Ok(());
-    }
-    map.add_source_json(TERRAIN_SOURCE, &terrain.source)?;
-    map.edit_loaded_style(|style| {
-        if let Some(hillshade) = &terrain.hillshade {
-            let layer = format!(
-                r#"{{"id":"terrain-hillshade","type":"hillshade","source":"{TERRAIN_SOURCE}","paint":{}}}"#,
-                hillshade.paint
-            );
-            let before = hillshade.before.as_deref().filter(|id| style.layer(id).is_some());
-            style.add_layer_json(&layer, before)?;
-        }
-        let root = format!(r#"{{"source":"{TERRAIN_SOURCE}","exaggeration":{}}}"#, terrain.exaggeration);
-        style.set_root_property_json("terrain", &root)?;
-        match &terrain.sky {
-            Some(sky) if style.sky().is_none() => style.set_root_property_json("sky", sky),
-            _ => Ok(()),
-        }
-    })
-}
-
-/// Sets the style's `projection` to the type `projection`, or for `None`
-/// back to the style document's own. Does nothing while no style is loaded:
-/// the map sets it once one loads. Fails for a type other than `mercator`,
-/// `vertical-perspective` and `globe`.
-fn set_projection(map: &mut mln_engine::map::Map, projection: Option<&str>) -> Result<(), Error> {
-    if !map.style_document_loaded() {
-        return Ok(());
-    }
-    let json = match projection {
-        Some(kind @ ("mercator" | "vertical-perspective" | "globe")) => format!(r#"{{"type":"{kind}"}}"#),
-        Some(kind) => return Err(Error::invalid_argument(format!("no projection type {kind:?}"))),
-        // The style parser's JSON tree, which the module has already.
-        None => serde_json::from_str::<serde_json_borrow::Value<'_>>(map.style().json())
-            .ok()
-            .and_then(|document| serde_json::to_string(document.get("projection")).ok())
-            .unwrap_or_else(|| "null".to_owned()),
-    };
-    map.edit_loaded_style(|style| style.set_root_property_json("projection", &json))
-}
 
 impl WebMap {
     /// Adds the page's terrain to the style that loaded, and draws it with
