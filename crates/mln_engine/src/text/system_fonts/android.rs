@@ -56,7 +56,7 @@ pub unsafe fn init(jni_env: *mut c_void) {
                     .l()?;
                 let tags =
                     env.call_method(&list, jni_str!("toLanguageTags"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
-                env.cast_local::<JString>(tags)?.try_to_string(env)
+                env.cast_local::<JString<'_>>(tags)?.try_to_string(env)
             })();
             if env.exception_check() {
                 env.exception_clear();

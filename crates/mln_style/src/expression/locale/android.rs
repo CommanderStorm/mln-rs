@@ -68,7 +68,7 @@ fn with_java<T>(f: impl FnOnce(&mut Env<'_>) -> Result<T, Failure>) -> Result<T,
 
 /// The text of a Java string.
 fn string(env: &Env<'_>, object: JObject<'_>) -> Result<String, JniError> {
-    env.cast_local::<JString>(object)?.try_to_string(env)
+    env.cast_local::<JString<'_>>(object)?.try_to_string(env)
 }
 
 /// The device's API level.
@@ -111,7 +111,7 @@ fn available_languages(env: &mut Env<'_>) -> Result<&'static HashSet<String>, Jn
             &[],
         )?
         .l()?;
-    let locales = env.cast_local::<JObjectArray>(locales)?;
+    let locales = env.cast_local::<JObjectArray<'_>>(locales)?;
     let mut languages = HashSet::default();
     for index in 0..locales.len(env)? {
         let language = env.with_local_frame(4, |env| -> Result<_, JniError> {
@@ -188,7 +188,7 @@ fn has_collation_type(env: &mut Env<'_>, locale: &JObject<'_>) -> Result<bool, J
             &[JValue::from(&keyword), JValue::from(locale), JValue::Bool(false)],
         )?
         .l()?;
-    let available = env.cast_local::<JObjectArray<JString>>(available)?;
+    let available = env.cast_local::<JObjectArray<'_, JString<'_>>>(available)?;
     for index in 0..available.len(env)? {
         let value = available.get_element(env, index)?;
         if value.try_to_string(env)? == requested {

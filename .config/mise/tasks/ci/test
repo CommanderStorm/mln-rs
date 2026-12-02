@@ -12,6 +12,18 @@ source tools/dev-shell.sh
 filter=()
 if [[ ${usage_backend_only:-false} == true ]]; then
     export NEXTEST_PROFILE=backend
+    case "$usage_backend" in
+        gl | gl-desktop) backend_pkg=mln-rs-gl ;;
+        vulkan) backend_pkg=mln-rs-vulkan ;;
+        metal) backend_pkg=mln-rs-mtl ;;
+        d3d12) backend_pkg=mln-rs-d3d12 ;;
+        webgpu) backend_pkg=mln-rs-webgpu ;;
+        *)
+            echo "error: unknown backend for --backend-only: $usage_backend" >&2
+            exit 1
+            ;;
+    esac
+    filter=(-E "(package(mln-rs-render-test) | package(mln-rs-runtime) | package($backend_pkg)) & not test(=render_tests::render_tests_through_the_codec)")
 elif [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
     filter=(-E 'not test(=render_tests::render_tests_through_the_codec)')
 fi

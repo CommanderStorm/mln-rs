@@ -293,7 +293,7 @@ fn string(env: &Env<'_>, string: JObject<'_>) -> Result<Option<String>, JniError
     if string.is_null() {
         return Ok(None);
     }
-    env.cast_local::<JString>(string)?.try_to_string(env).map(Some)
+    env.cast_local::<JString<'_>>(string)?.try_to_string(env).map(Some)
 }
 
 /// The body of `connection`'s response. Leaves no Java exception pending.

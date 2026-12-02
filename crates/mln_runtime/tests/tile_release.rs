@@ -242,7 +242,7 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
     let released = leave_zoom_range(small_center());
 
     let (image, rendered) = render(large_center(), 16.45);
-    assert!(image.data.iter().any(|&v| v != 0), "{layer}");
+    assert!(image.data.iter().any(|&v| v != 0), "{layer}: {rendered:?}");
     assert_eq!(resources(&released), resources(&leave_zoom_range(large_center())), "{layer}: released");
 
     let (image_again, rendered_again) = render(large_center(), 16.45);
