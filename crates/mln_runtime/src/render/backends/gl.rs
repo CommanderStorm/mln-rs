@@ -199,6 +199,8 @@ pub(in super::super) fn new_gfx_webgl(
 ) -> Result<Box<dyn Gfx>, Error> {
     if let Some(device) = device {
         gfx(mln_gl::RendererBackend::from_web_gl(device), init)
+    } else if matches!(init, FramesInit::Offscreen(_)) {
+        gfx(mln_gl::RendererBackend::offscreen_web_gl().map_err(gfx_error)?, init)
     } else {
         drop(init);
         Err(Error::unsupported("WebGL2 renders into a canvas, or into borrowed textures on a wrapped WebGL2 context"))

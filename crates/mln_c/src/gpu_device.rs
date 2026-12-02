@@ -355,9 +355,12 @@ pub(crate) fn sync_kind_of(value: u32) -> Option<SyncKind> {
 /// The capabilities of `device`.
 fn capabilities(device: &Device) -> mln_gpu_device_capabilities {
     let backend = device.backend();
-    // The browser build renders into canvases only.
     let offscreen = if cfg!(target_family = "wasm") {
-        types::MLN_RENDER_TARGET_KIND_FLAG_WEB_CANVAS
+        let mut flags = types::MLN_RENDER_TARGET_KIND_FLAG_WEB_CANVAS;
+        if backend == BackendType::OpenGL {
+            flags |= MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN;
+        }
+        flags
     } else {
         MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN
     };

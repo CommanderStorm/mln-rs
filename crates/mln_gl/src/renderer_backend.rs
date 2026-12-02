@@ -175,6 +175,13 @@ impl RendererBackend {
         RendererBackend { gpu: GlGpu::on(GlContext::new(webgl2, platform)) }
     }
 
+    /// A backend on a private `OffscreenCanvas`'s WebGL2 context, for
+    /// offscreen rendering and readback.
+    #[cfg(target_arch = "wasm32")]
+    pub fn offscreen_web_gl() -> Result<Self, mln_gfx::Error> {
+        crate::canvas_target::offscreen_webgl2_backend()
+    }
+
     /// A backend on the host's wrapped WebGL2 context.
     #[cfg(target_arch = "wasm32")]
     #[must_use]

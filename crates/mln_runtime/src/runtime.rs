@@ -918,15 +918,13 @@ impl Runtime {
     /// `Accept` replaces the one the library sends for tiles and images. It
     /// replaces the transform before.
     ///
-    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) in the
-    /// browser, where the browser sends the requests.
+    /// In the browser, cross-origin requests with added headers require the
+    /// server's CORS preflight, and requests with added headers do not follow
+    /// redirects so headers cannot leak across origins.
     pub fn set_http_header_transform(
         &self,
         transform: impl Fn(Kind, &str) -> HttpHeaders + Send + Sync + 'static,
     ) -> Result<Completion<()>, Error> {
-        if cfg!(target_family = "wasm") {
-            return Err(Error::unsupported("the browser sends the requests and sets their headers"));
-        }
         let transform = HttpHeaderTransform::new(Some(Arc::new(move |kind: Kind, url: &str| {
             crate::resources::sanitize_headers(transform(kind, url))
         })));

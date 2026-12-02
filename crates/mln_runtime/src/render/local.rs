@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use mln_engine::{Renderer, UpdateParameters};
 use mln_gfx::gpu::Gpu;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(any(not(target_family = "wasm"), has_webgl))]
 use mln_gfx::offscreen_target::OffscreenTarget;
 use mln_gfx::rendering_stats::RenderingStats;
 use mln_gfx::ring::{self, Exporter, RingBackend};
@@ -237,8 +237,8 @@ struct BackendGfx<B: LocalBackend> {
 
 /// What a [`BackendGfx`] draws into.
 enum Frames<B: LocalBackend> {
-    /// None in the browser, which renders into canvases only.
-    #[cfg(not(target_family = "wasm"))]
+    /// Offscreen FBO target for pixel readback (unsupported on browser WebGPU).
+    #[cfg(any(not(target_family = "wasm"), has_webgl))]
     Offscreen(OffscreenTarget<B::Gpu>),
     /// `None` once the surface is released.
     Presenting(Option<Target<B>>),
@@ -256,7 +256,7 @@ impl<B: LocalBackend> Frames<B> {
     /// The target to draw into, or `None` while there is no surface or ring.
     fn target(&mut self) -> Option<&mut dyn FrameTarget<Gpu = B::Gpu>> {
         match self {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Offscreen(target) => Some(target),
             Frames::Presenting(target) => Some(&mut **target.as_mut()?),
             Frames::Borrowed { target, released: false, .. } => Some(&mut **target),
@@ -278,12 +278,12 @@ impl<B: LocalBackend> Frames<B> {
 /// `backend`, and what `init` says it draws into, made on it.
 pub(super) fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
     let frames = match init {
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(any(not(target_family = "wasm"), has_webgl))]
         FramesInit::Offscreen(size) => Frames::Offscreen(OffscreenTarget::new(size)),
-        #[cfg(target_family = "wasm")]
+        #[cfg(all(target_family = "wasm", not(has_webgl)))]
         FramesInit::Offscreen(size) => {
             let _ = size;
-            return Err(Error::unsupported("the browser build renders into canvases only"));
+            return Err(Error::unsupported("the browser WebGPU build renders into canvases only"));
         }
         FramesInit::Borrowed(ring, producer) => {
             let textures = B::ring_textures(ring.kind).ok_or_else(no_ring)?;
@@ -318,7 +318,7 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
 
     fn frames(&self) -> FramesKind {
         match &self.frames {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Offscreen(_) => FramesKind::Offscreen,
             Frames::Presenting(_) => FramesKind::Presenting,
             Frames::Borrowed { released, .. } => FramesKind::Borrowed { released: *released },
@@ -445,7 +445,7 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
 
     fn read_image(&mut self) -> Result<PremultipliedImage, Error> {
         match &mut self.frames {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Offscreen(target) => {
                 let pixels = target.read_image(&mut self.backend.gpu()).map_err(gfx_error)?;
                 Ok(PremultipliedImage::from_vec(Size::new(pixels.size.width, pixels.size.height), pixels.data))
@@ -472,7 +472,7 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
                 *released = true;
                 Ok(Some(sync))
             }
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Offscreen(_) => Ok(None),
             Frames::Exported(_) => Ok(None),
         }
@@ -616,6 +616,9 @@ impl LocalTarget {
     pub fn offscreen(device: Option<Device>, size: Size) -> Result<LocalTarget, Error> {
         let device = match device {
             Some(device) => device,
+            #[cfg(has_webgl)]
+            None => Device::WebGl(None),
+            #[cfg(not(has_webgl))]
             None => Device::new(DeviceOptions::default())?,
         };
         let gfx = new_gfx(&device, FramesInit::Offscreen(gfx_size(size)))?;

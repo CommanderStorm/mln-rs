@@ -27,9 +27,7 @@ function configure() {
       }),
   );
   mlnWebSetShaperLoader(async () => {
-    const shaper = await import(
-      new URL("./mln_web_shaper.js", import.meta.url).href
-    );
+    const shaper = await import("./mln_web_shaper.js");
     await shaper.default();
     return shaper;
   });
