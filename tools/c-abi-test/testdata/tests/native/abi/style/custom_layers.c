@@ -1,7 +1,9 @@
-// Custom layers: their place in the style, the order of their callbacks across
-// a frame, and the release of their user data.
+// Plugin layers using Draws::lend and AfterGpu: their place in the style, the
+// order of their callbacks across a frame, and GPU teardown on removal or
+// session abandon.
 
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "support/style.h"
@@ -26,8 +28,12 @@ typedef struct recording_host {
   atomic_int deinitializations;
   atomic_int context_losses;
   atomic_int releases;
-  mln_custom_layer_render_parameters render;
+  mln_plugin_lend_parameters render;
 } recording_host;
+
+typedef struct recording_instance {
+  mln_plugin_after_gpu* after_gpu;
+} recording_instance;
 
 static void record(recording_host* host, char kind) {
   if (host->log == NULL) return;
@@ -39,34 +45,15 @@ static void record(recording_host* host, char kind) {
   }
 }
 
-static void on_prerender(
-  void* user_data, const mln_custom_layer_prerender_parameters* parameters
-) {
+static void on_gpu_end(void* user_data, mln_plugin_gpu_end end) {
   recording_host* host = user_data;
-  TEST_ASSERT_NOT_NULL(parameters);
-  record(host, 'P');
-  atomic_fetch_add(&host->prerenders, 1);
-}
-
-static void on_render(
-  void* user_data, const mln_custom_layer_render_parameters* parameters
-) {
-  recording_host* host = user_data;
-  host->render = *parameters;
-  record(host, 'R');
-  atomic_fetch_add(&host->renders, 1);
-}
-
-static void on_deinitialize(void* user_data) {
-  recording_host* host = user_data;
-  record(host, 'D');
-  atomic_fetch_add(&host->deinitializations, 1);
-}
-
-static void on_context_lost(void* user_data) {
-  recording_host* host = user_data;
-  record(host, 'L');
-  atomic_fetch_add(&host->context_losses, 1);
+  if (end == MLN_PLUGIN_GPU_END_COMPLETED) {
+    record(host, 'D');
+    atomic_fetch_add(&host->deinitializations, 1);
+  } else if (end == MLN_PLUGIN_GPU_END_CONTEXT_LOST) {
+    record(host, 'L');
+    atomic_fetch_add(&host->context_losses, 1);
+  }
 }
 
 static void on_release(void* user_data) {
@@ -74,16 +61,126 @@ static void on_release(void* user_data) {
   atomic_fetch_add(&host->releases, 1);
 }
 
-static mln_custom_layer_host host_of(recording_host* host) {
-  return (mln_custom_layer_host){
-    .size = sizeof(mln_custom_layer_host),
-    .prerender = on_prerender,
-    .render = on_render,
-    .deinitialize = on_deinitialize,
-    .context_lost = on_context_lost,
-    .user_data = host,
-    .release_user_data = on_release,
-  };
+static mln_status on_create_instance(
+  void* user_data, const mln_plugin_evaluated_layer* layer, void** out_instance
+) {
+  (void)user_data;
+  (void)layer;
+  recording_instance* instance = calloc(1, sizeof(recording_instance));
+  TEST_ASSERT_NOT_NULL(instance);
+  *out_instance = instance;
+  return MLN_STATUS_OK;
+}
+
+static void on_destroy_instance(void* user_data, void* raw_instance) {
+  recording_instance* instance = raw_instance;
+  if (instance == NULL) return;
+  if (instance->after_gpu != NULL) {
+    const mln_plugin_gpu_end_handler handler = {
+      .size = sizeof(mln_plugin_gpu_end_handler),
+      .callback = on_gpu_end,
+      .user_data = user_data,
+      .release_user_data = on_release,
+    };
+    MLN_TEST_OK(mln_plugin_after_gpu_push(instance->after_gpu, &handler));
+    mln_plugin_after_gpu_release(instance->after_gpu);
+  }
+  free(instance);
+}
+
+static void on_evaluate(
+  void* user_data, void* instance, const mln_plugin_evaluate_cx* cx,
+  mln_plugin_evaluation_result* out_result
+) {
+  (void)user_data;
+  (void)instance;
+  (void)cx;
+  out_result->passes = MLN_PLUGIN_RENDER_PASS_TRANSLUCENT;
+}
+
+static void on_prepare(
+  void* user_data, void* instance, mln_plugin_prepare_cx* cx,
+  mln_plugin_draws* draws
+) {
+  (void)user_data;
+  (void)instance;
+  (void)cx;
+  MLN_TEST_OK(mln_plugin_draws_lend(draws, MLN_PLUGIN_LEND_AT_BEFORE_PASSES));
+  MLN_TEST_OK(mln_plugin_draws_lend(draws, MLN_PLUGIN_LEND_AT_PASS));
+}
+
+static void on_lend(
+  void* user_data, void* raw_instance,
+  const mln_plugin_lend_parameters* parameters
+) {
+  recording_host* host = user_data;
+  recording_instance* instance = raw_instance;
+  TEST_ASSERT_NOT_NULL(parameters);
+  TEST_ASSERT_NOT_NULL(parameters->after_gpu);
+  if (instance->after_gpu == NULL) {
+    instance->after_gpu = mln_plugin_after_gpu_clone(parameters->after_gpu);
+    TEST_ASSERT_NOT_NULL(instance->after_gpu);
+  }
+  if (parameters->at == MLN_PLUGIN_LEND_AT_BEFORE_PASSES) {
+    record(host, 'P');
+    atomic_fetch_add(&host->prerenders, 1);
+  } else if (parameters->at == MLN_PLUGIN_LEND_AT_PASS) {
+    host->render = *parameters;
+    record(host, 'R');
+    atomic_fetch_add(&host->renders, 1);
+  }
+}
+
+static const mln_plugin_layer_vtable recording_vtable = {
+  .size = sizeof(mln_plugin_layer_vtable),
+  .create_instance = on_create_instance,
+  .destroy_instance = on_destroy_instance,
+  .evaluate = on_evaluate,
+  .prepare = on_prepare,
+  .lend = on_lend,
+};
+
+static mln_runtime create_runtime_with_hosts(
+  recording_host* host_a, recording_host* host_b
+) {
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  mln_registry registry = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  if (host_a != NULL) {
+    const mln_plugin_layer_type_desc desc = {
+      .size = sizeof(mln_plugin_layer_type_desc),
+      .name = MLN_BUFFER_LITERAL("test.lend-a"),
+      .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
+      .is_volume = false,
+      .tile_order = MLN_PLUGIN_TILE_ORDER_BY_ID,
+      .terrain_mode = MLN_PLUGIN_TERRAIN_FLAT,
+      .vtable = &recording_vtable,
+      .user_data = host_a,
+    };
+    MLN_TEST_OK(mln_registry_builder_register_layer_type(builder, &desc, NULL));
+  }
+  if (host_b != NULL) {
+    const mln_plugin_layer_type_desc desc = {
+      .size = sizeof(mln_plugin_layer_type_desc),
+      .name = MLN_BUFFER_LITERAL("test.lend-b"),
+      .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
+      .is_volume = false,
+      .tile_order = MLN_PLUGIN_TILE_ORDER_BY_ID,
+      .terrain_mode = MLN_PLUGIN_TERRAIN_FLAT,
+      .vtable = &recording_vtable,
+      .user_data = host_b,
+    };
+    MLN_TEST_OK(mln_registry_builder_register_layer_type(builder, &desc, NULL));
+  }
+  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_registry_builder_release(builder);
+  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
+    .size = sizeof(mln_runtime_options),
+    .registry = registry,
+  });
+  mln_registry_release(registry);
+  return runtime;
 }
 
 static void add_background(mln_map map, const char* id, const char* paint) {
@@ -98,14 +195,15 @@ static void add_background(mln_map map, const char* id, const char* paint) {
   ));
 }
 
-static void add_custom_layer(
-  mln_map map, const char* id, const char* before, recording_host* host
+static void add_plugin_layer(
+  mln_map map, const char* id, const char* type_name, const char* before
 ) {
-  const mln_custom_layer_host registration = host_of(host);
-  MLN_TEST_AWAIT_OK(mln_map_add_custom_layer(
-    map, mln_buffer_view_from_cstr(id),
+  char json[256];
+  snprintf(json, sizeof(json), "{\"id\":\"%s\",\"type\":\"%s\"}", id, type_name);
+  MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
+    map, mln_buffer_view_from_cstr(json),
     before == NULL ? (mln_buffer_view){0} : mln_buffer_view_from_cstr(before),
-    &registration, &completion.descriptor, NULL
+    &completion.descriptor, NULL
   ));
 }
 
@@ -133,21 +231,21 @@ static void expect_calls(const call_log* log, const char* const* calls) {
   }
 }
 
-static void a_custom_layer_goes_below_the_layer_that_it_names(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_styled_map(runtime);
+static void a_plugin_layer_goes_below_the_layer_that_it_names(void) {
   recording_host below = {.name = 'a'};
   recording_host last = {.name = 'b'};
+  mln_runtime runtime = create_runtime_with_hosts(&below, &last);
+  mln_map map = mln_test_create_styled_map(runtime);
   add_background(map, "bottom", "{}");
   add_background(map, "top", "{}");
 
-  add_custom_layer(map, "below-top", "top", &below);
-  add_custom_layer(map, "last", NULL, &last);
+  add_plugin_layer(map, "below-top", "test.lend-a", "top");
+  add_plugin_layer(map, "last", "test.lend-b", NULL);
 
   const char* const ids[] = {"bottom", "below-top", "top", "last"};
   expect_layers(map, ids, 4);
   const mln_test_style_list list = mln_test_style_list_layers(map);
-  TEST_ASSERT_EQUAL_STRING("custom", list.entries[1].type);
+  TEST_ASSERT_EQUAL_STRING("test.lend-a", list.entries[1].type);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_STYLE_LAYER_VISIBILITY_VISIBLE, list.entries[1].visibility
   );
@@ -158,74 +256,61 @@ static void a_custom_layer_goes_below_the_layer_that_it_names(void) {
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&below.releases));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&last.releases));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&below.prerenders));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&below.deinitializations));
 }
 
-// A command that fails still takes the user data, and releases it once.
-static void a_failed_add_releases_its_user_data_once(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_styled_map(runtime);
+static void a_failed_add_reports_duplicate_and_missing_before(void) {
   recording_host first = {.name = 'a'};
-  recording_host duplicate = {.name = 'b'};
-  recording_host misplaced = {.name = 'c'};
-  add_custom_layer(map, "custom", NULL, &first);
+  mln_runtime runtime = create_runtime_with_hosts(&first, NULL);
+  mln_map map = mln_test_create_styled_map(runtime);
+  add_plugin_layer(map, "plugin", "test.lend-a", NULL);
 
-  const mln_custom_layer_host duplicate_host = host_of(&duplicate);
   MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_ALREADY_EXISTS, "custom",
-    mln_map_add_custom_layer(
-      map, mln_buffer_view_from_cstr("custom"), (mln_buffer_view){0},
-      &duplicate_host, &completion.descriptor, NULL
+    MLN_STATUS_ALREADY_EXISTS, "plugin",
+    mln_map_add_style_layer_json(
+      map, MLN_BUFFER_LITERAL("{\"id\":\"plugin\",\"type\":\"test.lend-a\"}"),
+      (mln_buffer_view){0}, &completion.descriptor, NULL
     )
   );
-  const mln_custom_layer_host misplaced_host = host_of(&misplaced);
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_NOT_FOUND, "missing",
-    mln_map_add_custom_layer(
-      map, mln_buffer_view_from_cstr("other"),
-      mln_buffer_view_from_cstr("missing"), &misplaced_host,
-      &completion.descriptor, NULL
+    mln_map_add_style_layer_json(
+      map, MLN_BUFFER_LITERAL("{\"id\":\"other\",\"type\":\"test.lend-a\"}"),
+      MLN_BUFFER_LITERAL("missing"), &completion.descriptor, NULL
     )
   );
-  MLN_TEST_OK(mln_test_map_fence(map));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&duplicate.releases));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&misplaced.releases));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&first.releases));
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&first.releases));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&duplicate.releases));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&misplaced.releases));
 }
 
-// A call that returns an error leaves the user data with the caller.
-static void a_rejected_add_keeps_its_user_data(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_styled_map(runtime);
-  recording_host host = {.name = 'a'};
-  mln_custom_layer_host registration = host_of(&host);
-  registration.size = 0;
+static void a_rejected_registration_validates_descriptor(void) {
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
 
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "size", mln_map_add_custom_layer(
-              map, mln_buffer_view_from_cstr("custom"), (mln_buffer_view){0},
-              &registration, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-            )
+  mln_plugin_layer_type_desc desc = {
+    .size = 0,
+    .name = MLN_BUFFER_LITERAL("test.bad"),
+    .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
+    .is_volume = false,
+    .vtable = &recording_vtable,
+  };
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_registry_builder_register_layer_type(
+      builder, &desc, MLN_TEST_DIAGNOSTIC
+    )
   );
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "host", mln_map_add_custom_layer(
-              map, mln_buffer_view_from_cstr("custom"), (mln_buffer_view){0},
-              NULL, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-            )
+  desc.size = sizeof(mln_plugin_layer_type_desc);
+  desc.vtable = NULL;
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_registry_builder_register_layer_type(
+      builder, &desc, MLN_TEST_DIAGNOSTIC
+    )
   );
-
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&host.releases));
+  mln_registry_builder_release(builder);
 }
 
 static void attach(mln_map map, mln_test_render_fixture* fixture) {
@@ -238,17 +323,17 @@ static void render_frame(const mln_test_render_fixture* fixture) {
   );
 }
 
-// Each frame prerenders every custom layer, bottom to top, before it renders
-// any of them, in the same order.
+// Each frame lends BEFORE_PASSES to every layer, bottom to top, before it
+// lends PASS to any of them, in the same order.
 static void a_frame_prerenders_every_layer_before_it_renders_one(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_styled_map(runtime);
   call_log log = {0};
   recording_host below = {.name = 'a', .log = &log};
   recording_host above = {.name = 'b', .log = &log};
+  mln_runtime runtime = create_runtime_with_hosts(&below, &above);
+  mln_map map = mln_test_create_styled_map(runtime);
   add_background(map, "background", "{\"background-color\":\"#ff0000\"}");
-  add_custom_layer(map, "above", NULL, &above);
-  add_custom_layer(map, "below", "above", &below);
+  add_plugin_layer(map, "above", "test.lend-b", NULL);
+  add_plugin_layer(map, "below", "test.lend-a", "above");
   mln_test_render_fixture fixture = {0};
   attach(map, &fixture);
 
@@ -263,28 +348,29 @@ static void a_frame_prerenders_every_layer_before_it_renders_one(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// Render gets the frame's size, view, and projection, and the depth of the
+// Lend gets the frame's size, view, and projection, and the depth of the
 // layer's place, which is lower for a higher layer.
 static void render_gets_the_frame_and_the_layer_depth(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_styled_map(runtime);
   recording_host below = {.name = 'a'};
   recording_host above = {.name = 'b'};
+  mln_runtime runtime = create_runtime_with_hosts(&below, &above);
+  mln_map map = mln_test_create_styled_map(runtime);
   add_background(map, "background", "{\"background-color\":\"#ff0000\"}");
-  add_custom_layer(map, "below", NULL, &below);
-  add_custom_layer(map, "above", NULL, &above);
+  add_plugin_layer(map, "below", "test.lend-a", NULL);
+  add_plugin_layer(map, "above", "test.lend-b", NULL);
   mln_test_render_fixture fixture = {0};
   attach(map, &fixture);
 
   render_frame(&fixture);
 
-  const mln_custom_layer_render_parameters* render = &below.render;
+  const mln_plugin_lend_parameters* render = &below.render;
   TEST_ASSERT_GREATER_OR_EQUAL_UINT32(
-    sizeof(mln_custom_layer_render_parameters), render->size
+    sizeof(mln_plugin_lend_parameters), render->size
   );
+  TEST_ASSERT_EQUAL_UINT32(MLN_PLUGIN_LEND_AT_PASS, render->at);
   TEST_ASSERT_TRUE(
-    render->backend >= MLN_RENDER_BACKEND_METAL &&
-    render->backend <= MLN_RENDER_BACKEND_WEB_GPU
+    render->data.pass.backend >= MLN_RENDER_BACKEND_METAL &&
+    render->data.pass.backend <= MLN_RENDER_BACKEND_WEB_GPU
   );
   TEST_ASSERT_EQUAL_UINT32(64, render->frame.width);
   TEST_ASSERT_EQUAL_UINT32(64, render->frame.height);
@@ -294,27 +380,29 @@ static void render_gets_the_frame_and_the_layer_depth(void) {
   TEST_ASSERT_FALSE(render->frame.frame_projection.globe);
   const double far_depth = render->frame.frame_projection.far_depth;
   TEST_ASSERT_TRUE(far_depth > 0.0 && far_depth < 1.0);
-  TEST_ASSERT_TRUE(render->layer_depth > far_depth);
-  TEST_ASSERT_TRUE(render->layer_depth <= 1.0);
-  TEST_ASSERT_TRUE(above.render.layer_depth < render->layer_depth);
+  TEST_ASSERT_TRUE(render->data.pass.layer_depth > far_depth);
+  TEST_ASSERT_TRUE(render->data.pass.layer_depth <= 1.0);
+  TEST_ASSERT_TRUE(
+    above.render.data.pass.layer_depth < render->data.pass.layer_depth
+  );
 
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 
-// A session that stops drawing a layer deinitializes it once: when the layer
-// leaves the style, or when the session detaches. The user data goes once the
-// map no longer has the layer.
+// A session that stops drawing a layer runs its AfterGpu callback with
+// COMPLETED once: when the layer leaves the style, or when the session
+// detaches.
 static void a_session_deinitializes_each_layer_that_it_stops_drawing(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_styled_map(runtime);
   call_log log = {0};
   recording_host removed = {.name = 'a', .log = &log};
   recording_host kept = {.name = 'b', .log = &log};
+  mln_runtime runtime = create_runtime_with_hosts(&removed, &kept);
+  mln_map map = mln_test_create_styled_map(runtime);
   add_background(map, "background", "{\"background-color\":\"#ff0000\"}");
-  add_custom_layer(map, "removed", NULL, &removed);
-  add_custom_layer(map, "kept", NULL, &kept);
+  add_plugin_layer(map, "removed", "test.lend-a", NULL);
+  add_plugin_layer(map, "kept", "test.lend-b", NULL);
   mln_test_render_fixture fixture = {0};
   attach(map, &fixture);
   render_frame(&fixture);
@@ -328,25 +416,23 @@ static void a_session_deinitializes_each_layer_that_it_stops_drawing(void) {
   expect_calls(&log, calls);
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&removed.context_losses));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&kept.context_losses));
-  MLN_TEST_OK(mln_test_map_fence(map));
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&removed.releases));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&kept.releases));
+  TEST_ASSERT_EQUAL_INT(1, atomic_load(&kept.releases));
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&removed.releases));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&kept.releases));
+  TEST_ASSERT_EQUAL_INT(1, atomic_load(&removed.deinitializations));
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&kept.deinitializations));
 }
 
-// An abandoned session's graphics objects may be gone, so its layers lose
-// their context instead of deinitializing.
+// An abandoned session's graphics objects may be gone, so its layers receive
+// CONTEXT_LOST instead of COMPLETED.
 static void an_abandoned_session_loses_its_layers_context(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_styled_map(runtime);
   recording_host host = {.name = 'a'};
+  mln_runtime runtime = create_runtime_with_hosts(&host, NULL);
+  mln_map map = mln_test_create_styled_map(runtime);
   add_background(map, "background", "{\"background-color\":\"#ff0000\"}");
-  add_custom_layer(map, "custom", NULL, &host);
+  add_plugin_layer(map, "plugin", "test.lend-a", NULL);
   mln_test_render_fixture fixture = {0};
   attach(map, &fixture);
   render_frame(&fixture);
@@ -367,9 +453,9 @@ static void an_abandoned_session_loses_its_layers_context(void) {
 }
 
 MLN_TEST_GROUP {
-  RUN_TEST(a_custom_layer_goes_below_the_layer_that_it_names);
-  RUN_TEST(a_failed_add_releases_its_user_data_once);
-  RUN_TEST(a_rejected_add_keeps_its_user_data);
+  RUN_TEST(a_plugin_layer_goes_below_the_layer_that_it_names);
+  RUN_TEST(a_failed_add_reports_duplicate_and_missing_before);
+  RUN_TEST(a_rejected_registration_validates_descriptor);
   RUN_TEST(a_frame_prerenders_every_layer_before_it_renders_one);
   RUN_TEST(render_gets_the_frame_and_the_layer_depth);
   RUN_TEST(a_session_deinitializes_each_layer_that_it_stops_drawing);

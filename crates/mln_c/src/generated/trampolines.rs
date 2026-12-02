@@ -108,69 +108,6 @@ unsafe extern "C" fn mln_wake_callback(user_data: *mut ::core::ffi::c_void) {
 unsafe extern "C" fn mln_queue_lock_callback(user_data: *mut ::core::ffi::c_void) {
     let _ = dispatch("mln_queue_lock_callback", &[JsValue::from(user_data as usize)]);
 }
-/// `mln_custom_source_fetch_tile_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_custom_source_fetch_tile_callback(
-    user_data: *mut ::core::ffi::c_void,
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-) {
-    let _ = dispatch(
-        "mln_custom_source_fetch_tile_callback",
-        &[
-            JsValue::from(user_data as usize),
-            JsValue::from(map),
-            JsValue::from(&raw const source_id as usize),
-            JsValue::from(&raw const tile_id as usize),
-        ],
-    );
-}
-/// `mln_custom_source_cancel_tile_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_custom_source_cancel_tile_callback(
-    user_data: *mut ::core::ffi::c_void,
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-) {
-    let _ = dispatch(
-        "mln_custom_source_cancel_tile_callback",
-        &[
-            JsValue::from(user_data as usize),
-            JsValue::from(map),
-            JsValue::from(&raw const source_id as usize),
-            JsValue::from(&raw const tile_id as usize),
-        ],
-    );
-}
-/// `mln_custom_layer_prerender_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_custom_layer_prerender_callback(
-    user_data: *mut ::core::ffi::c_void,
-    parameters: *const mln_custom_layer_prerender_parameters,
-) {
-    let _ = dispatch(
-        "mln_custom_layer_prerender_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(parameters as usize)],
-    );
-}
-/// `mln_custom_layer_render_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_custom_layer_render_callback(
-    user_data: *mut ::core::ffi::c_void,
-    parameters: *const mln_custom_layer_render_parameters,
-) {
-    let _ = dispatch(
-        "mln_custom_layer_render_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(parameters as usize)],
-    );
-}
-/// `mln_custom_layer_session_end_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_custom_layer_session_end_callback(
-    user_data: *mut ::core::ffi::c_void,
-) {
-    let _ = dispatch(
-        "mln_custom_layer_session_end_callback",
-        &[JsValue::from(user_data as usize)],
-    );
-}
 /// `mln_log_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_log_callback(
     user_data: *mut ::core::ffi::c_void,
@@ -188,6 +125,249 @@ unsafe extern "C" fn mln_log_callback(
             JsValue::from(code),
             JsValue::from(&raw const message as usize),
         ],
+    );
+}
+/// `mln_plugin_layer_create_instance_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_create_instance_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    evaluated: *const mln_plugin_evaluated_layer,
+    out_instance: *mut *mut ::core::ffi::c_void,
+) -> mln_status {
+    dispatch(
+            "mln_plugin_layer_create_instance_fn",
+            &[
+                JsValue::from(type_user_data as usize),
+                JsValue::from(evaluated as usize),
+                JsValue::from(out_instance as usize),
+            ],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as mln_status
+}
+/// `mln_plugin_layer_destroy_instance_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_destroy_instance_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    instance: *mut ::core::ffi::c_void,
+) {
+    let _ = dispatch(
+        "mln_plugin_layer_destroy_instance_fn",
+        &[JsValue::from(type_user_data as usize), JsValue::from(instance as usize)],
+    );
+}
+/// `mln_plugin_layer_evaluate_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_evaluate_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    instance: *mut ::core::ffi::c_void,
+    cx: *const mln_plugin_evaluate_cx,
+    out_eval: *mut mln_plugin_evaluation_result,
+) {
+    let _ = dispatch(
+        "mln_plugin_layer_evaluate_fn",
+        &[
+            JsValue::from(type_user_data as usize),
+            JsValue::from(instance as usize),
+            JsValue::from(cx as usize),
+            JsValue::from(out_eval as usize),
+        ],
+    );
+}
+/// `mln_plugin_layer_tile_fade_ns_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_tile_fade_ns_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    evaluated: *const mln_plugin_evaluated_layer,
+) -> u64 {
+    js_sys::BigInt::new(
+            &dispatch(
+                "mln_plugin_layer_tile_fade_ns_fn",
+                &[
+                    JsValue::from(type_user_data as usize),
+                    JsValue::from(evaluated as usize),
+                ],
+            ),
+        )
+        .ok()
+        .and_then(|value| <u64>::try_from(value).ok())
+        .unwrap_or(0)
+}
+/// `mln_plugin_layer_update_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_update_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    instance: *mut ::core::ffi::c_void,
+    cx: *mut mln_plugin_update_cx,
+) {
+    let _ = dispatch(
+        "mln_plugin_layer_update_fn",
+        &[
+            JsValue::from(type_user_data as usize),
+            JsValue::from(instance as usize),
+            JsValue::from(cx as usize),
+        ],
+    );
+}
+/// `mln_plugin_layer_create_tile_resources_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_create_tile_resources_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    instance: *mut ::core::ffi::c_void,
+    cx: *mut mln_plugin_tile_cx,
+    previous_tile_resources: *mut ::core::ffi::c_void,
+    out_tile_resources: *mut *mut ::core::ffi::c_void,
+) -> mln_status {
+    dispatch(
+            "mln_plugin_layer_create_tile_resources_fn",
+            &[
+                JsValue::from(type_user_data as usize),
+                JsValue::from(instance as usize),
+                JsValue::from(cx as usize),
+                JsValue::from(previous_tile_resources as usize),
+                JsValue::from(out_tile_resources as usize),
+            ],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as mln_status
+}
+/// `mln_plugin_layer_destroy_tile_resources_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_destroy_tile_resources_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    tile_resources: *mut ::core::ffi::c_void,
+) {
+    let _ = dispatch(
+        "mln_plugin_layer_destroy_tile_resources_fn",
+        &[JsValue::from(type_user_data as usize), JsValue::from(tile_resources as usize)],
+    );
+}
+/// `mln_plugin_layer_prepare_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_prepare_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    instance: *mut ::core::ffi::c_void,
+    cx: *mut mln_plugin_prepare_cx,
+    out_draws: *mut mln_plugin_draws,
+) {
+    let _ = dispatch(
+        "mln_plugin_layer_prepare_fn",
+        &[
+            JsValue::from(type_user_data as usize),
+            JsValue::from(instance as usize),
+            JsValue::from(cx as usize),
+            JsValue::from(out_draws as usize),
+        ],
+    );
+}
+/// `mln_plugin_layer_build_tile_geometry_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_build_tile_geometry_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    cx: *mut mln_plugin_tile_build_cx,
+    out_geometry: *mut mln_plugin_tile_geometry_builder,
+) -> mln_status {
+    dispatch(
+            "mln_plugin_layer_build_tile_geometry_fn",
+            &[
+                JsValue::from(type_user_data as usize),
+                JsValue::from(cx as usize),
+                JsValue::from(out_geometry as usize),
+            ],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as mln_status
+}
+/// `mln_plugin_layer_query_radius_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_query_radius_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    geometry: *const mln_plugin_tile_geometry,
+    evaluated: *const mln_plugin_evaluated_layer,
+) -> f32 {
+    dispatch(
+            "mln_plugin_layer_query_radius_fn",
+            &[
+                JsValue::from(type_user_data as usize),
+                JsValue::from(geometry as usize),
+                JsValue::from(evaluated as usize),
+            ],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as f32
+}
+/// `mln_plugin_layer_hit_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_hit_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    instance: *mut ::core::ffi::c_void,
+    cx: *const mln_plugin_hit_cx,
+    out_distance: *mut f64,
+) -> mln_plugin_hit {
+    dispatch(
+            "mln_plugin_layer_hit_fn",
+            &[
+                JsValue::from(type_user_data as usize),
+                JsValue::from(instance as usize),
+                JsValue::from(cx as usize),
+                JsValue::from(out_distance as usize),
+            ],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as mln_plugin_hit
+}
+/// `mln_plugin_layer_hit_frame_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_hit_frame_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    instance: *mut ::core::ffi::c_void,
+    cx: *mut mln_plugin_frame_query_cx,
+) {
+    let _ = dispatch(
+        "mln_plugin_layer_hit_frame_fn",
+        &[
+            JsValue::from(type_user_data as usize),
+            JsValue::from(instance as usize),
+            JsValue::from(cx as usize),
+        ],
+    );
+}
+/// `mln_plugin_gpu_end_callback`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_gpu_end_callback(
+    user_data: *mut ::core::ffi::c_void,
+    end: mln_plugin_gpu_end,
+) {
+    let _ = dispatch(
+        "mln_plugin_gpu_end_callback",
+        &[JsValue::from(user_data as usize), JsValue::from(end)],
+    );
+}
+/// `mln_plugin_layer_lend_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_lend_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    instance: *mut ::core::ffi::c_void,
+    parameters: *const mln_plugin_lend_parameters,
+) {
+    let _ = dispatch(
+        "mln_plugin_layer_lend_fn",
+        &[
+            JsValue::from(type_user_data as usize),
+            JsValue::from(instance as usize),
+            JsValue::from(parameters as usize),
+        ],
+    );
+}
+/// `mln_plugin_source_fetch_tile_callback`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_source_fetch_tile_callback(
+    user_data: *mut ::core::ffi::c_void,
+    info: *const mln_plugin_tile_fetch_info,
+    request: mln_tile_request,
+) {
+    let _ = dispatch(
+        "mln_plugin_source_fetch_tile_callback",
+        &[
+            JsValue::from(user_data as usize),
+            JsValue::from(info as usize),
+            JsValue::from(request),
+        ],
+    );
+}
+/// `mln_plugin_source_cancel_tile_callback`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_source_cancel_tile_callback(
+    user_data: *mut ::core::ffi::c_void,
+    info: *const mln_plugin_tile_cancel_info,
+) {
+    let _ = dispatch(
+        "mln_plugin_source_cancel_tile_callback",
+        &[JsValue::from(user_data as usize), JsValue::from(info as usize)],
     );
 }
 /// The address of the trampoline of the callback typedef `name`: its
@@ -216,22 +396,53 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_wake_callback" => Some(mln_wake_callback as *const () as usize),
         "mln_queue_lock_callback" => Some(mln_queue_lock_callback as *const () as usize),
-        "mln_custom_source_fetch_tile_callback" => {
-            Some(mln_custom_source_fetch_tile_callback as *const () as usize)
-        }
-        "mln_custom_source_cancel_tile_callback" => {
-            Some(mln_custom_source_cancel_tile_callback as *const () as usize)
-        }
-        "mln_custom_layer_prerender_callback" => {
-            Some(mln_custom_layer_prerender_callback as *const () as usize)
-        }
-        "mln_custom_layer_render_callback" => {
-            Some(mln_custom_layer_render_callback as *const () as usize)
-        }
-        "mln_custom_layer_session_end_callback" => {
-            Some(mln_custom_layer_session_end_callback as *const () as usize)
-        }
         "mln_log_callback" => Some(mln_log_callback as *const () as usize),
+        "mln_plugin_layer_create_instance_fn" => {
+            Some(mln_plugin_layer_create_instance_fn as *const () as usize)
+        }
+        "mln_plugin_layer_destroy_instance_fn" => {
+            Some(mln_plugin_layer_destroy_instance_fn as *const () as usize)
+        }
+        "mln_plugin_layer_evaluate_fn" => {
+            Some(mln_plugin_layer_evaluate_fn as *const () as usize)
+        }
+        "mln_plugin_layer_tile_fade_ns_fn" => {
+            Some(mln_plugin_layer_tile_fade_ns_fn as *const () as usize)
+        }
+        "mln_plugin_layer_update_fn" => {
+            Some(mln_plugin_layer_update_fn as *const () as usize)
+        }
+        "mln_plugin_layer_create_tile_resources_fn" => {
+            Some(mln_plugin_layer_create_tile_resources_fn as *const () as usize)
+        }
+        "mln_plugin_layer_destroy_tile_resources_fn" => {
+            Some(mln_plugin_layer_destroy_tile_resources_fn as *const () as usize)
+        }
+        "mln_plugin_layer_prepare_fn" => {
+            Some(mln_plugin_layer_prepare_fn as *const () as usize)
+        }
+        "mln_plugin_layer_build_tile_geometry_fn" => {
+            Some(mln_plugin_layer_build_tile_geometry_fn as *const () as usize)
+        }
+        "mln_plugin_layer_query_radius_fn" => {
+            Some(mln_plugin_layer_query_radius_fn as *const () as usize)
+        }
+        "mln_plugin_layer_hit_fn" => Some(mln_plugin_layer_hit_fn as *const () as usize),
+        "mln_plugin_layer_hit_frame_fn" => {
+            Some(mln_plugin_layer_hit_frame_fn as *const () as usize)
+        }
+        "mln_plugin_gpu_end_callback" => {
+            Some(mln_plugin_gpu_end_callback as *const () as usize)
+        }
+        "mln_plugin_layer_lend_fn" => {
+            Some(mln_plugin_layer_lend_fn as *const () as usize)
+        }
+        "mln_plugin_source_fetch_tile_callback" => {
+            Some(mln_plugin_source_fetch_tile_callback as *const () as usize)
+        }
+        "mln_plugin_source_cancel_tile_callback" => {
+            Some(mln_plugin_source_cancel_tile_callback as *const () as usize)
+        }
         _ => None,
     }
 }

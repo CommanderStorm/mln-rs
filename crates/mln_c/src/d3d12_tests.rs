@@ -36,24 +36,26 @@ use crate::acquired_frame::{
     mln_acquired_frame_get_producer_sync, mln_acquired_frame_get_vulkan_texture, mln_acquired_frame_release,
     mln_render_session_acquire_frame,
 };
-use crate::custom_layer::mln_map_add_custom_layer;
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
     MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
     MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
-    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_QUEUE_ORDER, MLN_RENDER_BACKEND_D3D12,
-    MLN_RENDER_BACKEND_FLAG_D3D12, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, MLN_RENDER_RESULT_RENDERED,
-    MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION,
-    MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING,
-    MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_STATUS_INVALID_ARGUMENT,
-    MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_custom_layer_host, mln_custom_layer_render_parameters,
+    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_QUEUE_ORDER, MLN_PLUGIN_LAYER_INPUT_FRAME,
+    MLN_PLUGIN_LEND_AT_PASS, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TILE_ORDER_BY_ID,
+    MLN_RENDER_BACKEND_D3D12, MLN_RENDER_BACKEND_FLAG_D3D12, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
+    MLN_RENDER_RESULT_RENDERED, MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
+    MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
+    MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION,
+    MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
+    MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
     mln_d3d12_borrowed_texture, mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target,
     mln_d3d12_device_descriptor, mln_d3d12_texture_frame, mln_diagnostic, mln_dxgi_shared_texture_frame,
     mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_d3d12_context_result,
     mln_gpu_device_options, mln_gpu_device_vulkan_context_result, mln_gpu_sync, mln_logical_size, mln_map,
-    mln_render_target, mln_render_target_data, mln_vulkan_texture_frame,
+    mln_plugin_draws, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer, mln_plugin_evaluation_result,
+    mln_plugin_layer_type_desc, mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_prepare_cx,
+    mln_render_target, mln_render_target_data, mln_runtime_options, mln_vulkan_texture_frame,
 };
 use crate::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
@@ -61,11 +63,19 @@ use crate::gpu_device::{
 };
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
+use crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
+use crate::plugin_layer::resources::mln_plugin_draws_lend;
+use crate::registry::{
+    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
+    mln_registry_builder_release, mln_registry_release,
+};
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };
 use crate::render_target::mln_map_attach;
+use crate::runtime::mln_runtime_create;
 use crate::runtime::tests::{Waiter, create, release};
+use crate::style::mln_map_add_style_layer_json;
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -623,42 +633,106 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
     drop(window);
 }
 
-/// What the custom layer's render callback saw: the backend, and whether
+/// What the plugin layer's lend callback saw: the backend, and whether
 /// the pass named its objects.
 static PASSES: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
 
-unsafe extern "C" fn render(_: *mut c_void, parameters: *const mln_custom_layer_render_parameters) {
-    // SAFETY: the library's parameters, valid during the call.
-    let parameters = unsafe { &*parameters };
-    // SAFETY: the variant that `backend` names, when it names D3D12.
-    let named = parameters.backend == MLN_RENDER_BACKEND_D3D12
-        && unsafe {
-            let pass = parameters.pass.d3d12;
-            !pass.device.is_null()
-                && !pass.command_list.is_null()
-                && pass.render_target_view != 0
-                && pass.color_format == DXGI_FORMAT_R8G8B8A8_UNORM.0 as u32
-                && (pass.depth_stencil_view == 0) == (pass.depth_stencil_format == DXGI_FORMAT_UNKNOWN.0 as u32)
-        };
-    PASSES.lock().push((parameters.backend, named));
+unsafe extern "C" fn create_pass_instance(
+    _: *mut c_void,
+    _: *const mln_plugin_evaluated_layer,
+    out: *mut *mut c_void,
+) -> mln_status {
+    // SAFETY: caller provides writable out pointer.
+    unsafe { out.write(core::ptr::null_mut()) };
+    MLN_STATUS_OK
 }
 
-// A custom layer's render callback gets the D3D12 pass: its device,
+unsafe extern "C" fn destroy_pass_instance(_: *mut c_void, _: *mut c_void) {}
+
+unsafe extern "C" fn evaluate_pass_layer(
+    _: *mut c_void,
+    _: *mut c_void,
+    _: *const mln_plugin_evaluate_cx,
+    out: *mut mln_plugin_evaluation_result,
+) {
+    // SAFETY: host-provided output struct.
+    unsafe { (*out).passes = MLN_PLUGIN_RENDER_PASS_TRANSLUCENT };
+}
+
+unsafe extern "C" fn prepare_pass_layer(
+    _: *mut c_void,
+    _: *mut c_void,
+    _: *mut mln_plugin_prepare_cx,
+    draws: *mut mln_plugin_draws,
+) {
+    // SAFETY: host-provided draws pointer.
+    assert_eq!(unsafe { mln_plugin_draws_lend(draws, MLN_PLUGIN_LEND_AT_PASS) }, MLN_STATUS_OK);
+}
+
+unsafe extern "C" fn lend_pass_layer(_: *mut c_void, _: *mut c_void, parameters: *const mln_plugin_lend_parameters) {
+    // SAFETY: the library's parameters, valid during the call.
+    let parameters = unsafe { &*parameters };
+    // SAFETY: the variant that `at` and `backend` name, when they name PASS and D3D12.
+    let (backend, named) = if parameters.at == MLN_PLUGIN_LEND_AT_PASS {
+        unsafe {
+            let pass_stage = parameters.data.pass;
+            let named = pass_stage.backend == MLN_RENDER_BACKEND_D3D12 && {
+                let pass = pass_stage.pass.d3d12;
+                !pass.device.is_null()
+                    && !pass.command_list.is_null()
+                    && pass.render_target_view != 0
+                    && pass.color_format == DXGI_FORMAT_R8G8B8A8_UNORM.0 as u32
+                    && (pass.depth_stencil_view == 0) == (pass.depth_stencil_format == DXGI_FORMAT_UNKNOWN.0 as u32)
+            };
+            (pass_stage.backend, named)
+        }
+    } else {
+        (0, false)
+    };
+    PASSES.lock().push((backend, named));
+}
+
+// A plugin layer's lend callback gets the D3D12 pass: its device,
 // command list, views and formats.
 #[test]
-fn a_custom_layer_gets_the_d3d12_pass() {
+fn a_plugin_layer_gets_the_d3d12_pass() {
     let Some(device) = d3d12_device() else { return };
-    let runtime = create();
+    let vtable = mln_plugin_layer_vtable {
+        create_instance: Some(create_pass_instance),
+        destroy_instance: Some(destroy_pass_instance),
+        evaluate: Some(evaluate_pass_layer),
+        prepare: Some(prepare_pass_layer),
+        lend: Some(lend_pass_layer),
+        ..sized()
+    };
+    let desc = mln_plugin_layer_type_desc {
+        name: view("test.d3d12-pass"),
+        input: MLN_PLUGIN_LAYER_INPUT_FRAME,
+        is_volume: false,
+        tile_order: MLN_PLUGIN_TILE_ORDER_BY_ID,
+        terrain_mode: MLN_PLUGIN_TERRAIN_FLAT,
+        vtable: &raw const vtable,
+        ..sized()
+    };
+    let (mut builder, mut registry, mut runtime) = (0, 0, 0);
+    // SAFETY: local descriptors and handles.
+    unsafe {
+        assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_register_layer_type(builder, &raw const desc, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_build(builder, &raw mut registry, NO_DIAGNOSTIC), MLN_STATUS_OK);
+        mln_registry_builder_release(builder);
+        let runtime_options = mln_runtime_options { registry, ..sized() };
+        assert_eq!(mln_runtime_create(&raw const runtime_options, &raw mut runtime, NO_DIAGNOSTIC), MLN_STATUS_OK);
+    }
     let map = red_map(runtime);
-    let host = mln_custom_layer_host { render: Some(render), ..sized() };
     let added = Waiter::new();
     // SAFETY: local arguments.
     let status = unsafe {
-        mln_map_add_custom_layer(
+        mln_map_add_style_layer_json(
             map,
-            view("quad"),
+            view(r#"{"id":"quad","type":"test.d3d12-pass"}"#),
             view(""),
-            &raw const host,
             &raw const added.descriptor,
             NO_DIAGNOSTIC,
         )
@@ -672,6 +746,8 @@ fn a_custom_layer_gets_the_d3d12_pass() {
     release_session(session);
     release_map(map);
     release(runtime);
+    // SAFETY: live handle.
+    unsafe { mln_registry_release(registry) };
     let passes = PASSES.lock();
     assert!(!passes.is_empty(), "the layer rendered");
     assert!(passes.iter().all(|&(backend, named)| backend == MLN_RENDER_BACKEND_D3D12 && named), "{passes:?}");

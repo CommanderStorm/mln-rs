@@ -179,17 +179,21 @@ static void missing_style_ids_report_not_found(void) {
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_NOT_FOUND, missing_source,
-    mln_map_invalidate_custom_geometry_source_region(
+    mln_map_invalidate_source_tile(
+      map, source, (mln_canonical_tile_id){.z = 0, .x = 0, .y = 0},
+      &completion.descriptor, NULL
+    )
+  );
+  MLN_TEST_EXPECT_COMMAND_FAILED(
+    MLN_STATUS_NOT_FOUND, missing_source,
+    mln_map_invalidate_source_region(
       map, source, (mln_lat_lng_bounds){{-1, -1}, {1, 1}},
       &completion.descriptor, NULL
     )
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_NOT_FOUND, missing_source,
-    mln_map_invalidate_custom_vector_source_region(
-      map, source, (mln_lat_lng_bounds){{-1, -1}, {1, 1}},
-      &completion.descriptor, NULL
-    )
+    mln_map_clear_source_tiles(map, source, &completion.descriptor, NULL)
   );
 
   // A query of one attribute of a missing layer completes with

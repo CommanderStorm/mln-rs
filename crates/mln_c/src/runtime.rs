@@ -30,6 +30,7 @@ pub(crate) type MapHandles = Mutex<HashMap<MapId, u64>>;
 pub(crate) struct RuntimeObject {
     pub(crate) runtime: Runtime,
     pub(crate) maps: Arc<MapHandles>,
+    pub(crate) keep_alive: crate::registry::KeepAlive,
 }
 
 static RUNTIMES: HandleTable<RuntimeObject> = HandleTable::new(HandleKind::Runtime);
@@ -86,18 +87,22 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
             };
             (runtime_options, options.registry)
         };
-        let registry = if registry_handle == handles::NULL {
-            crate::registry::registry()
+        let (registry, keep_alive) = if registry_handle == handles::NULL {
+            (crate::registry::registry(), crate::registry::empty_keep_alive())
         } else {
-            crate::registry::resolve(registry_handle)?
+            let entry = crate::registry::resolve(registry_handle)?;
+            (Arc::clone(&entry.registry), Arc::clone(&entry.keep_alive))
         };
         // SAFETY: the caller's contract.
         let out_runtime = unsafe { handles::out_handle(out_runtime, "out_runtime") }?;
         // Before the runtime's threads can call the host.
         crate::process_exit::watch();
         let runtime = Runtime::with_registry(&options, registry)?;
-        *out_runtime =
-            RUNTIMES.insert(Arc::new(RuntimeObject { runtime, maps: Arc::new(Mutex::new(HashMap::default())) }))?;
+        *out_runtime = RUNTIMES.insert(Arc::new(RuntimeObject {
+            runtime,
+            maps: Arc::new(Mutex::new(HashMap::default())),
+            keep_alive,
+        }))?;
         Ok(())
     })
 }
@@ -121,7 +126,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_release(
         // Another release can win the race to the table, and then reported
         // the runtime as released already.
         let _ = RUNTIMES.remove(runtime);
-        completion::forward(released, Some(pending.accept()), |result| {
+        let keep_alive = Arc::clone(&object.keep_alive);
+        completion::forward(released, Some(pending.accept()), move |result| {
+            let _keep_alive = keep_alive;
             (result.map_err(Error::from), Generations::default())
         });
         Ok(())

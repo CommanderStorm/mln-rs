@@ -46,8 +46,6 @@ mod buffer;
 mod callback;
 mod camera;
 mod completion;
-mod custom_layer;
-mod custom_source;
 #[cfg(test)]
 #[cfg(backend_d3d12)]
 mod d3d12_tests;
@@ -63,6 +61,10 @@ mod logging;
 mod map;
 mod offline;
 mod parse_thread;
+mod plugin_layer;
+mod plugin_source;
+#[cfg(test)]
+mod plugin_tests;
 mod process_exit;
 mod projection;
 mod query;

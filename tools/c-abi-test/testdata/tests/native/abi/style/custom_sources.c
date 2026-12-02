@@ -1,27 +1,23 @@
-// Custom geometry and custom vector sources.
-//
-// The two kinds share their contracts, so every shared case runs once per kind.
-// The release callback is the only report that the host's state is no longer
-// referenced, and it runs whatever the map's event mask.
+// Unified async plugin sources (GeoJSON and MVT delivery, invalidation,
+// option validation, projection cutting, and callback lifecycle).
 
 #include "support/delivery.h"
 #include "support/style.h"
 #include "support/test_support.h"
 
 // Written from MapLibre threads and read from the test thread, so atomic. Each
-// callback pulses, so the waits below wake on it. A case sets map and
-// source_id before it adds the source, and every call that names another map
-// or source counts in misnamed.
+// callback pulses, so the waits below wake on it.
 typedef struct custom_probe {
-  mln_map map;
   const char* source_id;
   atomic_size_t release_count;
   atomic_size_t fetch_count;
   atomic_size_t root_fetches;
   atomic_size_t root_cancels;
+  _Atomic mln_tile_request root_request;
   // The tiles at zoom 1, indexed by y * 2 + x.
   atomic_size_t zoom_one_fetches[4];
   atomic_size_t zoom_one_cancels[4];
+  _Atomic mln_tile_request zoom_one_requests[4];
   atomic_size_t misnamed;
 } custom_probe;
 
@@ -29,39 +25,67 @@ static bool view_equals(mln_buffer_view view, const char* text) {
   return view.size == strlen(text) && memcmp(view.data, text, view.size) == 0;
 }
 
-static void probe_check_names(
-  custom_probe* probe, mln_map map, mln_buffer_view source_id
-) {
-  if (map != probe->map || !view_equals(source_id, probe->source_id)) {
+static void probe_check_name(custom_probe* probe, mln_buffer_view source_id) {
+  if (!view_equals(source_id, probe->source_id)) {
     atomic_fetch_add(&probe->misnamed, 1);
   }
 }
 
+static void probe_store_request(
+  _Atomic mln_tile_request* slot, mln_tile_request request
+) {
+  const mln_tile_request previous = atomic_exchange(slot, request);
+  if (previous != MLN_HANDLE_NULL) {
+    mln_tile_request_release(previous);
+  }
+}
+
+static void probe_release_pending(custom_probe* probe) {
+  const mln_tile_request root =
+    atomic_exchange(&probe->root_request, MLN_HANDLE_NULL);
+  if (root != MLN_HANDLE_NULL) {
+    mln_tile_request_release(root);
+  }
+  for (size_t index = 0; index < 4; index += 1) {
+    const mln_tile_request req =
+      atomic_exchange(&probe->zoom_one_requests[index], MLN_HANDLE_NULL);
+    if (req != MLN_HANDLE_NULL) {
+      mln_tile_request_release(req);
+    }
+  }
+}
+
 static void probe_fetch_tile(
-  void* user_data, mln_map map, mln_buffer_view source_id,
-  mln_canonical_tile_id tile_id
+  void* user_data, const mln_plugin_tile_fetch_info* info,
+  mln_tile_request request
 ) {
   custom_probe* probe = user_data;
-  probe_check_names(probe, map, source_id);
+  probe_check_name(probe, info->source_id);
   atomic_fetch_add(&probe->fetch_count, 1);
-  if (tile_id.z == 0) {
+  if (info->tile_id.z == 0) {
+    probe_store_request(&probe->root_request, request);
     atomic_fetch_add(&probe->root_fetches, 1);
-  } else if (tile_id.z == 1) {
-    atomic_fetch_add(&probe->zoom_one_fetches[tile_id.y * 2 + tile_id.x], 1);
+  } else if (info->tile_id.z == 1) {
+    const size_t idx = info->tile_id.y * 2 + info->tile_id.x;
+    probe_store_request(&probe->zoom_one_requests[idx], request);
+    atomic_fetch_add(&probe->zoom_one_fetches[idx], 1);
+  } else {
+    mln_tile_request_release(request);
   }
   mln_test_pulse();
 }
 
 static void probe_cancel_tile(
-  void* user_data, mln_map map, mln_buffer_view source_id,
-  mln_canonical_tile_id tile_id
+  void* user_data, const mln_plugin_tile_cancel_info* info
 ) {
   custom_probe* probe = user_data;
-  probe_check_names(probe, map, source_id);
-  if (tile_id.z == 0) {
+  probe_check_name(probe, info->source_id);
+  if (info->tile_id.z == 0) {
     atomic_fetch_add(&probe->root_cancels, 1);
-  } else if (tile_id.z == 1) {
-    atomic_fetch_add(&probe->zoom_one_cancels[tile_id.y * 2 + tile_id.x], 1);
+  } else if (info->tile_id.z == 1) {
+    atomic_fetch_add(
+      &probe->zoom_one_cancels[info->tile_id.y * 2 + info->tile_id.x], 1
+    );
   }
   mln_test_pulse();
 }
@@ -71,78 +95,24 @@ static void probe_release(void* user_data) {
   mln_test_pulse();
 }
 
-enum add_variant {
-  ADD_VALID,
-  // Rejected before the call returns, so nothing references the probe.
-  ADD_NEGATIVE_MIN_ZOOM,
-  ADD_WITHOUT_FETCH,
-  ADD_WITHOUT_ID,
-};
-
 static const mln_canonical_tile_id root_tile = {.z = 0, .x = 0, .y = 0};
 
 // Northeast of the origin, so of the tiles at zoom 1 it intersects only 1/1/0.
 static const mln_lat_lng_bounds northeast_region = {{10.0, 10.0}, {20.0, 20.0}};
 static const size_t northeast_tile = 1;
 
-static mln_status add_geometry_source(
-  mln_map map, custom_probe* probe, enum add_variant variant,
-  const mln_completion* completion
-) {
-  mln_custom_geometry_source_options options = {
-    .size = sizeof(mln_custom_geometry_source_options)
+static mln_status deliver_geojson_point(mln_tile_request request) {
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson =
+      {.json = MLN_BUFFER_LITERAL(
+         "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
+         "\"geometry\":{\"type\":\"Point\",\"coordinates\":[0,0]},"
+         "\"properties\":{\"kind\":\"delivered\"}}]}"
+       )},
   };
-  options.fetch_tile = variant == ADD_WITHOUT_FETCH ? NULL : probe_fetch_tile;
-  options.cancel_tile = probe_cancel_tile;
-  options.user_data = probe;
-  options.release_user_data = probe_release;
-  if (variant == ADD_NEGATIVE_MIN_ZOOM) {
-    options.fields = MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MIN_ZOOM;
-    options.min_zoom = -1;
-  }
-  return mln_map_add_custom_geometry_source(
-    map,
-    variant == ADD_WITHOUT_ID ? MLN_BUFFER_LITERAL("")
-                              : MLN_BUFFER_LITERAL("custom-geometry"),
-    &options, completion, NULL
-  );
-}
-
-static mln_status add_vector_source(
-  mln_map map, custom_probe* probe, enum add_variant variant,
-  const mln_completion* completion
-) {
-  mln_custom_vector_source_options options = {
-    .size = sizeof(mln_custom_vector_source_options)
-  };
-  options.fetch_tile = variant == ADD_WITHOUT_FETCH ? NULL : probe_fetch_tile;
-  options.cancel_tile = probe_cancel_tile;
-  options.user_data = probe;
-  options.release_user_data = probe_release;
-  if (variant == ADD_NEGATIVE_MIN_ZOOM) {
-    options.fields = MLN_CUSTOM_VECTOR_SOURCE_OPTION_MIN_ZOOM;
-    options.min_zoom = -1;
-  }
-  return mln_map_add_custom_vector_source(
-    map,
-    variant == ADD_WITHOUT_ID ? MLN_BUFFER_LITERAL("")
-                              : MLN_BUFFER_LITERAL("custom-vector"),
-    &options, completion, NULL
-  );
-}
-
-static mln_status deliver_geometry_point(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_set_custom_geometry_source_tile_data(
-    map, MLN_BUFFER_LITERAL("custom-geometry"), root_tile,
-    MLN_BUFFER_LITERAL(
-      "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
-      "\"geometry\":{\"type\":\"Point\",\"coordinates\":[0,0]},"
-      "\"properties\":{\"kind\":\"delivered\"}}]}"
-    ),
-    completion, NULL
-  );
+  return mln_tile_request_deliver(request, &response, NULL);
 }
 
 // One MVT tile holding layer "points" with one point feature, id 1, at the
@@ -154,277 +124,207 @@ static const uint8_t mvt_point_tile[] = {
   0x09, 0x80, 0x20, 0x80, 0x20, 0x28, 0x80, 0x20,
 };
 
-static mln_status deliver_mvt_point(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_set_custom_vector_source_tile_data(
-    map, MLN_BUFFER_LITERAL("custom-vector"), root_tile,
-    MLN_STYLE_VECTOR_TILE_ENCODING_MVT,
-    (mln_buffer_view){.data = mvt_point_tile, .size = sizeof(mvt_point_tile)},
-    completion, NULL
-  );
+static mln_status deliver_mvt_point(mln_tile_request request) {
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_MVT,
+    .data.mvt = {.bytes = {
+                   .data = mvt_point_tile, .size = sizeof(mvt_point_tile)
+                 }},
+  };
+  return mln_tile_request_deliver(request, &response, NULL);
 }
 
-static mln_status fail_geometry_tile(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_set_custom_geometry_source_tile_error(
-    map, MLN_BUFFER_LITERAL("custom-geometry"), root_tile,
-    MLN_BUFFER_LITERAL("provider failed"), completion, NULL
-  );
-}
-
-static mln_status invalidate_geometry_tile(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_invalidate_custom_geometry_source_tile(
-    map, MLN_BUFFER_LITERAL("custom-geometry"), root_tile, completion, NULL
-  );
-}
-
-static mln_status invalidate_geometry_region(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_invalidate_custom_geometry_source_region(
-    map, MLN_BUFFER_LITERAL("custom-geometry"), northeast_region, completion,
-    NULL
-  );
-}
-
-static mln_status fail_vector_tile(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_set_custom_vector_source_tile_error(
-    map, MLN_BUFFER_LITERAL("custom-vector"), root_tile,
-    MLN_BUFFER_LITERAL("provider failed"), completion, NULL
-  );
-}
-
-static mln_status invalidate_vector_tile(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_invalidate_custom_vector_source_tile(
-    map, MLN_BUFFER_LITERAL("custom-vector"), root_tile, completion, NULL
-  );
-}
-
-static mln_status invalidate_vector_region(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_invalidate_custom_vector_source_region(
-    map, MLN_BUFFER_LITERAL("custom-vector"), northeast_region, completion, NULL
-  );
-}
-
-typedef struct custom_kind {
+typedef struct delivery_kind {
   const char* name;
+  const char* type_name;
   const char* source_id;
   // The source layer a feature query names, or null when there is none.
   const char* source_layer;
   // A layer that draws the source, so its tiles become required.
   const char* layer_json;
-  mln_status (*add)(
-    mln_map map, custom_probe* probe, enum add_variant variant,
-    const mln_completion* completion
-  );
-  mln_status (*deliver_point)(mln_map map, const mln_completion* completion);
-  // Fails the root tile with the message "provider failed".
-  mln_status (*fail_root)(mln_map map, const mln_completion* completion);
-  mln_status (*invalidate_root)(mln_map map, const mln_completion* completion);
-  // Invalidates northeast_region.
-  mln_status (*invalidate_region)(
-    mln_map map, const mln_completion* completion
-  );
-} custom_kind;
+  mln_status (*deliver_point)(mln_tile_request request);
+} delivery_kind;
 
-static const custom_kind kinds[] = {
+static const delivery_kind kinds[] = {
   {
-    .name = "custom geometry",
-    .source_id = "custom-geometry",
+    .name = "plugin geojson",
+    .type_name = "test.plugin-geojson",
+    .source_id = "plugin-geometry",
     .source_layer = NULL,
-    .layer_json = "{\"id\":\"custom-dots\",\"type\":\"circle\",\"source\":"
-                  "\"custom-geometry\"}",
-    .add = add_geometry_source,
-    .deliver_point = deliver_geometry_point,
-    .fail_root = fail_geometry_tile,
-    .invalidate_root = invalidate_geometry_tile,
-    .invalidate_region = invalidate_geometry_region,
+    .layer_json = "{\"id\":\"plugin-dots\",\"type\":\"circle\",\"source\":"
+                  "\"plugin-geometry\"}",
+    .deliver_point = deliver_geojson_point,
   },
   {
-    .name = "custom vector",
-    .source_id = "custom-vector",
+    .name = "plugin mvt",
+    .type_name = "test.plugin-mvt",
+    .source_id = "plugin-vector",
     .source_layer = "points",
-    .layer_json = "{\"id\":\"custom-dots\",\"type\":\"circle\",\"source\":"
-                  "\"custom-vector\",\"source-layer\":\"points\"}",
-    .add = add_vector_source,
+    .layer_json = "{\"id\":\"plugin-dots\",\"type\":\"circle\",\"source\":"
+                  "\"plugin-vector\",\"source-layer\":\"points\"}",
     .deliver_point = deliver_mvt_point,
-    .fail_root = fail_vector_tile,
-    .invalidate_root = invalidate_vector_tile,
-    .invalidate_region = invalidate_vector_region,
   },
 };
 
-#define FOR_EACH_KIND(kind)             \
-  for (const custom_kind* kind = kinds; \
+#define FOR_EACH_KIND(kind)               \
+  for (const delivery_kind* kind = kinds; \
        kind < kinds + sizeof(kinds) / sizeof(kinds[0]); kind += 1)
 
 static void init_probe(custom_probe* probe) {
-  probe->map = MLN_HANDLE_NULL;
   probe->source_id = "";
   atomic_init(&probe->release_count, 0);
   atomic_init(&probe->fetch_count, 0);
   atomic_init(&probe->root_fetches, 0);
   atomic_init(&probe->root_cancels, 0);
+  atomic_init(&probe->root_request, MLN_HANDLE_NULL);
   for (size_t index = 0; index < 4; index += 1) {
     atomic_init(&probe->zoom_one_fetches[index], 0);
     atomic_init(&probe->zoom_one_cancels[index], 0);
+    atomic_init(&probe->zoom_one_requests[index], MLN_HANDLE_NULL);
   }
   atomic_init(&probe->misnamed, 0);
 }
 
-static mln_status submit_and_settle(
-  const custom_kind* kind, mln_map map,
-  mln_status (*submit)(mln_map, const mln_completion*)
+static mln_runtime create_runtime_with_source_type(
+  const char* type_name, custom_probe* probe
 ) {
-  mln_test_completion completion = mln_test_completion_default(0);
-  MLN_TEST_OK_MESSAGE(submit(map, &completion.descriptor), kind->name);
-  return mln_test_completion_settle(&completion);
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  mln_registry registry = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  const mln_plugin_source_type_options options = {
+    .size = sizeof(mln_plugin_source_type_options),
+    .name = mln_buffer_view_from_cstr(type_name),
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+  };
+  const mln_plugin_source_handler handler = {
+    .size = sizeof(mln_plugin_source_handler),
+    .fetch_tile = probe_fetch_tile,
+    .cancel_tile = probe_cancel_tile,
+    .user_data = probe,
+    .release_user_data = probe_release,
+  };
+  MLN_TEST_OK(mln_registry_builder_register_source_type(
+    builder, &options, &handler, NULL
+  ));
+  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_registry_builder_release(builder);
+  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
+    .size = sizeof(mln_runtime_options),
+    .registry = registry,
+  });
+  mln_registry_release(registry);
+  return runtime;
 }
 
 static void add_source(
-  const custom_kind* kind, mln_map map, custom_probe* probe
+  const delivery_kind* kind, mln_map map, custom_probe* probe
 ) {
-  probe->map = map;
   probe->source_id = kind->source_id;
-  mln_test_completion add = mln_test_completion_default(0);
-  MLN_TEST_OK_MESSAGE(
-    kind->add(map, probe, ADD_VALID, &add.descriptor), kind->name
-  );
-  MLN_TEST_OK_MESSAGE(mln_test_completion_settle(&add), kind->name);
+  char json[128];
+  snprintf(json, sizeof(json), "{\"type\":\"%s\"}", kind->type_name);
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, mln_buffer_view_from_cstr(kind->source_id),
+    mln_buffer_view_from_cstr(json), &completion.descriptor, NULL
+  ));
 }
 
-static void draw_source(const custom_kind* kind, mln_map map) {
+static void draw_source(const delivery_kind* kind, mln_map map) {
   MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
     map, mln_buffer_view_from_cstr(kind->layer_json), MLN_BUFFER_LITERAL(""),
     &completion.descriptor, NULL
   ));
 }
 
-static mln_map create_map_without_style_events(mln_runtime runtime) {
-  mln_map_options options = mln_test_map_options();
-  options.initial_extent.width = 256;
-  options.initial_extent.height = 256;
-  options.fields |= MLN_MAP_OPTION_EVENT_MASK;
-  options.event_mask = MLN_RUNTIME_EVENT_FLAG_ALL &
-                       ~(uint64_t)MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED;
-  return mln_test_create_map_with_options(runtime, &options);
-}
+static void source_type_registration_releases_user_data_once(void) {
+  custom_probe probe;
+  init_probe(&probe);
 
-static void a_style_replacement_releases_a_dropped_source_unsubscribed(void) {
-  FOR_EACH_KIND(kind) {
-    mln_runtime runtime = mln_test_create_runtime();
-    mln_map map = create_map_without_style_events(runtime);
-    custom_probe probe;
-    init_probe(&probe);
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
 
-    mln_test_load_style_and_wait(map, mln_test_background_style_json);
-    add_source(kind, map, &probe);
-    TEST_ASSERT_EQUAL_size_t_MESSAGE(
-      0, atomic_load(&probe.release_count), kind->name
-    );
+  // Rejected registrations must never call release_user_data.
+  mln_plugin_source_type_options options = {
+    .size = sizeof(mln_plugin_source_type_options),
+    .name = MLN_BUFFER_LITERAL("test.lifecycle"),
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+  };
+  mln_plugin_source_handler handler = {
+    .size = sizeof(mln_plugin_source_handler),
+    .fetch_tile = probe_fetch_tile,
+    .cancel_tile = probe_cancel_tile,
+    .user_data = &probe,
+    .release_user_data = probe_release,
+  };
 
-    mln_test_load_style_and_wait(map, mln_test_empty_style_json);
-    TEST_ASSERT_EQUAL_size_t_MESSAGE(
-      1, atomic_load(&probe.release_count), kind->name
-    );
-    TEST_ASSERT_EQUAL_size_t(
-      0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_MAP_STYLE_LOADED)
-    );
+  mln_plugin_source_type_options bad_zoom = options;
+  bad_zoom.fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM;
+  bad_zoom.min_zoom = -1.0;
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_registry_builder_register_source_type(builder, &bad_zoom, &handler, NULL)
+  );
 
-    mln_test_destroy_map(map);
-    TEST_ASSERT_EQUAL_size_t_MESSAGE(
-      1, atomic_load(&probe.release_count), kind->name
-    );
-    mln_test_destroy_runtime(runtime);
-  }
-}
+  mln_plugin_source_handler no_fetch = handler;
+  no_fetch.fetch_tile = NULL;
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_registry_builder_register_source_type(builder, &options, &no_fetch, NULL)
+  );
 
-static void an_explicit_removal_releases_once(void) {
-  FOR_EACH_KIND(kind) {
-    mln_runtime runtime = mln_test_create_runtime();
-    mln_map map = mln_test_create_map(runtime);
-    custom_probe probe;
-    init_probe(&probe);
+  mln_plugin_source_type_options no_name = options;
+  no_name.name = MLN_BUFFER_LITERAL("");
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_registry_builder_register_source_type(builder, &no_name, &handler, NULL)
+  );
+  TEST_ASSERT_EQUAL_size_t(0, atomic_load(&probe.release_count));
 
-    mln_test_load_style_and_wait(map, mln_test_background_style_json);
-    add_source(kind, map, &probe);
+  MLN_TEST_OK(
+    mln_registry_builder_register_source_type(builder, &options, &handler, NULL)
+  );
+  // Duplicate registration is rejected without calling release_user_data.
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_ALREADY_EXISTS,
+    mln_registry_builder_register_source_type(builder, &options, &handler, NULL)
+  );
+  TEST_ASSERT_EQUAL_size_t(0, atomic_load(&probe.release_count));
 
-    mln_test_completion removal = mln_test_completion_default(0);
-    MLN_TEST_OK(mln_map_remove_style_source(
-      map, mln_buffer_view_from_cstr(kind->source_id), &removal.descriptor, NULL
-    ));
-    MLN_TEST_OK(mln_test_completion_finish(&removal));
-    mln_test_completion_destroy(&removal);
-    TEST_ASSERT_EQUAL_size_t_MESSAGE(
-      1, atomic_load(&probe.release_count), kind->name
-    );
+  mln_registry registry = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_registry_builder_release(builder);
 
-    // A style load after the removal has nothing left to reconcile.
-    mln_test_load_style_and_wait(map, mln_test_empty_style_json);
-    mln_test_destroy_map(map);
-    TEST_ASSERT_EQUAL_size_t_MESSAGE(
-      1, atomic_load(&probe.release_count), kind->name
-    );
-    mln_test_destroy_runtime(runtime);
-  }
-}
+  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
+    .size = sizeof(mln_runtime_options),
+    .registry = registry,
+  });
+  mln_registry_release(registry);
+  mln_map map = mln_test_create_map(runtime);
+  mln_test_load_style_and_wait(map, mln_test_background_style_json);
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, MLN_BUFFER_LITERAL("src"),
+    MLN_BUFFER_LITERAL("{\"type\":\"test.lifecycle\"}"),
+    &completion.descriptor, NULL
+  ));
+  TEST_ASSERT_EQUAL_size_t(0, atomic_load(&probe.release_count));
 
-static void accepted_adds_release_their_callback_state(void) {
-  FOR_EACH_KIND(kind) {
-    mln_runtime runtime = mln_test_create_runtime();
-    mln_map map = mln_test_create_map(runtime);
-    custom_probe probe;
-    init_probe(&probe);
-    mln_test_load_style_and_wait(map, mln_test_background_style_json);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+  TEST_ASSERT_EQUAL_size_t(1, atomic_load(&probe.release_count));
 
-    static const enum add_variant rejected_variants[] = {
-      ADD_NEGATIVE_MIN_ZOOM,
-      ADD_WITHOUT_FETCH,
-      ADD_WITHOUT_ID,
-    };
-    for (size_t index = 0;
-         index < sizeof(rejected_variants) / sizeof(rejected_variants[0]);
-         index += 1) {
-      mln_test_completion rejected = mln_test_completion_default(0);
-      TEST_ASSERT_EQUAL_INT_MESSAGE(
-        MLN_STATUS_INVALID_ARGUMENT,
-        kind->add(map, &probe, rejected_variants[index], &rejected.descriptor),
-        kind->name
-      );
-      mln_test_completion_reject(&rejected);
-      mln_test_completion_destroy(&rejected);
-    }
-
-    add_source(kind, map, &probe);
-    // The duplicate command is accepted, then fails application because the
-    // ID already exists.
-    mln_test_completion duplicate = mln_test_completion_default(0);
-    MLN_TEST_OK(kind->add(map, &probe, ADD_VALID, &duplicate.descriptor));
-    TEST_ASSERT_EQUAL_INT_MESSAGE(
-      MLN_STATUS_ALREADY_EXISTS, mln_test_completion_settle(&duplicate),
-      kind->name
-    );
-    MLN_TEST_OK(mln_test_map_fence(map));
-    TEST_ASSERT_EQUAL_size_t_MESSAGE(
-      1, atomic_load(&probe.release_count), kind->name
-    );
-
-    MLN_TEST_OK(mln_test_map_release(map));
-    TEST_ASSERT_EQUAL_size_t_MESSAGE(
-      2, atomic_load(&probe.release_count), kind->name
-    );
-    mln_test_destroy_runtime(runtime);
-  }
+  // Unbuilt builder also releases accepted source callbacks once.
+  custom_probe unbuilt_probe;
+  init_probe(&unbuilt_probe);
+  mln_registry_builder unbuilt = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&unbuilt, NULL));
+  handler.user_data = &unbuilt_probe;
+  MLN_TEST_OK(
+    mln_registry_builder_register_source_type(unbuilt, &options, &handler, NULL)
+  );
+  mln_registry_builder_release(unbuilt);
+  TEST_ASSERT_EQUAL_size_t(1, atomic_load(&unbuilt_probe.release_count));
 }
 
 typedef struct probe_target {
@@ -441,7 +341,7 @@ static bool probe_reached(void* context) {
 
 typedef struct feature_target {
   const mln_test_render_fixture* fixture;
-  const custom_kind* kind;
+  const delivery_kind* kind;
 } feature_target;
 
 static bool delivered_feature_found(void* context) {
@@ -454,10 +354,9 @@ static bool delivered_feature_found(void* context) {
 
 // Renders until the root tile is fetched.
 static void start_rendering(
-  const custom_kind* kind, mln_runtime runtime, mln_map map,
-  custom_probe* probe, mln_test_render_fixture* fixture
+  const delivery_kind* kind, mln_map map, custom_probe* probe,
+  mln_test_render_fixture* fixture
 ) {
-  init_probe(probe);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   add_source(kind, map, probe);
   draw_source(kind, map);
@@ -477,11 +376,13 @@ static void a_delivered_tile_becomes_features_and_invalidation_refetches_it(
   void
 ) {
   FOR_EACH_KIND(kind) {
-    mln_runtime runtime = mln_test_create_runtime();
-    mln_map map = mln_test_create_map(runtime);
     custom_probe probe;
+    init_probe(&probe);
+    mln_runtime runtime =
+      create_runtime_with_source_type(kind->type_name, &probe);
+    mln_map map = mln_test_create_map(runtime);
     mln_test_render_fixture fixture = {0};
-    start_rendering(kind, runtime, map, &probe, &fixture);
+    start_rendering(kind, map, &probe, &fixture);
 
     const mln_test_feature_list before = mln_test_style_query_source(
       &fixture, kind->source_id, kind->source_layer
@@ -489,9 +390,10 @@ static void a_delivered_tile_becomes_features_and_invalidation_refetches_it(
     MLN_TEST_OK_MESSAGE(before.status, kind->name);
     TEST_ASSERT_EQUAL_size_t_MESSAGE(0, before.count, kind->name);
 
-    MLN_TEST_OK_MESSAGE(
-      submit_and_settle(kind, map, kind->deliver_point), kind->name
-    );
+    const mln_tile_request req =
+      atomic_exchange(&probe.root_request, MLN_HANDLE_NULL);
+    TEST_ASSERT_NOT_EQUAL_UINT64_MESSAGE(MLN_HANDLE_NULL, req, kind->name);
+    MLN_TEST_OK_MESSAGE(kind->deliver_point(req), kind->name);
     feature_target features = {.fixture = &fixture, .kind = kind};
     TEST_ASSERT_TRUE_MESSAGE(
       mln_test_style_render_until(
@@ -502,9 +404,10 @@ static void a_delivered_tile_becomes_features_and_invalidation_refetches_it(
 
     const size_t fetches = atomic_load(&probe.root_fetches);
     const size_t cancels = atomic_load(&probe.root_cancels);
-    MLN_TEST_OK_MESSAGE(
-      submit_and_settle(kind, map, kind->invalidate_root), kind->name
-    );
+    MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tile(
+      map, mln_buffer_view_from_cstr(kind->source_id), root_tile,
+      &completion.descriptor, NULL
+    ));
     probe_target refetched = {
       .probe = &probe,
       .root_fetches = fetches + 1,
@@ -516,20 +419,40 @@ static void a_delivered_tile_becomes_features_and_invalidation_refetches_it(
       ),
       kind->name
     );
-    // The tile loader runs the refetch after the invalidation, so the one
-    // cancel the invalidation made has already arrived.
     TEST_ASSERT_EQUAL_size_t_MESSAGE(
       cancels + 1, atomic_load(&probe.root_cancels), kind->name
     );
 
-    // Every fetch and cancel named this map and the source's ID.
+    // Clearing source tiles also triggers a fresh fetch.
+    const size_t fetches_before_clear = atomic_load(&probe.root_fetches);
+    MLN_TEST_AWAIT_OK(mln_map_clear_source_tiles(
+      map, mln_buffer_view_from_cstr(kind->source_id), &completion.descriptor,
+      NULL
+    ));
+    probe_target cleared = {
+      .probe = &probe,
+      .root_fetches = fetches_before_clear + 1,
+      .root_cancels = cancels + 1,
+    };
+    TEST_ASSERT_TRUE_MESSAGE(
+      mln_test_style_render_until(
+        &fixture, probe_reached, &cleared, "the cleared tile's fetch"
+      ),
+      kind->name
+    );
+
+    // Every fetch and cancel named the source's ID.
     TEST_ASSERT_EQUAL_size_t_MESSAGE(
       0, atomic_load(&probe.misnamed), kind->name
     );
 
+    probe_release_pending(&probe);
     mln_test_render_fixture_destroy(&fixture);
     mln_test_destroy_map(map);
     mln_test_destroy_runtime(runtime);
+    TEST_ASSERT_EQUAL_size_t_MESSAGE(
+      1, atomic_load(&probe.release_count), kind->name
+    );
   }
 }
 
@@ -567,10 +490,11 @@ static void center_at_zoom_one(mln_map map) {
 
 static void a_region_invalidation_refetches_the_tiles_it_intersects(void) {
   FOR_EACH_KIND(kind) {
-    mln_runtime runtime = mln_test_create_runtime();
-    mln_map map = mln_test_create_map(runtime);
     custom_probe probe;
     init_probe(&probe);
+    mln_runtime runtime =
+      create_runtime_with_source_type(kind->type_name, &probe);
+    mln_map map = mln_test_create_map(runtime);
     mln_test_load_style_and_wait(map, mln_test_background_style_json);
     add_source(kind, map, &probe);
     draw_source(kind, map);
@@ -592,9 +516,10 @@ static void a_region_invalidation_refetches_the_tiles_it_intersects(void) {
       target.fetches[index] = atomic_load(&probe.zoom_one_fetches[index]);
       cancels[index] = atomic_load(&probe.zoom_one_cancels[index]);
     }
-    MLN_TEST_OK_MESSAGE(
-      submit_and_settle(kind, map, kind->invalidate_region), kind->name
-    );
+    MLN_TEST_AWAIT_OK(mln_map_invalidate_source_region(
+      map, mln_buffer_view_from_cstr(kind->source_id), northeast_region,
+      &completion.descriptor, NULL
+    ));
     target.fetches[northeast_tile] += 1;
     cancels[northeast_tile] += 1;
     TEST_ASSERT_TRUE_MESSAGE(
@@ -604,8 +529,6 @@ static void a_region_invalidation_refetches_the_tiles_it_intersects(void) {
       ),
       kind->name
     );
-    // The tile loader cancels every tile the invalidation reaches before it
-    // runs the refetch, so only the tile in the region was invalidated.
     for (size_t index = 0; index < 4; index += 1) {
       TEST_ASSERT_EQUAL_size_t_MESSAGE(
         target.fetches[index], atomic_load(&probe.zoom_one_fetches[index]),
@@ -619,18 +542,17 @@ static void a_region_invalidation_refetches_the_tiles_it_intersects(void) {
       0, atomic_load(&probe.misnamed), kind->name
     );
 
+    probe_release_pending(&probe);
     mln_test_render_fixture_destroy(&fixture);
     mln_test_destroy_map(map);
     mln_test_destroy_runtime(runtime);
   }
 }
 
-// Answers each fetch through the map and source ID that the call names, with a
-// point whose "source" property is that ID. The null completion discards the
-// command's outcome.
+// Answers each fetch with a point whose "source" property is info->source_id.
 static void answer_with_source_id(
-  void* user_data, mln_map map, mln_buffer_view source_id,
-  mln_canonical_tile_id tile_id
+  void* user_data, const mln_plugin_tile_fetch_info* info,
+  mln_tile_request request
 ) {
   (void)user_data;
   char data[256];
@@ -639,11 +561,14 @@ static void answer_with_source_id(
     "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
     "\"geometry\":{\"type\":\"Point\",\"coordinates\":[0,0]},"
     "\"properties\":{\"source\":\"%.*s\"}}]}",
-    (int)source_id.size, (const char*)source_id.data
+    (int)info->source_id.size, (const char*)info->source_id.data
   );
-  (void)mln_map_set_custom_geometry_source_tile_data(
-    map, source_id, tile_id, mln_buffer_view_from_cstr(data), NULL, NULL
-  );
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson = {.json = mln_buffer_view_from_cstr(data)},
+  };
+  (void)mln_tile_request_deliver(request, &response, NULL);
 }
 
 typedef struct shared_target {
@@ -669,19 +594,39 @@ static bool both_sources_answered(void* context) {
 }
 
 static void sources_that_share_a_callback_answer_their_own_tiles(void) {
-  mln_runtime runtime = mln_test_create_runtime();
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  mln_registry registry = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  int shared = 0;
+  const mln_plugin_source_type_options options = {
+    .size = sizeof(mln_plugin_source_type_options),
+    .name = MLN_BUFFER_LITERAL("test.shared-source"),
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+  };
+  const mln_plugin_source_handler handler = {
+    .size = sizeof(mln_plugin_source_handler),
+    .fetch_tile = answer_with_source_id,
+    .user_data = &shared,
+  };
+  MLN_TEST_OK(
+    mln_registry_builder_register_source_type(builder, &options, &handler, NULL)
+  );
+  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_registry_builder_release(builder);
+
+  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
+    .size = sizeof(mln_runtime_options),
+    .registry = registry,
+  });
+  mln_registry_release(registry);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   shared_target target = {.source_ids = {"first", "second"}};
-  int shared = 0;
   for (size_t index = 0; index < 2; index += 1) {
-    const mln_custom_geometry_source_options options = {
-      .size = sizeof(mln_custom_geometry_source_options),
-      .fetch_tile = answer_with_source_id,
-      .user_data = &shared,
-    };
-    MLN_TEST_AWAIT_OK(mln_map_add_custom_geometry_source(
-      map, mln_buffer_view_from_cstr(target.source_ids[index]), &options,
+    MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+      map, mln_buffer_view_from_cstr(target.source_ids[index]),
+      MLN_BUFFER_LITERAL("{\"type\":\"test.shared-source\"}"),
       &completion.descriptor, NULL
     ));
     char layer[96];
@@ -708,8 +653,7 @@ static void sources_that_share_a_callback_answer_their_own_tiles(void) {
 }
 
 // Set from MapLibre's threads, so it lives in static storage that outlives any
-// registration a failing case leaves behind. The expected fragment is written
-// before the callback is installed and only read after.
+// registration a failing case leaves behind.
 static atomic_bool tile_error_logged;
 static char tile_error_fragment[64];
 
@@ -734,15 +678,26 @@ static bool tile_error_reported(void* context) {
   return atomic_load(&tile_error_logged);
 }
 
-static void fail_and_recover_tile(const custom_kind* kind) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_map(runtime);
+static void fail_and_recover_tile(const delivery_kind* kind) {
   custom_probe probe;
+  init_probe(&probe);
+  mln_runtime runtime =
+    create_runtime_with_source_type(kind->type_name, &probe);
+  mln_map map = mln_test_create_map(runtime);
   mln_test_render_fixture fixture = {0};
-  start_rendering(kind, runtime, map, &probe, &fixture);
+  start_rendering(kind, map, &probe, &fixture);
 
+  const mln_tile_request req1 =
+    atomic_exchange(&probe.root_request, MLN_HANDLE_NULL);
+  TEST_ASSERT_NOT_EQUAL_UINT64_MESSAGE(MLN_HANDLE_NULL, req1, kind->name);
+  const mln_plugin_tile_response err_response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_ERROR,
+    .data.error =
+      {.message = MLN_BUFFER_LITERAL("provider failed"), .retrying = false},
+  };
   MLN_TEST_OK_MESSAGE(
-    submit_and_settle(kind, map, kind->fail_root), kind->name
+    mln_tile_request_deliver(req1, &err_response, NULL), kind->name
   );
   TEST_ASSERT_TRUE_MESSAGE(
     mln_test_style_render_until(
@@ -752,9 +707,10 @@ static void fail_and_recover_tile(const custom_kind* kind) {
   );
 
   const size_t fetches = atomic_load(&probe.root_fetches);
-  MLN_TEST_OK_MESSAGE(
-    submit_and_settle(kind, map, kind->invalidate_root), kind->name
-  );
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tile(
+    map, mln_buffer_view_from_cstr(kind->source_id), root_tile,
+    &completion.descriptor, NULL
+  ));
   probe_target refetched = {.probe = &probe, .root_fetches = fetches + 1};
   TEST_ASSERT_TRUE_MESSAGE(
     mln_test_style_render_until(
@@ -763,9 +719,10 @@ static void fail_and_recover_tile(const custom_kind* kind) {
     kind->name
   );
 
-  MLN_TEST_OK_MESSAGE(
-    submit_and_settle(kind, map, kind->deliver_point), kind->name
-  );
+  const mln_tile_request req2 =
+    atomic_exchange(&probe.root_request, MLN_HANDLE_NULL);
+  TEST_ASSERT_NOT_EQUAL_UINT64_MESSAGE(MLN_HANDLE_NULL, req2, kind->name);
+  MLN_TEST_OK_MESSAGE(kind->deliver_point(req2), kind->name);
   feature_target features = {.fixture = &fixture, .kind = kind};
   TEST_ASSERT_TRUE_MESSAGE(
     mln_test_style_render_until(
@@ -774,13 +731,12 @@ static void fail_and_recover_tile(const custom_kind* kind) {
     kind->name
   );
 
+  probe_release_pending(&probe);
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 
-// The log callback belongs to the process, so the case clears it even when an
-// assertion fails, and Unity still reports the failure.
 static void a_failed_tile_is_reported_and_invalidation_refetches_it(void) {
   FOR_EACH_KIND(kind) {
     atomic_store(&tile_error_logged, false);
@@ -811,180 +767,141 @@ static uint32_t source_type(mln_map map, const char* id) {
   return result.type;
 }
 
-static void tile_operations_check_their_tile_and_source_kind(void) {
-  mln_runtime runtime = mln_test_create_runtime();
+static void invalidation_checks_source_tile_and_bounds(void) {
+  custom_probe probe;
+  init_probe(&probe);
+  mln_runtime runtime =
+    create_runtime_with_source_type("test.plugin-src", &probe);
   mln_map map = mln_test_create_map(runtime);
-  custom_probe geometry_probe;
-  custom_probe vector_probe;
-  init_probe(&geometry_probe);
-  init_probe(&vector_probe);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
-  add_source(&kinds[0], map, &geometry_probe);
-  add_source(&kinds[1], map, &vector_probe);
-  TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_SOURCE_TYPE_CUSTOM_GEOMETRY, source_type(map, "custom-geometry")
-  );
-  TEST_ASSERT_EQUAL_UINT32(
-    MLN_STYLE_SOURCE_TYPE_CUSTOM_VECTOR, source_type(map, "custom-vector")
-  );
-
-  const mln_buffer_view geometry = MLN_BUFFER_LITERAL("custom-geometry");
-  const mln_buffer_view vector = MLN_BUFFER_LITERAL("custom-vector");
-  const mln_buffer_view empty = {.data = NULL, .size = 0};
-  const mln_buffer_view no_features =
-    MLN_BUFFER_LITERAL("{\"type\":\"FeatureCollection\",\"features\":[]}");
-  const mln_buffer_view missing = MLN_BUFFER_LITERAL("missing");
-  MLN_TEST_AWAIT_OK(mln_map_set_custom_vector_source_tile_data(
-    map, vector, root_tile, MLN_STYLE_VECTOR_TILE_ENCODING_MVT, empty,
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, MLN_BUFFER_LITERAL("plugin"),
+    MLN_BUFFER_LITERAL("{\"type\":\"test.plugin-src\"}"),
     &completion.descriptor, NULL
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_custom_vector_source_tile_error(
-    map, vector, root_tile, missing, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, MLN_BUFFER_LITERAL("builtin-geo"),
+    MLN_BUFFER_LITERAL(MLN_TEST_EMPTY_GEOJSON_SOURCE), &completion.descriptor,
+    NULL
   ));
-  MLN_TEST_OK(submit_and_settle(&kinds[1], map, kinds[1].invalidate_root));
-  MLN_TEST_OK(submit_and_settle(&kinds[1], map, kinds[1].invalidate_region));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_STYLE_SOURCE_TYPE_UNKNOWN, source_type(map, "plugin")
+  );
+
+  const mln_buffer_view plugin = MLN_BUFFER_LITERAL("plugin");
+  const mln_buffer_view builtin = MLN_BUFFER_LITERAL("builtin-geo");
+  const mln_buffer_view missing = MLN_BUFFER_LITERAL("missing");
+
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_tile(
+    map, plugin, root_tile, &completion.descriptor, NULL
+  ));
+  MLN_TEST_AWAIT_OK(mln_map_invalidate_source_region(
+    map, plugin, northeast_region, &completion.descriptor, NULL
+  ));
+  MLN_TEST_AWAIT_OK(
+    mln_map_clear_source_tiles(map, plugin, &completion.descriptor, NULL)
+  );
+
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_INVALID_ARGUMENT, "southwest must be less than or equal",
-    mln_map_invalidate_custom_vector_source_region(
-      map, vector, (mln_lat_lng_bounds){{1, 1}, {-1, -1}},
+    mln_map_invalidate_source_region(
+      map, plugin, (mln_lat_lng_bounds){{1, 1}, {-1, -1}},
       &completion.descriptor, NULL
     )
   );
-
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_INVALID_ARGUMENT, "within zoom bounds",
-    mln_map_set_custom_geometry_source_tile_data(
-      map, geometry, (mln_canonical_tile_id){.z = 1, .x = 2, .y = 0},
-      no_features, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "encoding is invalid",
-    mln_map_set_custom_vector_source_tile_data(
-      map, vector, root_tile, (mln_style_vector_tile_encoding)2, empty,
-      &completion.descriptor, MLN_TEST_DIAGNOSTIC
+    mln_map_invalidate_source_tile(
+      map, plugin, (mln_canonical_tile_id){.z = 1, .x = 2, .y = 0},
+      &completion.descriptor, NULL
     )
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
     MLN_STATUS_NOT_FOUND, "does not exist",
-    mln_map_set_custom_vector_source_tile_data(
-      map, missing, root_tile, MLN_STYLE_VECTOR_TILE_ENCODING_MVT, empty,
+    mln_map_invalidate_source_tile(
+      map, missing, root_tile, &completion.descriptor, NULL
+    )
+  );
+  MLN_TEST_AWAIT_COMMAND(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_map_invalidate_source_tile(
+      map, builtin, root_tile, &completion.descriptor, NULL
+    )
+  );
+  MLN_TEST_AWAIT_COMMAND(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_map_invalidate_source_region(
+      map, builtin, (mln_lat_lng_bounds){{-1, -1}, {1, 1}},
       &completion.descriptor, NULL
     )
   );
   MLN_TEST_AWAIT_COMMAND(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_set_custom_vector_source_tile_data(
-      map, geometry, root_tile, MLN_STYLE_VECTOR_TILE_ENCODING_MVT, empty,
-      &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_set_custom_vector_source_tile_error(
-      map, geometry, root_tile, missing, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_invalidate_custom_vector_source_tile(
-      map, geometry, root_tile, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_invalidate_custom_vector_source_region(
-      map, geometry, (mln_lat_lng_bounds){{-1, -1}, {1, 1}},
-      &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_set_custom_geometry_source_tile_data(
-      map, vector, root_tile, no_features, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_set_custom_geometry_source_tile_error(
-      map, vector, root_tile, missing, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_invalidate_custom_geometry_source_tile(
-      map, vector, root_tile, &completion.descriptor, NULL
-    )
-  );
-  MLN_TEST_AWAIT_COMMAND(
-    MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_invalidate_custom_geometry_source_region(
-      map, vector, (mln_lat_lng_bounds){{-1, -1}, {1, 1}},
-      &completion.descriptor, NULL
-    )
+    mln_map_clear_source_tiles(map, builtin, &completion.descriptor, NULL)
   );
 
-  MLN_TEST_OK(mln_test_map_release(map));
-  TEST_ASSERT_EQUAL_size_t(1, atomic_load(&geometry_probe.release_count));
-  TEST_ASSERT_EQUAL_size_t(1, atomic_load(&vector_probe.release_count));
+  mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
+  TEST_ASSERT_EQUAL_size_t(1, atomic_load(&probe.release_count));
 }
 
-// Every custom geometry option field, each set to a value in range.
-static mln_custom_geometry_source_options every_geometry_option(
-  custom_probe* probe
-) {
-  mln_custom_geometry_source_options options = {
-    .size = sizeof(mln_custom_geometry_source_options)
+// Every plugin source type option field, each set to a value in range.
+static mln_plugin_source_type_options every_source_option(const char* name) {
+  mln_plugin_source_type_options options = {
+    .size = sizeof(mln_plugin_source_type_options),
+    .fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM |
+              MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM |
+              MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE |
+              MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
+    .name = mln_buffer_view_from_cstr(name),
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind_options.geometry =
+      {
+        .fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER |
+                  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE |
+                  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP |
+                  MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP,
+        .buffer = 64,
+        .tolerance = 0.5,
+        .clip = true,
+        .wrap = true,
+      },
+    .min_zoom = 1.0,
+    .max_zoom = 12.0,
+    .tile_size = 256,
+    .scheme = MLN_PLUGIN_TILE_SCHEME_XYZ,
   };
-  options.fields = MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MIN_ZOOM |
-                   MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MAX_ZOOM |
-                   MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TOLERANCE |
-                   MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TILE_SIZE |
-                   MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_BUFFER |
-                   MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_CLIP |
-                   MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_WRAP;
-  options.min_zoom = 1;
-  options.max_zoom = 12;
-  options.tolerance = 0.5;
-  options.tile_size = 256;
-  options.buffer = 64;
-  options.clip = true;
-  options.wrap = true;
-  options.fetch_tile = probe_fetch_tile;
-  options.user_data = probe;
-  options.release_user_data = probe_release;
   return options;
 }
 
-static void fractional_max_zoom(mln_custom_geometry_source_options* options) {
+static void fractional_max_zoom(mln_plugin_source_type_options* options) {
   options->max_zoom = 4.5;
 }
-static void inverted_zoom(mln_custom_geometry_source_options* options) {
+static void inverted_zoom(mln_plugin_source_type_options* options) {
   options->min_zoom = 10.0;
   options->max_zoom = 4.0;
 }
-static void negative_tolerance(mln_custom_geometry_source_options* options) {
-  options->tolerance = -1.0;
+static void negative_tolerance(mln_plugin_source_type_options* options) {
+  options->kind_options.geometry.tolerance = -1.0;
 }
-static void empty_tiles(mln_custom_geometry_source_options* options) {
+static void empty_tiles(mln_plugin_source_type_options* options) {
   options->tile_size = 0;
 }
-static void uneven_tiles(mln_custom_geometry_source_options* options) {
+static void uneven_tiles(mln_plugin_source_type_options* options) {
   options->tile_size = 300;
 }
-static void oversized_tiles(mln_custom_geometry_source_options* options) {
+static void oversized_tiles(mln_plugin_source_type_options* options) {
   options->tile_size = 16384;
 }
-static void oversized_buffer(mln_custom_geometry_source_options* options) {
-  options->buffer = 70000;
+static void oversized_buffer(mln_plugin_source_type_options* options) {
+  options->kind_options.geometry.buffer = 70000;
 }
 
 static const struct {
   const char* label;
-  void (*mutate)(mln_custom_geometry_source_options* options);
+  void (*mutate)(mln_plugin_source_type_options* options);
   const char* fragment;
-} geometry_option_cases[] = {
+} source_option_cases[] = {
   {"fractional max zoom", fractional_max_zoom,
    "max_zoom must be an integer within [0, 32]"},
   {"inverted zoom range", inverted_zoom,
@@ -1000,189 +917,161 @@ static const struct {
    "buffer must be at most 2047 for a tile_size of 256"},
 };
 
-// Tile sizes with the widest buffer each takes: the widest and narrowest
-// tiles, and a small tile whose limit is below the default buffer of 128.
+// Tile sizes with the widest buffer each takes.
 static const struct {
   uint32_t tile_size;
   uint32_t buffer;
-} geometry_buffer_limits[] = {{8192, 65535}, {16, 127}, {1, 7}};
+} source_buffer_limits[] = {{8192, 65535}, {16, 127}, {1, 7}};
 
-static void custom_sources_take_and_validate_every_option(void) {
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_map(runtime);
-  mln_test_load_style_and_wait(map, mln_test_empty_style_json);
-  custom_probe geometry_probe;
-  init_probe(&geometry_probe);
-  custom_probe vector_probe;
-  init_probe(&vector_probe);
+static void plugin_sources_take_and_validate_every_option(void) {
+  custom_probe probe;
+  init_probe(&probe);
+  const mln_plugin_source_handler handler = {
+    .size = sizeof(mln_plugin_source_handler),
+    .fetch_tile = probe_fetch_tile,
+    .user_data = &probe,
+    .release_user_data = probe_release,
+  };
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
 
-  mln_custom_geometry_source_options geometry =
-    every_geometry_option(&geometry_probe);
-  MLN_TEST_AWAIT_OK(mln_map_add_custom_geometry_source(
-    map, MLN_BUFFER_LITERAL("every-geometry-option"), &geometry,
-    &completion.descriptor, NULL
-  ));
+  mln_plugin_source_type_options options =
+    every_source_option("test.every-option");
+  MLN_TEST_OK(
+    mln_registry_builder_register_source_type(builder, &options, &handler, NULL)
+  );
+
   const size_t limit_count =
-    sizeof(geometry_buffer_limits) / sizeof(geometry_buffer_limits[0]);
+    sizeof(source_buffer_limits) / sizeof(source_buffer_limits[0]);
   for (size_t index = 0; index < limit_count; index += 1) {
-    geometry = every_geometry_option(&geometry_probe);
-    geometry.tile_size = geometry_buffer_limits[index].tile_size;
-    geometry.buffer = geometry_buffer_limits[index].buffer;
-    char id[24];
-    snprintf(id, sizeof(id), "accepted-%zu", index);
-    MLN_TEST_AWAIT_OK(mln_map_add_custom_geometry_source(
-      map, mln_buffer_view_from_cstr(id), &geometry, &completion.descriptor,
-      NULL
+    char name[32];
+    snprintf(name, sizeof(name), "test.accepted-%zu", index);
+    options = every_source_option(name);
+    options.tile_size = source_buffer_limits[index].tile_size;
+    options.kind_options.geometry.buffer = source_buffer_limits[index].buffer;
+    MLN_TEST_OK(mln_registry_builder_register_source_type(
+      builder, &options, &handler, NULL
     ));
 
     // One pixel more is too wide.
-    geometry.buffer += 1;
-    snprintf(id, sizeof(id), "too-wide-%zu", index);
+    options.kind_options.geometry.buffer += 1;
+    snprintf(name, sizeof(name), "test.too-wide-%zu", index);
+    options.name = mln_buffer_view_from_cstr(name);
     char fragment[64];
     snprintf(
       fragment, sizeof(fragment),
       "buffer must be at most %u for a tile_size of %u",
-      (unsigned)geometry_buffer_limits[index].buffer,
-      (unsigned)geometry_buffer_limits[index].tile_size
+      (unsigned)source_buffer_limits[index].buffer,
+      (unsigned)source_buffer_limits[index].tile_size
     );
-    MLN_TEST_EXPECT_COMMAND_REJECTED(
-      fragment, mln_map_add_custom_geometry_source(
-                  map, mln_buffer_view_from_cstr(id), &geometry,
-                  &completion.descriptor, MLN_TEST_DIAGNOSTIC
-                )
-    );
-  }
-  for (size_t index = 0;
-       index < sizeof(geometry_option_cases) / sizeof(geometry_option_cases[0]);
-       index += 1) {
-    geometry = every_geometry_option(&geometry_probe);
-    geometry_option_cases[index].mutate(&geometry);
-    char id[24];
-    snprintf(id, sizeof(id), "geometry-%zu", index);
-    mln_test_completion completion = mln_test_completion_default(0);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(
+    TEST_ASSERT_EQUAL_INT(
       MLN_STATUS_INVALID_ARGUMENT,
-      mln_map_add_custom_geometry_source(
-        map, mln_buffer_view_from_cstr(id), &geometry, &completion.descriptor,
-        MLN_TEST_DIAGNOSTIC
-      ),
-      geometry_option_cases[index].label
+      mln_registry_builder_register_source_type(
+        builder, &options, &handler, MLN_TEST_DIAGNOSTIC
+      )
     );
     TEST_ASSERT_NOT_NULL_MESSAGE(
-      strstr(mln_test_last_error(), geometry_option_cases[index].fragment),
-      geometry_option_cases[index].label
+      strstr(mln_test_last_error(), fragment), mln_test_last_error()
     );
-    mln_test_completion_reject(&completion);
-    mln_test_completion_destroy(&completion);
   }
 
-  mln_custom_vector_source_options vector = {
-    .size = sizeof(mln_custom_vector_source_options)
+  for (size_t index = 0;
+       index < sizeof(source_option_cases) / sizeof(source_option_cases[0]);
+       index += 1) {
+    char name[32];
+    snprintf(name, sizeof(name), "test.invalid-%zu", index);
+    options = every_source_option(name);
+    source_option_cases[index].mutate(&options);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(
+      MLN_STATUS_INVALID_ARGUMENT,
+      mln_registry_builder_register_source_type(
+        builder, &options, &handler, MLN_TEST_DIAGNOSTIC
+      ),
+      source_option_cases[index].label
+    );
+    TEST_ASSERT_NOT_NULL_MESSAGE(
+      strstr(mln_test_last_error(), source_option_cases[index].fragment),
+      source_option_cases[index].label
+    );
+  }
+
+  mln_registry_builder_release(builder);
+  TEST_ASSERT_EQUAL_size_t(1 + limit_count, atomic_load(&probe.release_count));
+}
+
+static mln_status deliver_geometry_feature(mln_tile_request request) {
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson =
+      {.json = MLN_BUFFER_LITERAL(
+         "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\","
+         "\"coordinates\":[0,0]},\"properties\":{}}"
+       )},
   };
-  vector.fields = MLN_CUSTOM_VECTOR_SOURCE_OPTION_MIN_ZOOM |
-                  MLN_CUSTOM_VECTOR_SOURCE_OPTION_MAX_ZOOM;
-  vector.min_zoom = 2;
-  vector.max_zoom = 10;
-  vector.fetch_tile = probe_fetch_tile;
-  vector.user_data = &vector_probe;
-  vector.release_user_data = probe_release;
-  MLN_TEST_AWAIT_OK(mln_map_add_custom_vector_source(
-    map, MLN_BUFFER_LITERAL("every-vector-option"), &vector,
-    &completion.descriptor, NULL
-  ));
-  mln_custom_vector_source_options rejected = vector;
-  rejected.max_zoom = 4.5;
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "max_zoom must be an integer within [0, 32]",
-    mln_map_add_custom_vector_source(
-      map, MLN_BUFFER_LITERAL("vector-fractional"), &rejected,
-      &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
-  );
-  rejected.min_zoom = 10.0;
-  rejected.max_zoom = 4.0;
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "min_zoom must be less than or equal to max_zoom",
-    mln_map_add_custom_vector_source(
-      map, MLN_BUFFER_LITERAL("vector-inverted"), &rejected,
-      &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
-  );
-
-  MLN_TEST_OK(mln_test_map_release(map));
-  TEST_ASSERT_EQUAL_size_t(
-    1 + limit_count, atomic_load(&geometry_probe.release_count)
-  );
-  TEST_ASSERT_EQUAL_size_t(1, atomic_load(&vector_probe.release_count));
-  mln_test_destroy_runtime(runtime);
+  return mln_tile_request_deliver(request, &response, NULL);
 }
 
-static mln_status deliver_geometry_feature(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_set_custom_geometry_source_tile_data(
-    map, MLN_BUFFER_LITERAL("custom-geometry"), root_tile,
-    MLN_BUFFER_LITERAL(
-      "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\","
-      "\"coordinates\":[0,0]},\"properties\":{}}"
-    ),
-    completion, NULL
-  );
-}
-
-static mln_status deliver_bare_geometry(
-  mln_map map, const mln_completion* completion
-) {
-  return mln_map_set_custom_geometry_source_tile_data(
-    map, MLN_BUFFER_LITERAL("custom-geometry"), root_tile,
-    MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}"),
-    completion, NULL
-  );
+static mln_status deliver_bare_geometry(mln_tile_request request) {
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson =
+      {.json = MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}")},
+  };
+  return mln_tile_request_deliver(request, &response, NULL);
 }
 
 static void a_geometry_tile_takes_one_feature_or_a_bare_geometry(void) {
-  const custom_kind* kind = &kinds[0];
-  mln_status (*const deliveries[])(mln_map, const mln_completion*) = {
+  const delivery_kind* kind = &kinds[0];
+  mln_status (*const deliveries[])(mln_tile_request) = {
     deliver_geometry_feature,
     deliver_bare_geometry,
   };
   for (size_t index = 0; index < sizeof(deliveries) / sizeof(deliveries[0]);
        index += 1) {
-    mln_runtime runtime = mln_test_create_runtime();
-    mln_map map = mln_test_create_map(runtime);
     custom_probe probe;
+    init_probe(&probe);
+    mln_runtime runtime =
+      create_runtime_with_source_type(kind->type_name, &probe);
+    mln_map map = mln_test_create_map(runtime);
     mln_test_render_fixture fixture = {0};
-    start_rendering(kind, runtime, map, &probe, &fixture);
+    start_rendering(kind, map, &probe, &fixture);
 
-    MLN_TEST_OK(submit_and_settle(kind, map, deliveries[index]));
+    const mln_tile_request req =
+      atomic_exchange(&probe.root_request, MLN_HANDLE_NULL);
+    TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, req);
+    MLN_TEST_OK(deliveries[index](req));
     feature_target features = {.fixture = &fixture, .kind = kind};
     TEST_ASSERT_TRUE(mln_test_style_render_until(
       &fixture, delivered_feature_found, &features, "the delivered feature"
     ));
 
+    probe_release_pending(&probe);
     mln_test_render_fixture_destroy(&fixture);
     mln_test_destroy_map(map);
     mln_test_destroy_runtime(runtime);
   }
 }
 
-// Answers each fetch with the box from 0 to 20 E and 20 to 40 N, in lng/lat
-// as a host always gives it. The null completion discards the command's
-// outcome.
+// Answers each fetch with the box from 0 to 20 E and 20 to 40 N, in lng/lat.
 static void answer_with_a_box(
-  void* user_data, mln_map map, mln_buffer_view source_id,
-  mln_canonical_tile_id tile_id
+  void* user_data, const mln_plugin_tile_fetch_info* info,
+  mln_tile_request request
 ) {
   (void)user_data;
-  (void)mln_map_set_custom_geometry_source_tile_data(
-    map, source_id, tile_id,
-    MLN_BUFFER_LITERAL(
-      "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
-      "\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[0,20],[20,20],"
-      "[20,40],[0,40],[0,20]]]},\"properties\":{}}]}"
-    ),
-    NULL, NULL
-  );
+  (void)info;
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    .data.geojson =
+      {.json = MLN_BUFFER_LITERAL(
+         "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
+         "\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[0,20],[20,20],"
+         "[20,40],[0,40],[0,20]]]},\"properties\":{}}]}"
+       )},
+  };
+  (void)mln_tile_request_deliver(request, &response, NULL);
 }
 
 typedef struct point_target {
@@ -1203,11 +1092,37 @@ static bool one_feature_at_point(void* context) {
 }
 
 // On a map drawn in a registered projection, the host's GeoJSON is cut in the
-// projection's world square. The view is centered on 10 E, 30 N, inside the
-// box in the identity projection; cut in Mercator's square, the whole box
-// would draw below that point.
+// projection's world square.
 static void a_geometry_tile_is_cut_in_the_maps_registered_projection(void) {
-  mln_runtime runtime = mln_test_create_runtime();
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  mln_registry registry = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  const mln_plugin_source_type_options options = {
+    .size = sizeof(mln_plugin_source_type_options),
+    .name = MLN_BUFFER_LITERAL("test.clipped-box"),
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind_options.geometry =
+      {
+        .fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP,
+        .clip = true,
+      },
+  };
+  const mln_plugin_source_handler handler = {
+    .size = sizeof(mln_plugin_source_handler),
+    .fetch_tile = answer_with_a_box,
+  };
+  MLN_TEST_OK(
+    mln_registry_builder_register_source_type(builder, &options, &handler, NULL)
+  );
+  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_registry_builder_release(builder);
+
+  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
+    .size = sizeof(mln_runtime_options),
+    .registry = registry,
+  });
+  mln_registry_release(registry);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(
     map, MLN_BUFFER_LITERAL(
@@ -1215,19 +1130,15 @@ static void a_geometry_tile_is_cut_in_the_maps_registered_projection(void) {
            "\"center\":[10,30],\"zoom\":0,\"sources\":{},\"layers\":[]}"
          )
   );
-  const mln_custom_geometry_source_options options = {
-    .size = sizeof(mln_custom_geometry_source_options),
-    .fields = MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_CLIP,
-    .clip = true,
-    .fetch_tile = answer_with_a_box,
-  };
-  MLN_TEST_AWAIT_OK(mln_map_add_custom_geometry_source(
-    map, MLN_BUFFER_LITERAL("custom"), &options, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, MLN_BUFFER_LITERAL("plugin"),
+    MLN_BUFFER_LITERAL("{\"type\":\"test.clipped-box\"}"),
+    &completion.descriptor, NULL
   ));
   MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
     map,
     MLN_BUFFER_LITERAL(
-      "{\"id\":\"box\",\"type\":\"fill\",\"source\":\"custom\","
+      "{\"id\":\"box\",\"type\":\"fill\",\"source\":\"plugin\","
       "\"paint\":{\"fill-color\":\"red\"}}"
     ),
     MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
@@ -1256,15 +1167,13 @@ static void a_geometry_tile_is_cut_in_the_maps_registered_projection(void) {
 }
 
 MLN_TEST_GROUP {
-  RUN_TEST(a_style_replacement_releases_a_dropped_source_unsubscribed);
-  RUN_TEST(an_explicit_removal_releases_once);
-  RUN_TEST(accepted_adds_release_their_callback_state);
+  RUN_TEST(source_type_registration_releases_user_data_once);
   RUN_TEST(a_delivered_tile_becomes_features_and_invalidation_refetches_it);
   RUN_TEST(a_region_invalidation_refetches_the_tiles_it_intersects);
   RUN_TEST(sources_that_share_a_callback_answer_their_own_tiles);
   RUN_TEST(a_failed_tile_is_reported_and_invalidation_refetches_it);
-  RUN_TEST(tile_operations_check_their_tile_and_source_kind);
-  RUN_TEST(custom_sources_take_and_validate_every_option);
+  RUN_TEST(invalidation_checks_source_tile_and_bounds);
+  RUN_TEST(plugin_sources_take_and_validate_every_option);
   RUN_TEST(a_geometry_tile_takes_one_feature_or_a_bare_geometry);
   RUN_TEST(a_geometry_tile_is_cut_in_the_maps_registered_projection);
 }

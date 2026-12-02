@@ -44,34 +44,6 @@ const _: () = assert!(core::mem::offset_of!(mln_completion_result, size) == 0);
 unsafe impl crate::abi::Versioned for mln_completion_result {
     const NAME: &'static str = "mln_completion_result";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_custom_geometry_source_options, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_custom_geometry_source_options {
-    const NAME: &'static str = "mln_custom_geometry_source_options";
-}
-const _: () = assert!(core::mem::offset_of!(mln_custom_layer_host, size) == 0);
-unsafe impl crate::abi::Versioned for mln_custom_layer_host {
-    const NAME: &'static str = "mln_custom_layer_host";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_custom_layer_prerender_parameters, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_custom_layer_prerender_parameters {
-    const NAME: &'static str = "mln_custom_layer_prerender_parameters";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_custom_layer_render_parameters, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_custom_layer_render_parameters {
-    const NAME: &'static str = "mln_custom_layer_render_parameters";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_custom_vector_source_options, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_custom_vector_source_options {
-    const NAME: &'static str = "mln_custom_vector_source_options";
-}
 const _: () = assert!(core::mem::offset_of!(mln_d3d12_device_descriptor, size) == 0);
 unsafe impl crate::abi::Versioned for mln_d3d12_device_descriptor {
     const NAME: &'static str = "mln_d3d12_device_descriptor";
@@ -230,6 +202,118 @@ const _: () = assert!(core::mem::offset_of!(mln_open_gl_texture_frame, size) == 
 unsafe impl crate::abi::Versioned for mln_open_gl_texture_frame {
     const NAME: &'static str = "mln_open_gl_texture_frame";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_attribute_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_attribute_desc {
+    const NAME: &'static str = "mln_plugin_attribute_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_block_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_block_desc {
+    const NAME: &'static str = "mln_plugin_block_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_buffer_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_buffer_desc {
+    const NAME: &'static str = "mln_plugin_buffer_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_composite, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_composite {
+    const NAME: &'static str = "mln_plugin_composite";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_draw_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_draw_options {
+    const NAME: &'static str = "mln_plugin_draw_options";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_evaluation_result, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_evaluation_result {
+    const NAME: &'static str = "mln_plugin_evaluation_result";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_frame_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_frame_info {
+    const NAME: &'static str = "mln_plugin_frame_info";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_glsl_es_source, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_glsl_es_source {
+    const NAME: &'static str = "mln_plugin_glsl_es_source";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_glsl_source, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_glsl_source {
+    const NAME: &'static str = "mln_plugin_glsl_source";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_gpu_end_handler, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_gpu_end_handler {
+    const NAME: &'static str = "mln_plugin_gpu_end_handler";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_hit_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_hit_info {
+    const NAME: &'static str = "mln_plugin_hit_info";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_layer_type_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_layer_type_desc {
+    const NAME: &'static str = "mln_plugin_layer_type_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_layer_vtable, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_layer_vtable {
+    const NAME: &'static str = "mln_plugin_layer_vtable";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_lend_parameters, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_lend_parameters {
+    const NAME: &'static str = "mln_plugin_lend_parameters";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_mesh_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_mesh_desc {
+    const NAME: &'static str = "mln_plugin_mesh_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_msl_source, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_msl_source {
+    const NAME: &'static str = "mln_plugin_msl_source";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_program_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_program_desc {
+    const NAME: &'static str = "mln_plugin_program_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_property_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_property_desc {
+    const NAME: &'static str = "mln_plugin_property_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_raster_tile_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_raster_tile_info {
+    const NAME: &'static str = "mln_plugin_raster_tile_info";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_source_handler, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_source_handler {
+    const NAME: &'static str = "mln_plugin_source_handler";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_source_type_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_source_type_options {
+    const NAME: &'static str = "mln_plugin_source_type_options";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_texture_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_texture_desc {
+    const NAME: &'static str = "mln_plugin_texture_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_cancel_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_tile_cancel_info {
+    const NAME: &'static str = "mln_plugin_tile_cancel_info";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_fetch_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_tile_fetch_info {
+    const NAME: &'static str = "mln_plugin_tile_fetch_info";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_response, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_tile_response {
+    const NAME: &'static str = "mln_plugin_tile_response";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_tile_transform, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_tile_transform {
+    const NAME: &'static str = "mln_plugin_tile_transform";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_view_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_view_info {
+    const NAME: &'static str = "mln_plugin_view_info";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_wgsl_source, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_wgsl_source {
+    const NAME: &'static str = "mln_plugin_wgsl_source";
+}
 const _: () = assert!(core::mem::offset_of!(mln_premultiplied_rgba8_image, size) == 0);
 unsafe impl crate::abi::Versioned for mln_premultiplied_rgba8_image {
     const NAME: &'static str = "mln_premultiplied_rgba8_image";
@@ -382,14 +466,6 @@ pub const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTI
     | MLN_CAMERA_OPTION_ZOOM | MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH
     | MLN_CAMERA_OPTION_CENTER_ALTITUDE | MLN_CAMERA_OPTION_PADDING
     | MLN_CAMERA_OPTION_ANCHOR | MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_FOV;
-pub const KNOWN_CUSTOM_GEOMETRY_SOURCE_OPTION_FIELDS: mln_custom_geometry_source_option_fields = MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MIN_ZOOM
-    | MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MAX_ZOOM
-    | MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TOLERANCE
-    | MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TILE_SIZE
-    | MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_BUFFER | MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_CLIP
-    | MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_WRAP;
-pub const KNOWN_CUSTOM_VECTOR_SOURCE_OPTION_FIELDS: mln_custom_vector_source_option_fields = MLN_CUSTOM_VECTOR_SOURCE_OPTION_MIN_ZOOM
-    | MLN_CUSTOM_VECTOR_SOURCE_OPTION_MAX_ZOOM;
 pub const KNOWN_DEPTH_STENCIL_FORMAT_FLAGS: mln_depth_stencil_format_flags = MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8
     | MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8;
 pub const KNOWN_FEATURE_STATE_SELECTOR_FIELDS: mln_feature_state_selector_fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID;
@@ -476,6 +552,24 @@ pub const KNOWN_OFFLINE_REGION_EXPIRY_FIELDS: mln_offline_region_expiry_fields =
     | MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL;
 pub const KNOWN_OPEN_GL_CONTEXT_PROVIDER_FLAGS: mln_open_gl_context_provider_flags = MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
     | MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL | MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL;
+pub const KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS: mln_plugin_geometry_source_option_fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER
+    | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE
+    | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP;
+pub const KNOWN_PLUGIN_PROPERTY_FLAGS: mln_plugin_property_flags = MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN
+    | MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT;
+pub const KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS: mln_plugin_raster_dem_source_option_fields = MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;
+pub const KNOWN_PLUGIN_RENDER_PASS_FLAGS: mln_plugin_render_pass_flags = MLN_PLUGIN_RENDER_PASS_OPAQUE
+    | MLN_PLUGIN_RENDER_PASS_TRANSLUCENT;
+pub const KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS: mln_plugin_source_type_option_fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM
+    | MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE
+    | MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME | MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS
+    | MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION
+    | MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL;
+pub const KNOWN_PLUGIN_TILE_CHANGE_FLAGS: mln_plugin_tile_change_flags = MLN_PLUGIN_TILE_CHANGE_PAINT
+    | MLN_PLUGIN_TILE_CHANGE_OPACITY | MLN_PLUGIN_TILE_CHANGE_DYNAMIC
+    | MLN_PLUGIN_TILE_CHANGE_SORT;
+pub const KNOWN_PLUGIN_TILE_TIMES_FIELDS: mln_plugin_tile_times_fields = MLN_PLUGIN_TILE_TIMES_MODIFIED
+    | MLN_PLUGIN_TILE_TIMES_EXPIRES;
 pub const KNOWN_PROJECTION_MODE_OPTION_FIELDS: mln_projection_mode_option_fields = MLN_PROJECTION_MODE_OPTION_AXONOMETRIC
     | MLN_PROJECTION_MODE_OPTION_X_SKEW | MLN_PROJECTION_MODE_OPTION_Y_SKEW;
 pub const KNOWN_RENDER_BACKEND_FLAGS: mln_render_backend_flags = MLN_RENDER_BACKEND_FLAG_METAL

@@ -19,8 +19,8 @@ extern "C" {
  * Creates an empty registry builder.
  *
  * Call mln_registry_builder_register_builtins() to add the MapLibre Style Spec
- * built-ins and C API custom layers and sources, register any additional layer
- * or source types, and then call mln_registry_builder_build().
+ * built-ins, register any additional layer or source types, and then call
+ * mln_registry_builder_build().
  */
 MLN_API mln_status mln_registry_builder_create(
   mln_registry_builder* out_builder MLN_BINDING("direction=out"),
@@ -38,8 +38,7 @@ MLN_API void mln_registry_builder_release(
 
 /**
  * Registers the MapLibre Style Spec built-in layer types, source types,
- * expression functions, and projections, plus the C API's `custom` layer and
- * `custom-geometry` / `custom-vector` source types.
+ * expression functions, and projections.
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE if the builder has already been built.

@@ -36,6 +36,12 @@ owns each value, how long it lives, whether it can be null, and how each
 function runs. maplibre-native-ffi's generator uses them to write safe wrappers
 in each binding.
 
+Declarations that expose low-level renderer or plugin internals (such as
+`plugin_layer.h`) carry `MLN_BINDING("native_only=true")`: native language
+bindings (C, C++, Rust, Zig, Swift) bind them, while managed language bindings
+skip them. Synchronous engine callbacks in these headers also carry
+`synchronous=true` (`MLN_BINDING("native_only=true;synchronous=true")`).
+
 ### Naming
 
 - Name a function `mln_<owner>_<verb>[_<noun>]`, where the owner is the type of

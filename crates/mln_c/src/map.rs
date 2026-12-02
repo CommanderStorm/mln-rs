@@ -33,6 +33,9 @@ pub(crate) struct MapObject {
     /// The handles of the runtime's maps, which this map's entry leaves once
     /// it is released.
     handles: Arc<MapHandles>,
+    /// Keeps the runtime's registry callback registrations alive while this map
+    /// lives.
+    keep_alive: crate::registry::KeepAlive,
     /// The scale factor as the caller created the map with, which the map's
     /// views report rather than its single-precision pixel ratio.
     pub(crate) scale_factor: f64,
@@ -215,7 +218,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
             let mut handles = runtime.maps.lock();
             let (map, created) = runtime.runtime.create_map(options)?;
             let id = map.id();
-            let handle = MAPS.insert(Arc::new(MapObject { map, handles: Arc::clone(&runtime.maps), scale_factor }))?;
+            let handle = MAPS.insert(Arc::new(MapObject {
+                map,
+                handles: Arc::clone(&runtime.maps),
+                keep_alive: Arc::clone(&runtime.keep_alive),
+                scale_factor,
+            }))?;
             handles.insert(id, handle);
             (handle, created)
         };
@@ -248,8 +256,10 @@ fn retire(
     let _ = MAPS.remove(map);
     let id = object.map.id();
     let handles = Arc::clone(&object.handles);
+    let keep_alive = Arc::clone(&object.keep_alive);
     released.on_complete(move |result| {
         handles.lock().remove(&id);
+        drop(keep_alive);
         if let Some(completion) = completion {
             completion.complete(result.map_err(Error::from), Generations::default());
         }

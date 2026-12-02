@@ -337,26 +337,27 @@ static const uint8_t two_layer_tile[] = {
   0x09, 0x80, 0x20, 0x80, 0x20, 0x28, 0x80, 0x20,
 };
 
-static void count_fetch(
-  void* user_data, mln_map map, mln_buffer_view source_id,
-  mln_canonical_tile_id tile_id
+typedef struct query_fetch_state {
+  atomic_int fetches;
+  _Atomic mln_tile_request root_request;
+} query_fetch_state;
+
+static void hold_root_fetch(
+  void* user_data, const mln_plugin_tile_fetch_info* info,
+  mln_tile_request request
 ) {
-  (void)map;
-  (void)source_id;
-  if (tile_id.z == 0) {
-    atomic_fetch_add((atomic_int*)user_data, 1);
+  query_fetch_state* state = user_data;
+  if (info->tile_id.z == 0) {
+    const mln_tile_request previous =
+      atomic_exchange(&state->root_request, request);
+    if (previous != MLN_HANDLE_NULL) {
+      mln_tile_request_release(previous);
+    }
+    atomic_fetch_add(&state->fetches, 1);
+  } else {
+    mln_tile_request_release(request);
   }
   mln_test_pulse();
-}
-
-static void ignore_cancel(
-  void* user_data, mln_map map, mln_buffer_view source_id,
-  mln_canonical_tile_id tile_id
-) {
-  (void)user_data;
-  (void)map;
-  (void)source_id;
-  (void)tile_id;
 }
 
 typedef struct fetch_wait {
@@ -398,19 +399,41 @@ typedef struct source_row {
 } source_row;
 
 static void source_queries_read_the_named_source_layers(void) {
-  static atomic_int fetches;
-  atomic_store(&fetches, 0);
-  mln_runtime runtime = mln_test_create_runtime();
+  query_fetch_state state;
+  atomic_init(&state.fetches, 0);
+  atomic_init(&state.root_request, MLN_HANDLE_NULL);
+
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  mln_registry registry = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  const mln_plugin_source_type_options source_options = {
+    .size = sizeof(mln_plugin_source_type_options),
+    .name = MLN_BUFFER_LITERAL("test.query-vector"),
+    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+  };
+  const mln_plugin_source_handler handler = {
+    .size = sizeof(mln_plugin_source_handler),
+    .fetch_tile = hold_root_fetch,
+    .user_data = &state,
+  };
+  MLN_TEST_OK(mln_registry_builder_register_source_type(
+    builder, &source_options, &handler, NULL
+  ));
+  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_registry_builder_release(builder);
+
+  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
+    .size = sizeof(mln_runtime_options),
+    .registry = registry,
+  });
+  mln_registry_release(registry);
   mln_map map = mln_test_create_map(runtime);
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
-  mln_custom_vector_source_options options = {
-    .size = sizeof(mln_custom_vector_source_options)
-  };
-  options.fetch_tile = count_fetch;
-  options.cancel_tile = ignore_cancel;
-  options.user_data = &fetches;
-  MLN_TEST_AWAIT_OK(mln_map_add_custom_vector_source(
-    map, MLN_BUFFER_LITERAL("tiles"), &options, &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map, MLN_BUFFER_LITERAL("tiles"),
+    MLN_BUFFER_LITERAL("{\"type\":\"test.query-vector\"}"),
+    &completion.descriptor, NULL
   ));
   MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
     map,
@@ -422,17 +445,21 @@ static void source_queries_read_the_named_source_layers(void) {
   ));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
-  fetch_wait fetched = {.fetches = &fetches};
+  fetch_wait fetched = {.fetches = &state.fetches};
   TEST_ASSERT_TRUE(mln_test_style_render_until(
     &fixture, root_fetched, &fetched, "the root tile fetch"
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_custom_vector_source_tile_data(
-    map, MLN_BUFFER_LITERAL("tiles"),
-    (mln_canonical_tile_id){.z = 0, .x = 0, .y = 0},
-    MLN_STYLE_VECTOR_TILE_ENCODING_MVT,
-    mln_test_buffer_view(two_layer_tile, sizeof(two_layer_tile)),
-    &completion.descriptor, NULL
-  ));
+  const mln_tile_request req =
+    atomic_exchange(&state.root_request, MLN_HANDLE_NULL);
+  TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, req);
+  const mln_plugin_tile_response tile_response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_MVT,
+    .data.mvt = {.bytes = mln_test_buffer_view(
+                   two_layer_tile, sizeof(two_layer_tile)
+                 )},
+  };
+  MLN_TEST_OK(mln_tile_request_deliver(req, &tile_response, NULL));
   source_count loaded = {.fixture = &fixture};
   TEST_ASSERT_TRUE(mln_test_style_render_until(
     &fixture, both_layers_loaded, &loaded, "both source layers"

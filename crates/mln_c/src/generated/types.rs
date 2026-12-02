@@ -2,8 +2,8 @@
 
 pub const MLN_DIAGNOSTIC_MESSAGE_CAPACITY: u32 = 4096;
 pub const MLN_C_VERSION: u32 = 0;
-pub const MLN_TEXTURE_RING_MAX_DEPTH: u32 = 8;
 pub const MLN_GESTURE_RESULT_EVENT_CAPACITY: u32 = 4;
+pub const MLN_TEXTURE_RING_MAX_DEPTH: u32 = 8;
 pub const MLN_STATUS_OK: mln_status = 0;
 /// An argument is invalid, such as malformed JSON or a value out of range.
 pub const MLN_STATUS_INVALID_ARGUMENT: mln_status = -1;
@@ -90,6 +90,8 @@ pub type mln_delivery_queue = u64;
 pub type mln_registry_builder = u64;
 /// An immutable registry of layer types, source types, and expression functions.
 pub type mln_registry = u64;
+/// A tile fetch request that a plugin source answers.
+pub type mln_tile_request = u64;
 /** A range of bytes, such as UTF-8 text.
 
  Text that you pass can't contain a NUL. A function rejects it with
@@ -451,7 +453,7 @@ pub struct mln_runtime_options {
     pub cache_path: mln_buffer_view,
     /** An optional registry of layer types, source types, and expression
  functions. Pass MLN_HANDLE_NULL to use the library's default registry
- (MapLibre Style Spec built-ins, and custom layers and sources).*/
+ (the MapLibre Style Spec built-ins).*/
     pub registry: mln_registry,
 }
 /// Statistics about the frames that a map renders.
@@ -1822,6 +1824,256 @@ pub struct mln_camera_query_result {
     pub generation: u64,
     pub camera: mln_camera,
 }
+pub const MLN_STYLE_SOURCE_TYPE_UNKNOWN: mln_style_source_type = 0;
+pub const MLN_STYLE_SOURCE_TYPE_VECTOR: mln_style_source_type = 1;
+pub const MLN_STYLE_SOURCE_TYPE_RASTER: mln_style_source_type = 2;
+pub const MLN_STYLE_SOURCE_TYPE_RASTER_DEM: mln_style_source_type = 3;
+pub const MLN_STYLE_SOURCE_TYPE_GEO_JSON: mln_style_source_type = 4;
+pub const MLN_STYLE_SOURCE_TYPE_IMAGE: mln_style_source_type = 5;
+pub const MLN_STYLE_SOURCE_TYPE_VIDEO: mln_style_source_type = 6;
+/// The type of a style source.
+pub type mln_style_source_type = u32;
+pub const MLN_STYLE_SOURCE_INFO_TILE_JSON: mln_style_source_info_field = 1;
+pub const MLN_STYLE_SOURCE_INFO_BOUNDS: mln_style_source_info_field = 2;
+pub const MLN_STYLE_SOURCE_INFO_TILE_SIZE: mln_style_source_info_field = 4;
+pub const MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING: mln_style_source_info_field = 8;
+pub const MLN_STYLE_SOURCE_INFO_RASTER_ENCODING: mln_style_source_info_field = 16;
+pub const MLN_STYLE_SOURCE_INFO_GEO_JSON: mln_style_source_info_field = 32;
+/// The fields that mln_style_source_info sets.
+pub type mln_style_source_info_field = u32;
+/// A set of mln_style_source_info_field bits.
+pub type mln_style_source_info_fields = u32;
+pub const MLN_STYLE_TILE_SCHEME_XYZ: mln_style_tile_scheme = 0;
+pub const MLN_STYLE_TILE_SCHEME_TMS: mln_style_tile_scheme = 1;
+/// Whether a tileset counts tile rows from the north (XYZ) or the south (TMS).
+pub type mln_style_tile_scheme = u32;
+pub const MLN_STYLE_VECTOR_TILE_ENCODING_MVT: mln_style_vector_tile_encoding = 0;
+pub const MLN_STYLE_VECTOR_TILE_ENCODING_MLT: mln_style_vector_tile_encoding = 1;
+/// The format of vector tiles.
+pub type mln_style_vector_tile_encoding = u32;
+pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
+pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
+/// How a raster DEM tile encodes elevation in its colors.
+pub type mln_style_raster_dem_encoding = u32;
+/// A range of image pixels, from `from` to `to`, that stretches to fit text.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_image_stretch {
+    pub from: f32,
+    pub to: f32,
+}
+/// The area of an image, in image pixels, that text fits inside.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_image_content {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+pub const MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK: mln_style_image_text_fit = 0;
+pub const MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY: mln_style_image_text_fit = 1;
+pub const MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL: mln_style_image_text_fit = 2;
+/// How an image stretches to fit text along one axis.
+pub type mln_style_image_text_fit = u32;
+pub const MLN_STYLE_LAYER_VISIBILITY_VISIBLE: mln_style_layer_visibility = 0;
+pub const MLN_STYLE_LAYER_VISIBILITY_NONE: mln_style_layer_visibility = 1;
+/// Whether a layer shows.
+pub type mln_style_layer_visibility = u32;
+pub const MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM: mln_geo_json_source_option_field = 1;
+pub const MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM: mln_geo_json_source_option_field = 2;
+pub const MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE: mln_geo_json_source_option_field = 4;
+pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM: mln_geo_json_source_option_field = 8;
+pub const MLN_GEO_JSON_SOURCE_OPTION_BUFFER: mln_geo_json_source_option_field = 16;
+pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS: mln_geo_json_source_option_field = 32;
+pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS: mln_geo_json_source_option_field = 64;
+pub const MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS: mln_geo_json_source_option_field = 128;
+pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER: mln_geo_json_source_option_field = 256;
+/// The fields that mln_geo_json_source_options sets.
+pub type mln_geo_json_source_option_field = u32;
+/// A set of mln_geo_json_source_option_field bits.
+pub type mln_geo_json_source_option_fields = u32;
+pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: mln_style_image_option_field = 1;
+pub const MLN_STYLE_IMAGE_OPTION_SDF: mln_style_image_option_field = 2;
+pub const MLN_STYLE_IMAGE_OPTION_STRETCH_X: mln_style_image_option_field = 4;
+pub const MLN_STYLE_IMAGE_OPTION_STRETCH_Y: mln_style_image_option_field = 8;
+pub const MLN_STYLE_IMAGE_OPTION_CONTENT: mln_style_image_option_field = 16;
+pub const MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH: mln_style_image_option_field = 32;
+pub const MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT: mln_style_image_option_field = 64;
+pub const MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED: mln_style_image_option_field = 128;
+/// The fields that mln_style_image_options sets.
+pub type mln_style_image_option_field = u32;
+/// A set of mln_style_image_option_field bits.
+pub type mln_style_image_option_fields = u32;
+pub const MLN_STYLE_IMAGE_INFO_CONTENT: mln_style_image_info_field = 1;
+pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH: mln_style_image_info_field = 2;
+pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT: mln_style_image_info_field = 4;
+/// The fields that mln_style_image_info sets.
+pub type mln_style_image_info_field = u32;
+/// A set of mln_style_image_info_field bits.
+pub type mln_style_image_info_fields = u32;
+pub const MLN_STYLE_TRANSITION_OPTION_DURATION: mln_style_transition_option_field = 1;
+pub const MLN_STYLE_TRANSITION_OPTION_DELAY: mln_style_transition_option_field = 2;
+pub const MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_style_transition_option_field = 4;
+pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field = 8;
+/// The fields that mln_style_transition_options sets.
+pub type mln_style_transition_option_field = u32;
+/// A set of mln_style_transition_option_field bits.
+pub type mln_style_transition_option_fields = u32;
+/// The tiles of a source, as the style lists them.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_source_tile_info {
+    pub tile_urls: *const mln_buffer_view,
+    pub tile_url_count: usize,
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    pub scheme: mln_style_tile_scheme,
+}
+/** Options for a GeoJSON
+ [source](https://maplibre.org/maplibre-style-spec/sources/#geojson).
+
+ Zoom levels are whole numbers.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_geo_json_source_options {
+    pub size: u32,
+    pub fields: mln_geo_json_source_option_fields,
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    pub tolerance: f64,
+    /// The last zoom level that has clusters, at most 30.
+    pub cluster_max_zoom: f64,
+    /// The `clusterProperties` object, or empty for none.
+    pub cluster_properties: mln_buffer_view,
+    pub buffer: u32,
+    pub cluster_radius: u32,
+    /// At most 4294967295 on a 32-bit target.
+    pub cluster_min_points: u64,
+    pub line_metrics: bool,
+    pub cluster: bool,
+}
+/// A source in the map's style.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_source_info {
+    pub id: mln_buffer_view,
+    pub type_: mln_style_source_type,
+    pub fields: mln_style_source_info_fields,
+    pub is_volatile: bool,
+    pub attribution: mln_buffer_view,
+    pub url: mln_buffer_view,
+    /// The tiles that the style lists in the source itself, instead of at a URL.
+    pub tile_json: mln_style_source_tile_info,
+    pub bounds: mln_lat_lng_bounds,
+    pub tile_size: u32,
+    pub vector_encoding: mln_style_vector_tile_encoding,
+    pub raster_encoding: mln_style_raster_dem_encoding,
+    /// A GeoJSON source's options, with every field set.
+    pub geo_json: mln_geo_json_source_options,
+}
+/// A layer in the map's style.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_layer_info {
+    pub id: mln_buffer_view,
+    /** The layer's [type](https://maplibre.org/maplibre-style-spec/layers/#type),
+ such as `fill`.*/
+    pub type_: mln_buffer_view,
+    pub source_id: mln_buffer_view,
+    pub source_layer: mln_buffer_view,
+    /** The zoom level where the layer starts to show, or negative infinity when
+ the layer doesn't set one.*/
+    pub min_zoom: f64,
+    /** The zoom level where the layer stops showing, or infinity when the layer
+ doesn't set one.*/
+    pub max_zoom: f64,
+    pub visibility: mln_style_layer_visibility,
+}
+/// A tile's zoom level `z`, column `x`, and row `y`, with row 0 at the north.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_canonical_tile_id {
+    pub z: u32,
+    pub x: u32,
+    pub y: u32,
+}
+/// An image of 8-bit RGBA pixels whose colors are multiplied by their alpha.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_premultiplied_rgba8_image {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    /** The number of bytes from the start of one row to the start of the next, at
+ least `width` * 4.*/
+    pub stride: u32,
+    /// The rows of pixels, `stride` bytes apart, from the top row down.
+    pub pixels: *const u8,
+    pub byte_length: usize,
+}
+/** Options for a style image, as the
+ [sprite](https://maplibre.org/maplibre-style-spec/sprite/) spec describes
+ them.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_image_options {
+    pub size: u32,
+    pub fields: mln_style_image_option_fields,
+    /// The ranges of columns that stretch, in increasing order without overlap.
+    pub stretch_x: *const mln_image_stretch,
+    pub stretch_x_count: usize,
+    /// The ranges of rows that stretch, in increasing order without overlap.
+    pub stretch_y: *const mln_image_stretch,
+    pub stretch_y_count: usize,
+    pub content: mln_image_content,
+    pub text_fit_width: mln_style_image_text_fit,
+    pub text_fit_height: mln_style_image_text_fit,
+    pub pixel_ratio: f32,
+    pub sdf: bool,
+    /** Keeps the image after no layer uses it. Without this, the map can remove
+ an image that it asked for through
+ MLN_RUNTIME_EVENT_MAP_STYLE_IMAGE_MISSING.*/
+    pub keep_unused: bool,
+}
+/// An image in the map's style.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_image_info {
+    pub width: u32,
+    pub height: u32,
+    pub fields: mln_style_image_info_fields,
+    /** The premultiplied RGBA pixels, in rows of `width` * 4 bytes, from the top
+ row down.*/
+    pub pixels: mln_buffer_view,
+    pub stretch_x: *const mln_image_stretch,
+    pub stretch_x_count: usize,
+    pub stretch_y: *const mln_image_stretch,
+    pub stretch_y_count: usize,
+    pub content: mln_image_content,
+    pub text_fit_width: mln_style_image_text_fit,
+    pub text_fit_height: mln_style_image_text_fit,
+    pub pixel_ratio: f32,
+    pub sdf: bool,
+    pub keep_unused: bool,
+}
+/** The default
+ [transition](https://maplibre.org/maplibre-style-spec/transition/) for
+ changes to a style's paint properties.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_style_transition_options {
+    pub size: u32,
+    pub fields: mln_style_transition_option_fields,
+    pub duration_ms: f64,
+    pub delay_ms: f64,
+    /// Whether symbols fade in and out as the map places them.
+    pub enable_placement_transitions: bool,
+    /** The share of the change that a transition shows over the share of its
+ duration. Without it, transitions ease in and out with
+ (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it.*/
+    pub easing: mln_unit_bezier,
+}
 /** Tells the caller that work is ready for it.
 
  One call can stand for several pieces of ready work, so take all of it each
@@ -1842,6 +2094,769 @@ pub struct mln_wake {
     pub user_data: *mut ::core::ffi::c_void,
     pub release_user_data: mln_user_data_release,
     pub queue: mln_delivery_queue,
+}
+/// Options for mln_delivery_queue_create().
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_delivery_queue_options {
+    pub size: u32,
+    /** Tells the caller when the empty queue gains calls. Dispatch the queue after
+ each wake.*/
+    pub wake: mln_wake,
+    /** Runs in place of a registration's release function when the queue is
+ released before that function can run. Null leaves that user data
+ unreleased.*/
+    pub release_abandoned_user_data: mln_user_data_release,
+}
+pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT: mln_rendered_query_geometry_type = 1;
+pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX: mln_rendered_query_geometry_type = 2;
+pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING: mln_rendered_query_geometry_type = 3;
+/// The shape of the screen area that a rendered feature query covers.
+pub type mln_rendered_query_geometry_type = u32;
+/// A rectangle of the screen, from its `min` corner to its `max` corner.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_screen_box {
+    pub min: mln_screen_point,
+    pub max: mln_screen_point,
+}
+/// A line through points on the screen.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_screen_line_string {
+    pub points: *const mln_screen_point,
+    pub point_count: usize,
+}
+/// The point, box, or line of a rendered feature query.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_rendered_query_geometry_data {
+    pub point: mln_screen_point,
+    pub box_: mln_screen_box,
+    pub line_string: mln_screen_line_string,
+}
+/// The screen area that a rendered feature query covers.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_rendered_query_geometry {
+    pub size: u32,
+    pub type_: mln_rendered_query_geometry_type,
+    pub data: mln_rendered_query_geometry_data,
+}
+pub const MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS: mln_rendered_feature_query_option_field = 1;
+/// The fields that mln_rendered_feature_query_options sets.
+pub type mln_rendered_feature_query_option_field = u32;
+/// A set of mln_rendered_feature_query_option_field bits.
+pub type mln_rendered_feature_query_option_fields = u32;
+/// Options for a rendered feature query.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_rendered_feature_query_options {
+    pub size: u32,
+    pub fields: mln_rendered_feature_query_option_fields,
+    /// The layers to query. Without them, the query covers every layer.
+    pub layer_ids: *const mln_buffer_view,
+    pub layer_id_count: usize,
+    /** A [filter](https://maplibre.org/maplibre-style-spec/expressions/) that
+ each feature must match. Empty matches every feature.*/
+    pub filter: mln_buffer_view,
+}
+pub const MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS: mln_source_feature_query_option_field = 1;
+/// The fields that mln_source_feature_query_options sets.
+pub type mln_source_feature_query_option_field = u32;
+/// A set of mln_source_feature_query_option_field bits.
+pub type mln_source_feature_query_option_fields = u32;
+/// Options for a source feature query.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_source_feature_query_options {
+    pub size: u32,
+    pub fields: mln_source_feature_query_option_fields,
+    /** The source layers to query. A vector source finds features only in the
+ source layers named here.*/
+    pub source_layer_ids: *const mln_buffer_view,
+    pub source_layer_id_count: usize,
+    /** A [filter](https://maplibre.org/maplibre-style-spec/expressions/) that
+ each feature must match. Empty matches every feature.*/
+    pub filter: mln_buffer_view,
+}
+/// A feature that a rendered feature query found.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_rendered_feature {
+    /// The feature, as a GeoJSON feature.
+    pub feature: mln_buffer_view,
+    /// The layer that drew the feature.
+    pub layer_id: mln_buffer_view,
+    pub source_id: mln_buffer_view,
+    /// The feature's source layer, or empty when its source has none.
+    pub source_layer_id: mln_buffer_view,
+    /// The feature's state, as a JSON object.
+    pub state: mln_buffer_view,
+}
+/// A feature that a source feature query found.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_source_feature {
+    /// The feature, as a GeoJSON feature.
+    pub feature: mln_buffer_view,
+    /// The feature's source layer, or empty when its source has none.
+    pub source_layer_id: mln_buffer_view,
+}
+/** The speed halves every `half_life_ms`, until it drops to `stop_speed`.
+ UIScrollView's normal deceleration is a half-life of 346 ms, and its fast
+ deceleration 69 ms.*/
+pub const MLN_MOMENTUM_DECAY_MODEL_FRICTION: mln_momentum_decay_model = 0;
+/** The glide lasts `duration_ms` × (speed / `reference_speed`) to the power
+ of `duration_exponent`, and follows `easing`, starting at the release
+ speed. Its defaults are Android's OverScroller fling, in its
+ density-independent pixels: a reference speed of 1000, 555.182 ms, an
+ exponent of 0.7362676, the curve (0.175, 0.5, 0.35, 1), a minimum speed
+ of 50 and a maximum of 8000.*/
+pub const MLN_MOMENTUM_DECAY_MODEL_CURVE: mln_momentum_decay_model = 1;
+/// How a part's glide unfolds from its release speed.
+pub type mln_momentum_decay_model = u32;
+pub const MLN_MOMENTUM_DECAY_MODEL: mln_momentum_decay_field = 1;
+pub const MLN_MOMENTUM_DECAY_HALF_LIFE_MS: mln_momentum_decay_field = 2;
+pub const MLN_MOMENTUM_DECAY_STOP_SPEED: mln_momentum_decay_field = 4;
+pub const MLN_MOMENTUM_DECAY_REFERENCE_SPEED: mln_momentum_decay_field = 8;
+pub const MLN_MOMENTUM_DECAY_DURATION_MS: mln_momentum_decay_field = 16;
+pub const MLN_MOMENTUM_DECAY_DURATION_EXPONENT: mln_momentum_decay_field = 32;
+pub const MLN_MOMENTUM_DECAY_EASING: mln_momentum_decay_field = 64;
+pub const MLN_MOMENTUM_DECAY_MIN_SPEED: mln_momentum_decay_field = 128;
+pub const MLN_MOMENTUM_DECAY_MAX_SPEED: mln_momentum_decay_field = 256;
+pub const MLN_MOMENTUM_DECAY_MAX_DISTANCE: mln_momentum_decay_field = 512;
+/// The fields that mln_momentum_decay sets.
+pub type mln_momentum_decay_field = u32;
+/// A set of mln_momentum_decay_field bits.
+pub type mln_momentum_decay_fields = u32;
+/** How one part of a gesture glides after release.
+
+ Speeds and distances are in the part's unit: logical pixels for pan, zoom
+ levels for zoom, and degrees for bearing and pitch, with speeds per second.
+ A setting whose bit isn't set keeps its current value. A new `model` starts
+ from its defaults: friction from the part's, which
+ mln_gesture_recognizer_create() lists, and a curve from Android's fling.
+ Settings of the other model are an error. `min_speed` is finite
+ and not negative, `duration_exponent` finite and above -1, and every other
+ number positive; the maximums may be infinite.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_momentum_decay {
+    pub fields: mln_momentum_decay_fields,
+    pub model: mln_momentum_decay_model,
+    /// For MLN_MOMENTUM_DECAY_MODEL_FRICTION.
+    pub half_life_ms: f64,
+    /// For MLN_MOMENTUM_DECAY_MODEL_FRICTION, the speed at which it ends.
+    pub stop_speed: f64,
+    /// For MLN_MOMENTUM_DECAY_MODEL_CURVE, the speed that lasts `duration_ms`.
+    pub reference_speed: f64,
+    /// For MLN_MOMENTUM_DECAY_MODEL_CURVE.
+    pub duration_ms: f64,
+    /** For MLN_MOMENTUM_DECAY_MODEL_CURVE, how the duration grows with the
+ speed.*/
+    pub duration_exponent: f64,
+    /** For MLN_MOMENTUM_DECAY_MODEL_CURVE, the share of the glide covered over
+ the share of its duration. Its control points are between 0 and 1, and
+ `x1` and `y1` above 0, so the glide starts moving and never passes its
+ end.*/
+    pub easing: mln_unit_bezier,
+    /// A slower release doesn't glide.
+    pub min_speed: f64,
+    /// A faster release counts as this.
+    pub max_speed: f64,
+    /** The farthest the part glides. A release that would glide farther counts
+ as the speed that glides this far.*/
+    pub max_distance: f64,
+}
+pub const MLN_MOMENTUM_SNAP_SPACING: mln_momentum_snap_field = 1;
+pub const MLN_MOMENTUM_SNAP_OFFSET: mln_momentum_snap_field = 2;
+pub const MLN_MOMENTUM_SNAP_TOLERANCE: mln_momentum_snap_field = 4;
+pub const MLN_MOMENTUM_SNAP_DURATION_MS: mln_momentum_snap_field = 8;
+/// The fields that mln_momentum_snap sets.
+pub type mln_momentum_snap_field = u32;
+/// A set of mln_momentum_snap_field bits.
+pub type mln_momentum_snap_fields = u32;
+/** Where a part settles after a gesture that changed it.
+
+ The targets are every `spacing` from `offset`, in the part's unit. Bearing
+ targets lie within one turn from `offset`, and the bearing takes the
+ shorter way around to the nearest. Once the part's glide ends, or right
+ away when it has none, the part eases to the nearest target if it is within
+ `tolerance` of it, and otherwise stays where it is. A setting whose bit
+ isn't set keeps its current value.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_momentum_snap {
+    pub fields: mln_momentum_snap_fields,
+    /// Positive.
+    pub spacing: f64,
+    /// Finite.
+    pub offset: f64,
+    /// Not negative.
+    pub tolerance: f64,
+    /// Zero settles without easing.
+    pub duration_ms: f64,
+}
+/** Values every `spacing` from `offset`, in the part's unit, that report an
+ MLN_GESTURE_EVENT_NOTCH as a gesture moves the part to or across one, for
+ the host to play as haptic feedback. Bearing notches lie within one turn
+ from the offset.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_notch {
+    /// Positive.
+    pub spacing: f64,
+    /// Finite.
+    pub offset: f64,
+    /// The host's name for the feedback, which the notch's events carry.
+    pub kind: u32,
+}
+/// The gesture's focal point: pointer position, pinch midpoint, or press.
+pub const MLN_GESTURE_ANCHOR_FOCAL_POINT: mln_gesture_anchor = 0;
+/// The camera's center, which the viewport's padding offsets.
+pub const MLN_GESTURE_ANCHOR_CAMERA_CENTER: mln_gesture_anchor = 1;
+/// The point that a gesture's zoom or rotation holds in place.
+pub type mln_gesture_anchor = u32;
+pub const MLN_GESTURE_PAN_OPTION_ENABLED: mln_gesture_pan_option_field = 1;
+pub const MLN_GESTURE_PAN_OPTION_GLIDES: mln_gesture_pan_option_field = 2;
+pub const MLN_GESTURE_PAN_OPTION_MOMENTUM: mln_gesture_pan_option_field = 4;
+/// The fields that mln_gesture_pan_options sets.
+pub type mln_gesture_pan_option_field = u32;
+/// A set of mln_gesture_pan_option_field bits.
+pub type mln_gesture_pan_option_fields = u32;
+/// How gestures move the map's content.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_pan_options {
+    pub fields: mln_gesture_pan_option_fields,
+    /// Whether gestures pan: drags, two fingers moving together, and deltas.
+    pub enabled: bool,
+    /// Whether a release glides on.
+    pub glides: bool,
+    pub momentum: mln_momentum_decay,
+}
+pub const MLN_GESTURE_AXIS_OPTION_ENABLED: mln_gesture_axis_option_field = 1;
+pub const MLN_GESTURE_AXIS_OPTION_GLIDES: mln_gesture_axis_option_field = 2;
+pub const MLN_GESTURE_AXIS_OPTION_MOMENTUM: mln_gesture_axis_option_field = 4;
+pub const MLN_GESTURE_AXIS_OPTION_SNAPS: mln_gesture_axis_option_field = 8;
+pub const MLN_GESTURE_AXIS_OPTION_SNAP: mln_gesture_axis_option_field = 16;
+pub const MLN_GESTURE_AXIS_OPTION_NOTCHES: mln_gesture_axis_option_field = 32;
+/// The fields that mln_gesture_axis_options sets.
+pub type mln_gesture_axis_option_field = u32;
+/// A set of mln_gesture_axis_option_field bits.
+pub type mln_gesture_axis_option_fields = u32;
+/// How gestures move the zoom, the bearing, or the pitch.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_axis_options {
+    pub fields: mln_gesture_axis_option_fields,
+    /// Whether gestures move the part.
+    pub enabled: bool,
+    /// Whether a release glides on.
+    pub glides: bool,
+    pub momentum: mln_momentum_decay,
+    /// Whether the part settles once its glide ends.
+    pub snaps: bool,
+    pub snap: mln_momentum_snap,
+    /** Where the part reports notches while gestures, their glides, and their
+ snaps move it, replacing the ones it had. Several notches at one value
+ report one event, with the kind of the first in the list.*/
+    pub notches: *const mln_gesture_notch,
+    pub notch_count: usize,
+}
+/// Camera-level rules for each part of the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_axes {
+    pub pan: mln_gesture_pan_options,
+    pub zoom: mln_gesture_axis_options,
+    pub bearing: mln_gesture_axis_options,
+    pub pitch: mln_gesture_axis_options,
+}
+pub const MLN_GESTURE_DRAG_OPTION_PAN: mln_gesture_drag_option_field = 1;
+pub const MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX: mln_gesture_drag_option_field = 2;
+pub const MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX: mln_gesture_drag_option_field = 4;
+pub const MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR: mln_gesture_drag_option_field = 8;
+/// The fields that mln_gesture_drag_options sets.
+pub type mln_gesture_drag_option_field = u32;
+/// A set of mln_gesture_drag_option_field bits.
+pub type mln_gesture_drag_option_fields = u32;
+/// How single-pointer drags move the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_drag_options {
+    pub fields: mln_gesture_drag_option_fields,
+    /// Whether single-pointer pan drags pan the map.
+    pub pan: bool,
+    /// Degrees of bearing per logical pixel of rightward rotate drag. Finite.
+    pub rotate_bearing_per_px: f64,
+    /** Degrees of pitch per logical pixel of downward rotate drag; negative tilts
+ up as the pointer drags up. Finite.*/
+    pub rotate_pitch_per_px: f64,
+    /// Point held fixed while a rotate drag turns or tilts the map.
+    pub rotate_anchor: mln_gesture_anchor,
+}
+pub const MLN_GESTURE_PINCH_OPTION_PAN: mln_gesture_pinch_option_field = 1;
+pub const MLN_GESTURE_PINCH_OPTION_ZOOM: mln_gesture_pinch_option_field = 2;
+pub const MLN_GESTURE_PINCH_OPTION_ROTATE: mln_gesture_pinch_option_field = 4;
+pub const MLN_GESTURE_PINCH_OPTION_PITCH: mln_gesture_pinch_option_field = 8;
+pub const MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM: mln_gesture_pinch_option_field = 16;
+pub const MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR: mln_gesture_pinch_option_field = 32;
+pub const MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR: mln_gesture_pinch_option_field = 64;
+pub const MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX: mln_gesture_pinch_option_field = 128;
+/// The fields that mln_gesture_pinch_options sets.
+pub type mln_gesture_pinch_option_field = u32;
+/// A set of mln_gesture_pinch_option_field bits.
+pub type mln_gesture_pinch_option_fields = u32;
+/// How two-pointer pinch, twist, and tilt gestures move the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_pinch_options {
+    pub fields: mln_gesture_pinch_option_fields,
+    /// Whether two fingers moving together pan the map.
+    pub pan: bool,
+    /// Whether spreading or closing two fingers zooms the map.
+    pub zoom: bool,
+    /// Whether twisting two fingers rotates the map.
+    pub rotate: bool,
+    /// Whether dragging two fingers vertically tilts the map.
+    pub pitch: bool,
+    /// When false, a pinch does not rotate once it starts zooming.
+    pub rotate_during_zoom: bool,
+    /// Point held fixed while a pinch zooms.
+    pub zoom_anchor: mln_gesture_anchor,
+    /// Point held fixed while a pinch rotates.
+    pub rotate_anchor: mln_gesture_anchor,
+    /** Degrees of pitch per logical pixel of downward two-finger drag; negative
+ tilts up as fingers move up. Finite.*/
+    pub pitch_per_px: f64,
+}
+pub const MLN_GESTURE_TAP_DRAG_OPTION_ENABLED: mln_gesture_tap_drag_option_field = 1;
+pub const MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX: mln_gesture_tap_drag_option_field = 2;
+pub const MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR: mln_gesture_tap_drag_option_field = 4;
+/// The fields that mln_gesture_tap_drag_options sets.
+pub type mln_gesture_tap_drag_option_field = u32;
+/// A set of mln_gesture_tap_drag_option_field bits.
+pub type mln_gesture_tap_drag_option_fields = u32;
+/// How a double-tap drag (quick zoom) zooms the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_tap_drag_options {
+    pub fields: mln_gesture_tap_drag_option_fields,
+    /// Whether a held second press after a tap zooms instead of panning.
+    pub enabled: bool,
+    /** Zoom levels per logical pixel downward; negative zooms in as the pointer
+ moves up. Finite.*/
+    pub zoom_per_px: f64,
+    /// Point held fixed while zooming.
+    pub anchor: mln_gesture_anchor,
+}
+pub const MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED: mln_gesture_tap_zoom_option_field = 1;
+pub const MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS: mln_gesture_tap_zoom_option_field = 2;
+pub const MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR: mln_gesture_tap_zoom_option_field = 4;
+/// The fields that mln_gesture_tap_zoom_options sets.
+pub type mln_gesture_tap_zoom_option_field = u32;
+/// A set of mln_gesture_tap_zoom_option_field bits.
+pub type mln_gesture_tap_zoom_option_fields = u32;
+/// How a double tap or two-finger tap zooms the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_tap_zoom_options {
+    pub fields: mln_gesture_tap_zoom_option_fields,
+    /** Whether the tap zooms the camera. When false, the tap still reports its
+ event for the host to handle.*/
+    pub enabled: bool,
+    /// Zoom levels added on tap; negative zooms out. Finite.
+    pub zoom_levels: f64,
+    /// Point held fixed while zooming.
+    pub anchor: mln_gesture_anchor,
+}
+pub const MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED: mln_gesture_box_zoom_option_field = 1;
+pub const MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS: mln_gesture_box_zoom_option_field = 2;
+/// The fields that mln_gesture_box_zoom_options sets.
+pub type mln_gesture_box_zoom_option_field = u32;
+/// A set of mln_gesture_box_zoom_option_field bits.
+pub type mln_gesture_box_zoom_option_fields = u32;
+/// How a box-zoom drag zooms the camera.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_box_zoom_options {
+    pub fields: mln_gesture_box_zoom_option_fields,
+    /// Whether box-zoom drags draw a box and zoom to it on release.
+    pub enabled: bool,
+    /// Ease duration in milliseconds; zero jumps immediately. Not negative.
+    pub duration_ms: f64,
+}
+pub const MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS: mln_gesture_delta_option_field = 1;
+pub const MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM: mln_gesture_delta_option_field = 2;
+pub const MLN_GESTURE_DELTA_OPTION_IDLE_MS: mln_gesture_delta_option_field = 4;
+/// The fields that mln_gesture_delta_options sets.
+pub type mln_gesture_delta_option_field = u32;
+/// A set of mln_gesture_delta_option_field bits.
+pub type mln_gesture_delta_option_fields = u32;
+/// How discrete and continuous deltas ease and idle.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_delta_options {
+    pub fields: mln_gesture_delta_option_fields,
+    /** Ease duration for discrete deltas in milliseconds; zero applies the full
+ delta immediately within the zoom range without stepping across frames.*/
+    pub step_duration_ms: f64,
+    /** Maximum zoom levels applied in one step for continuous deltas and eased
+ discrete steps; not applied to immediate discrete deltas when
+ `step_duration_ms` is zero. Finite and at least 1e-6.*/
+    pub max_step_zoom: f64,
+    /** Milliseconds after the last delta input and ease before the delta gesture
+ ends. Not negative.*/
+    pub idle_ms: f64,
+}
+/// Per-gesture recognition and mapping rules.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_behavior_options {
+    pub drag: mln_gesture_drag_options,
+    pub pinch: mln_gesture_pinch_options,
+    pub tap_drag: mln_gesture_tap_drag_options,
+    pub double_tap: mln_gesture_tap_zoom_options,
+    pub two_finger_tap: mln_gesture_tap_zoom_options,
+    pub box_zoom: mln_gesture_box_zoom_options,
+    pub deltas: mln_gesture_delta_options,
+}
+pub const MLN_GESTURE_METRIC_TOUCH_SLOP: mln_gesture_metric_field = 1;
+pub const MLN_GESTURE_METRIC_POINTER_SLOP: mln_gesture_metric_field = 2;
+pub const MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP: mln_gesture_metric_field = 4;
+pub const MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS: mln_gesture_metric_field = 8;
+pub const MLN_GESTURE_METRIC_LONG_PRESS_MS: mln_gesture_metric_field = 16;
+pub const MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD: mln_gesture_metric_field = 32;
+pub const MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD: mln_gesture_metric_field = 64;
+pub const MLN_GESTURE_METRIC_PINCH_PITCH_SLOP: mln_gesture_metric_field = 128;
+/// The fields that mln_gesture_metrics sets.
+pub type mln_gesture_metric_field = u32;
+/// A set of mln_gesture_metric_field bits.
+pub type mln_gesture_metric_fields = u32;
+/** Platform and accessibility metrics: slops, timeouts, and multi-touch
+ recognition thresholds. Distances are in logical pixels and times in
+ milliseconds.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_metrics {
+    pub fields: mln_gesture_metric_fields,
+    /// How far a touch press may move before a drag starts. Not negative.
+    pub touch_slop: f64,
+    /// How far a mouse or pen press may move before a drag starts. Not negative.
+    pub pointer_slop: f64,
+    /** Maximum distance between taps of a double tap or travel of a two-finger
+ tap.*/
+    pub double_tap_slop: f64,
+    /** Maximum time between the two taps of a double tap or fingers of a
+ two-finger tap.*/
+    pub double_tap_interval_ms: f64,
+    /// How long a press stays still to become a long press. Positive.
+    pub long_press_ms: f64,
+    /// Zoom levels a pinch spreads or closes before zooming starts. Not negative.
+    pub pinch_zoom_threshold: f64,
+    /// Arc pixels a twist travels before rotating starts. Not negative.
+    pub pinch_rotate_threshold: f64,
+    /** Pixels both fingers move before two-finger pitch vs pinch is decided. Not
+ negative.*/
+    pub pinch_pitch_slop: f64,
+}
+/** How a gesture recognizer moves each part of the camera, interprets gestures,
+ and applies platform metrics.
+
+ Settings whose bits aren't set keep their values. A new recognizer moves
+ every axis and glides each by friction with a half-life of 140 ms, a minimum
+ speed of 0, and no maximum speed or distance, with these exceptions:
+
+ - Pan stops at 10 logical pixels per second, needs a release of at least
+   200, and counts a release faster than 10000 as 10000.
+ - Zoom stops at 0.01 levels per second and glides at most 2.5 levels. Its
+   snap, when on, settles on the nearest whole level within half a level.
+ - Bearing stops at 1 degree per second and needs a release of at least 60.
+   It snaps to north within 7 degrees, and has a notch of kind 0 at north.
+ - Pitch stops at 1 degree per second and needs a release of at least 5. Its
+   snap, when on, settles flat within 7 degrees.
+
+ Snaps take 300 ms. Single-pointer drags pan, rotate at 0.5 degrees per pixel
+ right and tilt at -0.5 degrees per pixel down around the camera center, and
+ box-zoom over 500 ms. Two-finger pinches pan, zoom, rotate (including during
+ zoom), and tilt at -0.5 degrees per pixel down, anchoring zoom and rotation
+ at the midpoint. A double tap zooms in 1 level and a two-finger tap out 1
+ level around the focal point; a double-tap drag zooms in 1/128 level per
+ logical pixel down around the camera center. Discrete deltas ease over
+ 200 ms (at most 1 level per step) and idle after 200 ms. Default metrics are
+ 8 px touch slop, 3 px pointer slop, 40 px double-tap slop, 300 ms double-tap
+ interval, 500 ms long press, 0.1 level pinch zoom threshold, 25 px pinch
+ rotate threshold, and 2 px pinch pitch slop.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_options {
+    pub size: u32,
+    pub axes: mln_gesture_axes,
+    pub gestures: mln_gesture_behavior_options,
+    pub metrics: mln_gesture_metrics,
+}
+pub const MLN_POINTER_KIND_MOUSE: mln_pointer_kind = 0;
+/// Touches use `touch_slop` and may track multiple simultaneous pointers.
+pub const MLN_POINTER_KIND_TOUCH: mln_pointer_kind = 1;
+/// Touches use `touch_slop` and may track multiple simultaneous pointers.
+pub const MLN_POINTER_KIND_PEN: mln_pointer_kind = 2;
+/// What kind of device a pointer is.
+pub type mln_pointer_kind = u32;
+/// Pans the map, unless held modes override it.
+pub const MLN_GESTURE_DRAG_PAN: mln_gesture_drag_action = 0;
+/** Never starts a single-pointer drag; taps, long presses, and any gestures
+ opted into via mln_gesture_pointer_flags (pinch, double-tap drag) still
+ run.*/
+pub const MLN_GESTURE_DRAG_NONE: mln_gesture_drag_action = 1;
+/// Sideways turns the map and up and down tilts it.
+pub const MLN_GESTURE_DRAG_ROTATE: mln_gesture_drag_action = 2;
+/// Draws a box that the map zooms to when the pointer lifts.
+pub const MLN_GESTURE_DRAG_BOX_ZOOM: mln_gesture_drag_action = 3;
+/// What a single-pointer drag does once the pointer crosses its slop.
+pub type mln_gesture_drag_action = u32;
+/// May join a two-pointer pinch, twist, or tilt (independent of drag_action).
+pub const MLN_GESTURE_POINTER_ALLOW_PINCH: mln_gesture_pointer_flag = 1;
+/** May start a double-tap drag (quick zoom) when pressed right after a tap
+ (takes precedence over drag_action, including MLN_GESTURE_DRAG_NONE).*/
+pub const MLN_GESTURE_POINTER_ALLOW_TAP_DRAG: mln_gesture_pointer_flag = 2;
+/// A double tap by this pointer zooms out instead of in.
+pub const MLN_GESTURE_POINTER_ZOOM_OUT: mln_gesture_pointer_flag = 4;
+/// Per-pointer gesture capabilities on MLN_GESTURE_INPUT_POINTER_DOWN.
+pub type mln_gesture_pointer_flag = u32;
+/// A set of mln_gesture_pointer_flag bits.
+pub type mln_gesture_pointer_flags = u32;
+/// Sideways turns the map and up and down tilts it.
+pub const MLN_GESTURE_MODE_ROTATE: mln_gesture_mode = 1;
+/// Draws a box that the map zooms to when the pointer lifts.
+pub const MLN_GESTURE_MODE_BOX_ZOOM: mln_gesture_mode = 2;
+/// A double tap zooms out instead of in.
+pub const MLN_GESTURE_MODE_ZOOM_OUT: mln_gesture_mode = 4;
+/** What held keys select for MLN_GESTURE_DRAG_PAN drags and double taps
+ (MLN_GESTURE_INPUT_MODES). A drag reads the modes when it crosses slop and
+ keeps them until it ends, and a double tap when it lifts; rotating wins over
+ a box zoom.*/
+pub type mln_gesture_mode = u32;
+/// A set of mln_gesture_mode bits.
+pub type mln_gesture_modes = u32;
+pub const MLN_GESTURE_INPUT_POINTER_DOWN: mln_gesture_input_type = 1;
+pub const MLN_GESTURE_INPUT_POINTER_MOVE: mln_gesture_input_type = 2;
+pub const MLN_GESTURE_INPUT_POINTER_UP: mln_gesture_input_type = 3;
+/** The platform or the host took the pointer away, as on a system gesture,
+ lost capture, or Escape during a box zoom: no tap and no glide.*/
+pub const MLN_GESTURE_INPUT_POINTER_CANCEL: mln_gesture_input_type = 4;
+/// The modes that held keys select, for every pointer.
+pub const MLN_GESTURE_INPUT_MODES: mln_gesture_input_type = 5;
+/// The modes that held keys select, for every pointer.
+pub const MLN_GESTURE_INPUT_DELTA: mln_gesture_input_type = 6;
+/// The modes that held keys select, for every pointer.
+pub const MLN_GESTURE_INPUT_DELTA_END: mln_gesture_input_type = 7;
+/** The platform took the deltas under way away: nothing continues, and the
+ camera's animations stop. During a pointer gesture it does nothing.*/
+pub const MLN_GESTURE_INPUT_DELTA_CANCEL: mln_gesture_input_type = 8;
+/// The kind of an mln_gesture_input.
+pub type mln_gesture_input_type = u32;
+/** A pointer went down. The host sends no pointer whose buttons mean nothing,
+ such as a mouse's middle button.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_pointer_down {
+    pub id: u32,
+    pub kind: mln_pointer_kind,
+    pub position: mln_screen_point,
+    pub drag_action: mln_gesture_drag_action,
+    pub flags: mln_gesture_pointer_flags,
+}
+/// A pointer moved, went up, or was taken away.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_pointer {
+    pub id: u32,
+    /// Unused for MLN_GESTURE_INPUT_POINTER_CANCEL.
+    pub position: mln_screen_point,
+}
+/** Camera movement from anything but a pointer, such as a wheel, a trackpad
+ scroll, a dial, a crown, keys, buttons, or a pinch or a pan that the
+ platform recognized, which the host converts into camera units. Zooms and
+ turns hold `anchor` in place when `has_anchor` is true, or the padded camera
+ center when false. A platform pinch that scales by `s` and turns its fingers
+ `r` degrees clockwise is a zoom of log2(`s`) and a bearing of -`r` around
+ its center.
+
+ A continuous delta, such as a trackpad scroll or a platform pinch, applies
+ at once. A discrete one, such as a wheel detent or a key press, eases, and a
+ quick run of them merges into one ease that speeds up. Deltas are one
+ gesture until they idle, or until MLN_GESTURE_INPUT_DELTA_END or
+ MLN_GESTURE_INPUT_DELTA_CANCEL ends them. During a pointer gesture they join
+ it, and a pointer that goes down takes over from them. The recommended
+ amounts are a third of a level per wheel detent, 1/300 of a level per pixel
+ of trackpad scrolling, and, for keys, 100 logical pixels of pan, a level of
+ zoom, 15 degrees of bearing, and 10 of pitch.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_delta {
+    /** Whether `anchor` holds a screen point; false anchors at the padded camera
+ center.*/
+    pub has_anchor: bool,
+    pub anchor: mln_screen_point,
+    pub discrete: bool,
+    /// How far the map's content moves on the screen, in logical pixels.
+    pub pan: mln_screen_point,
+    /// Zoom levels to add.
+    pub zoom: f64,
+    /// Degrees to turn clockwise.
+    pub bearing: f64,
+    /// Degrees to tilt.
+    pub pitch: f64,
+}
+/** The speeds of a release that the platform measured, per second in
+ mln_gesture_delta's units. Zooms and turns hold `anchor` in place when
+ `has_anchor` is true, or the padded camera center when false.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_fling {
+    /** Whether `anchor` holds a screen point; false anchors at the padded camera
+ center.*/
+    pub has_anchor: bool,
+    pub anchor: mln_screen_point,
+    /// Logical pixels per second that the map's content moves on the screen.
+    pub pan: mln_screen_point,
+    /// Zoom levels per second.
+    pub zoom: f64,
+    /// Degrees per second of bearing, clockwise.
+    pub bearing: f64,
+    /// Degrees per second of pitch.
+    pub pitch: f64,
+}
+/** The platform ended the deltas under way, as when the fingers of a pinch or a
+ pan it recognized lift. They glide on at `fling`, or without one at the
+ speed their continuous deltas had over their last 100 ms, by the options'
+ momentum. With no deltas under way, a fling starts and releases a gesture of
+ its own, such as an Android Auto fling. Discrete deltas still easing finish
+ their ease. During a pointer gesture it does nothing.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_delta_end {
+    /// Whether `fling` holds the platform's speeds.
+    pub has_fling: bool,
+    pub fling: mln_gesture_fling,
+}
+/// The input of an mln_gesture_input.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_gesture_input_data {
+    pub pointer_down: mln_gesture_pointer_down,
+    pub pointer_move: mln_gesture_pointer,
+    pub pointer_up: mln_gesture_pointer,
+    pub pointer_cancel: mln_gesture_pointer,
+    pub modes: mln_gesture_modes,
+    pub delta: mln_gesture_delta,
+    pub delta_end: mln_gesture_delta_end,
+}
+/** One input, in logical pixels from the map's top-left corner.
+
+ When the view loses focus, the host cancels the pointers it sent and sends
+ empty modes.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_gesture_input {
+    pub size: u32,
+    pub type_: mln_gesture_input_type,
+    pub data: mln_gesture_input_data,
+}
+/** A pointer pressed and lifted without moving the map, before a long press.
+ Reported immediately on lift, including for each tap of a double tap.*/
+pub const MLN_GESTURE_EVENT_TAP: mln_gesture_event_type = 1;
+/// The second tap of a double tap.
+pub const MLN_GESTURE_EVENT_DOUBLE_TAP: mln_gesture_event_type = 2;
+/// Two fingers tapped together.
+pub const MLN_GESTURE_EVENT_TWO_FINGER_TAP: mln_gesture_event_type = 3;
+/** A gesture, its glide, or its snap moved a part to or across a notch. A
+ gesture that starts at a notch reports it only once it leaves and comes
+ back, a part reports at most one notch every 50 ms, and box zooms report
+ none.*/
+pub const MLN_GESTURE_EVENT_NOTCH: mln_gesture_event_type = 4;
+/** A pointer stayed pressed and still for the long-press timeout. Its lift
+ makes no tap. The recognizer reports it from mln_gesture_recognizer_tick()
+ while the pointer is down, or on its lift without a tick in time.*/
+pub const MLN_GESTURE_EVENT_LONG_PRESS: mln_gesture_event_type = 5;
+/** A tap confirmed not to be the first tap of a double tap or double-tap
+ drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
+ when that interval is zero, or when a later press cannot pair with it).*/
+pub const MLN_GESTURE_EVENT_SINGLE_TAP: mln_gesture_event_type = 6;
+/// The kind of an mln_gesture_event.
+pub type mln_gesture_event_type = u32;
+/// A tap, at `position`, by the pointer `id`.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_tap {
+    /// Unused for MLN_GESTURE_EVENT_TWO_FINGER_TAP.
+    pub id: u32,
+    pub position: mln_screen_point,
+}
+pub const MLN_GESTURE_AXIS_ZOOM: mln_gesture_axis = 0;
+pub const MLN_GESTURE_AXIS_BEARING: mln_gesture_axis = 1;
+pub const MLN_GESTURE_AXIS_PITCH: mln_gesture_axis = 2;
+/// The part of the camera that a notch is on.
+pub type mln_gesture_axis = u32;
+/// A notch that a part reached.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_notch_event {
+    pub axis: mln_gesture_axis,
+    /// The notch's kind, from the options.
+    pub kind: u32,
+    /// In the part's unit; a bearing from 0 up to 360 degrees.
+    pub value: f64,
+}
+/// The event of an mln_gesture_event.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_gesture_event_data {
+    pub tap: mln_gesture_tap,
+    pub double_tap: mln_gesture_tap,
+    pub two_finger_tap: mln_gesture_tap,
+    pub notch: mln_gesture_notch_event,
+    pub long_press: mln_gesture_tap,
+    pub single_tap: mln_gesture_tap,
+}
+/** What a gesture means beyond moving the camera. Double taps and two-finger
+ taps also zoom, as the options say.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_gesture_event {
+    pub type_: mln_gesture_event_type,
+    pub data: mln_gesture_event_data,
+}
+/// Not until the next input.
+pub const MLN_GESTURE_NEXT_TICK_NONE: mln_gesture_next_tick = 0;
+/** Every display frame, while a delta eases or a gesture, its glide, or its
+ snap may reach a notch.*/
+pub const MLN_GESTURE_NEXT_TICK_FRAME: mln_gesture_next_tick = 1;
+/** At `next_tick_ms`, on the inputs' clock: when a press becomes a long
+ press, or idle deltas end.*/
+pub const MLN_GESTURE_NEXT_TICK_AT: mln_gesture_next_tick = 2;
+/// When a gesture recognizer next needs mln_gesture_recognizer_tick().
+pub type mln_gesture_next_tick = u32;
+/// What an input or a tick did.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_gesture_result {
+    pub size: u32,
+    /** Whether the recognizer used the input, so the host stops the platform's
+ default for it. Ticks report false.*/
+    pub handled: bool,
+    pub next_tick: mln_gesture_next_tick,
+    /// For MLN_GESTURE_NEXT_TICK_AT.
+    pub next_tick_ms: f64,
+    /** Whether a box-zoom drag is drawing `box_zoom`, which the host shows, in
+ logical pixels corner to corner.*/
+    pub box_zoom_active: bool,
+    pub box_zoom: mln_screen_box,
+    /// The events that this input or tick reported, in order.
+    pub event_count: usize,
+    pub events: [mln_gesture_event; 4usize],
 }
 /** A JavaScript object that you lent the library, as a handle into the object
  table of the module instance that you loaded. 0 names no object.
@@ -2763,1435 +3778,6 @@ pub struct mln_render_target {
     pub kind: mln_render_target_kind,
     pub data: mln_render_target_data,
 }
-pub const MLN_STYLE_SOURCE_TYPE_UNKNOWN: mln_style_source_type = 0;
-pub const MLN_STYLE_SOURCE_TYPE_VECTOR: mln_style_source_type = 1;
-pub const MLN_STYLE_SOURCE_TYPE_RASTER: mln_style_source_type = 2;
-pub const MLN_STYLE_SOURCE_TYPE_RASTER_DEM: mln_style_source_type = 3;
-pub const MLN_STYLE_SOURCE_TYPE_GEO_JSON: mln_style_source_type = 4;
-pub const MLN_STYLE_SOURCE_TYPE_IMAGE: mln_style_source_type = 5;
-pub const MLN_STYLE_SOURCE_TYPE_VIDEO: mln_style_source_type = 6;
-pub const MLN_STYLE_SOURCE_TYPE_CUSTOM_GEOMETRY: mln_style_source_type = 7;
-pub const MLN_STYLE_SOURCE_TYPE_CUSTOM_VECTOR: mln_style_source_type = 8;
-/// The type of a style source.
-pub type mln_style_source_type = u32;
-pub const MLN_STYLE_SOURCE_INFO_TILE_JSON: mln_style_source_info_field = 1;
-pub const MLN_STYLE_SOURCE_INFO_BOUNDS: mln_style_source_info_field = 2;
-pub const MLN_STYLE_SOURCE_INFO_TILE_SIZE: mln_style_source_info_field = 4;
-pub const MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING: mln_style_source_info_field = 8;
-pub const MLN_STYLE_SOURCE_INFO_RASTER_ENCODING: mln_style_source_info_field = 16;
-pub const MLN_STYLE_SOURCE_INFO_GEO_JSON: mln_style_source_info_field = 32;
-/// The fields that mln_style_source_info sets.
-pub type mln_style_source_info_field = u32;
-/// A set of mln_style_source_info_field bits.
-pub type mln_style_source_info_fields = u32;
-pub const MLN_STYLE_TILE_SCHEME_XYZ: mln_style_tile_scheme = 0;
-pub const MLN_STYLE_TILE_SCHEME_TMS: mln_style_tile_scheme = 1;
-/// Whether a tileset counts tile rows from the north (XYZ) or the south (TMS).
-pub type mln_style_tile_scheme = u32;
-pub const MLN_STYLE_VECTOR_TILE_ENCODING_MVT: mln_style_vector_tile_encoding = 0;
-pub const MLN_STYLE_VECTOR_TILE_ENCODING_MLT: mln_style_vector_tile_encoding = 1;
-/// The format of vector tiles.
-pub type mln_style_vector_tile_encoding = u32;
-pub const MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX: mln_style_raster_dem_encoding = 0;
-pub const MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM: mln_style_raster_dem_encoding = 1;
-/// How a raster DEM tile encodes elevation in its colors.
-pub type mln_style_raster_dem_encoding = u32;
-/// A range of image pixels, from `from` to `to`, that stretches to fit text.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_image_stretch {
-    pub from: f32,
-    pub to: f32,
-}
-/// The area of an image, in image pixels, that text fits inside.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_image_content {
-    pub left: f32,
-    pub top: f32,
-    pub right: f32,
-    pub bottom: f32,
-}
-pub const MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK: mln_style_image_text_fit = 0;
-pub const MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY: mln_style_image_text_fit = 1;
-pub const MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL: mln_style_image_text_fit = 2;
-/// How an image stretches to fit text along one axis.
-pub type mln_style_image_text_fit = u32;
-pub const MLN_STYLE_LAYER_VISIBILITY_VISIBLE: mln_style_layer_visibility = 0;
-pub const MLN_STYLE_LAYER_VISIBILITY_NONE: mln_style_layer_visibility = 1;
-/// Whether a layer shows.
-pub type mln_style_layer_visibility = u32;
-pub const MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM: mln_geo_json_source_option_field = 1;
-pub const MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM: mln_geo_json_source_option_field = 2;
-pub const MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE: mln_geo_json_source_option_field = 4;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM: mln_geo_json_source_option_field = 8;
-pub const MLN_GEO_JSON_SOURCE_OPTION_BUFFER: mln_geo_json_source_option_field = 16;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS: mln_geo_json_source_option_field = 32;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS: mln_geo_json_source_option_field = 64;
-pub const MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS: mln_geo_json_source_option_field = 128;
-pub const MLN_GEO_JSON_SOURCE_OPTION_CLUSTER: mln_geo_json_source_option_field = 256;
-/// The fields that mln_geo_json_source_options sets.
-pub type mln_geo_json_source_option_field = u32;
-/// A set of mln_geo_json_source_option_field bits.
-pub type mln_geo_json_source_option_fields = u32;
-pub const MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MIN_ZOOM: mln_custom_geometry_source_option_field = 1;
-pub const MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MAX_ZOOM: mln_custom_geometry_source_option_field = 2;
-pub const MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TOLERANCE: mln_custom_geometry_source_option_field = 4;
-pub const MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TILE_SIZE: mln_custom_geometry_source_option_field = 8;
-pub const MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_BUFFER: mln_custom_geometry_source_option_field = 16;
-pub const MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_CLIP: mln_custom_geometry_source_option_field = 32;
-pub const MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_WRAP: mln_custom_geometry_source_option_field = 64;
-/// The fields that mln_custom_geometry_source_options sets.
-pub type mln_custom_geometry_source_option_field = u32;
-/// A set of mln_custom_geometry_source_option_field bits.
-pub type mln_custom_geometry_source_option_fields = u32;
-pub const MLN_CUSTOM_VECTOR_SOURCE_OPTION_MIN_ZOOM: mln_custom_vector_source_option_field = 1;
-pub const MLN_CUSTOM_VECTOR_SOURCE_OPTION_MAX_ZOOM: mln_custom_vector_source_option_field = 2;
-/// The fields that mln_custom_vector_source_options sets.
-pub type mln_custom_vector_source_option_field = u32;
-/// A set of mln_custom_vector_source_option_field bits.
-pub type mln_custom_vector_source_option_fields = u32;
-pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: mln_style_image_option_field = 1;
-pub const MLN_STYLE_IMAGE_OPTION_SDF: mln_style_image_option_field = 2;
-pub const MLN_STYLE_IMAGE_OPTION_STRETCH_X: mln_style_image_option_field = 4;
-pub const MLN_STYLE_IMAGE_OPTION_STRETCH_Y: mln_style_image_option_field = 8;
-pub const MLN_STYLE_IMAGE_OPTION_CONTENT: mln_style_image_option_field = 16;
-pub const MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH: mln_style_image_option_field = 32;
-pub const MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT: mln_style_image_option_field = 64;
-pub const MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED: mln_style_image_option_field = 128;
-/// The fields that mln_style_image_options sets.
-pub type mln_style_image_option_field = u32;
-/// A set of mln_style_image_option_field bits.
-pub type mln_style_image_option_fields = u32;
-pub const MLN_STYLE_IMAGE_INFO_CONTENT: mln_style_image_info_field = 1;
-pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH: mln_style_image_info_field = 2;
-pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT: mln_style_image_info_field = 4;
-/// The fields that mln_style_image_info sets.
-pub type mln_style_image_info_field = u32;
-/// A set of mln_style_image_info_field bits.
-pub type mln_style_image_info_fields = u32;
-pub const MLN_STYLE_TRANSITION_OPTION_DURATION: mln_style_transition_option_field = 1;
-pub const MLN_STYLE_TRANSITION_OPTION_DELAY: mln_style_transition_option_field = 2;
-pub const MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_style_transition_option_field = 4;
-pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field = 8;
-/// The fields that mln_style_transition_options sets.
-pub type mln_style_transition_option_field = u32;
-/// A set of mln_style_transition_option_field bits.
-pub type mln_style_transition_option_fields = u32;
-/// The tiles of a source, as the style lists them.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_source_tile_info {
-    pub tile_urls: *const mln_buffer_view,
-    pub tile_url_count: usize,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub scheme: mln_style_tile_scheme,
-}
-/** Options for a GeoJSON
- [source](https://maplibre.org/maplibre-style-spec/sources/#geojson).
-
- Zoom levels are whole numbers.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_geo_json_source_options {
-    pub size: u32,
-    pub fields: mln_geo_json_source_option_fields,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub tolerance: f64,
-    /// The last zoom level that has clusters, at most 30.
-    pub cluster_max_zoom: f64,
-    /// The `clusterProperties` object, or empty for none.
-    pub cluster_properties: mln_buffer_view,
-    pub buffer: u32,
-    pub cluster_radius: u32,
-    /// At most 4294967295 on a 32-bit target.
-    pub cluster_min_points: u64,
-    pub line_metrics: bool,
-    pub cluster: bool,
-}
-/// A source in the map's style.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_source_info {
-    pub id: mln_buffer_view,
-    pub type_: mln_style_source_type,
-    pub fields: mln_style_source_info_fields,
-    pub is_volatile: bool,
-    pub attribution: mln_buffer_view,
-    pub url: mln_buffer_view,
-    /// The tiles that the style lists in the source itself, instead of at a URL.
-    pub tile_json: mln_style_source_tile_info,
-    pub bounds: mln_lat_lng_bounds,
-    pub tile_size: u32,
-    pub vector_encoding: mln_style_vector_tile_encoding,
-    pub raster_encoding: mln_style_raster_dem_encoding,
-    /// A GeoJSON source's options, with every field set.
-    pub geo_json: mln_geo_json_source_options,
-}
-/// A layer in the map's style.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_layer_info {
-    pub id: mln_buffer_view,
-    /** The layer's [type](https://maplibre.org/maplibre-style-spec/layers/#type),
- such as `fill`.*/
-    pub type_: mln_buffer_view,
-    pub source_id: mln_buffer_view,
-    pub source_layer: mln_buffer_view,
-    /** The zoom level where the layer starts to show, or negative infinity when
- the layer doesn't set one.*/
-    pub min_zoom: f64,
-    /** The zoom level where the layer stops showing, or infinity when the layer
- doesn't set one.*/
-    pub max_zoom: f64,
-    pub visibility: mln_style_layer_visibility,
-}
-/// A tile's zoom level `z`, column `x`, and row `y`, with row 0 at the north.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_canonical_tile_id {
-    pub z: u32,
-    pub x: u32,
-    pub y: u32,
-}
-/** Asks for the data of a tile in a custom source.
-
- `map` and `source_id` name the source that asks. Return quickly. Once the
- data is ready, pass it to mln_map_set_custom_geometry_source_tile_data() or
- mln_map_set_custom_vector_source_tile_data(). If it fails to load, report
- that with mln_map_set_custom_geometry_source_tile_error() or
- mln_map_set_custom_vector_source_tile_error().
-
- Lifetimes:
- `source_id` stays valid until the callback returns. The callback borrows
- `map`, so it must not release it.*/
-pub type mln_custom_source_fetch_tile_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        map: mln_map,
-        source_id: mln_buffer_view,
-        tile_id: mln_canonical_tile_id,
-    ),
->;
-/** Reports that a custom source no longer needs a tile.
-
- `map` and `source_id` name the source.
-
- Lifetimes:
- `source_id` stays valid until the callback returns. The callback borrows
- `map`, so it must not release it.*/
-pub type mln_custom_source_cancel_tile_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        map: mln_map,
-        source_id: mln_buffer_view,
-        tile_id: mln_canonical_tile_id,
-    ),
->;
-/** The callbacks and options of a custom geometry source.
-
- Zoom levels are whole numbers from 0 to 32.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_custom_geometry_source_options {
-    pub size: u32,
-    pub fields: mln_custom_geometry_source_option_fields,
-    pub fetch_tile: mln_custom_source_fetch_tile_callback,
-    pub cancel_tile: mln_custom_source_cancel_tile_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    /// How far, in pixels, simplified geometry can stray from the original.
-    pub tolerance: f64,
-    /// The width of a tile in pixels, a power of two no larger than 8192.
-    pub tile_size: u32,
-    /** The width in pixels of the margin around a tile that holds geometry from
- beyond its edges. `buffer` times 8192 / `tile_size` must be at most 65535.*/
-    pub buffer: u32,
-    /// Whether to cut geometry at the outer edge of a tile's margin.
-    pub clip: bool,
-    /// Whether to wrap geometry that crosses the antimeridian.
-    pub wrap: bool,
-    pub release_user_data: mln_user_data_release,
-    pub queue: mln_delivery_queue,
-}
-/** The callbacks and options of a custom vector source.
-
- Zoom levels are whole numbers from 0 to 32.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_custom_vector_source_options {
-    pub size: u32,
-    pub fields: mln_custom_vector_source_option_fields,
-    pub fetch_tile: mln_custom_source_fetch_tile_callback,
-    pub cancel_tile: mln_custom_source_cancel_tile_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub min_zoom: f64,
-    pub max_zoom: f64,
-    pub release_user_data: mln_user_data_release,
-    pub queue: mln_delivery_queue,
-}
-/// An image of 8-bit RGBA pixels whose colors are multiplied by their alpha.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_premultiplied_rgba8_image {
-    pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    /** The number of bytes from the start of one row to the start of the next, at
- least `width` * 4.*/
-    pub stride: u32,
-    /// The rows of pixels, `stride` bytes apart, from the top row down.
-    pub pixels: *const u8,
-    pub byte_length: usize,
-}
-/** Options for a style image, as the
- [sprite](https://maplibre.org/maplibre-style-spec/sprite/) spec describes
- them.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_image_options {
-    pub size: u32,
-    pub fields: mln_style_image_option_fields,
-    /// The ranges of columns that stretch, in increasing order without overlap.
-    pub stretch_x: *const mln_image_stretch,
-    pub stretch_x_count: usize,
-    /// The ranges of rows that stretch, in increasing order without overlap.
-    pub stretch_y: *const mln_image_stretch,
-    pub stretch_y_count: usize,
-    pub content: mln_image_content,
-    pub text_fit_width: mln_style_image_text_fit,
-    pub text_fit_height: mln_style_image_text_fit,
-    pub pixel_ratio: f32,
-    pub sdf: bool,
-    /** Keeps the image after no layer uses it. Without this, the map can remove
- an image that it asked for through
- MLN_RUNTIME_EVENT_MAP_STYLE_IMAGE_MISSING.*/
-    pub keep_unused: bool,
-}
-/// An image in the map's style.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_image_info {
-    pub width: u32,
-    pub height: u32,
-    pub fields: mln_style_image_info_fields,
-    /** The premultiplied RGBA pixels, in rows of `width` * 4 bytes, from the top
- row down.*/
-    pub pixels: mln_buffer_view,
-    pub stretch_x: *const mln_image_stretch,
-    pub stretch_x_count: usize,
-    pub stretch_y: *const mln_image_stretch,
-    pub stretch_y_count: usize,
-    pub content: mln_image_content,
-    pub text_fit_width: mln_style_image_text_fit,
-    pub text_fit_height: mln_style_image_text_fit,
-    pub pixel_ratio: f32,
-    pub sdf: bool,
-    pub keep_unused: bool,
-}
-/** The default
- [transition](https://maplibre.org/maplibre-style-spec/transition/) for
- changes to a style's paint properties.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_style_transition_options {
-    pub size: u32,
-    pub fields: mln_style_transition_option_fields,
-    pub duration_ms: f64,
-    pub delay_ms: f64,
-    /// Whether symbols fade in and out as the map places them.
-    pub enable_placement_transitions: bool,
-    /** The share of the change that a transition shows over the share of its
- duration. Without it, transitions ease in and out with
- (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it.*/
-    pub easing: mln_unit_bezier,
-}
-/** The frame that a custom layer draws into, as its callbacks get it.
-
- The view and the frame projection are the ones that the frame draws the map
- with, so they are never newer than the frame, unlike the map's camera.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_custom_layer_frame {
-    /// The camera, extent, and scale factor that the frame shows.
-    pub view: mln_map_view,
-    /// Where the frame draws the map, and the depth that it writes there.
-    pub frame_projection: mln_frame_projection,
-    /// The width of the frame's attachments, in physical pixels.
-    pub width: u32,
-    /// The height of the frame's attachments, in physical pixels.
-    pub height: u32,
-}
-/** The frame's Metal command buffer, outside the map's render pass.
-
- End each encoder that you make on `command_buffer` before the callback
- returns, and don't commit the buffer.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_metal_custom_layer_encoder {
-    /// The frame's `MTLCommandBuffer`, with no encoder open.
-    pub command_buffer: *mut ::core::ffi::c_void,
-}
-/** The frame's Vulkan command buffer, outside the map's render pass.
-
- Record work such as copies, compute dispatches, and render passes of your
- own, with the barriers that it needs. The map's render pass loads its
- attachments after a barrier of its own, but it doesn't wait for writes to
- your images: give those the barriers that your later reads need. Don't end
- or submit `command_buffer`.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_custom_layer_encoder {
-    /** The device that the session renders on. Make the objects that your
- commands use on `context.device`. Don't submit to `context.graphics_queue`
- from a callback.*/
-    pub context: mln_vulkan_context_descriptor,
-    /// The frame's `VkCommandBuffer`, recording outside a render pass.
-    pub command_buffer: *mut ::core::ffi::c_void,
-}
-/** The frame's D3D12 command list, outside the map's render pass.
-
- Record work such as copies and render passes of your own, with the barriers
- that it needs, and leave the resources that you use in the states that you
- found them in. Don't close or execute `command_list`. After the callback
- returns, the map sets its own descriptor heaps and root signature again.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_d3d12_custom_layer_encoder {
-    /// The `ID3D12Device` that the session renders on, to make objects with.
-    pub device: *mut ::core::ffi::c_void,
-    /// The frame's `ID3D12GraphicsCommandList`, outside a render pass.
-    pub command_list: *mut ::core::ffi::c_void,
-}
-/** The frame's WebGPU command encoder, outside the map's render pass.
-
- End each pass that you begin on `encoder` before the callback returns, and
- don't finish the encoder.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_custom_layer_encoder {
-    /// The `GPUDevice` that the session renders on.
-    pub device: mln_web_object,
-    /// The frame's `GPUCommandEncoder`, with no pass open.
-    pub encoder: mln_web_object,
-}
-/** The GPU commands of a frame outside the map's render pass, by the backend
- that the session renders with.
-
- An OpenGL session has no variant: its context is current, and it draws
- through no object that the callback needs.*/
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_custom_layer_encoder_data {
-    pub metal: mln_metal_custom_layer_encoder,
-    pub vulkan: mln_vulkan_custom_layer_encoder,
-    pub web_gpu: mln_web_gpu_custom_layer_encoder,
-    pub d3d12: mln_d3d12_custom_layer_encoder,
-}
-/// What a custom layer's prerender callback gets.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_custom_layer_prerender_parameters {
-    pub size: u32,
-    pub backend: mln_render_backend,
-    pub encoder: mln_custom_layer_encoder_data,
-    pub frame: mln_custom_layer_frame,
-}
-/** The map's Metal render pass, at a custom layer's place in the style.
-
- Set your own pipeline state, depth-stencil state, buffers, textures, and
- samplers on `encoder`, and any other state that your draws need. After the
- callback returns, the map sets the state that its own draws need again. Don't
- end `encoder`.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_metal_custom_layer_pass {
-    /// The pass's `MTLRenderCommandEncoder`.
-    pub encoder: *mut ::core::ffi::c_void,
-    /// The `MTLCommandBuffer` that `encoder` encodes into. Don't commit it.
-    pub command_buffer: *mut ::core::ffi::c_void,
-    /// The `MTLPixelFormat` of the pass's color attachment.
-    pub color_format: u64,
-    /** The `MTLPixelFormat` of the pass's depth attachment, or
- `MTLPixelFormatInvalid` when it has none.*/
-    pub depth_format: u64,
-    /** The `MTLPixelFormat` of the pass's stencil attachment, or
- `MTLPixelFormatInvalid` when it has none.*/
-    pub stencil_format: u64,
-    /// The sample count of the pass's attachments.
-    pub sample_count: u32,
-}
-/** The map's Vulkan render pass, at a custom layer's place in the style.
-
- Record draws into `command_buffer`, with pipelines that you make for
- `render_pass`, `subpass`, and `sample_count`. Bind your own pipeline,
- descriptor sets, vertex and index buffers, and push constants, and set the
- dynamic state that your pipelines have, such as the viewport and scissor.
- After the callback returns, the map binds and sets again what its own draws
- need. Your pipeline layouts can differ from the map's. Record nothing that a
- render pass can't hold, and don't end the render pass.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_custom_layer_pass {
-    /** The device that the session renders on. Make the objects that your
- commands use on `context.device`. Don't submit to `context.graphics_queue`
- from a callback.*/
-    pub context: mln_vulkan_context_descriptor,
-    /// The frame's `VkCommandBuffer`, recording inside `render_pass`.
-    pub command_buffer: *mut ::core::ffi::c_void,
-    /// The `VkRenderPass` that `command_buffer` records in.
-    pub render_pass: mln_vulkan_non_dispatchable_handle,
-    /// The index of the subpass that `command_buffer` records in.
-    pub subpass: u32,
-    /// The `VkSampleCountFlagBits` of the render pass's attachments.
-    pub sample_count: u32,
-    /// The `VkFormat` of the render pass's color attachment.
-    pub color_format: u32,
-    /** The `VkFormat` of the render pass's depth-stencil attachment, or
- `VK_FORMAT_UNDEFINED` when it has none.*/
-    pub depth_stencil_format: u32,
-}
-/** The map's D3D12 render pass, at a custom layer's place in the style.
-
- Set your own pipeline state, root signature, descriptor heaps, vertex and
- index buffers, primitive topology, viewport, scissor rectangle, and stencil
- reference, with pipeline states for `color_format` and
- `depth_stencil_format`, and draw. After the callback returns, the map sets
- again what its own draws need. Record nothing that a render pass can't
- hold, such as barriers, copies, or other render targets, and don't end the
- pass.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_d3d12_custom_layer_pass {
-    /// The `ID3D12Device` that the session renders on, to make objects with.
-    pub device: *mut ::core::ffi::c_void,
-    /** The frame's `ID3D12GraphicsCommandList`, in the render pass that
- `BeginRenderPass` began.*/
-    pub command_list: *mut ::core::ffi::c_void,
-    /// The `D3D12_CPU_DESCRIPTOR_HANDLE` of the pass's render target view.
-    pub render_target_view: u64,
-    /// The `DXGI_FORMAT` of the pass's color attachment.
-    pub color_format: u32,
-    /** The `D3D12_CPU_DESCRIPTOR_HANDLE` of the pass's depth-stencil view, or 0
- when it has none.*/
-    pub depth_stencil_view: u64,
-    /** The `DXGI_FORMAT` of the pass's depth-stencil attachment, or
- `DXGI_FORMAT_UNKNOWN` when it has none.*/
-    pub depth_stencil_format: u32,
-}
-/** The map's OpenGL framebuffer, at a custom layer's place in the style.
-
- The session's context is current, with `framebuffer` bound and the
- viewport covering it. You can change the program, the vertex array, the
- buffers bound to each target, the framebuffer, the viewport, the active
- texture unit and the textures bound to each unit, the uniform buffer
- bindings, and the scissor, depth, stencil, blend, color mask, cull face, and
- line width state. After the callback returns, the map sets again what its
- own draws need of these. The vertex array bound when the callback starts is
- 0, so bind your own before you set vertex attributes. Leave any other state
- as you found it, such as the sampler objects bound to texture units, the
- pixel pack and unpack buffers and parameters, polygon offset, and
- rasterizer discard. Don't clear or invalidate the framebuffer's attachments.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_open_gl_custom_layer_pass {
-    /// The framebuffer that the map draws into, or 0 for the default one.
-    pub framebuffer: u32,
-}
-/** The map's WebGPU render pass, at a custom layer's place in the style.
-
- Set your own pipeline, bind groups, vertex and index buffers, viewport,
- scissor rectangle, and stencil reference on `encoder`. After the callback
- returns, the map sets again what its own draws need. Don't end `encoder`.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_custom_layer_pass {
-    /// The `GPUDevice` that the session renders on.
-    pub device: mln_web_object,
-    /// The pass's `GPURenderPassEncoder`.
-    pub encoder: mln_web_object,
-    /// The `GPUTextureFormat` of the pass's color attachment.
-    pub color_format: mln_buffer_view,
-    /** The `GPUTextureFormat` of the pass's depth-stencil attachment, or empty
- when it has none.*/
-    pub depth_stencil_format: mln_buffer_view,
-    /// The sample count of the pass's attachments.
-    pub sample_count: u32,
-}
-/** The map's render pass at a custom layer's place in the style, by the backend
- that the session renders with.*/
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_custom_layer_pass_data {
-    pub metal: mln_metal_custom_layer_pass,
-    pub vulkan: mln_vulkan_custom_layer_pass,
-    pub open_gl: mln_open_gl_custom_layer_pass,
-    pub web_gpu: mln_web_gpu_custom_layer_pass,
-    pub d3d12: mln_d3d12_custom_layer_pass,
-}
-/// What a custom layer's render callback gets.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_custom_layer_render_parameters {
-    pub size: u32,
-    pub backend: mln_render_backend,
-    pub pass: mln_custom_layer_pass_data,
-    pub frame: mln_custom_layer_frame,
-    /** The depth that a 2D layer at the layer's place in the style writes, as
- mln_frame_projection describes, between `frame.frame_projection.far_depth`
- and 1.
-
- The map draws the opaque fragments of its 2D layers before the render
- callback runs, those above the custom layer too. A fragment that you draw
- at this depth, tested with less-or-equal, stays under those above that
- wrote depth.*/
-    pub layer_depth: f64,
-}
-/** Records a custom layer's GPU work that can't run in the map's render pass,
- such as drawing into textures of your own.
-
- Each frame that shows the layer runs the prerender callbacks of its custom
- layers, from the bottom of the style to the top, before the map begins its
- render pass, and so before any render callback.
-
- Threads:
- Runs on the thread that runs the session's graphics work: a library thread,
- or yours with MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD. It can't call the
- library.
-
- Lifetimes:
- `parameters` and the objects it names stay valid until the callback returns.*/
-pub type mln_custom_layer_prerender_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        parameters: *const mln_custom_layer_prerender_parameters,
-    ),
->;
-/** Draws a custom layer into the map's render pass, at its place in the style.
-
- The map draws its layers below the custom layer before the callback, and
- those above it after, except for the opaque fragments of 2D layers, which it
- draws before either, as mln_custom_layer_render_parameters.layer_depth
- describes. Draw through `frame.frame_projection.matrix` to depth-test against
- the map's 3D layers.
-
- Threads:
- Runs on the thread that runs the session's graphics work, as
- mln_custom_layer_prerender_callback says. It can't call the library.
-
- Lifetimes:
- `parameters` and the objects it names stay valid until the callback returns.*/
-pub type mln_custom_layer_render_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        parameters: *const mln_custom_layer_render_parameters,
-    ),
->;
-/** Tells a custom layer that a session stopped drawing it.
-
- `deinitialize` runs once a session that ran the layer's prerender or render
- callback stops drawing the layer: when the layer leaves the style, or the
- session detaches, is released, or replaces its device's backend. Destroy the
- GPU objects that you made for that session then. The session's GPU no longer
- uses them, and an OpenGL session's context is current. `context_lost` runs
- instead when the session is abandoned. Its graphics objects may be gone
- already, so forget yours without destroying them.
-
- A later prerender or render callback is for a new session, which can render
- on another device or backend.
-
- Threads:
- Runs on the thread that runs the session's graphics work, as
- mln_custom_layer_prerender_callback says. It can't call the library.*/
-pub type mln_custom_layer_session_end_callback = ::core::option::Option<
-    unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void),
->;
-/** The callbacks of a custom layer, which draws with your own GPU commands in
- the map's frame.
-
- A session runs the callbacks only when it can hand you its commands as one
- of mln_custom_layer_pass_data's variants, so a session on another backend,
- such as WebGPU outside a browser, doesn't draw the layer. Nor does a browser
- WebGPU session yet: the library's WebGPU (wgpu) exposes no command encoder
- or render pass to hand you. Leave unset the
- callbacks that you don't need.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_custom_layer_host {
-    pub size: u32,
-    pub prerender: mln_custom_layer_prerender_callback,
-    pub render: mln_custom_layer_render_callback,
-    pub deinitialize: mln_custom_layer_session_end_callback,
-    pub context_lost: mln_custom_layer_session_end_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub release_user_data: mln_user_data_release,
-}
-/// Options for mln_delivery_queue_create().
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_delivery_queue_options {
-    pub size: u32,
-    /** Tells the caller when the empty queue gains calls. Dispatch the queue after
- each wake.*/
-    pub wake: mln_wake,
-    /** Runs in place of a registration's release function when the queue is
- released before that function can run. Null leaves that user data
- unreleased.*/
-    pub release_abandoned_user_data: mln_user_data_release,
-}
-pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT: mln_rendered_query_geometry_type = 1;
-pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX: mln_rendered_query_geometry_type = 2;
-pub const MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING: mln_rendered_query_geometry_type = 3;
-/// The shape of the screen area that a rendered feature query covers.
-pub type mln_rendered_query_geometry_type = u32;
-/// A rectangle of the screen, from its `min` corner to its `max` corner.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_screen_box {
-    pub min: mln_screen_point,
-    pub max: mln_screen_point,
-}
-/// A line through points on the screen.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_screen_line_string {
-    pub points: *const mln_screen_point,
-    pub point_count: usize,
-}
-/// The point, box, or line of a rendered feature query.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_rendered_query_geometry_data {
-    pub point: mln_screen_point,
-    pub box_: mln_screen_box,
-    pub line_string: mln_screen_line_string,
-}
-/// The screen area that a rendered feature query covers.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_rendered_query_geometry {
-    pub size: u32,
-    pub type_: mln_rendered_query_geometry_type,
-    pub data: mln_rendered_query_geometry_data,
-}
-pub const MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS: mln_rendered_feature_query_option_field = 1;
-/// The fields that mln_rendered_feature_query_options sets.
-pub type mln_rendered_feature_query_option_field = u32;
-/// A set of mln_rendered_feature_query_option_field bits.
-pub type mln_rendered_feature_query_option_fields = u32;
-/// Options for a rendered feature query.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_rendered_feature_query_options {
-    pub size: u32,
-    pub fields: mln_rendered_feature_query_option_fields,
-    /// The layers to query. Without them, the query covers every layer.
-    pub layer_ids: *const mln_buffer_view,
-    pub layer_id_count: usize,
-    /** A [filter](https://maplibre.org/maplibre-style-spec/expressions/) that
- each feature must match. Empty matches every feature.*/
-    pub filter: mln_buffer_view,
-}
-pub const MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS: mln_source_feature_query_option_field = 1;
-/// The fields that mln_source_feature_query_options sets.
-pub type mln_source_feature_query_option_field = u32;
-/// A set of mln_source_feature_query_option_field bits.
-pub type mln_source_feature_query_option_fields = u32;
-/// Options for a source feature query.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_source_feature_query_options {
-    pub size: u32,
-    pub fields: mln_source_feature_query_option_fields,
-    /** The source layers to query. A vector source finds features only in the
- source layers named here.*/
-    pub source_layer_ids: *const mln_buffer_view,
-    pub source_layer_id_count: usize,
-    /** A [filter](https://maplibre.org/maplibre-style-spec/expressions/) that
- each feature must match. Empty matches every feature.*/
-    pub filter: mln_buffer_view,
-}
-/// A feature that a rendered feature query found.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_rendered_feature {
-    /// The feature, as a GeoJSON feature.
-    pub feature: mln_buffer_view,
-    /// The layer that drew the feature.
-    pub layer_id: mln_buffer_view,
-    pub source_id: mln_buffer_view,
-    /// The feature's source layer, or empty when its source has none.
-    pub source_layer_id: mln_buffer_view,
-    /// The feature's state, as a JSON object.
-    pub state: mln_buffer_view,
-}
-/// A feature that a source feature query found.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_source_feature {
-    /// The feature, as a GeoJSON feature.
-    pub feature: mln_buffer_view,
-    /// The feature's source layer, or empty when its source has none.
-    pub source_layer_id: mln_buffer_view,
-}
-/** The speed halves every `half_life_ms`, until it drops to `stop_speed`.
- UIScrollView's normal deceleration is a half-life of 346 ms, and its fast
- deceleration 69 ms.*/
-pub const MLN_MOMENTUM_DECAY_MODEL_FRICTION: mln_momentum_decay_model = 0;
-/** The glide lasts `duration_ms` × (speed / `reference_speed`) to the power
- of `duration_exponent`, and follows `easing`, starting at the release
- speed. Its defaults are Android's OverScroller fling, in its
- density-independent pixels: a reference speed of 1000, 555.182 ms, an
- exponent of 0.7362676, the curve (0.175, 0.5, 0.35, 1), a minimum speed
- of 50 and a maximum of 8000.*/
-pub const MLN_MOMENTUM_DECAY_MODEL_CURVE: mln_momentum_decay_model = 1;
-/// How a part's glide unfolds from its release speed.
-pub type mln_momentum_decay_model = u32;
-pub const MLN_MOMENTUM_DECAY_MODEL: mln_momentum_decay_field = 1;
-pub const MLN_MOMENTUM_DECAY_HALF_LIFE_MS: mln_momentum_decay_field = 2;
-pub const MLN_MOMENTUM_DECAY_STOP_SPEED: mln_momentum_decay_field = 4;
-pub const MLN_MOMENTUM_DECAY_REFERENCE_SPEED: mln_momentum_decay_field = 8;
-pub const MLN_MOMENTUM_DECAY_DURATION_MS: mln_momentum_decay_field = 16;
-pub const MLN_MOMENTUM_DECAY_DURATION_EXPONENT: mln_momentum_decay_field = 32;
-pub const MLN_MOMENTUM_DECAY_EASING: mln_momentum_decay_field = 64;
-pub const MLN_MOMENTUM_DECAY_MIN_SPEED: mln_momentum_decay_field = 128;
-pub const MLN_MOMENTUM_DECAY_MAX_SPEED: mln_momentum_decay_field = 256;
-pub const MLN_MOMENTUM_DECAY_MAX_DISTANCE: mln_momentum_decay_field = 512;
-/// The fields that mln_momentum_decay sets.
-pub type mln_momentum_decay_field = u32;
-/// A set of mln_momentum_decay_field bits.
-pub type mln_momentum_decay_fields = u32;
-/** How one part of a gesture glides after release.
-
- Speeds and distances are in the part's unit: logical pixels for pan, zoom
- levels for zoom, and degrees for bearing and pitch, with speeds per second.
- A setting whose bit isn't set keeps its current value. A new `model` starts
- from its defaults: friction from the part's, which
- mln_gesture_recognizer_create() lists, and a curve from Android's fling.
- Settings of the other model are an error. `min_speed` is finite
- and not negative, `duration_exponent` finite and above -1, and every other
- number positive; the maximums may be infinite.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_momentum_decay {
-    pub fields: mln_momentum_decay_fields,
-    pub model: mln_momentum_decay_model,
-    /// For MLN_MOMENTUM_DECAY_MODEL_FRICTION.
-    pub half_life_ms: f64,
-    /// For MLN_MOMENTUM_DECAY_MODEL_FRICTION, the speed at which it ends.
-    pub stop_speed: f64,
-    /// For MLN_MOMENTUM_DECAY_MODEL_CURVE, the speed that lasts `duration_ms`.
-    pub reference_speed: f64,
-    /// For MLN_MOMENTUM_DECAY_MODEL_CURVE.
-    pub duration_ms: f64,
-    /** For MLN_MOMENTUM_DECAY_MODEL_CURVE, how the duration grows with the
- speed.*/
-    pub duration_exponent: f64,
-    /** For MLN_MOMENTUM_DECAY_MODEL_CURVE, the share of the glide covered over
- the share of its duration. Its control points are between 0 and 1, and
- `x1` and `y1` above 0, so the glide starts moving and never passes its
- end.*/
-    pub easing: mln_unit_bezier,
-    /// A slower release doesn't glide.
-    pub min_speed: f64,
-    /// A faster release counts as this.
-    pub max_speed: f64,
-    /** The farthest the part glides. A release that would glide farther counts
- as the speed that glides this far.*/
-    pub max_distance: f64,
-}
-pub const MLN_MOMENTUM_SNAP_SPACING: mln_momentum_snap_field = 1;
-pub const MLN_MOMENTUM_SNAP_OFFSET: mln_momentum_snap_field = 2;
-pub const MLN_MOMENTUM_SNAP_TOLERANCE: mln_momentum_snap_field = 4;
-pub const MLN_MOMENTUM_SNAP_DURATION_MS: mln_momentum_snap_field = 8;
-/// The fields that mln_momentum_snap sets.
-pub type mln_momentum_snap_field = u32;
-/// A set of mln_momentum_snap_field bits.
-pub type mln_momentum_snap_fields = u32;
-/** Where a part settles after a gesture that changed it.
-
- The targets are every `spacing` from `offset`, in the part's unit. Bearing
- targets lie within one turn from `offset`, and the bearing takes the
- shorter way around to the nearest. Once the part's glide ends, or right
- away when it has none, the part eases to the nearest target if it is within
- `tolerance` of it, and otherwise stays where it is. A setting whose bit
- isn't set keeps its current value.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_momentum_snap {
-    pub fields: mln_momentum_snap_fields,
-    /// Positive.
-    pub spacing: f64,
-    /// Finite.
-    pub offset: f64,
-    /// Not negative.
-    pub tolerance: f64,
-    /// Zero settles without easing.
-    pub duration_ms: f64,
-}
-/** Values every `spacing` from `offset`, in the part's unit, that report an
- MLN_GESTURE_EVENT_NOTCH as a gesture moves the part to or across one, for
- the host to play as haptic feedback. Bearing notches lie within one turn
- from the offset.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_notch {
-    /// Positive.
-    pub spacing: f64,
-    /// Finite.
-    pub offset: f64,
-    /// The host's name for the feedback, which the notch's events carry.
-    pub kind: u32,
-}
-/// The gesture's focal point: pointer position, pinch midpoint, or press.
-pub const MLN_GESTURE_ANCHOR_FOCAL_POINT: mln_gesture_anchor = 0;
-/// The camera's center, which the viewport's padding offsets.
-pub const MLN_GESTURE_ANCHOR_CAMERA_CENTER: mln_gesture_anchor = 1;
-/// The point that a gesture's zoom or rotation holds in place.
-pub type mln_gesture_anchor = u32;
-pub const MLN_GESTURE_PAN_OPTION_ENABLED: mln_gesture_pan_option_field = 1;
-pub const MLN_GESTURE_PAN_OPTION_GLIDES: mln_gesture_pan_option_field = 2;
-pub const MLN_GESTURE_PAN_OPTION_MOMENTUM: mln_gesture_pan_option_field = 4;
-/// The fields that mln_gesture_pan_options sets.
-pub type mln_gesture_pan_option_field = u32;
-/// A set of mln_gesture_pan_option_field bits.
-pub type mln_gesture_pan_option_fields = u32;
-/// How gestures move the map's content.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_pan_options {
-    pub fields: mln_gesture_pan_option_fields,
-    /// Whether gestures pan: drags, two fingers moving together, and deltas.
-    pub enabled: bool,
-    /// Whether a release glides on.
-    pub glides: bool,
-    pub momentum: mln_momentum_decay,
-}
-pub const MLN_GESTURE_AXIS_OPTION_ENABLED: mln_gesture_axis_option_field = 1;
-pub const MLN_GESTURE_AXIS_OPTION_GLIDES: mln_gesture_axis_option_field = 2;
-pub const MLN_GESTURE_AXIS_OPTION_MOMENTUM: mln_gesture_axis_option_field = 4;
-pub const MLN_GESTURE_AXIS_OPTION_SNAPS: mln_gesture_axis_option_field = 8;
-pub const MLN_GESTURE_AXIS_OPTION_SNAP: mln_gesture_axis_option_field = 16;
-pub const MLN_GESTURE_AXIS_OPTION_NOTCHES: mln_gesture_axis_option_field = 32;
-/// The fields that mln_gesture_axis_options sets.
-pub type mln_gesture_axis_option_field = u32;
-/// A set of mln_gesture_axis_option_field bits.
-pub type mln_gesture_axis_option_fields = u32;
-/// How gestures move the zoom, the bearing, or the pitch.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_axis_options {
-    pub fields: mln_gesture_axis_option_fields,
-    /// Whether gestures move the part.
-    pub enabled: bool,
-    /// Whether a release glides on.
-    pub glides: bool,
-    pub momentum: mln_momentum_decay,
-    /// Whether the part settles once its glide ends.
-    pub snaps: bool,
-    pub snap: mln_momentum_snap,
-    /** Where the part reports notches while gestures, their glides, and their
- snaps move it, replacing the ones it had. Several notches at one value
- report one event, with the kind of the first in the list.*/
-    pub notches: *const mln_gesture_notch,
-    pub notch_count: usize,
-}
-/// Camera-level rules for each part of the camera.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_axes {
-    pub pan: mln_gesture_pan_options,
-    pub zoom: mln_gesture_axis_options,
-    pub bearing: mln_gesture_axis_options,
-    pub pitch: mln_gesture_axis_options,
-}
-pub const MLN_GESTURE_DRAG_OPTION_PAN: mln_gesture_drag_option_field = 1;
-pub const MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX: mln_gesture_drag_option_field = 2;
-pub const MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX: mln_gesture_drag_option_field = 4;
-pub const MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR: mln_gesture_drag_option_field = 8;
-/// The fields that mln_gesture_drag_options sets.
-pub type mln_gesture_drag_option_field = u32;
-/// A set of mln_gesture_drag_option_field bits.
-pub type mln_gesture_drag_option_fields = u32;
-/// How single-pointer drags move the camera.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_drag_options {
-    pub fields: mln_gesture_drag_option_fields,
-    /// Whether single-pointer pan drags pan the map.
-    pub pan: bool,
-    /// Degrees of bearing per logical pixel of rightward rotate drag. Finite.
-    pub rotate_bearing_per_px: f64,
-    /** Degrees of pitch per logical pixel of downward rotate drag; negative tilts
- up as the pointer drags up. Finite.*/
-    pub rotate_pitch_per_px: f64,
-    /// Point held fixed while a rotate drag turns or tilts the map.
-    pub rotate_anchor: mln_gesture_anchor,
-}
-pub const MLN_GESTURE_PINCH_OPTION_PAN: mln_gesture_pinch_option_field = 1;
-pub const MLN_GESTURE_PINCH_OPTION_ZOOM: mln_gesture_pinch_option_field = 2;
-pub const MLN_GESTURE_PINCH_OPTION_ROTATE: mln_gesture_pinch_option_field = 4;
-pub const MLN_GESTURE_PINCH_OPTION_PITCH: mln_gesture_pinch_option_field = 8;
-pub const MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM: mln_gesture_pinch_option_field = 16;
-pub const MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR: mln_gesture_pinch_option_field = 32;
-pub const MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR: mln_gesture_pinch_option_field = 64;
-pub const MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX: mln_gesture_pinch_option_field = 128;
-/// The fields that mln_gesture_pinch_options sets.
-pub type mln_gesture_pinch_option_field = u32;
-/// A set of mln_gesture_pinch_option_field bits.
-pub type mln_gesture_pinch_option_fields = u32;
-/// How two-pointer pinch, twist, and tilt gestures move the camera.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_pinch_options {
-    pub fields: mln_gesture_pinch_option_fields,
-    /// Whether two fingers moving together pan the map.
-    pub pan: bool,
-    /// Whether spreading or closing two fingers zooms the map.
-    pub zoom: bool,
-    /// Whether twisting two fingers rotates the map.
-    pub rotate: bool,
-    /// Whether dragging two fingers vertically tilts the map.
-    pub pitch: bool,
-    /// When false, a pinch does not rotate once it starts zooming.
-    pub rotate_during_zoom: bool,
-    /// Point held fixed while a pinch zooms.
-    pub zoom_anchor: mln_gesture_anchor,
-    /// Point held fixed while a pinch rotates.
-    pub rotate_anchor: mln_gesture_anchor,
-    /** Degrees of pitch per logical pixel of downward two-finger drag; negative
- tilts up as fingers move up. Finite.*/
-    pub pitch_per_px: f64,
-}
-pub const MLN_GESTURE_TAP_DRAG_OPTION_ENABLED: mln_gesture_tap_drag_option_field = 1;
-pub const MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX: mln_gesture_tap_drag_option_field = 2;
-pub const MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR: mln_gesture_tap_drag_option_field = 4;
-/// The fields that mln_gesture_tap_drag_options sets.
-pub type mln_gesture_tap_drag_option_field = u32;
-/// A set of mln_gesture_tap_drag_option_field bits.
-pub type mln_gesture_tap_drag_option_fields = u32;
-/// How a double-tap drag (quick zoom) zooms the camera.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_tap_drag_options {
-    pub fields: mln_gesture_tap_drag_option_fields,
-    /// Whether a held second press after a tap zooms instead of panning.
-    pub enabled: bool,
-    /** Zoom levels per logical pixel downward; negative zooms in as the pointer
- moves up. Finite.*/
-    pub zoom_per_px: f64,
-    /// Point held fixed while zooming.
-    pub anchor: mln_gesture_anchor,
-}
-pub const MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED: mln_gesture_tap_zoom_option_field = 1;
-pub const MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS: mln_gesture_tap_zoom_option_field = 2;
-pub const MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR: mln_gesture_tap_zoom_option_field = 4;
-/// The fields that mln_gesture_tap_zoom_options sets.
-pub type mln_gesture_tap_zoom_option_field = u32;
-/// A set of mln_gesture_tap_zoom_option_field bits.
-pub type mln_gesture_tap_zoom_option_fields = u32;
-/// How a double tap or two-finger tap zooms the camera.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_tap_zoom_options {
-    pub fields: mln_gesture_tap_zoom_option_fields,
-    /** Whether the tap zooms the camera. When false, the tap still reports its
- event for the host to handle.*/
-    pub enabled: bool,
-    /// Zoom levels added on tap; negative zooms out. Finite.
-    pub zoom_levels: f64,
-    /// Point held fixed while zooming.
-    pub anchor: mln_gesture_anchor,
-}
-pub const MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED: mln_gesture_box_zoom_option_field = 1;
-pub const MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS: mln_gesture_box_zoom_option_field = 2;
-/// The fields that mln_gesture_box_zoom_options sets.
-pub type mln_gesture_box_zoom_option_field = u32;
-/// A set of mln_gesture_box_zoom_option_field bits.
-pub type mln_gesture_box_zoom_option_fields = u32;
-/// How a box-zoom drag zooms the camera.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_box_zoom_options {
-    pub fields: mln_gesture_box_zoom_option_fields,
-    /// Whether box-zoom drags draw a box and zoom to it on release.
-    pub enabled: bool,
-    /// Ease duration in milliseconds; zero jumps immediately. Not negative.
-    pub duration_ms: f64,
-}
-pub const MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS: mln_gesture_delta_option_field = 1;
-pub const MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM: mln_gesture_delta_option_field = 2;
-pub const MLN_GESTURE_DELTA_OPTION_IDLE_MS: mln_gesture_delta_option_field = 4;
-/// The fields that mln_gesture_delta_options sets.
-pub type mln_gesture_delta_option_field = u32;
-/// A set of mln_gesture_delta_option_field bits.
-pub type mln_gesture_delta_option_fields = u32;
-/// How discrete and continuous deltas ease and idle.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_delta_options {
-    pub fields: mln_gesture_delta_option_fields,
-    /** Ease duration for discrete deltas in milliseconds; zero applies the full
- delta immediately within the zoom range without stepping across frames.*/
-    pub step_duration_ms: f64,
-    /** Maximum zoom levels applied in one step for continuous deltas and eased
- discrete steps; not applied to immediate discrete deltas when
- `step_duration_ms` is zero. Finite and at least 1e-6.*/
-    pub max_step_zoom: f64,
-    /** Milliseconds after the last delta input and ease before the delta gesture
- ends. Not negative.*/
-    pub idle_ms: f64,
-}
-/// Per-gesture recognition and mapping rules.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_behavior_options {
-    pub drag: mln_gesture_drag_options,
-    pub pinch: mln_gesture_pinch_options,
-    pub tap_drag: mln_gesture_tap_drag_options,
-    pub double_tap: mln_gesture_tap_zoom_options,
-    pub two_finger_tap: mln_gesture_tap_zoom_options,
-    pub box_zoom: mln_gesture_box_zoom_options,
-    pub deltas: mln_gesture_delta_options,
-}
-pub const MLN_GESTURE_METRIC_TOUCH_SLOP: mln_gesture_metric_field = 1;
-pub const MLN_GESTURE_METRIC_POINTER_SLOP: mln_gesture_metric_field = 2;
-pub const MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP: mln_gesture_metric_field = 4;
-pub const MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS: mln_gesture_metric_field = 8;
-pub const MLN_GESTURE_METRIC_LONG_PRESS_MS: mln_gesture_metric_field = 16;
-pub const MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD: mln_gesture_metric_field = 32;
-pub const MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD: mln_gesture_metric_field = 64;
-pub const MLN_GESTURE_METRIC_PINCH_PITCH_SLOP: mln_gesture_metric_field = 128;
-/// The fields that mln_gesture_metrics sets.
-pub type mln_gesture_metric_field = u32;
-/// A set of mln_gesture_metric_field bits.
-pub type mln_gesture_metric_fields = u32;
-/** Platform and accessibility metrics: slops, timeouts, and multi-touch
- recognition thresholds. Distances are in logical pixels and times in
- milliseconds.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_metrics {
-    pub fields: mln_gesture_metric_fields,
-    /// How far a touch press may move before a drag starts. Not negative.
-    pub touch_slop: f64,
-    /// How far a mouse or pen press may move before a drag starts. Not negative.
-    pub pointer_slop: f64,
-    /** Maximum distance between taps of a double tap or travel of a two-finger
- tap.*/
-    pub double_tap_slop: f64,
-    /** Maximum time between the two taps of a double tap or fingers of a
- two-finger tap.*/
-    pub double_tap_interval_ms: f64,
-    /// How long a press stays still to become a long press. Positive.
-    pub long_press_ms: f64,
-    /// Zoom levels a pinch spreads or closes before zooming starts. Not negative.
-    pub pinch_zoom_threshold: f64,
-    /// Arc pixels a twist travels before rotating starts. Not negative.
-    pub pinch_rotate_threshold: f64,
-    /** Pixels both fingers move before two-finger pitch vs pinch is decided. Not
- negative.*/
-    pub pinch_pitch_slop: f64,
-}
-/** How a gesture recognizer moves each part of the camera, interprets gestures,
- and applies platform metrics.
-
- Settings whose bits aren't set keep their values. A new recognizer moves
- every axis and glides each by friction with a half-life of 140 ms, a minimum
- speed of 0, and no maximum speed or distance, with these exceptions:
-
- - Pan stops at 10 logical pixels per second, needs a release of at least
-   200, and counts a release faster than 10000 as 10000.
- - Zoom stops at 0.01 levels per second and glides at most 2.5 levels. Its
-   snap, when on, settles on the nearest whole level within half a level.
- - Bearing stops at 1 degree per second and needs a release of at least 60.
-   It snaps to north within 7 degrees, and has a notch of kind 0 at north.
- - Pitch stops at 1 degree per second and needs a release of at least 5. Its
-   snap, when on, settles flat within 7 degrees.
-
- Snaps take 300 ms. Single-pointer drags pan, rotate at 0.5 degrees per pixel
- right and tilt at -0.5 degrees per pixel down around the camera center, and
- box-zoom over 500 ms. Two-finger pinches pan, zoom, rotate (including during
- zoom), and tilt at -0.5 degrees per pixel down, anchoring zoom and rotation
- at the midpoint. A double tap zooms in 1 level and a two-finger tap out 1
- level around the focal point; a double-tap drag zooms in 1/128 level per
- logical pixel down around the camera center. Discrete deltas ease over
- 200 ms (at most 1 level per step) and idle after 200 ms. Default metrics are
- 8 px touch slop, 3 px pointer slop, 40 px double-tap slop, 300 ms double-tap
- interval, 500 ms long press, 0.1 level pinch zoom threshold, 25 px pinch
- rotate threshold, and 2 px pinch pitch slop.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_options {
-    pub size: u32,
-    pub axes: mln_gesture_axes,
-    pub gestures: mln_gesture_behavior_options,
-    pub metrics: mln_gesture_metrics,
-}
-pub const MLN_POINTER_KIND_MOUSE: mln_pointer_kind = 0;
-/// Touches use `touch_slop` and may track multiple simultaneous pointers.
-pub const MLN_POINTER_KIND_TOUCH: mln_pointer_kind = 1;
-/// Touches use `touch_slop` and may track multiple simultaneous pointers.
-pub const MLN_POINTER_KIND_PEN: mln_pointer_kind = 2;
-/// What kind of device a pointer is.
-pub type mln_pointer_kind = u32;
-/// Pans the map, unless held modes override it.
-pub const MLN_GESTURE_DRAG_PAN: mln_gesture_drag_action = 0;
-/** Never starts a single-pointer drag; taps, long presses, and any gestures
- opted into via mln_gesture_pointer_flags (pinch, double-tap drag) still
- run.*/
-pub const MLN_GESTURE_DRAG_NONE: mln_gesture_drag_action = 1;
-/// Sideways turns the map and up and down tilts it.
-pub const MLN_GESTURE_DRAG_ROTATE: mln_gesture_drag_action = 2;
-/// Draws a box that the map zooms to when the pointer lifts.
-pub const MLN_GESTURE_DRAG_BOX_ZOOM: mln_gesture_drag_action = 3;
-/// What a single-pointer drag does once the pointer crosses its slop.
-pub type mln_gesture_drag_action = u32;
-/// May join a two-pointer pinch, twist, or tilt (independent of drag_action).
-pub const MLN_GESTURE_POINTER_ALLOW_PINCH: mln_gesture_pointer_flag = 1;
-/** May start a double-tap drag (quick zoom) when pressed right after a tap
- (takes precedence over drag_action, including MLN_GESTURE_DRAG_NONE).*/
-pub const MLN_GESTURE_POINTER_ALLOW_TAP_DRAG: mln_gesture_pointer_flag = 2;
-/// A double tap by this pointer zooms out instead of in.
-pub const MLN_GESTURE_POINTER_ZOOM_OUT: mln_gesture_pointer_flag = 4;
-/// Per-pointer gesture capabilities on MLN_GESTURE_INPUT_POINTER_DOWN.
-pub type mln_gesture_pointer_flag = u32;
-/// A set of mln_gesture_pointer_flag bits.
-pub type mln_gesture_pointer_flags = u32;
-/// Sideways turns the map and up and down tilts it.
-pub const MLN_GESTURE_MODE_ROTATE: mln_gesture_mode = 1;
-/// Draws a box that the map zooms to when the pointer lifts.
-pub const MLN_GESTURE_MODE_BOX_ZOOM: mln_gesture_mode = 2;
-/// A double tap zooms out instead of in.
-pub const MLN_GESTURE_MODE_ZOOM_OUT: mln_gesture_mode = 4;
-/** What held keys select for MLN_GESTURE_DRAG_PAN drags and double taps
- (MLN_GESTURE_INPUT_MODES). A drag reads the modes when it crosses slop and
- keeps them until it ends, and a double tap when it lifts; rotating wins over
- a box zoom.*/
-pub type mln_gesture_mode = u32;
-/// A set of mln_gesture_mode bits.
-pub type mln_gesture_modes = u32;
-pub const MLN_GESTURE_INPUT_POINTER_DOWN: mln_gesture_input_type = 1;
-pub const MLN_GESTURE_INPUT_POINTER_MOVE: mln_gesture_input_type = 2;
-pub const MLN_GESTURE_INPUT_POINTER_UP: mln_gesture_input_type = 3;
-/** The platform or the host took the pointer away, as on a system gesture,
- lost capture, or Escape during a box zoom: no tap and no glide.*/
-pub const MLN_GESTURE_INPUT_POINTER_CANCEL: mln_gesture_input_type = 4;
-/// The modes that held keys select, for every pointer.
-pub const MLN_GESTURE_INPUT_MODES: mln_gesture_input_type = 5;
-/// The modes that held keys select, for every pointer.
-pub const MLN_GESTURE_INPUT_DELTA: mln_gesture_input_type = 6;
-/// The modes that held keys select, for every pointer.
-pub const MLN_GESTURE_INPUT_DELTA_END: mln_gesture_input_type = 7;
-/** The platform took the deltas under way away: nothing continues, and the
- camera's animations stop. During a pointer gesture it does nothing.*/
-pub const MLN_GESTURE_INPUT_DELTA_CANCEL: mln_gesture_input_type = 8;
-/// The kind of an mln_gesture_input.
-pub type mln_gesture_input_type = u32;
-/** A pointer went down. The host sends no pointer whose buttons mean nothing,
- such as a mouse's middle button.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_pointer_down {
-    pub id: u32,
-    pub kind: mln_pointer_kind,
-    pub position: mln_screen_point,
-    pub drag_action: mln_gesture_drag_action,
-    pub flags: mln_gesture_pointer_flags,
-}
-/// A pointer moved, went up, or was taken away.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_pointer {
-    pub id: u32,
-    /// Unused for MLN_GESTURE_INPUT_POINTER_CANCEL.
-    pub position: mln_screen_point,
-}
-/** Camera movement from anything but a pointer, such as a wheel, a trackpad
- scroll, a dial, a crown, keys, buttons, or a pinch or a pan that the
- platform recognized, which the host converts into camera units. Zooms and
- turns hold `anchor` in place when `has_anchor` is true, or the padded camera
- center when false. A platform pinch that scales by `s` and turns its fingers
- `r` degrees clockwise is a zoom of log2(`s`) and a bearing of -`r` around
- its center.
-
- A continuous delta, such as a trackpad scroll or a platform pinch, applies
- at once. A discrete one, such as a wheel detent or a key press, eases, and a
- quick run of them merges into one ease that speeds up. Deltas are one
- gesture until they idle, or until MLN_GESTURE_INPUT_DELTA_END or
- MLN_GESTURE_INPUT_DELTA_CANCEL ends them. During a pointer gesture they join
- it, and a pointer that goes down takes over from them. The recommended
- amounts are a third of a level per wheel detent, 1/300 of a level per pixel
- of trackpad scrolling, and, for keys, 100 logical pixels of pan, a level of
- zoom, 15 degrees of bearing, and 10 of pitch.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_delta {
-    /** Whether `anchor` holds a screen point; false anchors at the padded camera
- center.*/
-    pub has_anchor: bool,
-    pub anchor: mln_screen_point,
-    pub discrete: bool,
-    /// How far the map's content moves on the screen, in logical pixels.
-    pub pan: mln_screen_point,
-    /// Zoom levels to add.
-    pub zoom: f64,
-    /// Degrees to turn clockwise.
-    pub bearing: f64,
-    /// Degrees to tilt.
-    pub pitch: f64,
-}
-/** The speeds of a release that the platform measured, per second in
- mln_gesture_delta's units. Zooms and turns hold `anchor` in place when
- `has_anchor` is true, or the padded camera center when false.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_fling {
-    /** Whether `anchor` holds a screen point; false anchors at the padded camera
- center.*/
-    pub has_anchor: bool,
-    pub anchor: mln_screen_point,
-    /// Logical pixels per second that the map's content moves on the screen.
-    pub pan: mln_screen_point,
-    /// Zoom levels per second.
-    pub zoom: f64,
-    /// Degrees per second of bearing, clockwise.
-    pub bearing: f64,
-    /// Degrees per second of pitch.
-    pub pitch: f64,
-}
-/** The platform ended the deltas under way, as when the fingers of a pinch or a
- pan it recognized lift. They glide on at `fling`, or without one at the
- speed their continuous deltas had over their last 100 ms, by the options'
- momentum. With no deltas under way, a fling starts and releases a gesture of
- its own, such as an Android Auto fling. Discrete deltas still easing finish
- their ease. During a pointer gesture it does nothing.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_delta_end {
-    /// Whether `fling` holds the platform's speeds.
-    pub has_fling: bool,
-    pub fling: mln_gesture_fling,
-}
-/// The input of an mln_gesture_input.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_gesture_input_data {
-    pub pointer_down: mln_gesture_pointer_down,
-    pub pointer_move: mln_gesture_pointer,
-    pub pointer_up: mln_gesture_pointer,
-    pub pointer_cancel: mln_gesture_pointer,
-    pub modes: mln_gesture_modes,
-    pub delta: mln_gesture_delta,
-    pub delta_end: mln_gesture_delta_end,
-}
-/** One input, in logical pixels from the map's top-left corner.
-
- When the view loses focus, the host cancels the pointers it sent and sends
- empty modes.*/
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_gesture_input {
-    pub size: u32,
-    pub type_: mln_gesture_input_type,
-    pub data: mln_gesture_input_data,
-}
-/** A pointer pressed and lifted without moving the map, before a long press.
- Reported immediately on lift, including for each tap of a double tap.*/
-pub const MLN_GESTURE_EVENT_TAP: mln_gesture_event_type = 1;
-/// The second tap of a double tap.
-pub const MLN_GESTURE_EVENT_DOUBLE_TAP: mln_gesture_event_type = 2;
-/// Two fingers tapped together.
-pub const MLN_GESTURE_EVENT_TWO_FINGER_TAP: mln_gesture_event_type = 3;
-/** A gesture, its glide, or its snap moved a part to or across a notch. A
- gesture that starts at a notch reports it only once it leaves and comes
- back, a part reports at most one notch every 50 ms, and box zooms report
- none.*/
-pub const MLN_GESTURE_EVENT_NOTCH: mln_gesture_event_type = 4;
-/** A pointer stayed pressed and still for the long-press timeout. Its lift
- makes no tap. The recognizer reports it from mln_gesture_recognizer_tick()
- while the pointer is down, or on its lift without a tick in time.*/
-pub const MLN_GESTURE_EVENT_LONG_PRESS: mln_gesture_event_type = 5;
-/** A tap confirmed not to be the first tap of a double tap or double-tap
- drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
- when that interval is zero, or when a later press cannot pair with it).*/
-pub const MLN_GESTURE_EVENT_SINGLE_TAP: mln_gesture_event_type = 6;
-/// The kind of an mln_gesture_event.
-pub type mln_gesture_event_type = u32;
-/// A tap, at `position`, by the pointer `id`.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_tap {
-    /// Unused for MLN_GESTURE_EVENT_TWO_FINGER_TAP.
-    pub id: u32,
-    pub position: mln_screen_point,
-}
-pub const MLN_GESTURE_AXIS_ZOOM: mln_gesture_axis = 0;
-pub const MLN_GESTURE_AXIS_BEARING: mln_gesture_axis = 1;
-pub const MLN_GESTURE_AXIS_PITCH: mln_gesture_axis = 2;
-/// The part of the camera that a notch is on.
-pub type mln_gesture_axis = u32;
-/// A notch that a part reached.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_gesture_notch_event {
-    pub axis: mln_gesture_axis,
-    /// The notch's kind, from the options.
-    pub kind: u32,
-    /// In the part's unit; a bearing from 0 up to 360 degrees.
-    pub value: f64,
-}
-/// The event of an mln_gesture_event.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_gesture_event_data {
-    pub tap: mln_gesture_tap,
-    pub double_tap: mln_gesture_tap,
-    pub two_finger_tap: mln_gesture_tap,
-    pub notch: mln_gesture_notch_event,
-    pub long_press: mln_gesture_tap,
-    pub single_tap: mln_gesture_tap,
-}
-/** What a gesture means beyond moving the camera. Double taps and two-finger
- taps also zoom, as the options say.*/
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_gesture_event {
-    pub type_: mln_gesture_event_type,
-    pub data: mln_gesture_event_data,
-}
-/// Not until the next input.
-pub const MLN_GESTURE_NEXT_TICK_NONE: mln_gesture_next_tick = 0;
-/** Every display frame, while a delta eases or a gesture, its glide, or its
- snap may reach a notch.*/
-pub const MLN_GESTURE_NEXT_TICK_FRAME: mln_gesture_next_tick = 1;
-/** At `next_tick_ms`, on the inputs' clock: when a press becomes a long
- press, or idle deltas end.*/
-pub const MLN_GESTURE_NEXT_TICK_AT: mln_gesture_next_tick = 2;
-/// When a gesture recognizer next needs mln_gesture_recognizer_tick().
-pub type mln_gesture_next_tick = u32;
-/// What an input or a tick did.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_gesture_result {
-    pub size: u32,
-    /** Whether the recognizer used the input, so the host stops the platform's
- default for it. Ticks report false.*/
-    pub handled: bool,
-    pub next_tick: mln_gesture_next_tick,
-    /// For MLN_GESTURE_NEXT_TICK_AT.
-    pub next_tick_ms: f64,
-    /** Whether a box-zoom drag is drawing `box_zoom`, which the host shows, in
- logical pixels corner to corner.*/
-    pub box_zoom_active: bool,
-    pub box_zoom: mln_screen_box,
-    /// The events that this input or tick reported, in order.
-    pub event_count: usize,
-    pub events: [mln_gesture_event; 4usize],
-}
 pub const MLN_GPU_DEVICE_OPTION_BACKEND: mln_gpu_device_option_field = 1;
 pub const MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX: mln_gpu_device_option_field = 2;
 pub const MLN_GPU_DEVICE_OPTION_ADAPTER_UUID: mln_gpu_device_option_field = 4;
@@ -4404,6 +3990,1532 @@ pub struct mln_log_handler {
  callback. 0 sends none. A message of these severities goes to the
  platform's log even when the handler's queue can't accept it.*/
     pub platform_severities: mln_log_severity_flags,
+}
+/** A validated, process-lifetime shader program for plugin layers.
+
+ Lifetimes:
+ Releasing the handle releases the caller's reference; layers and meshes that
+ reference the program remain valid for the lifetime of the process.*/
+pub type mln_plugin_program = u64;
+/// Evaluated layer values, borrowed for the duration of a callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_evaluated_layer {
+    _unused: [u8; 0],
+}
+/// Context for a layer's evaluate callback, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_evaluate_cx {
+    _unused: [u8; 0],
+}
+/// Context for a layer's update callback, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_update_cx {
+    _unused: [u8; 0],
+}
+/// Context for a layer's create_tile_resources callback, borrowed for the call.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_tile_cx {
+    _unused: [u8; 0],
+}
+/// Context for a layer's prepare callback, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_prepare_cx {
+    _unused: [u8; 0],
+}
+/// A frame tile seen by a plugin layer, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_tile {
+    _unused: [u8; 0],
+}
+/// Tile geometry produced by build_tile_geometry, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_tile_geometry {
+    _unused: [u8; 0],
+}
+/// Context for a tile-worker build_tile_geometry callback, borrowed.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_tile_build_cx {
+    _unused: [u8; 0],
+}
+/// Builder for constructing tile geometry during build_tile_geometry.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_tile_geometry_builder {
+    _unused: [u8; 0],
+}
+/// Renderer-thread GPU resource allocator, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_resources {
+    _unused: [u8; 0],
+}
+/// Current frame parameters (target size in device pixels), borrowed.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_frame {
+    _unused: [u8; 0],
+}
+/// Current camera view (viewport size in logical pixels), borrowed.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_view {
+    _unused: [u8; 0],
+}
+/// A layer's draw lists for the current frame, borrowed for prepare.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_draws {
+    _unused: [u8; 0],
+}
+/// One draw group (main or offscreen target), borrowed for prepare.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_draw_group {
+    _unused: [u8; 0],
+}
+/// Context for a per-feature hit callback, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_hit_cx {
+    _unused: [u8; 0],
+}
+/// Context for a frame-level hit_frame callback, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_frame_query_cx {
+    _unused: [u8; 0],
+}
+/** Queue of callbacks that run once the GPU finishes the renderer's work so
+ far, or once the renderer's graphics objects are lost.
+
+ Lifetimes:
+ Borrowed inside `lend` callbacks; clone with mln_plugin_after_gpu_clone()
+ to keep on the renderer thread (for example, to schedule GPU teardown inside
+ destroy_instance) and release the clone with mln_plugin_after_gpu_release().*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_after_gpu {
+    _unused: [u8; 0],
+}
+/** Owned renderer-thread GPU mesh handle.
+
+ Lifetimes:
+ Must only be used and released (via mln_plugin_mesh_release()) on the
+ renderer thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_mesh {
+    _unused: [u8; 0],
+}
+/** Owned renderer-thread GPU vertex buffer handle.
+
+ Lifetimes:
+ Must only be used and released (via mln_plugin_vertex_buffer_release()) on
+ the renderer thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_vertex_buffer {
+    _unused: [u8; 0],
+}
+/** Owned renderer-thread GPU index buffer handle.
+
+ Lifetimes:
+ Must only be used and released (via mln_plugin_index_buffer_release()) on
+ the renderer thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_index_buffer {
+    _unused: [u8; 0],
+}
+/** Owned renderer-thread GPU texture handle.
+
+ Lifetimes:
+ Must only be used and released (via mln_plugin_texture_release()) on the
+ renderer thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_texture {
+    _unused: [u8; 0],
+}
+/** Owned renderer-thread offscreen render target handle.
+
+ Lifetimes:
+ Must only be used and released (via mln_plugin_target_release()) on the
+ renderer thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_target {
+    _unused: [u8; 0],
+}
+/** Owned renderer-thread paint attribute bindings resolved from a tile's
+ data-driven paint binders.
+
+ Lifetimes:
+ Must only be used and released (via mln_plugin_paint_attributes_release())
+ on the renderer thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_paint_attributes {
+    _unused: [u8; 0],
+}
+/** Owned renderer-thread cache of per-vertex terrain ground heights.
+
+ Lifetimes:
+ Must only be used and released (via mln_plugin_ground_heights_release()) on
+ the renderer thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_ground_heights {
+    _unused: [u8; 0],
+}
+/// Straight (non-premultiplied) extended-sRGB RGBA color.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+/// Two-component float vector.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+/// Tile-coordinate integer point.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_point_i16 {
+    pub x: i16,
+    pub y: i16,
+}
+/// One indexed draw call range within a mesh.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_draw_range {
+    pub first_index: u32,
+    pub index_count: u32,
+    pub base_vertex: i32,
+    pub first_instance: u32,
+    pub instance_count: u32,
+}
+/// Per-draw tile projection uniform block, matching the engine's ProjectionUBO.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_projection_ubo {
+    pub matrix: [f32; 16usize],
+    pub fallback_matrix: [f32; 16usize],
+    pub tile_mercator_coords: [f32; 4usize],
+    pub clipping_plane: [f32; 4usize],
+    pub projection_transition: f32,
+    pub depth_offset: f32,
+    pub translate: [f32; 2usize],
+    pub anchor: [f32; 4usize],
+    pub anchor_angles: [f32; 4usize],
+}
+/// Draws once per frame without tiles (e.g. location puck, raw-GPU layer).
+pub const MLN_PLUGIN_LAYER_INPUT_FRAME: mln_plugin_layer_input = 0;
+/// Draws over viewport cover tiles without a style source (e.g. background).
+pub const MLN_PLUGIN_LAYER_INPUT_VIEWPORT_TILES: mln_plugin_layer_input = 1;
+/// Draws tiled vector or GeoJSON geometry from a style source.
+pub const MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES: mln_plugin_layer_input = 2;
+/// Draws raster image tiles from a style source.
+pub const MLN_PLUGIN_LAYER_INPUT_RASTER_TILES: mln_plugin_layer_input = 3;
+/// Draws raster DEM elevation tiles from a style source.
+pub const MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES: mln_plugin_layer_input = 4;
+/// How a plugin layer consumes tiles or draws per frame.
+pub type mln_plugin_layer_input = u32;
+pub const MLN_PLUGIN_RENDER_PASS_OPAQUE: mln_plugin_render_pass_flag = 1;
+pub const MLN_PLUGIN_RENDER_PASS_TRANSLUCENT: mln_plugin_render_pass_flag = 2;
+/// Render passes a layer or tile draws in.
+pub type mln_plugin_render_pass_flag = u32;
+/// A set of mln_plugin_render_pass_flag bits.
+pub type mln_plugin_render_pass_flags = u32;
+pub const MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR: mln_plugin_projection_variant = 0;
+pub const MLN_PLUGIN_PROJECTION_VARIANT_GLOBE: mln_plugin_projection_variant = 1;
+pub const MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR_STANDING: mln_plugin_projection_variant = 2;
+pub const MLN_PLUGIN_PROJECTION_VARIANT_GLOBE_STANDING: mln_plugin_projection_variant = 3;
+/// Active projection variant for shader compilation.
+pub type mln_plugin_projection_variant = u32;
+pub const MLN_PLUGIN_TILE_CHANGE_PAINT: mln_plugin_tile_change_flag = 1;
+pub const MLN_PLUGIN_TILE_CHANGE_OPACITY: mln_plugin_tile_change_flag = 2;
+pub const MLN_PLUGIN_TILE_CHANGE_DYNAMIC: mln_plugin_tile_change_flag = 4;
+pub const MLN_PLUGIN_TILE_CHANGE_SORT: mln_plugin_tile_change_flag = 8;
+/// What changed in a tile's geometry data since the previous frame.
+pub type mln_plugin_tile_change_flag = u32;
+/// A set of mln_plugin_tile_change_flag bits.
+pub type mln_plugin_tile_change_flags = u32;
+pub const MLN_PLUGIN_ALIGNMENT_MAP: mln_plugin_alignment = 0;
+pub const MLN_PLUGIN_ALIGNMENT_VIEWPORT: mln_plugin_alignment = 1;
+/// Translate anchor or pitch alignment frame of reference.
+pub type mln_plugin_alignment = u32;
+pub const MLN_PLUGIN_FEATURE_TYPE_UNKNOWN: mln_plugin_feature_type = 0;
+pub const MLN_PLUGIN_FEATURE_TYPE_POINT: mln_plugin_feature_type = 1;
+pub const MLN_PLUGIN_FEATURE_TYPE_LINE_STRING: mln_plugin_feature_type = 2;
+pub const MLN_PLUGIN_FEATURE_TYPE_POLYGON: mln_plugin_feature_type = 3;
+/// Geometry type of a vector tile feature.
+pub type mln_plugin_feature_type = u32;
+pub const MLN_PLUGIN_HIT_MISS: mln_plugin_hit = 0;
+pub const MLN_PLUGIN_HIT_IN_PLACE: mln_plugin_hit = 1;
+/// 3D volume hit at the distance written to `out_distance`.
+pub const MLN_PLUGIN_HIT_AT_DISTANCE: mln_plugin_hit = 2;
+/// Result of a per-feature hit test.
+pub type mln_plugin_hit = u32;
+pub const MLN_PLUGIN_SHADER_STAGES_VERTEX: mln_plugin_shader_stages = 1;
+pub const MLN_PLUGIN_SHADER_STAGES_FRAGMENT: mln_plugin_shader_stages = 2;
+pub const MLN_PLUGIN_SHADER_STAGES_BOTH: mln_plugin_shader_stages = 3;
+/// Shader stages that read a buffer, texture, or paint parameters.
+pub type mln_plugin_shader_stages = u32;
+pub const MLN_PLUGIN_PROJECTION_MODE_NONE: mln_plugin_projection_mode = 0;
+pub const MLN_PLUGIN_PROJECTION_MODE_PER_DRAW: mln_plugin_projection_mode = 1;
+pub const MLN_PLUGIN_PROJECTION_MODE_OWN: mln_plugin_projection_mode = 2;
+/// How a shader program's vertex stage reads projection data.
+pub type mln_plugin_projection_mode = u32;
+pub const MLN_PLUGIN_BLOCK_MEMBER_FLOAT: mln_plugin_block_member_type = 0;
+pub const MLN_PLUGIN_BLOCK_MEMBER_INT: mln_plugin_block_member_type = 1;
+pub const MLN_PLUGIN_BLOCK_MEMBER_UINT: mln_plugin_block_member_type = 2;
+pub const MLN_PLUGIN_BLOCK_MEMBER_VEC2: mln_plugin_block_member_type = 3;
+pub const MLN_PLUGIN_BLOCK_MEMBER_VEC3: mln_plugin_block_member_type = 4;
+pub const MLN_PLUGIN_BLOCK_MEMBER_VEC4: mln_plugin_block_member_type = 5;
+pub const MLN_PLUGIN_BLOCK_MEMBER_MAT4: mln_plugin_block_member_type = 6;
+pub const MLN_PLUGIN_BLOCK_MEMBER_VEC4_ARRAY: mln_plugin_block_member_type = 7;
+/// Type of one member in a shader uniform or storage block.
+pub type mln_plugin_block_member_type = u32;
+pub const MLN_PLUGIN_BUFFER_KIND_UNIFORM: mln_plugin_buffer_kind = 0;
+pub const MLN_PLUGIN_BUFFER_KIND_DRAW_UNIFORM: mln_plugin_buffer_kind = 1;
+pub const MLN_PLUGIN_BUFFER_KIND_STORAGE: mln_plugin_buffer_kind = 2;
+pub const MLN_PLUGIN_BUFFER_KIND_VERTICES_UINT: mln_plugin_buffer_kind = 3;
+pub const MLN_PLUGIN_BUFFER_KIND_VERTICES_FLOAT: mln_plugin_buffer_kind = 4;
+/// How a program buffer is bound and read by shaders.
+pub type mln_plugin_buffer_kind = u32;
+pub const MLN_PLUGIN_VARIANTS_ALL: mln_plugin_variants_kind = 0;
+pub const MLN_PLUGIN_VARIANTS_STANDING: mln_plugin_variants_kind = 1;
+pub const MLN_PLUGIN_VARIANTS_PER_VERTEX: mln_plugin_variants_kind = 2;
+pub const MLN_PLUGIN_VARIANTS_DEFINED: mln_plugin_variants_kind = 3;
+/// Which shader variants read a buffer, attribute, or texture.
+pub type mln_plugin_variants_kind = u32;
+pub const MLN_PLUGIN_ATTRIBUTE_BYTE: mln_plugin_attribute_format = 0;
+pub const MLN_PLUGIN_ATTRIBUTE_BYTE2: mln_plugin_attribute_format = 1;
+pub const MLN_PLUGIN_ATTRIBUTE_BYTE3: mln_plugin_attribute_format = 2;
+pub const MLN_PLUGIN_ATTRIBUTE_BYTE4: mln_plugin_attribute_format = 3;
+pub const MLN_PLUGIN_ATTRIBUTE_UBYTE: mln_plugin_attribute_format = 4;
+pub const MLN_PLUGIN_ATTRIBUTE_UBYTE2: mln_plugin_attribute_format = 5;
+pub const MLN_PLUGIN_ATTRIBUTE_UBYTE3: mln_plugin_attribute_format = 6;
+pub const MLN_PLUGIN_ATTRIBUTE_UBYTE4: mln_plugin_attribute_format = 7;
+pub const MLN_PLUGIN_ATTRIBUTE_SHORT: mln_plugin_attribute_format = 8;
+pub const MLN_PLUGIN_ATTRIBUTE_SHORT2: mln_plugin_attribute_format = 9;
+pub const MLN_PLUGIN_ATTRIBUTE_SHORT3: mln_plugin_attribute_format = 10;
+pub const MLN_PLUGIN_ATTRIBUTE_SHORT4: mln_plugin_attribute_format = 11;
+pub const MLN_PLUGIN_ATTRIBUTE_USHORT: mln_plugin_attribute_format = 12;
+pub const MLN_PLUGIN_ATTRIBUTE_USHORT2: mln_plugin_attribute_format = 13;
+pub const MLN_PLUGIN_ATTRIBUTE_USHORT3: mln_plugin_attribute_format = 14;
+pub const MLN_PLUGIN_ATTRIBUTE_USHORT4: mln_plugin_attribute_format = 15;
+pub const MLN_PLUGIN_ATTRIBUTE_INT: mln_plugin_attribute_format = 16;
+pub const MLN_PLUGIN_ATTRIBUTE_INT2: mln_plugin_attribute_format = 17;
+pub const MLN_PLUGIN_ATTRIBUTE_INT3: mln_plugin_attribute_format = 18;
+pub const MLN_PLUGIN_ATTRIBUTE_INT4: mln_plugin_attribute_format = 19;
+pub const MLN_PLUGIN_ATTRIBUTE_UINT: mln_plugin_attribute_format = 20;
+pub const MLN_PLUGIN_ATTRIBUTE_UINT2: mln_plugin_attribute_format = 21;
+pub const MLN_PLUGIN_ATTRIBUTE_UINT3: mln_plugin_attribute_format = 22;
+pub const MLN_PLUGIN_ATTRIBUTE_UINT4: mln_plugin_attribute_format = 23;
+pub const MLN_PLUGIN_ATTRIBUTE_FLOAT: mln_plugin_attribute_format = 24;
+pub const MLN_PLUGIN_ATTRIBUTE_FLOAT2: mln_plugin_attribute_format = 25;
+pub const MLN_PLUGIN_ATTRIBUTE_FLOAT3: mln_plugin_attribute_format = 26;
+pub const MLN_PLUGIN_ATTRIBUTE_FLOAT4: mln_plugin_attribute_format = 27;
+pub const MLN_PLUGIN_ATTRIBUTE_UBYTE4_NORMALIZED: mln_plugin_attribute_format = 28;
+/// Vertex attribute storage format.
+pub type mln_plugin_attribute_format = u32;
+pub const MLN_PLUGIN_TEXTURE_READ_FILTERED: mln_plugin_texture_read = 0;
+pub const MLN_PLUGIN_TEXTURE_READ_UNFILTERED: mln_plugin_texture_read = 1;
+pub const MLN_PLUGIN_TEXTURE_READ_TEXELS: mln_plugin_texture_read = 2;
+/// How a shader reads a declared texture slot.
+pub type mln_plugin_texture_read = u32;
+pub const MLN_PLUGIN_GLSL_PRECISION_LOW: mln_plugin_glsl_precision = 0;
+pub const MLN_PLUGIN_GLSL_PRECISION_MEDIUM: mln_plugin_glsl_precision = 1;
+pub const MLN_PLUGIN_GLSL_PRECISION_HIGH: mln_plugin_glsl_precision = 2;
+/// GLSL ES precision qualifier.
+pub type mln_plugin_glsl_precision = u32;
+/// One member inside a uniform or storage block layout.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_block_member {
+    pub name: mln_buffer_view,
+    pub type_: mln_plugin_block_member_type,
+    /// Number of vec4 elements when `type` is VEC4_ARRAY; ignored otherwise.
+    pub array_length: u32,
+    /// Byte offset from the start of the block.
+    pub offset: u32,
+}
+/// Layout of a uniform block or storage buffer element.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_block_desc {
+    pub size: u32,
+    pub name: mln_buffer_view,
+    /// Total block size in bytes; must be non-zero and a multiple of 16.
+    pub byte_size: u32,
+    pub members: *const mln_plugin_block_member,
+    pub member_count: usize,
+}
+/// Description of one buffer read by a shader program.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_buffer_desc {
+    pub size: u32,
+    pub name: mln_buffer_view,
+    pub kind: mln_plugin_buffer_kind,
+    /** Slot index: 0..1 for UNIFORM, 0..2 for VERTICES_*; ignored for
+ DRAW_UNIFORM and STORAGE (which derive their binding ID from `stages`).*/
+    pub slot: u32,
+    pub stages: mln_plugin_shader_stages,
+    pub variants: mln_plugin_variants_kind,
+    /// Preprocessor define name when `variants` is MLN_PLUGIN_VARIANTS_DEFINED.
+    pub variant_define: mln_buffer_view,
+    /// Required for UNIFORM, DRAW_UNIFORM, and STORAGE; null for VERTICES_*.
+    pub block: *const mln_plugin_block_desc,
+    /** Element stride in bytes for STORAGE buffers; 0 defaults to
+ `block->byte_size`. Non-zero values must be >= `block->byte_size` and a
+ multiple of 16.*/
+    pub storage_stride: u32,
+}
+/// Description of one vertex or instance attribute read by a shader program.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_attribute_desc {
+    pub size: u32,
+    pub name: mln_buffer_view,
+    pub format: mln_plugin_attribute_format,
+    pub variants: mln_plugin_variants_kind,
+    pub variant_define: mln_buffer_view,
+}
+/** Description of one texture slot declared by a shader program.
+
+ Leave `name` empty to reserve an unused slot so later textures keep their
+ slot indices.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_texture_desc {
+    pub size: u32,
+    pub name: mln_buffer_view,
+    pub read: mln_plugin_texture_read,
+    pub stages: mln_plugin_shader_stages,
+    pub variants: mln_plugin_variants_kind,
+    pub variant_define: mln_buffer_view,
+}
+/// WGSL shader sources for WebGPU.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_wgsl_source {
+    pub size: u32,
+    pub vertex: mln_buffer_view,
+    pub fragment: mln_buffer_view,
+    pub prelude: mln_buffer_view,
+}
+/// MSL shader source for Metal.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_msl_source {
+    pub size: u32,
+    pub vertex_main_function: mln_buffer_view,
+    pub fragment_main_function: mln_buffer_view,
+    pub source: mln_buffer_view,
+    pub fast_math: bool,
+}
+/// Vulkan/D3D12 GLSL shader sources.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_glsl_source {
+    pub size: u32,
+    pub vertex: mln_buffer_view,
+    pub fragment: mln_buffer_view,
+}
+/// GLSL ES precision override for members of a named block.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_glsl_es_member_precision {
+    pub block_name: mln_buffer_view,
+    pub precision: mln_plugin_glsl_precision,
+    pub member_names: *const mln_buffer_view,
+    pub member_count: usize,
+}
+/// GLSL ES precision override for vertex attributes.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_glsl_es_attribute_precision {
+    pub precision: mln_plugin_glsl_precision,
+    pub attribute_names: *const mln_buffer_view,
+    pub attribute_count: usize,
+}
+/// OpenGL / GLSL ES 3.00 shader sources and precision declarations.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_glsl_es_source {
+    pub size: u32,
+    pub vertex: mln_buffer_view,
+    pub fragment: mln_buffer_view,
+    pub member_precisions: *const mln_plugin_glsl_es_member_precision,
+    pub member_precision_count: usize,
+    pub attribute_precisions: *const mln_plugin_glsl_es_attribute_precision,
+    pub attribute_precision_count: usize,
+    pub highp_samplers: *const mln_buffer_view,
+    pub highp_sampler_count: usize,
+}
+/// Complete shader program descriptor.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_program_desc {
+    pub size: u32,
+    pub name: mln_buffer_view,
+    pub buffers: *const mln_plugin_buffer_desc,
+    pub buffer_count: usize,
+    pub has_paint_params: bool,
+    pub paint_params_stages: mln_plugin_shader_stages,
+    pub projection: mln_plugin_projection_mode,
+    pub attributes: *const mln_plugin_attribute_desc,
+    pub attribute_count: usize,
+    pub instance_attributes: *const mln_plugin_attribute_desc,
+    pub instance_attribute_count: usize,
+    pub textures: *const mln_plugin_texture_desc,
+    pub texture_count: usize,
+    pub properties: *const mln_buffer_view,
+    pub property_count: usize,
+    pub wgsl: *const mln_plugin_wgsl_source,
+    pub msl: *const mln_plugin_msl_source,
+    pub glsl: *const mln_plugin_glsl_source,
+    pub glsl_es: *const mln_plugin_glsl_es_source,
+}
+pub const MLN_PLUGIN_PROPERTY_SCOPE_PAINT: mln_plugin_property_scope = 0;
+pub const MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT: mln_plugin_property_scope = 1;
+/// Whether a style property lives in `paint` or `layout`.
+pub type mln_plugin_property_scope = u32;
+pub const MLN_PLUGIN_PROPERTY_TYPE_FLOAT: mln_plugin_property_type = 0;
+pub const MLN_PLUGIN_PROPERTY_TYPE_BOOL: mln_plugin_property_type = 1;
+pub const MLN_PLUGIN_PROPERTY_TYPE_COLOR: mln_plugin_property_type = 2;
+pub const MLN_PLUGIN_PROPERTY_TYPE_VEC2: mln_plugin_property_type = 3;
+pub const MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG: mln_plugin_property_type = 4;
+pub const MLN_PLUGIN_PROPERTY_TYPE_ROTATION: mln_plugin_property_type = 5;
+pub const MLN_PLUGIN_PROPERTY_TYPE_STRING: mln_plugin_property_type = 6;
+pub const MLN_PLUGIN_PROPERTY_TYPE_ENUM: mln_plugin_property_type = 7;
+/// Runtime type of a dynamic layer style property.
+pub type mln_plugin_property_type = u32;
+pub const MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN: mln_plugin_property_flag = 1;
+pub const MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT: mln_plugin_property_flag = 2;
+/// Flags for a dynamic layer style property.
+pub type mln_plugin_property_flag = u32;
+/// A set of mln_plugin_property_flag bits.
+pub type mln_plugin_property_flags = u32;
+/// Default variants and index for an enum style property.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_enum_default {
+    pub variants: *const mln_buffer_view,
+    pub variant_count: usize,
+    pub default_index: u32,
+}
+/// Default value for a dynamic property, tagged by `type`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_property_default {
+    pub float_value: f32,
+    pub bool_value: bool,
+    pub color_value: mln_plugin_color,
+    pub vec2_value: mln_plugin_vec2,
+    pub lat_lng_value: mln_lat_lng,
+    pub rotation_degrees: f32,
+    pub string_value: mln_buffer_view,
+    pub enum_value: mln_plugin_enum_default,
+}
+/// Description of one style property on a plugin layer type.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_property_desc {
+    pub size: u32,
+    pub name: mln_buffer_view,
+    pub scope: mln_plugin_property_scope,
+    pub type_: mln_plugin_property_type,
+    pub flags: mln_plugin_property_flags,
+    /** Optional vertex attribute name for automatic dynamic paint binders. Valid
+ only on data-driven FLOAT or COLOR paint properties.*/
+    pub attribute_name: mln_buffer_view,
+    pub default_value: mln_plugin_property_default,
+}
+pub const MLN_PLUGIN_TILE_ORDER_BY_ID: mln_plugin_tile_order = 0;
+pub const MLN_PLUGIN_TILE_ORDER_BY_Y: mln_plugin_tile_order = 1;
+/// Order in which tiles are passed to a layer's prepare callback.
+pub type mln_plugin_tile_order = u32;
+pub const MLN_PLUGIN_TERRAIN_FLAT: mln_plugin_terrain_mode = 0;
+pub const MLN_PLUGIN_TERRAIN_STANDS: mln_plugin_terrain_mode = 1;
+pub const MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND: mln_plugin_terrain_mode = 2;
+pub const MLN_PLUGIN_TERRAIN_DRAPES: mln_plugin_terrain_mode = 3;
+/// How a plugin layer interacts with 3D terrain.
+pub type mln_plugin_terrain_mode = u32;
+/// Result written by a layer's evaluate callback.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_evaluation_result {
+    pub size: u32,
+    pub passes: mln_plugin_render_pass_flags,
+    pub has_solid_color: bool,
+    pub solid_color: mln_plugin_color,
+    pub drapes_by_bearing: bool,
+    pub drapes_by_zoom: bool,
+    pub needs_repaint: bool,
+    pub has_repaint_after: bool,
+    /// Relative delay in nanoseconds from the frame's time point.
+    pub repaint_after_ns: u64,
+}
+pub type mln_plugin_layer_create_instance_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        evaluated: *const mln_plugin_evaluated_layer,
+        out_instance: *mut *mut ::core::ffi::c_void,
+    ) -> mln_status,
+>;
+pub type mln_plugin_layer_destroy_instance_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        instance: *mut ::core::ffi::c_void,
+    ),
+>;
+pub type mln_plugin_layer_evaluate_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        instance: *mut ::core::ffi::c_void,
+        cx: *const mln_plugin_evaluate_cx,
+        out_eval: *mut mln_plugin_evaluation_result,
+    ),
+>;
+pub type mln_plugin_layer_tile_fade_ns_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        evaluated: *const mln_plugin_evaluated_layer,
+    ) -> u64,
+>;
+pub type mln_plugin_layer_update_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        instance: *mut ::core::ffi::c_void,
+        cx: *mut mln_plugin_update_cx,
+    ),
+>;
+pub type mln_plugin_layer_create_tile_resources_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        instance: *mut ::core::ffi::c_void,
+        cx: *mut mln_plugin_tile_cx,
+        previous_tile_resources: *mut ::core::ffi::c_void,
+        out_tile_resources: *mut *mut ::core::ffi::c_void,
+    ) -> mln_status,
+>;
+pub type mln_plugin_layer_destroy_tile_resources_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        tile_resources: *mut ::core::ffi::c_void,
+    ),
+>;
+pub type mln_plugin_layer_prepare_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        instance: *mut ::core::ffi::c_void,
+        cx: *mut mln_plugin_prepare_cx,
+        out_draws: *mut mln_plugin_draws,
+    ),
+>;
+pub type mln_plugin_layer_build_tile_geometry_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        cx: *mut mln_plugin_tile_build_cx,
+        out_geometry: *mut mln_plugin_tile_geometry_builder,
+    ) -> mln_status,
+>;
+pub type mln_plugin_layer_query_radius_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        geometry: *const mln_plugin_tile_geometry,
+        evaluated: *const mln_plugin_evaluated_layer,
+    ) -> f32,
+>;
+pub type mln_plugin_layer_hit_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        instance: *mut ::core::ffi::c_void,
+        cx: *const mln_plugin_hit_cx,
+        out_distance: *mut f64,
+    ) -> mln_plugin_hit,
+>;
+pub type mln_plugin_layer_hit_frame_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        instance: *mut ::core::ffi::c_void,
+        cx: *mut mln_plugin_frame_query_cx,
+    ),
+>;
+/// Outside the map's render pass, before passes begin (prerender).
+pub const MLN_PLUGIN_LEND_AT_BEFORE_PASSES: mln_plugin_lend_at = 1;
+/// Inside the map's translucent render pass, at the layer's place.
+pub const MLN_PLUGIN_LEND_AT_PASS: mln_plugin_lend_at = 2;
+/// When in a frame the renderer lends raw backend GPU commands to a layer.
+pub type mln_plugin_lend_at = u32;
+/** The GPU finished the renderer's work; GPU objects made for that session
+ can be destroyed.*/
+pub const MLN_PLUGIN_GPU_END_COMPLETED: mln_plugin_gpu_end = 1;
+/** The renderer's graphics objects were lost; forget GPU objects without
+ destroying them.*/
+pub const MLN_PLUGIN_GPU_END_CONTEXT_LOST: mln_plugin_gpu_end = 2;
+/// How the GPU work waited on by mln_plugin_after_gpu_push() ended.
+pub type mln_plugin_gpu_end = u32;
+pub type mln_plugin_gpu_end_callback = ::core::option::Option<
+    unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void, end: mln_plugin_gpu_end),
+>;
+/** Callback registration passed to mln_plugin_after_gpu_push().
+
+ `callback` must be non-null. On MLN_STATUS_OK, `release_user_data` (if
+ non-null) runs once after `callback` completes. On error, neither callback
+ runs and the caller retains ownership of `user_data`.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_gpu_end_handler {
+    pub size: u32,
+    pub callback: mln_plugin_gpu_end_callback,
+    pub user_data: *mut ::core::ffi::c_void,
+    pub release_user_data: mln_user_data_release,
+}
+/** The frame that a plugin layer draws into with lent GPU commands.
+
+ The view and the frame projection are the ones that the frame draws the map
+ with, so they are never newer than the frame, unlike the map's camera.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_lend_frame {
+    /// The camera, extent, and scale factor that the frame shows.
+    pub view: mln_map_view,
+    /// Where the frame draws the map, and the depth that it writes there.
+    pub frame_projection: mln_frame_projection,
+    /// The width of the frame's attachments, in physical pixels.
+    pub width: u32,
+    /// The height of the frame's attachments, in physical pixels.
+    pub height: u32,
+}
+/** The frame's Metal command buffer, outside the map's render pass.
+
+ End each encoder that you make on `command_buffer` before the callback
+ returns, and don't commit the buffer.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_metal_encoder {
+    /// The frame's `MTLCommandBuffer`, with no encoder open.
+    pub command_buffer: *mut ::core::ffi::c_void,
+}
+/** The frame's Vulkan command buffer, outside the map's render pass.
+
+ Record work such as copies, compute dispatches, and render passes of your
+ own, with the barriers that it needs. The map's render pass loads its
+ attachments after a barrier of its own, but it doesn't wait for writes to
+ your images: give those the barriers that your later reads need. Don't end
+ or submit `command_buffer`.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_vulkan_encoder {
+    /** The device that the session renders on. Make the objects that your
+ commands use on `context.device`. Don't submit to `context.graphics_queue`
+ from a callback.*/
+    pub context: mln_vulkan_context_descriptor,
+    /// The frame's `VkCommandBuffer`, recording outside a render pass.
+    pub command_buffer: *mut ::core::ffi::c_void,
+}
+/** The frame's D3D12 command list, outside the map's render pass.
+
+ Record work such as copies and render passes of your own, with the barriers
+ that it needs, and leave the resources that you use in the states that you
+ found them in. Don't close or execute `command_list`. After the callback
+ returns, the map sets its own descriptor heaps and root signature again.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_d3d12_encoder {
+    /// The `ID3D12Device` that the session renders on, to make objects with.
+    pub device: *mut ::core::ffi::c_void,
+    /// The frame's `ID3D12GraphicsCommandList`, outside a render pass.
+    pub command_list: *mut ::core::ffi::c_void,
+}
+/** The frame's WebGPU command encoder, outside the map's render pass.
+
+ End each pass that you begin on `encoder` before the callback returns, and
+ don't finish the encoder.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_web_gpu_encoder {
+    /// The `GPUDevice` that the session renders on.
+    pub device: mln_web_object,
+    /// The frame's `GPUCommandEncoder`, with no pass open.
+    pub encoder: mln_web_object,
+}
+/** The GPU commands of a frame outside the map's render pass, by the backend
+ that the session renders with.
+
+ An OpenGL session has no variant: its context is current, and it draws
+ through no object that the callback needs.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_lend_encoder_data {
+    pub metal: mln_plugin_metal_encoder,
+    pub vulkan: mln_plugin_vulkan_encoder,
+    pub web_gpu: mln_plugin_web_gpu_encoder,
+    pub d3d12: mln_plugin_d3d12_encoder,
+}
+/** The map's Metal render pass, at the layer's place in the style.
+
+ Set your own pipeline state, depth-stencil state, buffers, textures, and
+ samplers on `encoder`, and any other state that your draws need. After the
+ callback returns, the map sets the state that its own draws need again. Don't
+ end `encoder`.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_metal_pass {
+    /// The pass's `MTLRenderCommandEncoder`.
+    pub encoder: *mut ::core::ffi::c_void,
+    /// The `MTLCommandBuffer` that `encoder` encodes into. Don't commit it.
+    pub command_buffer: *mut ::core::ffi::c_void,
+    /// The `MTLPixelFormat` of the pass's color attachment.
+    pub color_format: u64,
+    /** The `MTLPixelFormat` of the pass's depth attachment, or
+ `MTLPixelFormatInvalid` when it has none.*/
+    pub depth_format: u64,
+    /** The `MTLPixelFormat` of the pass's stencil attachment, or
+ `MTLPixelFormatInvalid` when it has none.*/
+    pub stencil_format: u64,
+    /// The sample count of the pass's attachments.
+    pub sample_count: u32,
+}
+/** The map's Vulkan render pass, at the layer's place in the style.
+
+ Record draws into `command_buffer`, with pipelines that you make for
+ `render_pass`, `subpass`, and `sample_count`. Bind your own pipeline,
+ descriptor sets, vertex and index buffers, and push constants, and set the
+ dynamic state that your pipelines have, such as the viewport and scissor.
+ After the callback returns, the map binds and sets again what its own draws
+ need. Your pipeline layouts can differ from the map's. Record nothing that a
+ render pass can't hold, and don't end the render pass.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_vulkan_pass {
+    /** The device that the session renders on. Make the objects that your
+ commands use on `context.device`. Don't submit to `context.graphics_queue`
+ from a callback.*/
+    pub context: mln_vulkan_context_descriptor,
+    /// The frame's `VkCommandBuffer`, recording inside `render_pass`.
+    pub command_buffer: *mut ::core::ffi::c_void,
+    /// The `VkRenderPass` that `command_buffer` records in.
+    pub render_pass: mln_vulkan_non_dispatchable_handle,
+    /// The index of the subpass that `command_buffer` records in.
+    pub subpass: u32,
+    /// The `VkSampleCountFlagBits` of the render pass's attachments.
+    pub sample_count: u32,
+    /// The `VkFormat` of the render pass's color attachment.
+    pub color_format: u32,
+    /** The `VkFormat` of the render pass's depth-stencil attachment, or
+ `VK_FORMAT_UNDEFINED` when it has none.*/
+    pub depth_stencil_format: u32,
+}
+/** The map's D3D12 render pass, at the layer's place in the style.
+
+ Set your own pipeline state, root signature, descriptor heaps, vertex and
+ index buffers, primitive topology, viewport, scissor rectangle, and stencil
+ reference, with pipeline states for `color_format` and
+ `depth_stencil_format`, and draw. After the callback returns, the map sets
+ again what its own draws need. Record nothing that a render pass can't
+ hold, such as barriers, copies, or other render targets, and don't end the
+ pass.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_d3d12_pass {
+    /// The `ID3D12Device` that the session renders on, to make objects with.
+    pub device: *mut ::core::ffi::c_void,
+    /** The frame's `ID3D12GraphicsCommandList`, in the render pass that
+ `BeginRenderPass` began.*/
+    pub command_list: *mut ::core::ffi::c_void,
+    /// The `D3D12_CPU_DESCRIPTOR_HANDLE` of the pass's render target view.
+    pub render_target_view: u64,
+    /// The `DXGI_FORMAT` of the pass's color attachment.
+    pub color_format: u32,
+    /** The `D3D12_CPU_DESCRIPTOR_HANDLE` of the pass's depth-stencil view, or 0
+ when it has none.*/
+    pub depth_stencil_view: u64,
+    /** The `DXGI_FORMAT` of the pass's depth-stencil attachment, or
+ `DXGI_FORMAT_UNKNOWN` when it has none.*/
+    pub depth_stencil_format: u32,
+}
+/** The map's OpenGL framebuffer, at the layer's place in the style.
+
+ The session's context is current, with `framebuffer` bound and the
+ viewport covering it. Don't clear or invalidate the framebuffer's
+ attachments.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_open_gl_pass {
+    /// The framebuffer that the map draws into, or 0 for the default one.
+    pub framebuffer: u32,
+}
+/** The map's WebGPU render pass, at the layer's place in the style.
+
+ Set your own pipeline, bind groups, vertex and index buffers, viewport,
+ scissor rectangle, and stencil reference on `encoder`. After the callback
+ returns, the map sets again what its own draws need. Don't end `encoder`.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_web_gpu_pass {
+    /// The `GPUDevice` that the session renders on.
+    pub device: mln_web_object,
+    /// The pass's `GPURenderPassEncoder`.
+    pub encoder: mln_web_object,
+    /// The `GPUTextureFormat` of the pass's color attachment.
+    pub color_format: mln_buffer_view,
+    /** The `GPUTextureFormat` of the pass's depth-stencil attachment, or empty
+ when it has none.*/
+    pub depth_stencil_format: mln_buffer_view,
+    /// The sample count of the pass's attachments.
+    pub sample_count: u32,
+}
+/** The map's render pass at the layer's place in the style, by the backend that
+ the session renders with.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_lend_pass_data {
+    pub metal: mln_plugin_metal_pass,
+    pub vulkan: mln_plugin_vulkan_pass,
+    pub open_gl: mln_plugin_open_gl_pass,
+    pub web_gpu: mln_plugin_web_gpu_pass,
+    pub d3d12: mln_plugin_d3d12_pass,
+}
+/// Parameters for MLN_PLUGIN_LEND_AT_BEFORE_PASSES.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_lend_before_passes {
+    pub backend: mln_render_backend,
+    pub encoder: mln_plugin_lend_encoder_data,
+}
+/// Parameters for MLN_PLUGIN_LEND_AT_PASS.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_lend_pass {
+    pub backend: mln_render_backend,
+    pub pass: mln_plugin_lend_pass_data,
+    /** The depth that a 2D layer at the layer's place in the style writes,
+ between `frame.frame_projection.far_depth` and 1.*/
+    pub layer_depth: f64,
+}
+/// Stage-specific payload for mln_plugin_lend_parameters, tagged by `at`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_lend_data {
+    pub before_passes: mln_plugin_lend_before_passes,
+    pub pass: mln_plugin_lend_pass,
+}
+/// Parameters passed to a plugin layer's `lend` callback.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_lend_parameters {
+    pub size: u32,
+    pub at: mln_plugin_lend_at,
+    pub frame: mln_plugin_lend_frame,
+    pub data: mln_plugin_lend_data,
+    /** Borrowed after-GPU queue for scheduling cleanup callbacks once the GPU
+ finishes the renderer's work or loses its graphics objects.*/
+    pub after_gpu: *const mln_plugin_after_gpu,
+}
+pub type mln_plugin_layer_lend_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        instance: *mut ::core::ffi::c_void,
+        parameters: *const mln_plugin_lend_parameters,
+    ),
+>;
+/// Callback table for a plugin layer type.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_layer_vtable {
+    pub size: u32,
+    pub create_instance: mln_plugin_layer_create_instance_fn,
+    pub destroy_instance: mln_plugin_layer_destroy_instance_fn,
+    pub evaluate: mln_plugin_layer_evaluate_fn,
+    pub tile_fade_ns: mln_plugin_layer_tile_fade_ns_fn,
+    pub update: mln_plugin_layer_update_fn,
+    pub create_tile_resources: mln_plugin_layer_create_tile_resources_fn,
+    pub destroy_tile_resources: mln_plugin_layer_destroy_tile_resources_fn,
+    pub prepare: mln_plugin_layer_prepare_fn,
+    pub build_tile_geometry: mln_plugin_layer_build_tile_geometry_fn,
+    pub query_radius: mln_plugin_layer_query_radius_fn,
+    pub hit: mln_plugin_layer_hit_fn,
+    pub hit_frame: mln_plugin_layer_hit_frame_fn,
+    pub lend: mln_plugin_layer_lend_fn,
+}
+/** Descriptor for registering a plugin layer type on a registry builder.
+
+ Lifetimes:
+ Registered layer types live for the lifetime of the process (plugin
+ unloading is not supported). On MLN_STATUS_OK, `user_data` must remain valid
+ for the lifetime of the process. On error, nothing is leaked and `user_data`
+ is not retained.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_layer_type_desc {
+    pub size: u32,
+    pub name: mln_buffer_view,
+    pub input: mln_plugin_layer_input,
+    pub tile_order: mln_plugin_tile_order,
+    pub terrain_mode: mln_plugin_terrain_mode,
+    /// Whether the layer draws 3D volume geometry writing 3D depth.
+    pub is_volume: bool,
+    pub properties: *const mln_plugin_property_desc,
+    pub property_count: usize,
+    pub vtable: *const mln_plugin_layer_vtable,
+    pub user_data: *mut ::core::ffi::c_void,
+}
+/// Raster tile image metadata, borrowed for the callback.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_raster_tile_info {
+    pub size: u32,
+    pub image_id: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Premultiplied RGBA8 pixel bytes, borrowed for the callback.
+    pub pixels: mln_buffer_view,
+}
+/** Snapshot of frame-level parameters.
+
+ Units:
+ `width` and `height` are in device pixels.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_frame_info {
+    pub size: u32,
+    /// Render target width in device pixels.
+    pub width: u32,
+    /// Render target height in device pixels.
+    pub height: u32,
+    pub pixel_ratio: f32,
+    pub pixel_scale: f64,
+    pub pixels_to_gl_units: [f32; 2usize],
+    pub camera_moving: bool,
+    pub terrain: bool,
+    pub composites_with_frame_depth: bool,
+    pub drape_lit: bool,
+    pub has_ground: bool,
+    pub has_time_point: bool,
+    /// Frame clock timestamp in signed nanoseconds relative to process origin.
+    pub time_point_ns: i64,
+}
+/** Snapshot of camera view parameters.
+
+ Units:
+ `width` and `height` are in logical pixels. `angle_rad` and `pitch_rad` are
+ in radians.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_view_info {
+    pub size: u32,
+    /// Viewport width in logical pixels.
+    pub width: u32,
+    /// Viewport height in logical pixels.
+    pub height: u32,
+    pub zoom: f64,
+    pub integer_zoom: u8,
+    /// Camera rotation angle in radians (`View::angle()`).
+    pub angle_rad: f64,
+    /// Camera pitch in radians (`View::pitch()`).
+    pub pitch_rad: f64,
+    pub camera_to_center_distance: f64,
+    pub is_globe: bool,
+    pub world_wraps: bool,
+}
+/// Tile transform parameters for mln_plugin_frame_tile_projection().
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_transform {
+    pub size: u32,
+    pub translate: [f32; 2usize],
+    pub translate_anchor: mln_plugin_alignment,
+    pub near_clipped: bool,
+    pub pixel_aligned: bool,
+}
+/// Result of projecting a tile point through the active projection.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_projected_point {
+    pub clip_x: f64,
+    pub clip_y: f64,
+    pub signed_distance_from_camera: f64,
+    pub occluded: bool,
+}
+pub const MLN_PLUGIN_COLOR_MODE_ALPHA_BLENDED: mln_plugin_color_mode_kind = 0;
+pub const MLN_PLUGIN_COLOR_MODE_UNBLENDED: mln_plugin_color_mode_kind = 1;
+pub const MLN_PLUGIN_COLOR_MODE_ADDITIVE: mln_plugin_color_mode_kind = 2;
+pub const MLN_PLUGIN_COLOR_MODE_DISABLED: mln_plugin_color_mode_kind = 3;
+pub const MLN_PLUGIN_COLOR_MODE_CUSTOM: mln_plugin_color_mode_kind = 4;
+/// Color blend preset or custom configuration.
+pub type mln_plugin_color_mode_kind = u32;
+pub const MLN_PLUGIN_BLEND_EQUATION_REPLACE: mln_plugin_blend_equation = 0;
+pub const MLN_PLUGIN_BLEND_EQUATION_ADD: mln_plugin_blend_equation = 1;
+pub const MLN_PLUGIN_BLEND_EQUATION_SUBTRACT: mln_plugin_blend_equation = 2;
+pub const MLN_PLUGIN_BLEND_EQUATION_REVERSE_SUBTRACT: mln_plugin_blend_equation = 3;
+/// Blend equation for custom color modes.
+pub type mln_plugin_blend_equation = u32;
+pub const MLN_PLUGIN_BLEND_FACTOR_ZERO: mln_plugin_blend_factor = 0;
+pub const MLN_PLUGIN_BLEND_FACTOR_ONE: mln_plugin_blend_factor = 1;
+pub const MLN_PLUGIN_BLEND_FACTOR_SRC_COLOR: mln_plugin_blend_factor = 2;
+pub const MLN_PLUGIN_BLEND_FACTOR_ONE_MINUS_SRC_COLOR: mln_plugin_blend_factor = 3;
+pub const MLN_PLUGIN_BLEND_FACTOR_SRC_ALPHA: mln_plugin_blend_factor = 4;
+pub const MLN_PLUGIN_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA: mln_plugin_blend_factor = 5;
+pub const MLN_PLUGIN_BLEND_FACTOR_DST_ALPHA: mln_plugin_blend_factor = 6;
+pub const MLN_PLUGIN_BLEND_FACTOR_ONE_MINUS_DST_ALPHA: mln_plugin_blend_factor = 7;
+pub const MLN_PLUGIN_BLEND_FACTOR_DST_COLOR: mln_plugin_blend_factor = 8;
+pub const MLN_PLUGIN_BLEND_FACTOR_ONE_MINUS_DST_COLOR: mln_plugin_blend_factor = 9;
+pub const MLN_PLUGIN_BLEND_FACTOR_SRC_ALPHA_SATURATE: mln_plugin_blend_factor = 10;
+pub const MLN_PLUGIN_BLEND_FACTOR_CONSTANT_COLOR: mln_plugin_blend_factor = 11;
+pub const MLN_PLUGIN_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR: mln_plugin_blend_factor = 12;
+pub const MLN_PLUGIN_BLEND_FACTOR_CONSTANT_ALPHA: mln_plugin_blend_factor = 13;
+pub const MLN_PLUGIN_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA: mln_plugin_blend_factor = 14;
+/// Blend factor for custom color modes.
+pub type mln_plugin_blend_factor = u32;
+/// Color blend and channel mask state for a mesh.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_color_mode {
+    pub kind: mln_plugin_color_mode_kind,
+    pub equation: mln_plugin_blend_equation,
+    pub src_factor: mln_plugin_blend_factor,
+    pub dst_factor: mln_plugin_blend_factor,
+    pub blend_color: mln_plugin_color,
+    pub mask_r: bool,
+    pub mask_g: bool,
+    pub mask_b: bool,
+    pub mask_a: bool,
+}
+pub const MLN_PLUGIN_CULL_FACE_BACK: mln_plugin_cull_face_side = 0;
+pub const MLN_PLUGIN_CULL_FACE_FRONT: mln_plugin_cull_face_side = 1;
+pub const MLN_PLUGIN_CULL_FACE_FRONT_AND_BACK: mln_plugin_cull_face_side = 2;
+/// Face culling side.
+pub type mln_plugin_cull_face_side = u32;
+pub const MLN_PLUGIN_CULL_FACE_WINDING_CCW: mln_plugin_cull_face_winding = 0;
+pub const MLN_PLUGIN_CULL_FACE_WINDING_CW: mln_plugin_cull_face_winding = 1;
+/// Front-face winding order.
+pub type mln_plugin_cull_face_winding = u32;
+/// Face culling state for a mesh.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_cull_face_mode {
+    pub enabled: bool,
+    pub side: mln_plugin_cull_face_side,
+    pub winding: mln_plugin_cull_face_winding,
+}
+pub const MLN_PLUGIN_DRAW_MODE_TRIANGLES: mln_plugin_draw_mode_type = 0;
+pub const MLN_PLUGIN_DRAW_MODE_TRIANGLE_STRIP: mln_plugin_draw_mode_type = 1;
+pub const MLN_PLUGIN_DRAW_MODE_TRIANGLE_FAN: mln_plugin_draw_mode_type = 2;
+pub const MLN_PLUGIN_DRAW_MODE_LINES: mln_plugin_draw_mode_type = 3;
+pub const MLN_PLUGIN_DRAW_MODE_LINE_LOOP: mln_plugin_draw_mode_type = 4;
+pub const MLN_PLUGIN_DRAW_MODE_LINE_STRIP: mln_plugin_draw_mode_type = 5;
+pub const MLN_PLUGIN_DRAW_MODE_POINTS: mln_plugin_draw_mode_type = 6;
+/// Primitive draw mode for a mesh.
+pub type mln_plugin_draw_mode_type = u32;
+pub const MLN_PLUGIN_TEXTURE_FORMAT_RGBA8_UNORM: mln_plugin_texture_format = 0;
+pub const MLN_PLUGIN_TEXTURE_FORMAT_R8_UNORM: mln_plugin_texture_format = 1;
+pub const MLN_PLUGIN_TEXTURE_FORMAT_A8_UNORM: mln_plugin_texture_format = 2;
+pub const MLN_PLUGIN_TEXTURE_FORMAT_R16_FLOAT: mln_plugin_texture_format = 3;
+pub const MLN_PLUGIN_TEXTURE_FORMAT_R32_FLOAT: mln_plugin_texture_format = 4;
+pub const MLN_PLUGIN_TEXTURE_FORMAT_RGBA16_FLOAT: mln_plugin_texture_format = 5;
+pub const MLN_PLUGIN_TEXTURE_FORMAT_RGBA32_FLOAT: mln_plugin_texture_format = 6;
+/// Texture texel format.
+pub type mln_plugin_texture_format = u32;
+pub const MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE: mln_plugin_texture_channel_type = 0;
+pub const MLN_PLUGIN_TEXTURE_CHANNEL_HALF_FLOAT: mln_plugin_texture_channel_type = 1;
+pub const MLN_PLUGIN_TEXTURE_CHANNEL_FLOAT: mln_plugin_texture_channel_type = 2;
+/// Render target color channel type.
+pub type mln_plugin_texture_channel_type = u32;
+pub const MLN_PLUGIN_TEXTURE_FILTER_NEAREST: mln_plugin_texture_filter = 0;
+pub const MLN_PLUGIN_TEXTURE_FILTER_LINEAR: mln_plugin_texture_filter = 1;
+/// Texture filter mode.
+pub type mln_plugin_texture_filter = u32;
+pub const MLN_PLUGIN_TEXTURE_WRAP_CLAMP: mln_plugin_texture_wrap = 0;
+pub const MLN_PLUGIN_TEXTURE_WRAP_REPEAT: mln_plugin_texture_wrap = 1;
+/// Texture wrap mode.
+pub type mln_plugin_texture_wrap = u32;
+/// Texture sampler configuration.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_sampler_state {
+    pub filter: mln_plugin_texture_filter,
+    pub wrap_u: mln_plugin_texture_wrap,
+    pub wrap_v: mln_plugin_texture_wrap,
+    pub max_anisotropy: u8,
+    pub mipmapped: bool,
+}
+/// One vertex attribute binding within a vertex buffer layout.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_vertex_attribute {
+    pub name: mln_buffer_view,
+    pub format: mln_plugin_attribute_format,
+    pub offset: u32,
+}
+/// Binds one vertex buffer to a set of shader attributes.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_vertex_binding {
+    pub buffer: *const mln_plugin_vertex_buffer,
+    pub stride: u32,
+    pub first_vertex: u32,
+    pub attributes: *const mln_plugin_vertex_attribute,
+    pub attribute_count: usize,
+}
+/// Descriptor for creating a GPU mesh via mln_plugin_resources_create_mesh().
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_mesh_desc {
+    pub size: u32,
+    pub program: mln_plugin_program,
+    pub projection_variant: mln_plugin_projection_variant,
+    pub extra_defines: *const mln_buffer_view,
+    pub extra_define_count: usize,
+    /// Optional data-driven paint attributes merged into shader key and bindings.
+    pub paint_attributes: *const mln_plugin_paint_attributes,
+    pub color_mode: mln_plugin_color_mode,
+    pub cull_face_mode: mln_plugin_cull_face_mode,
+    pub draw_mode_type: mln_plugin_draw_mode_type,
+    /// Line width or point size when draw_mode_type is LINES or POINTS.
+    pub draw_mode_size: f32,
+    pub vertex_bindings: *const mln_plugin_vertex_binding,
+    pub vertex_binding_count: usize,
+    pub vertex_count: usize,
+    pub instance_bindings: *const mln_plugin_vertex_binding,
+    pub instance_binding_count: usize,
+    pub indexes: *const mln_plugin_index_buffer,
+    pub ranges: *const mln_plugin_draw_range,
+    pub range_count: usize,
+    /// Optional array of texture pointers indexed by program texture slot.
+    pub textures: *const *const mln_plugin_texture,
+    pub texture_count: usize,
+}
+pub const MLN_PLUGIN_DEPTH_MODE_LAYER: mln_plugin_depth_mode = 0;
+pub const MLN_PLUGIN_DEPTH_MODE_OFF: mln_plugin_depth_mode = 1;
+pub const MLN_PLUGIN_DEPTH_MODE_VOLUME: mln_plugin_depth_mode = 2;
+/// Depth testing mode for a pushed draw.
+pub type mln_plugin_depth_mode = u32;
+/// Per-draw submission options.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_draw_options {
+    pub size: u32,
+    pub order: i64,
+    pub opaque: bool,
+    pub depth_mode: mln_plugin_depth_mode,
+    pub sub_layer: u8,
+    pub depth_write: bool,
+    pub clip: bool,
+}
+pub const MLN_PLUGIN_LAYER_BLEND_NORMAL: mln_plugin_layer_blend = 0;
+pub const MLN_PLUGIN_LAYER_BLEND_MULTIPLY: mln_plugin_layer_blend = 1;
+pub const MLN_PLUGIN_LAYER_BLEND_SCREEN: mln_plugin_layer_blend = 2;
+pub const MLN_PLUGIN_LAYER_BLEND_OVERLAY: mln_plugin_layer_blend = 3;
+pub const MLN_PLUGIN_LAYER_BLEND_DARKEN: mln_plugin_layer_blend = 4;
+pub const MLN_PLUGIN_LAYER_BLEND_LIGHTEN: mln_plugin_layer_blend = 5;
+pub const MLN_PLUGIN_LAYER_BLEND_COLOR_DODGE: mln_plugin_layer_blend = 6;
+pub const MLN_PLUGIN_LAYER_BLEND_COLOR_BURN: mln_plugin_layer_blend = 7;
+pub const MLN_PLUGIN_LAYER_BLEND_HARD_LIGHT: mln_plugin_layer_blend = 8;
+pub const MLN_PLUGIN_LAYER_BLEND_SOFT_LIGHT: mln_plugin_layer_blend = 9;
+pub const MLN_PLUGIN_LAYER_BLEND_DIFFERENCE: mln_plugin_layer_blend = 10;
+pub const MLN_PLUGIN_LAYER_BLEND_EXCLUSION: mln_plugin_layer_blend = 11;
+pub const MLN_PLUGIN_LAYER_BLEND_HUE: mln_plugin_layer_blend = 12;
+pub const MLN_PLUGIN_LAYER_BLEND_SATURATION: mln_plugin_layer_blend = 13;
+pub const MLN_PLUGIN_LAYER_BLEND_COLOR: mln_plugin_layer_blend = 14;
+pub const MLN_PLUGIN_LAYER_BLEND_LUMINOSITY: mln_plugin_layer_blend = 15;
+pub const MLN_PLUGIN_LAYER_BLEND_PLUS_LIGHTER: mln_plugin_layer_blend = 16;
+/// Layer composite blend mode.
+pub type mln_plugin_layer_blend = u32;
+/// Offscreen group compositing configuration.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_composite {
+    pub size: u32,
+    pub opacity: f32,
+    pub blend: mln_plugin_layer_blend,
+    pub frame_depth: bool,
+}
+/// Snapshot of tiled hit-test context metadata.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_hit_info {
+    pub size: u32,
+    pub tile_id: mln_tile_id,
+    pub pixels_to_tile_units: f32,
+    pub has_ground: bool,
+    /// Query polygon in tile units, borrowed for the hit callback.
+    pub query_geometry: *const mln_plugin_point_i16,
+    pub query_geometry_count: usize,
+    /// Query polygon in screen logical pixels, borrowed for the hit callback.
+    pub screen_geometry: *const mln_screen_point,
+    pub screen_geometry_count: usize,
+    pub feature_ring_count: usize,
+}
+pub const MLN_PLUGIN_SOURCE_KIND_GEOMETRY: mln_plugin_source_kind = 1;
+pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
+pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: mln_plugin_source_kind = 3;
+/// What kind of tiles a plugin source supplies.
+pub type mln_plugin_source_kind = u32;
+pub const MLN_PLUGIN_TILE_SCHEME_XYZ: mln_plugin_tile_scheme = 0;
+pub const MLN_PLUGIN_TILE_SCHEME_TMS: mln_plugin_tile_scheme = 1;
+/** Whether a plugin source counts tile rows from the north (XYZ) or the south
+ (TMS).*/
+pub type mln_plugin_tile_scheme = u32;
+pub const MLN_PLUGIN_TILE_NECESSITY_REQUIRED: mln_plugin_tile_necessity = 0;
+pub const MLN_PLUGIN_TILE_NECESSITY_OPTIONAL: mln_plugin_tile_necessity = 1;
+/// How urgently the map needs a tile.
+pub type mln_plugin_tile_necessity = u32;
+pub const MLN_PLUGIN_TILE_TIMES_MODIFIED: mln_plugin_tile_times_field = 1;
+pub const MLN_PLUGIN_TILE_TIMES_EXPIRES: mln_plugin_tile_times_field = 2;
+/// The fields that mln_plugin_tile_times sets.
+pub type mln_plugin_tile_times_field = u32;
+/// A set of mln_plugin_tile_times_field bits.
+pub type mln_plugin_tile_times_fields = u32;
+/// Cache timestamps for a delivered plugin source tile.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_times {
+    pub fields: mln_plugin_tile_times_fields,
+    pub modified_unix_ms: i64,
+    pub expires_unix_ms: i64,
+}
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER: mln_plugin_geometry_source_option_field = 1;
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE: mln_plugin_geometry_source_option_field = 2;
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP: mln_plugin_geometry_source_option_field = 4;
+pub const MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP: mln_plugin_geometry_source_option_field = 8;
+/// The fields that mln_plugin_geometry_source_options sets.
+pub type mln_plugin_geometry_source_option_field = u32;
+/// A set of mln_plugin_geometry_source_option_field bits.
+pub type mln_plugin_geometry_source_option_fields = u32;
+/** Default GeoJSON tiling options for a MLN_PLUGIN_SOURCE_KIND_GEOMETRY plugin
+ source.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_geometry_source_options {
+    pub fields: mln_plugin_geometry_source_option_fields,
+    /** Default GeoJSON tile buffer width in pixels (default 128).
+ `buffer` * 8192 / `tile_size` must be at most 65535.*/
+    pub buffer: u32,
+    /// Default GeoJSON simplification tolerance in pixels (default 0.375).
+    pub tolerance: f64,
+    /** Default whether to cut GeoJSON geometry at the outer edge of a tile's
+ margin (default false).*/
+    pub clip: bool,
+    /** Default whether to wrap GeoJSON geometry across the antimeridian
+ (default false).*/
+    pub wrap: bool,
+}
+pub const MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING: mln_plugin_raster_dem_source_option_field = 1;
+/// The fields that mln_plugin_raster_dem_source_options sets.
+pub type mln_plugin_raster_dem_source_option_field = u32;
+/// A set of mln_plugin_raster_dem_source_option_field bits.
+pub type mln_plugin_raster_dem_source_option_fields = u32;
+/** Default elevation options for a MLN_PLUGIN_SOURCE_KIND_RASTER_DEM plugin
+ source.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_raster_dem_source_options {
+    pub fields: mln_plugin_raster_dem_source_option_fields,
+    /** Default elevation pixel encoding
+ (default MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX).*/
+    pub encoding: mln_style_raster_dem_encoding,
+}
+/// Kind-specific defaults for a plugin source type, tagged by `kind`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_source_kind_options {
+    pub geometry: mln_plugin_geometry_source_options,
+    pub raster_dem: mln_plugin_raster_dem_source_options,
+}
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM: mln_plugin_source_type_option_field = 1;
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM: mln_plugin_source_type_option_field = 2;
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE: mln_plugin_source_type_option_field = 4;
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME: mln_plugin_source_type_option_field = 8;
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS: mln_plugin_source_type_option_field = 16;
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_ATTRIBUTION: mln_plugin_source_type_option_field = 32;
+pub const MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL: mln_plugin_source_type_option_field = 64;
+/// The fields that mln_plugin_source_type_options sets.
+pub type mln_plugin_source_type_option_field = u32;
+/// A set of mln_plugin_source_type_option_field bits.
+pub type mln_plugin_source_type_option_fields = u32;
+/** Configuration and defaults for a plugin source type registered with
+ mln_registry_builder_register_source_type().
+
+ When style JSON creates a source of this type, standard members (`minzoom`,
+ `maxzoom`, `tileSize`, `scheme`, `bounds`, `attribution`, and kind-specific
+ members such as `encoding`, `buffer`, `tolerance`, `clip`, and `wrap`)
+ override these defaults for that source instance, and the raw JSON object is
+ preserved and passed to `fetch_tile` and `cancel_tile`.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_source_type_options {
+    pub size: u32,
+    pub fields: mln_plugin_source_type_option_fields,
+    /// Style JSON `"type"` name for this source type. Must not be empty.
+    pub name: mln_buffer_view,
+    /// Kind of tiles this source supplies (GEOMETRY, RASTER, or RASTER_DEM).
+    pub kind: mln_plugin_source_kind,
+    /// Kind-specific default options, tagged by `kind`.
+    pub kind_options: mln_plugin_source_kind_options,
+    /// Default minimum zoom level (whole number in [0, 32]; default 0).
+    pub min_zoom: f64,
+    /// Default maximum zoom level (whole number in [0, 32]; default 22).
+    pub max_zoom: f64,
+    /** Default width of a tile in pixels, a power of two in [1, 8192]
+ (default 512).*/
+    pub tile_size: u32,
+    /// Default tile row scheme (default MLN_PLUGIN_TILE_SCHEME_XYZ).
+    pub scheme: mln_plugin_tile_scheme,
+    /// Default geographic bounds covering this source's tiles.
+    pub bounds: mln_lat_lng_bounds,
+    /// Default attribution text.
+    pub attribution: mln_buffer_view,
+    /** Whether the source also fetches optional (prefetch/fallback) tiles.
+ Defaults to false (only required tiles are fetched).*/
+    pub fetches_optional: bool,
+}
+/// Details of a tile fetch requested from a plugin source.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_fetch_info {
+    pub size: u32,
+    /// The source's ID in the map's style.
+    pub source_id: mln_buffer_view,
+    /// Raw JSON of the source object from the style.
+    pub options_json: mln_buffer_view,
+    /// Tile coordinates (z, x, y), using the source's `scheme`.
+    pub tile_id: mln_canonical_tile_id,
+    /// How urgently the map needs the tile.
+    pub necessity: mln_plugin_tile_necessity,
+}
+/// Details of a tile fetch cancelled by the map.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_cancel_info {
+    pub size: u32,
+    /// The source's ID in the map's style.
+    pub source_id: mln_buffer_view,
+    /// Raw JSON of the source object from the style.
+    pub options_json: mln_buffer_view,
+    /// Tile coordinates (z, x, y), using the source's `scheme`.
+    pub tile_id: mln_canonical_tile_id,
+}
+/** Asks a plugin source to load a tile.
+
+ Answer `request` now or later from any thread with
+ mln_tile_request_deliver(). Releasing `request` without an answer fails the
+ tile load.
+
+ Lifetimes:
+ `info` and the views it holds stay valid until the callback returns. The
+ callback owns `request`.*/
+pub type mln_plugin_source_fetch_tile_callback = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        info: *const mln_plugin_tile_fetch_info,
+        request: mln_tile_request,
+    ),
+>;
+/** Reports that the map no longer needs a previously requested tile.
+
+ Lifetimes:
+ `info` and the views it holds stay valid until the callback returns.*/
+pub type mln_plugin_source_cancel_tile_callback = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        info: *const mln_plugin_tile_cancel_info,
+    ),
+>;
+/** Callback registration for a plugin source type, passed to
+ mln_registry_builder_register_source_type().
+
+ Pass MLN_HANDLE_NULL for `queue` to invoke callbacks directly on a library
+ thread, or pass an `mln_delivery_queue` to enqueue callbacks and
+ `release_user_data` onto that queue.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_source_handler {
+    pub size: u32,
+    pub fetch_tile: mln_plugin_source_fetch_tile_callback,
+    pub cancel_tile: mln_plugin_source_cancel_tile_callback,
+    pub user_data: *mut ::core::ffi::c_void,
+    pub release_user_data: mln_user_data_release,
+    pub queue: mln_delivery_queue,
+}
+/// UTF-8 GeoJSON payload for a geometry source.
+pub const MLN_PLUGIN_TILE_RESPONSE_GEOJSON: mln_plugin_tile_response_kind = 1;
+/** Mapbox Vector Tile bytes for a geometry source; empty delivers an empty
+tile.*/
+pub const MLN_PLUGIN_TILE_RESPONSE_MVT: mln_plugin_tile_response_kind = 2;
+/// MapLibre Tile bytes for a geometry source; empty delivers an empty tile.
+pub const MLN_PLUGIN_TILE_RESPONSE_MLT: mln_plugin_tile_response_kind = 3;
+/** Encoded image bytes (PNG, JPEG, or WebP) for a raster or raster-dem
+source.*/
+pub const MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE: mln_plugin_tile_response_kind = 4;
+/// Valid empty tile for any source kind.
+pub const MLN_PLUGIN_TILE_RESPONSE_EMPTY: mln_plugin_tile_response_kind = 5;
+/// No tile at this ID; allows the map to fall back to ancestor tiles.
+pub const MLN_PLUGIN_TILE_RESPONSE_MISSING: mln_plugin_tile_response_kind = 6;
+/// Tile load failure with message and retry flag.
+pub const MLN_PLUGIN_TILE_RESPONSE_ERROR: mln_plugin_tile_response_kind = 7;
+/// Kind of answer passed to mln_tile_request_deliver().
+pub type mln_plugin_tile_response_kind = u32;
+/// UTF-8 GeoJSON payload with optional cache timestamps.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_json {
+    pub json: mln_buffer_view,
+    pub times: mln_plugin_tile_times,
+}
+/// Binary tile payload with optional cache timestamps.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_bytes {
+    pub bytes: mln_buffer_view,
+    pub times: mln_plugin_tile_times,
+}
+/// Tile failure payload.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_error {
+    pub message: mln_buffer_view,
+    /// When true, marks the tile eligible for retry (e.g. before a still frame).
+    pub retrying: bool,
+}
+/// Payload for mln_plugin_tile_response, tagged by `kind`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_tile_response_data {
+    pub geojson: mln_plugin_tile_json,
+    pub mvt: mln_plugin_tile_bytes,
+    pub mlt: mln_plugin_tile_bytes,
+    pub encoded_image: mln_plugin_tile_bytes,
+    pub empty: mln_plugin_tile_times,
+    pub error: mln_plugin_tile_error,
+}
+/** Answer to a plugin source tile request, passed to
+ mln_tile_request_deliver().*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_tile_response {
+    pub size: u32,
+    pub kind: mln_plugin_tile_response_kind,
+    pub data: mln_plugin_tile_response_data,
 }
 /// A projection's camera, as mln_map_projection_get_camera() reports it.
 #[repr(C)]

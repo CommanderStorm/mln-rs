@@ -1,4 +1,4 @@
-// A custom layer that draws with Vulkan commands in the map's render pass, at
+// A plugin layer that draws with Vulkan commands in the map's render pass, at
 // its place among the map's layers.
 
 #include <stdatomic.h>
@@ -17,26 +17,65 @@ typedef struct clearing_host {
   atomic_int renders;
   mln_render_backend prerender_backend;
   void* prerender_command_buffer;
-  mln_vulkan_custom_layer_pass pass;
+  mln_plugin_vulkan_pass pass;
 } clearing_host;
 
-static void on_prerender(
-  void* user_data, const mln_custom_layer_prerender_parameters* parameters
+static mln_status on_create_instance(
+  void* user_data, const mln_plugin_evaluated_layer* layer, void** out_instance
 ) {
-  clearing_host* host = user_data;
-  host->prerender_backend = parameters->backend;
-  if (parameters->backend == MLN_RENDER_BACKEND_VULKAN) {
-    host->prerender_command_buffer = parameters->encoder.vulkan.command_buffer;
-  }
-  atomic_fetch_add(&host->prerenders, 1);
+  (void)user_data;
+  (void)layer;
+  *out_instance = NULL;
+  return MLN_STATUS_OK;
 }
 
-static void on_render(
-  void* user_data, const mln_custom_layer_render_parameters* parameters
+static void on_destroy_instance(void* user_data, void* instance) {
+  (void)user_data;
+  (void)instance;
+}
+
+static void on_evaluate(
+  void* user_data, void* instance, const mln_plugin_evaluate_cx* cx,
+  mln_plugin_evaluation_result* out_result
 ) {
+  (void)user_data;
+  (void)instance;
+  (void)cx;
+  out_result->passes = MLN_PLUGIN_RENDER_PASS_TRANSLUCENT;
+}
+
+static void on_prepare(
+  void* user_data, void* instance, mln_plugin_prepare_cx* cx,
+  mln_plugin_draws* draws
+) {
+  (void)user_data;
+  (void)instance;
+  (void)cx;
+  MLN_TEST_OK(mln_plugin_draws_lend(draws, MLN_PLUGIN_LEND_AT_BEFORE_PASSES));
+  MLN_TEST_OK(mln_plugin_draws_lend(draws, MLN_PLUGIN_LEND_AT_PASS));
+}
+
+static void on_lend(
+  void* user_data, void* instance, const mln_plugin_lend_parameters* parameters
+) {
+  (void)instance;
   clearing_host* host = user_data;
-  if (parameters->backend != MLN_RENDER_BACKEND_VULKAN) return;
-  const mln_vulkan_custom_layer_pass* pass = &parameters->pass.vulkan;
+  if (parameters->at == MLN_PLUGIN_LEND_AT_BEFORE_PASSES) {
+    host->prerender_backend = parameters->data.before_passes.backend;
+    if (parameters->data.before_passes.backend == MLN_RENDER_BACKEND_VULKAN) {
+      host->prerender_command_buffer =
+        parameters->data.before_passes.encoder.vulkan.command_buffer;
+    }
+    atomic_fetch_add(&host->prerenders, 1);
+    return;
+  }
+  if (
+    parameters->at != MLN_PLUGIN_LEND_AT_PASS ||
+    parameters->data.pass.backend != MLN_RENDER_BACKEND_VULKAN
+  ) {
+    return;
+  }
+  const mln_plugin_vulkan_pass* pass = &parameters->data.pass.pass.vulkan;
   host->pass = *pass;
   PFN_vkGetDeviceProcAddr get_device_proc_addr =
     (PFN_vkGetDeviceProcAddr)pass->context.get_device_proc_addr;
@@ -66,26 +105,11 @@ static void on_render(
   atomic_fetch_add(&host->renders, 1);
 }
 
-static void add_layer_json(mln_map map, const char* json) {
+static void add_layer_json(mln_map map, const char* json, const char* before) {
   MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map, mln_buffer_view_from_cstr(json), (mln_buffer_view){0},
-    &completion.descriptor, NULL
-  ));
-}
-
-static void add_clearing_layer(
-  mln_map map, const char* before, clearing_host* host
-) {
-  const mln_custom_layer_host registration = {
-    .size = sizeof(mln_custom_layer_host),
-    .prerender = on_prerender,
-    .render = on_render,
-    .user_data = host,
-  };
-  MLN_TEST_AWAIT_OK(mln_map_add_custom_layer(
-    map, mln_buffer_view_from_cstr("clear"),
+    map, mln_buffer_view_from_cstr(json),
     before == NULL ? (mln_buffer_view){0} : mln_buffer_view_from_cstr(before),
-    &registration, &completion.descriptor, NULL
+    &completion.descriptor, NULL
   ));
 }
 
@@ -105,24 +129,60 @@ static void expect_pixel(
 }
 
 // Renders a frame over a red background and under a half-transparent blue
-// layer, with the custom layer below the layer named `before`, and reads it
+// layer, with the plugin layer below the layer named `before`, and reads it
 // back.
 static void render_between_layers(
   const char* before, clearing_host* host, uint8_t* pixels
 ) {
-  mln_runtime runtime = mln_test_create_runtime();
+  static const mln_plugin_layer_vtable vtable = {
+    .size = sizeof(mln_plugin_layer_vtable),
+    .create_instance = on_create_instance,
+    .destroy_instance = on_destroy_instance,
+    .evaluate = on_evaluate,
+    .prepare = on_prepare,
+    .lend = on_lend,
+  };
+  const mln_plugin_layer_type_desc layer_desc = {
+    .size = sizeof(mln_plugin_layer_type_desc),
+    .name = MLN_BUFFER_LITERAL("test.vulkan-clear"),
+    .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
+    .is_volume = false,
+    .tile_order = MLN_PLUGIN_TILE_ORDER_BY_ID,
+    .terrain_mode = MLN_PLUGIN_TERRAIN_FLAT,
+    .vtable = &vtable,
+    .user_data = host,
+  };
+  mln_registry_builder builder = MLN_HANDLE_NULL;
+  mln_registry registry = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+  MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+  MLN_TEST_OK(
+    mln_registry_builder_register_layer_type(builder, &layer_desc, NULL)
+  );
+  MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+  mln_registry_builder_release(builder);
+
+  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
+    .size = sizeof(mln_runtime_options),
+    .registry = registry,
+  });
+  mln_registry_release(registry);
   mln_map map = mln_test_create_styled_map(runtime);
   add_layer_json(
     map,
     "{\"id\":\"red\",\"type\":\"background\","
-    "\"paint\":{\"background-color\":\"#ff0000\"}}"
+    "\"paint\":{\"background-color\":\"#ff0000\"}}",
+    NULL
   );
   add_layer_json(
     map,
     "{\"id\":\"blue\",\"type\":\"background\","
-    "\"paint\":{\"background-color\":\"#0000ff\",\"background-opacity\":0.5}}"
+    "\"paint\":{\"background-color\":\"#0000ff\",\"background-opacity\":0.5}}",
+    NULL
   );
-  add_clearing_layer(map, before, host);
+  add_layer_json(
+    map, "{\"id\":\"clear\",\"type\":\"test.vulkan-clear\"}", before
+  );
   mln_gpu_device_options options = {
     .size = sizeof(mln_gpu_device_options),
     .fields = MLN_GPU_DEVICE_OPTION_BACKEND,

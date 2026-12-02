@@ -1,65 +1,49 @@
 //! `style.h`: the sources, layers, images, light, global state and
 //! transitions of a map's style.
 
-use core::ffi::c_void;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ::mln_runtime::{Applied, Completion, GeoJsonSourceOptions, HeldSourceError, LayerInfo, SourceInfo};
-use geojson::GeoJson;
+use ::mln_runtime::{Applied, GeoJsonSourceOptions, LayerInfo, SourceInfo};
+use mln_style::TransitionOptions;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::expression::Functions;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::image::{ImageContent, StyleImage, TextFit};
-use mln_style::range::Range;
 use mln_style::size::Size;
-use mln_style::source::{SourceData, StyleSourceType};
+use mln_style::source::StyleSourceType;
 use mln_style::sources::{GeoJsonSourceType, ImageSourceType, RasterDemSourceType, RasterSourceType, VectorSourceType};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{RasterEncoding, Scheme, VectorEncoding};
-use mln_style::{Source, TransitionOptions, constants};
 
 use crate::buffer::LentText;
-use crate::callback::{Registration, UserData};
 use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
-use crate::custom_source::{
-    CustomGeometrySourceOptions, CustomGeometrySourceType, CustomSourceHandle, CustomVectorSourceOptions,
-    CustomVectorSourceType, CustomVectorTileData, TileDataFormat, TileFunction, TileFunctions, TileOptions,
-};
 use crate::error::Error;
 use crate::generated::abi::{
-    KNOWN_CUSTOM_GEOMETRY_SOURCE_OPTION_FIELDS, KNOWN_CUSTOM_VECTOR_SOURCE_OPTION_FIELDS,
     KNOWN_GEO_JSON_SOURCE_OPTION_FIELDS, KNOWN_STYLE_IMAGE_OPTION_FIELDS, KNOWN_STYLE_TRANSITION_OPTION_FIELDS,
 };
 use crate::generated::types::{
-    MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_BUFFER, MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_CLIP,
-    MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MAX_ZOOM, MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MIN_ZOOM,
-    MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TILE_SIZE, MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TOLERANCE,
-    MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_WRAP, MLN_CUSTOM_VECTOR_SOURCE_OPTION_MAX_ZOOM,
-    MLN_CUSTOM_VECTOR_SOURCE_OPTION_MIN_ZOOM, MLN_GEO_JSON_SOURCE_OPTION_BUFFER, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER,
-    MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS,
-    MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS, MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS,
-    MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM, MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM, MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE,
-    MLN_STYLE_IMAGE_INFO_CONTENT, MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT, MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH,
-    MLN_STYLE_IMAGE_OPTION_CONTENT, MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED, MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO,
-    MLN_STYLE_IMAGE_OPTION_SDF, MLN_STYLE_IMAGE_OPTION_STRETCH_X, MLN_STYLE_IMAGE_OPTION_STRETCH_Y,
-    MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH,
+    MLN_GEO_JSON_SOURCE_OPTION_BUFFER, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM,
+    MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS,
+    MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS, MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM, MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM,
+    MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE, MLN_STYLE_IMAGE_INFO_CONTENT, MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT,
+    MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH, MLN_STYLE_IMAGE_OPTION_CONTENT, MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED,
+    MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, MLN_STYLE_IMAGE_OPTION_SDF, MLN_STYLE_IMAGE_OPTION_STRETCH_X,
+    MLN_STYLE_IMAGE_OPTION_STRETCH_Y, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH,
     MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL, MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY,
     MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK, MLN_STYLE_LAYER_VISIBILITY_NONE, MLN_STYLE_LAYER_VISIBILITY_VISIBLE,
     MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX, MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM, MLN_STYLE_SOURCE_INFO_BOUNDS,
     MLN_STYLE_SOURCE_INFO_GEO_JSON, MLN_STYLE_SOURCE_INFO_RASTER_ENCODING, MLN_STYLE_SOURCE_INFO_TILE_JSON,
-    MLN_STYLE_SOURCE_INFO_TILE_SIZE, MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING, MLN_STYLE_SOURCE_TYPE_CUSTOM_GEOMETRY,
-    MLN_STYLE_SOURCE_TYPE_CUSTOM_VECTOR, MLN_STYLE_SOURCE_TYPE_GEO_JSON, MLN_STYLE_SOURCE_TYPE_IMAGE,
-    MLN_STYLE_SOURCE_TYPE_RASTER, MLN_STYLE_SOURCE_TYPE_RASTER_DEM, MLN_STYLE_SOURCE_TYPE_VECTOR,
-    MLN_STYLE_TILE_SCHEME_TMS, MLN_STYLE_TILE_SCHEME_XYZ, MLN_STYLE_TRANSITION_OPTION_DELAY,
-    MLN_STYLE_TRANSITION_OPTION_DURATION, MLN_STYLE_TRANSITION_OPTION_EASING,
+    MLN_STYLE_SOURCE_INFO_TILE_SIZE, MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING, MLN_STYLE_SOURCE_TYPE_GEO_JSON,
+    MLN_STYLE_SOURCE_TYPE_IMAGE, MLN_STYLE_SOURCE_TYPE_RASTER, MLN_STYLE_SOURCE_TYPE_RASTER_DEM,
+    MLN_STYLE_SOURCE_TYPE_UNKNOWN, MLN_STYLE_SOURCE_TYPE_VECTOR, MLN_STYLE_TILE_SCHEME_TMS, MLN_STYLE_TILE_SCHEME_XYZ,
+    MLN_STYLE_TRANSITION_OPTION_DELAY, MLN_STYLE_TRANSITION_OPTION_DURATION, MLN_STYLE_TRANSITION_OPTION_EASING,
     MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, MLN_STYLE_VECTOR_TILE_ENCODING_MLT,
-    MLN_STYLE_VECTOR_TILE_ENCODING_MVT, mln_buffer_view, mln_canonical_tile_id, mln_completion,
-    mln_custom_geometry_source_options, mln_custom_vector_source_options, mln_diagnostic, mln_geo_json_source_options,
-    mln_image_content, mln_image_stretch, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_premultiplied_rgba8_image,
-    mln_status, mln_style_image_info, mln_style_image_options, mln_style_image_text_fit, mln_style_layer_info,
-    mln_style_source_info, mln_style_source_tile_info, mln_style_source_type, mln_style_transition_options,
-    mln_style_vector_tile_encoding, mln_unit_bezier,
+    MLN_STYLE_VECTOR_TILE_ENCODING_MVT, mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_diagnostic,
+    mln_geo_json_source_options, mln_image_content, mln_image_stretch, mln_lat_lng, mln_lat_lng_bounds, mln_map,
+    mln_premultiplied_rgba8_image, mln_status, mln_style_image_info, mln_style_image_options, mln_style_image_text_fit,
+    mln_style_layer_info, mln_style_source_info, mln_style_source_tile_info, mln_style_source_type,
+    mln_style_transition_options, mln_style_vector_tile_encoding, mln_unit_bezier,
 };
 use crate::map::{self, command, query};
 use crate::{abi, buffer, geo, parse_thread};
@@ -99,7 +83,7 @@ pub(crate) unsafe fn optional_text(view: mln_buffer_view, name: &str) -> Result<
 /// # Safety
 ///
 /// `completion` is null or valid for the header's use of it.
-unsafe fn fail_in_order(map: mln_map, completion: *const mln_completion, error: Error) -> Result<(), Error> {
+pub(crate) unsafe fn fail_in_order(map: mln_map, completion: *const mln_completion, error: Error) -> Result<(), Error> {
     let object = map::resolve(map)?;
     // SAFETY: the caller's contract.
     let pending = unsafe { PendingCompletion::optional(completion) }?;
@@ -111,12 +95,12 @@ unsafe fn fail_in_order(map: mln_map, completion: *const mln_completion, error: 
     Ok(())
 }
 
-/// Sends a command whose input `checked` holds, or fails it in order as
-/// [`fail_in_order`] does.
+/// Runs a command with a value that was checked after the arguments, so a
+/// failure in `checked` settles through the completion in command order.
 ///
 /// # Safety
 ///
-/// `completion` is null or valid for the header's use of it.
+/// `completion` is null or points to a readable completion descriptor.
 unsafe fn command_with<T>(
     map: mln_map,
     completion: *const mln_completion,
@@ -132,7 +116,7 @@ unsafe fn command_with<T>(
 }
 
 /// A tile ID within its zoom level, checked in the command.
-fn tile_id(tile: mln_canonical_tile_id) -> Result<CanonicalTileID, Error> {
+pub(crate) fn tile_id(tile: mln_canonical_tile_id) -> Result<CanonicalTileID, Error> {
     let z = u8::try_from(tile.z).ok().filter(|z| *z <= 32);
     match z {
         Some(z) if u64::from(tile.x) < 1u64 << z && u64::from(tile.y) < 1u64 << z => {
@@ -144,7 +128,7 @@ fn tile_id(tile: mln_canonical_tile_id) -> Result<CanonicalTileID, Error> {
 
 /// Bounds whose corners are on the globe, southwest of each other, checked
 /// in the command.
-fn bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> {
+pub(crate) fn bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> {
     let southwest = geo::lat_lng(bounds.southwest)?;
     let northeast = geo::lat_lng(bounds.northeast)?;
     if southwest.latitude() > northeast.latitude() || southwest.longitude() > northeast.longitude() {
@@ -334,7 +318,7 @@ unsafe fn style_image(
 }
 
 /// A whole zoom level from 0 to `maximum`.
-fn whole_zoom(zoom: f64, maximum: u8, name: &str) -> Result<u8, Error> {
+pub(crate) fn whole_zoom(zoom: f64, maximum: u8, name: &str) -> Result<u8, Error> {
     if zoom.is_finite() && (0.0..=f64::from(maximum)).contains(&zoom) && zoom.fract() == 0.0 {
         Ok(zoom as u8)
     } else {
@@ -342,16 +326,7 @@ fn whole_zoom(zoom: f64, maximum: u8, name: &str) -> Result<u8, Error> {
     }
 }
 
-fn zoom_range(min_zoom: Option<f64>, max_zoom: Option<f64>, maximum: u8) -> Result<Range<u8>, Error> {
-    let max_zoom = max_zoom.map_or(Ok(18), |zoom| whole_zoom(zoom, maximum, "max_zoom"))?;
-    let min_zoom = min_zoom.map_or(Ok(0), |zoom| whole_zoom(zoom, maximum, "min_zoom"))?;
-    if min_zoom > max_zoom {
-        return Err(Error::invalid_argument("min_zoom must be less than or equal to max_zoom"));
-    }
-    Ok(Range::new(min_zoom, max_zoom))
-}
-
-fn tolerance(tolerance: f64) -> Result<f64, Error> {
+pub(crate) fn tolerance(tolerance: f64) -> Result<f64, Error> {
     if tolerance.is_finite() && tolerance >= 0.0 {
         Ok(tolerance)
     } else {
@@ -427,19 +402,18 @@ unsafe fn geojson_options(
 
 // MARK: - Results
 
-/// The header's type of sources of the type `name`, if it has one.
-fn source_type(name: &str) -> Option<mln_style_source_type> {
+/// The header's type of sources of the type `name`.
+fn source_type(name: &str) -> mln_style_source_type {
     [
         (VectorSourceType::INFO, MLN_STYLE_SOURCE_TYPE_VECTOR),
         (RasterSourceType::INFO, MLN_STYLE_SOURCE_TYPE_RASTER),
         (RasterDemSourceType::INFO, MLN_STYLE_SOURCE_TYPE_RASTER_DEM),
         (GeoJsonSourceType::INFO, MLN_STYLE_SOURCE_TYPE_GEO_JSON),
         (ImageSourceType::INFO, MLN_STYLE_SOURCE_TYPE_IMAGE),
-        (CustomGeometrySourceType::INFO, MLN_STYLE_SOURCE_TYPE_CUSTOM_GEOMETRY),
-        (CustomVectorSourceType::INFO, MLN_STYLE_SOURCE_TYPE_CUSTOM_VECTOR),
     ]
     .into_iter()
     .find_map(|(info, type_)| (info.name == name).then_some(type_))
+    .unwrap_or(MLN_STYLE_SOURCE_TYPE_UNKNOWN)
 }
 
 const fn vector_encoding(encoding: VectorEncoding) -> mln_style_vector_tile_encoding {
@@ -482,10 +456,9 @@ struct LentSource {
 }
 
 impl LentSource {
-    /// `None` for a source of a type that the header doesn't name.
-    fn new(info: SourceInfo) -> Option<Self> {
-        Some(Self {
-            type_: source_type(info.source_type)?,
+    fn new(info: SourceInfo) -> Self {
+        Self {
+            type_: source_type(info.source_type),
             id: LentText::new(&info.id),
             attribution: LentText::new(info.attribution.as_deref().unwrap_or_default()),
             url: LentText::new(info.url.as_deref().unwrap_or_default()),
@@ -494,7 +467,7 @@ impl LentSource {
                 info.geojson.as_ref().and_then(|geojson| geojson.cluster_properties.as_deref()).unwrap_or_default(),
             ),
             info,
-        })
+        }
     }
 
     /// The C view, valid while `self` and `tile_urls`, the views of its
@@ -821,7 +794,7 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_source(
                 map,
                 completion,
                 |map| map.style_source(id),
-                |info| LentSources(info.into_iter().filter_map(LentSource::new).collect()),
+                |info| LentSources(info.into_iter().map(LentSource::new).collect()),
             )
         }
     })
@@ -863,7 +836,7 @@ pub(crate) unsafe extern "C" fn mln_map_list_style_sources(
         // SAFETY: the caller's contract.
         unsafe {
             query(map, completion, ::mln_runtime::Map::style_sources, |sources| {
-                LentSources(sources.into_iter().filter_map(LentSource::new).collect())
+                LentSources(sources.into_iter().map(LentSource::new).collect())
             })
         }
     })
@@ -971,606 +944,6 @@ pub(crate) unsafe extern "C" fn mln_map_set_geo_json_source_synchronous_tiling(
         // SAFETY: the caller's contract.
         unsafe { command(map, completion, |map| map.set_geojson_source_synchronous_tiling(id, enabled)) }
     })
-}
-
-// MARK: - Custom sources
-
-type TileCallback = unsafe extern "C" fn(*mut c_void, mln_map, mln_buffer_view, mln_canonical_tile_id);
-
-/// The host's tile callbacks of one custom source, and the map and source
-/// they name. Its registration releases the user data once the map lets go
-/// of the source.
-struct TileCallbacks {
-    registration: Registration,
-    fetch_tile: TileCallback,
-    cancel_tile: Option<TileCallback>,
-    map: mln_map,
-    source_id: Arc<LentText>,
-}
-
-impl TileCallbacks {
-    fn call(&self, callback: TileCallback, tile: CanonicalTileID) {
-        let (map, source_id) = (self.map, Arc::clone(&self.source_id));
-        let tile = mln_canonical_tile_id { z: tile.z.into(), x: tile.x, y: tile.y };
-        // A released queue refuses the call, which then never happens.
-        let _ = self.registration.deliver(move |user_data: UserData| {
-            // SAFETY: the host's tile callback with its user data, and a
-            // source ID that stays valid until it returns.
-            unsafe { callback(user_data.get(), map, source_id.view(), tile) };
-        });
-    }
-}
-
-/// What the map holds for a custom source whose tiles take `D`: the host's
-/// callbacks, which the source's tile functions reach only weakly, so that
-/// they drop as the map lets go of the source rather than as the source's
-/// providers do, and the handles that answer the source's tiles.
-struct HeldCallbacks<D> {
-    _callbacks: Arc<TileCallbacks>,
-    handles: Arc<SourceHandles<D>>,
-}
-
-/// The source's tile functions over `callbacks`, which they hold weakly. A
-/// fetch keeps the handle it gets in `handles`.
-fn tile_functions<D: Clone + 'static>(
-    callbacks: &Arc<TileCallbacks>,
-    handles: &Arc<SourceHandles<D>>,
-) -> TileFunctions<D> {
-    let (fetch, handles) = (Arc::downgrade(callbacks), Arc::clone(handles));
-    let fetch_tile: TileFunction<D> = Arc::new(move |tile: &CanonicalTileID, handle: &CustomSourceHandle<D>| {
-        if let Some(callbacks) = fetch.upgrade() {
-            handles.keep(handle);
-            callbacks.call(callbacks.fetch_tile, *tile);
-        }
-    });
-    let cancel_tile = callbacks.cancel_tile.is_some().then(|| {
-        let cancel = Arc::downgrade(callbacks);
-        let cancel: TileFunction<D> = Arc::new(move |tile: &CanonicalTileID, _: &CustomSourceHandle<D>| {
-            if let Some(callbacks) = cancel.upgrade()
-                && let Some(cancel_tile) = callbacks.cancel_tile
-            {
-                callbacks.call(cancel_tile, *tile);
-            }
-        });
-        cancel
-    });
-    TileFunctions { fetch_tile: Some(fetch_tile), cancel_tile }
-}
-
-/// The handles that a custom source's providers asked the host through,
-/// which the source's commands answer through: the renderer's, and a former
-/// renderer's while its provider lives, so that an answer reaches whichever
-/// asked.
-struct SourceHandles<D>(parking_lot::Mutex<Vec<CustomSourceHandle<D>>>);
-
-impl<D> Default for SourceHandles<D> {
-    fn default() -> Self {
-        SourceHandles(parking_lot::Mutex::new(Vec::new()))
-    }
-}
-
-impl<D: Clone> SourceHandles<D> {
-    /// Keeps `handle`, and lets go of those whose provider is gone.
-    fn keep(&self, handle: &CustomSourceHandle<D>) {
-        let mut handles = self.0.lock();
-        handles.retain(|kept| !kept.is_closed());
-        if !handles.iter().any(|kept| kept.ptr_eq(handle)) {
-            handles.push(handle.clone());
-        }
-    }
-
-    /// Hands `value` to `act` with each handle.
-    fn each<V: Clone>(&self, value: V, act: impl Fn(&CustomSourceHandle<D>, V)) {
-        let handles = self.0.lock();
-        if let Some((last, rest)) = handles.split_last() {
-            for handle in rest {
-                act(handle, value.clone());
-            }
-            act(last, value);
-        }
-    }
-}
-
-/// Sends the command that adds the custom source that `source` makes from
-/// its tile functions over `callbacks`, which the map holds for as long as
-/// the style holds the source. The user data belongs to the library from
-/// the moment the command could run, and returns to the caller when it
-/// can't be sent.
-fn add_callback_source<D: Clone + Send + 'static>(
-    callbacks: TileCallbacks,
-    source: impl FnOnce(TileFunctions<D>) -> Source,
-    send: impl FnOnce(Source, Box<dyn std::any::Any + Send>) -> Result<(), Error>,
-) -> Result<(), Error> {
-    let callbacks = Arc::new(callbacks);
-    callbacks.registration.accept();
-    let handles = Arc::default();
-    let source = source(tile_functions(&callbacks, &handles));
-    let sent = send(source, Box::new(HeldCallbacks { _callbacks: Arc::clone(&callbacks), handles }));
-    if sent.is_err() {
-        // This handle outlives the copies that the failed call dropped, so
-        // the registration drops unaccepted.
-        callbacks.registration.revoke();
-    }
-    sent
-}
-
-/// Tile data kinds accepted by custom sources, with the diagnostic name of
-/// their source kind.
-trait CustomTileData: Clone + Send + 'static {
-    const KIND: &'static str;
-}
-
-impl CustomTileData for GeoJson {
-    const KIND: &'static str = "a custom geometry source";
-}
-
-impl CustomTileData for CustomVectorTileData {
-    const KIND: &'static str = "a custom vector source";
-}
-
-/// Callback registration fields shared by `mln_custom_geometry_source_options`
-/// and `mln_custom_vector_source_options`.
-#[derive(Clone, Copy)]
-struct CustomSourceCallbacks {
-    fetch_tile: Option<TileCallback>,
-    cancel_tile: Option<TileCallback>,
-    user_data: *mut c_void,
-    release_user_data: crate::generated::types::mln_user_data_release,
-    queue: crate::generated::types::mln_delivery_queue,
-}
-
-/// Sends the command that answers the custom source `id` whose tiles take `D`:
-/// it makes the answer's value, then hands it to `act` with each of the
-/// source's handles.
-fn answer<D: CustomTileData, V: Clone + Send + 'static>(
-    map: &::mln_runtime::Map,
-    id: String,
-    value: impl FnOnce() -> Result<V, mln_style::error::Error> + Send + 'static,
-    act: impl Fn(&CustomSourceHandle<D>, V) + Send + 'static,
-) -> Result<Completion<Applied>, mln_style::error::Error> {
-    map.with_held_source::<HeldCallbacks<D>>(id.clone(), move |held| {
-        let value = value()?;
-        let held = held.map_err(|error| match error {
-            HeldSourceError::NotHeld => {
-                mln_style::error::Error::invalid_argument(format!("source \"{id}\" is not {}", D::KIND))
-            }
-            error @ HeldSourceError::NoSource => error.into_error(&id),
-        })?;
-        held.handles.each(value, act);
-        Ok(())
-    })
-}
-
-/// Registers `callbacks` and adds the custom source produced by `source` to
-/// `map`.
-///
-/// # Safety
-///
-/// `completion` is null or valid for the header's use of it.
-unsafe fn add_custom_source<D: CustomTileData>(
-    map: mln_map,
-    id: &str,
-    callbacks: CustomSourceCallbacks,
-    completion: *const mln_completion,
-    source: impl FnOnce(TileFunctions<D>) -> Source,
-) -> Result<(), Error> {
-    let Some(fetch_tile) = callbacks.fetch_tile else {
-        return Err(Error::invalid_argument("custom source requires a callback"));
-    };
-    let registration =
-        Registration::new("custom source", true, callbacks.user_data, callbacks.release_user_data, callbacks.queue)?;
-    let callbacks = TileCallbacks {
-        registration,
-        fetch_tile,
-        cancel_tile: callbacks.cancel_tile,
-        map,
-        source_id: Arc::new(LentText::new(id)),
-    };
-    add_callback_source(callbacks, source, |source, held| {
-        // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.add_source_holding(source, held)) }
-    })
-}
-
-/// Shared body for `mln_map_set_custom_*_source_tile_data()`.
-///
-/// # Safety
-///
-/// `completion` is null or valid for the header's use of it.
-unsafe fn set_custom_tile_data<D: CustomTileData>(
-    map: mln_map,
-    id: String,
-    tile_id: mln_canonical_tile_id,
-    completion: *const mln_completion,
-    data: impl FnOnce() -> Result<D, mln_style::error::Error> + Send + 'static,
-) -> Result<(), Error> {
-    // SAFETY: the caller's contract.
-    unsafe {
-        command_with(map, completion, self::tile_id(tile_id), |map, tile| {
-            answer::<D, _>(map, id, data, move |handle, data| handle.set_tile_data(tile, data))
-        })
-    }
-}
-
-/// Shared body for `mln_map_set_custom_*_source_tile_error()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-unsafe fn set_custom_tile_error<D: CustomTileData>(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    message: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (id, message) =
-            unsafe { (required_text(source_id, "source_id")?, buffer::text(message, "message")?.to_owned()) };
-        // SAFETY: the caller's contract.
-        unsafe {
-            command_with(map, completion, self::tile_id(tile_id), |map, tile| {
-                let error = move || Ok(mln_style::error::Error::failed(message));
-                answer::<D, _>(map, id, error, move |handle, error| handle.set_tile_error(tile, error))
-            })
-        }
-    })
-}
-
-/// Shared body for `mln_map_invalidate_custom_*_source_tile()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-unsafe fn invalidate_custom_tile<D: CustomTileData>(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe {
-            command_with(map, completion, self::tile_id(tile_id), |map, tile| {
-                answer::<D, _>(map, id, || Ok(()), move |handle, ()| handle.invalidate_tile(tile))
-            })
-        }
-    })
-}
-
-/// Shared body for `mln_map_invalidate_custom_*_source_region()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-unsafe fn invalidate_custom_region<D: CustomTileData>(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    bounds: mln_lat_lng_bounds,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        // SAFETY: the caller's contract.
-        unsafe {
-            command_with(map, completion, self::bounds(bounds), |map, bounds| {
-                answer::<D, _>(map, id, move || Ok(bounds), CustomSourceHandle::invalidate_region)
-            })
-        }
-    })
-}
-
-/// Parses GeoJSON text, on the runtime's thread, as the features a custom
-/// geometry tile draws: its tiles draw only a feature collection, so a lone
-/// feature or geometry becomes one.
-fn tile_geojson(json: &str) -> Result<GeoJson, mln_style::error::Error> {
-    let geojson: GeoJson = serde_json::from_str(json).map_err(|error| {
-        let what = if error.is_data() { "invalid" } else { "not valid JSON" };
-        mln_style::error::Error::invalid_argument(format!("GeoJSON data is {what}: {error}"))
-    })?;
-    Ok(match geojson {
-        GeoJson::FeatureCollection(_) => geojson,
-        GeoJson::Feature(feature) => GeoJson::from(vec![feature]),
-        GeoJson::Geometry(geometry) => GeoJson::from(vec![geojson::Feature::from(geometry)]),
-    })
-}
-
-/// `mln_map_add_custom_geometry_source()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_add_custom_geometry_source(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    options: *const mln_custom_geometry_source_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        if options.is_null() {
-            return Err(Error::invalid_argument("options must not be null"));
-        }
-        // SAFETY: the caller's contract.
-        let options = unsafe { abi::read_sized(options) }?;
-        let fields = abi::Fields::new(
-            options.fields,
-            KNOWN_CUSTOM_GEOMETRY_SOURCE_OPTION_FIELDS,
-            "mln_custom_geometry_source_options.fields",
-        )?;
-        let zooms = zoom_range(
-            fields.get(MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MIN_ZOOM, options.min_zoom),
-            fields.get(MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_MAX_ZOOM, options.max_zoom),
-            32,
-        )?;
-        let defaults = TileOptions::default();
-        let tolerance = tolerance(
-            fields.get(MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TOLERANCE, options.tolerance).unwrap_or(defaults.tolerance),
-        )?;
-        // The map scales a tile's geometry to the tile extent by the whole
-        // number extent / tile size, and keeps the scaled buffer in 16 bits.
-        let extent = constants::EXTENT as u32;
-        let tile_size = fields
-            .get(MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_TILE_SIZE, options.tile_size)
-            .unwrap_or(defaults.tile_size.into());
-        if !tile_size.is_power_of_two() || tile_size > extent {
-            return Err(Error::invalid_argument("tile_size must be a power of two within [1, 8192]"));
-        }
-        let max_buffer = u32::from(u16::MAX) / (extent / tile_size);
-        let buffer =
-            fields.get(MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_BUFFER, options.buffer).unwrap_or(defaults.buffer.into());
-        if buffer > max_buffer {
-            return Err(Error::invalid_argument(format!(
-                "buffer must be at most {max_buffer} for a tile_size of {tile_size}"
-            )));
-        }
-        let tile_options = TileOptions {
-            tolerance,
-            tile_size: tile_size as u16,
-            buffer: buffer as u16,
-            clip: fields.get(MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_CLIP, options.clip).unwrap_or(defaults.clip),
-            wrap: fields.get(MLN_CUSTOM_GEOMETRY_SOURCE_OPTION_WRAP, options.wrap).unwrap_or(defaults.wrap),
-        };
-        let callbacks = CustomSourceCallbacks {
-            fetch_tile: options.fetch_tile,
-            cancel_tile: options.cancel_tile,
-            user_data: options.user_data,
-            release_user_data: options.release_user_data,
-            queue: options.queue,
-        };
-        // SAFETY: the caller's contract.
-        unsafe {
-            add_custom_source::<GeoJson>(map, &id, callbacks, completion, |tile_functions| {
-                let options = CustomGeometrySourceOptions {
-                    tile_options: Arc::new(tile_options),
-                    zoom_range: zooms,
-                    tile_functions: Arc::new(tile_functions),
-                };
-                Source::new(&id, SourceData::<CustomGeometrySourceType>::new(options))
-            })
-        }
-    })
-}
-
-/// `mln_map_set_custom_geometry_source_tile_data()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_custom_geometry_source_tile_data(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    data: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract, for each view.
-        let (id, json) = unsafe { (required_text(source_id, "source_id")?, required_text(data, "data")?) };
-        // SAFETY: the caller's contract.
-        unsafe { set_custom_tile_data::<GeoJson>(map, id, tile_id, completion, move || tile_geojson(&json)) }
-    })
-}
-
-/// `mln_map_set_custom_geometry_source_tile_error()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_custom_geometry_source_tile_error(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    message: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe { set_custom_tile_error::<GeoJson>(map, source_id, tile_id, message, completion, out_diagnostic) }
-}
-
-/// `mln_map_invalidate_custom_geometry_source_tile()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_custom_geometry_source_tile(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe { invalidate_custom_tile::<GeoJson>(map, source_id, tile_id, completion, out_diagnostic) }
-}
-
-/// `mln_map_invalidate_custom_geometry_source_region()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_custom_geometry_source_region(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    bounds: mln_lat_lng_bounds,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe { invalidate_custom_region::<GeoJson>(map, source_id, bounds, completion, out_diagnostic) }
-}
-
-/// `mln_map_add_custom_vector_source()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_add_custom_vector_source(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    options: *const mln_custom_vector_source_options,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        if options.is_null() {
-            return Err(Error::invalid_argument("options must not be null"));
-        }
-        // SAFETY: the caller's contract.
-        let options = unsafe { abi::read_sized(options) }?;
-        let fields = abi::Fields::new(
-            options.fields,
-            KNOWN_CUSTOM_VECTOR_SOURCE_OPTION_FIELDS,
-            "mln_custom_vector_source_options.fields",
-        )?;
-        let zooms = zoom_range(
-            fields.get(MLN_CUSTOM_VECTOR_SOURCE_OPTION_MIN_ZOOM, options.min_zoom),
-            fields.get(MLN_CUSTOM_VECTOR_SOURCE_OPTION_MAX_ZOOM, options.max_zoom),
-            32,
-        )?;
-        let callbacks = CustomSourceCallbacks {
-            fetch_tile: options.fetch_tile,
-            cancel_tile: options.cancel_tile,
-            user_data: options.user_data,
-            release_user_data: options.release_user_data,
-            queue: options.queue,
-        };
-        // SAFETY: the caller's contract.
-        unsafe {
-            add_custom_source::<CustomVectorTileData>(map, &id, callbacks, completion, |tile_functions| {
-                let options = CustomVectorSourceOptions { zoom_range: zooms, tile_functions: Arc::new(tile_functions) };
-                Source::new(&id, SourceData::<CustomVectorSourceType>::new(options))
-            })
-        }
-    })
-}
-
-/// `mln_map_set_custom_vector_source_tile_data()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_custom_vector_source_tile_data(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    encoding: mln_style_vector_tile_encoding,
-    data: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let id = unsafe { required_text(source_id, "source_id") }?;
-        let format = match encoding {
-            MLN_STYLE_VECTOR_TILE_ENCODING_MVT => TileDataFormat::Mvt,
-            MLN_STYLE_VECTOR_TILE_ENCODING_MLT => TileDataFormat::Mlt,
-            _ => return Err(Error::invalid_argument("encoding is invalid")),
-        };
-        // SAFETY: the caller's contract.
-        let bytes = unsafe { buffer::bytes(data, "data") }?;
-        let data = Some(bytes.to_vec()).filter(|bytes| !bytes.is_empty());
-        // SAFETY: the caller's contract.
-        unsafe {
-            set_custom_tile_data::<CustomVectorTileData>(map, id, tile_id, completion, move || {
-                Ok((data.map(Arc::new), format))
-            })
-        }
-    })
-}
-
-/// `mln_map_set_custom_vector_source_tile_error()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_custom_vector_source_tile_error(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    message: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe {
-        set_custom_tile_error::<CustomVectorTileData>(map, source_id, tile_id, message, completion, out_diagnostic)
-    }
-}
-
-/// `mln_map_invalidate_custom_vector_source_tile()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_custom_vector_source_tile(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe { invalidate_custom_tile::<CustomVectorTileData>(map, source_id, tile_id, completion, out_diagnostic) }
-}
-
-/// `mln_map_invalidate_custom_vector_source_region()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_custom_vector_source_region(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    bounds: mln_lat_lng_bounds,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    // SAFETY: the caller's contract.
-    unsafe { invalidate_custom_region::<CustomVectorTileData>(map, source_id, bounds, completion, out_diagnostic) }
 }
 
 // MARK: - Images

@@ -91,6 +91,8 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::GestureRecognizer => gesture::release(handle),
         HandleKind::RegistryBuilder => crate::registry::release_builder(handle),
         HandleKind::Registry => crate::registry::release(handle),
+        HandleKind::PluginProgram => crate::plugin_layer::program::release(handle),
+        HandleKind::TileRequest => crate::plugin_source::release_request(handle),
         HandleKind::AcquiredFrame => Err(Error::invalid_argument(format!(
             "{} handle {handle:#x} was never created by this process",
             kind.name()

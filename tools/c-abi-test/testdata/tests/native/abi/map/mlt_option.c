@@ -9,8 +9,8 @@
 // case waits instead for the parse warning MapLibre logs for it.
 //
 // Every case runs for each way a tile reaches the map: a vector source's tile
-// URL, which a resource provider answers, and a custom vector source, which
-// the host answers from its fetch callback.
+// URL, which a resource provider answers, and a plugin source, which the host
+// answers from its fetch callback.
 
 #include "support/map.h"
 #include "support/resources.h"
@@ -26,19 +26,20 @@ static const char mlt_style_json[] =
   "\"minzoom\":0,\"maxzoom\":0}},\"layers\":[{\"id\":\"admin-lines\","
   "\"type\":\"line\",\"source\":\"mlt-source\",\"source-layer\":\"admin\"}]}";
 
-// The custom vector source's layer. The style it joins has no sources.
-static const char custom_vector_layer_json[] =
+// The plugin source and its layer. The style they join has no sources.
+static const char plugin_source_json[] = "{\"type\":\"test.mlt-source\"}";
+static const char plugin_source_layer_json[] =
   "{\"id\":\"admin-lines\",\"type\":\"line\",\"source\":\"mlt-source\","
   "\"source-layer\":\"admin\"}";
 
 typedef enum tile_delivery {
   DELIVER_FROM_URL,
-  DELIVER_FROM_CUSTOM_SOURCE,
+  DELIVER_FROM_PLUGIN_SOURCE,
 } tile_delivery;
 
 static const tile_delivery deliveries[] = {
   DELIVER_FROM_URL,
-  DELIVER_FROM_CUSTOM_SOURCE,
+  DELIVER_FROM_PLUGIN_SOURCE,
 };
 
 #define FOR_EACH_DELIVERY(delivery)                                        \
@@ -47,7 +48,7 @@ static const tile_delivery deliveries[] = {
        delivery += 1)
 
 static const char* delivery_name(tile_delivery delivery) {
-  return delivery == DELIVER_FROM_URL ? "tile URL" : "custom vector source";
+  return delivery == DELIVER_FROM_URL ? "tile URL" : "plugin source";
 }
 
 typedef struct mlt_tile {
@@ -97,33 +98,29 @@ typedef struct mlt_map {
 } mlt_map;
 
 // Runs on a MapLibre worker thread, where tile delivery may be called
-// directly. The null completion discards the command's outcome.
+// directly.
 static void deliver_recorded_tile(
-  void* user_data, mln_map map, mln_buffer_view source_id,
-  mln_canonical_tile_id tile_id
+  void* user_data, const mln_plugin_tile_fetch_info* info,
+  mln_tile_request request
 ) {
   const mlt_tile* tile = user_data;
-  (void)mln_map_set_custom_vector_source_tile_data(
-    map, source_id, tile_id, MLN_STYLE_VECTOR_TILE_ENCODING_MLT,
-    (mln_buffer_view){.data = tile->bytes, .size = tile->byte_count}, NULL, NULL
-  );
+  (void)info;
+  const mln_plugin_tile_response response = {
+    .size = sizeof(mln_plugin_tile_response),
+    .kind = MLN_PLUGIN_TILE_RESPONSE_MLT,
+    .data.mlt = {.bytes = {.data = tile->bytes, .size = tile->byte_count}},
+  };
+  (void)mln_tile_request_deliver(request, &response, NULL);
 }
 
-static void add_custom_vector_source(mlt_map* map) {
+static void add_plugin_source(mlt_map* map) {
   mln_test_load_style_and_wait(map->map, mln_test_empty_style_json);
-  mln_custom_vector_source_options options = {
-    .size = sizeof(mln_custom_vector_source_options)
-  };
-  options.fields = MLN_CUSTOM_VECTOR_SOURCE_OPTION_MAX_ZOOM;
-  options.max_zoom = 0;
-  options.fetch_tile = deliver_recorded_tile;
-  options.user_data = &map->tile;
-  MLN_TEST_AWAIT_OK(mln_map_add_custom_vector_source(
-    map->map, MLN_BUFFER_LITERAL("mlt-source"), &options,
-    &completion.descriptor, NULL
+  MLN_TEST_AWAIT_OK(mln_map_add_style_source_json(
+    map->map, MLN_BUFFER_LITERAL("mlt-source"),
+    MLN_BUFFER_LITERAL(plugin_source_json), &completion.descriptor, NULL
   ));
   MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
-    map->map, MLN_BUFFER_LITERAL(custom_vector_layer_json),
+    map->map, MLN_BUFFER_LITERAL(plugin_source_layer_json),
     MLN_BUFFER_LITERAL(""), &completion.descriptor, NULL
   ));
 }
@@ -139,7 +136,36 @@ static void render_recorded_tile(
   );
   TEST_ASSERT_GREATER_THAN_size_t(0, out->tile.byte_count);
 
-  out->runtime = mln_test_create_runtime();
+  if (delivery == DELIVER_FROM_PLUGIN_SOURCE) {
+    mln_registry_builder builder = MLN_HANDLE_NULL;
+    mln_registry registry = MLN_HANDLE_NULL;
+    MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
+    MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
+    const mln_plugin_source_type_options source_options = {
+      .size = sizeof(mln_plugin_source_type_options),
+      .fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
+      .name = MLN_BUFFER_LITERAL("test.mlt-source"),
+      .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+      .max_zoom = 0.0,
+    };
+    const mln_plugin_source_handler handler = {
+      .size = sizeof(mln_plugin_source_handler),
+      .fetch_tile = deliver_recorded_tile,
+      .user_data = &out->tile,
+    };
+    MLN_TEST_OK(mln_registry_builder_register_source_type(
+      builder, &source_options, &handler, NULL
+    ));
+    MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
+    mln_registry_builder_release(builder);
+    out->runtime = mln_test_create_runtime_with_options((mln_runtime_options){
+      .size = sizeof(mln_runtime_options),
+      .registry = registry,
+    });
+    mln_registry_release(registry);
+  } else {
+    out->runtime = mln_test_create_runtime();
+  }
   const mln_resource_provider provider = {
     .size = sizeof(mln_resource_provider),
     .callback = serve_recorded_tile,
@@ -158,7 +184,7 @@ static void render_recorded_tile(
   if (delivery == DELIVER_FROM_URL) {
     mln_test_load_style_and_wait(out->map, MLN_BUFFER_LITERAL(mlt_style_json));
   } else {
-    add_custom_vector_source(out);
+    add_plugin_source(out);
   }
   TEST_ASSERT_TRUE(
     mln_test_render_fixture_create_offscreen(out->map, &out->fixture)

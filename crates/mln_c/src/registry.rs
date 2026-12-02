@@ -1,31 +1,37 @@
 //! `registry.h`: build immutable registries of layer types, source types, and
 //! expression functions for runtimes.
 
+use std::any::Any;
 use std::sync::{Arc, LazyLock};
 
 use mln_builtins::register_builtins;
-use mln_engine::layer::Layer;
-use mln_engine::source::SourceType;
 use mln_engine::{Registry, RegistryBuilder};
 use mln_style::error::ErrorKind;
 use mln_style::expression::functions::RegisterError;
-use mln_style::layer::StyleLayerType;
-use mln_style::source::StyleSourceType;
 use parking_lot::Mutex;
 
-use crate::custom_layer::CustomLayer;
-use crate::custom_source::{CustomGeometrySourceType, CustomVectorSourceType};
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_registry, mln_registry_builder, mln_status};
 use crate::handles::{self, HandleKind, HandleTable};
 
+/// Type-erased callback registrations held alive by a registry builder,
+/// built registry, runtime, or map so `release_user_data` runs once after
+/// every owner drops.
+pub(crate) type KeepAlive = Arc<Vec<Arc<dyn Any + Send + Sync>>>;
+
 struct BuilderState {
     builder: Option<RegistryBuilder>,
     builtins_registered: bool,
+    keep_alive: Vec<Arc<dyn Any + Send + Sync>>,
+}
+
+pub(crate) struct RegistryEntry {
+    pub(crate) registry: Arc<Registry>,
+    pub(crate) keep_alive: KeepAlive,
 }
 
 static BUILDERS: HandleTable<Mutex<BuilderState>> = HandleTable::new(HandleKind::RegistryBuilder);
-static REGISTRIES: HandleTable<Registry> = HandleTable::new(HandleKind::Registry);
+static REGISTRIES: HandleTable<RegistryEntry> = HandleTable::new(HandleKind::Registry);
 
 /// Built-in style-spec layer type names registered by `mln_builtins`.
 const BUILTIN_LAYER_NAMES: [&str; 10] = [
@@ -44,42 +50,52 @@ const BUILTIN_LAYER_NAMES: [&str; 10] = [
 /// Built-in style-spec source type names registered by `mln_builtins`.
 const BUILTIN_SOURCE_NAMES: [&str; 5] = ["vector", "raster", "raster-dem", "geojson", "image"];
 
+/// Empty keep-alive list shared by the default registry.
+pub(crate) fn empty_keep_alive() -> KeepAlive {
+    static EMPTY: LazyLock<KeepAlive> = LazyLock::new(|| Arc::new(Vec::new()));
+    Arc::clone(&EMPTY)
+}
+
 /// The default registry used when `mln_runtime_options.registry` is
-/// `MLN_HANDLE_NULL`: built-ins, the custom source types, and the `custom`
-/// layer type.
+/// `MLN_HANDLE_NULL`: the MapLibre Style Spec built-ins.
 pub(crate) fn registry() -> Arc<Registry> {
     static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
         let mut builder = RegistryBuilder::new();
-        // Into an empty builder, the built-ins and the C API's types, whose
-        // names differ, register.
-        let registered = register_builtins(&mut builder)
-            .and_then(|()| builder.add_source_type::<CustomGeometrySourceType>())
-            .and_then(|()| builder.add_source_type::<CustomVectorSourceType>())
-            .and_then(|()| builder.add_layer_type::<CustomLayer>());
+        // Into an empty builder, the built-ins register cleanly.
+        let registered = register_builtins(&mut builder);
         debug_assert_eq!(registered, Ok(()));
         builder.build()
     });
     Arc::clone(&REGISTRY)
 }
 
-/// Resolves a live `mln_registry` handle to its `Arc<Registry>`.
-pub(crate) fn resolve(handle: mln_registry) -> Result<Arc<Registry>, Error> {
+/// Resolves a live `mln_registry` handle to its `RegistryEntry`.
+pub(crate) fn resolve(handle: mln_registry) -> Result<Arc<RegistryEntry>, Error> {
     REGISTRIES.get(handle)
 }
 
 /// Borrows the mutable `RegistryBuilder` behind `handle`, returning
 /// `MLN_STATUS_INVALID_STATE` if the builder has already been built.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by plugin registration functions"))]
 pub(crate) fn with_builder<R>(
     handle: mln_registry_builder,
     f: impl FnOnce(&mut RegistryBuilder) -> Result<R, Error>,
 ) -> Result<R, Error> {
+    with_builder_and_keep_alive(handle, |builder, _| f(builder))
+}
+
+/// Borrows the mutable `RegistryBuilder` and its callback keep-alive list
+/// behind `handle`, returning `MLN_STATUS_INVALID_STATE` if already built.
+pub(crate) fn with_builder_and_keep_alive<R>(
+    handle: mln_registry_builder,
+    f: impl FnOnce(&mut RegistryBuilder, &mut Vec<Arc<dyn Any + Send + Sync>>) -> Result<R, Error>,
+) -> Result<R, Error> {
     let entry = BUILDERS.get(handle)?;
     let mut state = entry.lock();
-    let Some(builder) = state.builder.as_mut() else {
+    let BuilderState { builder, keep_alive, .. } = &mut *state;
+    let Some(builder) = builder.as_mut() else {
         return Err(Error::invalid_state("mln_registry_builder has already been built"));
     };
-    f(builder)
+    f(builder, keep_alive)
 }
 
 fn map_register_error(err: RegisterError) -> Error {
@@ -104,7 +120,8 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_create(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_builder = unsafe { handles::out_handle(out_builder, "out_builder") }?;
-        let state = BuilderState { builder: Some(RegistryBuilder::new()), builtins_registered: false };
+        let state =
+            BuilderState { builder: Some(RegistryBuilder::new()), builtins_registered: false, keep_alive: Vec::new() };
         *out_builder = BUILDERS.insert(Arc::new(Mutex::new(state)))?;
         Ok(())
     })
@@ -144,15 +161,12 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_builtins(
             return Err(Error::invalid_state("mln_registry_builder has already been built"));
         };
         // Pre-check all names so a collision leaves the builder unchanged.
-        for name in BUILTIN_LAYER_NAMES.into_iter().chain([<CustomLayer as Layer>::Style::INFO.name]) {
+        for name in BUILTIN_LAYER_NAMES {
             if inner.has_layer_type(name) {
                 return Err(Error::new(ErrorKind::AlreadyExists, format!("layer type '{name}' is already registered")));
             }
         }
-        for name in BUILTIN_SOURCE_NAMES.into_iter().chain([
-            <CustomGeometrySourceType as SourceType>::Style::INFO.name,
-            <CustomVectorSourceType as SourceType>::Style::INFO.name,
-        ]) {
+        for name in BUILTIN_SOURCE_NAMES {
             if inner.has_source_type(name) {
                 return Err(Error::new(
                     ErrorKind::AlreadyExists,
@@ -160,11 +174,7 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_builtins(
                 ));
             }
         }
-        register_builtins(inner)
-            .and_then(|()| inner.add_source_type::<CustomGeometrySourceType>())
-            .and_then(|()| inner.add_source_type::<CustomVectorSourceType>())
-            .and_then(|()| inner.add_layer_type::<CustomLayer>())
-            .map_err(map_register_error)?;
+        register_builtins(inner).map_err(map_register_error)?;
         state.builtins_registered = true;
         Ok(())
     })
@@ -191,8 +201,9 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_build(
         let Some(inner) = state.builder.take() else {
             return Err(Error::invalid_state("mln_registry_builder has already been built"));
         };
+        let keep_alive = Arc::new(core::mem::take(&mut state.keep_alive));
         let built = inner.build();
-        *out_registry = REGISTRIES.insert(built)?;
+        *out_registry = REGISTRIES.insert(Arc::new(RegistryEntry { registry: built, keep_alive }))?;
         Ok(())
     })
 }
@@ -242,13 +253,10 @@ mod tests {
         // SAFETY: live builder handle.
         assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
 
-        // Built-ins include style-spec and custom types.
+        // Built-ins include the style-spec layer and source types.
         with_builder(builder, |inner| {
             assert!(inner.has_layer_type("fill"));
-            assert!(inner.has_layer_type("custom"));
             assert!(inner.has_source_type("vector"));
-            assert!(inner.has_source_type("custom-geometry"));
-            assert!(inner.has_source_type("custom-vector"));
             Ok(())
         })
         .unwrap();
@@ -287,21 +295,48 @@ mod tests {
 
     #[test]
     fn register_builtins_precheck_leaves_builder_unchanged_on_collision() {
+        unsafe extern "C" fn noop_fetch(
+            _: *mut core::ffi::c_void,
+            _: *const crate::generated::types::mln_plugin_tile_fetch_info,
+            req: crate::generated::types::mln_tile_request,
+        ) {
+            crate::plugin_source::mln_tile_request_release(req);
+        }
+
         let mut builder = handles::NULL;
         // SAFETY: valid out-handle initialized to MLN_HANDLE_NULL.
         assert_eq!(unsafe { mln_registry_builder_create(&raw mut builder, NO_DIAG) }, MLN_STATUS_OK);
 
-        // Register a colliding built-in layer ("custom") first.
-        with_builder(builder, |inner| inner.add_layer_type::<CustomLayer>().map_err(map_register_error)).unwrap();
+        // Register a colliding built-in source ("vector") via the plugin API first.
+        // SAFETY: plain-old-data C structs.
+        let mut opts: crate::generated::types::mln_plugin_source_type_options = unsafe { core::mem::zeroed() };
+        opts.size = size_of::<crate::generated::types::mln_plugin_source_type_options>() as u32;
+        opts.name = mln_buffer_view { data: b"vector".as_ptr().cast(), size: 6 };
+        opts.kind = crate::generated::types::MLN_PLUGIN_SOURCE_KIND_GEOMETRY;
+        // SAFETY: plain-old-data C struct.
+        let mut handler: crate::generated::types::mln_plugin_source_handler = unsafe { core::mem::zeroed() };
+        handler.size = size_of::<crate::generated::types::mln_plugin_source_handler>() as u32;
+        handler.fetch_tile = Some(noop_fetch);
+        // SAFETY: local options, handler, and live builder.
+        assert_eq!(
+            unsafe {
+                crate::plugin_source::mln_registry_builder_register_source_type(
+                    builder,
+                    &raw const opts,
+                    &raw const handler,
+                    NO_DIAG,
+                )
+            },
+            MLN_STATUS_OK
+        );
 
-        // register_builtins must reject with ALREADY_EXISTS without adding "fill", "line", or "vector".
+        // register_builtins must reject with ALREADY_EXISTS without adding "fill" or "geojson".
         // SAFETY: live builder handle.
         assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
         with_builder(builder, |inner| {
-            assert!(inner.has_layer_type("custom"));
+            assert!(inner.has_source_type("vector"));
             assert!(!inner.has_layer_type("fill"));
-            assert!(!inner.has_layer_type("line"));
-            assert!(!inner.has_source_type("vector"));
+            assert!(!inner.has_source_type("geojson"));
             Ok(())
         })
         .unwrap();
