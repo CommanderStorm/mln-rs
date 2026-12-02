@@ -1797,6 +1797,14 @@ impl Gpu for GlGpu {
             let framebuffer = gpu.framebuffer_of(Some(texture), None, "readback")?;
             let (gl, state, bytes) = gpu.context.parts_with_bytes();
             state.bind_framebuffer(gl, framebuffer);
+            // On macOS VMs (AppleParavirtDevice), ANGLE's Metal backend can
+            // return zeroed pixels when reading from a color-only readback FBO
+            // immediately after drawing to a separate FBO without a finish.
+            #[cfg(target_os = "macos")]
+            // SAFETY: the context is current.
+            unsafe {
+                gl.finish();
+            }
             let rgba = read_pixels((gl, state, bytes), height, region);
             // Reading the pixels waited for the passes before it.
             #[cfg(feature = "bench")]

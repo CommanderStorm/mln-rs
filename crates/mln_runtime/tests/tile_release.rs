@@ -210,7 +210,7 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
     let layer_json =
         |id: &str, zoom: &str, json: &str| format!(r#"{{"id":"{id}","source":"data",{zoom},{}"#, &json[1..]);
     map.load_json(&format!(
-        r#"{{"version":8,"glyphs":"https://example.com/{{fontstack}}/{{range}}.pbf","sources":{{"data":{source_json}}},"layers":[{},{}]}}"#,
+        r#"{{"version":8,"transition":{{"duration":0}},"glyphs":"https://example.com/{{fontstack}}/{{range}}.pbf","sources":{{"data":{source_json}}},"layers":[{},{}]}}"#,
         layer_json("layer", r#""minzoom":16.4"#, layer),
         layer_json("keeper", r#""minzoom":16.2,"maxzoom":16.35"#, keeper),
     ));

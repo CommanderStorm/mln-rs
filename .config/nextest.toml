@@ -15,6 +15,23 @@ filter = "test(=render_tests::render_tests) | test(=render_tests::render_tests_t
 slow-timeout = { period = "60s", terminate-after = 15 }
 threads-required = "num-test-threads"
 
+# Concurrent MoltenVK processes (or MoltenVK alongside concurrent ANGLE Metal
+# processes) on Apple's paravirtualized macOS VM GPU hit
+# kIOGPUCommandBufferCallbackErrorHang / VK_ERROR_DEVICE_LOST / swapchain
+# submit failures. Run every Vulkan test alone on macOS, including the
+# cross-backend mln_runtime tests that also exercise Vulkan.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = """
+package(mln-rs-vulkan)
+| test(/vulkan/)
+| test(=devices::sessions_of_two_maps_share_each_kind_of_device)
+| test(=driver::an_abandon_on_the_drivers_thread_keeps_only_open_gl_objects)
+| test(=lent_commands::ending::clearing_the_data_deinitializes)
+| (package(mln-rs-runtime) & test(/^exported::/))
+"""
+threads-required = "num-test-threads"
+
 # Submits 10,000 WebGPU frames in a tight loop; running it alone keeps it from
 # saturating Apple's paravirtualized VM GPU alongside concurrent Vulkan, Metal,
 # and OpenGL tests.
