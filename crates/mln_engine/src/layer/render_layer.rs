@@ -82,8 +82,13 @@ impl<'a> FrameSourceTiles<'a> {
     }
 
     /// What the tile at `index` shows.
-    fn content(self, index: usize) -> Option<TileContent<'a>> {
+    pub(crate) fn content(self, index: usize) -> Option<TileContent<'a>> {
         self.contents.get(index).copied().flatten()
+    }
+
+    /// The render tile at `index`.
+    pub(crate) fn tile(self, index: usize) -> Option<&'a RenderTile> {
+        self.tiles.get(index)
     }
 
     /// The tiles at the indexes of `order`, in that order, as the layer
@@ -181,7 +186,7 @@ impl<'a> FrameSourceTiles<'a> {
     /// the world copies they overlap it in: on Mercator their own; on the
     /// `globe`, any of `tile`'s and the copies either side, which an image
     /// source's image that crosses the antimeridian reaches into.
-    fn overlaps<'f>(
+    pub(crate) fn overlaps<'f>(
         self,
         found: &'f [FoundTile],
         tile: UnwrappedTileID,
@@ -221,7 +226,7 @@ impl<'a> LayerUpdateParameters<'a> {
     /// The source's tiles, and their indexes in `order`; `None` for a layer
     /// without a source or a source without tiles.
     #[must_use]
-    fn tiles(&self, order: TileOrder) -> Option<(FrameSourceTiles<'a>, &'a [usize])> {
+    pub(crate) fn tiles(&self, order: TileOrder) -> Option<(FrameSourceTiles<'a>, &'a [usize])> {
         let source = self.source?;
         Some((FrameSourceTiles::new(source.render_tiles(), self.contents, &[]), source.tile_order(order)?))
     }
@@ -262,6 +267,10 @@ impl RenderLayerBase {
     /// ([`LayerUpdateParameters::found`]).
     pub(crate) fn found(&self) -> Range<usize> {
         self.found.clone()
+    }
+
+    pub(crate) fn set_found(&mut self, found: Range<usize>) {
+        self.found = found;
     }
 
     pub(crate) fn new(properties: Arc<dyn ErasedEvaluatedLayer>) -> Self {
@@ -371,7 +380,7 @@ impl Evaluation {
     pub const OPAQUE: Evaluation = Evaluation { opaque: true, ..Evaluation::TRANSLUCENT };
 
     /// The passes a layer of this evaluation draws in.
-    fn passes(self) -> RenderPass {
+    pub(crate) fn passes(self) -> RenderPass {
         match self {
             Evaluation { draws: false, .. } => RenderPass::NONE,
             Evaluation { opaque: true, .. } => RenderPass::OPAQUE | RenderPass::TRANSLUCENT,

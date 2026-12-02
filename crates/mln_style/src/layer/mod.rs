@@ -25,6 +25,7 @@ use crate::registry::{MemberValue, StyleRegistry};
 use crate::types::VisibilityType;
 
 mod convert;
+pub mod dynamic;
 mod list;
 #[cfg(test)]
 mod tests;

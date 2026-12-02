@@ -179,6 +179,18 @@ typedef uint64_t mln_delivery_queue MLN_BINDING(
   "kind=handle;release=mln_delivery_queue_release;"
   "dispose=mln_delivery_queue_release"
 );
+/** A builder that collects style and rendering registrations for a registry. */
+typedef uint64_t mln_registry_builder MLN_BINDING(
+  "kind=handle;release=mln_registry_builder_release;"
+  "dispose=mln_registry_builder_release"
+);
+/**
+ * An immutable registry of layer types, source types, and expression functions.
+ */
+typedef uint64_t mln_registry MLN_BINDING(
+  "kind=handle;release=mln_registry_release;"
+  "dispose=mln_registry_release"
+);
 
 /**
  * A range of bytes, such as UTF-8 text.

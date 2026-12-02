@@ -788,6 +788,18 @@ const _: unsafe extern "C" fn(
     *mut mln_projected_meters,
     *mut mln_diagnostic,
 ) -> mln_status = crate::projection::mln_projected_meters_for_lat_lng;
+const _: unsafe extern "C" fn(
+    mln_registry_builder,
+    *mut mln_registry,
+    *mut mln_diagnostic,
+) -> mln_status = crate::registry::mln_registry_builder_build;
+const _: unsafe extern "C" fn(
+    *mut mln_registry_builder,
+    *mut mln_diagnostic,
+) -> mln_status = crate::registry::mln_registry_builder_create;
+const _: unsafe extern "C" fn(mln_registry_builder, *mut mln_diagnostic) -> mln_status = crate::registry::mln_registry_builder_register_builtins;
+const _: unsafe extern "C" fn(mln_registry_builder) = crate::registry::mln_registry_builder_release;
+const _: unsafe extern "C" fn(mln_registry) = crate::registry::mln_registry_release;
 const _: unsafe extern "C" fn(mln_render_frame_batch) = crate::render_session::mln_render_frame_batch_release;
 const _: unsafe extern "C" fn(
     mln_render_session,

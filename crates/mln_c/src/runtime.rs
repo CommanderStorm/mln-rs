@@ -66,13 +66,16 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let options = if options.is_null() {
-            RuntimeOptions { network_status: Some(Arc::clone(&NETWORK_STATUS)), ..RuntimeOptions::default() }
+        let (options, registry_handle) = if options.is_null() {
+            (
+                RuntimeOptions { network_status: Some(Arc::clone(&NETWORK_STATUS)), ..RuntimeOptions::default() },
+                handles::NULL,
+            )
         } else {
             // SAFETY: the caller's contract.
             let options = unsafe { abi::read_sized(options) }?;
             // SAFETY: the views of the caller's options.
-            unsafe {
+            let runtime_options = unsafe {
                 RuntimeOptions {
                     asset_path: path(options.asset_path, "mln_runtime_options.asset_path")?,
                     cache_path: path(options.cache_path, "mln_runtime_options.cache_path")?,
@@ -80,13 +83,19 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
                     #[cfg(target_family = "wasm")]
                     fetch_preloads: None,
                 }
-            }
+            };
+            (runtime_options, options.registry)
+        };
+        let registry = if registry_handle == handles::NULL {
+            crate::registry::registry()
+        } else {
+            crate::registry::resolve(registry_handle)?
         };
         // SAFETY: the caller's contract.
         let out_runtime = unsafe { handles::out_handle(out_runtime, "out_runtime") }?;
         // Before the runtime's threads can call the host.
         crate::process_exit::watch();
-        let runtime = Runtime::with_registry(&options, crate::registry::registry())?;
+        let runtime = Runtime::with_registry(&options, registry)?;
         *out_runtime =
             RUNTIMES.insert(Arc::new(RuntimeObject { runtime, maps: Arc::new(Mutex::new(HashMap::default())) }))?;
         Ok(())

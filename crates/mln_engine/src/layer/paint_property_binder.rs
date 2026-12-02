@@ -793,6 +793,12 @@ impl<P> Default for LayerBinders<P> {
 }
 
 impl<P> LayerBinders<P> {
+    /// Creates binders from a pre-built list of `(layer_id, binders)` entries.
+    #[must_use]
+    pub fn from_layers(layers: Vec<(String, P)>) -> Self {
+        LayerBinders { layers }
+    }
+
     /// The binders of the layer `id`, if it is one of the group's.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&P> {

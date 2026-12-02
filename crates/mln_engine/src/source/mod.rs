@@ -142,6 +142,7 @@ pub use crate::tile_store::tile::{TileNecessity, TileOperation};
 use crate::tile_store::tile_mut::{CopyAnswer, TileMut};
 use crate::worker::job::TileKey;
 
+pub mod dynamic;
 pub(crate) mod erased;
 mod loading;
 pub(crate) mod render_image_source;

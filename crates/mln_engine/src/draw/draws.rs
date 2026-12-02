@@ -31,6 +31,7 @@ use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{BufferKind, Program, Projection};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::DepthMaskType;
+use mln_style::error::Error;
 use mln_style::time::Instant;
 
 use crate::camera::{FrameProjection, View};
@@ -287,6 +288,16 @@ impl Pushes {
         self.pushed.push(Pushed { program: index, projection: projection.copied().unwrap_or_default(), blocks: start });
     }
 
+    /// Adds a draw of `program` with `projection`, whose already-validated
+    /// per-draw blocks are the pushes' bytes from `start`.
+    fn push_unchecked(&mut self, program: &'static Program, projection: Option<&ProjectionUBO>, start: usize) {
+        let index = self.programs.iter().position(|of| std::ptr::eq(of.program, program)).unwrap_or_else(|| {
+            self.programs.push(ProgramBlocks::of(program));
+            self.programs.len() - 1
+        });
+        self.pushed.push(Pushed { program: index, projection: projection.copied().unwrap_or_default(), blocks: start });
+    }
+
     /// Makes `bytes` the value of the shared block of the layout `layout`.
     fn block(&mut self, layout: &'static Block, bytes: &[u8]) {
         if let Some((_, range)) = self.shared.iter().find(|(given, _)| same_block(given, layout)) {
@@ -296,6 +307,37 @@ impl Pushes {
             self.shared_bytes.extend_from_slice(bytes);
             self.shared.push((layout, start..self.shared_bytes.len()));
         }
+    }
+
+    /// Validated version of [`block`](Self::block) for raw plugin bytes:
+    /// checks `bytes.len() == layout.size` and guards against same-name
+    /// different-size collisions before copying.
+    fn try_block(&mut self, layout: &'static Block, bytes: &[u8]) -> Result<(), Error> {
+        if bytes.len() != layout.size {
+            return Err(Error::invalid_argument(format!(
+                "uniform block '{}' expects {} bytes, got {}",
+                layout.name,
+                layout.size,
+                bytes.len()
+            )));
+        }
+        if let Some((given, range)) = self.shared.iter().find(|(given, _)| same_block(given, layout)) {
+            if range.len() != bytes.len() {
+                return Err(Error::invalid_argument(format!(
+                    "uniform block '{}' size {} conflicts with existing block '{}' of size {}",
+                    layout.name,
+                    bytes.len(),
+                    given.name,
+                    range.len()
+                )));
+            }
+            self.shared_bytes[range.clone()].copy_from_slice(bytes);
+        } else {
+            let start = self.shared_bytes.len();
+            self.shared_bytes.extend_from_slice(bytes);
+            self.shared.push((layout, start..self.shared_bytes.len()));
+        }
+        Ok(())
     }
 
     /// Writes to `buffers` the buffers that the pushed draws at `order`'s
@@ -497,6 +539,96 @@ impl Group {
     pub fn block<T: UniformBlock>(&mut self, block: &T) -> &mut Self {
         self.pushes.block(T::BLOCK, bytemuck::bytes_of(block));
         self
+    }
+
+    /// Adds a draw of `mesh`, not of a tile, with raw per-draw block byte
+    /// slices matching `mesh.program()`'s per-draw `Storage`/`DrawUniform`
+    /// blocks in order.
+    pub fn push_raw(&mut self, mesh: &Mesh, draw: Draw, blocks: &[&[u8]]) -> Result<&mut Self, Error> {
+        self.add_raw(mesh, None, None, draw, blocks)
+    }
+
+    /// Adds a draw of `mesh` of the tile `tile` with `projection` and raw
+    /// per-draw block byte slices matching `mesh.program()`'s per-draw
+    /// `Storage`/`DrawUniform` blocks in order.
+    pub fn push_at_raw(
+        &mut self,
+        mesh: &Mesh,
+        tile: OverscaledTileID,
+        projection: &ProjectionUBO,
+        draw: Draw,
+        blocks: &[&[u8]],
+    ) -> Result<&mut Self, Error> {
+        self.add_raw(mesh, Some(tile), Some(projection), draw, blocks)
+    }
+
+    fn add_raw(
+        &mut self,
+        mesh: &Mesh,
+        tile: Option<OverscaledTileID>,
+        projection: Option<&ProjectionUBO>,
+        draw: Draw,
+        blocks: &[&[u8]],
+    ) -> Result<&mut Self, Error> {
+        if draw.clip && tile.is_none() && !matches!(draw.depth, Depth::Volume { .. }) {
+            return Err(Error::invalid_argument("a non-volume draw that clips requires a tile"));
+        }
+        let program = mesh.program();
+        if program.projection == Projection::Own {
+            return Err(Error::invalid_argument(format!(
+                "program '{}' uses Projection::Own and cannot be pushed through Group",
+                program.name
+            )));
+        }
+        let mut expected = program.buffers.iter().filter_map(|buffer| match buffer.kind {
+            BufferKind::Storage { block, .. } | BufferKind::DrawUniform(block) => Some(block),
+            _ => None,
+        });
+        let mut count = 0usize;
+        for (i, &bytes) in blocks.iter().enumerate() {
+            let Some(block) = expected.next() else {
+                return Err(Error::invalid_argument(format!(
+                    "program '{}' received too many per-draw blocks (unexpected block at index {i})",
+                    program.name
+                )));
+            };
+            if bytes.len() != block.size {
+                return Err(Error::invalid_argument(format!(
+                    "program '{}' per-draw block '{}' expects {} bytes, got {}",
+                    program.name,
+                    block.name,
+                    block.size,
+                    bytes.len()
+                )));
+            }
+            count += 1;
+        }
+        if let Some(missing) = expected.next() {
+            return Err(Error::invalid_argument(format!(
+                "program '{}' missing per-draw block '{}' (got {count} blocks)",
+                program.name, missing.name
+            )));
+        }
+        let start = self.pushes.bytes.len();
+        for &bytes in blocks {
+            self.pushes.bytes.extend_from_slice(bytes);
+        }
+        self.pushes.push_unchecked(program, projection, start);
+        self.order.push((draw.order, self.pending.len()));
+        self.pending.push(Some(GroupDraw {
+            mesh: mesh.clone(),
+            tile,
+            pass: draw.passes(),
+            depth: draw.depth,
+            clip: draw.clip,
+        }));
+        Ok(self)
+    }
+
+    /// Validated raw-bytes counterpart to [`block`](Self::block).
+    pub fn block_raw(&mut self, layout: &'static Block, bytes: &[u8]) -> Result<&mut Self, Error> {
+        self.pushes.try_block(layout, bytes)?;
+        Ok(self)
     }
 
     /// Makes the draws composite onto the frame as `composite` says, or
@@ -989,5 +1121,120 @@ impl DrawOrder {
             DrawOrder::BottomUp => parameters.current_layer = parameters.current_layer.saturating_sub(1),
             DrawOrder::TopDown => parameters.current_layer += 1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_gfx::projection_variant::ProjectionVariant;
+    use mln_gfx::shaders::program::{ProgramBuffer, Stages};
+    use mln_gfx::shaders::source::Sources;
+    use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
+
+    use super::*;
+    use crate::draw::POS;
+    use crate::draw::indexes::DrawIndexes;
+    use crate::draw::objects::DrawGeometry;
+    use crate::draw::range::DrawRange;
+    use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
+    use crate::shaders::ubo::{LayerCompositeUBO, SkyPropsUBO};
+    use crate::tests::with_context;
+
+    static TEST_RAW_PROGRAM: Program = Program {
+        name: "TestRawProgram",
+        buffers: &[
+            ProgramBuffer::storage::<LayerCompositeUBO>("per_draw", Stages::Both),
+            ProgramBuffer::uniform::<SkyPropsUBO>("group_block", 0, Stages::Fragment),
+        ],
+        paint_params: None,
+        projection: Projection::PerDraw,
+        attributes: &[POS],
+        instance_attributes: &[],
+        textures: &[],
+        properties: &[],
+        sources: Sources::NONE,
+    };
+
+    fn test_mesh(context: &mut Context, program: &'static Program) -> Mesh {
+        let shader = context.shader_key(program, Uniforms::default(), ProjectionVariant::Mercator);
+        let verts = context.add_vertices(vec![[0i16, 0], [1, 0], [0, 1]]);
+        let mut attrs = VertexAttributeArray::new();
+        attrs.set_shared("pos", SharedAttribute::new(verts, AttributeDataType::Short2, 0, 4));
+        let geometry = DrawGeometry {
+            vertices: attrs,
+            vertex_count: 3,
+            mode: DrawMode::Triangles(),
+            indexes: DrawIndexes::new(vec![0, 1, 2]),
+            ranges: vec![DrawRange::indexes(0)],
+            instances: None,
+        };
+        Mesh::new(context, shader, ColorMode::alpha_blended(), CullFaceMode::disabled(), geometry, Default::default())
+    }
+
+    #[test]
+    fn raw_draw_and_block_validation_checks_errors_and_accepts_valid_inputs() {
+        with_context(|gpu, context| {
+            let raw_mesh = test_mesh(context, &TEST_RAW_PROGRAM);
+            let own_proj_mesh = test_mesh(context, &crate::shaders::programs::CLIPPING_MASK);
+            let tile = OverscaledTileID::new(0, 0, mln_style::tile_id::CanonicalTileID::new(0, 0, 0));
+            let proj = ProjectionUBO::default();
+            let draw = Draw::DEFAULT;
+            let clipped = Draw { clip: true, ..Draw::DEFAULT };
+
+            let mut group = Group::default();
+
+            // Projection::Own rejected.
+            assert!(group.push_raw(&own_proj_mesh, draw, &[]).is_err());
+
+            // Clip without tile rejected.
+            let per_draw = vec![0u8; size_of::<LayerCompositeUBO>()];
+            assert!(group.push_raw(&raw_mesh, clipped, &[&per_draw]).is_err());
+
+            // Wrong per-draw block count rejected.
+            assert!(group.push_raw(&raw_mesh, draw, &[]).is_err());
+            assert!(group.push_raw(&raw_mesh, draw, &[&per_draw, &per_draw]).is_err());
+
+            // Wrong per-draw block byte length rejected.
+            let wrong_len = [0u8; 4];
+            assert!(group.push_raw(&raw_mesh, draw, &[&wrong_len]).is_err());
+
+            // Group block same name with different byte length rejected.
+            let block_ok = vec![1u8; size_of::<SkyPropsUBO>()];
+            let block_wrong = [2u8; 8];
+            assert!(group.block_raw(SkyPropsUBO::BLOCK, &block_ok).is_ok());
+            assert!(group.block_raw(SkyPropsUBO::BLOCK, &block_wrong).is_err());
+            // Updating same name with same length succeeds.
+            let block_ok_2 = vec![3u8; size_of::<SkyPropsUBO>()];
+            assert!(group.block_raw(SkyPropsUBO::BLOCK, &block_ok_2).is_ok());
+
+            // Valid push_raw and push_at_raw succeed and finish cleanly.
+            assert!(group.push_raw(&raw_mesh, draw, &[&per_draw]).is_ok());
+            assert!(group.push_at_raw(&raw_mesh, tile, &proj, clipped, &[&per_draw]).is_ok());
+            group.finish(gpu, context, None, [tile.to_unwrapped()]);
+            group.upload(gpu, context);
+            assert_eq!(group.draws.len(), 2);
+            assert_eq!(group.stencil_tiles, vec![tile.to_unwrapped()]);
+        });
+    }
+
+    #[test]
+    fn mesh_bind_vertices_replaces_bound_vertices_and_uploads() {
+        with_context(|gpu, context| {
+            let mesh = test_mesh(context, &TEST_RAW_PROGRAM);
+            let extra = context.add_vertices(vec![[10i16, 20], [30, 40], [50, 60]]);
+            let mut res = crate::draw::Resources::new(gpu, context);
+            let binding = crate::draw::vertex::VertexBinding::new(
+                &extra,
+                4,
+                vec![crate::draw::vertex::VertexAttribute {
+                    name: "pos",
+                    format: AttributeDataType::Short2,
+                    offset: 0,
+                }],
+            );
+            mesh.bind_vertices(&mut res, &binding);
+            mesh.upload(res.gpu, res.context);
+            assert!(res.context.vertices(&extra).is_some_and(|stored| !stored.needs_upload()));
+        });
     }
 }

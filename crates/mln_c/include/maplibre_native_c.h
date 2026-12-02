@@ -19,6 +19,7 @@
 #include "maplibre_native_c/platform/android.h"  // IWYU pragma: export
 #include "maplibre_native_c/projection.h"        // IWYU pragma: export
 #include "maplibre_native_c/query.h"             // IWYU pragma: export
+#include "maplibre_native_c/registry.h"          // IWYU pragma: export
 #include "maplibre_native_c/render_session.h"    // IWYU pragma: export
 #include "maplibre_native_c/render_target.h"     // IWYU pragma: export
 #include "maplibre_native_c/runtime.h"           // IWYU pragma: export

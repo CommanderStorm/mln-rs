@@ -86,6 +86,10 @@ pub type mln_acquired_frame = u64;
 pub type mln_render_frame_batch = u64;
 /// A queue that holds callback calls until the caller dispatches them.
 pub type mln_delivery_queue = u64;
+/// A builder that collects style and rendering registrations for a registry.
+pub type mln_registry_builder = u64;
+/// An immutable registry of layer types, source types, and expression functions.
+pub type mln_registry = u64;
 /** A range of bytes, such as UTF-8 text.
 
  Text that you pass can't contain a NUL. A function rejects it with
@@ -445,6 +449,10 @@ pub struct mln_runtime_options {
  offline regions. Its directory must be writable. Empty keeps the cache in
  memory.*/
     pub cache_path: mln_buffer_view,
+    /** An optional registry of layer types, source types, and expression
+ functions. Pass MLN_HANDLE_NULL to use the library's default registry
+ (MapLibre Style Spec built-ins, and custom layers and sources).*/
+    pub registry: mln_registry,
 }
 /// Statistics about the frames that a map renders.
 #[repr(C)]

@@ -45,10 +45,12 @@ pub(crate) enum HandleKind {
     StyleExpression = 25,
     GpuDevice = 26,
     GestureRecognizer = 27,
+    RegistryBuilder = 28,
+    Registry = 29,
 }
 
 impl HandleKind {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 14] = [
         Self::Runtime,
         Self::Map,
         Self::MapProjection,
@@ -61,6 +63,8 @@ impl HandleKind {
         Self::StyleExpression,
         Self::GpuDevice,
         Self::GestureRecognizer,
+        Self::RegistryBuilder,
+        Self::Registry,
     ];
 
     pub(crate) fn of(handle: u64) -> Option<Self> {
@@ -83,6 +87,8 @@ impl HandleKind {
             Self::StyleExpression => "mln_style_expression",
             Self::GpuDevice => "mln_gpu_device",
             Self::GestureRecognizer => "mln_gesture_recognizer",
+            Self::RegistryBuilder => "mln_registry_builder",
+            Self::Registry => "mln_registry",
         }
     }
 }

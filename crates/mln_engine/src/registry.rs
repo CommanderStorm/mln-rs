@@ -19,11 +19,13 @@ use mln_style::member::{ErasedMember, Member, Place};
 use mln_style::source::StyleSourceType;
 use mln_style::{Source, StyleRegistry};
 
+use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::layer_type::{ErasedLayerType, entry};
 use crate::layer::render_layer::Layer;
 use crate::layer::tile_input::input::Find;
 use crate::placement::{ErasedPlacement, Placement, participant};
 use crate::render::shared_targets::Router;
+use crate::source::dynamic::DynamicSourceType;
 use crate::source::erased::{self, ErasedSourceType};
 use crate::source::{SourceSummary, SourceType, kind};
 
@@ -92,6 +94,40 @@ impl RegistryBuilder {
         const { assert!(<P::Layer as Layer>::PLACES, "a placing layer type says that it places") }
         self.add_layer_type::<P::Layer>()?;
         self.placing_types.insert(<P::Layer as Layer>::Style::INFO.name, participant::<P>);
+        Ok(())
+    }
+
+    /// Whether a layer type named `name` has already been registered.
+    #[must_use]
+    pub fn has_layer_type(&self, name: &str) -> bool {
+        self.layer_types.contains_key(name)
+    }
+
+    /// Whether a source type named `name` has already been registered.
+    #[must_use]
+    pub fn has_source_type(&self, name: &str) -> bool {
+        self.source_types.contains_key(name)
+    }
+
+    /// Adds a runtime-defined layer type under its style half's name. Fails
+    /// for a name that an earlier type took.
+    pub fn add_dynamic_layer_type(&mut self, layer_type: &'static DynamicLayerType) -> Result<(), RegisterError> {
+        let name = layer_type.style_type().info().name;
+        if self.layer_types.contains_key(name) {
+            return Err(RegisterError::Duplicate(name.to_owned()));
+        }
+        self.layer_types.insert(name, layer_type);
+        Ok(())
+    }
+
+    /// Adds a runtime-defined source type under its style half's name. Fails
+    /// for a name that an earlier type took.
+    pub fn add_dynamic_source_type(&mut self, source_type: &'static DynamicSourceType) -> Result<(), RegisterError> {
+        let name = source_type.style_type().info().name;
+        if self.source_types.contains_key(name) {
+            return Err(RegisterError::Duplicate(name.to_owned()));
+        }
+        self.source_types.insert(name, source_type);
         Ok(())
     }
 

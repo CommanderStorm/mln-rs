@@ -5,6 +5,7 @@
 mod crossfade;
 mod drape_redraws;
 mod drapes;
+mod dynamic_plugins;
 mod layer_repaint;
 mod orchestrator;
 mod terrain;

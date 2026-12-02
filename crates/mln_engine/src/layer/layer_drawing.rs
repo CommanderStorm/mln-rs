@@ -354,9 +354,8 @@ impl<T> TileMap<T> {
 
     /// What the layer keeps of `tile_id`, if the tile is one of the frame's
     /// and the layer keeps anything of it.
-    #[cfg(test)]
     #[must_use]
-    pub(crate) fn get(&self, tile_id: &OverscaledTileID) -> Option<&T> {
+    pub fn get(&self, tile_id: &OverscaledTileID) -> Option<&T> {
         self.values.get(self.set.index_of(tile_id)?)?.value.as_ref()
     }
 

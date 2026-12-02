@@ -99,6 +99,7 @@
 //! reads it as a [`Wire`]: `#[derive(Wire)]` writes its fields in order.
 
 pub mod bucket;
+pub mod dynamic;
 
 /// The binders of a layer type's data-driven paint values: what a bucket
 /// keeps of each feature's values for its layers' draws, which feature

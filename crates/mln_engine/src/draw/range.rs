@@ -2,7 +2,7 @@
 /// from `first_index`, each counted from the vertex `base_vertex`, for
 /// `instance_count` instances from `first_instance`. A range without
 /// indexes draws nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, mln_wire::Wire)]
 pub struct DrawRange {
     pub first_index: u32,
     pub index_count: u32,

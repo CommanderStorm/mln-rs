@@ -26,6 +26,7 @@ use crate::layer::SourceKind;
 use crate::{constants, log_target};
 
 mod convert;
+pub mod dynamic;
 mod list;
 
 pub use convert::convert_source;
@@ -201,12 +202,13 @@ impl Source {
     /// A new source `id` of `data`, with the default common members.
     #[must_use]
     pub fn new<T: StyleSourceType>(id: &str, data: SourceData<T>) -> Self {
-        Source {
-            id: Arc::from(id),
-            instance: SourceInstance::next(),
-            common: SourceCommon::default(),
-            data: Arc::new(data),
-        }
+        Self::from_erased(id, Arc::new(data))
+    }
+
+    /// A new source `id` of erased `data`, with the default common members.
+    #[must_use]
+    pub fn from_erased(id: &str, data: Arc<dyn ErasedSource>) -> Self {
+        Source { id: Arc::from(id), instance: SourceInstance::next(), common: SourceCommon::default(), data }
     }
 
     /// This source with `data` in place of its data.

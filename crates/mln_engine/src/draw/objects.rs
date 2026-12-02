@@ -904,6 +904,14 @@ impl Mesh {
         }
     }
 
+    /// Binds `binding`'s vertex attributes on the mesh without replacing
+    /// unrelated attributes; the next upload binds them.
+    pub fn bind_vertices(&self, res: &mut Resources<'_>, binding: &VertexBinding) {
+        if let Some(attrs) = self.vertex_attributes_mut(res.context) {
+            binding.bind(attrs);
+        }
+    }
+
     /// Makes `paint`, the vertices of a layer's data-driven paint values
     /// ([`PaintAttributes`](crate::layer::binders::PaintAttributes)), what
     /// the mesh reads the attributes of its layout from: of its instances,
