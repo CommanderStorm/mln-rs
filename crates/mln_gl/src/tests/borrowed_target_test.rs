@@ -57,7 +57,8 @@ fn a_ring_keeps_each_slots_framebuffer() {
         return;
     };
     let size = Size::new(4, 4);
-    let mut target = BorrowedTarget::new(textures(&mut backend, 2, size), SyncKind::CpuComplete).expect("a ring");
+    let ring = textures(&mut backend, 2, size);
+    let mut target = BorrowedTarget::new(&mut backend, ring, SyncKind::CpuComplete).expect("a ring");
     let first: Vec<_> = (0..2).map(|slot| draw(&mut backend, &mut target, slot)).collect();
     assert_eq!(backend.gpu().framebuffer_count(), 2);
     let second: Vec<_> = (0..2).map(|slot| draw(&mut backend, &mut target, slot)).collect();

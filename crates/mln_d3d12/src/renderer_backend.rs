@@ -1,5 +1,4 @@
-use mln_gfx::gpu::GpuError;
-use mln_gfx::renderer_backend;
+use mln_gfx::{Error, renderer_backend};
 
 use crate::device::Device;
 use crate::gpu::D3d12Gpu;
@@ -12,10 +11,13 @@ pub struct RendererBackend {
 
 impl RendererBackend {
     /// A backend on `device`. Backends on one device render independently,
-    /// each submitting to the device's queue. Fails as [`D3d12Gpu::new`]
-    /// does.
-    pub fn new(device: &Device) -> Result<Self, GpuError> {
-        Ok(RendererBackend { gpu: D3d12Gpu::new(device)? })
+    /// each submitting to the device's queue.
+    ///
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a D3D12 call
+    /// fails.
+    pub fn new(device: &Device) -> Result<Self, Error> {
+        let gpu = D3d12Gpu::new(device).map_err(|error| Error::failed(error.to_string()))?;
+        Ok(RendererBackend { gpu })
     }
 
     /// The device the backend renders on.

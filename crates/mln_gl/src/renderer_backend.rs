@@ -138,6 +138,10 @@ impl GlContext {
 pub struct RendererBackend {
     /// The `GlGpu` that owns the renderer's resources.
     gpu: GlGpu,
+    /// The device whose share group the backend renders in, when created on
+    /// one.
+    #[cfg(not(target_family = "wasm"))]
+    device: Option<crate::device::Device>,
 }
 
 impl RendererBackend {
@@ -149,13 +153,20 @@ impl RendererBackend {
     #[cfg(not(target_family = "wasm"))]
     pub fn new(device: &crate::device::Device) -> Result<Self, mln_gfx::Error> {
         let (gl, platform) = device.create_context()?;
-        Ok(Self::from_parts(gl, platform))
+        Ok(RendererBackend { gpu: GlGpu::on(GlContext::new(gl, platform)), device: Some(device.clone()) })
     }
 
     /// A backend on the functions of `platform`'s context.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn from_parts(gl: Gl, platform: Box<dyn PlatformContext>) -> Self {
-        RendererBackend { gpu: GlGpu::on(GlContext::new(gl, platform)) }
+        RendererBackend { gpu: GlGpu::on(GlContext::new(gl, platform)), device: None }
+    }
+
+    /// The device the backend renders on, if it was created from one.
+    #[cfg(not(target_family = "wasm"))]
+    #[must_use]
+    pub fn device(&self) -> Option<&crate::device::Device> {
+        self.device.as_ref()
     }
 
     /// A backend on a canvas's WebGL2 context.

@@ -7,15 +7,16 @@
 // context between frames, every outermost entry resets both the GL state
 // cached in `State` and the WebGL2 state that `State` doesn't track.
 
-use mln_gfx::frame::{FrameImage, FrameTarget, Handoff};
-use mln_gfx::gpu::{Gpu as _, ResourceId, TargetFormats, TextureDesc, TextureId, TextureUsage, destroy_unused};
-use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, GpuSync, Size, SyncKind, SyncKinds};
+use std::convert::Infallible;
+
+use mln_gfx::gpu::{GpuError, TargetFormats, TextureDesc, TextureId, TextureUsage};
+use mln_gfx::ring::{self, RingBackend, RingTextures};
+use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, Size, SyncKind, SyncKinds};
 use web_sys::{WebGl2RenderingContext, WebGlTexture};
 
 use crate::frame_image::{COLOR, DEPTH_STENCIL};
 use crate::gpu::GlGpu;
-use crate::log_target;
-use crate::renderer_backend::PlatformContext;
+use crate::renderer_backend::{PlatformContext, RendererBackend};
 
 /// The host's `WebGL2RenderingContext`, shared with a backend on the browser's
 /// single thread.
@@ -153,10 +154,13 @@ impl BorrowedTextures {
 
     /// Checks the textures against their ring.
     ///
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) for
-    /// duplicate textures or depth textures that aren't one distinct texture
-    /// for each color texture.
+    /// Fails with [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) for an
+    /// empty ring, duplicate textures, or depth textures that aren't one
+    /// distinct texture for each color texture.
     pub(crate) fn check(&self) -> Result<(), Error> {
+        if self.textures.is_empty() {
+            return Err(Error::invalid_argument("a ring needs at least one texture"));
+        }
         if !self.depth_textures.is_empty() && self.depth_textures.len() != self.textures.len() {
             return Err(Error::invalid_argument("a ring's depth textures must be one for each of its textures"));
         }
@@ -173,210 +177,100 @@ impl BorrowedTextures {
     }
 }
 
-/// Frames drawn into the host's `WebGLTexture`s, each given back to the host.
-pub struct BorrowedTarget {
-    /// `None` once the target let go of them.
-    textures: Option<BorrowedTextures>,
-    /// Each slot's textures, imported into the backend's `GlGpu` at the first
-    /// frame drawn into the slot, until the ring's textures are replaced or
-    /// the target goes, so that the `GlGpu` keeps the slot's framebuffer.
-    /// Whether the depth and stencil texture is imported too, rather than the
-    /// target's own.
-    imports: Vec<Option<(FrameImage, bool)>>,
-    /// The slot of the frame begun, until it ends.
-    begun: Option<usize>,
-    /// The target's own depth and stencil texture, of the backend's `GlGpu`,
-    /// where the host gave none.
-    depth_stencil: Option<TextureId>,
-    selected: usize,
-    producer: SyncKind,
-    /// How many textures the ring has.
-    depth: usize,
+impl RingTextures for BorrowedTextures {
+    type Image = WebTexture;
+
+    fn images(&self) -> &[WebTexture] {
+        &self.textures
+    }
+
+    fn same_image(a: &WebTexture, b: &WebTexture) -> bool {
+        a == b
+    }
+
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn has_depth(&self) -> bool {
+        !self.depth_textures.is_empty()
+    }
 }
 
-impl BorrowedTarget {
-    /// A target, on a backend of the host's wrapped `WebGL2RenderingContext`,
-    /// that draws into `textures` and hands each frame to the host with sync
-    /// of the kind `producer`, one of [`BorrowedTextures::sync_kinds`]'s.
-    ///
+/// Unbinds the target's framebuffer without clearing the default framebuffer
+/// (which belongs to the host's canvas).
+fn unbind_framebuffer(gpu: &mut GlGpu) {
+    let mut current = gpu.enter();
+    let (gl, state) = current.context_mut().parts();
+    state.bind_framebuffer(gl, None);
+}
+
+/// Frames drawn into the host's `WebGLTexture`s, each given back to the host.
+pub type BorrowedTarget = ring::BorrowedTarget<WebGlRing>;
+
+/// A [`BorrowedTarget`]'s part on WebGL2: both sides share the host's
+/// `WebGL2RenderingContext`, so commands are ordered in its stream.
+pub struct WebGlRing;
+
+impl RingBackend for WebGlRing {
+    type Gpu = GlGpu;
+    type Renderer = RendererBackend;
+    type Textures = BorrowedTextures;
+    type Wait = Infallible;
+    type Handed = Infallible;
+
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a
-    /// producer kind the target can't hand over.
-    pub fn new(textures: BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
+    /// producer kind the target can't hand over, and as
+    /// [`BorrowedTextures::check`] does.
+    fn new(_backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         if !BorrowedTextures::sync_kinds().0.contains(producer) {
             return Err(Error::unsupported(format!("a WebGL target hands frames over with no {producer:?}")));
         }
         textures.check()?;
-        let depth = textures.textures.len();
-        Ok(BorrowedTarget {
-            textures: Some(textures),
-            imports: vec![None; depth],
-            begun: None,
-            depth_stencil: None,
-            selected: 0,
-            producer,
-            depth,
-        })
+        Ok(WebGlRing)
     }
 
-    /// How many textures the ring has.
-    pub(crate) fn depth(&self) -> usize {
-        self.depth
-    }
-
-    /// Has the next frame draw into the texture at `slot`.
-    pub fn select(&mut self, slot: usize) {
-        self.selected = slot;
-    }
-
-    /// Forgets the slots' imports, and destroys the target's own depth and
-    /// stencil texture.
-    fn forget_imports(&mut self, gpu: &mut GlGpu) {
-        for (image, depth_imported) in self.imports.iter_mut().filter_map(Option::take) {
-            let depth_stencil = image.depth_stencil.filter(|_| depth_imported);
-            let textures = [Some(image.color), depth_stencil].into_iter().flatten();
-            destroy_unused(gpu, textures.map(ResourceId::Texture));
+    /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for depth
+    /// textures where the ring had none, or none where it had them, and as
+    /// [`BorrowedTextures::check`] does.
+    fn check_replacement(&self, current: &BorrowedTextures, next: &BorrowedTextures) -> Result<(), Error> {
+        next.check()?;
+        if next.depth_textures.is_empty() != current.depth_textures.is_empty() {
+            return Err(Error::unsupported("a ring keeps its depth textures, or its lack of them"));
         }
-        if let Some(texture) = self.depth_stencil.take() {
-            destroy_unused(gpu, [ResourceId::Texture(texture)]);
-        }
+        Ok(())
     }
 
-    /// Unbinds the target's framebuffer without clearing the default
-    /// framebuffer (which belongs to the host's canvas).
-    fn unbind_framebuffer(gpu: &mut GlGpu) {
-        let mut current = gpu.enter();
-        let (gl, state) = current.context_mut().parts();
-        state.bind_framebuffer(gl, None);
+    fn targets(_gpu: &GlGpu, _textures: &BorrowedTextures) -> Result<TargetFormats, Error> {
+        Ok(TargetFormats { color: Some(COLOR), depth_stencil: Some(DEPTH_STENCIL) })
     }
 
-    /// The host gave the texture at `slot` back: commands on the shared
-    /// WebGL2 context are ordered already.
-    #[expect(
-        clippy::needless_pass_by_value,
-        clippy::unused_self,
-        reason = "the release takes the ring and the host's sync, as every backend's does, and drops the sync"
-    )]
-    pub fn release(&mut self, _gpu: &mut GlGpu, _slot: usize, consumer: ConsumerSync) -> Result<(), Error> {
+    fn import(gpu: &mut GlGpu, textures: &BorrowedTextures, slot: usize, depth: bool) -> Result<TextureId, GpuError> {
+        let list = if depth { &textures.depth_textures } else { &textures.textures };
+        let texture = list.get(slot).ok_or_else(|| GpuError::Invalid(format!("the ring has no slot {slot}")))?;
+        let desc = TextureDesc {
+            label: if depth { "borrowed depth" } else { "borrowed texture" },
+            size: textures.size,
+            format: if depth { DEPTH_STENCIL } else { COLOR },
+            usage: TextureUsage { render_target: true, ..TextureUsage::default() },
+            mipmapped: false,
+        };
+        Ok(gpu.import_web_texture(texture.0.clone(), &desc))
+    }
+
+    fn wait_for(&mut self, _gpu: &mut GlGpu, consumer: ConsumerSync) -> Result<Option<Infallible>, Error> {
         match consumer.sync.kind {
-            SyncKind::QueueOrder | SyncKind::CpuComplete => Ok(()),
+            SyncKind::QueueOrder | SyncKind::CpuComplete => Ok(None),
             kind => Err(Error::unsupported(format!("the WebGL target waits for no {kind:?}"))),
         }
     }
 
-    /// The host gave up the texture at `slot`, which is never drawn into
-    /// again.
-    #[expect(clippy::unused_self, reason = "the discard takes the ring, as every backend's does")]
-    pub fn discard(&mut self, _gpu: &mut GlGpu, _slot: usize) {}
-
-    /// Draws into `textures` from now on, which must be as many, with depth
-    /// textures when the ring has them. Returns the sync after which the host
-    /// may use the old textures, as [`release_textures`](Self::release_textures)
-    /// does.
-    pub fn replace(&mut self, gpu: &mut GlGpu, textures: BorrowedTextures) -> Result<GpuSync, Error> {
-        let Some(current) = &self.textures else {
-            return Err(Error::invalid_state("the ring let go of its textures"));
-        };
-        if textures.textures.len() != self.depth() {
-            return Err(Error::invalid_argument("a ring keeps its depth"));
-        }
-        textures.check()?;
-        if textures.depth_textures.is_empty() != current.depth_textures.is_empty() {
-            return Err(Error::unsupported("a ring keeps its depth textures, or its lack of them"));
-        }
-        let sync = self.end_work(gpu)?;
-        self.textures = Some(textures);
-        Ok(sync)
-    }
-
-    /// Lets go of the textures, and returns the sync after which the host may
-    /// use them, of the producer's kind.
-    pub fn release_textures(&mut self, gpu: &mut GlGpu) -> Result<GpuSync, Error> {
-        if self.textures.is_none() {
-            return Err(Error::invalid_state("the ring let go of its textures"));
-        }
-        let sync = self.end_work(gpu)?;
-        self.textures = None;
-        Ok(sync)
-    }
-
-    fn end_work(&mut self, gpu: &mut GlGpu) -> Result<GpuSync, Error> {
-        self.begun = None;
-        self.forget_imports(gpu);
-        Self::unbind_framebuffer(gpu);
-        if self.producer == SyncKind::CpuComplete {
-            gpu.flush(true).map_err(|error| Error::failed(format!("Finishing a ring's frames failed: {error}")))?;
-        }
-        Ok(GpuSync::of(self.producer))
-    }
-
-    /// The textures of `slot`, imported into `gpu` at its first frame.
-    fn slot_image(&mut self, gpu: &mut GlGpu, slot: usize) -> Result<FrameImage, Error> {
-        if let Some((image, _)) = self.imports.get(slot).copied().flatten() {
-            return Ok(image);
-        }
-        let imported = self.import(gpu, slot)?;
-        if let Some(entry) = self.imports.get_mut(slot) {
-            *entry = Some(imported);
-        }
-        Ok(imported.0)
-    }
-
-    fn import(&mut self, gpu: &mut GlGpu, slot: usize) -> Result<(FrameImage, bool), Error> {
-        let textures = self.textures.as_ref().ok_or_else(|| Error::invalid_state("the ring let go of its textures"))?;
-        let size = textures.size;
-        let desc = |label, format| TextureDesc {
-            label,
-            size,
-            format,
-            usage: TextureUsage { render_target: true, ..TextureUsage::default() },
-            mipmapped: false,
-        };
-        let color = textures.textures.get(slot).ok_or_else(|| Error::invalid_argument("no such slot"))?.0.clone();
-        let host_depth = textures.depth_textures.get(slot).map(|depth| depth.0.clone());
-        if host_depth.is_none() && self.depth_stencil.is_none() {
-            let depth = gpu.create_texture(&desc("borrowed ring depth and stencil", DEPTH_STENCIL));
-            self.depth_stencil = Some(depth.map_err(|error| Error::failed(error.to_string()))?);
-        }
-        let color = gpu.import_web_texture(color, &desc("borrowed texture", COLOR));
-        let (depth_stencil, imported) = match (host_depth, self.depth_stencil) {
-            (Some(depth), _) => (gpu.import_web_texture(depth, &desc("borrowed depth", DEPTH_STENCIL)), true),
-            (None, Some(depth)) => (depth, false),
-            (None, None) => return Err(Error::failed("the ring has no depth and stencil texture")),
-        };
-        let targets = TargetFormats { color: Some(COLOR), depth_stencil: Some(DEPTH_STENCIL) };
-        Ok((FrameImage { size, color, depth_stencil: Some(depth_stencil), targets }, imported))
-    }
-}
-
-impl FrameTarget for BorrowedTarget {
-    type Gpu = GlGpu;
-
-    fn begin_frame(&mut self, gpu: &mut GlGpu) -> Option<FrameImage> {
-        let slot = self.selected;
-        self.begun = None;
-        let image = self
-            .slot_image(gpu, slot)
-            .inspect_err(|error| tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %error.message, "Beginning a borrowed frame failed"))
-            .ok()?;
-        self.begun = Some(slot);
-        Some(image)
-    }
-
-    fn end_frame(&mut self, gpu: &mut GlGpu) -> Handoff {
-        let Some(slot) = self.begun.take() else {
-            return Handoff::Dropped;
-        };
-        Self::unbind_framebuffer(gpu);
-        if self.producer == SyncKind::CpuComplete
-            && let Err(error) = gpu.flush(true)
-        {
-            tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %error, "Finishing a borrowed frame failed");
-        }
-        Handoff::GivenBack { slot, sync: GpuSync::of(self.producer) }
+    fn prepare_submit(&mut self, gpu: &mut GlGpu, _textures: &BorrowedTextures, _slot: Option<usize>) -> bool {
+        unbind_framebuffer(gpu);
+        true
     }
 
     fn tear_down(&mut self, gpu: &mut GlGpu) {
-        self.forget_imports(gpu);
-        Self::unbind_framebuffer(gpu);
+        unbind_framebuffer(gpu);
     }
 }

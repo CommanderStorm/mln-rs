@@ -76,19 +76,19 @@ mod log_target {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use borrowed_target::{BorrowedTarget, BorrowedTextures, HostSurface, HostSurfaceTarget};
+pub use borrowed_target::{BorrowedTarget, BorrowedTextures, GlRing, HostSurface, HostSurfaceTarget};
 #[cfg(target_arch = "wasm32")]
 pub use canvas_target::{CanvasTarget, WebCanvas};
 pub use custom_layer::{CustomLayerEncoder, CustomLayerPass};
 #[cfg(not(target_arch = "wasm32"))]
 pub use device::{Api, Device, DeviceOptions};
 #[cfg(all(unix, not(target_vendor = "apple")))]
-pub use exported_target::ExportedTarget;
+pub use exported_target::{ExportedTarget, GlExporter};
 pub use gpu::GlGpu;
 #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
 pub use overlay::{Overlay, OverlayTarget};
 #[cfg(target_arch = "wasm32")]
-pub use web_borrowed::{BorrowedTarget, BorrowedTextures, WebGlDevice, WebTexture};
+pub use web_borrowed::{BorrowedTarget, BorrowedTextures, WebGlDevice, WebGlRing, WebTexture};
 /// Frames drawn into textures of the library's and read back.
 #[cfg(not(target_arch = "wasm32"))]
 pub type OffscreenTarget = mln_gfx::offscreen_target::OffscreenTarget<GlGpu>;

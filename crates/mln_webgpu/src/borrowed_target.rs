@@ -3,12 +3,13 @@
 //! device's one queue, which orders the host's reads after the frame and the
 //! next frame after the host's reads.
 
-use mln_gfx::frame::{FrameImage, FrameTarget, Handoff};
-use mln_gfx::gpu::{Gpu as _, ResourceId, TargetFormats, destroy_unused};
-use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, GpuSync, Size, SyncKind, SyncKinds};
+use std::convert::Infallible;
+
+use mln_gfx::gpu::{GpuError, TargetFormats, TextureFormat, TextureId};
+use mln_gfx::ring::{self, RingBackend, RingTextures};
+use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, Size, SyncKind, SyncKinds};
 
 use crate::gpu::{WebGpu, from_wgpu_format};
-use crate::log_target;
 use crate::renderer_backend::RendererBackend;
 
 /// A ring of the host's 2D textures, of `size` pixels and one format, with
@@ -97,6 +98,26 @@ impl BorrowedTextures {
     }
 }
 
+impl RingTextures for BorrowedTextures {
+    type Image = wgpu::Texture;
+
+    fn images(&self) -> &[wgpu::Texture] {
+        &self.textures
+    }
+
+    fn same_image(a: &wgpu::Texture, b: &wgpu::Texture) -> bool {
+        a == b
+    }
+
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn has_depth(&self) -> bool {
+        !self.depth_textures.is_empty()
+    }
+}
+
 /// The depth and stencil format that `format` is, if it is one.
 #[must_use]
 pub fn depth_stencil_format(format: wgpu::TextureFormat) -> Option<DepthStencilFormat> {
@@ -108,220 +129,68 @@ pub fn depth_stencil_format(format: wgpu::TextureFormat) -> Option<DepthStencilF
 }
 
 /// Frames drawn into the host's textures, each given back to the host.
-pub struct BorrowedTarget {
-    device: wgpu::Device,
-    /// `None` once the target let go of them.
-    textures: Option<BorrowedTextures>,
-    /// The slot that the next frame draws into.
-    selected: usize,
-    producer: SyncKind,
-    depth_stencil_format: wgpu::TextureFormat,
-    /// The target's own depth and stencil texture, where the host gave
-    /// none.
-    depth_stencil: Option<wgpu::Texture>,
-    /// The slot of the frame begun and its textures, imported into the
-    /// backend's `WebGpu`, until the frame ends.
-    imports: Option<(usize, FrameImage)>,
-}
+pub type BorrowedTarget = ring::BorrowedTarget<WebGpuRing>;
 
-impl BorrowedTarget {
-    /// A target on `backend` that draws into `textures`, which are of its
-    /// device, and hands each frame to the host with sync of the kind
-    /// `producer`, one of [`BorrowedTextures::sync_kinds`]'s.
-    ///
+/// A [`BorrowedTarget`]'s part on WebGPU: both sides share the device's
+/// queue, so frames need no separate sync objects.
+pub struct WebGpuRing;
+
+impl RingBackend for WebGpuRing {
+    type Gpu = WebGpu;
+    type Renderer = RendererBackend;
+    type Textures = BorrowedTextures;
+    type Wait = Infallible;
+    type Handed = Infallible;
+
     /// Fails as [`BorrowedTextures::check`] does, and with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a producer kind
     /// the target can't hand over.
-    pub fn new(backend: &RendererBackend, textures: BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
+    fn new(_backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         textures.check()?;
         if !BorrowedTextures::sync_kinds().0.contains(producer) {
             return Err(Error::unsupported(format!("a WebGPU target hands frames over with no {producer:?}")));
         }
-        let device = backend.device().device().clone();
-        let depth_stencil_format = if device.features().contains(wgpu::Features::DEPTH32FLOAT_STENCIL8) {
-            wgpu::TextureFormat::Depth32FloatStencil8
-        } else {
-            wgpu::TextureFormat::Depth24PlusStencil8
-        };
-        Ok(BorrowedTarget {
-            device,
-            textures: Some(textures),
-            selected: 0,
-            producer,
-            depth_stencil_format,
-            depth_stencil: None,
-            imports: None,
-        })
+        Ok(WebGpuRing)
     }
 
-    /// Has the next frame draw into the texture at `slot`.
-    pub fn select(&mut self, slot: usize) {
-        self.selected = slot;
-    }
-
-    /// The host gave the texture at `slot` back. The host's reads went to
-    /// the queue before the next frame does, or have finished.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the release takes the host's sync, as every backend's does, and drops it"
-    )]
-    #[expect(clippy::unused_self, reason = "the target's calls are every backend's")]
-    pub fn release(&mut self, _slot: usize, consumer: ConsumerSync) -> Result<(), Error> {
-        match consumer.sync.kind {
-            SyncKind::CpuComplete | SyncKind::QueueOrder => Ok(()),
-            kind => Err(Error::unsupported(format!("the WebGPU target waits for no {kind:?}"))),
-        }
-    }
-
-    /// The host gave up the texture at `slot`, which is never drawn into
-    /// again.
-    #[expect(clippy::unused_self, reason = "the target's calls are every backend's")]
-    pub fn discard(&mut self, _slot: usize) {}
-
-    /// Draws into `textures` from now on, which must be as many, of the
-    /// ring's format. Returns the sync after which the host may use the old
-    /// textures, as [`release_textures`](Self::release_textures) does.
-    ///
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_gfx::ErrorKind) for
-    /// another number of textures, with
-    /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for another format,
-    /// with [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) once the target
-    /// let go of its textures, as [`BorrowedTextures::check`] does, and as
-    /// [`release_textures`](Self::release_textures) does. The target then
-    /// keeps its textures.
-    pub fn replace(&mut self, gpu: &mut WebGpu, textures: BorrowedTextures) -> Result<GpuSync, Error> {
-        let Some(current) = &self.textures else {
-            return Err(Error::invalid_state("the ring let go of its textures"));
-        };
-        if textures.textures.len() != current.textures.len() {
-            return Err(Error::invalid_argument("a ring keeps its depth"));
-        }
-        if (textures.format(), textures.depth_format()) != (current.format(), current.depth_format()) {
+    /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for another
+    /// format or depth format, or depth textures where the ring had none, and
+    /// as [`BorrowedTextures::check`] does.
+    fn check_replacement(&self, current: &BorrowedTextures, next: &BorrowedTextures) -> Result<(), Error> {
+        if (next.format(), next.depth_format()) != (current.format(), current.depth_format()) {
             return Err(Error::unsupported("a ring keeps its formats, and its depth textures or their lack"));
         }
-        textures.check()?;
-        let sync = self.end_work(gpu)?;
-        self.textures = Some(textures);
-        Ok(sync)
+        next.check()
     }
 
-    /// Lets go of the textures, and returns the sync after which the host
-    /// may use them, of the producer's kind. The target draws no frame
-    /// after.
-    ///
-    /// Fails with [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) once the
-    /// target let go of its textures, and with
-    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when it can't submit its
-    /// work, or wait for it for [`SyncKind::CpuComplete`]. It keeps its
-    /// textures then.
-    pub fn release_textures(&mut self, gpu: &mut WebGpu) -> Result<GpuSync, Error> {
-        if self.textures.is_none() {
-            return Err(Error::invalid_state("the ring let go of its textures"));
-        }
-        let sync = self.end_work(gpu)?;
-        self.textures = None;
-        self.depth_stencil = None;
-        Ok(sync)
-    }
-
-    /// Forgets a frame begun on the textures, submits the work recorded so
-    /// far, and returns the sync that ends it.
-    fn end_work(&mut self, gpu: &mut WebGpu) -> Result<GpuSync, Error> {
-        if let Some((_, image)) = self.imports.take() {
-            destroy_imports(gpu, image);
-        }
-        let wait = self.producer == SyncKind::CpuComplete;
-        gpu.flush(wait).map_err(|error| Error::failed(format!("Submitting a ring's frames failed: {error}")))?;
-        Ok(GpuSync::of(self.producer))
-    }
-}
-
-/// A target's own depth and stencil texture of `size` and `format`, made
-/// on `device` in `own` when it has none of that size.
-fn own_depth_stencil(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-    own: &mut Option<wgpu::Texture>,
-    size: Size,
-) -> wgpu::Texture {
-    match own {
-        Some(texture) if (texture.width(), texture.height()) == (size.width, size.height) => texture.clone(),
-        _ => own
-            .insert(device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("borrowed ring depth and stencil"),
-                size: wgpu::Extent3d { width: size.width, height: size.height, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            }))
-            .clone(),
-    }
-}
-
-fn destroy_imports(gpu: &mut WebGpu, image: FrameImage) {
-    let imports = [Some(image.color), image.depth_stencil].into_iter().flatten();
-    destroy_unused(gpu, imports.map(ResourceId::Texture));
-}
-
-impl FrameTarget for BorrowedTarget {
-    type Gpu = WebGpu;
-
-    fn begin_frame(&mut self, gpu: &mut WebGpu) -> Option<FrameImage> {
-        let slot = self.selected;
-        match self.imports {
-            Some((imported, image)) if imported == slot => return Some(image),
-            // A slot was selected since the frame began.
-            Some((_, image)) => {
-                self.imports = None;
-                destroy_imports(gpu, image);
-            }
-            None => {}
-        }
-        let textures = self.textures.as_ref()?;
-        let texture = textures.textures.get(slot)?.clone();
-        // The host's depth and stencil texture of the slot, or the
-        // target's own of the ring's size.
-        let depth_stencil = match textures.depth_textures.get(slot) {
-            Some(depth) => depth.clone(),
-            None => own_depth_stencil(&self.device, self.depth_stencil_format, &mut self.depth_stencil, textures.size),
+    /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for a color
+    /// format that `WebGpu` has no texture of.
+    fn targets(gpu: &WebGpu, textures: &BorrowedTextures) -> Result<TargetFormats, Error> {
+        let format = textures.format();
+        let color = format
+            .and_then(from_wgpu_format)
+            .ok_or_else(|| Error::unsupported(format!("the WebGPU target draws into no {format:?}")))?;
+        let depth_stencil = match textures.depth_format() {
+            Some(depth) => from_wgpu_format(depth),
+            None => Some(if gpu.device().device().features().contains(wgpu::Features::DEPTH32FLOAT_STENCIL8) {
+                TextureFormat::Depth32FloatStencil8
+            } else {
+                TextureFormat::Depth24PlusStencil8
+            }),
         };
-        let image = FrameImage {
-            size: textures.size,
-            color: gpu.import_texture(&texture),
-            depth_stencil: Some(gpu.import_texture(&depth_stencil)),
-            targets: TargetFormats {
-                color: from_wgpu_format(texture.format()),
-                depth_stencil: from_wgpu_format(depth_stencil.format()),
-            },
-        };
-        self.imports = Some((slot, image));
-        Some(image)
+        Ok(TargetFormats { color: Some(color), depth_stencil })
     }
 
-    fn end_frame(&mut self, gpu: &mut WebGpu) -> Handoff {
-        let Some((_, image)) = self.imports.take() else {
-            return Handoff::Dropped;
-        };
-        destroy_imports(gpu, image);
-        let wait = self.producer == SyncKind::CpuComplete;
-        if let Err(error) = gpu.flush(wait) {
-            tracing::error!(
-                target: log_target::RENDER,
-                error = %error,
-                "WebGPU: submitting a borrowed texture's frame failed"
-            );
-            return Handoff::Dropped;
-        }
-        Handoff::GivenBack { slot: self.selected, sync: GpuSync::of(self.producer) }
+    fn import(gpu: &mut WebGpu, textures: &BorrowedTextures, slot: usize, depth: bool) -> Result<TextureId, GpuError> {
+        let list = if depth { &textures.depth_textures } else { &textures.textures };
+        let texture = list.get(slot).ok_or_else(|| GpuError::Invalid(format!("the ring has no slot {slot}")))?;
+        Ok(gpu.import_texture(texture))
     }
 
-    /// Forgets the textures of a frame begun and not ended.
-    fn tear_down(&mut self, gpu: &mut WebGpu) {
-        if let Some((_, image)) = self.imports.take() {
-            destroy_imports(gpu, image);
+    fn wait_for(&mut self, _gpu: &mut WebGpu, consumer: ConsumerSync) -> Result<Option<Infallible>, Error> {
+        match consumer.sync.kind {
+            SyncKind::CpuComplete | SyncKind::QueueOrder => Ok(None),
+            kind => Err(Error::unsupported(format!("the WebGPU target waits for no {kind:?}"))),
         }
     }
 }

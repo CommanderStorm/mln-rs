@@ -268,6 +268,11 @@ impl WebGpu {
         }
     }
 
+    /// The device the backend renders on.
+    pub(crate) fn device(&self) -> &Device {
+        &self.device
+    }
+
     /// Takes a texture made elsewhere, such as a surface's frame, as a
     /// texture of this backend. Destroying it drops this backend's
     /// reference.

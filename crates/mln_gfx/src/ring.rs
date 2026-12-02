@@ -82,16 +82,24 @@ pub trait RingBackend: Sized {
 
     /// Has the next submit of `gpu` that draws into `texture` wait for
     /// `wait`.
-    fn wait_before_using(gpu: &mut Self::Gpu, texture: TextureId, wait: &Self::Wait) -> Result<(), GpuError>;
+    fn wait_before_using(gpu: &mut Self::Gpu, texture: TextureId, wait: &Self::Wait) -> Result<(), GpuError> {
+        let _ = (gpu, texture, wait);
+        Ok(())
+    }
 
     /// Has the next submit of `gpu` wait for what `texture` waits for,
     /// though nothing drew into it.
-    fn take_waits_into_next_submit(gpu: &mut Self::Gpu, texture: TextureId);
+    fn take_waits_into_next_submit(gpu: &mut Self::Gpu, texture: TextureId) {
+        let _ = (gpu, texture);
+    }
 
     /// Drops what `texture` waits for, which no submit of `gpu` takes now.
     /// Returns whether it waited for something, which no pass took: false
     /// where a pass that drew into it took its waits into a submit.
-    fn forget_waits(gpu: &mut Self::Gpu, texture: TextureId) -> bool;
+    fn forget_waits(gpu: &mut Self::Gpu, texture: TextureId) -> bool {
+        let _ = (gpu, texture);
+        false
+    }
 
     /// A submit of `gpu` took `wait`, or may have, which the ring lets go of
     /// once the work submitted so far and the next submit's is done.
@@ -99,16 +107,36 @@ pub trait RingBackend: Sized {
         let _ = (gpu, wait);
     }
 
+    /// Prepares the ring's commands for submission, before the target flushes
+    /// and signals the producer's sync. `slot` is the slot of the frame
+    /// ending, or `None` when the target is releasing or replacing its
+    /// textures. Returning `false` drops the frame.
+    fn prepare_submit(&mut self, gpu: &mut Self::Gpu, textures: &Self::Textures, slot: Option<usize>) -> bool {
+        let _ = (gpu, textures, slot);
+        true
+    }
+
     /// Has the next submit of `gpu` signal the object that the host waits
     /// on for a frame, for a producer kind that names one.
-    fn signal_after_next_submit(&mut self, gpu: &mut Self::Gpu);
+    fn signal_after_next_submit(&mut self, gpu: &mut Self::Gpu) {
+        let _ = gpu;
+    }
 
     /// The sync that the host waits for, once the frame was submitted, for
     /// a producer kind that names an object, and what the slot keeps of it
     /// until the host gives it back. `None` when there is none, which drops
     /// the frame. A frame that hands nothing to keep leaves what the slot
     /// kept of an earlier frame until the host gives the slot back.
-    fn producer_sync(&mut self, gpu: &mut Self::Gpu) -> Option<(GpuSync, Option<Self::Handed>)>;
+    fn producer_sync(&mut self, gpu: &mut Self::Gpu) -> Option<(GpuSync, Option<Self::Handed>)> {
+        let _ = gpu;
+        None
+    }
+
+    /// Releases what a frame or texture release handed the host, with `gpu`,
+    /// when the target drops it before its own [`Drop`].
+    fn release_handed(gpu: &mut Self::Gpu, handed: Self::Handed) {
+        let _ = (gpu, handed);
+    }
 
     /// Lets go of the objects that the frames signal once the work
     /// submitted so far is done, as the target goes.
@@ -241,7 +269,9 @@ impl<B: RingBackend> Slot<B> {
         if let Some(wait) = self.wait.take() {
             if taken { B::waited(gpu, wait) } else { B::forget(wait) }
         }
-        self.handed = None;
+        if let Some(handed) = self.handed.take() {
+            B::release_handed(gpu, handed);
+        }
     }
 
     /// Ends the frame begun on the slot, if any, without a submit of its
@@ -374,7 +404,12 @@ impl<B: RingBackend> BorrowedTarget<B> {
         let mut slots: Vec<Slot<B>> = textures.images().iter().map(|_| Slot::new(None)).collect();
         for (mut slot, kept) in std::mem::take(&mut self.slots).into_iter().zip(kept) {
             match kept.and_then(|index| slots.get_mut(index)) {
-                Some(next) => next.wait = slot.wait.take(),
+                Some(next) => {
+                    next.wait = slot.wait.take();
+                    if let Some(handed) = slot.handed.take() {
+                        B::release_handed(gpu, handed);
+                    }
+                }
                 None => slot.forget(gpu),
             }
         }
@@ -415,11 +450,17 @@ impl<B: RingBackend> BorrowedTarget<B> {
         for slot in self.slots.iter_mut().filter(|slot| slot.attached.is_some()) {
             slot.forget(gpu);
         }
+        if let Some(textures) = &self.textures {
+            let _ = self.ring.prepare_submit(gpu, textures, None);
+        }
         self.ring.signal_after_next_submit(gpu);
-        gpu.flush(false).map_err(|error| Error::failed(format!("Submitting a ring's frames failed: {error}")))?;
+        let wait = self.producer == SyncKind::CpuComplete;
+        gpu.flush(wait).map_err(|error| Error::failed(format!("Submitting a ring's frames failed: {error}")))?;
         let (sync, handed) =
             self.producer_sync(gpu).ok_or_else(|| Error::failed("Making the sync of a ring's frames failed"))?;
-        self.handed = handed;
+        if let Some(old) = std::mem::replace(&mut self.handed, handed) {
+            B::release_handed(gpu, old);
+        }
         Ok(sync)
     }
 
@@ -428,13 +469,7 @@ impl<B: RingBackend> BorrowedTarget<B> {
     fn producer_sync(&mut self, gpu: &mut B::Gpu) -> Option<(GpuSync, Option<B::Handed>)> {
         match self.producer {
             SyncKind::QueueOrder => Some((GpuSync::of(SyncKind::QueueOrder), None)),
-            SyncKind::CpuComplete => match gpu.flush(true) {
-                Ok(()) => Some((GpuSync::of(SyncKind::CpuComplete), None)),
-                Err(error) => {
-                    tracing::error!(target: log_target::RENDER, error = %error, "Waiting for a borrowed texture's frame failed");
-                    None
-                }
-            },
+            SyncKind::CpuComplete => Some((GpuSync::of(SyncKind::CpuComplete), None)),
             _ => self.ring.producer_sync(gpu),
         }
     }
@@ -467,10 +502,15 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
         let Some(color) = self.imports.color.get(slot).copied() else {
             return Handoff::Dropped;
         };
+        if let Some(textures) = &self.textures
+            && !self.ring.prepare_submit(gpu, textures, Some(slot))
+        {
+            return Handoff::Dropped;
+        }
         // What no pass took yet, such as where the frame drew nothing.
         B::take_waits_into_next_submit(gpu, color);
         self.ring.signal_after_next_submit(gpu);
-        let submitted = gpu.flush(false);
+        let submitted = gpu.flush(self.producer == SyncKind::CpuComplete);
         // The frame's submits took what the slot waited for.
         if let Some(state) = self.slots.get_mut(slot)
             && state.attached.take() == Some(color)
@@ -487,8 +527,9 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
         };
         if let Some(handed) = handed
             && let Some(state) = self.slots.get_mut(slot)
+            && let Some(old) = state.handed.replace(handed)
         {
-            state.handed = Some(handed);
+            B::release_handed(gpu, old);
         }
         Handoff::GivenBack { slot, sync }
     }
@@ -499,6 +540,9 @@ impl<B: RingBackend> FrameTarget for BorrowedTarget<B> {
     fn tear_down(&mut self, gpu: &mut B::Gpu) {
         for mut slot in std::mem::take(&mut self.slots) {
             slot.forget(gpu);
+        }
+        if let Some(handed) = self.handed.take() {
+            B::release_handed(gpu, handed);
         }
         if let Err(error) = gpu.flush(false) {
             tracing::error!(
@@ -598,8 +642,13 @@ impl<E: Exporter> Generation<E> {
         producer: SyncKind,
     ) -> Result<Self, Error> {
         let (images, textures) = exporter.allocate(backend, size)?;
-        let target = BorrowedTarget::new(backend, textures, producer)?;
-        Ok(Generation { target, images: Some(images) })
+        match BorrowedTarget::new(backend, textures, producer) {
+            Ok(target) => Ok(Generation { target, images: Some(images) }),
+            Err(error) => {
+                E::release_images(&mut backend.gpu(), images);
+                Err(error)
+            }
+        }
     }
 
     /// Tears the target down, and lets the exporter release the images
@@ -749,9 +798,17 @@ mod tests {
         next_waits: Vec<u32>,
         /// What each flush waited for.
         submits: Vec<Vec<u32>>,
+        /// Whether each flush waited on the CPU.
+        flush_waits: Vec<bool>,
         signals: u64,
         /// The waits that the ring let go of after a submit.
         waited: Vec<u32>,
+        /// The handed objects released with the `Gpu`.
+        released_handed: Vec<u64>,
+        /// The slots prepared before submission (`None` for release/replace).
+        prepared: Vec<Option<usize>>,
+        /// Whether `prepare_submit` fails for frames.
+        reject_prepare: bool,
         /// Whether flushes fail, as on a lost device.
         lost: bool,
     }
@@ -835,11 +892,12 @@ mod tests {
         fn end_pass(&mut self) -> Result<(), GpuError> {
             unsupported()
         }
-        fn flush(&mut self, _wait: bool) -> Result<(), GpuError> {
+        fn flush(&mut self, wait: bool) -> Result<(), GpuError> {
             if self.lost {
                 return Err(GpuError::Invalid("lost".to_owned()));
             }
             self.submits.push(std::mem::take(&mut self.next_waits));
+            self.flush_waits.push(wait);
             Ok(())
         }
         fn read_texture(&mut self, _: TextureId, _: TextureRegion) -> Result<ReadbackId, GpuError> {
@@ -979,6 +1037,10 @@ mod tests {
         fn waited(gpu: &mut FakeGpu, wait: u32) {
             gpu.waited.push(wait);
         }
+        fn prepare_submit(&mut self, gpu: &mut FakeGpu, _textures: &Images, slot: Option<usize>) -> bool {
+            gpu.prepared.push(slot);
+            !(gpu.reject_prepare && slot.is_some())
+        }
         fn signal_after_next_submit(&mut self, gpu: &mut FakeGpu) {
             self.value += 1;
             gpu.signals = self.value;
@@ -986,6 +1048,9 @@ mod tests {
         fn producer_sync(&mut self, _: &mut FakeGpu) -> Option<(GpuSync, Option<u64>)> {
             let sync = GpuSync { kind: SyncKind::VulkanTimelineSemaphore, handle: 1, value: self.value };
             Some((sync, Some(self.value)))
+        }
+        fn release_handed(gpu: &mut FakeGpu, handed: u64) {
+            gpu.released_handed.push(handed);
         }
         fn tear_down(&mut self, _: &mut FakeGpu) {
             RECORD.with_borrow_mut(|record| record.torn_down += 1);
@@ -1321,5 +1386,51 @@ mod tests {
         assert_eq!(backend.gpu.imported(), [50, 60]);
         target.tear_down(&mut backend.gpu);
         assert!(backend.gpu.textures.is_empty());
+    }
+
+    #[test]
+    fn a_ring_releases_handed_objects_and_prepares_submits() {
+        let mut backend = FakeBackend::default();
+        let mut ring = target(&mut backend, &[10, 20]);
+        let gpu = &mut backend.gpu;
+        // Two frames into slot 0 replace the first handed object.
+        ring.begin_frame(gpu);
+        assert!(matches!(ring.end_frame(gpu), Handoff::GivenBack { slot: 0, .. }));
+        ring.begin_frame(gpu);
+        assert!(matches!(ring.end_frame(gpu), Handoff::GivenBack { slot: 0, .. }));
+        assert_eq!(gpu.released_handed, [1]);
+        assert_eq!(gpu.prepared, [Some(0), Some(0)]);
+        // A failing prepare_submit drops the frame before flushing.
+        gpu.reject_prepare = true;
+        ring.begin_frame(gpu);
+        assert_eq!(ring.end_frame(gpu), Handoff::Dropped);
+        assert_eq!(gpu.submits.len(), 2);
+        gpu.reject_prepare = false;
+        // A frame in slot 1 followed by replace releases slot 0 (unkept) and slot 1 (kept).
+        ring.select(1);
+        ring.begin_frame(gpu);
+        assert!(matches!(ring.end_frame(gpu), Handoff::GivenBack { slot: 1, .. }));
+        ring.replace(gpu, images(&[20, 30])).expect("a replacement");
+        assert_eq!(gpu.released_handed, [1, 2, 3]);
+        assert_eq!(gpu.prepared.last(), Some(&None));
+        // A release_textures replaces the previous self.handed (4) with 5, and tear_down releases 5.
+        ring.release_textures(gpu).expect("release");
+        assert_eq!(gpu.released_handed, [1, 2, 3, 4]);
+        ring.tear_down(gpu);
+        assert_eq!(gpu.released_handed, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn a_cpu_complete_ring_flushes_once_with_wait() {
+        let mut backend = FakeBackend::default();
+        let mut ring =
+            BorrowedTarget::<FakeRing>::new(&mut backend, images(&[10]), SyncKind::CpuComplete).expect("a ring");
+        let gpu = &mut backend.gpu;
+        ring.begin_frame(gpu);
+        assert_eq!(ring.end_frame(gpu), Handoff::GivenBack { slot: 0, sync: GpuSync::of(SyncKind::CpuComplete) });
+        assert_eq!(gpu.flush_waits, [true]);
+        assert_eq!(ring.release_textures(gpu).expect("release"), GpuSync::of(SyncKind::CpuComplete));
+        assert_eq!(gpu.flush_waits, [true, true]);
+        ring.tear_down(gpu);
     }
 }

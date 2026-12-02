@@ -5,23 +5,28 @@
 //
 // GL renders into memory that it imports rather than exports: the target
 // allocates each buffer, makes an EGLImage of it, and draws into a texture
-// over the image (GL_OES_EGL_image). A resize makes a new generation of
-// buffers; the frames that the host holds keep the old generation's buffers
-// until they are given back.
+// over the image (GL_OES_EGL_image). Frames render into a generation's canvas
+// texture and blit upside down into the slot's buffer at frame end: GL's rows
+// start at the bottom of the image, and the readers of a dmabuf or hardware
+// buffer take its first row as the top. The ring target (mln_gfx::ring) keeps
+// the generations that a resize leaves to the frames the host holds.
 
+use std::convert::Infallible;
 use std::ffi::c_void;
+use std::sync::Arc;
 
 use glow::HasContext;
 use khronos_egl as egl;
-use mln_gfx::export::Generations;
-use mln_gfx::frame::{FrameImage, FrameTarget, Handoff};
+use mln_gfx::gpu::{GpuError, TargetFormats, TextureDesc, TextureId, TextureUsage};
+use mln_gfx::ring::{self, RingBackend, RingTextures};
 use mln_gfx::{
-    ConsumerSync, Error, ExportKind, ExportKinds, ExportedFrame, ExportedRing, FrameDepth, NativeTexture, Size,
-    SyncKind, SyncKinds,
+    ConsumerSync, Error, ExportKind, ExportKinds, ExportedFrame, ExportedRing, FrameDepth, GpuSync, NativeTexture,
+    Size, SyncKind, SyncKinds,
 };
 
-use crate::borrowed_target::{BorrowedTarget, BorrowedTextures};
+use crate::borrowed_target::leave_host_depth;
 use crate::device::Device;
+use crate::frame_image::{COLOR, DEPTH_STENCIL};
 use crate::gpu::GlGpu;
 use crate::log_target;
 use crate::renderer_backend::RendererBackend;
@@ -196,17 +201,13 @@ struct SlotTexture {
     /// The texture that the blit copies the frame's depth and stencil into,
     /// when the ring keeps depth, which the framebuffer attaches.
     depth: Option<TextureID>,
-    /// The sync file of the slot's last frame, which the host may wait on
-    /// until it gives the slot back.
-    #[cfg(target_os = "android")]
-    producer: Option<std::os::fd::OwnedFd>,
 }
 
 /// A generation's GL objects and images, which its tear-down deletes. A
 /// generation dropped without it destroys its images, and leaves its GL
 /// objects to the context.
-struct Objects {
-    exporter: std::sync::Arc<Exporter>,
+pub struct Objects {
+    exporter: Arc<Exporter>,
     slots: Vec<SlotTexture>,
     /// The texture that frames render into, and the framebuffer that their
     /// blits read.
@@ -330,15 +331,7 @@ impl Objects {
             };
             // Pushed first, so that the slot's objects go with the generation
             // when its depth texture fails.
-            self.slots.push(SlotTexture {
-                memory,
-                image,
-                texture,
-                framebuffer,
-                depth: None,
-                #[cfg(target_os = "android")]
-                producer: None,
-            });
+            self.slots.push(SlotTexture { memory, image, texture, framebuffer, depth: None });
             if keep_depth {
                 let depth = depth_texture(gl, state, framebuffer, size)?;
                 if let Some(slot) = self.slots.last_mut() {
@@ -370,65 +363,29 @@ impl Objects {
     }
 }
 
-/// One generation of a ring's buffers, of one size. Frames render into a
-/// texture of the generation's, through a borrowed ring target of that one
-/// texture, and each frame's end blits it into the slot's buffer upside
-/// down: GL's rows start at the bottom of the image, and the readers of a
-/// dmabuf or hardware buffer take its first row as the top.
-struct Generation {
-    // Before the objects, whose canvas its framebuffer attaches.
-    target: BorrowedTarget,
-    objects: Objects,
-    size: Size,
-    layout: Layout,
+/// The GL handles of one slot's exported buffer, for blitting frames into it.
+pub struct ExportedSlot {
+    texture: TextureID,
+    framebuffer: FramebufferID,
+    has_depth: bool,
 }
 
-impl Generation {
-    fn new(
-        gpu: &mut GlGpu,
-        exporter: &std::sync::Arc<Exporter>,
-        layout: &Layout,
-        depth: usize,
-        size: Size,
-        keep_depth: bool,
-    ) -> Result<Generation, Error> {
-        let mut objects =
-            Objects { exporter: std::sync::Arc::clone(exporter), slots: Vec::new(), canvas: None, canvas_depth: None };
-        let mut current = gpu.enter();
-        let (gl, state) = current.context_mut().parts();
-        let target = objects.make(gl, state, layout, depth, size, keep_depth).and_then(|()| {
-            let textures = BorrowedTextures {
-                textures: objects.canvas.iter().map(|(canvas, _)| canvas.0.get()).collect(),
-                size,
-                depth_textures: objects.canvas_depth.iter().map(|texture| texture.0.get()).collect(),
-            };
-            // The ring hands its frames over itself, so the canvas's frames
-            // end with none but a finished one.
-            BorrowedTarget::new(textures, SyncKind::CpuComplete)
-        });
-        match target {
-            Ok(target) => Ok(Generation { target, objects, size, layout: layout.clone() }),
-            Err(error) => {
-                objects.delete(gl, state);
-                Err(error)
-            }
-        }
-    }
+/// A generation's canvas and slot framebuffers, which [`ExportedGlRing`] draws
+/// into and blits upside down into the selected slot's buffer.
+pub struct ExportedGlTextures {
+    slots: Vec<ExportedSlot>,
+    canvas: TextureID,
+    read_framebuffer: FramebufferID,
+    canvas_depth: Option<TextureID>,
+    size: Size,
+}
 
-    /// Tears the canvas's target down, and deletes the generation's objects
-    /// and images, with the context of `gpu` current.
-    fn tear_down(&mut self, gpu: &mut GlGpu) {
-        self.target.tear_down(gpu);
-        let mut current = gpu.enter();
-        let (gl, state) = current.context_mut().parts();
-        self.objects.delete(gl, state);
-    }
-
+impl ExportedGlTextures {
     /// Copies the canvas into the buffer of `slot`, upside down, with its
     /// depth and stencil when the slot keeps them, on `gl`'s context, which
     /// is current, with the state `state`.
     fn blit(&self, gl: &Gl, state: &mut State, slot: usize) -> bool {
-        let (Some((_, read)), Some(slot)) = (self.objects.canvas, self.objects.slots.get(slot)) else { return false };
+        let Some(slot) = self.slots.get(slot) else { return false };
         let (width, height) = (self.size.width as i32, self.size.height as i32);
         state.bind_framebuffer(gl, Some(slot.framebuffer));
         state.set_scissor(gl, None);
@@ -436,8 +393,8 @@ impl Generation {
         // generation's, of its size. The read binding goes back to the one
         // that the state's cache holds.
         unsafe {
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(read));
-            let mask = if slot.depth.is_some() {
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.read_framebuffer));
+            let mask = if slot.has_depth {
                 glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT | glow::STENCIL_BUFFER_BIT
             } else {
                 glow::COLOR_BUFFER_BIT
@@ -447,14 +404,160 @@ impl Generation {
         }
         true
     }
+}
 
-    /// The host gave the frame at `slot` back: the sync file it waited on
-    /// closes.
+impl RingTextures for ExportedGlTextures {
+    type Image = ExportedSlot;
+
+    fn images(&self) -> &[ExportedSlot] {
+        &self.slots
+    }
+
+    fn same_image(a: &ExportedSlot, b: &ExportedSlot) -> bool {
+        a.texture == b.texture
+    }
+
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn has_depth(&self) -> bool {
+        self.canvas_depth.is_some()
+    }
+}
+
+/// What a slot's last frame handed the host: on Android, the sync file that
+/// the host waits on until it gives the slot back.
+#[cfg(target_os = "android")]
+type Handed = std::os::fd::OwnedFd;
+#[cfg(not(target_os = "android"))]
+type Handed = Infallible;
+
+/// The ring backend of an [`ExportedTarget`] on OpenGL: it renders into the
+/// generation's canvas, blits upside down into the slot's exported buffer at
+/// frame end, and hands frames over with a finished frame or (on Android) a
+/// sync file.
+pub struct ExportedGlRing {
     #[cfg(target_os = "android")]
-    fn given_back(&mut self, slot: usize) {
-        if let Some(slot) = self.objects.slots.get_mut(slot) {
-            slot.producer = None;
+    exporter: Arc<Exporter>,
+    #[cfg(target_os = "android")]
+    producer: SyncKind,
+    consumers: SyncKinds,
+}
+
+impl RingBackend for ExportedGlRing {
+    type Gpu = GlGpu;
+    type Renderer = RendererBackend;
+    type Textures = ExportedGlTextures;
+    type Wait = Infallible;
+    type Handed = Handed;
+
+    fn new(backend: &mut RendererBackend, _textures: &ExportedGlTextures, producer: SyncKind) -> Result<Self, Error> {
+        let device = backend.device().ok_or_else(|| Error::unsupported("an exported ring needs an OpenGL device"))?;
+        let (producers, consumers) = sync_kinds(device);
+        if !producers.contains(producer) {
+            return Err(Error::unsupported(format!(
+                "an exported {:?} hands no frame over with {producer:?}",
+                platform::KIND
+            )));
         }
+        #[cfg(target_os = "android")]
+        let exporter = device
+            .exporter()
+            .ok_or_else(|| Error::unsupported(format!("the EGL display can't render into {:?}", platform::KIND)))?;
+        Ok(ExportedGlRing {
+            #[cfg(target_os = "android")]
+            exporter,
+            #[cfg(target_os = "android")]
+            producer,
+            consumers,
+        })
+    }
+
+    fn check_replacement(&self, _current: &ExportedGlTextures, _next: &ExportedGlTextures) -> Result<(), Error> {
+        Err(Error::unsupported("an exported ring's textures are resized, not replaced"))
+    }
+
+    fn targets(_gpu: &GlGpu, _textures: &ExportedGlTextures) -> Result<TargetFormats, Error> {
+        Ok(TargetFormats { color: Some(COLOR), depth_stencil: Some(DEPTH_STENCIL) })
+    }
+
+    fn import(
+        gpu: &mut GlGpu,
+        textures: &ExportedGlTextures,
+        _slot: usize,
+        depth: bool,
+    ) -> Result<TextureId, GpuError> {
+        let (texture, label, format) = if depth {
+            let depth =
+                textures.canvas_depth.ok_or_else(|| GpuError::Invalid("the ring has no depth texture".to_owned()))?;
+            (depth, "exported canvas depth", DEPTH_STENCIL)
+        } else {
+            (textures.canvas, "exported canvas", COLOR)
+        };
+        let desc = TextureDesc {
+            label,
+            size: textures.size,
+            format,
+            usage: TextureUsage { render_target: true, ..TextureUsage::default() },
+            mipmapped: false,
+        };
+        Ok(gpu.import_texture(texture, &desc))
+    }
+
+    fn wait_for(&mut self, gpu: &mut GlGpu, consumer: ConsumerSync) -> Result<Option<Infallible>, Error> {
+        let kind = consumer.sync.kind;
+        if !self.consumers.contains(kind) {
+            return Err(Error::unsupported(format!("an exported ring waits for no {kind:?}")));
+        }
+        #[cfg(target_os = "android")]
+        if kind == SyncKind::SyncFd
+            && let Some(file) = consumer.sync_file
+            && let Some(fences) = &self.exporter.fences
+        {
+            let _current = gpu.enter();
+            fences.wait(file)?;
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = gpu;
+        Ok(None)
+    }
+
+    fn prepare_submit(&mut self, gpu: &mut GlGpu, textures: &ExportedGlTextures, slot: Option<usize>) -> bool {
+        let Some(slot) = slot else {
+            return true;
+        };
+        let ok = {
+            let mut current = gpu.enter();
+            let (gl, state) = current.context_mut().parts();
+            textures.blit(gl, state, slot)
+        };
+        if ok && textures.has_depth() {
+            leave_host_depth(gpu);
+        }
+        ok
+    }
+
+    fn producer_sync(&mut self, gpu: &mut GlGpu) -> Option<(GpuSync, Option<Handed>)> {
+        #[cfg(target_os = "android")]
+        if self.producer == SyncKind::SyncFd {
+            use std::os::fd::AsRawFd as _;
+            let fences = self.exporter.fences.as_ref()?;
+            let mut current = gpu.enter();
+            return match fences.signal(current.context_mut().gl()) {
+                Ok(file) => {
+                    let handle = file.as_raw_fd() as u64;
+                    Some((GpuSync { kind: SyncKind::SyncFd, handle, value: 0 }, Some(file)))
+                }
+                Err(error) => {
+                    tracing::error!(target: log_target::RENDER, error = %error.message, "Handing an exported frame over failed");
+                    None
+                }
+            };
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = gpu;
+        None
     }
 }
 
@@ -464,42 +567,34 @@ impl Generation {
 /// The target's tear-down deletes its GL objects. A target dropped without
 /// it destroys its buffers, and leaves its GL objects to the backend's
 /// context.
-pub struct ExportedTarget {
-    exporter: std::sync::Arc<Exporter>,
+pub type ExportedTarget = ring::ExportedTarget<GlExporter>;
+
+/// An [`ExportedTarget`]'s part on OpenGL: it allocates each generation's
+/// exported buffers, their `EGLImage`s, textures, framebuffers, and canvas.
+pub struct GlExporter {
+    exporter: Arc<Exporter>,
     layout: Layout,
     depth: usize,
     keep_depth: bool,
-    /// The sync that hands a frame over, which only differs on Android.
-    #[cfg(target_os = "android")]
-    producer: SyncKind,
-    consumers: SyncKinds,
-    generations: Generations<Generation>,
-    /// The slot that the next frame goes to.
-    selected: usize,
 }
 
-impl ExportedTarget {
-    /// A target on `backend`, a renderer of `device`, that draws into
-    /// `ring.depth` buffers of `size` pixels, and hands each frame over with
-    /// sync of the kind `producer`, one of [`sync_kinds`]'s.
-    ///
+impl ring::Exporter for GlExporter {
+    type Ring = ExportedGlRing;
+    type Images = Objects;
+
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
-    /// device can't export `kind`, a ring's layout or `producer`, and with
-    /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a buffer can't be
-    /// made.
-    pub fn new(
+    /// device can't export `kind`, a ring's layout or `producer`.
+    fn new(
         backend: &mut RendererBackend,
-        device: &Device,
         ring: &ExportedRing,
         kind: ExportKind,
-        size: Size,
         producer: SyncKind,
-    ) -> Result<ExportedTarget, Error> {
+    ) -> Result<GlExporter, Error> {
         if kind != platform::KIND {
             return Err(Error::unsupported(format!("an OpenGL device here exports no {kind:?}")));
         }
-        let (producers, consumers) = sync_kinds(device);
-        if !producers.contains(producer) {
+        let device = backend.device().ok_or_else(|| Error::unsupported("an exported ring needs an OpenGL device"))?;
+        if !sync_kinds(device).0.contains(producer) {
             return Err(Error::unsupported(format!("an exported {kind:?} hands no frame over with {producer:?}")));
         }
         let exporter = device
@@ -509,97 +604,52 @@ impl ExportedTarget {
             .source
             .layout(ring)
             .ok_or_else(|| Error::unsupported(format!("the EGL display can render into no {kind:?} of the ring")))?;
+        Ok(GlExporter { exporter, layout, depth: ring.depth, keep_depth: ring.keep_depth })
+    }
+
+    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a buffer or
+    /// its GL objects can't be made.
+    fn allocate(&self, backend: &mut RendererBackend, size: Size) -> Result<(Objects, ExportedGlTextures), Error> {
+        let mut objects =
+            Objects { exporter: Arc::clone(&self.exporter), slots: Vec::new(), canvas: None, canvas_depth: None };
         let mut gpu = mln_gfx::RendererBackend::gpu(backend);
-        let current = Generation::new(&mut gpu, &exporter, &layout, ring.depth, size, ring.keep_depth)?;
-        Ok(ExportedTarget {
-            exporter,
-            layout,
-            depth: ring.depth,
-            keep_depth: ring.keep_depth,
-            #[cfg(target_os = "android")]
-            producer,
-            consumers,
-            generations: Generations::new(current),
-            selected: 0,
-        })
+        let mut current = gpu.enter();
+        let (gl, state) = current.context_mut().parts();
+        if let Err(error) = objects.make(gl, state, &self.layout, self.depth, size, self.keep_depth) {
+            objects.delete(gl, state);
+            return Err(error);
+        }
+        let Some((canvas, read_framebuffer)) = objects.canvas else {
+            objects.delete(gl, state);
+            return Err(Error::failed("the exported ring has no canvas"));
+        };
+        let slots = objects
+            .slots
+            .iter()
+            .map(|slot| ExportedSlot {
+                texture: slot.texture,
+                framebuffer: slot.framebuffer,
+                has_depth: slot.depth.is_some(),
+            })
+            .collect();
+        let textures = ExportedGlTextures { slots, canvas, read_framebuffer, canvas_depth: objects.canvas_depth, size };
+        Ok((objects, textures))
     }
 
-    /// Has the next frame draw into the buffer at `slot`.
-    pub fn select(&mut self, slot: usize) {
-        self.selected = slot;
-    }
-
-    /// The host gave the frame at `slot` back, once its reads reach
-    /// `consumer`: a finished frame, or on Android a sync file, which the
-    /// context's later commands wait for.
-    ///
-    /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for
-    /// another kind of sync, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
-    /// when the context can't wait for the sync file.
-    pub fn release(&mut self, gpu: &mut GlGpu, slot: usize, consumer: ConsumerSync) -> Result<(), Error> {
-        let kind = consumer.sync.kind;
-        if !self.consumers.contains(kind) {
-            return Err(Error::unsupported(format!("an exported ring waits for no {kind:?}")));
-        }
-        // An older generation's buffer is never drawn into again.
-        if self.generations.give_back(slot, |mut generation| generation.tear_down(gpu)) {
-            return Ok(());
-        }
-        #[cfg(target_os = "android")]
-        {
-            self.generations.current_mut().given_back(slot);
-            if let Some(file) = consumer.sync_file.filter(|_| kind == SyncKind::SyncFd)
-                && let Some(fences) = &self.exporter.fences
-            {
-                let _current = gpu.enter();
-                return fences.wait(file);
-            }
-        }
-        #[cfg(not(target_os = "android"))]
-        drop(consumer);
-        Ok(())
-    }
-
-    /// The host gave the frame at `slot` up.
-    pub fn discard(&mut self, gpu: &mut GlGpu, slot: usize) {
-        if !self.generations.give_back(slot, |mut generation| generation.tear_down(gpu)) {
-            #[cfg(target_os = "android")]
-            self.generations.current_mut().given_back(slot);
-        }
-    }
-
-    /// Draws into buffers of `size` pixels from now on. The frames that the
-    /// host holds, at `held` slots, keep their buffers. Returns whether the
-    /// ring has new buffers, which it doesn't when they have `size` already.
-    ///
-    /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a buffer
-    /// can't be made, and the target then keeps its own.
-    pub fn resize(&mut self, gpu: &mut GlGpu, size: Size, held: &[usize]) -> Result<bool, Error> {
-        if self.size() == size {
-            return Ok(false);
-        }
-        let next = Generation::new(gpu, &self.exporter, &self.layout, self.depth, size, self.keep_depth)?;
-        self.generations.replace(next, held, |mut generation| generation.tear_down(gpu));
-        Ok(true)
-    }
-
-    /// The size of the buffers that frames draw into.
-    #[must_use]
-    pub fn size(&self) -> Size {
-        self.generations.current().size
+    fn release_images(gpu: &mut GlGpu, mut objects: Objects) {
+        let mut current = gpu.enter();
+        let (gl, state) = current.context_mut().parts();
+        objects.delete(gl, state);
     }
 
     /// The buffer of the frame at `slot`, its texture over it, and its depth
     /// texture when the ring keeps depth: upside down from OpenGL's rows, as
     /// the buffer's readers take them. The depth stays on the device: a
     /// dmabuf or a hardware buffer holds no depth format.
-    #[must_use]
-    pub fn image(&self, slot: usize) -> Option<ExportedFrame> {
-        let generations = &self.generations;
-        let generation = generations.retired(slot).unwrap_or(generations.current());
-        generation.objects.slots.get(slot).map(|texture| ExportedFrame {
-            size: generation.size,
-            image: texture.memory.exported(&generation.layout),
+    fn frame(&self, objects: &Objects, textures: &ExportedGlTextures, slot: usize) -> Option<ExportedFrame> {
+        objects.slots.get(slot).map(|texture| ExportedFrame {
+            size: textures.size,
+            image: texture.memory.exported(&self.layout),
             texture: NativeTexture::OpenGl {
                 texture: texture.texture.0.get(),
                 target: glow::TEXTURE_2D,
@@ -614,63 +664,6 @@ impl ExportedTarget {
                 export: None,
             }),
         })
-    }
-
-    /// Hands the blitted frame at `slot` over with a sync file of its own,
-    /// which the slot keeps until the host gives it back.
-    #[cfg(target_os = "android")]
-    fn hand_over_with_sync_file(&mut self, gpu: &mut GlGpu, slot: usize) -> Handoff {
-        use std::os::fd::AsRawFd as _;
-        let generation = self.generations.current_mut();
-        let (Some(fences), Some(texture)) = (&self.exporter.fences, generation.objects.slots.get_mut(slot)) else {
-            return Handoff::Dropped;
-        };
-        let mut current = gpu.enter();
-        match fences.signal(current.context_mut().gl()) {
-            Ok(file) => {
-                let handle = file.as_raw_fd() as u64;
-                texture.producer = Some(file);
-                Handoff::Queued { slot, sync: mln_gfx::GpuSync { kind: SyncKind::SyncFd, handle, value: 0 } }
-            }
-            Err(error) => {
-                tracing::error!(target: log_target::RENDER, error = %error.message, "Handing an exported frame over failed");
-                Handoff::Dropped
-            }
-        }
-    }
-}
-
-impl FrameTarget for ExportedTarget {
-    type Gpu = GlGpu;
-
-    fn begin_frame(&mut self, gpu: &mut GlGpu) -> Option<FrameImage> {
-        self.generations.current_mut().target.begin_frame(gpu)
-    }
-
-    fn end_frame(&mut self, gpu: &mut GlGpu) -> Handoff {
-        let slot = self.selected;
-        {
-            let mut current = gpu.enter();
-            let (gl, state) = current.context_mut().parts();
-            if !self.generations.current().blit(gl, state, slot) {
-                return Handoff::Dropped;
-            }
-        }
-        // A sync file signals once the blit is done, without the canvas's
-        // frame waiting for it.
-        #[cfg(target_os = "android")]
-        if self.producer == SyncKind::SyncFd {
-            return self.hand_over_with_sync_file(gpu, slot);
-        }
-        // The canvas's frame ends, and with it the blit.
-        match self.generations.current_mut().target.end_frame(gpu) {
-            Handoff::GivenBack { sync, .. } => Handoff::Queued { slot, sync },
-            other => other,
-        }
-    }
-
-    fn tear_down(&mut self, gpu: &mut GlGpu) {
-        self.generations.clear(|generation| generation.tear_down(gpu));
     }
 }
 

@@ -30,7 +30,7 @@ fn a_target_torn_down_in_a_frame_forgets_its_imports() {
     let mut backend = RendererBackend::new(&device);
     let size = Size::new(4, 4);
     let before = backend.gpu().texture_count();
-    let mut target = BorrowedTarget::new(&backend, textures(&device, size), SyncKind::CpuComplete).expect("a ring");
+    let mut target = BorrowedTarget::new(&mut backend, textures(&device, size), SyncKind::CpuComplete).expect("a ring");
     let gpu = backend.gpu();
     target.begin_frame(gpu).expect("a frame");
     assert!(gpu.texture_count() > before, "the frame imports its textures");
@@ -58,7 +58,7 @@ fn ending_a_queue_order_frame_flushes_recorded_work() {
         view_formats: &[],
     });
     let ring = BorrowedTextures { textures: vec![host_texture.clone()], size, depth_textures: Vec::new() };
-    let mut target = BorrowedTarget::new(&backend, ring, SyncKind::QueueOrder).expect("a ring");
+    let mut target = BorrowedTarget::new(&mut backend, ring, SyncKind::QueueOrder).expect("a ring");
     let gpu = backend.gpu();
     let frame = target.begin_frame(gpu).expect("a frame");
     gpu.begin_pass(&PassDesc {

@@ -28,7 +28,7 @@ mod log_target {
     pub(crate) const RENDER: &str = "mln_webgpu::render";
 }
 
-pub use borrowed_target::{BorrowedTarget, BorrowedTextures, depth_stencil_format};
+pub use borrowed_target::{BorrowedTarget, BorrowedTextures, WebGpuRing, depth_stencil_format};
 pub use custom_layer::{CustomLayerEncoder, CustomLayerPass};
 pub use device::Device;
 pub use gpu::WebGpu;

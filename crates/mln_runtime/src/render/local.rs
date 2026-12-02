@@ -86,57 +86,6 @@ where
     }
 }
 
-#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
-impl Borrowed<mln_webgpu::RendererBackend> for mln_webgpu::BorrowedTarget {
-    fn select(&mut self, slot: usize) {
-        mln_webgpu::BorrowedTarget::select(self, slot);
-    }
-    fn release(
-        &mut self,
-        _gpu: &mut mln_webgpu::WebGpu,
-        slot: usize,
-        consumer: ConsumerSync,
-    ) -> Result<(), mln_gfx::Error> {
-        mln_webgpu::BorrowedTarget::release(self, slot, consumer)
-    }
-    fn discard(&mut self, _gpu: &mut mln_webgpu::WebGpu, slot: usize) {
-        mln_webgpu::BorrowedTarget::discard(self, slot);
-    }
-    fn replace(
-        &mut self,
-        gpu: &mut mln_webgpu::WebGpu,
-        textures: mln_webgpu::BorrowedTextures,
-    ) -> Result<GpuSync, mln_gfx::Error> {
-        mln_webgpu::BorrowedTarget::replace(self, gpu, textures)
-    }
-    fn release_textures(&mut self, gpu: &mut mln_webgpu::WebGpu) -> Result<GpuSync, mln_gfx::Error> {
-        mln_webgpu::BorrowedTarget::release_textures(self, gpu)
-    }
-}
-
-#[cfg(feature = "gl")]
-impl Borrowed<mln_gl::RendererBackend> for mln_gl::BorrowedTarget {
-    fn select(&mut self, slot: usize) {
-        mln_gl::BorrowedTarget::select(self, slot);
-    }
-    fn release(&mut self, gpu: &mut mln_gl::GlGpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error> {
-        mln_gl::BorrowedTarget::release(self, gpu, slot, consumer)
-    }
-    fn discard(&mut self, gpu: &mut mln_gl::GlGpu, slot: usize) {
-        mln_gl::BorrowedTarget::discard(self, gpu, slot);
-    }
-    fn replace(
-        &mut self,
-        gpu: &mut mln_gl::GlGpu,
-        textures: mln_gl::BorrowedTextures,
-    ) -> Result<GpuSync, mln_gfx::Error> {
-        mln_gl::BorrowedTarget::replace(self, gpu, textures)
-    }
-    fn release_textures(&mut self, gpu: &mut mln_gl::GlGpu) -> Result<GpuSync, mln_gfx::Error> {
-        mln_gl::BorrowedTarget::release_textures(self, gpu)
-    }
-}
-
 impl<E: Exporter> Exported<<E::Ring as RingBackend>::Renderer> for ring::ExportedTarget<E> {
     fn select(&mut self, slot: usize) {
         ring::ExportedTarget::select(self, slot);
@@ -165,33 +114,6 @@ impl<E: Exporter> Exported<<E::Ring as RingBackend>::Renderer> for ring::Exporte
     }
     fn image(&self, slot: usize) -> Option<ExportedFrame> {
         ring::ExportedTarget::image(self, slot)
-    }
-}
-
-#[cfg(all(feature = "gl", unix, not(target_vendor = "apple")))]
-impl Exported<mln_gl::RendererBackend> for mln_gl::ExportedTarget {
-    fn select(&mut self, slot: usize) {
-        mln_gl::ExportedTarget::select(self, slot);
-    }
-    fn release(&mut self, gpu: &mut mln_gl::GlGpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error> {
-        mln_gl::ExportedTarget::release(self, gpu, slot, consumer)
-    }
-    fn discard(&mut self, gpu: &mut mln_gl::GlGpu, slot: usize) {
-        mln_gl::ExportedTarget::discard(self, gpu, slot);
-    }
-    fn resize_images(
-        &mut self,
-        backend: &mut mln_gl::RendererBackend,
-        size: mln_gfx::Size,
-        held: &[usize],
-    ) -> Result<bool, mln_gfx::Error> {
-        mln_gl::ExportedTarget::resize(self, &mut backend.gpu(), size, held)
-    }
-    fn size(&self) -> mln_gfx::Size {
-        mln_gl::ExportedTarget::size(self)
-    }
-    fn image(&self, slot: usize) -> Option<ExportedFrame> {
-        mln_gl::ExportedTarget::image(self, slot)
     }
 }
 
@@ -497,24 +419,19 @@ impl LocalBackend for mln_gl::RendererBackend {
     }
 
     fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
-        Ok(Box::new(mln_gl::BorrowedTarget::new(textures, producer).map_err(gfx_error)?))
+        Ok(Box::new(mln_gl::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)?))
     }
 
     #[cfg(all(unix, not(target_vendor = "apple")))]
     fn exported(
         &mut self,
-        device: &Device,
+        _device: &Device,
         ring: &ExportedRing,
         kind: ExportKind,
         size: mln_gfx::Size,
         producer: SyncKind,
     ) -> Result<Box<dyn Exported<Self>>, Error> {
-        // Irrefutable in a build with OpenGL alone, which has no other kind
-        // of device, and refutable in one with other backends.
-        let Device::Gl(device) = device else {
-            return Err(Error::unsupported("an OpenGL backend renders on an OpenGL device"));
-        };
-        Ok(Box::new(mln_gl::ExportedTarget::new(self, device, ring, kind, size, producer).map_err(gfx_error)?))
+        Ok(Box::new(mln_gl::ExportedTarget::new(self, ring, kind, size, producer).map_err(gfx_error)?))
     }
 }
 
@@ -862,9 +779,7 @@ fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error>
         ))]
         Device::Vulkan(device) => gfx(mln_vulkan::RendererBackend::new(device).map_err(gfx_error)?, init),
         #[cfg(all(feature = "d3d12", windows))]
-        Device::D3d12(device) => {
-            gfx(mln_d3d12::RendererBackend::new(device).map_err(|error| Error::failed(error.to_string()))?, init)
-        }
+        Device::D3d12(device) => gfx(mln_d3d12::RendererBackend::new(device).map_err(gfx_error)?, init),
         #[cfg(all(feature = "gl", not(target_family = "wasm")))]
         Device::Gl(device) => gfx(mln_gl::RendererBackend::new(device).map_err(gfx_error)?, init),
         #[cfg(all(feature = "gl", target_family = "wasm"))]
