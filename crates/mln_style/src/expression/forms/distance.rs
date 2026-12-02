@@ -8,7 +8,10 @@ use cheap_ruler::{CheapRuler, DistanceUnit};
 use geojson::GeoJson;
 use geometry::Point;
 
-use super::within::BoundaryMode;
+use super::spatial::{
+    BBox, BoundaryMode, Scalar, box_within_box, geojson_geometries, point_within_polygon, segment_intersect_segment,
+    update_bbox,
+};
 use crate::conversion::{Convertible, Error};
 use crate::crs::WorldMapping;
 use crate::expression::parse::{ParseResult, ParsingContext};
@@ -77,101 +80,6 @@ impl Ruler {
     }
 }
 
-/// A bounding box: min x, min y, max x, max y.
-type DistanceBBox = [f64; 4];
-const DEFAULT_DISTANCE_BBOX: DistanceBBox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-
-fn update_bbox(bbox: &mut DistanceBBox, p: &Point<f64>) {
-    bbox[0] = p.x.min(bbox[0]);
-    bbox[1] = p.y.min(bbox[1]);
-    bbox[2] = p.x.max(bbox[2]);
-    bbox[3] = p.y.max(bbox[3]);
-}
-
-/// Check if bbox1 is within bbox2.
-fn box_within_box(bbox1: &DistanceBBox, bbox2: &DistanceBBox) -> bool {
-    if bbox1[0] <= bbox2[0] {
-        return false;
-    }
-    if bbox1[2] >= bbox2[2] {
-        return false;
-    }
-    if bbox1[1] <= bbox2[1] {
-        return false;
-    }
-    if bbox1[3] >= bbox2[3] {
-        return false;
-    }
-    true
-}
-
-fn ray_intersect(p: &Point<f64>, p1: &Point<f64>, p2: &Point<f64>) -> bool {
-    ((p1.y > p.y) != (p2.y > p.y)) && (p.x < (p2.x - p1.x) * (p.y - p1.y) / (p2.y - p1.y) + p1.x)
-}
-
-/// Check if point p is on line segment with end points p1 and p2.
-fn point_on_boundary(p: &Point<f64>, p1: &Point<f64>, p2: &Point<f64>) -> bool {
-    // requirements of point p on line segment:
-    // 1. colinear: cross product of vector p->p1(x1, y1) and vector
-    //    p->p2(x2, y2) equals to 0
-    // 2. p is between p1 and p2
-    let x1 = p.x - p1.x;
-    let y1 = p.y - p1.y;
-    let x2 = p.x - p2.x;
-    let y2 = p.y - p2.y;
-    (x1 * y2 - x2 * y1 == 0.0) && (x1 * x2 <= 0.0) && (y1 * y2 <= 0.0)
-}
-
-fn segment_intersect_segment(a: &Point<f64>, b: &Point<f64>, c: &Point<f64>, d: &Point<f64>) -> bool {
-    // a, b are end points for line segment1, c and d are end points for
-    // line segment2
-    let perp = |v1: &Point<f64>, v2: &Point<f64>| v1.x * v2.y - v1.y * v2.x;
-
-    // check if two segments are parallel or not
-    let vector_p = Point::new(b.x - a.x, b.y - a.y);
-    let vector_q = Point::new(d.x - c.x, d.y - c.y);
-    if perp(&vector_q, &vector_p) == 0.0 {
-        return false;
-    }
-
-    // check if p1 and p2 are in different sides of line segment q1->q2
-    let two_sided = |p1: &Point<f64>, p2: &Point<f64>, q1: &Point<f64>, q2: &Point<f64>| {
-        // q1->p1 (x1, y1), q1->p2 (x2, y2), q1->q2 (x3, y3)
-        let x1 = p1.x - q1.x;
-        let y1 = p1.y - q1.y;
-        let x2 = p2.x - q1.x;
-        let y2 = p2.y - q1.y;
-        let x3 = q2.x - q1.x;
-        let y3 = q2.y - q1.y;
-        let ret1 = x1 * y3 - x3 * y1;
-        let ret2 = x2 * y3 - x3 * y2;
-        (ret1 > 0.0 && ret2 < 0.0) || (ret1 < 0.0 && ret2 > 0.0)
-    };
-
-    // If lines are intersecting with each other, the relative location
-    // should be: a and b lie in different sides of segment c->d, c and d lie
-    // in different sides of segment a->b
-    two_sided(a, b, c, d) && two_sided(c, d, a, b)
-}
-
-/// Ray casting algorithm for detecting if point is in polygon. A ring with
-/// fewer than two points has no edges.
-fn point_within_polygon(point: &Point<f64>, polygon: &Polygon<f64>, boundary_mode: BoundaryMode) -> bool {
-    let mut within = false;
-    for ring in polygon {
-        // loop through every edge of the ring
-        for edge in ring.windows(2) {
-            if point_on_boundary(point, &edge[0], &edge[1]) {
-                return boundary_mode == BoundaryMode::Inside;
-            }
-            if ray_intersect(point, &edge[0], &edge[1]) {
-                within = !within;
-            }
-        }
-    }
-    within
-}
-
 const MIN_POINTS_SIZE: usize = 100;
 const MIN_LINE_POINTS_SIZE: usize = 50;
 const INFINITE_DISTANCE: f64 = f64::INFINITY;
@@ -212,20 +120,20 @@ fn split_range(range: &IndexRange, is_line: bool) -> (Option<IndexRange>, Option
 }
 
 /// The bounding box of `points[range]` (a multipoint or a linestring).
-fn range_bbox(points: &[Point<f64>], range: &IndexRange) -> DistanceBBox {
+fn range_bbox(points: &[Point<f64>], range: &IndexRange) -> BBox<f64> {
     if !is_range_safe(range, points.len()) {
-        return DEFAULT_DISTANCE_BBOX;
+        return f64::EMPTY_BBOX;
     }
 
-    let mut bbox = DEFAULT_DISTANCE_BBOX;
+    let mut bbox = f64::EMPTY_BBOX;
     for p in &points[range.0..=range.1] {
         update_bbox(&mut bbox, p);
     }
     bbox
 }
 
-fn polygon_bbox(polygon: &Polygon<f64>) -> DistanceBBox {
-    let mut bbox = DEFAULT_DISTANCE_BBOX;
+fn polygon_bbox(polygon: &Polygon<f64>) -> BBox<f64> {
+    let mut bbox = f64::EMPTY_BBOX;
     for p in polygon.iter().flatten() {
         update_bbox(&mut bbox, p);
     }
@@ -265,8 +173,8 @@ fn is_polygon_valid(polygon: &Polygon<f64>) -> bool {
 /// The distance between two bounding boxes: the ruler's distance from
 /// `{0, 0}` to `{dx, dy}`, the gaps between them on each axis. Zero when
 /// they overlap.
-fn bbox_to_bbox_distance(bbox1: &DistanceBBox, bbox2: &DistanceBBox, ruler: &Ruler) -> Option<f64> {
-    if *bbox1 == DEFAULT_DISTANCE_BBOX || *bbox2 == DEFAULT_DISTANCE_BBOX {
+fn bbox_to_bbox_distance(bbox1: &BBox<f64>, bbox2: &BBox<f64>, ruler: &Ruler) -> Option<f64> {
+    if *bbox1 == f64::EMPTY_BBOX || *bbox2 == f64::EMPTY_BBOX {
         return None;
     }
     let mut dx = 0.0;
@@ -1037,7 +945,7 @@ impl Distance {
     /// without such a geometry, or with an invalid geometry, is an error.
     fn from_source(geojson_source: GeoJson, ctx: &mut ParsingContext) -> Option<Distance> {
         let mut geometries = Vec::new();
-        for geometry in crate::expression::forms::within::geojson_geometries(&geojson_source) {
+        for geometry in geojson_geometries(&geojson_source) {
             match crate::feature::geojson::geometry(geometry.clone()) {
                 Ok(geometry)
                     if matches!(
@@ -1268,8 +1176,8 @@ mod tests {
         let polygon = vec![points(3, 8, 24.94)];
         let valid = (0, 1);
         let bbox = range_bbox(&line, &valid);
-        assert_eq!(bbox_to_bbox_distance(&DEFAULT_DISTANCE_BBOX, &bbox, &ruler), None);
-        assert_eq!(bbox_to_bbox_distance(&bbox, &DEFAULT_DISTANCE_BBOX, &ruler), None);
+        assert_eq!(bbox_to_bbox_distance(&f64::EMPTY_BBOX, &bbox, &ruler), None);
+        assert_eq!(bbox_to_bbox_distance(&bbox, &f64::EMPTY_BBOX, &ruler), None);
         assert_eq!(bbox_to_bbox_distance(&bbox, &bbox, &ruler), Some(0.0));
         for invalid in [(1, 0), (0, 2)] {
             assert_eq!(points_to_points_range_distance(&line, &invalid, &line, &valid, &ruler), None);

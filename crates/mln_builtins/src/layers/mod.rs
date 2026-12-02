@@ -8,6 +8,7 @@
 mod atlas_binding;
 pub mod background;
 pub mod circle;
+mod color_ramp;
 pub mod color_relief;
 pub mod fill;
 pub mod fill_extrusion;

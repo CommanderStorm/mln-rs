@@ -5,7 +5,6 @@
 // changes, since its size changes with the ramp.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
@@ -26,14 +25,13 @@ use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 use mln_style::StyleValue as _;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::color::Color;
-use mln_style::expression::{
-    Dependency, EvaluationContext, GlobalStateMap, from_expression_value, global_state_refs_intersect,
-};
+use mln_style::expression::{EvaluationContext, from_expression_value};
 use mln_style::layers::ColorRelief;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::size::Size;
 use mln_style::types::ResamplingType;
 
+use crate::layers::color_ramp::ColorRampState;
 use crate::layers::color_relief::programs;
 use crate::layers::color_relief::ubo::{ColorReliefDrawableUBO, ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
 use crate::layers::quads::{
@@ -66,9 +64,7 @@ pub(crate) struct RenderColorReliefLayer {
     // Color ramp data
     color_ramp_size: u32,
     color_ramp_changed: bool,
-    /// The global-state snapshot used to generate the cached color ramp and
-    /// detect when it needs to be rebuilt.
-    color_ramp_global_state: Option<Arc<GlobalStateMap>>,
+    color_ramp_state: ColorRampState,
 
     /// Elevation values for each stop (RGBA floats, elevation in R).
     elevation_stops_data: Vec<f32>,
@@ -121,7 +117,7 @@ impl RenderColorReliefLayer {
                 // Create evaluation context with elevation as color ramp
                 // parameter
                 let context = EvaluationContext::with_color_ramp(None, None, Some(f64::from(elevation)))
-                    .with_global_state(self.color_ramp_global_state.as_deref());
+                    .with_global_state(self.color_ramp_state.global_state());
 
                 // Default to transparent black
                 let color = match expr.evaluate(&context) {
@@ -145,7 +141,7 @@ impl RenderColorReliefLayer {
                 let elevation = MIN_ELEVATION + t * (MAX_ELEVATION - MIN_ELEVATION);
                 elevation_stops_vector.push(elevation);
 
-                let color = color_value.evaluate_ramp(f64::from(elevation), self.color_ramp_global_state.as_deref());
+                let color = color_value.evaluate_ramp(f64::from(elevation), self.color_ramp_state.global_state());
                 color_stops_vector.push(color);
             }
         }
@@ -244,7 +240,7 @@ impl Layer for RenderColorReliefLayer {
         let mut layer = RenderColorReliefLayer {
             color_ramp_size,
             color_ramp_changed: true,
-            color_ramp_global_state: None,
+            color_ramp_state: ColorRampState::default(),
             elevation_stops_data: vec![0.0; color_ramp_size as usize * 4],
             color_stops: PremultipliedImage::new(Size::new(color_ramp_size, 1)),
             elevation_stops_texture: None,
@@ -261,25 +257,8 @@ impl Layer for RenderColorReliefLayer {
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
-        let parameters = cx.parameters;
-        // Build the ramp here rather than in transition(), which has no global
-        // state. A new or changed layer always needs one; otherwise only a
-        // change to a state key that the ramp reads does.
-        let global_state_differs = match (&self.color_ramp_global_state, &parameters.global_state) {
-            (None, None) => false,
-            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
-            _ => true,
-        };
-        let ramp_value = cx.values.unevaluated.color_relief_color.value();
-        let ramp_affected = parameters.layer_changed
-            || (global_state_differs
-                && ramp_value.dependencies().intersects(Dependency::GLOBAL_STATE)
-                && global_state_refs_intersect(
-                    ramp_value.global_state_refs(),
-                    parameters.changed_global_state_keys.as_deref(),
-                ));
-        self.color_ramp_global_state = parameters.global_state.clone();
-        if ramp_affected {
+        // Build the ramp here rather than in transition(), which has no global state.
+        if self.color_ramp_state.update(cx.values.unevaluated.color_relief_color.value(), cx.parameters) {
             self.update_color_ramp(cx.values);
         }
         let evaluated = &*cx.evaluated;

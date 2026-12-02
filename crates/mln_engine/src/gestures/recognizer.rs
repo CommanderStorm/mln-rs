@@ -2,9 +2,9 @@
 //! `input/mod.rs` onto the map's camera calls
 //! ([`GestureCamera`]).
 
-use std::ops::{Add, AddAssign, Div, Mul, Sub};
 use std::time::Duration;
 
+use glam::DVec2;
 use mln_style::unitbezier::UnitBezier;
 
 use crate::camera::{
@@ -43,89 +43,20 @@ const DELTA_PARTS: usize = 5;
 const DELTA_ZOOM: usize = 2;
 const DELTA_BEARING: usize = 3;
 
-/// A screen point or offset, for the arithmetic `ScreenCoordinate` lacks.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct V2 {
-    x: f64,
-    y: f64,
+fn to_vec2(p: ScreenCoordinate) -> DVec2 {
+    DVec2::new(p.x, p.y)
 }
 
-impl V2 {
-    const ZERO: V2 = V2 { x: 0.0, y: 0.0 };
-
-    fn new(x: f64, y: f64) -> V2 {
-        V2 { x, y }
-    }
-
-    fn length(self) -> f64 {
-        self.x.hypot(self.y)
-    }
-
-    fn distance(self, other: V2) -> f64 {
-        (self - other).length()
-    }
-
-    fn dot(self, other: V2) -> f64 {
-        self.x * other.x + self.y * other.y
-    }
-
-    fn abs(self) -> V2 {
-        V2::new(self.x.abs(), self.y.abs())
-    }
-}
-
-impl From<ScreenCoordinate> for V2 {
-    fn from(p: ScreenCoordinate) -> V2 {
-        V2::new(p.x, p.y)
-    }
-}
-
-impl From<V2> for ScreenCoordinate {
-    fn from(v: V2) -> ScreenCoordinate {
-        ScreenCoordinate::new(v.x, v.y)
-    }
-}
-
-impl Add for V2 {
-    type Output = V2;
-    fn add(self, o: V2) -> V2 {
-        V2::new(self.x + o.x, self.y + o.y)
-    }
-}
-
-impl AddAssign for V2 {
-    fn add_assign(&mut self, o: V2) {
-        *self = *self + o;
-    }
-}
-
-impl Sub for V2 {
-    type Output = V2;
-    fn sub(self, o: V2) -> V2 {
-        V2::new(self.x - o.x, self.y - o.y)
-    }
-}
-
-impl Mul<f64> for V2 {
-    type Output = V2;
-    fn mul(self, s: f64) -> V2 {
-        V2::new(self.x * s, self.y * s)
-    }
-}
-
-impl Div<f64> for V2 {
-    type Output = V2;
-    fn div(self, s: f64) -> V2 {
-        V2::new(self.x / s, self.y / s)
-    }
+fn to_screen(v: DVec2) -> ScreenCoordinate {
+    ScreenCoordinate::new(v.x, v.y)
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Pointer {
     id: u32,
     kind: PointerKind,
-    position: V2,
-    down: V2,
+    position: DVec2,
+    down: DVec2,
     down_at: f64,
     drag_action: DragAction,
     flags: PointerFlags,
@@ -133,9 +64,9 @@ struct Pointer {
 
 #[derive(Clone, Copy, Debug)]
 struct Pinch {
-    last: [V2; 2],
+    last: [DVec2; 2],
     start_distance: f64,
-    start_vector: V2,
+    start_vector: DVec2,
     min_diameter: f64,
     /// Whether both pointers opted into pinch/twist/tilt transforms.
     can_transform: bool,
@@ -162,17 +93,17 @@ enum Mode {
     /// Shift-drag: the box from `origin` to the pointer is where the map
     /// zooms on release.
     BoxZoom {
-        origin: V2,
+        origin: DVec2,
     },
     /// Single-pointer rotation and tilt.
     Rotate {
-        origin: V2,
+        origin: DVec2,
     },
     Pinch(Pinch),
     /// The second press of a double tap, held: dragging zooms, and held
     /// still it can be a long press, which makes no double tap.
     TapDrag {
-        origin: V2,
+        origin: DVec2,
         moved: bool,
         long_pressed: bool,
     },
@@ -191,40 +122,40 @@ enum Mode {
 /// One applied gesture step, for the release velocity.
 #[derive(Clone, Copy, Debug, Default)]
 struct Step {
-    pan: V2,
+    pan: DVec2,
     zoom: f64,
     bearing: f64,
     pitch: f64,
-    zoom_around: Option<V2>,
-    bearing_around: Option<V2>,
-    pitch_around: Option<V2>,
+    zoom_around: Option<DVec2>,
+    bearing_around: Option<DVec2>,
+    pitch_around: Option<DVec2>,
 }
 
 /// Per second, at release.
 #[derive(Clone, Copy, Debug, Default)]
 struct Release {
-    pan: Option<V2>,
+    pan: Option<DVec2>,
     zoom: Option<f64>,
     bearing: Option<f64>,
     pitch: Option<f64>,
-    zoom_anchor: Option<V2>,
-    bearing_anchor: Option<V2>,
-    pitch_anchor: Option<V2>,
+    zoom_anchor: Option<DVec2>,
+    bearing_anchor: Option<DVec2>,
+    pitch_anchor: Option<DVec2>,
 }
 
 /// What a gesture has moved so far, and how fast.
 #[derive(Debug, Default)]
 struct Tracking {
     /// Totals since the gesture began: pixels, levels, degrees.
-    pan: V2,
+    pan: DVec2,
     zoom: f64,
     bearing: f64,
     pitch: f64,
     /// Pan x and y, zoom, bearing, pitch.
     trackers: [VelocityTracker; 5],
-    zoom_anchor: Option<V2>,
-    bearing_anchor: Option<V2>,
-    pitch_anchor: Option<V2>,
+    zoom_anchor: Option<DVec2>,
+    bearing_anchor: Option<DVec2>,
+    pitch_anchor: Option<DVec2>,
     /// A pinch's release, staged when it continued as a one-finger pan,
     /// and when.
     staged: Option<(f64, Release)>,
@@ -258,8 +189,13 @@ impl Tracking {
             return;
         }
         let values = [self.pan.x, self.pan.y, self.zoom, self.bearing, self.pitch];
-        let moved =
-            [step.pan != V2::ZERO, step.pan != V2::ZERO, step.zoom != 0.0, step.bearing != 0.0, step.pitch != 0.0];
+        let moved = [
+            step.pan != DVec2::ZERO,
+            step.pan != DVec2::ZERO,
+            step.zoom != 0.0,
+            step.bearing != 0.0,
+            step.pitch != 0.0,
+        ];
         let start = self.trackers.iter().all(VelocityTracker::is_empty);
         for ((tracker, value), moved) in self.trackers.iter_mut().zip(values).zip(moved) {
             if moved || start || !tracker.is_empty() {
@@ -274,7 +210,7 @@ impl Tracking {
         // Every velocity that reaches a release is finite and moving.
         let some = |v: f64| (v != 0.0 && v.is_finite()).then_some(v);
         let mut release = Release {
-            pan: ((x != 0.0 || y != 0.0) && x.is_finite() && y.is_finite()).then_some(V2::new(x, y)),
+            pan: ((x != 0.0 || y != 0.0) && x.is_finite() && y.is_finite()).then_some(DVec2::new(x, y)),
             zoom: some(zoom),
             bearing: some(bearing),
             pitch: some(pitch),
@@ -332,18 +268,18 @@ impl Release {
         let caught = caught_glide.unwrap_or_default();
         let pan = options.axes.pan.enabled.then_some(options.axes.pan.momentum).flatten().and_then(|decay| {
             let velocity = self.pan.filter(|v| v.length() >= decay.min_speed)?;
-            let caught = V2::from(caught.pan);
+            let caught = to_vec2(caught.pan);
             let velocity = if velocity.dot(caught) > 0.0 { velocity + caught } else { velocity };
-            Some(MomentumGlide { velocity: velocity.into(), decay })
+            Some(MomentumGlide { velocity: to_screen(velocity), decay })
         });
-        let scalar = |part: &AxisOptions, release: Option<f64>, anchor: Option<V2>, caught: f64| AnchoredMomentum {
+        let scalar = |part: &AxisOptions, release: Option<f64>, anchor: Option<DVec2>, caught: f64| AnchoredMomentum {
             glide: part.enabled.then_some(part.momentum).flatten().and_then(|decay| {
                 let velocity = release.filter(|v| v.abs() >= decay.min_speed)?;
                 let velocity =
                     if caught != 0.0 && caught.signum() == velocity.signum() { velocity + caught } else { velocity };
                 Some(MomentumGlide { velocity, decay })
             }),
-            anchor: anchor.map(ScreenCoordinate::from),
+            anchor: anchor.map(to_screen),
             snap: part.enabled.then_some(part.snap).flatten(),
         };
         CameraMomentum {
@@ -373,7 +309,7 @@ struct StepEase {
     distance: f64,
     applied: f64,
     /// Where this eased part is anchored (`None` = padded camera center).
-    anchor: Option<V2>,
+    anchor: Option<DVec2>,
     /// The first control point of its curve; the second is [`EASE`]'s.
     x1: f64,
     y1: f64,
@@ -387,7 +323,7 @@ impl StepEase {
     fn retarget(
         ease: Option<StepEase>,
         step: f64,
-        anchor: Option<V2>,
+        anchor: Option<DVec2>,
         now: f64,
         duration: f64,
         limit: impl Fn(f64) -> f64,
@@ -482,7 +418,7 @@ enum Finish {
 #[derive(Clone, Copy, Debug)]
 struct PendingTap {
     id: u32,
-    position: V2,
+    position: DVec2,
     at: f64,
     kind: PointerKind,
     /// Host time at which this tap confirms as a [`GestureEvent::SingleTap`];
@@ -578,7 +514,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             return None;
         }
         match self.mode {
-            Mode::BoxZoom { origin } => Some([origin.into(), self.pointers.first()?.position.into()]),
+            Mode::BoxZoom { origin } => Some([to_screen(origin), to_screen(self.pointers.first()?.position)]),
             _ => None,
         }
     }
@@ -606,7 +542,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         self.options.gestures.deltas.idle.as_secs_f64() * 1000.0
     }
 
-    fn resolve_anchor(anchor: GestureAnchor, focal: V2) -> Option<V2> {
+    fn resolve_anchor(anchor: GestureAnchor, focal: DVec2) -> Option<DVec2> {
         match anchor {
             GestureAnchor::FocalPoint => Some(focal),
             GestureAnchor::CameraCenter => None,
@@ -692,7 +628,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             && tap.confirm_at.is_some_and(|at| now >= at)
         {
             self.last_tap = None;
-            self.events.push(GestureEvent::SingleTap { id: tap.id, position: tap.position.into() });
+            self.events.push(GestureEvent::SingleTap { id: tap.id, position: to_screen(tap.position) });
         }
     }
 
@@ -707,7 +643,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 _ => {}
             }
             self.last_tap = None;
-            self.events.push(GestureEvent::LongPress { id: pointer.id, position: pointer.position.into() });
+            self.events.push(GestureEvent::LongPress { id: pointer.id, position: to_screen(pointer.position) });
         }
     }
 
@@ -721,7 +657,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         let idle_ms = self.delta_idle_ms();
         let axes = &self.options.axes;
         let on = [axes.pan.enabled, axes.pan.enabled, axes.zoom.enabled, axes.bearing.enabled, axes.pitch.enabled];
-        let mut pending: [(f64, Option<V2>); DELTA_PARTS] = [(0.0, None); DELTA_PARTS];
+        let mut pending: [(f64, Option<DVec2>); DELTA_PARTS] = [(0.0, None); DELTA_PARTS];
         for ((part, slot), enabled) in gesture.eases.iter_mut().enumerate().zip(on) {
             let Some(mut ease) = *slot else { continue };
             if !enabled {
@@ -780,11 +716,11 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     pub fn handle(&mut self, input: Input, now: f64) -> bool {
         match input {
             Input::PointerDown { id, kind, position, drag_action, flags } => {
-                let position = position.into();
+                let position = to_vec2(position);
                 self.down(Pointer { id, kind, position, down: position, down_at: now, drag_action, flags })
             }
-            Input::PointerMove { id, position } => self.moved(id, position.into(), now),
-            Input::PointerUp { id, position } => self.up(id, Some(position.into()), now),
+            Input::PointerMove { id, position } => self.moved(id, to_vec2(position), now),
+            Input::PointerUp { id, position } => self.up(id, Some(to_vec2(position)), now),
             Input::PointerCancel { id } => self.up(id, None, now),
             // Modes only change what later drags do: the platform's default
             // for the keys stands.
@@ -793,7 +729,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 false
             }
             Input::Delta { anchor, discrete, pan, zoom, bearing, pitch } => {
-                self.delta(anchor.map(V2::from), discrete, [pan.x, pan.y, zoom, bearing, pitch], now)
+                self.delta(anchor.map(to_vec2), discrete, [pan.x, pan.y, zoom, bearing, pitch], now)
             }
             Input::DeltaEnd { fling } => self.delta_end(fling, now),
             Input::DeltaCancel => self.delta_cancel(now),
@@ -919,7 +855,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 } else if let Some(tap) = self.last_tap.take()
                     && tap.confirm_at.is_some()
                 {
-                    self.events.push(GestureEvent::SingleTap { id: tap.id, position: tap.position.into() });
+                    self.events.push(GestureEvent::SingleTap { id: tap.id, position: to_screen(tap.position) });
                 }
                 let can_tap_drag = self.options.gestures.tap_drag.enabled
                     && self.options.axes.zoom.enabled
@@ -972,7 +908,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         true
     }
 
-    fn moved(&mut self, id: u32, position: V2, now: f64) -> bool {
+    fn moved(&mut self, id: u32, position: DVec2, now: f64) -> bool {
         let Some(index) = self.pointers.iter().position(|p| p.id == id) else {
             return false;
         };
@@ -1029,7 +965,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     let around = Self::resolve_anchor(self.options.gestures.tap_drag.anchor, origin);
                     let delta = CameraDelta {
                         scale: Some(zoom.exp2()),
-                        anchor: around.map(Into::into),
+                        anchor: around.map(to_screen),
                         ..CameraDelta::default()
                     };
                     self.update(&delta);
@@ -1061,7 +997,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     }
 
     /// One pan or single-pointer rotate/tilt step from `from` to `to`.
-    fn drag_step(&mut self, from: V2, to: V2, now: f64) {
+    fn drag_step(&mut self, from: DVec2, to: DVec2, now: f64) {
         let delta = to - from;
         match self.mode {
             Mode::Rotate { origin } => {
@@ -1082,7 +1018,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 let step = CameraDelta {
                     bearing: (bearing != 0.0).then_some(bearing),
                     pitch: (pitch != 0.0).then_some(pitch),
-                    anchor: around.map(Into::into),
+                    anchor: around.map(to_screen),
                     ..CameraDelta::default()
                 };
                 self.update(&step);
@@ -1096,15 +1032,18 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             _ => {
                 // The pointer is the point the drag holds, which the globe
                 // turns to keep under it.
-                let step =
-                    CameraDelta { offset: Some(delta.into()), anchor: Some(to.into()), ..CameraDelta::default() };
+                let step = CameraDelta {
+                    offset: Some(to_screen(delta)),
+                    anchor: Some(to_screen(to)),
+                    ..CameraDelta::default()
+                };
                 self.update(&step);
                 self.tracking.record(now, Step { pan: delta, ..Step::default() });
             }
         }
     }
 
-    fn pinch_step(&mut self, pinch: &mut Pinch, points: [V2; 2], now: f64) {
+    fn pinch_step(&mut self, pinch: &mut Pinch, points: [DVec2; 2], now: f64) {
         let [a, b] = points;
         let [la, lb] = pinch.last;
         let (va, vb) = (a - la, b - lb);
@@ -1125,13 +1064,13 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         // Two fingers moving up or down together tilt, and do nothing else.
         if pinch.pitch.is_none() {
             let pitch_slop = self.options.metrics.pinch_pitch_slop;
-            let moved = |v: V2| {
+            let moved = |v: DVec2| {
                 let len = v.length();
                 len > 0.0 && len >= pitch_slop
             };
             let (moved_a, moved_b) = (moved(va), moved(vb));
             if moved_a && moved_b {
-                let vertical = |v: V2| v.y.abs() > v.x.abs();
+                let vertical = |v: DVec2| v.y.abs() > v.x.abs();
                 pinch.pitch = Some(vertical(va) && vertical(vb) && (va.y > 0.0) == (vb.y > 0.0));
             } else if moved_a || moved_b {
                 let since = *pinch.single_since.get_or_insert(now);
@@ -1187,12 +1126,12 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         {
             pinch.panning = true;
         }
-        let pan = if pinch.panning { mid - last_mid } else { V2::ZERO };
+        let pan = if pinch.panning { mid - last_mid } else { DVec2::ZERO };
         let zoom = if pinch.zooming && last_distance > 0.0 { (distance / last_distance).log2() } else { 0.0 };
         // Fingers turning clockwise turn the map clockwise.
         let bearing = if pinch.rotating { -angle(lb - la, vector) } else { 0.0 };
         pinch.last = points;
-        if pan == V2::ZERO && zoom == 0.0 && bearing == 0.0 {
+        if pan == DVec2::ZERO && zoom == 0.0 && bearing == 0.0 {
             return;
         }
         let zoom_around = Self::resolve_anchor(pinch_opts.zoom_anchor, mid);
@@ -1201,12 +1140,12 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         // parts anchored at the padded camera center.
         let mid_zoom = (zoom != 0.0 && zoom_around.is_some()).then(|| zoom.exp2());
         let mid_bearing = (bearing != 0.0 && rotate_around.is_some()).then_some(bearing);
-        if pan != V2::ZERO || mid_zoom.is_some() || mid_bearing.is_some() {
+        if pan != DVec2::ZERO || mid_zoom.is_some() || mid_bearing.is_some() {
             self.update(&CameraDelta {
-                offset: (pan != V2::ZERO).then_some(pan.into()),
+                offset: (pan != DVec2::ZERO).then_some(to_screen(pan)),
                 scale: mid_zoom,
                 bearing: mid_bearing,
-                anchor: Some(mid.into()),
+                anchor: Some(to_screen(mid)),
                 ..CameraDelta::default()
             });
         }
@@ -1225,7 +1164,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             .record(now, Step { pan, zoom, bearing, zoom_around, bearing_around: rotate_around, ..Step::default() });
     }
 
-    fn up(&mut self, id: u32, position: Option<V2>, now: f64) -> bool {
+    fn up(&mut self, id: u32, position: Option<DVec2>, now: f64) -> bool {
         let Some(index) = self.pointers.iter().position(|p| p.id == id) else {
             return false;
         };
@@ -1262,7 +1201,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 self.finish(now, unless_cancelled(if pinch.tap { Finish::Settle } else { Finish::Glide }));
                 if pinch.tap && !cancelled {
                     let mid = (pinch.last[0] + pinch.last[1]) / 2.0;
-                    self.events.push(GestureEvent::TwoFingerTap { position: mid.into() });
+                    self.events.push(GestureEvent::TwoFingerTap { position: to_screen(mid) });
                     let two_finger = self.options.gestures.two_finger_tap;
                     if two_finger.enabled {
                         self.tap_zoom(mid, two_finger.zoom_levels, two_finger.anchor, now);
@@ -1275,7 +1214,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     self.finish(now, unless_cancelled(Finish::Settle));
                     // A long press that no frame timed reports as it lifts.
                     if !cancelled && !long_pressed && now - pointer.down_at >= self.long_press_ms() {
-                        let position = pointer.position.into();
+                        let position = to_screen(pointer.position);
                         self.events.push(GestureEvent::LongPress { id: pointer.id, position });
                         self.last_tap = None;
                     } else if !cancelled && !long_pressed {
@@ -1294,7 +1233,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     self.last_tap = None;
                     self.finish(now, unless_cancelled(if moved { Finish::Glide } else { Finish::Settle }));
                     if !moved && !cancelled && !long_pressed {
-                        let (id, position) = (pointer.id, origin.into());
+                        let (id, position) = (pointer.id, to_screen(origin));
                         // A long press that no frame timed reports as it lifts.
                         if now - pointer.down_at >= self.long_press_ms() {
                             self.events.push(GestureEvent::LongPress { id, position });
@@ -1328,16 +1267,16 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     /// the second of a double tap.
     fn tap(&mut self, pointer: Pointer, now: f64) {
         let (id, position) = (pointer.id, pointer.position);
-        self.events.push(GestureEvent::Tap { id, position: position.into() });
+        self.events.push(GestureEvent::Tap { id, position: to_screen(position) });
         if self.follows_tap(pointer.kind, pointer.down, pointer.down_at) {
             self.last_tap = None;
-            self.events.push(GestureEvent::DoubleTap { id, position: position.into() });
+            self.events.push(GestureEvent::DoubleTap { id, position: to_screen(position) });
             self.double_tap_zoom(pointer, position, now);
         } else {
             let interval = self.double_tap_interval_ms();
             if interval == 0.0 {
                 self.last_tap = None;
-                self.events.push(GestureEvent::SingleTap { id, position: position.into() });
+                self.events.push(GestureEvent::SingleTap { id, position: to_screen(position) });
             } else {
                 self.last_tap =
                     Some(PendingTap { id, position, at: now, kind: pointer.kind, confirm_at: Some(now + interval) });
@@ -1346,7 +1285,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     }
 
     /// A double tap's zoom at `at`: in, or out with the zoom-out flag or mode.
-    fn double_tap_zoom(&mut self, pointer: Pointer, at: V2, now: f64) {
+    fn double_tap_zoom(&mut self, pointer: Pointer, at: DVec2, now: f64) {
         let double_tap = self.options.gestures.double_tap;
         if !double_tap.enabled {
             return;
@@ -1358,7 +1297,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
 
     /// Zooms `levels` anchored per `anchor` around `at` as a discrete delta
     /// does, unless zoom is off or `levels` is 0.
-    fn tap_zoom(&mut self, at: V2, levels: f64, anchor: GestureAnchor, now: f64) {
+    fn tap_zoom(&mut self, at: DVec2, levels: f64, anchor: GestureAnchor, now: f64) {
         if levels != 0.0 {
             self.delta(Self::resolve_anchor(anchor, at), true, [0.0, 0.0, levels, 0.0, 0.0], now);
         }
@@ -1403,7 +1342,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     }
 
     /// Whether a press of `kind` at `position` is the second of a double tap.
-    fn follows_tap(&self, kind: PointerKind, position: V2, now: f64) -> bool {
+    fn follows_tap(&self, kind: PointerKind, position: DVec2, now: f64) -> bool {
         self.last_tap.is_some_and(|tap| {
             tap.kind == kind
                 && now - tap.at < self.double_tap_interval_ms()
@@ -1413,15 +1352,15 @@ impl<C: GestureCamera> GestureRecognizer<C> {
 
     /// Zooms so the box from `a` to `b` fills the view, centred on its
     /// middle; a box without area does nothing.
-    fn zoom_to_box(&mut self, a: V2, b: V2) {
+    fn zoom_to_box(&mut self, a: DVec2, b: DVec2) {
         let size = (b - a).abs();
         if size.x < 1.0 || size.y < 1.0 {
             return;
         }
-        let Some(center) = self.camera.lat_lng_for_pixel(((a + b) / 2.0).into()) else {
+        let Some(center) = self.camera.lat_lng_for_pixel(to_screen((a + b) / 2.0)) else {
             return;
         };
-        let viewport = V2::from(self.camera.viewport());
+        let viewport = to_vec2(self.camera.viewport());
         let zoom = (viewport.x / size.x).min(viewport.y / size.y).log2();
         // The box is what the user sees now: setting the zoom stops a
         // running notch ease.
@@ -1446,7 +1385,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     /// on; nothing moves when none is. A continuous delta moves at once; a
     /// discrete one eases (or applies immediately when `step_duration` is 0),
     /// retargeting the ease of each part it moves.
-    fn delta(&mut self, anchor: Option<V2>, discrete: bool, mut amounts: [f64; DELTA_PARTS], now: f64) -> bool {
+    fn delta(&mut self, anchor: Option<DVec2>, discrete: bool, mut amounts: [f64; DELTA_PARTS], now: f64) -> bool {
         let axes = &self.options.axes;
         let on = [axes.pan.enabled, axes.pan.enabled, axes.zoom.enabled, axes.bearing.enabled, axes.pitch.enabled];
         for (amount, on) in amounts.iter_mut().zip(on) {
@@ -1496,7 +1435,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             if !discrete && matches!(self.mode, Mode::Idle) {
                 let [x, y, zoom, bearing, pitch] = amounts;
                 let step = Step {
-                    pan: V2::new(x, y),
+                    pan: DVec2::new(x, y),
                     zoom,
                     bearing,
                     pitch,
@@ -1543,10 +1482,10 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     fn fling_release(&self, fling: Fling) -> Release {
         let axes = &self.options.axes;
         let part = |on: bool, speed: f64| (on && speed != 0.0 && speed.is_finite()).then_some(speed);
-        let pan = V2::from(fling.pan);
-        let anchor = fling.anchor.map(V2::from);
+        let pan = to_vec2(fling.pan);
+        let anchor = fling.anchor.map(to_vec2);
         Release {
-            pan: (axes.pan.enabled && pan != V2::ZERO && pan.x.is_finite() && pan.y.is_finite()).then_some(pan),
+            pan: (axes.pan.enabled && pan != DVec2::ZERO && pan.is_finite()).then_some(pan),
             zoom: part(axes.zoom.enabled, fling.zoom),
             bearing: part(axes.bearing.enabled, fling.bearing),
             pitch: part(axes.pitch.enabled, fling.pitch),
@@ -1567,7 +1506,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
 
     /// Moves each part by its amount per [`DELTA_PARTS`] at once, holding
     /// the ground under `anchor` (or the padded camera center when `None`).
-    fn move_by(&mut self, amounts: [f64; DELTA_PARTS], anchor: Option<V2>) {
+    fn move_by(&mut self, amounts: [f64; DELTA_PARTS], anchor: Option<DVec2>) {
         let [x, y, zoom, bearing, pitch] = amounts;
         if amounts.iter().all(|amount| *amount == 0.0) {
             return;
@@ -1577,7 +1516,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             scale: (zoom != 0.0).then(|| zoom.exp2()),
             bearing: (bearing != 0.0).then_some(bearing),
             pitch: (pitch != 0.0).then_some(pitch),
-            anchor: anchor.map(Into::into),
+            anchor: anchor.map(to_screen),
             ..CameraDelta::default()
         };
         self.update(&delta);
@@ -1602,8 +1541,8 @@ fn within_zoom_range(camera: &impl GestureCamera, levels: f64) -> f64 {
 }
 
 /// The clockwise angle from `a` to `b` on screen, in degrees.
-fn angle(a: V2, b: V2) -> f64 {
-    (a.x * b.y - a.y * b.x).atan2(a.dot(b)).to_degrees()
+fn angle(a: DVec2, b: DVec2) -> f64 {
+    a.perp_dot(b).atan2(a.dot(b)).to_degrees()
 }
 
 #[cfg(test)]

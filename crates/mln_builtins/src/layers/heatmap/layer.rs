@@ -3,7 +3,6 @@
 // texture through the color ramp.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use glam::dcamera::rh::proj::opengl::orthographic;
 use mln_engine::draw::ground::StandingDraw;
@@ -25,16 +24,15 @@ use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType}
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode, Rgba};
 use mln_style::StyleValue as _;
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::expression::{Dependency, GlobalStateMap, global_state_refs_intersect};
 use mln_style::layers::Heatmap;
 use mln_style::layers::heatmap_layer_properties::{HeatmapPaintProperties, default_heatmap_color};
 use mln_style::size::Size;
 
+use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
 use crate::layers::heatmap::bucket::{HeatmapBinders, HeatmapLayoutVertex};
 use crate::layers::heatmap::layout::HeatmapLayout;
 use crate::layers::heatmap::programs;
 use crate::layers::heatmap::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
-use crate::layers::line::layer::{BLENDED_RAMP_WIDTH, color_ramp_image};
 use crate::layers::quads::{QUAD_RANGE, quad_triangle_indices};
 use crate::layers::segments::SegmentBase;
 
@@ -48,9 +46,7 @@ const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
 
 pub(crate) struct RenderHeatmapLayer {
     color_ramp: Rc<PremultipliedImage>,
-    /// The global-state snapshot used to generate the cached color ramp and
-    /// detect when it needs to be rebuilt.
-    color_ramp_global_state: Option<Arc<GlobalStateMap>>,
+    color_ramp_state: ColorRampState,
 
     /// The target the tiles draw their heat into, which the layer's draw
     /// colors onto the frame.
@@ -72,8 +68,7 @@ impl RenderHeatmapLayer {
         }
 
         // The texture shares the ramp image, so a new one replaces it.
-        if let Some(image) = color_ramp_image(&color_value, BLENDED_RAMP_WIDTH, self.color_ramp_global_state.as_deref())
-        {
+        if let Some(image) = color_ramp_image(&color_value, BLENDED_RAMP_WIDTH, self.color_ramp_state.global_state()) {
             self.color_ramp = Rc::new(image);
         }
     }
@@ -89,7 +84,7 @@ impl Layer for RenderHeatmapLayer {
     fn new(_values: &LayerValues<Heatmap>) -> Self {
         RenderHeatmapLayer {
             color_ramp: Rc::new(PremultipliedImage::new(Size::new(256, 1))),
-            color_ramp_global_state: None,
+            color_ramp_state: ColorRampState::default(),
             target: None,
             shared_texture_vertices: None,
             texture: None,
@@ -98,25 +93,8 @@ impl Layer for RenderHeatmapLayer {
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
-        let parameters = cx.parameters;
-        // Build the ramp here rather than in transition(), which has no global
-        // state. A new or changed layer always needs one; otherwise only a
-        // change to a state key that the ramp reads does.
-        let global_state_differs = match (&self.color_ramp_global_state, &parameters.global_state) {
-            (None, None) => false,
-            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
-            _ => true,
-        };
-        let ramp_value = cx.values.unevaluated.heatmap_color.value();
-        let ramp_affected = parameters.layer_changed
-            || (global_state_differs
-                && ramp_value.dependencies().intersects(Dependency::GLOBAL_STATE)
-                && global_state_refs_intersect(
-                    ramp_value.global_state_refs(),
-                    parameters.changed_global_state_keys.as_deref(),
-                ));
-        self.color_ramp_global_state = parameters.global_state.clone();
-        if ramp_affected {
+        // Build the ramp here rather than in transition(), which has no global state.
+        if self.color_ramp_state.update(cx.values.unevaluated.heatmap_color.value(), cx.parameters) {
             self.update_color_ramp(cx.values);
         }
         let evaluated = &*cx.evaluated;

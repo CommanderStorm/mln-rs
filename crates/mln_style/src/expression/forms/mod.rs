@@ -24,5 +24,6 @@ pub(crate) mod match_;
 pub(crate) mod number_format;
 pub(crate) mod semiliteral;
 pub(crate) mod slice;
+mod spatial;
 pub(crate) mod step;
 pub(crate) mod within;

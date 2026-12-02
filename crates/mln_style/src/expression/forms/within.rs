@@ -6,6 +6,10 @@ use geo_types::{Coord, Geometry, LineString, Polygon};
 use geojson::GeoJson;
 use geometry::Point;
 
+use super::spatial::{
+    BBox, BoundaryMode, Scalar, box_within_box, geojson_geometries, point_within_polygon, segment_intersect_segment,
+    update_bbox,
+};
 use crate::constants::EXTENT;
 use crate::conversion::{Convertible, Error};
 use crate::crs::WorldMapping;
@@ -17,42 +21,7 @@ use crate::log_target;
 use crate::sources::geojson::features_to_world;
 use crate::tile_id::CanonicalTileID;
 
-/// A bounding box: min x, min y, max x, max y.
-type WithinBBox = [i64; 4];
-const DEFAULT_WITHIN_BBOX: WithinBBox = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
-
 type TilePolygon = Vec<Vec<Point<i64>>>;
-
-/// Whether a point on a polygon's boundary is within it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BoundaryMode {
-    Inside,
-    Outside,
-}
-
-fn update_bbox(bbox: &mut WithinBBox, p: &Point<i64>) {
-    bbox[0] = bbox[0].min(p.x);
-    bbox[1] = bbox[1].min(p.y);
-    bbox[2] = bbox[2].max(p.x);
-    bbox[3] = bbox[3].max(p.y);
-}
-
-/// Check if bbox1 is within bbox2.
-fn box_within_box(bbox1: &WithinBBox, bbox2: &WithinBBox) -> bool {
-    if bbox1[0] <= bbox2[0] {
-        return false;
-    }
-    if bbox1[2] >= bbox2[2] {
-        return false;
-    }
-    if bbox1[1] <= bbox2[1] {
-        return false;
-    }
-    if bbox1[3] >= bbox2[3] {
-        return false;
-    }
-    true
-}
 
 /// The largest polygon coordinate, in magnitude. A feature's coordinates,
 /// from a tile's `u32` coordinates and `i16` offsets, shifted by at most a
@@ -60,84 +29,9 @@ fn box_within_box(bbox1: &WithinBBox, bbox2: &WithinBBox) -> bool {
 /// then fit in 64 bits and cross products of two differences in `i128`.
 const COORDINATE_LIMIT: i64 = 1 << 61;
 
-/// `to - from`, widened for products.
-fn delta(from: &Point<i64>, to: &Point<i64>) -> Point<i128> {
-    Point::new(i128::from(to.x) - i128::from(from.x), i128::from(to.y) - i128::from(from.y))
-}
-
-/// The z component of the cross product of `u` and `v`.
-fn cross(u: &Point<i128>, v: &Point<i128>) -> i128 {
-    u.x * v.y - u.y * v.x
-}
-
-/// Whether a ray from `p` toward +x crosses the edge from `p1` to `p2`.
-fn ray_intersect(p: &Point<i64>, p1: &Point<i64>, p2: &Point<i64>) -> bool {
-    if (p1.y > p.y) == (p2.y > p.y) {
-        return false;
-    }
-    // Whether p is left of where the edge crosses p's y, with both sides
-    // multiplied by the edge's height, which isn't 0, to stay exact.
-    let edge = delta(p1, p2);
-    let to_p = delta(p1, p);
-    let (lhs, rhs) = (to_p.x * edge.y, edge.x * to_p.y);
-    if edge.y > 0 { lhs < rhs } else { lhs > rhs }
-}
-
-/// Check if point p is on line segment with end points p1 and p2.
-fn point_on_boundary(p: &Point<i64>, p1: &Point<i64>, p2: &Point<i64>) -> bool {
-    // requirements of point p on line segment:
-    // 1. colinear: cross product of vector p->p1 and vector p->p2 equals 0
-    // 2. p is between p1 and p2
-    let v1 = delta(p1, p);
-    let v2 = delta(p2, p);
-    cross(&v1, &v2) == 0 && v1.x * v2.x <= 0 && v1.y * v2.y <= 0
-}
-
-fn segment_intersect_segment(a: &Point<i64>, b: &Point<i64>, c: &Point<i64>, d: &Point<i64>) -> bool {
-    // a, b are end points for line segment1, c and d are end points for
-    // line segment2
-
-    // check if two segments are parallel or not
-    // precondition is end point a, b is inside polygon, if line a->b is
-    // parallel to polygon edge c->d, then a->b won't intersect with c->d
-    if cross(&delta(c, d), &delta(a, b)) == 0 {
-        return false;
-    }
-
-    // check if p1 and p2 are in different sides of line segment q1->q2
-    let two_sided = |p1: &Point<i64>, p2: &Point<i64>, q1: &Point<i64>, q2: &Point<i64>| {
-        let q = delta(q1, q2);
-        let ret1 = cross(&delta(q1, p1), &q);
-        let ret2 = cross(&delta(q1, p2), &q);
-        (ret1 > 0 && ret2 < 0) || (ret1 < 0 && ret2 > 0)
-    };
-
-    // If lines are intersecting with each other, the relative location
-    // should be: a and b lie in different sides of segment c->d, c and d lie
-    // in different sides of segment a->b
-    two_sided(a, b, c, d) && two_sided(c, d, a, b)
-}
-
 fn line_intersect_polygon(p1: &Point<i64>, p2: &Point<i64>, polygon: &TilePolygon) -> bool {
     // loop through every edge of every ring
     polygon.iter().any(|ring| ring.windows(2).any(|edge| segment_intersect_segment(p1, p2, &edge[0], &edge[1])))
-}
-
-/// Ray casting algorithm for detecting if point is in polygon.
-fn point_within_polygon(point: &Point<i64>, polygon: &TilePolygon, boundary_mode: BoundaryMode) -> bool {
-    let mut within = false;
-    for ring in polygon {
-        // loop through every edge of the ring
-        for edge in ring.windows(2) {
-            if point_on_boundary(point, &edge[0], &edge[1]) {
-                return boundary_mode == BoundaryMode::Inside;
-            }
-            if ray_intersect(point, &edge[0], &edge[1]) {
-                within = !within;
-            }
-        }
-    }
-    within
 }
 
 fn point_within_polygons(point: &Point<i64>, polygons: &[TilePolygon], boundary_mode: BoundaryMode) -> bool {
@@ -169,7 +63,7 @@ fn world_to_tile_coordinates(point: &Coord<f64>, canonical: &CanonicalTileID) ->
 
 fn tile_polygon(
     polygon: &Polygon<f64>,
-    bbox: &mut WithinBBox,
+    bbox: &mut BBox<i64>,
     to_tile: &impl Fn(&Coord<f64>) -> Point<i64>,
 ) -> TilePolygon {
     let mut result = Vec::with_capacity(1 + polygon.interiors().len());
@@ -189,7 +83,7 @@ fn tile_polygon(
 /// positions converted by `to_tile`.
 fn tile_polygons(
     polygon_geo_set: &Geometry<f64>,
-    bbox: &mut WithinBBox,
+    bbox: &mut BBox<i64>,
     to_tile: &impl Fn(&Coord<f64>) -> Point<i64>,
 ) -> Vec<TilePolygon> {
     match polygon_geo_set {
@@ -211,7 +105,7 @@ fn tile_polygons_in_world(
     polygon_geo_set: &Geometry<f64>,
     canonical: &CanonicalTileID,
     world: &WorldMapping,
-    bbox: &mut WithinBBox,
+    bbox: &mut BBox<i64>,
 ) -> Vec<TilePolygon> {
     let polygons: Vec<Polygon<f64>> = match polygon_geo_set {
         Geometry::MultiPolygon(polygons) => polygons.0.clone(),
@@ -248,7 +142,7 @@ fn tile_polygons_in_world(
     }
 }
 
-fn update_point(p: &mut Point<i64>, bbox: &mut WithinBBox, poly_bbox: &WithinBBox, world_size: i64) {
+fn update_point(p: &mut Point<i64>, bbox: &mut BBox<i64>, poly_bbox: &BBox<i64>, world_size: i64) {
     if p.x < poly_bbox[0] || p.x > poly_bbox[2] {
         let get_shift = |point: &Point<i64>, polygon_side: i64, size: i64| -> i64 {
             if point.x - polygon_side > size / 2 {
@@ -285,8 +179,8 @@ fn tile_points(
     points: &GeometryCoordinates,
     canonical: &CanonicalTileID,
     wraps: bool,
-    bbox: &mut WithinBBox,
-    poly_bbox: &WithinBBox,
+    bbox: &mut BBox<i64>,
+    poly_bbox: &BBox<i64>,
 ) -> Vec<Point<i64>> {
     let x_shift = tile_shift(canonical.x);
     let y_shift = tile_shift(canonical.y);
@@ -311,8 +205,8 @@ fn tile_lines(
     lines: &[GeometryCoordinates],
     canonical: &CanonicalTileID,
     wraps: bool,
-    bbox: &mut WithinBBox,
-    poly_bbox: &WithinBBox,
+    bbox: &mut BBox<i64>,
+    poly_bbox: &BBox<i64>,
 ) -> Vec<Vec<Point<i64>>> {
     let x_shift = tile_shift(canonical.x);
     let y_shift = tile_shift(canonical.y);
@@ -330,7 +224,7 @@ fn tile_lines(
     let world_size = world_size(canonical);
     // An empty bbox, max below min, is narrow too.
     if wraps && bbox[2].saturating_sub(bbox[0]) <= world_size / 2 {
-        *bbox = DEFAULT_WITHIN_BBOX;
+        *bbox = i64::EMPTY_BBOX;
         for line in &mut results {
             for p in line.iter_mut() {
                 update_point(p, bbox, poly_bbox, world_size);
@@ -348,7 +242,7 @@ fn feature_within_polygons(
     world: &WorldMapping,
     polygon_geo_set: &Geometry<f64>,
 ) -> bool {
-    let mut poly_bbox = DEFAULT_WITHIN_BBOX;
+    let mut poly_bbox = i64::EMPTY_BBOX;
     let polygons = tile_polygons_in_world(polygon_geo_set, canonical, world, &mut poly_bbox);
     let wraps = world.wraps();
     // An empty multi-polygon contains nothing.
@@ -365,7 +259,7 @@ fn feature_within_polygons(
             let Some(first) = geometries.first() else {
                 return false;
             };
-            let mut point_bbox = DEFAULT_WITHIN_BBOX;
+            let mut point_bbox = i64::EMPTY_BBOX;
             let points = tile_points(first, canonical, wraps, &mut point_bbox, &poly_bbox);
             if !box_within_box(&point_bbox, &poly_bbox) {
                 return false;
@@ -374,7 +268,7 @@ fn feature_within_polygons(
             points.iter().all(|p| point_within_polygons(p, &polygons, BoundaryMode::Outside))
         }
         FeatureType::LineString => {
-            let mut line_bbox = DEFAULT_WITHIN_BBOX;
+            let mut line_bbox = i64::EMPTY_BBOX;
             let multi_line_string = tile_lines(&geometries, canonical, wraps, &mut line_bbox, &poly_bbox);
             if !box_within_box(&line_bbox, &poly_bbox) {
                 return false;
@@ -402,18 +296,6 @@ fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> Option<GeoJ
 
     ctx.error(POLYGON_REQUIRED.to_owned());
     None
-}
-
-/// The geometry of each feature of `geojson` that has one; a bare geometry
-/// is one.
-pub(crate) fn geojson_geometries(geojson: &GeoJson) -> Vec<&geojson::Geometry> {
-    match geojson {
-        GeoJson::Geometry(geometry) => vec![geometry],
-        GeoJson::Feature(feature) => feature.geometry.iter().collect(),
-        GeoJson::FeatureCollection(collection) => {
-            collection.features.iter().filter_map(|f| f.geometry.as_ref()).collect()
-        }
-    }
 }
 
 /// `["within", geojson]`: whether the feature lies inside the polygons.
@@ -525,6 +407,7 @@ impl Within {
 mod tests {
     use std::borrow::Cow;
 
+    use super::super::spatial::ray_intersect;
     use super::*;
     use crate::expression::Functions;
     use crate::expression::value::Value;
