@@ -113,7 +113,7 @@ with brotli, and `mise run web:size main` how that changed from another commit.
 The package exports the whole C API, so all of it is linked, as for a host that
 ships it. `--open` also opens a zoomable treemap of crate, module and function
 in the browser, colored by change in a comparison. The task builds the module as
-the release build does, keeping the function names that tools/wasm-size reads,
+the release build does, keeping the function names that tools/binary-size reads,
 and leaves out the name section, which the shipped module doesn't have.
 `--module` picks the package's WebGL2 build, the shaper, or this demo's modules
 instead.

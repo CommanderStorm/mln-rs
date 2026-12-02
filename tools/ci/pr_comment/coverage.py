@@ -15,7 +15,7 @@ MAX_RANGES_PER_FILE = 10
 
 # Top-level source directories used to normalize absolute paths emitted by
 # cargo-llvm-cov across Linux, macOS, and Windows runners.
-REPO_ROOT_DIRS = ("crates/", "src/", "examples/", "tools/", "vendor/")
+REPO_ROOT_DIRS = ("crates/", "src/", "examples/", "tools/")
 
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
