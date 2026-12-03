@@ -22,17 +22,28 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
+const defaultChromium =
+  process.platform === "darwin"
+    ? path.join(
+        process.env.PLAYWRIGHT_BROWSERS_PATH ??
+          path.join(homedir(), "Library/Caches/ms-playwright"),
+        "chromium-1228",
+        process.arch === "arm64" ? "chrome-mac-arm64" : "chrome-mac-x64",
+        "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+      )
+    : path.join(
+        process.env.PLAYWRIGHT_BROWSERS_PATH ??
+          path.join(homedir(), ".cache/ms-playwright"),
+        "chromium-1228",
+        "chrome-linux64/chrome",
+      );
+
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     chromium: {
       type: "string",
-      default: path.join(
-        process.env.PLAYWRIGHT_BROWSERS_PATH ??
-          path.join(homedir(), ".cache/ms-playwright"),
-        "chromium-1228",
-        "chrome-linux64/chrome",
-      ),
+      default: defaultChromium,
     },
   },
 });
@@ -66,6 +77,21 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
 const profile = await mkdtemp(path.join(tmpdir(), "mln-c-web-check-"));
+const gpuArgs =
+  process.platform === "linux"
+    ? [
+        "--enable-unsafe-webgpu",
+        "--enable-features=Vulkan",
+        "--use-angle=vulkan",
+        "--use-vulkan=swiftshader",
+        "--use-webgpu-adapter=swiftshader",
+      ]
+    : [
+        "--enable-unsafe-webgpu",
+        "--ignore-gpu-blocklist",
+        "--use-mock-keychain",
+        "--password-store=basic",
+      ];
 const chromium = spawn(
   options.chromium,
   [
@@ -73,11 +99,7 @@ const chromium = spawn(
     "--no-sandbox",
     "--no-first-run",
     "--disable-dev-shm-usage",
-    "--enable-unsafe-webgpu",
-    "--enable-features=Vulkan",
-    "--use-angle=vulkan",
-    "--use-vulkan=swiftshader",
-    "--use-webgpu-adapter=swiftshader",
+    ...gpuArgs,
     "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
     "about:blank",

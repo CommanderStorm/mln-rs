@@ -16,7 +16,11 @@ use mln_engine::Registry;
 use mln_engine::worker::worker_codec::{Encoded, RemoteWorkers, ReplySink, WorkerInstances};
 use mln_wire::host_bytes::HostBytes;
 use mln_wire::payload::Payload;
+use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
+
+type PortWithHandle = (web_sys::MessagePort, Option<Rc<WorkerHandle>>);
+type RespawnFn = Box<dyn Fn(usize) -> Option<PortWithHandle>>;
 
 /// Tile workers in the Web Workers at the other end of `ports` (at least
 /// one), which listen to their ports once a renderer takes the workers.
@@ -29,6 +33,17 @@ pub fn workers(
     registry: Arc<Registry>,
     on_fatal: impl Fn(usize, JsValue) + 'static,
     respawn: impl Fn(usize) -> Option<web_sys::MessagePort> + 'static,
+) -> RemoteWorkers {
+    workers_with_handles(ports.into_iter().map(|port| (port, None)).collect(), registry, on_fatal, move |instance| {
+        respawn(instance).map(|port| (port, None))
+    })
+}
+
+fn workers_with_handles(
+    ports: Vec<PortWithHandle>,
+    registry: Arc<Registry>,
+    on_fatal: impl Fn(usize, JsValue) + 'static,
+    respawn: impl Fn(usize) -> Option<PortWithHandle> + 'static,
 ) -> RemoteWorkers {
     RemoteWorkers::new(registry, move |sink| {
         let handlers = Rc::new(Handlers { sink, on_fatal: Box::new(on_fatal) });
@@ -51,18 +66,25 @@ struct Handlers {
 struct PortInstances {
     ports: Vec<Port>,
     handlers: Rc<Handlers>,
-    respawn: Box<dyn Fn(usize) -> Option<web_sys::MessagePort>>,
+    respawn: RespawnFn,
 }
 
-/// A port, and the listener that takes its messages.
+/// A port, the listener that takes its messages, and an optional handle to the
+/// pool worker serving it so retired workers terminate once their ports drop.
 struct Port {
     port: web_sys::MessagePort,
     _listener: Closure<dyn FnMut(web_sys::MessageEvent)>,
+    _worker: Option<Rc<WorkerHandle>>,
 }
 
 impl Port {
     /// Listens to `port`, as instance `instance`.
-    fn new(instance: usize, port: web_sys::MessagePort, handlers: &Rc<Handlers>) -> Port {
+    fn new(
+        instance: usize,
+        port: web_sys::MessagePort,
+        worker: Option<Rc<WorkerHandle>>,
+        handlers: &Rc<Handlers>,
+    ) -> Port {
         let handlers = Rc::clone(handlers);
         let listener = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
             let data = event.data();
@@ -80,7 +102,7 @@ impl Port {
             }
         });
         port.set_onmessage(Some(listener.as_ref().unchecked_ref()));
-        Port { port, _listener: listener }
+        Port { port, _listener: listener, _worker: worker }
     }
 
     fn disconnect(&self) {
@@ -91,13 +113,12 @@ impl Port {
 }
 
 impl PortInstances {
-    fn new(
-        ports: Vec<web_sys::MessagePort>,
-        handlers: Rc<Handlers>,
-        respawn: Box<dyn Fn(usize) -> Option<web_sys::MessagePort>>,
-    ) -> PortInstances {
-        let ports =
-            ports.into_iter().enumerate().map(|(instance, port)| Port::new(instance, port, &handlers)).collect();
+    fn new(ports: Vec<PortWithHandle>, handlers: Rc<Handlers>, respawn: RespawnFn) -> PortInstances {
+        let ports = ports
+            .into_iter()
+            .enumerate()
+            .map(|(instance, (port, worker))| Port::new(instance, port, worker, &handlers))
+            .collect();
         PortInstances { ports, handlers, respawn }
     }
 }
@@ -124,11 +145,11 @@ impl WorkerInstances for PortInstances {
     }
 
     fn replace(&mut self, instance: usize) -> bool {
-        let Some(port) = (self.respawn)(instance) else {
+        let Some((port, worker)) = (self.respawn)(instance) else {
             return false;
         };
         self.ports[instance].disconnect();
-        self.ports[instance] = Port::new(instance, port, &self.handlers);
+        self.ports[instance] = Port::new(instance, port, worker, &self.handlers);
         true
     }
 }
@@ -141,6 +162,41 @@ impl Drop for PortInstances {
     }
 }
 
+/// A Web Worker (or message target) owned by a pool generation. Calls
+/// `terminate()` when the last pool and map port referencing it drop.
+struct WorkerHandle(JsValue);
+
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        if let Ok(terminate) = js_sys::Reflect::get(&self.0, &JsValue::from_str("terminate"))
+            && let Ok(terminate) = terminate.dyn_into::<js_sys::Function>()
+        {
+            let _ = terminate.call0(&self.0);
+        }
+    }
+}
+
+/// One generation of the pool's Web Workers, with the `spawn` function that
+/// started them. Reconfiguring drops the pool's reference; connected maps keep
+/// the group alive until they disconnect, then its workers terminate.
+struct WorkerGroup {
+    spawn: js_sys::Function,
+    workers: Mutex<Vec<Rc<WorkerHandle>>>,
+}
+
+impl WorkerGroup {
+    fn respawn(&self, instance: usize) -> Result<(web_sys::MessagePort, Rc<WorkerHandle>), String> {
+        let worker = Rc::new(WorkerHandle(start_one(&self.spawn)?));
+        let port = port_to(&worker.0)?;
+        let old = {
+            let mut workers = self.workers.lock();
+            workers.get_mut(instance).map(|slot| std::mem::replace(slot, Rc::clone(&worker)))
+        };
+        drop(old);
+        Ok((port, worker))
+    }
+}
+
 /// How this instance starts its tile workers' Web Workers.
 #[derive(Default)]
 struct Pool {
@@ -149,8 +205,8 @@ struct Pool {
     count: Option<usize>,
     /// `spawn()` returns a new Web Worker (or what posts to one).
     spawn: Option<js_sys::Function>,
-    /// The Web Workers, once the first map side connected.
-    workers: Option<Vec<JsValue>>,
+    /// The active generation of Web Workers, once a map side connected.
+    workers: Option<Rc<WorkerGroup>>,
 }
 
 thread_local! {
@@ -158,21 +214,24 @@ thread_local! {
     static POOL: std::cell::RefCell<Pool> = std::cell::RefCell::new(Pool::default());
 }
 
-/// Sets how this instance starts its tile workers' Web Workers, before the
-/// first map side [`connect`]s: `count` of them (by default one fewer than
-/// the browser's logical processors, from one to four), each from
-/// `spawn()`, which returns a Web Worker. Without a `spawn`, none start, and
-/// each map side loads its tiles on the instance's thread. Each Web Worker
-/// gets a message `{module, port}` for each map side that connects:
+/// Sets how this instance starts its tile workers' Web Workers: `count` of
+/// them (by default one fewer than the browser's logical processors, from one
+/// to four), each from `spawn()`, which returns a Web Worker. Without a
+/// `spawn`, none start, and each map side loads its tiles on the instance's
+/// thread. Reconfiguring retires any active pool; its workers keep serving
+/// already-connected maps and terminate once those maps disconnect. Each Web
+/// Worker gets a message `{module, port}` for each map side that connects:
 /// `module` the instance's `WebAssembly.Module`, which it instantiates with
 /// the first, and `port` to serve with the module's `mlnWebServeTileWorker`
 /// export, which calls [`tile_worker::serve`](super::tile_worker::serve).
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebConfigureTileWorkers)]
 pub fn configure(count: Option<u32>, spawn: Option<js_sys::Function>) {
-    with_pool(|pool| {
+    let retired = with_pool(|pool| {
         pool.count = count.map(|count| count as usize);
         pool.spawn = spawn;
+        pool.workers.take()
     });
+    drop(retired);
 }
 
 fn with_pool<R>(f: impl FnOnce(&mut Pool) -> R) -> R {
@@ -188,18 +247,20 @@ fn default_count() -> usize {
     processors.saturating_sub(1).clamp(1, 4)
 }
 
-fn start(pool: &Pool) -> Result<Vec<JsValue>, String> {
-    let count = pool.count.unwrap_or_else(default_count);
+fn start(count: Option<usize>, spawn: Option<js_sys::Function>) -> Result<WorkerGroup, String> {
+    let count = count.unwrap_or_else(default_count);
     if count == 0 {
         return Err("the instance was configured with no tile workers".to_owned());
     }
-    (0..count).map(|_| start_one(pool)).collect()
-}
-
-fn start_one(pool: &Pool) -> Result<JsValue, String> {
-    let Some(spawn) = &pool.spawn else {
+    let Some(spawn) = spawn else {
         return Err("no tile worker spawn was set (`mlnWebConfigureTileWorkers`)".to_owned());
     };
+    let workers =
+        (0..count).map(|_| Ok(Rc::new(WorkerHandle(start_one(&spawn)?)))).collect::<Result<Vec<_>, String>>()?;
+    Ok(WorkerGroup { spawn, workers: Mutex::new(workers) })
+}
+
+fn start_one(spawn: &js_sys::Function) -> Result<JsValue, String> {
     spawn.call0(&JsValue::NULL).map_err(|error| format!("spawn() threw {error:?}"))
 }
 
@@ -217,28 +278,34 @@ fn port_to(worker: &JsValue) -> Result<web_sys::MessagePort, String> {
     Ok(channel.port1())
 }
 
-/// Connects a new map side to each of this instance's tile workers' Web
-/// Workers, which start with the first: one port to each, for
-/// [`workers`].
-pub fn connect() -> Result<Vec<web_sys::MessagePort>, String> {
-    with_pool(|pool| {
-        if pool.workers.is_none() {
-            pool.workers = Some(start(pool)?);
+/// Connects a new map side to the configured Web Worker pool, starting a pool
+/// generation on the first connection after [`configure`].
+pub(crate) fn connect_workers(
+    registry: Arc<Registry>,
+    on_fatal: impl Fn(usize, JsValue) + 'static,
+    on_respawn_error: impl Fn(usize, String) + 'static,
+) -> Result<RemoteWorkers, String> {
+    let (existing, count, spawn) =
+        with_pool(|pool| (pool.workers.as_ref().map(Rc::clone), pool.count, pool.spawn.clone()));
+    let (group, created) = match existing {
+        Some(group) => (group, false),
+        None => (Rc::new(start(count, spawn)?), true),
+    };
+    let workers = group.workers.lock().clone();
+    let ports = workers
+        .into_iter()
+        .map(|worker| Ok((port_to(&worker.0)?, Some(worker))))
+        .collect::<Result<Vec<_>, String>>()?;
+    if created {
+        let replaced = with_pool(|pool| pool.workers.replace(Rc::clone(&group)));
+        drop(replaced);
+    }
+    let respawn = move |instance: usize| match group.respawn(instance) {
+        Ok((port, worker)) => Some((port, Some(worker))),
+        Err(error) => {
+            on_respawn_error(instance, error);
+            None
         }
-        pool.workers.iter().flatten().map(port_to).collect()
-    })
-}
-
-/// Starts a Web Worker in place of the tile worker `instance`, which was
-/// lost, and returns a port to it for a map side; the map sides that connect
-/// later get it too.
-pub fn respawn(instance: usize) -> Result<web_sys::MessagePort, String> {
-    with_pool(|pool| {
-        let worker = start_one(pool)?;
-        let port = port_to(&worker)?;
-        if let Some(slot) = pool.workers.as_mut().and_then(|workers| workers.get_mut(instance)) {
-            *slot = worker;
-        }
-        Ok(port)
-    })
+    };
+    Ok(workers_with_handles(ports, registry, on_fatal, respawn))
 }

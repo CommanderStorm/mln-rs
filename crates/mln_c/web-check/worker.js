@@ -13,13 +13,18 @@ const log = (...args) => postMessage({ log: args.map(String) });
 const pkg = params.get("pkg");
 const driver = params.get("driver") ?? "core";
 
-// Counts the tile workers' Web Workers that the library starts.
+// Counts the tile workers' Web Workers that the library starts and terminates.
 let spawned = 0;
+let terminated = 0;
 const NativeWorker = globalThis.Worker;
 globalThis.Worker = class extends NativeWorker {
   constructor(...args) {
     super(...args);
     spawned++;
+  }
+  terminate() {
+    terminated++;
+    super.terminate();
   }
 };
 
@@ -765,15 +770,579 @@ async function showBorrowedWebGl() {
   wasm.mln_gpu_device_release(device);
 }
 
+/**
+ * Registers an async `plugin_source.h` GeoJSON source and a `GEOMETRY_TILES`
+ * `plugin_layer.h` layer into a custom `mln_registry`, configures a custom
+ * tile worker (`plugin_tile_worker.js`) passing a matching `mln_registry` to
+ * `mlnWebServeTileWorker(port, registry)`, renders a map until the plugin
+ * layer paints green over a red background, and verifies clean teardown.
+ */
+async function showPluginSourceAndLayer() {
+  const bytesView = (bytes) => {
+    const data = alloc(bytes.length, 4);
+    new Uint8Array(wasm.memory.buffer, data, bytes.length).set(bytes);
+    const pointer = alloc(8, 4);
+    view().setUint32(pointer, data, true);
+    view().setUint32(pointer + 4, bytes.length, true);
+    return { pointer, data, size: bytes.length };
+  };
+  const strView = (s) => bytesView(new TextEncoder().encode(s));
+
+  // Switch tile workers to the custom script that registers the plugin layer.
+  const pluginWorkerUrl = new URL(
+    `./plugin_tile_worker.js?pkg=${encodeURIComponent(pkg)}`,
+    import.meta.url,
+  );
+  glue.mlnWebConfigureTileWorkers(
+    1,
+    () => new Worker(pluginWorkerUrl, { type: "module" }),
+  );
+
+  // Create a minimal shader program with both WGSL (WebGPU) and GLSL ES (WebGL2).
+  const attrName = strView("pos");
+  const attrDesc = alloc(28, 4);
+  view().setUint32(attrDesc + 0, 28, true);
+  view().setUint32(attrDesc + 4, attrName.data, true);
+  view().setUint32(attrDesc + 8, attrName.size, true);
+  view().setUint32(attrDesc + 12, 25, true); // MLN_PLUGIN_ATTRIBUTE_FLOAT2
+  view().setUint32(attrDesc + 16, 0, true); // MLN_PLUGIN_VARIANTS_ALL
+
+  const wgslVert = strView(
+    "struct VertexOutput { @builtin(position) position: vec4<f32> };\n" +
+      "@vertex fn main(in: VertexInput) -> VertexOutput {\n" +
+      "  var out: VertexOutput;\n" +
+      "  out.position = vec4<f32>(in.pos, 0.0, 1.0);\n" +
+      "  return out;\n" +
+      "}\n",
+  );
+  const wgslFrag = strView(
+    "@fragment fn main() -> @location(0) vec4<f32> {\n" +
+      "  return vec4<f32>(0.0, 1.0, 0.0, 1.0);\n" +
+      "}\n",
+  );
+  const wgslSource = alloc(28, 4);
+  view().setUint32(wgslSource + 0, 28, true);
+  view().setUint32(wgslSource + 4, wgslVert.data, true);
+  view().setUint32(wgslSource + 8, wgslVert.size, true);
+  view().setUint32(wgslSource + 12, wgslFrag.data, true);
+  view().setUint32(wgslSource + 16, wgslFrag.size, true);
+
+  const glslVert = strView(
+    "void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }\n",
+  );
+  const glslFrag = strView(
+    "void main() { fragColor = vec4(0.0, 1.0, 0.0, 1.0); }\n",
+  );
+  const glslEsSource = alloc(44, 4);
+  view().setUint32(glslEsSource + 0, 44, true);
+  view().setUint32(glslEsSource + 4, glslVert.data, true);
+  view().setUint32(glslEsSource + 8, glslVert.size, true);
+  view().setUint32(glslEsSource + 12, glslFrag.data, true);
+  view().setUint32(glslEsSource + 16, glslFrag.size, true);
+
+  const progName = strView("test_web_plugin_prog");
+  const progDesc = alloc(80, 4);
+  view().setUint32(progDesc + 0, 80, true);
+  view().setUint32(progDesc + 4, progName.data, true);
+  view().setUint32(progDesc + 8, progName.size, true);
+  view().setUint32(progDesc + 28, 0, true); // MLN_PLUGIN_PROJECTION_MODE_NONE
+  view().setUint32(progDesc + 32, attrDesc, true);
+  view().setUint32(progDesc + 36, 1, true);
+  view().setUint32(progDesc + 64, wgslSource, true);
+  view().setUint32(progDesc + 76, glslEsSource, true);
+
+  const outHandle = alloc(8, 8);
+  check(
+    wasm.mln_plugin_program_create(progDesc, outHandle, prepare()),
+    "plugin: mln_plugin_program_create",
+  );
+  const program = view().getBigUint64(outHandle, true);
+
+  // Reusable descriptors for creating meshes and pushing draws.
+  const drawRange = alloc(20, 4);
+  view().setUint32(drawRange + 0, 0, true);
+  view().setUint32(drawRange + 4, 6, true);
+  view().setInt32(drawRange + 8, 0, true);
+  view().setUint32(drawRange + 12, 0, true);
+  view().setUint32(drawRange + 16, 1, true);
+
+  const vertAttr = alloc(16, 4);
+  view().setUint32(vertAttr + 0, attrName.data, true);
+  view().setUint32(vertAttr + 4, attrName.size, true);
+  view().setUint32(vertAttr + 8, 25, true); // MLN_PLUGIN_ATTRIBUTE_FLOAT2
+  view().setUint32(vertAttr + 12, 0, true); // offset
+
+  const vertBinding = alloc(20, 4);
+  view().setUint32(vertBinding + 4, 8, true); // stride
+  view().setUint32(vertBinding + 8, 0, true); // first_vertex
+  view().setUint32(vertBinding + 12, vertAttr, true);
+  view().setUint32(vertBinding + 16, 1, true);
+
+  const meshDesc = alloc(128, 8);
+  view().setUint32(meshDesc + 0, 128, true);
+  view().setBigUint64(meshDesc + 8, program, true);
+  view().setUint32(meshDesc + 32, 1, true); // MLN_PLUGIN_COLOR_MODE_UNBLENDED
+  view().setUint32(meshDesc + 80, 0, true); // MLN_PLUGIN_DRAW_MODE_TRIANGLES
+  view().setUint32(meshDesc + 88, vertBinding, true);
+  view().setUint32(meshDesc + 92, 1, true);
+  view().setUint32(meshDesc + 96, 4, true); // vertex_count
+  view().setUint32(meshDesc + 112, drawRange, true);
+  view().setUint32(meshDesc + 116, 1, true);
+
+  const drawOpts = alloc(32, 8);
+  view().setUint32(drawOpts + 0, 32, true);
+  view().setBigInt64(drawOpts + 8, 0n, true);
+  view().setUint8(drawOpts + 16, 0); // opaque = false (translucent pass draws above background)
+  view().setUint32(drawOpts + 20, 1, true); // MLN_PLUGIN_DEPTH_MODE_OFF
+
+  const outMeshPtr = alloc(4, 4);
+
+  // Plugin source: asynchronously delivers a GeoJSON feature for every requested tile.
+  const tileGeoJson = strView(
+    JSON.stringify({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {},
+          geometry: { type: "Point", coordinates: [0, 0] },
+        },
+      ],
+    }),
+  );
+  const tileResponse = alloc(40, 8);
+  view().setUint32(tileResponse + 0, 40, true);
+  view().setUint32(tileResponse + 4, 1, true); // MLN_PLUGIN_TILE_RESPONSE_GEOJSON
+  view().setUint32(tileResponse + 8, tileGeoJson.data, true);
+  view().setUint32(tileResponse + 12, tileGeoJson.size, true);
+
+  let fetchCount = 0;
+  let sourceReleased = false;
+  const sourceKey = callback((name, ...args) => {
+    if (name === "mln_plugin_source_fetch_tile_callback") {
+      const [_info, request] = args;
+      fetchCount++;
+      queueMicrotask(() => {
+        check(
+          wasm.mln_tile_request_deliver(request, tileResponse, prepare()),
+          "plugin source: deliver",
+        );
+      });
+    } else if (name === "mln_user_data_release") {
+      sourceReleased = true;
+    }
+  });
+
+  const sourceName = strView("test.web-plugin-source");
+  const sourceOpts = alloc(120, 8);
+  view().setUint32(sourceOpts + 0, 120, true);
+  view().setUint32(sourceOpts + 8, sourceName.data, true);
+  view().setUint32(sourceOpts + 12, sourceName.size, true);
+  view().setUint32(sourceOpts + 16, 1, true); // MLN_PLUGIN_SOURCE_KIND_GEOMETRY
+
+  const sourceHandler = alloc(32, 8);
+  view().setUint32(sourceHandler + 0, 32, true);
+  view().setUint32(
+    sourceHandler + 4,
+    glue.mlnWebUpcallPointer("mln_plugin_source_fetch_tile_callback"),
+    true,
+  );
+  view().setUint32(
+    sourceHandler + 8,
+    glue.mlnWebUpcallPointer("mln_plugin_source_cancel_tile_callback"),
+    true,
+  );
+  view().setUint32(sourceHandler + 12, sourceKey, true);
+  view().setUint32(
+    sourceHandler + 16,
+    glue.mlnWebUpcallPointer("mln_user_data_release"),
+    true,
+  );
+
+  // Plugin layer: `build_tile_geometry` intentionally fails if invoked on the
+  // map thread so the test verifies layout ran in `plugin_tile_worker.js`.
+  const layerKey = callback((name, ...args) => {
+    if (name === "mln_plugin_layer_create_instance_fn") {
+      const [_evaluated, outInstance] = args;
+      view().setUint32(outInstance, 1, true);
+      return 0;
+    } else if (name === "mln_plugin_layer_evaluate_fn") {
+      const [_instance, _cx, outEval] = args;
+      view().setUint32(outEval + 4, 2, true); // MLN_PLUGIN_RENDER_PASS_TRANSLUCENT
+    } else if (name === "mln_plugin_layer_create_tile_resources_fn") {
+      const [_instance, cx, prev, outTileRes] = args;
+      if (prev !== 0) {
+        view().setUint32(outTileRes, prev, true);
+        return 0;
+      }
+      const tile = wasm.mln_plugin_tile_cx_tile(cx);
+      const res = wasm.mln_plugin_tile_cx_resources(cx);
+      const projVariant = wasm.mln_plugin_tile_cx_projection_variant(cx);
+      const vb = wasm.mln_plugin_tile_geometry_vertices(tile, 0);
+      const ib = wasm.mln_plugin_tile_geometry_indexes(tile, 0);
+      if (vb === 0 || ib === 0) {
+        if (vb !== 0) wasm.mln_plugin_vertex_buffer_release(vb);
+        if (ib !== 0) wasm.mln_plugin_index_buffer_release(ib);
+        view().setUint32(outTileRes, 0, true);
+        return 0;
+      }
+      view().setUint32(vertBinding + 0, vb, true);
+      view().setUint32(meshDesc + 16, projVariant, true);
+      view().setUint32(meshDesc + 108, ib, true);
+      view().setUint32(outMeshPtr, 0, true);
+      const st = wasm.mln_plugin_resources_create_mesh(
+        res,
+        meshDesc,
+        outMeshPtr,
+      );
+      wasm.mln_plugin_vertex_buffer_release(vb);
+      wasm.mln_plugin_index_buffer_release(ib);
+      if (st !== 0) return st;
+      view().setUint32(outTileRes, view().getUint32(outMeshPtr, true), true);
+      return 0;
+    } else if (name === "mln_plugin_layer_destroy_tile_resources_fn") {
+      const [tileRes] = args;
+      if (tileRes !== 0) wasm.mln_plugin_mesh_release(tileRes);
+    } else if (name === "mln_plugin_layer_prepare_fn") {
+      const [_instance, cx, outDraws] = args;
+      const count = wasm.mln_plugin_prepare_cx_tile_count(cx);
+      const group = wasm.mln_plugin_draws_main(outDraws);
+      for (let i = 0; i < count; i++) {
+        const mesh = wasm.mln_plugin_prepare_cx_tile_resources(cx, i);
+        if (mesh !== 0) {
+          check(
+            wasm.mln_plugin_draw_group_push(group, mesh, drawOpts, 0, 0),
+            "plugin layer: draw_group_push",
+          );
+        }
+      }
+    } else if (name === "mln_plugin_layer_build_tile_geometry_fn") {
+      throw new Error(
+        "plugin layer build_tile_geometry ran on map thread instead of tile worker",
+      );
+    }
+    return 0;
+  });
+
+  const vtable = alloc(56, 4);
+  view().setUint32(vtable + 0, 56, true);
+  view().setUint32(
+    vtable + 4,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_create_instance_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 8,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_destroy_instance_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 12,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_evaluate_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 24,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_create_tile_resources_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 28,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_destroy_tile_resources_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 32,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_prepare_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 36,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_build_tile_geometry_fn"),
+    true,
+  );
+
+  const layerName = strView("test.web-plugin-layer");
+  const layerDesc = alloc(44, 4);
+  view().setUint32(layerDesc + 0, 44, true);
+  view().setUint32(layerDesc + 4, layerName.data, true);
+  view().setUint32(layerDesc + 8, layerName.size, true);
+  view().setUint32(layerDesc + 12, 2, true); // MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES
+  view().setUint32(layerDesc + 16, 0, true); // MLN_PLUGIN_TILE_ORDER_BY_ID
+  view().setUint32(layerDesc + 20, 0, true); // MLN_PLUGIN_TERRAIN_FLAT
+  view().setUint8(layerDesc + 24, 0);
+  view().setUint32(layerDesc + 36, vtable, true);
+  view().setUint32(layerDesc + 40, layerKey, true);
+
+  view().setBigUint64(outHandle, 0n, true);
+  check(
+    wasm.mln_registry_builder_create(outHandle, prepare()),
+    "plugin: mln_registry_builder_create",
+  );
+  const builder = view().getBigUint64(outHandle, true);
+  check(
+    wasm.mln_registry_builder_register_builtins(builder, prepare()),
+    "plugin: mln_registry_builder_register_builtins",
+  );
+  check(
+    wasm.mln_registry_builder_register_source_type(
+      builder,
+      sourceOpts,
+      sourceHandler,
+      prepare(),
+    ),
+    "plugin: mln_registry_builder_register_source_type",
+  );
+  check(
+    wasm.mln_registry_builder_register_layer_type(
+      builder,
+      layerDesc,
+      prepare(),
+    ),
+    "plugin: mln_registry_builder_register_layer_type",
+  );
+
+  view().setBigUint64(outHandle, 0n, true);
+  check(
+    wasm.mln_registry_builder_build(builder, outHandle, prepare()),
+    "plugin: mln_registry_builder_build",
+  );
+  const registry = view().getBigUint64(outHandle, true);
+  wasm.mln_registry_builder_release(builder);
+
+  const runtimeOpts = alloc(32, 8);
+  view().setUint32(runtimeOpts + 0, 32, true);
+  view().setBigUint64(runtimeOpts + 24, registry, true);
+  view().setBigUint64(outHandle, 0n, true);
+  check(
+    wasm.mln_runtime_create(runtimeOpts, outHandle, prepare()),
+    "plugin: mln_runtime_create",
+  );
+  const pluginRuntime = view().getBigUint64(outHandle, true);
+  wasm.mln_registry_release(registry);
+
+  const mapCreated = completion();
+  view().setBigUint64(outHandle, 0n, true);
+  check(
+    wasm.mln_runtime_create_map(
+      pluginRuntime,
+      options,
+      outHandle,
+      mapCreated.pointer,
+      prepare(),
+    ),
+    "plugin: mln_runtime_create_map",
+  );
+  const pluginMap = view().getBigUint64(outHandle, true);
+  check(await mapCreated.done, "plugin: the map");
+
+  const pluginStyle = {
+    version: 8,
+    sources: {
+      "plugin-src": { type: "test.web-plugin-source" },
+    },
+    layers: [
+      {
+        id: "bg",
+        type: "background",
+        paint: { "background-color": "#ff0000" },
+      },
+      {
+        id: "plugin-quad",
+        type: "test.web-plugin-layer",
+        source: "plugin-src",
+      },
+    ],
+  };
+  const pluginStyled = completion();
+  check(
+    wasm.mln_map_set_style_json(
+      pluginMap,
+      text(JSON.stringify(pluginStyle)),
+      pluginStyled.pointer,
+      prepare(),
+    ),
+    "plugin: mln_map_set_style_json",
+  );
+
+  const canvas = new OffscreenCanvas(SIZE, SIZE);
+  const handle = glue.mlnWebObjectInsert(canvas);
+  const target = alloc(64);
+  view().setUint32(target, 64, true);
+  view().setUint32(target + 4, 17, true); // MLN_RENDER_TARGET_KIND_WEB_CANVAS
+  view().setUint32(target + 8, SIZE, true);
+  view().setUint32(target + 12, SIZE, true);
+  view().setUint32(target + 16, handle, true);
+
+  let session = 0n;
+  let released = false;
+  let seen = "no plugin frame";
+  const outcome = new Promise(
+    (resolve, reject) => (settled = { resolve, reject }),
+  );
+  const timer = setTimeout(
+    () => settled.reject(new Error(`plugin: after 60 s, ${seen}`)),
+    60000,
+  );
+  outcome.finally(() => clearTimeout(timer)).catch(() => {});
+
+  const demandFrame = () => {
+    if (!released)
+      check(
+        wasm.mln_render_session_demand_frame(session, demand, prepare()),
+        "plugin: demand",
+      );
+  };
+
+  const attach = alloc(96);
+  view().setUint32(attach, 96, true);
+  view().setUint32(attach + 4, driver === "caller" ? 2 : 1, true);
+  view().setUint32(attach + 16, wake, true);
+  view().setUint32(
+    attach + 20,
+    callback(() => {
+      if (released) return;
+      view().setBigUint64(batch, 0n, true);
+      view().setUint32(results, 16, true);
+      check(
+        wasm.mln_render_session_drain_frame_results(
+          session,
+          batch,
+          results,
+          prepare(),
+        ),
+        "plugin: drain",
+      );
+      const count = view().getUint32(results + 12, true);
+      const stride = view().getUint32(results + 4, true);
+      const first = view().getUint32(results + 8, true);
+      let rendered = false;
+      let failed = false;
+      for (let i = 0; i < count; i++) {
+        const disposition = view().getUint32(first + i * stride + 4, true);
+        rendered ||= disposition === 0;
+        failed ||= disposition === 4;
+      }
+      wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+      if (failed)
+        settled.reject(new Error(`plugin failed: ${failureOf(session)}`));
+      if (!rendered) return;
+      frames++;
+      scratch.clearRect(0, 0, SIZE, SIZE);
+      scratch.drawImage(canvas, 0, 0);
+      const [r, g, b] = scratch.getImageData(SIZE / 2, SIZE / 2, 1, 1).data;
+      seen = `plugin center ${[r, g, b]}, fetches=${fetchCount}`;
+      if (g > 200 && r < 50 && b < 50 && fetchCount > 0) settled.resolve();
+    }),
+    true,
+  );
+  view().setUint32(attach + 40, wake, true);
+  view().setUint32(attach + 44, callback(demandFrame), true);
+  if (driver === "caller") {
+    let queued = false;
+    view().setUint32(attach + 64, wake, true);
+    view().setUint32(
+      attach + 68,
+      callback(() => {
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (!released)
+            check(
+              wasm.mln_render_session_service_driver_work(session, prepare()),
+              "plugin: service",
+            );
+        });
+      }),
+      true,
+    );
+  }
+
+  const attached = completion();
+  view().setBigUint64(outHandle, 0n, true);
+  check(
+    wasm.mln_map_attach(
+      pluginMap,
+      target,
+      0n,
+      attach,
+      outHandle,
+      attached.pointer,
+      prepare(),
+    ),
+    "plugin: mln_map_attach",
+  );
+  session = view().getBigUint64(outHandle, true);
+  check(await attached.done, "plugin: the attach");
+  check(await pluginStyled.done, "plugin: the style");
+  demandFrame();
+  await outcome;
+  log("plugin source + geometry layer rendered", seen);
+
+  // Reconfiguring while a session is still connected retires the plugin pool
+  // without killing its worker until the session disconnects.
+  const terminatedBeforeRestore = terminated;
+  const defaultWorkerUrl = new URL(`${pkg}/tile_worker.js`, import.meta.url);
+  glue.mlnWebConfigureTileWorkers(
+    undefined,
+    () => new Worker(defaultWorkerUrl, { type: "module" }),
+  );
+  if (terminated !== terminatedBeforeRestore) {
+    throw new Error(
+      `reconfiguring while a session is connected terminated its worker early (${terminated} vs ${terminatedBeforeRestore})`,
+    );
+  }
+
+  const detached = completion();
+  check(
+    wasm.mln_render_session_detach(session, detached.pointer, prepare()),
+    "plugin: detach",
+  );
+  check(await detached.done, "plugin: the detach");
+  const sessionRel = completion();
+  check(
+    wasm.mln_render_session_release(session, sessionRel.pointer, prepare()),
+    "plugin: session release",
+  );
+  check(await sessionRel.done, "plugin: the session release");
+  released = true;
+  if (terminated !== terminatedBeforeRestore + 1) {
+    throw new Error(
+      `releasing the last session on a retired pool should terminate its worker (${terminated} vs ${terminatedBeforeRestore + 1})`,
+    );
+  }
+  wasm.mln_web_object_release(handle);
+
+  const mapRel = completion();
+  check(
+    wasm.mln_map_release(pluginMap, mapRel.pointer, prepare()),
+    "plugin: map release",
+  );
+  check(await mapRel.done, "plugin: the map release");
+
+  const rtRel = completion();
+  check(
+    wasm.mln_runtime_release(pluginRuntime, rtRel.pointer, prepare()),
+    "plugin: runtime release",
+  );
+  check(await rtRel.done, "plugin: the runtime release");
+  wasm.mln_plugin_program_release(program);
+
+  if (!sourceReleased)
+    throw new Error("plugin source release_user_data did not run on teardown");
+}
+
 try {
   await show("the first session", "detach");
   await show("the second session", "abandon");
   await show("the third session", "detach");
   if (params.get("backend") === "gl") await showBorrowedWebGl();
+  await showPluginSourceAndLayer();
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: params.get("backend") === "gl" ? 4 : 3,
+    sessions: params.get("backend") === "gl" ? 5 : 4,
     frames,
     spawned,
   });

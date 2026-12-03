@@ -141,12 +141,23 @@ mod upcalls {
 mod tile_worker {
     use wasm_bindgen::prelude::*;
 
-    /// Runs tile workers for the map side at the other end of `port`, with
-    /// the registrations that the library's runtimes have.
+    /// Runs tile workers for the map side at the other end of `port`.
+    ///
+    /// When `registry` is omitted or `0` (`MLN_HANDLE_NULL`), tile workers lay
+    /// out with the default built-in registry. Pass an `mln_registry` handle
+    /// built on this Web Worker instance when the map uses custom plugin layer
+    /// types, expression functions, or projections.
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
-    pub fn serve(port: &web_sys::MessagePort) {
-        mln_runtime::web::tile_worker::serve(port, crate::registry::registry());
+    pub fn serve(port: &web_sys::MessagePort, registry: Option<u64>) -> Result<(), JsValue> {
+        let registry = match registry {
+            None | Some(0) => crate::registry::registry(),
+            Some(handle) => crate::registry::resolve(handle)
+                .map(|entry| std::sync::Arc::clone(&entry.registry))
+                .map_err(|error| JsValue::from_str(error.message()))?,
+        };
+        mln_runtime::web::tile_worker::serve(port, registry);
+        Ok(())
     }
 }
 

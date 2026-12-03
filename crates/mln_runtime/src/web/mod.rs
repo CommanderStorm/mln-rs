@@ -253,29 +253,20 @@ pub(crate) fn run_session_now(id: SessionId) {
 /// which leaves the tiles' jobs on the runtime's pool, in the pump's slices.
 /// A Web Worker that panics is replaced by a new one.
 pub(crate) fn tile_workers(registry: &Arc<Registry>) -> Option<RemoteWorkers> {
-    let ports = match tile_workers::connect() {
-        Ok(ports) => ports,
-        Err(error) => {
+    let fatal = |instance: usize, message: wasm_bindgen::JsValue| {
+        let message = message.as_string().unwrap_or_else(|| format!("{message:?}"));
+        tracing::error!(target: log_target::GENERAL, instance, error = message, "A tile worker panicked");
+    };
+    let on_respawn_error = |instance: usize, error: String| {
+        tracing::error!(target: log_target::GENERAL, instance, error = %error, "No tile worker took a lost one's place");
+    };
+    tile_workers::connect_workers(Arc::clone(registry), fatal, on_respawn_error)
+        .inspect_err(|error| {
             tracing::warn!(
                 target: log_target::GENERAL,
                 error = %error,
                 "The tile workers didn't start, so tiles load on this thread"
             );
-            return None;
-        }
-    };
-    let fatal = |instance: usize, message: wasm_bindgen::JsValue| {
-        let message = message.as_string().unwrap_or_else(|| format!("{message:?}"));
-        tracing::error!(target: log_target::GENERAL, instance, error = message, "A tile worker panicked");
-    };
-    let respawn = |instance: usize| {
-        tile_workers::respawn(instance)
-            .inspect_err(
-                |error| {
-                    tracing::error!(target: log_target::GENERAL, instance, error = %error, "No tile worker took a lost one's place");
-                },
-            )
-            .ok()
-    };
-    Some(tile_workers::workers(ports, Arc::clone(registry), fatal, respawn))
+        })
+        .ok()
 }

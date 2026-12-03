@@ -2859,16 +2859,15 @@ pub struct mln_gesture_result {
     pub event_count: usize,
     pub events: [mln_gesture_event; 4usize],
 }
-/** A JavaScript object that you lent the library, as a handle into the object
- table of the module instance that you loaded. 0 names no object.
+/** A handle to a JavaScript object in this module instance's object table.
 
- Make one with the module's JavaScript export `mlnWebObjectInsert(value)`. A
- handle is valid only in the instance that made it.
+ `0` names no object. Create handles with `mlnWebObjectInsert(value)`.
 
- A call that takes a handle takes its own reference to the object before it
- returns, so you may release the handle right after the call. A handle that
- the library gives you is valid until the release of the object that it came
- from, such as an acquired frame. Don't release those.*/
+ Lifetimes:
+ Valid only in the instance that created it. Functions that take a handle
+ retain their own reference before returning, so you may release the handle
+ right after the call. Handles given by the library stay valid until their
+ owner is released or the callback returns; don't release them.*/
 pub type mln_web_object = u32;
 /// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer.
 pub type mln_vulkan_non_dispatchable_handle = u64;
