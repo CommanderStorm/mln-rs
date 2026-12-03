@@ -46,6 +46,7 @@
     // The fixtures' manifest, whose hash names the directory they install in.
     "../tools/bench/fixtures.json",
     "../ffi/c/src/generated/**",
+    "../ffi/plugin-c/src/sys/generated.rs",
     "../crates/core/style/src/layers/*_layer_properties.rs",
     "../crates/core/style/src/light_properties.rs",
     "../crates/core/style/src/sky_properties.rs",

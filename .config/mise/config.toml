@@ -193,7 +193,7 @@ run_windows = "cargo doc --no-deps --workspace {{ usage.args | default(value=[])
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its
 # directory if it isn't found).
 [tasks."generate:c-abi"]
-description = "Regenerate the C library's bindings (ffi/c/src/generated) from its headers"
+description = "Regenerate the C library's bindings (ffi/c/src/generated) and the C plugin adapter's (ffi/plugin-c/src/sys/generated.rs) from its headers"
 run = "cargo run -q -p mln-rs-c-abi-gen"
 
 # From the files of deps.ucd, which it downloads first if `mise deps` hasn't.

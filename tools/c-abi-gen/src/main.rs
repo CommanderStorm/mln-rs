@@ -19,6 +19,10 @@
 //!   host's dispatcher (`ffi/c/src/web.rs`): the host can't put its own
 //!   functions in the module's function table.
 //!
+//! It also generates `ffi/plugin-c/src/sys/generated.rs`: bindgen's output for
+//! `registry.h`, `plugin_layer.h` and `plugin_source.h`, with the types they
+//! use from other headers.
+//!
 //! A function counts as defined when a `#[unsafe(no_mangle)]` function of its
 //! name is in a file under `ffi/c/src` outside `generated/`, at the
 //! module path that the file's path names.
@@ -87,6 +91,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         "use super::types::*;\nuse wasm_bindgen::JsValue;\n\nuse crate::web::dispatch;\n\n",
         trampolines,
     )?;
+    let plugin_items =
+        bindgen_items(&include_dir, &headers, r"maplibre_native_c[/\\](registry|plugin_layer|plugin_source)\.h")?;
+    write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     println!(
         "{function_count} functions from {} headers: {} defined, {stub_count} stubs",
         headers.len(),
@@ -121,13 +128,38 @@ fn headers(include_dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
 /// Runs bindgen over the headers and splits its output into the type and
 /// constant items and the function declarations.
 fn bind(include_dir: &Path, headers: &[String]) -> Result<(Vec<Item>, Vec<Signature>), Box<dyn Error>> {
+    let mut types = Vec::new();
+    let mut functions = Vec::new();
+    for item in bindgen_items(include_dir, headers, ".*")? {
+        match item {
+            Item::ForeignMod(foreign) => {
+                for foreign_item in foreign.items {
+                    match foreign_item {
+                        ForeignItem::Fn(function) => functions.push(function.sig),
+                        other => {
+                            return Err(format!("unexpected extern item: {}", other.to_token_stream()).into());
+                        }
+                    }
+                }
+            }
+            other => types.push(other),
+        }
+    }
+    functions.sort_by_key(|function| function.ident.to_string());
+    Ok((types, functions))
+}
+
+/// bindgen's output for the headers: the items declared in the headers whose
+/// paths under `include_dir` match the regex `allowlist`, and the types those
+/// items use.
+fn bindgen_items(include_dir: &Path, headers: &[String], allowlist: &str) -> Result<Vec<Item>, Box<dyn Error>> {
     let mut wrapper = String::new();
     for header in headers {
         writeln!(wrapper, "#include <{header}>")?;
     }
     let include = include_dir.to_str().ok_or("the include path is not UTF-8")?;
     // On Windows, clang names the headers it includes with either separator.
-    let headers_pattern = format!("{}[/\\\\].*", regex_escape(include).replace(r"\\", r"[/\\]"));
+    let headers_pattern = format!("{}[/\\\\]{allowlist}", regex_escape(include).replace(r"\\", r"[/\\]"));
     let bindings = bindgen::Builder::default()
         .header_contents("mln_c_abi_gen.h", &wrapper)
         // The headers are C23 (enums with fixed underlying types). MLN_BINDGEN
@@ -148,27 +180,7 @@ fn bind(include_dir: &Path, headers: &[String]) -> Result<(Vec<Item>, Vec<Signat
         .formatter(bindgen::Formatter::None)
         .parse_callbacks(Box::new(OwnMacrosOnly))
         .generate()?;
-    let file = syn::parse_file(&bindings.to_string())?;
-
-    let mut types = Vec::new();
-    let mut functions = Vec::new();
-    for item in file.items {
-        match item {
-            Item::ForeignMod(foreign) => {
-                for foreign_item in foreign.items {
-                    match foreign_item {
-                        ForeignItem::Fn(function) => functions.push(function.sig),
-                        other => {
-                            return Err(format!("unexpected extern item: {}", other.to_token_stream()).into());
-                        }
-                    }
-                }
-            }
-            other => types.push(other),
-        }
-    }
-    functions.sort_by_key(|function| function.ident.to_string());
-    Ok((types, functions))
+    Ok(syn::parse_file(&bindings.to_string())?.items)
 }
 
 /// Has bindgen parse only the headers' own macros, which are all named `MLN_`.
