@@ -19,8 +19,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
     GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, TargetFormats, TextureDesc, TextureFormat, TextureId,
-    TextureRegion, TextureUsage, VertexStep, WindowRing,
+    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, TargetFormats, TextureDesc, TextureFormat,
+    TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
@@ -63,9 +63,8 @@ struct Buffer {
 fn copy_mapped(allocation: &BufferAllocation, offset: usize, bytes: &[u8]) {
     let into = allocation.mapped_buffer();
     debug_assert!(!into.is_null());
-    // SAFETY: the mapping holds `stride` bytes for each window, each at
-    // least `contents.len()`, outside `bytes`. The batches that read
-    // this window have finished (`VulkanGpu::open_window`).
+    // SAFETY: the mapping holds the range, outside `bytes`, which no
+    // batch in flight reads (`VulkanGpu::open_window`, `VulkanGpu::stage`).
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), into.add(offset), bytes.len());
     }
@@ -337,6 +336,9 @@ pub struct VulkanGpu {
     /// What was destroyed, or used once, with the serial of the submit
     /// after which it goes.
     garbage: Vec<(u64, Garbage)>,
+    /// The memory that the copies of writes read, by the serial of the
+    /// submit that copies.
+    staging: StagingPages<BufferAllocation>,
     buffers: SlotMap<BufferId, Buffer>,
     textures: SlotMap<TextureId, Texture>,
     samplers: SlotMap<SamplerId, vk::Sampler>,
@@ -545,6 +547,7 @@ impl VulkanGpu {
             placeholder_sampler: vk::Sampler::null(),
             next_serial: 1,
             garbage: Vec::new(),
+            staging: StagingPages::default(),
             buffers: SlotMap::with_key(),
             textures: SlotMap::with_key(),
             samplers: SlotMap::with_key(),
@@ -898,6 +901,27 @@ impl VulkanGpu {
         Ok(frame)
     }
 
+    /// Copies `data` into staging memory that the next submit's copies
+    /// read, at an offset that every texel size divides: the buffer and the
+    /// offset.
+    fn stage(&mut self, data: &[u8]) -> Result<(vk::Buffer, u64), GpuError> {
+        let (device, allocator) = (self.device.shared.device(), &mut self.allocator);
+        let (staging, from) =
+            self.staging.take(self.next_serial, self.finished_serial, data.len() as u64, 16, |size| {
+                BufferAllocation::create(
+                    device,
+                    allocator,
+                    size as usize,
+                    vk::BufferUsageFlags::TRANSFER_SRC,
+                    MemoryLocation::CpuToGpu,
+                    "Gpu_Staging",
+                )
+                .ok_or_else(|| GpuError::Invalid("Vulkan couldn't make a staging buffer".to_owned()))
+            })?;
+        copy_mapped(staging, from as usize, data);
+        Ok((staging.buffer(), from))
+    }
+
     /// The window of uniform and storage buffers that the batch being built
     /// reads. Its first call in a batch waits for the batch that read the
     /// window before, then brings the window up to date.
@@ -933,6 +957,7 @@ impl VulkanGpu {
         if let Some(timer) = &mut self.timer {
             timer.finished(device, finished);
         }
+        self.staging.trim(finished, |staging| staging.destroy(device, &mut self.allocator));
         let done: Vec<_> = self.garbage.extract_if(.., |(serial, _)| *serial <= finished).collect();
         for (_, garbage) in done {
             self.destroy_now(garbage);
@@ -1902,23 +1927,11 @@ impl Gpu for VulkanGpu {
             unsafe { self.vk().cmd_update_buffer(uploads, target, offset, data) };
             return Ok(());
         }
-        let staging = BufferAllocation::create(
-            self.device.shared.device(),
-            &mut self.allocator,
-            data.len(),
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            MemoryLocation::CpuToGpu,
-            "Gpu_Staging",
-        )
-        .ok_or_else(|| GpuError::Invalid("Vulkan couldn't make a staging buffer".to_owned()))?;
-        // SAFETY: the mapping holds `data.len()` bytes, which nothing reads
-        // until the copy runs.
-        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), staging.mapped_buffer(), data.len()) };
-        let region = vk::BufferCopy { src_offset: 0, dst_offset: offset, size: data.len() as u64 };
+        let (staging, from) = self.stage(data)?;
+        let region = vk::BufferCopy { src_offset: from, dst_offset: offset, size: data.len() as u64 };
         // SAFETY: the command buffer is recording outside a render pass,
         // and the copy fits both buffers.
-        unsafe { self.vk().cmd_copy_buffer(uploads, staging.buffer(), target, &[region]) };
-        self.discard(Garbage::Buffer(staging));
+        unsafe { self.vk().cmd_copy_buffer(uploads, staging, target, &[region]) };
         Ok(())
     }
 
@@ -2055,18 +2068,7 @@ impl Gpu for VulkanGpu {
         }
         let (image, layout, aspect) = (entry.image.image(), entry.layout, entry.aspect);
         let uploads = self.uploads()?;
-        let staging = BufferAllocation::create(
-            self.device.shared.device(),
-            &mut self.allocator,
-            data.len(),
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            MemoryLocation::CpuToGpu,
-            "Gpu_Staging",
-        )
-        .ok_or_else(|| GpuError::Invalid("Vulkan couldn't make a staging buffer".to_owned()))?;
-        // SAFETY: the mapping holds `data.len()` bytes, which nothing reads
-        // until the copy runs.
-        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), staging.mapped_buffer(), data.len()) };
+        let (staging, from) = self.stage(data)?;
 
         let device = self.device.shared.device();
         let range = levels(aspect, 0, 1);
@@ -2080,6 +2082,7 @@ impl Gpu for VulkanGpu {
             (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER),
         );
         let copy = vk::BufferImageCopy::default()
+            .buffer_offset(from)
             .image_subresource(vk::ImageSubresourceLayers {
                 aspect_mask: aspect,
                 mip_level: 0,
@@ -2091,13 +2094,7 @@ impl Gpu for VulkanGpu {
         // SAFETY: the image is in the transfer destination layout, and the
         // staging buffer holds the region's texels.
         unsafe {
-            device.cmd_copy_buffer_to_image(
-                uploads,
-                staging.buffer(),
-                image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &[copy],
-            );
+            device.cmd_copy_buffer_to_image(uploads, staging, image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[copy]);
         }
         transition_image(
             device,
@@ -2108,7 +2105,6 @@ impl Gpu for VulkanGpu {
             (vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::empty()),
             (vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::TRANSFER),
         );
-        self.discard(Garbage::Buffer(staging));
         Ok(())
     }
 
@@ -2670,6 +2666,7 @@ impl Drop for VulkanGpu {
         for (_, Readback { staging, .. }) in self.readbacks.drain() {
             staging.destroy(device, allocator);
         }
+        self.staging.free(|staging| staging.destroy(device, allocator));
         // SAFETY: taken here only, and never used after.
         unsafe {
             ManuallyDrop::take(&mut self.placeholder_buffer).destroy(device, allocator);

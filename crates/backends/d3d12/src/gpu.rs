@@ -14,8 +14,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
     GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, TextureDesc, TextureFormat, TextureId, TextureRegion,
-    TextureUsage, VertexStep, WindowRing, destroy_unused,
+    ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, TextureDesc, TextureFormat, TextureId,
+    TextureRegion, TextureUsage, VertexStep, WindowRing, destroy_unused,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
@@ -63,7 +63,6 @@ use crate::root_signature::{
     self, ROOT_CONSTANTS, SAMPLER_INDICES, SAMPLER_TABLE, SPECIAL_CONSTANTS, TEXTURE_TABLE, View,
 };
 use crate::shaders::{CompiledProgram, ShaderCompiler};
-use crate::upload::UploadRing;
 use crate::{CustomLayerEncoder, CustomLayerPass, Device, conv};
 
 /// The alignment of a binding's offset: what a root CBV needs.
@@ -240,7 +239,8 @@ pub struct D3d12Gpu {
     /// The windows of uniform and storage buffers across batches in flight.
     windows: WindowRing,
     buffers: SlotMap<BufferId, Buffer>,
-    upload: UploadRing,
+    /// The upload memory that the copies of writes read, by batch.
+    upload: StagingPages<BufferMemory>,
     /// The resources of the vertex and index buffers that the copies of the
     /// batch write, which they transition to and from the copy state.
     copied: HashSet<usize>,
@@ -403,7 +403,7 @@ impl D3d12Gpu {
             serial: 1,
             windows: WindowRing::new(WINDOWS),
             buffers: SlotMap::with_key(),
-            upload: UploadRing::default(),
+            upload: StagingPages::default(),
             copied: HashSet::default(),
             copied_resources: Vec::new(),
             textures: SlotMap::with_key(),
@@ -545,6 +545,15 @@ impl D3d12Gpu {
     fn completed(&self) -> u64 {
         // SAFETY: a plain query.
         unsafe { self.fence.GetCompletedValue() }
+    }
+
+    /// Room for `size` bytes of upload memory, at a multiple of
+    /// `alignment`, that the batch being recorded reads: the memory and
+    /// the offset in it.
+    fn stage(&mut self, size: u64, alignment: u64) -> Result<(&mut BufferMemory, u64), GpuError> {
+        let completed = self.completed();
+        let memory = &mut self.memory;
+        self.upload.take(self.serial, completed, size, alignment, |size| memory.buffer(MemoryLocation::CpuToGpu, size))
     }
 
     /// The error of a failed D3D12 call, with why the device was removed
@@ -851,6 +860,8 @@ impl D3d12Gpu {
         if let Some(timer) = &mut self.timer {
             timer.finished(completed);
         }
+        let memory = &mut self.memory;
+        self.upload.trim(completed, |upload| memory.free_buffer(upload));
         let done: Vec<_> = self.garbage.extract_if(.., |(serial, _)| *serial <= completed).collect();
         for (_, garbage) in done {
             self.free(garbage);
@@ -953,10 +964,10 @@ impl Gpu for D3d12Gpu {
             return Ok(());
         }
         let (resource, at) = (entry.memory.resource.clone(), entry.memory.offset + offset);
-        let completed = self.completed();
-        let upload = self.upload.write(&mut self.memory, self.serial, completed, length, 4, |bytes| {
-            bytes.copy_from_slice(data);
-        })?;
+        let (upload, from) = self.stage(length, 4)?;
+        // SAFETY: no batch that reads these bytes runs (`StagingPages`).
+        unsafe { upload.write(from as usize, data) };
+        let (upload, from) = (upload.resource.clone(), upload.offset + from);
         let list = self.copy_list()?;
         let first = self.copied.insert(resource.as_raw() as usize);
         // SAFETY: both buffers live until the copy finishes: the upload page
@@ -971,7 +982,7 @@ impl Gpu for D3d12Gpu {
                     D3D12_RESOURCE_STATE_COPY_DEST,
                 )]);
             }
-            list.CopyBufferRegion(&resource, at, &upload.resource, upload.offset, length);
+            list.CopyBufferRegion(&resource, at, &upload, from, length);
         }
         if first {
             self.copied_resources.push(resource);
@@ -1038,19 +1049,14 @@ impl Gpu for D3d12Gpu {
         let row_pitch = bytes_per_row.next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT as usize);
         let rows = region.size.height as usize;
         let (dxgi_format, rest) = (entry.format, entry.rest);
-        let completed = self.completed();
-        let upload = self.upload.write(
-            &mut self.memory,
-            self.serial,
-            completed,
-            (row_pitch * rows) as u64,
-            u64::from(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT),
-            |bytes| {
-                for (row, source) in bytes.chunks_mut(row_pitch).zip(data.chunks(bytes_per_row)) {
-                    row[..bytes_per_row].copy_from_slice(source);
-                }
-            },
-        )?;
+        let length = row_pitch * rows;
+        let (upload, from) = self.stage(length as u64, u64::from(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT))?;
+        // SAFETY: no batch that reads these bytes runs (`StagingPages`).
+        let bytes = &mut unsafe { upload.bytes_mut() }[from as usize..][..length];
+        for (row, source) in bytes.chunks_mut(row_pitch).zip(data.chunks(bytes_per_row)) {
+            row[..bytes_per_row].copy_from_slice(source);
+        }
+        let (upload, from) = (upload.resource.clone(), upload.offset + from);
         let list = self.copy_list()?;
         let resource = &self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?.memory.resource;
         let dst = D3D12_TEXTURE_COPY_LOCATION {
@@ -1062,11 +1068,11 @@ impl Gpu for D3d12Gpu {
         };
         let src = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: as above.
-            pResource: unsafe { std::mem::transmute_copy(&upload.resource) },
+            pResource: unsafe { std::mem::transmute_copy(&upload) },
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
             Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
                 PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                    Offset: upload.offset,
+                    Offset: from,
                     Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
                         Format: dxgi_format,
                         Width: region.size.width,
@@ -1767,7 +1773,7 @@ impl Drop for D3d12Gpu {
         if let Some(spare) = self.spare_readback.take() {
             memory.free_buffer(spare);
         }
-        self.upload.free(memory);
+        self.upload.free(|upload| memory.free_buffer(upload));
     }
 }
 

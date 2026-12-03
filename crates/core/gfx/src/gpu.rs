@@ -20,6 +20,7 @@
 
 mod ids;
 mod pass;
+mod staging;
 pub mod validation;
 mod windows;
 
@@ -31,6 +32,7 @@ pub use self::ids::{
     TextureId,
 };
 pub use self::pass::{DynamicChanges, PassState};
+pub use self::staging::StagingPages;
 pub use self::windows::{BufferWindows, WindowRing, WindowSync};
 use crate::color_mode::{BlendFunction, Mask, Rgba};
 use crate::cull_face_mode::CullFaceMode;

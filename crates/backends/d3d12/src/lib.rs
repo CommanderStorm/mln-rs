@@ -32,7 +32,6 @@ mod renderer_backend;
 mod root_signature;
 mod shaders;
 mod surface_target;
-mod upload;
 
 /// The `tracing` targets of this crate's events (`mln_gfx`'s crate docs).
 mod log_target {

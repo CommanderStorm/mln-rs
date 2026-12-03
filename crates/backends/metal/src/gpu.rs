@@ -17,9 +17,9 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, DepthState, Draw,
     FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilState, TargetFormats, TextureDesc,
-    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout,
-    VertexStep, WindowRing,
+    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilState, TargetFormats,
+    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute,
+    VertexBufferLayout, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
 use mln_gfx::shaders::program::Program;
@@ -79,7 +79,7 @@ struct Buffer {
 fn copy_shared(buffer: &ProtocolObject<dyn MTLBuffer>, offset: usize, bytes: &[u8]) {
     debug_assert!(offset + bytes.len() <= buffer.length());
     // SAFETY: the buffer is shared and holds the range, which no command
-    // buffer in flight reads (`MetalGpu::open_window`).
+    // buffer in flight reads (`MetalGpu::open_window`, `MetalGpu::stage`).
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.contents().as_ptr().cast::<u8>().add(offset), bytes.len());
     }
@@ -258,64 +258,57 @@ fn record<O: Message>(
     true
 }
 
-/// A copy out of the staging buffer of a flush.
+/// A copy out of staging memory, from offset `from` in `staging`.
 enum Upload {
-    Buffer { from: usize, to: Id<dyn MTLBuffer>, offset: usize, size: usize },
-    Texture { from: usize, to: Id<dyn MTLTexture>, region: TextureRegion, bytes_per_row: usize },
+    Buffer {
+        staging: Id<dyn MTLBuffer>,
+        from: usize,
+        to: Id<dyn MTLBuffer>,
+        offset: usize,
+        size: usize,
+    },
+    Texture {
+        staging: Id<dyn MTLBuffer>,
+        from: usize,
+        to: Id<dyn MTLTexture>,
+        region: TextureRegion,
+        bytes_per_row: usize,
+    },
 }
 
-/// The writes since the last flush, which the next one copies in before
-/// its passes.
-#[derive(Default)]
-struct Uploads {
-    data: Vec<u8>,
-    copies: Vec<Upload>,
-}
-
-impl Uploads {
-    /// Appends `data` at an offset that every texel size divides, and
-    /// returns the offset.
-    fn push(&mut self, data: &[u8]) -> usize {
-        let from = self.data.len().next_multiple_of(16);
-        self.data.resize(from, 0);
-        self.data.extend_from_slice(data);
-        from
-    }
-
-    /// Encodes the copies out of `staging`, which holds `data`.
-    fn encode(&self, command_buffer: &ProtocolObject<dyn MTLCommandBuffer>, staging: &ProtocolObject<dyn MTLBuffer>) {
-        let Some(blit) = command_buffer.blitCommandEncoder() else {
-            return;
-        };
-        for upload in &self.copies {
-            // SAFETY: the write checked each copy's range against its
-            // destination, and `push` put its data at `from`.
-            unsafe {
-                match upload {
-                    Upload::Buffer { from, to, offset, size } => {
-                        blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                            staging, *from, to, *offset, *size,
-                        );
-                    }
-                    Upload::Texture { from, to, region, bytes_per_row } => {
-                        let (width, height) = (region.size.width as usize, region.size.height as usize);
-                        blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-                            staging,
-                            *from,
-                            *bytes_per_row,
-                            bytes_per_row * height,
-                            MTLSize { width, height, depth: 1 },
-                            to,
-                            0,
-                            0,
-                            MTLOrigin { x: region.x as usize, y: region.y as usize, z: 0 },
-                        );
-                    }
+/// Encodes `copies` into `command_buffer`.
+fn encode_uploads(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>, copies: &[Upload]) {
+    let Some(blit) = command_buffer.blitCommandEncoder() else {
+        return;
+    };
+    for upload in copies {
+        // SAFETY: the write checked each copy's range against its
+        // destination, and `MetalGpu::stage` put its data at `from`.
+        unsafe {
+            match upload {
+                Upload::Buffer { staging, from, to, offset, size } => {
+                    blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                        staging, *from, to, *offset, *size,
+                    );
+                }
+                Upload::Texture { staging, from, to, region, bytes_per_row } => {
+                    let (width, height) = (region.size.width as usize, region.size.height as usize);
+                    blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                        staging,
+                        *from,
+                        *bytes_per_row,
+                        bytes_per_row * height,
+                        MTLSize { width, height, depth: 1 },
+                        to,
+                        0,
+                        0,
+                        MTLOrigin { x: region.x as usize, y: region.y as usize, z: 0 },
+                    );
                 }
             }
         }
-        blit.endEncoding();
     }
+    blit.endEncoding();
 }
 
 /// Whether a committed command buffer has finished, which its completed
@@ -358,8 +351,8 @@ type BeforeCommit = Box<dyn Fn(&ProtocolObject<dyn MTLCommandBuffer>)>;
 /// Draws encode into a render encoder of the frame's command buffer at
 /// once. Uniform and storage buffers are in shared memory, with a window
 /// for each of the last three flushes, which writes reach at once.
-/// Other writes go into a staging buffer that a command buffer of their
-/// own, committed ahead of the frame's at each flush, copies in. Command
+/// Other writes go into staging pages that a command buffer of their own,
+/// committed ahead of the frame's at each flush, copies in. Command
 /// buffers keep what they use alive, so a destroyed resource goes once the
 /// command buffers that use it do. Each call that encodes commands or
 /// compiles a pipeline drains an autorelease pool of its own.
@@ -379,7 +372,12 @@ pub struct MetalGpu {
     bindings: SlotMap<BindingsId, Bindings>,
     geometries: SlotMap<GeometryId, Geometry>,
     dependents: Dependents,
-    uploads: Uploads,
+    /// The copies of the writes since the last flush, which the next one
+    /// makes before its passes.
+    uploads: Vec<Upload>,
+    /// The memory that `uploads` copy from, by the number of the command
+    /// buffer that copies.
+    staging: StagingPages<Id<dyn MTLBuffer>>,
     /// The windows of uniform and storage buffers across flushes.
     windows: WindowRing,
     /// The number of flushes that committed a frame's command buffer.
@@ -443,7 +441,8 @@ impl MetalGpu {
             bindings: SlotMap::with_key(),
             geometries: SlotMap::with_key(),
             dependents: Dependents::default(),
-            uploads: Uploads::default(),
+            uploads: Vec::new(),
+            staging: StagingPages::default(),
             windows: WindowRing::new(WINDOWS),
             frames: 0,
             window_reads: [0; WINDOWS],
@@ -521,11 +520,13 @@ impl MetalGpu {
         !(self.waits.is_empty() && self.signals.is_empty() && self.presents.is_empty())
     }
 
-    /// Forgets the command buffers whose completed handlers have run.
+    /// Forgets the command buffers whose completed handlers have run, and
+    /// frees the staging memory they leave that later flushes don't reuse.
     fn retire(&mut self) {
         while self.in_flight.front().is_some_and(|(_, completion)| completion.is_done()) {
             self.in_flight.pop_front();
         }
+        self.staging.trim(self.finished(), drop);
         #[cfg(feature = "bench")]
         {
             let finished = self.finished();
@@ -557,6 +558,22 @@ impl MetalGpu {
         for (_, completion) in self.in_flight.iter().take_while(|(at, _)| *at <= number) {
             completion.wait();
         }
+    }
+
+    /// Copies `data` into staging memory that the next flush's copies read,
+    /// at an offset that every texel size divides: the memory and the
+    /// offset.
+    fn stage(&mut self, data: &[u8]) -> Result<(Id<dyn MTLBuffer>, usize), GpuError> {
+        let device = self.device.device();
+        // The next flush's copies are its first command buffer.
+        let (staging, from) =
+            self.staging.take(self.submitted + 1, self.finished(), data.len() as u64, 16, |size| {
+                device
+                    .newBufferWithLength_options(size as usize, MTLResourceOptions::StorageModeShared)
+                    .ok_or_else(|| GpuError::Invalid("Metal made no staging buffer".to_owned()))
+            })?;
+        copy_shared(staging, from as usize, data);
+        Ok((staging.clone(), from as usize))
     }
 
     /// The window of uniform and storage buffers that the flush being
@@ -624,13 +641,9 @@ impl MetalGpu {
     /// does. Call it in an autorelease pool, outside a pass.
     fn commit_frame(&mut self) -> Result<(), GpuError> {
         self.retire();
-        if !self.uploads.copies.is_empty() {
-            let data = &self.uploads.data;
-            let staging =
-                new_metal_buffer(self.device.device(), Some(data), data.len(), MTLResourceOptions::StorageModeShared)
-                    .ok_or_else(|| GpuError::Invalid("Metal made no staging buffer".to_owned()))?;
+        if !self.uploads.is_empty() {
             let uploads = self.command_buffer("uploads")?;
-            std::mem::take(&mut self.uploads).encode(&uploads, &staging);
+            encode_uploads(&uploads, &std::mem::take(&mut self.uploads));
             self.commit(&uploads);
         }
         if self.frame.is_none() && !self.has_sync() {
@@ -887,30 +900,6 @@ impl MetalGpu {
             .ok_or_else(|| GpuError::Invalid(format!("{}: Metal made no render encoder", pass.label)))?;
         encoder.setLabel(Some(&NSString::from_str(pass.label)));
         Ok(encoder)
-    }
-}
-
-/// Copies `data` into a new buffer of `size` bytes, or allocates an empty
-/// one when there is no data.
-fn new_metal_buffer(
-    device: &ProtocolObject<dyn MTLDevice>,
-    data: Option<&[u8]>,
-    size: usize,
-    usage: MTLResourceOptions,
-) -> Option<Id<dyn MTLBuffer>> {
-    match data.filter(|d| !d.is_empty() && size != 0) {
-        Some(data) => {
-            debug_assert!(data.len() >= size);
-            // SAFETY: `data` holds at least `size` bytes, which Metal copies.
-            unsafe {
-                device.newBufferWithBytes_length_options(
-                    NonNull::new_unchecked(data.as_ptr().cast_mut().cast::<std::ffi::c_void>()),
-                    size,
-                    usage,
-                )
-            }
-        }
-        None => device.newBufferWithLength_options(size.max(1), usage),
     }
 }
 
@@ -1432,8 +1421,8 @@ impl Gpu for MetalGpu {
             }
         } else if size > 0 {
             let to = entry.buffer.clone();
-            let from = self.uploads.push(data);
-            self.uploads.copies.push(Upload::Buffer { from, to, offset, size });
+            let (staging, from) = self.stage(data)?;
+            self.uploads.push(Upload::Buffer { staging, from, to, offset, size });
         }
         Ok(())
     }
@@ -1482,8 +1471,8 @@ impl Gpu for MetalGpu {
         let bytes_per_row = region.write_bytes_per_row(size, format, data)?;
         if !data.is_empty() {
             let to = texture.clone();
-            let from = self.uploads.push(data);
-            self.uploads.copies.push(Upload::Texture { from, to, region, bytes_per_row });
+            let (staging, from) = self.stage(data)?;
+            self.uploads.push(Upload::Texture { staging, from, to, region, bytes_per_row });
         }
         Ok(())
     }
