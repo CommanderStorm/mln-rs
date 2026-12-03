@@ -485,7 +485,7 @@ mod tests {
     /// one; those that read more of a feature evaluate each feature.
     #[test]
     fn grouped_mlt_selection_matches_each_feature() {
-        let data = TileData::Mlt(MltTile::new(Arc::new(roads_mlt()), true));
+        let data = TileData::Mlt(MltTile::new(Arc::new(roads_mlt())));
         let layer = data.layer("roads").unwrap().unwrap();
         let grouped = [
             r#"["==", ["get", "class"], "motorway"]"#,

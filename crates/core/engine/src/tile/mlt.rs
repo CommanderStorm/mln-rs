@@ -5,8 +5,8 @@
 // out with one value or absence per feature. A feature is an index into the
 // columns, and reads its geometry from them when asked.
 //
-// A tile mlt-core can't decode, and one that uses FastPFOR where it isn't
-// enabled, is logged and reads as a tile without layers.
+// A tile mlt-core can't decode is logged and reads as a tile without
+// layers.
 
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -18,7 +18,6 @@ use mln_style::feature::{
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
-use mlt_core::wire::{Analyze as _, LogicalEncoding, PhysicalEncoding};
 use mlt_core::{GeometryType, GeometryValues, ParsedLayer01, ParsedProperty};
 
 use crate::log_target;
@@ -27,7 +26,6 @@ use crate::tile::tile_data::FeatureGroups;
 
 struct MltData {
     bytes: Arc<Vec<u8>>,
-    fast_pfor_enabled: bool,
     promote_id: Option<Arc<PromoteId>>,
     /// The decoded layers, in tile order.
     layers: OnceLock<Vec<Layer>>,
@@ -38,18 +36,17 @@ struct MltData {
 pub struct MltTile(Arc<MltData>);
 
 impl MltTile {
-    /// Tile data that decodes `bytes`; with `fast_pfor_enabled` false, a tile
-    /// that uses FastPFOR integer encoding has no layers.
+    /// Tile data that decodes `bytes`.
     #[must_use]
-    pub fn new(bytes: Arc<Vec<u8>>, fast_pfor_enabled: bool) -> Self {
-        Self::with_promote_id(bytes, fast_pfor_enabled, None)
+    pub fn new(bytes: Arc<Vec<u8>>) -> Self {
+        Self::with_promote_id(bytes, None)
     }
 
     /// Tile data whose features take their ids from the properties that
     /// `promote_id` names.
     #[must_use]
-    pub fn with_promote_id(bytes: Arc<Vec<u8>>, fast_pfor_enabled: bool, promote_id: Option<Arc<PromoteId>>) -> Self {
-        MltTile(Arc::new(MltData { bytes, fast_pfor_enabled, promote_id, layers: OnceLock::new() }))
+    pub fn with_promote_id(bytes: Arc<Vec<u8>>, promote_id: Option<Arc<PromoteId>>) -> Self {
+        MltTile(Arc::new(MltData { bytes, promote_id, layers: OnceLock::new() }))
     }
 
     /// The source's `promoteId` that the features take their ids from.
@@ -64,14 +61,9 @@ impl MltTile {
         &self.0.bytes
     }
 
-    #[must_use]
-    pub(crate) fn fast_pfor_enabled(&self) -> bool {
-        self.0.fast_pfor_enabled
-    }
-
     fn layers(&self) -> &[Layer] {
         self.0.layers.get_or_init(|| {
-            decode(&self.0.bytes, self.0.fast_pfor_enabled).unwrap_or_else(|e| {
+            decode(&self.0.bytes).unwrap_or_else(|e| {
                 tracing::warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
                 Vec::new()
             })
@@ -92,7 +84,7 @@ impl MltTile {
 
 /// Decodes the tile's layers; a layer of a version mlt-core reads but this
 /// doesn't is skipped.
-fn decode(data: &[u8], fast_pfor_enabled: bool) -> Result<Vec<Layer>, String> {
+fn decode(data: &[u8]) -> Result<Vec<Layer>, String> {
     let error = |e: mlt_core::MltError| e.to_string();
     let mut parser = mlt_core::Parser::default();
     let mut decoder = mlt_core::Decoder::default();
@@ -101,22 +93,9 @@ fn decode(data: &[u8], fast_pfor_enabled: bool) -> Result<Vec<Layer>, String> {
         let mlt_core::Layer::Tag01(layer) = layer else {
             continue;
         };
-        if !fast_pfor_enabled && uses_fast_pfor(&layer) {
-            return Err("FastPFOR decoding is not enabled".to_owned());
-        }
         layers.push(Layer::new(&layer.decode_all(&mut decoder).map_err(error)?)?);
     }
     Ok(layers)
-}
-
-/// Whether an integer or vertex stream of the layer uses FastPFOR.
-fn uses_fast_pfor(layer: &mlt_core::Layer01<'_>) -> bool {
-    let mut found = false;
-    layer.for_each_stream(&mut |meta| {
-        found |= matches!(meta.encoding.physical, PhysicalEncoding::FastPFor(_))
-            && matches!(meta.encoding.logical, LogicalEncoding::Int(_) | LogicalEncoding::Vertex(_));
-    });
-    found
 }
 
 /// A property column: each feature's value, `None` for an absent one.
@@ -666,7 +645,7 @@ mod tests {
 
     #[test]
     fn features_read_their_columns() {
-        let tile = MltTile::new(Arc::new(tile()), false);
+        let tile = MltTile::new(Arc::new(tile()));
         let layer = tile.layer("l").unwrap();
         assert_eq!((layer.name(), layer.len()), ("l", 3));
         let [multi_point, polygon, line] = [0, 1, 2].map(|i| layer.feature(i).unwrap());
@@ -699,7 +678,7 @@ mod tests {
     fn clones_share_the_decoded_layers() {
         let path = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("testdata/test/fixtures/map/issue12432/0-0-0.mlt");
-        let tile = MltTile::new(Arc::new(std::fs::read(path).unwrap()), false);
+        let tile = MltTile::new(Arc::new(std::fs::read(path).unwrap()));
         let layers: Vec<usize> = std::thread::scope(|scope| {
             let threads: Vec<_> = (0..4)
                 .map(|_| {

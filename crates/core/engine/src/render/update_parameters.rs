@@ -53,7 +53,6 @@ pub struct UpdateParameters {
     /// [`RendererEvent::RenderFrameFinished`]: crate::RendererEvent::RenderFrameFinished
     pub update_id: u64,
     pub cross_source_collisions: bool,
-    pub fast_pfor_enabled: bool,
     /// The map's [`fade_duration`](crate::map::MapOptions::fade_duration).
     pub fade_duration: Option<std::time::Duration>,
     /// Whether symbols and patterns fade: once the map went idle, so what

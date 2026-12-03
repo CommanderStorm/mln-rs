@@ -192,7 +192,7 @@ pub(crate) fn mlt_layers(data: &[u8]) -> Result<BTreeSet<String>, String> {
 }
 
 /// `tile` as MLT, every polygon with the triangles that draw it, and no
-/// FastPFOR, which mln-rs reads only when a map enables it.
+/// FastPFOR, so the benchmarks' tiles stay as they were recorded.
 pub(crate) fn encode_mlt(mvt: &[u8]) -> Result<Vec<u8>, String> {
     use mlt_core::encoder::{EncoderConfig, Network, Profile, Tessellation};
 

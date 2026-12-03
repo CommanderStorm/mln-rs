@@ -1084,9 +1084,6 @@ pub struct mln_map_options {
  mln_render_session_resize() while a render session is attached.*/
     pub initial_extent: mln_logical_extent,
     pub map_mode: mln_map_mode,
-    /** Whether the map decodes MapLibre Tiles (MLT) that use FastPFOR integer
- encoding. Without it, such tiles fail to load.*/
-    pub fast_pfor_enabled: bool,
     /// The events that the map reports. Without it, the map reports them all.
     pub event_mask: mln_runtime_event_flags,
     /** Whether the map keeps tiles in memory after they leave the view, so they

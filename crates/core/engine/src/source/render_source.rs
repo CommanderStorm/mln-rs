@@ -114,8 +114,6 @@ pub(crate) trait RenderSource {
     /// another part of the update reads before the sources update.
     fn update_origin(&mut self, _store: &mut TileStore, _style_source: &Source, _parameters: &UpdateParameters) {}
 
-    fn set_fast_pfor_enabled(&mut self, _enable: bool) {}
-
     fn dump_debug_logs(&self);
 
     /// The deepest zoom the source has tiles of; `None` for a source without

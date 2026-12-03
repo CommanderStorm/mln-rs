@@ -318,7 +318,6 @@ impl RuntimeMap {
                 size: config.size,
                 pixel_ratio: config.pixel_ratio,
                 cross_source_collisions: config.cross_source_collisions,
-                fast_pfor_enabled: true,
                 fade_duration: Some(config.fade_duration),
                 terrain: mln_engine::map::TerrainOptions {
                     skirt_length: match config.terrain_skirt_length {

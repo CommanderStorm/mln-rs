@@ -44,11 +44,10 @@ pub(crate) fn tile_bytes(fixtures: &Fixtures, tiles: Tiles, (z, x, y): (u8, u32,
     Arc::new(fixtures.tile(tiles, z, x, y).unwrap_or_else(|| panic!("the fixtures have no tile {z}/{x}/{y}")))
 }
 
-/// Tile data of `bytes`, read as a map's tile loader reads them: MLT
-/// without FastPFOR, which a map reads only when it enables it.
+/// Tile data of `bytes`, read as a map's tile loader reads them.
 pub(crate) fn tile_data(tiles: Tiles, bytes: &Arc<Vec<u8>>) -> TileData {
     match tiles {
-        Tiles::StreetMlt => TileData::Mlt(MltTile::new(Arc::clone(bytes), false)),
+        Tiles::StreetMlt => TileData::Mlt(MltTile::new(Arc::clone(bytes))),
         Tiles::Street | Tiles::World | Tiles::Cjk | Tiles::Flight => TileData::Mvt(MvtTile::new(Arc::clone(bytes))),
         Tiles::Terrain => panic!("the terrain tiles are images, not vector tiles"),
     }

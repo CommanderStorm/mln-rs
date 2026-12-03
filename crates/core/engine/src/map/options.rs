@@ -34,9 +34,6 @@ pub struct MapOptions {
     pub size: Size,
     /// 1 by default.
     pub pixel_ratio: f32,
-    /// Whether MLT vector tiles decode streams encoded with FastPFOR. Off
-    /// by default.
-    pub fast_pfor_enabled: bool,
     /// How long a continuous map's symbols fade in and out as placement
     /// changes what shows, and its patterns cross-fade as the zoom crosses
     /// an integer: placement runs again
@@ -67,7 +64,6 @@ impl Default for MapOptions {
             cross_source_collisions: true,
             size: Size::new(64, 64),
             pixel_ratio: 1.0,
-            fast_pfor_enabled: false,
             fade_duration: None,
             unused_style_image_policy: UnusedStyleImagePolicy::Remove,
             center_clamped_to_ground: true,

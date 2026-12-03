@@ -396,7 +396,7 @@ fn format_section_overrides_cross() {
 /// MLT tile data crosses as its bytes too.
 #[test]
 fn mlt_tiles_cross() {
-    let data = TileData::Mlt(MltTile::new(Arc::new(fixture("test/fixtures/map/issue12432/0-0-0.mlt")), false));
+    let data = TileData::Mlt(MltTile::new(Arc::new(fixture("test/fixtures/map/issue12432/0-0-0.mlt"))));
     cross(&layers(&[FILL, LINE]), &data);
 }
 

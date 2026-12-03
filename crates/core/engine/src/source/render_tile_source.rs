@@ -27,7 +27,6 @@ pub(crate) struct RenderTileSource {
     /// extensions.
     source_type: &'static dyn ErasedSourceType,
     key: SourceKey,
-    fast_pfor_enabled: bool,
     /// The deepest zoom of the last cover's tiles.
     max_zoom: u8,
     /// Whether an update that needed the tiles laid out again came while
@@ -72,7 +71,6 @@ impl RenderTileSource {
             base: RenderSourceBase::new(style_source),
             source_type,
             key,
-            fast_pfor_enabled: false,
             max_zoom: crate::tile::dem::TERRAIN_RGB_MAXZOOM,
             relayout_pending: false,
             render_tiles: Vec::new(),
@@ -103,14 +101,13 @@ impl RenderTileSource {
     }
 
     /// What the map says of the source's tiles, for its origin.
-    fn map_settings(&self, parameters: &TileParameters<'_>) -> MapSettings {
+    fn map_settings(parameters: &TileParameters<'_>) -> MapSettings {
         MapSettings {
             mode: parameters.mode,
             pixel_ratio: parameters.pixel_ratio,
             world: parameters.view.world().clone(),
             max_zoom: parameters.max_zoom,
             file_source: parameters.file_source.clone(),
-            fast_pfor_enabled: self.fast_pfor_enabled,
         }
     }
 }
@@ -135,7 +132,7 @@ impl RenderSource for RenderTileSource {
     ) {
         self.base.style_source = style_source;
         self.base.enabled = needs_rendering;
-        let map = self.map_settings(parameters);
+        let map = Self::map_settings(parameters);
         let Some((source, ctx)) = store.source_mut(self.key) else {
             return;
         };
@@ -236,15 +233,10 @@ impl RenderSource for RenderTileSource {
             world: parameters.view.world().clone(),
             max_zoom: parameters.max_zoom,
             file_source: parameters.file_source.clone(),
-            fast_pfor_enabled: self.fast_pfor_enabled,
         };
         if let Some((source, ctx)) = store.source_mut(self.key) {
             source.update_origin(style_source, ctx, &map, false);
         }
-    }
-
-    fn set_fast_pfor_enabled(&mut self, enable: bool) {
-        self.fast_pfor_enabled = enable;
     }
 
     fn dump_debug_logs(&self) {}

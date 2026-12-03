@@ -100,7 +100,6 @@ pub struct Map {
     mode: MapMode,
     pixel_ratio: f32,
     cross_source_collisions: bool,
-    fast_pfor_enabled: bool,
     fade_duration: Option<Duration>,
     /// Whether the map went idle once: until it does, nothing fades.
     idled: bool,
@@ -209,7 +208,6 @@ impl Map {
             mode: map_options.map_mode,
             pixel_ratio,
             cross_source_collisions: map_options.cross_source_collisions,
-            fast_pfor_enabled: map_options.fast_pfor_enabled,
             fade_duration: map_options.fade_duration,
             idled: false,
             unused_style_image_policy: map_options.unused_style_image_policy,
@@ -712,7 +710,6 @@ impl Map {
             still_image_request_id: self.still_image_request_id,
             update_id: self.update_id,
             cross_source_collisions: self.cross_source_collisions,
-            fast_pfor_enabled: self.fast_pfor_enabled,
             fade_duration: self.fade_duration,
             fades: self.idled,
             terrain: self.terrain,

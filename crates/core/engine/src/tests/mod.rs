@@ -258,7 +258,6 @@ pub(crate) fn map_settings(
         world: mln_style::crs::WorldMapping::default(),
         max_zoom: 22.0,
         file_source,
-        fast_pfor_enabled: false,
     }
 }
 

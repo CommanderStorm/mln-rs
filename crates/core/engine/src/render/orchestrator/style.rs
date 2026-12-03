@@ -450,11 +450,9 @@ impl RenderOrchestrator {
             if self.render_sources.contains_key(id) {
                 continue;
             }
-            let Some(mut render_source) = render_source::create(&self.registry, style_source, &mut self.tile_store)
-            else {
+            let Some(render_source) = render_source::create(&self.registry, style_source, &mut self.tile_store) else {
                 continue;
             };
-            render_source.set_fast_pfor_enabled(update_parameters.fast_pfor_enabled);
             self.render_sources.insert(id.clone(), render_source);
         }
 
