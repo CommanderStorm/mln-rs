@@ -234,6 +234,12 @@ impl<T> PropertyExpression<T> {
         PropertyExpression::new(Arc::new(expression))
     }
 
+    /// `base` evaluated as a `T`, with a `default_value` as in
+    /// [`Self::with_default`].
+    pub(crate) fn from_parts(base: PropertyExpressionBase, default_value: Option<Value>) -> Self {
+        PropertyExpression { base, default_value, output: std::marker::PhantomData }
+    }
+
     /// Evaluates to `default_value` where the expression fails or its value
     /// doesn't convert to `T`, rather than to the property's default.
     #[must_use]

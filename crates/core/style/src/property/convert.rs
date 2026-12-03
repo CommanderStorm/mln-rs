@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use crate::conversion::{Converter, Convertible, Error, convert};
-use crate::expression::{Dependency, Functions, ParsingContext, ValueConverter, is_expression};
-use crate::property::expression::PropertyExpression;
+use crate::expression::type_::Type;
+use crate::expression::{Dependency, Functions, ParsingContext, Value, ValueConverter, is_expression};
+use crate::property::expression::{PropertyExpression, PropertyExpressionBase};
 use crate::property::function::{has_tokens, parse_converted, parse_function, token_string_expression};
 use crate::property::value::PropertyValue;
 
@@ -23,10 +24,51 @@ where
     if value.is_undefined() {
         return Some(PropertyValue::Undefined);
     }
+    let options = ParseOptions { allow_data_expressions, convert_tokens, interpolated };
+    let convert_default =
+        |value: &Convertible<'_>, error: &mut Error| convert::<T>(value, error).map(|d| d.to_expression_value());
+    match parse_property_value(value, T::expression_type, convert_default, options, functions, error)? {
+        Parsed::Constant => Some(PropertyValue::Constant(convert::<T>(value, error)?)),
+        Parsed::Expression(base, default_value) => {
+            let expression = PropertyExpression::from_parts(base, default_value);
+            // A literal with no value as `T`, such as NaN, stays an expression,
+            // which evaluates to the property's default.
+            let constant = expression.expression().literal_value().and_then(T::from_expression_value);
+            Some(constant.map_or(PropertyValue::Expression(expression), PropertyValue::Constant))
+        }
+    }
+}
 
+#[derive(Clone, Copy)]
+struct ParseOptions {
+    allow_data_expressions: bool,
+    convert_tokens: bool,
+    interpolated: bool,
+}
+
+/// A property's value as [`parse_property_value`] leaves it for
+/// [`convert_property_value`] to give its type.
+enum Parsed {
+    /// A constant, to convert to the property's type.
+    Constant,
+    /// An expression, a literal if it's constant, and a legacy function's
+    /// `default`.
+    Expression(PropertyExpressionBase, Option<Value>),
+}
+
+/// The part of [`convert_property_value`] that doesn't depend on the
+/// property's type, compiled once rather than for each type.
+fn parse_property_value(
+    value: &Convertible<'_>,
+    expected: fn() -> Type,
+    convert_default: fn(&Convertible<'_>, &mut Error) -> Option<Value>,
+    options: ParseOptions,
+    functions: &Arc<Functions>,
+    error: &mut Error,
+) -> Option<Parsed> {
     let mut default_value = None;
     let parsed = if is_expression(value, functions) {
-        let mut ctx = ParsingContext::with_expected(functions, T::expression_type());
+        let mut ctx = ParsingContext::with_expected(functions, expected());
         let parsed = ctx.parse_layer_property_expression(value);
         if parsed.is_none() {
             error.message = ctx.combined_errors();
@@ -34,32 +76,29 @@ where
         parsed?
     } else if value.is_object() {
         if let Some(default) = value.object_member("default") {
-            let Some(default) = convert::<T>(&default, error) else {
+            let Some(default) = convert_default(&default, error) else {
                 error.message = format!(r#"wrong type for "default": {}"#, error.message);
                 return None;
             };
             default_value = Some(default);
         }
-        parse_function(value, &T::expression_type(), interpolated, convert_tokens, functions, error)?
-    } else if let Some(string) = value.to_string().filter(|s| convert_tokens && has_tokens(s)) {
-        parse_converted(&token_string_expression(&string), &T::expression_type(), functions, error)?
+        parse_function(value, &expected(), options.interpolated, options.convert_tokens, functions, error)?
+    } else if let Some(string) = value.to_string().filter(|s| options.convert_tokens && has_tokens(s)) {
+        parse_converted(&token_string_expression(&string), &expected(), functions, error)?
     } else {
-        return Some(PropertyValue::Constant(convert::<T>(value, error)?));
+        return Some(Parsed::Constant);
     };
-    let expression = PropertyExpression::<T>::from_expr(parsed).with_default(default_value);
-    if !allow_data_expressions && !expression.is_feature_constant() {
+    let base = PropertyExpressionBase::new(Arc::new(parsed));
+    if !options.allow_data_expressions && !base.is_feature_constant() {
         error.message = "data expressions not supported".to_owned();
         None
-    } else if !expression.is_feature_constant()
-        || !expression.is_zoom_constant()
-        || !expression.is_runtime_constant()
-        || expression.dependencies().intersects(Dependency::ELEVATION)
+    } else if !base.is_feature_constant()
+        || !base.is_zoom_constant()
+        || !base.is_runtime_constant()
+        || base.dependencies().intersects(Dependency::ELEVATION)
+        || base.expression().literal_value().is_some()
     {
-        Some(PropertyValue::Expression(expression))
-    } else if let Some(literal) = expression.expression().literal_value() {
-        // A literal with no value as `T`, such as NaN, stays an expression,
-        // which evaluates to the property's default.
-        Some(T::from_expression_value(literal).map_or(PropertyValue::Expression(expression), PropertyValue::Constant))
+        Some(Parsed::Expression(base, default_value))
     } else {
         debug_assert!(false, "expected a literal expression");
         error.message = "expected a literal expression".to_owned();
