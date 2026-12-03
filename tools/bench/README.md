@@ -90,6 +90,8 @@ its sizes are the ones it uses.
 | `micro/layout/symbol/dense`             | What does laying out a dense tile's labels and icons cost?                                                                                              |
 | `micro/layout/sort-key/sparse`          | What does laying out a sparse tile's points of interest cost, as labels and circles ordered by their rank?                                              |
 | `micro/layout/sort-key/dense`           | What does laying out a dense tile's points of interest cost, as labels and circles ordered by their rank?                                               |
+| `micro/layout/cut/sparse`               | What does laying out the tiles cut from a sparse tile two zooms past its tileset's last cost?                                                           |
+| `micro/layout/cut/dense`                | What does laying out the tiles cut from a dense tile two zooms past its tileset's last cost?                                                            |
 | `micro/symbols/index/sparse`            | What does indexing a sparse tile's symbols across zooms cost, as the view zooms in on them?                                                             |
 | `micro/symbols/index/dense`             | What does indexing a dense tile's symbols across zooms cost, as the view zooms in on them?                                                              |
 | `micro/symbols/place/sparse`            | What does placing a sparse tile's labels and icons cost, each where it collides with none shown?                                                        |
