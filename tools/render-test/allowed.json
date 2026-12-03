@@ -13,11 +13,11 @@
   },
   "placement/text-variable-anchor-offset/pitched-with-map": {
     "allowed": 0.001,
-    "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
+    "reason": "One partial label in the bottom-right corner, \"Café Jacques\", which a collision with an off-screen label pushes into view: GL JS's image lacks it and MapLibre Native's shows it, the same on every backend. Not yet explained; the rest of the image matches."
   },
   "placement/text-variable-anchor/pitched-with-map": {
     "allowed": 0.001,
-    "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
+    "reason": "One partial label in the bottom-right corner, \"Café Jacques\", which a collision with an off-screen label pushes into view: GL JS's image lacks it and MapLibre Native's shows it, the same on every backend. Not yet explained; the rest of the image matches."
   },
   "runtime/fill-extrusion-pattern/2x-on-1x-add-image-dds": {
     "allowed": 0.0015,
@@ -33,23 +33,23 @@
   },
   "runtime/tile-lod/distance-based-pitch-threshold": {
     "allowed": 0.0035,
-    "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that CPU rasterizers pick furthest from the expected image."
+    "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that D3D12's WARP, CI's software rasterizer on Windows, picks furthest from the expected image: 0.0030 there, at most 0.0015 elsewhere."
   },
   "runtime/tile-lod/pitch-threshold": {
     "allowed": 0.0035,
-    "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that CPU rasterizers pick furthest from the expected image."
+    "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that D3D12's WARP, CI's software rasterizer on Windows, picks furthest from the expected image: 0.0030 there, at most 0.0015 elsewhere."
   },
   "static/line-gradient-dasharray/gradient-shared-source": {
     "allowed": 0.0012,
-    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+    "reason": "Single pixels at the dashes' ends and in the round caps' antialiasing, which GPUs rasterize differently."
   },
   "static/line-gradient-dasharray/gradient-tile-boundaries": {
     "allowed": 0.0017,
-    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+    "reason": "Single pixels at the dashes' ends and in the round caps' antialiasing, which GPUs rasterize differently."
   },
   "static/line-gradient-dasharray/gradient-with-dash": {
-    "allowed": 0.0015,
-    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
+    "allowed": 0.0003,
+    "reason": "Single pixels at the dashes' ends on Linux and Windows' OpenGL, Vulkan and WebGPU, 0.00024 at most; Apple's GPUs and D3D12 match."
   },
   "static/projection/global-state": {
     "allowed": 0.0003,
@@ -73,7 +73,7 @@
   },
   "static/projection/globe/terrain/fill-planet-pole": {
     "allowed": 0.0023,
-    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away, and fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide."
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away, and fill outlines 2 px wide where GL JS draws them 1 px wide."
   },
   "static/projection/globe/terrain/fill-planet-tiles": {
     "allowed": 0.0003,
@@ -97,7 +97,7 @@
   },
   "static/projection/identity/tiles": {
     "allowed": 0.0006,
-    "reason": "GL JS's copy of this test allows 0.0006, which the style spec's copy dropped: the tiles' fill edges land differently on CPU rasterizers (lavapipe, llvmpipe)."
+    "reason": "The tiles' fill edges, which lavapipe rasterizes differently: 0.00054 there, under 0.0003 elsewhere."
   },
   "static/projection/national-grid/crosshairs": {
     "allowed": 0.0005,
@@ -117,7 +117,7 @@
   },
   "static/regressions/maplibre-gl-js#7704-dasharray": {
     "allowed": 0.001,
-    "reason": "Two pixels of antialiasing: the line fades from a different pattern in GL JS."
+    "reason": "Two pixels at a dash's end draw more opaque than GL JS's, the same on every backend. Not yet explained."
   },
   "static/sky/atmosphere-blend/function": {
     "allowed": 0.0004,
@@ -137,10 +137,10 @@
   },
   "static/terrain/skirts-auto": {
     "allowed": 0.0017,
-    "reason": "Fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide, which spreads a translucent fill's edge; and the drapes' sampling."
+    "reason": "The drapes' sampling, and fill outlines 2 px wide where GL JS draws them 1 px wide, which spreads a translucent fill's edge."
   },
   "static/terrain/skirts-none": {
     "allowed": 0.0017,
-    "reason": "Fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide, which spreads a translucent fill's edge; and the drapes' sampling."
+    "reason": "The drapes' sampling, and fill outlines 2 px wide where GL JS draws them 1 px wide, which spreads a translucent fill's edge."
   }
 }

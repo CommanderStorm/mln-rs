@@ -32,6 +32,20 @@ images alone, whose extra images can go, and a pull request's CI summary shows
 the ignores, allowances and extra images it adds, changes or removes beside the
 test's own images.
 
+Each kind of exemption says something different, and its reason says what in
+mln-rs's terms:
+
+- An ignore is a test mln-rs doesn't pass yet. Its reason says what mln-rs draws
+  wrong, and links the issue that tracks it.
+- A skip, an ignore whose reason starts with "skip", is a test that can't run in
+  mln-rs, such as one that loads a GL JS HTML canvas.
+- An extra expected image is what mln-rs means to draw where the test's own
+  images are wrong or mln-rs deviates from them on purpose. Its reason says
+  which.
+- An allowance covers what no one gets wrong: rasterization rules, sampling
+  levels of detail and float precision, sized a little past the backend that
+  differs most.
+
 A test renders a still image, which shows every transition and fade as ended,
 unless it times its waits or sets a `fadeDuration`. Then it draws frames of a
 continuous map on a clock that only its timed waits move, and runs the map's
