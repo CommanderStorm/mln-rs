@@ -332,7 +332,7 @@ impl SymbolLayout {
                 return None;
             }
             let mut ft = match feature.geometry() {
-                Ok(geometry) => SymbolFeature::new(&feature, geometry),
+                Ok(geometry) => SymbolFeature::new(&feature, geometry.into_owned()),
                 Err(error) => return Some(Err(error)),
             };
             ft.index = i;

@@ -249,7 +249,7 @@ impl AncestorLayer {
         let features = (0..layer.len())
             .map(|index| {
                 let feature = layer.feature(index)?;
-                let geometry = feature.geometry()?;
+                let geometry = feature.geometry()?.into_owned();
                 Ok(AncestorFeature {
                     kind: feature.feature_type(),
                     id: feature.id(),

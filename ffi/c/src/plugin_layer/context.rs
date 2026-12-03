@@ -2141,7 +2141,8 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_load_feature(
         };
         let geometry = feature
             .geometry()
-            .map_err(|e| Error::failed(format!("failed to decode feature {feature_index} geometry: {e}")))?;
+            .map_err(|e| Error::failed(format!("failed to decode feature {feature_index} geometry: {e}")))?
+            .into_owned();
         let rings: Vec<Vec<mln_plugin_point_i16>> = geometry
             .iter()
             .map(|ring| ring.iter().map(|p| mln_plugin_point_i16 { x: p.x, y: p.y }).collect())

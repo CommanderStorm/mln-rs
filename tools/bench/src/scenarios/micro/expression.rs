@@ -165,7 +165,7 @@ fn decoded(data: &TileData, source_layer: &str) -> Vec<Decoded> {
                 kind: feature.feature_type(),
                 properties: feature.properties().into_owned(),
                 id: feature.id(),
-                geometry: feature.geometry().expect("a geometry that decodes"),
+                geometry: feature.geometry().expect("a geometry that decodes").into_owned(),
             }
         })
         .collect()

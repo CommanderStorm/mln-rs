@@ -321,7 +321,8 @@ fn mlt_polygons_fill_with_the_triangles_the_tile_carries() {
     let layer = data.layer("polygons").expect("layer").expect("the polygons layer");
     let canonical = CanonicalTileID::new(14, 0, 0);
     for (i, carried) in carried.iter().enumerate() {
-        let geometry = layer.feature(i).expect("feature").geometry().expect("geometry");
+        let feature = layer.feature(i).expect("feature");
+        let geometry = feature.geometry().expect("geometry");
         assert!(!geometry.triangles().is_empty(), "feature {i}");
 
         let tessellated = generate(&geometry, &canonical, 1);

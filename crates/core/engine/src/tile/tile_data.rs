@@ -222,15 +222,15 @@ pub enum Feature<'a> {
 }
 
 impl Feature<'_> {
-    /// The feature's lines or rings, decoded. Fails for a geometry that
-    /// can't be decoded.
-    pub fn geometry(&self) -> Result<GeometryCollection, TileError> {
-        match self {
-            Feature::Mvt(feature, _) => feature.geometry(),
-            Feature::Mlt(feature, _) => feature.geometry(),
-            Feature::Features(feature) => Ok(to_geometry_collection(feature.geometry.as_ref())),
-            Feature::Cut(feature) => Ok(feature.geometry().clone()),
-        }
+    /// The feature's lines or rings, decoded, or borrowed if it holds them
+    /// decoded. Fails for a geometry that can't be decoded.
+    pub fn geometry(&self) -> Result<Cow<'_, GeometryCollection>, TileError> {
+        Ok(match self {
+            Feature::Mvt(feature, _) => Cow::Owned(feature.geometry()?),
+            Feature::Mlt(feature, _) => Cow::Owned(feature.geometry()?),
+            Feature::Features(feature) => Cow::Owned(to_geometry_collection(feature.geometry.as_ref())),
+            Feature::Cut(feature) => Cow::Borrowed(feature.geometry()),
+        })
     }
 }
 
@@ -275,10 +275,7 @@ impl GeometryTileFeature for Feature<'_> {
     }
 
     fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
-        match self {
-            Feature::Cut(feature) => feature.geometries(),
-            Feature::Mvt(..) | Feature::Mlt(..) | Feature::Features(_) => Ok(Cow::Owned(self.geometry()?)),
-        }
+        Ok(self.geometry()?)
     }
 }
 
@@ -368,7 +365,7 @@ mod tests {
         assert_eq!(point.id(), Identifier::Uint(7));
         assert_eq!(point.value("k"), Some(Value::Bool(true)));
         assert!(matches!(point.properties(), Cow::Borrowed(properties) if properties.len() == 1));
-        assert_eq!(*point.geometry().unwrap(), [vec![Point::new(1, 2)]]);
+        assert_eq!(**point.geometry().unwrap(), [vec![Point::new(1, 2)]]);
         // A feature without geometry has none.
         let empty = layer.feature(1).unwrap();
         assert!(empty.geometry().unwrap().is_empty());

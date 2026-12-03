@@ -688,7 +688,7 @@ pub(crate) fn query_layer_source_features(
             }
         }
 
-        let converted = crate::tile::convert_feature(&feature, &feature.geometry()?, &id.canonical, world)?;
+        let converted = crate::tile::convert_feature(&feature, &*feature.geometry()?, &id.canonical, world)?;
         result.push(Feature::from(converted));
     }
     Ok(())

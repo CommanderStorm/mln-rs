@@ -1852,7 +1852,8 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
         let feature_type = from_feature_type(feature.feature_type());
         let geometry = feature
             .geometry()
-            .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index} geometry: {e}")))?;
+            .map_err(|e| PluginError::native(format!("failed to decode feature {feature_index} geometry: {e}")))?
+            .into_owned();
         let rings: Vec<Vec<PointI16>> =
             geometry.iter().map(|ring| ring.iter().map(|p| PointI16::new(p.x, p.y)).collect()).collect();
         let ring_count = rings.len();
