@@ -12,7 +12,7 @@ use smallvec::SmallVec;
 
 use super::grid::{Aabb, Grid, Shape};
 use crate::camera::View;
-use crate::geo::ScreenLineString;
+use crate::geo::ScreenCoordinate;
 use crate::geo::intersection_tests::polygon_intersects_polygon;
 use crate::map::MapMode;
 use crate::query::feature_index::{FeatureIndex, IndexedSubfeature};
@@ -292,7 +292,7 @@ impl CollisionIndex {
     /// touches and `shows` takes, by their record.
     pub(crate) fn query_rendered(
         &self,
-        query_geometry: &ScreenLineString,
+        query_geometry: &[ScreenCoordinate],
         shows: impl Fn(&IndexedSubfeature) -> bool,
     ) -> HashMap<u32, Vec<IndexedSubfeature>> {
         let mut result: HashMap<u32, Vec<IndexedSubfeature>> = HashMap::default();

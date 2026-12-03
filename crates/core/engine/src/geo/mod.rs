@@ -19,7 +19,6 @@ use mln_style::geometry::Point;
 use mln_style::size::Size;
 
 pub type ScreenCoordinate = Point<f64>;
-pub(crate) type ScreenLineString = Vec<Point<f64>>;
 
 /// Determines the orientation of the map.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -75,7 +75,7 @@ impl RenderOrchestrator {
             };
             TileGround::new(ground, data.tile_id.to_unwrapped()).visibility(&self.view, point, height) >= 0.5
         };
-        let mut rendered_symbols = index.query_rendered(&geometry.to_vec(), shows);
+        let mut rendered_symbols = index.query_rendered(geometry, shows);
         let mut bucket_query_data = Vec::with_capacity(rendered_symbols.len());
         for bucket_instance_id in rendered_symbols.keys() {
             bucket_query_data.push(index.query_data(*bucket_instance_id).map_err(Error::failed)?);

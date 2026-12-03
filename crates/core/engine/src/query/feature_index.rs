@@ -575,28 +575,26 @@ impl FeatureIndex {
         }
         let mut sorted_features: Vec<&IndexedSubfeature> = symbol_features.iter().collect();
 
-        sorted_features.sort_by(|a, b| {
-            // Same idea as the non-symbol sort order, but symbol features may
-            // have changed their sort order since their indexed subfeature
-            // was added to the collision index. The feature sort order is
-            // relatively inefficient for querying but cheap to build on every
-            // bucket sort.
-            if let Some(order) = feature_sort_order {
-                // A query of rendered symbols returns features in
-                // top-to-bottom rendering order, last to first.
-                // Actually there can be multiple symbol instances per feature, so
-                // we sort each feature based on the first matching symbol instance.
-                let sorted_a = order.iter().position(|&i| i == a.index).unwrap_or(order.len());
-                let sorted_b = order.iter().position(|&i| i == b.index).unwrap_or(order.len());
-                debug_assert_ne!(sorted_a, order.len());
-                debug_assert_ne!(sorted_b, order.len());
-                sorted_b.cmp(&sorted_a)
-            } else {
-                // Bucket hasn't been re-sorted based on angle, so use same
-                // "reverse of appearance in source data" logic as non-symboles
-                b.sort_index.cmp(&a.sort_index)
+        // Later features first, as elsewhere. Symbols can move in their
+        // bucket's order after the collision index finds them, so a bucket
+        // that sorts its symbols by their place on screen gives its current
+        // order; the others keep the order of the source data. One feature
+        // needs no order.
+        if let Some(order) = feature_sort_order
+            && sorted_features.len() > 1
+        {
+            // A feature can have many symbols: it sorts by its first one, which
+            // a pass from the end of the order leaves.
+            let mut first: HashMap<usize, usize> = sorted_features.iter().map(|f| (f.index, order.len())).collect();
+            for (position, index) in order.iter().enumerate().rev() {
+                if let Some(slot) = first.get_mut(index) {
+                    *slot = position;
+                }
             }
-        });
+            sorted_features.sort_by_key(|f| Reverse(first[&f.index]));
+        } else {
+            sorted_features.sort_by_key(|f| Reverse(f.sort_index));
+        }
 
         for feature in sorted_features {
             let entry = (feature.index, &*feature.source_layer_name, &*feature.bucket_leader_id);
