@@ -151,6 +151,8 @@ its sizes are the ones it uses.
 | `macro/update/paint`                    | What does setting a layer's paint property cost, until the map shows the new value?                                                                     |
 | `macro/update/feature-state`            | What does a frame cost that moves a hover state from one feature to another?                                                                            |
 | `macro/update/images`                   | What does adding the images that visible symbols use cost, until the map shows them?                                                                    |
+| `macro/query/point`                     | What does finding the features drawn under the pointer cost, on a city's map dense with labels?                                                         |
+| `macro/query/view`                      | What does finding every feature drawn in the view cost, on a city's map dense with labels?                                                              |
 | `macro/tile-server/street`              | What does a tile server's renderer spend on each new tile of a city, from zoom 7 to 14?                                                                 |
 
 Micro scenarios read what a map over the fixtures reads: Liberty's style, its

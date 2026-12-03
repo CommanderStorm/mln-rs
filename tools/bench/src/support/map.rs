@@ -15,11 +15,13 @@ use mln_engine::camera::{CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_engine::exec::pool::Pool;
 use mln_engine::map::{MapEvent, MapMode};
 use mln_engine::storage::FileSource;
+use mln_engine::tile::feature::Feature;
 use mln_gfx::rendering_stats::RenderingStats;
 use mln_runtime::{
     AttachOptions, BackendRef, BackendType, Completion, DemandMode, Device, DeviceOptions, Driver, DriverWork,
     EventMask, EventType, FeatureState, FeatureStateSelector, FrameDemand, FrameDisposition, GeoJsonSourceOptions,
-    GlApi, LocalTarget, Map, MapOptions, RenderSession, RenderTarget, Runtime, RuntimeEventKind,
+    GlApi, LocalTarget, Map, MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
+    Runtime, RuntimeEventKind,
 };
 use mln_style::feature::Identifier;
 use mln_style::geo::LatLngBounds;
@@ -403,6 +405,12 @@ impl HeadlessMap {
     /// The bounds of the view at `camera`.
     pub(crate) fn lat_lng_bounds_for_camera(&self, camera: &CameraOptions) -> LatLngBounds {
         self.command("the view's bounds", self.map.lat_lng_bounds_for_camera(*camera))
+    }
+
+    /// The features that the last frame drew in `geometry`, of every layer.
+    pub(crate) fn query_rendered_features(&self, geometry: RenderedQueryGeometry) -> Vec<Feature> {
+        let options = RenderedQueryOptions::default();
+        self.command("a rendered-feature query", self.session.query_rendered_features(geometry, options))
     }
 
     /// What the GPU's pipeline has run for the map's frames so far, where

@@ -4,6 +4,7 @@
 pub(crate) mod frame;
 pub(crate) mod load;
 pub(crate) mod navigate;
+pub(crate) mod query;
 pub(crate) mod tile_server;
 pub(crate) mod update;
 
