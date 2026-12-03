@@ -6,7 +6,6 @@
   "ignores": [
     "../ignores/all.json",
     "../ignores/non-apple.json",
-    "../ignores/vulkan.json",
-    "../ignores/1px-outlines.json"
+    "../ignores/vulkan.json"
   ]
 }

@@ -1,0 +1,3 @@
+{
+  "static/pixel-ratio/veryhigh": "The iOS simulator's Metal device takes textures at most 8192 px wide, and this render is 8960 px wide"
+}

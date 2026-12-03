@@ -127,10 +127,6 @@
     "allowed": 0.0008,
     "reason": "The drapes' edges and far texels, sampled with mips and anisotropy, whose level of detail isn't specified."
   },
-  "static/terrain/fill-outline": {
-    "allowed": 0.0005,
-    "reason": "Fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide."
-  },
   "static/terrain/rtt-mipmap-minification/pitch-70": {
     "allowed": 0.02,
     "reason": "The moiré's texels move: the drapes are sampled with mips and anisotropy, whose level of detail isn't specified."
