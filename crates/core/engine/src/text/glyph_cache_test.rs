@@ -17,16 +17,21 @@ fn glyph(id: char, value: u8) -> Glyph {
     }
 }
 
-fn range(id: char, glyph: &Arc<Glyph>) -> GlyphCacheRange {
-    GlyphCacheRange::from([(GlyphID::from_char(id).unwrap(), Arc::clone(glyph))])
+/// The glyph of `range` with `id`.
+fn get(range: &GlyphCacheRange, id: char) -> &Arc<Glyph> {
+    &range[&GlyphID::from_char(id).unwrap()]
 }
 
+/// Equal glyphs are one glyph, in one range or several, and ranges of equal
+/// glyphs are one range.
 #[test]
 fn equal_glyphs_and_ranges_intern_once() {
     let cache = GlyphCache::new();
-    let a = cache.intern_glyph(glyph('a', 1));
-    assert!(Arc::ptr_eq(&a, &cache.intern_glyph(glyph('a', 1))));
-    assert!(Arc::ptr_eq(&cache.intern_range(range('a', &a)), &cache.intern_range(range('a', &a))));
+    let ab = cache.intern_range(vec![glyph('a', 1), glyph('b', 1)]);
+    assert!(Arc::ptr_eq(&ab, &cache.intern_range(vec![glyph('a', 1), glyph('b', 1)])));
+    let ac = cache.intern_range(vec![glyph('a', 1), glyph('c', 1)]);
+    assert!(!Arc::ptr_eq(&ab, &ac));
+    assert!(Arc::ptr_eq(get(&ab, 'a'), get(&ac, 'a')));
 }
 
 /// Glyphs that differ in their id, metrics or bitmap stay apart, and so do
@@ -34,24 +39,27 @@ fn equal_glyphs_and_ranges_intern_once() {
 #[test]
 fn glyphs_that_differ_stay_apart() {
     let cache = GlyphCache::new();
-    let a = cache.intern_glyph(glyph('a', 1));
+    let a = cache.intern_range(vec![glyph('a', 1)]);
     let shifted = Glyph { metrics: GlyphMetrics { left: 1.0, ..glyph('a', 1).metrics }, ..glyph('a', 1) };
     for other in [glyph('b', 1), shifted, glyph('a', 2)] {
-        let other = cache.intern_glyph(other);
+        let id = other.id;
+        let other = cache.intern_range(vec![other]);
         assert!(!Arc::ptr_eq(&a, &other), "{other:?}");
-        assert!(!Arc::ptr_eq(&cache.intern_range(range('a', &a)), &cache.intern_range(range('a', &other))));
+        assert!(!a.values().any(|glyph| Arc::ptr_eq(glyph, &other[&id])), "{other:?}");
     }
 }
 
 #[test]
 fn glyphs_and_ranges_go_with_their_last_owner() {
     let cache = GlyphCache::new();
-    let kept = cache.intern_glyph(glyph('a', 1));
-    cache.intern_glyph(glyph('b', 1));
+    let range = cache.intern_range(vec![glyph('a', 1)]);
+    let kept = Arc::clone(get(&range, 'a'));
+    let weak = Arc::downgrade(&range);
+    drop(range);
+    cache.intern_range(vec![glyph('b', 1)]);
+    assert_eq!(0, weak.strong_count());
     assert_eq!(1, cache.live_glyphs());
-
-    let range = Arc::downgrade(&cache.intern_range(range('a', &kept)));
-    assert_eq!(0, range.strong_count());
+    assert!(Arc::ptr_eq(&kept, get(&cache.intern_range(vec![glyph('a', 1)]), 'a')));
 }
 
 /// The table drops the entries of glyphs gone as it grows, so a cache that
@@ -59,15 +67,13 @@ fn glyphs_and_ranges_go_with_their_last_owner() {
 #[test]
 fn the_entries_of_glyphs_gone_are_swept() {
     let cache = GlyphCache::new();
-    let kept = cache.intern_glyph(glyph('a', 0));
+    let kept = cache.intern_range(vec![glyph('a', 0)]);
     for value in 1..=255 {
-        for id in 'b'..='z' {
-            cache.intern_glyph(glyph(id, value));
-        }
+        cache.intern_range(('b'..='z').map(|id| glyph(id, value)).collect());
     }
     let entries = cache.inner.lock().glyphs.buckets.values().map(Vec::len).sum::<usize>();
     assert!(entries < MIN_SWEEP, "{entries} entries");
-    assert!(Arc::ptr_eq(&kept, &cache.intern_glyph(glyph('a', 0))), "the live glyph stays");
+    assert!(Arc::ptr_eq(&kept, &cache.intern_range(vec![glyph('a', 0)])), "the live range stays");
 }
 
 /// Two threads that parse the same glyph PBF get the same glyphs.
@@ -75,9 +81,9 @@ fn the_entries_of_glyphs_gone_are_swept() {
 fn a_range_parsed_on_two_threads_interns_the_same_glyphs() {
     let cache = GlyphCache::new();
     let data = crate::tests::testdata("test/fixtures/resources/glyphs.pbf");
-    let intern = || -> Vec<Arc<Glyph>> {
+    let intern = || {
         let parsed = parse_glyph_pbf(GlyphRange::new(0, 255, GlyphFont::FontPBF), &data).unwrap();
-        parsed.into_iter().map(|glyph| cache.intern_glyph(glyph)).collect()
+        cache.intern_range(parsed)
     };
 
     let (first, second) = std::thread::scope(|scope| {
@@ -86,7 +92,6 @@ fn a_range_parsed_on_two_threads_interns_the_same_glyphs() {
         (a.join().unwrap(), b.join().unwrap())
     });
 
-    assert_ne!(first, Vec::<Arc<Glyph>>::new());
-    assert_eq!(first.len(), second.len());
-    assert!(first.iter().zip(&second).all(|(a, b)| Arc::ptr_eq(a, b)));
+    assert!(!first.is_empty());
+    assert!(Arc::ptr_eq(&first, &second));
 }

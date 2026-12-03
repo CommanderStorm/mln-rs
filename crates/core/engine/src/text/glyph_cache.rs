@@ -2,10 +2,10 @@
 // bucket of weak references.
 
 use std::collections::BTreeMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 
-use mln_style::hash::HashMap;
+use mln_style::hash::{HashMap, RandomState};
 use parking_lot::Mutex;
 
 use crate::text::glyph::{Glyph, GlyphID};
@@ -23,6 +23,10 @@ const MIN_SWEEP: usize = 4096;
 #[derive(Default)]
 pub struct GlyphCache {
     inner: Mutex<Inner>,
+    /// Glyphs come from the network: a seed of the cache's own (fixed only
+    /// in the benchmarks' builds) keeps their hashes from being chosen to
+    /// collide.
+    hasher: RandomState,
 }
 
 #[derive(Default)]
@@ -76,22 +80,6 @@ impl<T> Table<T> {
     }
 }
 
-fn hash_glyph(glyph: &Glyph) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    let metrics = &glyph.metrics;
-    glyph.id.hash().hash(&mut hasher);
-    metrics.width.hash(&mut hasher);
-    metrics.height.hash(&mut hasher);
-    metrics.left.to_bits().hash(&mut hasher);
-    metrics.top.to_bits().hash(&mut hasher);
-    metrics.advance.hash(&mut hasher);
-    metrics.is_double_resolution.hash(&mut hasher);
-    glyph.bitmap.size.width.hash(&mut hasher);
-    glyph.bitmap.size.height.hash(&mut hasher);
-    glyph.bitmap.data.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// Ranges are the same when they point to the same glyphs.
 fn same_range(a: &GlyphCacheRange, b: &GlyphCacheRange) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|((a_id, a), (b_id, b))| a_id == b_id && Arc::ptr_eq(a, b))
@@ -104,23 +92,38 @@ impl GlyphCache {
         Self::default()
     }
 
-    /// The cached glyph equal to `glyph`, or `glyph` cached.
-    pub(crate) fn intern_glyph(&self, glyph: Glyph) -> Arc<Glyph> {
-        let hash = hash_glyph(&glyph);
-        self.inner.lock().glyphs.intern(hash, glyph, |a, b| a == b)
-    }
-
-    /// The cached range that points to the same glyphs as `range`, or
-    /// `range` cached. Ranges are matched by the glyphs they
-    /// point to: intern the glyphs first.
-    pub(crate) fn intern_range(&self, range: GlyphCacheRange) -> Arc<GlyphCacheRange> {
-        let mut hasher = DefaultHasher::new();
+    /// The cached range of the cached glyphs equal to `glyphs`, each glyph
+    /// cached if it wasn't. A glyph is shared by every range that has it.
+    pub(crate) fn intern_range(&self, glyphs: Vec<Glyph>) -> Arc<GlyphCacheRange> {
+        let hashes: Vec<u64> = glyphs.iter().map(|glyph| self.hash_glyph(glyph)).collect();
+        let mut inner = self.inner.lock();
+        let range: GlyphCacheRange = glyphs
+            .into_iter()
+            .zip(hashes)
+            .map(|(glyph, hash)| (glyph.id, inner.glyphs.intern(hash, glyph, |a, b| a == b)))
+            .collect();
+        let mut hasher = self.hasher.build_hasher();
         for (id, glyph) in &range {
             GlyphID::hash(*id).hash(&mut hasher);
             Arc::as_ptr(glyph).hash(&mut hasher);
         }
-        let hash = hasher.finish();
-        self.inner.lock().ranges.intern(hash, range, same_range)
+        inner.ranges.intern(hasher.finish(), range, same_range)
+    }
+
+    fn hash_glyph(&self, glyph: &Glyph) -> u64 {
+        let mut hasher = self.hasher.build_hasher();
+        let metrics = &glyph.metrics;
+        glyph.id.hash().hash(&mut hasher);
+        metrics.width.hash(&mut hasher);
+        metrics.height.hash(&mut hasher);
+        metrics.left.to_bits().hash(&mut hasher);
+        metrics.top.to_bits().hash(&mut hasher);
+        metrics.advance.hash(&mut hasher);
+        metrics.is_double_resolution.hash(&mut hasher);
+        glyph.bitmap.size.width.hash(&mut hasher);
+        glyph.bitmap.size.height.hash(&mut hasher);
+        glyph.bitmap.data.hash(&mut hasher);
+        hasher.finish()
     }
 
     /// The number of glyphs alive, not counting ranges. Walks the whole

@@ -8,10 +8,10 @@
 //
 // A glyph PBF is parsed on the renderer's thread pool as soon as it arrives,
 // so that its bytes don't wait for the next update and its parsing stays off
-// the render thread. Its glyphs then go through the `GlyphCache` the store is
-// given (thread-safe, so renderers on other threads can share it), and each
-// range keeps its glyphs in one shared map; `Entry::glyphs` holds only the
-// local and font-face glyphs.
+// the render thread. Its glyphs go through the `GlyphCache` the store is
+// given there (thread-safe, so renderers on other threads can share it), and
+// each range keeps its glyphs in one shared map; `Entry::glyphs` holds only
+// the local and font-face glyphs.
 //
 // A character that glyph PBFs can draw takes its glyph from the first
 // source that has it, in the order `pbf_first` gives: the stack's glyph PBF,
@@ -75,8 +75,8 @@ use crate::tile_store::inbox::{InboxSender, TileEvent, Waker};
 
 /// What a glyph range's response brought.
 pub(crate) enum GlyphData {
-    /// The glyphs of a glyph PBF.
-    Glyphs(Vec<Glyph>),
+    /// The glyphs of a glyph PBF, from the store's cache.
+    Glyphs(Arc<GlyphCacheRange>),
     /// A font file, which the font-face engine loads on the render thread.
     Font(FontData),
 }
@@ -744,7 +744,7 @@ impl GlyphStore {
 
         let inbox = inbox.clone();
         let callback_font_stack = font_stack.clone();
-        let pool = (range.font == GlyphFont::FontPBF).then(|| self.pool.clone());
+        let pool = (range.font == GlyphFont::FontPBF).then(|| (self.pool.clone(), Arc::clone(&self.glyph_cache)));
         // Only the first answer applies: the range is no longer loading once
         // it has one. A revalidation's not-modified isn't an answer.
         let mut answered = false;
@@ -755,9 +755,10 @@ impl GlyphStore {
             let font_stack = callback_font_stack.clone();
             let inbox = inbox.clone();
             match (font_data(response), &pool) {
-                (Ok(Some(data)), Some(pool)) => {
+                (Ok(Some(data)), Some((pool, cache))) => {
+                    let cache = Arc::clone(cache);
                     pool.spawn(move || {
-                        let result = parse_glyphs(range, &data);
+                        let result = parse_glyphs(range, &data, &cache);
                         inbox.send(TileEvent::Glyphs { font_stack, range, id, result });
                     });
                 }
@@ -792,13 +793,7 @@ impl GlyphStore {
         };
         let mut range_glyphs = None;
         match data {
-            Some(GlyphData::Glyphs(glyphs)) => {
-                // Interned here rather than on the pool, where a renderer's
-                // ranges would contend for the cache's lock.
-                let interned: GlyphCacheRange =
-                    glyphs.into_iter().map(|glyph| (glyph.id, self.glyph_cache.intern_glyph(glyph))).collect();
-                range_glyphs = Some(self.glyph_cache.intern_range(interned));
-            }
+            Some(GlyphData::Glyphs(glyphs)) => range_glyphs = Some(glyphs),
             Some(GlyphData::Font(data)) => {
                 if self.defer_until_engine_ready(&data, font_stack, range, id) {
                     return;
@@ -970,10 +965,10 @@ fn font_data(response: Response) -> Result<Option<FontData>, Error> {
     }
 }
 
-/// The glyphs of `range`'s glyph PBF `data`.
-fn parse_glyphs(range: GlyphRange, data: &FontData) -> GlyphResult {
+/// The glyphs of `range`'s glyph PBF `data`, interned in `cache`.
+fn parse_glyphs(range: GlyphRange, data: &FontData, cache: &GlyphCache) -> GlyphResult {
     let glyphs = parse_glyph_pbf(range, data.as_bytes()).map_err(|error| Error::failed(error.to_string()))?;
-    Ok(Some(GlyphData::Glyphs(glyphs)))
+    Ok(Some(GlyphData::Glyphs(cache.intern_range(glyphs))))
 }
 
 /// Whether `glyph_id` is a glyph a layout draws: a font face's glyph 0 only
