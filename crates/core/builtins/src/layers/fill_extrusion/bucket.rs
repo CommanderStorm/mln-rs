@@ -448,10 +448,6 @@ impl PatternLayoutSpec for FillExtrusionLayoutSpec {
         0.0
     }
 
-    fn constant_sort_key(_layout: &Self::Layout) -> Option<f32> {
-        None
-    }
-
     fn create_bucket(layout: &Self::Layout, cx: &BuildCx<'_, FillExtrusion>) -> FillExtrusionBucket {
         FillExtrusionBucket::new(layout.clone(), cx.binders(), cx.subdivision_granularity())
     }

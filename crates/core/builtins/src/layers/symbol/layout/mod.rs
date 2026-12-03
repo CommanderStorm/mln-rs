@@ -38,6 +38,7 @@ use mln_style::types::{
 use mln_style::{PropertyEvaluationParameters, StyleValue as _, i18n};
 
 use self::glyph_table::GlyphTypeTables;
+use crate::layers::sort_by_sort_key;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{SortKeyRange, SymbolBucket};
 use crate::layers::symbol::feature::SymbolFeature;
@@ -278,7 +279,6 @@ impl SymbolLayout {
                 || icon_overlap(&layout) != Overlap::Never
                 || *layout.text_ignore_placement.uniform()
                 || *layout.icon_ignore_placement.uniform());
-        let sort_features = this.sort_features_by_key && !layout.symbol_sort_key.is_constant();
         if *layout.symbol_placement.uniform() == SymbolPlacementType::Point {
             let modes = layout.text_writing_mode.uniform().clone();
             // Remove duplicates and preserve order.
@@ -520,20 +520,13 @@ impl SymbolLayout {
                 if this.sort_features_by_key {
                     ft.sort_key = layout.symbol_sort_key.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
                 }
-                if sort_features {
-                    let lower_bound = this.features.partition_point(|f| f.sort_key < ft.sort_key);
-                    this.features.insert(lower_bound, ft);
-                } else {
-                    this.features.push(ft);
-                }
+                this.features.push(ft);
             }
         }
         drop(geometry_layer);
 
-        if this.sort_features_by_key && !sort_features {
-            // Inserting at the lower bound puts each feature before the
-            // earlier ones with an equal key: keep that order without a sort.
-            this.features.reverse();
+        if this.sort_features_by_key {
+            sort_by_sort_key(&mut this.features, |f| f.sort_key);
         }
 
         if placement == SymbolPlacementType::Line {

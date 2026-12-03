@@ -9,10 +9,11 @@ use mln_style::constants::EXTENT;
 use mln_style::error::Error;
 use mln_style::expression::EvaluationContext;
 use mln_style::geometry::Point;
-use mln_style::layers::{Circle, CircleLayoutProperties};
+use mln_style::layers::Circle;
 
 use crate::layers::circle::bucket::{CircleBucket, CircleLayoutVertex};
 use crate::layers::segments::{Indexed, add_point_quads};
+use crate::layers::sort_by_sort_key;
 
 /// A feature the filter accepted, by index (see the file comment).
 #[derive(Clone, Copy, Debug)]
@@ -35,7 +36,6 @@ impl Layout<Circle> for CircleLayout {
         let sort_features_by_key = !unevaluated_layout.circle_sort_key.is_undefined();
         let layout = unevaluated_layout.evaluate(&cx.parameters());
         let sort_key_property = &layout.circle_sort_key;
-        let constant_sort_key = if sort_features_by_key { sort_key_property.constant() } else { None };
 
         let mut features: Vec<CircleFeature> = Vec::new();
         let tile_layer = cx.source_layer()?;
@@ -49,26 +49,15 @@ impl Layout<Circle> for CircleLayout {
             if !selection.selects(&feature) {
                 continue;
             }
-            if !sort_features_by_key {
-                features.push(CircleFeature { i, sort_key: CircleLayoutProperties::Defaults::circle_sort_key() });
-                continue;
-            }
-
-            if let Some(sort_key) = constant_sort_key {
-                features.push(CircleFeature { i, sort_key });
-                continue;
-            }
-
-            let sort_key = sort_key_property.evaluate(&EvaluationContext::with_zoom_feature(zoom, Some(&feature)));
-            let circle_feature = CircleFeature { i, sort_key };
-            // The first feature whose key is not less.
-            let sort_position = features.partition_point(|f| f.sort_key < sort_key);
-            features.insert(sort_position, circle_feature);
+            let sort_key = if sort_features_by_key {
+                sort_key_property.evaluate(&EvaluationContext::with_zoom_feature(zoom, Some(&feature)))
+            } else {
+                0.0
+            };
+            features.push(CircleFeature { i, sort_key });
         }
-        if constant_sort_key.is_some() {
-            // Inserting at the lower bound puts each feature before the
-            // earlier ones with an equal key: keep that order without a sort.
-            features.reverse();
+        if sort_features_by_key {
+            sort_by_sort_key(&mut features, |f| f.sort_key);
         }
 
         Ok(CircleLayout { features })
