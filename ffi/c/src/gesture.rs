@@ -31,15 +31,16 @@ use crate::generated::types::{
     MLN_GESTURE_AXIS_OPTION_NOTCHES, MLN_GESTURE_AXIS_OPTION_SNAP, MLN_GESTURE_AXIS_OPTION_SNAPS,
     MLN_GESTURE_AXIS_PITCH, MLN_GESTURE_AXIS_ZOOM, MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS,
     MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED, MLN_GESTURE_DELTA_OPTION_IDLE_MS, MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM,
-    MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS, MLN_GESTURE_DRAG_BOX_ZOOM, MLN_GESTURE_DRAG_NONE,
-    MLN_GESTURE_DRAG_OPTION_PAN, MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR, MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX,
-    MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX, MLN_GESTURE_DRAG_PAN, MLN_GESTURE_DRAG_ROTATE,
-    MLN_GESTURE_EVENT_DOUBLE_TAP, MLN_GESTURE_EVENT_LONG_PRESS, MLN_GESTURE_EVENT_NOTCH, MLN_GESTURE_EVENT_SINGLE_TAP,
-    MLN_GESTURE_EVENT_TAP, MLN_GESTURE_EVENT_TWO_FINGER_TAP, MLN_GESTURE_INPUT_DELTA, MLN_GESTURE_INPUT_DELTA_CANCEL,
-    MLN_GESTURE_INPUT_DELTA_END, MLN_GESTURE_INPUT_MODES, MLN_GESTURE_INPUT_POINTER_CANCEL,
-    MLN_GESTURE_INPUT_POINTER_DOWN, MLN_GESTURE_INPUT_POINTER_MOVE, MLN_GESTURE_INPUT_POINTER_UP,
-    MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS, MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP, MLN_GESTURE_METRIC_LONG_PRESS_MS,
-    MLN_GESTURE_METRIC_PINCH_PITCH_SLOP, MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD,
+    MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS, MLN_GESTURE_DRAG_BOX_ZOOM, MLN_GESTURE_DRAG_DEFER,
+    MLN_GESTURE_DRAG_NONE, MLN_GESTURE_DRAG_OPTION_PAN, MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR,
+    MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX, MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX, MLN_GESTURE_DRAG_PAN,
+    MLN_GESTURE_DRAG_ROTATE, MLN_GESTURE_EVENT_DOUBLE_TAP, MLN_GESTURE_EVENT_DRAG_PENDING,
+    MLN_GESTURE_EVENT_LONG_PRESS, MLN_GESTURE_EVENT_NOTCH, MLN_GESTURE_EVENT_SINGLE_TAP, MLN_GESTURE_EVENT_TAP,
+    MLN_GESTURE_EVENT_TWO_FINGER_TAP, MLN_GESTURE_INPUT_DELTA, MLN_GESTURE_INPUT_DELTA_CANCEL,
+    MLN_GESTURE_INPUT_DELTA_END, MLN_GESTURE_INPUT_DRAG_DECISION, MLN_GESTURE_INPUT_MODES,
+    MLN_GESTURE_INPUT_POINTER_CANCEL, MLN_GESTURE_INPUT_POINTER_DOWN, MLN_GESTURE_INPUT_POINTER_MOVE,
+    MLN_GESTURE_INPUT_POINTER_UP, MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS, MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP,
+    MLN_GESTURE_METRIC_LONG_PRESS_MS, MLN_GESTURE_METRIC_PINCH_PITCH_SLOP, MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD,
     MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD, MLN_GESTURE_METRIC_POINTER_SLOP, MLN_GESTURE_METRIC_TOUCH_SLOP,
     MLN_GESTURE_MODE_BOX_ZOOM, MLN_GESTURE_MODE_ROTATE, MLN_GESTURE_MODE_ZOOM_OUT, MLN_GESTURE_NEXT_TICK_AT,
     MLN_GESTURE_NEXT_TICK_FRAME, MLN_GESTURE_NEXT_TICK_NONE, MLN_GESTURE_PAN_OPTION_ENABLED,
@@ -57,10 +58,11 @@ use crate::generated::types::{
     MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING, MLN_MOMENTUM_SNAP_TOLERANCE, MLN_POINTER_KIND_MOUSE,
     MLN_POINTER_KIND_PEN, MLN_POINTER_KIND_TOUCH, mln_diagnostic, mln_gesture_anchor, mln_gesture_axis_options,
     mln_gesture_behavior_options, mln_gesture_box_zoom_options, mln_gesture_delta_options, mln_gesture_drag_options,
-    mln_gesture_event, mln_gesture_event_data, mln_gesture_input, mln_gesture_metrics, mln_gesture_notch,
-    mln_gesture_notch_event, mln_gesture_options, mln_gesture_pan_options, mln_gesture_pinch_options,
-    mln_gesture_recognizer, mln_gesture_result, mln_gesture_tap, mln_gesture_tap_drag_options,
-    mln_gesture_tap_zoom_options, mln_map, mln_momentum_decay, mln_momentum_snap, mln_screen_box, mln_status,
+    mln_gesture_drag_pending, mln_gesture_event, mln_gesture_event_data, mln_gesture_input, mln_gesture_metrics,
+    mln_gesture_notch, mln_gesture_notch_event, mln_gesture_options, mln_gesture_pan_options,
+    mln_gesture_pinch_options, mln_gesture_recognizer, mln_gesture_result, mln_gesture_tap,
+    mln_gesture_tap_drag_options, mln_gesture_tap_zoom_options, mln_map, mln_momentum_decay, mln_momentum_snap,
+    mln_screen_box, mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{geo, map};
@@ -578,6 +580,17 @@ fn finite(value: f64, name: &str) -> Result<f64, Error> {
     if value.is_finite() { Ok(value) } else { Err(Error::invalid_argument(format!("{name} must be finite"))) }
 }
 
+fn drag_action(value: u32, allow_defer: bool, name: &str) -> Result<DragAction, Error> {
+    let max = if allow_defer { MLN_GESTURE_DRAG_DEFER } else { MLN_GESTURE_DRAG_BOX_ZOOM };
+    match abi::enum_value(value, MLN_GESTURE_DRAG_PAN..=max, name)? {
+        MLN_GESTURE_DRAG_NONE => Ok(DragAction::None),
+        MLN_GESTURE_DRAG_ROTATE => Ok(DragAction::Rotate),
+        MLN_GESTURE_DRAG_BOX_ZOOM => Ok(DragAction::BoxZoom),
+        MLN_GESTURE_DRAG_DEFER => Ok(DragAction::Defer),
+        _ => Ok(DragAction::Pan),
+    }
+}
+
 /// # Safety
 ///
 /// `input` points to a readable `mln_gesture_input` whose `type_` and the
@@ -595,16 +608,7 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                     MLN_POINTER_KIND_PEN => PointerKind::Pen,
                     kind => return Err(Error::invalid_argument(format!("pointer kind {kind} is invalid"))),
                 };
-                let drag_action = match abi::enum_value(
-                    down.drag_action,
-                    MLN_GESTURE_DRAG_PAN..=MLN_GESTURE_DRAG_BOX_ZOOM,
-                    "drag_action",
-                )? {
-                    MLN_GESTURE_DRAG_NONE => DragAction::None,
-                    MLN_GESTURE_DRAG_ROTATE => DragAction::Rotate,
-                    MLN_GESTURE_DRAG_BOX_ZOOM => DragAction::BoxZoom,
-                    _ => DragAction::Pan,
-                };
+                let drag_action = drag_action(down.drag_action, true, "drag_action")?;
                 Input::PointerDown {
                     id: down.id,
                     kind,
@@ -658,6 +662,11 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                 Input::DeltaEnd { fling }
             }
             MLN_GESTURE_INPUT_DELTA_CANCEL => Input::DeltaCancel,
+            MLN_GESTURE_INPUT_DRAG_DECISION => {
+                let decision = (*data).drag_decision;
+                let drag_action = drag_action(decision.drag_action, false, "drag_decision.drag_action")?;
+                Input::DragDecision { id: decision.id, drag_action }
+            }
             kind => return Err(Error::invalid_argument(format!("gesture input type {kind} is invalid"))),
         }
     })
@@ -689,6 +698,16 @@ fn event(event: GestureEvent) -> mln_gesture_event {
             };
             (MLN_GESTURE_EVENT_NOTCH, mln_gesture_event_data { notch: mln_gesture_notch_event { axis, kind, value } })
         }
+        GestureEvent::DragPending { id, origin, position } => (
+            MLN_GESTURE_EVENT_DRAG_PENDING,
+            mln_gesture_event_data {
+                drag_pending: mln_gesture_drag_pending {
+                    id,
+                    origin: geo::from_screen_point(origin),
+                    position: geo::from_screen_point(position),
+                },
+            },
+        ),
     };
     mln_gesture_event { type_: kind, data }
 }

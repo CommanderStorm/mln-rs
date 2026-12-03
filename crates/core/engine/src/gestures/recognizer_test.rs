@@ -164,6 +164,10 @@ impl Rig {
         Rig { input: GestureRecognizer::with_options(camera, options.clone()).unwrap(), now: 1000.0, time }
     }
 
+    fn center(&self) -> LatLng {
+        self.input.camera.camera().center.unwrap()
+    }
+
     fn zoom(&self) -> f64 {
         self.input.camera.camera().zoom.unwrap()
     }
@@ -2487,4 +2491,235 @@ fn single_tap_confirms_after_interval_or_cancels_on_double_tap_and_tap_drag() {
         [GestureEvent::Tap { id: 1, position: pos }, GestureEvent::SingleTap { id: 1, position: pos }]
     );
     assert_eq!(rig.input.next_tick(), None);
+}
+
+#[test]
+fn deferred_drag_holds_pan_until_decided_then_catches_up_and_glides() {
+    let mut options = GestureOptions::default();
+    options.axes.bearing.notches.clear();
+
+    // Reference: an immediate Pan drag with the exact same moves.
+    let mut immediate = Rig::with(&options);
+    immediate.down_action(
+        1,
+        PointerKind::Touch,
+        200.0,
+        200.0,
+        DragAction::Pan,
+        PointerFlags::for_kind(PointerKind::Touch),
+    );
+    let steps = [(1016.0, 215.0, 200.0), (1032.0, 240.0, 200.0), (1048.0, 275.0, 200.0), (1064.0, 315.0, 200.0)];
+    for &(t, x, y) in &steps {
+        immediate.now = t;
+        immediate.to(1, x, y);
+    }
+    immediate.now = 1072.0;
+    immediate.up(1, 315.0, 200.0);
+    immediate.settle();
+
+    // Deferred drag: holds pan across slop and two moves, decides Pan at t=1052, then continues.
+    let mut deferred = Rig::with(&options);
+    let initial = deferred.center();
+    deferred.down_action(
+        1,
+        PointerKind::Touch,
+        200.0,
+        200.0,
+        DragAction::Defer,
+        PointerFlags::for_kind(PointerKind::Touch),
+    );
+    deferred.now = 1016.0;
+    assert!(deferred.input.handle(Input::PointerMove { id: 1, position: p(215.0, 200.0) }, deferred.now));
+    assert_eq!(
+        deferred.input.take_events(),
+        [GestureEvent::DragPending { id: 1, origin: p(200.0, 200.0), position: p(215.0, 200.0) }]
+    );
+    assert_eq!(deferred.center(), initial);
+    assert_eq!(deferred.input.next_tick(), None);
+
+    // Moves while pending still hold the camera and do not re-emit DragPending.
+    deferred.now = 1032.0;
+    assert!(deferred.input.handle(Input::PointerMove { id: 1, position: p(240.0, 200.0) }, deferred.now));
+    deferred.now = 1048.0;
+    assert!(deferred.input.handle(Input::PointerMove { id: 1, position: p(275.0, 200.0) }, deferred.now));
+    assert_eq!(deferred.center(), initial);
+    assert_eq!(deferred.input.take_events(), []);
+
+    // Decision catches up from origin and keeps the buffered velocity samples.
+    deferred.now = 1052.0;
+    assert!(deferred.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::Pan }, deferred.now));
+    assert!(deferred.center().longitude() < initial.longitude());
+
+    deferred.now = 1064.0;
+    deferred.to(1, 315.0, 200.0);
+    deferred.now = 1072.0;
+    deferred.up(1, 315.0, 200.0);
+    deferred.settle();
+
+    assert_abs_diff_eq!(deferred.center().longitude(), immediate.center().longitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(deferred.center().latitude(), immediate.center().latitude(), epsilon = 1e-6);
+}
+
+#[test]
+fn deferred_drag_resolved_to_none_holds_camera_and_fires_even_with_pan_disabled() {
+    for (axes_pan, drag_pan) in [(true, true), (false, true), (true, false)] {
+        let mut options = GestureOptions::default();
+        options.axes.pan.enabled = axes_pan;
+        options.gestures.drag.pan = drag_pan;
+        let mut rig = Rig::with(&options);
+        let initial = rig.center();
+
+        let flags = PointerFlags::for_kind(PointerKind::Touch);
+        rig.down_action(1, PointerKind::Touch, 300.0, 300.0, DragAction::Defer, flags);
+        rig.now += 16.0;
+        rig.to(1, 320.0, 300.0);
+        assert_eq!(
+            rig.input.take_events(),
+            [GestureEvent::DragPending { id: 1, origin: p(300.0, 300.0), position: p(320.0, 300.0) }],
+            "axes_pan={axes_pan}, drag_pan={drag_pan}"
+        );
+        assert!(rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::None }, rig.now));
+        rig.now += 16.0;
+        rig.to(1, 420.0, 300.0);
+        assert_eq!(rig.center(), initial);
+
+        // A second finger with allow_pinch still pinches after DragAction::None.
+        let zoom_before = rig.zoom();
+        rig.down_action(2, PointerKind::Touch, 520.0, 300.0, DragAction::Defer, flags);
+        for i in 1..=6 {
+            rig.now += 16.0;
+            let spread = 50.0 + 15.0 * f64::from(i);
+            rig.to(1, 470.0 - spread, 300.0);
+            rig.to(2, 470.0 + spread, 300.0);
+        }
+        assert!(rig.zoom() > zoom_before + 0.3, "zoom={}", rig.zoom());
+        rig.up(1, 330.0, 300.0);
+        rig.up(2, 610.0, 300.0);
+    }
+}
+
+#[test]
+fn deferred_drag_supports_rotate_box_zoom_and_held_modes() {
+    // Resolving to Rotate catches up bearing and pitch from origin.
+    let mut rig = Rig::new();
+    let bearing_before = rig.bearing();
+    rig.down_action(1, PointerKind::Mouse, 200.0, 200.0, DragAction::Defer, PointerFlags::default());
+    rig.now += 16.0;
+    rig.to(1, 240.0, 200.0);
+    assert_eq!(
+        rig.input.take_events(),
+        [GestureEvent::DragPending { id: 1, origin: p(200.0, 200.0), position: p(240.0, 200.0) }]
+    );
+    assert_abs_diff_eq!(rig.bearing(), bearing_before, epsilon = 1e-9);
+    assert!(rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::Rotate }, rig.now));
+    assert!(rig.bearing().abs() > 10.0, "bearing={}", rig.bearing());
+    rig.now += 500.0;
+    rig.up(1, 240.0, 200.0);
+
+    // Resolving to BoxZoom activates the box from origin to current position and zooms on lift.
+    let mut rig = Rig::new();
+    let zoom_before = rig.zoom();
+    rig.down_action(1, PointerKind::Mouse, 200.0, 200.0, DragAction::Defer, PointerFlags::default());
+    rig.now += 16.0;
+    rig.to(1, 300.0, 280.0);
+    assert_eq!(rig.input.box_zoom(), None);
+    assert!(rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::BoxZoom }, rig.now));
+    assert_eq!(rig.input.box_zoom(), Some([p(200.0, 200.0), p(300.0, 280.0)]));
+    rig.up(1, 300.0, 280.0);
+    rig.settle();
+    assert!(rig.zoom() > zoom_before + 1.0, "zoom={}", rig.zoom());
+
+    // Held Modes do not bypass Defer before asking, and apply once resolved to Pan.
+    let mut rig = Rig::new();
+    rig.input.handle(Input::Modes(ROTATE), rig.now);
+    rig.down_action(1, PointerKind::Mouse, 200.0, 200.0, DragAction::Defer, PointerFlags::default());
+    rig.now += 16.0;
+    rig.to(1, 260.0, 200.0);
+    assert_eq!(
+        rig.input.take_events(),
+        [GestureEvent::DragPending { id: 1, origin: p(200.0, 200.0), position: p(260.0, 200.0) }]
+    );
+    assert_abs_diff_eq!(rig.bearing(), 0.0, epsilon = 1e-9);
+    assert!(rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::Pan }, rig.now));
+    assert!(rig.bearing().abs() > 10.0, "bearing={}", rig.bearing());
+}
+
+#[test]
+fn deferred_drag_can_resolve_before_slop_without_emitting_pending() {
+    for (decision, should_move) in [(DragAction::Pan, true), (DragAction::None, false)] {
+        let mut rig = Rig::new();
+        let initial = rig.center();
+        rig.down_action(
+            1,
+            PointerKind::Touch,
+            200.0,
+            200.0,
+            DragAction::Defer,
+            PointerFlags::for_kind(PointerKind::Touch),
+        );
+        assert!(rig.input.handle(Input::DragDecision { id: 1, drag_action: decision }, rig.now));
+        // Duplicate decision after already resolved is ignored.
+        assert!(!rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::None }, rig.now));
+        rig.now += 16.0;
+        rig.to(1, 240.0, 200.0);
+        assert_eq!(rig.input.take_events(), []);
+        assert_eq!(rig.center() != initial, should_move, "decision={decision:?}");
+        rig.up(1, 240.0, 200.0);
+    }
+}
+
+#[test]
+fn deferred_drag_ends_cleanly_on_lift_cancel_pinch_tap_and_stale_decisions() {
+    // Lifting during PendingDrag does not emit Tap and ignores a late DragDecision.
+    let mut rig = Rig::new();
+    let initial = rig.center();
+    rig.down_action(1, PointerKind::Touch, 200.0, 200.0, DragAction::Defer, PointerFlags::for_kind(PointerKind::Touch));
+    rig.now += 16.0;
+    rig.to(1, 230.0, 200.0);
+    assert_eq!(rig.input.take_events().len(), 1);
+    rig.now += 16.0;
+    rig.up(1, 230.0, 200.0);
+    assert_eq!(rig.input.take_events(), []);
+    assert!(!rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::Pan }, rig.now));
+    assert_eq!(rig.center(), initial);
+
+    // Tap without crossing slop still emits Tap, not DragPending.
+    rig.now += 100.0;
+    rig.down_action(2, PointerKind::Touch, 200.0, 200.0, DragAction::Defer, PointerFlags::for_kind(PointerKind::Touch));
+    rig.now += 16.0;
+    rig.to(2, 202.0, 200.0);
+    rig.now += 14.0;
+    rig.up(2, 202.0, 200.0);
+    assert_eq!(rig.input.take_events(), [GestureEvent::Tap { id: 2, position: p(202.0, 200.0) }]);
+
+    // Second touch finger during PendingDrag starts Pinch; lifting one finger does not pan an unresolved press.
+    let mut rig = Rig::new();
+    let flags = PointerFlags::for_kind(PointerKind::Touch);
+    rig.down_action(1, PointerKind::Touch, 300.0, 300.0, DragAction::Defer, flags);
+    rig.now += 16.0;
+    rig.to(1, 320.0, 300.0);
+    rig.input.take_events();
+    let zoom_before = rig.zoom();
+    rig.down_action(2, PointerKind::Touch, 520.0, 300.0, DragAction::Defer, flags);
+    assert!(!rig.input.handle(Input::DragDecision { id: 1, drag_action: DragAction::Pan }, rig.now));
+    for i in 1..=6 {
+        rig.now += 16.0;
+        let spread = 100.0 + 15.0 * f64::from(i);
+        rig.to(1, 420.0 - spread, 300.0);
+        rig.to(2, 420.0 + spread, 300.0);
+    }
+    assert!(rig.zoom() > zoom_before + 0.3);
+    rig.up(2, 610.0, 300.0);
+    let after_pinch = rig.center();
+    rig.now += 16.0;
+    rig.to(1, 280.0, 300.0);
+    assert_eq!(rig.center(), after_pinch);
+    rig.up(1, 280.0, 300.0);
+
+    // Invalid decision inputs (wrong id, Defer) are ignored.
+    rig.now += 100.0;
+    rig.down_action(3, PointerKind::Mouse, 200.0, 200.0, DragAction::Defer, PointerFlags::default());
+    assert!(!rig.input.handle(Input::DragDecision { id: 99, drag_action: DragAction::Pan }, rig.now));
+    assert!(!rig.input.handle(Input::DragDecision { id: 3, drag_action: DragAction::Defer }, rig.now));
+    rig.send(Input::PointerCancel { id: 3 });
 }

@@ -89,6 +89,9 @@ enum Mode {
     Pressed {
         long_pressed: bool,
     },
+    /// A pointer with [`DragAction::Defer`] crossed slop and waits for
+    /// [`Input::DragDecision`]. Moves are buffered without moving the camera.
+    PendingDrag,
     Pan,
     /// Shift-drag: the box from `origin` to the pointer is where the map
     /// zooms on release.
@@ -426,6 +429,10 @@ struct PendingTap {
     confirm_at: Option<f64>,
 }
 
+/// Maximum buffered moves kept while [`Mode::PendingDrag`] waits for a host
+/// decision, bounding memory if a host never responds.
+const MAX_PENDING_MOVES: usize = 256;
+
 /// Every move goes through the `GestureCamera`.
 #[derive(Debug)]
 pub struct GestureRecognizer<C> {
@@ -452,6 +459,9 @@ pub struct GestureRecognizer<C> {
     /// The notches of the gesture under way, until it, its glide and its
     /// snap end.
     notch_watch: Option<NotchWatch>,
+    /// `(timestamp, position)` samples buffered while [`Mode::PendingDrag`]
+    /// waits for [`Input::DragDecision`], starting with `(down_at, down)`.
+    pending_moves: Vec<(f64, DVec2)>,
     events: Vec<GestureEvent>,
 }
 
@@ -482,6 +492,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             modes: Modes::default(),
             deltas: None,
             notch_watch: None,
+            pending_moves: Vec::new(),
             events: Vec::new(),
         }
     }
@@ -557,7 +568,8 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     pub fn next_tick(&self) -> Option<NextTick> {
         let easing = self.deltas.is_some_and(|deltas| deltas.eases.iter().any(Option::is_some));
         // A pointer held still moves nothing that could reach a notch.
-        let held_still = matches!(self.mode, Mode::Pressed { .. } | Mode::TapDrag { moved: false, .. });
+        let held_still =
+            matches!(self.mode, Mode::Pressed { .. } | Mode::PendingDrag | Mode::TapDrag { moved: false, .. });
         if easing || (self.notch_watch.is_some() && !held_still) {
             return Some(NextTick::Frame);
         }
@@ -733,6 +745,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             }
             Input::DeltaEnd { fling } => self.delta_end(fling, now),
             Input::DeltaCancel => self.delta_cancel(now),
+            Input::DragDecision { id, drag_action } => self.drag_decision(id, drag_action),
         }
     }
 
@@ -830,6 +843,83 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         pointer.drag_action == DragAction::Pan && self.options.gestures.drag.pan && self.options.axes.pan.enabled
     }
 
+    /// Resolves `drag_action` for a single pointer whose press started at
+    /// `down`.
+    fn resolve_drag_mode(&self, drag_action: DragAction, down: DVec2) -> Mode {
+        let box_zoom_allowed = self.options.gestures.box_zoom.enabled && self.options.axes.zoom.enabled;
+        match drag_action {
+            DragAction::None => Mode::NoDrag { staged_release: false },
+            DragAction::Defer => Mode::PendingDrag,
+            DragAction::Rotate => Mode::Rotate { origin: down },
+            DragAction::BoxZoom => {
+                if box_zoom_allowed {
+                    Mode::BoxZoom { origin: down }
+                } else {
+                    Mode::NoDrag { staged_release: false }
+                }
+            }
+            DragAction::Pan => {
+                if self.modes.rotate {
+                    Mode::Rotate { origin: down }
+                } else if self.modes.box_zoom {
+                    if box_zoom_allowed {
+                        Mode::BoxZoom { origin: down }
+                    } else {
+                        Mode::NoDrag { staged_release: false }
+                    }
+                } else if self.options.gestures.drag.pan && self.options.axes.pan.enabled {
+                    Mode::Pan
+                } else {
+                    Mode::NoDrag { staged_release: false }
+                }
+            }
+        }
+    }
+
+    /// Applies the host's decision for a [`DragAction::Defer`] pointer, either
+    /// before it crosses slop or while it waits in [`Mode::PendingDrag`].
+    fn drag_decision(&mut self, id: u32, drag_action: DragAction) -> bool {
+        if drag_action == DragAction::Defer {
+            return false;
+        }
+        let [pointer] = self.pointers.as_mut_slice() else {
+            return false;
+        };
+        if pointer.id != id || pointer.drag_action != DragAction::Defer {
+            return false;
+        }
+        match self.mode {
+            Mode::Pressed { .. } => {
+                pointer.drag_action = drag_action;
+                true
+            }
+            Mode::PendingDrag => {
+                let (down, position) = (pointer.down, pointer.position);
+                pointer.drag_action = drag_action;
+                let moves = std::mem::take(&mut self.pending_moves);
+                self.mode = self.resolve_drag_mode(drag_action, down);
+                if matches!(self.mode, Mode::Pan | Mode::Rotate { .. }) {
+                    if position != down
+                        && let Some((camera, _)) = self.drag_motion(down, position)
+                    {
+                        self.update(&camera);
+                    }
+                    if let Some(&(first_at, mut prev)) = moves.first() {
+                        self.tracking.reset(first_at);
+                        for &(at, pos) in &moves[1..] {
+                            if let Some((_, step)) = self.drag_motion(prev, pos) {
+                                self.tracking.record(at, step);
+                            }
+                            prev = pos;
+                        }
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// A press of `pointer`, at its position and at its `down_at` time.
     fn down(&mut self, pointer: Pointer) -> bool {
         let Pointer { id, kind, position, down_at: now, .. } = pointer;
@@ -870,6 +960,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             }
             (
                 Mode::Pressed { .. }
+                | Mode::PendingDrag
                 | Mode::Pan
                 | Mode::TapDrag { .. }
                 | Mode::NoDrag { .. }
@@ -881,6 +972,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     || (self.pointers[0].flags.allow_pinch && self.pointers[1].flags.allow_pinch)) =>
             {
                 self.last_tap = None;
+                self.pending_moves.clear();
                 let [a, b] = [self.pointers[0].position, self.pointers[1].position];
                 let vector = b - a;
                 let can_transform = self.pointers[0].flags.allow_pinch && self.pointers[1].flags.allow_pinch;
@@ -903,7 +995,10 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 });
                 self.tracking.record(now, Step::default());
             }
-            _ => self.mode = Mode::Ignored,
+            _ => {
+                self.pending_moves.clear();
+                self.mode = Mode::Ignored;
+            }
         }
         true
     }
@@ -922,39 +1017,32 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                 let down = pointer.down;
                 if position.distance(down) > slop {
                     self.last_tap = None;
-                    let box_zoom_allowed = self.options.gestures.box_zoom.enabled && self.options.axes.zoom.enabled;
-                    self.mode = match pointer.drag_action {
-                        DragAction::None => Mode::NoDrag { staged_release: false },
-                        DragAction::Rotate => Mode::Rotate { origin: down },
-                        DragAction::BoxZoom => {
-                            if box_zoom_allowed {
-                                Mode::BoxZoom { origin: down }
-                            } else {
-                                Mode::NoDrag { staged_release: false }
-                            }
+                    self.mode = self.resolve_drag_mode(pointer.drag_action, down);
+                    match self.mode {
+                        Mode::PendingDrag => {
+                            self.pending_moves.clear();
+                            self.pending_moves.push((pointer.down_at, down));
+                            self.pending_moves.push((now, position));
+                            self.events.push(GestureEvent::DragPending {
+                                id: pointer.id,
+                                origin: to_screen(down),
+                                position: to_screen(position),
+                            });
                         }
-                        DragAction::Pan => {
-                            if self.modes.rotate {
-                                Mode::Rotate { origin: down }
-                            } else if self.modes.box_zoom {
-                                if box_zoom_allowed {
-                                    Mode::BoxZoom { origin: down }
-                                } else {
-                                    Mode::NoDrag { staged_release: false }
-                                }
-                            } else if self.options.gestures.drag.pan && self.options.axes.pan.enabled {
-                                Mode::Pan
-                            } else {
-                                Mode::NoDrag { staged_release: false }
-                            }
+                        Mode::Pan | Mode::Rotate { .. } => {
+                            // The jump past the slop counts toward the release: it
+                            // is motion over the time since the press.
+                            self.drag_step(down, position, now);
                         }
-                    };
-                    if matches!(self.mode, Mode::Pan | Mode::Rotate { .. }) {
-                        // The jump past the slop counts toward the release: it
-                        // is motion over the time since the press.
-                        self.drag_step(down, position, now);
+                        _ => {}
                     }
                 }
+            }
+            Mode::PendingDrag => {
+                if self.pending_moves.len() >= MAX_PENDING_MOVES {
+                    self.pending_moves.drain(..MAX_PENDING_MOVES / 2);
+                }
+                self.pending_moves.push((now, position));
             }
             Mode::Pan | Mode::Rotate { .. } => self.drag_step(last, position, now),
             Mode::TapDrag { origin, moved, .. } => {
@@ -998,6 +1086,15 @@ impl<C: GestureCamera> GestureRecognizer<C> {
 
     /// One pan or single-pointer rotate/tilt step from `from` to `to`.
     fn drag_step(&mut self, from: DVec2, to: DVec2, now: f64) {
+        if let Some((camera, step)) = self.drag_motion(from, to) {
+            self.update(&camera);
+            self.tracking.record(now, step);
+        }
+    }
+
+    /// Computes the camera delta and velocity step for one pan or rotate drag
+    /// move from `from` to `to`.
+    fn drag_motion(&self, from: DVec2, to: DVec2) -> Option<(CameraDelta, Step)> {
         let delta = to - from;
         match self.mode {
             Mode::Rotate { origin } => {
@@ -1012,34 +1109,30 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     0.0
                 };
                 if bearing == 0.0 && pitch == 0.0 {
-                    return;
+                    return None;
                 }
                 let around = Self::resolve_anchor(self.options.gestures.drag.rotate_anchor, origin);
-                let step = CameraDelta {
+                let camera = CameraDelta {
                     bearing: (bearing != 0.0).then_some(bearing),
                     pitch: (pitch != 0.0).then_some(pitch),
                     anchor: around.map(to_screen),
                     ..CameraDelta::default()
                 };
-                self.update(&step);
-                self.tracking.record(
-                    now,
-                    Step { bearing, pitch, bearing_around: around, pitch_around: around, ..Step::default() },
-                );
+                let step = Step { bearing, pitch, bearing_around: around, pitch_around: around, ..Step::default() };
+                Some((camera, step))
             }
-            Mode::BoxZoom { .. } => {}
-            _ if !(self.options.axes.pan.enabled && self.options.gestures.drag.pan) => {}
-            _ => {
+            Mode::Pan if self.options.axes.pan.enabled && self.options.gestures.drag.pan => {
                 // The pointer is the point the drag holds, which the globe
                 // turns to keep under it.
-                let step = CameraDelta {
+                let camera = CameraDelta {
                     offset: Some(to_screen(delta)),
                     anchor: Some(to_screen(to)),
                     ..CameraDelta::default()
                 };
-                self.update(&step);
-                self.tracking.record(now, Step { pan: delta, ..Step::default() });
+                let step = Step { pan: delta, ..Step::default() };
+                Some((camera, step))
             }
+            _ => None,
         }
     }
 
@@ -1254,6 +1347,12 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     self.finish(now, unless_cancelled(finish));
                 }
             }
+            Mode::PendingDrag => {
+                self.pending_moves.clear();
+                if self.pointers.is_empty() {
+                    self.finish(now, unless_cancelled(Finish::Stop));
+                }
+            }
             Mode::Ignored | Mode::Idle => {
                 if self.pointers.is_empty() {
                     self.finish(now, unless_cancelled(Finish::Stop));
@@ -1306,6 +1405,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     /// Ends the gesture with every pointer up: a release glides on with the
     /// speed its last moves had, and settles what it changed.
     fn finish(&mut self, now: f64, finish: Finish) {
+        self.pending_moves.clear();
         match finish {
             Finish::Cancel => {
                 self.mode = Mode::Idle;

@@ -6,8 +6,8 @@ use mln_runtime::Completion;
 use super::*;
 use crate::diagnostic::tests::{diagnostic, message};
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_gesture_delta, mln_gesture_delta_end, mln_gesture_fling,
-    mln_gesture_input_data, mln_gesture_pointer, mln_gesture_pointer_down, mln_screen_point,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_gesture_delta, mln_gesture_delta_end, mln_gesture_drag_decision,
+    mln_gesture_fling, mln_gesture_input_data, mln_gesture_pointer, mln_gesture_pointer_down, mln_screen_point,
 };
 use crate::map::tests::{create_map, options as map_options, release_map};
 use crate::runtime::tests::{create, release};
@@ -376,6 +376,51 @@ fn options_change_only_what_their_bits_set() {
     release(runtime);
 }
 
+fn drag_decision(id: u32, drag_action: u32) -> mln_gesture_input {
+    input(
+        MLN_GESTURE_INPUT_DRAG_DECISION,
+        mln_gesture_input_data { drag_decision: mln_gesture_drag_decision { id, drag_action } },
+    )
+}
+
+#[test]
+fn deferred_drag_waits_for_host_decision() {
+    let runtime = create();
+    let map = create_map(runtime, &map_options(1.0));
+    let recognizer = create_recognizer(map, None).unwrap();
+
+    // Deferred drag emits DRAG_PENDING with origin and position, then pans on decision.
+    assert_eq!(handle(recognizer, &down(1, 10.0, 16.0, MLN_GESTURE_DRAG_DEFER, 0), 0.0).0, MLN_STATUS_OK);
+    let (status, pending) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 30.0, 16.0), 16.0);
+    assert_eq!((status, pending.handled, pending.event_count), (MLN_STATUS_OK, true, 1));
+    assert_eq!(pending.events[0].type_, MLN_GESTURE_EVENT_DRAG_PENDING);
+    // SAFETY: a drag pending event carries its `drag_pending` member.
+    let event = unsafe { pending.events[0].data.drag_pending };
+    assert_eq!(
+        (event.id, event.origin.x, event.origin.y, event.position.x, event.position.y),
+        (1, 10.0, 16.0, 30.0, 16.0)
+    );
+    let (status, decided) = handle(recognizer, &drag_decision(1, MLN_GESTURE_DRAG_PAN), 24.0);
+    assert_eq!((status, decided.handled), (MLN_STATUS_OK, true));
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 30.0, 16.0), 1000.0);
+    let camera = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera;
+    assert!(camera.center.longitude() < 0.0, "{:?}", camera.center);
+
+    // Resolving to NONE keeps the camera where it was.
+    let before = camera.center;
+    handle(recognizer, &down(2, 10.0, 16.0, MLN_GESTURE_DRAG_DEFER, 0), 1100.0);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 40.0, 16.0), 1116.0);
+    assert!(handle(recognizer, &drag_decision(2, MLN_GESTURE_DRAG_NONE), 1124.0).1.handled);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 70.0, 16.0), 1140.0);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 70.0, 16.0), 2000.0);
+    let after = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera.center;
+    assert_abs_diff_eq!(after.longitude(), before.longitude(), epsilon = 1e-9);
+
+    mln_gesture_recognizer_release(recognizer);
+    release_map(map);
+    release(runtime);
+}
+
 #[test]
 fn invalid_inputs_fail() {
     let runtime = create();
@@ -385,14 +430,16 @@ fn invalid_inputs_fail() {
     let nan_anchor_delta = mln_gesture_delta { has_anchor: true, anchor: point(f64::NAN, 0.0), ..zeroed() };
     let nan_fling = mln_gesture_delta_end { has_fling: true, fling: mln_gesture_fling { zoom: f64::NAN, ..zeroed() } };
     for invalid in [
-        input(9, zeroed()),
+        input(10, zeroed()),
         input(MLN_GESTURE_INPUT_MODES, mln_gesture_input_data { modes: 8 }),
         input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_delta }),
         input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_anchor_delta }),
         down(1, f64::INFINITY, 0.0, MLN_GESTURE_DRAG_PAN, 0),
-        down(1, 0.0, 0.0, 4, 0),
+        down(1, 0.0, 0.0, 5, 0),
         down(1, 0.0, 0.0, MLN_GESTURE_DRAG_PAN, 8),
         input(MLN_GESTURE_INPUT_DELTA_END, mln_gesture_input_data { delta_end: nan_fling }),
+        drag_decision(1, MLN_GESTURE_DRAG_DEFER),
+        drag_decision(1, 5),
     ] {
         assert_eq!(handle(recognizer, &invalid, 0.0).0, MLN_STATUS_INVALID_ARGUMENT, "input {}", invalid.type_);
     }

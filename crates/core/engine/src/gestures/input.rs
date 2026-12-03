@@ -31,6 +31,13 @@ pub enum DragAction {
     Rotate,
     /// Draws a box that the map zooms to when the pointer lifts.
     BoxZoom,
+    /// Holds the drag when the pointer crosses slop and emits
+    /// [`GestureEvent::DragPending`] until the host supplies the resolved
+    /// action with [`Input::DragDecision`] (which may also arrive before slop
+    /// is crossed). [`PointerFlags::allow_tap_drag`] still takes precedence
+    /// over `drag_action`. Hosts must use a fresh pointer `id` for each
+    /// deferred press while an earlier press's decision may still be in flight.
+    Defer,
 }
 
 /// Per-pointer gesture capabilities on [`Input::PointerDown`].
@@ -61,9 +68,10 @@ impl PointerFlags {
 }
 
 /// What held keys select for [`DragAction::Pan`] drags and double taps
-/// ([`Input::Modes`]). A drag reads the modes when it crosses slop and keeps
-/// them until it ends, and a double tap when it lifts; rotating wins over a
-/// box zoom.
+/// ([`Input::Modes`]). A drag reads the modes when it crosses slop (or when
+/// [`Input::DragDecision`] resolves a pending drag to [`DragAction::Pan`])
+/// and keeps them until it ends, and a double tap when it lifts; rotating wins
+/// over a box zoom.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modes {
     /// Sideways turns the map and up and down tilts it.
@@ -144,6 +152,17 @@ pub enum Input {
     /// the camera's animations stop. During a pointer gesture it does
     /// nothing.
     DeltaCancel,
+    /// Resolves a pointer's [`DragAction::Defer`] with `drag_action` (any
+    /// action other than [`DragAction::Defer`]). May be sent either before
+    /// the pointer crosses slop or in response to
+    /// [`GestureEvent::DragPending`]; ignored if the pointer is no longer
+    /// waiting on a decision. Because decisions match by `id`, do not reuse a
+    /// pointer `id` across deferred presses while an earlier decision may
+    /// still arrive.
+    DragDecision {
+        id: u32,
+        drag_action: DragAction,
+    },
 }
 
 /// The speeds of a release the platform measured, per second in
@@ -184,4 +203,9 @@ pub enum GestureEvent {
     /// starts at a notch reports it only once it leaves and comes back, an
     /// axis reports at most one notch every 50 ms, and box zooms report none.
     Notch { axis: Axis, value: f64, kind: u32 },
+    /// The pointer `id` went down with [`DragAction::Defer`] at `origin` and
+    /// crossed its slop at `position`. The recognizer holds the drag until the
+    /// host sends [`Input::DragDecision`], a second finger starts a pinch, or
+    /// the pointer ends.
+    DragPending { id: u32, origin: ScreenCoordinate, position: ScreenCoordinate },
 }

@@ -207,9 +207,68 @@ static void options_out_of_range_are_rejected(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static void deferred_drag_waits_for_a_decision(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_gesture_recognizer recognizer = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_gesture_recognizer_create(map, NULL, &recognizer, NULL));
+  mln_test_drain_all(runtime);
+
+  mln_gesture_input down = pointer_down(1, 20, 20);
+  down.data.pointer_down.drag_action = MLN_GESTURE_DRAG_DEFER;
+  handle(recognizer, down, 0);
+  mln_gesture_result pending = handle(
+    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 60, 20), 16
+  );
+  TEST_ASSERT_EQUAL_size_t(1, pending.event_count);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_GESTURE_EVENT_DRAG_PENDING, pending.events[0].type
+  );
+  TEST_ASSERT_EQUAL_UINT32(1, pending.events[0].data.drag_pending.id);
+  TEST_ASSERT_EQUAL_DOUBLE(20.0, pending.events[0].data.drag_pending.origin.x);
+  TEST_ASSERT_EQUAL_DOUBLE(
+    60.0, pending.events[0].data.drag_pending.position.x
+  );
+
+  mln_gesture_input invalid = {
+    .size = sizeof(mln_gesture_input),
+    .type = MLN_GESTURE_INPUT_DRAG_DECISION,
+  };
+  invalid.data.drag_decision = (mln_gesture_drag_decision){
+    .id = 1,
+    .drag_action = MLN_GESTURE_DRAG_DEFER,
+  };
+  mln_gesture_result result = {.size = sizeof(mln_gesture_result)};
+  MLN_TEST_INVALID(
+    mln_gesture_recognizer_handle(recognizer, &invalid, 20, &result, NULL)
+  );
+
+  mln_gesture_input decide = {
+    .size = sizeof(mln_gesture_input),
+    .type = MLN_GESTURE_INPUT_DRAG_DECISION,
+  };
+  decide.data.drag_decision = (mln_gesture_drag_decision){
+    .id = 1,
+    .drag_action = MLN_GESTURE_DRAG_PAN,
+  };
+  TEST_ASSERT_TRUE(handle(recognizer, decide, 24).handled);
+  mln_runtime_event change = {0};
+  TEST_ASSERT_TRUE(mln_test_await_event_matching(
+    runtime, is_gesture_change, &change, mln_test_deadline_default()
+  ));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_CAMERA_CHANGE_PART_PAN, change.payload.camera_change.parts
+  );
+
+  mln_gesture_recognizer_release(recognizer);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(taps_and_box_zooms_come_back_in_results);
   RUN_TEST(a_drag_reports_that_it_pans);
   RUN_TEST(deltas_end_with_a_fling_or_a_cancel);
   RUN_TEST(options_out_of_range_are_rejected);
+  RUN_TEST(deferred_drag_waits_for_a_decision);
 }
