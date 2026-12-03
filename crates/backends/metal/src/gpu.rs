@@ -65,6 +65,11 @@ struct Buffer {
     usage: BufferUsage,
     /// The size asked for, rounded up to a multiple of 4.
     size: u64,
+    /// What the last write to the start of a uniform or storage buffer
+    /// wrote, while the buffer holds it: the renderer rewrites these every
+    /// frame, often with the bytes they hold, and a write of those copies
+    /// nothing.
+    written: Vec<u8>,
 }
 
 struct Texture {
@@ -1313,15 +1318,24 @@ impl Gpu for MetalGpu {
             .newBufferWithLength_options(size, MTLResourceOptions::StorageModePrivate)
             .ok_or_else(|| GpuError::Invalid(format!("{}: Metal made no buffer of {size} bytes", desc.label)))?;
         buffer.setLabel(Some(&NSString::from_str(desc.label)));
-        Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, size: size as u64 }))
+        Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, size: size as u64, written: Vec::new() }))
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
-        let to = &self.buffers.get(buffer).ok_or(GpuError::UnknownId("buffer"))?.buffer;
-        validation::check_write(offset, data.len(), to.length() as u64)?;
+        let entry = self.buffers.get_mut(buffer).ok_or(GpuError::UnknownId("buffer"))?;
+        validation::check_write(offset, data.len(), entry.buffer.length() as u64)?;
+        if matches!(entry.usage, BufferUsage::Uniform | BufferUsage::Storage) {
+            if offset == 0 && entry.written == data {
+                return Ok(());
+            }
+            entry.written.clear();
+            if offset == 0 {
+                entry.written.extend_from_slice(data);
+            }
+        }
         let (offset, size) = (offset as usize, data.len());
         if size > 0 {
-            let to = to.clone();
+            let to = entry.buffer.clone();
             let from = self.uploads.push(data);
             self.uploads.copies.push(Upload::Buffer { from, to, offset, size });
         }
