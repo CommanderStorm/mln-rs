@@ -363,7 +363,6 @@ impl SymbolLayout {
                     layout.text_font.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
 
                 let mut formatted_text = TaggedString::default();
-                let mut section_table: VecMap<usize, usize> = VecMap::new();
                 // Vertical layout reads the runs of a label that stands
                 // upright in places, such as digits among CJK, a character
                 // at a time: where the layer can lay text out vertically,
@@ -378,7 +377,7 @@ impl SymbolLayout {
                         .iter()
                         .any(|section| section.text.chars().any(i18n::has_upright_vertical_orientation));
 
-                for (section_index, section) in formatted.sections.iter().enumerate() {
+                for section in &formatted.sections {
                     if let Some(image) = &section.image {
                         // An empty image name means no image, so it is not an image
                         // dependency.
@@ -388,20 +387,19 @@ impl SymbolLayout {
                         formatted_text.add_image_section(image.id(), section.vertical_align.unwrap_or_default());
                         continue;
                     }
-                    let mut u8string = section.text.clone();
-                    if text_transform == TextTransformType::Uppercase {
-                        u8string = u8string.to_uppercase();
-                    } else if text_transform == TextTransformType::Lowercase {
-                        u8string = u8string.to_lowercase();
-                    }
+                    let text = match text_transform {
+                        TextTransformType::Uppercase => Cow::Owned(section.text.to_uppercase()),
+                        TextTransformType::Lowercase => Cow::Owned(section.text.to_lowercase()),
+                        TextTransformType::None => Cow::Borrowed(section.text.as_str()),
+                    };
 
                     // Only the sections that draw from glyph PBFs take their
                     // Arabic presentation forms. A font file needs the
                     // letters themselves, to apply its own joining rules.
-                    let chars: Vec<char> = u8string.chars().collect();
+                    let chars: Vec<char> = text.chars().collect();
                     let section_scale = section.font_scale.unwrap_or(1.0);
-                    let section_font_stack = section.font_stack.clone().unwrap_or_else(|| base_font_stack.clone());
-                    let glyph_types = glyph_type_tables.get(&section_font_stack);
+                    let section_font_stack = section.font_stack.as_ref().unwrap_or(&base_font_stack);
+                    let glyph_types = glyph_type_tables.get(section_font_stack);
                     let type_of = |c: char, previous: GlyphFont| match glyph_types.get(c, previous) {
                         GlyphFont::SYSTEM if upright && i18n::char_in_supported_script(c) => GlyphFont::FontPBF,
                         font => font,
@@ -433,7 +431,6 @@ impl SymbolLayout {
                             options.key_section = key_section;
                             options.vertical_align = section.vertical_align.unwrap_or_default();
                             formatted_text.add_text_section(sub_string, options);
-                            section_table.insert(formatted_text.sections().len() - 1, section_index);
                             if sub_string_type != GlyphFont::FontPBF {
                                 cx.glyphs()
                                     .shapes
@@ -465,24 +462,25 @@ impl SymbolLayout {
                     && formatted_text.allows_vertical_writing_mode();
                 let allows_vertical = formatted_text.allows_vertical_writing_mode();
 
-                // Loop through all characters of this text and collect
-                // unique codepoints.
-                for j in 0..formatted_text.len() {
-                    let section_index = usize::from(formatted_text.section_index(j));
-                    let section = &formatted_text.sections()[section_index];
+                // Collect the glyphs of each run of characters in one
+                // section, looking up the run's font stack once.
+                let styled = formatted_text.styled_text();
+                let mut start = 0;
+                for run in styled.styles.chunk_by(|a, b| a == b) {
+                    let chars = &styled.text[start..start + run.len()];
+                    start += run.len();
+                    let section = &formatted_text.sections()[usize::from(run[0])];
                     if section.image_id.is_some() {
                         continue;
                     }
-                    let section_font_stack =
-                        section_table.get(&section_index).and_then(|&i| formatted.sections[i].font_stack.clone());
-                    let font_stack = section_font_stack.unwrap_or_else(|| base_font_stack.clone());
-                    let dependencies = cx.glyphs().glyphs.entry(font_stack).or_default();
+                    let dependencies = cx.glyphs().glyphs.get_or_insert_with(&section.font_stack, Default::default);
                     if section.font == GlyphFont::FontPBF {
                         // Glyph PBFs have no glyphs beyond the BMP.
-                        let c = formatted_text.text()[j];
-                        dependencies.extend(GlyphID::from_char(c));
-                        if can_verticalize_text || (this.allow_vertical_placement && allows_vertical) {
-                            dependencies.extend(i18n::verticalize_punctuation(c).and_then(GlyphID::from_char));
+                        for &c in chars {
+                            dependencies.extend(GlyphID::from_char(c));
+                            if can_verticalize_text || (this.allow_vertical_placement && allows_vertical) {
+                                dependencies.extend(i18n::verticalize_punctuation(c).and_then(GlyphID::from_char));
+                            }
                         }
                     } else {
                         // A face's glyph 0 stands for its font file; the
