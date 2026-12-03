@@ -303,6 +303,14 @@ enum Pending {
     Loading { _request: Request, resource: Resource, then: Then, stale: Option<(Response, u64)> },
 }
 
+/// The tiles of a tileset left to load, in order, and how to request them.
+struct QueuedTileset {
+    url_template: String,
+    addressing: TileAddressing,
+    format: TileFormat,
+    tiles: VecDeque<CanonicalTileID>,
+}
+
 /// The download of an offline region's resources into the database.
 pub struct OfflineDownload {
     id: i64,
@@ -320,7 +328,12 @@ pub struct OfflineDownload {
     requests: VecMap<u64, Pending>,
     next_request_id: u64,
     required_source_urls: HashSet<String>,
-    resources_remaining: VecDeque<Resource>,
+    /// The resources other than tiles left to load, the next one last. They
+    /// load before the tiles.
+    resources_remaining: Vec<Resource>,
+    /// The tilesets with tiles left to load, in order. A tile's resource is
+    /// made as it loads: a region may cover millions of tiles.
+    tiles_remaining: VecDeque<QueuedTileset>,
     resources_to_be_marked_as_used: Vec<Resource>,
     buffer: Vec<(Resource, Response)>,
 }
@@ -349,7 +362,8 @@ impl OfflineDownload {
             requests: VecMap::new(),
             next_request_id: 0,
             required_source_urls: HashSet::default(),
-            resources_remaining: VecDeque::new(),
+            resources_remaining: Vec::new(),
+            tiles_remaining: VecDeque::new(),
             resources_to_be_marked_as_used: Vec::new(),
             buffer: Vec::new(),
         }
@@ -601,7 +615,7 @@ impl OfflineDownload {
             return;
         }
 
-        if self.resources_remaining.is_empty() {
+        if self.nothing_remains() {
             // Flush pending buffers.
             self.flush_resources_buffer(db);
             if self.status.complete() {
@@ -616,7 +630,7 @@ impl OfflineDownload {
         }
 
         while self.requests.len() < self.maximum_concurrent_requests as usize {
-            let Some(resource) = self.resources_remaining.pop_front() else {
+            let Some(resource) = self.resources_remaining.pop().or_else(|| self.next_tile()) else {
                 break;
             };
             self.ensure_resource(resource, Then::Nothing);
@@ -626,6 +640,7 @@ impl OfflineDownload {
     fn deactivate_download(&mut self) {
         self.required_source_urls.clear();
         self.resources_remaining.clear();
+        self.tiles_remaining.clear();
         self.requests.clear();
         self.buffer.clear();
     }
@@ -650,7 +665,33 @@ impl OfflineDownload {
         if resource.kind == Kind::Tile {
             self.status.required_tile_count += 1;
         }
-        self.resources_remaining.push_front(resource);
+        self.resources_remaining.push(resource);
+    }
+
+    fn nothing_remains(&self) -> bool {
+        self.resources_remaining.is_empty() && self.tiles_remaining.is_empty()
+    }
+
+    /// The resource of the next tile left to load, taken from the queue.
+    fn next_tile(&mut self) -> Option<Resource> {
+        let tileset = self.tiles_remaining.front_mut()?;
+        let tile = tileset.tiles.pop_front()?;
+        let mut resource = Resource::tile(
+            &tileset.url_template,
+            self.definition.pixel_ratio(),
+            tile.x as i32,
+            tile.y as i32,
+            tile.z as i8,
+            tileset.addressing,
+            tileset.format,
+            LoadingMethod::ALL,
+        );
+        if tileset.tiles.is_empty() {
+            self.tiles_remaining.pop_front();
+        }
+        resource.set_priority(Priority::Low);
+        resource.set_usage(Usage::Offline);
+        Some(resource)
     }
 
     /// Queues the tiles of `tileset`, of a source of type `source`, that cover
@@ -666,32 +707,24 @@ impl OfflineDownload {
             SourceKind::Geometry => TileFormat::Mvt,
             SourceKind::None | SourceKind::Raster | SourceKind::RasterDem => TileFormat::Image,
         };
-        let (status, remaining) = (&mut self.status, &mut self.resources_remaining);
-        let pixel_ratio = self.definition.pixel_ratio();
         let world = &self.world;
         // A tile's `{bbox}` is its box in the tile matrix set of the style's
         // world, as a map drawn in it asks for the tile.
         let addressing = TileAddressing { scheme: tileset.scheme, tile_matrix_set: world.tile_matrix_set() };
-        tile_cover(&self.definition, world, round_zoom, tile_size, tileset.zoom_range, |tile: CanonicalTileID| {
-            status.required_resource_count += 1;
-            status.required_tile_count += 1;
-
-            let mut tile_resource = Resource::tile(
-                url_template,
-                pixel_ratio,
-                tile.x as i32,
-                tile.y as i32,
-                tile.z as i8,
+        let mut tiles = VecDeque::new();
+        tile_cover(&self.definition, world, round_zoom, tile_size, tileset.zoom_range, |tile| tiles.push_back(tile));
+        let count = tiles.len() as u64;
+        self.status.required_resource_count += count;
+        self.status.required_tile_count += count;
+        // `next_tile` takes a tileset off the queue with its last tile.
+        if !tiles.is_empty() {
+            self.tiles_remaining.push_back(QueuedTileset {
+                url_template: url_template.clone(),
                 addressing,
                 format,
-                LoadingMethod::ALL,
-            );
-
-            tile_resource.set_priority(Priority::Low);
-            tile_resource.set_usage(Usage::Offline);
-
-            remaining.push_back(tile_resource);
-        });
+                tiles,
+            });
+        }
     }
 
     fn mark_pending_used_resources(&mut self, db: &mut OfflineDatabase) {
@@ -815,7 +848,7 @@ impl OfflineDownload {
         // Flush buffer periodically.
         // Have to keep `resourcesRemaining.empty()` as the following
         // condition would fail otherwise.
-        if self.buffer.len() == RESOURCES_BATCH_SIZE || self.resources_remaining.is_empty() {
+        if self.buffer.len() == RESOURCES_BATCH_SIZE || self.nothing_remains() {
             self.flush_resources_buffer(db);
         }
 
