@@ -250,7 +250,7 @@ const OVERSCALED_ZOOMS: u8 = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VectorTileEncoding {
     Mvt,
-    Mlt { fast_pfor_enabled: bool },
+    Mlt,
 }
 
 impl VectorTileEncoding {
@@ -260,9 +260,7 @@ impl VectorTileEncoding {
         let promote_id = promote_id.cloned();
         match self {
             VectorTileEncoding::Mvt => TileData::Mvt(mln_engine::tile::MvtTile::with_promote_id(data, promote_id)),
-            VectorTileEncoding::Mlt { fast_pfor_enabled } => {
-                TileData::Mlt(mln_engine::tile::MltTile::with_promote_id(data, fast_pfor_enabled, promote_id))
-            }
+            VectorTileEncoding::Mlt => TileData::Mlt(mln_engine::tile::MltTile::with_promote_id(data, promote_id)),
         }
     }
 }
@@ -463,7 +461,7 @@ impl Tilesets {
         let vector = self.tiles == Tiles::Vector;
         let encoding = if vector && tileset.vector_encoding == Some(VectorEncoding::Mlt) {
             // The encoding is decided once, from the first tileset (`isMLT`).
-            VectorTileEncoding::Mlt { fast_pfor_enabled: update.map().fast_pfor_enabled }
+            VectorTileEncoding::Mlt
         } else {
             VectorTileEncoding::Mvt
         };
@@ -527,7 +525,7 @@ impl Tilesets {
         let format = match encoding {
             _ if self.tiles != Tiles::Vector => TileFormat::Image,
             VectorTileEncoding::Mvt => TileFormat::Mvt,
-            VectorTileEncoding::Mlt { .. } => TileFormat::Mlt,
+            VectorTileEncoding::Mlt => TileFormat::Mlt,
         };
         let (x, y, z) = (canonical.x as i32, canonical.y as i32, canonical.z as i8);
         let addressing = TileAddressing { scheme, tile_matrix_set: self.tile_matrix_set };

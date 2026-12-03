@@ -317,7 +317,7 @@ fn mlt_polygons_fill_with_the_triangles_the_tile_carries() {
     ];
     let tile = tessellated_mlt(&geometries);
     let carried = carried_triangles(&tile);
-    let data = TileData::Mlt(MltTile::new(Arc::new(tile), false));
+    let data = TileData::Mlt(MltTile::new(Arc::new(tile)));
     let layer = data.layer("polygons").expect("layer").expect("the polygons layer");
     let canonical = CanonicalTileID::new(14, 0, 0);
     for (i, carried) in carried.iter().enumerate() {

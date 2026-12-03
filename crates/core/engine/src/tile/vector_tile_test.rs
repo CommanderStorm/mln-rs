@@ -155,9 +155,8 @@ fn repeated_key_keeps_its_first_value() {
 fn fixtures_read_their_layers_and_features() {
     let cases = [
         (TileData::Mvt(MvtTile::new(Arc::new(MVT.clone()))), ["admin", "water"]),
-        (TileData::Mlt(MltTile::new(Arc::new(MLT.clone()), false)), ["water", "admin"]),
-        (TileData::Mlt(MltTile::new(Arc::new(MLT.clone()), true)), ["water", "admin"]),
-        (TileData::Mlt(MltTile::new(Arc::new(MLT_FAST_PFOR.clone()), true)), ["water", "admin"]),
+        (TileData::Mlt(MltTile::new(Arc::new(MLT.clone()))), ["water", "admin"]),
+        (TileData::Mlt(MltTile::new(Arc::new(MLT_FAST_PFOR.clone()))), ["water", "admin"]),
     ];
     for (i, (data, layer_names)) in cases.into_iter().enumerate() {
         let names = match &data {
@@ -183,9 +182,6 @@ fn fixtures_read_their_layers_and_features() {
         assert_eq!(properties.get("disputed"), feature.value("disputed").as_ref(), "case {i}");
         assert_eq!(feature.value("invalid"), None, "case {i}");
     }
-
-    // A FastPFOR tile reads only where FastPFOR is enabled.
-    assert_eq!(MltTile::new(Arc::new(MLT_FAST_PFOR.clone()), false).layer_names(), Vec::<String>::new());
 }
 
 /// A truncation or some overwritten bytes of a tile.
@@ -230,7 +226,7 @@ proptest! {
     #[test]
     fn mutated_mlt_tiles_do_not_panic(mutation in mutation(8), fast_pfor in any::<bool>()) {
         let fixture: &[u8] = if fast_pfor { &MLT_FAST_PFOR } else { &MLT };
-        let tile = MltTile::new(Arc::new(mutate(fixture, &mutation)), fast_pfor);
+        let tile = MltTile::new(Arc::new(mutate(fixture, &mutation)));
         tile.layer_names();
         read_all(&TileData::Mlt(tile));
     }

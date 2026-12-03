@@ -499,11 +499,6 @@ pub struct MapSettings {
     pub max_zoom: f64,
     /// Where the map's resources load from, if anywhere.
     pub file_source: Option<Arc<dyn FileSource>>,
-    /// Whether MLT tiles decode FastPFOR-compressed streams: an origin that
-    /// delivers [`TileData::Mlt`] passes it to its
-    /// [`MltTile`](crate::tile::MltTile), whose streams otherwise fail to
-    /// decode as the tile lays out.
-    pub fast_pfor_enabled: bool,
 }
 
 impl std::fmt::Debug for MapSettings {
@@ -514,7 +509,6 @@ impl std::fmt::Debug for MapSettings {
             .field("world", &self.world)
             .field("max_zoom", &self.max_zoom)
             .field("file_source", &self.file_source.as_ref().map(|_| format_args!("..")))
-            .field("fast_pfor_enabled", &self.fast_pfor_enabled)
             .finish()
     }
 }

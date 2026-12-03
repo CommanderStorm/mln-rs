@@ -289,7 +289,6 @@ impl Wire for TileData {
             }
             TileData::Mlt(tile) => {
                 w.push(1);
-                tile.fast_pfor_enabled().write(w);
                 tile.promote_id().cloned().write(w);
                 payload::bytes::write(tile.bytes(), w);
             }
@@ -311,13 +310,8 @@ impl Wire for TileData {
                 TileData::Mvt(MvtTile::with_promote_id(Arc::new(payload::bytes::read(r)?), promote_id))
             }
             1 => {
-                let fast_pfor_enabled = bool::read(r)?;
                 let promote_id = Option::read(r)?;
-                TileData::Mlt(MltTile::with_promote_id(
-                    Arc::new(payload::bytes::read(r)?),
-                    fast_pfor_enabled,
-                    promote_id,
-                ))
+                TileData::Mlt(MltTile::with_promote_id(Arc::new(payload::bytes::read(r)?), promote_id))
             }
             2 => TileData::Features(Arc::new(Vec::read(r)?)),
             3 => TileData::Cut(Arc::new(CutData::read(r)?)),
@@ -382,10 +376,8 @@ mod tests {
         assert_eq!(tile.bytes(), &mvt);
 
         let mlt = fixture("0-0-0-fastpfor.mlt");
-        let TileData::Mlt(tile) = round_trip(&TileData::Mlt(MltTile::new(Arc::clone(&mlt), true))) else {
-            panic!("not MLT")
-        };
-        assert_eq!((tile.bytes(), tile.fast_pfor_enabled()), (&mlt, true));
+        let TileData::Mlt(tile) = round_trip(&TileData::Mlt(MltTile::new(Arc::clone(&mlt)))) else { panic!("not MLT") };
+        assert_eq!(tile.bytes(), &mlt);
         assert!(tile.layer("admin").is_some());
 
         let TileData::Features(read) = round_trip(&TileData::Features(features())) else { panic!("not features") };
@@ -395,7 +387,7 @@ mod tests {
         let promoted = TileData::Mvt(MvtTile::with_promote_id(Arc::clone(&mvt), promote_id.clone()));
         let TileData::Mvt(tile) = round_trip(&promoted) else { panic!("not MVT") };
         assert_eq!(tile.promote_id(), promote_id.as_ref());
-        let promoted = TileData::Mlt(MltTile::with_promote_id(Arc::clone(&mlt), true, promote_id.clone()));
+        let promoted = TileData::Mlt(MltTile::with_promote_id(Arc::clone(&mlt), promote_id.clone()));
         let TileData::Mlt(tile) = round_trip(&promoted) else { panic!("not MLT") };
         assert_eq!(tile.promote_id(), promote_id.as_ref());
     }
@@ -412,10 +404,7 @@ mod tests {
                 TileData::Mvt(MvtTile::with_promote_id(Arc::clone(&mvt), promote_id.clone())),
                 TileData::Mvt(MvtTile::new(mvt)),
             ),
-            (
-                TileData::Mlt(MltTile::with_promote_id(Arc::clone(&mlt), true, promote_id)),
-                TileData::Mlt(MltTile::new(mlt, true)),
-            ),
+            (TileData::Mlt(MltTile::with_promote_id(Arc::clone(&mlt), promote_id)), TileData::Mlt(MltTile::new(mlt))),
         ] {
             let admin = data.layer("admin").unwrap().unwrap();
             let level = admin.feature(0).unwrap().value("admin_level").expect("an admin level");

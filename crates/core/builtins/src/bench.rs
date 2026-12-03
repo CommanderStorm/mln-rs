@@ -209,7 +209,6 @@ mod tests {
             still_image_request_id: 0,
             update_id: 0,
             cross_source_collisions: true,
-            fast_pfor_enabled: false,
             fade_duration: None,
             fades: true,
             terrain: TerrainOptions::default(),

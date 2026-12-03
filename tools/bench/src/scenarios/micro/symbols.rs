@@ -166,7 +166,6 @@ fn update(style: &Style, state: &TransformState) -> UpdateParameters {
         still_image_request_id: 0,
         update_id: 0,
         cross_source_collisions: true,
-        fast_pfor_enabled: false,
         fade_duration: None,
         fades: true,
         terrain: mln_engine::map::TerrainOptions::default(),

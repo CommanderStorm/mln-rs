@@ -1,16 +1,15 @@
-// MLT tile decoding follows mln_map_options.fast_pfor_enabled, the only map
-// option that reaches MapLibre's tile parser.
+// A map decodes MapLibre Tiles whatever integer encoding their streams use.
 //
 // The fixtures are a pair of tiles, one encoded with FastPFOR and one without,
-// both carrying "water" and "admin" source layers. Every case waits for a
-// positive signal. A static map's still image completes once the tile has
-// loaded and rendered, after which a decoded tile yields its features. A tile
-// the map cannot decode, which map.h says fails to load, yields none, so that
-// case waits instead for the parse warning MapLibre logs for it.
+// both carrying "water" and "admin" source layers. A static map's still image
+// completes once the tile has loaded and rendered, after which a decoded tile
+// yields its features.
 //
 // Every case runs for each way a tile reaches the map: a vector source's tile
 // URL, which a resource provider answers, and a plugin source, which the host
 // answers from its fetch callback.
+
+#include <stdio.h>
 
 #include "support/map.h"
 #include "support/resources.h"
@@ -71,25 +70,6 @@ static void serve_recorded_tile(
   mln_test_request_answer(handle, &response);
 }
 
-// Set from MapLibre's logging threads, so it lives in static storage that
-// outlives any registration a failing case leaves behind.
-static atomic_bool mlt_parse_warning_logged;
-
-static void record_mlt_parse_warning(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
-  mln_buffer_view message_view
-) {
-  const char* message = message_view.data;
-  (void)user_data;
-  (void)code;
-  if (
-    severity == MLN_LOG_SEVERITY_WARNING && event == MLN_LOG_EVENT_PARSE_TILE &&
-    message != NULL && strstr(message, "MLT parse failed") != NULL
-  ) {
-    mln_test_flag_set(&mlt_parse_warning_logged);
-  }
-}
-
 typedef struct mlt_map {
   mlt_tile tile;
   mln_runtime runtime;
@@ -126,8 +106,7 @@ static void add_plugin_source(mlt_map* map) {
 }
 
 static void render_recorded_tile(
-  mlt_map* out, tile_delivery delivery, const char* fixture_relative_path,
-  bool fast_pfor_enabled
+  mlt_map* out, tile_delivery delivery, const char* fixture_relative_path
 ) {
   out->tile.bytes =
     mln_test_read_fixture(fixture_relative_path, &out->tile.byte_count);
@@ -179,7 +158,6 @@ static void render_recorded_tile(
   options.initial_extent =
     (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 1.0};
   options.map_mode = MLN_MAP_MODE_STATIC;
-  options.fast_pfor_enabled = fast_pfor_enabled;
   out->map = mln_test_create_map_with_options(out->runtime, &options);
   if (delivery == DELIVER_FROM_URL) {
     mln_test_load_style_and_wait(out->map, MLN_BUFFER_LITERAL(mlt_style_json));
@@ -218,62 +196,28 @@ static size_t count_admin_features(const mlt_map* map) {
   return count;
 }
 
-static void a_fast_pfor_tile_decodes_when_the_option_is_on(void) {
+static void a_tile_decodes_with_and_without_fast_pfor(void) {
+  static const char* const fixtures[] = {
+    "map/issue12432/0-0-0.mlt",
+    "map/issue12432/0-0-0-fastpfor.mlt",
+  };
   FOR_EACH_DELIVERY(delivery) {
-    mlt_map map = {0};
-    render_recorded_tile(
-      &map, *delivery, "map/issue12432/0-0-0-fastpfor.mlt", true
-    );
-    TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(
-      0, count_admin_features(&map), delivery_name(*delivery)
-    );
-    destroy_mlt_map(&map);
-  }
-}
-
-static void a_plain_tile_decodes_when_the_option_is_off(void) {
-  FOR_EACH_DELIVERY(delivery) {
-    mlt_map map = {0};
-    render_recorded_tile(&map, *delivery, "map/issue12432/0-0-0.mlt", false);
-    TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(
-      0, count_admin_features(&map), delivery_name(*delivery)
-    );
-    destroy_mlt_map(&map);
-  }
-}
-
-static void log_mlt_fast_pfor_tile_with_the_option_off(tile_delivery delivery) {
-  mlt_map map = {0};
-  render_recorded_tile(
-    &map, delivery, "map/issue12432/0-0-0-fastpfor.mlt", false
-  );
-  // MapLibre may deliver a warning from its logging thread after the tile
-  // has rendered, so the case waits for the record rather than checking it.
-  TEST_ASSERT_TRUE_MESSAGE(
-    mln_test_wait_for_flag(&mlt_parse_warning_logged), delivery_name(delivery)
-  );
-  destroy_mlt_map(&map);
-}
-
-// The log callback belongs to the process, so the case clears it even when an
-// assertion fails, and Unity still reports the failure.
-static void a_fast_pfor_tile_logs_a_parse_warning_when_the_option_is_off(void) {
-  FOR_EACH_DELIVERY(delivery) {
-    atomic_store(&mlt_parse_warning_logged, false);
-    const mln_log_handler handler = {
-      .size = sizeof(mln_log_handler),
-      .callback = record_mlt_parse_warning,
-    };
-    MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
-    if (TEST_PROTECT()) {
-      log_mlt_fast_pfor_tile_with_the_option_off(*delivery);
+    for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); i += 1) {
+      mlt_map map = {0};
+      render_recorded_tile(&map, *delivery, fixtures[i]);
+      char message[128];
+      (void)snprintf(
+        message, sizeof(message), "%s, %s", delivery_name(*delivery),
+        fixtures[i]
+      );
+      TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(
+        0, count_admin_features(&map), message
+      );
+      destroy_mlt_map(&map);
     }
-    (void)mln_log_clear_callback(NULL);
   }
 }
 
 MLN_TEST_GROUP {
-  RUN_TEST(a_fast_pfor_tile_decodes_when_the_option_is_on);
-  RUN_TEST(a_plain_tile_decodes_when_the_option_is_off);
-  RUN_TEST(a_fast_pfor_tile_logs_a_parse_warning_when_the_option_is_off);
+  RUN_TEST(a_tile_decodes_with_and_without_fast_pfor);
 }

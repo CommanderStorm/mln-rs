@@ -475,7 +475,7 @@ enum PluginReply {
 }
 
 impl CachedTileAnswer {
-    fn to_reply(&self, fast_pfor_enabled: bool) -> PluginReply {
+    fn to_reply(&self) -> PluginReply {
         match self {
             Self::Features(features, times) => PluginReply::Deliver {
                 item: Some(DynamicTileItem::Geometry(TileData::Features(Arc::clone(features)))),
@@ -486,9 +486,7 @@ impl CachedTileAnswer {
                 times: *times,
             },
             Self::Mlt(data, times) => PluginReply::Deliver {
-                item: data
-                    .as_ref()
-                    .map(|d| DynamicTileItem::Geometry(TileData::Mlt(MltTile::new(Arc::clone(d), fast_pfor_enabled)))),
+                item: data.as_ref().map(|d| DynamicTileItem::Geometry(TileData::Mlt(MltTile::new(Arc::clone(d))))),
                 times: *times,
             },
             Self::Raster(data, times) => {
@@ -506,7 +504,6 @@ impl CachedTileAnswer {
 struct Subscriber {
     key: SubscriberKey,
     replier: Replier<Box<dyn Any + Send>>,
-    fast_pfor_enabled: bool,
     /// Whether this subscriber actively wants the tile loaded.
     active: bool,
     /// The necessity of this subscriber (`Required` wins over `Optional`).
@@ -586,7 +583,6 @@ impl TileLoader {
         tile_id: &OverscaledTileID,
         key: SubscriberKey,
         replier: Replier<Box<dyn Any + Send>>,
-        fast_pfor_enabled: bool,
         necessity: TileNecessity,
     ) {
         let canonical = tile_id.canonical;
@@ -595,15 +591,14 @@ impl TileLoader {
             state.subscribers[index].active = true;
             state.subscribers[index].necessity = necessity;
             state.subscribers[index].replier = replier;
-            state.subscribers[index].fast_pfor_enabled = fast_pfor_enabled;
             index
         } else {
-            state.subscribers.push(Subscriber { key, replier, fast_pfor_enabled, active: true, necessity });
+            state.subscribers.push(Subscriber { key, replier, active: true, necessity });
             state.subscribers.len() - 1
         };
         if let Some(cached) = self.data_cache.get(&canonical) {
             let sub = &state.subscribers[index];
-            sub.send(cached.to_reply(sub.fast_pfor_enabled));
+            sub.send(cached.to_reply());
         } else if state.active_request.is_none() {
             let eff = state.effective_necessity();
             let req_id = self.alloc_request_id();
@@ -663,7 +658,7 @@ impl TileLoader {
         }
         state.active_request = None;
         for sub in &state.subscribers {
-            sub.send(answer.to_reply(sub.fast_pfor_enabled));
+            sub.send(answer.to_reply());
         }
         self.data_cache.insert(*tile_id, answer);
     }
@@ -783,10 +778,9 @@ impl PluginProvider {
         tile_id: OverscaledTileID,
         key: SubscriberKey,
         replier: Replier<Box<dyn Any + Send>>,
-        fast_pfor_enabled: bool,
         necessity: TileNecessity,
     ) {
-        self.with_loader(move |loader| loader.fetch_tile(&tile_id, key, replier, fast_pfor_enabled, necessity));
+        self.with_loader(move |loader| loader.fetch_tile(&tile_id, key, replier, necessity));
     }
 
     fn cancel_tile(&self, tile_id: OverscaledTileID, key: SubscriberKey) {
@@ -1096,7 +1090,6 @@ struct PluginOrigin {
     options_json: Option<String>,
     provider: Option<Arc<PluginProvider>>,
     world: Option<WorldMapping>,
-    fast_pfor_enabled: bool,
     keys: SubscriberKey,
     controller: Arc<SourceController>,
     registered_instance: Option<SourceInstance>,
@@ -1126,7 +1119,6 @@ impl PluginOrigin {
             options_json: None,
             provider: None,
             world: None,
-            fast_pfor_enabled: false,
             keys: 0,
             controller,
             registered_instance: Some(instance),
@@ -1142,12 +1134,12 @@ impl PluginOrigin {
         let necessity = cx.necessity();
         match &tile.subscription {
             Subscription::Subscribed { id, key, replier } => {
-                provider.fetch_tile(*id, *key, replier.clone(), self.fast_pfor_enabled, necessity);
+                provider.fetch_tile(*id, *key, replier.clone(), necessity);
             }
             Subscription::Stale { .. } | Subscription::Unsubscribed => {
                 self.keys += 1;
                 let (id, key, replier) = (*cx.id(), self.keys, cx.begin_load());
-                provider.fetch_tile(id, key, replier.clone(), self.fast_pfor_enabled, necessity);
+                provider.fetch_tile(id, key, replier.clone(), necessity);
                 tile.subscription = Subscription::Subscribed { id, key, replier };
             }
         }
@@ -1211,9 +1203,6 @@ impl DynamicOrigin for PluginOrigin {
             // Static/tile renders wait for tile completion; drop settled tile
             // entries so a subsequent still-image render waits for the refetch.
             update.clear_tiles();
-        }
-        if self.provider.is_none() || !same {
-            self.fast_pfor_enabled = update.map().fast_pfor_enabled;
         }
         if self.provider.is_none()
             && let Some(callbacks) = &self.callbacks

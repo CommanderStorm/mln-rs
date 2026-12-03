@@ -281,7 +281,7 @@ fn a_source_query_finds_the_features_of_the_source_layers_it_names() {
         Arc::new(EvaluatedLayer::<Fill>::registered(LayerStyle::recover(layer.style()).unwrap()));
     tiles.set_style(&crate::tests::style(&[layer]));
     let data = crate::tests::testdata("test/fixtures/map/issue12432/0-0-0.mlt");
-    tiles.set_data(Some(TileData::Mlt(MltTile::new(Arc::new(data), false))));
+    tiles.set_data(Some(TileData::Mlt(MltTile::new(Arc::new(data)))));
     let id = tiles.id;
     tiles.settle(&[id]);
 

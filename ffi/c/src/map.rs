@@ -176,7 +176,6 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
             map_mode: mode,
             size: Size::new(extent.width, extent.height),
             pixel_ratio: extent.scale_factor as f32,
-            fast_pfor_enabled: options.fast_pfor_enabled,
             terrain,
             ..Default::default()
         },
