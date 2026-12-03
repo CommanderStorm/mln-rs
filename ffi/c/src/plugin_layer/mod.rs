@@ -1,6 +1,7 @@
 //! `plugin_layer.h`: native plugin ABI for custom style layer types, shader
 //! programs, tile-worker geometry layout, GPU draw submission, and hit-testing.
 
+use core::ptr::NonNull;
 use std::sync::LazyLock;
 
 use mln_engine::MapMode;
@@ -67,6 +68,51 @@ pub(crate) fn value_call<T>(default: T, body: impl FnOnce() -> T) -> T {
         out = body();
     });
     out
+}
+
+/// Borrows the `T` behind a host call's pointer argument, failing with
+/// `message` when it's null.
+///
+/// # Safety
+///
+/// `ptr` is null or points to a `T` that lives and isn't mutated for `'a`.
+pub(crate) unsafe fn arg<'a, T>(ptr: *const impl Sized, message: &'static str) -> Result<&'a T, Error> {
+    // SAFETY: the caller's contract.
+    unsafe { ptr.cast::<T>().as_ref() }.ok_or_else(|| Error::invalid_argument(message))
+}
+
+/// Mutably borrows the `T` behind a host call's pointer argument, failing
+/// with `message` when it's null.
+///
+/// # Safety
+///
+/// `ptr` is null or points to a `T` that lives and isn't otherwise accessed
+/// for `'a`.
+pub(crate) unsafe fn arg_mut<'a, T>(ptr: *mut impl Sized, message: &'static str) -> Result<&'a mut T, Error> {
+    // SAFETY: the caller's contract.
+    unsafe { ptr.cast::<T>().as_mut() }.ok_or_else(|| Error::invalid_argument(message))
+}
+
+/// Checks a host call's out-parameter, failing with `message` when it's null,
+/// so the call can write its result once it has one.
+///
+/// # Safety
+///
+/// `ptr` is null or valid to write a `T` to until the host call returns.
+pub(crate) unsafe fn out<T>(ptr: *mut T, message: &'static str) -> Result<Out<T>, Error> {
+    NonNull::new(ptr).map(Out).ok_or_else(|| Error::invalid_argument(message))
+}
+
+/// A host call's out-parameter that [`out`] checked. It holds the caller's
+/// pointer rather than a reference, so inputs that overlap it stay readable
+/// until the call writes its result.
+pub(crate) struct Out<T>(NonNull<T>);
+
+impl<T> Out<T> {
+    pub(crate) fn write(self, value: T) {
+        // SAFETY: `out`'s contract.
+        unsafe { self.0.as_ptr().write(value) }
+    }
 }
 
 /// Converts a C `mln_tile_id` into an [`OverscaledTileID`].

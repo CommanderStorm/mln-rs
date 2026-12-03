@@ -70,7 +70,9 @@ use crate::plugin_layer::context::{CFrame, projection_ubo_from_c};
 use crate::plugin_layer::program::{
     resolve as resolve_program, resolve_attribute_name, resolve_uniform_block, to_attribute_format,
 };
-use crate::plugin_layer::{overscaled_tile_id, status_call, to_projection_variant, unwrapped_tile_id, value_call};
+use crate::plugin_layer::{
+    arg, arg_mut, out, overscaled_tile_id, status_call, to_projection_variant, unwrapped_tile_id, value_call,
+};
 
 // ---------------------------------------------------------------------------
 // Opaque wrapper types
@@ -424,8 +426,7 @@ unsafe fn convert_vertex_binding(
     binding: &mln_plugin_vertex_binding,
 ) -> Result<VertexBinding, Error> {
     // SAFETY: caller's contract.
-    let buf = unsafe { binding.buffer.cast::<CVertexBuffer>().as_ref() }
-        .ok_or_else(|| Error::invalid_argument("vertex_binding.buffer must not be null"))?;
+    let buf = unsafe { arg::<CVertexBuffer>(binding.buffer, "vertex_binding.buffer must not be null") }?;
     if binding.stride == 0 {
         return Err(Error::invalid_argument("vertex_binding.stride must not be zero"));
     }
@@ -487,11 +488,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_vertices(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
-        if out_buffer.is_null() {
-            return Err(Error::invalid_argument("out_buffer must not be null"));
-        }
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_buffer = unsafe { out(out_buffer, "out_buffer must not be null") }?;
         if stride == 0 {
             return Err(Error::invalid_argument("stride must not be zero"));
         }
@@ -507,8 +506,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_vertices(
             )));
         }
         let buf = res.with_result(|r| Ok(r.vertices(data)))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_buffer.write(Box::into_raw(Box::new(CVertexBuffer { inner: buf })).cast()) };
+        out_buffer.write(Box::into_raw(Box::new(CVertexBuffer { inner: buf })).cast());
         Ok(())
     })
 }
@@ -528,11 +526,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_dynamic_vertices(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
-        if out_buffer.is_null() {
-            return Err(Error::invalid_argument("out_buffer must not be null"));
-        }
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_buffer = unsafe { out(out_buffer, "out_buffer must not be null") }?;
         if stride == 0 {
             return Err(Error::invalid_argument("stride must not be zero"));
         }
@@ -548,8 +544,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_dynamic_vertices(
             )));
         }
         let buf = res.with_result(|r| Ok(r.dynamic_vertices(data)))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_buffer.write(Box::into_raw(Box::new(CVertexBuffer { inner: buf })).cast()) };
+        out_buffer.write(Box::into_raw(Box::new(CVertexBuffer { inner: buf })).cast());
         Ok(())
     })
 }
@@ -596,19 +591,16 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_indexes(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
-        if out_buffer.is_null() {
-            return Err(Error::invalid_argument("out_buffer must not be null"));
-        }
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_buffer = unsafe { out(out_buffer, "out_buffer must not be null") }?;
         if index_count > 0 && indexes.is_null() {
             return Err(Error::invalid_argument("indexes is null with a nonzero index_count"));
         }
         // SAFETY: non-null when index_count > 0, and caller's contract.
         let slice = if index_count == 0 { &[] } else { unsafe { core::slice::from_raw_parts(indexes, index_count) } };
         let buf = res.with_result(|r| Ok(r.indexes(slice)))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_buffer.write(Box::into_raw(Box::new(CIndexBuffer { inner: buf })).cast()) };
+        out_buffer.write(Box::into_raw(Box::new(CIndexBuffer { inner: buf })).cast());
         Ok(())
     })
 }
@@ -625,14 +617,11 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_quad_indexes(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
-        if out_buffer.is_null() {
-            return Err(Error::invalid_argument("out_buffer must not be null"));
-        }
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_buffer = unsafe { out(out_buffer, "out_buffer must not be null") }?;
         let buf = res.with_result(|r| Ok(r.quad_indexes()))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_buffer.write(Box::into_raw(Box::new(CIndexBuffer { inner: buf })).cast()) };
+        out_buffer.write(Box::into_raw(Box::new(CIndexBuffer { inner: buf })).cast());
         Ok(())
     })
 }
@@ -651,16 +640,13 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_texture(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
-        if out_texture.is_null() {
-            return Err(Error::invalid_argument("out_texture must not be null"));
-        }
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_texture = unsafe { out(out_texture, "out_texture must not be null") }?;
         let fmt = to_texture_format(format)?;
         let samp = to_sampler(sampler)?;
         let tex = res.with_result(|r| Ok(r.texture(fmt, samp)))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_texture.write(Box::into_raw(Box::new(CTexture { inner: tex })).cast()) };
+        out_texture.write(Box::into_raw(Box::new(CTexture { inner: tex })).cast());
         Ok(())
     })
 }
@@ -680,11 +666,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_write_texture(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
         // SAFETY: caller's contract.
-        let texture = unsafe { texture.cast::<CTexture>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("texture must not be null"))?;
+        let texture = unsafe { arg::<CTexture>(texture, "texture must not be null") }?;
         // SAFETY: caller's contract.
         let bytes = unsafe { buffer::bytes(data, "data") }?;
         res.with_result(|r| {
@@ -710,16 +694,13 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_target(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
-        if out_target.is_null() {
-            return Err(Error::invalid_argument("out_target must not be null"));
-        }
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_target = unsafe { out(out_target, "out_target must not be null") }?;
         let ch = to_channel_type(channel_type)?;
         let clear = Rgba::new(clear_color.r, clear_color.g, clear_color.b, clear_color.a);
         let target = res.with_result(|r| Ok(r.target(Size::new(width, height), ch, clear)))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_target.write(Box::into_raw(Box::new(CTarget { inner: target })).cast()) };
+        out_target.write(Box::into_raw(Box::new(CTarget { inner: target })).cast());
         Ok(())
     })
 }
@@ -753,11 +734,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_mesh(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
-        if out_mesh.is_null() {
-            return Err(Error::invalid_argument("out_mesh must not be null"));
-        }
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_mesh = unsafe { out(out_mesh, "out_mesh must not be null") }?;
         // SAFETY: caller's contract.
         let desc = unsafe { read_sized(desc) }?;
         let program = resolve_program(desc.program)?;
@@ -767,8 +746,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_mesh(
         let mode = to_draw_mode(desc.draw_mode_type, desc.draw_mode_size)?;
 
         // SAFETY: caller's contract.
-        let indexes = unsafe { desc.indexes.cast::<CIndexBuffer>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("mesh_desc.indexes must not be null"))?;
+        let indexes = unsafe { arg::<CIndexBuffer>(desc.indexes, "mesh_desc.indexes must not be null") }?;
 
         // Build vertex bindings (resolving attribute names against `program`!).
         if desc.vertex_binding_count > 0 && desc.vertex_bindings.is_null() {
@@ -886,8 +864,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_mesh(
                 textures,
             }))
         })?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_mesh.write(Box::into_raw(Box::new(CMesh { inner: mesh })).cast()) };
+        out_mesh.write(Box::into_raw(Box::new(CMesh { inner: mesh })).cast());
         Ok(())
     })
 }
@@ -919,11 +896,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_mesh_set_texture(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let mesh =
-            unsafe { mesh.cast::<CMesh>().as_ref() }.ok_or_else(|| Error::invalid_argument("mesh must not be null"))?;
+        let mesh = unsafe { arg::<CMesh>(mesh, "mesh must not be null") }?;
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
         let slot = slot as usize;
         if slot >= MAX_TEXTURES {
             return Err(Error::invalid_argument(format!("texture slot {slot} exceeds maximum ({MAX_TEXTURES})")));
@@ -951,11 +926,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_mesh_set_sampler(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let mesh =
-            unsafe { mesh.cast::<CMesh>().as_ref() }.ok_or_else(|| Error::invalid_argument("mesh must not be null"))?;
+        let mesh = unsafe { arg::<CMesh>(mesh, "mesh must not be null") }?;
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
         let slot = slot as usize;
         if slot >= MAX_TEXTURES {
             return Err(Error::invalid_argument(format!("texture slot {slot} exceeds maximum ({MAX_TEXTURES})")));
@@ -982,14 +955,11 @@ pub(crate) unsafe extern "C" fn mln_plugin_mesh_set_paint(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let mesh =
-            unsafe { mesh.cast::<CMesh>().as_ref() }.ok_or_else(|| Error::invalid_argument("mesh must not be null"))?;
+        let mesh = unsafe { arg::<CMesh>(mesh, "mesh must not be null") }?;
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
         // SAFETY: caller's contract.
-        let paint = unsafe { paint.cast::<CPaintAttributes>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("paint must not be null"))?;
+        let paint = unsafe { arg::<CPaintAttributes>(paint, "paint must not be null") }?;
         if let Some(ref binding) = paint.inner.vertices {
             res.with_result(|r| {
                 mesh.inner.set_paint(r, binding);
@@ -1013,13 +983,11 @@ pub(crate) unsafe extern "C" fn mln_plugin_mesh_bind_vertices(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let mesh =
-            unsafe { mesh.cast::<CMesh>().as_ref() }.ok_or_else(|| Error::invalid_argument("mesh must not be null"))?;
+        let mesh = unsafe { arg::<CMesh>(mesh, "mesh must not be null") }?;
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
         // SAFETY: caller's contract.
-        let binding = unsafe { binding.as_ref() }.ok_or_else(|| Error::invalid_argument("binding must not be null"))?;
+        let binding = unsafe { arg::<mln_plugin_vertex_binding>(binding, "binding must not be null") }?;
         // SAFETY: caller's contract.
         let vb = unsafe { convert_vertex_binding(mesh.inner.program(), binding) }?;
         res.with_result(|r| {
@@ -1168,17 +1136,13 @@ pub(crate) unsafe extern "C" fn mln_plugin_ground_heights_apply(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let heights = unsafe { heights.cast::<CGroundHeights>().as_mut() }
-            .ok_or_else(|| Error::invalid_argument("heights must not be null"))?;
+        let heights = unsafe { arg_mut::<CGroundHeights>(heights, "heights must not be null") }?;
         // SAFETY: caller's contract.
-        let mesh =
-            unsafe { mesh.cast::<CMesh>().as_ref() }.ok_or_else(|| Error::invalid_argument("mesh must not be null"))?;
+        let mesh = unsafe { arg::<CMesh>(mesh, "mesh must not be null") }?;
         // SAFETY: caller's contract.
-        let res = unsafe { res.cast::<CResources>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("res must not be null"))?;
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
         // SAFETY: caller's contract.
-        let frame = unsafe { frame.cast::<CFrame<'_, '_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("frame must not be null"))?;
+        let frame = unsafe { arg::<CFrame<'_, '_>>(frame, "frame must not be null") }?;
         // SAFETY: caller's contract.
         let attr_name = unsafe { buffer::text(attribute_name, "attribute_name") }?;
         let static_attr = resolve_attribute_name(mesh.inner.program(), attr_name)?;
@@ -1266,11 +1230,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_push(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let group = unsafe { group.cast::<CDrawGroup>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("group must not be null"))?;
+        let group = unsafe { arg::<CDrawGroup>(group, "group must not be null") }?;
         // SAFETY: caller's contract.
-        let mesh =
-            unsafe { mesh.cast::<CMesh>().as_ref() }.ok_or_else(|| Error::invalid_argument("mesh must not be null"))?;
+        let mesh = unsafe { arg::<CMesh>(mesh, "mesh must not be null") }?;
         // SAFETY: caller's contract.
         let draw = unsafe { read_draw_options(options) }?;
         if block_count > 0 && blocks.is_null() {
@@ -1306,14 +1268,11 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_push_at(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let group = unsafe { group.cast::<CDrawGroup>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("group must not be null"))?;
+        let group = unsafe { arg::<CDrawGroup>(group, "group must not be null") }?;
         // SAFETY: caller's contract.
-        let mesh =
-            unsafe { mesh.cast::<CMesh>().as_ref() }.ok_or_else(|| Error::invalid_argument("mesh must not be null"))?;
+        let mesh = unsafe { arg::<CMesh>(mesh, "mesh must not be null") }?;
         // SAFETY: caller's contract.
-        let projection =
-            unsafe { projection.as_ref() }.ok_or_else(|| Error::invalid_argument("projection must not be null"))?;
+        let projection = unsafe { arg::<mln_plugin_projection_ubo>(projection, "projection must not be null") }?;
         let tile = overscaled_tile_id(tile_id)?;
         // SAFETY: caller's contract.
         let draw = unsafe { read_draw_options(options) }?;
@@ -1348,8 +1307,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_set_block(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let group = unsafe { group.cast::<CDrawGroup>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("group must not be null"))?;
+        let group = unsafe { arg::<CDrawGroup>(group, "group must not be null") }?;
         let program = resolve_program(program)?;
         // SAFETY: caller's contract.
         let name = unsafe { buffer::text(buffer_name, "buffer_name") }?;
@@ -1373,8 +1331,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_set_composite(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let group = unsafe { group.cast::<CDrawGroup>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("group must not be null"))?;
+        let group = unsafe { arg::<CDrawGroup>(group, "group must not be null") }?;
         if composite.is_null() {
             group.with_group(|g| {
                 g.composite(None);
@@ -1426,8 +1383,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draws_lend(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let draws = unsafe { draws.cast::<CDraws<'_>>().as_mut() }
-            .ok_or_else(|| Error::invalid_argument("draws must not be null"))?;
+        let draws = unsafe { arg_mut::<CDraws<'_>>(draws, "draws must not be null") }?;
         let at = match at {
             MLN_PLUGIN_LEND_AT_BEFORE_PASSES => LendAt::BeforePasses,
             MLN_PLUGIN_LEND_AT_PASS => LendAt::Pass,
@@ -1485,8 +1441,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_after_gpu_push(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let after_gpu = unsafe { after_gpu.cast::<CAfterGpu>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("after_gpu must not be null"))?;
+        let after_gpu = unsafe { arg::<CAfterGpu>(after_gpu, "after_gpu must not be null") }?;
         if handler.is_null() {
             return Err(Error::invalid_argument("handler must not be null"));
         }

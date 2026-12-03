@@ -53,8 +53,8 @@ use crate::generated::types::{
 use crate::plugin_layer::layer::CTileState;
 use crate::plugin_layer::resources::{CIndexBuffer, CPaintAttributes, CResources, CTexture, CVertexBuffer};
 use crate::plugin_layer::{
-    from_color, from_map_mode, from_overscaled_tile_id, from_projection_variant, instant_to_ns, overscaled_tile_id,
-    status_call, to_translate_anchor, unwrapped_tile_id, value_call,
+    arg, arg_mut, from_color, from_map_mode, from_overscaled_tile_id, from_projection_variant, instant_to_ns, out,
+    overscaled_tile_id, status_call, to_translate_anchor, unwrapped_tile_id, value_call,
 };
 use crate::{buffer, geo};
 
@@ -64,6 +64,23 @@ use crate::{buffer, geo};
 
 pub(crate) struct CEvaluatedLayer<'a> {
     pub(crate) inner: &'a DynamicEvaluatedLayer,
+}
+
+impl CEvaluatedLayer<'_> {
+    /// Reads the paint property in `slot` with `get`, failing unless it holds
+    /// a value of `kind`.
+    pub(crate) fn paint<'s, V>(
+        &'s self,
+        slot: u32,
+        kind: &str,
+        get: impl FnOnce(&'s DynamicEvaluated) -> Option<V>,
+    ) -> Result<V, Error> {
+        self.inner
+            .paint
+            .get(slot as usize)
+            .and_then(get)
+            .ok_or_else(|| Error::invalid_argument(format!("paint slot {slot} is not a {kind} property")))
+    }
 }
 
 pub(crate) struct CEvaluateCx<'a> {
@@ -339,14 +356,11 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_id(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_id.is_null() {
-            return Err(Error::invalid_argument("out_id must not be null"));
-        }
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_id = unsafe { out(out_id, "out_id must not be null") }?;
         let id = layer.inner.style.id.as_bytes();
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_id.write(mln_buffer_view { data: id.as_ptr().cast(), size: id.len() }) };
+        out_id.write(mln_buffer_view { data: id.as_ptr().cast(), size: id.len() });
         Ok(())
     })
 }
@@ -383,19 +397,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_f32(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
-        let val = layer
-            .inner
-            .paint
-            .get(paint_slot as usize)
-            .and_then(DynamicEvaluated::uniform_float)
-            .ok_or_else(|| Error::invalid_argument(format!("paint slot {paint_slot} is not a float property")))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(val) };
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        out_value.write(layer.paint(paint_slot, "float", DynamicEvaluated::uniform_float)?);
         Ok(())
     })
 }
@@ -414,11 +419,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_f32_constant_or
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
         let prop = layer
             .inner
             .paint
@@ -427,8 +430,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_f32_constant_or
         if prop.as_float().is_none() {
             return Err(Error::invalid_argument(format!("paint slot {paint_slot} is not a float property")));
         }
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(prop.constant_or_float(fallback)) };
+        out_value.write(prop.constant_or_float(fallback));
         Ok(())
     })
 }
@@ -446,19 +448,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_bool(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
-        let val = layer
-            .inner
-            .paint
-            .get(paint_slot as usize)
-            .and_then(DynamicEvaluated::uniform_bool)
-            .ok_or_else(|| Error::invalid_argument(format!("paint slot {paint_slot} is not a bool property")))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(val) };
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        out_value.write(layer.paint(paint_slot, "bool", DynamicEvaluated::uniform_bool)?);
         Ok(())
     })
 }
@@ -476,19 +469,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_color(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
-        let val = layer
-            .inner
-            .paint
-            .get(paint_slot as usize)
-            .and_then(DynamicEvaluated::uniform_color)
-            .ok_or_else(|| Error::invalid_argument(format!("paint slot {paint_slot} is not a color property")))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(from_color(val)) };
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        out_value.write(from_color(layer.paint(paint_slot, "color", DynamicEvaluated::uniform_color)?));
         Ok(())
     })
 }
@@ -507,11 +491,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_color_constant_
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
         let prop = layer
             .inner
             .paint
@@ -521,8 +503,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_color_constant_
             return Err(Error::invalid_argument(format!("paint slot {paint_slot} is not a color property")));
         }
         let val = prop.constant_or_color(crate::plugin_layer::to_color(fallback));
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(from_color(val)) };
+        out_value.write(from_color(val));
         Ok(())
     })
 }
@@ -540,19 +521,11 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_vec2(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
-        let [x, y] = layer
-            .inner
-            .paint
-            .get(paint_slot as usize)
-            .and_then(DynamicEvaluated::uniform_vec2)
-            .ok_or_else(|| Error::invalid_argument(format!("paint slot {paint_slot} is not a vec2 property")))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(mln_plugin_vec2 { x, y }) };
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        let [x, y] = layer.paint(paint_slot, "vec2", DynamicEvaluated::uniform_vec2)?;
+        out_value.write(mln_plugin_vec2 { x, y });
         Ok(())
     })
 }
@@ -570,19 +543,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_lat_lng(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
-        let val = layer
-            .inner
-            .paint
-            .get(paint_slot as usize)
-            .and_then(DynamicEvaluated::uniform_lat_lng)
-            .ok_or_else(|| Error::invalid_argument(format!("paint slot {paint_slot} is not a lat_lng property")))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(geo::from_lat_lng(val)) };
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        out_value.write(geo::from_lat_lng(layer.paint(paint_slot, "lat_lng", DynamicEvaluated::uniform_lat_lng)?));
         Ok(())
     })
 }
@@ -600,17 +564,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_rotation(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_degrees.is_null() {
-            return Err(Error::invalid_argument("out_degrees must not be null"));
-        }
-        let val =
-            layer.inner.paint.get(paint_slot as usize).and_then(DynamicEvaluated::uniform_rotation).ok_or_else(
-                || Error::invalid_argument(format!("paint slot {paint_slot} is not a rotation property")),
-            )?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_degrees.write(val.angle() as f32) };
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_degrees = unsafe { out(out_degrees, "out_degrees must not be null") }?;
+        out_degrees.write(layer.paint(paint_slot, "rotation", DynamicEvaluated::uniform_rotation)?.angle() as f32);
         Ok(())
     })
 }
@@ -628,17 +585,11 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_string(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
-        let text =
-            layer.inner.paint.get(paint_slot as usize).and_then(|v| v.uniform_str()).ok_or_else(|| {
-                Error::invalid_argument(format!("paint slot {paint_slot} is not a string/enum property"))
-            })?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }) };
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        let text = layer.paint(paint_slot, "string/enum", |v| v.uniform_str())?;
+        out_value.write(mln_buffer_view { data: text.as_ptr().cast(), size: text.len() });
         Ok(())
     })
 }
@@ -656,11 +607,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_enum(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let layer = unsafe { layer.cast::<CEvaluatedLayer<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("layer must not be null"))?;
-        if out_index.is_null() {
-            return Err(Error::invalid_argument("out_index must not be null"));
-        }
+        let layer = unsafe { arg::<CEvaluatedLayer<'_>>(layer, "layer must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_index = unsafe { out(out_index, "out_index must not be null") }?;
         let slot = paint_slot as usize;
         let desc = layer
             .inner
@@ -677,8 +626,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluated_layer_paint_enum(
             .get(slot)
             .and_then(|v| v.enum_index(variants, *default))
             .ok_or_else(|| Error::invalid_argument(format!("paint slot {paint_slot} is not an enum property")))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_index.write(index) };
+        out_index.write(index);
         Ok(())
     })
 }
@@ -718,8 +666,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluate_cx_time_point_ns(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CEvaluateCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        let cx = unsafe { arg::<CEvaluateCx<'_>>(cx, "cx must not be null") }?;
         if out_has_time.is_null() || out_time_ns.is_null() {
             return Err(Error::invalid_argument("out_has_time and out_time_ns must not be null"));
         }
@@ -774,8 +721,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_update_cx_source_max_zoom(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CUpdateCx<'_, '_, '_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        let cx = unsafe { arg::<CUpdateCx<'_, '_, '_>>(cx, "cx must not be null") }?;
         if out_has_max_zoom.is_null() || out_max_zoom.is_null() {
             return Err(Error::invalid_argument("out_has_max_zoom and out_max_zoom must not be null"));
         }
@@ -844,8 +790,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_update_cx_pick_tiles(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CUpdateCx<'_, '_, '_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        let cx = unsafe { arg::<CUpdateCx<'_, '_, '_>>(cx, "cx must not be null") }?;
         if tile_count > 0 && tiles.is_null() {
             return Err(Error::invalid_argument("tiles is null with a nonzero tile_count"));
         }
@@ -1134,18 +1079,15 @@ pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_picked_tile(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CPrepareCx<'_, '_, '_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_tile_id.is_null() {
-            return Err(Error::invalid_argument("out_tile_id must not be null"));
-        }
+        let cx = unsafe { arg::<CPrepareCx<'_, '_, '_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_tile_id = unsafe { out(out_tile_id, "out_tile_id must not be null") }?;
         let tile = cx
             .picked
             .get(index)
             .copied()
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "picked tile index out of range"))?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_tile_id.write(from_overscaled_tile_id(tile)) };
+        out_tile_id.write(from_overscaled_tile_id(tile));
         Ok(())
     })
 }
@@ -1193,13 +1135,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_id(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let tile = unsafe { tile.cast::<CTile<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("tile must not be null"))?;
-        if out_tile_id.is_null() {
-            return Err(Error::invalid_argument("out_tile_id must not be null"));
-        }
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_tile_id.write(from_overscaled_tile_id(tile.inner.id())) };
+        let tile = unsafe { arg::<CTile<'_>>(tile, "tile must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_tile_id = unsafe { out(out_tile_id, "out_tile_id must not be null") }?;
+        out_tile_id.write(from_overscaled_tile_id(tile.inner.id()));
         Ok(())
     })
 }
@@ -1216,13 +1155,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_draw_id(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let tile = unsafe { tile.cast::<CTile<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("tile must not be null"))?;
-        if out_tile_id.is_null() {
-            return Err(Error::invalid_argument("out_tile_id must not be null"));
-        }
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_tile_id.write(from_overscaled_tile_id(tile.inner.draw_id())) };
+        let tile = unsafe { arg::<CTile<'_>>(tile, "tile must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_tile_id = unsafe { out(out_tile_id, "out_tile_id must not be null") }?;
+        out_tile_id.write(from_overscaled_tile_id(tile.inner.draw_id()));
         Ok(())
     })
 }
@@ -1388,8 +1324,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_raster_info(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let tile = unsafe { tile.cast::<CTile<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("tile must not be null"))?;
+        let tile = unsafe { arg::<CTile<'_>>(tile, "tile must not be null") }?;
         let DynamicTileData::Raster(raster) = tile.inner.data() else {
             return Err(Error::new(ErrorKind::NotFound, "tile does not hold raster data"));
         };
@@ -1524,8 +1459,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_draw_ranges(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let bucket = unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("geometry must not be null"))?;
+        let bucket = unsafe { arg::<CBucket<'_>>(geometry, "geometry must not be null") }?;
         if out_ranges.is_null() || out_count.is_null() {
             return Err(Error::invalid_argument("out_ranges and out_count must not be null"));
         }
@@ -1551,19 +1485,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_metadata(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let bucket = unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("geometry must not be null"))?;
-        if out_bytes.is_null() {
-            return Err(Error::invalid_argument("out_bytes must not be null"));
-        }
+        let bucket = unsafe { arg::<CBucket<'_>>(geometry, "geometry must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_bytes = unsafe { out(out_bytes, "out_bytes must not be null") }?;
         let meta = &bucket.inner.metadata;
-        // SAFETY: non-null and caller's contract.
-        unsafe {
-            out_bytes.write(mln_buffer_view {
-                data: if meta.is_empty() { core::ptr::null() } else { meta.as_ptr().cast() },
-                size: meta.len(),
-            });
-        }
+        out_bytes.write(mln_buffer_view {
+            data: if meta.is_empty() { core::ptr::null() } else { meta.as_ptr().cast() },
+            size: meta.len(),
+        });
         Ok(())
     })
 }
@@ -1626,8 +1555,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_binder_statistics_max_f
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let bucket = unsafe { geometry.cast::<CBucket<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("geometry must not be null"))?;
+        let bucket = unsafe { arg::<CBucket<'_>>(geometry, "geometry must not be null") }?;
         if out_has_value.is_null() || out_max.is_null() {
             return Err(Error::invalid_argument("out_has_value and out_max must not be null"));
         }
@@ -1719,13 +1647,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_tile_id(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_tile_id.is_null() {
-            return Err(Error::invalid_argument("out_tile_id must not be null"));
-        }
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_tile_id.write(from_overscaled_tile_id(cx.tile)) };
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_tile_id = unsafe { out(out_tile_id, "out_tile_id must not be null") }?;
+        out_tile_id.write(from_overscaled_tile_id(cx.tile));
         Ok(())
     })
 }
@@ -1832,18 +1757,15 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_f32(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
         let val =
             eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::Float(pv), DynamicDefault::Float(d)) => Some((pv, *d)),
                 _ => None,
             })?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(val) };
+        out_value.write(val);
         Ok(())
     })
 }
@@ -1863,18 +1785,15 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_bool(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
         let val =
             eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::Bool(pv), DynamicDefault::Bool(d)) => Some((pv, *d)),
                 _ => None,
             })?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(val) };
+        out_value.write(val);
         Ok(())
     })
 }
@@ -1894,18 +1813,15 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_color(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
         let val =
             eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::Color(pv), DynamicDefault::Color(d)) => Some((pv, *d)),
                 _ => None,
             })?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(from_color(val)) };
+        out_value.write(from_color(val));
         Ok(())
     })
 }
@@ -1925,18 +1841,15 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_vec2(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
         let val =
             eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::Vec2(pv), DynamicDefault::Vec2(d)) => Some((pv, *d)),
                 _ => None,
             })?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(mln_plugin_vec2 { x: val[0], y: val[1] }) };
+        out_value.write(mln_plugin_vec2 { x: val[0], y: val[1] });
         Ok(())
     })
 }
@@ -1956,18 +1869,15 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_lat_lng(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
         let val =
             eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::LatLng(pv), DynamicDefault::LatLng(d)) => Some((pv, *d)),
                 _ => None,
             })?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_value.write(geo::from_lat_lng(val)) };
+        out_value.write(geo::from_lat_lng(val));
         Ok(())
     })
 }
@@ -1987,18 +1897,15 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_rotation(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_degrees.is_null() {
-            return Err(Error::invalid_argument("out_degrees must not be null"));
-        }
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_degrees = unsafe { out(out_degrees, "out_degrees must not be null") }?;
         let val =
             eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::Rotation(pv), DynamicDefault::Rotation(d)) => Some((pv, *d)),
                 _ => None,
             })?;
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_degrees.write(val.angle() as f32) };
+        out_degrees.write(val.angle() as f32);
         Ok(())
     })
 }
@@ -2018,11 +1925,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_string(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_value.is_null() {
-            return Err(Error::invalid_argument("out_value must not be null"));
-        }
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
         let val =
             eval_layout_value(cx, layer_index, layout_slot, for_current_feature, |prop, def| match (prop, def) {
                 (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, (*d).to_owned())),
@@ -2032,13 +1937,10 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_string(
         // and previous string/enum layout views are documented as invalidated here.
         let scratch = unsafe { &mut *cx.layout_text.get() };
         *scratch = val;
-        // SAFETY: non-null and caller's contract.
-        unsafe {
-            out_value.write(mln_buffer_view {
-                data: if scratch.is_empty() { core::ptr::null() } else { scratch.as_ptr().cast() },
-                size: scratch.len(),
-            });
-        }
+        out_value.write(mln_buffer_view {
+            data: if scratch.is_empty() { core::ptr::null() } else { scratch.as_ptr().cast() },
+            size: scratch.len(),
+        });
         Ok(())
     })
 }
@@ -2058,11 +1960,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_enum(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
-        if out_index.is_null() {
-            return Err(Error::invalid_argument("out_index must not be null"));
-        }
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_index = unsafe { out(out_index, "out_index must not be null") }?;
         let layer = cx
             .layers
             .get(layer_index)
@@ -2086,8 +1986,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_eval_layout_enum(
                 _ => None,
             })?;
         let idx = variants.iter().position(|v| *v == val.as_str()).map_or(default, |i| i as u32);
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_index.write(idx) };
+        out_index.write(idx);
         Ok(())
     })
 }
@@ -2120,8 +2019,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_load_feature(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
         if out_feature_index.is_null() || out_type.is_null() || out_ring_count.is_null() {
             return Err(Error::invalid_argument("out pointers must not be null"));
         }
@@ -2175,8 +2073,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_feature_ring(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
         if out_points.is_null() || out_point_count.is_null() {
             return Err(Error::invalid_argument("out_points and out_point_count must not be null"));
         }
@@ -2207,8 +2104,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_populate_binders(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
         // SAFETY: no mutable borrow of `cx.current` is active; `cx.raw_cx` is disjoint from `cx.current`.
         let loaded = unsafe { &*cx.current.get() }.as_ref().ok_or_else(|| {
             Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
@@ -2230,8 +2126,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_index_current_feature(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let cx = unsafe { cx.cast::<CBuildCx<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("cx must not be null"))?;
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
         // SAFETY: no mutable borrow of `cx.current` is active; `cx.raw_cx` is disjoint from `cx.current`.
         let loaded = unsafe { &*cx.current.get() }.as_ref().ok_or_else(|| {
             Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
@@ -2257,8 +2152,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_add_vertices(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let builder = unsafe { builder.cast::<CBucketBuilder>().as_mut() }
-            .ok_or_else(|| Error::invalid_argument("builder must not be null"))?;
+        let builder = unsafe { arg_mut::<CBucketBuilder>(builder, "builder must not be null") }?;
         if stride == 0 {
             return Err(Error::invalid_argument("stride must not be zero"));
         }
@@ -2296,8 +2190,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_add_indexes(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let builder = unsafe { builder.cast::<CBucketBuilder>().as_mut() }
-            .ok_or_else(|| Error::invalid_argument("builder must not be null"))?;
+        let builder = unsafe { arg_mut::<CBucketBuilder>(builder, "builder must not be null") }?;
         if index_count > 0 && indexes.is_null() {
             return Err(Error::invalid_argument("indexes is null with a nonzero index_count"));
         }
@@ -2324,8 +2217,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_add_draw_range(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let builder = unsafe { builder.cast::<CBucketBuilder>().as_mut() }
-            .ok_or_else(|| Error::invalid_argument("builder must not be null"))?;
+        let builder = unsafe { arg_mut::<CBucketBuilder>(builder, "builder must not be null") }?;
         builder.bucket.ranges.push(DrawRange {
             first_index: range.first_index,
             index_count: range.index_count,
@@ -2349,8 +2241,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_set_metadata(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let builder = unsafe { builder.cast::<CBucketBuilder>().as_mut() }
-            .ok_or_else(|| Error::invalid_argument("builder must not be null"))?;
+        let builder = unsafe { arg_mut::<CBucketBuilder>(builder, "builder must not be null") }?;
         // SAFETY: caller's contract.
         let data = unsafe { buffer::bytes(bytes, "bytes") }?;
         builder.bucket.metadata = data.to_vec();
@@ -2370,8 +2261,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_set_max_elevati
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let builder = unsafe { builder.cast::<CBucketBuilder>().as_mut() }
-            .ok_or_else(|| Error::invalid_argument("builder must not be null"))?;
+        let builder = unsafe { arg_mut::<CBucketBuilder>(builder, "builder must not be null") }?;
         builder.bucket.max_elevation = max_elevation;
         Ok(())
     })
@@ -2393,8 +2283,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_frame_info_get(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let frame = unsafe { frame.cast::<CFrame<'_, '_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("frame must not be null"))?;
+        let frame = unsafe { arg::<CFrame<'_, '_>>(frame, "frame must not be null") }?;
         let f = frame.inner;
         let size = f.size();
         let (has_time_point, time_point_ns) = match f.time_point() {
@@ -2451,11 +2340,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_frame_tile_projection(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let frame = unsafe { frame.cast::<CFrame<'_, '_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("frame must not be null"))?;
-        if out_ubo.is_null() {
-            return Err(Error::invalid_argument("out_ubo must not be null"));
-        }
+        let frame = unsafe { arg::<CFrame<'_, '_>>(frame, "frame must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_ubo = unsafe { out(out_ubo, "out_ubo must not be null") }?;
         let tile = unwrapped_tile_id(tile_id)?;
         let tile_transform = if transform.is_null() {
             TileTransform::NONE
@@ -2470,8 +2357,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_frame_tile_projection(
             }
         };
         let ubo = tile_projection(&tile, frame.inner, tile_transform).ubo();
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_ubo.write(projection_ubo_to_c(ubo)) };
+        out_ubo.write(projection_ubo_to_c(ubo));
         Ok(())
     })
 }
@@ -2536,8 +2422,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_info_get(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let view = unsafe { view.cast::<CView<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("view must not be null"))?;
+        let view = unsafe { arg::<CView<'_>>(view, "view must not be null") }?;
         let v = view.inner;
         let size = v.size();
         let info = mln_plugin_view_info {
@@ -2571,8 +2456,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_world_from_lat_lng(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let view = unsafe { view.cast::<CView<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("view must not be null"))?;
+        let view = unsafe { arg::<CView<'_>>(view, "view must not be null") }?;
         if out_x.is_null() || out_y.is_null() {
             return Err(Error::invalid_argument("out_x and out_y must not be null"));
         }
@@ -2600,15 +2484,12 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_lat_lng_near_center(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let view = unsafe { view.cast::<CView<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("view must not be null"))?;
-        if out_lat_lng.is_null() {
-            return Err(Error::invalid_argument("out_lat_lng must not be null"));
-        }
+        let view = unsafe { arg::<CView<'_>>(view, "view must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_lat_lng = unsafe { out(out_lat_lng, "out_lat_lng must not be null") }?;
         let ll = geo::lat_lng(lat_lng)?;
         let near = view.inner.lat_lng_near_center(&ll);
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_lat_lng.write(geo::from_lat_lng(near)) };
+        out_lat_lng.write(geo::from_lat_lng(near));
         Ok(())
     })
 }
@@ -2649,11 +2530,9 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_world_copies(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let view = unsafe { view.cast::<CView<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("view must not be null"))?;
-        if out_count.is_null() {
-            return Err(Error::invalid_argument("out_count must not be null"));
-        }
+        let view = unsafe { arg::<CView<'_>>(view, "view must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_count = unsafe { out(out_count, "out_count must not be null") }?;
         if out_wraps.is_null() && capacity != 0 {
             return Err(Error::invalid_argument("out_wraps is null with a nonzero capacity"));
         }
@@ -2668,8 +2547,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_world_copies(
             max_content_elevation: 0.0,
         };
         let wraps: Vec<i16> = tile_cover(&parameters, 0, Range::new(0, 0), None).iter().map(|t| t.wrap).collect();
-        // SAFETY: non-null and caller's contract.
-        unsafe { out_count.write(wraps.len()) };
+        out_count.write(wraps.len());
         if !out_wraps.is_null() && capacity >= wraps.len() && !wraps.is_empty() {
             // SAFETY: non-null and capacity >= wraps.len().
             unsafe { core::ptr::copy_nonoverlapping(wraps.as_ptr(), out_wraps, wraps.len()) };
@@ -2694,22 +2572,17 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_project_tile_point(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let view = unsafe { view.cast::<CView<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("view must not be null"))?;
-        if out_point.is_null() {
-            return Err(Error::invalid_argument("out_point must not be null"));
-        }
+        let view = unsafe { arg::<CView<'_>>(view, "view must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_point = unsafe { out(out_point, "out_point must not be null") }?;
         let tile = unwrapped_tile_id(tile_id)?;
         let projected = TileProjector::new(view.inner, &tile).project_as_drawn(&Point::new(x, y), elevation_m);
-        // SAFETY: non-null and caller's contract.
-        unsafe {
-            out_point.write(mln_plugin_projected_point {
-                clip_x: projected.point.x,
-                clip_y: projected.point.y,
-                signed_distance_from_camera: projected.signed_distance_from_camera,
-                occluded: projected.occluded,
-            });
-        }
+        out_point.write(mln_plugin_projected_point {
+            clip_x: projected.point.x,
+            clip_y: projected.point.y,
+            signed_distance_from_camera: projected.signed_distance_from_camera,
+            occluded: projected.occluded,
+        });
         Ok(())
     })
 }
@@ -2777,8 +2650,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_tile_unit_translation(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let view = unsafe { view.cast::<CView<'_>>().as_ref() }
-            .ok_or_else(|| Error::invalid_argument("view must not be null"))?;
+        let view = unsafe { arg::<CView<'_>>(view, "view must not be null") }?;
         if out_x.is_null() || out_y.is_null() {
             return Err(Error::invalid_argument("out_x and out_y must not be null"));
         }

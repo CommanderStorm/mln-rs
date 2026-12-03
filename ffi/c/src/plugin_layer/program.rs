@@ -44,7 +44,7 @@ use crate::generated::types::{
     mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
-use crate::plugin_layer::status_call;
+use crate::plugin_layer::{out, status_call};
 
 static PROGRAMS: HandleTable<&'static Program> = HandleTable::new(HandleKind::PluginProgram);
 
@@ -975,16 +975,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_program_texture_slot(
     out_slot: *mut u32,
 ) -> mln_status {
     status_call(|| {
-        if out_slot.is_null() {
-            return Err(Error::invalid_argument("out_slot must not be null"));
-        }
+        // SAFETY: caller's contract.
+        let out_slot = unsafe { out(out_slot, "out_slot must not be null") }?;
         let program = resolve(program)?;
         // SAFETY: caller's contract.
         let name = unsafe { buffer::text(name, "name") }?;
         for (slot, tex) in program.textures.iter().enumerate() {
             if !tex.is_unused() && tex.name == name {
-                // SAFETY: non-null and caller's contract.
-                unsafe { out_slot.write(slot as u32) };
+                out_slot.write(slot as u32);
                 return Ok(());
             }
         }
@@ -1004,16 +1002,14 @@ pub(crate) unsafe extern "C" fn mln_plugin_program_buffer_id(
     out_id: *mut u32,
 ) -> mln_status {
     status_call(|| {
-        if out_id.is_null() {
-            return Err(Error::invalid_argument("out_id must not be null"));
-        }
+        // SAFETY: caller's contract.
+        let out_id = unsafe { out(out_id, "out_id must not be null") }?;
         let program = resolve(program)?;
         // SAFETY: caller's contract.
         let name = unsafe { buffer::text(name, "name") }?;
         for buf in program.buffers {
             if buf.name == name {
-                // SAFETY: non-null and caller's contract.
-                unsafe { out_id.write(buf.id as u32) };
+                out_id.write(buf.id as u32);
                 return Ok(());
             }
         }
