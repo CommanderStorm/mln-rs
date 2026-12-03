@@ -26,8 +26,8 @@ fn run_puck_render_suite(tile_worker_codec: usize) {
     let extracted = maplibre_native_c::extract_registry(registry.raw()).expect("resolve registry handle");
     let engine_registry = extracted.registry();
 
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").to_owned());
-    let manifest = Path::new(&manifest_dir).join("../../crates/plugins/location-puck/render-tests/manifest.json");
+    let package = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR");
+    let manifest = Path::new(&package).join("../../crates/plugins/location-puck/render-tests/manifest.json");
     let output = tempfile::tempdir().expect("tempdir");
     let mut arguments = render_test::Arguments::new(manifest, output.path().to_path_buf());
     arguments.tile_worker_codec = tile_worker_codec;
@@ -42,6 +42,10 @@ fn run_puck_render_suite(tile_worker_codec: usize) {
 }
 
 #[test]
+#[cfg_attr(
+    any(target_os = "android", target_env = "ohos"),
+    ignore = "reads crates/plugins/location-puck's render tests, which a device's copy of this package lacks"
+)]
 fn location_puck_render_tests_via_c_plugin_abi() {
     for tile_worker_codec in [0, 2] {
         run_puck_render_suite(tile_worker_codec);
