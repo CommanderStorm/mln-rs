@@ -63,10 +63,12 @@ impl Elements {
     /// The GL buffer that holds the elements `element_size` bytes apart, a
     /// multiple of `alignment`, and that distance, uploaded if they
     /// changed. `gl`'s context is current, `state` is its state, and
-    /// `uploads` hands it the bytes.
+    /// `uploads` hands it the bytes. `spaced` is scratch for the spaced
+    /// copy, which grows to the largest one.
     fn upload(
         &mut self,
         (gl, state, uploads): (&Gl, &mut State, Bytes<'_>),
+        spaced: &mut Vec<u8>,
         alignment: u32,
         element_size: usize,
     ) -> Result<(BufferID, u64), GpuError> {
@@ -83,17 +85,19 @@ impl Elements {
             None => unsafe { gl.create_buffer() }.map_err(GpuError::Invalid)?,
         };
         let data = &self.data;
-        let spaced;
         let bytes: &[u8] = if stride == element_size {
             data
         } else {
-            let count = data.len() / element_size;
-            let mut spacing = vec![0u8; count * stride];
-            for (target, source) in spacing.chunks_exact_mut(stride).zip(data.chunks_exact(element_size)) {
+            let len = data.len() / element_size * stride;
+            if spaced.len() < len {
+                spaced.resize(len, 0);
+            }
+            // The bytes between elements are never bound.
+            let spaced = &mut spaced[..len];
+            for (target, source) in spaced.chunks_exact_mut(stride).zip(data.chunks_exact(element_size)) {
                 target[..element_size].copy_from_slice(source);
             }
-            spaced = spacing;
-            &spaced
+            spaced
         };
         // SAFETY: the buffer is alive, or new. Where it holds as many bytes,
         // they are written over; otherwise its storage is replaced, so the
@@ -291,12 +295,14 @@ impl Bindings {
     /// Binds the uniform blocks for a draw at `global_index`, uploading the
     /// storage buffers' `elements` they read, and with `textures`, the
     /// textures. `gl`'s context is current, with the state `state`,
-    /// `uploads` hands it the elements' bytes, and GL binds blocks at
+    /// `uploads` hands it the elements' bytes, `spaced` is the scratch
+    /// [`Elements::upload`] spaces them out in, and GL binds blocks at
     /// multiples of `alignment`.
     fn bind(
         &self,
         (gl, state, uploads): (&Gl, &mut State, Bytes<'_>),
         elements: &mut SlotMap<ElementsId, Elements>,
+        spaced: &mut Vec<u8>,
         alignment: u32,
         global_index: u32,
         textures: bool,
@@ -306,7 +312,7 @@ impl Bindings {
                 BlockRange::Uniform { buffer, offset, size } => (buffer, offset, size),
                 BlockRange::Element { elements: key, first, element_size } => {
                     let elements = elements.get_mut(key).ok_or(GpuError::UnknownId("buffer"))?;
-                    let (object, stride) = elements.upload((gl, state, uploads), alignment, element_size)?;
+                    let (object, stride) = elements.upload((gl, state, uploads), spaced, alignment, element_size)?;
                     (object, (first + u64::from(global_index)) * stride, block.size as u64)
                 }
             };
@@ -457,6 +463,8 @@ pub struct GlGpu {
     buffers: SlotMap<BufferId, Buffer>,
     /// The storage buffers' elements.
     elements: SlotMap<ElementsId, Elements>,
+    /// Scratch for the storage buffers' elements spaced out for an upload.
+    spaced: Vec<u8>,
     textures: SlotMap<TextureId, Texture>,
     samplers: SlotMap<SamplerId, Sampler>,
     shaders: SlotMap<ShaderId, Program>,
@@ -550,6 +558,7 @@ impl GlGpu {
             vertex_array: None,
             buffers: SlotMap::with_key(),
             elements: SlotMap::with_key(),
+            spaced: Vec::new(),
             textures: SlotMap::with_key(),
             samplers: SlotMap::with_key(),
             shaders: SlotMap::with_key(),
@@ -1685,10 +1694,10 @@ impl Gpu for GlGpu {
         let changed = open.state.pipeline != Some(draw.pipeline);
         set_state(self.context.parts(), open, pipeline, changed, &draw.dynamic, &self.line_widths);
         let alignment = self.caps.buffer_offset_alignment;
-        if open.state.bindings != Some(draw.bindings) {
-            bindings.bind(self.context.parts_with_bytes(), &mut self.elements, alignment, draw.global_index, true)?;
-        } else if bindings.elements && open.state.global_index != Some(draw.global_index) {
-            bindings.bind(self.context.parts_with_bytes(), &mut self.elements, alignment, draw.global_index, false)?;
+        let rebind = open.state.bindings != Some(draw.bindings);
+        if rebind || bindings.elements && open.state.global_index != Some(draw.global_index) {
+            let (elements, spaced) = (&mut self.elements, &mut self.spaced);
+            bindings.bind(self.context.parts_with_bytes(), elements, spaced, alignment, draw.global_index, rebind)?;
         }
         let bases = (draw.base_vertex, draw.first_instance);
         let mode = enums::draw_mode(pipeline.state.primitive);
