@@ -242,6 +242,10 @@ pub struct TileCoverParameters {
     /// meters, such as its largest `symbol-height-offset`. On the globe,
     /// tiles under content this high stay while the content is in view.
     pub max_content_elevation: f64,
+    /// Whether the content draws past its tiles' edges, as circles, lines
+    /// and labels do. The flat cover then holds the tiles that only touch the
+    /// view, as their content can reach into it.
+    pub content_overflows: bool,
 }
 
 impl TileCoverParameters {
@@ -257,6 +261,7 @@ impl TileCoverParameters {
             requested_zoom: None,
             round_zoom: false,
             max_content_elevation: 0.0,
+            content_overflows: true,
         }
     }
 }
@@ -915,6 +920,13 @@ pub fn tile_cover(
         }
     };
 
+    // A tile that touches the view's edge is in it when its content
+    // overflows. The frustum's planes land only to within a tiny fraction of
+    // a pixel, so a touching tile grows by a sixteenth of one to reach them.
+    let edge = if state.content_overflows { num_tiles / world_size / 16.0 } else { 0.0 };
+    let edge = DVec3::new(edge, edge, 0.0);
+    let culling_box = |aabb: &Aabb| Aabb::new(aabb.min - edge, aabb.max + edge);
+
     // Perform depth-first traversal on tile tree to find visible tiles
     let mut stack: Vec<Node> = Vec::new();
     let mut result: Vec<ResultTile> = Vec::new();
@@ -934,7 +946,7 @@ pub fn tile_cover(
     while let Some(mut node) = stack.pop() {
         // Use cached visibility information of ancestor nodes
         if !node.fully_visible {
-            let intersection = frustum.intersects(&node.aabb);
+            let intersection = frustum.intersects(&culling_box(&node.aabb));
 
             if intersection == IntersectionResult::Separate {
                 continue;
@@ -977,7 +989,9 @@ pub fn tile_cover(
         if node.zoom == max_zoom || (!should_split_tile && node.zoom >= min_zoom) {
             // Perform precise intersection test between the frustum and aabb.
             // This will cull < 1% false positives missed by the original test
-            if node.fully_visible || frustum.intersects_precise(&node.aabb, true) != IntersectionResult::Separate {
+            if node.fully_visible
+                || frustum.intersects_precise(&culling_box(&node.aabb), true) != IntersectionResult::Separate
+            {
                 let id = OverscaledTileID::with_zxy(
                     if node.zoom == max_zoom { overscaled_zoom } else { node.zoom },
                     node.wrap,

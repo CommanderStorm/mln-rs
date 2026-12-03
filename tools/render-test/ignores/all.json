@@ -128,7 +128,6 @@
   "runtime/tile-mode/streets-v11": "skip - It loads mapbox://styles/mapbox/streets-v11, a Mapbox-hosted style that the suite's assets don't have",
   "static/canvas/default": "skip - A canvas source draws a GL JS HTML canvas",
   "static/canvas/power-of-two": "skip - A canvas source draws a GL JS HTML canvas",
-  "static/circle-radius/antimeridian": "The view is 514 px wide at zoom 0, wider than the world, but its tile cover holds only the wrap 0 tile, so the part of a circle that reaches across the antimeridian from the next world copy isn't drawn. The test passed while a still image's tiles drew the points in their buffers too",
   "static/circle-sort-key/data-driven": "debug's tile borders, a debug overlay that mln-rs doesn't draw yet (#1351). Its circles also sort by circle-sort-key only within each tile (#896)",
   "static/circle-sort-key/literal": "mln-rs sorts circles by circle-sort-key within each tile and draws tile by tile, where GL JS sorts them across tiles, so a circle of a higher key in one tile can draw under one of a lower key in the next (#896). Its expected image also shows debug's tile borders, a debug overlay that mln-rs doesn't draw yet (#1351)",
   "static/combinations/color-relief--hillshade--color-relief--hillshade": "The style spec's version of the test differs from MapLibre Native's, which mln-rs passed: the color relief's edges along the coasts differ",

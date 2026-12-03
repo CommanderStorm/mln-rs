@@ -487,6 +487,8 @@ impl RenderSource for RenderImageSource {
                     requested_zoom: None,
                     round_zoom: false,
                     max_content_elevation: 0.0,
+                    // The image ends at its quad's edges.
+                    content_overflows: false,
                 },
                 view.integer_zoom(),
                 Range::new(0u8, zoom),

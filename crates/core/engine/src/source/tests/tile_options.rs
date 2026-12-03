@@ -98,24 +98,24 @@ fn the_level_of_detail_options_pick_the_tiles_a_source_requests() {
     const ANY_PITCH: f64 = -1.0;
     let cases = [
         ("a threshold past any pitch", 10.0, 0.0, Lod { pitch_threshold: 180.0, ..DEFAULT }, 4),
-        ("a shift of four zooms in", 12.0, 0.0, Lod { zoom_shift: 4.0, ..DEFAULT }, 64),
+        ("a shift of four zooms in", 12.0, 0.0, Lod { zoom_shift: 4.0, ..DEFAULT }, 100),
         ("a shift of four zooms out", 12.0, 0.0, Lod { zoom_shift: -4.0, ..DEFAULT }, 4),
         (
             "a pitch below the threshold",
             10.0,
             44.0,
             Lod { min_radius: 1.0, scale: 1.0, pitch_threshold: 45.0, zoom_shift: 4.0 },
-            140,
+            142,
         ),
         (
             "a pitch past the threshold",
             10.0,
             46.0,
             Lod { min_radius: 1.0, scale: 1.0, pitch_threshold: 45.0, zoom_shift: 4.0 },
-            38,
+            40,
         ),
-        ("a scale", 0.0, 0.0, Lod { min_radius: 1.0, scale: 0.4, pitch_threshold: ANY_PITCH, zoom_shift: 5.0 }, 112),
-        ("a radius", 0.0, 0.0, Lod { min_radius: 5.0, scale: 1.0, pitch_threshold: ANY_PITCH, zoom_shift: 5.0 }, 172),
+        ("a scale", 0.0, 0.0, Lod { min_radius: 1.0, scale: 0.4, pitch_threshold: ANY_PITCH, zoom_shift: 5.0 }, 132),
+        ("a radius", 0.0, 0.0, Lod { min_radius: 5.0, scale: 1.0, pitch_threshold: ANY_PITCH, zoom_shift: 5.0 }, 192),
     ];
     for (name, zoom, pitch, lod, tiles) in cases {
         let tile = |settings: &mut TileSettings| {

@@ -900,6 +900,9 @@ impl ViewBackend for EngineView<'_> {
             requested_zoom: None,
             round_zoom: false,
             max_content_elevation: 0.0,
+            // The copies the view shows: a plugin adds its own for what it
+            // draws past them.
+            content_overflows: false,
         };
         Ok(tile_cover(&parameters, 0, Range::new(0, 0), None).iter().map(|t| t.wrap).collect())
     }
