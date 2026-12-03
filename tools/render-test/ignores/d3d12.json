@@ -1,0 +1,3 @@
+{
+  "static/projection/globe/atmosphere/zoom": "Single pixels along the atmosphere's edge differ on D3D12's WARP, CI's software rasterizer on Windows"
+}

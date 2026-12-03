@@ -3,12 +3,14 @@
 // (render_test::test_output_dir).
 //
 // Every GPU but Apple's draws a few tests a little differently
-// (ignores/non-apple.json), and the Metal backend some others
-// (ignores/metal.json). Android's Vulkan manifest adds what Mali GPUs draw
-// differently (ignores/mali.json), as the Pixel 9 that CI tests on has, and
-// OpenHarmony's what the emulator's Mesa llvmpipe draws differently
-// (ignores/ohos-llvmpipe.json). iOS's Metal manifest adds what the iOS
-// simulator can't draw (ignores/ios.json).
+// (ignores/non-apple.json), the Metal backend some others
+// (ignores/metal.json), and D3D12's WARP, CI's software rasterizer on
+// Windows, a few more (ignores/d3d12.json). OpenGL's manifests allow a few
+// tests more pixels than the others (allowed-opengl.json). Android's Vulkan
+// manifest adds what Mali GPUs draw differently (ignores/mali.json), as the
+// Pixel 9 that CI tests on has, OpenHarmony's what the emulator's Mesa
+// llvmpipe draws differently (ignores/ohos-llvmpipe.json), and iOS's Metal
+// manifest what the iOS simulator can't draw (ignores/ios.json).
 //
 // The tests run in worker processes of the package's render-test binary
 // (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the

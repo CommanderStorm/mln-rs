@@ -3,5 +3,9 @@
   "assets": ["../testdata/assets", "../testdata/style-spec/assets"],
   "expectations": "../expectations",
   "allowed": ["../allowed.json"],
-  "ignores": ["../ignores/all.json", "../ignores/non-apple.json"]
+  "ignores": [
+    "../ignores/all.json",
+    "../ignores/non-apple.json",
+    "../ignores/d3d12.json"
+  ]
 }

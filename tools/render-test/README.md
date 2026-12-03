@@ -24,7 +24,7 @@ copies of the remote resources the tests load, at `<host>/<path>`.
 
 A manifest in `manifests/` names the suites and what a backend expects of them
 (src/manifest.rs): `ignores/` lists the tests expected to fail on it and why,
-`allowed.json` the tests whose pixels may differ more than they say, and
+`allowed*.json` the tests whose pixels may differ more than they say, and
 `expectations/` more images that a test may match, by test id: what mln-rs means
 to draw where a test expects something else, with why in
 `expectations/reasons.json`. A run reports the tests that pass on their own

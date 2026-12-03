@@ -39,6 +39,14 @@
     "allowed": 0.0035,
     "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that D3D12's WARP, CI's software rasterizer on Windows, picks furthest from the expected image: 0.0030 there, at most 0.0015 elsewhere."
   },
+  "static/fill-extrusion-opacity/function": {
+    "allowed": 0.0003,
+    "reason": "Single pixels along the extrusions' edges: 0.00026 on every GPU but Apple's, against the default 0.00025."
+  },
+  "static/fill-extrusion-opacity/literal": {
+    "allowed": 0.0003,
+    "reason": "Single pixels along the extrusions' edges: 0.00026 on every GPU but Apple's, against the default 0.00025."
+  },
   "static/line-gradient-dasharray/gradient-shared-source": {
     "allowed": 0.0012,
     "reason": "Single pixels at the dashes' ends and in the round caps' antialiasing, which GPUs rasterize differently."
