@@ -9,7 +9,7 @@ use crate::expression::image::Image;
 use crate::expression::locale::collator::Collator;
 use crate::expression::type_::Type;
 use crate::expression::{EvaluationContext, Expr};
-use crate::feature::{Value as FeatureValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject, ValueRef as FeatureValueRef};
 use crate::geo::LatLng;
 use crate::padding::Padding;
 use crate::string::to_string_double;
@@ -313,29 +313,24 @@ pub fn stringify(value: &Value) -> String {
     String::from_utf8(json).unwrap_or_default()
 }
 
+#[must_use]
 pub fn from_feature_value(value: &FeatureValue) -> Value {
-    match value {
-        FeatureValue::Array(v) => Value::Array(v.iter().map(from_feature_value).collect()),
-        FeatureValue::Object(v) => Value::Object(v.iter().map(|(k, v)| (k.clone(), from_feature_value(v))).collect()),
-        FeatureValue::String(s) => Value::String(s.clone()),
-        FeatureValue::Bool(b) => Value::Bool(*b),
-        FeatureValue::Null => Value::Null,
-        FeatureValue::Double(v) => Value::Number(*v),
-        FeatureValue::Uint(v) => Value::Number(*v as f64),
-        FeatureValue::Int(v) => Value::Number(*v as f64),
-    }
+    from_feature_value_ref(value.into())
 }
 
-/// [`from_feature_value`] for an owned value, moving its strings, arrays and
-/// objects instead of cloning them.
-pub(crate) fn from_feature_value_owned(value: FeatureValue) -> Value {
+/// [`from_feature_value`] for a borrowed value.
+pub(crate) fn from_feature_value_ref(value: FeatureValueRef<'_>) -> Value {
     match value {
-        FeatureValue::Array(v) => Value::Array(v.into_iter().map(from_feature_value_owned).collect()),
-        FeatureValue::Object(v) => {
-            Value::Object(v.into_iter().map(|(k, v)| (k, from_feature_value_owned(v))).collect())
+        FeatureValueRef::Array(v) => Value::Array(v.iter().map(from_feature_value).collect()),
+        FeatureValueRef::Object(v) => {
+            Value::Object(v.iter().map(|(k, v)| (k.clone(), from_feature_value(v))).collect())
         }
-        FeatureValue::String(s) => Value::String(s),
-        other => from_feature_value(&other),
+        FeatureValueRef::String(s) => Value::String(s.to_owned()),
+        FeatureValueRef::Bool(b) => Value::Bool(b),
+        FeatureValueRef::Null => Value::Null,
+        FeatureValueRef::Double(v) => Value::Number(v),
+        FeatureValueRef::Uint(v) => Value::Number(v as f64),
+        FeatureValueRef::Int(v) => Value::Number(v as f64),
     }
 }
 

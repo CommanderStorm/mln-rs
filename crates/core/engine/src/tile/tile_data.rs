@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use mln_style::feature::{
-    GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, Value, to_geometry_collection,
+    GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, ValueRef, to_geometry_collection,
 };
 use mln_style::geometry::{FeatureType, to_feature_type};
 use mln_style::sources::tileset::PromoteId;
@@ -244,12 +244,12 @@ impl GeometryTileFeature for Feature<'_> {
         }
     }
 
-    fn value(&self, key: &str) -> Option<Value> {
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
         match self {
-            Feature::Mvt(feature, _) => feature.value(key),
-            Feature::Mlt(feature, _) => feature.value(key),
-            Feature::Features(feature) => feature.properties.get(key).cloned(),
-            Feature::Cut(feature) => feature.value(key),
+            Feature::Mvt(feature, _) => feature.value_ref(key),
+            Feature::Mlt(feature, _) => feature.value_ref(key),
+            Feature::Features(feature) => feature.properties.get(key).map(ValueRef::from),
+            Feature::Cut(feature) => feature.value_ref(key),
         }
     }
 
@@ -333,6 +333,7 @@ impl Wire for TileData {
 mod tests {
     use std::path::Path;
 
+    use mln_style::feature::Value;
     use mln_style::geometry::Point;
 
     use super::*;

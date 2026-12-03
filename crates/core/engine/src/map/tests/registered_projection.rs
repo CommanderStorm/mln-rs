@@ -206,7 +206,7 @@ impl mln_style::feature::GeometryTileFeature for TileFeature {
         self.kind
     }
 
-    fn value(&self, _key: &str) -> Option<mln_style::feature::Value> {
+    fn value_ref(&self, _key: &str) -> Option<mln_style::feature::ValueRef<'_>> {
         None
     }
 

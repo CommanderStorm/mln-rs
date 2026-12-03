@@ -6,9 +6,9 @@ use super::{Eval, Functions, OverloadSpec, Params, RegisterError, Role};
 use crate::color::Color;
 use crate::expression::forms::coercion::rgba;
 use crate::expression::type_::{self, Type};
-use crate::expression::value::{ObjectType, Value, from_feature_value, from_feature_value_owned, to_string, type_of};
+use crate::expression::value::{ObjectType, Value, from_feature_value, from_feature_value_ref, to_string, type_of};
 use crate::expression::{Dependency, EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr};
-use crate::feature::{GeometryTileFeature, Identifier as FeatureIdentifier, Value as FeatureValue};
+use crate::feature::{GeometryTileFeature, Identifier as FeatureIdentifier, ValueRef as FeatureValueRef};
 use crate::geometry::FeatureType;
 use crate::i18n;
 use crate::math::{fmax, fmin};
@@ -111,7 +111,7 @@ pub fn register_builtin_functions(functions: &mut Functions) -> Result<(), Regis
     Ok(())
 }
 
-pub(crate) fn feature_unavailable() -> EvaluationError {
+fn feature_unavailable() -> EvaluationError {
     EvaluationError::new("Feature data is unavailable in the current evaluation context.")
 }
 
@@ -119,14 +119,32 @@ fn feature<'p>(cx: &EvaluationContext<'p>) -> EvalResult<&'p dyn GeometryTileFea
     cx.feature.ok_or_else(feature_unavailable)
 }
 
-/// A feature id as a feature value: `None` for no id.
-pub(crate) fn identifier_to_feature_value(id: FeatureIdentifier) -> Option<FeatureValue> {
-    match id {
-        FeatureIdentifier::Null => None,
-        FeatureIdentifier::Uint(v) => Some(FeatureValue::Uint(v)),
-        FeatureIdentifier::Int(v) => Some(FeatureValue::Int(v)),
-        FeatureIdentifier::Double(v) => Some(FeatureValue::Double(v)),
-        FeatureIdentifier::String(v) => Some(FeatureValue::String(v)),
+/// Calls `read` with what `input` reads from the feature, when `input` is
+/// `["get", key]` with a literal key or `["id"]`: the value, borrowed, or
+/// `None` when the feature lacks it. `None` when `input` is another
+/// expression.
+pub(crate) fn read_feature<R>(
+    input: &Expr,
+    cx: &EvaluationContext<'_>,
+    read: impl FnOnce(Option<FeatureValueRef<'_>>) -> R,
+) -> Option<EvalResult<R>> {
+    let compound = input.as_compound()?;
+    let overload = compound.overload();
+    match overload.role {
+        Role::FeatureProperty if overload.result == Type::Value => {
+            let key = compound.args()[0].literal_value()?.as_str()?;
+            Some(feature(cx).map(|feature| read(feature.value_ref(key))))
+        }
+        Role::FeatureId => Some(feature(cx).map(|feature| {
+            read(match &feature.id() {
+                FeatureIdentifier::Null => None,
+                FeatureIdentifier::Uint(v) => Some(FeatureValueRef::Uint(*v)),
+                FeatureIdentifier::Int(v) => Some(FeatureValueRef::Int(*v)),
+                FeatureIdentifier::Double(v) => Some(FeatureValueRef::Double(*v)),
+                FeatureIdentifier::String(v) => Some(FeatureValueRef::String(v)),
+            })
+        })),
+        _ => None,
     }
 }
 
@@ -285,7 +303,7 @@ fn not(args: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<bool> {
 
 fn has(args: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<bool> {
     let key = args[0].eval_str(cx)?;
-    Ok(feature(cx)?.value(&key).is_some())
+    Ok(feature(cx)?.value_ref(&key).is_some())
 }
 
 fn has_object(args: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<bool> {
@@ -381,7 +399,7 @@ fn accumulated(_: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
 
 fn get(args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
     let key = args[0].eval_str(cx)?;
-    Ok(feature(cx)?.value(&key).map_or(Value::Null, from_feature_value_owned))
+    Ok(feature(cx)?.value_ref(&key).map_or(Value::Null, from_feature_value_ref))
 }
 
 fn get_object(args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {

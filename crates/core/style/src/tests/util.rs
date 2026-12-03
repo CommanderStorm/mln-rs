@@ -186,8 +186,8 @@ impl crate::feature::GeometryTileFeature for StubGeometryTileFeature {
         self.kind
     }
 
-    fn value(&self, key: &str) -> Option<crate::feature::Value> {
-        self.properties.get(key).cloned()
+    fn value_ref(&self, key: &str) -> Option<crate::feature::ValueRef<'_>> {
+        self.properties.get(key).map(crate::feature::ValueRef::from)
     }
 
     fn properties(&self) -> Cow<'_, crate::feature::PropertyMap> {

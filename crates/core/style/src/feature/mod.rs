@@ -22,7 +22,7 @@ pub use convert::{
 };
 pub use item::{Feature, Identifier, PropertyMap};
 pub use tile_feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};
-pub use value::{Value, ValueObject};
+pub use value::{Value, ValueObject, ValueRef};
 
 pub use crate::geometry::FeatureType;
 

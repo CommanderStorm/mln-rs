@@ -3,7 +3,7 @@ use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
 
 use crate::error::Error;
-use crate::feature::{Identifier, PropertyMap, Value};
+use crate::feature::{Identifier, PropertyMap, Value, ValueRef};
 use crate::geometry::{FeatureType, Point};
 
 /// Normalized vector tile coordinates. Each geometry coordinate represents a
@@ -87,8 +87,14 @@ static EMPTY_GEOMETRIES: GeometryCollection = GeometryCollection::new();
 pub trait GeometryTileFeature {
     fn feature_type(&self) -> FeatureType;
 
-    /// The value of the property `key`; `None` for none or a null value.
-    fn value(&self, key: &str) -> Option<Value>;
+    /// The value of the property `key`, borrowed from the feature; `None`
+    /// for none or a null value.
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>>;
+
+    /// [`value_ref`](Self::value_ref), owned.
+    fn value(&self, key: &str) -> Option<Value> {
+        self.value_ref(key).map(Value::from)
+    }
 
     /// The feature's properties; empty by default. A view that decodes its
     /// properties on demand returns them owned.
@@ -119,7 +125,7 @@ mod tests {
         fn feature_type(&self) -> FeatureType {
             FeatureType::Point
         }
-        fn value(&self, _key: &str) -> Option<Value> {
+        fn value_ref(&self, _key: &str) -> Option<ValueRef<'_>> {
             None
         }
     }

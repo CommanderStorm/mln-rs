@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use mln_style::constants::EXTENT;
 use mln_style::feature::{
-    GeometryCollection, GeometryCoordinates, GeometryTileFeature, Identifier, PropertyMap, Value,
+    GeometryCollection, GeometryCoordinates, GeometryTileFeature, Identifier, PropertyMap, Value, ValueRef,
 };
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
@@ -284,8 +284,8 @@ impl GeometryTileFeature for AncestorFeature {
         self.kind
     }
 
-    fn value(&self, key: &str) -> Option<Value> {
-        self.properties.get(key).filter(|value| !matches!(value, Value::Null)).cloned()
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        self.properties.get(key).filter(|value| !matches!(value, Value::Null)).map(ValueRef::from)
     }
 
     fn properties(&self) -> Cow<'_, PropertyMap> {
@@ -405,8 +405,8 @@ impl GeometryTileFeature for CutFeature {
         self.kind
     }
 
-    fn value(&self, key: &str) -> Option<Value> {
-        self.properties.get(key).filter(|value| !matches!(value, Value::Null)).cloned()
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        self.properties.get(key).filter(|value| !matches!(value, Value::Null)).map(ValueRef::from)
     }
 
     fn properties(&self) -> Cow<'_, PropertyMap> {

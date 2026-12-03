@@ -12,7 +12,9 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use mln_style::constants::EXTENT;
-use mln_style::feature::{GeometryCollection, GeometryCoordinate, GeometryCoordinates, Identifier, PropertyMap, Value};
+use mln_style::feature::{
+    GeometryCollection, GeometryCoordinate, GeometryCoordinates, Identifier, PropertyMap, Value, ValueRef,
+};
 use mln_style::geometry::FeatureType;
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
@@ -147,17 +149,17 @@ impl Values {
 
     /// The value of feature `i`; `None` for an absent value, also past the
     /// end of the column.
-    fn get(&self, i: usize) -> Option<Value> {
+    fn get(&self, i: usize) -> Option<ValueRef<'_>> {
         match self {
-            Values::Bool(v) => v.get(i).copied().flatten().map(Value::Bool),
-            Values::Int(v) => v.get(i).copied().flatten().map(Value::Int),
-            Values::Uint(v) => v.get(i).copied().flatten().map(Value::Uint),
-            Values::Double(v) => v.get(i).copied().flatten().map(Value::Double),
+            Values::Bool(v) => v.get(i).copied().flatten().map(ValueRef::Bool),
+            Values::Int(v) => v.get(i).copied().flatten().map(ValueRef::Int),
+            Values::Uint(v) => v.get(i).copied().flatten().map(ValueRef::Uint),
+            Values::Double(v) => v.get(i).copied().flatten().map(ValueRef::Double),
             Values::Str { data, spans } => spans
                 .get(i)
                 .copied()
                 .flatten()
-                .map(|(start, end)| Value::String(data[start as usize..end as usize].to_owned())),
+                .map(|(start, end)| ValueRef::String(&data[start as usize..end as usize])),
         }
     }
 }
@@ -568,14 +570,14 @@ impl MltFeature<'_> {
         id.map_or(Identifier::Null, Identifier::Uint)
     }
 
-    pub(crate) fn value(&self, key: &str) -> Option<Value> {
+    pub(crate) fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
         self.layer.column(key)?.values.get(self.index)
     }
 
     /// Every property; an absent value is a null.
     pub(crate) fn properties(&self) -> PropertyMap {
         (self.layer.columns.iter())
-            .map(|(key, column)| (key.clone(), column.values.get(self.index).unwrap_or(Value::Null)))
+            .map(|(key, column)| (key.clone(), column.values.get(self.index).map_or(Value::Null, Value::from)))
             .collect()
     }
 
@@ -685,11 +687,11 @@ mod tests {
 
         // 8-bit integers read as integers; an absent value is none, and a
         // null among the properties.
-        assert_eq!(polygon.value("small"), Some(Value::Int(-1)));
-        assert_eq!(polygon.value("name"), Some(Value::String("n".to_owned())));
-        assert_eq!(line.value("name"), None);
+        assert_eq!(polygon.value_ref("small"), Some(ValueRef::Int(-1)));
+        assert_eq!(polygon.value_ref("name"), Some(ValueRef::String("n")));
+        assert_eq!(line.value_ref("name"), None);
         assert_eq!(line.properties().get("name"), Some(&Value::Null));
-        assert_eq!(line.value("nothing"), None);
+        assert_eq!(line.value_ref("nothing"), None);
     }
 
     /// Clones share one decoding, which threads may race to make.

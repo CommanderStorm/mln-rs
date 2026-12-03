@@ -1,14 +1,13 @@
 // The module is `match_` because `match` is a Rust keyword.
 
-use std::borrow::Cow;
-
 use crate::collections::VecMap;
 use crate::conversion::Convertible;
+use crate::expression::functions::builtin::read_feature;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{Type, check_subtype};
 use crate::expression::value::Value;
 use crate::expression::{EvalResult, EvaluationContext, Expr, Node, Output};
-use crate::feature::Value as FeatureValue;
+use crate::feature::{Value as FeatureValue, ValueRef as FeatureValueRef};
 
 /// A match label type: `i64` or `String`.
 pub trait MatchLabel: Ord + Clone + Send + Sync + 'static {
@@ -121,15 +120,20 @@ impl Match {
                 key.and_then(|key| labels.get(&key))
             }
             Labels::String(labels) => {
-                let key: Option<Cow<'_, str>> = if self.input.ty() == Type::String {
-                    Some(self.input.eval_str(params)?)
+                if self.input.ty() == Type::String {
+                    labels.get(&*self.input.eval_str(params)?)
+                } else if let Some(read) = read_feature(&self.input, params, |value| match value {
+                    // A feature's string, read without copying it.
+                    Some(FeatureValueRef::String(key)) => labels.get(key),
+                    _ => None,
+                }) {
+                    read?
                 } else {
-                    match self.input.evaluate(params)? {
-                        Value::String(s) => Some(Cow::Owned(s)),
+                    match &*self.input.evaluate_ref(params)? {
+                        Value::String(key) => labels.get(key.as_str()),
                         _ => None,
                     }
-                };
-                key.and_then(|key| labels.get(&*key))
+                }
             }
         };
         Ok(index.map_or(&self.otherwise, |&i| &self.outputs[i]))

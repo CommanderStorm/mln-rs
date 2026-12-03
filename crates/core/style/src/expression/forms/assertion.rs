@@ -1,13 +1,12 @@
 use std::borrow::Cow;
 
 use crate::conversion::Convertible;
-use crate::expression::functions::Role;
-use crate::expression::functions::builtin::{feature_unavailable, identifier_to_feature_value};
+use crate::expression::functions::builtin::read_feature;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type, check_subtype};
-use crate::expression::value::{Value, type_of};
+use crate::expression::value::{Value, from_feature_value_ref, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node, Output};
-use crate::feature::Value as FeatureValue;
+use crate::feature::{Value as FeatureValue, ValueRef as FeatureValueRef};
 
 /// `["number", ...]` and the other type assertions: the first input whose
 /// value has the type, or an error.
@@ -135,20 +134,21 @@ impl Assertion {
     fn eval_typed<'e, T: Output<'e>>(
         &'e self,
         params: &EvaluationContext<'_>,
-        from_feature: impl Fn(&FeatureValue) -> Option<T>,
+        from_feature: impl Fn(FeatureValueRef<'_>) -> Option<T>,
     ) -> EvalResult<T> {
         let mut mismatch = Value::Null;
         for (input, &typed) in self.inputs.iter().zip(&self.typed) {
             if typed {
                 return T::eval(input, params);
             }
-            if let Some(read) = read_feature(input, params) {
+            let read = read_feature(input, params, |value| match value {
+                Some(value) => from_feature(value).ok_or_else(|| from_feature_value_ref(value)),
+                None => Err(Value::Null),
+            });
+            if let Some(read) = read {
                 match read? {
-                    Some(value) => match from_feature(&value) {
-                        Some(typed) => return Ok(typed),
-                        None => mismatch = crate::expression::value::from_feature_value_owned(value),
-                    },
-                    None => mismatch = Value::Null,
+                    Ok(typed) => return Ok(typed),
+                    Err(value) => mismatch = value,
                 }
                 continue;
             }
@@ -162,24 +162,24 @@ impl Assertion {
     }
 
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
-        self.eval_typed(params, |v| match *v {
-            FeatureValue::Double(n) => Some(n),
-            FeatureValue::Uint(n) => Some(n as f64),
-            FeatureValue::Int(n) => Some(n as f64),
+        self.eval_typed(params, |v| match v {
+            FeatureValueRef::Double(n) => Some(n),
+            FeatureValueRef::Uint(n) => Some(n as f64),
+            FeatureValueRef::Int(n) => Some(n as f64),
             _ => None,
         })
     }
 
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
-        self.eval_typed(params, |v| match *v {
-            FeatureValue::Bool(b) => Some(b),
+        self.eval_typed(params, |v| match v {
+            FeatureValueRef::Bool(b) => Some(b),
             _ => None,
         })
     }
 
     pub(crate) fn eval_str<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
         self.eval_typed(params, |v| match v {
-            FeatureValue::String(s) => Some(Cow::Owned(s.clone())),
+            FeatureValueRef::String(s) => Some(Cow::Owned(s.to_owned())),
             _ => None,
         })
     }
@@ -217,27 +217,5 @@ impl Assertion {
                 ""
             }
         }
-    }
-}
-
-/// The feature value or id that `input` reads, when it is `["get", key]`
-/// with a literal key or `["id"]`: `Some(Ok(None))` when the feature lacks
-/// it, and `None` when `input` is another expression.
-fn read_feature(input: &Expr, params: &EvaluationContext<'_>) -> Option<EvalResult<Option<FeatureValue>>> {
-    let compound = input.as_compound()?;
-    let overload = compound.overload();
-    match overload.role {
-        Role::FeatureProperty if overload.result == Type::Value => {
-            let key = compound.args()[0].literal_value()?.as_str()?;
-            Some(match params.feature {
-                Some(feature) => Ok(feature.value(key)),
-                None => Err(feature_unavailable()),
-            })
-        }
-        Role::FeatureId => Some(match params.feature {
-            Some(feature) => Ok(identifier_to_feature_value(feature.id())),
-            None => Err(feature_unavailable()),
-        }),
-        _ => None,
     }
 }

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use super::{GeometryCollection, GeometryTileFeature, convert_geometry_to_tile};
 use crate::error::Error;
-use crate::feature::{Feature, Identifier, PropertyMap, Value};
+use crate::feature::{Feature, Identifier, PropertyMap, ValueRef};
 use crate::geometry::{FeatureType, to_feature_type};
 use crate::tile_id::CanonicalTileID;
 
@@ -42,8 +42,8 @@ impl GeometryTileFeature for GeoJSONFeature<'_> {
         self.feature.id.clone()
     }
 
-    fn value(&self, key: &str) -> Option<Value> {
-        self.feature.properties.get(key).cloned()
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        self.feature.properties.get(key).map(ValueRef::from)
     }
 
     fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, Error> {

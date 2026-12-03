@@ -16,7 +16,7 @@ use std::sync::{Arc, OnceLock};
 
 use fast_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtValueRef};
 use mln_style::constants::EXTENT;
-use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, Value};
+use mln_style::feature::{GeometryCollection, Identifier, PropertyMap, Value, ValueRef};
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashMap;
 use mln_style::sources::tileset::PromoteId;
@@ -292,11 +292,11 @@ impl MvtFeature<'_> {
 
     /// The value of the first tag whose key is `key`; `None` for none or a
     /// null value.
-    pub(crate) fn value(&self, key: &str) -> Option<Value> {
+    pub(crate) fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
         let (_, value) = self.tags().find(|&(tag_key, _)| tag_key == key)?;
-        match value {
-            MvtValueRef::Null => None,
-            value => Some(to_value(value)),
+        match to_value_ref(value) {
+            ValueRef::Null => None,
+            value => Some(value),
         }
     }
 
@@ -310,7 +310,7 @@ impl MvtFeature<'_> {
         // Stable, so the first of a repeated key stays first and is kept.
         tags.sort_by_key(|&(key, _)| key);
         tags.dedup_by(|(a, _), (b, _)| a == b);
-        tags.into_iter().map(|(key, value)| (key.to_owned(), to_value(value))).collect()
+        tags.into_iter().map(|(key, value)| (key.to_owned(), Value::from(to_value_ref(value)))).collect()
     }
 
     /// The geometry, scaled to [`EXTENT`]. Version 1 polygons go
@@ -332,15 +332,15 @@ impl MvtFeature<'_> {
     }
 }
 
-fn to_value(value: MvtValueRef<'_>) -> Value {
+fn to_value_ref(value: MvtValueRef<'_>) -> ValueRef<'_> {
     match value {
-        MvtValueRef::String(value) => Value::String(value.to_owned()),
-        MvtValueRef::Float(value) => Value::Double(f64::from(value)),
-        MvtValueRef::Double(value) => Value::Double(value),
-        MvtValueRef::Int(value) | MvtValueRef::SInt(value) => Value::Int(value),
-        MvtValueRef::UInt(value) => Value::Uint(value),
-        MvtValueRef::Bool(value) => Value::Bool(value),
-        MvtValueRef::Null => Value::Null,
+        MvtValueRef::String(value) => ValueRef::String(value),
+        MvtValueRef::Float(value) => ValueRef::Double(f64::from(value)),
+        MvtValueRef::Double(value) => ValueRef::Double(value),
+        MvtValueRef::Int(value) | MvtValueRef::SInt(value) => ValueRef::Int(value),
+        MvtValueRef::UInt(value) => ValueRef::Uint(value),
+        MvtValueRef::Bool(value) => ValueRef::Bool(value),
+        MvtValueRef::Null => ValueRef::Null,
     }
 }
 

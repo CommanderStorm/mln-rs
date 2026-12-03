@@ -427,7 +427,7 @@ mod tests {
             FeatureType::Point
         }
 
-        fn value(&self, _key: &str) -> Option<FeatureValue> {
+        fn value_ref(&self, _key: &str) -> Option<crate::feature::ValueRef<'_>> {
             None
         }
 

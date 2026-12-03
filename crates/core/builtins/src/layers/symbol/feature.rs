@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use mln_engine::text::TaggedString;
 use mln_style::expression::image::Image;
-use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, Value};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, ValueRef};
 use mln_style::geometry::FeatureType;
 
 #[derive(Clone, Debug)]
@@ -48,8 +48,8 @@ impl GeometryTileFeature for SymbolFeature {
         self.feature_type
     }
 
-    fn value(&self, key: &str) -> Option<Value> {
-        self.properties.get(key).cloned()
+    fn value_ref(&self, key: &str) -> Option<ValueRef<'_>> {
+        self.properties.get(key).map(ValueRef::from)
     }
 
     fn properties(&self) -> Cow<'_, PropertyMap> {

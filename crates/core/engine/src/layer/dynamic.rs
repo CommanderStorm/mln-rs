@@ -1582,8 +1582,8 @@ mod tests {
         fn feature_type(&self) -> FeatureType {
             FeatureType::Point
         }
-        fn value(&self, key: &str) -> Option<FeatureValue> {
-            self.props.get(key).cloned()
+        fn value_ref(&self, key: &str) -> Option<mln_style::feature::ValueRef<'_>> {
+            self.props.get(key).map(mln_style::feature::ValueRef::from)
         }
         fn properties(&self) -> Cow<'_, PropertyMap> {
             Cow::Borrowed(&self.props)

@@ -2,12 +2,13 @@ use std::cmp::Ordering;
 
 use crate::conversion::Convertible;
 use crate::expression::forms::assertion::Assertion;
+use crate::expression::functions::builtin::read_feature;
 use crate::expression::locale::collator::Collator;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type};
-use crate::expression::value::{Value, type_of};
+use crate::expression::value::{Value, from_feature_value_ref, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::Value as FeatureValue;
+use crate::feature::{Value as FeatureValue, ValueRef as FeatureValueRef};
 
 fn is_comparable_type(op: CmpOp, t: &Type) -> bool {
     if matches!(op, CmpOp::Eq | CmpOp::Ne) {
@@ -156,6 +157,9 @@ impl Comparison {
                 Ok(self.op.holds(Some(a.cmp(&b))))
             }
             Operands::Values => {
+                if let Some(equal) = self.feature_equality(params) {
+                    return equal.map(|equal| equal == (self.op == CmpOp::Eq));
+                }
                 let a = self.lhs.evaluate_ref(params)?;
                 let b = self.rhs.evaluate_ref(params)?;
                 self.compare_values(&a, &b)
@@ -178,6 +182,25 @@ impl Comparison {
                 Ok(self.op.holds(Some(Collator::compare(collator_value, a, b))))
             }
         }
+    }
+
+    /// For `==` or `!=` between a feature's property or id and a literal:
+    /// whether the two are equal, reading a string property without copying
+    /// it. `None` for another comparison.
+    fn feature_equality(&self, params: &EvaluationContext<'_>) -> Option<EvalResult<bool>> {
+        if !matches!(self.op, CmpOp::Eq | CmpOp::Ne) {
+            return None;
+        }
+        let (input, literal) = match (self.lhs.literal_value(), self.rhs.literal_value()) {
+            (None, Some(literal)) => (&self.lhs, literal),
+            (Some(literal), None) => (&self.rhs, literal),
+            _ => return None,
+        };
+        read_feature(input, params, |value| match (value, literal) {
+            (Some(FeatureValueRef::String(a)), Value::String(b)) => a == b,
+            (Some(FeatureValueRef::String(_)), _) => false,
+            (value, literal) => value.map_or(Value::Null, from_feature_value_ref) == *literal,
+        })
     }
 
     fn compare_values(&self, a: &Value, b: &Value) -> EvalResult<bool> {
