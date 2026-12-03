@@ -1,102 +1,80 @@
-//! Registers a layer type of its own, `org.example.dot`, written with
-//! `mln_rs::layer` alone, beside the built-in types and `mln_ngon`'s
+//! Registers a custom layer plugin, `org.example.dot`, written with
+//! `mln_rs::mln_plugin`, beside the built-in types and `mln_ngon`'s
 //! `org.maplibre.ngon`, and parses a style that has a layer of each.
 
 use std::sync::Arc;
 
-use mln_rs::layer::{
-    Bucket, BuildCx, Draws, Features, FrameTile, Layer, LayerStyle, LayerTypeInfo, LayerValues, Layout, LayoutCx,
-    NoProperties, PrepareCx, PropertyTable, PropertyVisitor, RegisterError, Registry, RegistryBuilder, SourceKind,
-    StyleLayerType, Upload, Wire, layer_properties,
+use mln_rs::mln_engine::{Registry, RegistryBuilder};
+use mln_rs::mln_plugin::{
+    EvaluateCx, EvaluatedLayer, Evaluation, LayerDesc, LayerInput, LayerInstance, LayerPlugin, PropertyDefault,
+    PropertyDesc, RenderPasses, Result as PluginResult, TerrainMode, TileBuildCx, TileGeometryBuilder, TileOrder,
 };
 use mln_rs::mln_style::Style;
-use mln_rs::mln_style::error::Error;
 
-layer_properties!(
-    /// The paint properties of an `org.example.dot` layer.
-    mod paint: paint {
-        dot_radius: data_driven f32 = 4.0,
-    }
-);
+const DOT_PROPERTIES: &[PropertyDesc<'static>] =
+    &[PropertyDesc::paint_data_driven("dot-radius", "radius", PropertyDefault::Float(4.0))];
 
-/// The style half of `org.example.dot`: a layer of a geometry source, with
-/// one paint property.
-struct Dot;
+/// Custom layer plugin for `org.example.dot`: a layer of a geometry source
+/// with one data-driven paint property.
+struct DotPlugin;
 
-impl StyleLayerType for Dot {
-    const INFO: LayerTypeInfo =
-        LayerTypeInfo { name: "org.example.dot", source: SourceKind::Geometry, from_json: true };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
+/// Render-thread instance for [`DotPlugin`], which draws nothing.
+struct DotInstance;
 
-    type LayoutProperties = NoProperties;
-    type PaintProperties = paint::Transitionable;
-    type Extra = ();
+impl LayerPlugin for DotPlugin {
+    type Instance = DotInstance;
 
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(slot: usize, visitor: V) -> Option<V::Output> {
-        visit(slot, visitor)
-    }
-}
-
-/// What a tile worker lays out of a tile for `org.example.dot`: the points
-/// of the features its filter selects. `#[derive(Wire)]` writes and reads
-/// it as it crosses from the worker.
-#[derive(Clone, Debug, PartialEq, Wire)]
-struct DotBucket {
-    points: Vec<[i16; 2]>,
-}
-
-impl Bucket for DotBucket {
-    fn upload(&mut self, _up: &mut Upload<'_>) {}
-}
-
-/// The features of a tile that the filter selects, by index.
-struct DotLayout {
-    features: Vec<usize>,
-}
-
-impl Layout<Dot> for DotLayout {
-    type Bucket = DotBucket;
-
-    fn new(cx: &mut LayoutCx<'_, Dot>) -> Result<Self, Error> {
-        let source_layer = cx.source_layer()?;
-        let context = cx.filter_context();
-        let features = cx.select(&source_layer, context).indexes(&source_layer)?;
-        Ok(DotLayout { features })
-    }
-
-    fn build(self, cx: &mut BuildCx<'_, Dot>) -> Result<Option<DotBucket>, Error> {
-        let source_layer = cx.source_layer()?;
-        let mut points = Vec::new();
-        for i in self.features {
-            let geometry = source_layer.feature(i)?.geometry()?;
-            points.extend(geometry.iter().flatten().map(|point| [point.x, point.y]));
+    fn desc(&self) -> LayerDesc<'_> {
+        LayerDesc {
+            name: "org.example.dot",
+            input: LayerInput::GeometryTiles,
+            tile_order: TileOrder::ById,
+            terrain_mode: TerrainMode::Flat,
+            is_volume: false,
+            properties: DOT_PROPERTIES,
         }
-        Ok((!points.is_empty()).then_some(DotBucket { points }))
+    }
+
+    fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> PluginResult<Self::Instance> {
+        Ok(DotInstance)
+    }
+
+    fn build_tile_geometry(&self, cx: &mut TileBuildCx<'_>, out: &mut TileGeometryBuilder<'_>) -> PluginResult<()> {
+        let mut points: Vec<[i16; 2]> = Vec::new();
+        for i in 0..cx.feature_count() {
+            let info = cx.load_feature(i)?;
+            for ring_idx in 0..info.ring_count {
+                if let Some(ring) = cx.feature_ring(ring_idx) {
+                    points.extend(ring.iter().map(|p| [p.x, p.y]));
+                }
+            }
+            cx.populate_binders(points.len())?;
+            cx.index_current_feature()?;
+        }
+        if !points.is_empty() {
+            let bytes: Vec<u8> =
+                points.iter().flat_map(|p| [p[0].to_ne_bytes(), p[1].to_ne_bytes()]).flatten().collect();
+            out.add_vertices(&bytes, points.len(), size_of::<[i16; 2]>() as u32)?;
+        }
+        Ok(())
     }
 }
 
-/// The render half of `org.example.dot`, which draws nothing.
-struct DotLayer;
+impl LayerInstance for DotInstance {
+    type TileResources = ();
 
-impl Layer for DotLayer {
-    type Style = Dot;
-    type Input = Features<DotLayout>;
-    type Tile = ();
-
-    fn new(_values: &LayerValues<Dot>) -> Self {
-        DotLayer
+    fn evaluate(&mut self, _cx: EvaluateCx<'_>) -> Evaluation {
+        Evaluation::passes(RenderPasses::NONE)
     }
-
-    fn prepare(&mut self, _cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], _out: &mut Draws) {}
 }
 
 /// The built-in types, `org.maplibre.ngon` and `org.example.dot`: the
 /// registry that a runtime takes (`mln_rs::Runtime::with_registry`).
-fn registry() -> Result<Arc<Registry>, RegisterError> {
+fn registry() -> Result<Arc<Registry>, Box<dyn std::error::Error>> {
     let mut builder = RegistryBuilder::new();
     mln_rs::mln_builtins::register_builtins(&mut builder)?;
-    mln_ngon::register(&mut builder)?;
-    builder.add_layer_type::<DotLayer>()?;
+    builder.add_layer_plugin(mln_ngon::NgonPlugin::new())?;
+    builder.add_layer_plugin(DotPlugin)?;
     Ok(builder.build())
 }
 
@@ -121,25 +99,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
+    use mln_rs::mln_style::layer::dynamic::{DynamicLayerStyle, DynamicTransitionable};
+
     use super::*;
 
     #[test]
     fn the_style_has_a_layer_of_each_type() {
         let registry = registry().unwrap();
         let style = Style::from_json(registry.style(), STYLE).unwrap();
-        let dots = LayerStyle::<Dot>::recover(style.layer("dots").unwrap().style()).unwrap();
-        assert_eq!(Some(&3.0), dots.paint.dot_radius.value.as_constant());
-        assert!(LayerStyle::<mln_ngon::Ngon>::recover(style.layer("ngons").unwrap().style()).is_some());
-    }
 
-    #[test]
-    fn a_bucket_reads_back_what_it_writes() {
-        use mln_rs::layer::{Reader, Writer};
+        let dots_layer = style.layer("dots").unwrap();
+        assert_eq!(dots_layer.info().name, "org.example.dot");
+        let dots = DynamicLayerStyle::recover(dots_layer.style()).unwrap();
+        let DynamicTransitionable::Float(radius) = &dots.paint[0] else {
+            panic!("expected float paint property for dot-radius");
+        };
+        assert_eq!(Some(&3.0), radius.value.as_constant());
 
-        let bucket = DotBucket { points: vec![[0, 0], [-8, 4096]] };
-        let mut writer = Writer::new();
-        bucket.write(&mut writer);
-        let bytes = writer.finish().unwrap();
-        assert_eq!(Some(bucket), DotBucket::read(&mut Reader::new(&bytes)));
+        let ngons_layer = style.layer("ngons").unwrap();
+        assert_eq!(ngons_layer.info().name, mln_ngon::LAYER_TYPE);
+        assert!(DynamicLayerStyle::recover(ngons_layer.style()).is_some());
     }
 }

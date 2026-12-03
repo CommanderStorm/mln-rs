@@ -872,11 +872,7 @@ fn leak_layer_type(validated: ValidatedLayerType) -> Result<&'static DynamicLaye
         tile_order: validated.tile_order,
         terrain: validated.terrain,
         volume: validated.volume,
-        routes: !validated.volume,
         picks_tiles: validated.picks_tiles,
-        restyle_keeps_tiles: false,
-        crossfades: false,
-        fades_tiles: false,
     };
 
     let handler = Arc::new(CLayerHandler { name, vtable: validated.vtable, user_data: validated.user_data });

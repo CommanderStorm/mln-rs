@@ -120,6 +120,19 @@ impl RegistryBuilder {
         Ok(())
     }
 
+    /// Registers a [`mln_plugin::LayerPlugin`] directly in-process (for native
+    /// and Wasm builds without crossing the C Plugin ABI).
+    pub fn add_layer_plugin<P: mln_plugin::LayerPlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
+        let desc_name = plugin.desc().name;
+        if self.layer_types.contains_key(desc_name) {
+            return Err(mln_plugin::Error::already_exists(format!("layer type '{desc_name}' is already registered")));
+        }
+        let layer_type = crate::plugin::build_layer_type(plugin)?;
+        let name = layer_type.style_type().info().name;
+        self.layer_types.insert(name, layer_type);
+        Ok(())
+    }
+
     /// Adds a runtime-defined source type under its style half's name. Fails
     /// for a name that an earlier type took.
     pub fn add_dynamic_source_type(&mut self, source_type: &'static DynamicSourceType) -> Result<(), RegisterError> {

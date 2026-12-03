@@ -76,6 +76,7 @@ i_overlay.workspace = true
 image-webp.workspace = true
 tracing.workspace = true
 mln_gfx.workspace = true
+mln_plugin.workspace = true
 mln_style.workspace = true
 mln_wire = { workspace = true, features = ["geo-types", "glam", "parking_lot"] }
 mlt-core.workspace = true

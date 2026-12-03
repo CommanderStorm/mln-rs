@@ -1,12 +1,6 @@
 //! The WGSL of the parts' program.
 
-use mln_engine::draw::ground::wgsl::ground_visibility;
-use mln_gfx::shaders::source::WgslSource;
-
-pub(crate) const PUCK: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        ground_visibility!(),
-        r"
+pub(crate) const VERTEX: &str = r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     // Where the fragment is in the shape's unit square.
@@ -43,10 +37,9 @@ fn main(in: VertexInput) -> VertexOutput {
     out.border = drawable.border;
     return out;
 }
-"
-    )),
-    fragment: Some(
-        r"
+";
+
+pub(crate) const FRAGMENT: &str = r"
 struct FragmentInput {
     @location(0) point: vec2<f32>,
     @location(1) @interpolate(flat) style: vec4<f32>,
@@ -120,13 +113,10 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return puck_shape(in);
 #endif
 }
-",
-    ),
-    prelude: Some(
-        r"
+";
+
+pub(crate) const PRELUDE: &str = r"
 // How much of a shape's quad lies past its unit square, where its edge
 // fades out.
 const PUCK_MARGIN: f32 = 1.15;
-",
-    ),
-};
+";

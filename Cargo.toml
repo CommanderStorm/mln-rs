@@ -61,6 +61,8 @@ mln_image_process = { package = "mln-rs-image-process", path = "crates/mln_image
 mln_location_puck = { package = "mln-rs-location-puck", path = "crates/mln_location_puck", version = "=0.0.21" }
 mln_mtl = { package = "mln-rs-mtl", path = "crates/mln_mtl", version = "=0.0.21" }
 mln_ngon = { package = "mln-rs-ngon", path = "crates/mln_ngon", version = "=0.0.21" }
+mln_plugin = { package = "mln-rs-plugin", path = "crates/mln_plugin", version = "=0.0.21" }
+mln_plugin_c = { package = "mln-rs-plugin-c", path = "crates/mln_plugin_c" }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one.
 mln_runtime = { package = "mln-rs-runtime", path = "crates/mln_runtime", version = "=0.0.21", default-features = false }
@@ -566,6 +568,7 @@ mln_engine = { workspace = true, features = [
   "sqlite",
   "system-fonts",
 ] }
+mln_plugin.workspace = true
 mln_runtime.workspace = true
 mln_style.workspace = true
 mln_vulkan = { workspace = true, optional = true }

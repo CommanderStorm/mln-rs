@@ -22,12 +22,12 @@ mod runner;
 pub mod test_map;
 mod watchdog;
 
+use std::fmt::Debug;
 use std::sync::Arc;
 
 pub use cli::{Arguments, Command, parse_arguments, usage};
 pub use map::harness_device;
 use mln_engine::{Registry, RegistryBuilder};
-use mln_style::expression::functions::RegisterError;
 pub use report::{Statistics, Status, TestResult};
 pub use runner::{RunResult, run};
 
@@ -56,12 +56,12 @@ pub fn registry() -> Arc<Registry> {
 ///
 /// Where `register` fails, or the manifest doesn't load.
 #[must_use]
-pub fn crate_tests_pass(
+pub fn crate_tests_pass<E: Debug>(
     built: &str,
     target_tmpdir: &str,
     name: &str,
     tile_worker_codec: usize,
-    register: fn(&mut RegistryBuilder) -> Result<(), RegisterError>,
+    register: impl FnOnce(&mut RegistryBuilder) -> Result<(), E>,
 ) -> bool {
     let manifest = package_dir(built).join("render-tests/manifest.json");
     let mut arguments = Arguments::new(manifest, test_output_dir(target_tmpdir).join(name));

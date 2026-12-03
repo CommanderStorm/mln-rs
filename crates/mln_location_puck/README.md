@@ -13,7 +13,7 @@ An app adds it to the registry it starts its runtime with
 ```rust,ignore
 let mut builder = mln_rs::mln_engine::RegistryBuilder::new();
 mln_rs::mln_builtins::register_builtins(&mut builder)?;
-mln_location_puck::register(&mut builder)?;
+builder.add_layer_plugin(mln_location_puck::LocationPuckPlugin::new())?;
 let registry = builder.build();
 ```
 

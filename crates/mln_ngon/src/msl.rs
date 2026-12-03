@@ -1,14 +1,6 @@
 //! The MSL of the polygons' program.
 
-use mln_engine::draw::ground::msl::ground_visibility;
-use mln_gfx::shaders::source::MslSource;
-
-pub(crate) const NGON: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        ground_visibility!(),
-        r"
+pub(crate) const SOURCE: &str = r"
 
 constant float NGON_PI = 3.141592653589793;
 
@@ -273,7 +265,4 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #endif
     return half4(color_out);
 }
-"
-    ),
-    fast_math: true,
-};
+";

@@ -1,0 +1,24 @@
+//! MapLibre Native C Plugin ABI host bindings for [`mln_plugin`].
+//!
+//! Register any [`mln_plugin::LayerPlugin`] or [`mln_plugin::SourcePlugin`]
+//! against `libmaplibre_native_c` through [`RegistryBuilder`]. This crate has
+//! zero normal dependencies on `mln_engine`, `mln_style`, `mln_gfx`, or `mln_c`.
+
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable))]
+#![expect(unsafe_code, reason = "FFI wrappers over the MapLibre Native C Plugin ABI")]
+
+mod convert;
+mod layer;
+mod program;
+pub mod registry;
+pub mod source;
+pub mod sys;
+
+pub use mln_plugin;
+pub use registry::{Registry, RegistryBuilder};
+pub use source::{
+    clear_source_tiles, clear_source_tiles_with_completion, invalidate_source_region,
+    invalidate_source_region_with_completion, invalidate_source_tile, invalidate_source_tile_with_completion,
+    register_source_type_with_queue,
+};

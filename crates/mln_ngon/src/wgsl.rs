@@ -1,12 +1,6 @@
 //! The WGSL of the polygons' program.
 
-use mln_engine::draw::ground::wgsl::ground_visibility;
-use mln_gfx::shaders::source::WgslSource;
-
-pub(crate) const NGON: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        ground_visibility!(),
-        r"
+pub(crate) const VERTEX: &str = r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     // Where the fragment is from the polygon's center, in its pixels, with
@@ -179,10 +173,9 @@ fn main(in: VertexInput) -> VertexOutput {
     out.local = extrude * size;
     return out;
 }
-"
-    )),
-    fragment: Some(
-        r"
+";
+
+pub(crate) const FRAGMENT: &str = r"
 struct FragmentInput {
     @location(0) local: vec2<f32>,
 #ifndef HAS_UNIFORM_u_radius
@@ -290,16 +283,13 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return final_color;
 #endif
 }
-",
-    ),
-    prelude: Some(
-        r"
+";
+
+pub(crate) const PRELUDE: &str = r"
 const NGON_PI: f32 = 3.141592653589793;
 
 // The corners of a polygon whose `ngon-corners` is `corners`.
 fn ngon_corners(corners: f32) -> f32 {
     return clamp(floor(corners + 0.5), 3.0, 360.0);
 }
-",
-    ),
-};
+";

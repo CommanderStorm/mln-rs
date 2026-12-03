@@ -2532,6 +2532,7 @@ dependencies = [
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-mtl",
+ "mln-rs-plugin",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
@@ -2758,6 +2759,7 @@ dependencies = [
  "libloading",
  "memmap2",
  "mln-rs-gfx",
+ "mln-rs-plugin",
  "mln-rs-style",
  "mln-rs-wire",
  "mlt-core",
@@ -2897,11 +2899,10 @@ version = "0.0.21"
 dependencies = [
  "approx",
  "bytemuck",
- "geo-types",
  "glam",
  "mln-rs-builtins",
  "mln-rs-engine",
- "mln-rs-gfx",
+ "mln-rs-plugin",
  "mln-rs-render-test",
  "mln-rs-runtime",
  "mln-rs-style",
@@ -2934,18 +2935,23 @@ dependencies = [
  "approx",
  "bytemuck",
  "glam",
- "mln-rs-engine",
- "mln-rs-gfx",
+ "mln-rs-plugin",
  "mln-rs-render-test",
- "mln-rs-style",
 ]
 
 [[package]]
 name = "mln-rs-plugin"
 version = "0.0.21"
+
+[[package]]
+name = "mln-rs-plugin-c"
+version = "0.0.21"
 dependencies = [
  "bytemuck",
  "mln-rs-c",
+ "mln-rs-location-puck",
+ "mln-rs-ngon",
+ "mln-rs-plugin",
  "mln-rs-render-test",
  "serde_json",
  "tempfile",

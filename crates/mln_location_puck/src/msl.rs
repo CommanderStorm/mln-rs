@@ -1,14 +1,6 @@
 //! The MSL of the parts' program.
 
-use mln_engine::draw::ground::msl::ground_visibility;
-use mln_gfx::shaders::source::MslSource;
-
-pub(crate) const PUCK: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        ground_visibility!(),
-        r"
+pub(crate) const SOURCE: &str = r"
 
 // How much of a shape's quad lies past its unit square, where its edge
 // fades out.
@@ -115,7 +107,4 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 #endif
     return half4(color_out);
 }
-"
-    ),
-    fast_math: true,
-};
+";

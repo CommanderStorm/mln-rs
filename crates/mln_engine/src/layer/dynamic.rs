@@ -29,7 +29,7 @@ use mln_style::layer::{ErasedLayerStyle, ErasedStyleLayerType, SourceKind};
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
 use mln_style::wire::SharedLayer;
-use mln_style::{CrossfadeParameters, PropertyEvaluationParameters, TransitionParameters};
+use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 use mln_wire::{Reader, Wire, Writer, shared};
 use smallvec::SmallVec;
 
@@ -334,7 +334,6 @@ impl Bucket for DynamicBucket {
 pub struct DynamicEvaluatedLayer {
     pub style: Arc<DynamicLayerStyle>,
     pub paint: DynamicEvaluatedPaint,
-    pub crossfade: CrossfadeParameters,
     pub render_passes: u8,
     layer_type: &'static DynamicLayerType,
 }
@@ -343,7 +342,7 @@ impl DynamicEvaluatedLayer {
     #[must_use]
     pub fn new(style: Arc<DynamicLayerStyle>, layer_type: &'static DynamicLayerType) -> Self {
         let paint = style.dynamic_type().default_evaluated_paint();
-        DynamicEvaluatedLayer { style, paint, crossfade: CrossfadeParameters::default(), render_passes: 0, layer_type }
+        DynamicEvaluatedLayer { style, paint, render_passes: 0, layer_type }
     }
 
     #[must_use]
@@ -402,7 +401,6 @@ impl ErasedEvaluatedLayer for DynamicEvaluatedLayer {
     fn write(&self, w: &mut Writer<'_>) {
         shared::write::<SharedLayer>(&self.shared_style(), w);
         self.paint.write(w);
-        self.crossfade.write(w);
         self.render_passes.write(w);
     }
 }
@@ -423,20 +421,15 @@ impl DynamicLayerValues {
         (base, DynamicLayerValues { style, unevaluated, evaluated })
     }
 
-    fn evaluate(&mut self, parameters: &PropertyEvaluationParameters, crossfades: bool) -> DynamicEvaluatedLayer {
+    fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) -> DynamicEvaluatedLayer {
         let paint =
             self.unevaluated.evaluate_with_previous(self.style.dynamic_type(), parameters, &self.evaluated.paint);
-        let mut evaluated = DynamicEvaluatedLayer {
+        DynamicEvaluatedLayer {
             style: Arc::clone(&self.style),
             paint,
-            crossfade: CrossfadeParameters::default(),
             render_passes: 0,
             layer_type: self.evaluated.layer_type,
-        };
-        if crossfades {
-            evaluated.crossfade = parameters.crossfade_parameters();
         }
-        evaluated
     }
 
     fn set_evaluated(&mut self, base: &mut RenderLayerBase, mut evaluated: DynamicEvaluatedLayer) {
@@ -457,15 +450,11 @@ pub struct DynamicLayerConfig {
     pub tile_order: TileOrder,
     pub terrain: OnTerrain,
     pub volume: bool,
-    pub routes: bool,
     pub picks_tiles: bool,
-    pub restyle_keeps_tiles: bool,
-    pub crossfades: bool,
-    pub fades_tiles: bool,
 }
 
 impl DynamicLayerConfig {
-    /// Default configuration for `style` (flat, non-volume, `ById`, routable).
+    /// Default configuration for `style` (flat, non-volume, `ById`).
     #[must_use]
     pub fn new(style: &'static DynamicStyleLayerType) -> Self {
         DynamicLayerConfig {
@@ -473,11 +462,7 @@ impl DynamicLayerConfig {
             tile_order: TileOrder::ById,
             terrain: OnTerrain::Flat,
             volume: false,
-            routes: true,
             picks_tiles: false,
-            restyle_keeps_tiles: false,
-            crossfades: false,
-            fades_tiles: false,
         }
     }
 }
@@ -631,7 +616,7 @@ pub struct DynamicPrepareCx<'a, 'f> {
     pub picked: &'a [OverscaledTileID],
     pub res: Resources<'a>,
     pub frame: &'a LayerFrame<'f>,
-    targets: Option<&'a mut SharedTargets>,
+    pub(crate) targets: Option<&'a mut SharedTargets>,
 }
 
 impl DynamicPrepareCx<'_, '_> {
@@ -1028,7 +1013,7 @@ impl ErasedLayerType for DynamicLayerType {
     }
 
     fn fades_tiles(&self) -> bool {
-        self.config.fades_tiles
+        false
     }
 
     fn places(&self) -> bool {
@@ -1148,13 +1133,7 @@ impl ErasedLayerType for DynamicLayerType {
         if paint.values.len() != self.config.style.paint_properties().len() {
             return r.fail("dynamic evaluated paint count mismatch");
         }
-        Some(Arc::new(DynamicEvaluatedLayer {
-            style,
-            paint,
-            crossfade: Wire::read(r)?,
-            render_passes: Wire::read(r)?,
-            layer_type,
-        }))
+        Some(Arc::new(DynamicEvaluatedLayer { style, paint, render_passes: Wire::read(r)?, layer_type }))
     }
 
     fn read_bucket(&self, r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>> {
@@ -1311,11 +1290,7 @@ impl RenderLayer for DynamicHosted {
     }
 
     fn restyle(&mut self, parameters: &TransitionParameters, style: &Arc<dyn ErasedLayerStyle>) {
-        if self.layer_type.config.restyle_keeps_tiles {
-            self.draws.clear();
-        } else {
-            self.retire_draws();
-        }
+        self.retire_draws();
         if let Some(recovered) = DynamicLayerStyle::recover(style)
             && std::ptr::eq(recovered.dynamic_type(), self.layer_type.config.style)
         {
@@ -1332,7 +1307,7 @@ impl RenderLayer for DynamicHosted {
     }
 
     fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) {
-        let mut evaluated = self.values.evaluate(parameters, self.layer_type.config.crossfades);
+        let mut evaluated = self.values.evaluate(parameters);
         let mut cx = DynamicEvaluateCx { values: &self.values, parameters, evaluated: &mut evaluated };
         let evaluation = self.instance.evaluate(&mut cx);
         self.base.passes = evaluation.passes();
@@ -1345,7 +1320,7 @@ impl RenderLayer for DynamicHosted {
     }
 
     fn has_crossfade(&self) -> bool {
-        self.layer_type.config.crossfades && self.values.evaluated.crossfade.t != 1.0
+        false
     }
 
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {
@@ -1431,7 +1406,7 @@ impl RenderLayer for DynamicHosted {
     }
 
     fn routes(&self) -> bool {
-        self.layer_type.config.routes && !self.layer_type.config.volume
+        !self.layer_type.config.volume
     }
 
     fn set_route(&mut self, route: Option<usize>) {

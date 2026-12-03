@@ -22,10 +22,12 @@
 //! format. wgpu and naga log through `log`; a
 //! subscriber reads their records with `tracing-log`'s `LogTracer`.
 //!
-//! A crate that adds a layer type or a source type writes it with what
-//! [`layer`] and [`source`] gather from those crates, and registers it in
-//! the [`RegistryBuilder`](layer::RegistryBuilder) of the map's
-//! [`Registry`](layer::Registry) ([`Runtime::with_registry`]).
+//! A crate that adds a custom layer writes a [`mln_plugin::LayerPlugin`] and
+//! registers it in the [`RegistryBuilder`](mln_engine::RegistryBuilder) of the
+//! map's [`Registry`](mln_engine::Registry) via
+//! [`RegistryBuilder::add_layer_plugin`](mln_engine::RegistryBuilder::add_layer_plugin)
+//! ([`Runtime::with_registry`]). Lower-level engine-internal layer and source
+//! contracts live in [`layer`] and [`source`].
 //!
 //! GeoJSON is the `geojson` crate's and feature geometry is `geo_types`'.
 //! Both crates are re-exported.
@@ -54,6 +56,7 @@ pub use mln_gl;
 /// Empty except on Apple platforms.
 #[cfg(feature = "metal")]
 pub use mln_mtl;
+pub use mln_plugin;
 // Every runtime type is at the root, so the root can't miss one that a
 // root type's methods take or return.
 pub use mln_runtime::{self, *};

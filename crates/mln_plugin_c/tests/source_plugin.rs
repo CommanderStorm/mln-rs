@@ -10,9 +10,11 @@ use std::thread::{self, ThreadId};
 
 use common::{CDeliveryQueue, CMapHost};
 use mln_plugin::{
-    CanonicalTileId, LatLng, LatLngBounds, RegistryBuilder, SourcePlugin, SourceTypeOptions, Status, TileCancelInfo,
-    TileFetchInfo, TileRequest, TileResponse, TileTimes,
+    CanonicalTileId, LatLng, LatLngBounds, SourcePlugin, SourceTypeOptions, Status, TileCancelInfo, TileFetchInfo,
+    TileRequest, TileResponse, TileTimes,
 };
+use mln_plugin_c::RegistryBuilder;
+use mln_plugin_c::sys::MLN_STATUS_NATIVE_ERROR;
 
 const FULL_TILE_GEOJSON_TEMPLATE: &str = r#"{
   "type": "FeatureCollection",
@@ -265,7 +267,6 @@ fn async_worker_thread_source_delivers_and_invalidates() {
 // ---------------------------------------------------------------------------
 
 struct QueuedSource {
-    queue: mln_plugin::sys::mln_delivery_queue,
     expected_thread: ThreadId,
     fetches_on_queue_thread: Arc<AtomicUsize>,
     cancels: Arc<AtomicUsize>,
@@ -285,10 +286,6 @@ impl Drop for QueuedSource {
 impl SourcePlugin for QueuedSource {
     fn options(&self) -> SourceTypeOptions<'_> {
         SourceTypeOptions::geometry("org.maplibre.test-queued-source").min_zoom(0.0).max_zoom(2.0).tile_size(512)
-    }
-
-    fn delivery_queue(&self) -> Option<mln_plugin::sys::mln_delivery_queue> {
-        Some(self.queue)
     }
 
     fn fetch_tile(&self, _info: TileFetchInfo<'_>, request: TileRequest) {
@@ -316,15 +313,17 @@ fn delivery_queue_source_runs_callbacks_and_release_on_queue_thread() {
     let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
     builder.register_builtins().expect("register_builtins");
     builder
-        .register_source(QueuedSource {
-            queue: queue.raw(),
-            expected_thread,
-            fetches_on_queue_thread: Arc::clone(&fetches_on_queue_thread),
-            cancels: Arc::clone(&cancels),
-            dropped_on_queue_thread: Arc::clone(&dropped_on_queue_thread),
-            dropped: Arc::clone(&dropped),
-        })
-        .expect("register_source");
+        .register_source_with_queue(
+            QueuedSource {
+                expected_thread,
+                fetches_on_queue_thread: Arc::clone(&fetches_on_queue_thread),
+                cancels: Arc::clone(&cancels),
+                dropped_on_queue_thread: Arc::clone(&dropped_on_queue_thread),
+                dropped: Arc::clone(&dropped),
+            },
+            queue.raw(),
+        )
+        .expect("register_source_with_queue");
     let registry = builder.build().expect("build registry");
 
     let host = CMapHost::new(&registry, 128, 128);
@@ -435,7 +434,7 @@ fn missing_failed_and_unanswered_tile_requests_complete_cleanly() {
     mode.store(1, Ordering::Release);
     host.clear_source_tiles("dyn-src");
     let (status_1, msg_1) = host.try_render_still();
-    assert_eq!(Status::from_raw(status_1), Status::NativeError);
+    assert_eq!(status_1, MLN_STATUS_NATIVE_ERROR);
     assert!(msg_1.contains("synthetic failure"), "expected failure message, got {msg_1:?}");
     let count_1 = fetches.load(Ordering::Acquire);
     assert!(count_1 > count_0);
@@ -444,6 +443,6 @@ fn missing_failed_and_unanswered_tile_requests_complete_cleanly() {
     mode.store(2, Ordering::Release);
     host.clear_source_tiles("dyn-src");
     let (status_2, _msg_2) = host.try_render_still();
-    assert_eq!(Status::from_raw(status_2), Status::NativeError);
+    assert_eq!(status_2, MLN_STATUS_NATIVE_ERROR);
     assert!(fetches.load(Ordering::Acquire) > count_1);
 }

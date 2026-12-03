@@ -1,17 +1,7 @@
 //! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the parts'
 //! program.
 
-use mln_engine::draw::ground::glsl::ground_visibility;
-use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
-
-/// Every value at `highp`, and the ground's depth too.
-const PUCK_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { highp_samplers: &["ground_depth"], ..GlslEsDeclarations::DEFAULT };
-
-pub(crate) const PUCK: GlslSource = GlslSource {
-    vertex: concat!(
-        ground_visibility!(),
-        r"
+pub(crate) const VERTEX: &str = r"
 // How much of a shape's quad lies past its unit square, where its edge
 // fades out.
 const highp float PUCK_MARGIN = 1.15;
@@ -43,9 +33,9 @@ void main() {
     v_fill = MLN_ELEM(drawableVector).fill;
     v_border = MLN_ELEM(drawableVector).border;
 }
-"
-    ),
-    fragment: r"
+";
+
+pub(crate) const FRAGMENT: &str = r"
 MLN_LOC(0) in highp vec2 v_point;
 MLN_LOC(1) flat in highp vec4 v_style;
 MLN_LOC(2) flat in highp vec4 v_fill;
@@ -115,7 +105,4 @@ void main() {
     fragColor *= v_visibility;
 #endif
 }
-",
-};
-
-pub(crate) const PUCK_ES: GlslEsSource = PUCK.es(&PUCK_DECLARATIONS);
+";

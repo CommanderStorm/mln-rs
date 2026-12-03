@@ -10,9 +10,10 @@ use std::sync::{Arc, mpsc};
 use common::CMapHost;
 use mln_plugin::{
     AfterGpu, Draws, EvaluateCx, EvaluatedLayer, Evaluation, GpuEnd, LayerDesc, LayerInput, LayerInstance, LayerPlugin,
-    LendAt, LendEncoder, LendParameters, LendPass, LendStage, PrepareCx, RegistryBuilder, RenderBackend, RenderPasses,
-    Result, TerrainMode, TileOrder,
+    LendAt, LendEncoder, LendParameters, LendPass, LendStage, PrepareCx, RenderBackend, RenderPasses, Result,
+    TerrainMode, TileOrder,
 };
+use mln_plugin_c::RegistryBuilder;
 
 #[derive(Debug)]
 struct LendEvent {
@@ -129,9 +130,9 @@ impl LayerInstance for LendTestInstance {
         draws.lend(LendAt::Pass).expect("draws.lend(Pass)");
     }
 
-    fn lend(&mut self, params: LendParameters<'_>) {
+    fn lend(&mut self, params: &LendParameters<'_>) {
         let frame = params.frame();
-        let stage = params.stage().expect("decode LendStage");
+        let stage = params.stage();
         match stage {
             LendStage::BeforePasses { backend, encoder } => {
                 let _ = self.event_tx.send(LendEvent {

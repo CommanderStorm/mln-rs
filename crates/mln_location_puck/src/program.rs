@@ -1,48 +1,90 @@
-//! The parts' program and the block it reads.
+//! The shader program and draw block layout for `org.maplibre.location-puck`.
 
-use mln_engine::draw::POS;
-use mln_engine::draw::ground::GROUND_DEPTH;
-use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
-use mln_gfx::shaders::source::Sources;
+use core::mem::offset_of;
+
+use bytemuck::{Pod, Zeroable};
+use mln_plugin::shaders::{GROUND_VISIBILITY_GLSL, GROUND_VISIBILITY_MSL, GROUND_VISIBILITY_WGSL};
+use mln_plugin::{
+    AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind, GlslEsSource,
+    GlslSource, Host, MslSource, Program, ProgramDesc, ProjectionMode, Result, ShaderStages, TextureDesc, TextureRead,
+    Variants, WgslSource,
+};
 
 use crate::{glsl, msl, wgsl};
 
-mln_gfx::uniform_block! {
-    /// A part's block: its shape and colors, and where its anchor and its
-    /// quad lie on the ground, in the tile units of the anchor it draws at.
-    pub struct PartDraw {
-        /// The shape ([`Shape`](crate::parts::Shape)), then what it reads:
-        /// a disc's border width, in device pixels or, where `w` is 1, as a
-        /// share of its radius, and a sector's half width in radians.
-        pub style: [f32; 4],
-        /// The fill, premultiplied.
-        pub fill: [f32; 4],
-        /// A disc's border, premultiplied.
-        pub border: [f32; 4],
-        /// The anchor's point, and the height of the ground under it in
-        /// meters, which every part stands at and which the ground in front
-        /// of the point hides.
-        pub ground: [f32; 4],
-        /// The shape's center.
-        pub center: [f32; 2],
-        /// Where its unit square's x and y axes point, as long as its radius.
-        pub axis_x: [f32; 2],
-        pub axis_y: [f32; 2],
-        pub pad1: f32,
-        pub pad2: f32,
-    }
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct PartDraw {
+    pub(crate) style: [f32; 4],
+    pub(crate) fill: [f32; 4],
+    pub(crate) border: [f32; 4],
+    pub(crate) ground: [f32; 4],
+    pub(crate) center: [f32; 2],
+    pub(crate) axis_x: [f32; 2],
+    pub(crate) axis_y: [f32; 2],
+    pub(crate) pad1: f32,
+    pub(crate) pad2: f32,
 }
 
-/// Draws a part's shape over a quad around its center: the quad's corners
-/// are its unit square's.
-pub(crate) static PUCK: Program = Program {
-    name: "LocationPuckShader",
-    buffers: &[ProgramBuffer::storage::<PartDraw>("drawableVector", Stages::Vertex)],
-    paint_params: Some(Stages::Vertex),
-    projection: Projection::PerDraw,
-    attributes: &[POS],
-    instance_attributes: &[],
-    textures: &[ProgramTexture::UNUSED, GROUND_DEPTH],
-    properties: &[],
-    sources: Sources::NONE.wgsl(&wgsl::PUCK).msl(&msl::PUCK).glsl(&glsl::PUCK).glsl_es(&glsl::PUCK_ES),
-};
+pub(crate) fn create_program(host: &Host<'_>) -> Result<Program> {
+    let members = [
+        BlockMember::new("style", BlockMemberType::Vec4, offset_of!(PartDraw, style) as u32),
+        BlockMember::new("fill", BlockMemberType::Vec4, offset_of!(PartDraw, fill) as u32),
+        BlockMember::new("border", BlockMemberType::Vec4, offset_of!(PartDraw, border) as u32),
+        BlockMember::new("ground", BlockMemberType::Vec4, offset_of!(PartDraw, ground) as u32),
+        BlockMember::new("center", BlockMemberType::Vec2, offset_of!(PartDraw, center) as u32),
+        BlockMember::new("axis_x", BlockMemberType::Vec2, offset_of!(PartDraw, axis_x) as u32),
+        BlockMember::new("axis_y", BlockMemberType::Vec2, offset_of!(PartDraw, axis_y) as u32),
+        BlockMember::new("pad1", BlockMemberType::Float, offset_of!(PartDraw, pad1) as u32),
+        BlockMember::new("pad2", BlockMemberType::Float, offset_of!(PartDraw, pad2) as u32),
+    ];
+    let buffers = [BufferDesc {
+        name: "drawableVector",
+        kind: BufferKind::Storage,
+        slot: 0,
+        stages: ShaderStages::Vertex,
+        variants: Variants::All,
+        block: Some(BlockDesc { name: "PartDraw", byte_size: size_of::<PartDraw>() as u32, members: &members }),
+        storage_stride: size_of::<PartDraw>() as u32,
+    }];
+    let attributes = [AttributeDesc::new("pos", AttributeFormat::Short2)];
+    let textures = [
+        TextureDesc::UNUSED,
+        TextureDesc {
+            name: "ground_depth",
+            read: TextureRead::Texels,
+            stages: ShaderStages::Vertex,
+            variants: Variants::Standing,
+        },
+    ];
+    let wgsl_vert = format!("{GROUND_VISIBILITY_WGSL}{}", wgsl::VERTEX);
+    let msl_src = format!("{GROUND_VISIBILITY_MSL}{}", msl::SOURCE);
+    let glsl_vert = format!("{GROUND_VISIBILITY_GLSL}{}", glsl::VERTEX);
+    let highp_samplers = ["ground_depth"];
+
+    host.create_program(&ProgramDesc {
+        name: "LocationPuckShader",
+        buffers: &buffers,
+        paint_params: Some(ShaderStages::Vertex),
+        projection: ProjectionMode::PerDraw,
+        attributes: &attributes,
+        instance_attributes: &[],
+        textures: &textures,
+        properties: &[],
+        wgsl: Some(WgslSource { vertex: &wgsl_vert, fragment: wgsl::FRAGMENT, prelude: wgsl::PRELUDE }),
+        msl: Some(MslSource {
+            vertex_main_function: "vertexMain",
+            fragment_main_function: "fragmentMain",
+            source: &msl_src,
+            fast_math: true,
+        }),
+        glsl: Some(GlslSource { vertex: &glsl_vert, fragment: glsl::FRAGMENT }),
+        glsl_es: Some(GlslEsSource {
+            vertex: &glsl_vert,
+            fragment: glsl::FRAGMENT,
+            member_precisions: &[],
+            attribute_precisions: &[],
+            highp_samplers: &highp_samplers,
+        }),
+    })
+}

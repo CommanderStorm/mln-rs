@@ -1,6 +1,6 @@
-//! Safe Rust value types bridging the C Plugin ABI.
+//! Host-agnostic value types shared across plugin layers and sources.
 
-use crate::sys;
+use core::ffi::c_void;
 
 /// Straight (non-premultiplied) extended-sRGB RGBA color.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -21,26 +21,14 @@ impl Color {
         Self { r, g, b, a }
     }
 
-    /// Converts this straight RGBA color into premultiplied RGBA via the host
-    /// C ABI (`mln_plugin_color_to_premultiplied`).
+    /// Converts this straight extended-sRGB color into clipped premultiplied
+    /// sRGB `[r*a, g*a, b*a, a]`.
     #[must_use]
     pub fn to_premultiplied(self) -> [f32; 4] {
-        let mut out = [0.0f32; 4];
-        // SAFETY: `out` is a writable 4-float array.
-        unsafe { sys::mln_plugin_color_to_premultiplied(self.into(), out.as_mut_ptr()) };
-        out
-    }
-}
-
-impl From<Color> for sys::mln_plugin_color {
-    fn from(c: Color) -> Self {
-        Self { r: c.r, g: c.g, b: c.b, a: c.a }
-    }
-}
-
-impl From<sys::mln_plugin_color> for Color {
-    fn from(c: sys::mln_plugin_color) -> Self {
-        Self { r: c.r, g: c.g, b: c.b, a: c.a }
+        let r = self.r.clamp(0.0, 1.0);
+        let g = self.g.clamp(0.0, 1.0);
+        let b = self.b.clamp(0.0, 1.0);
+        [r * self.a, g * self.a, b * self.a, self.a]
     }
 }
 
@@ -70,18 +58,6 @@ impl From<Vec2> for [f32; 2] {
     }
 }
 
-impl From<Vec2> for sys::mln_plugin_vec2 {
-    fn from(v: Vec2) -> Self {
-        Self { x: v.x, y: v.y }
-    }
-}
-
-impl From<sys::mln_plugin_vec2> for Vec2 {
-    fn from(v: sys::mln_plugin_vec2) -> Self {
-        Self { x: v.x, y: v.y }
-    }
-}
-
 /// Geographic coordinate in WGS84 degrees.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LatLng {
@@ -95,28 +71,19 @@ impl LatLng {
         Self { latitude, longitude }
     }
 
-    /// Wraps longitude into `[-180, 180]`.
+    /// Wraps longitude into `[-180, 180]`, matching `mln_style::geo::LatLng::wrapped`.
     #[must_use]
     pub fn wrapped(self) -> Self {
-        let lon = if (-180.0..=180.0).contains(&self.longitude) {
-            self.longitude
+        let v = self.longitude;
+        let lon = if (-180.0..180.0).contains(&v) {
+            v
+        } else if v == 180.0 {
+            -180.0
         } else {
-            let w = (self.longitude + 180.0).rem_euclid(360.0) - 180.0;
-            if w == -180.0 && self.longitude > 0.0 { 180.0 } else { w }
+            let w = -180.0 + (v + 180.0) % 360.0;
+            if v < -180.0 { w + 360.0 } else { w }
         };
         Self { latitude: self.latitude, longitude: lon }
-    }
-}
-
-impl From<LatLng> for sys::mln_lat_lng {
-    fn from(ll: LatLng) -> Self {
-        Self { latitude: ll.latitude, longitude: ll.longitude }
-    }
-}
-
-impl From<sys::mln_lat_lng> for LatLng {
-    fn from(ll: sys::mln_lat_lng) -> Self {
-        Self { latitude: ll.latitude, longitude: ll.longitude }
     }
 }
 
@@ -127,24 +94,12 @@ pub struct LatLngBounds {
     pub northeast: LatLng,
 }
 
-impl From<LatLngBounds> for sys::mln_lat_lng_bounds {
-    fn from(b: LatLngBounds) -> Self {
-        Self { southwest: b.southwest.into(), northeast: b.northeast.into() }
-    }
-}
-
 /// Screen-space coordinate in logical pixels from top-left.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScreenPoint {
     pub x: f64,
     pub y: f64,
-}
-
-impl From<sys::mln_screen_point> for ScreenPoint {
-    fn from(p: sys::mln_screen_point) -> Self {
-        Self { x: p.x, y: p.y }
-    }
 }
 
 /// Tile-space integer point.
@@ -159,18 +114,6 @@ impl PointI16 {
     #[must_use]
     pub const fn new(x: i16, y: i16) -> Self {
         Self { x, y }
-    }
-}
-
-impl From<PointI16> for sys::mln_plugin_point_i16 {
-    fn from(p: PointI16) -> Self {
-        Self { x: p.x, y: p.y }
-    }
-}
-
-impl From<sys::mln_plugin_point_i16> for PointI16 {
-    fn from(p: sys::mln_plugin_point_i16) -> Self {
-        Self { x: p.x, y: p.y }
     }
 }
 
@@ -189,19 +132,7 @@ impl CanonicalTileId {
     }
 }
 
-impl From<CanonicalTileId> for sys::mln_canonical_tile_id {
-    fn from(t: CanonicalTileId) -> Self {
-        Self { z: t.z, x: t.x, y: t.y }
-    }
-}
-
-impl From<sys::mln_canonical_tile_id> for CanonicalTileId {
-    fn from(t: sys::mln_canonical_tile_id) -> Self {
-        Self { z: t.z, x: t.x, y: t.y }
-    }
-}
-
-/// Overscaled/unwrapped tile identifier.
+/// Overscaled and wrapped tile coordinate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TileId {
     pub overscaled_z: u32,
@@ -213,8 +144,24 @@ pub struct TileId {
 
 impl TileId {
     #[must_use]
-    pub const fn new(overscaled_z: u32, wrap: i32, canonical_z: u32, canonical_x: u32, canonical_y: u32) -> Self {
-        Self { overscaled_z, wrap, canonical_z, canonical_x, canonical_y }
+    pub const fn canonical(self) -> CanonicalTileId {
+        CanonicalTileId { z: self.canonical_z, x: self.canonical_x, y: self.canonical_y }
+    }
+
+    #[must_use]
+    pub const fn from_canonical(z: u32, x: u32, y: u32) -> Self {
+        Self { overscaled_z: z, wrap: 0, canonical_z: z, canonical_x: x, canonical_y: y }
+    }
+
+    #[must_use]
+    pub const fn with_wrap(wrap: i32, canonical: CanonicalTileId) -> Self {
+        Self {
+            overscaled_z: canonical.z,
+            wrap,
+            canonical_z: canonical.z,
+            canonical_x: canonical.x,
+            canonical_y: canonical.y,
+        }
     }
 
     #[must_use]
@@ -222,35 +169,10 @@ impl TileId {
         Self { overscaled_z: z, wrap, canonical_z: z, canonical_x: x, canonical_y: y }
     }
 
-    /// Converts a logical pixel length into tile units for this tile at `zoom`.
+    /// Converts a logical pixel distance into tile coordinate units at `zoom`.
     #[must_use]
-    pub fn pixels_to_tile_units(self, pixel_value: f32, zoom: f32) -> f32 {
-        // SAFETY: pure value computation on the C side.
-        unsafe { sys::mln_plugin_tile_pixels_to_tile_units(self.into(), pixel_value, zoom) }
-    }
-}
-
-impl From<TileId> for sys::mln_tile_id {
-    fn from(t: TileId) -> Self {
-        Self {
-            overscaled_z: t.overscaled_z,
-            wrap: t.wrap,
-            canonical_z: t.canonical_z,
-            canonical_x: t.canonical_x,
-            canonical_y: t.canonical_y,
-        }
-    }
-}
-
-impl From<sys::mln_tile_id> for TileId {
-    fn from(t: sys::mln_tile_id) -> Self {
-        Self {
-            overscaled_z: t.overscaled_z,
-            wrap: t.wrap,
-            canonical_z: t.canonical_z,
-            canonical_x: t.canonical_x,
-            canonical_y: t.canonical_y,
-        }
+    pub fn pixels_to_tile_units(self, pixels: f32, zoom: f32) -> f32 {
+        pixels * (8192.0 / (512.0 * 2.0f32.powf(zoom - self.canonical_z as f32)))
     }
 }
 
@@ -272,32 +194,20 @@ impl DrawRange {
     }
 }
 
-impl From<DrawRange> for sys::mln_plugin_draw_range {
-    fn from(r: DrawRange) -> Self {
-        Self {
-            first_index: r.first_index,
-            index_count: r.index_count,
-            base_vertex: r.base_vertex,
-            first_instance: r.first_instance,
-            instance_count: r.instance_count,
-        }
-    }
-}
-
-impl From<sys::mln_plugin_draw_range> for DrawRange {
-    fn from(r: sys::mln_plugin_draw_range) -> Self {
-        Self {
-            first_index: r.first_index,
-            index_count: r.index_count,
-            base_vertex: r.base_vertex,
-            first_instance: r.first_instance,
-            instance_count: r.instance_count,
-        }
-    }
-}
-
 /// Per-draw tile projection uniform block.
-pub type ProjectionUbo = sys::mln_plugin_projection_ubo;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ProjectionUbo {
+    pub matrix: [f32; 16],
+    pub fallback_matrix: [f32; 16],
+    pub tile_mercator_coords: [f32; 4],
+    pub clipping_plane: [f32; 4],
+    pub projection_transition: f32,
+    pub depth_offset: f32,
+    pub translate: [f32; 2],
+    pub anchor: [f32; 4],
+    pub anchor_angles: [f32; 4],
+}
 
 /// What input data drives a plugin layer's per-frame preparation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,19 +224,6 @@ pub enum LayerInput {
     RasterDemTiles,
 }
 
-impl LayerInput {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_layer_input {
-        match self {
-            Self::Frame => sys::MLN_PLUGIN_LAYER_INPUT_FRAME,
-            Self::ViewportTiles => sys::MLN_PLUGIN_LAYER_INPUT_VIEWPORT_TILES,
-            Self::GeometryTiles => sys::MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES,
-            Self::RasterTiles => sys::MLN_PLUGIN_LAYER_INPUT_RASTER_TILES,
-            Self::RasterDemTiles => sys::MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES,
-        }
-    }
-}
-
 /// Graphics backend active for a render session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderBackend {
@@ -335,20 +232,6 @@ pub enum RenderBackend {
     OpenGl,
     WebGpu,
     D3d12,
-}
-
-impl RenderBackend {
-    #[must_use]
-    pub const fn from_raw(raw: sys::mln_render_backend) -> Option<Self> {
-        match raw {
-            sys::MLN_RENDER_BACKEND_METAL => Some(Self::Metal),
-            sys::MLN_RENDER_BACKEND_VULKAN => Some(Self::Vulkan),
-            sys::MLN_RENDER_BACKEND_OPEN_GL => Some(Self::OpenGl),
-            sys::MLN_RENDER_BACKEND_WEB_GPU => Some(Self::WebGpu),
-            sys::MLN_RENDER_BACKEND_D3D12 => Some(Self::D3d12),
-            _ => None,
-        }
-    }
 }
 
 /// When in a frame the renderer lends raw backend GPU commands to a layer.
@@ -360,25 +243,6 @@ pub enum LendAt {
     Pass,
 }
 
-impl LendAt {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_lend_at {
-        match self {
-            Self::BeforePasses => sys::MLN_PLUGIN_LEND_AT_BEFORE_PASSES,
-            Self::Pass => sys::MLN_PLUGIN_LEND_AT_PASS,
-        }
-    }
-
-    #[must_use]
-    pub const fn from_raw(raw: sys::mln_plugin_lend_at) -> Option<Self> {
-        match raw {
-            sys::MLN_PLUGIN_LEND_AT_BEFORE_PASSES => Some(Self::BeforePasses),
-            sys::MLN_PLUGIN_LEND_AT_PASS => Some(Self::Pass),
-            _ => None,
-        }
-    }
-}
-
 /// How the GPU work waited on by [`crate::AfterGpu::push`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GpuEnd {
@@ -388,33 +252,12 @@ pub enum GpuEnd {
     ContextLost,
 }
 
-impl GpuEnd {
-    #[must_use]
-    pub const fn from_raw(raw: sys::mln_plugin_gpu_end) -> Self {
-        match raw {
-            sys::MLN_PLUGIN_GPU_END_CONTEXT_LOST => Self::ContextLost,
-            _ => Self::Completed,
-        }
-    }
-}
-
 /// Map rendering mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapMode {
     Continuous,
     Static,
     Tile,
-}
-
-impl MapMode {
-    #[must_use]
-    pub const fn from_raw(raw: sys::mln_map_mode) -> Self {
-        match raw {
-            sys::MLN_MAP_MODE_STATIC => Self::Static,
-            sys::MLN_MAP_MODE_TILE => Self::Tile,
-            _ => Self::Continuous,
-        }
-    }
 }
 
 /// Active projection variant for shader compilation.
@@ -426,43 +269,11 @@ pub enum ProjectionVariant {
     GlobeStanding,
 }
 
-impl ProjectionVariant {
-    #[must_use]
-    pub const fn from_raw(raw: sys::mln_plugin_projection_variant) -> Self {
-        match raw {
-            sys::MLN_PLUGIN_PROJECTION_VARIANT_GLOBE => Self::Globe,
-            sys::MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR_STANDING => Self::MercatorStanding,
-            sys::MLN_PLUGIN_PROJECTION_VARIANT_GLOBE_STANDING => Self::GlobeStanding,
-            _ => Self::Mercator,
-        }
-    }
-
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_projection_variant {
-        match self {
-            Self::Mercator => sys::MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR,
-            Self::Globe => sys::MLN_PLUGIN_PROJECTION_VARIANT_GLOBE,
-            Self::MercatorStanding => sys::MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR_STANDING,
-            Self::GlobeStanding => sys::MLN_PLUGIN_PROJECTION_VARIANT_GLOBE_STANDING,
-        }
-    }
-}
-
 /// Translate anchor or pitch alignment frame of reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alignment {
     Map,
     Viewport,
-}
-
-impl Alignment {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_alignment {
-        match self {
-            Self::Map => sys::MLN_PLUGIN_ALIGNMENT_MAP,
-            Self::Viewport => sys::MLN_PLUGIN_ALIGNMENT_VIEWPORT,
-        }
-    }
 }
 
 /// Vector tile feature geometry type.
@@ -474,34 +285,22 @@ pub enum FeatureType {
     Polygon,
 }
 
-impl FeatureType {
-    #[must_use]
-    pub const fn from_raw(raw: sys::mln_plugin_feature_type) -> Self {
-        match raw {
-            sys::MLN_PLUGIN_FEATURE_TYPE_POINT => Self::Point,
-            sys::MLN_PLUGIN_FEATURE_TYPE_LINE_STRING => Self::LineString,
-            sys::MLN_PLUGIN_FEATURE_TYPE_POLYGON => Self::Polygon,
-            _ => Self::Unknown,
-        }
-    }
-}
-
 /// Render pass bitmask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RenderPasses(pub sys::mln_plugin_render_pass_flags);
+pub struct RenderPasses(pub u32);
 
 impl RenderPasses {
     pub const NONE: Self = Self(0);
-    pub const OPAQUE: Self = Self(sys::MLN_PLUGIN_RENDER_PASS_OPAQUE);
-    pub const TRANSLUCENT: Self = Self(sys::MLN_PLUGIN_RENDER_PASS_TRANSLUCENT);
+    pub const OPAQUE: Self = Self(1);
+    pub const TRANSLUCENT: Self = Self(2);
 
     #[must_use]
-    pub const fn from_bits(bits: sys::mln_plugin_render_pass_flags) -> Self {
+    pub const fn from_bits(bits: u32) -> Self {
         Self(bits)
     }
 
     #[must_use]
-    pub const fn bits(self) -> sys::mln_plugin_render_pass_flags {
+    pub const fn bits(self) -> u32 {
         self.0
     }
 
@@ -518,32 +317,42 @@ impl RenderPasses {
 
 /// Tile change bitmask reported by `PrepareCx::take_tile_changes`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TileChanges(pub sys::mln_plugin_tile_change_flags);
+pub struct TileChanges(pub u32);
 
 impl TileChanges {
+    pub const PAINT: u32 = 1;
+    pub const OPACITY: u32 = 2;
+    pub const DYNAMIC: u32 = 4;
+    pub const SORT: u32 = 8;
+
     #[must_use]
-    pub const fn from_bits(bits: sys::mln_plugin_tile_change_flags) -> Self {
+    pub const fn from_bits(bits: u32) -> Self {
         Self(bits)
     }
 
     #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    #[must_use]
     pub const fn paint(self) -> bool {
-        (self.0 & sys::MLN_PLUGIN_TILE_CHANGE_PAINT) != 0
+        (self.0 & Self::PAINT) != 0
     }
 
     #[must_use]
     pub const fn opacity(self) -> bool {
-        (self.0 & sys::MLN_PLUGIN_TILE_CHANGE_OPACITY) != 0
+        (self.0 & Self::OPACITY) != 0
     }
 
     #[must_use]
     pub const fn dynamic(self) -> bool {
-        (self.0 & sys::MLN_PLUGIN_TILE_CHANGE_DYNAMIC) != 0
+        (self.0 & Self::DYNAMIC) != 0
     }
 
     #[must_use]
     pub const fn sort(self) -> bool {
-        (self.0 & sys::MLN_PLUGIN_TILE_CHANGE_SORT) != 0
+        (self.0 & Self::SORT) != 0
     }
 
     #[must_use]
@@ -560,16 +369,6 @@ pub enum TileOrder {
     ByY,
 }
 
-impl TileOrder {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_tile_order {
-        match self {
-            Self::ById => sys::MLN_PLUGIN_TILE_ORDER_BY_ID,
-            Self::ByY => sys::MLN_PLUGIN_TILE_ORDER_BY_Y,
-        }
-    }
-}
-
 /// How a plugin layer interacts with 3D terrain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TerrainMode {
@@ -578,18 +377,6 @@ pub enum TerrainMode {
     Stands,
     StandsHidingBehindGround,
     Drapes,
-}
-
-impl TerrainMode {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_terrain_mode {
-        match self {
-            Self::Flat => sys::MLN_PLUGIN_TERRAIN_FLAT,
-            Self::Stands => sys::MLN_PLUGIN_TERRAIN_STANDS,
-            Self::StandsHidingBehindGround => sys::MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND,
-            Self::Drapes => sys::MLN_PLUGIN_TERRAIN_DRAPES,
-        }
-    }
 }
 
 /// Tile transform parameters for `Frame::tile_projection`.
@@ -604,19 +391,6 @@ pub struct TileTransform {
 impl Default for TileTransform {
     fn default() -> Self {
         Self { translate: [0.0, 0.0], translate_anchor: Alignment::Map, near_clipped: false, pixel_aligned: false }
-    }
-}
-
-impl TileTransform {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_tile_transform {
-        sys::mln_plugin_tile_transform {
-            size: size_of::<sys::mln_plugin_tile_transform>() as u32,
-            translate: self.translate,
-            translate_anchor: self.translate_anchor.to_raw(),
-            near_clipped: self.near_clipped,
-            pixel_aligned: self.pixel_aligned,
-        }
     }
 }
 
@@ -636,24 +410,6 @@ pub struct FrameInfo {
     pub time_point_ns: Option<i64>,
 }
 
-impl From<sys::mln_plugin_frame_info> for FrameInfo {
-    fn from(raw: sys::mln_plugin_frame_info) -> Self {
-        Self {
-            width: raw.width,
-            height: raw.height,
-            pixel_ratio: raw.pixel_ratio,
-            pixel_scale: raw.pixel_scale,
-            pixels_to_gl_units: raw.pixels_to_gl_units,
-            camera_moving: raw.camera_moving,
-            terrain: raw.terrain,
-            composites_with_frame_depth: raw.composites_with_frame_depth,
-            drape_lit: raw.drape_lit,
-            has_ground: raw.has_ground,
-            time_point_ns: raw.has_time_point.then_some(raw.time_point_ns),
-        }
-    }
-}
-
 /// Snapshot of camera view parameters (sizes in logical pixels, angles in radians).
 #[derive(Clone, Copy, Debug)]
 pub struct ViewInfo {
@@ -668,22 +424,6 @@ pub struct ViewInfo {
     pub world_wraps: bool,
 }
 
-impl From<sys::mln_plugin_view_info> for ViewInfo {
-    fn from(raw: sys::mln_plugin_view_info) -> Self {
-        Self {
-            width: raw.width,
-            height: raw.height,
-            zoom: raw.zoom,
-            integer_zoom: raw.integer_zoom,
-            angle_rad: raw.angle_rad,
-            pitch_rad: raw.pitch_rad,
-            camera_to_center_distance: raw.camera_to_center_distance,
-            is_globe: raw.is_globe,
-            world_wraps: raw.world_wraps,
-        }
-    }
-}
-
 /// Result of projecting a tile point through the active projection.
 #[derive(Clone, Copy, Debug)]
 pub struct ProjectedPoint {
@@ -693,17 +433,6 @@ pub struct ProjectedPoint {
     pub occluded: bool,
 }
 
-impl From<sys::mln_plugin_projected_point> for ProjectedPoint {
-    fn from(raw: sys::mln_plugin_projected_point) -> Self {
-        Self {
-            clip_x: raw.clip_x,
-            clip_y: raw.clip_y,
-            signed_distance_from_camera: raw.signed_distance_from_camera,
-            occluded: raw.occluded,
-        }
-    }
-}
-
 /// Color blend mode preset for a mesh.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ColorMode {
@@ -711,29 +440,6 @@ pub enum ColorMode {
     Unblended,
     Additive,
     Disabled,
-}
-
-impl ColorMode {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_color_mode {
-        let kind = match self {
-            Self::AlphaBlended => sys::MLN_PLUGIN_COLOR_MODE_ALPHA_BLENDED,
-            Self::Unblended => sys::MLN_PLUGIN_COLOR_MODE_UNBLENDED,
-            Self::Additive => sys::MLN_PLUGIN_COLOR_MODE_ADDITIVE,
-            Self::Disabled => sys::MLN_PLUGIN_COLOR_MODE_DISABLED,
-        };
-        sys::mln_plugin_color_mode {
-            kind,
-            equation: sys::MLN_PLUGIN_BLEND_EQUATION_ADD,
-            src_factor: sys::MLN_PLUGIN_BLEND_FACTOR_ONE,
-            dst_factor: sys::MLN_PLUGIN_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-            blend_color: sys::mln_plugin_color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 },
-            mask_r: true,
-            mask_g: true,
-            mask_b: true,
-            mask_a: true,
-        }
-    }
 }
 
 /// Face culling configuration for a mesh.
@@ -761,22 +467,6 @@ pub enum CullFaceWinding {
 
 impl CullFaceMode {
     pub const DISABLED: Self = Self { enabled: false, side: CullFaceSide::Back, winding: CullFaceWinding::Ccw };
-
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_cull_face_mode {
-        sys::mln_plugin_cull_face_mode {
-            enabled: self.enabled,
-            side: match self.side {
-                CullFaceSide::Back => sys::MLN_PLUGIN_CULL_FACE_BACK,
-                CullFaceSide::Front => sys::MLN_PLUGIN_CULL_FACE_FRONT,
-                CullFaceSide::FrontAndBack => sys::MLN_PLUGIN_CULL_FACE_FRONT_AND_BACK,
-            },
-            winding: match self.winding {
-                CullFaceWinding::Ccw => sys::MLN_PLUGIN_CULL_FACE_WINDING_CCW,
-                CullFaceWinding::Cw => sys::MLN_PLUGIN_CULL_FACE_WINDING_CW,
-            },
-        }
-    }
 }
 
 /// Primitive draw mode for a mesh.
@@ -789,21 +479,6 @@ pub enum DrawMode {
     LineLoop(f32),
     LineStrip(f32),
     Points(f32),
-}
-
-impl DrawMode {
-    #[must_use]
-    pub const fn to_raw(self) -> (sys::mln_plugin_draw_mode_type, f32) {
-        match self {
-            Self::Triangles => (sys::MLN_PLUGIN_DRAW_MODE_TRIANGLES, 0.0),
-            Self::TriangleStrip => (sys::MLN_PLUGIN_DRAW_MODE_TRIANGLE_STRIP, 0.0),
-            Self::TriangleFan => (sys::MLN_PLUGIN_DRAW_MODE_TRIANGLE_FAN, 0.0),
-            Self::Lines(w) => (sys::MLN_PLUGIN_DRAW_MODE_LINES, w),
-            Self::LineLoop(w) => (sys::MLN_PLUGIN_DRAW_MODE_LINE_LOOP, w),
-            Self::LineStrip(w) => (sys::MLN_PLUGIN_DRAW_MODE_LINE_STRIP, w),
-            Self::Points(s) => (sys::MLN_PLUGIN_DRAW_MODE_POINTS, s),
-        }
-    }
 }
 
 /// Depth testing mode for a draw call.
@@ -835,26 +510,6 @@ impl Default for DrawOptions {
     }
 }
 
-impl DrawOptions {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_draw_options {
-        let (depth_mode, sub_layer, depth_write) = match self.depth {
-            DepthMode::Layer { sub_layer, write } => (sys::MLN_PLUGIN_DEPTH_MODE_LAYER, sub_layer, write),
-            DepthMode::Off => (sys::MLN_PLUGIN_DEPTH_MODE_OFF, 0, false),
-            DepthMode::Volume { write } => (sys::MLN_PLUGIN_DEPTH_MODE_VOLUME, 0, write),
-        };
-        sys::mln_plugin_draw_options {
-            size: size_of::<sys::mln_plugin_draw_options>() as u32,
-            order: self.order,
-            opaque: self.opaque,
-            depth_mode,
-            sub_layer,
-            depth_write,
-            clip: self.clip,
-        }
-    }
-}
-
 /// Texture texel format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureFormat {
@@ -867,38 +522,12 @@ pub enum TextureFormat {
     Rgba32Float,
 }
 
-impl TextureFormat {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_texture_format {
-        match self {
-            Self::Rgba8Unorm => sys::MLN_PLUGIN_TEXTURE_FORMAT_RGBA8_UNORM,
-            Self::R8Unorm => sys::MLN_PLUGIN_TEXTURE_FORMAT_R8_UNORM,
-            Self::A8Unorm => sys::MLN_PLUGIN_TEXTURE_FORMAT_A8_UNORM,
-            Self::R16Float => sys::MLN_PLUGIN_TEXTURE_FORMAT_R16_FLOAT,
-            Self::R32Float => sys::MLN_PLUGIN_TEXTURE_FORMAT_R32_FLOAT,
-            Self::Rgba16Float => sys::MLN_PLUGIN_TEXTURE_FORMAT_RGBA16_FLOAT,
-            Self::Rgba32Float => sys::MLN_PLUGIN_TEXTURE_FORMAT_RGBA32_FLOAT,
-        }
-    }
-}
-
 /// Render target color channel type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureChannelType {
     UnsignedByte,
     HalfFloat,
     Float,
-}
-
-impl TextureChannelType {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_texture_channel_type {
-        match self {
-            Self::UnsignedByte => sys::MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
-            Self::HalfFloat => sys::MLN_PLUGIN_TEXTURE_CHANNEL_HALF_FLOAT,
-            Self::Float => sys::MLN_PLUGIN_TEXTURE_CHANNEL_FLOAT,
-        }
-    }
 }
 
 /// Texture sampler filter mode.
@@ -927,44 +556,12 @@ pub struct SamplerState {
     pub mipmapped: bool,
 }
 
-impl SamplerState {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_sampler_state {
-        sys::mln_plugin_sampler_state {
-            filter: match self.filter {
-                TextureFilter::Nearest => sys::MLN_PLUGIN_TEXTURE_FILTER_NEAREST,
-                TextureFilter::Linear => sys::MLN_PLUGIN_TEXTURE_FILTER_LINEAR,
-            },
-            wrap_u: match self.wrap_u {
-                TextureWrap::Clamp => sys::MLN_PLUGIN_TEXTURE_WRAP_CLAMP,
-                TextureWrap::Repeat => sys::MLN_PLUGIN_TEXTURE_WRAP_REPEAT,
-            },
-            wrap_v: match self.wrap_v {
-                TextureWrap::Clamp => sys::MLN_PLUGIN_TEXTURE_WRAP_CLAMP,
-                TextureWrap::Repeat => sys::MLN_PLUGIN_TEXTURE_WRAP_REPEAT,
-            },
-            max_anisotropy: self.max_anisotropy,
-            mipmapped: self.mipmapped,
-        }
-    }
-}
-
 /// Whether a plugin source counts tile rows from the north (XYZ) or south (TMS).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TileScheme {
     #[default]
     Xyz,
     Tms,
-}
-
-impl TileScheme {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_tile_scheme {
-        match self {
-            Self::Xyz => sys::MLN_PLUGIN_TILE_SCHEME_XYZ,
-            Self::Tms => sys::MLN_PLUGIN_TILE_SCHEME_TMS,
-        }
-    }
 }
 
 /// Cache timestamps for a delivered plugin source tile.
@@ -974,43 +571,11 @@ pub struct TileTimes {
     pub expires_unix_ms: Option<i64>,
 }
 
-impl TileTimes {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_plugin_tile_times {
-        let mut fields = 0u32;
-        let modified_unix_ms = match self.modified_unix_ms {
-            Some(v) => {
-                fields |= sys::MLN_PLUGIN_TILE_TIMES_MODIFIED;
-                v
-            }
-            None => 0,
-        };
-        let expires_unix_ms = match self.expires_unix_ms {
-            Some(v) => {
-                fields |= sys::MLN_PLUGIN_TILE_TIMES_EXPIRES;
-                v
-            }
-            None => 0,
-        };
-        sys::mln_plugin_tile_times { fields, modified_unix_ms, expires_unix_ms }
-    }
-}
-
 /// Tile urgency reported to plugin sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileNecessity {
     Required,
     Optional,
-}
-
-impl TileNecessity {
-    #[must_use]
-    pub const fn from_raw(raw: sys::mln_plugin_tile_necessity) -> Self {
-        match raw {
-            sys::MLN_PLUGIN_TILE_NECESSITY_OPTIONAL => Self::Optional,
-            _ => Self::Required,
-        }
-    }
 }
 
 /// Elevation encoding for `RasterDem` plugin sources.
@@ -1020,22 +585,157 @@ pub enum RasterEncoding {
     Terrarium,
 }
 
-impl RasterEncoding {
-    #[must_use]
-    pub const fn to_raw(self) -> sys::mln_style_raster_dem_encoding {
-        match self {
-            Self::Mapbox => sys::MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX,
-            Self::Terrarium => sys::MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM,
-        }
-    }
+// ---------------------------------------------------------------------------
+// Raw backend GPU lending types (`Draws::lend` / `LayerInstance::lend`)
+// ---------------------------------------------------------------------------
+
+/// Frame camera, projection, and attachment dimensions during a lent GPU callback.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LendFrame {
+    pub center: LatLng,
+    pub zoom: f64,
+    pub bearing_deg: f64,
+    pub pitch_deg: f64,
+    pub projection_matrix: [[f64; 4]; 4],
+    pub clip_depth_zero_to_one: bool,
+    pub near_distance: f64,
+    pub far_distance: f64,
+    pub far_depth: f64,
+    pub globe: bool,
+    pub width: u32,
+    pub height: u32,
 }
 
-// Compile-time layout checks for zero-copy slice casts between `types` and `sys`.
-const _: () = {
-    assert!(size_of::<PointI16>() == size_of::<sys::mln_plugin_point_i16>());
-    assert!(align_of::<PointI16>() == align_of::<sys::mln_plugin_point_i16>());
-    assert!(size_of::<ScreenPoint>() == size_of::<sys::mln_screen_point>());
-    assert!(align_of::<ScreenPoint>() == align_of::<sys::mln_screen_point>());
-    assert!(size_of::<DrawRange>() == size_of::<sys::mln_plugin_draw_range>());
-    assert!(align_of::<DrawRange>() == align_of::<sys::mln_plugin_draw_range>());
-};
+/// Vulkan device/queue handles exposed to a lent GPU callback.
+#[derive(Clone, Copy, Debug)]
+pub struct VulkanContextDescriptor {
+    pub instance: *mut c_void,
+    pub physical_device: *mut c_void,
+    pub device: *mut c_void,
+    pub graphics_queue: *mut c_void,
+    pub graphics_queue_family_index: u32,
+    pub get_instance_proc_addr: *mut c_void,
+    pub get_device_proc_addr: *mut c_void,
+}
+
+/// Metal encoder lent before passes begin.
+#[derive(Clone, Copy, Debug)]
+pub struct MetalEncoder {
+    pub command_buffer: *mut c_void,
+}
+
+/// Vulkan command buffer lent before passes begin.
+#[derive(Clone, Copy, Debug)]
+pub struct VulkanEncoder {
+    pub context: VulkanContextDescriptor,
+    pub command_buffer: *mut c_void,
+}
+
+/// WebGPU device and command encoder object IDs lent before passes begin.
+#[derive(Clone, Copy, Debug)]
+pub struct WebGpuEncoder {
+    pub device: u32,
+    pub encoder: u32,
+}
+
+/// Direct3D 12 device and command list lent before passes begin.
+#[derive(Clone, Copy, Debug)]
+pub struct D3d12Encoder {
+    pub device: *mut c_void,
+    pub command_list: *mut c_void,
+}
+
+/// Metal render pass lent at a layer's place.
+#[derive(Clone, Copy, Debug)]
+pub struct MetalPass {
+    pub encoder: *mut c_void,
+    pub command_buffer: *mut c_void,
+    pub color_format: u64,
+    pub depth_format: u64,
+    pub stencil_format: u64,
+    pub sample_count: u32,
+}
+
+/// Vulkan render pass lent at a layer's place.
+#[derive(Clone, Copy, Debug)]
+pub struct VulkanPass {
+    pub context: VulkanContextDescriptor,
+    pub command_buffer: *mut c_void,
+    pub render_pass: u64,
+    pub subpass: u32,
+    pub sample_count: u32,
+    pub color_format: u32,
+    pub depth_stencil_format: u32,
+}
+
+/// OpenGL framebuffer lent at a layer's place.
+#[derive(Clone, Copy, Debug)]
+pub struct OpenGlPass {
+    pub framebuffer: u32,
+}
+
+/// Direct3D 12 render pass lent at a layer's place.
+#[derive(Clone, Copy, Debug)]
+pub struct D3d12Pass {
+    pub device: *mut c_void,
+    pub command_list: *mut c_void,
+    pub render_target_view: u64,
+    pub color_format: u32,
+    pub depth_stencil_view: u64,
+    pub depth_stencil_format: u32,
+}
+
+/// Raw backend GPU encoder lent outside the map's render pass ([`LendAt::BeforePasses`]).
+#[derive(Clone, Copy, Debug)]
+pub enum LendEncoder {
+    Metal(MetalEncoder),
+    Vulkan(VulkanEncoder),
+    OpenGl,
+    WebGpu(WebGpuEncoder),
+    D3d12(D3d12Encoder),
+}
+
+/// Raw backend GPU render pass lent at the layer's place ([`LendAt::Pass`]).
+#[derive(Clone, Copy, Debug)]
+pub enum LendPass<'a> {
+    Metal(MetalPass),
+    Vulkan(VulkanPass),
+    OpenGl(OpenGlPass),
+    WebGpu { device: u32, encoder: u32, color_format: &'a str, depth_stencil_format: &'a str, sample_count: u32 },
+    D3d12(D3d12Pass),
+}
+
+/// Stage-specific payload inside [`crate::LendParameters`].
+#[derive(Clone, Copy, Debug)]
+pub enum LendStage<'a> {
+    BeforePasses { backend: RenderBackend, encoder: LendEncoder },
+    Pass { backend: RenderBackend, pass: LendPass<'a>, layer_depth: f64 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lat_lng_wrapped_normalizes_longitudes() {
+        let cases = [
+            (0.0, 0.0),
+            (-180.0, -180.0),
+            (180.0, -180.0),
+            (180.0f64.next_down(), 180.0f64.next_down()),
+            (-540.0, 180.0),
+            (540.0, -180.0),
+            (190.0, -170.0),
+            (-190.0, 170.0),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(LatLng::new(10.0, input).wrapped().longitude, expected, "input={input}");
+        }
+    }
+
+    #[test]
+    fn color_to_premultiplied_clamps_rgb_and_scales_by_alpha() {
+        assert_eq!(Color::rgba(0.5, 1.5, -0.2, 0.5).to_premultiplied(), [0.25, 0.5, 0.0, 0.5]);
+        assert_eq!(Color::TRANSPARENT.to_premultiplied(), [0.0, 0.0, 0.0, 0.0]);
+    }
+}

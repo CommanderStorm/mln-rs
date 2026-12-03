@@ -1,17 +1,7 @@
 //! The GLSL (for Vulkan, D3D12, OpenGL, and OpenGL ES) of the polygons'
 //! program.
 
-use mln_engine::draw::ground::glsl::ground_visibility;
-use mln_gfx::shaders::source::{GlslEsDeclarations, GlslEsSource, GlslSource};
-
-/// Every value at `highp`, and the ground's depth too.
-const NGON_DECLARATIONS: GlslEsDeclarations =
-    GlslEsDeclarations { highp_samplers: &["ground_depth"], ..GlslEsDeclarations::DEFAULT };
-
-pub(crate) const NGON: GlslSource = GlslSource {
-    vertex: concat!(
-        ground_visibility!(),
-        r"
+pub(crate) const VERTEX: &str = r"
 const highp float NGON_PI = 3.141592653589793;
 
 // The corners of a polygon whose `ngon-corners` is `corners`.
@@ -173,9 +163,9 @@ void main() {
 
     v_local = extrude * size;
 }
-"
-    ),
-    fragment: r"
+";
+
+pub(crate) const FRAGMENT: &str = r"
 const highp float NGON_PI = 3.141592653589793;
 
 // The corners of a polygon whose `ngon-corners` is `corners`.
@@ -286,7 +276,4 @@ void main() {
     fragColor *= v_visibility;
 #endif
 }
-",
-};
-
-pub(crate) const NGON_ES: GlslEsSource = NGON.es(&NGON_DECLARATIONS);
+";

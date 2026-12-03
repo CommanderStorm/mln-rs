@@ -21,6 +21,7 @@ mod map_mode;
 #[cfg(feature = "sqlite")]
 pub mod offline;
 pub mod placement;
+pub mod plugin;
 pub mod query;
 mod registry;
 pub(crate) mod render;

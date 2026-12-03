@@ -29,7 +29,7 @@ const CIRCLE: &str = r#"{"id": "circle", "type": "circle", "source": "point", "p
 fn render_layers(layers: &[&str]) -> (Runtime, Map, RenderSession) {
     let mut builder = RegistryBuilder::new();
     register_builtins(&mut builder).unwrap();
-    mln_location_puck::register(&mut builder).unwrap();
+    builder.add_layer_plugin(mln_location_puck::LocationPuckPlugin::new()).unwrap();
     let runtime = Runtime::with_registry(&RuntimeOptions::default(), builder.build()).unwrap();
     let size = Size::new(SIDE, SIDE);
     let options = MapOptions {

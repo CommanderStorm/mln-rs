@@ -1,5 +1,5 @@
-# A layer type written on mln-rs's `layer` module alone, registered beside
-# `mln_ngon`'s; never released.
+# A layer plugin written on `mln_rs::mln_plugin`, registered beside
+# `mln_ngon::NgonPlugin`; never released.
 [package]
 name = "mln-rs-example-custom-layer"
 version.workspace = true
