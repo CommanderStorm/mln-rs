@@ -68,6 +68,45 @@ fn write_run(src: &[char], rtl: bool, out: &mut Vec<char>) {
     }
 }
 
+/// Whether the bidi analysis leaves all of `text` at level 0, left to right
+/// in logical order: no character in it runs right to left, is an Arabic
+/// number, or opens an embedding, override or isolate.
+fn is_pure_ltr(text: &[char]) -> bool {
+    use BidiClass::{AL, AN, FSI, LRE, LRI, LRO, R, RLE, RLI, RLO};
+    !text.iter().any(|&c| matches!(unicode_bidi::bidi_class(c), R | AL | AN | LRE | RLE | LRO | RLO | LRI | RLI | FSI))
+}
+
+/// The ends of the paragraphs of `text`: after each paragraph separator,
+/// and at the end of the text, which may also end the last separator's
+/// paragraph.
+fn paragraph_ends(text: &[char]) -> impl Iterator<Item = usize> {
+    let separators = text.iter().enumerate().filter(|&(_, &c)| unicode_bidi::bidi_class(c) == BidiClass::B);
+    separators.map(|(i, _)| i + 1).chain([text.len()])
+}
+
+/// The lines of text `len` characters long that end at `line_breaks` and at
+/// `paragraph_ends`, so that no line crosses a paragraph boundary.
+fn lines(
+    len: usize,
+    mut line_breaks: VecSet<usize>,
+    paragraph_ends: impl IntoIterator<Item = usize>,
+) -> impl Iterator<Item = Range<usize>> {
+    debug_assert!(
+        line_breaks.iter().all(|&point| 0 < point && point <= len),
+        "line breaks {line_breaks:?} outside 1..={len}"
+    );
+    for end in paragraph_ends {
+        line_breaks.insert(end);
+    }
+    let mut start = 0;
+    // A release build drops points outside the text rather than panic.
+    line_breaks.into_iter().filter(move |&end| 0 < end && end <= len).map(move |end| {
+        let line = start..end;
+        start = end;
+        line
+    })
+}
+
 /// A run of text in one direction, in logical order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BiDiRun {
@@ -125,23 +164,9 @@ impl<'text> Analysis<'text> {
     }
 
     /// The lines of the text that end at `line_breaks` and at the ends of its
-    /// paragraphs, so that no line crosses a paragraph boundary.
-    fn lines(&self, mut line_breaks: VecSet<usize>) -> impl Iterator<Item = Range<usize>> {
-        let len = self.char(self.info.text.len());
-        debug_assert!(
-            line_breaks.iter().all(|&point| 0 < point && point <= len),
-            "line breaks {line_breaks:?} outside 1..={len}"
-        );
-        for paragraph in self.paragraphs() {
-            line_breaks.insert(paragraph.end);
-        }
-        let mut start = 0;
-        // A release build drops points outside the text rather than panic.
-        line_breaks.into_iter().filter(move |&end| 0 < end && end <= len).map(move |end| {
-            let line = start..end;
-            start = end;
-            line
-        })
+    /// paragraphs.
+    fn lines(&self, line_breaks: VecSet<usize>) -> impl Iterator<Item = Range<usize>> {
+        lines(self.char(self.info.text.len()), line_breaks, self.paragraphs().map(|paragraph| paragraph.end))
     }
 
     /// The visual runs of `line`, a nonempty line of the text within one
@@ -159,6 +184,15 @@ impl<'text> Analysis<'text> {
 /// Splits `text`, in logical order, into lines at `line_breaks`, and writes
 /// each line in visual order.
 pub(crate) fn reorder_lines(text: &[char], line_breaks: VecSet<usize>) -> Vec<Vec<char>> {
+    if is_pure_ltr(text) {
+        return lines(text.len(), line_breaks, paragraph_ends(text))
+            .map(|line| {
+                let mut out = Vec::with_capacity(line.len());
+                write_run(&text[line], false, &mut out);
+                out
+            })
+            .collect();
+    }
     let mut utf8 = String::new();
     let analysis = Analysis::new(text, &mut utf8);
     analysis
@@ -195,6 +229,11 @@ pub(crate) fn reorder_styled_lines_with_blocks(
     let style_indices = &input.styles;
     let is_block = |style: SectionIndex| block_styles.get(style as usize).copied().unwrap_or(false);
 
+    if is_pure_ltr(bidi_text) {
+        return lines(bidi_text.len(), line_breaks, paragraph_ends(bidi_text))
+            .map(|line| StyledText { text: input_text[line.clone()].to_vec(), styles: style_indices[line].to_vec() })
+            .collect();
+    }
     let mut utf8 = String::new();
     let analysis = Analysis::new(bidi_text, &mut utf8);
     let mut out = Vec::new();
@@ -268,6 +307,16 @@ pub fn visual_runs(text: &[char]) -> Vec<BiDiRun> {
     if text.is_empty() {
         return runs;
     }
+    if is_pure_ltr(text) {
+        let mut start = 0;
+        for end in paragraph_ends(text) {
+            if start < end {
+                runs.push(BiDiRun { text: text[start..end].to_vec(), rtl: false });
+            }
+            start = end;
+        }
+        return runs;
+    }
 
     let mut utf8 = String::new();
     let analysis = Analysis::new(text, &mut utf8);
@@ -308,12 +357,15 @@ mod tests {
     #[test]
     fn lines_come_out_in_visual_order() {
         // (text, line breaks, lines)
-        let cases: [(&str, &[usize], &[&str]); 4] = [
+        let cases: [(&str, &[usize], &[&str]); 5] = [
             ("سلام۳۹", &[], &["۳۹ﻡﻼﺳ"]),
             (LIBRARY, &[], &[" Maktabat al-Iskandarīyahﺔﻳﺭﺪﻨﻜﺳﻹﺍ ﺔﺒﺘﻜﻣ"]),
             (LIBRARY, &[18, 30], &[" ﺔﻳﺭﺪﻨﻜﺳﻹﺍ ﺔﺒﺘﻜﻣ", "Maktabat al-", "Iskandarīyah"]),
             // Line breaks count characters, whatever their length in UTF-8.
             ("é😀ab\nש😀", &[2], &["é😀", "ab\n", "😀ש"]),
+            // Left-to-right text stays in logical order, without its controls,
+            // and CR and LF each end a paragraph.
+            ("a\u{200D}b\u{200E}\u{202C}\u{2069}c\r\nd", &[2], &["a", "bc\r", "\n", "d"]),
         ];
         for (text, breaks, lines) in cases {
             let lines: Vec<Vec<char>> = lines.iter().map(|line| u(line)).collect();
@@ -339,6 +391,12 @@ mod tests {
             styled(u("Iskandarīyah"), vec![6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7]),
         ];
         assert_eq!(reorder_styled_lines(&input, set(&[5, 18, 30])), expected);
+
+        // Left-to-right lines keep their controls.
+        let input = styled(u("a\u{200D}b\u{202C}c\nd"), vec![0, 0, 1, 1, 1, 1, 2]);
+        let expected =
+            [styled(u("a\u{200D}"), vec![0, 0]), styled(u("b\u{202C}c\n"), vec![1, 1, 1, 1]), styled(u("d"), vec![2])];
+        assert_eq!(reorder_styled_lines(&input, set(&[2])), expected);
     }
 
     #[test]
@@ -348,6 +406,7 @@ mod tests {
             ("Erbil هەولێر", vec![("Erbil ", false), ("هەولێر", true)]),
             ("هەولێر Erbil", vec![("Erbil", false), ("هەولێر ", true)]),
             ("a😀 שלום x", vec![("a😀 ", false), ("שלום", true), (" x", false)]),
+            ("a\u{200E}\u{2069}b\r\nc", vec![("a\u{200E}\u{2069}b\r", false), ("\n", false), ("c", false)]),
         ];
         for (text, expected) in cases {
             let runs: Vec<(Vec<char>, bool)> =
