@@ -3,12 +3,12 @@
 //! globe, which the layers that draw whole tiles share.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::marker::PhantomData;
 
 use mln_engine::draw::globe::{NORTH_POLE_Y, SOUTH_POLE_Y, tile_mesh};
 use mln_engine::draw::{DrawRange, IndexBuffer, Resources, VertexAttribute, VertexBinding, VertexBuffer};
 use mln_engine::layer::RasterLayoutVertex;
 use mln_gfx::AttributeDataType;
+use mln_gfx::projection_variant::ProjectionVariant;
 use mln_style::constants::EXTENT;
 use mln_style::geometry::Point;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
@@ -52,7 +52,7 @@ pub(crate) const QUAD_RANGE: DrawRange = DrawRange::indexes(6);
 
 /// The quad of a whole tile that samples a whole image.
 #[must_use]
-pub(crate) fn raster_vertices() -> Vec<RasterLayoutVertex> {
+fn raster_vertices() -> Vec<RasterLayoutVertex> {
     let e = EXTENT as i16;
     let t = EXTENT as u16;
     vec![
@@ -89,45 +89,10 @@ pub(crate) fn pulled_quads_ranges(quads: usize) -> Vec<DrawRange> {
         .collect()
 }
 
-/// Quads' vertex and index buffers, and the draw calls that draw them.
-pub(crate) struct StoredQuads {
-    pub(crate) vertices: VertexBuffer,
-    pub(crate) indexes: IndexBuffer,
-    pub(crate) ranges: Vec<DrawRange>,
-}
-
-/// What a raster or raster-dem tile draws of its extent, by its mask.
-pub(crate) enum MaskQuads {
-    /// The whole tile, which draws the tile's quad.
-    Whole,
-    /// Nothing: better tiles cover all of it.
-    Nothing,
-    /// The quads of the parts it keeps.
-    Quads(StoredQuads),
-}
-
-impl StoredQuads {
-    /// What a tile of `mask` draws, with its quads made through `res`.
-    pub(crate) fn of_mask(res: &mut Resources<'_>, mask: &TileMask) -> MaskQuads {
-        if mask.is_empty() {
-            return MaskQuads::Nothing;
-        }
-        let (vertices, indices, segments) = mask_quads(mask);
-        if vertices.is_empty() {
-            return MaskQuads::Whole;
-        }
-        MaskQuads::Quads(StoredQuads {
-            vertices: res.vertices(&vertices),
-            indexes: res.indexes(&indices),
-            ranges: segments.iter().map(SegmentBase::range).collect(),
-        })
-    }
-}
-
 /// The vertices, indices and segments of a quad for each tile of `mask`,
 /// none for a mask that keeps the whole tile, which draws the tile's quad.
 #[must_use]
-pub(crate) fn mask_quads(mask: &TileMask) -> (Vec<RasterLayoutVertex>, Vec<u16>, Vec<SegmentBase>) {
+fn mask_quads(mask: &TileMask) -> (Vec<RasterLayoutVertex>, Vec<u16>, Vec<SegmentBase>) {
     let mut vertices = Vec::new();
     let (mut indices, mut segments) = (Vec::new(), Vec::new());
     if mask.len() == 1 && mask.first() == Some(&CanonicalTileID::new(0, 0, 0)) {
@@ -146,50 +111,20 @@ pub(crate) fn mask_quads(mask: &TileMask) -> (Vec<RasterLayoutVertex>, Vec<u16>,
     (vertices, indices, segments)
 }
 
-/// The pole-capped globe grid for the parts of a tile its mask keeps, as
-/// position + texture-position vertices, in GPU buffers. Each part
-/// is gridded like the tile it stands in for, so it meets that tile's
-/// neighbours edge to edge; texture positions stay inside the tile so the
-/// pole rows sample the tile's edge.
-pub(crate) struct GlobeTileMesh {
-    pub(crate) vertices: VertexBuffer,
-    pub(crate) indexes: IndexBuffer,
-    pub(crate) ranges: Vec<DrawRange>,
+/// The pole-capped globe grid of the parts of a tile that its mask keeps:
+/// its vertices, indices and segments. Each part is gridded like the tile
+/// it stands in for, so it meets that tile's neighbours edge to edge;
+/// texture positions stay inside the tile so the pole rows sample the
+/// tile's edge.
+struct GlobeMeshData {
+    vertices: Vec<RasterLayoutVertex>,
+    indices: Vec<u16>,
+    segments: Vec<SegmentBase>,
 }
 
-/// The data of a [`GlobeTileMesh`]: its vertices, indices and segments.
-pub(crate) struct GlobeMeshData<V> {
-    pub(crate) vertices: Vec<V>,
-    pub(crate) indices: Vec<u16>,
-    pub(crate) segments: Vec<SegmentBase>,
-}
-
-impl GlobeTileMesh {
-    /// The mesh of the parts of the tile `canonical` that `mask` keeps, of
-    /// `layout_vertex`'s vertices, made through `res`.
-    fn new<V: bytemuck::Pod>(
-        res: &mut Resources<'_>,
-        canonical: &CanonicalTileID,
-        mask: &TileMask,
-        layout_vertex: fn(Point<i16>, Point<u16>) -> V,
-    ) -> Self {
-        let GlobeMeshData { vertices, indices, segments } = globe_mesh_data(canonical, mask, layout_vertex);
-        GlobeTileMesh {
-            vertices: res.vertices(&vertices),
-            indexes: res.indexes(&indices),
-            ranges: segments.iter().map(SegmentBase::range).collect(),
-        }
-    }
-}
-
-/// The data of the [`GlobeTileMesh`] of the parts of the tile `canonical`
-/// that `mask` keeps, of `layout_vertex`'s vertices.
-pub(crate) fn globe_mesh_data<V: Copy>(
-    canonical: &CanonicalTileID,
-    mask: &TileMask,
-    layout_vertex: fn(Point<i16>, Point<u16>) -> V,
-) -> GlobeMeshData<V> {
-    let mut vertices: Vec<V> = Vec::new();
+/// The globe grid of the parts of the tile `canonical` that `mask` keeps.
+fn globe_mesh_data(canonical: &CanonicalTileID, mask: &TileMask) -> GlobeMeshData {
+    let mut vertices = Vec::new();
     let (mut indices, mut segments) = (Vec::new(), Vec::new());
     for part in mask {
         // The part's grid is the grid of the tile it stands in for.
@@ -210,7 +145,7 @@ pub(crate) fn globe_mesh_data<V: Copy>(
             // Texture positions stay inside the tile.
             let clamp = |value: i16| i32::from(value).clamp(0, EXTENT) as u16;
             let texture = Point::new(clamp(position.x), clamp(position.y));
-            vertices.push(layout_vertex(position, texture));
+            vertices.push(RasterLayoutVertex::new(position, texture));
         }
         let mut triangles = Indexed { indexes: &mut indices, segments: &mut segments };
         triangles.add(&mut vertices, first, mesh.triangles.iter().map(|t| t.map(u32::from)));
@@ -218,37 +153,110 @@ pub(crate) fn globe_mesh_data<V: Copy>(
     GlobeMeshData { vertices, indices, segments }
 }
 
+/// The geometry of a raster or raster-dem tile's draw: `vertex_count`
+/// vertices of `vertices`, and `ranges` of `indexes`.
+#[derive(Clone)]
+pub(crate) struct TileGeometry {
+    pub(crate) vertices: VertexBuffer,
+    pub(crate) vertex_count: usize,
+    pub(crate) indexes: IndexBuffer,
+    pub(crate) ranges: Vec<DrawRange>,
+}
+
+impl TileGeometry {
+    /// The geometry of `vertices`, drawn by `segments` of `indices`, made
+    /// through `res`.
+    fn new(
+        res: &mut Resources<'_>,
+        vertices: &[RasterLayoutVertex],
+        indices: &[u16],
+        segments: &[SegmentBase],
+    ) -> TileGeometry {
+        TileGeometry {
+            vertices: res.vertices(vertices),
+            vertex_count: vertices.len(),
+            indexes: res.indexes(indices),
+            ranges: segments.iter().map(SegmentBase::range).collect(),
+        }
+    }
+}
+
+/// A layer's geometry of raster or raster-dem tiles by their masks: the
+/// whole tile's quad, made once, and the globe's grids.
+pub(crate) struct MaskedTileGeometry {
+    quad: Option<(VertexBuffer, IndexBuffer)>,
+    globe_meshes: GlobeTileMeshCache,
+}
+
+impl MaskedTileGeometry {
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        MaskedTileGeometry { quad: None, globe_meshes: GlobeTileMeshCache::new() }
+    }
+
+    /// The whole tile's quad, made through `res` the first time.
+    pub(crate) fn quad(&mut self, res: &mut Resources<'_>) -> TileGeometry {
+        let (vertices, indexes) =
+            self.quad.get_or_insert_with(|| (res.vertices(&raster_vertices()), res.indexes(&quad_triangle_indices())));
+        TileGeometry { vertices: vertices.clone(), vertex_count: 4, indexes: indexes.clone(), ranges: vec![QUAD_RANGE] }
+    }
+
+    /// The geometry of the parts of the tile `canonical` that `mask` keeps,
+    /// made through `res`: on the globe, the pole-capped grid of them, and
+    /// otherwise the mask's quads, the whole tile's quad, or nothing for a
+    /// tile that better tiles cover.
+    pub(crate) fn of_mask(
+        &mut self,
+        res: &mut Resources<'_>,
+        projection: ProjectionVariant,
+        canonical: &CanonicalTileID,
+        mask: &TileMask,
+    ) -> TileGeometry {
+        if projection == ProjectionVariant::Globe {
+            return self.globe_meshes.get(res, canonical, mask).clone();
+        }
+        if mask.is_empty() {
+            return TileGeometry { vertex_count: 0, ranges: Vec::new(), ..self.quad(res) };
+        }
+        let (vertices, indices, segments) = mask_quads(mask);
+        if vertices.is_empty() {
+            return self.quad(res);
+        }
+        TileGeometry::new(res, &vertices, &indices, &segments)
+    }
+
+    /// Lets go of the globe's grids in a frame of plain Mercator.
+    pub(crate) fn prepare(&mut self, projection: ProjectionVariant) {
+        if projection == ProjectionVariant::Mercator {
+            self.globe_meshes.clear();
+        }
+    }
+}
+
 struct Entry {
-    mesh: GlobeTileMesh,
+    mesh: TileGeometry,
     last_use: u64,
 }
 
 /// The grids a layer has built so far, one per zoom, pole row and mask: the
 /// mesh depends on nothing else.
-pub(crate) struct GlobeTileMeshCache<V: bytemuck::Pod> {
+struct GlobeTileMeshCache {
     uses: u64,
     meshes: BTreeMap<(u8, bool, bool, TileMask), Entry>,
-    vertex_type: PhantomData<fn() -> V>,
 }
 
-impl<V: bytemuck::Pod> GlobeTileMeshCache<V> {
+impl GlobeTileMeshCache {
     const MAX_MESHES: usize = 64;
 
     /// An empty cache.
     #[must_use]
-    pub(crate) fn new() -> Self {
-        GlobeTileMeshCache { uses: 0, meshes: BTreeMap::new(), vertex_type: PhantomData }
+    fn new() -> Self {
+        GlobeTileMeshCache { uses: 0, meshes: BTreeMap::new() }
     }
 
-    /// The mesh of the parts of the tile `canonical` that `mask` keeps, of
-    /// `layout_vertex`'s vertices, made through `res`.
-    pub(crate) fn get(
-        &mut self,
-        res: &mut Resources<'_>,
-        canonical: &CanonicalTileID,
-        mask: &TileMask,
-        layout_vertex: fn(Point<i16>, Point<u16>) -> V,
-    ) -> &GlobeTileMesh {
+    /// The globe grid of the parts of the tile `canonical` that `mask`
+    /// keeps, made through `res`.
+    fn get(&mut self, res: &mut Resources<'_>, canonical: &CanonicalTileID, mask: &TileMask) -> &TileGeometry {
         let key = (canonical.z, canonical.y == 0, canonical.y == (1u32 << canonical.z) - 1, mask.clone());
         // Tiles that are loading go through many masks; the one used longest
         // ago makes room, so the meshes every frame draws stay. The draws share
@@ -260,22 +268,22 @@ impl<V: bytemuck::Pod> GlobeTileMeshCache<V> {
             self.meshes.remove(&oldest);
         }
         self.uses += 1;
-        let entry = self
-            .meshes
-            .entry(key)
-            .or_insert_with(|| Entry { mesh: GlobeTileMesh::new(res, canonical, mask, layout_vertex), last_use: 0 });
+        let entry = self.meshes.entry(key).or_insert_with(|| {
+            let GlobeMeshData { vertices, indices, segments } = globe_mesh_data(canonical, mask);
+            Entry { mesh: TileGeometry::new(res, &vertices, &indices, &segments), last_use: 0 }
+        });
         entry.last_use = self.uses;
         &entry.mesh
     }
 
     /// Lets go of every mesh.
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.meshes.clear();
     }
 
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.meshes.len()
     }
 }

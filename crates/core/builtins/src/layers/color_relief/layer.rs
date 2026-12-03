@@ -7,10 +7,7 @@
 use std::rc::Rc;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
-use mln_engine::draw::{
-    Draw, DrawRange, Draws, IndexBuffer, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding,
-    VertexBuffer,
-};
+use mln_engine::draw::{Draw, Draws, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding};
 use mln_engine::layer::{
     DemContents, EvaluateCx, Evaluation, FrameTile, ImageId, Layer, LayerValues, OnTerrain, PrepareCx,
     RasterLayoutVertex, TileCx, TileData,
@@ -18,7 +15,6 @@ use mln_engine::layer::{
 use mln_engine::source::DemTiles;
 use mln_engine::tile::dem::DemUnpack;
 use mln_gfx::gpu::TextureFormat;
-use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
@@ -34,9 +30,7 @@ use mln_style::types::ResamplingType;
 use crate::layers::color_ramp::ColorRampState;
 use crate::layers::color_relief::programs;
 use crate::layers::color_relief::ubo::{ColorReliefDrawableUBO, ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
-use crate::layers::quads::{
-    GlobeTileMeshCache, MaskQuads, QUAD_RANGE, StoredQuads, quad_triangle_indices, raster_vertices,
-};
+use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
 
 /// The slots of the programs' textures that the draws bind.
 const COLOR_STOPS_SLOT: usize = programs::COLOR_RELIEF.texture_slot("color_stops");
@@ -75,10 +69,7 @@ pub(crate) struct RenderColorReliefLayer {
     elevation_stops_texture: Option<Texture>,
     color_stops_texture: Option<Texture>,
 
-    static_data_shared_vertices: Option<VertexBuffer>,
-    /// The triangles of the static data's quad.
-    static_data_indices: Option<IndexBuffer>,
-    globe_meshes: GlobeTileMeshCache<RasterLayoutVertex>,
+    geometry: MaskedTileGeometry,
 }
 
 impl RenderColorReliefLayer {
@@ -245,9 +236,7 @@ impl Layer for RenderColorReliefLayer {
             color_stops: PremultipliedImage::new(Size::new(color_ramp_size, 1)),
             elevation_stops_texture: None,
             color_stops_texture: None,
-            static_data_shared_vertices: None,
-            static_data_indices: None,
-            globe_meshes: GlobeTileMeshCache::new(),
+            geometry: MaskedTileGeometry::new(),
         };
 
         // Initialize with default color ramp immediately to avoid
@@ -285,21 +274,11 @@ impl Layer for RenderColorReliefLayer {
         }
         let res = &mut cx.res;
         self.update_ramp_textures(res);
-        let RenderColorReliefLayer {
-            color_ramp_size,
-            elevation_stops_texture,
-            color_stops_texture,
-            static_data_shared_vertices,
-            static_data_indices,
-            globe_meshes,
-            ..
-        } = self;
+        let RenderColorReliefLayer { color_ramp_size, elevation_stops_texture, color_stops_texture, geometry, .. } =
+            self;
 
         let color_relief_shader =
             res.shader_key(&programs::COLOR_RELIEF, Uniforms::default(), cx.base.projection_variant);
-        let static_data_shared_vertices =
-            &*static_data_shared_vertices.get_or_insert_with(|| res.vertices(&raster_vertices()));
-        let static_data_indices = &*static_data_indices.get_or_insert_with(|| res.indexes(&quad_triangle_indices()));
         let (Some(elevation_stops_texture), Some(color_stops_texture)) =
             (elevation_stops_texture.as_ref(), color_stops_texture.as_ref())
         else {
@@ -307,7 +286,6 @@ impl Layer for RenderColorReliefLayer {
         };
 
         let tile_id = tile.draw_id();
-        let masking = &dem.masking;
         let dem_data = dem.dem();
         let unpack = DemUnpack::of(dem_data.encoding);
         let tile_props = ColorReliefTilePropsUBO {
@@ -320,29 +298,8 @@ impl Layer for RenderColorReliefLayer {
         };
         let dem_texture = dem_texture(previous.map(|previous| previous.dem), res, dem);
 
-        // The tile's geometry: the globe's mesh of its mask, the mask's
-        // quads, the whole tile's quad, or nothing for a tile that better
-        // tiles cover.
-        let (vertices, vertex_count, indices, ranges): (VertexBuffer, usize, IndexBuffer, Vec<DrawRange>) =
-            if cx.base.projection_variant == ProjectionVariant::Globe {
-                let globe_mesh = globe_meshes.get(res, &tile_id.canonical, masking.mask(), RasterLayoutVertex::new);
-                (
-                    globe_mesh.vertices.clone(),
-                    globe_mesh.vertices.count(),
-                    globe_mesh.indexes.clone(),
-                    globe_mesh.ranges.clone(),
-                )
-            } else {
-                let static_quad =
-                    |ranges| (static_data_shared_vertices.clone(), 4, static_data_indices.clone(), ranges);
-                match StoredQuads::of_mask(res, masking.mask()) {
-                    MaskQuads::Quads(quads) => {
-                        (quads.vertices.clone(), quads.vertices.count(), quads.indexes.clone(), quads.ranges)
-                    }
-                    MaskQuads::Whole => static_quad(vec![QUAD_RANGE]),
-                    MaskQuads::Nothing => static_quad(Vec::new()),
-                }
-            };
+        let TileGeometry { vertices, vertex_count, indexes, ranges } =
+            geometry.of_mask(res, cx.base.projection_variant, &tile_id.canonical, dem.masking.mask());
         let mut draw_textures = Textures::default();
         draw_textures[IMAGE_SLOT] = Some(dem_texture.texture.clone());
         draw_textures[ELEVATION_STOPS_SLOT] = Some(elevation_stops_texture.clone());
@@ -353,9 +310,9 @@ impl Layer for RenderColorReliefLayer {
             cull_face_mode: CullFaceMode::disabled(),
             mode: DrawMode::Triangles(),
             vertices: vec![VertexBinding::of::<RasterLayoutVertex>(&vertices)],
-            vertex_count: if ranges.is_empty() { 0 } else { vertex_count },
+            vertex_count,
             instances: None,
-            indexes: indices,
+            indexes,
             ranges,
             textures: draw_textures,
         });
@@ -369,9 +326,7 @@ impl Layer for RenderColorReliefLayer {
         render_tiles: &[FrameTile<'_, RenderColorReliefLayer>],
         out: &mut Draws,
     ) {
-        if cx.base.projection_variant == ProjectionVariant::Mercator {
-            self.globe_meshes.clear();
-        }
+        self.geometry.prepare(cx.base.projection_variant);
         self.update_ramp_textures(&mut cx.res);
         let RenderColorReliefLayer { elevation_stops_texture, color_stops_texture, .. } = self;
 

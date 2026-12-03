@@ -14,8 +14,7 @@ use std::time::Duration;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Composite, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Resources, Texture, Textures,
-    Uniforms, VertexBinding, VertexBuffer,
+    Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding,
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, ImageQuad, Layer, LayerValues, OnTerrain, PrepareCx,
@@ -24,7 +23,6 @@ use mln_engine::layer::{
 use mln_engine::source::RasterTiles;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::ShaderKey;
-use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -33,9 +31,7 @@ use mln_style::hash::HashMap;
 use mln_style::layers::Raster;
 use mln_style::types::{RasterResamplingType, ResamplingType};
 
-use crate::layers::quads::{
-    GlobeTileMeshCache, MaskQuads, QUAD_RANGE, StoredQuads, quad_triangle_indices, raster_vertices,
-};
+use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
 use crate::layers::raster::programs;
 use crate::layers::raster::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
 
@@ -47,23 +43,8 @@ const IMAGE1_SLOT: usize = programs::RASTER.texture_slot("image1");
 /// footprint, as many as most devices allow.
 const MAX_ANISOTROPY: u8 = 16;
 
-/// The tile extent's geometry, which a tile draws that its mask keeps
-/// whole.
-struct StaticGeometry {
-    vertices: VertexBuffer,
-    indexes: IndexBuffer,
-}
-
-impl StaticGeometry {
-    /// The tile extent's quad, made through `res`.
-    fn new(res: &mut Resources<'_>) -> StaticGeometry {
-        StaticGeometry { vertices: res.vertices(&raster_vertices()), indexes: res.indexes(&quad_triangle_indices()) }
-    }
-}
-
 pub(crate) struct RenderRasterLayer {
-    static_geometry: Option<StaticGeometry>,
-    globe_meshes: GlobeTileMeshCache<RasterLayoutVertex>,
+    geometry: MaskedTileGeometry,
     /// The textures of the images that the frame's tiles fade with, of
     /// parents that the layer doesn't draw, by image.
     parent_textures: HashMap<ImageId, Texture>,
@@ -79,7 +60,7 @@ pub(crate) struct ImageDraw {
     /// The draw's program and geometry, which the draw that fades with a
     /// parent's image draws too.
     shader: ShaderKey,
-    geometry: RasterGeometry,
+    geometry: TileGeometry,
     /// While the tile fades with a parent's image, the draw that blends with
     /// it, with the image's id.
     faded: Option<(ImageId, Mesh)>,
@@ -260,30 +241,20 @@ fn contrast_factor(contrast: f32) -> f32 {
     if contrast > 0.0 { 1.0 / (1.0 - contrast) } else { 1.0 + contrast }
 }
 
-/// The geometry of a raster draw: `vertex_count` vertices of `vertices`,
-/// and `ranges` of `indexes`.
-#[derive(Clone)]
-struct RasterGeometry {
-    vertices: VertexBuffer,
-    vertex_count: usize,
-    indexes: IndexBuffer,
-    ranges: Vec<DrawRange>,
-}
-
 /// The mesh of a raster draw of `geometry` with `shader`, which binds
 /// `texture` as its first image and `parent`, the image it fades with, as
 /// its second.
 fn new_mesh(
     res: &mut Resources<'_>,
     shader: &ShaderKey,
-    geometry: &RasterGeometry,
+    geometry: &TileGeometry,
     texture: &Texture,
     parent: &Texture,
 ) -> Mesh {
     let mut textures = Textures::default();
     textures[IMAGE0_SLOT] = Some(texture.clone());
     textures[IMAGE1_SLOT] = Some(parent.clone());
-    let RasterGeometry { vertices, vertex_count, indexes, ranges } = geometry.clone();
+    let TileGeometry { vertices, vertex_count, indexes, ranges } = geometry.clone();
     res.mesh(MeshDesc {
         shader: shader.clone(),
         color_mode: ColorMode::alpha_blended(),
@@ -305,11 +276,7 @@ impl Layer for RenderRasterLayer {
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
     fn new(_values: &LayerValues<Raster>) -> Self {
-        RenderRasterLayer {
-            static_geometry: None,
-            globe_meshes: GlobeTileMeshCache::new(),
-            parent_textures: HashMap::default(),
-        }
+        RenderRasterLayer { geometry: MaskedTileGeometry::new(), parent_textures: HashMap::default() }
     }
 
     fn tile_fade(values: &EvaluatedLayer<Raster>) -> Duration {
@@ -340,53 +307,20 @@ impl Layer for RenderRasterLayer {
         let sampler = Self::sampler_state(cx.values, mipmapped);
         let res = &mut cx.res;
         let raster_shader = res.shader_key(&programs::RASTER, Uniforms::default(), cx.base.projection_variant);
-        let static_geometry = self.static_geometry.get_or_insert_with(|| StaticGeometry::new(res));
         let tile_id = tile.draw_id();
         let draw_geometry = match data {
             // An image source's image draws on its mesh, once it has one.
             RasterTile::Image(image) => {
                 let mesh = image.mesh()?;
-                RasterGeometry {
+                TileGeometry {
                     vertices: mesh.vertices.clone(),
                     vertex_count: mesh.vertices.count(),
                     indexes: mesh.indexes.clone(),
                     ranges: vec![mesh.range],
                 }
             }
-            // A masked tile draws its mask's quads, and a whole one the
-            // static quad over the tile's extent. On the globe, the draw is
-            // the pole-capped grid of what the mask keeps.
             RasterTile::Tile(raster) => {
-                let mask = raster.masking.mask();
-                if cx.base.projection_variant == ProjectionVariant::Globe {
-                    let globe_mesh = self.globe_meshes.get(res, &tile_id.canonical, mask, RasterLayoutVertex::new);
-                    RasterGeometry {
-                        vertices: globe_mesh.vertices.clone(),
-                        vertex_count: globe_mesh.vertices.count(),
-                        indexes: globe_mesh.indexes.clone(),
-                        ranges: globe_mesh.ranges.clone(),
-                    }
-                } else {
-                    let static_quad = |vertex_count, ranges| RasterGeometry {
-                        vertices: static_geometry.vertices.clone(),
-                        vertex_count,
-                        indexes: static_geometry.indexes.clone(),
-                        ranges,
-                    };
-                    match StoredQuads::of_mask(res, mask) {
-                        MaskQuads::Quads(quads) => {
-                            let vertex_count = quads.vertices.count();
-                            RasterGeometry {
-                                vertices: quads.vertices,
-                                vertex_count,
-                                indexes: quads.indexes,
-                                ranges: quads.ranges,
-                            }
-                        }
-                        MaskQuads::Whole => static_quad(4, vec![QUAD_RANGE]),
-                        MaskQuads::Nothing => static_quad(0, Vec::new()),
-                    }
-                }
+                self.geometry.of_mask(res, cx.base.projection_variant, &tile_id.canonical, raster.masking.mask())
             }
         };
         let texture = Self::texture(previous, sampler, mipmapped, res, data);
@@ -410,9 +344,7 @@ impl Layer for RenderRasterLayer {
         render_tiles: &[FrameTile<'_, RenderRasterLayer>],
         out: &mut Draws,
     ) {
-        if cx.base.projection_variant == ProjectionVariant::Mercator {
-            self.globe_meshes.clear();
-        }
+        self.geometry.prepare(cx.base.projection_variant);
         let duration = Self::tile_fade(&cx.values.evaluated);
         let mut parent_images = Vec::new();
         for tile in render_tiles {
