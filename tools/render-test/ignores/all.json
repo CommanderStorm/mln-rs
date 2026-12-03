@@ -211,7 +211,6 @@
   "static/sky/atmosphere-blend/function": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels",
   "static/sparse-tileset/vectorbase": "Single pixels along the coasts differ from GL JS's",
   "static/terrain/fill-extrusion-vertical-gradient-pattern": "The extrusion stands where GL JS's does, its roof's edges on the same rows, but the pattern on its roof samples its texels a fraction of a pixel apart from GL JS's: 1602 of 262144 px differ on RADV, 1650 on llvmpipe and 1654 on lavapipe (0.6%)",
-  "static/terrain/heatmap": "Waits on draping heatmaps (#932). GL JS drapes a heatmap over terrain: each tile's kernels add up in a texture of the tile's own, which cuts them off at its edges, and that texture drapes over the surface. mln-rs stands each kernel on the ground under its center and adds them up on the screen. Where kernels cross the edge between the fixture's two tiles, 1692 of 262144 px differ on RADV, 1738 on llvmpipe and 1746 on lavapipe (0.67%)",
   "static/tile-lod/default": "The style spec's expected images draw lower-zoom tiles up to the horizon, where mln-rs, as MapLibre Native did, draws the sky",
   "static/video/default": "skip - https://github.com/mapbox/mapbox-gl-native/issues/601",
   "static/visibility/heatmap/visible": "The heatmap's pixels differ from GL JS's",
