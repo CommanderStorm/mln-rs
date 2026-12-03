@@ -307,8 +307,8 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
     ) {
         let Some(vertex_offset) = self.kind.vertex_offset() else { return };
         let elements = self.vertex_count(buffer);
-        match &mut self.kind {
-            PaintPropertyBinderKind::Constant { .. } => {}
+        let (expression, feature_map) = match &mut self.kind {
+            PaintPropertyBinderKind::Constant { .. } => return,
             PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
                 let evaluated = expression
                     .evaluate(&EvaluationContext { feature: Some(feature), ..*inputs }, default_value.clone());
@@ -316,13 +316,7 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                 let value = evaluated.attribute_value();
                 // The base attribute only.
                 buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&value[..T::DIMENSIONS]));
-                if let Some(id_str) = feature_id_to_string(&feature.id()) {
-                    feature_map.entry(id_str).or_default().push(FeatureVertexRange {
-                        feature_index: index,
-                        start: elements,
-                        end: length,
-                    });
-                }
+                (expression, feature_map)
             }
             PaintPropertyBinderKind::CompositeFunction {
                 expression, default_value, zoom_range, feature_map, ..
@@ -335,14 +329,19 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                 self.statistics.add(&max);
                 let value = zoom_stop_values(&min, &max);
                 buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&value[..2 * T::DIMENSIONS]));
-                if let Some(id_str) = feature_id_to_string(&feature.id()) {
-                    feature_map.entry(id_str).or_default().push(FeatureVertexRange {
-                        feature_index: index,
-                        start: elements,
-                        end: length,
-                    });
-                }
+                (expression, feature_map)
             }
+        };
+        // Only a feature state change rewrites the values, so only a binder
+        // that depends on feature state needs to find a feature's vertices.
+        if expression.expression().has(Dependency::FEATURE_STATE)
+            && let Some(id_str) = feature_id_to_string(&feature.id())
+        {
+            feature_map.entry(id_str).or_default().push(FeatureVertexRange {
+                feature_index: index,
+                start: elements,
+                end: length,
+            });
         }
     }
 
