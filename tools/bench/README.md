@@ -158,6 +158,7 @@ its sizes are the ones it uses.
 | `macro/query/point`                     | What does finding the features drawn under the pointer cost, on a city's map dense with labels?                                                         |
 | `macro/query/view`                      | What does finding every feature drawn in the view cost, on a city's map dense with labels?                                                              |
 | `macro/tile-server/street`              | What does a tile server's renderer spend on each new tile of a city, from zoom 7 to 14?                                                                 |
+| `macro/download/bay-area`               | What does downloading an offline region of a city and its surroundings, from zoom 0 to 14, cost per tile?                                               |
 
 Micro scenarios read what a map over the fixtures reads: Liberty's style, its
 expressions, a sparse and a dense street tile as MVT and MLT, Tokyo's labels,
@@ -173,10 +174,12 @@ Macro scenarios drive a map over the fixtures one step at a time on the
 scenario's own thread (see [Driving a map](#driving-a-map)), the core that the
 runtime runs on its thread, with its background work on that thread too.
 `macro/navigate` and the `macro/load/street-` scenarios load over a simulated
-network (see [Network and cache](#network-and-cache)). `macro/load/runtime`
-instead loads a map through `mln_runtime`, as an application or the C API does:
-its thread, its pool's workers and an offscreen render session, which interleave
-differently from run to run.
+network (see [Network and cache](#network-and-cache)), and `macro/download`
+downloads an offline region over it into a database on disk, whose worker runs
+on the scenario's thread too (`mln_engine::bench::RegionWorker`).
+`macro/load/runtime` instead loads a map through `mln_runtime`, as an
+application or the C API does: its thread, its pool's workers and an offscreen
+render session, which interleave differently from run to run.
 
 ## Fixtures
 

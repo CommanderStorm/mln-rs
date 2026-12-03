@@ -419,6 +419,63 @@ impl WorkerJob {
     }
 }
 
+#[cfg(feature = "sqlite")]
+pub use region_worker::RegionWorker;
+
+#[cfg(feature = "sqlite")]
+mod region_worker {
+    use std::sync::Arc;
+
+    use crate::Registry;
+    use crate::offline::Downloads;
+    use crate::storage::FileSource;
+    use crate::storage::database_file_source::{DatabaseQueue, DatabaseWorker};
+    use crate::storage::offline::{
+        OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionMetadata, OfflineRegionObserver,
+    };
+    use crate::storage::offline_database::DatabaseError;
+
+    /// An offline database and its regions' downloads, as
+    /// [`region_database`](crate::offline::region_database) makes them, whose
+    /// worker runs on the caller's thread: what they're sent, a response from
+    /// the network included, waits for [`run`](Self::run).
+    pub struct RegionWorker {
+        queue: DatabaseQueue<Downloads>,
+        worker: DatabaseWorker<Downloads>,
+    }
+
+    impl RegionWorker {
+        /// A database at `cache_path` whose regions download through `network`
+        /// and read their styles against `registry`.
+        #[must_use]
+        pub fn new(cache_path: &str, network: Arc<dyn FileSource>, registry: Arc<Registry>) -> RegionWorker {
+            let (queue, worker) = crate::offline::region_worker(cache_path, network, registry);
+            RegionWorker { queue, worker }
+        }
+
+        /// Creates a region of `definition` and starts its download, which
+        /// reports to `observer`.
+        pub fn download(
+            &mut self,
+            definition: &OfflineRegionDefinition,
+            observer: Box<dyn OfflineRegionObserver>,
+        ) -> Result<(), DatabaseError> {
+            let DatabaseWorker { db, extension } = &mut self.worker;
+            let region = db.create_region(definition, &OfflineRegionMetadata::new())?;
+            let download = extension.download(db, region.id)?;
+            download.set_observer(Some(observer));
+            download.set_state(OfflineRegionDownloadState::Active);
+            Ok(())
+        }
+
+        /// Runs what the database and its downloads have to do now, until none
+        /// is left. Returns whether there was any.
+        pub fn run(&mut self) -> bool {
+            self.queue.run_once(&mut self.worker)
+        }
+    }
+}
+
 /// What `dependencies` resolve to: the glyphs of the ranges that `load`
 /// gives for the style's glyph URL, and the style's images, packed into an
 /// atlas as the renderer packs them.

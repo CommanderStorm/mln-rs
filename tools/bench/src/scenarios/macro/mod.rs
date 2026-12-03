@@ -1,6 +1,7 @@
 //! One scenario per thing a user waits for or feels, on a whole map over
 //! the fixtures.
 
+pub(crate) mod download;
 pub(crate) mod frame;
 pub(crate) mod load;
 pub(crate) mod navigate;

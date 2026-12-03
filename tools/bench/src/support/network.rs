@@ -624,6 +624,12 @@ impl Network {
         Arc::new(builder.build())
     }
 
+    /// The online file source over the network, as an application hands its
+    /// database for offline downloads.
+    pub(crate) fn online(&self) -> Arc<dyn FileSource> {
+        Arc::clone(&self.source)
+    }
+
     /// Carries the transfers from now on over `profile`.
     pub(crate) fn set_profile(&self, profile: Profile) {
         self.simulator.state.lock().profile = profile;

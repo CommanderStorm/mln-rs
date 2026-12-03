@@ -44,7 +44,9 @@ pub struct DatabaseWorker<E: 'static> {
 type MakeExtension<E> = Box<dyn FnOnce(DatabaseQueue<E>, Option<Arc<dyn FileSource>>) -> E + Send>;
 
 impl<E: 'static> DatabaseWorker<E> {
-    fn new(
+    /// The worker of a database at `cache_path`, with the extension that
+    /// `make` makes, whose tasks run from `queue`.
+    pub(crate) fn new(
         queue: &DatabaseQueue<E>,
         network: Option<Arc<dyn FileSource>>,
         cache_path: &str,

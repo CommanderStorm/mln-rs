@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use crate::offline::offline_download::{Downloads, Post};
 use crate::storage::database_file_source::DatabaseQueue;
+#[cfg(feature = "bench")]
+use crate::storage::database_file_source::DatabaseWorker;
 use crate::storage::offline::{
     OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionExpiry, OfflineRegionMetadata,
     OfflineRegionObserver, OfflineRegionStatus, OfflineRegions,
@@ -25,9 +27,28 @@ pub fn region_database(
     network: Option<Arc<dyn FileSource>>,
     registry: Arc<crate::Registry>,
 ) -> RegionDatabase {
-    DatabaseFileSource::with_extension(cache_path, network, false, |worker, network| {
-        Downloads::new(network, post_to(worker), registry)
-    })
+    DatabaseFileSource::with_extension(cache_path, network, false, downloads(registry))
+}
+
+/// [`region_database`]'s worker at `cache_path`, and the queue that it and
+/// its downloads post to, with no thread: the caller runs the queue.
+#[cfg(feature = "bench")]
+pub(crate) fn region_worker(
+    cache_path: &str,
+    network: Arc<dyn FileSource>,
+    registry: Arc<crate::Registry>,
+) -> (DatabaseQueue<Downloads>, DatabaseWorker<Downloads>) {
+    let queue = DatabaseQueue::new();
+    let worker = DatabaseWorker::new(&queue, Some(network), cache_path, false, Box::new(downloads(registry)));
+    (queue, worker)
+}
+
+/// Makes a database worker's downloads, which read their styles against
+/// `registry`.
+fn downloads(
+    registry: Arc<crate::Registry>,
+) -> impl FnOnce(DatabaseQueue<Downloads>, Option<Arc<dyn FileSource>>) -> Downloads + Send + 'static {
+    |worker, network| Downloads::new(network, post_to(worker), registry)
 }
 
 /// Posts a download's task to the database's worker.

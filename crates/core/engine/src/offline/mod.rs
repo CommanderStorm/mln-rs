@@ -6,7 +6,11 @@
 mod database_file_source;
 mod offline_download;
 
+#[cfg(feature = "bench")]
+pub(crate) use database_file_source::region_worker;
 pub use database_file_source::{DatabaseFileSourceExt, RegionDatabase, region_database};
+#[cfg(feature = "bench")]
+pub(crate) use offline_download::Downloads;
 
 #[cfg(test)]
 mod tests;
