@@ -1,0 +1,33 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "A polygon of a version 1 vector tile, whose spec doesn't require its rings to be wound by role or kept simple, fills in blue on white where its rings enclose under the even-odd rule: at the top left a square with a square hole wound the same way, at the top right a square wound the other way, and below them a ring that crosses itself as a bowtie, whose left and right triangles fill.",
+      "width": 128,
+      "height": 128
+    }
+  },
+  "center": [0, 0],
+  "zoom": 0,
+  "sources": {
+    "polygons": {
+      "type": "vector",
+      "maxzoom": 0,
+      "tiles": ["local://tiles/0-0-0.version-1-polygons.mvt"]
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "white"}
+    },
+    {
+      "id": "polygons",
+      "type": "fill",
+      "source": "polygons",
+      "source-layer": "polygons",
+      "paint": {"fill-color": "blue", "fill-antialias": false}
+    }
+  ]
+}
