@@ -22,7 +22,7 @@ use mln_style::feature::{
 };
 use mln_style::geo::WrapMode;
 use mln_style::geometry::Point;
-use mln_style::hash::{HashMap, HashSet};
+use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::{AlignmentType, CirclePitchScaleType, TranslateAnchorType};
 
@@ -338,15 +338,22 @@ pub struct IndexedSubfeature {
 }
 
 /// A box of a feature index: one ring of a feature.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, mln_wire::Wire)]
 struct Entry {
     /// The feature's index in its source layer.
-    index: usize,
+    index: u32,
     /// The order the feature was inserted in; a query returns later features
     /// first.
-    sort_index: usize,
-    source_layer_name: Arc<str>,
-    bucket_leader_id: Arc<str>,
+    sort_index: u32,
+    /// The feature's [`Origin`], by its index in the feature index's.
+    origin: u32,
+}
+
+/// The source layer of features, and the leader of the bucket they are in.
+#[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
+struct Origin {
+    source_layer_name: String,
+    bucket_leader_id: String,
 }
 
 /// A box's min x, min y, max x and max y, in tile units.
@@ -357,9 +364,9 @@ pub(crate) struct FeatureIndexBuilder {
     /// The rings' entries and boxes, in insertion order.
     entries: Vec<Entry>,
     boxes: Vec<Bounds>,
-    sort_index: usize,
-    source_layer_names: HashSet<Arc<str>>,
-    bucket_layer_ids: HashMap<Arc<str>, Vec<String>>,
+    origins: Vec<Origin>,
+    sort_index: u32,
+    bucket_layer_ids: HashMap<String, Vec<String>>,
     tile_data: Option<TileData>,
 }
 
@@ -370,40 +377,41 @@ impl FeatureIndexBuilder {
         FeatureIndexBuilder {
             entries: Vec::new(),
             boxes: Vec::new(),
+            origins: Vec::new(),
             sort_index: 0,
-            source_layer_names: HashSet::default(),
             bucket_layer_ids: HashMap::default(),
             tile_data,
         }
     }
 
-    fn intern_layer_name(&mut self, name: &str) -> Arc<str> {
-        if let Some(existing) = self.source_layer_names.get(name) {
-            return Arc::clone(existing);
-        }
-        let name: Arc<str> = Arc::from(name);
-        self.source_layer_names.insert(Arc::clone(&name));
-        name
-    }
-
-    fn intern_leader_id(&mut self, id: &str) -> Arc<str> {
-        if let Some((existing, _)) = self.bucket_layer_ids.get_key_value(id) {
-            return Arc::clone(existing);
-        }
-        let id: Arc<str> = Arc::from(id);
-        self.bucket_layer_ids.insert(Arc::clone(&id), Vec::new());
-        id
-    }
-
     /// Records the layers of the bucket whose leader is `bucket_leader_id`,
     /// which a query of the bucket's features looks at.
     pub(crate) fn set_bucket_layer_ids(&mut self, bucket_leader_id: &str, layer_ids: &[String]) {
-        let key = self.intern_leader_id(bucket_leader_id);
-        self.bucket_layer_ids.insert(key, layer_ids.to_vec());
+        self.bucket_layer_ids.insert(bucket_leader_id.to_owned(), layer_ids.to_vec());
+    }
+
+    /// The index of the origin of features of `source_layer_name` in the
+    /// bucket of `bucket_leader_id`, added if new.
+    fn origin(&mut self, source_layer_name: &str, bucket_leader_id: &str) -> u32 {
+        // A layout inserts a bucket's features together, so the origin is
+        // most often the last one.
+        let found = self.origins.iter().rposition(|origin| {
+            origin.source_layer_name == source_layer_name && origin.bucket_leader_id == bucket_leader_id
+        });
+        let index = found.unwrap_or_else(|| {
+            self.origins.push(Origin {
+                source_layer_name: source_layer_name.to_owned(),
+                bucket_leader_id: bucket_leader_id.to_owned(),
+            });
+            self.origins.len() - 1
+        });
+        index as u32
     }
 
     /// Adds the feature at `index` of `source_layer_name`, with the box of
-    /// each of its rings that reaches into the tile.
+    /// each of its rings that reaches into the tile, to the bucket of
+    /// `bucket_leader_id`, whose layers [`set_bucket_layer_ids`](Self::set_bucket_layer_ids)
+    /// recorded.
     pub(crate) fn insert(
         &mut self,
         geometries: &GeometryCollection,
@@ -411,8 +419,11 @@ impl FeatureIndexBuilder {
         source_layer_name: &str,
         bucket_leader_id: &str,
     ) {
-        let source_layer_name = self.intern_layer_name(source_layer_name);
-        let bucket_leader_id = self.intern_leader_id(bucket_leader_id);
+        // No source layer holds more features than a u32 counts.
+        let Ok(index) = u32::try_from(index) else {
+            return;
+        };
+        let origin = self.origin(source_layer_name, bucket_leader_id);
         let sort_index = self.sort_index;
         self.sort_index += 1;
         for ring in geometries.iter() {
@@ -421,12 +432,7 @@ impl FeatureIndexBuilder {
             };
             let extent = constants::EXTENT;
             if i32::from(min.x) < extent && i32::from(min.y) < extent && max.x >= 0 && max.y >= 0 {
-                self.entries.push(Entry {
-                    index,
-                    sort_index,
-                    source_layer_name: Arc::clone(&source_layer_name),
-                    bucket_leader_id: Arc::clone(&bucket_leader_id),
-                });
+                self.entries.push(Entry { index, sort_index, origin });
                 self.boxes.push([min.x, min.y, max.x, max.y]);
             }
         }
@@ -439,6 +445,7 @@ impl FeatureIndexBuilder {
             tree: OnceLock::new(),
             entries: self.entries,
             boxes: self.boxes,
+            origins: self.origins,
             bucket_layer_ids: self.bucket_layer_ids,
             tile_data: self.tile_data,
         }
@@ -467,7 +474,8 @@ pub struct FeatureIndex {
     /// The rings' entries and boxes, in insertion order.
     entries: Vec<Entry>,
     boxes: Vec<Bounds>,
-    bucket_layer_ids: HashMap<Arc<str>, Vec<String>>,
+    origins: Vec<Origin>,
+    bucket_layer_ids: HashMap<String, Vec<String>>,
     tile_data: Option<TileData>,
 }
 
@@ -555,7 +563,8 @@ impl FeatureIndex {
         features.sort_unstable_by_key(|feature| Reverse(feature.sort_index));
         features.dedup_by_key(|feature| feature.sort_index);
         for feature in features {
-            let entry = (feature.index, &*feature.source_layer_name, &*feature.bucket_leader_id);
+            let origin = &self.origins[feature.origin as usize];
+            let entry = (feature.index as usize, &*origin.source_layer_name, &*origin.bucket_leader_id);
             self.add_feature(result, entry, selection, Some(region))?;
         }
         Ok(())
@@ -686,7 +695,7 @@ impl FeatureIndex {
     /// The bucket leaders and their layer ids (sorted, for inspection).
     #[must_use]
     pub(crate) fn bucket_layer_ids(&self) -> VecMap<String, Vec<String>> {
-        self.bucket_layer_ids.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+        self.bucket_layer_ids.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 }
 
@@ -723,96 +732,47 @@ pub fn translate_query_geometry(
     )
 }
 
-/// A `FeatureIndex` as it crosses, for a tile worker in another wasm instance
-/// (`tile/worker_codec`): its entries and boxes, each string once, and not
-/// its tile data, which the side that gets the index has (it sent it).
-#[derive(mln_wire::Wire)]
-struct WireIndex {
-    strings: Vec<String>,
-    bucket_layer_ids: VecMap<String, Vec<String>>,
-    elements: Vec<WireEntry>,
-}
-
-/// An [`Entry`], with indices into `strings`, and its box.
-#[derive(mln_wire::Wire)]
-struct WireEntry {
-    index: usize,
-    sort_index: usize,
-    source_layer_name: u32,
-    bucket_leader_id: u32,
-    bounds: Bounds,
-}
-
 impl FeatureIndex {
-    fn to_wire(&self) -> WireIndex {
-        let mut strings: Vec<String> = Vec::new();
-        let mut string_ids: HashMap<*const u8, u32> = HashMap::default();
-        let mut intern = |s: &Arc<str>| -> u32 {
-            *string_ids.entry(s.as_ptr()).or_insert_with(|| {
-                strings.push(s.to_string());
-                (strings.len() - 1) as u32
-            })
-        };
-        let elements = self
-            .entries
-            .iter()
-            .zip(&self.boxes)
-            .map(|(entry, bounds)| WireEntry {
-                index: entry.index,
-                sort_index: entry.sort_index,
-                source_layer_name: intern(&entry.source_layer_name),
-                bucket_leader_id: intern(&entry.bucket_leader_id),
-                bounds: *bounds,
-            })
-            .collect();
-        WireIndex { strings, bucket_layer_ids: self.bucket_layer_ids(), elements }
-    }
-
     /// The bucket leader of each box, in the order they were inserted.
     #[cfg(test)]
     pub(crate) fn leaders(&self) -> Vec<&str> {
-        self.entries.iter().map(|entry| &*entry.bucket_leader_id).collect()
+        self.entries.iter().map(|entry| &*self.origins[entry.origin as usize].bucket_leader_id).collect()
     }
 
     /// The index as it crosses, without its tile data.
     #[cfg(test)]
     pub(crate) fn encode_grid(&self) -> Vec<u8> {
-        mln_wire::to_vec(&self.to_wire()).unwrap()
+        mln_wire::to_vec(self).unwrap()
     }
 }
 
-/// An index crosses without its tile data, which the side that reads it
-/// sets (`set_data`).
+/// An index crosses, for a tile worker in another wasm instance
+/// (`tile/worker_codec`), without its tile data, which the side that reads
+/// it has (it sent it) and sets (`set_data`).
 impl mln_wire::Wire for FeatureIndex {
     fn write(&self, w: &mut mln_wire::Writer<'_>) {
-        self.to_wire().write(w);
+        self.origins.write(w);
+        self.bucket_layer_ids().write(w);
+        self.entries.write(w);
+        self.boxes.write(w);
     }
 
     fn read(r: &mut mln_wire::Reader<'_>) -> Option<Self> {
-        let parts = WireIndex::read(r)?;
-        let mut builder = FeatureIndexBuilder::new(None);
-        let strings: Vec<Arc<str>> = parts.strings.iter().map(|string| builder.intern_layer_name(string)).collect();
-        for (leader, layer_ids) in &parts.bucket_layer_ids {
-            builder.set_bucket_layer_ids(leader, layer_ids);
+        let origins = Vec::<Origin>::read(r)?;
+        let bucket_layer_ids = VecMap::<String, Vec<String>>::read(r)?;
+        let entries = Vec::<Entry>::read(r)?;
+        let boxes = Vec::<Bounds>::read(r)?;
+        if entries.len() != boxes.len() {
+            return r.fail("feature index entries and boxes differ in number");
         }
-        for element in parts.elements {
-            let (Some(source_layer_name), Some(bucket_leader_id)) =
-                (strings.get(element.source_layer_name as usize), strings.get(element.bucket_leader_id as usize))
-            else {
-                return r.fail("feature index string out of range");
-            };
-            // The leaders share the strings of `bucket_layer_ids`, as `insert`
-            // interns them.
-            let bucket_leader_id = builder.intern_leader_id(bucket_leader_id);
-            builder.entries.push(Entry {
-                index: element.index,
-                sort_index: element.sort_index,
-                source_layer_name: Arc::clone(source_layer_name),
-                bucket_leader_id,
-            });
-            builder.boxes.push(element.bounds);
+        if entries.iter().any(|entry| entry.origin as usize >= origins.len()) {
+            return r.fail("feature index origin out of range");
         }
-        Some(builder.finish())
+        let bucket_layer_ids: HashMap<String, Vec<String>> = bucket_layer_ids.into_iter().collect();
+        if origins.iter().any(|origin| !bucket_layer_ids.contains_key(&origin.bucket_leader_id)) {
+            return r.fail("feature index bucket leader unknown");
+        }
+        Some(FeatureIndex { tree: OnceLock::new(), entries, boxes, origins, bucket_layer_ids, tile_data: None })
     }
 }
 
