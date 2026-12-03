@@ -9,12 +9,20 @@ import pathlib
 import subprocess
 import tempfile
 import urllib.parse
+import zipfile
 
 from tools.ci.baseline import (
     download_main_baseline,
     gh_api_bytes,
     gh_api_json,
     safe_extract_zip,
+)
+from tools.ci.pr_comment.baseline_gap import (
+    BaselineGap,
+    find_baseline_gap,
+    gap_note,
+    render_gap_details,
+    tested_base,
 )
 from tools.ci.pr_comment.bench import (
     BenchMover,
@@ -121,6 +129,9 @@ class ReportData:
     sizes: list[SizeEntry] = dataclasses.field(default_factory=list)
     bench: BenchReport | None = None
     expectations: RenderExpectations | None = None
+    # By baseline commit, for the baselines that aren't the commit this run
+    # merged the PR into.
+    baseline_gaps: dict[str, BaselineGap] = dataclasses.field(default_factory=dict)
 
 
 def _render_preview_row(preview: PreviewInfo) -> str | None:
@@ -138,6 +149,14 @@ def render_comment(report: ReportData) -> str | None:
     """Render the full sticky PR summary comment, or None if there is nothing to show."""
     rows: list[tuple[str, str]] = []
     details_blocks: list[str] = []
+    gaps: dict[str, BaselineGap] = {}
+
+    def with_gap_notes(cell: str, baselines: list[str]) -> str:
+        for sha in baselines:
+            if gap := report.baseline_gaps.get(sha):
+                gaps[sha] = gap
+                cell += f" · {gap_note(gap)}"
+        return cell
 
     if report.preview is not None:
         preview_cell = _render_preview_row(report.preview)
@@ -158,13 +177,14 @@ def render_comment(report: ReportData) -> str | None:
 
     if report.sizes:
         size_cell, size_details = render_size_row(report.sizes)
-        rows.append(("Binary size", size_cell))
+        size_baselines = sorted({entry.base_sha for entry in report.sizes if entry.base_sha})
+        rows.append(("Binary size", with_gap_notes(size_cell, size_baselines)))
         if size_details:
             details_blocks.append(size_details)
 
     if report.bench is not None:
         bench_cell, bench_details = render_bench_row(report.bench)
-        rows.append(("Benchmarks", bench_cell))
+        rows.append(("Benchmarks", with_gap_notes(bench_cell, [report.bench.base_commit])))
         if bench_details:
             details_blocks.append(bench_details)
 
@@ -188,6 +208,7 @@ def render_comment(report: ReportData) -> str | None:
     for label, value in rows:
         parts.append(f"| **{label}** | {value} |")
 
+    details_blocks.extend(render_gap_details(report.repository, gap) for gap in gaps.values())
     if details_blocks:
         parts.append("")
         parts.extend(details_blocks)
@@ -275,6 +296,19 @@ def load_preview(files: list[pathlib.Path], head_sha: str) -> PreviewInfo | None
     return None
 
 
+def load_merge_sha(files: list[pathlib.Path]) -> str | None:
+    for path in files:
+        if path.name != "tested.json":
+            continue
+        try:
+            payload = json.loads(path.read_text())
+        except (OSError, ValueError):  # Malformed JSON or text that isn't UTF-8.
+            return None
+        sha = payload.get("merge_sha") if isinstance(payload, dict) else None
+        return sha if isinstance(sha, str) else None
+    return None
+
+
 def upsert_comment(repo: str, pr_number: int, body: str) -> None:
     pages = gh_api_json(
         f"repos/{repo}/issues/{pr_number}/comments?per_page=100", paginate=True
@@ -347,8 +381,20 @@ def update_pr_comment(repo: str, run_id: str) -> None:
     bench: BenchReport | None = None
     render_results: dict[str, object] = {}
 
+    # The commit this run merged the PR into, which every compared artifact's
+    # side builds on.
+    merge_base: str | None = None
+    tested = next((a for a in artifacts if a.get("name") == "ci-report-tested"), None)
+
     with tempfile.TemporaryDirectory() as tmp:
         workdir = pathlib.Path(tmp)
+        if tested is not None:
+            try:
+                merge_sha = load_merge_sha(download_artifact_files(repo, tested, workdir))
+            except (subprocess.CalledProcessError, ValueError, zipfile.BadZipFile):
+                merge_sha = None  # The comment goes on without the baselines' gaps.
+            if merge_sha is not None:
+                merge_base = tested_base(repo, merge_sha, head_sha)
         for artifact in artifacts:
             name = artifact.get("name", "")
             if name == "ci-report-preview":
@@ -374,7 +420,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
                     repo,
                     name,
                     workdir / f"baseline-{name}",
-                    preferred_sha=base_sha,
+                    preferred_sha=merge_base or base_sha,
                 )
                 if baseline is not None:
                     matched_base_sha, base_files = baseline
@@ -434,6 +480,15 @@ def update_pr_comment(repo: str, run_id: str) -> None:
         parse_unneeded_expectations(render_results),
     )
 
+    baselines = {entry.base_sha for entry in size_entries if entry.base_sha}
+    if bench is not None:
+        baselines.add(bench.base_commit)
+    baseline_gaps: dict[str, BaselineGap] = {}
+    if merge_base is not None:
+        for sha in sorted(baselines):
+            if gap := find_baseline_gap(repo, sha, merge_base):
+                baseline_gaps[sha] = gap
+
     report = ReportData(
         repository=repo,
         pr_number=pr_number,
@@ -445,6 +500,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
         sizes=size_entries,
         bench=bench,
         expectations=expectations,
+        baseline_gaps=baseline_gaps,
     )
     body = render_comment(report)
     if body is None:

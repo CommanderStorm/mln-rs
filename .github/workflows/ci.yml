@@ -78,6 +78,23 @@ jobs:
           RUBBERSTAMP_UNITS: ${{ steps.rubberstamp.outputs.units }}
         run: bash .config/mise/tasks/ci/plan
 
+      # The merge of the PR into its base branch that every job of the run
+      # checks out. The PR comment lists the commits of its first parent that
+      # a `main` baseline lacks (tools/ci/pr_comment/baseline_gap.py).
+      - name: Record the tested merge commit
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          jq -n --arg sha "$GITHUB_SHA" '{merge_sha: $sha}' > "$RUNNER_TEMP/tested.json"
+
+      - name: Upload the tested merge commit for the PR comment
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-tested
+          path: ${{ runner.temp }}/tested.json
+          retention-days: 7
+          if-no-files-found: error
+
   # The formatters and linters (`mise run check`, .config/hk.pkl), CI planner
   # tests, the API docs as docs.rs builds them, clippy for wasm32 and 32-bit x86
   # Linux, the minimum Rust that Cargo.toml declares and the C library's

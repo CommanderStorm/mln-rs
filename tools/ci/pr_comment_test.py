@@ -38,6 +38,13 @@ from tools.ci.pr_comment import (
     sanitize_preview_url,
     sanitize_raw_url,
 )
+from tools.ci.pr_comment.baseline_gap import (
+    MAX_GAP_COMMITS,
+    BaselineGap,
+    GapCommit,
+    find_baseline_gap,
+    tested_base,
+)
 
 
 class PathAndLcovTest(unittest.TestCase):
@@ -454,6 +461,127 @@ class SanitizeAndRenderTest(unittest.TestCase):
         self.assertIn("No count changes beyond noise across 1 scenarios", body)
         self.assertNotIn("<details>", body)
 
+
+
+def _sha(n: int) -> str:
+    return f"{n:07x}" + "0" * 33
+
+
+def _compare_response(ahead_by: int, behind_by: int, titles: list[str]) -> dict:
+    return {
+        "ahead_by": ahead_by,
+        "behind_by": behind_by,
+        "commits": [
+            {"sha": _sha(100 + i), "commit": {"message": f"{title}\n\nbody"}}
+            for i, title in enumerate(titles)
+        ],
+    }
+
+
+class BaselineGapTest(unittest.TestCase):
+    BASE = _sha(1)
+    BASELINE = _sha(2)
+
+    def test_find_baseline_gap(self) -> None:
+        cases = [
+            ("exact base", self.BASE, [], None),
+            (
+                "older baseline",
+                self.BASELINE,
+                [_compare_response(2, 0, ["perf: a (#1)", "perf: b (#2)"])],
+                (2, ["perf: a (#1)", "perf: b (#2)"], 0, []),
+            ),
+            (
+                "newer baseline",
+                self.BASELINE,
+                [_compare_response(0, 1, []), _compare_response(1, 0, ["feat: c (#3)"])],
+                (0, [], 1, ["feat: c (#3)"]),
+            ),
+        ]
+        for name, baseline, responses, expected in cases:
+            with self.subTest(name), mock.patch(
+                "tools.ci.pr_comment.baseline_gap.gh_api_json", side_effect=responses
+            ) as api:
+                gap = find_baseline_gap("maplibre/mln-rs", baseline, self.BASE)
+                self.assertEqual(api.call_count, len(responses))
+                if expected is None:
+                    self.assertIsNone(gap)
+                    continue
+                assert gap is not None
+                self.assertEqual(
+                    (
+                        gap.behind,
+                        [c.title for c in gap.behind_commits],
+                        gap.ahead,
+                        [c.title for c in gap.ahead_commits],
+                    ),
+                    expected,
+                )
+
+    def test_tested_base_is_the_first_parent_of_a_merge_of_the_head(self) -> None:
+        head, merge = _sha(3), _sha(4)
+        cases = [
+            ("merge of the head", [self.BASE, head], self.BASE),
+            ("merge of another commit", [self.BASE, _sha(5)], None),
+            ("not a merge", [self.BASE], None),
+        ]
+        for name, parents, expected in cases:
+            with self.subTest(name), mock.patch(
+                "tools.ci.pr_comment.baseline_gap.gh_api_json",
+                return_value={"parents": [{"sha": sha} for sha in parents]},
+            ):
+                self.assertEqual(tested_base("maplibre/mln-rs", merge, head), expected)
+
+    def test_render_lists_the_commits_a_baseline_gap_adds(self) -> None:
+        bench = parse_bench_report(
+            {"base_commit": self.BASELINE, "harness": "h", "base_harness": "h", "scenarios": []}
+        )
+        assert bench is not None
+        many = [GapCommit(_sha(100 + i), f"perf: change {i} (#{i})") for i in range(20)]
+        cases = [
+            ("exact base", {}, [], []),
+            (
+                "older baseline",
+                {self.BASELINE: BaselineGap(self.BASELINE, 2, many[:2], 0, [])},
+                [
+                    f"(vs `{self.BASELINE[:7]}`) · baseline `{self.BASELINE[:7]}` is 2 commits behind this PR's base |",
+                    "counts these commits together with this PR",
+                    f"- [`{_sha(101)[:7]}`](https://github.com/maplibre/mln-rs/commit/{_sha(101)}) "
+                    "perf\\: change 1 \\(\\#1\\)",
+                ],
+                ["…and"],
+            ),
+            (
+                "truncated",
+                {self.BASELINE: BaselineGap(self.BASELINE, 30, many, 1, many[:1])},
+                [
+                    "is 30 commits behind and 1 ahead of this PR's base",
+                    "perf\\: change 19 ",
+                    f"- *…and {30 - MAX_GAP_COMMITS} more*",
+                    "baseline also has these commits, which this run lacks",
+                ],
+                [f"perf\\: change {19 - MAX_GAP_COMMITS} "],
+            ),
+        ]
+        for name, gaps, present, absent in cases:
+            with self.subTest(name):
+                body = render_comment(
+                    ReportData(
+                        repository="maplibre/mln-rs",
+                        pr_number=42,
+                        head_sha="abcdef1234567890",
+                        run_url="https://github.com/maplibre/mln-rs/actions/runs/1",
+                        is_fork=False,
+                        bench=bench,
+                        baseline_gaps=gaps,
+                    )
+                )
+                assert body is not None
+                self.assertEqual(body.count("this PR's base"), 2 if gaps else 0)
+                for text in present:
+                    self.assertIn(text, body)
+                for text in absent:
+                    self.assertNotIn(text, body)
 
 
 class RenderExpectationsTest(unittest.TestCase):
