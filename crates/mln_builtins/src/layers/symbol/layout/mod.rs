@@ -10,6 +10,7 @@ mod shaping;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use glam::Vec2;
 use mln_engine::MapMode;
 use mln_engine::image::ImageType;
 use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
@@ -17,11 +18,15 @@ use mln_engine::placement::Overlap;
 use mln_engine::text::glyph::{GlyphFont, GlyphID};
 use mln_engine::text::tagged_string::SectionOptions;
 use mln_engine::text::{TaggedString, shape_arabic};
+use mln_engine::tile::cut::{AncestorFeature, Uncut};
 use mln_style::collections::VecMap;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, GlobalStateMap};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature as _};
+use mln_style::geometry::FeatureType;
+use mln_style::hash::HashSet;
 use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::evaluated::Evaluated;
@@ -38,8 +43,57 @@ use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{SortKeyRange, SymbolBucket};
 use crate::layers::symbol::feature::SymbolFeature;
 use crate::layers::symbol::instance::{LaidOutSymbol, SymbolInstancePools};
-use crate::layers::symbol::merge_lines::merge_lines;
+use crate::layers::symbol::merge_lines::merge_joined_lines;
 use crate::layers::symbol::placement::collision::{icon_overlap, text_overlap};
+
+/// How a cut tile's ancestor's units map to the tile's.
+#[derive(Clone, Copy, Debug)]
+struct CutTransform {
+    /// The tile's units in one of the ancestor's.
+    scale: f64,
+    /// Where the ancestor's origin is in the tile's units.
+    origin: [f64; 2],
+}
+
+impl CutTransform {
+    /// `point`, in the ancestor's units, in the tile's.
+    fn to_cut(self, point: Vec2) -> Vec2 {
+        let [x, y] = [0, 1].map(|axis| f64::from(point[axis]) * self.scale + self.origin[axis]);
+        Vec2::new(x as f32, y as f32)
+    }
+}
+
+/// The ancestor's features within a tile of the cut tile, not in it, whose
+/// first lines connect, end to end, to a first line of one in it: those
+/// whose lines may merge with its features'. In the ancestor's order.
+fn joinable(uncut: Uncut<'_>, len: usize) -> impl Iterator<Item = &AncestorFeature> {
+    fn ends(geometry: &GeometryCollection) -> Option<[(i16, i16); 2]> {
+        let line = geometry.first()?;
+        let (first, last) = (line.first()?, line.last()?);
+        Some([(first.x, first.y), (last.x, last.y)])
+    }
+    let mut connected: HashSet<(i16, i16)> =
+        (0..len).filter_map(|i| uncut.geometry(i)).filter_map(ends).flatten().collect();
+    let nearby = || uncut.nearby(i64::from(EXTENT));
+    let mut pending: Vec<(usize, [(i16, i16); 2])> =
+        nearby().enumerate().filter_map(|(i, feature)| Some((i, ends(feature.geometries().ok()?.as_ref())?))).collect();
+    let mut joining = HashSet::default();
+    loop {
+        let found = joining.len();
+        pending.retain(|&(i, ends)| {
+            if !ends.iter().any(|end| connected.contains(end)) {
+                return true;
+            }
+            connected.extend(ends);
+            joining.insert(i);
+            false
+        });
+        if joining.len() == found {
+            break;
+        }
+    }
+    nearby().enumerate().filter(move |(i, _)| joining.contains(i)).map(|(_, feature)| feature)
+}
 
 /// Whether `text-field` is set: a constant that is not empty, or an
 /// expression.
@@ -138,6 +192,11 @@ pub(crate) struct SymbolLayout {
 
     features: Vec<SymbolFeature>,
 
+    /// For a tile cut from an ancestor, how the ancestor's units map to the
+    /// tile's: the features it lays labels out along whole are in the
+    /// ancestor's.
+    cut: Option<CutTransform>,
+
     /// Whether a feature has text that font files shape, which
     /// `finalize_symbols` takes the shaping of.
     has_font_text: bool,
@@ -190,6 +249,7 @@ impl SymbolLayout {
             text_variable_anchor_offset: leader.layout.text_variable_anchor_offset.clone(),
             layout,
             features: Vec::new(),
+            cut: None,
             has_font_text: false,
         };
 
@@ -248,17 +308,46 @@ impl SymbolLayout {
         let context = cx.filter_context().with_font_faces(font_faces.map(|faces| &**faces));
         let selection = cx.select(&geometry_layer, context);
         let mut glyph_type_tables = GlyphTypeTables::new(font_faces.cloned(), cx.has_glyphs());
-        for i in 0..geometry_layer.len() {
-            if !selection.may_select(i) {
-                continue;
-            }
-            let feature = geometry_layer.feature(i)?;
+        let placement = *layout.symbol_placement.uniform();
+        let uncut = geometry_layer.uncut();
+        this.cut = uncut.map(|uncut| CutTransform { scale: uncut.scale(), origin: uncut.to_cut([0.0, 0.0]) });
+        // A feature that only joins the lines of those in the tile: its own
+        // lines don't reach it, so it takes none of its symbols.
+        let mut joining = Vec::new();
+        let nearby = uncut
+            .filter(|_| placement == SymbolPlacementType::Line)
+            .into_iter()
+            .flat_map(|uncut| joinable(uncut, geometry_layer.len()))
+            .filter(|feature| selection.evaluates(*feature))
+            .map(|feature| {
+                let mut ft = SymbolFeature::new(feature, GeometryCollection::default());
+                ft.geometry = feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned);
+                (ft, true)
+            });
+        let in_tile = (0..geometry_layer.len()).filter(|&i| selection.may_select(i)).filter_map(|i| {
+            let feature = match geometry_layer.feature(i) {
+                Ok(feature) => feature,
+                Err(error) => return Some(Err(error)),
+            };
             if !selection.selects(&feature) {
-                continue;
+                return None;
             }
-
-            let mut ft = SymbolFeature::new(&feature, feature.geometry()?);
+            let mut ft = match feature.geometry() {
+                Ok(geometry) => SymbolFeature::new(&feature, geometry),
+                Err(error) => return Some(Err(error)),
+            };
             ft.index = i;
+            // A cut tile lays labels out along its lines, and in its
+            // polygons, whole: in the ancestor's units.
+            if let Some(whole) = uncut.and_then(|uncut| uncut.geometry(i))
+                && (placement != SymbolPlacementType::Point || ft.feature_type() == FeatureType::Polygon)
+            {
+                ft.geometry = whole.clone();
+            }
+            Some(Ok((ft, false)))
+        });
+        for item in in_tile.chain(nearby.map(Ok)) {
+            let (mut ft, joins) = item?;
 
             if has_text {
                 let formatted = layout.text_field.evaluate(
@@ -407,6 +496,13 @@ impl SymbolLayout {
                 ft.formatted_text = Some(formatted_text);
             }
 
+            if joins {
+                if ft.formatted_text.is_some() {
+                    joining.push(ft);
+                }
+                continue;
+            }
+
             if has_icon {
                 let icon = layout.icon_image.evaluate(
                     &EvaluationContext::with_zoom_feature(zoom, Some(&ft))
@@ -443,8 +539,8 @@ impl SymbolLayout {
             this.features.reverse();
         }
 
-        if *layout.symbol_placement.uniform() == SymbolPlacementType::Line {
-            merge_lines(&mut this.features);
+        if placement == SymbolPlacementType::Line {
+            merge_joined_lines(&mut this.features, joining);
         }
 
         Ok(this)
@@ -477,5 +573,39 @@ impl Layout<Symbol> for SymbolLayout {
         }
         let bucket = self.build_bucket(cx.first_load(), cx.canonical(), cx.world());
         Ok(bucket.has_data().then_some(bucket))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use geo_types::{Geometry, LineString};
+    use mln_engine::tile::TileData;
+    use mln_engine::tile::cut::{Ancestor, Cut, CutData};
+    use mln_style::feature::{Feature, GeometryTileFeature, Identifier, PropertyMap};
+
+    use super::*;
+
+    #[test]
+    fn a_cut_tile_joins_the_lines_that_connect_to_its_own() {
+        let half = (EXTENT / 2) as i16;
+        let line = |id: u64, points: Vec<(i16, i16)>| Feature {
+            geometry: Some(Geometry::LineString(LineString::from(points))),
+            properties: Arc::new(PropertyMap::new()),
+            id: Identifier::Uint(id),
+        };
+        // The cut tile is the ancestor's north-west quarter: 0 and 2 reach
+        // it, 1 continues 2 away from it, and 3 is near but apart.
+        let lines = vec![
+            line(0, vec![(half - 400, 100), (half - 100, 100)]),
+            line(1, vec![(half + 600, 100), (half + 900, 100)]),
+            line(2, vec![(half - 100, 100), (half + 600, 100)]),
+            line(3, vec![(half + 600, 300), (half + 900, 300)]),
+        ];
+        let ancestor = Arc::new(Ancestor::new(TileData::Features(Arc::new(lines))));
+        let cut = Cut::of(&CanonicalTileID::new(1, 0, 0), 0).expect("a cut");
+        let data = TileData::Cut(Arc::new(CutData::new(ancestor, cut)));
+        let layer = data.layer("lines").unwrap().unwrap();
+        let joining: Vec<_> = joinable(layer.uncut().unwrap(), layer.len()).map(GeometryTileFeature::id).collect();
+        assert_eq!(joining, [Identifier::Uint(1)]);
     }
 }

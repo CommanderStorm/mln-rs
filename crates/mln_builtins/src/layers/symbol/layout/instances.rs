@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use glam::Vec2;
 use mln_engine::MapMode;
 use mln_engine::placement::Overlap;
 use mln_engine::query::IndexedSubfeature;
@@ -7,7 +8,7 @@ use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::glyph::Shaping;
 use mln_engine::text::shaping::PositionedIcon;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
-use mln_style::feature::{GeometryCoordinates, GeometryTileFeature};
+use mln_style::feature::{GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::padding::Padding;
@@ -16,9 +17,9 @@ use mln_style::types::{
 };
 
 use super::shaping::ShapedFeature;
-use super::{SymbolLayout, feature_context};
-use crate::layers::symbol::anchor::Anchor;
-use crate::layers::symbol::anchors::{LineLabel, center_anchor, line_anchors};
+use super::{CutTransform, SymbolLayout, feature_context};
+use crate::layers::symbol::anchor::{Anchor, line_around, line_length, point_along};
+use crate::layers::symbol::anchors::{LineAnchor, LineLabel, center_anchor, line_anchors, line_anchors_where};
 use crate::layers::symbol::bucket::{SortKeyRange, icon_rotates_with_map};
 use crate::layers::symbol::clip_lines::clip_lines;
 use crate::layers::symbol::feature::SymbolFeature;
@@ -250,6 +251,18 @@ impl SymbolLayout {
             box_scale: text_max_box_scale,
         };
 
+        if let Some(cut) = self.cut
+            && self.add_whole_feature(
+                cut,
+                &symbols,
+                feature,
+                (placement, &line_label, symbol_spacing, text_max_angle),
+                &key,
+            )
+        {
+            return;
+        }
+
         match placement {
             SymbolPlacementType::Line => {
                 for line in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter() {
@@ -308,6 +321,99 @@ impl SymbolLayout {
         }
     }
 
+    /// Adds the symbols of a cut tile's `feature`, whose geometry is whole,
+    /// in the ancestor's units, where a layout of the ancestor would place
+    /// them, if they're in the tile: along its lines, at their centers, or
+    /// in its polygons. A label along a line takes the stretch of the line
+    /// around it, in the tile's units. Returns whether the feature was laid
+    /// out so; a feature that keeps its geometry in the tile wasn't.
+    fn add_whole_feature(
+        &mut self,
+        cut: CutTransform,
+        symbols: &FeatureSymbols<'_>,
+        feature: &SymbolFeature,
+        (placement, line_label, symbol_spacing, text_max_angle): (SymbolPlacementType, &LineLabel, f32, f32),
+        key: &str,
+    ) -> bool {
+        let scale = cut.scale as f32;
+        // In tile mode the tile keeps the symbols that reach into it, which
+        // are no further away than a tile.
+        let margin = if self.mode == MapMode::Tile { EXTENT as f32 } else { 0.0 };
+        let keep = -margin..EXTENT as f32 + margin;
+        let to_tile = |point: Vec2| cut.to_cut(point).round();
+        let kept = |point: Vec2| {
+            let point = to_tile(point);
+            keep.contains(&point.x) && keep.contains(&point.y)
+        };
+        // The ancestor's layout, at this tile's zoom.
+        let label = LineLabel { box_scale: line_label.box_scale / scale, ..*line_label };
+        // The line around a label: twice its length on either side, and its
+        // offset along the line, which holds its glyphs and collision circles
+        // at any size it draws at nearby, but no more than a tile.
+        // The text's size here may be larger than the one that spaces the
+        // anchors, which comes from a high zoom.
+        let text_box_scale = line_label.box_scale.max(symbols.text_box_scale) / scale;
+        let text_length = LineLabel { box_scale: text_box_scale, ..*line_label }.length();
+        let icon_length = line_label.icon_width * symbols.icon_box_scale / scale;
+        let text_offset = symbols.shaped.text_offset[0].abs() * text_box_scale;
+        let icon_offset = symbols.values.icon_offset[0].abs() * symbols.icon_box_scale / scale;
+        let reach = (2.0 * text_length.max(icon_length) + text_offset.max(icon_offset)).min(EXTENT as f32 / scale);
+        let add_along = |this: &mut Self, line: &[GeometryCoordinate], found: LineAnchor| {
+            let (around, anchor) =
+                line_around(line, found.distance, (reach, reach), found.anchor.angle, |point| cut.to_cut(point));
+            // Labels repeated along a line keep apart from others of the
+            // same text; a line's center label doesn't.
+            let too_close = placement == SymbolPlacementType::Line
+                && feature.formatted_text.is_some()
+                && this.anchor_is_too_close(key, symbol_spacing / 2.0, &anchor);
+            if !too_close {
+                this.add_symbol_instance(symbols, feature, anchor, &symbols.quads(around));
+            }
+        };
+        match placement {
+            SymbolPlacementType::Line => {
+                for line in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter() {
+                    let spacing = symbol_spacing / scale;
+                    let overscaling = self.overscaling * scale;
+                    for found in line_anchors_where(line, &label, spacing, text_max_angle, overscaling, kept) {
+                        add_along(self, line, found);
+                    }
+                }
+            }
+            SymbolPlacementType::LineCenter => {
+                for line in feature.geometry.iter().filter(|line| line.len() > 1) {
+                    let Some(anchor) = center_anchor(line, &label, text_max_angle) else { continue };
+                    let distance = line_length(line) / 2.0;
+                    if point_along(line, distance).is_some_and(kept) {
+                        add_along(self, line, LineAnchor { anchor, distance });
+                    }
+                }
+            }
+            SymbolPlacementType::Point if feature.feature_type() == FeatureType::Polygon => {
+                for polygon in mln_style::feature::classify_rings(&feature.geometry) {
+                    let rings: polylabel::Polygon<f64> = polygon
+                        .iter()
+                        .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
+                        .collect();
+                    // To a pixel of the ancestor, in its units, so that the
+                    // label stays put as the map zooms past it.
+                    let Some(poi) = polylabel::polylabel(&rings, f64::from(EXTENT) / TILE_SIZE_D) else {
+                        continue;
+                    };
+                    let poi = Vec2::new(poi.x as f32, poi.y as f32);
+                    if kept(poi) {
+                        let point = to_tile(poi);
+                        let anchor = Anchor::new(point.x, point.y, 0.0, None);
+                        let at = GeometryCoordinate::new(point.x as i16, point.y as i16);
+                        self.add_symbol_instance(symbols, feature, anchor, &symbols.quads(vec![at]));
+                    }
+                }
+            }
+            SymbolPlacementType::Point => return false,
+        }
+        true
+    }
+
     /// Adds `symbols`' symbol at `anchor`. Outside tile mode, only a symbol
     /// anchored inside the tile is added: its neighbors add the others. Tile
     /// mode adds them all, so that the tile draws the symbols that reach
@@ -342,5 +448,151 @@ impl SymbolLayout {
         }
         anchors.push(*anchor);
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use geo_types::{Geometry, LineString, Polygon};
+    use mln_engine::bench::TileLayout;
+    use mln_engine::tile::TileData;
+    use mln_engine::tile::cut::{Ancestor, Cut, CutData};
+    use mln_style::bitmap::PremultipliedImage;
+    use mln_style::feature::{Feature, Identifier, PropertyMap};
+    use mln_style::image::StyleImage;
+    use mln_style::size::Size;
+    use mln_style::tile_id::CanonicalTileID;
+    use mln_style::{Edit, Style};
+
+    use super::*;
+    use crate::layers::symbol::bucket::SymbolBucket;
+
+    const ANCESTOR: (u8, u32, u32) = (14, 100, 200);
+
+    fn style() -> Style {
+        let icon = |placement: &str| {
+            serde_json::json!({
+                "icon-image": "marker", "icon-allow-overlap": true, "icon-ignore-placement": true,
+                "text-field": ["get", "name"], "text-font": ["Test"], "text-allow-overlap": true,
+                "text-ignore-placement": true, "symbol-placement": placement, "symbol-spacing": 120,
+            })
+        };
+        let layer = |id: &str, placement: &str, kind: &str| {
+            serde_json::json!({
+                "id": id, "type": "symbol", "source": "source", "layout": icon(placement),
+                "filter": ["==", ["geometry-type"], kind],
+            })
+        };
+        let style = serde_json::json!({
+            "version": 8,
+            "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+            "sources": {"source": {"type": "vector", "tiles": ["tiles"], "maxzoom": 14}},
+            "layers": [
+                layer("line", "line", "LineString"),
+                layer("line-center", "line-center", "LineString"),
+                layer("polygon", "point", "Polygon"),
+                serde_json::json!({
+                    "id": "primary", "type": "symbol", "source": "source", "layout": icon("line"),
+                    "filter": ["==", ["get", "class"], "primary"],
+                }),
+            ],
+        });
+        let mut style = Style::from_json(crate::registry().style(), &style.to_string()).expect("the style");
+        let marker = PremultipliedImage::new(Size::new(16, 16));
+        let marker = StyleImage::new("marker".to_owned(), marker, 1.0, false, Vec::new(), Vec::new(), None, None, None);
+        style.apply(Edit::AddImage(Arc::new(marker.expect("the marker")))).expect("the marker in the style");
+        style
+    }
+
+    /// A z14 tile's features, all named alike: a winding line across the
+    /// tile, two short lines side by side, a polygon over a few of the
+    /// tiles cut from it at z16, and a road in pieces.
+    fn ancestor() -> TileData {
+        let name = PropertyMap::from_iter([("name".to_owned(), mln_style::feature::Value::String("ab".to_owned()))]);
+        let feature =
+            |geometry| Feature { geometry: Some(geometry), properties: Arc::new(name.clone()), id: Identifier::Null };
+        let line = LineString::from(vec![(-100, 700), (2500, 1500), (3100, 4100), (5900, 3900), (8300, 7600)]);
+        let polygon = Polygon::new(
+            LineString::from(vec![(1000, 5000), (3500, 4600), (3900, 7700), (900, 7400), (1000, 5000)]),
+            Vec::new(),
+        );
+        let short = |y| Geometry::LineString(LineString::from(vec![(6000, y), (7000, y)]));
+        let piece = |points: Vec<(i16, i16)>| feature(Geometry::LineString(LineString::from(points)));
+        let classed = |class: &str, points: Vec<(i16, i16)>| {
+            let mut properties = name.clone();
+            properties.insert("class".to_owned(), mln_style::feature::Value::String(class.to_owned()));
+            Feature {
+                geometry: Some(Geometry::LineString(LineString::from(points))),
+                properties: Arc::new(properties),
+                id: Identifier::Null,
+            }
+        };
+        TileData::Features(Arc::new(vec![
+            feature(Geometry::LineString(line)),
+            feature(short(1000)),
+            feature(short(1100)),
+            feature(Geometry::Polygon(polygon)),
+            // A road in three pieces, the last joining the first two: a cut
+            // tile that only the first reaches merges the others into the
+            // second.
+            piece(vec![(5000, 6000), (3000, 6000)]),
+            piece(vec![(6000, 6000), (5500, 6000)]),
+            piece(vec![(5500, 6000), (5000, 6000)]),
+            // A primary road that a road of another class leads into.
+            classed("secondary", vec![(1000, 7000), (3000, 7000)]),
+            classed("primary", vec![(3000, 7000), (5000, 7000)]),
+        ]))
+    }
+
+    /// The anchors and angles of `layer`'s symbols in `data`, tile `tile`
+    /// shown at zoom 16.
+    fn anchors(style: &Style, layer: &str, tile: (u8, u32, u32), data: &TileData) -> Vec<Anchor> {
+        let glyphs = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("the package's directory"))
+            .join("testdata/test/fixtures/resources/glyphs.pbf");
+        let glyphs = std::fs::read(glyphs).expect("the glyphs");
+        let load = |_: &str| Some(glyphs.clone());
+        let layout = TileLayout::overscaled(&crate::registry(), style, "source", |_| true, tile, 16, data, load)
+            .expect("a layout");
+        let laid_out = layout.run(data.clone()).expect("the layout's buckets");
+        laid_out
+            .bucket::<SymbolBucket>(layer)
+            .map_or_else(Vec::new, |bucket| bucket.state.symbol_instances.iter().map(|symbol| symbol.anchor).collect())
+    }
+
+    #[test]
+    fn the_tiles_cut_from_a_tile_lay_out_its_labels_that_fall_in_them() {
+        let style = style();
+        let data = ancestor();
+        let ancestor = Arc::new(Ancestor::new(data.clone()));
+        let (z, x, y) = ANCESTOR;
+        for layer in ["line", "line-center", "polygon", "primary"] {
+            // Where the z14 tile's labels fall in the z16 tiles cut from it.
+            let mut expected: Vec<_> = anchors(&style, layer, ANCESTOR, &data)
+                .into_iter()
+                .map(|anchor| (anchor.point * 4.0, anchor.angle))
+                .collect();
+            let mut found = Vec::new();
+            for (dx, dy) in (0..4).flat_map(|dx| (0..4).map(move |dy| (dx, dy))) {
+                let tile = CanonicalTileID::new(z + 2, x * 4 + dx, y * 4 + dy);
+                let cut = CutData::new(Arc::clone(&ancestor), Cut::of(&tile, z).expect("a cut"));
+                let origin = Vec2::new(dx as f32, dy as f32) * EXTENT as f32;
+                found.extend(
+                    anchors(&style, layer, (tile.z, tile.x, tile.y), &TileData::Cut(Arc::new(cut)))
+                        .into_iter()
+                        .map(|anchor| (anchor.point + origin, anchor.angle)),
+                );
+            }
+            assert!(!expected.is_empty(), "{layer} has labels");
+            let order = |a: &(Vec2, f32), b: &(Vec2, f32)| a.0.x.total_cmp(&b.0.x).then(a.0.y.total_cmp(&b.0.y));
+            expected.sort_by(order);
+            found.sort_by(order);
+            assert_eq!(found.len(), expected.len(), "{layer}: {found:?} for {expected:?}");
+            for ((point, angle), (expected_point, expected_angle)) in found.iter().zip(&expected) {
+                // The z14 layout rounds its anchors to its units, four of
+                // the cut tiles'.
+                assert!(point.distance(*expected_point) <= 3.0, "{layer}: {point} for {expected_point}");
+                assert!((angle - expected_angle).abs() < 1e-3, "{layer}: {angle} for {expected_angle}");
+            }
+        }
     }
 }

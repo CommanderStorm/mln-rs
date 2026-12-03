@@ -1,3 +1,4 @@
+use glam::Vec2;
 use mln_style::constants::EXTENT;
 use mln_style::feature::GeometryCoordinate;
 
@@ -24,7 +25,7 @@ impl LineLabel {
     }
 
     /// The label's length along the line, in tile units.
-    fn length(&self) -> f32 {
+    pub(crate) fn length(&self) -> f32 {
         self.shaped_length() * self.box_scale
     }
 
@@ -43,6 +44,16 @@ impl LineLabel {
     }
 }
 
+/// An anchor that [`line_anchors_where`] found, and where it is along its
+/// line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LineAnchor {
+    /// The anchor, its point rounded to the line's units.
+    pub(crate) anchor: Anchor,
+    /// The anchor's distance from the line's start, along it.
+    pub(crate) distance: f32,
+}
+
 /// The anchors of labels repeated along `line` about every `spacing` tile
 /// units, on the parts of the line within the tile where the whole label
 /// fits and the line turns by at most `max_angle` radians under it. The
@@ -56,6 +67,24 @@ pub(crate) fn line_anchors(
     max_angle: f32,
     overscaling: f32,
 ) -> Vec<Anchor> {
+    line_anchors_where(line, label, spacing, max_angle, overscaling, |_| true)
+        .into_iter()
+        .map(|found| found.anchor)
+        .collect()
+}
+
+/// The anchors of [`line_anchors`] whose exact points, before rounding,
+/// `keep` keeps. They are chosen as if every anchor were kept, so that
+/// keeping a part of the line doesn't move them.
+#[must_use]
+pub(crate) fn line_anchors_where(
+    line: &[GeometryCoordinate],
+    label: &LineLabel,
+    spacing: f32,
+    max_angle: f32,
+    overscaling: f32,
+    keep: impl Fn(Vec2) -> bool,
+) -> Vec<LineAnchor> {
     let Some(&first) = line.first() else {
         return Vec::new();
     };
@@ -78,18 +107,27 @@ pub(crate) fn line_anchors(
     };
 
     let length = line_length(line);
-    let anchors = resample(line, label, offset, spacing, max_angle, length);
-    if anchors.is_empty() && !continued_line {
+    let resampled = resample(line, label, offset, spacing, max_angle, length, &keep);
+    if !resampled.any_fits && !continued_line {
         // Try one anchor in the middle of the line. This matters most for
         // short lines in overscaled tiles, whose offset lines labels up with
         // the parent tile's rather than putting them near the line's start.
-        return resample(line, label, length / 2.0, spacing, max_angle, length);
+        return resample(line, label, length / 2.0, spacing, max_angle, length, &keep).kept;
     }
-    anchors
+    resampled.kept
+}
+
+/// What [`resample`] found.
+struct Resampled {
+    /// The anchors kept.
+    kept: Vec<LineAnchor>,
+    /// Whether the label fits at any anchor, kept or not.
+    any_fits: bool,
 }
 
 /// The anchors at `offset` and every `spacing` after it along `line`, of
-/// length `length`, where the label fits.
+/// length `length`, where the label fits and `keep` keeps the exact point.
+/// An anchor that isn't kept is checked for fit only until one fits.
 fn resample(
     line: &[GeometryCoordinate],
     label: &LineLabel,
@@ -97,12 +135,13 @@ fn resample(
     spacing: f32,
     max_angle: f32,
     length: f32,
-) -> Vec<Anchor> {
+    keep: &dyn Fn(Vec2) -> bool,
+) -> Resampled {
     debug_assert!(spacing > 0.0);
     let half_label_length = label.length() / 2.0;
     let tile = 0.0..EXTENT as f32;
 
-    let mut anchors = Vec::new();
+    let mut resampled = Resampled { kept: Vec::new(), any_fits: false };
     let mut segment_start = 0.0;
     let mut next = offset;
     for (i, (a, b)) in segments(line).enumerate() {
@@ -116,17 +155,23 @@ fn resample(
                 && next >= half_label_length
                 && next + half_label_length <= length
             {
-                let point = point.round();
-                let anchor = Anchor::new(point.x, point.y, angle, Some(i));
-                if label.fits(line, &anchor, max_angle) {
-                    anchors.push(anchor);
+                let kept = keep(point);
+                if kept || !resampled.any_fits {
+                    let rounded = point.round();
+                    let anchor = Anchor::new(rounded.x, rounded.y, angle, Some(i));
+                    if label.fits(line, &anchor, max_angle) {
+                        resampled.any_fits = true;
+                        if kept {
+                            resampled.kept.push(LineAnchor { anchor, distance: next });
+                        }
+                    }
                 }
             }
             next += spacing;
         }
         segment_start = segment_end;
     }
-    anchors
+    resampled
 }
 
 /// The anchor of a label at the middle of `line`, if it fits there without
@@ -186,6 +231,16 @@ mod tests {
         ] {
             assert_eq!(line_anchors(&line, &LABEL, spacing, PI, 1.0), expected, "{line:?} at {spacing}");
         }
+    }
+
+    #[test]
+    fn keeping_some_anchors_moves_none_and_adds_none() {
+        let all = line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, |_| true);
+        let below = line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, |p| p.y > 4.0);
+        assert_eq!(below, all[1..]);
+        // A line whose labels all lie elsewhere takes no label at its
+        // middle.
+        assert_eq!(line_anchors_where(&vertical(1), &LABEL, 3.0, PI, 1.0, |_| false), []);
     }
 
     #[test]

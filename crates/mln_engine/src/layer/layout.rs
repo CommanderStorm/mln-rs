@@ -268,7 +268,14 @@ impl Selection<'_> {
     #[inline]
     #[must_use]
     pub fn selects(&self, feature: &dyn GeometryTileFeature) -> bool {
-        self.selected.is_some() || self.filter.evaluate(&EvaluationContext { feature: Some(feature), ..self.context })
+        self.selected.is_some() || self.evaluates(feature)
+    }
+
+    /// Whether the filter selects `feature`, evaluated on it: for a feature
+    /// that isn't one of the selection's layer.
+    #[must_use]
+    pub fn evaluates(&self, feature: &dyn GeometryTileFeature) -> bool {
+        self.filter.evaluate(&EvaluationContext { feature: Some(feature), ..self.context })
     }
 }
 

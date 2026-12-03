@@ -52,3 +52,84 @@ pub(crate) fn vertex_behind(line: &[GeometryCoordinate], point: Vec2, segment: u
     }
     (0, behind)
 }
+
+/// The stretch of `line` from `before` back to `after` ahead of `distance`
+/// along it, cut short by the line's ends, with each point mapped by `map`
+/// and rounded, and an anchor at `distance` with `angle` on it.
+#[must_use]
+pub(crate) fn line_around(
+    line: &[GeometryCoordinate],
+    distance: f32,
+    (before, after): (f32, f32),
+    angle: f32,
+    map: impl Fn(Vec2) -> Vec2,
+) -> (Vec<GeometryCoordinate>, Anchor) {
+    let (from, to) = (distance - before, distance + after);
+    let mut around: Vec<GeometryCoordinate> = Vec::new();
+    let push = |around: &mut Vec<GeometryCoordinate>, point: Vec2| {
+        let point = map(point).round();
+        let point = GeometryCoordinate::new(point.x as i16, point.y as i16);
+        if around.last() != Some(&point) {
+            around.push(point);
+        }
+    };
+    let mut anchor = None;
+    let mut segment_start = 0.0;
+    for (a, b) in segments(line) {
+        let segment_length = a.distance(b);
+        let segment_end = segment_start + segment_length;
+        if segment_end >= from && segment_start <= to {
+            let at = |d: f32| {
+                if segment_length > 0.0 { a + (b - a) * ((d - segment_start) / segment_length) } else { a }
+            };
+            push(&mut around, at(from.max(segment_start)));
+            if anchor.is_none() && distance < segment_end {
+                anchor = Some((map(at(distance)).round(), around.len() - 1));
+            }
+            push(&mut around, at(to.min(segment_end)));
+        }
+        segment_start = segment_end;
+    }
+    let (point, segment) = anchor.unwrap_or_else(|| {
+        let end = line.last().copied().map_or(Vec2::ZERO, to_vec2);
+        (map(end).round(), around.len().saturating_sub(2))
+    });
+    (around, Anchor { point, angle, segment: Some(segment) })
+}
+
+/// The point `distance` along `line` from its start; `None` past its end.
+#[must_use]
+pub(crate) fn point_along(line: &[GeometryCoordinate], distance: f32) -> Option<Vec2> {
+    let mut segment_start = 0.0;
+    for (a, b) in segments(line) {
+        let segment_length = a.distance(b);
+        let segment_end = segment_start + segment_length;
+        if distance < segment_end {
+            return Some(a + (b - a) * ((distance - segment_start) / segment_length));
+        }
+        segment_start = segment_end;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_style::geometry::Point;
+
+    use super::*;
+
+    #[test]
+    fn the_line_around_an_anchor_reaches_as_far_as_asked_or_the_lines_ends() {
+        let line = [Point::new(0, 0), Point::new(10, 0), Point::new(10, 10)];
+        let points = |points: &[(i16, i16)]| points.iter().map(|&(x, y)| Point::new(x, y)).collect::<Vec<_>>();
+        for (distance, reach, scale, (around, anchor, segment)) in [
+            (8.0, (3.0, 5.0), 1.0, (points(&[(5, 0), (10, 0), (10, 3)]), (8.0, 0.0), 0)),
+            (8.0, (3.0, 5.0), 2.0, (points(&[(10, 0), (20, 0), (20, 6)]), (16.0, 0.0), 0)),
+            (12.0, (20.0, 20.0), 1.0, (points(&[(0, 0), (10, 0), (10, 10)]), (10.0, 2.0), 1)),
+        ] {
+            let (found, found_anchor) = line_around(&line, distance, reach, 0.5, |point| point * scale);
+            assert_eq!(found, around, "at {distance}");
+            assert_eq!(found_anchor, Anchor::new(anchor.0, anchor.1, 0.5, Some(segment)), "at {distance}");
+        }
+    }
+}

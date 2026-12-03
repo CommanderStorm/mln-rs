@@ -238,6 +238,67 @@ mod tests {
     }
 
     #[test]
+    fn the_tiles_cut_from_a_tile_show_the_labels_along_its_lines_it_shows() {
+        // Offset along the line; and drawn here at a size, from the
+        // feature, that the zoom that spaces the anchors shrinks to nothing.
+        for layout in [
+            serde_json::json!({"text-offset": [12, 0]}),
+            serde_json::json!({"text-size": ["interpolate", ["linear"], ["zoom"], 0, ["*", 8, ["length", ["get", "name"]]], 18, 0]}),
+        ] {
+            let mut layout = layout;
+            layout["text-field"] = serde_json::json!(["get", "name"]);
+            layout["text-font"] = serde_json::json!(["Test"]);
+            layout["symbol-placement"] = serde_json::json!("line");
+            let style = serde_json::json!({
+                "version": 8,
+                "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+                "sources": {"s": {"type": "vector", "tiles": ["local://tiles/{z}-{x}-{y}.mvt"], "maxzoom": 0}},
+                "layers": [{"id": "names", "type": "symbol", "source": "s", "source-layer": "l", "layout": layout}],
+            });
+            let style = Style::from_json(crate::registry().style(), &style.to_string()).unwrap();
+            let data = TileData::Features(Arc::new(vec![feature(
+                1,
+                Geometry::LineString(LineString::from(vec![(200, 1000), (8000, 1000)])),
+            )]));
+            let glyphs = glyphs();
+            let lay_out = |tile: (u8, u32, u32), data: &TileData| {
+                let layout = TileLayout::overscaled(
+                    &crate::registry(),
+                    &style,
+                    "s",
+                    |kind| kind == "symbol",
+                    tile,
+                    1,
+                    data,
+                    |_| Some(glyphs.clone()),
+                )
+                .unwrap();
+                layout.run(data.clone()).unwrap()
+            };
+            let shown = |tiles: &[&LaidOut]| {
+                let mut view = SymbolView::new("s", tiles, update(&style, 1.0, (1024, 1024))).unwrap();
+                view.index(&mut SymbolIndex::default());
+                view.place()
+            };
+
+            let whole = lay_out((0, 0, 0), &data);
+            let ancestor = Arc::new(mln_engine::tile::cut::Ancestor::new(data));
+            let cut: Vec<_> = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .into_iter()
+                .map(|(x, y)| {
+                    let tile = mln_style::tile_id::CanonicalTileID::new(1, x, y);
+                    let cut = mln_engine::tile::cut::Cut::of(&tile, 0).unwrap();
+                    let data = TileData::Cut(Arc::new(mln_engine::tile::cut::CutData::new(Arc::clone(&ancestor), cut)));
+                    lay_out((1, x, y), &data)
+                })
+                .collect();
+            let expected = shown(&[&whole]);
+            assert!(expected > 0, "{layout}");
+            assert_eq!(shown(&cut.iter().collect::<Vec<_>>()), expected, "{layout}");
+        }
+    }
+
+    #[test]
     fn places_the_symbols_it_indexes() {
         let (style, data, glyphs) = (style(), data(), glyphs());
         let symbols = |zoom| {

@@ -209,8 +209,8 @@ struct AncestorLayer {
     features: Vec<AncestorFeature>,
 }
 
-/// A feature of an [`AncestorLayer`], and where it lies.
-struct AncestorFeature {
+/// A feature of an ancestor's layer, and where it lies.
+pub struct AncestorFeature {
     kind: FeatureType,
     id: Identifier,
     properties: Arc<PropertyMap>,
@@ -279,6 +279,29 @@ impl shared::Kind for SharedAncestor {
     }
 }
 
+impl GeometryTileFeature for AncestorFeature {
+    fn feature_type(&self) -> FeatureType {
+        self.kind
+    }
+
+    fn value(&self, key: &str) -> Option<Value> {
+        self.properties.get(key).filter(|value| !matches!(value, Value::Null)).cloned()
+    }
+
+    fn properties(&self) -> Cow<'_, PropertyMap> {
+        Cow::Borrowed(&*self.properties)
+    }
+
+    fn id(&self) -> Identifier {
+        self.id.clone()
+    }
+
+    /// The feature's whole geometry, in its ancestor's units.
+    fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
+        Ok(Cow::Borrowed(&self.geometry))
+    }
+}
+
 /// A tile's data cut from its ancestor's, and each layer's cut once read.
 pub struct CutData {
     ancestor: Arc<Ancestor>,
@@ -293,6 +316,8 @@ pub struct CutData {
 pub struct CutLayer {
     name: String,
     features: Vec<CutFeature>,
+    ancestor: Arc<AncestorLayer>,
+    cut: Cut,
 }
 
 impl CutLayer {
@@ -303,6 +328,59 @@ impl CutLayer {
     pub(crate) fn features(&self) -> &[CutFeature] {
         &self.features
     }
+
+    /// The layer as its ancestor holds it, for layouts that read features
+    /// whole.
+    #[must_use]
+    pub fn uncut(&self) -> Uncut<'_> {
+        Uncut { layer: self }
+    }
+}
+
+/// A cut layer's view of its ancestor's layer: each feature's whole
+/// geometry, in the ancestor's units, and the features near the cut tile
+/// that don't reach it. A layout that lays a label out along a whole line
+/// reads it here, so that where the tile was cut doesn't show.
+#[derive(Clone, Copy)]
+pub struct Uncut<'a> {
+    layer: &'a CutLayer,
+}
+
+impl<'a> Uncut<'a> {
+    /// The cut tile's units in one of the ancestor's: `2^dz`.
+    #[must_use]
+    pub fn scale(self) -> f64 {
+        (1u64 << self.layer.cut.dz) as f64
+    }
+
+    /// `point`, in the ancestor's units, in the cut tile's.
+    #[must_use]
+    pub fn to_cut(self, point: [f64; 2]) -> [f64; 2] {
+        let Cut { x, y, .. } = self.layer.cut;
+        let scale = self.scale();
+        let extent = f64::from(EXTENT);
+        [point[0] * scale - f64::from(x) * extent, point[1] * scale - f64::from(y) * extent]
+    }
+
+    /// The whole geometry of the cut layer's feature `index`, in the
+    /// ancestor's units; `None` past the end.
+    #[must_use]
+    pub fn geometry(self, index: usize) -> Option<&'a GeometryCollection> {
+        let feature = self.layer.features.get(index)?;
+        Some(&self.layer.ancestor.features[feature.ancestor_index].geometry)
+    }
+
+    /// The ancestor's features that aren't in the cut layer but come within
+    /// `distance` of the cut tile, in its units, in the ancestor's order.
+    pub fn nearby(self, distance: i64) -> impl Iterator<Item = &'a AncestorFeature> + 'a {
+        let reach = self.layer.cut.reach(distance);
+        let cut = &self.layer.features;
+        self.layer.ancestor.features.iter().enumerate().filter_map(move |(index, feature)| {
+            let near = feature.bounds.is_some_and(|bounds| bounds.overlaps(&reach));
+            // The cut layer's features are in the ancestor's order.
+            (near && cut.binary_search_by_key(&index, |feature| feature.ancestor_index).is_err()).then_some(feature)
+        })
+    }
 }
 
 /// A feature of a [`CutLayer`], with its geometry in the cut tile.
@@ -312,6 +390,8 @@ pub struct CutFeature {
     /// Shared with the ancestor's feature.
     properties: Arc<PropertyMap>,
     geometry: GeometryCollection,
+    /// The feature's index in its ancestor's layer.
+    ancestor_index: usize,
 }
 
 impl CutFeature {
@@ -367,23 +447,25 @@ impl CutData {
     }
 
     /// The features of the ancestor's `layer` that reach the cut tile.
-    fn cut_layer(&self, layer: &AncestorLayer) -> CutLayer {
+    fn cut_layer(&self, layer: &Arc<AncestorLayer>) -> CutLayer {
         let reach = self.cut.reach(buffer(layer.extent));
         let features = layer
             .features
             .iter()
-            .filter(|feature| feature.bounds.is_some_and(|bounds| bounds.overlaps(&reach)))
-            .filter_map(|feature| {
+            .enumerate()
+            .filter(|(_, feature)| feature.bounds.is_some_and(|bounds| bounds.overlaps(&reach)))
+            .filter_map(|(ancestor_index, feature)| {
                 let geometry = self.cut.geometry(feature.kind, &feature.geometry, layer.extent);
                 (!geometry.is_empty()).then(|| CutFeature {
                     kind: feature.kind,
                     id: feature.id.clone(),
                     properties: Arc::clone(&feature.properties),
                     geometry,
+                    ancestor_index,
                 })
             })
             .collect();
-        CutLayer { name: layer.name.clone(), features }
+        CutLayer { name: layer.name.clone(), features, ancestor: Arc::clone(layer), cut: self.cut }
     }
 
     pub(crate) fn has_layer(&self, name: &str) -> Result<bool, TileError> {
@@ -493,5 +575,28 @@ mod tests {
             west.features()[0].geometry()[0],
             vec![Point::new(EXTENT as i16 - 200, half), Point::new(EXTENT as i16 + 200, half)]
         );
+    }
+
+    #[test]
+    fn a_cut_layer_holds_its_features_whole_and_finds_those_near_it() {
+        let half = (EXTENT / 2) as i16;
+        let road = |id: u64, x: i16| mln_style::feature::Feature {
+            geometry: Some(geo_types::Geometry::LineString(geo_types::LineString::from(vec![
+                (x, 100),
+                (x + 100, 100),
+            ]))),
+            properties: Arc::new(PropertyMap::new()),
+            id: Identifier::Uint(id),
+        };
+        // In the cut tile; past its buffer but within 500 units; further.
+        let roads = vec![road(0, 100), road(1, half + 300), road(2, half + 1000)];
+        let ancestor = Arc::new(Ancestor::new(TileData::Features(Arc::new(roads))));
+        let layer = CutData::new(ancestor, Cut { dz: 1, x: 0, y: 0 }).layer("roads").unwrap().unwrap();
+        let uncut = layer.uncut();
+
+        assert_eq!(uncut.geometry(0).unwrap()[0], vec![Point::new(100, 100), Point::new(200, 100)]);
+        let near: Vec<_> = uncut.nearby(1000).map(GeometryTileFeature::id).collect();
+        assert_eq!(near, [Identifier::Uint(1)]);
+        assert_eq!(uncut.to_cut([f64::from(half), 10.0]), [f64::from(EXTENT), 20.0]);
     }
 }

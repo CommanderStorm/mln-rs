@@ -9,7 +9,7 @@ use mln_style::sources::tileset::PromoteId;
 use mln_wire::{Reader, Wire, Writer, payload};
 
 use crate::tile::TileError;
-use crate::tile::cut::{CutData, CutFeature, CutLayer};
+use crate::tile::cut::{CutData, CutFeature, CutLayer, Uncut};
 use crate::tile::mlt::{MltFeature, MltLayer, MltTile};
 use crate::tile::mvt::{MvtFeature, MvtLayer, MvtTile};
 
@@ -115,6 +115,16 @@ impl TileLayer<'_> {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// For a layer cut from an ancestor's, the ancestor's layer, which holds
+    /// each feature whole.
+    #[must_use]
+    pub fn uncut(&self) -> Option<Uncut<'_>> {
+        match self {
+            TileLayer::Cut(layer) => Some(layer.uncut()),
+            TileLayer::Mvt(..) | TileLayer::Mlt(..) | TileLayer::Features(_) => None,
+        }
     }
 
     /// The feature at `index`. Fails past the end, and for a feature that

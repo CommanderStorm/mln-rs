@@ -49,9 +49,12 @@ fn prepend(features: &mut [SymbolFeature], to: usize, from: usize) {
 
 /// Joins the first lines of features with the same text where one ends and
 /// another starts. The joined line takes the place of one of them, and the
-/// others are left empty.
-pub(crate) fn merge_lines(features: &mut [SymbolFeature]) {
+/// others are left empty. Returns the feature that holds each feature's
+/// line.
+pub(crate) fn merge_lines(features: &mut [SymbolFeature]) -> Vec<usize> {
     let text_ids = text_ids(features);
+    // The feature each feature's line moved to, until one that holds it.
+    let mut moved_to: Vec<usize> = (0..features.len()).collect();
     // The features whose lines start, and end, at an end.
     let mut by_start: HashMap<End, usize> = HashMap::default();
     let mut by_end: HashMap<End, usize> = HashMap::default();
@@ -70,6 +73,7 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) {
                 // before.
                 prepend(features, after, k);
                 append(features, before, after);
+                (moved_to[k], moved_to[after]) = (after, before);
                 by_end.remove(&start);
                 by_start.remove(&finish);
                 if let Some(&last) = features[before].geometry[0].last() {
@@ -78,11 +82,13 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) {
             }
             (Some(before), _) => {
                 append(features, before, k);
+                moved_to[k] = before;
                 by_end.remove(&start);
                 by_end.insert(finish, before);
             }
             (None, Some(after)) => {
                 prepend(features, after, k);
+                moved_to[k] = after;
                 by_start.remove(&finish);
                 by_start.insert(start, after);
             }
@@ -92,6 +98,33 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) {
             }
         }
     }
+    (0..features.len())
+        .map(|mut holder| {
+            while moved_to[holder] != holder {
+                holder = moved_to[holder];
+            }
+            holder
+        })
+        .collect()
+}
+
+/// Merges the lines of `features` and `joining`, features beyond the tile
+/// whose lines only join those of `features`, as [`merge_lines`] does, and
+/// gives a joined line that a joining feature holds to the first of
+/// `features` that it holds.
+pub(crate) fn merge_joined_lines(features: &mut Vec<SymbolFeature>, mut joining: Vec<SymbolFeature>) {
+    let in_tile = features.len();
+    features.append(&mut joining);
+    let holders = merge_lines(features);
+    for (feature, &holder) in holders[..in_tile].iter().enumerate() {
+        if holder >= in_tile {
+            let line = std::mem::take(&mut features[holder].geometry[0]);
+            if !line.is_empty() {
+                features[feature].geometry[0] = line;
+            }
+        }
+    }
+    features.truncate(in_tile);
 }
 
 #[cfg(test)]
@@ -165,5 +198,20 @@ mod tests {
         let mut features = vec![labeled(GeometryCollection::new(), "a")];
         merge_lines(&mut features);
         assert_eq!(features[0].geometry, GeometryCollection::new());
+    }
+
+    #[test]
+    fn a_line_joined_through_features_beyond_the_tile_stays_with_the_tiles_feature() {
+        // The first is in the tile; the last joins it to the second, so
+        // that the second would hold the joined line.
+        let mut features = vec![labeled(collection(&[&[(5000, 100), (1000, 100)]]), "a")];
+        let joining = vec![
+            labeled(collection(&[&[(6000, 100), (5500, 100)]]), "a"),
+            labeled(collection(&[&[(5500, 100), (5000, 100)]]), "a"),
+        ];
+        merge_joined_lines(&mut features, joining);
+        assert_eq!(features.len(), 1);
+        let points: Vec<_> = features[0].geometry[0].iter().map(|p| (p.x, p.y)).collect();
+        assert_eq!(points, [(6000, 100), (5500, 100), (5000, 100), (1000, 100)]);
     }
 }
