@@ -326,13 +326,7 @@ impl Layer for RenderLineLayer {
             };
             let evaluated = &render_data.layer.paint;
 
-            let Some(mut entry) = cx.tiles.entry(&tile.id()) else {
-                continue;
-            };
-            // The draw's attributes read the bucket's vertices in the
-            // context's store, which upload again when they change.
-            let changes = entry.take_changes();
-            let Some(cached) = entry.value.as_mut() else {
+            let Some((changes, cached)) = cx.tiles.take_changes(&tile.id()) else {
                 continue;
             };
             let res = &mut cx.res;

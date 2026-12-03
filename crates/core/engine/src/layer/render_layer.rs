@@ -678,7 +678,7 @@ pub trait Layer: Sized + 'static {
     /// ([`PrepareCx::picked`]). The layer pushes its draws, with the values
     /// of their blocks, into `out`, which holds no draws yet, and copies
     /// again into the tile values what changed of their buckets
-    /// (`TileEntry::take_changes`), which every frame that draws them
+    /// (`TileMap::take_changes`), which every frame that draws them
     /// then draws. The engine then writes, uploads and draws them, and draws
     /// the masks of the layer's tiles where a draw clips.
     fn prepare(&mut self, _cx: &mut PrepareCx<'_, '_, Self>, _tiles: &[FrameTile<'_, Self>], _out: &mut Draws) {}

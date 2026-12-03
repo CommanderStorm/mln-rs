@@ -63,8 +63,8 @@ use mln_gfx::shaders::program::Attribute;
 
 /// Binds again in `mesh` the vertices of its bucket's paint values that
 /// `refresh` makes, where `changes` says feature state rewrote them: a
-/// layer's [`prepare`](crate::layer::Layer::prepare) calls it with what its
-/// tile's entry took (`TileEntry::take_changes`).
+/// layer's [`prepare`](crate::layer::Layer::prepare) calls it with the
+/// changes it took of its tile (`TileMap::take_changes`).
 pub fn refresh_paint_attributes(
     mesh: &Mesh,
     res: &mut Resources<'_>,

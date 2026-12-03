@@ -378,6 +378,15 @@ impl<T> TileMap<T> {
         ids.iter().zip(states).zip(&mut self.values).map(|((&id, state), slot)| (id, TileEntry::new(state, slot)))
     }
 
+    /// The value of `tile_id`, with what of its bucket changed since the
+    /// value last copied it, which the layer is about to copy again; `None`
+    /// if the tile isn't one of the frame's or the layer keeps no value of
+    /// it. Takes the changes either way.
+    pub fn take_changes(&mut self, tile_id: &OverscaledTileID) -> Option<(BucketChanges, &mut T)> {
+        let mut entry = self.entry(tile_id)?;
+        Some((entry.take_changes(), entry.value.as_mut()?))
+    }
+
     /// The entry of `tile_id`, if the tile is one of the frame's.
     pub fn entry(&mut self, tile_id: &OverscaledTileID) -> Option<TileEntry<'_, T>> {
         let index = self.set.find(tile_id)?;

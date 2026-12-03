@@ -669,18 +669,10 @@ impl Layer for RenderFillLayer {
             let Some(binders) = bucket.paint_property_binders.get(layer_id) else {
                 continue;
             };
-            let Some(mut entry) = cx.tiles.entry(&tile.id()) else {
+            let Some((changes, cached)) = cx.tiles.take_changes(&tile.id()) else {
                 continue;
             };
-
             let evaluated = &render_data.layer.paint;
-
-            // The draws' attributes read the bucket's vertices in the
-            // context's store, which upload again when they change.
-            let changes = entry.take_changes();
-            let Some(cached) = entry.value.as_mut() else {
-                continue;
-            };
             let res = &mut cx.res;
             let geometry = render_data.geometry();
             // The vertices of the paint values, and how the draws read them.

@@ -477,12 +477,7 @@ impl Layer for RenderFillExtrusionLayer {
             let Some(binders) = bucket.paint_property_binders.get(layer_id) else {
                 continue;
             };
-            let Some(mut entry) = cx.tiles.entry(&tile_id) else {
-                continue;
-            };
-
-            let changes = entry.take_changes();
-            let Some(cached) = entry.value.as_mut() else {
+            let Some((changes, cached)) = cx.tiles.take_changes(&tile_id) else {
                 continue;
             };
             let res = &mut cx.res;

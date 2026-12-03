@@ -203,13 +203,7 @@ impl Layer for RenderCircleLayer {
             let Some(binders) = bucket.paint_property_binders.get(layer_id) else {
                 continue;
             };
-            let Some(mut entry) = cx.tiles.entry(&tile_id) else {
-                continue;
-            };
-            // The draw's attributes read the bucket's vertices in the
-            // context's store, which upload again when they change.
-            let changes = entry.take_changes();
-            let Some(draw) = entry.value.as_mut() else {
+            let Some((changes, draw)) = cx.tiles.take_changes(&tile_id) else {
                 continue;
             };
             let res = &mut cx.res;
