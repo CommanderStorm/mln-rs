@@ -358,8 +358,11 @@ impl SymbolLayout {
                         .with_font_faces(font_faces.map(|faces| &**faces)),
                 );
                 let text_transform = layout.text_transform.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
-                let base_font_stack: Vec<String> =
-                    layout.text_font.evaluate(&feature_context(zoom, &ft, &canonical_id, world));
+                let base_font_stack: Cow<'_, [String]> = if layout.text_font.is_constant() {
+                    Cow::Borrowed(layout.text_font.uniform())
+                } else {
+                    Cow::Owned(layout.text_font.evaluate(&feature_context(zoom, &ft, &canonical_id, world)))
+                };
 
                 let mut formatted_text = TaggedString::default();
                 // Vertical layout reads the runs of a label that stands
@@ -397,7 +400,7 @@ impl SymbolLayout {
                     // letters themselves, to apply its own joining rules.
                     let chars: Vec<char> = text.chars().collect();
                     let section_scale = section.font_scale.unwrap_or(1.0);
-                    let section_font_stack = section.font_stack.as_ref().unwrap_or(&base_font_stack);
+                    let section_font_stack = section.font_stack.as_deref().unwrap_or(&base_font_stack);
                     let glyph_types = glyph_type_tables.get(section_font_stack);
                     let type_of = |c: char, previous: GlyphFont| match glyph_types.get(c, previous) {
                         GlyphFont::SYSTEM if upright && i18n::char_in_supported_script(c) => GlyphFont::FontPBF,
@@ -423,7 +426,7 @@ impl SymbolLayout {
                             }
                             let mut options = SectionOptions::new(
                                 section_scale as f32,
-                                section_font_stack.clone(),
+                                section_font_stack.to_vec(),
                                 sub_string_type,
                                 section.text_color,
                             );
@@ -433,7 +436,7 @@ impl SymbolLayout {
                             if sub_string_type != GlyphFont::FontPBF {
                                 cx.glyphs()
                                     .shapes
-                                    .entry(section_font_stack.clone())
+                                    .entry(section_font_stack.to_vec())
                                     .or_default()
                                     .entry(sub_string_type)
                                     .or_default()
