@@ -624,8 +624,13 @@ impl RenderOrchestrator {
     /// whether the frame placed, or dropped the placement.
     pub(super) fn place(&mut self, update_parameters: &Arc<UpdateParameters>, frame: &mut Frame) -> bool {
         let fading_tiles = self.tile_store.has_fading_tiles();
+        let reads_collision_shapes = frame.layers.iter().any(|&index| {
+            self.layers.get(index as usize).is_some_and(|layer| layer.base().evaluation.reads_collision_shapes)
+        });
+        self.placements.record_tested(reads_collision_shapes);
         let placed =
             self.placements.place(update_parameters, self.terrain.ground(), &mut self.tile_store, fading_tiles);
+        frame.collision_shapes = self.placements.tested();
         frame.placement_changed = placed.changed;
         frame.symbol_fade_change = placed.fade;
         if update_parameters.mode == MapMode::Continuous {

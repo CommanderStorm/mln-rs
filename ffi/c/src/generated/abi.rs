@@ -214,6 +214,10 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_buffer_desc, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_buffer_desc {
     const NAME: &'static str = "mln_plugin_buffer_desc";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_collision_shape, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_collision_shape {
+    const NAME: &'static str = "mln_plugin_collision_shape";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_composite, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_composite {
     const NAME: &'static str = "mln_plugin_composite";

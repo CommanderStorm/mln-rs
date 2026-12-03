@@ -1,9 +1,12 @@
 //! What a frame's update hands its encode.
 
+use std::sync::Arc;
+
 use mln_style::color::Color;
 use mln_style::time::Instant;
 
 use crate::camera::View;
+use crate::placement::TestedShape;
 use crate::render::light::EvaluatedLight;
 use crate::render::paint_parameters::TransformParameters;
 use crate::render::sky::EvaluatedSky;
@@ -41,6 +44,9 @@ pub(crate) struct Frame {
     pub(crate) started: Instant,
     /// When the frame's update started placing symbols.
     pub(crate) symbols_started: Instant,
+    /// The shapes the frame's placement tested, while a layer the frame
+    /// draws reads them.
+    pub(crate) collision_shapes: Option<Arc<Vec<TestedShape>>>,
 }
 
 impl Frame {
@@ -63,6 +69,7 @@ impl Frame {
             layers: Vec::new(),
             started,
             symbols_started: started,
+            collision_shapes: None,
         }
     }
 }

@@ -217,6 +217,16 @@ impl CollisionIndex {
         )
     }
 
+    /// `shape`, in the grid, in pixels from the viewport's top-left corner.
+    #[must_use]
+    pub fn to_viewport(&self, shape: Shape) -> Shape {
+        let padding = Vec2::splat(self.viewport_padding);
+        match shape {
+            Shape::Box(aabb) => Shape::Box(Aabb::new(aabb.min - padding, aabb.max - padding)),
+            Shape::Circle { center, radius } => Shape::Circle { center: center - padding, radius },
+        }
+    }
+
     /// Whether `bounds` are wholly outside the viewport, in its padding or
     /// past it.
     #[inline]

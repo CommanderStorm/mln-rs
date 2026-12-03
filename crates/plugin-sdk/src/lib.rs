@@ -36,11 +36,11 @@ pub use source::{
     TileFetchInfo, TileRequest, TileResponse,
 };
 pub use types::{
-    Alignment, CanonicalTileId, Color, ColorMode, CullFaceMode, CullFaceSide, CullFaceWinding, D3d12Encoder, D3d12Pass,
-    DepthMode, DrawMode, DrawOptions, DrawRange, FeatureType, FrameInfo, GpuEnd, LatLng, LatLngBounds, LayerInput,
-    LendAt, LendEncoder, LendFrame, LendPass, LendStage, MapMode, MetalEncoder, MetalPass, OpenGlEncoder, OpenGlPass,
-    PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RasterEncoding, RenderBackend, RenderPasses,
-    SamplerState, ScreenPoint, TerrainMode, TextureChannelType, TextureFilter, TextureFormat, TextureWrap, TileChanges,
-    TileId, TileNecessity, TileOrder, TileScheme, TileTimes, TileTransform, Vec2, ViewInfo, VulkanContextDescriptor,
-    VulkanEncoder, VulkanPass, WebGpuEncoder,
+    Alignment, CanonicalTileId, CollisionShape, CollisionShapeKind, Color, ColorMode, CullFaceMode, CullFaceSide,
+    CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode, DrawMode, DrawOptions, DrawRange, FeatureType, FrameInfo,
+    GpuEnd, LatLng, LatLngBounds, LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, MapMode,
+    MetalEncoder, MetalPass, OpenGlEncoder, OpenGlPass, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant,
+    RasterEncoding, RenderBackend, RenderPasses, SamplerState, ScreenPoint, TerrainMode, TextureChannelType,
+    TextureFilter, TextureFormat, TextureWrap, TileChanges, TileId, TileNecessity, TileOrder, TileScheme, TileTimes,
+    TileTransform, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
 };

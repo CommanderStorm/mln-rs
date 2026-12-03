@@ -16,6 +16,7 @@ pub mod map;
 mod national_grid;
 pub mod operations;
 pub mod options;
+mod overlays;
 pub mod padding;
 mod report;
 mod runner;
@@ -31,15 +32,20 @@ use mln_engine::{Registry, RegistryBuilder};
 pub use report::{Statistics, Status, TestResult};
 pub use runner::{RunResult, run};
 
-/// The registrations that the render tests' maps use: the built-ins, and
+/// The registrations that the render tests' maps use: the built-ins;
 /// EPSG:27700, the British National Grid, which the
-/// `projection/national-grid` tests draw in.
+/// `projection/national-grid` tests draw in; and the debug overlays, which
+/// the tests that ask for them draw over their styles.
 #[must_use]
 pub fn registry() -> Arc<Registry> {
     let mut builder = RegistryBuilder::new();
     let registered = mln_builtins::register_builtins(&mut builder)
         .and_then(|()| builder.add_projection(national_grid::national_grid("EPSG:27700")));
     debug_assert_eq!(registered, Ok(()), "the built-ins and the National Grid register into an empty builder");
+    let overlays = builder
+        .add_layer_plugin(mln_debug_overlays::CollisionBoxesPlugin::new())
+        .and_then(|()| builder.add_layer_plugin(mln_debug_overlays::TileBoundariesPlugin::new()));
+    debug_assert!(overlays.is_ok(), "the debug overlays register beside the built-ins");
     builder.build()
 }
 

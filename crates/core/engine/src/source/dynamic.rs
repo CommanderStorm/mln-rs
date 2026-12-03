@@ -339,7 +339,7 @@ pub trait DynamicSourceHandler: Send + Sync + 'static {
 /// Why creating a [`DynamicSourceType`] failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DynamicSourceTypeError {
-    #[error("dynamic source type '{0}' must have a non-None layer_kind")]
+    #[error("dynamic source type '{0}' must feed layers of one source kind")]
     InvalidSourceKind(String),
 }
 
@@ -356,13 +356,13 @@ impl std::fmt::Debug for DynamicSourceType {
 }
 
 impl DynamicSourceType {
-    /// Validates `style` (requiring `layer_kind != SourceKind::None`) and leaks
+    /// Validates `style` (requiring a `layer_kind` of a source) and leaks
     /// a process-lifetime [`DynamicSourceType`].
     pub fn leak(
         style: &'static DynamicStyleSourceType,
         handler: Arc<dyn DynamicSourceHandler>,
     ) -> Result<&'static Self, DynamicSourceTypeError> {
-        if style.info().layer_kind == SourceKind::None {
+        if matches!(style.info().layer_kind, SourceKind::None | SourceKind::Any) {
             return Err(DynamicSourceTypeError::InvalidSourceKind(style.info().name.to_owned()));
         }
         Ok(Box::leak(Box::new(DynamicSourceType { style, handler })))

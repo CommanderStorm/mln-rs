@@ -16,6 +16,7 @@ use crate::camera::{ProjectionData, View};
 use crate::draw::context::Context;
 use crate::draw::draws::{DrawsInto, LayerFrame};
 use crate::draw::identity::SimpleIdentity;
+use crate::placement::TestedShape;
 use crate::render::clip_masks::ClipMasks;
 use crate::render::frame::Frame;
 use crate::render::layer_composite::LayerComposite;
@@ -202,6 +203,9 @@ pub struct PaintParameters<'a> {
     pub(crate) camera_moving: bool,
     /// The frame's time, from the host's clock; `None` in still modes.
     pub(crate) time_point: Option<Instant>,
+    /// The shapes the frame's placement tested, while a layer the frame
+    /// draws reads them.
+    pub(crate) collision_shapes: &'a [TestedShape],
     /// The light of the frame.
     pub(crate) light: &'a crate::render::light::EvaluatedLight,
 
@@ -289,6 +293,7 @@ impl<'a> PaintParameters<'a> {
             view: state,
             camera_moving: frame.camera_moving,
             time_point: frame.time_point,
+            collision_shapes: frame.collision_shapes.as_deref().map_or(&[], Vec::as_slice),
             light: &frame.light,
             pass: RenderPass::OPAQUE,
             pixel_ratio: target.pixel_ratio,
@@ -341,6 +346,7 @@ impl<'a> PaintParameters<'a> {
             view: &transform.view,
             camera_moving: self.camera_moving,
             time_point: self.time_point,
+            collision_shapes: self.collision_shapes,
             light: self.light,
             pass: RenderPass::OPAQUE,
             pixel_ratio: self.pixel_ratio,
@@ -384,6 +390,7 @@ impl<'a> PaintParameters<'a> {
             composites_with_frame_depth: self.composites_with_frame_depth,
             ground: self.ground.clone(),
             time_point: self.time_point,
+            collision_shapes: self.collision_shapes,
             into: if self.drape_tile.is_some() { DrawsInto::Drape { lit: self.drape_lit } } else { DrawsInto::Map },
         }
     }

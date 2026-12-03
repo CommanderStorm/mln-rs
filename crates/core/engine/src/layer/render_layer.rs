@@ -361,6 +361,12 @@ pub struct Evaluation {
     /// When, without `needs_repaint`, the layer changes next on its own
     /// (in continuous mode): the map schedules a repaint then.
     pub repaint_at: Option<Instant>,
+    /// Whether the layer draws the shapes the frame's placement tested
+    /// ([`LayerFrame::collision_shapes`]): the placement records them
+    /// while a layer the frame draws reads them.
+    ///
+    /// [`LayerFrame::collision_shapes`]: crate::draw::draws::LayerFrame::collision_shapes
+    pub reads_collision_shapes: bool,
 }
 
 impl Evaluation {
@@ -373,6 +379,7 @@ impl Evaluation {
         drapes_by_zoom: false,
         needs_repaint: false,
         repaint_at: None,
+        reads_collision_shapes: false,
     };
     /// The layer draws, translucent.
     pub const TRANSLUCENT: Evaluation = Evaluation { draws: true, drapes_by_zoom: true, ..Evaluation::NONE };

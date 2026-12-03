@@ -52,6 +52,7 @@ categories = ["graphics", "science::geo"]
 # In-repo libraries. The exact version keeps a release's packages together.
 mln_builtins = { package = "mln-rs-builtins", path = "crates/core/builtins", version = "=0.0.21" }
 mln_d3d12 = { package = "mln-rs-d3d12", path = "crates/backends/d3d12", version = "=0.0.21" }
+mln_debug_overlays = { package = "mln-rs-debug-overlays", path = "crates/plugins/debug-overlays", version = "=0.0.21" }
 mln_bench_workload = { package = "mln-rs-bench-workload", path = "tools/bench/workload" }
 # Without its default features, the in-process font-face shaper and SQLite:
 # the packages that render turn the shaper on, and those that cache or keep

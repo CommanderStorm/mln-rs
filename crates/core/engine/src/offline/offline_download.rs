@@ -705,7 +705,7 @@ impl OfflineDownload {
         let format = match source.layer_kind {
             SourceKind::Geometry if tileset.vector_encoding == Some(VectorEncoding::Mlt) => TileFormat::Mlt,
             SourceKind::Geometry => TileFormat::Mvt,
-            SourceKind::None | SourceKind::Raster | SourceKind::RasterDem => TileFormat::Image,
+            SourceKind::None | SourceKind::Raster | SourceKind::RasterDem | SourceKind::Any => TileFormat::Image,
         };
         let world = &self.world;
         // A tile's `{bbox}` is its box in the tile matrix set of the style's

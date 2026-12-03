@@ -16,6 +16,7 @@ use mln_engine::layer::dynamic::{
     DynamicTileData, DynamicUpdateCx,
 };
 use mln_engine::layer::{GeometryVec, bucket_indexes, bucket_vertices, paint_vertices};
+use mln_engine::placement::Shape;
 use mln_engine::tile::{OverscaledTileID, TileLayer};
 use mln_engine::tile_store::TileLodMode;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
@@ -37,18 +38,19 @@ use mln_style::time::Instant;
 use crate::abi::{read_sized, write_sized};
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_PLUGIN_FEATURE_TYPE_LINE_STRING, MLN_PLUGIN_FEATURE_TYPE_POINT, MLN_PLUGIN_FEATURE_TYPE_POLYGON,
-    MLN_PLUGIN_FEATURE_TYPE_UNKNOWN, MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR, MLN_PLUGIN_RENDER_PASS_OPAQUE,
-    MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TILE_CHANGE_DYNAMIC, MLN_PLUGIN_TILE_CHANGE_OPACITY,
-    MLN_PLUGIN_TILE_CHANGE_PAINT, MLN_PLUGIN_TILE_CHANGE_SORT, mln_buffer_view, mln_lat_lng, mln_map_mode,
-    mln_plugin_alignment, mln_plugin_color, mln_plugin_draw_range, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
-    mln_plugin_feature_type, mln_plugin_frame, mln_plugin_frame_info, mln_plugin_index_buffer,
-    mln_plugin_paint_attributes, mln_plugin_point_i16, mln_plugin_prepare_cx, mln_plugin_projected_point,
-    mln_plugin_projection_ubo, mln_plugin_projection_variant, mln_plugin_raster_tile_info, mln_plugin_render_pass_flag,
-    mln_plugin_render_pass_flags, mln_plugin_resources, mln_plugin_texture, mln_plugin_tile, mln_plugin_tile_build_cx,
-    mln_plugin_tile_change_flags, mln_plugin_tile_cx, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
-    mln_plugin_tile_transform, mln_plugin_update_cx, mln_plugin_vec2, mln_plugin_vertex_buffer, mln_plugin_view,
-    mln_plugin_view_info, mln_status, mln_tile_id,
+    MLN_PLUGIN_COLLISION_SHAPE_BOX, MLN_PLUGIN_COLLISION_SHAPE_CIRCLE, MLN_PLUGIN_FEATURE_TYPE_LINE_STRING,
+    MLN_PLUGIN_FEATURE_TYPE_POINT, MLN_PLUGIN_FEATURE_TYPE_POLYGON, MLN_PLUGIN_FEATURE_TYPE_UNKNOWN,
+    MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR, MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT,
+    MLN_PLUGIN_TILE_CHANGE_DYNAMIC, MLN_PLUGIN_TILE_CHANGE_OPACITY, MLN_PLUGIN_TILE_CHANGE_PAINT,
+    MLN_PLUGIN_TILE_CHANGE_SORT, mln_buffer_view, mln_lat_lng, mln_map_mode, mln_plugin_alignment,
+    mln_plugin_collision_shape, mln_plugin_color, mln_plugin_draw_range, mln_plugin_evaluate_cx,
+    mln_plugin_evaluated_layer, mln_plugin_feature_type, mln_plugin_frame, mln_plugin_frame_info,
+    mln_plugin_index_buffer, mln_plugin_paint_attributes, mln_plugin_point_i16, mln_plugin_prepare_cx,
+    mln_plugin_projected_point, mln_plugin_projection_ubo, mln_plugin_projection_variant, mln_plugin_raster_tile_info,
+    mln_plugin_render_pass_flag, mln_plugin_render_pass_flags, mln_plugin_resources, mln_plugin_texture,
+    mln_plugin_tile, mln_plugin_tile_build_cx, mln_plugin_tile_change_flags, mln_plugin_tile_cx,
+    mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_transform, mln_plugin_update_cx,
+    mln_plugin_vec2, mln_plugin_vertex_buffer, mln_plugin_view, mln_plugin_view_info, mln_status, mln_tile_id,
 };
 use crate::plugin_layer::layer::CTileState;
 use crate::plugin_layer::resources::{CIndexBuffer, CPaintAttributes, CResources, CTexture, CVertexBuffer};
@@ -2407,6 +2409,58 @@ pub(crate) unsafe extern "C" fn mln_plugin_frame_ground_depth_texture(
             return core::ptr::null_mut();
         };
         Box::into_raw(Box::new(CTexture { inner: tex })).cast()
+    })
+}
+
+/// `mln_plugin_frame_get_collision_shape_count()`.
+///
+/// # Safety
+///
+/// `frame` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_frame_get_collision_shape_count(frame: *const mln_plugin_frame) -> usize {
+    value_call(0, || {
+        // SAFETY: caller's contract.
+        unsafe { frame.cast::<CFrame<'_, '_>>().as_ref() }.map_or(0, |frame| frame.inner.collision_shapes.len())
+    })
+}
+
+/// `mln_plugin_frame_get_collision_shape()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_frame_get_collision_shape(
+    frame: *const mln_plugin_frame,
+    index: usize,
+    out_shape: *mut mln_plugin_collision_shape,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let frame = unsafe { frame.cast::<CFrame<'_, '_>>().as_ref() }
+            .ok_or_else(|| Error::invalid_argument("frame must not be null"))?;
+        let tested = frame.inner.collision_shapes.get(index).ok_or_else(|| {
+            Error::invalid_argument(format!(
+                "index {index} is out of range of the frame's {} collision shapes",
+                frame.inner.collision_shapes.len()
+            ))
+        })?;
+        let (kind, min, max) = match tested.shape {
+            Shape::Box(aabb) => (MLN_PLUGIN_COLLISION_SHAPE_BOX, aabb.min, aabb.max),
+            Shape::Circle { center, radius } => {
+                (MLN_PLUGIN_COLLISION_SHAPE_CIRCLE, center - Vec2::splat(radius), center + Vec2::splat(radius))
+            }
+        };
+        let shape = mln_plugin_collision_shape {
+            size: size_of::<mln_plugin_collision_shape>() as u32,
+            kind,
+            min: min.to_array(),
+            max: max.to_array(),
+            placed: tested.placed,
+        };
+        // SAFETY: caller's contract.
+        unsafe { write_sized(out_shape, &shape) }
     })
 }
 

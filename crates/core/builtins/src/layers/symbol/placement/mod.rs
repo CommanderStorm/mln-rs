@@ -32,7 +32,7 @@ use mln_engine::draw::ground::TerrainElevation;
 use mln_engine::layer::{BucketChanges, EvaluatedLayer, FrameTile};
 use mln_engine::placement::{
     BucketKey, CollectCx, CollisionGroup, CollisionIndex, CommitCx, LaidBuckets, PlaceCx, Placed, PlacedSymbolData,
-    Placement, PlacingLayer, PrepareCx, Prepared, RetainedQueryData, Shape, UpdateCx,
+    Placement, PlacingLayer, PrepareCx, Prepared, RetainedQueryData, Shape, TestedShape, UpdateCx,
 };
 use mln_engine::query::FeatureIndex;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
@@ -430,10 +430,12 @@ pub(crate) struct Run {
     icon_boxes: Vec<Option<Shape>>,
 }
 
-/// A placement placing: what it keeps, and the engine's index and records.
+/// A placement placing: what it keeps, and the engine's index, records and
+/// tested shapes.
 pub(crate) struct Placer<'a> {
     pub(crate) index: &'a mut CollisionIndex,
     pub(crate) records: Option<&'a mut Vec<PlacedSymbolData>>,
+    pub(crate) tested: Option<&'a mut Vec<TestedShape>>,
     pub(crate) run: &'a mut Run,
     pub(crate) view: &'a View,
     pub(crate) ground: Option<&'a TerrainElevation>,
@@ -517,6 +519,7 @@ impl SymbolPlacement {
         let placer = Placer {
             index: cx.index,
             records: cx.records.as_deref_mut(),
+            tested: cx.tested.as_deref_mut(),
             run: &mut self.run,
             view: cx.view,
             ground: cx.ground,
@@ -725,6 +728,7 @@ impl<'a> Placer<'a> {
             tile_borders,
             avoid_edges,
             pitch_factor: self.run.pitch_factor,
+            records_shapes: self.tested.is_some(),
         };
         PlacementContext::new(data, bucket, self.view, self.ground, self.run.placement_zoom, options)
     }

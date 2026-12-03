@@ -1,0 +1,34 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [20, 20],
+  "zoom": 1.5,
+  "sources": {
+    "empty": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": []
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "tile-boundaries",
+      "type": "org.maplibre.tile-boundaries",
+      "source": "empty"
+    }
+  ]
+}

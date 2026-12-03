@@ -31,19 +31,20 @@ use mln_plugin::backend::{
     UpdateCxReadBackend, VertexBufferHandle, ViewBackend,
 };
 use mln_plugin::{
-    Alignment, Color as PluginColor, ColorMode, Composite as PluginComposite, CullFaceMode, CullFaceSide,
-    CullFaceWinding, DepthMode, DrawGroup, DrawMode, DrawOptions, DrawRange as PluginDrawRange, Draws as PluginDraws,
-    Error as PluginError, EvaluateCx, EvaluatedLayer, Evaluation as PluginEvaluation, FeatureType as PluginFeatureType,
-    Frame as PluginFrame, FrameInfo, FrameQueryCx, GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx,
-    HitInfo, Host, IndexBuffer as PluginIndexBuffer, LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance,
-    LayerPlugin, LendAt as PluginLendAt, LoadedFeatureInfo, MapMode as PluginMapMode, Mesh as PluginMesh,
-    MeshDesc as PluginMeshDesc, PaintAttributes as PluginPaintAttributes, PointI16, PrepareCx, ProjectedPoint,
-    ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses,
-    Resources as PluginResources, Result as PluginResult, SamplerState, ScreenPoint, Status, Target as PluginTarget,
-    TerrainMode, Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat, TextureWrap, Tile,
-    TileBuildCx, TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder,
-    TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding,
-    VertexBuffer as PluginVertexBuffer, View as PluginView, ViewInfo,
+    Alignment, CollisionShape, CollisionShapeKind, Color as PluginColor, ColorMode, Composite as PluginComposite,
+    CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode, DrawGroup, DrawMode, DrawOptions,
+    DrawRange as PluginDrawRange, Draws as PluginDraws, Error as PluginError, EvaluateCx, EvaluatedLayer,
+    Evaluation as PluginEvaluation, FeatureType as PluginFeatureType, Frame as PluginFrame, FrameInfo, FrameQueryCx,
+    GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx, HitInfo, Host, IndexBuffer as PluginIndexBuffer,
+    LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance, LayerPlugin, LendAt as PluginLendAt,
+    LoadedFeatureInfo, MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc,
+    PaintAttributes as PluginPaintAttributes, PointI16, PrepareCx, ProjectedPoint, ProjectionUbo, ProjectionVariant,
+    PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses, Resources as PluginResources, Result as PluginResult,
+    SamplerState, ScreenPoint, Status, Target as PluginTarget, TerrainMode, Texture as PluginTexture,
+    TextureChannelType, TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx,
+    TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform,
+    UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer,
+    View as PluginView, ViewInfo,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -84,6 +85,7 @@ use crate::layer::dynamic::{
 use crate::layer::layer_drawing::TileMap;
 use crate::layer::render_layer::{Evaluation, OnTerrain};
 use crate::map::MapMode;
+use crate::placement::{Shape, TestedShape};
 use crate::plugin::program::{
     EngineProgram, create_program, resolve_attribute_name, resolve_uniform_block, to_attribute_format,
 };
@@ -403,6 +405,7 @@ fn to_evaluation(ev: PluginEvaluation, time_point: Option<Instant>) -> Evaluatio
         drapes_by_zoom: ev.drapes_by_zoom,
         needs_repaint: ev.needs_repaint,
         repaint_at,
+        reads_collision_shapes: ev.reads_collision_shapes,
     }
 }
 
@@ -1014,9 +1017,31 @@ impl FrameBackend for EngineFrame<'_, '_> {
         Some(PluginTexture::from_handle(Box::new(EngineTexture { inner: tex })))
     }
 
+    fn collision_shape_count(&self) -> usize {
+        self.inner.collision_shapes.len()
+    }
+
+    fn collision_shape(&self, index: usize) -> Option<CollisionShape> {
+        self.inner.collision_shapes.get(index).map(|&tested| from_tested_shape(tested))
+    }
+
     fn ground_token(&self) -> Option<Box<dyn Any>> {
         self.inner.ground.clone().map(|g| -> Box<dyn Any> { Box::new(g) })
     }
+}
+
+/// `tested` as a plugin reads it.
+fn from_tested_shape(tested: TestedShape) -> CollisionShape {
+    let kind = match tested.shape {
+        Shape::Box(aabb) => CollisionShapeKind::Box {
+            min: PluginVec2::new(aabb.min.x, aabb.min.y),
+            max: PluginVec2::new(aabb.max.x, aabb.max.y),
+        },
+        Shape::Circle { center, radius } => {
+            CollisionShapeKind::Circle { center: PluginVec2::new(center.x, center.y), radius }
+        }
+    };
+    CollisionShape { kind, placed: tested.placed }
 }
 
 struct EngineTileGeometry<'a> {
@@ -2438,6 +2463,7 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
         LayerInput::GeometryTiles => (SourceKind::Geometry, false),
         LayerInput::RasterTiles => (SourceKind::Raster, false),
         LayerInput::RasterDemTiles => (SourceKind::RasterDem, false),
+        LayerInput::SourceTiles => (SourceKind::Any, false),
     };
     let tile_order = match desc.tile_order {
         PluginTileOrder::ById => TileOrder::ById,

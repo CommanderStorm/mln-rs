@@ -2699,6 +2699,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-debug-overlays"
+version = "0.0.21"
+dependencies = [
+ "bytemuck",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+]
+
+[[package]]
 name = "mln-rs-desktop"
 version = "0.0.21"
 dependencies = [
@@ -2950,6 +2959,7 @@ version = "0.0.21"
 dependencies = [
  "bytemuck",
  "mln-rs-c",
+ "mln-rs-debug-overlays",
  "mln-rs-location-puck",
  "mln-rs-ngon",
  "mln-rs-plugin",
@@ -2965,6 +2975,7 @@ dependencies = [
  "approx",
  "geojson",
  "mln-rs-builtins",
+ "mln-rs-debug-overlays",
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-image-diff",

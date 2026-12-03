@@ -14,7 +14,8 @@
 //! on; each placement's [`CollisionIndex`], with its grids, padding, overlap
 //! rule ([`Overlap`]), collision groups and the query data of the buckets
 //! whose shapes it holds; the order the layers place in; committing a
-//! placement; and tile mode's records. A participant owns what its type
+//! placement; tile mode's records, and the shapes a placement tested, which
+//! a frame's layer can ask for ([`TestedShape`]). A participant owns what its type
 //! places: it turns its layers' features into [`Shape`]s, decides which
 //! show, and keeps what each showed as, which its buckets draw. It reads and
 //! changes the frame's buckets by their [`BucketKey`]s
@@ -184,6 +185,11 @@ pub struct PlaceCx<'a> {
     /// The records of what a tile-mode placement placed, while the
     /// renderer collects them.
     pub records: Option<&'a mut Vec<PlacedSymbolData>>,
+    /// The shapes the placement tests, while a layer of the frame reads
+    /// them ([`Evaluation::reads_collision_shapes`]).
+    ///
+    /// [`Evaluation::reads_collision_shapes`]: crate::layer::render_layer::Evaluation::reads_collision_shapes
+    pub tested: Option<&'a mut Vec<TestedShape>>,
 }
 
 /// What a [`Placement::commit`] reads and changes.
@@ -266,6 +272,17 @@ impl std::ops::BitOrAssign for Placed {
         self.changed |= other.changed;
         self.settled &= other.settled;
     }
+}
+
+/// A shape that a placement tested for a mark, which a debug overlay draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TestedShape {
+    /// The shape, in pixels from the view's top-left corner
+    /// ([`CollisionIndex::to_viewport`]).
+    pub shape: Shape,
+    /// Whether the mark placed. A mark that collided, or that hides for
+    /// another reason, such as a part it waits for, didn't.
+    pub placed: bool,
 }
 
 /// What a tile-mode placement placed of a symbol, which a tool reads to

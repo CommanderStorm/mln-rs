@@ -826,6 +826,12 @@ const _: unsafe extern "C" fn(
     u32,
     *mut mln_plugin_vec2,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_evaluated_layer_paint_vec2;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_frame,
+    usize,
+    *mut mln_plugin_collision_shape,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_frame_get_collision_shape;
+const _: unsafe extern "C" fn(*const mln_plugin_frame) -> usize = crate::plugin_layer::context::mln_plugin_frame_get_collision_shape_count;
 const _: unsafe extern "C" fn(*const mln_plugin_frame) -> *mut mln_plugin_texture = crate::plugin_layer::context::mln_plugin_frame_ground_depth_texture;
 const _: unsafe extern "C" fn(*const mln_plugin_frame, mln_tile_id, f32, f32) -> f32 = crate::plugin_layer::context::mln_plugin_frame_ground_height;
 const _: unsafe extern "C" fn(

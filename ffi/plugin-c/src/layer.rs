@@ -16,13 +16,14 @@ use mln_plugin::backend::{
     UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend,
 };
 use mln_plugin::{
-    AfterGpu, AfterGpuRef, Alignment, Color, Composite, DrawGroup, DrawOptions, DrawRange, Draws, Error, EvaluateCx,
-    EvaluatedLayer, Evaluation, Frame, FrameInfo, FrameQueryCx, GpuEnd, GroundHeights, Hit, HitCx, HitInfo, Host,
-    IndexBuffer, LatLng, LayerInstance, LayerPlugin, LendAt, LendParameters, LoadedFeatureInfo, MapMode, Mesh,
-    MeshDesc, PaintAttributes, PointI16, PrepareCx, Program, ProgramDesc, ProjectedPoint, ProjectionUbo,
-    PropertyDefault, RasterTileInfo, RenderPasses, Resources, Result, SamplerState, ScreenPoint, Target, Texture,
-    TextureChannelType, TextureFormat, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry, TileGeometryBuilder,
-    TileId, TileTransform, UpdateCx, Vec2, VertexBinding, VertexBuffer, View, ViewInfo,
+    AfterGpu, AfterGpuRef, Alignment, CollisionShape, CollisionShapeKind, Color, Composite, DrawGroup, DrawOptions,
+    DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, Frame, FrameInfo, FrameQueryCx, GpuEnd,
+    GroundHeights, Hit, HitCx, HitInfo, Host, IndexBuffer, LatLng, LayerInstance, LayerPlugin, LendAt, LendParameters,
+    LoadedFeatureInfo, MapMode, Mesh, MeshDesc, PaintAttributes, PointI16, PrepareCx, Program, ProgramDesc,
+    ProjectedPoint, ProjectionUbo, PropertyDefault, RasterTileInfo, RenderPasses, Resources, Result, SamplerState,
+    ScreenPoint, Target, Texture, TextureChannelType, TextureFormat, Tile, TileBuildCx, TileChanges, TileCx,
+    TileGeometry, TileGeometryBuilder, TileId, TileTransform, UpdateCx, Vec2, VertexBinding, VertexBuffer, View,
+    ViewInfo,
 };
 
 use crate::convert::{
@@ -723,9 +724,41 @@ impl FrameBackend for CFrame {
         if ptr.is_null() { None } else { Some(Texture::from_handle(Box::new(CTexture { raw: ptr }))) }
     }
 
+    fn collision_shape_count(&self) -> usize {
+        // SAFETY: `self.ptr` is valid.
+        unsafe { sys::mln_plugin_frame_get_collision_shape_count(self.ptr) }
+    }
+
+    fn collision_shape(&self, index: usize) -> Option<CollisionShape> {
+        let mut raw = sys::mln_plugin_collision_shape {
+            size: size_of::<sys::mln_plugin_collision_shape>() as u32,
+            kind: sys::MLN_PLUGIN_COLLISION_SHAPE_BOX,
+            min: [0.0; 2],
+            max: [0.0; 2],
+            placed: false,
+        };
+        // SAFETY: `self.ptr` is valid.
+        check_status(unsafe { sys::mln_plugin_frame_get_collision_shape(self.ptr, index, &raw mut raw) }).ok()?;
+        collision_shape_from_raw(raw)
+    }
+
     fn as_any(&self) -> Option<&dyn Any> {
         Some(self)
     }
+}
+
+/// `raw`, unless its kind is one this adapter doesn't know.
+fn collision_shape_from_raw(raw: sys::mln_plugin_collision_shape) -> Option<CollisionShape> {
+    let [min, max] = [raw.min, raw.max].map(|[x, y]| Vec2::new(x, y));
+    let kind = match raw.kind {
+        sys::MLN_PLUGIN_COLLISION_SHAPE_BOX => CollisionShapeKind::Box { min, max },
+        sys::MLN_PLUGIN_COLLISION_SHAPE_CIRCLE => CollisionShapeKind::Circle {
+            center: Vec2::new(f32::midpoint(min.x, max.x), f32::midpoint(min.y, max.y)),
+            radius: (max.x - min.x) / 2.0,
+        },
+        _ => return None,
+    };
+    Some(CollisionShape { kind, placed: raw.placed })
 }
 
 struct CTileGeometry {
@@ -2191,6 +2224,7 @@ const fn evaluation_to_raw(ev: Evaluation) -> sys::mln_plugin_evaluation_result 
             Some(ns) => ns,
             None => 0,
         },
+        reads_collision_shapes: ev.reads_collision_shapes,
     }
 }
 

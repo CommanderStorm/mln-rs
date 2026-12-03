@@ -4,7 +4,7 @@
 use std::num::NonZeroU32;
 
 use glam::Vec2;
-use mln_engine::placement::Overlap;
+use mln_engine::placement::{Overlap, TestedShape};
 use mln_engine::text::anchor_alignment;
 use mln_style::types::{SymbolAnchorType, TextWritingModeType};
 
@@ -101,6 +101,13 @@ impl Placer<'_> {
             place_text &= place_icon;
         } else if icon_needs_text {
             place_icon &= place_text;
+        }
+
+        if let Some(tested) = self.tested.as_deref_mut() {
+            for (boxes, placed) in [(&self.run.text_boxes, place_text), (&self.run.icon_boxes, place_icon)] {
+                let shapes = boxes.iter().flatten();
+                tested.extend(shapes.map(|&shape| TestedShape { shape: self.index.to_viewport(shape), placed }));
+            }
         }
 
         // Screen-space symbols draw over the view, where the ground hides

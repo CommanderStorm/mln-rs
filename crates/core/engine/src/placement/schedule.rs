@@ -8,7 +8,7 @@ use mln_style::TransitionOptions;
 use mln_style::constants::DEFAULT_TRANSITION_DURATION;
 use mln_style::time::Instant;
 
-use super::{CollisionIndex, PlacedSymbolData};
+use super::{CollisionIndex, PlacedSymbolData, TestedShape};
 use crate::camera::View;
 use crate::map::MapMode;
 use crate::placement::Placed;
@@ -213,6 +213,9 @@ pub(crate) struct PlacementState {
 
     /// What a tile-mode placement placed, while it collects it.
     records: Option<Vec<PlacedSymbolData>>,
+    /// The shapes the placement tested, while it records them: the
+    /// placement alone holds them while it places.
+    tested: Option<Arc<Vec<TestedShape>>>,
 }
 
 impl PlacementState {
@@ -238,6 +241,7 @@ impl PlacementState {
             spare_collision_index: None,
             settled: false,
             records: None,
+            tested: None,
             inputs,
         }
     }
@@ -271,11 +275,15 @@ impl PlacementState {
         (&mut self.collision_index, self.inputs.as_ref().and_then(PlacementInputs::ground))
     }
 
-    /// The placement's index, its inputs and its records, while it places.
-    pub(crate) fn placing(
-        &mut self,
-    ) -> (&mut CollisionIndex, Option<&PlacementInputs>, Option<&mut Vec<PlacedSymbolData>>) {
-        (&mut self.collision_index, self.inputs.as_ref(), self.records.as_mut())
+    /// The placement's index, its inputs, its records and the shapes it
+    /// tested, while it places.
+    pub(crate) fn placing(&mut self) -> Placing<'_> {
+        Placing {
+            index: &mut self.collision_index,
+            inputs: self.inputs.as_ref(),
+            records: self.records.as_mut(),
+            tested: self.tested.as_mut().and_then(Arc::get_mut),
+        }
     }
 
     /// How far the fade of the placement this one replaces had come at this
@@ -371,6 +379,24 @@ impl PlacementState {
     pub(crate) fn records(&self) -> &[PlacedSymbolData] {
         self.records.as_deref().unwrap_or_default()
     }
+
+    /// Records the shapes the placement tests, or not.
+    pub(crate) fn record_tested(&mut self, enable: bool) {
+        self.tested = enable.then(Arc::default);
+    }
+
+    /// The shapes the placement tested, if it recorded them.
+    pub(crate) fn tested(&self) -> Option<&Arc<Vec<TestedShape>>> {
+        self.tested.as_ref()
+    }
+}
+
+/// What a placement changes while it places ([`PlacementState::placing`]).
+pub(crate) struct Placing<'a> {
+    pub(crate) index: &'a mut CollisionIndex,
+    pub(crate) inputs: Option<&'a PlacementInputs>,
+    pub(crate) records: Option<&'a mut Vec<PlacedSymbolData>>,
+    pub(crate) tested: Option<&'a mut Vec<TestedShape>>,
 }
 
 #[cfg(test)]

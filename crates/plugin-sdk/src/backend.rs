@@ -18,9 +18,9 @@ use crate::layer::{
 use crate::program::{Program, ProgramDesc};
 use crate::source::TileResponse;
 use crate::types::{
-    Alignment, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt, MapMode, PointI16, ProjectedPoint,
-    ProjectionUbo, RenderPasses, SamplerState, ScreenPoint, TextureChannelType, TextureFormat, TileChanges, TileId,
-    TileTransform, Vec2, ViewInfo,
+    Alignment, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt, MapMode, PointI16,
+    ProjectedPoint, ProjectionUbo, RenderPasses, SamplerState, ScreenPoint, TextureChannelType, TextureFormat,
+    TileChanges, TileId, TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -119,6 +119,8 @@ pub trait FrameBackend {
     fn tile_projection(&self, tile_id: TileId, transform: TileTransform) -> Result<ProjectionUbo>;
     fn ground_height(&self, tile_id: TileId, x: f32, y: f32) -> f32;
     fn ground_depth_texture(&self) -> Option<Texture>;
+    fn collision_shape_count(&self) -> usize;
+    fn collision_shape(&self, index: usize) -> Option<CollisionShape>;
     fn ground_token(&self) -> Option<Box<dyn Any>> {
         None
     }

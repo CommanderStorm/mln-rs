@@ -40,6 +40,7 @@ use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::objects::{DrawBuffers, Mesh};
 use crate::draw::target::Target;
+use crate::placement::TestedShape;
 use crate::render::layer_composite::Composite;
 use crate::render::light::EvaluatedLight;
 use crate::render::paint_parameters::{Composited, PaintParameters, StencilClear, TransformParameters};
@@ -83,6 +84,12 @@ pub struct LayerFrame<'a> {
     /// The frame's time, from the host's clock; `None` in still modes, which
     /// have no clock and show transitions and animations as ended.
     pub time_point: Option<Instant>,
+    /// The shapes the frame's placement tested, while a layer the frame
+    /// draws reads them ([`Evaluation::reads_collision_shapes`]); empty
+    /// otherwise.
+    ///
+    /// [`Evaluation::reads_collision_shapes`]: crate::layer::render_layer::Evaluation::reads_collision_shapes
+    pub collision_shapes: &'a [TestedShape],
     pub(crate) into: DrawsInto,
 }
 
@@ -119,6 +126,13 @@ impl LayerFrame<'_> {
     #[must_use]
     pub fn time_point(&self) -> Option<Instant> {
         self.time_point
+    }
+
+    /// The shapes the frame's placement tested
+    /// ([`collision_shapes`](Self::collision_shapes)).
+    #[must_use]
+    pub fn collision_shapes(&self) -> &[TestedShape] {
+        self.collision_shapes
     }
 
     /// Whether the frame is a drape whose shading the terrain's surface
@@ -346,9 +360,9 @@ impl Pushes {
     /// the id of each storage buffer of an element per draw, each draw's
     /// block, or zeros for a draw whose program reads none there; at the id
     /// of a uniform block of a draw's own, which one draw reads, its block;
-    /// the draws' projections, or a projection of zeros where none reads
-    /// one, which every program declares; and the frame's paint parameters,
-    /// `paint_params`, where it has its own.
+    /// the draws' projections, or a projection of zeros for each draw where
+    /// none reads one, which every program declares; and the frame's paint
+    /// parameters, `paint_params`, where it has its own.
     fn write(
         &mut self,
         gpu: &mut dyn Gpu,
@@ -428,11 +442,20 @@ impl Pushes {
                 scratch.extend_from_slice(bytemuck::bytes_of(&pushed[index].projection));
             }
             buffers.write_storage(gpu, PROJECTION_ID, scratch, context.device());
-        } else if buffers.get(PROJECTION_ID).is_none() {
+        } else {
             // GL's programs declare the block whether they read it or not,
-            // so a draw binds it all the same.
+            // so each draw binds it all the same, with an element at its
+            // index.
             let none = ProjectionUBO::default();
-            buffers.write_storage(gpu, PROJECTION_ID, bytemuck::bytes_of(&none), context.device());
+            let none = bytemuck::bytes_of(&none);
+            let draws = order.len().max(1);
+            if buffers.get(PROJECTION_ID).is_none_or(|buffer| buffer.size() < draws * none.len()) {
+                scratch.clear();
+                for _ in 0..draws {
+                    scratch.extend_from_slice(none);
+                }
+                buffers.write_storage(gpu, PROJECTION_ID, scratch, context.device());
+            }
         }
         if let Some(paint_params) = paint_params.filter(|_| reads_paint_params) {
             buffers.write_pod(gpu, PAINT_PARAMS_ID, paint_params, context.device());

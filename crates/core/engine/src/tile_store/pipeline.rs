@@ -130,7 +130,7 @@ impl Pipeline {
     pub(crate) fn new(kind: SourceKind, encoding: RasterEncoding, generation: u64, params: LayoutParams) -> Self {
         let decode = |dem| Pipeline::Decode(Decode { generation, dem, work: DecodeWork::Current });
         match kind {
-            SourceKind::Geometry | SourceKind::None => Pipeline::Layout(Box::new(Layout {
+            SourceKind::Geometry | SourceKind::None | SourceKind::Any => Pipeline::Layout(Box::new(Layout {
                 generation,
                 data: None,
                 style: None,

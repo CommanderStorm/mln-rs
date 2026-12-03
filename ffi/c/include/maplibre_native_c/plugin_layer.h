@@ -230,6 +230,10 @@ typedef enum MLN_BINDING("native_only=true") mln_plugin_layer_input : uint32_t {
   MLN_PLUGIN_LAYER_INPUT_RASTER_TILES = 3,
   /** Draws raster DEM elevation tiles from a style source. */
   MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES = 4,
+  /**
+   * Draws over the tiles of a style source of any type, without their data.
+   */
+  MLN_PLUGIN_LAYER_INPUT_SOURCE_TILES = 5,
 } mln_plugin_layer_input;
 
 /** Render passes a layer or tile draws in. */
@@ -708,6 +712,12 @@ typedef struct mln_plugin_evaluation_result {
   bool has_repaint_after;
   /** Relative delay in nanoseconds from the frame's time point. */
   uint64_t repaint_after_ns;
+  /**
+   * Whether the layer reads the shapes the frame's placement tested
+   * (mln_plugin_frame_get_collision_shape()). The placement records them only
+   * while a layer the frame draws reads them.
+   */
+  bool reads_collision_shapes;
 } mln_plugin_evaluation_result MLN_BINDING("native_only=true");
 
 /** Creates per-style-layer state on the renderer thread. */
@@ -2013,6 +2023,57 @@ MLN_API float mln_plugin_frame_ground_height(
 MLN_BINDING("native_only=true")
 MLN_API mln_plugin_texture* mln_plugin_frame_ground_depth_texture(
   const mln_plugin_frame* frame
+) MLN_NOEXCEPT;
+
+/** The geometry of an mln_plugin_collision_shape. */
+typedef enum MLN_BINDING(
+  "native_only=true"
+) mln_plugin_collision_shape_kind : uint32_t {
+  /** An axis-aligned box from `min` to `max`. */
+  MLN_PLUGIN_COLLISION_SHAPE_BOX = 0,
+  /** A circle, which fills the square from `min` to `max`. */
+  MLN_PLUGIN_COLLISION_SHAPE_CIRCLE = 1,
+} mln_plugin_collision_shape_kind;
+
+/** A shape that a frame's placement tested for a label or an icon. */
+typedef struct mln_plugin_collision_shape {
+  uint32_t size;
+  mln_plugin_collision_shape_kind kind;
+  /** The shape's top-left corner, in logical pixels from the view's. */
+  float min[2];
+  /** The shape's bottom-right corner, in logical pixels from the view's. */
+  float max[2];
+  /**
+   * Whether the label or icon placed. One that collided, or that hides for
+   * another reason, such as a part it waits for, didn't.
+   */
+  bool placed;
+} mln_plugin_collision_shape MLN_BINDING("native_only=true");
+
+/**
+ * Returns how many shapes the frame's placement tested for its labels and
+ * icons.
+ *
+ * It is 0 unless the evaluation of a layer the frame draws set
+ * `reads_collision_shapes`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API size_t mln_plugin_frame_get_collision_shape_count(
+  const mln_plugin_frame* frame
+) MLN_NOEXCEPT;
+
+/**
+ * Reads the shape at `index` of those the frame's placement tested, in the
+ * order it tested them.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when `index` is not below
+ *   mln_plugin_frame_get_collision_shape_count().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_frame_get_collision_shape(
+  const mln_plugin_frame* frame, size_t index,
+  mln_plugin_collision_shape* out_shape MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
 /** Reads camera view parameters (viewport size in logical pixels). */

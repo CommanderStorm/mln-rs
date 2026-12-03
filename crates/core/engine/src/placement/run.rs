@@ -8,10 +8,10 @@ use mln_style::layer::{ErasedLayerStyle, StyleLayerType};
 use mln_style::time::Instant;
 
 use super::index::CollisionGroups;
-use super::schedule::PlacementState;
+use super::schedule::{PlacementState, Placing};
 use super::{
     CollectCx, CommitCx, LaidBuckets, PlaceCx, Placed, PlacedSymbolData, Placement, PlacementBuckets,
-    PlacementController, PlacementInputs, PlacingLayer, PrepareCx, Prepared, UpdateCx,
+    PlacementController, PlacementInputs, PlacingLayer, PrepareCx, Prepared, TestedShape, UpdateCx,
 };
 use crate::Registry;
 use crate::camera::View;
@@ -153,6 +153,8 @@ pub(crate) struct Placements {
     placing: Vec<Vec<PlacingLayer>>,
     /// Whether tile-mode placements record what they place.
     collect_records: bool,
+    /// Whether placements record the shapes they test.
+    record_tested: bool,
 }
 
 impl Placements {
@@ -169,6 +171,7 @@ impl Placements {
             layers: Vec::new(),
             order: Vec::new(),
             collect_records: false,
+            record_tested: false,
         }
     }
 
@@ -245,7 +248,10 @@ impl Placements {
             // places less often, for speed: its new items are mostly far
             // away.
             let period_override = (prepared.added && view.pitch() == 0.0).then_some(Prepared::SOON);
-            let stale = self.controller.is_stale(&inputs) || prepared.changed || fading_tiles;
+            // A placement that didn't record the shapes it tested places
+            // again for a layer that reads them.
+            let unrecorded = self.record_tested && self.controller.placement().tested().is_none();
+            let stale = self.controller.is_stale(&inputs) || prepared.changed || fading_tiles || unrecorded;
             let next_placement_at = self.controller.next_placement_at(&inputs, period_override);
             let due = match (next_placement_at, time) {
                 (Some(at), Some(now)) => now >= at,
@@ -254,7 +260,9 @@ impl Placements {
             placed.changed = stale && due;
             if placed.changed {
                 let prev = self.controller.take_placement();
-                let placement = self.run(PlacementState::create(inputs, time, Some(prev)), buckets);
+                let mut placement = PlacementState::create(inputs, time, Some(prev));
+                placement.record_tested(self.record_tested);
+                let placement = self.run(placement, buckets);
                 self.controller.set_placement(placement);
             } else if stale {
                 placed.repaint_at = next_placement_at;
@@ -271,6 +279,7 @@ impl Placements {
             } else {
                 let mut placement = PlacementState::create(inputs, time, None);
                 placement.collect_records(self.collect_records);
+                placement.record_tested(self.record_tested);
                 let placement = self.run(placement, buckets);
                 self.controller.set_placement(placement);
                 placed.changed = true;
@@ -365,6 +374,17 @@ impl Placements {
     pub(crate) fn placed_symbols_data(&self) -> &[PlacedSymbolData] {
         self.controller.placement().records()
     }
+
+    /// Has placements record the shapes they test, or stop.
+    pub(crate) fn record_tested(&mut self, enable: bool) {
+        self.record_tested = enable;
+    }
+
+    /// The shapes the current placement tested, while placements record
+    /// them.
+    pub(crate) fn tested(&self) -> Option<Arc<Vec<TestedShape>>> {
+        self.controller.placement().tested().filter(|_| self.record_tested).cloned()
+    }
 }
 
 /// Puts `layers`, a frame's placing layers bottom to top, each by its
@@ -394,12 +414,13 @@ fn run(
     placing: &[Vec<PlacingLayer>],
     buckets: &mut dyn LaidBuckets,
 ) -> PlacementState {
-    let (index, inputs, records) = placement.placing();
+    let Placing { index, inputs, records, tested } = placement.placing();
     let Some(inputs) = inputs else {
         return placement;
     };
     let mode = inputs.mode();
-    let mut cx = PlaceCx { index, view: inputs.view(), mode, ground: inputs.ground(), buckets: &*buckets, records };
+    let view = inputs.view();
+    let mut cx = PlaceCx { index, view, mode, ground: inputs.ground(), buckets: &*buckets, records, tested };
     for participant in participants.iter_mut() {
         participant.begin(&mut cx);
     }

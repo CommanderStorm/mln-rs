@@ -179,6 +179,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
         rotate_with_map: true,
         avoid_edges: None,
         collision_group: CollisionGroup::ALL,
+        every_circle: false,
     };
     let feature = CollisionFeature {
         boxes: PoolRange::default(),

@@ -199,7 +199,7 @@ impl Tile {
 
     pub(crate) fn dump_debug_logs(&self, kind: SourceKind) {
         let kind = match kind {
-            SourceKind::Geometry | SourceKind::None => "Geometry",
+            SourceKind::Geometry | SourceKind::None | SourceKind::Any => "Geometry",
             SourceKind::Raster => "Raster",
             SourceKind::RasterDem => "RasterDEM",
         };

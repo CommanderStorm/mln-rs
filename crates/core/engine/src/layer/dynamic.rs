@@ -962,7 +962,7 @@ fn find_dynamic_tile_data<'a>(
     layer_type: &'static DynamicLayerType,
 ) -> Option<(DynamicTileData<'a>, ViewPlace)> {
     match layer_type.config.style.info().source {
-        SourceKind::None => None,
+        SourceKind::None | SourceKind::Any => None,
         SourceKind::Geometry => {
             let TileContent::Tile(contents) = content else { return None };
             let geometry = contents.geometry()?;

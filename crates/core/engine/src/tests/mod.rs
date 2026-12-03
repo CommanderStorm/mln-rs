@@ -210,7 +210,7 @@ fn given_cover(kind: mln_style::layer::SourceKind) -> crate::source::Cover {
 pub(crate) fn given(kind: mln_style::layer::SourceKind) -> Box<dyn crate::source::erased::ErasedOrigin> {
     use mln_style::layer::SourceKind;
     match kind {
-        SourceKind::Geometry | SourceKind::None => {
+        SourceKind::Geometry | SourceKind::None | SourceKind::Any => {
             Box::new(Given::<crate::source::GeometryTiles>(std::marker::PhantomData))
         }
         SourceKind::Raster => Box::new(Given::<crate::source::RasterTiles>(std::marker::PhantomData)),

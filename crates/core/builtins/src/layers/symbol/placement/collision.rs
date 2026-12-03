@@ -109,6 +109,9 @@ pub(crate) struct PartCollision<'a> {
     pub(crate) avoid_edges: Option<&'a CollisionBoundaries>,
     /// The group whose shapes alone these collide with.
     pub(crate) collision_group: CollisionGroup,
+    /// Whether a line label that collides projects the rest of its circles
+    /// too, for the placement's record of the shapes it tested.
+    pub(crate) every_circle: bool,
 }
 
 /// The run a feature is placed for: the glyphs a line label lays out along
@@ -352,6 +355,7 @@ fn place_line_feature(
 
     let mut in_grid = false;
     let mut entirely_offscreen = true;
+    let mut collided = false;
     let mut previous_center: Option<Vec2> = None;
     projected_boxes.resize(boxes.len(), None);
     for (i, circle) in boxes.iter().enumerate() {
@@ -393,13 +397,20 @@ fn place_line_feature(
         entirely_offscreen &= index.is_offscreen(&collision_bounds);
         in_grid |= index.is_inside_grid(&collision_bounds);
 
-        if part.avoid_edges.is_some_and(|edges| !is_inside_tile(&collision_boundaries, edges))
-            || index.collides(&circle, part.overlap_mode, part.collision_group)
+        if !collided
+            && (part.avoid_edges.is_some_and(|edges| !is_inside_tile(&collision_boundaries, edges))
+                || index.collides(&circle, part.overlap_mode, part.collision_group))
         {
-            return PlacedFeatureResult::default();
+            if !part.every_circle {
+                return PlacedFeatureResult::default();
+            }
+            collided = true;
         }
     }
 
+    if collided {
+        return PlacedFeatureResult::default();
+    }
     PlacedFeatureResult { placed: in_grid, offscreen: entirely_offscreen, occluded: false, stands_at }
 }
 
@@ -643,6 +654,7 @@ mod tests {
             rotate_with_map: false,
             avoid_edges: None,
             collision_group: CollisionGroup::ALL,
+            every_circle: false,
         };
         let pools = PlacedSymbolPools::default();
 

@@ -683,7 +683,7 @@ fn check_layer_source(sources: &SourceList, layer: &Layer) -> Result<(), Error> 
 /// type.
 fn check_source_feeds(source: &Source, layer: &Layer) -> Result<(), Error> {
     let kind = layer.info().source;
-    if kind != SourceKind::None && source.info().layer_kind != kind {
+    if !matches!(kind, SourceKind::None | SourceKind::Any) && source.info().layer_kind != kind {
         let message = format!("Layer '{}' is not compatible with source '{}'", layer.id(), source.id());
         return Err(Error::invalid_argument(message));
     }

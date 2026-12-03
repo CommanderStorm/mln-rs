@@ -1230,7 +1230,7 @@ impl DynamicOrigin for PluginOrigin {
 
         let (round_zoom, overscale) = match self.defaults.layer_kind {
             SourceKind::Geometry => (false, true),
-            SourceKind::Raster | SourceKind::RasterDem | SourceKind::None => (true, false),
+            SourceKind::Raster | SourceKind::RasterDem | SourceKind::None | SourceKind::Any => (true, false),
         };
         Some(Cover {
             tile_size: new_config.tile_size,
@@ -1441,7 +1441,7 @@ unsafe fn validate_options(
                 }
             };
         }
-        SourceKind::Raster | SourceKind::None => {}
+        SourceKind::Raster | SourceKind::None | SourceKind::Any => {}
     }
 
     Ok((
@@ -1622,7 +1622,7 @@ pub(crate) unsafe extern "C" fn mln_tile_request_deliver(
                 let answer = match pending.layer_kind {
                     SourceKind::Raster => CachedTileAnswer::Raster(Arc::new(slice.to_vec()), times),
                     SourceKind::RasterDem => CachedTileAnswer::Dem(Arc::new(slice.to_vec()), times),
-                    SourceKind::Geometry | SourceKind::None => {
+                    SourceKind::Geometry | SourceKind::None | SourceKind::Any => {
                         return Err(Error::invalid_argument("tile request belongs to a non-raster source"));
                     }
                 };

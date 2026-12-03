@@ -4271,6 +4271,8 @@ pub const MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES: mln_plugin_layer_input = 2;
 pub const MLN_PLUGIN_LAYER_INPUT_RASTER_TILES: mln_plugin_layer_input = 3;
 /// Draws raster DEM elevation tiles from a style source.
 pub const MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES: mln_plugin_layer_input = 4;
+/// Draws over the tiles of a style source of any type, without their data.
+pub const MLN_PLUGIN_LAYER_INPUT_SOURCE_TILES: mln_plugin_layer_input = 5;
 /// How a plugin layer consumes tiles or draws per frame.
 pub type mln_plugin_layer_input = u32;
 pub const MLN_PLUGIN_RENDER_PASS_OPAQUE: mln_plugin_render_pass_flag = 1;
@@ -4611,6 +4613,10 @@ pub struct mln_plugin_evaluation_result {
     pub has_repaint_after: bool,
     /// Relative delay in nanoseconds from the frame's time point.
     pub repaint_after_ns: u64,
+    /** Whether the layer reads the shapes the frame's placement tested
+ (mln_plugin_frame_get_collision_shape()). The placement records them only
+ while a layer the frame draws reads them.*/
+    pub reads_collision_shapes: bool,
 }
 pub type mln_plugin_layer_create_instance_fn = ::core::option::Option<
     unsafe extern "C" fn(
@@ -5118,6 +5124,26 @@ pub struct mln_plugin_projected_point {
     pub clip_y: f64,
     pub signed_distance_from_camera: f64,
     pub occluded: bool,
+}
+/// An axis-aligned box from `min` to `max`.
+pub const MLN_PLUGIN_COLLISION_SHAPE_BOX: mln_plugin_collision_shape_kind = 0;
+/// A circle, which fills the square from `min` to `max`.
+pub const MLN_PLUGIN_COLLISION_SHAPE_CIRCLE: mln_plugin_collision_shape_kind = 1;
+/// The geometry of an mln_plugin_collision_shape.
+pub type mln_plugin_collision_shape_kind = u32;
+/// A shape that a frame's placement tested for a label or an icon.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_collision_shape {
+    pub size: u32,
+    pub kind: mln_plugin_collision_shape_kind,
+    /// The shape's top-left corner, in logical pixels from the view's.
+    pub min: [f32; 2usize],
+    /// The shape's bottom-right corner, in logical pixels from the view's.
+    pub max: [f32; 2usize],
+    /** Whether the label or icon placed. One that collided, or that hides for
+ another reason, such as a part it waits for, didn't.*/
+    pub placed: bool,
 }
 pub const MLN_PLUGIN_COLOR_MODE_ALPHA_BLENDED: mln_plugin_color_mode_kind = 0;
 pub const MLN_PLUGIN_COLOR_MODE_UNBLENDED: mln_plugin_color_mode_kind = 1;

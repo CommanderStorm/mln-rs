@@ -1,0 +1,43 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [-30, 30],
+  "zoom": 1.5,
+  "sources": {
+    "gradient": {
+      "type": "raster",
+      "tiles": ["local://tiles/gradient-{z}-{x}-{y}.png"],
+      "maxzoom": 0,
+      "tileSize": 256
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "gradient",
+      "type": "raster",
+      "source": "gradient"
+    },
+    {
+      "id": "tile-boundaries",
+      "type": "org.maplibre.tile-boundaries",
+      "source": "gradient",
+      "paint": {
+        "tile-boundaries-color": "#00f",
+        "tile-boundaries-width": 2,
+        "tile-boundaries-label-color": "#00f"
+      }
+    }
+  ]
+}

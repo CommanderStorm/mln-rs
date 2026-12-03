@@ -50,6 +50,7 @@ changelog_update = true
 changelog_include = [
   "mln-rs-builtins",
   "mln-rs-d3d12",
+  "mln-rs-debug-overlays",
   "mln-rs-engine",
   "mln-rs-gfx",
   "mln-rs-gl",

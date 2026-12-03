@@ -131,6 +131,12 @@ impl Runner {
         let mut style: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("Failed to parse {}: {e}", file.display()))?;
         let options = parse_options(&style)?;
+        let text = if options.tile_boundaries || options.collision_boxes {
+            crate::overlays::add(&mut style, options.tile_boundaries, options.collision_boxes);
+            style.to_string()
+        } else {
+            text
+        };
         let outcome = self.render(test, &options, &text)?;
         let mut result = self.check(test, &options, outcome)?;
         // The test passes only if it renders the same with each pair of its

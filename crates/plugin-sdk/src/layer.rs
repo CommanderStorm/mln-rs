@@ -16,10 +16,10 @@ use crate::backend::{
 use crate::error::Result;
 use crate::program::{AttributeFormat, Program, ProgramDesc};
 use crate::types::{
-    Alignment, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, FeatureType, FrameInfo, GpuEnd,
-    LatLng, LayerInput, LendAt, LendFrame, LendStage, MapMode, PointI16, ProjectedPoint, ProjectionUbo,
-    ProjectionVariant, RenderPasses, SamplerState, ScreenPoint, TerrainMode, TextureChannelType, TextureFormat,
-    TileChanges, TileId, TileOrder, TileTransform, Vec2, ViewInfo,
+    Alignment, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, FeatureType,
+    FrameInfo, GpuEnd, LatLng, LayerInput, LendAt, LendFrame, LendStage, MapMode, PointI16, ProjectedPoint,
+    ProjectionUbo, ProjectionVariant, RenderPasses, SamplerState, ScreenPoint, TerrainMode, TextureChannelType,
+    TextureFormat, TileChanges, TileId, TileOrder, TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -140,6 +140,10 @@ pub struct Evaluation {
     pub drapes_by_zoom: bool,
     pub needs_repaint: bool,
     pub repaint_after_ns: Option<u64>,
+    /// Whether the layer reads the shapes the frame's placement tested
+    /// ([`Frame::collision_shapes`]). Placement records them only while a
+    /// layer the frame draws reads them.
+    pub reads_collision_shapes: bool,
 }
 
 impl Evaluation {
@@ -152,6 +156,7 @@ impl Evaluation {
             drapes_by_zoom: false,
             needs_repaint: false,
             repaint_after_ns: None,
+            reads_collision_shapes: false,
         }
     }
 }
@@ -1045,6 +1050,14 @@ impl<'a> Frame<'a> {
     #[must_use]
     pub fn ground_depth_texture(&self) -> Option<Texture> {
         self.backend.ground_depth_texture()
+    }
+
+    /// The shapes the frame's placement tested for its labels and icons, in
+    /// the order it tested them. Empty unless a layer the frame draws reads
+    /// them ([`Evaluation::reads_collision_shapes`]).
+    pub fn collision_shapes(&self) -> impl ExactSizeIterator<Item = CollisionShape> + 'a {
+        let backend = self.backend;
+        (0..backend.collision_shape_count()).map(move |index| backend.collision_shape(index).unwrap_or_default())
     }
 }
 

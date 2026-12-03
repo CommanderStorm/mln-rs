@@ -38,6 +38,9 @@ pub enum SourceKind {
     Geometry,
     Raster,
     RasterDem,
+    /// A source of any type, whose tiles the layer gets without their data:
+    /// a layer type's kind, never a source type's.
+    Any,
 }
 
 /// What the engine needs to know about a layer type besides its properties.

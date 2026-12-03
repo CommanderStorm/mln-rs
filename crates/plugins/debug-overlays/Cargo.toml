@@ -1,0 +1,27 @@
+# The `org.maplibre.collision-boxes` and `org.maplibre.tile-boundaries` layer
+# plugins, written on `mln_plugin`. Their render tests (render-tests/) run
+# through tools/render-test's runner (tests/render_tests.rs).
+[package]
+name = "mln-rs-debug-overlays"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Layer plugins for mln-rs that draw debug overlays: symbol placement's collision boxes and the tiles a source renders"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_debug_overlays"
+
+[dependencies]
+bytemuck.workspace = true
+mln_plugin.workspace = true
+
+[dev-dependencies]
+render_test.workspace = true
+
+[lints]
+workspace = true

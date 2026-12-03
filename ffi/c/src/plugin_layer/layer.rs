@@ -218,6 +218,7 @@ impl DynamicLayerInstance for CLayerInstance {
             needs_repaint: false,
             has_repaint_after: false,
             repaint_after_ns: 0,
+            reads_collision_shapes: false,
         };
         // SAFETY: `c_cx` and `out` live across the synchronous call.
         unsafe {
@@ -244,6 +245,7 @@ impl DynamicLayerInstance for CLayerInstance {
             drapes_by_zoom: out.drapes_by_zoom,
             needs_repaint: out.needs_repaint,
             repaint_at,
+            reads_collision_shapes: out.reads_collision_shapes,
         }
     }
 

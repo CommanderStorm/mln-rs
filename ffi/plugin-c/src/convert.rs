@@ -177,6 +177,7 @@ pub(crate) const fn layer_input_to_raw(v: LayerInput) -> sys::mln_plugin_layer_i
         LayerInput::GeometryTiles => sys::MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES,
         LayerInput::RasterTiles => sys::MLN_PLUGIN_LAYER_INPUT_RASTER_TILES,
         LayerInput::RasterDemTiles => sys::MLN_PLUGIN_LAYER_INPUT_RASTER_DEM_TILES,
+        LayerInput::SourceTiles => sys::MLN_PLUGIN_LAYER_INPUT_SOURCE_TILES,
     }
 }
 

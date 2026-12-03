@@ -222,6 +222,35 @@ pub enum LayerInput {
     RasterTiles,
     /// Elevation DEM source tiles.
     RasterDemTiles,
+    /// The tiles of a source of any type, without their data: the layer
+    /// draws over the tiles its source renders.
+    SourceTiles,
+}
+
+/// A shape that a frame's placement tested for a label or an icon
+/// ([`Frame::collision_shapes`](crate::Frame::collision_shapes)).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CollisionShape {
+    pub kind: CollisionShapeKind,
+    /// Whether the label or icon placed. One that collided, or that hides
+    /// for another reason, such as a part it waits for, didn't.
+    pub placed: bool,
+}
+
+/// The geometry of a [`CollisionShape`], in logical pixels from the view's
+/// top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CollisionShapeKind {
+    /// An axis-aligned box, from its `min` corner to its `max` corner.
+    Box { min: Vec2, max: Vec2 },
+    /// A circle, which a line label's glyphs collide as.
+    Circle { center: Vec2, radius: f32 },
+}
+
+impl Default for CollisionShapeKind {
+    fn default() -> Self {
+        Self::Box { min: Vec2::default(), max: Vec2::default() }
+    }
 }
 
 /// Graphics backend active for a render session.
