@@ -27,7 +27,7 @@ fn text_ids(features: &[SymbolFeature]) -> Vec<Option<usize>> {
 
 /// The first line of `features[index]`.
 fn first_line(features: &mut [SymbolFeature], index: usize) -> &mut Vec<GeometryCoordinate> {
-    &mut features[index].geometry[0]
+    &mut features[index].geometry_mut()[0]
 }
 
 /// Moves the first line of `features[from]` onto the end of the one of
@@ -63,7 +63,7 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) -> Vec<usize> {
         // TODO: the key should include the text's formatting, so that lines
         // whose text is formatted differently don't merge.
         let Some(text) = text else { continue };
-        let Some(line) = features[k].geometry.first() else { continue };
+        let Some(line) = features[k].geometry().first() else { continue };
         let (Some(&first), Some(&last)) = (line.first(), line.last()) else { continue };
         let (start, finish) = (end(text, first), end(text, last));
 
@@ -76,7 +76,7 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) -> Vec<usize> {
                 (moved_to[k], moved_to[after]) = (after, before);
                 by_end.remove(&start);
                 by_start.remove(&finish);
-                if let Some(&last) = features[before].geometry[0].last() {
+                if let Some(&last) = features[before].geometry()[0].last() {
                     by_end.insert(end(text, last), before);
                 }
             }
@@ -118,9 +118,9 @@ pub(crate) fn merge_joined_lines(features: &mut Vec<SymbolFeature>, mut joining:
     let holders = merge_lines(features);
     for (feature, &holder) in holders[..in_tile].iter().enumerate() {
         if holder >= in_tile {
-            let line = std::mem::take(&mut features[holder].geometry[0]);
+            let line = std::mem::take(&mut features[holder].geometry_mut()[0]);
             if !line.is_empty() {
-                features[feature].geometry[0] = line;
+                features[feature].geometry_mut()[0] = line;
             }
         }
     }
@@ -187,7 +187,8 @@ mod tests {
             let mut features: Vec<SymbolFeature> =
                 input.iter().map(|&(line, text)| labeled(collection(&[line]), text)).collect();
             merge_lines(&mut features);
-            let merged: Vec<GeometryCollection> = features.into_iter().map(|feature| feature.geometry).collect();
+            let merged: Vec<GeometryCollection> =
+                features.into_iter().map(|feature| feature.geometry().clone()).collect();
             let expected: Vec<GeometryCollection> = expected.iter().map(|line| collection(&[line])).collect();
             assert_eq!(merged, expected, "{input:?}");
         }
@@ -197,7 +198,7 @@ mod tests {
     fn a_feature_without_lines_is_left_alone() {
         let mut features = vec![labeled(GeometryCollection::new(), "a")];
         merge_lines(&mut features);
-        assert_eq!(features[0].geometry, GeometryCollection::new());
+        assert_eq!(*features[0].geometry(), GeometryCollection::new());
     }
 
     #[test]
@@ -211,7 +212,7 @@ mod tests {
         ];
         merge_joined_lines(&mut features, joining);
         assert_eq!(features.len(), 1);
-        let points: Vec<_> = features[0].geometry[0].iter().map(|p| (p.x, p.y)).collect();
+        let points: Vec<_> = features[0].geometry()[0].iter().map(|p| (p.x, p.y)).collect();
         assert_eq!(points, [(6000, 100), (5500, 100), (5000, 100), (1000, 100)]);
     }
 }

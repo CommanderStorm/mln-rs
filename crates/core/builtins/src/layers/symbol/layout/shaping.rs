@@ -156,7 +156,7 @@ impl SymbolLayout {
     pub(super) fn finalize_symbols(&mut self, results: &ShapeResults) {
         let unshaped = Arc::new(ShapedText::default());
         for feature in &mut self.features {
-            if feature.geometry.is_empty() {
+            if feature.geometry().is_empty() {
                 continue;
             }
 
@@ -228,7 +228,7 @@ impl SymbolLayout {
 
         let mut features = std::mem::take(&mut self.features);
         for (feature_index, feature) in features.iter_mut().enumerate() {
-            if feature.geometry.is_empty() {
+            if feature.geometry().is_empty() {
                 continue;
             }
 
@@ -414,8 +414,6 @@ impl SymbolLayout {
                 };
                 self.add_feature(feature_index, feature, shaped, icons);
             }
-
-            feature.geometry.clear();
         }
         self.features = features;
 

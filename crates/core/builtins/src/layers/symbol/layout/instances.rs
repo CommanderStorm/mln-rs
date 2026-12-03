@@ -265,7 +265,7 @@ impl SymbolLayout {
 
         match placement {
             SymbolPlacementType::Line => {
-                for line in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter() {
+                for line in clip_lines(feature.geometry(), 0, 0, EXTENT as i16, EXTENT as i16).iter() {
                     let anchors = line_anchors(line, &line_label, symbol_spacing, text_max_angle, self.overscaling);
                     let quads = symbols.quads(line.clone());
                     for anchor in anchors {
@@ -280,7 +280,7 @@ impl SymbolLayout {
             SymbolPlacementType::LineCenter => {
                 // Each line takes a label at its center, unclipped; a line of
                 // one point takes none.
-                for line in feature.geometry.iter().filter(|line| line.len() > 1) {
+                for line in feature.geometry().iter().filter(|line| line.len() > 1) {
                     let anchor = center_anchor(line, &line_label, text_max_angle);
                     if let Some(anchor) = anchor {
                         self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(line.clone()));
@@ -289,7 +289,7 @@ impl SymbolLayout {
             }
             SymbolPlacementType::Point => match feature.feature_type() {
                 FeatureType::Polygon => {
-                    for polygon in mln_style::feature::classify_rings(&feature.geometry) {
+                    for polygon in mln_style::feature::classify_rings(feature.geometry()) {
                         let rings: polylabel::Polygon<f64> = polygon
                             .iter()
                             .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())
@@ -303,7 +303,7 @@ impl SymbolLayout {
                     }
                 }
                 FeatureType::LineString => {
-                    for line in feature.geometry.iter() {
+                    for line in feature.geometry().iter() {
                         if let Some(start) = line.first() {
                             let anchor = Anchor::new(f32::from(start.x), f32::from(start.y), 0.0, None);
                             self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(line.clone()));
@@ -311,7 +311,7 @@ impl SymbolLayout {
                     }
                 }
                 FeatureType::Point => {
-                    for &point in feature.geometry.iter().flat_map(|points| points.iter()) {
+                    for &point in feature.geometry().iter().flat_map(|points| points.iter()) {
                         let anchor = Anchor::new(f32::from(point.x), f32::from(point.y), 0.0, None);
                         self.add_symbol_instance(&symbols, feature, anchor, &symbols.quads(vec![point]));
                     }
@@ -372,7 +372,7 @@ impl SymbolLayout {
         };
         match placement {
             SymbolPlacementType::Line => {
-                for line in clip_lines(&feature.geometry, 0, 0, EXTENT as i16, EXTENT as i16).iter() {
+                for line in clip_lines(feature.geometry(), 0, 0, EXTENT as i16, EXTENT as i16).iter() {
                     let spacing = symbol_spacing / scale;
                     let overscaling = self.overscaling * scale;
                     for found in line_anchors_where(line, &label, spacing, text_max_angle, overscaling, kept) {
@@ -381,7 +381,7 @@ impl SymbolLayout {
                 }
             }
             SymbolPlacementType::LineCenter => {
-                for line in feature.geometry.iter().filter(|line| line.len() > 1) {
+                for line in feature.geometry().iter().filter(|line| line.len() > 1) {
                     let Some(anchor) = center_anchor(line, &label, text_max_angle) else { continue };
                     let distance = line_length(line) / 2.0;
                     if point_along(line, distance).is_some_and(kept) {
@@ -390,7 +390,7 @@ impl SymbolLayout {
                 }
             }
             SymbolPlacementType::Point if feature.feature_type() == FeatureType::Polygon => {
-                for polygon in mln_style::feature::classify_rings(&feature.geometry) {
+                for polygon in mln_style::feature::classify_rings(feature.geometry()) {
                     let rings: polylabel::Polygon<f64> = polygon
                         .iter()
                         .map(|ring| ring.iter().map(|p| Point::new(f64::from(p.x), f64::from(p.y))).collect())

@@ -15,11 +15,10 @@ pub(crate) struct SymbolFeature {
     feature_type: FeatureType,
     id: Identifier,
     properties: PropertyMap,
-    /// The feature's own geometry.
-    original_geometry: GeometryCollection,
-    /// The mutable copy (`geometry`), merged by `merge_lines` and cleared once
-    /// laid out.
-    pub(crate) geometry: GeometryCollection,
+    /// The feature's own geometry, once `geometry` is no longer it.
+    original_geometry: Option<GeometryCollection>,
+    /// The geometry to lay out, which `merge_lines` merges.
+    geometry: GeometryCollection,
     pub(crate) formatted_text: Option<TaggedString>,
     pub(crate) icon: Option<Image>,
     pub(crate) sort_key: f32,
@@ -33,13 +32,33 @@ impl SymbolFeature {
             feature_type: feature.feature_type(),
             id: feature.id(),
             properties: feature.properties().into_owned(),
-            original_geometry: geometry.clone(),
+            original_geometry: None,
             geometry,
             formatted_text: None,
             icon: None,
             sort_key: 0.0,
             index: 0,
         }
+    }
+
+    /// The geometry to lay out.
+    pub(crate) fn geometry(&self) -> &GeometryCollection {
+        &self.geometry
+    }
+
+    /// The geometry to lay out, to change. The feature keeps its own.
+    pub(crate) fn geometry_mut(&mut self) -> &mut GeometryCollection {
+        if self.original_geometry.is_none() {
+            self.original_geometry = Some(self.geometry.clone());
+        }
+        &mut self.geometry
+    }
+
+    /// Lays out `geometry` in place of the geometry to lay out. The feature
+    /// keeps its own.
+    pub(crate) fn set_geometry(&mut self, geometry: GeometryCollection) {
+        let replaced = std::mem::replace(&mut self.geometry, geometry);
+        self.original_geometry.get_or_insert(replaced);
     }
 }
 
@@ -61,6 +80,6 @@ impl GeometryTileFeature for SymbolFeature {
     }
 
     fn geometries(&self) -> Result<Cow<'_, GeometryCollection>, mln_style::error::Error> {
-        Ok(Cow::Borrowed(&self.original_geometry))
+        Ok(Cow::Borrowed(self.original_geometry.as_ref().unwrap_or(&self.geometry)))
     }
 }

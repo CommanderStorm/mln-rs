@@ -320,7 +320,7 @@ impl SymbolLayout {
             .filter(|feature| selection.evaluates(*feature))
             .map(|feature| {
                 let mut ft = SymbolFeature::new(feature, GeometryCollection::default());
-                ft.geometry = feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned);
+                ft.set_geometry(feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned));
                 (ft, true)
             });
         let in_tile = (0..geometry_layer.len()).filter(|&i| selection.may_select(i)).filter_map(|i| {
@@ -341,7 +341,7 @@ impl SymbolLayout {
             if let Some(whole) = uncut.and_then(|uncut| uncut.geometry(i))
                 && (placement != SymbolPlacementType::Point || ft.feature_type() == FeatureType::Polygon)
             {
-                ft.geometry = whole.clone();
+                ft.set_geometry(whole.clone());
             }
             Some(Ok((ft, false)))
         });
