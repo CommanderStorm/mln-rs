@@ -13,9 +13,11 @@
 [![Codecov](https://img.shields.io/codecov/c/github/maplibre/mln-rs)](https://app.codecov.io/gh/maplibre/mln-rs)
 [![](https://img.shields.io/badge/Slack-%23maplibre--native--rust--port-2EB67D?logo=slack)](https://slack.openstreetmap.us/)
 
-An experimental [MapLibre](https://maplibre.org) map renderer written in Rust.
-See the [onboarding discussion](https://github.com/maplibre/maplibre/issues/557)
-for the motivation behind this project.
+An experimental [MapLibre](https://maplibre.org) map renderer written in Rust
+([demo](https://maplibre.org/mln-rs)). It implements the
+[MapLibre Style Spec](https://maplibre.org/maplibre-style-spec/) across native
+platforms and the browser, usable as a Rust crate or through its
+[C API](ffi/c/README.md).
 
 ## Getting Started
 
