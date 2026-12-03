@@ -27,11 +27,13 @@ pub struct BorrowedTextures {
 impl BorrowedTextures {
     /// The kinds of sync with which the host can wait for a frame (the
     /// producer's) and the target for the host's reads (the consumer's):
-    /// both share the device's queue.
+    /// both share the device's queue. In a browser, which can't block on
+    /// the GPU, a frame is handed over in queue order only.
     #[must_use]
     pub fn sync_kinds() -> (SyncKinds, SyncKinds) {
-        let kinds = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::QueueOrder]);
-        (kinds, kinds)
+        let consumer = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::QueueOrder]);
+        let producer = if cfg!(target_family = "wasm") { SyncKinds::of(&[SyncKind::QueueOrder]) } else { consumer };
+        (producer, consumer)
     }
 
     /// The formats of the depth textures that frames draw into on `device`.
