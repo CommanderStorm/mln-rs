@@ -13,7 +13,7 @@ mod spec;
 mod types;
 mod writer;
 
-/// One output file, relative to `crates/mln_style/src`.
+/// One output file, relative to `crates/core/style/src`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeneratedFile {
     pub path: String,
@@ -39,7 +39,7 @@ pub fn generate(spec_text: &str) -> Result<Vec<GeneratedFile>, String> {
     Ok(files)
 }
 
-/// Compares fresh output with the files under `root` (`crates/mln_style/src`);
+/// Compares fresh output with the files under `root` (`crates/core/style/src`);
 /// returns the paths that differ or are missing.
 pub fn check(spec_text: &str, root: &std::path::Path) -> Result<Vec<String>, String> {
     let mut stale = Vec::new();

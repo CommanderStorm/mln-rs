@@ -15,7 +15,7 @@
 # modules gets the other's backend (mln_gl and its GL
 # bindings, mln_webgpu and wgpu), or if the browser build brings in ICU4X: it
 # takes its locale services from the browser's `Intl`. Then the C library
-# (crates/mln_c, with mln_runtime) as its browser package builds it, once per
+# (ffi/c, with mln_runtime) as its browser package builds it, once per
 # backend, with the same checks on what it brings in, and neither backend's
 # package may carry the other's.
 set -euo pipefail

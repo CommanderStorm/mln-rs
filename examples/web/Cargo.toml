@@ -11,7 +11,7 @@ include.workspace = true
 # wasm instance of the same module with its own memory
 # (wasm32-unknown-unknown, no atomics). `mise run web:build` builds it into
 # web/pkg, with the font-face shaper the map loads for styles with font faces
-# (crates/mln_web_shaper; mln_engine's in-process shaper stays off here); never
+# (ffi/web-shaper; mln_engine's in-process shaper stays off here); never
 # released.
 publish = false
 autotests = false

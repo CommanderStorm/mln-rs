@@ -223,7 +223,7 @@ jobs:
   # Vulkan's validation layer), and OpenGL (OpenGL ES 3.0 through EGL on
   # ANGLE); on Windows WebGPU, Vulkan (Lavapipe with validation), and OpenGL
   # (WGL on Mesa's llvmpipe). On Linux and macOS Vulkan/OpenGL, then the C ABI
-  # suite against crates/mln_c (`mise run test:c-abi`, tools/c-abi-test) under
+  # suite against ffi/c (`mise run test:c-abi`, tools/c-abi-test) under
   # its preset for the backend.
   backend:
     needs: plan
@@ -490,7 +490,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
 
       # The C library's browser package, one per backend, driven through its
-      # raw C ABI from a Web Worker (crates/mln_c/web-check). WebGPU builds
+      # raw C ABI from a Web Worker (ffi/c/web-check). WebGPU builds
       # release (reusing the compiled release crates from web:check) so we
       # measure maplibre_native_c's shipping WASM size; GL stays on dev-opt to
       # avoid a second fat-LTO link.

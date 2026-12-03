@@ -4,10 +4,11 @@ version: 1
 context: >-
   mln-rs is a MapLibre map renderer written in Rust, targeting desktop, mobile,
   and the browser. `src/` is the `mln-rs` facade crate, `crates/` holds the
-  workspace libraries (core map/style/renderer crates, per-backend renderers,
-  browser crates, and `mln_c` for the C API), `examples/` holds the desktop and
-  browser apps, `tools/` holds developer and test tooling, and `.config/mise/`
-  defines build and test tasks.
+  published Rust libraries (`core/`, `backends/`, `plugin-sdk/`, and
+  `plugins/`), `ffi/` holds the C API (`c/`), C plugin adapter (`plugin-c/`),
+  runtime (`runtime/`), and browser font-shaper module (`web-shaper/`),
+  `examples/` holds the desktop and browser apps, `tools/` holds developer and
+  test tooling, and `.config/mise/` defines build and test tasks.
 
 labels:
   context: >-
@@ -124,10 +125,10 @@ ci:
       rules:
         - if:
             files:
-              - crates/mln_mtl/**
-              - crates/*/src/**/msl.rs
-              - crates/mln_builtins/src/conformance.rs
-              - crates/mln_builtins/src/conformance/**
+              - crates/backends/metal/**
+              - crates/**/src/**/msl.rs
+              - crates/core/builtins/src/conformance.rs
+              - crates/core/builtins/src/conformance/**
           then: apply
     android:
       covers: >-
@@ -167,10 +168,10 @@ ci:
       rules:
         - if:
             files:
-              - crates/mln_mtl/**
-              - crates/*/src/**/msl.rs
-              - crates/mln_builtins/src/conformance.rs
-              - crates/mln_builtins/src/conformance/**
+              - crates/backends/metal/**
+              - crates/**/src/**/msl.rs
+              - crates/core/builtins/src/conformance.rs
+              - crates/core/builtins/src/conformance/**
               - .config/mise/*.target-apple.*
               - .config/mise/tasks/check/ios-symbols
           then: apply
@@ -197,9 +198,9 @@ ci:
       rules:
         - if:
             files:
-              - crates/mln_d3d12/**
-              - crates/mln_builtins/src/conformance.rs
-              - crates/mln_builtins/src/conformance/**
+              - crates/backends/d3d12/**
+              - crates/core/builtins/src/conformance.rs
+              - crates/core/builtins/src/conformance/**
               - .github/actions/setup-windows-*/**
           then: apply
     freebsd:
@@ -236,7 +237,10 @@ ci:
       rules:
         - if:
             files:
-              - crates/mln_web_*/**
+              - crates/backends/webgpu/**
+              - ffi/web-shaper/**
+              - ffi/c/web-package/**
+              - ffi/c/web-check/**
               - examples/web/**
           then: apply
     package:
@@ -261,7 +265,8 @@ ci:
         - if:
             files:
               - tools/bench/**
-              - crates/*/src/bench.rs
+              - crates/**/src/bench.rs
+              - ffi/*/src/bench.rs
           then: apply
         - if:
             ask:

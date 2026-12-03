@@ -45,12 +45,12 @@
     "../CHANGELOG.md",
     // The fixtures' manifest, whose hash names the directory they install in.
     "../tools/bench/fixtures.json",
-    "../crates/mln_c/src/generated/**",
-    "../crates/mln_style/src/layers/*_layer_properties.rs",
-    "../crates/mln_style/src/light_properties.rs",
-    "../crates/mln_style/src/sky_properties.rs",
-    "../crates/mln_engine/src/text/arabic_tables.rs",
-    "../crates/mln_engine/src/text/bidi_mirroring.rs",
+    "../ffi/c/src/generated/**",
+    "../crates/core/style/src/layers/*_layer_properties.rs",
+    "../crates/core/style/src/light_properties.rs",
+    "../crates/core/style/src/sky_properties.rs",
+    "../crates/core/engine/src/text/arabic_tables.rs",
+    "../crates/core/engine/src/text/bidi_mirroring.rs",
     "../examples/web/pnpm-lock.yaml",
     // Copies of other projects' files, kept as they are there.
     "**/testdata/**",

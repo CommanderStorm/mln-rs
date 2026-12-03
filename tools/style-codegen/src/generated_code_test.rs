@@ -1,4 +1,4 @@
-//! Fails when the checked-in generated style code (`crates/mln_style/src`)
+//! Fails when the checked-in generated style code (`crates/core/style/src`)
 //! differs from what the generator writes for the style spec in v8.json.
 
 use std::path::{Path, PathBuf};
@@ -10,12 +10,12 @@ fn spec_path() -> PathBuf {
 #[test]
 #[cfg_attr(
     any(target_os = "android", target_env = "ohos"),
-    ignore = "reads crates/mln_style, which the device's copy of this package lacks"
+    ignore = "reads crates/core/style, which the device's copy of this package lacks"
 )]
 fn generated_code_is_up_to_date() {
     let spec_path = spec_path();
     let spec = std::fs::read_to_string(&spec_path).unwrap_or_else(|e| panic!("{}: {e}", spec_path.display()));
-    let root = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../crates/mln_style/src");
+    let root = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../crates/core/style/src");
     let stale = style_codegen::check(&spec, &root).expect("generator");
     assert!(
         stale.is_empty(),

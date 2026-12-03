@@ -79,7 +79,7 @@ page (main thread, no wasm)
 - Each worker runs its queues and pool tasks in a pump in place of threads, and
   finished fetches, tile replies and tasks are handled as they arrive, and
   retries and revalidations once they're due
-  ([crates/mln_runtime/src/web](../../crates/mln_runtime/src/web)).
+  ([ffi/runtime/src/web](../../ffi/runtime/src/web)).
 - The render session sends work to the tile workers as serialized messages over
   MessageChannels, which the runtime connects through a control port that the
   page gives the map worker for each tile worker. Large arrays, such as pixels
@@ -89,9 +89,9 @@ page (main thread, no wasm)
   for browsers without a working WebGPU.
 - Shaping font faces (complex scripts, right-to-left text) needs HarfRust,
   skrifa and the glyph rasterizer, a large share of the code, so it lives in a
-  second module, [crates/mln_web_shaper](../../crates/mln_web_shaper). The map
-  worker loads it the first time a style declares `font-faces`. A panic there
-  drops the affected text instead of stopping the map.
+  second module, [ffi/web-shaper](../../ffi/web-shaper). The map worker loads it
+  the first time a style declares `font-faces`. A panic there drops the affected
+  text instead of stopping the map.
 - Images decode with the browser's decoders, so the module carries none.
 - CJK glyphs are drawn locally with an OffscreenCanvas instead of downloaded, as
   GL JS does with `localIdeographFontFamily`, and so are the glyphs of a style
@@ -134,7 +134,7 @@ instead.
 It fails when a frame differs too much, when the page or a worker logs an error,
 or when a view's tiles get no worker replies. Two views also drag and pinch the
 map over a slow network first, and log the URLs it fetches again
-(`crates/mln_engine/src/source/tests/fast_camera.rs` tests the gestures' tile
+(`crates/core/engine/src/source/tests/fast_camera.rs` tests the gestures' tile
 requests on a modeled network). It also runs mln_builtins's conformance cases of
 writes from JS arrays, and of writes while the instance's memory grows, on a GPU
 of the map's backend, and checks that a panic stops the page, and that the GL JS

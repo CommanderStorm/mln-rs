@@ -326,7 +326,10 @@ pub(crate) fn compare(options: &Options) -> Result<Comparison, String> {
             base_harness.clone_from(&base_runs[0].harness);
             harness.clone_from(&candidate_runs[0].harness);
             if base_harness != harness && own {
-                let changes = git(&root, &["diff", "--stat", &commit, "--", "tools/bench", "crates/*/src/bench.rs"])?;
+                let changes = git(
+                    &root,
+                    &["diff", "--stat", &commit, "--", "tools/bench", "crates/**/src/bench.rs", "ffi/*/src/bench.rs"],
+                )?;
                 eprintln!(
                     "mln-bench: warning: the sides run different harnesses, so a change can come from the harness as \
                      well as the libraries:\n {changes}"

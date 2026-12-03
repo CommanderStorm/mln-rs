@@ -366,11 +366,11 @@ own `tools/bench` and `bench` modules included, with this checkout's toolchain
 and `profile.toml`. It compares the scenarios that both harnesses have, by name,
 and lists those that only one has. The sides' harness ids differ, so it warns
 and prints what changed in the harness since the ref
-(`git diff --stat <ref> -- tools/bench 'crates/*/src/bench.rs'`): a change in a
-scenario whose code differs can come from its harness rather than the libraries,
-and a metric that only one side's harness reports shows no change. A ref whose
-harness lacks the layout probe takes its instructions' noise from the probes of
-refs compared before.
+(`git diff --stat <ref> -- tools/bench 'crates/**/src/bench.rs' 'ffi/*/src/bench.rs'`):
+a change in a scenario whose code differs can come from its harness rather than
+the libraries, and a metric that only one side's harness reports shows no
+change. A ref whose harness lacks the layout probe takes its instructions' noise
+from the probes of refs compared before.
 
 ### Counts
 

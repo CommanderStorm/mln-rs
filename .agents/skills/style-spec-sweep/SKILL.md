@@ -26,13 +26,13 @@ stays the same.
 
 - `tools/style-codegen/src/spec.rs`: the properties that are removed or narrowed
   (`zoom_only`) because mln-rs doesn't draw them. Each entry is a known gap.
-- `crates/mln_style/src/layers/*_layer_properties.rs`, `light_properties.rs`,
-  `sky_properties.rs`: the generated properties. `crates/mln_style/src/sources`
+- `crates/core/style/src/layers/*_layer_properties.rs`, `light_properties.rs`,
+  `sky_properties.rs`: the generated properties. `crates/core/style/src/sources`
   holds the sources, and `style_json.rs` the root properties.
-- `crates/mln_style/src/expression`: the expressions. `parsing_context.rs` lists
-  the ones it parses.
-- `crates/mln_builtins/src/layers/<type>/` (each type's render layer, bucket and
-  layout; symbol's placement too) and `crates/mln_engine/src/text/`,
+- `crates/core/style/src/expression`: the expressions. `parsing_context.rs`
+  lists the ones it parses.
+- `crates/core/builtins/src/layers/<type>/` (each type's render layer, bucket
+  and layout; symbol's placement too) and `crates/core/engine/src/text/`,
   `placement/`: where the properties are drawn.
 - `tools/render-test/testdata/`: the render and query tests: the style spec's
   shared suite in `style-spec/`, and mln-rs's own in `mln-rs/`.

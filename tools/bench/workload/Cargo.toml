@@ -17,8 +17,8 @@ name = "mln_bench_workload"
 # it builds tools/bench, so it names its dependencies the same way: the
 # libraries by path, and other crates by loose requirements.
 [dependencies]
-mln_engine = { package = "mln-rs-engine", path = "../../../crates/mln_engine", default-features = false }
-mln_style = { package = "mln-rs-style", path = "../../../crates/mln_style" }
+mln_engine = { package = "mln-rs-engine", path = "../../../crates/core/engine", default-features = false }
+mln_style = { package = "mln-rs-style", path = "../../../crates/core/style" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The manifest's hash, which names the snapshot's directory.

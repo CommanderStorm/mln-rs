@@ -193,7 +193,7 @@ run_windows = "cargo doc --no-deps --workspace {{ usage.args | default(value=[])
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its
 # directory if it isn't found).
 [tasks."generate:c-abi"]
-description = "Regenerate the C library's bindings (crates/mln_c/src/generated) from its headers"
+description = "Regenerate the C library's bindings (ffi/c/src/generated) from its headers"
 run = "cargo run -q -p mln-rs-c-abi-gen"
 
 # From the files of deps.ucd, which it downloads first if `mise deps` hasn't.
@@ -206,8 +206,8 @@ run = [
 
 # style-codegen's generated_code_test checks that the code is up to date.
 [tasks."generate:style"]
-description = "Regenerate the style layer code (crates/mln_style) from the style spec"
-run = "cargo run -p mln-rs-style-codegen -- --spec tools/style-codegen/v8.json --out crates/mln_style/src"
+description = "Regenerate the style layer code (crates/core/style) from the style spec"
+run = "cargo run -p mln-rs-style-codegen -- --spec tools/style-codegen/v8.json --out crates/core/style/src"
 
 [tasks.install-nightly]
 description = "Install the nightly rustfmt that MLN_NIGHTLY names, for its unstable import options"

@@ -6,7 +6,7 @@ rust-version.workspace = true
 description.workspace = true
 license.workspace = true
 repository.workspace = true
-# Runs the C ABI suite, which CMakeLists.txt builds, against crates/mln_c
+# Runs the C ABI suite, which CMakeLists.txt builds, against ffi/c
 # (`mise run test:c-abi`); never released.
 publish = false
 

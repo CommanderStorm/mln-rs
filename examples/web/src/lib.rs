@@ -14,7 +14,7 @@
 //!   renderer sends them only bytes, over a `MessageChannel` between the two
 //!   Web Workers. Both sides make their registry with `registry`.
 //! - In the map's Web Worker again, once a style declares font faces: the
-//!   shaper module (`crates/mln_web_shaper`), which shapes and rasterizes them
+//!   shaper module (`ffi/web-shaper`), which shapes and rasterizes them
 //!   (`mln_runtime::web::shaper`). Only the map's Web Worker loads it, and maps
 //!   without font faces never do.
 //!

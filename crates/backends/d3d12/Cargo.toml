@@ -1,0 +1,49 @@
+[package]
+name = "mln-rs-d3d12"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_d3d12"
+# The doc comments have no examples to run.
+doctest = false
+
+[features]
+# `bench`, how long the GPU took, which the benchmarks (tools/bench) measure.
+# Not API: hidden from the documentation.
+bench = []
+
+# The crate is empty except on Windows. DXC, which compiles its HLSL, loads at
+# run time.
+[target.'cfg(windows)'.dependencies]
+mln_gfx.workspace = true
+mln_glsl.workspace = true
+gpu-allocator = { workspace = true, features = ["d3d12"] }
+tracing.workspace = true
+naga = { workspace = true, features = ["hlsl-out"] }
+parking_lot.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Graphics_Direct3D12",
+  "Win32_Graphics_Direct3D_Dxc",
+  "Win32_Graphics_DirectComposition",
+  "Win32_System_Threading",
+] }
+
+# The programs and the conformance cases that `D3d12Gpu`'s tests run, and
+# the sets of defines they compile the programs with.
+[target.'cfg(windows)'.dev-dependencies]
+mln_glsl = { workspace = true, features = ["variants"] }
+mln_builtins = { package = "mln-rs-builtins", path = "../../core/builtins", features = [
+  "gpu-conformance",
+] }
+mln_engine = { package = "mln-rs-engine", path = "../../core/engine" }
+
+[lints]
+workspace = true

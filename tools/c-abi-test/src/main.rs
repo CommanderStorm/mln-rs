@@ -1,5 +1,5 @@
 //! `c-abi-test <suite> [--exit-programs <dir>] [--jobs <n>]`: runs
-//! the C ABI suite against `crates/mln_c` (`mise run test:c-abi`).
+//! the C ABI suite against `ffi/c` (`mise run test:c-abi`).
 //!
 //! The suite binary is the one `CMakeLists.txt` builds. Each test file runs in
 //! a process of its own, in parallel. A case that fails leaves its handles to the suite's `tearDown`, whose

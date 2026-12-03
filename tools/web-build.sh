@@ -7,7 +7,7 @@
 # one of the browser builds for wasm32-unknown-unknown with cargo:
 #
 # - c-webgpu or c-gl: the C library's browser package for that backend, and
-#   the font-face shaper (crates/mln_web_shaper);
+#   the font-face shaper (ffi/web-shaper);
 # - demo: the browser demo (examples/web) with WebGPU, and the shaper;
 # - demo-webgl: the browser demo with WebGL2, for browsers without WebGPU.
 #

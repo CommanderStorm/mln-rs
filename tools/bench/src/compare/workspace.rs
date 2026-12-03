@@ -140,19 +140,34 @@ pub(super) fn prepare_tree(root: &Path, tree: &Path, commit: &str, overlay: bool
 }
 
 /// The libraries' `bench` modules in the checkout at `root`, which belong to
-/// the harness: `crates/<library>/src/bench.rs`, relative to `root`.
+/// the harness: `crates/**/src/bench.rs` and `ffi/*/src/bench.rs`, relative
+/// to `root`.
 fn bench_modules(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let crates = root.join("crates");
     let mut modules = Vec::new();
-    for entry in std::fs::read_dir(&crates).map_err(|error| format!("{}: {error}", crates.display()))? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let module = Path::new("crates").join(entry.file_name()).join("src/bench.rs");
-        if root.join(&module).is_file() {
-            modules.push(module);
+    for top in ["crates", "ffi"] {
+        let dir = root.join(top);
+        if dir.is_dir() {
+            collect_bench_modules(root, &dir, &mut modules)?;
         }
     }
     modules.sort();
     Ok(modules)
+}
+
+fn collect_bench_modules(root: &Path, dir: &Path, modules: &mut Vec<PathBuf>) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))? {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let module = path.join("src/bench.rs");
+        if module.is_file() {
+            modules.push(module.strip_prefix(root).map_err(|error| error.to_string())?.to_path_buf());
+        } else if !path.join("Cargo.toml").is_file() {
+            collect_bench_modules(root, &path, modules)?;
+        }
+    }
+    Ok(())
 }
 
 /// The workspace manifest `manifest` with `tools/bench` among its members.

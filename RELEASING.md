@@ -6,13 +6,14 @@ version:
 - **mln-rs**, the package in the repository root. It re-exports the core
   libraries under their crate names: `mln_rs::mln_engine`, `mln_rs::mln_style`,
   `mln_rs::mln_builtins`, and so on. Users depend on this one.
-- **`mln-rs-<name>`**, one package per library under `crates/` (for example
-  `mln-rs-engine` for `mln_engine`, `mln-rs-style` for `mln_style`). Their
-  library names are unchanged, so the code still says `mln_engine::`. They exist
-  for mln-rs only.
+- **`mln-rs-<name>`**, one package per library under `crates/` and `ffi/` (for
+  example `mln-rs-engine` for `mln_engine`, `mln-rs-style` for `mln_style`).
+  Their library names are unchanged, so the code still says `mln_engine::`. Most
+  exist for mln-rs only.
 
 The `publish = false` packages (the desktop app, the browser build in
-examples/web and crates/mln_web_shaper, and the test tools) are not released.
+examples/web and ffi/web-shaper, the C API in ffi/c and ffi/plugin-c, and the
+test tools) are not released.
 
 ## Releasing a version
 

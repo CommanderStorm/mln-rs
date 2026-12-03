@@ -1,4 +1,4 @@
-# Builds the C ABI suite (testdata/tests/native/abi) against crates/mln_c's
+# Builds the C ABI suite (testdata/tests/native/abi) against ffi/c's
 # headers and library, with its support files, Unity and graphics fixtures, for
 # one render backend: vulkan, or opengl on EGL. `mise run test:c-abi`
 # configures it with the library that Cargo built and runs it through
@@ -6,19 +6,19 @@
 cmake_minimum_required(VERSION 3.25)
 project(mln_c_abi_test C CXX)
 
-set(MLN_C_LIBRARY "" CACHE FILEPATH "crates/mln_c's shared library")
+set(MLN_C_LIBRARY "" CACHE FILEPATH "ffi/c's shared library")
 # The backend the suite drives its fixtures with: Vulkan, which lavapipe
 # provides without a GPU, or OpenGL on EGL, which llvmpipe does.
 set(MLN_C_TEST_BACKEND vulkan CACHE STRING "The render backend to test")
 set_property(CACHE MLN_C_TEST_BACKEND PROPERTY STRINGS vulkan opengl)
 if(NOT EXISTS "${MLN_C_LIBRARY}")
-  message(FATAL_ERROR "MLN_C_LIBRARY must name crates/mln_c's shared library")
+  message(FATAL_ERROR "MLN_C_LIBRARY must name ffi/c's shared library")
 endif()
 if(NOT MLN_C_TEST_BACKEND MATCHES "^(vulkan|opengl)$")
   message(FATAL_ERROR "MLN_C_TEST_BACKEND must be vulkan or opengl")
 endif()
 
-set(MLN_C_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../crates/mln_c/include")
+set(MLN_C_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../ffi/c/include")
 set(TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/testdata/tests/native")
 set(GRAPHICS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/testdata/tests/graphics")
 set(SUPPORT_DIR "${TESTS_DIR}/support")

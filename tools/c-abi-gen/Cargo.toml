@@ -7,7 +7,7 @@ description.workspace = true
 license.workspace = true
 repository.workspace = true
 include.workspace = true
-# Generates crates/mln_c/src/generated from crates/mln_c/include; a dev tool.
+# Generates ffi/c/src/generated from ffi/c/include; a dev tool.
 publish = false
 
 # `mise run generate:c-abi`

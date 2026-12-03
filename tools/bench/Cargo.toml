@@ -27,30 +27,30 @@ layout-probe = []
 # benchmark mode shares.
 mln_bench_workload = { package = "mln-rs-bench-workload", path = "workload" }
 # The built-in registrations that the maps draw with.
-mln_builtins = { package = "mln-rs-builtins", path = "../../crates/mln_builtins", features = [
+mln_builtins = { package = "mln-rs-builtins", path = "../../crates/core/builtins", features = [
   "bench",
 ] }
-mln_gfx = { package = "mln-rs-gfx", path = "../../crates/mln_gfx" }
+mln_gfx = { package = "mln-rs-gfx", path = "../../crates/core/gfx" }
 # The OpenGL backend's renderer name (support/map.rs).
-mln_gl = { package = "mln-rs-gl", path = "../../crates/mln_gl" }
+mln_gl = { package = "mln-rs-gl", path = "../../crates/backends/gl" }
 # The engine's internal stages, through its `bench` entry points (with the
 # online file source over the simulated network, support/network.rs), and
 # the font-face shaper that the packages that render turn on.
-mln_engine = { package = "mln-rs-engine", path = "../../crates/mln_engine", default-features = false, features = [
+mln_engine = { package = "mln-rs-engine", path = "../../crates/core/engine", default-features = false, features = [
   "bench",
   "font-face-shaper",
 ] }
 # The devices of every backend, which MLN_RENDER_BACKEND picks among, and
 # the runtime's internal stages, through its `bench` entry points.
-mln_runtime = { package = "mln-rs-runtime", path = "../../crates/mln_runtime", features = [
+mln_runtime = { package = "mln-rs-runtime", path = "../../ffi/runtime", features = [
   "bench",
   "default",
   "webgpu",
 ] }
 # The style, and its edits.
-mln_style = { package = "mln-rs-style", path = "../../crates/mln_style" }
+mln_style = { package = "mln-rs-style", path = "../../crates/core/style" }
 # What the GPU's pipeline ran, where the device counts it (support/map.rs).
-mln_webgpu = { package = "mln-rs-webgpu", path = "../../crates/mln_webgpu", features = [
+mln_webgpu = { package = "mln-rs-webgpu", path = "../../crates/backends/webgpu", features = [
   "bench",
 ] }
 # The libraries' warnings and errors, which the harness prints.
@@ -79,10 +79,10 @@ tempfile = "3"
 wgpu = { version = "30", default-features = false }
 
 [target.'cfg(not(any(target_vendor = "apple", target_family = "wasm")))'.dependencies]
-mln_vulkan = { package = "mln-rs-vulkan", path = "../../crates/mln_vulkan" }
+mln_vulkan = { package = "mln-rs-vulkan", path = "../../crates/backends/vulkan" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-mln_mtl = { package = "mln-rs-mtl", path = "../../crates/mln_mtl" }
+mln_mtl = { package = "mln-rs-mtl", path = "../../crates/backends/metal" }
 
 # The instruction counters and the process's CPU time (meter.rs), and the
 # machine's description (environment.rs).
@@ -90,7 +90,7 @@ mln_mtl = { package = "mln-rs-mtl", path = "../../crates/mln_mtl" }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-mln_d3d12 = { package = "mln-rs-d3d12", path = "../../crates/mln_d3d12" }
+mln_d3d12 = { package = "mln-rs-d3d12", path = "../../crates/backends/d3d12" }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_System_Threading",

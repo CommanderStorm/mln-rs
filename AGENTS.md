@@ -12,16 +12,19 @@ correctness, not another renderer's code.
 ## Project map
 
 - `src/`: the `mln-rs` facade crate.
-- `crates/`: the libraries, for native and the browser.
+- `crates/`: the published Rust libraries (`core/`, `backends/`, `plugin-sdk/`,
+  `plugins/`).
+- `ffi/`: the C API (`c/`), C plugin adapter (`plugin-c/`), runtime
+  (`runtime/`), and browser font-shaper module (`web-shaper/`).
 - `examples/`: apps that run mln-rs.
 - `tools/`: tools for developing mln-rs.
 
 ## The C API
 
-`crates/mln_c` holds the MapLibre Native C API's headers and implements them.
+`ffi/c` holds the MapLibre Native C API's headers and implements them.
 maplibre-native-ffi builds that crate and generates its language bindings from
-the headers. Read `crates/mln_c/README.md` before you design, change or review
-the C API.
+the headers. Read `ffi/c/README.md` before you design, change or review the C
+API.
 
 ## Dev tool commands
 

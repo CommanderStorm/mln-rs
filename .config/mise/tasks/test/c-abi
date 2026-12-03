@@ -3,7 +3,7 @@
 #MISE tools={"aqua:Kitware/CMake"="4.5.1"}
 #USAGE arg "[args]..." var=#true help="Arguments to tools/c-abi-test's runner, such as `--jobs`"
 # Configures and builds tools/c-abi-test in target/c-abi-test-<backend>,
-# against crates/mln_c's shared library, then runs it with
+# against ffi/c's shared library, then runs it with
 # tools/c-abi-test's runner. It fails when any case fails or any exit program
 # doesn't exit cleanly. The backend is MLN_C_TEST_BACKEND's: vulkan by
 # default, or opengl, on EGL, which runs on llvmpipe as CI does with

@@ -43,26 +43,26 @@ from tools.ci.pr_comment import (
 class PathAndLcovTest(unittest.TestCase):
     def test_normalize_source_path_across_platforms(self) -> None:
         self.assertEqual(
-            normalize_source_path("/home/runner/work/mln-rs/mln-rs/crates/mln_engine/src/lib.rs"),
-            "crates/mln_engine/src/lib.rs",
+            normalize_source_path("/home/runner/work/mln-rs/mln-rs/crates/core/engine/src/lib.rs"),
+            "crates/core/engine/src/lib.rs",
         )
         self.assertEqual(
             normalize_source_path("/Users/runner/work/mln-rs/mln-rs/src/lib.rs"),
             "src/lib.rs",
         )
         self.assertEqual(
-            normalize_source_path(r"D:\a\mln-rs\mln-rs\crates\mln_style\src\style.rs"),
-            "crates/mln_style/src/style.rs",
+            normalize_source_path(r"D:\a\mln-rs\mln-rs\crates\core\style\src\style.rs"),
+            "crates/core/style/src/style.rs",
         )
         self.assertEqual(
-            normalize_source_path("./crates/mln_c/src/lib.rs"),
-            "crates/mln_c/src/lib.rs",
+            normalize_source_path("./ffi/c/src/lib.rs"),
+            "ffi/c/src/lib.rs",
         )
 
     def test_parse_and_merge_lcov_takes_max_hits(self) -> None:
         linux = "\n".join(
             [
-                "SF:/home/runner/work/mln-rs/mln-rs/crates/mln_engine/src/a.rs",
+                "SF:/home/runner/work/mln-rs/mln-rs/crates/core/engine/src/a.rs",
                 "DA:10,0",
                 "DA:11,3",
                 "DA:12,0",
@@ -71,7 +71,7 @@ class PathAndLcovTest(unittest.TestCase):
         )
         macos = "\n".join(
             [
-                "SF:/Users/runner/mln-rs/crates/mln_engine/src/a.rs",
+                "SF:/Users/runner/mln-rs/crates/core/engine/src/a.rs",
                 "DA:10,2",
                 "DA:11,1",
                 "DA:12,0",
@@ -80,7 +80,7 @@ class PathAndLcovTest(unittest.TestCase):
         )
         merged = merge_lcov([parse_lcov(linux), parse_lcov(macos)])
         self.assertEqual(
-            merged["crates/mln_engine/src/a.rs"], {10: 2, 11: 3, 12: 0}
+            merged["crates/core/engine/src/a.rs"], {10: 2, 11: 3, 12: 0}
         )
 
 
@@ -105,17 +105,17 @@ class PatchCoverageTest(unittest.TestCase):
 
     def test_compute_patch_coverage_ignores_non_coverable_and_removed(self) -> None:
         lcov = {
-            "crates/mln_engine/src/foo.rs": {11: 1, 12: 0, 14: 0},
-            "crates/mln_engine/src/removed.rs": {1: 0},
+            "crates/core/engine/src/foo.rs": {11: 1, 12: 0, 14: 0},
+            "crates/core/engine/src/removed.rs": {1: 0},
         }
         changed_files = [
             {
-                "filename": "crates/mln_engine/src/foo.rs",
+                "filename": "crates/core/engine/src/foo.rs",
                 "status": "modified",
                 "patch": "@@ -10,2 +10,5 @@\n ctx\n+a\n+b\n+comment_not_in_lcov\n+d\n",
             },
             {
-                "filename": "crates/mln_engine/src/removed.rs",
+                "filename": "crates/core/engine/src/removed.rs",
                 "status": "removed",
                 "patch": "@@ -1,1 +0,0 @@\n-old\n",
             },
@@ -128,7 +128,7 @@ class PatchCoverageTest(unittest.TestCase):
         cov = compute_patch_coverage(changed_files, lcov)
         self.assertEqual(cov.covered, 1)
         self.assertEqual(cov.coverable, 3)
-        self.assertEqual(cov.missed_by_file, {"crates/mln_engine/src/foo.rs": [12, 14]})
+        self.assertEqual(cov.missed_by_file, {"crates/core/engine/src/foo.rs": [12, 14]})
         self.assertEqual(cov.truncated_files, [])
 
     def test_format_line_ranges(self) -> None:
@@ -184,7 +184,7 @@ class SanitizeAndRenderTest(unittest.TestCase):
             coverage=PatchCoverage(
                 covered=9,
                 coverable=12,
-                missed_by_file={"crates/mln_engine/src/a.rs": [10, 11, 20]},
+                missed_by_file={"crates/core/engine/src/a.rs": [10, 11, 20]},
                 truncated_files=[],
             ),
         )
@@ -197,8 +197,8 @@ class SanitizeAndRenderTest(unittest.TestCase):
         self.assertIn("Patch **75.0%** (9/12 lines)", body)
         self.assertIn("https://app.codecov.io/gh/maplibre/mln-rs/pull/42", body)
         self.assertIn("Uncovered lines (3 lines in 1 file)", body)
-        self.assertIn("[L10-L11](https://github.com/maplibre/mln-rs/blob/abcdef1234567890/crates/mln_engine/src/a.rs#L10-L11)", body)
-        self.assertIn("[L20](https://github.com/maplibre/mln-rs/blob/abcdef1234567890/crates/mln_engine/src/a.rs#L20)", body)
+        self.assertIn("[L10-L11](https://github.com/maplibre/mln-rs/blob/abcdef1234567890/crates/core/engine/src/a.rs#L10-L11)", body)
+        self.assertIn("[L20](https://github.com/maplibre/mln-rs/blob/abcdef1234567890/crates/core/engine/src/a.rs#L20)", body)
 
     def test_render_fork_pr_omits_codecov_and_full_coverage_omits_details(self) -> None:
         report = ReportData(
@@ -231,14 +231,14 @@ class SanitizeAndRenderTest(unittest.TestCase):
     def test_parse_unified_diff_added_lines_and_coverage(self) -> None:
         diff_text = "\n".join(
             [
-                "diff --git a/crates/mln_engine/src/a.rs b/crates/mln_engine/src/a.rs",
-                "--- a/crates/mln_engine/src/a.rs",
-                "+++ b/crates/mln_engine/src/a.rs",
+                "diff --git a/crates/core/engine/src/a.rs b/crates/core/engine/src/a.rs",
+                "--- a/crates/core/engine/src/a.rs",
+                "+++ b/crates/core/engine/src/a.rs",
                 "@@ -20,0 +25,2 @@",
                 "+let x = 1;",
                 "+let y = 2;",
-                "diff --git a/crates/mln_engine/src/deleted.rs b/crates/mln_engine/src/deleted.rs",
-                "--- a/crates/mln_engine/src/deleted.rs",
+                "diff --git a/crates/core/engine/src/deleted.rs b/crates/core/engine/src/deleted.rs",
+                "--- a/crates/core/engine/src/deleted.rs",
                 "+++ /dev/null",
                 "@@ -1,2 +0,0 @@",
                 "-old1",
@@ -251,13 +251,13 @@ class SanitizeAndRenderTest(unittest.TestCase):
             ]
         )
         added = parse_unified_diff_added_lines(diff_text)
-        self.assertEqual(added, {"crates/mln_engine/src/a.rs": {25, 26}})
+        self.assertEqual(added, {"crates/core/engine/src/a.rs": {25, 26}})
         cov = compute_patch_coverage_from_added(
-            added, {"crates/mln_engine/src/a.rs": {25: 1, 26: 0}}
+            added, {"crates/core/engine/src/a.rs": {25: 1, 26: 0}}
         )
         self.assertEqual(cov.covered, 1)
         self.assertEqual(cov.coverable, 2)
-        self.assertEqual(cov.missed_by_file, {"crates/mln_engine/src/a.rs": [26]})
+        self.assertEqual(cov.missed_by_file, {"crates/core/engine/src/a.rs": [26]})
 
     def test_pr_still_matches_head(self) -> None:
         with mock.patch(

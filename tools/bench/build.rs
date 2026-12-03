@@ -1,9 +1,9 @@
 //! Gives the binary its harness id, `MLN_BENCH_HARNESS`: a hash of every
 //! file of this package, of the libraries' `bench` modules
-//! (`crates/<library>/src/bench.rs`), whose entry points the scenarios
-//! call, and of the compiler's version. `mln-bench compare` gives verdicts
-//! only between two runs whose harness ids match, so that both sides ran the
-//! same scenario code built the same way.
+//! (`crates/**/src/bench.rs`, `ffi/*/src/bench.rs`), whose entry points the
+//! scenarios call, and of the compiler's version. `mln-bench compare` gives
+//! verdicts only between two runs whose harness ids match, so that both sides
+//! ran the same scenario code built the same way.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -20,15 +20,15 @@ fn main() {
     }
     let workspace = root.join("../..");
     let mut modules = Vec::new();
-    for entry in std::fs::read_dir(workspace.join("crates")).expect("the libraries") {
-        let module = Path::new("crates").join(entry.expect("a directory entry").file_name()).join("src/bench.rs");
-        if workspace.join(&module).is_file() {
-            println!("cargo::rerun-if-changed={}", workspace.join(&module).display());
-            modules.push(module);
+    for top in ["crates", "ffi"] {
+        let dir = workspace.join(top);
+        if dir.is_dir() {
+            collect_bench_modules(&workspace, &dir, &mut modules);
         }
     }
     modules.sort();
     for module in &modules {
+        println!("cargo::rerun-if-changed={}", workspace.join(module).display());
         hash_file(&mut hash, &workspace, module);
     }
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
@@ -39,6 +39,21 @@ fn main() {
     layout_probe();
 }
 
+fn collect_bench_modules(workspace: &Path, dir: &Path, modules: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("a workspace directory") {
+        let path = entry.expect("a directory entry").path();
+        if !path.is_dir() {
+            continue;
+        }
+        let module = path.join("src/bench.rs");
+        if module.is_file() {
+            modules.push(module.strip_prefix(workspace).expect("under workspace").to_path_buf());
+        } else if !path.join("Cargo.toml").is_file() {
+            collect_bench_modules(workspace, &path, modules);
+        }
+    }
+}
+
 /// Sets `mln_bench_vulkan`, `mln_bench_gl`, `mln_bench_d3d12` and
 /// `mln_bench_mtl` where the native backends'
 /// `bench` modules, which time the GPU's work (`meter::gpu_time`), are
@@ -46,7 +61,11 @@ fn main() {
 /// `mln-bench compare` from before they had them builds without them, and
 /// reports no GPU time on those backends.
 fn backend_timers(workspace: &Path) {
-    let manifest = workspace.join("crates/mln_runtime/Cargo.toml");
+    let manifest = ["ffi/runtime/Cargo.toml", "crates/mln_runtime/Cargo.toml"]
+        .into_iter()
+        .map(|rel| workspace.join(rel))
+        .find(|path| path.is_file())
+        .expect("the runtime's manifest");
     println!("cargo::rerun-if-changed={}", manifest.display());
     println!("cargo::rustc-check-cfg=cfg(mln_bench_vulkan, mln_bench_gl, mln_bench_d3d12, mln_bench_mtl)");
     let manifest = std::fs::read_to_string(&manifest).expect("the runtime's manifest");
