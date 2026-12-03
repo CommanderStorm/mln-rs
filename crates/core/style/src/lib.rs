@@ -86,6 +86,7 @@ pub mod size;
 pub mod sky;
 #[rustfmt::skip]
 mod sky_properties;
+pub mod sort;
 pub mod source;
 pub mod sources;
 pub mod sprite;

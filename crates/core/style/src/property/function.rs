@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::conversion::{Convertible, Error};
 use crate::expression::{Expr, Functions, ParsingContext, Type};
 use crate::feature::{Value, ValueObject};
+use crate::sort;
 
 /// The parser's errors for an expression a conversion wrote, without their
 /// positions: those are in that expression, not in the style.
@@ -169,7 +170,7 @@ fn numeric(stops: Vec<(Value, Value)>, error: &mut Error) -> Option<Vec<(f64, Va
         };
         numeric.push((input, output));
     }
-    numeric.sort_by(|a, b| a.0.total_cmp(&b.0));
+    sort::sort_by(&mut numeric, |a, b| a.0.total_cmp(&b.0));
     numeric.dedup_by(|b, a| a.0 == b.0);
     Some(numeric)
 }

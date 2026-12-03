@@ -1,7 +1,6 @@
 #[cfg(any(test, feature = "sqlite"))]
 use geo_types::{Coord, Geometry, LineString, Polygon};
 use glam::DVec3;
-use mln_style::constants;
 #[cfg(any(test, feature = "sqlite"))]
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
@@ -9,6 +8,7 @@ use mln_style::geometry::Point;
 use mln_style::math::{fmax, fmin};
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
+use mln_style::{constants, sort};
 
 use crate::camera::{TileCoordinate, View};
 use crate::geo::ScreenCoordinate;
@@ -152,7 +152,7 @@ fn tile_cover_points(
     }
 
     // Sort first by distance, then by x/y.
-    t.sort_unstable_by(|a, b| a.sq_dist.total_cmp(&b.sq_dist).then((a.x, a.y).cmp(&(b.x, b.y))));
+    sort::sort_by(&mut t, |a, b| a.sq_dist.total_cmp(&b.sq_dist).then((a.x, a.y).cmp(&(b.x, b.y))));
 
     // Erase duplicate tile IDs (they typically occur at the common side of both triangles).
     t.dedup_by(|b, a| a.x == b.x && a.y == b.y);
@@ -278,10 +278,10 @@ mod globe {
     use std::f64::consts::PI;
 
     use glam::{DVec3, DVec4, Vec4Swizzles};
-    use mln_style::constants;
     use mln_style::geometry::Point;
     use mln_style::range::Range;
     use mln_style::tile_id::CanonicalTileID;
+    use mln_style::{constants, sort};
 
     use super::TileCoverParameters;
     use crate::camera::VerticalPerspectiveProjection;
@@ -763,7 +763,7 @@ mod globe {
 
         // The sort is stable: equally distant tiles, as around a pole, keep
         // the order they were found in.
-        result.sort_by(|a, b| {
+        sort::sort_by(&mut result, |a, b| {
             if a.sqr_dist < b.sqr_dist {
                 Ordering::Less
             } else if b.sqr_dist < a.sqr_dist {
@@ -1154,7 +1154,7 @@ pub(crate) fn terrain_tile_cover(
 /// Sorts `tiles` nearest first by `sqr_dist`. The sort is stable: equally
 /// distant tiles keep the order they were found in.
 fn sort_by_distance<T>(tiles: &mut [T], sqr_dist: impl Fn(&T) -> f64) {
-    tiles.sort_by(|a, b| sqr_dist(a).total_cmp(&sqr_dist(b)));
+    sort::sort_by(tiles, |a, b| sqr_dist(a).total_cmp(&sqr_dist(b)));
 }
 
 #[must_use]

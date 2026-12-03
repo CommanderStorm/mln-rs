@@ -6,6 +6,7 @@ use mln_style::collections::VecSet;
 use mln_style::error::Error;
 use mln_style::expression::{EvaluationContext, with_geojson_feature};
 use mln_style::feature::PropertyMap;
+use mln_style::sort;
 
 use super::RenderOrchestrator;
 use crate::geo::ScreenCoordinate;
@@ -82,8 +83,9 @@ impl RenderOrchestrator {
         }
         // Symbols sort only within their bucket, so the buckets go in the
         // order of their tiles for a predictable order of all of them.
-        bucket_query_data
-            .sort_by_key(|d| (d.tile_id.canonical.z, d.tile_id.canonical.y, d.tile_id.wrap, d.tile_id.canonical.x));
+        sort::sort_by_key(&mut bucket_query_data, |d| {
+            (d.tile_id.canonical.z, d.tile_id.canonical.y, d.tile_id.wrap, d.tile_id.canonical.x)
+        });
 
         for query_data in bucket_query_data {
             let Some(feature_index) = &query_data.feature_index else {
@@ -244,7 +246,7 @@ impl RenderOrchestrator {
             }
         }
         let distance = |found: &Found| found.distance.unwrap_or(f64::INFINITY);
-        volumes.sort_by(|(.., a), (.., b)| distance(a).total_cmp(&distance(b)));
+        sort::sort_by(&mut volumes, |(.., a), (.., b)| distance(a).total_cmp(&distance(b)));
         let mut volumes = volumes.into_iter().peekable();
         let mut push = |id: &str, mut found: Found| {
             id.clone_into(&mut found.feature.layer);

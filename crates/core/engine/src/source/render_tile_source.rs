@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use glam::Vec2;
-use mln_style::Source;
 use mln_style::error::Error;
+use mln_style::{Source, sort};
 
 use crate::draw::context::Context;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
@@ -51,7 +51,7 @@ impl RenderTileSource {
         let rotation = Vec2::from_angle(bearing);
         let order = &mut self.order_by_y;
         order.extend((0..tiles.len()).filter(|&i| !tiles[i].fade_parent_only));
-        order.sort_by(|&a, &b| {
+        sort::sort_indices_by(order, |a, b| {
             let (a, b) = (&tiles[a].id.canonical, &tiles[b].id.canonical);
             let pa = rotation.rotate(Vec2::new(a.x as f32, a.y as f32));
             let pb = rotation.rotate(Vec2::new(b.x as f32, b.y as f32));

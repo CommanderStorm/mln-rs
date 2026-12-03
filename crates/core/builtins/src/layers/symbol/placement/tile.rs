@@ -9,6 +9,7 @@ use glam::{DMat4, Vec2};
 use mln_engine::placement::{LaidBuckets, Overlap, PlacedSymbolData, PlacingLayer, Shape};
 use mln_engine::tile::UnwrappedTileID;
 use mln_style::constants::EXTENT;
+use mln_style::sort;
 use mln_style::types::{SymbolAnchorType, SymbolPlacementType};
 
 use super::collision::{self, CollisionBoundaries, IntersectStatus};
@@ -189,7 +190,7 @@ impl Placer<'_> {
         // A stable sort: crossings that tie keep the order the buckets
         // found them in. Those crossing both kinds of border go first, then
         // vertical, then horizontal ones; then those cut off more.
-        intersections.sort_by(|a, b| {
+        sort::sort_by(&mut intersections, |a, b| {
             a.priority
                 .cmp(&b.priority)
                 .then(b.status.flags.cmp(&a.status.flags))

@@ -39,6 +39,7 @@ use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::layer::{ErasedLayerStyle as _, LayerStyle};
 use mln_style::layers::Symbol;
+use mln_style::sort;
 use mln_style::types::{SymbolAnchorType, TextWritingModeType, TranslateAnchorType};
 
 use self::context::{BucketOptions, PlacementContext};
@@ -772,11 +773,12 @@ impl<'a> Placer<'a> {
             && ctx.view.pitch() != 0.0
         {
             let symbols = &ctx.bucket.state.symbol_instances;
-            order.sort_by_key(|&i| match prev.symbol_placement(&symbols[i]) {
+            let rank = |i: usize| match prev.symbol_placement(&symbols[i]) {
                 Some(placement) if placement.placed() => 0,
                 None => 1,
                 Some(_) => 2,
-            });
+            };
+            sort::sort_indices_by(&mut order, |a, b| rank(a).cmp(&rank(b)));
         }
         order
     }

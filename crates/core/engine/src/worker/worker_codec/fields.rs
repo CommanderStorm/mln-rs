@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use mln_style::collections::VecSet;
+use mln_style::sort;
 use mln_style::wire::{SharedExpression, SharedLayer};
 use mln_wire::shared::{self, ErasedTable, Role, Table};
 use mln_wire::{Context, Reader, Request, Wire, Writer};
@@ -177,7 +178,7 @@ impl LayoutResult {
         let mut positions: Vec<Option<usize>> = vec![None; laid.bucket_count()];
         let mut buckets: Vec<RenderedBucket<'_>> = Vec::new();
         let mut layers: Vec<_> = laid.laid_layers().collect();
-        layers.sort_unstable_by_key(|(layer_id, ..)| *layer_id);
+        sort::sort_by_key(&mut layers, |(layer_id, ..)| *layer_id);
         for (layer_id, bucket_index, layer) in layers {
             let Some(bucket) = laid.bucket(bucket_index) else { continue };
             let position = *positions[bucket_index].get_or_insert_with(|| {

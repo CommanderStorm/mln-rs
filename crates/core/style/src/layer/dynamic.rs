@@ -29,6 +29,7 @@ use crate::property::set::{Transitionable, Transitioning};
 use crate::property::table::{Kind, PropertyInfo, SetPropertyError, StyleProperty};
 use crate::property::transition::{PropertyTransition, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
+use crate::sort;
 use crate::types::Rotation;
 
 /// Maximum number of properties (paint + layout) in a dynamic layer type.
@@ -378,7 +379,7 @@ impl DynamicStyleLayerType {
                 }
             }
         }
-        by_name.sort_unstable_by_key(|&(name, _, _)| name);
+        sort::sort_by_key(&mut by_name, |&(name, _, _)| name);
 
         let leaked: &'static Self = Box::leak(Box::new(DynamicStyleLayerType {
             info: desc.info,

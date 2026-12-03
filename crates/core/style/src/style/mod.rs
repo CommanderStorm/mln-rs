@@ -20,7 +20,7 @@ use crate::sprite::Sprite;
 use crate::style::edit::Edit;
 use crate::style::parse::Parser;
 use crate::terrain::Terrain;
-use crate::{image, log_target};
+use crate::{image, log_target, sort};
 
 pub mod diff;
 pub(crate) mod edit;
@@ -620,7 +620,7 @@ impl Style {
             }
         }
         new_images.extend(remaining);
-        new_images.sort_by(|a, b| a.id.cmp(&b.id));
+        sort::sort_by(&mut new_images, |a, b| a.id.cmp(&b.id));
         self.images = Arc::new(new_images);
     }
 }

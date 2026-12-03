@@ -26,6 +26,7 @@ mod tessellator;
 
 use mln_engine::RegistryBuilder;
 use mln_style::expression::functions::RegisterError;
+use mln_style::sort;
 
 /// Adds the style specification's layer types. Fails for a name that an
 /// earlier call took.
@@ -48,7 +49,7 @@ pub fn register_layer_types(builder: &mut RegistryBuilder) -> Result<(), Registe
 fn sort_by_sort_key<T>(features: &mut [T], sort_key: impl Fn(&T) -> f32) {
     features.reverse();
     // Stable, so the reversal orders the features with equal keys.
-    features.sort_by(|a, b| {
+    sort::sort_by(features, |a, b| {
         let (a, b) = (sort_key(a), sort_key(b));
         a.partial_cmp(&b).unwrap_or_else(|| b.is_nan().cmp(&a.is_nan()))
     });

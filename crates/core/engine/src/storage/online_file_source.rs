@@ -33,6 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use mln_style::collections::VecMap;
+use mln_style::sort;
 use mln_style::time::Instant;
 #[cfg(not(target_family = "wasm"))]
 use parking_lot::Mutex;
@@ -421,7 +422,7 @@ impl OnlineCore {
     fn network_is_reachable_again(&mut self) {
         let mut ids: Vec<u64> = self.requests.keys().copied().collect();
         // Notify the requests in the order they would start in.
-        ids.sort_by_key(|id| {
+        sort::sort_by_key(&mut ids, |id| {
             let resource = &self.requests[id].resource;
             start_key(resource.priority, &resource.order)
         });

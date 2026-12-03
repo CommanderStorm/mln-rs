@@ -50,7 +50,7 @@ use std::sync::Arc;
 use mln_style::collections::{VecMap, VecSet};
 use mln_style::error::Error;
 use mln_style::hash::HashMap;
-use mln_style::i18n;
+use mln_style::{i18n, sort};
 use parking_lot::Mutex;
 
 use crate::exec::pool::TaskGroup;
@@ -394,7 +394,7 @@ impl GlyphStore {
                     }
                 }
             }
-            needed.sort_unstable();
+            sort::sort_by(&mut needed, Ord::cmp);
             needed.dedup();
 
             let mut to_request: Vec<(FontStack, GlyphRange)> = Vec::new();

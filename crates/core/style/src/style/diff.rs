@@ -5,10 +5,10 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use crate::collections::VecMap;
-use crate::image;
 use crate::layer::LayerList;
 use crate::source::{Source, SourceList};
 use crate::style::Style;
+use crate::{image, sort};
 
 /// How a layer differs between two layer lists.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,7 +97,7 @@ impl LayerChanges {
                 changes.push((Arc::from(layer.id()), LayerChange::Removed));
             }
         }
-        changes.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        sort::sort_by(&mut changes, |(a, _), (b, _)| a.cmp(b));
         let changes: VecMap<Arc<str>, LayerChange> = changes.into_iter().collect();
         let order_changed = order_changed || changes.values().any(|change| !change.restyles());
         LayerChanges { changes, order_changed }
@@ -189,7 +189,7 @@ impl<V> ItemChanges<V> {
 #[must_use]
 pub fn sources_by_id(list: &SourceList) -> Vec<Source> {
     let mut sources: Vec<_> = list.iter().cloned().collect();
-    sources.sort_unstable_by(|a, b| a.id().cmp(b.id()));
+    sort::sort_by(&mut sources, |a, b| a.id().cmp(b.id()));
     sources
 }
 

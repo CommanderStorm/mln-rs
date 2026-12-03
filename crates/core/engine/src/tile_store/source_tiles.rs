@@ -16,7 +16,7 @@ use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::time::Instant;
-use mln_style::{Source, constants};
+use mln_style::{Source, constants, sort};
 use smallvec::SmallVec;
 
 use crate::camera::VerticalPerspectiveProjection;
@@ -1122,7 +1122,8 @@ impl SourceTiles {
                     masked.push(entry.key);
                 }
             }
-            masked.sort_unstable();
+            // The stable sort the renderer's other sorts of tile ids share.
+            masked.sort();
             self.unmask_stopped();
         }
     }
@@ -1579,7 +1580,7 @@ impl SourceTiles {
         // A flat map returns the world copies' features west to east, by
         // (z, y, wrap, x).
         if !globe {
-            found_by_tile.sort_by_key(|(id, _)| (id.canonical.z, id.canonical.y, id.wrap, id.canonical.x));
+            sort::sort_by_key(&mut found_by_tile, |(id, _)| (id.canonical.z, id.canonical.y, id.wrap, id.canonical.x));
         }
         for (_, found) in found_by_tile {
             for (layer_id, features) in found {

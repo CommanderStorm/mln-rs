@@ -55,6 +55,7 @@ use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{Rgba, Size};
 use mln_style::expression::GlobalStateMap;
 use mln_style::layer::ErasedLayerStyle;
+use mln_style::sort;
 use mln_style::time::Instant;
 use smallvec::SmallVec;
 
@@ -629,7 +630,7 @@ impl Drapes {
         let center = (center.x, center.y);
         let globe = self.globe;
         let mut order: SmallVec<[usize; 16]> = (0..self.drapes.len()).collect();
-        order.sort_by(|&a, &b| {
+        sort::sort_indices_by(&mut order, |a, b| {
             tile_distance_sq(self.drapes[a].tile, center, globe).total_cmp(&tile_distance_sq(
                 self.drapes[b].tile,
                 center,

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use mln_style::error::Error;
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::layer::SourceKind;
+use mln_style::sort;
 use mln_style::tileset::RasterEncoding;
 
 use crate::draw::context::Context;
@@ -431,7 +432,7 @@ impl TileStore {
                 );
             }
         }
-        tiles.sort_by_key(|(order, index, _)| (*order, *index));
+        sort::sort_by_key(&mut tiles, |(order, index, _)| (*order, *index));
         let mut laid_out = false;
         for (_, index, id) in tiles {
             let Some(source) = self.sources.get_mut(&self.order[index]) else {

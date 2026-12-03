@@ -9,6 +9,7 @@ use mln_style::crs::WorldMapping;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::hash::HashMap;
+use mln_style::sort;
 use mln_style::tile_id::CanonicalTileID;
 
 use crate::camera::{Elevation, TileCoordinate, TileProjector, VerticalPerspectiveProjection, View};
@@ -153,7 +154,7 @@ impl TerrainElevation {
             });
             range = Some(range.map_or((min, max), |(low, high)| (low.min(min), high.max(max))));
         }
-        zooms.sort_unstable_by(|a, b| b.cmp(a));
+        sort::sort_by(&mut zooms, |a, b| b.cmp(a));
         let (clearance, clearance_zooms) = (HashMap::default(), Vec::new());
         TerrainElevation { tiles, zooms, index, copies, range, unpack, exaggeration, world, clearance, clearance_zooms }
     }
@@ -170,7 +171,7 @@ impl TerrainElevation {
                 self.clearance_zooms.push(id.z);
             }
         }
-        self.clearance_zooms.sort_unstable_by(|a, b| b.cmp(a));
+        sort::sort_by(&mut self.clearance_zooms, |a, b| b.cmp(a));
         self
     }
 
