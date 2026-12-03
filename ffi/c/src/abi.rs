@@ -23,17 +23,24 @@ pub(crate) unsafe trait Versioned: Copy {
     const FIRST_SIZE: usize = size_of::<Self>();
 }
 
-/// The `size` that `pointer`'s struct declares, checked against
-/// [`Versioned::FIRST_SIZE`].
+// Each generic function below passes its type's name and sizes to a
+// non-generic one, so the checks and their error formatting compile once
+// rather than once per header struct.
+
+/// The `size` that the struct at `pointer` declares, checked to be non-null
+/// and at least `first_size`.
 ///
 /// # Safety
 ///
-/// `pointer` is non-null, aligned, and its first four bytes are initialized.
-unsafe fn declared_size<T: Versioned>(pointer: *const T) -> Result<usize, Error> {
-    // SAFETY: the caller's contract; `size` is the first field.
-    let size = unsafe { pointer.cast::<u32>().read() } as usize;
-    if size < T::FIRST_SIZE {
-        return Err(Error::invalid_argument(format!("{}.size is too small", T::NAME)));
+/// `pointer` is null, or aligned and initialized.
+unsafe fn declared_size(pointer: *const u32, name: &str, first_size: usize) -> Result<usize, Error> {
+    if pointer.is_null() {
+        return Err(Error::invalid_argument(format!("{name} must not be null")));
+    }
+    // SAFETY: non-null, and the caller's contract.
+    let size = unsafe { pointer.read() } as usize;
+    if size < first_size {
+        return Err(Error::invalid_argument(format!("{name}.size is too small")));
     }
     Ok(size)
 }
@@ -45,11 +52,30 @@ unsafe fn declared_size<T: Versioned>(pointer: *const T) -> Result<usize, Error>
 ///
 /// `pointer` is null, or points to a struct whose `size` is initialized.
 pub(crate) unsafe fn check_out_size<T: Versioned>(pointer: *const T) -> Result<(), Error> {
-    if pointer.is_null() {
-        return Err(Error::invalid_argument(format!("{} must not be null", T::NAME)));
-    }
-    // SAFETY: non-null, and the caller's contract.
-    unsafe { declared_size(pointer) }.map(drop)
+    // SAFETY: the caller's contract.
+    unsafe { declared_size(pointer.cast(), T::NAME, T::FIRST_SIZE) }.map(drop)
+}
+
+/// Copies the first `min(size, length)` bytes of the struct at `source` to
+/// `target`, where `size` is the one it declares.
+///
+/// # Safety
+///
+/// As [`declared_size`] for `source`, which is readable across the `size` it
+/// declares, and `target` is writable across `length` bytes and doesn't
+/// overlap it.
+unsafe fn read_prefix(
+    source: *const u32,
+    name: &str,
+    first_size: usize,
+    target: *mut u8,
+    length: usize,
+) -> Result<(), Error> {
+    // SAFETY: the caller's contract.
+    let size = unsafe { declared_size(source, name, first_size) }?;
+    // SAFETY: the caller's contract.
+    unsafe { core::ptr::copy_nonoverlapping(source.cast::<u8>(), target, size.min(length)) };
+    Ok(())
 }
 
 /// Copies a caller's struct into an uninitialized buffer: the members its
@@ -62,21 +88,10 @@ pub(crate) unsafe fn check_out_size<T: Versioned>(pointer: *const T) -> Result<(
 /// `pointer` is null, or points to a readable struct of the `size` it
 /// declares, with `size` initialized.
 pub(crate) unsafe fn read_sized_uninit<T: Versioned>(pointer: *const T) -> Result<core::mem::MaybeUninit<T>, Error> {
-    if pointer.is_null() {
-        return Err(Error::invalid_argument(format!("{} must not be null", T::NAME)));
-    }
-    // SAFETY: non-null, and the caller's contract.
-    let size = unsafe { declared_size(pointer) }?;
     let mut value = core::mem::MaybeUninit::<T>::zeroed();
-    // SAFETY: `min(size, size_of::<T>())` bytes are readable from the caller's
-    // struct and writable in `value`, and the two don't overlap.
-    unsafe {
-        core::ptr::copy_nonoverlapping(
-            pointer.cast::<core::mem::MaybeUninit<u8>>(),
-            value.as_mut_ptr().cast::<core::mem::MaybeUninit<u8>>(),
-            size.min(size_of::<T>()),
-        );
-    }
+    // SAFETY: the caller's contract; `value` is writable across
+    // `size_of::<T>()` bytes and is a local the caller's struct can't overlap.
+    unsafe { read_prefix(pointer.cast(), T::NAME, T::FIRST_SIZE, value.as_mut_ptr().cast(), size_of::<T>()) }?;
     Ok(value)
 }
 
@@ -93,6 +108,31 @@ pub(crate) unsafe fn read_sized<T: Versioned>(pointer: *const T) -> Result<T, Er
     unsafe { read_sized_uninit(pointer).map(|value| value.assume_init()) }
 }
 
+/// Copies the bytes of `source` after its leading `u32` size, up to
+/// `min(size, length)`, to the struct at `target`, where `size` is the one
+/// `target` declares, which stays as it was.
+///
+/// # Safety
+///
+/// As [`declared_size`] for `target`, which is writable across the `size` it
+/// declares, and `source` is readable across `length` bytes and doesn't
+/// overlap it. `first_size` and `length` are at least `size_of::<u32>()`.
+unsafe fn write_prefix(
+    target: *mut u32,
+    name: &str,
+    first_size: usize,
+    source: *const u8,
+    length: usize,
+) -> Result<(), Error> {
+    // SAFETY: the caller's contract.
+    let size = unsafe { declared_size(target, name, first_size) }?;
+    let skip = size_of::<u32>();
+    // SAFETY: the bytes after `size` up to `min(size, length)` are writable in
+    // `target` and readable in `source`, and the two don't overlap.
+    unsafe { core::ptr::copy_nonoverlapping(source.add(skip), target.cast::<u8>().add(skip), size.min(length) - skip) };
+    Ok(())
+}
+
 /// Writes `value` to a caller's struct, as much of it as the caller's `size`
 /// declares, which stays as the caller set it.
 ///
@@ -101,23 +141,9 @@ pub(crate) unsafe fn read_sized<T: Versioned>(pointer: *const T) -> Result<T, Er
 /// `pointer` is null, or points to a writable struct of the `size` it
 /// declares, with `size` initialized.
 pub(crate) unsafe fn write_sized<T: Versioned>(pointer: *mut T, value: &T) -> Result<(), Error> {
-    if pointer.is_null() {
-        return Err(Error::invalid_argument(format!("{} must not be null", T::NAME)));
-    }
-    // SAFETY: non-null, and the caller's contract.
-    let size = unsafe { declared_size(pointer) }?;
-    let length = size.min(size_of::<T>());
-    let skip = size_of::<u32>();
-    // SAFETY: the bytes after `size` up to `length` are writable in the
-    // caller's struct and readable in `value`, and the two don't overlap.
-    unsafe {
-        core::ptr::copy_nonoverlapping(
-            std::ptr::from_ref::<T>(value).cast::<u8>().add(skip),
-            pointer.cast::<u8>().add(skip),
-            length - skip,
-        );
-    }
-    Ok(())
+    // SAFETY: the caller's contract; `value` is a reference, so it is readable
+    // across `size_of::<T>()` bytes and can't overlap the caller's struct.
+    unsafe { write_prefix(pointer.cast(), T::NAME, T::FIRST_SIZE, core::ptr::from_ref(value).cast(), size_of::<T>()) }
 }
 
 /// The `fields` bits of an option struct, which say which of its members are
