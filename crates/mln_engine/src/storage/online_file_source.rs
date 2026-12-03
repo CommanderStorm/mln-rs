@@ -79,34 +79,22 @@ struct OnlineRequest {
 
 /// A transfer in flight, for the requests that wait for it.
 struct Transfer {
-    key: TransferKey,
     /// Cancels the transfer when it drops.
     _request: Request,
-    /// The requests that wait for it, in the order they joined.
+    /// The requests that wait for it, in the order they joined. Never
+    /// empty, and none of their resources change while they wait, so any
+    /// one of them says what the transfer sends.
     waiters: Vec<u64>,
 }
 
-/// What a transfer of a resource sends, which requests that share a
-/// transfer have in common.
-#[derive(PartialEq)]
-struct TransferKey {
-    kind: crate::storage::resource::Kind,
-    url: String,
-    data_range: Option<(u64, u64)>,
-    prior_etag: Option<String>,
-    prior_modified: Option<Timestamp>,
-}
-
-impl TransferKey {
-    fn of(resource: &Resource) -> TransferKey {
-        TransferKey {
-            kind: resource.kind,
-            url: resource.url.clone(),
-            data_range: resource.data_range,
-            prior_etag: resource.prior_etag.clone(),
-            prior_modified: resource.prior_modified,
-        }
-    }
+/// Whether transfers of `a` and `b` would send the same, so that their
+/// requests can share one.
+fn same_transfer(a: &Resource, b: &Resource) -> bool {
+    a.kind == b.kind
+        && a.url == b.url
+        && a.data_range == b.data_range
+        && a.prior_etag == b.prior_etag
+        && a.prior_modified == b.prior_modified
 }
 
 /// What waiting requests start by, lowest first: regular priority before
@@ -361,8 +349,18 @@ impl OnlineCore {
     fn activate_or_queue_request(&mut self, id: u64) {
         let Some(req) = self.requests.get(&id) else { return };
         debug_assert!(req.transfer.is_none());
-        let key = TransferKey::of(&req.resource);
-        let shared = self.transfers.iter().find(|(_, transfer)| transfer.key == key).map(|(&generation, _)| generation);
+        let requests = &self.requests;
+        let shared = self
+            .transfers
+            .iter()
+            .find(|(_, transfer)| {
+                transfer
+                    .waiters
+                    .first()
+                    .and_then(|waiter| requests.get(waiter))
+                    .is_some_and(|waiter| same_transfer(&waiter.resource, &req.resource))
+            })
+            .map(|(&generation, _)| generation);
         if let Some(generation) = shared {
             if let Some(transfer) = self.transfers.get_mut(&generation) {
                 transfer.waiters.push(id);
@@ -393,12 +391,12 @@ impl OnlineCore {
             queue.post(move |core| core.transferred(generation, &response));
         });
         req.transfer = Some(generation);
-        let key = TransferKey::of(&req.resource);
         self.http_file_source.start(&req.resource, responder);
         let requests = &self.requests;
+        let resource = &requests[&id].resource;
         let joined = self
             .pending_requests
-            .take(|pending| requests.get(&pending).is_some_and(|pending| TransferKey::of(&pending.resource) == key));
+            .take(|pending| requests.get(&pending).is_some_and(|pending| same_transfer(&pending.resource, resource)));
         for &pending in &joined {
             if let Some(req) = self.requests.get_mut(&pending) {
                 req.transfer = Some(generation);
@@ -406,7 +404,7 @@ impl OnlineCore {
         }
         let mut waiters = vec![id];
         waiters.extend(joined);
-        self.transfers.insert(generation, Transfer { key, _request: request, waiters });
+        self.transfers.insert(generation, Transfer { _request: request, waiters });
     }
 
     /// Starts pending requests while the active set has room.
