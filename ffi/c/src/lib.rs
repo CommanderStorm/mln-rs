@@ -25,7 +25,7 @@
 //! module, and nothing waits.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![cfg_attr(not(test), warn(clippy::unreachable))]
+#![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 #![expect(unsafe_code, reason = "every export takes raw pointers from C callers")]
 // Whether a cast between C's types is trivial depends on the target, so
 // no `expect` holds on every one.

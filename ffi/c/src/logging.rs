@@ -179,6 +179,7 @@ fn forward(severity: mln_log_severity, event: mln_log_event, code: i64, message:
 }
 
 /// Writes a record to the platform's log, stderr.
+#[cfg_attr(not(test), expect(clippy::print_stderr, reason = "the platform log fallback writes to stderr"))]
 fn platform_record(level: Level, event: &str, code: i64, message: &str) {
     eprintln!("{}", platform_line(level, event, code, message));
 }

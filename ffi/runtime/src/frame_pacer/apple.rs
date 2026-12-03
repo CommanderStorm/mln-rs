@@ -157,7 +157,7 @@ pub(crate) mod display_link {
                 return;
             };
             // A panic stays on this side of the run loop.
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| autoreleasepool(|_| task())));
+            crate::frame_pacer::catch_callback((), || autoreleasepool(|_| task()));
         }
     }
 
@@ -218,12 +218,14 @@ pub(crate) mod display_link {
             /// The display link's callback, on the link thread.
             #[unsafe(method(vsync:))]
             fn vsync(&self, link: &CADisplayLink) {
-                // A paused link calls back no more until the pacer schedules
-                // another refresh.
-                link.setPaused(true);
-                // The timestamp is in seconds on the host's monotonic clock.
-                let time = Duration::try_from_secs_f64(link.timestamp()).unwrap_or_default();
-                self.ivars().vsync(time);
+                crate::frame_pacer::catch_callback((), || {
+                    // A paused link calls back no more until the pacer schedules
+                    // another refresh.
+                    link.setPaused(true);
+                    // The timestamp is in seconds on the host's monotonic clock.
+                    let time = Duration::try_from_secs_f64(link.timestamp()).unwrap_or_default();
+                    self.ivars().vsync(time);
+                });
             }
         }
     );

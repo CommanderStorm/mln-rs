@@ -27,7 +27,7 @@ pub(crate) mod choreographer {
     use mln_style::error::Error;
     use parking_lot::Mutex;
 
-    use crate::frame_pacer::{Limit, VsyncSource, Vsyncs};
+    use crate::frame_pacer::{Limit, VsyncSource, Vsyncs, catch_callback};
 
     /// Longer than a vsync period at the lowest refresh rate that a phone
     /// display runs at while it is on.
@@ -273,73 +273,81 @@ pub(crate) mod choreographer {
     }
 
     unsafe extern "C" fn on_frame64(frame_time_nanos: i64, data: *mut c_void) {
-        // SAFETY: the data of a frame callback that the side posted.
-        unsafe { LooperSide::run_frame_callback(data, Duration::from_nanos(frame_time_nanos.max(0) as u64)) };
+        catch_callback((), || {
+            // SAFETY: the data of a frame callback that the side posted.
+            unsafe { LooperSide::run_frame_callback(data, Duration::from_nanos(frame_time_nanos.max(0) as u64)) };
+        });
     }
 
     /// A 32-bit `long` carries only the low bits of the frame time, so the
     /// high bits come from `CLOCK_MONOTONIC`, the frame time's clock, as the
     /// NDK recommends.
     unsafe extern "C" fn on_frame(frame_time_nanos: c_long, data: *mut c_void) {
-        #[cfg_attr(
-            target_pointer_width = "64",
-            expect(clippy::useless_conversion, reason = "a `long` is an `i64` in a 64-bit process")
-        )]
-        let mut time = i64::from(frame_time_nanos);
-        if size_of::<c_long>() < size_of::<i64>() {
-            const LOW_BITS: i64 = 0xffff_ffff;
-            let now = monotonic_now().as_nanos() as i64;
-            time = (now & !LOW_BITS) | (time & LOW_BITS);
-            if time > now {
-                time -= LOW_BITS + 1;
+        catch_callback((), || {
+            #[cfg_attr(
+                target_pointer_width = "64",
+                expect(clippy::useless_conversion, reason = "a `long` is an `i64` in a 64-bit process")
+            )]
+            let mut time = i64::from(frame_time_nanos);
+            if size_of::<c_long>() < size_of::<i64>() {
+                const LOW_BITS: i64 = 0xffff_ffff;
+                let now = monotonic_now().as_nanos() as i64;
+                time = (now & !LOW_BITS) | (time & LOW_BITS);
+                if time > now {
+                    time -= LOW_BITS + 1;
+                }
             }
-        }
-        // SAFETY: the data of a frame callback that the side posted.
-        unsafe { LooperSide::run_frame_callback(data, Duration::from_nanos(time.max(0) as u64)) };
+            // SAFETY: the data of a frame callback that the side posted.
+            unsafe { LooperSide::run_frame_callback(data, Duration::from_nanos(time.max(0) as u64)) };
+        });
     }
 
     unsafe extern "C" fn on_signal(fd: c_int, _events: c_int, data: *mut c_void) -> c_int {
-        // SAFETY: the watch hold keeps the side until the stop below drops
-        // it.
-        let side = unsafe { LooperSide::from_data(data) };
-        read_counter(fd);
-        if !side.stopping.load(Ordering::SeqCst) {
-            let hold = side.state.lock().watch_hold.clone();
-            if let Some(side) = hold {
-                side.request_frame();
+        catch_callback(1, || {
+            // SAFETY: the watch hold keeps the side until the stop below drops
+            // it.
+            let side = unsafe { LooperSide::from_data(data) };
+            read_counter(fd);
+            if !side.stopping.load(Ordering::SeqCst) {
+                let hold = side.state.lock().watch_hold.clone();
+                if let Some(side) = hold {
+                    side.request_frame();
+                }
+                return 1;
             }
-            return 1;
-        }
-        // Wakes the timer's watch, so that it ends too.
-        arm_timer(side.timer_fd, Duration::from_nanos(1));
-        // Ends the watch before the side can close the eventfd, which the
-        // looper would otherwise still watch when this returns.
-        // SAFETY: this thread's looper, which watches `fd`.
-        unsafe { ALooper_removeFd(side.looper, fd) };
-        let hold = side.state.lock().watch_hold.take();
-        drop(hold);
-        0
+            // Wakes the timer's watch, so that it ends too.
+            arm_timer(side.timer_fd, Duration::from_nanos(1));
+            // Ends the watch before the side can close the eventfd, which the
+            // looper would otherwise still watch when this returns.
+            // SAFETY: this thread's looper, which watches `fd`.
+            unsafe { ALooper_removeFd(side.looper, fd) };
+            let hold = side.state.lock().watch_hold.take();
+            drop(hold);
+            0
+        })
     }
 
     unsafe extern "C" fn on_timer(fd: c_int, _events: c_int, data: *mut c_void) -> c_int {
-        // SAFETY: the timer hold keeps the side until the stop below drops
-        // it.
-        let side = unsafe { LooperSide::from_data(data) };
-        // A timer that a frame disarmed after it expired has nothing to
-        // read.
-        let expired = read_counter(fd);
-        if !side.stopping.load(Ordering::SeqCst) {
-            let requested = side.state.lock().requested;
-            if expired && requested {
-                side.send_frame(monotonic_now(), false);
+        catch_callback(1, || {
+            // SAFETY: the timer hold keeps the side until the stop below drops
+            // it.
+            let side = unsafe { LooperSide::from_data(data) };
+            // A timer that a frame disarmed after it expired has nothing to
+            // read.
+            let expired = read_counter(fd);
+            if !side.stopping.load(Ordering::SeqCst) {
+                let requested = side.state.lock().requested;
+                if expired && requested {
+                    side.send_frame(monotonic_now(), false);
+                }
+                return 1;
             }
-            return 1;
-        }
-        // SAFETY: this thread's looper, which watches `fd`.
-        unsafe { ALooper_removeFd(side.looper, fd) };
-        let hold = side.state.lock().timer_hold.take();
-        drop(hold);
-        0
+            // SAFETY: this thread's looper, which watches `fd`.
+            unsafe { ALooper_removeFd(side.looper, fd) };
+            let hold = side.state.lock().timer_hold.take();
+            drop(hold);
+            0
+        })
     }
 
     /// A pacer's choreographer and its looper thread.

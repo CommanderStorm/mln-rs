@@ -16,7 +16,7 @@ pub(super) mod native_vsync {
     use mln_style::error::Error;
     use parking_lot::Mutex;
 
-    use crate::frame_pacer::{Limit, VsyncSource, Vsyncs};
+    use crate::frame_pacer::{Limit, VsyncSource, Vsyncs, catch_callback};
 
     #[repr(C)]
     struct OH_NativeVSync {
@@ -58,11 +58,13 @@ pub(super) mod native_vsync {
     /// The `OH_NativeVSync`'s callback. The timestamp is in nanoseconds on
     /// `CLOCK_MONOTONIC`.
     unsafe extern "C" fn on_frame(timestamp: c_longlong, data: *mut c_void) {
-        // SAFETY: the request hold keeps the side until this takes it.
-        let side = unsafe { &*data.cast::<VsyncSide>() };
-        // Declared first, so that it lets go of the side last.
-        let _hold = side.request_hold.lock().take();
-        side.vsyncs.vsync(Duration::from_nanos(timestamp.max(0) as u64));
+        catch_callback((), || {
+            // SAFETY: the request hold keeps the side until this takes it.
+            let side = unsafe { &*data.cast::<VsyncSide>() };
+            // Declared first, so that it lets go of the side last.
+            let _hold = side.request_hold.lock().take();
+            side.vsyncs.vsync(Duration::from_nanos(timestamp.max(0) as u64));
+        });
     }
 
     /// A pacer's `OH_NativeVSync`.

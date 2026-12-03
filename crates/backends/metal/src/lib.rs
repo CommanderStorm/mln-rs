@@ -9,7 +9,7 @@
 
 #![cfg(target_vendor = "apple")]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![cfg_attr(not(test), warn(clippy::unreachable))]
+#![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 #![expect(unsafe_code, reason = "Metal through objc2 is the FFI here")]
 
 #[cfg(feature = "bench")]

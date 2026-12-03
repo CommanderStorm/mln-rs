@@ -173,7 +173,7 @@ use crate::generated::types::mln_web_object;
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_web_object_release(object: mln_web_object) {
     #[cfg(target_family = "wasm")]
-    release(object);
+    crate::export::catch_and_log(|| release(object));
     #[cfg(not(target_family = "wasm"))]
     let _ = object;
 }

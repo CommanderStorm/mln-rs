@@ -2241,6 +2241,7 @@ impl<P: LayerPlugin> DynamicLayerHandler for PluginLayerHandler<P> {
             Ok(instance) => Box::new(PluginLayerInstance { instance }),
             Err(err) => {
                 tracing::error!(
+                    target: crate::log_target::RENDER,
                     layer_type = self.name,
                     error = %err,
                     "plugin layer create_instance failed; disabling layer instance"
@@ -2324,7 +2325,11 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
             Ok(Some(state)) => Some(Box::new(state)),
             Ok(None) => None,
             Err(err) => {
-                tracing::error!(error = %err, "plugin layer create_tile_resources failed");
+                tracing::error!(
+                    target: crate::log_target::RENDER,
+                    error = %err,
+                    "plugin layer create_tile_resources failed"
+                );
                 None
             }
         }

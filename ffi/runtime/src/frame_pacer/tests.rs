@@ -266,6 +266,12 @@ fn a_dropped_pacer_drops_its_source_and_ignores_its_refreshes() {
     assert!(calls.lock().is_empty());
 }
 
+#[test]
+fn catch_callback_returns_fallback_after_a_panic() {
+    assert_eq!(catch_callback(1, || 0), 0);
+    assert_eq!(catch_callback(1, || panic!("waiter panicked")), 1);
+}
+
 #[cfg(not(any(
     target_os = "macos",
     target_os = "ios",

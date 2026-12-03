@@ -115,7 +115,8 @@ impl TransferRequest {
     }
 }
 
-#[cfg(all(test, not(any(target_family = "wasm", target_vendor = "apple", target_os = "android"))))]
+#[cfg(test)]
+#[cfg(not(any(target_family = "wasm", target_vendor = "apple", target_os = "android")))]
 impl TransferRequest {
     /// A request for `resource` whose response goes nowhere, until the
     /// returned request drops (tests).

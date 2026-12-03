@@ -39,7 +39,7 @@
 //! turn it on to share a wgpu device or surface with the map.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![cfg_attr(not(test), warn(clippy::unreachable))]
+#![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
 pub use geo_types;
 pub use geojson;

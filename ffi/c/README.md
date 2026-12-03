@@ -11,6 +11,9 @@ platform, and generates bindings for other languages from the headers here.
 
 - After editing a header, run `mise run generate:c-abi`. `src/lib.rs` explains
   what it generates and how to implement a function.
+- Wrap every non-trivial `extern "C"` entry point in `export!` (for
+  status-returning functions) or `crate::export::catch_and_log` (for void
+  functions) so panics never unwind into C callers.
 - Test what the API adds in this crate's tests, and its behavior as a C caller
   sees it in the ABI suite (tools/c-abi-test), which `mise run test:c-abi` runs
   against the library.

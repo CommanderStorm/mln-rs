@@ -13,7 +13,7 @@
 
 #![cfg(windows)]
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![cfg_attr(not(test), warn(clippy::unreachable))]
+#![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 #![expect(unsafe_code, reason = "D3D12 and DXC through the windows crate are the FFI here")]
 
 #[cfg(feature = "bench")]

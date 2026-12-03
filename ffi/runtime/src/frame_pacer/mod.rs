@@ -317,5 +317,29 @@ impl VsyncSource for Unsupported {
     }
 }
 
+/// Runs a platform frame pacer callback, logging any panic and returning
+/// `fallback` instead of unwinding across FFI.
+#[cfg(any(
+    test,
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "android",
+    target_env = "ohos"
+))]
+pub(super) fn catch_callback<R>(fallback: R, body: impl FnOnce() -> R) -> R {
+    match mln_engine::exec::panic::catch(body) {
+        Ok(value) => value,
+        Err(message) => {
+            tracing::error!(
+                target: crate::log_target::CRASH,
+                error = message,
+                "a panic in a frame pacer callback was caught"
+            );
+            fallback
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

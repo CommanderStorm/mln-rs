@@ -156,7 +156,7 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_create(
 /// `mln_registry_builder_release()`.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_registry_builder_release(builder: mln_registry_builder) {
-    let _ = release_builder(builder);
+    crate::export::catch_and_log(|| drop(release_builder(builder)));
 }
 
 pub(crate) fn release_builder(builder: mln_registry_builder) -> Result<(), Error> {
@@ -254,7 +254,7 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_build(
 /// `mln_registry_release()`.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_registry_release(registry: mln_registry) {
-    let _ = release(registry);
+    crate::export::catch_and_log(|| drop(release(registry)));
 }
 
 pub(crate) fn release(registry: mln_registry) -> Result<(), Error> {

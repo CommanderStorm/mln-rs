@@ -26,6 +26,23 @@ maplibre-native-ffi builds that crate and generates its language bindings from
 the headers. Read `ffi/c/README.md` before you design, change or review the C
 API.
 
+## Library invariants
+
+- **No panics in libraries:** Library crates return errors instead of panicking.
+  Avoid runtime `assert!` alongside the Clippy panic lints; `const` assertions
+  are fine.
+- **FFI panic boundaries:** Every non-trivial `extern "C" fn`—C API exports,
+  plugin trampolines, and platform callbacks—catches panics (`export!`,
+  `catch_and_log`, `mln_engine::exec::panic::catch`, or `catch_unwind`) so Rust
+  never unwinds across FFI.
+- **Structured logging:** Library crates log through `tracing` with an explicit
+  `target: log_target::...` and a static message string with structured fields
+  (`ffi/c/src/logging.rs` routes events to C hosts by target), never `log::*` or
+  standard output/error macros.
+- **Portable clocks:** Crates that build for `wasm32-unknown-unknown` read
+  clocks through `mln_style::time`, not `std::time::{Instant, SystemTime}`,
+  which compiles on Wasm and panics at runtime.
+
 ## Dev tool commands
 
 `mise install` installs the tools that .config/mise/config.toml pins.

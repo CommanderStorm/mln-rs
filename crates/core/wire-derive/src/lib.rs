@@ -21,7 +21,7 @@
 //!   with `#[wire(skip, default = "path")]` as what `path()` returns.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![cfg_attr(not(test), warn(clippy::unreachable))]
+#![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
 use proc_macro::TokenStream;
 use proc_macro_crate::{FoundCrate, crate_name};

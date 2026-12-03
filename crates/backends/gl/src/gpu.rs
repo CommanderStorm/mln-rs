@@ -487,7 +487,8 @@ pub struct GlGpu {
 
 impl GlGpu {
     /// A backend on a context of its own in `device`'s share group.
-    #[cfg(all(test, not(target_family = "wasm")))]
+    #[cfg(test)]
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn new(device: &crate::device::Device) -> Result<GlGpu, mln_gfx::Error> {
         let (gl, platform) = device.create_context()?;
         Ok(GlGpu::on(GlContext::new(gl, platform)))
@@ -700,7 +701,8 @@ impl GlGpu {
     }
 
     /// An import of the GL texture of `texture`, which this backend made.
-    #[cfg(all(test, not(target_family = "wasm")))]
+    #[cfg(test)]
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn import_again(&mut self, texture: TextureId) -> Option<TextureId> {
         let entry = self.textures.get(texture)?;
         let desc = TextureDesc {
@@ -714,7 +716,8 @@ impl GlGpu {
     }
 
     /// Runs `f` with the context current, and forgets the GL state after.
-    #[cfg(all(test, not(target_family = "wasm")))]
+    #[cfg(test)]
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn with_gl<T>(&mut self, f: impl FnOnce(&Gl) -> T) -> T {
         self.current(|gpu| {
             let (gl, state) = gpu.context.parts();

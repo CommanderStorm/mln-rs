@@ -775,7 +775,7 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_create(
 /// `mln_gesture_recognizer_release()`.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_gesture_recognizer_release(recognizer: mln_gesture_recognizer) {
-    let _ = release(recognizer);
+    crate::export::catch_and_log(|| drop(release(recognizer)));
 }
 
 /// Releases `recognizer`, as `mln_gesture_recognizer_release()` does.

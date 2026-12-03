@@ -7,6 +7,8 @@
 //! C Plugin ABI host (`mln_plugin_c::RegistryBuilder::register_layer`).
 
 #![forbid(unsafe_code)]
+#![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
 
 mod anchor;
 mod glsl;
