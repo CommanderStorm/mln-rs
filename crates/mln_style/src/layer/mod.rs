@@ -8,7 +8,6 @@
 // shared, as it is while the style still holds the original, and leaves it
 // alone when the value doesn't change.
 
-use std::any::Any;
 use std::sync::Arc;
 
 use crate::collections::VecSet;
@@ -64,9 +63,6 @@ pub enum PropertyScope {
 pub struct Layer {
     style: Arc<dyn ErasedLayerStyle>,
     functions: Arc<Functions>,
-    /// What the layer keeps alive for its style data, which only refers to
-    /// it (see [`Layer::from_style_holding`]).
-    held: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl Layer {
@@ -92,20 +88,7 @@ impl Layer {
     /// `functions`.
     #[must_use]
     pub fn from_style(style: Arc<dyn ErasedLayerStyle>, functions: Arc<Functions>) -> Layer {
-        Layer { style, functions, held: None }
-    }
-
-    /// The layer of `style`, as [`Layer::from_style`] makes, that also keeps
-    /// `held` alive while it or a copy of it lives: for style data that
-    /// refers to an object only weakly, so that a renderer holding the data
-    /// doesn't keep the object.
-    #[must_use]
-    pub fn from_style_holding(
-        style: Arc<dyn ErasedLayerStyle>,
-        functions: Arc<Functions>,
-        held: Arc<dyn Any + Send + Sync>,
-    ) -> Layer {
-        Layer { style, functions, held: Some(held) }
+        Layer { style, functions }
     }
 
     #[must_use]
@@ -187,14 +170,10 @@ impl Layer {
     }
 
     /// A layer named `id` with this layer's members and properties but its
-    /// paint properties, which keeps alive what this layer does.
+    /// paint properties.
     #[must_use]
     pub fn clone_ref(&self, id: &str) -> Layer {
-        Layer {
-            style: self.style.copy_without_paint(id),
-            functions: Arc::clone(&self.functions),
-            held: self.held.clone(),
-        }
+        Layer { style: self.style.copy_without_paint(id), functions: Arc::clone(&self.functions) }
     }
 
     /// Sets the property `name` (a property of the layer's type, its

@@ -1,8 +1,6 @@
-//! The map handle's style commands: sources and their data, values held
-//! for sources, images, layers, the light, the global state and
-//! transitions.
+//! The map handle's style commands: sources and their data, images,
+//! layers, the light, the global state and transitions.
 
-use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -210,41 +208,6 @@ pub struct LayerInfo {
     pub visible: bool,
 }
 
-/// A value that the map holds for a source that
-/// [`Map::add_source_holding`] added, while that source is in the style.
-struct HeldSource {
-    id: String,
-    instance: SourceInstance,
-    held: Box<dyn Any + Send>,
-}
-
-/// The values that a map holds for its sources, which it drops once their
-/// source leaves the style.
-#[derive(Default)]
-pub(crate) struct HeldSources(Vec<HeldSource>);
-
-/// Why [`Map::with_held_source`] found no held value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HeldSourceError {
-    /// The style has no source with the ID.
-    NoSource,
-    /// The source holds no value of the type asked for.
-    NotHeld,
-}
-
-impl HeldSourceError {
-    /// The error for the source `id`: `NotFound` for
-    /// [`NoSource`](Self::NoSource) and `InvalidArgument` for
-    /// [`NotHeld`](Self::NotHeld).
-    #[must_use]
-    pub fn into_error(self, id: &str) -> Error {
-        match self {
-            HeldSourceError::NoSource => source_not_found(id),
-            HeldSourceError::NotHeld => Error::invalid_argument(format!("source {} holds no such value", quote(id))),
-        }
-    }
-}
-
 /// GeoJSON data for one source: the data being built, and the newest data
 /// that waits to follow it.
 struct GeoJsonUpdate {
@@ -262,21 +225,11 @@ struct GeoJsonUpdate {
 #[derive(Default)]
 pub(crate) struct GeoJsonUpdates(HashMap<String, GeoJsonUpdate>);
 
-/// Lets go of the values held for the sources that left the style, and
-/// cancels the GeoJSON data that waits for sources that left. The values
-/// drop from the outbox, so before the completions that follow, and with
-/// the runtime's state unborrowed.
+/// Cancels the GeoJSON data that waits for sources that left the style.
 pub(crate) fn reconcile(entry: &mut MapEntry, outbox: &mut Outbox) {
     let map = &entry.core;
-    let present = |id: &str, instance: SourceInstance| map.source(id).is_some_and(|found| found.instance() == instance);
-    let (kept, gone): (Vec<_>, Vec<_>) =
-        std::mem::take(&mut entry.held_sources.0).into_iter().partition(|held| present(&held.id, held.instance));
-    entry.held_sources.0 = kept;
-    if !gone.is_empty() {
-        outbox.push(move || drop(gone));
-    }
     entry.geojson_updates.0.retain(|id, update| {
-        if present(id, update.instance) {
+        if map.source(id).is_some_and(|found| found.instance() == update.instance) {
             return true;
         }
         let cancelled = || Err(Error::cancelled("the source left the style before its data was ready"));
@@ -290,13 +243,9 @@ pub(crate) fn reconcile(entry: &mut MapEntry, outbox: &mut Outbox) {
     });
 }
 
-/// Lets go of everything a released map's sources hold, before its release
-/// completes.
+/// Cancels the GeoJSON data that waits for a released map's sources, before
+/// its release completes.
 pub(crate) fn release(entry: &mut MapEntry, outbox: &mut Outbox) {
-    let held = std::mem::take(&mut entry.held_sources.0);
-    if !held.is_empty() {
-        outbox.push(move || drop(held));
-    }
     for (_, mut update) in entry.geojson_updates.0.drain() {
         let cancelled = || Err(Error::cancelled("the map was released before the data was ready"));
         if let Some((_, resolver)) = update.building.take() {
@@ -590,68 +539,6 @@ impl Map {
             require_loaded(map)?;
             map.edit_style(|style| style.apply(GeoJsonSourceType::set_synchronous(source_id, enabled)))
         })
-    }
-
-    // MARK: - Held values
-
-    /// Adds `source` to the style, with `held`, a value that the map holds
-    /// for that source while it is in the style, which
-    /// [`with_held_source`](Self::with_held_source) reaches. The map drops
-    /// it once the source leaves the style, by its removal, a style load or
-    /// the map's release, before the command that removed it completes. A
-    /// command that fails drops it before it completes.
-    ///
-    /// Completes with [`ErrorKind::AlreadyExists`](mln_style::error::ErrorKind)
-    /// when the style has a source with the ID, and as
-    /// [`add_style_source_json`](Self::add_style_source_json) otherwise.
-    pub fn add_source_holding(&self, source: Source, held: Box<dyn Any + Send>) -> Result<Completion<Applied>, Error> {
-        self.send(
-            move |entry, outbox| {
-                let map = &mut entry.core;
-                let (id, instance) = (source.id().to_owned(), source.instance());
-                match require_new_source(map, &id).and_then(|()| map.add_source(source)) {
-                    Ok(()) => {
-                        entry.held_sources.0.push(HeldSource { id, instance, held });
-                        Ok(())
-                    }
-                    Err(error) => {
-                        outbox.push(move || drop(held));
-                        Err(error)
-                    }
-                }
-            },
-            |(), entry| entry.applied(),
-        )
-    }
-
-    /// A command that runs `apply` on the runtime's thread with the value of
-    /// type `T` that the map holds for the source `source_id`, or why it
-    /// holds none, and completes with what `apply` returns.
-    pub fn with_held_source<T: Any + Send>(
-        &self,
-        source_id: impl Into<String>,
-        apply: impl FnOnce(Result<&mut T, HeldSourceError>) -> Result<(), Error> + Send + 'static,
-    ) -> Result<Completion<Applied>, Error> {
-        let source_id = source_id.into();
-        self.send(
-            move |entry, _| {
-                let held = match entry.core.source(&source_id) {
-                    None => Err(HeldSourceError::NoSource),
-                    Some(source) => {
-                        let instance = source.instance();
-                        entry
-                            .held_sources
-                            .0
-                            .iter_mut()
-                            .find(|held| held.id == source_id && held.instance == instance)
-                            .and_then(|held| held.held.downcast_mut::<T>())
-                            .ok_or(HeldSourceError::NotHeld)
-                    }
-                };
-                apply(held)
-            },
-            |(), entry| entry.applied(),
-        )
     }
 
     // MARK: - Images

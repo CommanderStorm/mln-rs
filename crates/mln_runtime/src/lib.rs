@@ -90,4 +90,4 @@ pub use render::{
 };
 pub use resources::{CacheDatabaseOperation, ResourceProvider, ResourceRequest, is_managed_http_header};
 pub use runtime::{Runtime, RuntimeOptions};
-pub use style::{GeoJsonSourceOptions, HeldSourceError, LayerInfo, SourceInfo, SourceTiles};
+pub use style::{GeoJsonSourceOptions, LayerInfo, SourceInfo, SourceTiles};

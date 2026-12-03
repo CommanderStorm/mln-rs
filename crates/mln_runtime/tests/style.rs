@@ -1,7 +1,6 @@
 //! The map handle's style commands: what the runtime reports of the style's
 //! sources, layers and images, the checks it makes of GeoJSON sources and
-//! their data, the values it holds for sources, and the render updates its
-//! commands name.
+//! their data, and the render updates its commands name.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,12 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use mln_engine::camera::ViewProjection;
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{ResourceError, Response};
-use mln_runtime::{ErrorKind, GeoJsonSourceOptions, HeldSourceError, Map, ResourceRequest, ViewportOptions};
+use mln_runtime::{ErrorKind, GeoJsonSourceOptions, Map, ResourceRequest, ViewportOptions};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::expression::Functions;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
-use mln_style::sources::{GeoJSONOptions, geojson_source};
 use mln_style::types::{ProjectionDefinition, ProjectionType};
 
 use crate::support::{EMPTY_STYLE, TestRuntime, map, runtime, wait, wait_err};
@@ -233,82 +231,6 @@ fn image_sources_take_corners_images_and_urls() {
         (ErrorKind::InvalidArgument, "source \"geojson\" is not an image source")
     );
     assert_eq!(wait_err(map.image_source_coordinates("missing")).kind, ErrorKind::NotFound);
-}
-
-/// A value held for a source, which counts its drops.
-struct Held(Arc<AtomicUsize>);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-/// Adds a GeoJSON source `id` that holds a value whose drops `drops` counts.
-fn add_holding(map: &Map, id: &str, drops: &Arc<AtomicUsize>) -> Result<mln_runtime::Applied, mln_runtime::Error> {
-    let source = geojson_source(id, Arc::new(GeoJSONOptions::default()));
-    map.add_source_holding(source, Box::new(Held(Arc::clone(drops)))).unwrap().wait()
-}
-
-fn drops(count: &AtomicUsize) -> usize {
-    count.load(Ordering::SeqCst)
-}
-
-#[test]
-fn a_held_value_drops_once_its_source_leaves_the_style() {
-    let (runtime, map) = styled_map();
-    let removed = Arc::default();
-    add_holding(&map, "removed", &removed).unwrap();
-    assert_eq!(wait(map.style_source("removed")).unwrap().source_type, "geojson");
-    assert_eq!(drops(&removed), 0);
-    wait(map.remove_style_source("removed"));
-    assert_eq!(drops(&removed), 1);
-
-    // A failed add drops the value it carried before it completes.
-    let duplicate = Arc::default();
-    add_holding(&map, "kept", &Arc::default()).unwrap();
-    assert_eq!(add_holding(&map, "kept", &duplicate).unwrap_err().kind, ErrorKind::AlreadyExists);
-    assert_eq!(drops(&duplicate), 1);
-
-    let replaced = Arc::default();
-    add_holding(&map, "replaced", &replaced).unwrap();
-    wait(map.set_style_json(r#"{"version":8,"name":"next","sources":{},"layers":[]}"#));
-    assert_eq!(drops(&replaced), 1);
-
-    let released = Arc::default();
-    add_holding(&map, "released", &released).unwrap();
-    wait(map.release());
-    assert_eq!(drops(&released), 1);
-    drop(runtime);
-}
-
-#[test]
-fn a_held_value_is_reached_by_its_source_and_type() {
-    let (_runtime, map) = styled_map();
-    let count = Arc::default();
-    add_holding(&map, "held", &count).unwrap();
-    let reached = |id: &str| {
-        map.with_held_source::<Held>(id, |held| held.map(|_| ()).map_err(|error| error.into_error("held")))
-            .unwrap()
-            .wait()
-    };
-    reached("held").unwrap();
-    let other_type = map.with_held_source::<u32>("held", |held| {
-        assert_eq!(held.err(), Some(HeldSourceError::NotHeld));
-        Ok(())
-    });
-    other_type.unwrap().wait().unwrap();
-    assert_eq!(reached("missing").unwrap_err().kind, ErrorKind::NotFound);
-
-    // A source that replaced the holding one under its ID holds nothing.
-    wait(map.remove_style_source("held"));
-    wait(map.add_style_source_json("held", EMPTY_GEOJSON_SOURCE));
-    let error = reached("held").unwrap_err();
-    assert_eq!(
-        (error.kind, error.message.as_str()),
-        (ErrorKind::InvalidArgument, "source \"held\" holds no such value")
-    );
-    assert_eq!(drops(&count), 1);
 }
 
 #[test]

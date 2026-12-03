@@ -33,7 +33,7 @@ use crate::render::{
     Abandoner, AttachOptions, RenderSession, RenderTarget, SessionId, SessionQueue, SessionShared, Worker, worker_post,
 };
 use crate::runtime::{CoreQueue, Outbox, Runtime, RuntimeCore, RuntimeShared, post, post_at};
-use crate::style::{GeoJsonUpdates, HeldSources};
+use crate::style::GeoJsonUpdates;
 
 /// The ID of a map, unique within its runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1166,8 +1166,7 @@ impl Map {
     /// [`ErrorKind::NotFound`](mln_style::error::ErrorKind) when the style has no
     /// such source, and [`ErrorKind::InvalidState`](mln_style::error::ErrorKind)
     /// when a layer uses it or the style isn't loaded. The source's features
-    /// lose their state, and a value held for the source drops before the
-    /// completion.
+    /// lose their state.
     pub fn remove_style_source(&self, source_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
         self.send(
@@ -1203,10 +1202,8 @@ impl Map {
     }
 
     /// Adds `layer` to the style, below `before_layer_id` or above every
-    /// layer: one of a type that isn't made from JSON, or one that holds a
-    /// value for as long as the style has it
-    /// ([`Layer::from_style_holding`](mln_style::layer::Layer::from_style_holding)).
-    /// See `Style::add_layer` for the errors.
+    /// layer, such as one of a type that isn't made from JSON. See
+    /// `Style::add_layer` for the errors.
     pub fn add_style_layer(
         &self,
         layer: mln_style::layer::Layer,
@@ -1587,8 +1584,6 @@ pub(crate) struct MapEntry {
     flush_pending: FlushFlag,
     /// The camera commands whose change hasn't ended.
     camera_commands: HashMap<CameraCommandId, Resolver<TransitionEnd>>,
-    /// The values held for the sources that commands added with them.
-    pub(crate) held_sources: HeldSources,
     /// The GeoJSON data that commands set and that is still being built.
     pub(crate) geojson_updates: GeoJsonUpdates,
     /// The repaint posted for when the map changes next on its own
@@ -1682,7 +1677,6 @@ pub(crate) fn create(
             session: None,
             flush_pending,
             camera_commands: HashMap::default(),
-            held_sources: HeldSources::default(),
             geojson_updates: GeoJsonUpdates::default(),
             repaint: None,
         },
@@ -1854,8 +1848,9 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
         entry.repaint =
             repaint_at.map(|at| (at, post_at(&core.queue, at, move |core, outbox| repaint(core, id, outbox))));
     }
-    // The sources that left the style, by a command or a style load, let go
-    // of what they held before anything reports the change.
+    // The GeoJSON data that waits for sources that left the style, by a
+    // command or a style load, is cancelled before anything reports the
+    // change.
     crate::style::reconcile(entry, outbox);
     let generation = entry.core.generation();
     // The camera commands that ended report the snapshot that shows them.

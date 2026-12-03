@@ -780,12 +780,6 @@ impl LocalTarget {
         self.gfx.frames() == FramesKind::Presenting
     }
 
-    /// Whether frames go to the host in images of the target's own.
-    #[must_use]
-    pub fn is_exported(&self) -> bool {
-        self.gfx.frames() == FramesKind::Exported
-    }
-
     /// Whether frames go to the host's ring.
     #[must_use]
     pub fn is_borrowed(&self) -> bool {

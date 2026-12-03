@@ -40,9 +40,9 @@ mln_gfx.workspace = true
 # The built-in registrations and bundled layer plugins.
 mln_builtins.workspace = true
 mln_location_puck.workspace = true
-# The custom layer type, and the custom source types' engine halves.
+# The plugin layer and source types, and the engine types that the C API names.
 mln_engine.workspace = true
-# The custom geometry sources' tiles, cut as a GeoJSON source's.
+# The runtime that the C API's maps and render sessions run on.
 mln_runtime.workspace = true
 mln_style.workspace = true
 parking_lot.workspace = true
@@ -52,7 +52,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 # The CAMetalLayers of Metal layer targets, and the command buffers that
-# custom layers draw into.
+# plugin layers draw into.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 mln_mtl = { workspace = true, optional = true }
 objc2 = { workspace = true, optional = true }
