@@ -24,14 +24,15 @@ impl Padding {
     }
 
     /// Padding values are in CSS order: top, right, bottom, left; 1 to 4 of
-    /// them, as in CSS.
-    pub fn from_values(values: &[f32]) -> Result<Self, String> {
-        match values.len() {
-            1 => Ok(Padding::uniform(values[0])),
-            2 => Ok(Padding::new(values[0], values[1], values[0], values[1])),
-            3 => Ok(Padding::new(values[0], values[1], values[2], values[1])),
-            4 => Ok(Padding::new(values[0], values[1], values[2], values[3])),
-            _ => Err("Padding must have between 1 and 4 elements".to_owned()),
+    /// them, as in CSS. `None` for any other count.
+    #[must_use]
+    pub fn from_values(values: &[f32]) -> Option<Self> {
+        match *values {
+            [all] => Some(Padding::uniform(all)),
+            [vertical, horizontal] => Some(Padding::new(vertical, horizontal, vertical, horizontal)),
+            [top, horizontal, bottom] => Some(Padding::new(top, horizontal, bottom, horizontal)),
+            [top, right, bottom, left] => Some(Padding::new(top, right, bottom, left)),
+            _ => None,
         }
     }
 
@@ -74,12 +75,12 @@ mod tests {
 
     #[test]
     fn values_expand_in_css_order() {
-        assert_eq!(Padding::from_values(&[1.0]), Ok(Padding::uniform(1.0)));
-        assert_eq!(Padding::from_values(&[1.0, 2.0]), Ok(Padding::new(1.0, 2.0, 1.0, 2.0)));
-        assert_eq!(Padding::from_values(&[1.0, 2.0, 3.0]), Ok(Padding::new(1.0, 2.0, 3.0, 2.0)));
-        assert_eq!(Padding::from_values(&[1.0, 2.0, 3.0, 4.0]), Ok(Padding::new(1.0, 2.0, 3.0, 4.0)));
-        assert!(Padding::from_values(&[]).is_err());
-        assert!(Padding::from_values(&[1.0; 5]).is_err());
+        assert_eq!(Padding::from_values(&[1.0]), Some(Padding::uniform(1.0)));
+        assert_eq!(Padding::from_values(&[1.0, 2.0]), Some(Padding::new(1.0, 2.0, 1.0, 2.0)));
+        assert_eq!(Padding::from_values(&[1.0, 2.0, 3.0]), Some(Padding::new(1.0, 2.0, 3.0, 2.0)));
+        assert_eq!(Padding::from_values(&[1.0, 2.0, 3.0, 4.0]), Some(Padding::new(1.0, 2.0, 3.0, 4.0)));
+        assert!(Padding::from_values(&[]).is_none());
+        assert!(Padding::from_values(&[1.0; 5]).is_none());
     }
 
     #[test]

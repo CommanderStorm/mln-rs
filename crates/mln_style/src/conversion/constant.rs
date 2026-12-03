@@ -235,7 +235,7 @@ impl Converter for Padding {
                 && let Some(vector) = <Vec<f32> as Converter>::convert(value, error)
             {
                 // `Padding(*vector)`: 1..=4 elements, checked above.
-                result = Padding::from_values(&vector).ok();
+                result = Padding::from_values(&vector);
             }
         } else if let Some(number) = value.to_number() {
             result = Some(Padding::uniform(number));
