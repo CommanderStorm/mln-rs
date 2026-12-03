@@ -1,25 +1,21 @@
 //! WebGPU backend glue for targets, rings, surfaces, and devices.
 
-#[cfg(has_native_webgpu)]
 use mln_gfx::{SyncKind, SyncKinds};
 use mln_style::error::Error;
 
 #[cfg(has_native_webgpu)]
 use super::adapter_index;
 use crate::render::gfx_error;
-#[cfg(has_native_webgpu)]
-use crate::render::local::Borrowed;
-use crate::render::local::{BackendRef, FramesInit, Gfx, LocalBackend, Target, gfx, overlay_of};
-#[cfg(has_native_webgpu)]
-use crate::render::target::{
-    Adapter, BackendType, BorrowedRing, DepthStencilFormat, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
-    Surface,
-};
+use crate::render::local::{BackendRef, Borrowed, FramesInit, Gfx, LocalBackend, Target, gfx, overlay_of};
 #[cfg(has_wasm_webgpu)]
-use crate::render::target::{CanvasFormat, Surface};
-use crate::render::target::{Device, RingKind, SurfaceKind, SurfaceOverlay};
-
+use crate::render::target::CanvasFormat;
 #[cfg(has_native_webgpu)]
+use crate::render::target::{Adapter, BackendType};
+use crate::render::target::{
+    BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture, RingKind,
+    Surface, SurfaceKind, SurfaceOverlay,
+};
+
 impl BorrowedRing {
     /// A ring of the host's WebGPU textures, of the WebGPU device that
     /// renders into them.
@@ -64,7 +60,6 @@ impl Device {
     }
 }
 
-#[cfg(has_native_webgpu)]
 pub(in super::super) fn ring_depth_stencil_format(
     textures: &mln_webgpu::BorrowedTextures,
 ) -> Option<DepthStencilFormat> {
@@ -72,7 +67,6 @@ pub(in super::super) fn ring_depth_stencil_format(
     mln_webgpu::depth_stencil_format(texture.format())
 }
 
-#[cfg(has_native_webgpu)]
 pub(in super::super) fn ring_same_texture(
     textures: &mln_webgpu::BorrowedTextures,
     slot: usize,
@@ -82,7 +76,6 @@ pub(in super::super) fn ring_same_texture(
     textures.textures.get(slot).is_some_and(|texture| others.textures.get(other_slot) == Some(texture))
 }
 
-#[cfg(has_native_webgpu)]
 pub(in super::super) fn ring_texture(textures: &mln_webgpu::BorrowedTextures, slot: usize) -> Option<FrameTexture> {
     textures.textures.get(slot).map(|_| FrameTexture {
         size: textures.size,
@@ -98,7 +91,6 @@ pub(in super::super) fn create_device(adapter: Option<Adapter>) -> Result<Device
     mln_webgpu::Device::new(adapter_index(BackendType::WebGPU, adapter)?).map(Device::WebGpu).map_err(gfx_error)
 }
 
-#[cfg(has_native_webgpu)]
 pub(in super::super) fn borrowed_sync_kinds(
     textures: &mln_webgpu::BorrowedTextures,
 ) -> Result<(SyncKinds, SyncKinds), Error> {
@@ -143,14 +135,10 @@ fn surface(backend: &mln_webgpu::RendererBackend, kind: SurfaceKind) -> Result<w
 }
 
 impl LocalBackend for mln_webgpu::RendererBackend {
-    #[cfg(has_native_webgpu)]
     type RingTextures = mln_webgpu::BorrowedTextures;
-    #[cfg(has_wasm_webgpu)]
-    type RingTextures = std::convert::Infallible;
 
     fn ring_textures(ring: RingKind) -> Option<Self::RingTextures> {
         match ring {
-            #[cfg(has_native_webgpu)]
             RingKind::WebGpu(textures) => Some(textures),
             _ => None,
         }
@@ -160,7 +148,6 @@ impl LocalBackend for mln_webgpu::RendererBackend {
         BackendRef::WebGpu(self)
     }
 
-    #[cfg(has_native_webgpu)]
     fn borrowed(&mut self, textures: Self::RingTextures, producer: SyncKind) -> Result<Box<dyn Borrowed<Self>>, Error> {
         Ok(Box::new(mln_webgpu::BorrowedTarget::new(self, textures, producer).map_err(gfx_error)?))
     }

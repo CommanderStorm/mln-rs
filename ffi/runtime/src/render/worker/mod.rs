@@ -1,11 +1,6 @@
 //! A render session's thread: its renderer, its frame demands, and the work
 //! that the handle sends it.
 
-#![cfg_attr(
-    all(target_family = "wasm", not(feature = "gl")),
-    expect(unreachable_code, unused_variables, reason = "the browser WebGPU build renders into no borrowed ring")
-)]
-
 mod frames;
 mod init;
 mod ops;

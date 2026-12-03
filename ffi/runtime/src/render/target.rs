@@ -22,7 +22,7 @@ pub use mln_gfx::{
 use mln_style::error::Error;
 use mln_style::size::Size;
 
-#[cfg(any(has_metal, has_vulkan, has_d3d12, has_native_webgpu, feature = "gl"))]
+#[cfg(any(has_metal, has_vulkan, has_d3d12, feature = "webgpu", feature = "gl"))]
 use super::backends;
 
 /// A callback that tells the host about something it should act on, such as
@@ -134,7 +134,7 @@ pub(crate) enum RingKind {
     Metal(mln_mtl::BorrowedTextures),
     #[cfg(feature = "gl")]
     Gl(mln_gl::BorrowedTextures),
-    #[cfg(has_native_webgpu)]
+    #[cfg(feature = "webgpu")]
     WebGpu(mln_webgpu::BorrowedTextures),
     #[cfg(has_d3d12)]
     D3d12(mln_d3d12::BorrowedTextures),
@@ -231,11 +231,11 @@ impl BorrowedRing {
             RingKind::Metal(_) => BackendType::Metal,
             #[cfg(feature = "gl")]
             RingKind::Gl(_) => BackendType::OpenGL,
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             RingKind::WebGpu(_) => BackendType::WebGPU,
             #[cfg(has_d3d12)]
             RingKind::D3d12(_) => BackendType::D3D12,
-            // The browser WebGPU build renders into no ring yet.
+            // A build without a backend renders into no ring.
             _ => BackendType::WebGPU,
         }
     }
@@ -250,7 +250,7 @@ impl BorrowedRing {
             RingKind::Metal(textures) => textures.textures.len(),
             #[cfg(feature = "gl")]
             RingKind::Gl(textures) => textures.textures.len(),
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             RingKind::WebGpu(textures) => textures.textures.len(),
             #[cfg(has_d3d12)]
             RingKind::D3d12(textures) => textures.textures.len(),
@@ -268,7 +268,7 @@ impl BorrowedRing {
             RingKind::Metal(textures) => textures.size,
             #[cfg(feature = "gl")]
             RingKind::Gl(textures) => textures.size,
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             RingKind::WebGpu(textures) => textures.size,
             #[cfg(has_d3d12)]
             RingKind::D3d12(textures) => textures.size,
@@ -301,7 +301,7 @@ impl BorrowedRing {
             RingKind::Vulkan(images) => backends::vulkan::ring_depth_stencil_format(images),
             #[cfg(has_metal)]
             RingKind::Metal(textures) => backends::metal::ring_depth_stencil_format(textures),
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             RingKind::WebGpu(textures) => backends::webgpu::ring_depth_stencil_format(textures),
             #[cfg(has_d3d12)]
             RingKind::D3d12(textures) => backends::d3d12::ring_depth_stencil_format(textures),
@@ -319,7 +319,7 @@ impl BorrowedRing {
             RingKind::Metal(textures) => !textures.depth_textures.is_empty(),
             #[cfg(feature = "gl")]
             RingKind::Gl(textures) => !textures.depth_textures.is_empty(),
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             RingKind::WebGpu(textures) => !textures.depth_textures.is_empty(),
             #[cfg(has_d3d12)]
             RingKind::D3d12(textures) => !textures.depth_textures.is_empty(),
@@ -328,10 +328,6 @@ impl BorrowedRing {
     }
 
     /// Whether the texture at `slot` is the one at `other`'s `other_slot`.
-    #[cfg_attr(
-        all(target_family = "wasm", not(feature = "gl")),
-        expect(unused_variables, reason = "the browser WebGPU build borrows no ring")
-    )]
     pub(crate) fn same_texture(&self, slot: usize, other: &BorrowedRing, other_slot: usize) -> bool {
         match (&self.kind, &other.kind) {
             #[cfg(has_vulkan)]
@@ -346,7 +342,7 @@ impl BorrowedRing {
             (RingKind::Gl(textures), RingKind::Gl(others)) => {
                 backends::gl::ring_same_texture(textures, slot, others, other_slot)
             }
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             (RingKind::WebGpu(textures), RingKind::WebGpu(others)) => {
                 backends::webgpu::ring_same_texture(textures, slot, others, other_slot)
             }
@@ -359,10 +355,6 @@ impl BorrowedRing {
     }
 
     /// The texture at `slot`, which sessions on `device` render into.
-    #[cfg_attr(
-        all(target_family = "wasm", not(feature = "gl")),
-        expect(unused_variables, reason = "the browser WebGPU build borrows no ring")
-    )]
     #[must_use]
     pub fn texture(&self, slot: usize, device: &Device) -> Option<FrameTexture> {
         match (&self.kind, device) {
@@ -374,7 +366,7 @@ impl BorrowedRing {
             (RingKind::Gl(textures), Device::Gl(_)) => backends::gl::ring_texture_native(textures, slot),
             #[cfg(has_webgl)]
             (RingKind::Gl(textures), Device::WebGl(Some(_))) => backends::gl::ring_texture_webgl(textures, slot),
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             (RingKind::WebGpu(textures), Device::WebGpu(_)) => backends::webgpu::ring_texture(textures, slot),
             #[cfg(has_d3d12)]
             (RingKind::D3d12(textures), Device::D3d12(device)) => backends::d3d12::ring_texture(textures, slot, device),
@@ -1001,7 +993,7 @@ impl Device {
             (Device::Gl(device), RingKind::Gl(_)) => backends::gl::borrowed_sync_kinds_native(device),
             #[cfg(has_webgl)]
             (Device::WebGl(device), RingKind::Gl(_)) => backends::gl::borrowed_sync_kinds_webgl(device.as_ref()),
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             (Device::WebGpu(_), RingKind::WebGpu(textures)) => backends::webgpu::borrowed_sync_kinds(textures),
             #[cfg(has_d3d12)]
             (Device::D3d12(device), RingKind::D3d12(textures)) => {
@@ -1030,7 +1022,7 @@ impl Device {
             Device::Gl(_) => mln_gl::BorrowedTextures::depth_stencil_formats(),
             #[cfg(has_webgl)]
             Device::WebGl(Some(_)) => mln_gl::BorrowedTextures::depth_stencil_formats(),
-            #[cfg(has_native_webgpu)]
+            #[cfg(feature = "webgpu")]
             Device::WebGpu(ref device) => mln_webgpu::BorrowedTextures::depth_stencil_formats(device.device()),
             #[cfg(target_family = "wasm")]
             _ => DepthStencilFormats::NONE,
