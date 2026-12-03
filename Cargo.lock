@@ -2941,6 +2941,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-plugin"
+version = "0.0.21"
+dependencies = [
+ "bytemuck",
+ "mln-rs-c",
+ "mln-rs-render-test",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "mln-rs-render-test"
 version = "0.0.21"
 dependencies = [

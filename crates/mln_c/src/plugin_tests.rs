@@ -26,16 +26,16 @@ use crate::generated::types::{
     MLN_PLUGIN_SHADER_STAGES_VERTEX, MLN_PLUGIN_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_SOURCE_KIND_RASTER,
     MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
     MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TEXTURE_READ_FILTERED,
-    MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_RESPONSE_EMPTY, MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE,
-    MLN_PLUGIN_TILE_RESPONSE_ERROR, MLN_PLUGIN_TILE_RESPONSE_GEOJSON, MLN_PLUGIN_TILE_RESPONSE_MISSING,
-    MLN_PLUGIN_TILE_RESPONSE_MLT, MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_TIMES_EXPIRES,
-    MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_PLUGIN_VARIANTS_ALL, MLN_RENDER_RESULT_RENDERED,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+    MLN_PLUGIN_TEXTURE_READ_FILTERED, MLN_PLUGIN_TILE_ORDER_BY_ID, MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+    MLN_PLUGIN_TILE_RESPONSE_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_ERROR, MLN_PLUGIN_TILE_RESPONSE_GEOJSON,
+    MLN_PLUGIN_TILE_RESPONSE_MISSING, MLN_PLUGIN_TILE_RESPONSE_MLT, MLN_PLUGIN_TILE_RESPONSE_MVT,
+    MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_PLUGIN_VARIANTS_ALL, MLN_RENDER_RESULT_RENDERED,
     MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT,
     MLN_STATUS_INVALID_STATE, MLN_STATUS_NOT_FOUND, MLN_STATUS_OK, mln_buffer_view, mln_canonical_tile_id,
     mln_completion_result, mln_delivery_queue_options, mln_diagnostic, mln_lat_lng, mln_lat_lng_bounds, mln_map,
     mln_plugin_after_gpu, mln_plugin_attribute_desc, mln_plugin_block_desc, mln_plugin_block_member,
-    mln_plugin_buffer_desc, mln_plugin_color, mln_plugin_color_mode, mln_plugin_cull_face_mode,
+    mln_plugin_buffer_desc, mln_plugin_color, mln_plugin_color_mode, mln_plugin_cull_face_mode, mln_plugin_draw_group,
     mln_plugin_draw_options, mln_plugin_draw_range, mln_plugin_draws, mln_plugin_enum_default, mln_plugin_evaluate_cx,
     mln_plugin_evaluated_layer, mln_plugin_evaluation_result, mln_plugin_frame_query_cx,
     mln_plugin_geometry_source_options, mln_plugin_glsl_es_attribute_precision, mln_plugin_glsl_es_member_precision,
@@ -44,14 +44,15 @@ use crate::generated::types::{
     mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_mesh, mln_plugin_mesh_desc, mln_plugin_msl_source,
     mln_plugin_paint_attributes, mln_plugin_prepare_cx, mln_plugin_program, mln_plugin_program_desc,
     mln_plugin_projection_ubo, mln_plugin_property_default, mln_plugin_property_desc, mln_plugin_source_handler,
-    mln_plugin_source_kind_options, mln_plugin_source_type_options, mln_plugin_texture_desc, mln_plugin_tile_build_cx,
-    mln_plugin_tile_bytes, mln_plugin_tile_cancel_info, mln_plugin_tile_cx, mln_plugin_tile_error,
-    mln_plugin_tile_fetch_info, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_json,
-    mln_plugin_tile_response, mln_plugin_tile_response_data, mln_plugin_tile_times, mln_plugin_vec2,
-    mln_plugin_vertex_attribute, mln_plugin_vertex_binding, mln_plugin_vertex_buffer, mln_plugin_wgsl_source,
-    mln_registry, mln_registry_builder, mln_render_abandon_result, mln_render_session, mln_rendered_feature,
-    mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime,
-    mln_runtime_options, mln_screen_point, mln_status, mln_tile_id, mln_tile_request,
+    mln_plugin_source_kind_options, mln_plugin_source_type_options, mln_plugin_target, mln_plugin_texture_desc,
+    mln_plugin_tile_build_cx, mln_plugin_tile_bytes, mln_plugin_tile_cancel_info, mln_plugin_tile_cx,
+    mln_plugin_tile_error, mln_plugin_tile_fetch_info, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
+    mln_plugin_tile_json, mln_plugin_tile_response, mln_plugin_tile_response_data, mln_plugin_tile_times,
+    mln_plugin_vec2, mln_plugin_vertex_attribute, mln_plugin_vertex_binding, mln_plugin_vertex_buffer,
+    mln_plugin_wgsl_source, mln_registry, mln_registry_builder, mln_render_abandon_result, mln_render_session,
+    mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry,
+    mln_rendered_query_geometry_data, mln_runtime, mln_runtime_options, mln_screen_point, mln_status, mln_tile_id,
+    mln_tile_request,
 };
 use crate::handles;
 use crate::map::mln_map_set_style_json;
@@ -87,8 +88,9 @@ use crate::plugin_layer::query::{
 use crate::plugin_layer::resources::{
     mln_plugin_after_gpu_clone, mln_plugin_after_gpu_push, mln_plugin_after_gpu_release, mln_plugin_draw_group_push,
     mln_plugin_draw_group_push_at, mln_plugin_draw_group_set_block, mln_plugin_draws_lend, mln_plugin_draws_main,
-    mln_plugin_index_buffer_release, mln_plugin_mesh_release, mln_plugin_paint_attributes_release,
-    mln_plugin_resources_create_indexes, mln_plugin_resources_create_mesh, mln_plugin_resources_create_vertices,
+    mln_plugin_draws_target, mln_plugin_index_buffer_release, mln_plugin_mesh_release,
+    mln_plugin_paint_attributes_release, mln_plugin_resources_create_indexes, mln_plugin_resources_create_mesh,
+    mln_plugin_resources_create_target, mln_plugin_resources_create_vertices, mln_plugin_target_release,
     mln_plugin_vertex_buffer_release,
 };
 use crate::plugin_source::{
@@ -2975,4 +2977,199 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
     release_runtime(runtime);
     // SAFETY: live handle.
     unsafe { mln_registry_release(reg) };
+}
+
+#[test]
+fn extract_registry_retains_source_callbacks_after_handle_release() {
+    let releases = AtomicUsize::new(0);
+    let (mut builder, mut reg) = (handles::NULL, handles::NULL);
+    // SAFETY: local handles and descriptors.
+    unsafe {
+        assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAG), MLN_STATUS_OK);
+        let opts = mln_plugin_source_type_options {
+            size: size_of::<mln_plugin_source_type_options>() as u32,
+            name: bv("test.extracted-source"),
+            kind: MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+            ..zeroed()
+        };
+        let handler = mln_plugin_source_handler {
+            size: size_of::<mln_plugin_source_handler>() as u32,
+            fetch_tile: Some(dummy_source_fetch),
+            cancel_tile: None,
+            user_data: (&raw const releases).cast_mut().cast(),
+            release_user_data: Some(count_release_user_data),
+            queue: handles::NULL,
+        };
+        assert_eq!(
+            mln_registry_builder_register_source_type(builder, &raw const opts, &raw const handler, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
+        mln_registry_builder_release(builder);
+    }
+
+    let extracted = crate::extract_registry(reg).expect("extract live registry");
+    // SAFETY: live handle.
+    unsafe { mln_registry_release(reg) };
+    assert_eq!(
+        releases.load(Ordering::SeqCst),
+        0,
+        "source callbacks must remain alive while ExtractedRegistry is held"
+    );
+    let _arc = extracted.registry();
+    drop(extracted);
+    assert_eq!(releases.load(Ordering::SeqCst), 1, "source callbacks must release once ExtractedRegistry is dropped");
+}
+
+#[test]
+fn offscreen_draw_group_pointers_stay_stable_when_adding_more_targets() {
+    struct MultiTargetLayerState {
+        program: mln_plugin_program,
+        verified: AtomicBool,
+    }
+
+    unsafe extern "C" fn create_instance(
+        _ud: *mut c_void,
+        _layer: *const mln_plugin_evaluated_layer,
+        out: *mut *mut c_void,
+    ) -> mln_status {
+        // SAFETY: caller provides writable out pointer.
+        unsafe { out.write(core::ptr::null_mut()) };
+        MLN_STATUS_OK
+    }
+
+    unsafe extern "C" fn destroy_instance(_ud: *mut c_void, _inst: *mut c_void) {}
+
+    unsafe extern "C" fn evaluate(
+        _ud: *mut c_void,
+        _inst: *mut c_void,
+        _cx: *const mln_plugin_evaluate_cx,
+        out: *mut mln_plugin_evaluation_result,
+    ) {
+        // SAFETY: caller provides writable out pointer.
+        unsafe {
+            out.write(mln_plugin_evaluation_result {
+                size: size_of::<mln_plugin_evaluation_result>() as u32,
+                passes: MLN_PLUGIN_RENDER_PASS_TRANSLUCENT,
+                ..zeroed()
+            });
+        }
+    }
+
+    unsafe extern "C" fn prepare(
+        ud: *mut c_void,
+        _inst: *mut c_void,
+        cx: *mut mln_plugin_prepare_cx,
+        draws: *mut mln_plugin_draws,
+    ) {
+        const COUNT: usize = 8;
+        // SAFETY: `ud` points to `MultiTargetLayerState` alive for the test.
+        let state = unsafe { &*ud.cast::<MultiTargetLayerState>() };
+        // SAFETY: valid borrowed pointers for `prepare`.
+        unsafe {
+            let res = mln_plugin_prepare_cx_resources(cx);
+            assert!(!res.is_null());
+
+            let main0 = mln_plugin_draws_main(draws);
+            assert!(!main0.is_null());
+
+            let mut targets: [*mut mln_plugin_target; COUNT] = [core::ptr::null_mut(); COUNT];
+            let mut groups: [*mut mln_plugin_draw_group; COUNT] = [core::ptr::null_mut(); COUNT];
+            let clear = mln_plugin_color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+
+            // Obtain all offscreen draw-group pointers before writing to any of them so
+            // adding later targets forces `Draws`'s internal target vector to reallocate.
+            for i in 0..COUNT {
+                assert_eq!(
+                    mln_plugin_resources_create_target(
+                        res,
+                        4,
+                        4,
+                        MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                        clear,
+                        &raw mut targets[i],
+                    ),
+                    MLN_STATUS_OK
+                );
+                groups[i] = mln_plugin_draws_target(draws, targets[i]);
+                assert!(!groups[i].is_null());
+            }
+
+            assert_eq!(mln_plugin_draws_main(draws), main0);
+            assert_eq!(mln_plugin_draws_target(draws, targets[0]), groups[0]);
+
+            // Every earlier pointer must remain valid for the rest of `prepare`.
+            for (i, &group) in groups.iter().enumerate() {
+                let ubo = SolidOverlayUbo { color: [(i as f32 + 1.0) / (COUNT as f32), 0.25, 0.5, 1.0] };
+                assert_eq!(
+                    mln_plugin_draw_group_set_block(
+                        group,
+                        state.program,
+                        bv("props"),
+                        mln_buffer_view { data: (&raw const ubo).cast(), size: size_of::<SolidOverlayUbo>() },
+                    ),
+                    MLN_STATUS_OK
+                );
+            }
+
+            for target in targets {
+                mln_plugin_target_release(target);
+            }
+        }
+        state.verified.store(true, Ordering::SeqCst);
+    }
+
+    let program = create_solid_overlay_program();
+    let state = MultiTargetLayerState { program, verified: AtomicBool::new(false) };
+    let vtable = mln_plugin_layer_vtable {
+        size: size_of::<mln_plugin_layer_vtable>() as u32,
+        create_instance: Some(create_instance),
+        destroy_instance: Some(destroy_instance),
+        evaluate: Some(evaluate),
+        prepare: Some(prepare),
+        ..zeroed()
+    };
+    let layer_desc = mln_plugin_layer_type_desc {
+        size: size_of::<mln_plugin_layer_type_desc>() as u32,
+        name: bv("test.multi-target"),
+        input: MLN_PLUGIN_LAYER_INPUT_FRAME,
+        tile_order: MLN_PLUGIN_TILE_ORDER_BY_ID,
+        terrain_mode: MLN_PLUGIN_TERRAIN_FLAT,
+        vtable: &raw const vtable,
+        user_data: (&raw const state).cast_mut().cast(),
+        ..zeroed()
+    };
+
+    let (mut builder, mut reg) = (handles::NULL, handles::NULL);
+    // SAFETY: local descriptors and handles.
+    unsafe {
+        assert_eq!(mln_registry_builder_create(&raw mut builder, NO_DIAG), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_register_builtins(builder, NO_DIAG), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_register_layer_type(builder, &raw const layer_desc, NO_DIAG), MLN_STATUS_OK);
+        assert_eq!(mln_registry_builder_build(builder, &raw mut reg, NO_DIAG), MLN_STATUS_OK);
+        mln_registry_builder_release(builder);
+    }
+
+    let runtime = create_runtime_with_registry(reg);
+    let map = create_map(runtime, &map_options(1.0));
+    let session = attach_offscreen(map, 16, 16);
+
+    let style = r#"{"version":8,"sources":{},"layers":[{"id":"mt","type":"test.multi-target"}]}"#;
+    let styled = Waiter::new();
+    // SAFETY: local arguments.
+    let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
+    assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
+
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+    assert!(state.verified.load(Ordering::SeqCst), "prepare callback did not run");
+
+    release_session(session);
+    release_map(map);
+    release_runtime(runtime);
+    // SAFETY: live handles.
+    unsafe {
+        mln_registry_release(reg);
+        mln_plugin_program_release(program);
+    }
 }

@@ -1,0 +1,30 @@
+# Thin, safe Rust Plugin SDK over the MapLibre Native C Plugin ABI
+# (`registry.h`, `plugin_layer.h`, `plugin_source.h`).
+#
+# Normal dependencies intentionally exclude `mln_engine`, `mln_style`, and
+# `mln_gfx` so plugins compiled against `mln_plugin` depend only on the C ABI.
+[package]
+name = "mln-rs-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Safe Rust SDK over the MapLibre Native C Plugin ABI"
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "mln_plugin"
+
+[dependencies]
+
+[dev-dependencies]
+bytemuck.workspace = true
+maplibre_native_c = { package = "mln-rs-c", path = "../mln_c" }
+render_test.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

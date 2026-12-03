@@ -140,13 +140,97 @@ impl CResources {
     }
 }
 
-pub(crate) struct CDraws<'a> {
-    pub(crate) inner: &'a mut Draws,
+enum DrawGroupTarget {
+    Main,
+    Offscreen(Target),
 }
 
-#[repr(transparent)]
+pub(crate) struct CDraws<'a> {
+    /// Raw pointer derived once from `&mut Draws` for the synchronous `prepare`
+    /// call so borrowed `CDrawGroup` wrappers can resolve groups on demand
+    /// without aliasing `&mut Draws`.
+    inner: *mut Draws,
+    /// Stable heap-allocated handles kept alive for the duration of `prepare`,
+    /// stored as raw pointers so returning or re-finding a handle never moves a
+    /// `Box` or invalidates previously handed-out `mln_plugin_draw_group*`.
+    main_group: Option<*mut CDrawGroup>,
+    target_groups: Vec<*mut CDrawGroup>,
+    _marker: core::marker::PhantomData<&'a mut Draws>,
+}
+
+impl<'a> CDraws<'a> {
+    pub(crate) fn new(draws: &'a mut Draws) -> Self {
+        Self {
+            inner: core::ptr::from_mut(draws),
+            main_group: None,
+            target_groups: Vec::new(),
+            _marker: core::marker::PhantomData,
+        }
+    }
+
+    fn main_group_ptr(&mut self) -> *mut CDrawGroup {
+        let draws = self.inner;
+        *self
+            .main_group
+            .get_or_insert_with(|| Box::into_raw(Box::new(CDrawGroup { draws, target: DrawGroupTarget::Main })))
+    }
+
+    fn target_group_ptr(&mut self, target: &Target) -> *mut CDrawGroup {
+        // Ensure the target entry exists in `Draws` in first-request order.
+        // SAFETY: `self.inner` lives for the enclosing synchronous `prepare` call.
+        let _ = unsafe { (*self.inner).target(target) };
+        if let Some(&existing) = self
+            .target_groups
+            .iter()
+            // SAFETY: every pointer in `target_groups` was created by `Box::into_raw`
+            // and remains alive and immutable until `CDraws` drops.
+            .find(|&&ptr| matches!(unsafe { &(*ptr).target }, DrawGroupTarget::Offscreen(t) if t == target))
+        {
+            return existing;
+        }
+        let ptr = Box::into_raw(Box::new(CDrawGroup {
+            draws: self.inner,
+            target: DrawGroupTarget::Offscreen(target.clone()),
+        }));
+        self.target_groups.push(ptr);
+        ptr
+    }
+
+    fn lend(&mut self, at: LendAt) {
+        // SAFETY: `self.inner` lives for the enclosing synchronous `prepare` call.
+        unsafe { (*self.inner).lend(at) };
+    }
+}
+
+impl Drop for CDraws<'_> {
+    fn drop(&mut self) {
+        if let Some(ptr) = self.main_group.take() {
+            // SAFETY: allocated by `Box::into_raw` in `main_group_ptr`.
+            drop(unsafe { Box::from_raw(ptr) });
+        }
+        for ptr in self.target_groups.drain(..) {
+            // SAFETY: allocated by `Box::into_raw` in `target_group_ptr`.
+            drop(unsafe { Box::from_raw(ptr) });
+        }
+    }
+}
+
 pub(crate) struct CDrawGroup {
-    pub(crate) inner: Group,
+    draws: *mut Draws,
+    target: DrawGroupTarget,
+}
+
+impl CDrawGroup {
+    fn with_group<R>(&self, f: impl FnOnce(&mut Group) -> R) -> R {
+        // SAFETY: `self.draws` lives for the enclosing synchronous `prepare` call,
+        // and every C callback runs serially on the render thread.
+        let draws = unsafe { &mut *self.draws };
+        let group = match &self.target {
+            DrawGroupTarget::Main => draws.main(),
+            DrawGroupTarget::Offscreen(target) => draws.target(target),
+        };
+        f(group)
+    }
 }
 
 pub(crate) struct CMesh {
@@ -1140,7 +1224,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draws_main(draws: *mut mln_plugin_dra
         let Some(draws) = (unsafe { draws.cast::<CDraws<'_>>().as_mut() }) else {
             return core::ptr::null_mut();
         };
-        core::ptr::from_mut(draws.inner.main()).cast::<CDrawGroup>().cast()
+        draws.main_group_ptr().cast()
     })
 }
 
@@ -1163,7 +1247,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draws_target(
         let Some(target) = (unsafe { target.cast::<CTarget>().as_ref() }) else {
             return core::ptr::null_mut();
         };
-        core::ptr::from_mut(draws.inner.target(&target.inner)).cast::<CDrawGroup>().cast()
+        draws.target_group_ptr(&target.inner).cast()
     })
 }
 
@@ -1182,7 +1266,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_push(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let group = unsafe { group.cast::<CDrawGroup>().as_mut() }
+        let group = unsafe { group.cast::<CDrawGroup>().as_ref() }
             .ok_or_else(|| Error::invalid_argument("group must not be null"))?;
         // SAFETY: caller's contract.
         let mesh =
@@ -1200,7 +1284,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_push(
             // SAFETY: caller's contract.
             slices.push(unsafe { buffer::bytes(b, "block") }?);
         }
-        group.inner.push_raw(&mesh.inner, draw, &slices)?;
+        group.with_group(|g| g.push_raw(&mesh.inner, draw, &slices).map(|_| ()))?;
         Ok(())
     })
 }
@@ -1222,7 +1306,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_push_at(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let group = unsafe { group.cast::<CDrawGroup>().as_mut() }
+        let group = unsafe { group.cast::<CDrawGroup>().as_ref() }
             .ok_or_else(|| Error::invalid_argument("group must not be null"))?;
         // SAFETY: caller's contract.
         let mesh =
@@ -1245,7 +1329,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_push_at(
             slices.push(unsafe { buffer::bytes(b, "block") }?);
         }
         let ubo = projection_ubo_from_c(projection);
-        group.inner.push_at_raw(&mesh.inner, tile, &ubo, draw, &slices)?;
+        group.with_group(|g| g.push_at_raw(&mesh.inner, tile, &ubo, draw, &slices).map(|_| ()))?;
         Ok(())
     })
 }
@@ -1264,7 +1348,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_set_block(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let group = unsafe { group.cast::<CDrawGroup>().as_mut() }
+        let group = unsafe { group.cast::<CDrawGroup>().as_ref() }
             .ok_or_else(|| Error::invalid_argument("group must not be null"))?;
         let program = resolve_program(program)?;
         // SAFETY: caller's contract.
@@ -1272,7 +1356,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_set_block(
         let block = resolve_uniform_block(program, name)?;
         // SAFETY: caller's contract.
         let data = unsafe { buffer::bytes(bytes, "bytes") }?;
-        group.inner.block_raw(block, data)?;
+        group.with_group(|g| g.block_raw(block, data).map(|_| ()))?;
         Ok(())
     })
 }
@@ -1289,16 +1373,20 @@ pub(crate) unsafe extern "C" fn mln_plugin_draw_group_set_composite(
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
-        let group = unsafe { group.cast::<CDrawGroup>().as_mut() }
+        let group = unsafe { group.cast::<CDrawGroup>().as_ref() }
             .ok_or_else(|| Error::invalid_argument("group must not be null"))?;
         if composite.is_null() {
-            group.inner.composite(None);
+            group.with_group(|g| {
+                g.composite(None);
+            });
             return Ok(());
         }
         // SAFETY: caller's contract.
         let c = unsafe { read_sized(composite) }?;
         let blend = to_layer_blend(c.blend)?;
-        group.inner.composite(Some(Composite { opacity: c.opacity, blend, frame_depth: c.frame_depth }));
+        group.with_group(|g| {
+            g.composite(Some(Composite { opacity: c.opacity, blend, frame_depth: c.frame_depth }));
+        });
         Ok(())
     })
 }
@@ -1345,7 +1433,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_draws_lend(
             MLN_PLUGIN_LEND_AT_PASS => LendAt::Pass,
             other => return Err(Error::invalid_argument(format!("unknown mln_plugin_lend_at {other}"))),
         };
-        draws.inner.lend(at);
+        draws.lend(at);
         Ok(())
     })
 }

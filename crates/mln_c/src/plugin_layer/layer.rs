@@ -293,7 +293,7 @@ impl DynamicLayerInstance for CLayerInstance {
             return;
         };
         let c_cx = CPrepareCx::new(cx, tiles);
-        let mut c_draws = CDraws { inner: out };
+        let mut c_draws = CDraws::new(out);
         // SAFETY: `c_cx` and `c_draws` live across the synchronous call.
         unsafe {
             prepare_fn(
