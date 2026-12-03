@@ -48,7 +48,7 @@ use crate::layer::bucket_geometry::{BucketGeometry, GeometryVec};
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::layer_drawing::{BucketChanges, ChangedBuckets, MadeFrom, TileMap};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, ErasedLayerType, ErasedLayout};
-use crate::layer::layout::{LayoutParameters, SourceLayer};
+use crate::layer::layout::{LayoutParameters, source_layer};
 use crate::layer::paint_property_binder::{
     InterleavedVertexBuffer, LayerBinders, PaintAttributes, PaintBinders, PaintPropertyBinder, PaintPropertyBinderBase,
     PatternDependency, bind_paint_property, paint_attributes,
@@ -68,7 +68,7 @@ use crate::render::tile::{FoundTile, RenderTile, TileContent, ViewPlace};
 use crate::source::render_source::{RenderSource, TileOrder};
 use crate::text::atlas::ImagePositions;
 use crate::tile::feature::Feature;
-use crate::tile::{OverscaledTileID, TileLayer, UnwrappedTileID};
+use crate::tile::{LayerSource, OverscaledTileID, TileLayer, TileLayers, UnwrappedTileID};
 use crate::tile_store::contents::{Contents, GeometryContents};
 use crate::tile_store::dem::DemContents;
 
@@ -678,7 +678,7 @@ pub struct DynamicBuildCx<'a> {
     layers: &'a [Arc<DynamicEvaluatedLayer>],
     parameters: &'a BucketParameters,
     first_load: bool,
-    source_layer: &'a SourceLayer,
+    tile_layers: &'a dyn LayerSource,
     selected_features: &'a [usize],
     feature_index: &'a mut FeatureIndexBuilder,
     binders: LayerBinders<DynamicPaintBinders>,
@@ -742,7 +742,7 @@ impl<'a> DynamicBuildCx<'a> {
     }
 
     pub fn source_layer(&self) -> Result<TileLayer<'a>, Error> {
-        self.source_layer.layer()
+        source_layer(self.tile_layers, &self.layers[0].style.source_layer)
     }
 
     /// Indexes of the source layer's features that passed the leader's filter.
@@ -887,7 +887,6 @@ impl DynamicLayerType {
 struct DynamicLayout {
     layer_type: &'static DynamicLayerType,
     layers: SmallVec<[Arc<DynamicEvaluatedLayer>; 4]>,
-    source_layer: SourceLayer,
     selected_features: Vec<usize>,
 }
 
@@ -899,11 +898,12 @@ impl ErasedLayout for DynamicLayout {
     fn build(
         self: Box<Self>,
         _resolved: Option<&Resolved>,
+        tile_layers: &TileLayers<'_>,
         built: &mut Built,
         parameters: &BucketParameters,
         first_load: bool,
     ) -> Result<(), Error> {
-        let DynamicLayout { layer_type, layers, source_layer, selected_features } = *self;
+        let DynamicLayout { layer_type, layers, selected_features } = *self;
         let zoom = f32::from(parameters.tile_id.overscaled_z);
         let mut layer_binders = Vec::with_capacity(layers.len());
         for layer in &layers {
@@ -918,7 +918,7 @@ impl ErasedLayout for DynamicLayout {
             layers: &layers,
             parameters,
             first_load,
-            source_layer: &source_layer,
+            tile_layers,
             selected_features: &selected_features,
             feature_index: &mut built.feature_index,
             binders: LayerBinders::from_layers(layer_binders),
@@ -1047,7 +1047,6 @@ impl ErasedLayerType for DynamicLayerType {
         &self,
         group: &[Arc<dyn ErasedEvaluatedLayer>],
         parameters: LayoutParameters<'_>,
-        source_layer: SourceLayer,
     ) -> Result<Option<Box<dyn ErasedLayout>>, Error> {
         if self.config.style.info().source != SourceKind::Geometry {
             return Ok(None);
@@ -1071,7 +1070,7 @@ impl ErasedLayerType for DynamicLayerType {
         let Some(leader) = layers.first() else {
             return Ok(None);
         };
-        let tile_layer = source_layer.layer()?;
+        let tile_layer = source_layer(parameters.tile_layers, &leader.style.source_layer)?;
         let bp = parameters.bucket_parameters;
         let zoom = f64::from(bp.tile_id.overscaled_z);
         let filter_context = EvaluationContext::new(zoom)
@@ -1098,7 +1097,7 @@ impl ErasedLayerType for DynamicLayerType {
                 selected_features.push(i);
             }
         }
-        Ok(Some(Box::new(DynamicLayout { layer_type, layers, source_layer, selected_features })))
+        Ok(Some(Box::new(DynamicLayout { layer_type, layers, selected_features })))
     }
 
     fn query_radius(&self, contents: &GeometryContents, layer: &Arc<dyn ErasedEvaluatedLayer>) -> f32 {
@@ -1799,13 +1798,12 @@ mod tests {
         let evaluated_layer = Arc::new(DynamicEvaluatedLayer::new(dyn_style, layer_type));
         let layers = [evaluated_layer];
         let tile_data = TileData::Features(Arc::new(Vec::new()));
-        let source_layer = SourceLayer::new(tile_data, "");
         let mut feature_index = FeatureIndexBuilder::new(None);
         let cx = DynamicBuildCx {
             layers: &layers,
             parameters: &parameters,
             first_load: true,
-            source_layer: &source_layer,
+            tile_layers: &TileLayers::new(&tile_data),
             selected_features: &[],
             feature_index: &mut feature_index,
             binders: LayerBinders::default(),

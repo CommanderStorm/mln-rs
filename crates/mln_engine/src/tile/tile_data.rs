@@ -11,7 +11,7 @@ use mln_wire::{Reader, Wire, Writer, payload};
 use crate::tile::TileError;
 use crate::tile::cut::{CutData, CutFeature, CutLayer, Uncut};
 use crate::tile::mlt::{MltFeature, MltLayer, MltTile};
-use crate::tile::mvt::{MvtFeature, MvtLayer, MvtTile};
+use crate::tile::mvt::{MvtFeature, MvtLayer, MvtLayers, MvtTile};
 
 /// A feature in tile coordinates, as GeoJSON and custom geometry sources cut
 /// them.
@@ -58,6 +58,48 @@ impl TileData {
             TileData::Features(_) => Ok(true),
             TileData::Cut(data) => data.has_layer(name),
         }
+    }
+}
+
+/// The layers of a [`TileData`] for a pass over the tile's layouts, each
+/// decoded once however many layouts read it.
+pub struct TileLayers<'a> {
+    data: &'a TileData,
+    /// The layers of MVT data. Other data keeps what it decodes, or has
+    /// nothing to decode.
+    mvt: Option<MvtLayers<'a>>,
+}
+
+impl<'a> TileLayers<'a> {
+    pub(crate) fn new(data: &'a TileData) -> Self {
+        let mvt = match data {
+            TileData::Mvt(tile) => Some(MvtLayers::new(tile)),
+            _ => None,
+        };
+        TileLayers { data, mvt }
+    }
+
+    /// [`TileData::layer`].
+    pub(crate) fn layer(&self, name: &str) -> Result<Option<TileLayer<'_>>, TileError> {
+        match (self.data, &self.mvt) {
+            (TileData::Mvt(tile), Some(layers)) => {
+                Ok(layers.layer(name)?.map(|layer| TileLayer::Mvt(layer, id_property(tile.promote_id(), name))))
+            }
+            (data, _) => data.layer(name),
+        }
+    }
+}
+
+/// [`TileLayers`] as the layout contexts hold it: behind `dyn`, whose
+/// lifetime may shorten to a context's, as the cache's own can't.
+pub(crate) trait LayerSource {
+    /// [`TileLayers::layer`].
+    fn layer(&self, name: &str) -> Result<Option<TileLayer<'_>>, TileError>;
+}
+
+impl LayerSource for TileLayers<'_> {
+    fn layer(&self, name: &str) -> Result<Option<TileLayer<'_>>, TileError> {
+        TileLayers::layer(self, name)
     }
 }
 

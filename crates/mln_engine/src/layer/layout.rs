@@ -4,8 +4,8 @@
 //!
 //! A `TileLayer` borrows its `TileData`, and the worker keeps layouts with
 //! pending dependencies across messages, so layouts keep the indexes of the
-//! features they select, and the contexts borrow the layer again from the
-//! engine's [`SourceLayer`] when they run.
+//! features they select, and the contexts lend them the layer from the
+//! layers that the pass decodes once, when they run.
 
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ use crate::map::MapMode;
 use crate::query::feature_index::FeatureIndexBuilder;
 use crate::text::atlas::ImagePositions;
 use crate::text::glyph::{FontFaces, GlyphDependencies};
-use crate::tile::{OverscaledTileID, TileData, TileLayer};
+use crate::tile::{LayerSource, OverscaledTileID, TileLayer};
 
 /// How a group of layers of the type `T` that share their layout becomes a
 /// tile's bucket, on a tile worker: [`new`](Self::new) selects the tile's
@@ -57,31 +57,18 @@ pub trait Layout<T: StyleLayerType>: Send + Sized + 'static {
     fn build(self, cx: &mut BuildCx<'_, T>) -> Result<Option<Self::Bucket>, Error>;
 }
 
-/// The layer a layout reads: its tile data and its name.
-#[derive(Clone)]
-pub struct SourceLayer {
-    pub(crate) data: TileData,
-    pub(crate) name: String,
-}
-
-impl SourceLayer {
-    pub(crate) fn new(data: TileData, name: impl Into<String>) -> Self {
-        SourceLayer { data, name: name.into() }
-    }
-
-    /// The layer. The worker only creates layouts for layers the data has,
-    /// so neither error is expected.
-    pub(crate) fn layer(&self) -> Result<TileLayer<'_>, Error> {
-        self.data
-            .layer(&self.name)?
-            .ok_or_else(|| Error::failed(format!("SourceLayer: the tile data has no layer {:?}", self.name)))
-    }
+/// The layer `name` of `layers`. The worker only creates layouts for layers
+/// the data has, so neither error is expected.
+pub(crate) fn source_layer<'a>(layers: &'a dyn LayerSource, name: &str) -> Result<TileLayer<'a>, Error> {
+    layers.layer(name)?.ok_or_else(|| Error::failed(format!("the tile data has no layer {name:?}")))
 }
 
 /// What a tile's layouts read apart from their group, and where they record
 /// the glyphs and images they need.
 pub struct LayoutParameters<'a> {
     pub(crate) bucket_parameters: &'a BucketParameters,
+    /// The tile's layers, which the group's leader names its own of.
+    pub(crate) tile_layers: &'a dyn LayerSource,
     /// The style's font faces, and its fallback faces after them.
     pub(crate) font_faces: Option<&'a Arc<FontFaces>>,
     /// Whether the style has a `glyphs` URL.
@@ -98,7 +85,6 @@ pub struct LayoutParameters<'a> {
 /// What a layout reads of its tile while it selects features.
 pub struct LayoutCx<'a, T: StyleLayerType> {
     pub(crate) layers: &'a [Arc<EvaluatedLayer<T>>],
-    pub(crate) source_layer: &'a SourceLayer,
     pub(crate) parameters: LayoutParameters<'a>,
 }
 
@@ -183,13 +169,13 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
 
     /// The tile's source layer.
     pub fn source_layer(&self) -> Result<TileLayer<'a>, Error> {
-        self.source_layer.layer()
+        source_layer(self.parameters.tile_layers, self.source_layer_name())
     }
 
     /// The name of the tile's source layer that the layers lay out.
     #[must_use]
     pub fn source_layer_name(&self) -> &'a str {
-        &self.source_layer.name
+        &self.layers[0].style.source_layer
     }
 
     /// What the leader's filter evaluates with apart from the feature: the
@@ -284,7 +270,8 @@ pub struct BuildCx<'a, T: StyleLayerType> {
     pub(crate) layers: &'a [Arc<EvaluatedLayer<T>>],
     pub(crate) parameters: &'a BucketParameters,
     pub(crate) first_load: bool,
-    pub(crate) source_layer: &'a SourceLayer,
+    /// The tile's layers, which the group's leader names its own of.
+    pub(crate) tile_layers: &'a dyn LayerSource,
     pub(crate) resolved: Option<&'a Resolved>,
     pub(crate) feature_index: &'a mut FeatureIndexBuilder,
 }
@@ -367,7 +354,7 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
 
     /// The tile's source layer.
     pub fn source_layer(&self) -> Result<TileLayer<'a>, Error> {
-        self.source_layer.layer()
+        source_layer(self.tile_layers, &self.layers[0].style.source_layer)
     }
 
     /// Binders of type `P` for each layer of the group, of its evaluated

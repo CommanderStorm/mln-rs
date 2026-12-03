@@ -21,10 +21,11 @@ use smallvec::SmallVec;
 
 use crate::layer::bucket::{ErasedBucket, Stored};
 use crate::layer::bucket_parameters::BucketParameters;
-use crate::layer::layout::{BuildCx, Layout, LayoutCx, LayoutParameters, SourceLayer, layers_by_id};
+use crate::layer::layout::{BuildCx, Layout, LayoutCx, LayoutParameters, layers_by_id};
 use crate::layer::render_layer::{Hosted, Layer, RenderLayer};
 use crate::layer::tile_input::input::Find;
 use crate::layer::tile_layout::{Built, Resolved};
+use crate::tile::TileLayers;
 use crate::tile_store::contents::GeometryContents;
 
 /// The values of a layer of the style half `T` for a frame.
@@ -179,15 +180,14 @@ pub trait ErasedLayerType: Sync {
     /// of another type or a type that doesn't lay out.
     fn needs_resources(&self, group: &[Arc<dyn ErasedEvaluatedLayer>]) -> bool;
 
-    /// The type's layout of `group`, layers of the same layout on
-    /// `source_layer`, with the dependencies it records in `parameters`;
+    /// The type's layout of `group`, layers of the same layout on a layer
+    /// of the tile, with the dependencies it records in `parameters`;
     /// `None` for a type that doesn't lay out. Fails for a layer of another
     /// type.
     fn create_layout(
         &self,
         group: &[Arc<dyn ErasedEvaluatedLayer>],
         parameters: LayoutParameters<'_>,
-        source_layer: SourceLayer,
     ) -> Result<Option<Box<dyn ErasedLayout>>, Error>;
 
     /// [`Layer::query_radius`] of the bucket that `contents` laid out
@@ -238,9 +238,8 @@ impl<L: Layer> ErasedLayerType for LayerEntry<L> {
         &self,
         group: &[Arc<dyn ErasedEvaluatedLayer>],
         parameters: LayoutParameters<'_>,
-        source_layer: SourceLayer,
     ) -> Result<Option<Box<dyn ErasedLayout>>, Error> {
-        <L::Input as Find<L::Style>>::create_layout(group, parameters, source_layer)
+        <L::Input as Find<L::Style>>::create_layout(group, parameters)
     }
 
     fn query_radius(&self, contents: &GeometryContents, layer: &Arc<dyn ErasedEvaluatedLayer>) -> f32 {
@@ -275,19 +274,18 @@ pub(crate) fn needs_resources<T: StyleLayerType, L: Layout<T>>(group: &[Arc<dyn 
     recover_group::<T>(group).is_ok_and(|group| L::needs_resources(&group))
 }
 
-/// The layout `L` of `group`, layers of the type `T` of the same layout on
-/// `source_layer`, with the dependencies it records in `parameters`. Fails
-/// for a layer of another type.
+/// The layout `L` of `group`, layers of the type `T` of the same layout on a
+/// layer of the tile, with the dependencies it records in `parameters`.
+/// Fails for a layer of another type.
 pub(crate) fn create_layout<T: StyleLayerType, L: Layout<T>>(
     group: &[Arc<dyn ErasedEvaluatedLayer>],
     parameters: LayoutParameters<'_>,
-    source_layer: SourceLayer,
 ) -> Result<Box<dyn ErasedLayout>, Error> {
     let layers = recover_group::<T>(group)?;
     debug_assert!(!layers.is_empty());
     let needs_resources = L::needs_resources(&layers);
-    let layout = L::new(&mut LayoutCx { layers: &layers, source_layer: &source_layer, parameters })?;
-    Ok(Box::new(TypedLayout::<T, L> { layout, layers, source_layer, needs_resources }))
+    let layout = L::new(&mut LayoutCx { layers: &layers, parameters })?;
+    Ok(Box::new(TypedLayout::<T, L> { layout, layers, needs_resources }))
 }
 
 /// `group`'s layers as `T` layers' values; fails if one is another type's.
@@ -312,23 +310,23 @@ pub trait ErasedLayout: Send {
     fn needs_resources(&self) -> bool;
 
     /// Makes the bucket ([`Layout::build`]) of the tile `parameters`
-    /// describe and, if there is one, adds it to `built` for each of its
-    /// layers that has none yet. `resolved` is what the dependencies
-    /// resolved to, for a layout that waited for them.
+    /// describe, whose layers are `tile_layers`, and, if there is one, adds
+    /// it to `built` for each of its layers that has none yet. `resolved` is
+    /// what the dependencies resolved to, for a layout that waited for them.
     fn build(
         self: Box<Self>,
         resolved: Option<&Resolved>,
+        tile_layers: &TileLayers<'_>,
         built: &mut Built,
         parameters: &BucketParameters,
         first_load: bool,
     ) -> Result<(), Error>;
 }
 
-/// A layout with the group it lays out and the layer it reads.
+/// A layout with the group it lays out.
 struct TypedLayout<T: StyleLayerType, L> {
     layout: L,
     layers: SmallVec<[Arc<EvaluatedLayer<T>>; 4]>,
-    source_layer: SourceLayer,
     needs_resources: bool,
 }
 
@@ -340,16 +338,17 @@ impl<T: StyleLayerType, L: Layout<T>> ErasedLayout for TypedLayout<T, L> {
     fn build(
         self: Box<Self>,
         resolved: Option<&Resolved>,
+        tile_layers: &TileLayers<'_>,
         built: &mut Built,
         parameters: &BucketParameters,
         first_load: bool,
     ) -> Result<(), Error> {
-        let TypedLayout { layout, layers, source_layer, .. } = *self;
+        let TypedLayout { layout, layers, .. } = *self;
         let mut cx = BuildCx {
             layers: &layers,
             parameters,
             first_load,
-            source_layer: &source_layer,
+            tile_layers,
             resolved,
             feature_index: &mut built.feature_index,
         };

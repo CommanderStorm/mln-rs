@@ -1,6 +1,5 @@
-// The layout keeps the tile's `SourceLayer` (shared tile data) and owned
-// `SymbolFeature`s (see feature.rs), so it can wait for glyphs and
-// images across worker messages.
+// The layout keeps owned `SymbolFeature`s (see feature.rs), not the tile's
+// layer, so it can wait for glyphs and images across worker messages.
 
 mod bucket_writer;
 mod glyph_table;

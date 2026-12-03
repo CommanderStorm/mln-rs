@@ -16,7 +16,7 @@ fn read_file(path: &str) -> Vec<u8> {
     std::fs::read(Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata").join(path)).unwrap()
 }
 
-static MVT: LazyLock<Vec<u8>> = LazyLock::new(|| read_file("test/fixtures/map/issue12432/0-0-0.mvt"));
+pub(crate) static MVT: LazyLock<Vec<u8>> = LazyLock::new(|| read_file("test/fixtures/map/issue12432/0-0-0.mvt"));
 static MLT: LazyLock<Vec<u8>> = LazyLock::new(|| read_file("test/fixtures/map/issue12432/0-0-0.mlt"));
 static MLT_FAST_PFOR: LazyLock<Vec<u8>> =
     LazyLock::new(|| read_file("test/fixtures/map/issue12432/0-0-0-fastpfor.mlt"));

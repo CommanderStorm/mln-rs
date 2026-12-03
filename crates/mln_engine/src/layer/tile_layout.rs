@@ -18,14 +18,14 @@ use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::filter_groups::FilterGroups;
 use crate::layer::group_by_layout::group_layers;
 use crate::layer::layer_type::{ErasedEvaluatedLayer, ErasedLayout};
-use crate::layer::layout::{LayoutParameters, SourceLayer};
+use crate::layer::layout::LayoutParameters;
 use crate::map::MapMode;
 use crate::query::feature_index::FeatureIndexBuilder;
 use crate::text::atlas::ImagePositions;
 use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions};
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
-use crate::tile::{OverscaledTileID, TileData};
+use crate::tile::{OverscaledTileID, TileData, TileLayers};
 use crate::tile_store::contents::LayoutBuckets;
 
 /// How a tile is laid out, apart from its style and data.
@@ -189,6 +189,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
     };
     let unavailable_images = UnavailableImages::new();
     let bucket_parameters = input.bucket_parameters();
+    let tile_layers = TileLayers::new(data);
 
     for (_, layers) in group_layers(input.layers) {
         let source_layer = &layers[0].style().base().source_layer;
@@ -201,6 +202,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
                 &layers,
                 LayoutParameters {
                     bucket_parameters: &bucket_parameters,
+                    tile_layers: &tile_layers,
                     font_faces: input.font_faces,
                     glyph_pbfs: input.glyph_pbfs,
                     glyph_dependencies: &mut discovered.dependencies.glyphs,
@@ -209,7 +211,6 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
                     unavailable_images: &unavailable_images,
                     filter_groups: &mut discovered.filter_groups,
                 },
-                SourceLayer::new(data.clone(), source_layer.clone()),
             )?;
             // A type that needs resources lays out.
             debug_assert!(layout.is_some(), "a type that needs resources without a layout");
@@ -242,6 +243,7 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
     built.buckets = LayoutBuckets::with_capacity(groups.iter().map(|group| group.layers.len()).sum());
     let LayoutParams { first_load, .. } = input.params;
     let bucket_parameters = input.bucket_parameters();
+    let tile_layers = TileLayers::new(data);
 
     let mut waiting = Vec::new();
     for DiscoveredGroup { layers, layout } in groups {
@@ -256,6 +258,7 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
                 &layers,
                 LayoutParameters {
                     bucket_parameters: &bucket_parameters,
+                    tile_layers: &tile_layers,
                     font_faces: input.font_faces,
                     glyph_pbfs: input.glyph_pbfs,
                     glyph_dependencies: &mut GlyphDependencies::default(),
@@ -264,7 +267,6 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
                     unavailable_images: &UnavailableImages::new(),
                     filter_groups: &mut filter_groups,
                 },
-                SourceLayer::new(data.clone(), leader.base().source_layer.clone()),
             )?,
         };
         // A group of a type that doesn't lay out has no bucket.
@@ -272,12 +274,12 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
         if layout.needs_resources() {
             waiting.push(layout);
         } else {
-            layout.build(None, &mut built, &bucket_parameters, first_load)?;
+            layout.build(None, &tile_layers, &mut built, &bucket_parameters, first_load)?;
         }
     }
 
     for layout in waiting {
-        layout.build(Some(resolved), &mut built, &bucket_parameters, first_load)?;
+        layout.build(Some(resolved), &tile_layers, &mut built, &bucket_parameters, first_load)?;
     }
     built.buckets.shrink_to_fit();
     Ok(built)

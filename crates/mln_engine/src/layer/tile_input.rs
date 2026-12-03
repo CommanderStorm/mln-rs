@@ -202,7 +202,7 @@ pub(crate) mod input {
     use crate::layer::bucket::{ErasedBucket, Stored};
     use crate::layer::layer_drawing::MadeFrom;
     use crate::layer::layer_type::{self, ErasedEvaluatedLayer, ErasedLayout};
-    use crate::layer::layout::{Layout, LayoutParameters, SourceLayer};
+    use crate::layer::layout::{Layout, LayoutParameters};
     use crate::render::pass::RenderPass;
     use crate::source::GeometryTiles;
     use crate::source::kind::Deliver;
@@ -222,14 +222,13 @@ pub(crate) mod input {
             false
         }
 
-        /// The layout of `group`, layers of the same layout on
-        /// `source_layer`, with the dependencies it records in
-        /// `parameters`; `None` for an input that doesn't lay out. Fails for
-        /// a layer of another type.
+        /// The layout of `group`, layers of the same layout on a layer of
+        /// the tile, with the dependencies it records in `parameters`;
+        /// `None` for an input that doesn't lay out. Fails for a layer of
+        /// another type.
         fn create_layout(
             _group: &[Arc<dyn ErasedEvaluatedLayer>],
             _parameters: LayoutParameters<'_>,
-            _source_layer: SourceLayer,
         ) -> Result<Option<Box<dyn ErasedLayout>>, Error> {
             Ok(None)
         }
@@ -295,9 +294,8 @@ pub(crate) mod input {
         fn create_layout(
             group: &[Arc<dyn ErasedEvaluatedLayer>],
             parameters: LayoutParameters<'_>,
-            source_layer: SourceLayer,
         ) -> Result<Option<Box<dyn ErasedLayout>>, Error> {
-            layer_type::create_layout::<T, L>(group, parameters, source_layer).map(Some)
+            layer_type::create_layout::<T, L>(group, parameters).map(Some)
         }
 
         fn read_bucket(r: &mut Reader<'_>) -> Option<Box<dyn ErasedBucket>> {

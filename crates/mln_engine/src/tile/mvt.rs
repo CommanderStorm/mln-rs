@@ -1,6 +1,6 @@
 // Tiles are read with fast-mvt's lazy reader: a layer is decoded when it is
-// asked for and a feature when it is read, and tags and geometry are read
-// from the tile's bytes.
+// asked for (once per `MvtLayers`) and a feature when it is read, and tags
+// and geometry are read from the tile's bytes.
 //
 // Errors: a tile whose layers can't be found, or a layer that fast-mvt can't
 // decode, fails `MvtTile::layer`; a feature it can't decode (including
@@ -8,9 +8,10 @@
 // `MvtLayer::feature`, so reading a value afterwards can't fail; a malformed
 // geometry command stream fails `MvtFeature::geometry`.
 
+use std::cell::OnceCell;
 #[cfg(test)]
 use std::collections::BTreeSet;
-use std::ops::Range;
+use std::ops::{Deref, Range};
 use std::sync::{Arc, OnceLock};
 
 use fast_mvt::{MvtLazyFeature, MvtLazyLayer, MvtLazyReader, MvtValueRef};
@@ -106,17 +107,19 @@ impl MvtTile {
         Ok(self.0.layers.get_or_init(|| layers))
     }
 
-    fn find(&self, name: &str) -> Result<Option<&LayerEntry>, TileError> {
+    /// The first layer named `name`: its place among
+    /// [`layers`](Self::layers) and its message.
+    fn find(&self, name: &str) -> Result<Option<(usize, &[u8])>, TileError> {
         let bytes = &self.0.bytes;
-        Ok(self.layers()?.iter().find(|entry| bytes.get(entry.name.clone()) == Some(name.as_bytes())))
+        let mut layers = self.layers()?.iter().enumerate();
+        let found = layers.find(|(_, entry)| bytes.get(entry.name.clone()) == Some(name.as_bytes()));
+        Ok(found.and_then(|(index, entry)| Some((index, bytes.get(entry.data.clone())?))))
     }
 
     /// The first layer named `name`, decoded; `None` if there is none.
     pub(crate) fn layer(&self, name: &str) -> Result<Option<MvtLayer<'_>>, TileError> {
-        let Some(data) = self.find(name)?.and_then(|entry| self.0.bytes.get(entry.data.clone())) else {
-            return Ok(None);
-        };
-        Ok(Some(MvtLayer { layer: MvtLazyLayer::decode(data)? }))
+        let Some((_, data)) = self.find(name)? else { return Ok(None) };
+        Ok(Some(MvtLayer { layer: Decoded::Owned(MvtLazyLayer::decode(data)?) }))
     }
 
     /// Whether the tile has a layer named `name`, found without decoding it.
@@ -133,9 +136,56 @@ impl MvtTile {
     }
 }
 
+/// The layers of an [`MvtTile`], each decoded on its first lookup and kept
+/// for the next.
+pub(crate) struct MvtLayers<'a> {
+    tile: &'a MvtTile,
+    /// By place among the tile's layers.
+    decoded: Box<[OnceCell<MvtLazyLayer<'a>>]>,
+}
+
+impl<'a> MvtLayers<'a> {
+    pub(crate) fn new(tile: &'a MvtTile) -> Self {
+        // A tile whose layers can't be found keeps none: `layer` fails.
+        let count = tile.layers().map_or(0, <[LayerEntry]>::len);
+        MvtLayers { tile, decoded: (0..count).map(|_| OnceCell::new()).collect() }
+    }
+
+    /// [`MvtTile::layer`], decoded once.
+    pub(crate) fn layer(&self, name: &str) -> Result<Option<MvtLayer<'_>>, TileError> {
+        let Some((index, data)) = self.tile.find(name)? else { return Ok(None) };
+        // `find` succeeded, so the tile's layers, which sized `decoded`, were found.
+        let cell = &self.decoded[index];
+        let layer = if let Some(layer) = cell.get() {
+            layer
+        } else {
+            let layer = MvtLazyLayer::decode(data)?;
+            cell.get_or_init(|| layer)
+        };
+        Ok(Some(MvtLayer { layer: Decoded::Kept(layer) }))
+    }
+}
+
 /// A layer of an [`MvtTile`], decoded.
 pub struct MvtLayer<'a> {
-    layer: MvtLazyLayer<'a>,
+    layer: Decoded<'a>,
+}
+
+/// A decoded layer, its own or one that [`MvtLayers`] keeps.
+enum Decoded<'a> {
+    Owned(MvtLazyLayer<'a>),
+    Kept(&'a MvtLazyLayer<'a>),
+}
+
+impl<'a> Deref for Decoded<'a> {
+    type Target = MvtLazyLayer<'a>;
+
+    fn deref(&self) -> &MvtLazyLayer<'a> {
+        match self {
+            Decoded::Owned(layer) => layer,
+            Decoded::Kept(layer) => layer,
+        }
+    }
 }
 
 impl MvtLayer<'_> {
@@ -373,9 +423,26 @@ fn zigzag(value: u32) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use fast_mvt::MvtLazyLayer;
     use mln_style::geometry::Point;
 
-    use super::decode_geometry;
+    use super::{MvtLayer, MvtLayers, MvtTile, decode_geometry};
+    use crate::tile::vector_tile_test::MVT;
+
+    #[test]
+    fn layers_decode_each_layer_once() {
+        fn decoded<'a>(layer: &'a MvtLayer<'a>) -> *const MvtLazyLayer<'a> {
+            &raw const *layer.layer
+        }
+        let tile = MvtTile::new(Arc::new(MVT.clone()));
+        let layers = MvtLayers::new(&tile);
+        let [admin, again, water] = ["admin", "admin", "water"].map(|name| layers.layer(name).unwrap().unwrap());
+        assert!(std::ptr::eq(decoded(&admin), decoded(&again)));
+        assert!(!std::ptr::eq(decoded(&admin), decoded(&water)));
+        assert!(layers.layer("missing").unwrap().is_none());
+    }
 
     fn rings(commands: &[u32], scale: f32) -> Vec<Vec<(i16, i16)>> {
         let rings = decode_geometry(commands.iter().copied(), scale).unwrap();
