@@ -44,8 +44,10 @@ from tools.ci.pr_comment.coverage import (
     render_coverage_row,
 )
 from tools.ci.pr_comment.expectations import (
+    ExemptionChange,
     ExpectationChange,
     RenderExpectations,
+    exemption_files,
     expectation_changes,
     load_render_expectations,
     parse_unneeded_expectations,
@@ -74,6 +76,7 @@ __all__ = [
     "MARKER",
     "BenchMover",
     "BenchReport",
+    "ExemptionChange",
     "ExpectationChange",
     "PatchCoverage",
     "PreviewInfo",
@@ -84,6 +87,7 @@ __all__ = [
     "compute_patch_coverage",
     "compute_patch_coverage_from_added",
     "escape_md",
+    "exemption_files",
     "expectation_changes",
     "format_delta",
     "format_kib",
@@ -188,9 +192,11 @@ def render_comment(report: ReportData) -> str | None:
         if bench_details:
             details_blocks.append(bench_details)
 
-    if report.expectations is not None and (report.expectations.changes or report.expectations.unneeded):
+    if report.expectations is not None and (
+        report.expectations.changes or report.expectations.exemptions or report.expectations.unneeded
+    ):
         exp_cell, exp_details = render_expectations_row(report.expectations)
-        rows.append(("Render expectations", exp_cell))
+        rows.append(("Render exemptions", exp_cell))
         if exp_details:
             details_blocks.append(exp_details)
 

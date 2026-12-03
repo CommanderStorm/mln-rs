@@ -12,6 +12,7 @@ from unittest import mock
 
 from tools.ci.pr_comment import (
     MARKER,
+    ExemptionChange,
     ExpectationChange,
     RenderExpectations,
     PatchCoverage,
@@ -21,6 +22,7 @@ from tools.ci.pr_comment import (
     SizeSnapshot,
     compute_patch_coverage,
     compute_patch_coverage_from_added,
+    exemption_files,
     expectation_changes,
     format_delta,
     format_line_ranges,
@@ -674,10 +676,11 @@ class RenderExpectationsTest(unittest.TestCase):
         )
         body = render_comment(report)
         assert body is not None
-        self.assertIn("| **Render expectations** | 1 added, 1 unneeded |", body)
+        self.assertIn("| **Render exemptions** | extra images 1 added, 1 unneeded |", body)
         self.assertIn(
-            "**static/a\\`x** added: Native's &lt;b&gt;image&lt;/b&gt; \\| \\*dropped\\* \\@someone \\$x\\$", body
+            "**Extra images added**: Native's &lt;b&gt;image&lt;/b&gt; \\| \\*dropped\\* \\@someone \\$x\\$", body
         )
+        self.assertIn("| static/a\\`x |", body)
         self.assertIn(f'<img src="{spec}" width="160" alt="the style spec image">', body)
         self.assertIn(f'<img src="{after}" width="160" alt="the image after">', body)
         self.assertIn("- static/b (macos\\-metal)", body)
@@ -715,6 +718,148 @@ class RenderExpectationsTest(unittest.TestCase):
         )
         self.assertEqual(by_id["static/b"].status, "added")
         self.assertEqual(by_id["static/c"].status, "removed")
+
+    def test_exemption_files_are_the_ignore_and_allowance_files(self) -> None:
+        changed = [
+            {"filename": "tools/render-test/ignores/all.json"},
+            {"filename": "tools/render-test/ignores/new.json", "previous_filename": "tools/render-test/ignores/old.json"},
+            {"filename": "tools/render-test/allowed.json"},
+            {"filename": "tools/render-test/allowed-opengl.json"},
+            {"filename": "tools/render-test/expectations/reasons.json"},
+            {"filename": "tools/render-test/manifests/linux-wgpu.json"},
+            {"filename": "tools/render-test/ignores/sub/x.json"},
+        ]
+        self.assertEqual(
+            exemption_files(changed),
+            [
+                "tools/render-test/allowed-opengl.json",
+                "tools/render-test/allowed.json",
+                "tools/render-test/ignores/all.json",
+                "tools/render-test/ignores/new.json",
+                "tools/render-test/ignores/old.json",
+            ],
+        )
+
+    def test_entry_changes_compare_ignores_and_allowances(self) -> None:
+        import tools.ci.pr_comment.expectations as expectations_mod
+
+        before = expectations_mod.parse_entries(
+            b'{"static/a": "skip - gone", "static/b": "old", "static/c": "same", "static/d": {"allowed": 0.001, "reason": "r"}}'
+        )
+        after = expectations_mod.parse_entries(
+            b'{"static/b": "new", "static/c": "same", "static/d": {"allowed": 0.002, "reason": "r"}, "static/e": "added"}'
+        )
+        changes = expectations_mod.entry_changes("ignores/all.json", before, after)
+        self.assertEqual(
+            [(change.test_id, change.status, change.before, change.after) for change in changes],
+            [
+                ("static/a", "removed", "skip - gone", None),
+                ("static/b", "changed", "old", "new"),
+                ("static/d", "changed", "allowed 0.001: r", "allowed 0.002: r"),
+                ("static/e", "added", None, "added"),
+            ],
+        )
+        self.assertEqual(expectations_mod.parse_entries(b"not json"), {})
+
+    def test_render_groups_exemptions_by_their_entries(self) -> None:
+        spec = "https://raw.githubusercontent.com/maplibre/maplibre-style-spec/c/spec.png"
+        report = ReportData(
+            repository="maplibre/mln-rs",
+            pr_number=42,
+            head_sha="abcdef1234567890",
+            run_url="https://github.com/maplibre/mln-rs/actions/runs/1",
+            is_fork=False,
+            expectations=RenderExpectations(
+                changes=[],
+                unneeded={},
+                exemptions=[
+                    ExemptionChange("static/a", "ignores/all.json", "old", "new", [spec]),
+                    ExemptionChange("static/b", "ignores/all.json", "old", "new", []),
+                    ExemptionChange("static/c", "allowed.json", "allowed 0.1: r", None, []),
+                ],
+            ),
+        )
+        body = render_comment(report)
+        assert body is not None
+        self.assertIn("| **Render exemptions** | allowed\\.json 1 changed, ignores/all\\.json 2 changed |", body)
+        self.assertEqual(body.count("**ignores/all\\.json changed**: new"), 1)
+        self.assertIn("*Before*: old", body)
+        self.assertIn(f'| static/a | <img src="{spec}" width="160" alt="the style spec image"> |', body)
+        self.assertIn("| static/b | — |", body)
+        self.assertIn("**allowed\\.json removed**: allowed 0\\.1\\: r", body)
+
+    def test_render_lists_tests_past_the_budget_by_id(self) -> None:
+        import tools.ci.pr_comment.expectations as expectations_mod
+
+        spec = "https://raw.githubusercontent.com/maplibre/maplibre-style-spec/c/" + "x" * 200 + ".png"
+        # One group of tests that share a reason, larger than the budget.
+        exemptions = [ExemptionChange(f"static/t{i}", "ignores/all.json", None, "shared", [spec]) for i in range(400)]
+        expectations = RenderExpectations(changes=[], unneeded={}, exemptions=exemptions)
+        _, details = expectations_mod.render_expectations_row(expectations)
+        assert details is not None
+        self.assertLess(len(details), expectations_mod.MAX_SECTION_CHARS + 10_000)
+        self.assertIn("more tests:* ", details)
+        self.assertIn("static/t399", details)
+        # The group keeps its heading and the rows that fit.
+        self.assertIn("**ignores/all\\.json added**: shared", details)
+        self.assertIn("| static/t0 |", details)
+        self.assertNotIn("| static/t399 |", details)
+
+    def test_a_changed_reason_alone_changes_its_test(self) -> None:
+        import tools.ci.pr_comment.expectations as expectations_mod
+
+        changed = [{"filename": "tools/render-test/expectations/reasons.json", "status": "modified"}]
+        reasons = {"base": {"static/a": "old", "static/b": "same"}, "head": {"static/a": "new", "static/b": "same"}}
+        with mock.patch.object(
+            expectations_mod, "_expected_image_urls", side_effect=lambda repo, directory, ref: ["image"]
+        ), mock.patch.object(
+            expectations_mod, "_reasons", side_effect=lambda repo, ref: reasons[ref]
+        ), mock.patch.object(expectations_mod, "_style_spec_commit", return_value=None):
+            expectations = expectations_mod.load_render_expectations(
+                "maplibre/mln-rs", "maplibre/mln-rs", "base", "head", changed, {}
+            )
+        assert expectations is not None
+        self.assertEqual(
+            [(change.test_id, change.status, change.reason, change.previous_reason) for change in expectations.changes],
+            [("static/a", "changed", "new", "old")],
+        )
+
+    def test_a_test_with_extra_images_shows_the_spec_images_once(self) -> None:
+        import tools.ci.pr_comment.expectations as expectations_mod
+
+        changed = [
+            {"filename": "tools/render-test/expectations/static/a/expected.png", "status": "added"},
+            {"filename": "tools/render-test/ignores/all.json", "status": "modified"},
+        ]
+        files = {"base": b'{"static/a": "old", "static/b": "old"}', "head": b"{}"}
+        with mock.patch.object(
+            expectations_mod, "_expected_image_urls", side_effect=lambda repo, directory, ref: [f"{directory}@{ref}"]
+        ), mock.patch.object(expectations_mod, "_reasons", return_value={}), mock.patch.object(
+            expectations_mod, "_style_spec_commit", return_value="spec"
+        ), mock.patch.object(expectations_mod, "_repo_file", side_effect=lambda repo, path, ref: files[ref]):
+            expectations = expectations_mod.load_render_expectations(
+                "maplibre/mln-rs", "maplibre/mln-rs", "base", "head", changed, {}
+            )
+        assert expectations is not None
+        self.assertEqual(len(expectations.changes[0].spec), 1)
+        self.assertEqual({e.test_id: len(e.spec) for e in expectations.exemptions}, {"static/a": 0, "static/b": 1})
+
+    def test_a_removed_reason_shows_as_removed(self) -> None:
+        import tools.ci.pr_comment.expectations as expectations_mod
+
+        changed = [{"filename": "tools/render-test/expectations/reasons.json", "status": "modified"}]
+        reasons = {"base": {"static/a": "old"}, "head": {}}
+        with mock.patch.object(
+            expectations_mod, "_expected_image_urls", side_effect=lambda repo, directory, ref: ["image"]
+        ), mock.patch.object(
+            expectations_mod, "_reasons", side_effect=lambda repo, ref: reasons[ref]
+        ), mock.patch.object(expectations_mod, "_style_spec_commit", return_value=None):
+            expectations = expectations_mod.load_render_expectations(
+                "maplibre/mln-rs", "maplibre/mln-rs", "base", "head", changed, {}
+            )
+        assert expectations is not None
+        change = expectations.changes[0]
+        self.assertEqual((change.reason, change.previous_reason), (None, "old"))
 
     def test_render_skips_empty_expectations(self) -> None:
         report = ReportData(

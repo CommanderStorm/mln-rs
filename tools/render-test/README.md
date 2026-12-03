@@ -29,7 +29,8 @@ A manifest in `manifests/` names the suites and what a backend expects of them
 to draw where a test expects something else, with why in
 `expectations/reasons.json`. A run reports the tests that pass on their own
 images alone, whose extra images can go, and a pull request's CI summary shows
-the extra images it adds, changes or removes beside the test's own.
+the ignores, allowances and extra images it adds, changes or removes beside the
+test's own images.
 
 A test renders a still image, which shows every transition and fade as ended,
 unless it times its waits or sets a `fadeDuration`. Then it draws frames of a
