@@ -216,7 +216,46 @@ struct Readback {
 struct OpenPass {
     encoder: Id<dyn MTLRenderCommandEncoder>,
     state: PassState<(GeometryId, i32, u32)>,
+    bound: Bound,
     formats: AttachmentFormats,
+}
+
+/// What the encoder holds of what the pass's draws set, so a draw sets only
+/// what differs: `None` where unknown, as when the encoder begins or after
+/// a custom layer used it.
+#[derive(Default)]
+struct Bound {
+    vertex: StageBound,
+    fragment: StageBound,
+    depth_stencil: Option<Id<dyn MTLDepthStencilState>>,
+    cull: Option<MTLCullMode>,
+    winding: Option<MTLWinding>,
+}
+
+/// A stage's argument tables, by index, with each buffer's offset. Metal's
+/// tables hold at least as many textures and samplers; an index past these
+/// is never recorded, so it's set every time.
+#[derive(Default)]
+struct StageBound {
+    buffers: [Option<(Id<dyn MTLBuffer>, usize)>; MAX_BUFFERS],
+    textures: [Option<(Id<dyn MTLTexture>, usize)>; 31],
+    samplers: [Option<(Id<dyn MTLSamplerState>, usize)>; 16],
+}
+
+/// Records `object` at `offset` in `index` of `table`, and returns whether
+/// the table held something else there.
+fn record<O: Message>(
+    table: &mut [Option<(Retained<O>, usize)>],
+    index: usize,
+    object: &Retained<O>,
+    offset: usize,
+) -> bool {
+    let Some(entry) = table.get_mut(index) else { return true };
+    if entry.as_ref().is_some_and(|(held, at)| Retained::as_ptr(held) == Retained::as_ptr(object) && *at == offset) {
+        return false;
+    }
+    *entry = Some((object.clone(), offset));
+    true
 }
 
 /// A copy out of the staging buffer of a flush.
@@ -1648,7 +1687,7 @@ impl Gpu for MetalGpu {
                 depth,
                 stencil: depth.filter(|&format| has_stencil(format)),
             };
-            self.pass = Some(OpenPass { encoder, state: PassState::new(target), formats });
+            self.pass = Some(OpenPass { encoder, state: PassState::new(target), bound: Bound::default(), formats });
             Ok(())
         })
     }
@@ -1676,12 +1715,23 @@ impl Gpu for MetalGpu {
         if draw.index_count == 0 || draw.instance_count == 0 {
             return Ok(());
         }
-        let encoder = &open.encoder;
+        let (encoder, bound) = (&open.encoder, &mut open.bound);
         if open.state.set_pipeline(draw.pipeline) {
             encoder.setRenderPipelineState(&pipeline.state);
-            encoder.setDepthStencilState(Some(&pipeline.depth_stencil));
-            encoder.setCullMode(pipeline.cull);
-            encoder.setFrontFacingWinding(pipeline.winding);
+            if bound
+                .depth_stencil
+                .as_ref()
+                .is_none_or(|held| Retained::as_ptr(held) != Retained::as_ptr(&pipeline.depth_stencil))
+            {
+                encoder.setDepthStencilState(Some(&pipeline.depth_stencil));
+                bound.depth_stencil = Some(pipeline.depth_stencil.clone());
+            }
+            if bound.cull.replace(pipeline.cull) != Some(pipeline.cull) {
+                encoder.setCullMode(pipeline.cull);
+            }
+            if bound.winding.replace(pipeline.winding) != Some(pipeline.winding) {
+                encoder.setFrontFacingWinding(pipeline.winding);
+            }
         }
         // SAFETY (each set): the bindings and geometry keep what they bind
         // alive, and the command buffer keeps what it uses.
@@ -1690,30 +1740,30 @@ impl Gpu for MetalGpu {
             for (slot, buffer, offset, stride) in &bindings.buffers {
                 let offset = offset + window * stride;
                 unsafe {
-                    if slot.vertex {
+                    if slot.vertex && record(&mut bound.vertex.buffers, slot.index, buffer, offset) {
                         encoder.setVertexBuffer_offset_atIndex(Some(buffer), offset, slot.index);
                     }
-                    if slot.fragment {
+                    if slot.fragment && record(&mut bound.fragment.buffers, slot.index, buffer, offset) {
                         encoder.setFragmentBuffer_offset_atIndex(Some(buffer), offset, slot.index);
                     }
                 }
             }
             for (slot, texture) in &bindings.textures {
                 unsafe {
-                    if slot.vertex {
+                    if slot.vertex && record(&mut bound.vertex.textures, slot.index, texture, 0) {
                         encoder.setVertexTexture_atIndex(Some(texture), slot.index);
                     }
-                    if slot.fragment {
+                    if slot.fragment && record(&mut bound.fragment.textures, slot.index, texture, 0) {
                         encoder.setFragmentTexture_atIndex(Some(texture), slot.index);
                     }
                 }
             }
             for (slot, sampler) in &bindings.samplers {
                 unsafe {
-                    if slot.vertex {
+                    if slot.vertex && record(&mut bound.vertex.samplers, slot.index, sampler, 0) {
                         encoder.setVertexSamplerState_atIndex(Some(sampler), slot.index);
                     }
-                    if slot.fragment {
+                    if slot.fragment && record(&mut bound.fragment.samplers, slot.index, sampler, 0) {
                         encoder.setFragmentSamplerState_atIndex(Some(sampler), slot.index);
                     }
                 }
@@ -1729,9 +1779,11 @@ impl Gpu for MetalGpu {
                 unsafe {
                     if slot.vertex {
                         encoder.setVertexBytes_length_atIndex(bytes, length, slot.index);
+                        bound.vertex.buffers[slot.index] = None;
                     }
                     if slot.fragment {
                         encoder.setFragmentBytes_length_atIndex(bytes, length, slot.index);
+                        bound.fragment.buffers[slot.index] = None;
                     }
                 }
             }
@@ -1739,7 +1791,9 @@ impl Gpu for MetalGpu {
         if open.state.set_geometry((draw.geometry, bind_base_vertex, bind_first_instance)) {
             for vb in &geometry.vertex_buffers {
                 let offset = shifted_offset(vb, bind_base_vertex, bind_first_instance)?;
-                unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&vb.buffer), offset, vb.index) };
+                if record(&mut bound.vertex.buffers, vb.index, &vb.buffer, offset) {
+                    unsafe { encoder.setVertexBuffer_offset_atIndex(Some(&vb.buffer), offset, vb.index) };
+                }
             }
         }
         let changes = open.state.update_dynamic(draw.dynamic);
@@ -1813,6 +1867,7 @@ impl Gpu for MetalGpu {
                 sample_count: 1,
             });
             open.state.forget();
+            open.bound = Bound::default();
             Ok(())
         })
     }
