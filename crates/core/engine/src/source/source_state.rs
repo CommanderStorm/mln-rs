@@ -399,9 +399,11 @@ impl SourceFeatureState {
     /// was not rendered in a frame with changes, gets the whole state; a tile
     /// that is up to date gets nothing.
     /// The buckets whose vertex data that changed go in `changed`.
-    pub(crate) fn coalesce_changes<'a, T: FeatureStateTarget + 'a>(
+    /// `for_each_tile` calls the function it is given with each tile; a tile
+    /// it passes more than once gets nothing after the first.
+    pub(crate) fn coalesce_changes<T: FeatureStateTarget>(
         &mut self,
-        tiles: impl IntoIterator<Item = &'a mut T>,
+        for_each_tile: impl FnOnce(&mut dyn FnMut(&mut T)),
         changed: &mut ChangedBuckets,
     ) {
         let mut changes: LayerFeatureStates = LayerFeatureStates::default();
@@ -447,15 +449,15 @@ impl SourceFeatureState {
             self.version += 1;
         }
 
-        for tile in tiles {
+        for_each_tile(&mut |tile| {
             let tile_version = *tile.feature_state_version();
             if tile_version == self.version {
-                continue;
+                return;
             }
             let previous = !changes.is_empty() && tile_version != 0 && tile_version + 1 == self.version;
             tile.set_feature_state(if previous { &changes } else { &self.current_states }, changed);
             *tile.feature_state_version() = self.version;
-        }
+        });
     }
 
     /// The state the source's buckets show, as of the last
@@ -621,7 +623,10 @@ mod tests {
     }
 
     fn render_frame(state: &mut SourceFeatureState, tiles: &mut [&mut StubTile]) {
-        state.coalesce_changes(tiles.iter_mut().map(|tile| &mut **tile), &mut ChangedBuckets::default());
+        state.coalesce_changes::<StubTile>(
+            |apply| tiles.iter_mut().for_each(|tile| apply(tile)),
+            &mut ChangedBuckets::default(),
+        );
     }
 
     // Each frame, a tile gets the changes since it last drew, or the whole

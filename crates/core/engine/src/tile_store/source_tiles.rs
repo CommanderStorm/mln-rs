@@ -1329,10 +1329,15 @@ impl SourceTiles {
     /// feature state, and adds the buckets whose vertex data that changed to
     /// `changed`.
     pub(crate) fn coalesce_feature_state(&mut self, changed: &mut ChangedBuckets) {
-        let keys: BTreeSet<OverscaledTileID> = self.rendered.values().map(|entry| entry.key).collect();
-        let SourceTiles { info, tiles, .. } = self;
+        let SourceTiles { info, tiles, rendered, .. } = self;
         info.feature_state.coalesce_changes(
-            tiles.values_mut().filter(|slot| keys.contains(&slot.tile.id)).filter_map(|slot| slot.tile.shown.as_mut()),
+            |apply| {
+                for entry in rendered.values() {
+                    if let Some(shown) = tiles.get_mut(&entry.key).and_then(|slot| slot.tile.shown.as_mut()) {
+                        apply(shown);
+                    }
+                }
+            },
             changed,
         );
     }

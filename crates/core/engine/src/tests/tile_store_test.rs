@@ -406,7 +406,8 @@ fn queries_and_feature_state_read_the_shown_contents() {
     assert_eq!(shown_version(&tile), 0);
     tile.with(|tile| {
         let (info, tile) = tile.parts();
-        info.feature_state.coalesce_changes(tile.shown.as_mut(), &mut ChangedBuckets::default());
+        info.feature_state
+            .coalesce_changes(|apply| tile.shown.as_mut().into_iter().for_each(apply), &mut ChangedBuckets::default());
     });
     assert_eq!(shown_version(&tile), version);
 
