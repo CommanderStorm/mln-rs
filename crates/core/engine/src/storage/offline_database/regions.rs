@@ -1,6 +1,6 @@
 // Offline region management, region resources, and sideloaded database merging.
 
-use rusqlite::{Row, ToSql, params};
+use rusqlite::{Row, params};
 
 use super::resources::{CACHING_COLUMNS, DatabaseSizeChangeStats, read_caching};
 use super::{Begin, DatabaseError, DbResult, OfflineDatabase, Stored, Table, exec};
@@ -303,18 +303,18 @@ impl OfflineDatabase {
     /// Adds `resource`, which the database holds, to the region.
     fn mark_used(&mut self, region_id: i64, resource: &Resource) -> DbResult<()> {
         self.check_flags()?;
-        let stored = Stored::of(resource);
-        let table = stored.table();
-        let (name, (regions, id)) = (table.name(), table.regions());
-        let mut params: Vec<&dyn ToSql> = vec![&region_id];
-        params.extend(stored.params());
-        self.execute(
-            &format!(
-                "INSERT OR IGNORE INTO {regions} (region_id, {id}) SELECT ?, id FROM {name} WHERE {}",
-                stored.condition()
-            ),
-            &*params,
-        )?;
+        match Stored::of(resource) {
+            Stored::Tile(t) => self.execute(
+                "INSERT OR IGNORE INTO region_tiles (region_id, tile_id) SELECT ?, id FROM tiles \
+                 WHERE url_template = ? AND pixel_ratio = ? AND x = ? AND y = ? AND z = ?",
+                params![region_id, t.url_template, t.pixel_ratio, t.x, t.y, t.z],
+            )?,
+            Stored::Resource { url, .. } => self.execute(
+                "INSERT OR IGNORE INTO region_resources (region_id, resource_id) SELECT ?, id FROM resources \
+                 WHERE url = ?",
+                params![region_id, url],
+            )?,
+        };
         Ok(())
     }
 

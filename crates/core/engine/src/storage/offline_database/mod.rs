@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use mln_style::error::{Error, ErrorKind};
 use rusqlite::types::FromSqlError;
-use rusqlite::{Connection, Row, ToSql, ffi};
+use rusqlite::{Connection, Row, ffi};
 
 use crate::log_target;
 use crate::storage::constants::DEFAULT_MAX_CACHE_SIZE;
@@ -440,41 +440,5 @@ impl<'a> Stored<'a> {
 
     fn is_tile(&self) -> bool {
         matches!(self, Stored::Tile(_))
-    }
-
-    fn table(&self) -> Table {
-        if self.is_tile() { Table::Tiles } else { Table::Resources }
-    }
-
-    /// The columns that identify the row, with their values, in the order of
-    /// `condition`'s parameters.
-    fn key(&self) -> Vec<(&'static str, &dyn ToSql)> {
-        match self {
-            Stored::Tile(tile) => vec![
-                ("url_template", &tile.url_template),
-                ("pixel_ratio", &tile.pixel_ratio),
-                ("x", &tile.x),
-                ("y", &tile.y),
-                ("z", &tile.z),
-            ],
-            Stored::Resource { url, .. } => vec![("url", url)],
-        }
-    }
-
-    /// The condition that selects the row, over `params`.
-    fn condition(&self) -> &'static str {
-        if self.is_tile() { "url_template = ? AND pixel_ratio = ? AND x = ? AND y = ? AND z = ?" } else { "url = ?" }
-    }
-
-    fn params(&self) -> Vec<&dyn ToSql> {
-        self.key().into_iter().map(|(_, value)| value).collect()
-    }
-
-    /// The columns besides the response's that a write of new content sets.
-    fn content(&self) -> Vec<(&'static str, &dyn ToSql)> {
-        match self {
-            Stored::Tile(_) => Vec::new(),
-            Stored::Resource { kind, .. } => vec![("kind", kind)],
-        }
     }
 }

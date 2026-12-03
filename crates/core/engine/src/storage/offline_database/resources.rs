@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use rusqlite::{Row, ToSql, params};
+use rusqlite::{Row, params};
 
 use super::{Begin, DatabaseError, DbResult, MAX_PENDING_ACCESSED, OfflineDatabase, Stored};
 use crate::log_target;
@@ -170,13 +170,18 @@ impl OfflineDatabase {
 
     pub(super) fn get_internal(&mut self, resource: &Resource) -> DbResult<Option<(Response, u64)>> {
         let stored = Stored::of(resource);
-        let sql = format!(
-            "SELECT etag, modified, data, compressed, id, {} FROM {} WHERE {}",
-            CACHING_COLUMNS,
-            stored.table().name(),
-            stored.condition()
-        );
-        let Some((response, size, id)) = self.query_row(&sql, &*stored.params(), read_response)? else {
+        let (sql, params) = match &stored {
+            Stored::Tile(t) => (
+                "SELECT etag, modified, data, compressed, id, expires, must_revalidate FROM tiles \
+                 WHERE url_template = ? AND pixel_ratio = ? AND x = ? AND y = ? AND z = ?",
+                params![t.url_template, t.pixel_ratio, t.x, t.y, t.z],
+            ),
+            Stored::Resource { url, .. } => (
+                "SELECT etag, modified, data, compressed, id, expires, must_revalidate FROM resources WHERE url = ?",
+                params![*url],
+            ),
+        };
+        let Some((response, size, id)) = self.query_row(sql, params, read_response)? else {
             return Ok(None);
         };
         self.queue_accessed(stored.is_tile(), id);
@@ -195,13 +200,17 @@ impl OfflineDatabase {
     /// without one, or for a copy without data.
     pub(super) fn has_internal(&mut self, resource: &Resource) -> DbResult<Option<(u64, Caching)>> {
         let stored = Stored::of(resource);
-        let sql = format!(
-            "SELECT length(data), {} FROM {} WHERE {}",
-            CACHING_COLUMNS,
-            stored.table().name(),
-            stored.condition()
-        );
-        let row = self.query_row(&sql, &*stored.params(), |row| {
+        let (sql, params) = match &stored {
+            Stored::Tile(t) => (
+                "SELECT length(data), expires, must_revalidate FROM tiles \
+                 WHERE url_template = ? AND pixel_ratio = ? AND x = ? AND y = ? AND z = ?",
+                params![t.url_template, t.pixel_ratio, t.x, t.y, t.z],
+            ),
+            Stored::Resource { url, .. } => {
+                ("SELECT length(data), expires, must_revalidate FROM resources WHERE url = ?", params![*url])
+            }
+        };
+        let row = self.query_row(sql, params, |row| {
             let size: Option<i64> = row.get(0)?;
             size.map(|size| Ok((size as u64, read_caching(row, 1)?))).transpose()
         })?;
@@ -298,35 +307,62 @@ impl OfflineDatabase {
         let data = (!response.no_content).then_some(data);
         let compressed = compressed && data.is_some();
 
-        let mut columns: Vec<(&str, &dyn ToSql)> = vec![
-            ("accessed", &accessed),
-            ("expires", &expires),
-            ("must_revalidate", &response.caching.must_revalidate),
-        ];
-        let renews = renews(response);
-        if !renews {
-            columns.extend::<[(&str, &dyn ToSql); 4]>([
-                ("etag", &response.etag),
-                ("modified", &modified),
-                ("data", &data),
-                ("compressed", &compressed),
-            ]);
-            columns.extend(stored.content());
-        }
-        let key = stored.key();
-        let params: Vec<&dyn ToSql> = columns.iter().chain(&key).map(|(_, value)| *value).collect();
+        let must_revalidate = response.caching.must_revalidate;
 
-        // Not REPLACE, which would change the row's id.
-        let assignments: Vec<String> = columns.iter().map(|(column, _)| format!("{column} = ?")).collect();
-        let table = stored.table().name();
-        let sql = format!("UPDATE {table} SET {} WHERE {}", assignments.join(", "), stored.condition());
-        if self.execute(&sql, &*params)? != 0 || renews {
+        // Not REPLACE, which would change the row's id. A copy that renews
+        // only updates; another inserts the row when there's none to update.
+        let (update, insert, params) = match (stored, renews(response)) {
+            (Stored::Tile(t), true) => (
+                "UPDATE tiles SET accessed = ?, expires = ?, must_revalidate = ? \
+                 WHERE url_template = ? AND pixel_ratio = ? AND x = ? AND y = ? AND z = ?",
+                None,
+                params![accessed, expires, must_revalidate, t.url_template, t.pixel_ratio, t.x, t.y, t.z],
+            ),
+            (Stored::Tile(t), false) => (
+                "UPDATE tiles SET accessed = ?, expires = ?, must_revalidate = ?, \
+                 etag = ?, modified = ?, data = ?, compressed = ? \
+                 WHERE url_template = ? AND pixel_ratio = ? AND x = ? AND y = ? AND z = ?",
+                Some(
+                    "INSERT INTO tiles (accessed, expires, must_revalidate, etag, modified, data, compressed, \
+                     url_template, pixel_ratio, x, y, z) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ),
+                params![
+                    accessed,
+                    expires,
+                    must_revalidate,
+                    response.etag,
+                    modified,
+                    data,
+                    compressed,
+                    t.url_template,
+                    t.pixel_ratio,
+                    t.x,
+                    t.y,
+                    t.z
+                ],
+            ),
+            (Stored::Resource { url, .. }, true) => (
+                "UPDATE resources SET accessed = ?, expires = ?, must_revalidate = ? WHERE url = ?",
+                None,
+                params![accessed, expires, must_revalidate, *url],
+            ),
+            (Stored::Resource { url, kind }, false) => (
+                "UPDATE resources SET accessed = ?, expires = ?, must_revalidate = ?, \
+                 etag = ?, modified = ?, data = ?, compressed = ?, kind = ? WHERE url = ?",
+                Some(
+                    "INSERT INTO resources (accessed, expires, must_revalidate, etag, modified, data, compressed, \
+                     kind, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ),
+                params![accessed, expires, must_revalidate, response.etag, modified, data, compressed, *kind, *url],
+            ),
+        };
+        if self.execute(update, params)? != 0 {
             return Ok(false);
         }
-
-        let names: Vec<&str> = columns.iter().chain(&key).map(|(column, _)| *column).collect();
-        let sql = format!("INSERT INTO {table} ({}) VALUES ({})", names.join(", "), vec!["?"; names.len()].join(", "));
-        self.execute(&sql, &*params)?;
+        let Some(insert) = insert else {
+            return Ok(false);
+        };
+        self.execute(insert, params)?;
         Ok(true)
     }
 
