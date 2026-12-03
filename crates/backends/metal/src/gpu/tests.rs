@@ -77,7 +77,7 @@ fragment half4 fragmentMain() { return half4(1.0); }
 fn a_destroyed_buffer_stays_for_the_flushes_before() {
     let device = Device::new(None).expect("Metal device");
     let mut gpu = MetalGpu::new(&device);
-    let buffer = gpu.create_buffer(&BufferDesc { label: "test", usage: BufferUsage::Uniform, size: 4 }).unwrap();
+    let buffer = gpu.create_buffer(&BufferDesc { label: "test", usage: BufferUsage::Vertex, size: 4 }).unwrap();
     gpu.write_buffer(buffer, 0, &[1, 2, 3, 4]).unwrap();
     let target = gpu
         .create_texture(&TextureDesc {
@@ -134,7 +134,7 @@ fn a_flush_finishes_once_its_completed_handlers_run() {
             unsafe { inner.addCompletedHandler(RcBlock::as_ptr(&hold)) };
         }
     }));
-    let buffer = gpu.create_buffer(&BufferDesc { label: "test", usage: BufferUsage::Uniform, size: 1008 }).unwrap();
+    let buffer = gpu.create_buffer(&BufferDesc { label: "test", usage: BufferUsage::Vertex, size: 1008 }).unwrap();
     gpu.write_buffer(buffer, 0, &[1; 1008]).unwrap();
     gpu.flush(false).unwrap();
     gpu.before_commit = None;

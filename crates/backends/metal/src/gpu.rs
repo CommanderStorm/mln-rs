@@ -15,10 +15,11 @@ use mln_gfx::gpu::validation::{
     TextureInfo, no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState, Draw, FixedState,
-    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilState, TargetFormats, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, DepthState, Draw,
+    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
+    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilState, TargetFormats, TextureDesc,
+    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute, VertexBufferLayout,
+    VertexStep, WindowRing,
 };
 use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
 use mln_gfx::shaders::program::Program;
@@ -59,17 +60,29 @@ const MAX_BUFFERS: usize = 31;
 /// Intel or AMD GPU, which Apple GPUs' 4 bytes divide.
 const BUFFER_OFFSET_ALIGNMENT: u32 = 256;
 
+/// The flushes whose uniform and storage buffers' windows may be in
+/// flight: those of the drawables of a `CAMetalLayer`.
+const WINDOWS: usize = 3;
+
 /// A buffer, and what the checks read of it.
 struct Buffer {
     buffer: Id<dyn MTLBuffer>,
     usage: BufferUsage,
     /// The size asked for, rounded up to a multiple of 4.
     size: u64,
-    /// What the last write to the start of a uniform or storage buffer
-    /// wrote, while the buffer holds it: the renderer rewrites these every
-    /// frame, often with the bytes they hold, and a write of those copies
-    /// nothing.
-    written: Vec<u8>,
+    /// The windows of a uniform or storage buffer, which is in shared
+    /// memory; other buffers are private.
+    windows: Option<BufferWindows>,
+}
+
+/// Copies `bytes` into the shared `buffer` at `offset`.
+fn copy_shared(buffer: &ProtocolObject<dyn MTLBuffer>, offset: usize, bytes: &[u8]) {
+    debug_assert!(offset + bytes.len() <= buffer.length());
+    // SAFETY: the buffer is shared and holds the range, which no command
+    // buffer in flight reads (`MetalGpu::open_window`).
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.contents().as_ptr().cast::<u8>().add(offset), bytes.len());
+    }
 }
 
 struct Texture {
@@ -142,7 +155,9 @@ struct Slot {
 
 /// What a shader's draws bind, at the indexes its functions read them.
 struct Bindings {
-    buffers: Vec<(Slot, Id<dyn MTLBuffer>, usize)>,
+    /// The buffers, their offsets, and the bytes between their windows, 0
+    /// for a buffer without.
+    buffers: Vec<(Slot, Id<dyn MTLBuffer>, usize, usize)>,
     textures: Vec<(Slot, Id<dyn MTLTexture>)>,
     samplers: Vec<(Slot, Id<dyn MTLSamplerState>)>,
     /// Where the functions read `globalIndex`.
@@ -302,7 +317,9 @@ type BeforeCommit = Box<dyn Fn(&ProtocolObject<dyn MTLCommandBuffer>)>;
 /// A [`Gpu`] on a Metal [`Device`].
 ///
 /// Draws encode into a render encoder of the frame's command buffer at
-/// once. Writes go into a staging buffer that a command buffer of their
+/// once. Uniform and storage buffers are in shared memory, with a window
+/// for each of the last three flushes, which writes reach at once.
+/// Other writes go into a staging buffer that a command buffer of their
 /// own, committed ahead of the frame's at each flush, copies in. Command
 /// buffers keep what they use alive, so a destroyed resource goes once the
 /// command buffers that use it do. Each call that encodes commands or
@@ -324,6 +341,13 @@ pub struct MetalGpu {
     geometries: SlotMap<GeometryId, Geometry>,
     dependents: Dependents,
     uploads: Uploads,
+    /// The windows of uniform and storage buffers across flushes.
+    windows: WindowRing,
+    /// The number of flushes that committed a frame's command buffer.
+    frames: u64,
+    /// The number of the last frame's command buffer of each window's
+    /// flushes, by window.
+    window_reads: [u64; WINDOWS],
     /// The command buffer of the passes since the last flush.
     frame: Option<Id<dyn MTLCommandBuffer>>,
     pass: Option<OpenPass>,
@@ -381,6 +405,9 @@ impl MetalGpu {
             geometries: SlotMap::with_key(),
             dependents: Dependents::default(),
             uploads: Uploads::default(),
+            windows: WindowRing::new(WINDOWS),
+            frames: 0,
+            window_reads: [0; WINDOWS],
             frame: None,
             pass: None,
             submitted: 0,
@@ -493,6 +520,23 @@ impl MetalGpu {
         }
     }
 
+    /// The window of uniform and storage buffers that the flush being
+    /// recorded reads. Its first call in a flush waits for the flushes that
+    /// read the window before, then brings the window up to date.
+    fn open_window(&mut self) -> usize {
+        let serial = self.frames + 1;
+        if let Some(window) = self.windows.opened(serial) {
+            return window;
+        }
+        self.wait_for(self.window_reads[serial as usize % WINDOWS]);
+        let buffers = &mut self.buffers;
+        self.windows.activate(serial, |id, sync| {
+            if let Some(Buffer { buffer, windows: Some(windows), .. }) = buffers.get_mut(id) {
+                sync.sync(windows, |at, bytes| copy_shared(buffer, at, bytes));
+            }
+        })
+    }
+
     /// The command buffer of the passes since the last flush, which waits
     /// for the events the textures they use wait for.
     fn frame(&mut self) -> Result<Id<dyn MTLCommandBuffer>, GpuError> {
@@ -562,6 +606,8 @@ impl MetalGpu {
             frame.presentDrawable(&drawable);
         }
         self.commit(&frame);
+        self.frames += 1;
+        self.window_reads[self.frames as usize % WINDOWS] = self.submitted;
         #[cfg(feature = "bench")]
         if let Some(timer) = &mut self.timer {
             timer.committed(self.submitted);
@@ -1311,30 +1357,41 @@ impl Gpu for MetalGpu {
     }
 
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, GpuError> {
-        let size = desc.size.max(4).next_multiple_of(4) as usize;
+        let size = desc.size.max(4).next_multiple_of(4);
+        let windows = matches!(desc.usage, BufferUsage::Uniform | BufferUsage::Storage)
+            .then(|| self.windows.new_buffer(size, u64::from(BUFFER_OFFSET_ALIGNMENT)));
+        let (length, options) = match &windows {
+            Some(windows) => (windows.stride() as usize * WINDOWS, MTLResourceOptions::StorageModeShared),
+            None => (size as usize, MTLResourceOptions::StorageModePrivate),
+        };
         let buffer = self
             .device
             .device()
-            .newBufferWithLength_options(size, MTLResourceOptions::StorageModePrivate)
-            .ok_or_else(|| GpuError::Invalid(format!("{}: Metal made no buffer of {size} bytes", desc.label)))?;
+            .newBufferWithLength_options(length, options)
+            .ok_or_else(|| GpuError::Invalid(format!("{}: Metal made no buffer of {length} bytes", desc.label)))?;
         buffer.setLabel(Some(&NSString::from_str(desc.label)));
-        Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, size: size as u64, written: Vec::new() }))
+        if windows.is_some() {
+            // The windows start out holding their zeroed contents.
+            // SAFETY: the buffer is shared, of `length` bytes, which nothing
+            // reads yet.
+            unsafe { std::ptr::write_bytes(buffer.contents().as_ptr().cast::<u8>(), 0, length) };
+        }
+        Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, size, windows }))
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
-        let entry = self.buffers.get_mut(buffer).ok_or(GpuError::UnknownId("buffer"))?;
-        validation::check_write(offset, data.len(), entry.buffer.length() as u64)?;
-        if matches!(entry.usage, BufferUsage::Uniform | BufferUsage::Storage) {
-            if offset == 0 && entry.written == data {
-                return Ok(());
-            }
-            entry.written.clear();
-            if offset == 0 {
-                entry.written.extend_from_slice(data);
-            }
-        }
+        let entry = self.buffers.require(buffer)?;
+        validation::check_write(offset, data.len(), entry.size)?;
         let (offset, size) = (offset as usize, data.len());
-        if size > 0 {
+        if let Some(windows) = &entry.windows {
+            if !windows.matches(offset, data) {
+                let window = self.open_window();
+                let Buffer { buffer: native, windows: Some(windows), .. } = self.buffers.require_mut(buffer)? else {
+                    return Err(GpuError::UnknownId("buffer"));
+                };
+                self.windows.write(buffer, windows, window, offset, data, |at, bytes| copy_shared(native, at, bytes));
+            }
+        } else if size > 0 {
             let to = entry.buffer.clone();
             let from = self.uploads.push(data);
             self.uploads.copies.push(Upload::Buffer { from, to, offset, size });
@@ -1506,8 +1563,9 @@ impl Gpu for MetalGpu {
                 Resource::GlobalIndex => bindings.global_index.push(slot),
                 Resource::Buffer(id) => {
                     let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing("buffer", id))?;
-                    let buffer = &self.buffers.require(buffer)?.buffer;
-                    bindings.buffers.push((slot, buffer.clone(), offset as usize));
+                    let buffer = self.buffers.require(buffer)?;
+                    let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);
+                    bindings.buffers.push((slot, buffer.buffer.clone(), offset as usize, stride as usize));
                 }
                 Resource::Texture(id) => {
                     let (texture, _) = desc.texture(id).ok_or_else(|| missing("texture", id))?;
@@ -1576,6 +1634,7 @@ impl Gpu for MetalGpu {
             validation::check_pass(desc, &texture)?
         };
         let attachments = [desc.color.map(|color| color.texture), desc.depth_stencil.map(|depth| depth.texture)];
+        self.open_window();
         autoreleasepool(|_| {
             let frame = self.frame()?;
             self.take_waits(attachments.into_iter().flatten());
@@ -1595,6 +1654,7 @@ impl Gpu for MetalGpu {
     }
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
+        let window = self.windows.current_window();
         let open = self.pass.as_mut().ok_or_else(|| no_pass("a draw"))?;
         let pipeline = self.pipelines.require(draw.pipeline)?;
         let bindings = self.bindings.require(draw.bindings)?;
@@ -1627,13 +1687,14 @@ impl Gpu for MetalGpu {
         // alive, and the command buffer keeps what it uses.
         let bindings_changed = open.state.set_bindings(draw.bindings);
         if bindings_changed {
-            for (slot, buffer, offset) in &bindings.buffers {
+            for (slot, buffer, offset, stride) in &bindings.buffers {
+                let offset = offset + window * stride;
                 unsafe {
                     if slot.vertex {
-                        encoder.setVertexBuffer_offset_atIndex(Some(buffer), *offset, slot.index);
+                        encoder.setVertexBuffer_offset_atIndex(Some(buffer), offset, slot.index);
                     }
                     if slot.fragment {
-                        encoder.setFragmentBuffer_offset_atIndex(Some(buffer), *offset, slot.index);
+                        encoder.setFragmentBuffer_offset_atIndex(Some(buffer), offset, slot.index);
                     }
                 }
             }
