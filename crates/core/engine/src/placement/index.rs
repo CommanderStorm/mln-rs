@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use glam::{DVec2, Vec2};
-use mln_style::feature::GeometryCoordinates;
+use mln_style::feature::{GeometryCoordinate, GeometryCoordinates};
 use mln_style::geometry::Point;
 use mln_style::hash::{HashMap, HashSet};
 use smallvec::SmallVec;
@@ -300,15 +300,13 @@ impl CollisionIndex {
             return result;
         }
 
-        let mut grid_query: Vec<Point<f32>> = Vec::with_capacity(query_geometry.len());
-        for point in query_geometry {
-            grid_query.push(Point::new(point.x as f32 + self.viewport_padding, point.y as f32 + self.viewport_padding));
-        }
-
-        // The bounding box of the query in the grid.
+        // The query in the grid, as integers for the intersection tests, and
+        // its bounding box.
+        let mut integer_query = GeometryCoordinates::with_capacity(query_geometry.len());
         let mut envelope = Aabb::new(Vec2::INFINITY, Vec2::NEG_INFINITY);
-        for point in &grid_query {
-            let point = Vec2::new(point.x, point.y);
+        for point in query_geometry {
+            let point = Vec2::new(point.x as f32, point.y as f32) + self.viewport_padding;
+            integer_query.push(Point::new(point.x as i16, point.y as i16));
             envelope.min = envelope.min.min(point);
             envelope.max = envelope.max.max(point);
         }
@@ -323,7 +321,7 @@ impl CollisionIndex {
                 continue;
             }
 
-            if !polygon_intersects_box(&grid_query, &shape.bounds()) || !shows(feature) {
+            if !polygon_intersects_box(&integer_query, &shape.bounds()) || !shows(feature) {
                 continue;
             }
 
@@ -335,26 +333,15 @@ impl CollisionIndex {
     }
 }
 
-fn polygon_intersects_box(polygon: &[Point<f32>], bbox: &Aabb) -> bool {
-    // The integer polygon test, whose conversion limits the query's accuracy
-    // to a pixel.
-    let mut integer_polygon = GeometryCoordinates::new();
-    for point in polygon {
-        integer_polygon.push(Point::new(point.x as i16, point.y as i16));
-    }
-    let min_x1 = bbox.min.x as i16;
-    let max_y1 = bbox.max.y as i16;
-    let min_y1 = bbox.min.y as i16;
-    let max_x1 = bbox.max.x as i16;
-
-    let bbox_points: GeometryCoordinates = vec![
-        Point::new(min_x1, min_y1),
-        Point::new(max_x1, min_y1),
-        Point::new(max_x1, max_y1),
-        Point::new(min_x1, max_y1),
-    ];
-
-    polygon_intersects_polygon(&integer_polygon, &bbox_points)
+/// Whether `polygon`, in integer grid pixels, touches `bbox`, whose corners
+/// truncate to integers as the polygon's points did: the test is accurate to a
+/// pixel.
+fn polygon_intersects_box(polygon: &[GeometryCoordinate], bbox: &Aabb) -> bool {
+    let (min_x, min_y) = (bbox.min.x as i16, bbox.min.y as i16);
+    let (max_x, max_y) = (bbox.max.x as i16, bbox.max.y as i16);
+    let corners =
+        [Point::new(min_x, min_y), Point::new(max_x, min_y), Point::new(max_x, max_y), Point::new(min_x, max_y)];
+    polygon_intersects_polygon(polygon, &corners)
 }
 
 #[cfg(test)]
