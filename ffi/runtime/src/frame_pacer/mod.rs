@@ -3,11 +3,11 @@
 //! is ready for it rather than on a timer of its own.
 //!
 //! A [`VsyncSource`] reports each refresh. [`FramePacer::new`] follows the
-//! platform's display: a `CADisplayLink` on macOS, iOS and tvOS, the calling
-//! thread's `AChoreographer` on Android, and an `OH_NativeVSync` on
-//! `OpenHarmony`. On macOS, iOS and tvOS, `FramePacer::for_view` follows
-//! the display that a view's window is on. A host with a source of its own
-//! gives it to [`FramePacer::with_source`].
+//! platform's display: a `CADisplayLink` on macOS, iOS and tvOS, an
+//! `AChoreographer` on Android, and an `OH_NativeVSync` on `OpenHarmony`. On
+//! macOS, iOS and tvOS, `FramePacer::for_view` follows the display that a
+//! view's window is on. A host with a source of its own gives it to
+//! [`FramePacer::with_source`].
 
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
@@ -180,13 +180,12 @@ struct PacerState {
 
 impl FramePacer {
     /// A pacer on the platform's main display. It calls back on a thread of
-    /// its own, or on Android, on the calling thread's looper.
+    /// its own.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) elsewhere,
-    /// including before macOS 14, with
-    /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) on Android when the
-    /// calling thread has no `ALooper`, and with
-    /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) without a display.
+    /// including before macOS 14, and with
+    /// [`ErrorKind::Failed`](mln_style::error::ErrorKind) without a display or
+    /// when the platform source cannot start.
     pub fn new(limit: Option<Limit>) -> Result<Arc<Self>, Error> {
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         let source = |vsyncs, limit| apple::display_link::DisplayLinkSource::new(vsyncs, limit, None);

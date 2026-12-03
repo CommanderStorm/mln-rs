@@ -103,10 +103,7 @@ fn options_check_their_fields_limit_and_view() {
     } else {
         MLN_STATUS_UNSUPPORTED
     };
-    // Android's pacer needs a looper, which the tests' threads don't have.
-    if cfg!(not(target_os = "android")) {
-        assert_eq!(set_pacing(session, Some(&unset)), expected);
-    }
+    assert_eq!(set_pacing(session, Some(&unset)), expected);
     end(runtime, map, session);
 }
 
@@ -265,7 +262,7 @@ fn null_options_stop_pacing() {
 // MARK: - The display's frames
 
 /// The platforms with a display to follow from any thread.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_env = "ohos"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "android", target_env = "ohos"))]
 mod display {
     use super::*;
 

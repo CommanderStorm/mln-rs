@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "android"))]
 use mln_runtime::frame_pacer::Limit;
 use mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
 use mln_runtime::{
@@ -280,7 +280,7 @@ fn a_session_with_a_redraw_wake_takes_no_pacer() {
 }
 
 /// The platform's display paces a session, where it has a pacer.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "android"))]
 #[test]
 fn the_platforms_display_paces_a_session() {
     let runtime = runtime();

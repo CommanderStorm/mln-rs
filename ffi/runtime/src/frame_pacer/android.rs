@@ -1,9 +1,17 @@
-//! The pacer's source on Android: the `AChoreographer` of the thread that
-//! creates it.
+//! The pacer's source on Android: an `AChoreographer` on a looper thread of
+//! the library's own.
 
-/// `AChoreographer` works only on its looper's thread, so a request from
-/// another thread signals an eventfd that the looper watches, and the watch's
-/// callback posts the frame callback.
+/// `AChoreographer` works only on a thread with an `ALooper`, and Android
+/// stores each thread's `AChoreographer` in a raw thread-local pointer with no
+/// destroy API, so spawning a new thread per pacer would leak an
+/// `AChoreographer`, its `ALooper`, and their file descriptors when each thread
+/// exited. Instead, every pacer shares one library-owned looper thread started
+/// on first use, independent of any caller's thread or UI looper. When no pacer
+/// is active, the thread exits `ALooper_pollOnce` and parks on a Rust condvar
+/// so it is not polling `ALooper` if the process exits.
+///
+/// A request registers the pacer's [`Vsyncs`] and signals an eventfd that the
+/// thread's looper watches, and the watch's callback posts the frame callback.
 ///
 /// `AChoreographer` can stop while the phone's display is off, even while a
 /// Surface on another display, such as a car's, still shows the map. So each
@@ -13,19 +21,17 @@
 /// first again. The pacer's throttle keeps the timer's frames within its
 /// limit, as it does the vsyncs, so the source follows no limit of its own,
 /// and a new one needs nothing from it.
-///
-/// A posted frame callback can't be cancelled, and the looper keeps calling
-/// a watch's callback until the callback ends the watch, so each of them
-/// holds the [`LooperSide`] until it runs for the last time.
 #[cfg(target_os = "android")]
 pub(crate) mod choreographer {
+    use core::cell::Cell;
     use core::ffi::{c_int, c_long, c_void};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, OnceLock, mpsc};
+    use std::thread::{self, ThreadId};
     use std::time::Duration;
 
     use mln_style::error::Error;
-    use parking_lot::Mutex;
+    use parking_lot::{Condvar, Mutex};
 
     use crate::frame_pacer::{Limit, VsyncSource, Vsyncs, catch_callback};
 
@@ -50,11 +56,18 @@ pub(crate) mod choreographer {
     type PostFrameCallback64 = unsafe extern "C" fn(*mut AChoreographer, FrameCallback64, *mut c_void);
 
     const ALOOPER_POLL_CALLBACK: c_int = -2;
+    const ALOOPER_POLL_ERROR: c_int = -4;
     const ALOOPER_EVENT_INPUT: c_int = 1;
 
     #[link(name = "android")]
     unsafe extern "C" {
-        fn ALooper_forThread() -> *mut ALooper;
+        fn ALooper_prepare(opts: c_int) -> *mut ALooper;
+        fn ALooper_pollOnce(
+            timeout_millis: c_int,
+            out_fd: *mut c_int,
+            out_events: *mut c_int,
+            out_data: *mut *mut c_void,
+        ) -> c_int;
         fn ALooper_addFd(
             looper: *mut ALooper,
             fd: c_int,
@@ -126,68 +139,92 @@ pub(crate) mod choreographer {
         false
     }
 
-    /// What the looper thread's callbacks share with the pacer. The watches
-    /// of the eventfd and the timerfd and a posted frame callback each hold
-    /// it until they end, so it can outlive the pacer.
-    struct LooperSide {
-        looper: *mut ALooper,
-        choreographer: *mut AChoreographer,
-        event_fd: c_int,
-        timer_fd: c_int,
-        thread: libc::pid_t,
-        vsyncs: Vsyncs,
-        stopping: AtomicBool,
-        /// Used only on the looper's thread, and never locked while the
-        /// pacer runs.
-        state: Mutex<LooperState>,
-    }
-
-    // SAFETY: the looper and the choreographer are used only on their
-    // thread, except `ALooper_*` calls, which are thread-safe.
-    unsafe impl Send for LooperSide {}
-    // SAFETY: as for `Send`.
-    unsafe impl Sync for LooperSide {}
+    /// The shared looper thread, once it started.
+    static THREAD: Mutex<Option<Arc<PacerThread>>> = Mutex::new(None);
 
     #[derive(Default)]
-    struct LooperState {
-        watch_hold: Option<Arc<LooperSide>>,
-        timer_hold: Option<Arc<LooperSide>>,
-        frame_hold: Option<Arc<LooperSide>>,
-        /// Whether the pacer waits for a frame that neither a vsync nor the
-        /// timer has sent.
-        requested: bool,
-        /// Whether the timer sent the last frame.
-        vsync_stopped: bool,
-        last_frame_time: Option<Duration>,
+    struct SharedState {
+        /// Number of live [`ChoreographerSource`]s using the thread.
+        active: usize,
+        /// Incremented whenever `active` drops to 0 so callbacks posted in an
+        /// earlier active period cannot satisfy a later period's requests.
+        epoch: u64,
+        /// Whether the looper thread is currently in its `ALooper_pollOnce`
+        /// loop rather than parked on `wake_cv`.
+        polling: bool,
+        /// Whether the looper thread stopped after an `ALOOPER_POLL_ERROR`.
+        failed: bool,
+        next_id: u64,
+        /// Pacers waiting for the next refresh, keyed by source ID.
+        waiting: BTreeMap<u64, Vsyncs>,
     }
 
-    impl Drop for LooperSide {
+    /// The process-wide looper thread shared by all Android frame pacers.
+    struct PacerThread {
+        id: OnceLock<ThreadId>,
+        event_fd: c_int,
+        state: Mutex<SharedState>,
+        /// Wakes the thread when `active` transitions from 0 to non-zero.
+        wake_cv: Condvar,
+        /// Notifies a thread dropping the last pacer once the looper thread has
+        /// left `ALooper_pollOnce` (or another pacer became active).
+        idle_cv: Condvar,
+    }
+
+    impl Drop for PacerThread {
         fn drop(&mut self) {
-            // SAFETY: the side's own descriptors, which no watch uses now.
-            unsafe {
-                libc::close(self.event_fd);
-                libc::close(self.timer_fd);
+            // SAFETY: the thread's own eventfd, closed only if startup failed
+            // before the thread was stored in `THREAD`.
+            unsafe { libc::close(self.event_fd) };
+        }
+    }
+
+    impl PacerThread {
+        /// Returns the shared looper thread, starting it on first use.
+        fn get() -> Result<Arc<Self>, Error> {
+            let mut started = THREAD.lock();
+            if let Some(thread) = started.as_ref() {
+                return Ok(Arc::clone(thread));
+            }
+            // SAFETY: flags only.
+            let event_fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+            if event_fd < 0 {
+                return Err(Error::failed("the frame pacer could not create an eventfd"));
+            }
+            let thread = Arc::new(Self {
+                id: OnceLock::new(),
+                event_fd,
+                state: Mutex::new(SharedState::default()),
+                wake_cv: Condvar::new(),
+                idle_cv: Condvar::new(),
+            });
+            let (ready, readied) = mpsc::sync_channel(1);
+            let worker = Arc::clone(&thread);
+            let handle = thread::Builder::new()
+                .name("MLN frame pacer".into())
+                .spawn(move || run(&worker, &ready))
+                .map_err(|error| Error::failed(format!("the frame pacer could not start its thread: {error}")))?;
+            match readied.recv() {
+                Ok(Ok(())) => {
+                    *started = Some(Arc::clone(&thread));
+                    Ok(thread)
+                }
+                Ok(Err(error)) => {
+                    let _ = handle.join();
+                    Err(error)
+                }
+                Err(_) => {
+                    let _ = handle.join();
+                    Err(Error::failed("the frame pacer's thread stopped before starting its looper"))
+                }
             }
         }
-    }
 
-    impl LooperSide {
-        fn data(self: &Arc<Self>) -> *mut c_void {
-            Arc::as_ptr(self).cast_mut().cast()
+        fn is_current(&self) -> bool {
+            self.id.get().is_some_and(|&id| id == thread::current().id())
         }
 
-        /// The side that a callback's `data` names, which a hold keeps.
-        ///
-        /// # Safety
-        ///
-        /// `data` is a [`data`](Self::data) whose hold the callback hasn't
-        /// dropped.
-        unsafe fn from_data<'a>(data: *mut c_void) -> &'a Self {
-            // SAFETY: the caller's contract.
-            unsafe { &*data.cast::<Self>() }
-        }
-
-        fn signal(&self) {
+        fn wake(&self) {
             let one = 1_u64;
             // A write that fails because the counter is full still leaves
             // the looper a signal to read.
@@ -196,86 +233,136 @@ pub(crate) mod choreographer {
                 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
             {}
         }
+    }
 
-        /// Sends a frame at `time` to the pacer. Runs on the looper's thread.
-        fn send_frame(&self, time: Duration, from_vsync: bool) {
-            let time = {
-                let mut state = self.state.lock();
-                state.requested = false;
-                state.vsync_stopped = !from_vsync;
-                // A vsync's time can come before the time of a timer frame
-                // sent just before it.
-                let time = state.last_frame_time.map_or(time, |last| time.max(last + Duration::from_nanos(1)));
-                state.last_frame_time = Some(time);
-                time
+    /// State owned solely by the looper thread.
+    struct Looper {
+        looper: *mut ALooper,
+        choreographer: Cell<*mut AChoreographer>,
+        thread: Arc<PacerThread>,
+        timer_fd: c_int,
+        /// Whether any pacer waits for a frame that neither a vsync nor the
+        /// timer has sent.
+        requested: Cell<bool>,
+        /// Whether an `AChoreographer` frame callback is currently posted.
+        frame_posted: Cell<bool>,
+        /// The active-period `epoch` when the currently posted `AChoreographer`
+        /// callback was scheduled.
+        posted_epoch: Cell<u64>,
+        /// Whether the timer sent the last frame.
+        vsync_stopped: Cell<bool>,
+        last_frame_time: Cell<Option<Duration>>,
+    }
+
+    impl Drop for Looper {
+        fn drop(&mut self) {
+            // SAFETY: this thread's own looper and descriptors.
+            unsafe {
+                ALooper_removeFd(self.looper, self.thread.event_fd);
+                ALooper_removeFd(self.looper, self.timer_fd);
+                libc::close(self.timer_fd);
+            }
+        }
+    }
+
+    impl Looper {
+        /// Sends a frame at `time` to every waiting pacer. Runs on the looper's
+        /// thread. For native vsyncs (`expected_epoch = Some(epoch)`), checks
+        /// that the active-period epoch matches under the same lock that takes
+        /// `waiting`, returning `Err((current_epoch, has_waiting))` if the
+        /// callback predates the current active period.
+        fn send_frame(&self, time: Duration, expected_epoch: Option<u64>) -> Result<(), (u64, bool)> {
+            let waiters: Vec<Vsyncs> = {
+                let mut state = self.thread.state.lock();
+                if let Some(expected) = expected_epoch
+                    && state.epoch != expected
+                {
+                    return Err((state.epoch, !state.waiting.is_empty()));
+                }
+                core::mem::take(&mut state.waiting).into_values().collect()
             };
+            self.requested.set(false);
+            self.vsync_stopped.set(expected_epoch.is_none());
             arm_timer(self.timer_fd, Duration::ZERO);
-            self.vsyncs.vsync(time);
+            if waiters.is_empty() {
+                return Ok(());
+            }
+            // A vsync's time can come before the time of a timer frame
+            // sent just before it.
+            let time = self.last_frame_time.get().map_or(time, |last| time.max(last + Duration::from_nanos(1)));
+            self.last_frame_time.set(Some(time));
+            #[cfg(test)]
+            if expected_epoch.is_some() {
+                tests::record_vsync_frame();
+            }
+            // Each waiter's panic is caught alone, so one pacer's panic
+            // can't leave the other pacers, already taken from `waiting`,
+            // waiting for a refresh forever.
+            for vsyncs in waiters {
+                catch_callback((), || vsyncs.vsync(time));
+            }
+            Ok(())
+        }
+
+        fn post_frame(&self, epoch: u64, data: *mut c_void) {
+            self.frame_posted.set(true);
+            self.posted_epoch.set(epoch);
+            // SAFETY: this thread's choreographer, initialized before the
+            // looper polls, and `data` points to `self` for the thread's
+            // lifetime.
+            unsafe {
+                let choreographer = self.choreographer.get();
+                match post_frame_callback64() {
+                    Some(post) => post(choreographer, on_frame64, data),
+                    None => AChoreographer_postFrameCallback(choreographer, on_frame, data),
+                }
+            }
         }
 
         /// Asks for a frame. Runs on the looper's thread.
-        fn request_frame(self: &Arc<Self>) {
-            let mut state = self.state.lock();
-            if std::mem::replace(&mut state.requested, true) {
+        fn request_frame(&self, epoch: u64, data: *mut c_void) {
+            if self.requested.replace(true) {
                 return;
             }
-            // A frame callback that is still posted serves this request.
-            if state.frame_hold.is_none() && !choreographer_stopped() {
-                state.frame_hold = Some(Arc::clone(self));
-                // SAFETY: the choreographer of this thread, and a callback
-                // whose data the hold keeps.
-                unsafe {
-                    match post_frame_callback64() {
-                        Some(post) => post(self.choreographer, on_frame64, self.data()),
-                        None => AChoreographer_postFrameCallback(self.choreographer, on_frame, self.data()),
-                    }
-                }
+            // A frame callback that is still posted serves this request (or, if
+            // it predates the current epoch, triggers a fresh post once it
+            // drains).
+            if !self.frame_posted.get() && !choreographer_stopped() {
+                self.post_frame(epoch, data);
             }
-            let delay = if state.vsync_stopped { TIMER_FRAME_INTERVAL } else { VSYNC_TIMEOUT };
-            drop(state);
+            let delay = if self.vsync_stopped.get() { TIMER_FRAME_INTERVAL } else { VSYNC_TIMEOUT };
             arm_timer(self.timer_fd, delay);
         }
 
-        /// Runs the frame callback that `data` names, with its frame time.
-        ///
-        /// # Safety
-        ///
-        /// `data` is a [`data`](Self::data) that a frame callback was posted
-        /// with, and whose callback this is.
-        unsafe fn run_frame_callback(data: *mut c_void, time: Duration) {
-            // SAFETY: the frame hold keeps the side until this takes it.
-            let side = unsafe { Self::from_data(data) };
-            // The hold lets go of the side once the frame has run.
-            let hold = side.state.lock().frame_hold.take();
-            if let Some(side) = hold {
-                side.run_frame(time);
-            }
-        }
-
-        fn run_frame(&self, time: Duration) {
-            // Leaves armed the timer that ends the timer's watch.
-            if self.stopping.load(Ordering::SeqCst) {
+        fn run_frame(&self, time: Duration, data: *mut c_void) {
+            self.frame_posted.set(false);
+            if !self.requested.get() {
+                // A frame callback that was posted before the timer took
+                // over shows that vsyncs arrive again.
+                self.vsync_stopped.set(false);
                 return;
             }
-            let requested = {
-                let mut state = self.state.lock();
-                if !state.requested {
-                    // A frame callback that was posted before the timer took
-                    // over shows that vsyncs arrive again.
-                    state.vsync_stopped = false;
+            if let Err((current_epoch, has_waiting)) = self.send_frame(time, Some(self.posted_epoch.get())) {
+                // Discard a callback posted in an earlier active period; if a
+                // pacer is waiting in the new period, post a fresh callback
+                // while keeping `requested` and the fallback timer active.
+                self.vsync_stopped.set(false);
+                if has_waiting && !choreographer_stopped() {
+                    self.post_frame(current_epoch, data);
+                } else {
+                    self.requested.set(false);
+                    arm_timer(self.timer_fd, Duration::ZERO);
                 }
-                state.requested
-            };
-            if requested {
-                self.send_frame(time, true);
             }
         }
     }
 
     unsafe extern "C" fn on_frame64(frame_time_nanos: i64, data: *mut c_void) {
         catch_callback((), || {
-            // SAFETY: the data of a frame callback that the side posted.
-            unsafe { LooperSide::run_frame_callback(data, Duration::from_nanos(frame_time_nanos.max(0) as u64)) };
+            // SAFETY: `data` is the `Looper` that posted this callback, live
+            // until the thread exits.
+            let looper = unsafe { &*data.cast::<Looper>() };
+            looper.run_frame(Duration::from_nanos(frame_time_nanos.max(0) as u64), data);
         });
     }
 
@@ -297,251 +384,359 @@ pub(crate) mod choreographer {
                     time -= LOW_BITS + 1;
                 }
             }
-            // SAFETY: the data of a frame callback that the side posted.
-            unsafe { LooperSide::run_frame_callback(data, Duration::from_nanos(time.max(0) as u64)) };
+            // SAFETY: `data` is the `Looper` that posted this callback, live
+            // until the thread exits.
+            let looper = unsafe { &*data.cast::<Looper>() };
+            looper.run_frame(Duration::from_nanos(time.max(0) as u64), data);
         });
     }
 
     unsafe extern "C" fn on_signal(fd: c_int, _events: c_int, data: *mut c_void) -> c_int {
         catch_callback(1, || {
-            // SAFETY: the watch hold keeps the side until the stop below drops
-            // it.
-            let side = unsafe { LooperSide::from_data(data) };
+            // SAFETY: `data` is the `Looper` that registered this watch, live
+            // until the thread exits.
+            let looper = unsafe { &*data.cast::<Looper>() };
             read_counter(fd);
-            if !side.stopping.load(Ordering::SeqCst) {
-                let hold = side.state.lock().watch_hold.clone();
-                if let Some(side) = hold {
-                    side.request_frame();
-                }
-                return 1;
+            let request_epoch = {
+                let state = looper.thread.state.lock();
+                (!state.waiting.is_empty()).then_some(state.epoch)
+            };
+            if let Some(epoch) = request_epoch {
+                looper.request_frame(epoch, data);
             }
-            // Wakes the timer's watch, so that it ends too.
-            arm_timer(side.timer_fd, Duration::from_nanos(1));
-            // Ends the watch before the side can close the eventfd, which the
-            // looper would otherwise still watch when this returns.
-            // SAFETY: this thread's looper, which watches `fd`.
-            unsafe { ALooper_removeFd(side.looper, fd) };
-            let hold = side.state.lock().watch_hold.take();
-            drop(hold);
-            0
+            1
         })
     }
 
     unsafe extern "C" fn on_timer(fd: c_int, _events: c_int, data: *mut c_void) -> c_int {
         catch_callback(1, || {
-            // SAFETY: the timer hold keeps the side until the stop below drops
-            // it.
-            let side = unsafe { LooperSide::from_data(data) };
+            // SAFETY: `data` is the `Looper` that registered this watch, live
+            // until the thread exits.
+            let looper = unsafe { &*data.cast::<Looper>() };
             // A timer that a frame disarmed after it expired has nothing to
             // read.
             let expired = read_counter(fd);
-            if !side.stopping.load(Ordering::SeqCst) {
-                let requested = side.state.lock().requested;
-                if expired && requested {
-                    side.send_frame(monotonic_now(), false);
-                }
-                return 1;
+            if expired && looper.requested.get() {
+                let _ = looper.send_frame(monotonic_now(), None);
             }
-            // SAFETY: this thread's looper, which watches `fd`.
-            unsafe { ALooper_removeFd(side.looper, fd) };
-            let hold = side.state.lock().timer_hold.take();
-            drop(hold);
-            0
+            1
         })
     }
 
-    /// A pacer's choreographer and its looper thread.
+    /// The shared looper thread's body.
+    fn run(thread: &Arc<PacerThread>, ready: &mpsc::SyncSender<Result<(), Error>>) {
+        let _ = thread.id.set(thread::current().id());
+
+        // SAFETY: prepares this thread's own looper.
+        let looper = unsafe { ALooper_prepare(0) };
+        if looper.is_null() {
+            let _ = ready.send(Err(Error::failed("the frame pacer could not prepare an ALooper")));
+            return;
+        }
+        // Create the timerfd and register both watches before obtaining the
+        // non-destroyable `AChoreographer`, so a failure here leaks none.
+        // SAFETY: flags only.
+        let timer_fd = unsafe { libc::timerfd_create(libc::CLOCK_MONOTONIC, libc::TFD_CLOEXEC | libc::TFD_NONBLOCK) };
+        if timer_fd < 0 {
+            let _ = ready.send(Err(Error::failed("the frame pacer could not create a timerfd")));
+            return;
+        }
+
+        // Heap-allocated so `data` stays at a fixed address for the thread's
+        // lifetime.
+        let looper_state = Box::new(Looper {
+            looper,
+            choreographer: Cell::new(core::ptr::null_mut()),
+            thread: Arc::clone(thread),
+            timer_fd,
+            requested: Cell::new(false),
+            frame_posted: Cell::new(false),
+            posted_epoch: Cell::new(0),
+            vsync_stopped: Cell::new(false),
+            last_frame_time: Cell::new(None),
+        });
+        let data = core::ptr::from_ref(&*looper_state).cast_mut().cast::<c_void>();
+
+        // SAFETY: this thread's looper, and `looper_state` stays alive at
+        // `data` until `Drop` removes the watches.
+        let added = unsafe {
+            ALooper_addFd(looper, thread.event_fd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, Some(on_signal), data)
+        };
+        if added != 1 {
+            let _ = ready.send(Err(Error::failed("the frame pacer could not watch its eventfd")));
+            return;
+        }
+        // SAFETY: as above.
+        let added = unsafe {
+            ALooper_addFd(
+                looper,
+                looper_state.timer_fd,
+                ALOOPER_POLL_CALLBACK,
+                ALOOPER_EVENT_INPUT,
+                Some(on_timer),
+                data,
+            )
+        };
+        if added != 1 {
+            let _ = ready.send(Err(Error::failed("the frame pacer could not watch its timerfd")));
+            return;
+        }
+        // SAFETY: this thread has a looper.
+        let choreographer = unsafe { AChoreographer_getInstance() };
+        if choreographer.is_null() {
+            let _ = ready.send(Err(Error::failed("the frame pacer could not get an AChoreographer")));
+            return;
+        }
+        looper_state.choreographer.set(choreographer);
+
+        if ready.send(Ok(())).is_err() {
+            return;
+        }
+
+        loop {
+            {
+                let mut state = thread.state.lock();
+                state.polling = false;
+                thread.idle_cv.notify_all();
+                while state.active == 0 {
+                    thread.wake_cv.wait(&mut state);
+                }
+                state.polling = true;
+            }
+
+            let mut poll_error = false;
+            while thread.state.lock().active > 0 {
+                // SAFETY: this thread's own looper, and no outputs.
+                let result = unsafe {
+                    ALooper_pollOnce(-1, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut())
+                };
+                if result == ALOOPER_POLL_ERROR {
+                    poll_error = true;
+                    break;
+                }
+            }
+
+            looper_state.requested.set(false);
+            arm_timer(looper_state.timer_fd, Duration::ZERO);
+
+            if poll_error {
+                let mut state = thread.state.lock();
+                state.failed = true;
+                state.polling = false;
+                thread.idle_cv.notify_all();
+                break;
+            }
+        }
+    }
+
+    /// A pacer's handle to the shared Android choreographer thread.
     pub(crate) struct ChoreographerSource {
-        side: Arc<LooperSide>,
+        thread: Arc<PacerThread>,
+        id: u64,
+        vsyncs: Vsyncs,
     }
 
     impl ChoreographerSource {
         pub(crate) fn new(vsyncs: Vsyncs, _limit: Option<Limit>) -> Result<Self, Error> {
-            // SAFETY: no arguments.
-            let looper = unsafe { ALooper_forThread() };
-            if looper.is_null() {
-                return Err(Error::invalid_state("the calling thread has no ALooper"));
-            }
-            // SAFETY: no arguments; this thread has a looper.
-            let choreographer = unsafe { AChoreographer_getInstance() };
-            if choreographer.is_null() {
-                return Err(Error::failed("the calling thread has no AChoreographer"));
-            }
-            // SAFETY: flags only.
-            let event_fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-            if event_fd < 0 {
-                return Err(Error::failed("the frame pacer could not create an eventfd"));
-            }
-            // SAFETY: flags only.
-            let timer_fd =
-                unsafe { libc::timerfd_create(libc::CLOCK_MONOTONIC, libc::TFD_CLOEXEC | libc::TFD_NONBLOCK) };
-            if timer_fd < 0 {
-                // SAFETY: the eventfd above.
-                unsafe { libc::close(event_fd) };
-                return Err(Error::failed("the frame pacer could not create a timerfd"));
-            }
-            let side = Arc::new(LooperSide {
-                looper,
-                choreographer,
-                event_fd,
-                timer_fd,
-                // SAFETY: no arguments.
-                thread: unsafe { libc::gettid() },
-                vsyncs,
-                stopping: AtomicBool::new(false),
-                state: Mutex::new(LooperState::default()),
-            });
-            let source = Self { side: Arc::clone(&side) };
-            side.state.lock().watch_hold = Some(Arc::clone(&side));
-            // SAFETY: this thread's looper, and a callback whose data the
-            // watch hold keeps.
-            let added = unsafe {
-                ALooper_addFd(
-                    looper,
-                    event_fd,
-                    ALOOPER_POLL_CALLBACK,
-                    ALOOPER_EVENT_INPUT,
-                    Some(on_signal),
-                    side.data(),
-                )
+            let thread = PacerThread::get()?;
+            let id = {
+                let mut state = thread.state.lock();
+                if state.failed {
+                    return Err(Error::failed("the frame pacer's looper stopped with an error"));
+                }
+                state.active += 1;
+                state.next_id += 1;
+                let id = state.next_id;
+                thread.wake_cv.notify_all();
+                thread.idle_cv.notify_all();
+                id
             };
-            if added != 1 {
-                side.state.lock().watch_hold = None;
-                // Dropping the source signals a stop that no watch reads.
-                return Err(Error::failed("the frame pacer could not watch its eventfd"));
-            }
-            side.state.lock().timer_hold = Some(Arc::clone(&side));
-            // SAFETY: as above.
-            let added = unsafe {
-                ALooper_addFd(looper, timer_fd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, Some(on_timer), side.data())
-            };
-            if added != 1 {
-                side.state.lock().timer_hold = None;
-                // Dropping the source ends the eventfd's watch.
-                return Err(Error::failed("the frame pacer could not watch its timerfd"));
-            }
-            Ok(source)
+            Ok(Self { thread, id, vsyncs })
         }
     }
 
     impl VsyncSource for ChoreographerSource {
         fn schedule(&self) {
-            // SAFETY: no arguments.
-            if unsafe { libc::gettid() } == self.side.thread {
-                self.side.request_frame();
-            } else {
-                self.side.signal();
-            }
+            self.thread.state.lock().waiting.insert(self.id, self.vsyncs.clone());
+            self.thread.wake();
         }
     }
 
     impl Drop for ChoreographerSource {
-        /// Ends the watches, which let go of the side once they see the
-        /// signal.
+        /// Stops polling once the last pacer drops, waiting for the looper
+        /// thread to park unless this runs on that thread itself (such as when
+        /// a pacer is dropped from its own refresh callback).
         fn drop(&mut self) {
-            self.side.stopping.store(true, Ordering::SeqCst);
-            self.side.signal();
+            let mut state = self.thread.state.lock();
+            state.waiting.remove(&self.id);
+            state.active -= 1;
+            if state.active == 0 {
+                state.epoch = state.epoch.wrapping_add(1);
+                self.thread.wake();
+                if !self.thread.is_current() {
+                    while state.polling && state.active == 0 {
+                        self.thread.idle_cv.wait(&mut state);
+                    }
+                }
+            }
         }
     }
+
     #[cfg(test)]
     mod tests {
-        use std::cell::Cell;
-        use std::sync::mpsc;
-
-        use mln_style::error::ErrorKind;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
         use super::*;
         use crate::frame_pacer::{FramePacer, RefreshWaiter};
 
-        unsafe extern "C" {
-            fn ALooper_prepare(options: c_int) -> *mut ALooper;
-            fn ALooper_pollOnce(
-                timeout_millis: c_int,
-                out_fd: *mut c_int,
-                out_events: *mut c_int,
-                out_data: *mut *mut c_void,
-            ) -> c_int;
-            fn ALooper_wake(looper: *mut ALooper);
-        }
-
-        thread_local! {
-            /// Whether this thread's choreographer reports no vsyncs, as it
-            /// can while the display is off.
-            static CHOREOGRAPHER_STOPPED: Cell<bool> = const { Cell::new(false) };
-        }
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+        static CHOREOGRAPHER_STOPPED: AtomicBool = AtomicBool::new(false);
+        static VSYNC_FRAMES: AtomicUsize = AtomicUsize::new(0);
 
         pub(super) fn choreographer_stopped() -> bool {
-            CHOREOGRAPHER_STOPPED.get()
+            CHOREOGRAPHER_STOPPED.load(Ordering::SeqCst)
         }
 
-        struct Looper(*mut ALooper);
+        pub(super) fn record_vsync_frame() {
+            VSYNC_FRAMES.fetch_add(1, Ordering::SeqCst);
+        }
 
-        // SAFETY: other threads only wake the looper, which is thread-safe.
-        unsafe impl Send for Looper {}
+        struct StopChoreographer;
 
-        /// Runs `body` with a pacer on a thread that polls its looper, as an
-        /// app's main thread does, and whose choreographer reports no vsyncs
-        /// when `choreographer_stopped` says so. Stops the thread after, even
-        /// when `body` panics.
-        fn with_looper_pacer(choreographer_stopped: bool, body: impl FnOnce(&FramePacer)) {
-            let stop = Arc::new(AtomicBool::new(false));
-            let (ready, readied) = mpsc::channel();
-            let thread = std::thread::spawn({
-                let stop = Arc::clone(&stop);
-                move || {
-                    CHOREOGRAPHER_STOPPED.set(choreographer_stopped);
-                    // SAFETY: prepares this thread's own looper.
-                    let looper = unsafe { ALooper_prepare(0) };
-                    let _ = ready.send((Looper(looper), FramePacer::new(None)));
-                    while !stop.load(Ordering::SeqCst) {
-                        // SAFETY: this thread's looper, and no outputs.
-                        unsafe {
-                            ALooper_pollOnce(-1, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut())
-                        };
-                    }
-                }
-            });
-            let (looper, pacer) = readied.recv().unwrap();
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(&pacer.unwrap())));
-            stop.store(true, Ordering::SeqCst);
-            // SAFETY: the thread's looper, which lives until the thread ends.
-            unsafe { ALooper_wake(looper.0) };
-            thread.join().unwrap();
-            if let Err(panic) = outcome {
-                std::panic::resume_unwind(panic);
+        impl StopChoreographer {
+            fn new() -> Self {
+                CHOREOGRAPHER_STOPPED.store(true, Ordering::SeqCst);
+                Self
+            }
+        }
+
+        impl Drop for StopChoreographer {
+            fn drop(&mut self) {
+                CHOREOGRAPHER_STOPPED.store(false, Ordering::SeqCst);
             }
         }
 
         /// Expects the pacer to call a waiter back at each of a few requests,
-        /// from another thread than the looper's, at increasing times.
-        fn expect_refreshes(pacer: &FramePacer) {
+        /// from another thread than the calling thread, at increasing times,
+        /// and returns the callback thread's ID.
+        fn expect_refreshes(pacer: &FramePacer) -> ThreadId {
+            let caller = thread::current().id();
             let (sender, refreshes) = mpsc::channel();
             let waiter: Arc<dyn RefreshWaiter> = Arc::new(move |time| {
-                let _ = sender.send(time);
+                let _ = sender.send((thread::current().id(), time));
             });
             let mut last = Duration::ZERO;
+            let mut callback_thread = None;
             for _ in 0..3 {
                 pacer.request(&waiter);
-                let time = refreshes.recv().expect("the pacer calls back");
+                let (thread_id, time) = refreshes.recv().expect("the pacer calls back");
+                assert_ne!(thread_id, caller);
                 assert!(time > last);
                 last = time;
+                callback_thread = Some(thread_id);
             }
+            callback_thread.unwrap()
         }
 
         #[test]
-        fn a_thread_without_a_looper_makes_no_pacer() {
-            let error = std::thread::spawn(|| FramePacer::new(None).err().unwrap()).join().unwrap();
-            assert_eq!(error.kind, ErrorKind::InvalidState);
+        fn a_choreographer_calls_back_at_vsyncs_without_a_caller_looper() {
+            let _serial = TEST_LOCK.lock();
+            let before = VSYNC_FRAMES.load(Ordering::SeqCst);
+            let pacer = FramePacer::new(None).unwrap();
+            expect_refreshes(&pacer);
+            assert!(VSYNC_FRAMES.load(Ordering::SeqCst) > before, "expected native AChoreographer vsync callbacks");
         }
 
         #[test]
-        fn a_choreographer_calls_back_at_vsyncs() {
-            with_looper_pacer(false, expect_refreshes);
+        fn pacers_reuse_one_looper_thread() {
+            let _serial = TEST_LOCK.lock();
+            let first_thread = {
+                let pacer = FramePacer::new(None).unwrap();
+                expect_refreshes(&pacer)
+            };
+            let second_thread = {
+                let pacer = FramePacer::new(None).unwrap();
+                expect_refreshes(&pacer)
+            };
+            assert_eq!(first_thread, second_thread);
+        }
+
+        #[test]
+        fn a_blocked_calling_looper_does_not_delay_refreshes() {
+            let _serial = TEST_LOCK.lock();
+            // Preparing an ALooper on the calling thread and never polling it
+            // simulates a busy host UI thread: the pacer's own looper thread
+            // must still deliver vsyncs.
+            thread::spawn(|| {
+                // SAFETY: prepares this test thread's own looper.
+                let looper = unsafe { ALooper_prepare(0) };
+                assert!(!looper.is_null());
+                let pacer = FramePacer::new(None).unwrap();
+                expect_refreshes(&pacer);
+            })
+            .join()
+            .unwrap();
         }
 
         #[test]
         fn the_timer_calls_back_while_the_choreographer_stops() {
-            with_looper_pacer(true, expect_refreshes);
+            let _serial = TEST_LOCK.lock();
+            let _stopped = StopChoreographer::new();
+            let before = VSYNC_FRAMES.load(Ordering::SeqCst);
+            let pacer = FramePacer::new(None).unwrap();
+            expect_refreshes(&pacer);
+            assert_eq!(VSYNC_FRAMES.load(Ordering::SeqCst), before);
+        }
+
+        #[test]
+        fn dropping_the_pacer_from_its_own_callback_does_not_deadlock() {
+            struct DropReporter(mpsc::Sender<ThreadId>);
+            impl Drop for DropReporter {
+                fn drop(&mut self) {
+                    let _ = self.0.send(thread::current().id());
+                }
+            }
+
+            // Fields drop in declaration order: `source` drops first, then
+            // `reporter` sends the thread that ran `Drop` once
+            // `ChoreographerSource::drop` has returned.
+            struct Tracked {
+                source: ChoreographerSource,
+                _reporter: DropReporter,
+            }
+            impl VsyncSource for Tracked {
+                fn schedule(&self) {
+                    self.source.schedule();
+                }
+            }
+
+            let _serial = TEST_LOCK.lock();
+
+            let (dropped_tx, dropped_rx) = mpsc::channel();
+            let (callback_tx, callback_rx) = mpsc::channel();
+            let pacer = FramePacer::with_source(None, |vsyncs, limit| {
+                Ok::<_, Error>(Tracked {
+                    source: ChoreographerSource::new(vsyncs, limit)?,
+                    _reporter: DropReporter(dropped_tx),
+                })
+            })
+            .unwrap();
+            // Move the only external `Arc` into `held` before requesting so
+            // the callback is guaranteed to drop the last external reference
+            // while `Vsyncs::vsync` holds the final `Arc` on the looper thread.
+            let held = Arc::new(Mutex::new(Some(pacer)));
+            let waiter: Arc<dyn RefreshWaiter> = Arc::new({
+                let held = Arc::clone(&held);
+                move |_| {
+                    let _ = callback_tx.send(thread::current().id());
+                    drop(held.lock().take());
+                }
+            });
+            held.lock().as_ref().unwrap().request(&waiter);
+            let callback_thread = callback_rx.recv().expect("the pacer calls back");
+            let drop_thread = dropped_rx.recv().expect("the source drops");
+            assert_eq!(drop_thread, callback_thread);
+            assert!(held.lock().is_none());
         }
     }
 }
