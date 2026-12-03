@@ -37,6 +37,40 @@ pub const MAX_DYNAMIC_PROPERTIES: usize = 256;
 /// Maximum number of data-driven paint properties (`u64` `constants_mask`).
 pub const MAX_DYNAMIC_DATA_DRIVEN_PAINT: usize = 64;
 
+/// Matches a dynamic value enum (`Self`) on its kind and evaluates `$body`
+/// with `$v` bound to whichever variant's value it holds.
+///
+/// - `each_kind!(value, v => body)` passes through the body's result. `String`
+///   and `Enum` hold the same type, so they share an arm.
+/// - `each_kind!((a, b), B, (x, y) => body, _ => fallback)` matches `a` and
+///   `b` (of enum `B`) on the same kind, and evaluates `fallback` when their
+///   kinds differ.
+macro_rules! each_kind {
+    ($value:expr, $v:ident => $body:expr) => {
+        match $value {
+            Self::Float($v) => $body,
+            Self::Bool($v) => $body,
+            Self::Color($v) => $body,
+            Self::Vec2($v) => $body,
+            Self::LatLng($v) => $body,
+            Self::Rotation($v) => $body,
+            Self::String($v) | Self::Enum($v) => $body,
+        }
+    };
+    ($pair:expr, $other:ident, ($a:ident, $b:ident) => $body:expr, _ => $fallback:expr) => {
+        match $pair {
+            (Self::Float($a), $other::Float($b)) => $body,
+            (Self::Bool($a), $other::Bool($b)) => $body,
+            (Self::Color($a), $other::Color($b)) => $body,
+            (Self::Vec2($a), $other::Vec2($b)) => $body,
+            (Self::LatLng($a), $other::LatLng($b)) => $body,
+            (Self::Rotation($a), $other::Rotation($b)) => $body,
+            (Self::String($a), $other::String($b)) | (Self::Enum($a), $other::Enum($b)) => $body,
+            _ => $fallback,
+        }
+    };
+}
+
 /// A dynamic property's type and default value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DynamicDefault {
@@ -481,41 +515,17 @@ impl DynamicPropertyValue {
 
     #[must_use]
     pub fn style_property(&self) -> StyleProperty {
-        match self {
-            Self::Float(v) => v.style_property(),
-            Self::Bool(v) => v.style_property(),
-            Self::Color(v) => v.style_property(),
-            Self::Vec2(v) => v.style_property(),
-            Self::LatLng(v) => v.style_property(),
-            Self::Rotation(v) => v.style_property(),
-            Self::String(v) | Self::Enum(v) => v.style_property(),
-        }
+        each_kind!(self, v => v.style_property())
     }
 
     #[must_use]
     pub fn is_undefined(&self) -> bool {
-        match self {
-            Self::Float(v) => v.is_undefined(),
-            Self::Bool(v) => v.is_undefined(),
-            Self::Color(v) => v.is_undefined(),
-            Self::Vec2(v) => v.is_undefined(),
-            Self::LatLng(v) => v.is_undefined(),
-            Self::Rotation(v) => v.is_undefined(),
-            Self::String(v) | Self::Enum(v) => v.is_undefined(),
-        }
+        each_kind!(self, v => v.is_undefined())
     }
 
     #[must_use]
     pub fn is_data_driven(&self) -> bool {
-        match self {
-            Self::Float(v) => v.is_data_driven(),
-            Self::Bool(v) => v.is_data_driven(),
-            Self::Color(v) => v.is_data_driven(),
-            Self::Vec2(v) => v.is_data_driven(),
-            Self::LatLng(v) => v.is_data_driven(),
-            Self::Rotation(v) => v.is_data_driven(),
-            Self::String(v) | Self::Enum(v) => v.is_data_driven(),
-        }
+        each_kind!(self, v => v.is_data_driven())
     }
 
     #[must_use]
@@ -525,28 +535,12 @@ impl DynamicPropertyValue {
 
     #[must_use]
     pub fn dependencies(&self) -> Dependency {
-        match self {
-            Self::Float(v) => v.dependencies(),
-            Self::Bool(v) => v.dependencies(),
-            Self::Color(v) => v.dependencies(),
-            Self::Vec2(v) => v.dependencies(),
-            Self::LatLng(v) => v.dependencies(),
-            Self::Rotation(v) => v.dependencies(),
-            Self::String(v) | Self::Enum(v) => v.dependencies(),
-        }
+        each_kind!(self, v => v.dependencies())
     }
 
     #[must_use]
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
-        match self {
-            Self::Float(v) => v.global_state_refs(),
-            Self::Bool(v) => v.global_state_refs(),
-            Self::Color(v) => v.global_state_refs(),
-            Self::Vec2(v) => v.global_state_refs(),
-            Self::LatLng(v) => v.global_state_refs(),
-            Self::Rotation(v) => v.global_state_refs(),
-            Self::String(v) | Self::Enum(v) => v.global_state_refs(),
-        }
+        each_kind!(self, v => v.global_state_refs())
     }
 }
 
@@ -567,137 +561,46 @@ impl DynamicTransitionable {
     #[must_use]
     pub fn style_property(&self, transition: bool) -> StyleProperty {
         if transition {
-            let options = match self {
-                Self::Float(v) => &v.options,
-                Self::Bool(v) => &v.options,
-                Self::Color(v) => &v.options,
-                Self::Vec2(v) => &v.options,
-                Self::LatLng(v) => &v.options,
-                Self::Rotation(v) => &v.options,
-                Self::String(v) | Self::Enum(v) => &v.options,
-            };
-            return make_transition_style_property(options);
+            return make_transition_style_property(self.options());
         }
-        match self {
-            Self::Float(v) => v.value.style_property(),
-            Self::Bool(v) => v.value.style_property(),
-            Self::Color(v) => v.value.style_property(),
-            Self::Vec2(v) => v.value.style_property(),
-            Self::LatLng(v) => v.value.style_property(),
-            Self::Rotation(v) => v.value.style_property(),
-            Self::String(v) | Self::Enum(v) => v.value.style_property(),
-        }
+        each_kind!(self, v => v.value.style_property())
     }
 
     #[must_use]
     pub(crate) fn options(&self) -> &PropertyTransition {
-        match self {
-            Self::Float(v) => &v.options,
-            Self::Bool(v) => &v.options,
-            Self::Color(v) => &v.options,
-            Self::Vec2(v) => &v.options,
-            Self::LatLng(v) => &v.options,
-            Self::Rotation(v) => &v.options,
-            Self::String(v) | Self::Enum(v) => &v.options,
-        }
+        each_kind!(self, v => &v.options)
     }
 
     fn set_options(&mut self, options: PropertyTransition) {
-        match self {
-            Self::Float(v) => v.options = options,
-            Self::Bool(v) => v.options = options,
-            Self::Color(v) => v.options = options,
-            Self::Vec2(v) => v.options = options,
-            Self::LatLng(v) => v.options = options,
-            Self::Rotation(v) => v.options = options,
-            Self::String(v) | Self::Enum(v) => v.options = options,
-        }
+        each_kind!(self, v => v.options = options);
     }
 
     fn value_eq(&self, value: &DynamicPropertyValue) -> bool {
-        match (self, value) {
-            (Self::Float(a), DynamicPropertyValue::Float(b)) => a.value == *b,
-            (Self::Bool(a), DynamicPropertyValue::Bool(b)) => a.value == *b,
-            (Self::Color(a), DynamicPropertyValue::Color(b)) => a.value == *b,
-            (Self::Vec2(a), DynamicPropertyValue::Vec2(b)) => a.value == *b,
-            (Self::LatLng(a), DynamicPropertyValue::LatLng(b)) => a.value == *b,
-            (Self::Rotation(a), DynamicPropertyValue::Rotation(b)) => a.value == *b,
-            (Self::String(a), DynamicPropertyValue::String(b)) | (Self::Enum(a), DynamicPropertyValue::Enum(b)) => {
-                a.value == *b
-            }
-            _ => false,
-        }
+        each_kind!((self, value), DynamicPropertyValue, (a, b) => a.value == *b, _ => false)
     }
 
     fn set_value(&mut self, value: DynamicPropertyValue) {
-        match (self, value) {
-            (Self::Float(a), DynamicPropertyValue::Float(b)) => a.value = b,
-            (Self::Bool(a), DynamicPropertyValue::Bool(b)) => a.value = b,
-            (Self::Color(a), DynamicPropertyValue::Color(b)) => a.value = b,
-            (Self::Vec2(a), DynamicPropertyValue::Vec2(b)) => a.value = b,
-            (Self::LatLng(a), DynamicPropertyValue::LatLng(b)) => a.value = b,
-            (Self::Rotation(a), DynamicPropertyValue::Rotation(b)) => a.value = b,
-            (Self::String(a), DynamicPropertyValue::String(b)) | (Self::Enum(a), DynamicPropertyValue::Enum(b)) => {
-                a.value = b;
-            }
-            _ => {}
-        }
+        each_kind!((self, value), DynamicPropertyValue, (a, b) => a.value = b, _ => {});
     }
 
     #[must_use]
     pub fn has_data_driven_property_difference(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Float(a), Self::Float(b)) => a.value.has_data_driven_property_difference(&b.value),
-            (Self::Bool(a), Self::Bool(b)) => a.value.has_data_driven_property_difference(&b.value),
-            (Self::Color(a), Self::Color(b)) => a.value.has_data_driven_property_difference(&b.value),
-            (Self::Vec2(a), Self::Vec2(b)) => a.value.has_data_driven_property_difference(&b.value),
-            (Self::LatLng(a), Self::LatLng(b)) => a.value.has_data_driven_property_difference(&b.value),
-            (Self::Rotation(a), Self::Rotation(b)) => a.value.has_data_driven_property_difference(&b.value),
-            (Self::String(a), Self::String(b)) | (Self::Enum(a), Self::Enum(b)) => {
-                a.value.has_data_driven_property_difference(&b.value)
-            }
-            _ => true,
-        }
+        each_kind!((self, other), Self, (a, b) => a.value.has_data_driven_property_difference(&b.value), _ => true)
     }
 
     #[must_use]
     pub fn value_differs(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Float(a), Self::Float(b)) => a.value != b.value,
-            (Self::Bool(a), Self::Bool(b)) => a.value != b.value,
-            (Self::Color(a), Self::Color(b)) => a.value != b.value,
-            (Self::Vec2(a), Self::Vec2(b)) => a.value != b.value,
-            (Self::LatLng(a), Self::LatLng(b)) => a.value != b.value,
-            (Self::Rotation(a), Self::Rotation(b)) => a.value != b.value,
-            (Self::String(a), Self::String(b)) | (Self::Enum(a), Self::Enum(b)) => a.value != b.value,
-            _ => true,
-        }
+        each_kind!((self, other), Self, (a, b) => a.value != b.value, _ => true)
     }
 
     #[must_use]
     pub fn dependencies(&self) -> Dependency {
-        match self {
-            Self::Float(v) => v.value.dependencies(),
-            Self::Bool(v) => v.value.dependencies(),
-            Self::Color(v) => v.value.dependencies(),
-            Self::Vec2(v) => v.value.dependencies(),
-            Self::LatLng(v) => v.value.dependencies(),
-            Self::Rotation(v) => v.value.dependencies(),
-            Self::String(v) | Self::Enum(v) => v.value.dependencies(),
-        }
+        each_kind!(self, v => v.value.dependencies())
     }
 
     #[must_use]
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
-        match self {
-            Self::Float(v) => v.value.global_state_refs(),
-            Self::Bool(v) => v.value.global_state_refs(),
-            Self::Color(v) => v.value.global_state_refs(),
-            Self::Vec2(v) => v.value.global_state_refs(),
-            Self::LatLng(v) => v.value.global_state_refs(),
-            Self::Rotation(v) => v.value.global_state_refs(),
-            Self::String(v) | Self::Enum(v) => v.value.global_state_refs(),
-        }
+        each_kind!(self, v => v.value.global_state_refs())
     }
 
     #[must_use]
@@ -748,28 +651,12 @@ pub enum DynamicUnevaluated {
 impl DynamicUnevaluated {
     #[must_use]
     pub fn has_transition(&self) -> bool {
-        match self {
-            Self::Float(v) => v.has_transition(),
-            Self::Bool(v) => v.has_transition(),
-            Self::Color(v) => v.has_transition(),
-            Self::Vec2(v) => v.has_transition(),
-            Self::LatLng(v) => v.has_transition(),
-            Self::Rotation(v) => v.has_transition(),
-            Self::String(v) | Self::Enum(v) => v.has_transition(),
-        }
+        each_kind!(self, v => v.has_transition())
     }
 
     #[must_use]
     pub fn dependencies(&self) -> Dependency {
-        match self {
-            Self::Float(v) => v.value().dependencies(),
-            Self::Bool(v) => v.value().dependencies(),
-            Self::Color(v) => v.value().dependencies(),
-            Self::Vec2(v) => v.value().dependencies(),
-            Self::LatLng(v) => v.value().dependencies(),
-            Self::Rotation(v) => v.value().dependencies(),
-            Self::String(v) | Self::Enum(v) => v.value().dependencies(),
-        }
+        each_kind!(self, v => v.value().dependencies())
     }
 
     pub fn evaluate_with_previous(
@@ -831,41 +718,17 @@ pub enum DynamicEvaluated {
 impl DynamicEvaluated {
     #[must_use]
     pub fn is_constant(&self) -> bool {
-        match self {
-            Self::Float(v) => v.is_constant(),
-            Self::Bool(v) => v.is_constant(),
-            Self::Color(v) => v.is_constant(),
-            Self::Vec2(v) => v.is_constant(),
-            Self::LatLng(v) => v.is_constant(),
-            Self::Rotation(v) => v.is_constant(),
-            Self::String(v) | Self::Enum(v) => v.is_constant(),
-        }
+        each_kind!(self, v => v.is_constant())
     }
 
     #[must_use]
     pub fn dependencies(&self) -> Dependency {
-        match self {
-            Self::Float(v) => v.dependencies(),
-            Self::Bool(v) => v.dependencies(),
-            Self::Color(v) => v.dependencies(),
-            Self::Vec2(v) => v.dependencies(),
-            Self::LatLng(v) => v.dependencies(),
-            Self::Rotation(v) => v.dependencies(),
-            Self::String(v) | Self::Enum(v) => v.dependencies(),
-        }
+        each_kind!(self, v => v.dependencies())
     }
 
     #[must_use]
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
-        match self {
-            Self::Float(v) => v.global_state_refs(),
-            Self::Bool(v) => v.global_state_refs(),
-            Self::Color(v) => v.global_state_refs(),
-            Self::Vec2(v) => v.global_state_refs(),
-            Self::LatLng(v) => v.global_state_refs(),
-            Self::Rotation(v) => v.global_state_refs(),
-            Self::String(v) | Self::Enum(v) => v.global_state_refs(),
-        }
+        each_kind!(self, v => v.global_state_refs())
     }
 
     #[must_use]
