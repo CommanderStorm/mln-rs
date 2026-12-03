@@ -596,14 +596,19 @@ fn bindings_follow_from_the_packed_ids() {
         HILLSHADE.buffer_id("props"),
         LINE.buffer_id("props"),
         RASTER.buffer_id("props"),
-        SYMBOL_SDF.buffer_id("props"),
         SKY.buffer_id("sky"),
         ATMOSPHERE.buffer_id("atmosphere"),
     ] {
         assert_eq!(layer_uniform_binding(id), Some(4));
     }
-    // layerUBOStartId + 1: the layers with a tile properties storage buffer.
-    for id in [FILL.buffer_id("props"), FILL_EXTRUSION.buffer_id("props"), COLOR_RELIEF.buffer_id("props")] {
+    // layerUBOStartId + 1: the layers with a storage buffer that both stages
+    // read.
+    for id in [
+        FILL.buffer_id("props"),
+        FILL_EXTRUSION.buffer_id("props"),
+        COLOR_RELIEF.buffer_id("props"),
+        SYMBOL_SDF.buffer_id("props"),
+    ] {
         assert_eq!(layer_uniform_binding(id), Some(5));
     }
 

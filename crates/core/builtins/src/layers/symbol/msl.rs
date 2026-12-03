@@ -184,8 +184,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
 #if defined(HAS_UNIFORM_u_opacity)
-    device const SymbolTilePropsUBO& tileProps = tilePropsVector[uboIndex];
-    const float opacity = (tileProps.is_text ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
+    device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
+    const float opacity = (drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
 #else
     const float opacity = in.opacity; // fade_opacity is baked in for this case
 #endif
@@ -227,12 +227,15 @@ struct FragmentStage {
     // halo.
     half gamma_scaled;
     half halo_edge;
+    // Whether the quad is a halo's: the first instance's, where the draw
+    // draws halos, and the fill's otherwise.
+    bool is_halo [[flat]];
     // The fade opacity, times the opacity when it's per vertex.
     half fade_opacity;
 
 };
 
-FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
+FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
 
     device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
     device const ProjectionUBO& projection = projectionVector[uboIndex];
@@ -382,7 +385,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float halo_blur = unpack_mix_float(vertx.halo_blur, drawable.halo_blur_t);
 #endif
     const float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
-    const float haloBlurGamma = drawable.is_halo ? halo_blur * 1.19 / SDF_PX : 0.0;
+    const bool is_halo = drawable.draws_halo && instance_id == 0;
+    const float haloBlurGamma = is_halo ? halo_blur * 1.19 / SDF_PX : 0.0;
     const float gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * position.w;
     const float halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 #if defined(HAS_UNIFORM_u_opacity)
@@ -403,38 +407,39 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .tex_origin   = tex_origin / drawable.texsize,
         .gamma_scaled = half(gamma_scaled),
         .halo_edge    = half(halo_edge),
+        .is_halo      = is_halo,
         .fade_opacity = visible_opacity,
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    device const SymbolTilePropsUBO& tileProps = tilePropsVector[uboIndex];
+    device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_fill_color)
-    const half4 fill_color = half4(tileProps.is_text ? props.text_fill_color : props.icon_fill_color);
+    const half4 fill_color = half4(drawable.is_text_prop ? props.text_fill_color : props.icon_fill_color);
 #else
     const half4 fill_color = in.fill_color;
 #endif
 #if defined(HAS_UNIFORM_u_halo_color)
-    const half4 halo_color = half4(tileProps.is_text ? props.text_halo_color : props.icon_halo_color);
+    const half4 halo_color = half4(drawable.is_text_prop ? props.text_halo_color : props.icon_halo_color);
 #else
     const half4 halo_color = in.halo_color;
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
-    const float opacity = (tileProps.is_text ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
+    const float opacity = (drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
 #else
     const float opacity = in.fade_opacity;
 #endif
 
     const float gammaScaled = in.gamma_scaled;
-    const half4 color = tileProps.is_halo ? halo_color : fill_color;
+    const half4 color = in.is_halo ? halo_color : fill_color;
     // A halo's inner edge sits a gamma outside the fill's.
     const float fillInnerEdge = (256.0 - 64.0) / 256.0;
-    const float innerEdge = tileProps.is_halo ? fillInnerEdge + gammaScaled : fillInnerEdge;
+    const float innerEdge = in.is_halo ? fillInnerEdge + gammaScaled : fillInnerEdge;
     const float dist = texture.sample(texture_sampler, atlas_pos(in.tex_origin, in.tex)).a;
 
     float alpha = smoothstep(innerEdge - gammaScaled, innerEdge + gammaScaled, dist);
-    if (tileProps.is_halo) {
+    if (in.is_halo) {
         // When drawing halos, if the fill is translucent we want the inside of the halo to be translucent as well
         const float haloEdge = in.halo_edge;
         alpha = min(smoothstep(haloEdge - gammaScaled, haloEdge + gammaScaled, dist), 1.0 - alpha);
@@ -481,12 +486,15 @@ struct FragmentStage {
     // halo.
     half gamma_scaled;
     half halo_edge;
+    // Whether the quad is a halo's: the first instance's, where the draw
+    // draws halos, and the fill's otherwise.
+    bool is_halo [[flat]];
     // The fade opacity, times the opacity when it's per vertex.
     half fade_opacity;
     bool is_icon;
 };
 
-FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
+FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uint instance_id [[instance_id]] MLN_VERTEX_BINDINGS) {
 
     device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
     device const ProjectionUBO& projection = projectionVector[uboIndex];
@@ -639,7 +647,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float halo_blur = unpack_mix_float(vertx.halo_blur, drawable.halo_blur_t);
 #endif
     const float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
-    const float haloBlurGamma = drawable.is_halo ? halo_blur * 1.19 / SDF_PX : 0.0;
+    const bool is_halo = drawable.draws_halo && instance_id == 0;
+    const float haloBlurGamma = is_halo ? halo_blur * 1.19 / SDF_PX : 0.0;
     const float gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * drawable.gamma_scale) * position.w;
     const float halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 #if defined(HAS_UNIFORM_u_opacity)
@@ -660,26 +669,27 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .tex_origin   = tex_origin / texsize,
         .gamma_scaled = half(gamma_scaled),
         .halo_edge    = half(halo_edge),
+        .is_halo      = is_halo,
         .fade_opacity = visible_opacity,
         .is_icon      = is_icon,
     };
 }
 
 half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS) {
-    device const SymbolTilePropsUBO& tileProps = tilePropsVector[uboIndex];
+    device const SymbolDrawableUBO& drawable = drawableVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_fill_color)
-    const half4 fill_color = half4(tileProps.is_text ? props.text_fill_color : props.icon_fill_color);
+    const half4 fill_color = half4(drawable.is_text_prop ? props.text_fill_color : props.icon_fill_color);
 #else
     const half4 fill_color = in.fill_color;
 #endif
 #if defined(HAS_UNIFORM_u_halo_color)
-    const half4 halo_color = half4(tileProps.is_text ? props.text_halo_color : props.icon_halo_color);
+    const half4 halo_color = half4(drawable.is_text_prop ? props.text_halo_color : props.icon_halo_color);
 #else
     const half4 halo_color = in.halo_color;
 #endif
 #if defined(HAS_UNIFORM_u_opacity)
-    const half opacity = half(tileProps.is_text ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
+    const half opacity = half(drawable.is_text_prop ? props.text_opacity : props.icon_opacity) * in.fade_opacity;
 #else
     const half opacity = in.fade_opacity;
 #endif
@@ -691,14 +701,14 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     }
 
     const float gammaScaled = in.gamma_scaled;
-    const half4 color = tileProps.is_halo ? halo_color : fill_color;
+    const half4 color = in.is_halo ? halo_color : fill_color;
     // A halo's inner edge sits a gamma outside the fill's.
     const float fillInnerEdge = (256.0 - 64.0) / 256.0;
-    const float innerEdge = tileProps.is_halo ? fillInnerEdge + gammaScaled : fillInnerEdge;
+    const float innerEdge = in.is_halo ? fillInnerEdge + gammaScaled : fillInnerEdge;
     const float dist = texture.sample(texture_sampler, pos).a;
 
     float alpha = smoothstep(innerEdge - gammaScaled, innerEdge + gammaScaled, dist);
-    if (tileProps.is_halo) {
+    if (in.is_halo) {
         // When drawing halos, if the fill is translucent we want the inside of the halo to be translucent as well
         const float haloEdge = in.halo_edge;
         alpha = min(smoothstep(haloEdge - gammaScaled, haloEdge + gammaScaled, dist), 1.0 - alpha);

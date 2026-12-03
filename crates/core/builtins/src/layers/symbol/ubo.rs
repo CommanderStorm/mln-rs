@@ -29,16 +29,9 @@ uniform_block! {
         pub pitched_scale: f32,
         pub translation: [f32; 2],
         pub gamma_scale: f32,
-        pub is_halo: i32,
-    }
-}
-
-uniform_block! {
-    pub struct SymbolTilePropsUBO {
-        pub is_text: i32,
-        pub is_halo: i32,
-        pub pad1: f32,
-        pub pad2: f32,
+        /// Whether the draw's first instance draws the halos, before the
+        /// next draws the fills.
+        pub draws_halo: i32,
     }
 }
 

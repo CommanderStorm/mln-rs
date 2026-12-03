@@ -193,7 +193,7 @@ MLN_LOC(2) flat in highp vec2 v_tex_origin;
 
 void main() {
 #if defined(HAS_UNIFORM_u_opacity)
-    lowp float opacity = (MLN_ELEM(tilePropsVector).is_text != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
+    lowp float opacity = (MLN_ELEM(drawableVector).is_text_prop != 0 ? props.text_opacity : props.icon_opacity) * v_fade_opacity;
 #else
     lowp float opacity = v_fade_opacity; // fade_opacity is baked in for this case
 #endif
@@ -220,6 +220,9 @@ MLN_LOC(1) out float v_fade_opacity;
 // the same over a quad but for the clip w, which interpolates linearly.
 MLN_LOC(2) out float v_gamma_scaled;
 MLN_LOC(3) out float v_halo_edge;
+// Whether the quad is a halo's: the first instance's, where the draw draws
+// halos, and the fill's otherwise.
+MLN_LOC(7) flat out lowp int v_is_halo;
 
 #if !defined(HAS_UNIFORM_u_fill_color)
 MLN_LOC(4) out highp vec4 v_fill_color;
@@ -391,7 +394,13 @@ void main() {
     lowp float halo_blur = unpack_mix_float(a_halo_blur, MLN_ELEM(drawableVector).halo_blur_t);
 #endif
     float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
-    float haloBlurGamma = MLN_ELEM(drawableVector).is_halo != 0 ? halo_blur * 1.19 / SDF_PX : 0.0;
+#ifdef MLN_GL
+    uint instance = uint(gl_InstanceID);
+#else
+    uint instance = uint(gl_InstanceIndex);
+#endif
+    v_is_halo = MLN_ELEM(drawableVector).draws_halo != 0 && instance == 0u ? 1 : 0;
+    float haloBlurGamma = v_is_halo != 0 ? halo_blur * 1.19 / SDF_PX : 0.0;
     v_gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * MLN_ELEM(drawableVector).gamma_scale) * gl_Position.w;
     v_halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 
@@ -410,6 +419,7 @@ MLN_LOC(0) in highp vec2 v_tex;
 MLN_LOC(1) in float v_fade_opacity;
 MLN_LOC(2) in float v_gamma_scaled;
 MLN_LOC(3) in float v_halo_edge;
+MLN_LOC(7) flat in lowp int v_is_halo;
 
 #if !defined(HAS_UNIFORM_u_fill_color)
 MLN_LOC(4) in highp vec4 v_fill_color;
@@ -424,8 +434,8 @@ MLN_LOC(5) in highp vec4 v_halo_color;
 MLN_LOC(9) flat in highp vec2 v_tex_origin;
 
 void main() {
-    int is_text = MLN_ELEM(tilePropsVector).is_text;
-    int is_halo = MLN_ELEM(tilePropsVector).is_halo;
+    int is_text = MLN_ELEM(drawableVector).is_text_prop;
+    int is_halo = v_is_halo;
 
 #if defined(HAS_UNIFORM_u_fill_color)
     highp vec4 fill_color = is_text != 0 ? props.text_fill_color : props.icon_fill_color;
@@ -480,6 +490,9 @@ MLN_LOC(1) out float v_fade_opacity;
 // the same over a quad but for the clip w, which interpolates linearly.
 MLN_LOC(2) out float v_gamma_scaled;
 MLN_LOC(3) out float v_halo_edge;
+// Whether the quad is a halo's: the first instance's, where the draw draws
+// halos, and the fill's otherwise.
+MLN_LOC(7) flat out lowp int v_is_halo;
 
 #if !defined(HAS_UNIFORM_u_fill_color)
 MLN_LOC(4) out highp vec4 v_fill_color;
@@ -656,7 +669,13 @@ void main() {
     lowp float halo_blur = unpack_mix_float(a_halo_blur, MLN_ELEM(drawableVector).halo_blur_t);
 #endif
     float EDGE_GAMMA = 0.105 / DEVICE_PIXEL_RATIO;
-    float haloBlurGamma = MLN_ELEM(drawableVector).is_halo != 0 ? halo_blur * 1.19 / SDF_PX : 0.0;
+#ifdef MLN_GL
+    uint instance = uint(gl_InstanceID);
+#else
+    uint instance = uint(gl_InstanceIndex);
+#endif
+    v_is_halo = MLN_ELEM(drawableVector).draws_halo != 0 && instance == 0u ? 1 : 0;
+    float haloBlurGamma = v_is_halo != 0 ? halo_blur * 1.19 / SDF_PX : 0.0;
     v_gamma_scaled = (haloBlurGamma + EDGE_GAMMA) / (fontScale * MLN_ELEM(drawableVector).gamma_scale) * gl_Position.w;
     v_halo_edge = (6.0 - halo_width / fontScale) / SDF_PX;
 
@@ -675,6 +694,7 @@ MLN_LOC(0) in highp vec2 v_tex;
 MLN_LOC(1) in float v_fade_opacity;
 MLN_LOC(2) in float v_gamma_scaled;
 MLN_LOC(3) in float v_halo_edge;
+MLN_LOC(7) flat in lowp int v_is_halo;
 
 #if !defined(HAS_UNIFORM_u_fill_color)
 MLN_LOC(4) in highp vec4 v_fill_color;
@@ -691,8 +711,8 @@ MLN_LOC(9) flat in lowp int v_is_icon;
 MLN_LOC(10) flat in highp vec2 v_tex_origin;
 
 void main() {
-    int is_text = MLN_ELEM(tilePropsVector).is_text;
-    int is_halo = MLN_ELEM(tilePropsVector).is_halo;
+    int is_text = MLN_ELEM(drawableVector).is_text_prop;
+    int is_halo = v_is_halo;
 
 #if defined(HAS_UNIFORM_u_fill_color)
     highp vec4 fill_color = is_text != 0 ? props.text_fill_color : props.icon_fill_color;

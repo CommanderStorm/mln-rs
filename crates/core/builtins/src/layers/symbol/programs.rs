@@ -5,13 +5,12 @@ use mln_gfx::gfx_types::AttributeDataType::{Float, Float4, Short4, UShort2, USho
 use mln_gfx::shaders::program::{Attribute, Program, ProgramBuffer, ProgramTexture, Projection, Property, Stages};
 use mln_gfx::shaders::source::Sources;
 
-use super::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO, SymbolTilePropsUBO};
+use super::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO};
 use super::{glsl, msl, wgsl};
 
 const SYMBOL_BUFFERS: &[ProgramBuffer] = &[
-    ProgramBuffer::storage::<SymbolDrawableUBO>("drawableVector", Stages::Vertex),
-    ProgramBuffer::storage::<SymbolTilePropsUBO>("tilePropsVector", Stages::Fragment),
-    ProgramBuffer::uniform::<SymbolEvaluatedPropsUBO>("props", 0, Stages::Both),
+    ProgramBuffer::storage::<SymbolDrawableUBO>("drawableVector", Stages::Both),
+    ProgramBuffer::uniform::<SymbolEvaluatedPropsUBO>("props", 1, Stages::Both),
 ];
 
 const SYMBOL_POS_OFFSET: Attribute = Attribute::new("pos_offset", Short4);
@@ -54,7 +53,7 @@ const SYMBOL_TEXTURE: ProgramTexture = ProgramTexture::new("texture", Stages::Fr
 pub static SYMBOL_ICON: Program = Program {
     name: "SymbolIconShader",
     // Only the icons' fragment stage reads the uniform block.
-    buffers: &[SYMBOL_BUFFERS[0], SYMBOL_BUFFERS[1], ProgramBuffer { stages: Stages::Fragment, ..SYMBOL_BUFFERS[2] }],
+    buffers: &[SYMBOL_BUFFERS[0], ProgramBuffer { stages: Stages::Fragment, ..SYMBOL_BUFFERS[1] }],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
     attributes: &[

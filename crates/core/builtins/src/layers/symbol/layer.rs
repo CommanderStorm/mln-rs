@@ -10,7 +10,7 @@ use mln_engine::camera::{Projection, ProjectionData};
 use mln_engine::draw::ground::FrameGround;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Draw, Draws, LayerFrame, Mesh, MeshDesc, RenderPass, RenderTile, Resources, Uniforms, VertexAttribute,
+    Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, RenderPass, RenderTile, Resources, Uniforms, VertexAttribute,
     VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::binders::{PaintAttributes, PaintBinders as _};
@@ -40,7 +40,7 @@ use crate::layers::symbol::bucket::{
 use crate::layers::symbol::layout::SymbolLayout;
 use crate::layers::symbol::programs;
 use crate::layers::symbol::projection::{gl_coord_matrix, label_plane_matrix};
-use crate::layers::symbol::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO, SymbolTilePropsUBO};
+use crate::layers::symbol::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO};
 
 /// The slots of the programs' textures that the draws bind.
 const GROUND_DEPTH_SLOT: usize = programs::SYMBOL_SDF.texture_slot("ground_depth");
@@ -66,7 +66,10 @@ pub(crate) struct SymbolPropertyValues {
 /// What a symbol draw draws, which its uniforms read.
 #[derive(Clone, Copy, Debug)]
 struct SymbolDrawData {
-    is_halo: bool,
+    /// Whether the draw draws the symbols' halos, before their fills.
+    halo: bool,
+    /// Whether the draw draws the symbols' fills.
+    fill: bool,
     bucket_variable_placement: bool,
     symbol_type: SymbolType,
     pitch_alignment: AlignmentType,
@@ -80,6 +83,17 @@ struct SymbolDrawData {
     /// The segment of those triangles the draw draws, for a layer that
     /// sorts its features by key, or all of them.
     segment: Option<usize>,
+}
+
+impl SymbolDrawData {
+    /// The draw calls of `segments` of the draw's triangles. Each draws the
+    /// triangles once for the halos, where the draw draws them, then once
+    /// for the fills, as instances in that order, so the fills cover the
+    /// halos.
+    fn ranges(&self, segments: &[SegmentBase]) -> Vec<DrawRange> {
+        let instance_count = u32::from(self.halo) + u32::from(self.fill);
+        segments.iter().map(|segment| DrawRange { instance_count, ..segment.range() }).collect()
+    }
 }
 
 /// The values of the icons of `layout` that turn with the map, or don't
@@ -142,11 +156,10 @@ const FADE_OPACITY: &[VertexAttribute] =
 /// The size of a layout vertex.
 const LAYOUT_SIZE: u32 = size_of::<crate::layers::symbol::bucket::SymbolLayoutVertex>() as u32;
 
-/// The vertices a draw of a tile reads, which the draws of the tile that
-/// read the same attributes share: of the bucket's paint values and layout
-/// vertices, and those that placement lays out, of the symbols' positions
-/// along lines or at variable anchors, of their opacities and of their
-/// heights.
+/// The vertices a draw of a tile reads: of the bucket's paint values and
+/// layout vertices, and those that placement lays out, of the symbols'
+/// positions along lines or at variable anchors, of their opacities and of
+/// their heights.
 #[derive(Clone, Default)]
 struct SymbolVertices {
     paint: Option<VertexBinding>,
@@ -279,17 +292,6 @@ struct SymbolDraw {
     visible: bool,
 }
 
-/// What tells apart the draws of a tile that read the same attributes: a
-/// halo and a fill of one symbol type and alignment, and of one segment or
-/// all of them.
-type AttributesKey = (SymbolType, bool, Option<usize>);
-
-impl SymbolDraw {
-    fn attributes_key(&self) -> AttributesKey {
-        (self.data.symbol_type, self.data.map_aligned, self.data.segment)
-    }
-}
-
 /// What the layer keeps of a tile: its draws, as they were built for the
 /// tile's bucket.
 #[derive(Default)]
@@ -316,29 +318,8 @@ struct RefreshCx<'a> {
 
 impl RefreshCx<'_> {
     /// Copies again what placement, sorting or feature state changed of the
-    /// bucket into the draws of a tile, `draws`, all of which read the same
-    /// attributes (a halo and a fill): their triangles, and the attributes,
-    /// which the first of them that is visible copies and the others then read.
-    fn refresh_draws(&self, res: &mut Resources<'_>, draws: &mut [SymbolDraw]) {
-        let mut source = None;
-        for (index, draw) in draws.iter_mut().enumerate() {
-            if self.refresh_draw(res, draw, source.is_none()) {
-                source = Some(index);
-            }
-        }
-        let Some(source) = source else { return };
-        let (before, rest) = draws.split_at_mut(source);
-        let Some((source, after)) = rest.split_first_mut() else { return };
-        for draw in before.iter_mut().chain(after) {
-            draw.mesh.set_vertices(res, source.vertices.bindings());
-            draw.vertices = source.vertices.clone();
-        }
-    }
-
-    /// Copies again what placement, sorting or feature state changed of the
-    /// bucket into a draw of it: its triangles, and where `copy_attributes`, its
-    /// attributes. Returns whether it copied the attributes.
-    fn refresh_draw(&self, res: &mut Resources<'_>, draw: &mut SymbolDraw, copy_attributes: bool) -> bool {
+    /// bucket into a draw of it: its attributes and its triangles.
+    fn refresh_draw(&self, res: &mut Resources<'_>, draw: &mut SymbolDraw) {
         let is_text = draw.data.symbol_type == SymbolType::Text;
         let sdf_icons = draw.data.symbol_type == SymbolType::IconSDF;
 
@@ -361,32 +342,29 @@ impl RefreshCx<'_> {
             draw.visible = buffer.segment_has_visible_vertices(draw.data.map_aligned, draw.data.segment);
         }
         if !draw.visible {
-            return false;
+            return;
         }
         let refresh = if was_visible { self.refresh } else { BucketChanges::ALL };
 
         if !refresh.any() {
-            return false;
+            return;
         }
 
-        if copy_attributes {
-            let vertices = &mut draw.vertices;
-            if refresh.dynamic {
-                vertices.set_projected_pos(res, buffer, self.layer_id);
-            }
-            if refresh.opacity {
-                vertices.set_fade_opacity(res, buffer);
-                vertices.set_elevation(res, self.geometry, buffer);
-            }
-            if refresh.paint
-                && let Some(paint_props) = self.bucket.paint_properties.get(self.layer_id)
-                && let Some(paint) =
-                    binder_attributes(res, self.geometry, is_text, paint_props, self.evaluated).vertices
-            {
-                vertices.paint = Some(paint);
-            }
-            draw.mesh.set_vertices(res, vertices.bindings());
+        let vertices = &mut draw.vertices;
+        if refresh.dynamic {
+            vertices.set_projected_pos(res, buffer, self.layer_id);
         }
+        if refresh.opacity {
+            vertices.set_fade_opacity(res, buffer);
+            vertices.set_elevation(res, self.geometry, buffer);
+        }
+        if refresh.paint
+            && let Some(paint_props) = self.bucket.paint_properties.get(self.layer_id)
+            && let Some(paint) = binder_attributes(res, self.geometry, is_text, paint_props, self.evaluated).vertices
+        {
+            vertices.paint = Some(paint);
+        }
+        draw.mesh.set_vertices(res, vertices.bindings());
 
         let triangles = buffer.triangles(draw.data.map_aligned);
         if refresh.sort && !triangles.indexes.is_empty() {
@@ -394,11 +372,10 @@ impl RefreshCx<'_> {
                 Some(i) => triangles.segments.get(i..=i).unwrap_or_default(),
                 None => &triangles.segments,
             };
-            let ranges = segments.iter().map(SegmentBase::range).collect();
+            let ranges = draw.data.ranges(segments);
             let indexes = res.indexes(&triangles.indexes);
             draw.mesh.replace_indexes(res, indexes, ranges);
         }
-        copy_attributes
     }
 }
 
@@ -467,7 +444,7 @@ impl RenderSymbolLayer {
         draw: &SymbolDraw,
         frame: &LayerFrame<'_>,
         res: &Resources<'_>,
-    ) -> Option<((SymbolDrawableUBO, SymbolTilePropsUBO), ProjectionUBO)> {
+    ) -> Option<(SymbolDrawableUBO, ProjectionUBO)> {
         let state = frame.view;
         let evaluated = &layer.paint;
         let zoom = state.zoom() as f32;
@@ -568,11 +545,9 @@ impl RenderSymbolLayer {
             pitched_scale: state.projection().map_aligned_scale(state) as f32,
             translation: tile_translation,
             gamma_scale,
-            is_halo: i32::from(data.is_halo),
+            draws_halo: i32::from(data.halo),
         };
-        let tile_props =
-            SymbolTilePropsUBO { is_text: i32::from(is_text), is_halo: i32::from(data.is_halo), pad1: 0.0, pad2: 0.0 };
-        Some(((drawable, tile_props), projection.ubo()))
+        Some((drawable, projection.ubo()))
     }
 
     /// Pushes into `out` the frame's draws of the layer's draws of `tiles`
@@ -762,12 +737,10 @@ impl Layer for RenderSymbolLayer {
 
             // A tile the layer keeps draws of refreshes them.
             if let Some(cached) = entry.value.as_mut().filter(|cached| !cached.draws.is_empty()) {
-                // The draws that read the same attributes are next to each
-                // other, as the update builds them.
                 let (res, geometry) = (&mut cx.res, render_data.geometry());
                 let refresh_cx = RefreshCx { geometry, bucket, layer_id, evaluated, refresh };
-                for draws in cached.draws.chunk_by_mut(|a, b| a.attributes_key() == b.attributes_key()) {
-                    refresh_cx.refresh_draws(res, draws);
+                for draw in &mut cached.draws {
+                    refresh_cx.refresh_draw(res, draw);
                 }
                 continue;
             }
@@ -913,51 +886,70 @@ impl Layer for RenderSymbolLayer {
                 && evaluated.icon_halo_width.constant_or(&1.0) != 0.0;
             let icon_fill = evaluated.icon_color.constant_or(&Color::black()).alpha() > 0.0;
 
-            // The programs, halo first, with whether each is a halo's and
-            // draws.
-            let halo_and_fill = if is_text {
+            // The program, and whether it draws the halos and the fills.
+            let (program, halo, fill) = if is_text {
                 let program =
                     if bucket.icons_in_text { &programs::SYMBOL_TEXT_AND_ICON } else { &programs::SYMBOL_SDF };
-                vec![(program, true, text_halo), (program, false, text_fill)]
+                (program, text_halo, text_fill)
             } else if sdf_icons {
-                vec![(&programs::SYMBOL_SDF, true, icon_halo), (&programs::SYMBOL_SDF, false, icon_fill)]
+                (&programs::SYMBOL_SDF, icon_halo, icon_fill)
             } else {
-                vec![(&programs::SYMBOL_ICON, false, true)]
+                (&programs::SYMBOL_ICON, false, true)
+            };
+            if !halo && !fill {
+                continue;
+            }
+
+            // The draws of a tile share the atlases' textures.
+            let tile_atlases = tile_atlases.entry(tile.render_tile().id()).or_default();
+            let draw_atlases = if is_text {
+                tile_atlases.text.get_or_insert_with(|| {
+                    let text_size_is_zoom_constant =
+                        bucket.text_size_binder.evaluate_for_zoom(transform.zoom()).kind.is_zoom_constant();
+                    AtlasBinding::text(
+                        atlases,
+                        TEXTURE_ICON_SLOT,
+                        TEXTURE_SLOT,
+                        values.rotation_alignment,
+                        text_size_is_zoom_constant,
+                    )
+                })
+            } else {
+                tile_atlases.icons[usize::from(group.map_aligned)].get_or_insert_with(|| {
+                    let icon_scaled = bucket_layout.icon_size.constant_or(&1.0) != 1.0 || bucket.icons_need_linear;
+                    AtlasBinding::icon(
+                        atlases,
+                        TEXTURE_ICON_SLOT,
+                        TEXTURE_SLOT,
+                        values.rotation_alignment,
+                        sdf_icons || icon_scaled,
+                    )
+                })
             };
 
             let segments = match group.segment {
                 Some(i) => std::slice::from_ref(&triangles.segments[i]),
                 None => &triangles.segments,
             };
-            for (program, is_halo, _) in halo_and_fill.into_iter().filter(|(_, _, drawn)| *drawn) {
-                // The draws of a tile share the atlases' textures.
-                let tile_atlases = tile_atlases.entry(tile.render_tile().id()).or_default();
-                let draw_atlases = if is_text {
-                    tile_atlases.text.get_or_insert_with(|| {
-                        let text_size_is_zoom_constant =
-                            bucket.text_size_binder.evaluate_for_zoom(transform.zoom()).kind.is_zoom_constant();
-                        AtlasBinding::text(
-                            atlases,
-                            TEXTURE_ICON_SLOT,
-                            TEXTURE_SLOT,
-                            values.rotation_alignment,
-                            text_size_is_zoom_constant,
-                        )
-                    })
-                } else {
-                    tile_atlases.icons[usize::from(group.map_aligned)].get_or_insert_with(|| {
-                        let icon_scaled = bucket_layout.icon_size.constant_or(&1.0) != 1.0 || bucket.icons_need_linear;
-                        AtlasBinding::icon(
-                            atlases,
-                            TEXTURE_ICON_SLOT,
-                            TEXTURE_SLOT,
-                            values.rotation_alignment,
-                            sdf_icons || icon_scaled,
-                        )
-                    })
+            // A draw's instances keep its halos under its fills only within
+            // one draw call, which draws one segment, so the halos and the
+            // fills of several segments draw apart, all halos first.
+            let halo_and_fill: &[(bool, bool)] =
+                if halo && fill && segments.len() > 1 { &[(true, false), (false, true)] } else { &[(halo, fill)] };
+            for &(halo, fill) in halo_and_fill {
+                let data = SymbolDrawData {
+                    halo,
+                    fill,
+                    bucket_variable_placement: state.has_variable_placement,
+                    symbol_type: group.kind,
+                    pitch_alignment: values.pitch_alignment,
+                    rotation_alignment: values.rotation_alignment,
+                    along_line: values.along_line,
+                    text_fit: *bucket_layout.icon_text_fit.uniform(),
+                    is_offset,
+                    map_aligned: group.map_aligned,
+                    segment: group.segment,
                 };
-
-                // The halo and the fill read the same attributes.
                 let res = &mut cx.res;
                 let shader = res.shader_key(program, uniforms, symbol_projection_variant);
                 let textures = draw_atlases.textures(&shader);
@@ -971,28 +963,12 @@ impl Layer for RenderSymbolLayer {
                     vertex_count: buffer.attribute_data.len(),
                     instances: None,
                     indexes,
-                    ranges: segments.iter().map(SegmentBase::range).collect(),
+                    ranges: data.ranges(segments),
                     textures,
                 });
 
-                let draw = SymbolDraw {
-                    mesh,
-                    atlases: draw_atlases.clone(),
-                    vertices: vertices.clone(),
-                    data: SymbolDrawData {
-                        is_halo,
-                        bucket_variable_placement: state.has_variable_placement,
-                        symbol_type: group.kind,
-                        pitch_alignment: values.pitch_alignment,
-                        rotation_alignment: values.rotation_alignment,
-                        along_line: values.along_line,
-                        text_fit: *bucket_layout.icon_text_fit.uniform(),
-                        is_offset,
-                        map_aligned: group.map_aligned,
-                        segment: group.segment,
-                    },
-                    visible,
-                };
+                let draw =
+                    SymbolDraw { mesh, atlases: draw_atlases.clone(), vertices: vertices.clone(), data, visible };
                 if let Some(entry) = cx.tiles.entry(&tile_id) {
                     entry.value.get_or_insert_with(SymbolTile::default).draws.push(draw);
                 }
