@@ -71,8 +71,10 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let deriv = vec2<f32>((c + f + f + i) - (a + d + d + g),
                           (g + h + h + i) - (a + b + b + c)) * tileSize / denom;
 
-    let color = clamp(vec4<f32>(deriv.x / 8.0 + 0.5,
-                                 deriv.y / 8.0 + 0.5,
+    // Flat ground is stored as 128/255, which 8 bits hold exactly, so that it
+    // reads back as no slope at all.
+    let color = clamp(vec4<f32>(deriv.x / 8.0 + 128.0 / 255.0,
+                                 deriv.y / 8.0 + 128.0 / 255.0,
                                  1.0,
                                  1.0),
                       vec4<f32>(0.0, 0.0, 0.0, 0.0),
@@ -127,7 +129,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let latitude = (latRange.x - latRange.y) * in.tex_coord.y + latRange.y;
     let scaleFactor = cos(radians(latitude));
 
-    let deriv = ((pixel.rg * 8.0) - vec2<f32>(4.0, 4.0)) / scaleFactor;
+    let deriv = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / scaleFactor;
     return hillshade_color(deriv, tileProps);
 }
 "

@@ -290,7 +290,7 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // The tile's latitudes run from its north edge, where the drape's rows
     // start.
     let latitude = mix(light.latrange.x, light.latrange.y, in.tile_y);
-    let deriv = ((color.rg / color.a) * 8.0 - vec2<f32>(4.0, 4.0)) / cos(radians(latitude));
+    let deriv = ((color.rg / color.a - vec2<f32>(128.0 / 255.0)) * 8.0) / cos(radians(latitude));
     return fogged(hillshade_color(deriv, light) * color.a, in.view_depth, terrain);
 }
 "

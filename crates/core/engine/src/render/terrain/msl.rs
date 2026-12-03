@@ -343,7 +343,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // The tile's latitudes run from its north edge, where the drape's rows
     // start.
     const float latitude = mix(light.latrange.x, light.latrange.y, in.tile_y);
-    const float2 deriv = ((color.rg / color.a) * 8.0 - 4.0) / cos(radians(latitude));
+    const float2 deriv = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
     const float4 shaded = float4(hillshade_color(deriv, light, props)) * color.a;
     return half4(fogged(shaded, in.view_depth, terrain));
 }

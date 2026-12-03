@@ -81,9 +81,11 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // Encode the derivative into the color channels (r and g)
     // The derivative is scaled from world-space slope to the range [0, 1] for texture storage.
     // The maximum possible world-space derivative is assumed to be 4 (hence division by 8.0).
+    // Flat ground is stored as 128/255, which 8 bits hold exactly, so that it
+    // reads back as no slope at all.
     float4 color = clamp(float4(
-        deriv.x / 8.0 + 0.5,
-        deriv.y / 8.0 + 0.5,
+        deriv.x / 8.0 + 128.0 / 255.0,
+        deriv.y / 8.0 + 128.0 / 255.0,
         1.0,
         1.0), 0.0, 1.0);
 
@@ -137,7 +139,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
 
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
-    float2 deriv = ((pixel.rg * 8.0) - 4.0) / scaleFactor;
+    float2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
 
     return hillshade_color(deriv, tileProps, props);
 }

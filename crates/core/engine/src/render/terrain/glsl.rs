@@ -377,7 +377,7 @@ void main() {
     // The tile's latitudes run from its north edge, where the drape's rows
     // start.
     float latitude = mix(MLN_ELEM(lightVector).latrange.x, MLN_ELEM(lightVector).latrange.y, v_tile_y);
-    vec2 deriv = ((color.rg / color.a) * 8.0 - 4.0) / cos(radians(latitude));
+    vec2 deriv = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
     hillshade(deriv, MLN_ELEM(lightVector).exaggeration, num_lights, MLN_ELEM(lightVector).method);
     fragColor = fogged(fragColor * color.a, v_view_depth);
 }
