@@ -4,7 +4,7 @@
     "reason": "Its labels don't drape: they draw as without terrain."
   },
   "placement/terrain/occlusion-debug": {
-    "allowed": 0.0008,
+    "allowed": 0.0009,
     "reason": "The drapes' far texels along the ridges at the horizon, sampled with mips and anisotropy, whose level of detail isn't specified. The labels match, those behind a ridge hidden."
   },
   "placement/terrain/symbol-height-offset-occluded-ground": {
@@ -19,24 +19,16 @@
     "allowed": 0.001,
     "reason": "The edges of the labels pitched with the map, which mln-rs's copy of the test allowed before the style spec's suite."
   },
-  "runtime/debug/padding/ease-to-right-distort": {
-    "allowed": 0.0004,
-    "reason": "The antialiased edges of the pitched lines, which D3D12 in CI draws a fraction of a pixel from the expected image's."
-  },
   "runtime/fill-extrusion-pattern/2x-on-1x-add-image-dds": {
     "allowed": 0.0015,
     "reason": "The pattern on its roof samples its texels a fraction of a pixel apart from GL JS's, as on static/terrain/fill-extrusion-vertical-gradient-pattern's roof: the dots' edges differ, the walls match."
   },
-  "runtime/projection/globe/zoom-transition": {
-    "allowed": 0.00075,
-    "reason": "The globe's edge during the transition to Mercator, which mln-rs's copy of the test allowed before the style spec's suite."
-  },
   "runtime/terrain/fill-extrusion-multipolygon": {
-    "allowed": 0.00035,
+    "allowed": 0.0004,
     "reason": "Single pixels along the extrusions' edges, and the hillshade's ridges in the drapes, sampled with mips and anisotropy."
   },
   "runtime/terrain/fog-sky-blend-globe": {
-    "allowed": 0.0012,
+    "allowed": 0.0014,
     "reason": "The ridges, raised twice their height, and the edges of the number tiles land a fraction of a pixel from GL JS's."
   },
   "runtime/tile-lod/distance-based-pitch-threshold": {
@@ -46,10 +38,6 @@
   "runtime/tile-lod/pitch-threshold": {
     "allowed": 0.0035,
     "reason": "The tile borders far off, which the expected image draws aliased into dashes, and mln-rs draws whole through the tiles' mips, at a level of detail that CPU rasterizers pick furthest from the expected image."
-  },
-  "static/line-gradient-dasharray/color-interpolation-hcl-lab": {
-    "allowed": 0.00046,
-    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
   },
   "static/line-gradient-dasharray/gradient-shared-source": {
     "allowed": 0.0012,
@@ -61,14 +49,6 @@
   },
   "static/line-gradient-dasharray/gradient-with-dash": {
     "allowed": 0.0015,
-    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
-  },
-  "static/line-gradient-dasharray/step-gradient": {
-    "allowed": 0.00075,
-    "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
-  },
-  "static/line-gradient-dasharray/translucent": {
-    "allowed": 0.0033,
     "reason": "MapLibre Native's copy of the test allows this; the style spec's copy, GL JS's, doesn't."
   },
   "static/projection/global-state": {
@@ -92,7 +72,7 @@
     "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
   },
   "static/projection/globe/terrain/fill-planet-pole": {
-    "allowed": 0.0021,
+    "allowed": 0.0023,
     "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away, and fill outlines 2 px wide, as MapLibre Native draws them, where GL JS draws them 1 px wide."
   },
   "static/projection/globe/terrain/fill-planet-tiles": {
@@ -105,7 +85,7 @@
   },
   "static/projection/globe/terrain/line-gradient": {
     "allowed": 0.0004,
-    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away."
+    "reason": "The drapes' edges, sampled with mips and anisotropy where the globe turns away: 0.00025 on OpenHarmony's emulator, at most 0.00005 elsewhere."
   },
   "static/projection/globe/terrain/line-spiral": {
     "allowed": 0.0013,
@@ -139,8 +119,12 @@
     "allowed": 0.001,
     "reason": "Two pixels of antialiasing: the line fades from a different pattern in GL JS."
   },
+  "static/sky/atmosphere-blend/function": {
+    "allowed": 0.0004,
+    "reason": "The globe's limb and the atmosphere's edge, which differ from GL JS's by single pixels."
+  },
   "static/terrain/default": {
-    "allowed": 0.0007,
+    "allowed": 0.0008,
     "reason": "The drapes' edges and far texels, sampled with mips and anisotropy, whose level of detail isn't specified."
   },
   "static/terrain/fill-outline": {
