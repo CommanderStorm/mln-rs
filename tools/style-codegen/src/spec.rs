@@ -11,7 +11,7 @@ pub(crate) struct Property {
 }
 
 impl Property {
-    pub(crate) fn type_(&self) -> &str {
+    pub(crate) fn kind(&self) -> &str {
         self.spec.get("type").and_then(Value::as_str).unwrap_or_else(|| panic!("{}: no type", self.name))
     }
 
@@ -72,7 +72,7 @@ impl Property {
 /// A layer type's properties.
 #[derive(Clone, Debug)]
 pub(crate) struct LayerSpec {
-    pub(crate) type_: String,
+    pub(crate) kind: String,
     /// Layout properties without `visibility`, sorted.
     pub(crate) layout_properties: Vec<Property>,
     /// Paint properties, sorted.
@@ -126,11 +126,11 @@ fn properties_of(spec: &Value, key: &str, skip_visibility: bool) -> Result<Vec<P
 pub(crate) fn layers(spec: &Value) -> Result<Vec<LayerSpec>, String> {
     let types = spec["layer"]["type"]["values"].as_object().ok_or("spec has no layer.type.values")?;
     let mut result = Vec::new();
-    for type_ in types.keys() {
+    for kind in types.keys() {
         result.push(LayerSpec {
-            type_: type_.clone(),
-            layout_properties: properties_of(spec, &format!("layout_{type_}"), true)?,
-            paint_properties: properties_of(spec, &format!("paint_{type_}"), false)?,
+            kind: kind.clone(),
+            layout_properties: properties_of(spec, &format!("layout_{kind}"), true)?,
+            paint_properties: properties_of(spec, &format!("paint_{kind}"), false)?,
         });
     }
     Ok(result)

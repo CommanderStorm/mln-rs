@@ -444,9 +444,9 @@ fn resolve(
     }
 
     let (mut icons, mut patterns) = (ImageMap::new(), ImageMap::new());
-    for (id, type_) in &dependencies.images {
+    for (id, kind) in &dependencies.images {
         if let Some(image) = style.image(id) {
-            let map = match type_ {
+            let map = match kind {
                 ImageType::Icon => &mut icons,
                 ImageType::Pattern => &mut patterns,
             };
@@ -697,32 +697,18 @@ mod tests {
         assert_eq!(*requested.borrow(), ["local://glyphs/Test/0-255.pbf"]);
         assert_eq!(layout.run(data.clone()).unwrap().buckets(), 2);
 
-        let lines = TileLayout::new(
-            &crate::tests::registry(),
-            &style,
-            "s",
-            |type_| type_ == "line",
-            (0, 0, 0),
-            &data,
-            |_| None,
-        )
-        .unwrap();
+        let lines =
+            TileLayout::new(&crate::tests::registry(), &style, "s", |kind| kind == "line", (0, 0, 0), &data, |_| None)
+                .unwrap();
         assert_eq!(lines.run(data).unwrap().buckets(), 1);
     }
 
     #[test]
     fn feature_state_rewrites_the_buckets_that_depend_on_it() {
         let (style, data) = (style(), data());
-        let layout = TileLayout::new(
-            &crate::tests::registry(),
-            &style,
-            "s",
-            |type_| type_ == "line",
-            (0, 0, 0),
-            &data,
-            |_| None,
-        )
-        .unwrap();
+        let layout =
+            TileLayout::new(&crate::tests::registry(), &style, "s", |kind| kind == "line", (0, 0, 0), &data, |_| None)
+                .unwrap();
         let mut laid_out = layout.run(data).unwrap();
         let mut states = LayerFeatureStates::default();
         assert!(laid_out.result.set_feature_state(&states).is_empty(), "no state, no change");

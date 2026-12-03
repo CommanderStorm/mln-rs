@@ -104,12 +104,12 @@ fn edit(bench: &mut Bench, copies: usize) {
         edits += 1;
     };
     for index in (0..EDITED).map(|layer| layer * stride) {
-        let (id, type_) = &original[index];
+        let (id, kind) = &original[index];
         let color = format!("\"#{:06x}\"", index * 0x02_04_06);
-        step(bench, &|style| style.set_layer_property_json(id, color_property(type_), &color).expect("a color"));
+        step(bench, &|style| style.set_layer_property_json(id, color_property(kind), &color).expect("a color"));
         step(bench, &|style| style.set_layer_property_json(id, "visibility", "\"none\"").expect("a visibility"));
         step(bench, &|style| style.set_layer_property_json(id, "visibility", "\"visible\"").expect("a visibility"));
-        if *type_ != "background" {
+        if *kind != "background" {
             let filter = format!(r#"["!=", ["get", "class"], "class-{index}"]"#);
             step(bench, &|style| style.set_layer_property_json(id, "filter", &filter).expect("a filter"));
         }
@@ -127,14 +127,14 @@ fn edit(bench: &mut Bench, copies: usize) {
     bench.per("edit", edits);
 }
 
-/// The paint property of a layer of type `type_` that holds its color.
-fn color_property(type_: &str) -> &'static str {
-    match type_ {
+/// The paint property of a layer of type `kind` that holds its color.
+fn color_property(kind: &str) -> &'static str {
+    match kind {
         "background" => "background-color",
         "fill" => "fill-color",
         "fill-extrusion" => "fill-extrusion-color",
         "line" => "line-color",
         "symbol" => "text-color",
-        type_ => panic!("Liberty has no {type_} layer"),
+        kind => panic!("Liberty has no {kind} layer"),
     }
 }

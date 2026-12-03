@@ -14,7 +14,7 @@ use mln_engine::MapMode;
 use mln_engine::image::ImageType;
 use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
 use mln_engine::placement::Overlap;
-use mln_engine::text::glyph::{GlyphID, GlyphIDType};
+use mln_engine::text::glyph::{GlyphFont, GlyphID};
 use mln_engine::text::tagged_string::SectionOptions;
 use mln_engine::text::{TaggedString, shape_arabic};
 use mln_style::collections::VecMap;
@@ -313,24 +313,24 @@ impl SymbolLayout {
                     let section_scale = section.font_scale.unwrap_or(1.0);
                     let section_font_stack = section.font_stack.clone().unwrap_or_else(|| base_font_stack.clone());
                     let glyph_types = glyph_type_tables.get(&section_font_stack);
-                    let type_of = |c: char, previous: GlyphIDType| match glyph_types.get(c, previous) {
-                        GlyphIDType::SYSTEM if upright && i18n::char_in_supported_script(c) => GlyphIDType::FontPBF,
-                        type_ => type_,
+                    let type_of = |c: char, previous: GlyphFont| match glyph_types.get(c, previous) {
+                        GlyphFont::SYSTEM if upright && i18n::char_in_supported_script(c) => GlyphFont::FontPBF,
+                        font => font,
                     };
 
                     let mut sub_string: Vec<char> = Vec::new();
                     // An empty string's first character is the terminating NUL.
-                    let mut sub_string_type = type_of(chars.first().copied().unwrap_or('\0'), GlyphIDType::FontPBF);
+                    let mut sub_string_type = type_of(chars.first().copied().unwrap_or('\0'), GlyphFont::FontPBF);
 
                     let mut add_sub_string =
                         |sub_string: &mut Vec<char>,
-                         sub_string_type: GlyphIDType,
+                         sub_string_type: GlyphFont,
                          key_section: bool,
                          formatted_text: &mut TaggedString| {
                             if sub_string.is_empty() {
                                 return;
                             }
-                            if sub_string_type == GlyphIDType::FontPBF
+                            if sub_string_type == GlyphFont::FontPBF
                                 && let Cow::Owned(shaped) = shape_arabic(sub_string)
                             {
                                 *sub_string = shaped;
@@ -345,7 +345,7 @@ impl SymbolLayout {
                             options.vertical_align = section.vertical_align.unwrap_or_default();
                             formatted_text.add_text_section(sub_string, options);
                             section_table.insert(formatted_text.sections().len() - 1, section_index);
-                            if sub_string_type != GlyphIDType::FontPBF {
+                            if sub_string_type != GlyphFont::FontPBF {
                                 cx.glyphs()
                                     .shapes
                                     .entry(section_font_stack.clone())
@@ -388,7 +388,7 @@ impl SymbolLayout {
                         section_table.get(&section_index).and_then(|&i| formatted.sections[i].font_stack.clone());
                     let font_stack = section_font_stack.unwrap_or_else(|| base_font_stack.clone());
                     let dependencies = cx.glyphs().glyphs.entry(font_stack).or_default();
-                    if section.type_ == GlyphIDType::FontPBF {
+                    if section.font == GlyphFont::FontPBF {
                         // Glyph PBFs have no glyphs beyond the BMP.
                         let c = formatted_text.text()[j];
                         dependencies.extend(GlyphID::from_char(c));
@@ -398,8 +398,8 @@ impl SymbolLayout {
                     } else {
                         // A face's glyph 0 stands for its font file; the
                         // device's fonts have none to load.
-                        if section.type_ != GlyphIDType::SYSTEM {
-                            dependencies.insert(GlyphID::with_type(0, section.type_));
+                        if section.font != GlyphFont::SYSTEM {
+                            dependencies.insert(GlyphID::with_type(0, section.font));
                         }
                         this.has_font_text = true;
                     }

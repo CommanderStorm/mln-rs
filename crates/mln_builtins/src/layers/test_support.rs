@@ -41,21 +41,21 @@ pub(crate) fn square(x0: i16, y0: i16, x1: i16, y1: i16) -> GeometryCollection {
 
 /// A feature of a type, properties and geometry.
 pub(crate) struct TestFeature {
-    pub(crate) type_: FeatureType,
+    pub(crate) kind: FeatureType,
     pub(crate) properties: PropertyMap,
     pub(crate) geometry: GeometryCollection,
 }
 
 impl TestFeature {
-    /// A feature of `type_` without properties.
-    pub(crate) fn new(type_: FeatureType, geometry: &GeometryCollection) -> Self {
-        TestFeature { type_, properties: PropertyMap::new(), geometry: geometry.clone() }
+    /// A feature of `kind` without properties.
+    pub(crate) fn new(kind: FeatureType, geometry: &GeometryCollection) -> Self {
+        TestFeature { kind, properties: PropertyMap::new(), geometry: geometry.clone() }
     }
 }
 
 impl GeometryTileFeature for TestFeature {
     fn feature_type(&self) -> FeatureType {
-        self.type_
+        self.kind
     }
 
     fn value(&self, key: &str) -> Option<Value> {

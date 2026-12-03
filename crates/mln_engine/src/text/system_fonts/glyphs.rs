@@ -211,7 +211,7 @@ mod tests {
     use std::num::NonZeroU16;
 
     use super::{SystemFonts, class, first_with, named_fonts, picked_fonts};
-    use crate::text::glyph::{Glyph, GlyphIDType};
+    use crate::text::glyph::{Glyph, GlyphFont};
     use crate::text::local_fonts::FontChooser;
     use crate::text::system_fonts::{Finder, system};
     use crate::text::{Shaper, font_name};
@@ -229,7 +229,7 @@ mod tests {
     fn chosen_glyph(font_stack: &[&str], c: char) -> Option<Glyph> {
         let face = SystemFonts.choose(&stack(font_stack), &[c])?;
         let data = face.data.expect("a device face holds its file");
-        let shaper = Shaper::at_weight(GlyphIDType::face(NonZeroU16::MIN), data, f32::from(face.weight));
+        let shaper = Shaper::at_weight(GlyphFont::face(NonZeroU16::MIN), data, f32::from(face.weight));
         let id = shaper.glyph_of(c).unwrap_or_else(|| panic!("no glyph for {c} in {}", face.url));
         Some(shaper.rasterize_glyph(id))
     }

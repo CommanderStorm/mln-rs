@@ -7,7 +7,7 @@
 //! through JavaScript.
 
 use mln_engine::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
-use mln_engine::text::glyph::{FontData, Glyph, GlyphID, GlyphIDType, GlyphMetrics};
+use mln_engine::text::glyph::{FontData, Glyph, GlyphFont, GlyphID, GlyphMetrics};
 use mln_engine::text::{GlyphAdjust, ShapedText};
 use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
@@ -27,7 +27,7 @@ extern "C" {
     #[wasm_bindgen(method, catch, js_name = openFace)]
     fn open_face(
         this: &ShaperModule,
-        type_: u16,
+        font: u16,
         data: &[u8],
         face_index: u32,
         weight: u16,
@@ -161,13 +161,13 @@ impl FontFaceEngine for ShaperModuleEngine {
         });
     }
 
-    fn load(&self, type_: GlyphIDType, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>> {
+    fn load(&self, font: GlyphFont, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>> {
         let opened = MODULE.with(|module| match &*module.borrow() {
-            Some(Module::Loaded(module)) => module.open_face(type_.id(), data.as_bytes(), data.face_index(), weight),
+            Some(Module::Loaded(module)) => module.open_face(font.id(), data.as_bytes(), data.face_index(), weight),
             _ => Err(JsValue::from_str("the shaper module isn't loaded")),
         });
         match opened {
-            Ok(face) => face.map(|face| -> Box<dyn FontFaceShaper> { Box::new(ShaperFace { face, type_ }) }),
+            Ok(face) => face.map(|face| -> Box<dyn FontFaceShaper> { Box::new(ShaperFace { face, font }) }),
             Err(error) => {
                 tracing::error!(target: log_target::GLYPH, error = %message(&error), "Opening a font face failed");
                 None
@@ -179,7 +179,7 @@ impl FontFaceEngine for ShaperModuleEngine {
 /// A font file open in the shaper module.
 struct ShaperFace {
     face: Face,
-    type_: GlyphIDType,
+    font: GlyphFont,
 }
 
 impl FontFaceShaper for ShaperFace {
@@ -187,7 +187,7 @@ impl FontFaceShaper for ShaperFace {
         match self.face.shape(&text.iter().collect::<String>(), rtl) {
             Ok(glyphs) => {
                 for glyph in glyphs.as_chunks::<4>().0 {
-                    shaped.glyphs.push(GlyphID::with_type(glyph[0] as u16, self.type_));
+                    shaped.glyphs.push(GlyphID::with_type(glyph[0] as u16, self.font));
                     shaped.adjusts.push(GlyphAdjust::new(glyph[1], glyph[2], glyph[3]));
                 }
             }
@@ -199,7 +199,7 @@ impl FontFaceShaper for ShaperFace {
 
     fn glyph_of(&self, c: char) -> Option<GlyphID> {
         match self.face.glyph_of(c) {
-            Ok(code) => Some(GlyphID::with_type(code?, self.type_)),
+            Ok(code) => Some(GlyphID::with_type(code?, self.font)),
             Err(error) => {
                 tracing::error!(target: log_target::GLYPH, error = %message(&error), "Finding a font face's glyph failed");
                 None

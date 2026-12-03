@@ -75,7 +75,7 @@ impl Declaration {
         let mut declarations = String::new();
         let mut bindings = Vec::new();
         for buffer in &buffers {
-            let (type_, space, ty, size) = match buffer.kind {
+            let (kind, space, ty, size) = match buffer.kind {
                 BufferKind::Uniform(block) | BufferKind::DrawUniform(block) => {
                     structs.add(block, None)?;
                     (BindingType::UniformBuffer, "uniform", block.name.to_owned(), block.size)
@@ -101,7 +101,7 @@ impl Declaration {
             bindings.push(BindingInfo {
                 group: BUFFER_GROUP,
                 binding,
-                type_,
+                kind,
                 visibility: visibility(buffer.stages),
                 min_size: size as u64,
             });
@@ -115,8 +115,8 @@ impl Declaration {
                     "@group({TEXTURE_GROUP}) @binding({binding}) var {}_sampler: sampler;",
                     texture.name
                 );
-                let type_ = if texture.filterable() { BindingType::Sampler } else { BindingType::NonFilteringSampler };
-                bindings.push(BindingInfo { group: TEXTURE_GROUP, binding, type_, visibility, min_size: 0 });
+                let kind = if texture.filterable() { BindingType::Sampler } else { BindingType::NonFilteringSampler };
+                bindings.push(BindingInfo { group: TEXTURE_GROUP, binding, kind, visibility, min_size: 0 });
             }
             let binding = binding + 1;
             _ = writeln!(
@@ -124,8 +124,8 @@ impl Declaration {
                 "@group({TEXTURE_GROUP}) @binding({binding}) var {}: texture_2d<f32>;",
                 texture.name
             );
-            let type_ = if texture.filterable() { BindingType::Texture } else { BindingType::UnfilterableTexture };
-            bindings.push(BindingInfo { group: TEXTURE_GROUP, binding, type_, visibility, min_size: 0 });
+            let kind = if texture.filterable() { BindingType::Texture } else { BindingType::UnfilterableTexture };
+            bindings.push(BindingInfo { group: TEXTURE_GROUP, binding, kind, visibility, min_size: 0 });
         }
         let index_group = buffers.iter().any(|buffer| matches!(buffer.kind, BufferKind::Storage { .. })).then(|| {
             let group = if textures.is_empty() { TEXTURE_GROUP } else { TEXTURE_GROUP + 1 };

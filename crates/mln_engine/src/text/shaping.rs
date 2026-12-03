@@ -16,8 +16,7 @@ use crate::text::atlas::{ImagePosition, ImagePositions};
 use crate::text::bidi;
 use crate::text::constants::ONE_EM;
 use crate::text::glyph::{
-    Bounds, Glyph, GlyphID, GlyphIDType, GlyphMetrics, GlyphPositions, PositionedGlyph, PositionedLine, Shaping,
-    pbf_code,
+    Bounds, Glyph, GlyphFont, GlyphID, GlyphMetrics, GlyphPositions, PositionedGlyph, PositionedLine, Shaping, pbf_code,
 };
 use crate::text::line_breaks::determine_line_breaks;
 use crate::text::shaper::GlyphAdjust;
@@ -260,7 +259,7 @@ impl<'a> Line<'a> {
     /// The line without leading and trailing whitespace, but for that of
     /// sections drawn from font files.
     fn trimmed(self) -> Self {
-        let keep = |i: usize| !is_trim_whitespace(self.text[i]) || self.section(i).type_ != GlyphIDType::FontPBF;
+        let keep = |i: usize| !is_trim_whitespace(self.text[i]) || self.section(i).font != GlyphFont::FontPBF;
         let Some(start) = (0..self.len()).find(|&i| keep(i)) else {
             return self.slice(0..0);
         };
@@ -387,7 +386,7 @@ fn upright_characters(line: Line<'_>) -> Vec<bool> {
     let text = line.text;
     let is_text = |i: usize| {
         let section = line.section(i);
-        section.type_ == GlyphIDType::FontPBF && section.image_id.is_none()
+        section.font == GlyphFont::FontPBF && section.image_id.is_none()
     };
     let mut upright: Vec<bool> =
         (0..line.len()).map(|i| is_text(i) && i18n::has_upright_vertical_orientation(text[i])).collect();
@@ -471,7 +470,7 @@ impl LineShaper<'_> {
                 Some(upright) => upright[i],
                 None => {
                     vertical_text
-                        && glyph.type_ == GlyphIDType::FontPBF
+                        && glyph.font == GlyphFont::FontPBF
                         && if options.allow_vertical_placement {
                             !i18n::is_whitespace(c.c) && !i18n::is_char_in_complex_shaping_script(c.c)
                         } else {
@@ -486,7 +485,7 @@ impl LineShaper<'_> {
                 && !i18n::has_upright_vertical_orientation(c.c)
                 && let Some(form) = i18n::verticalize_punctuation(c.c).and_then(pbf_code)
             {
-                glyph = GlyphID::with_type(form, section.type_);
+                glyph = GlyphID::with_type(form, section.font);
             }
 
             let (rect, metrics, scale, baseline_offset, advance, vertical_advance, offset);
@@ -645,14 +644,14 @@ fn reorder_shaped_lines(text: &StyledText, sections: &[SectionOptions], line_bre
         .zip(&text.styles)
         .map(|(&c, &style)| {
             let section = &sections[usize::from(style)];
-            match (section.type_, section.rtl) {
-                (GlyphIDType::FontPBF, _) => c,
+            match (section.font, section.rtl) {
+                (GlyphFont::FontPBF, _) => c,
                 (_, true) => '\u{05D0}',
                 (_, false) => 'a',
             }
         })
         .collect();
-    let block_styles: Vec<bool> = sections.iter().map(|section| section.type_ != GlyphIDType::FontPBF).collect();
+    let block_styles: Vec<bool> = sections.iter().map(|section| section.font != GlyphFont::FontPBF).collect();
     bidi::reorder_styled_lines_with_blocks(text, line_breaks, &bidi_text, &block_styles)
 }
 
@@ -671,7 +670,7 @@ fn break_lines(
         || determine_line_breaks(text, options.spacing, options.max_width, glyphs, images, options.text_size);
     match text.sections() {
         // Text that one font face shaped stays on one line.
-        [section] if section.type_ != GlyphIDType::FontPBF => vec![styled.clone()],
+        [section] if section.font != GlyphFont::FontPBF => vec![styled.clone()],
         [_] => bidi::reorder_lines(&styled.text, line_breaks())
             .into_iter()
             .map(|text| StyledText { styles: vec![0; text.len()], text })
@@ -708,7 +707,7 @@ mod tests {
 
     #[test]
     fn lines_trim_their_whitespace() {
-        let options = || SectionOptions::new(1.0, vec![], GlyphIDType::FontPBF, None);
+        let options = || SectionOptions::new(1.0, vec![], GlyphFont::FontPBF, None);
         let basic = TaggedString::new(u(" \t\ntrim that and not this  \n\t"), options());
         assert_eq!(trimmed(&basic), "trim that and not this");
 
@@ -728,9 +727,9 @@ mod tests {
     fn keeps_whitespace_of_font_sections() {
         let face = crate::text::glyph::face_type("shaping-trim-test", "font", &[(0, 0xFFFF)]);
         let mut text = TaggedString::default();
-        text.add_text_section(&u("  a"), SectionOptions::new(1.0, vec![], GlyphIDType::FontPBF, None));
+        text.add_text_section(&u("  a"), SectionOptions::new(1.0, vec![], GlyphFont::FontPBF, None));
         text.add_text_section(&u(" b "), SectionOptions::new(1.0, vec![], face, None));
-        text.add_text_section(&u("  "), SectionOptions::new(1.0, vec![], GlyphIDType::FontPBF, None));
+        text.add_text_section(&u("  "), SectionOptions::new(1.0, vec![], GlyphFont::FontPBF, None));
         assert_eq!(trimmed(&text), "a b ");
     }
 

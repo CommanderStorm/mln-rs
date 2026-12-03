@@ -6,7 +6,7 @@
 
 use std::num::NonZeroU16;
 
-use crate::text::glyph::{FontData, GlyphIDType};
+use crate::text::glyph::{FontData, GlyphFont};
 use crate::text::{ShapedText, Shaper};
 
 const COLLECTION: &[u8] = include_bytes!("../../../tests/fixtures/collection.ttc");
@@ -15,7 +15,7 @@ const COLLECTION: &[u8] = include_bytes!("../../../tests/fixtures/collection.ttc
 /// with ink, or `None` when it has no such face.
 fn inked_glyphs(index: u32, text: &str) -> Option<usize> {
     let data = FontData::from(COLLECTION.to_vec()).with_face_index(index);
-    let shaper = Shaper::new(GlyphIDType::face(NonZeroU16::MIN), data);
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), data);
     if !shaper.valid() {
         return None;
     }
@@ -41,7 +41,7 @@ fn each_face_of_a_collection_draws_its_own_glyphs() {
 fn a_single_font_has_only_face_zero() {
     let khmer = include_bytes!("../../../tests/fixtures/khmer.ttf").to_vec();
     let face =
-        |index| Shaper::new(GlyphIDType::face(NonZeroU16::MIN), FontData::from(khmer.clone()).with_face_index(index));
+        |index| Shaper::new(GlyphFont::face(NonZeroU16::MIN), FontData::from(khmer.clone()).with_face_index(index));
     assert!(face(0).valid());
     assert!(!face(1).valid());
 }

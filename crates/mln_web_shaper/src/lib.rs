@@ -11,7 +11,7 @@
 
 use std::num::NonZeroU16;
 
-use mln_engine::text::glyph::{FontData, GlyphID, GlyphIDType};
+use mln_engine::text::glyph::{FontData, GlyphFont, GlyphID};
 use mln_engine::text::{ShapedText, Shaper};
 use wasm_bindgen::prelude::*;
 
@@ -33,18 +33,18 @@ fn start() {
 /// The face keeps `data` instead of copying it.
 #[wasm_bindgen(js_name = openFace)]
 #[must_use]
-pub fn open_face(type_: u16, data: Vec<u8>, face_index: u32, weight: u16) -> Option<Face> {
+pub fn open_face(font: u16, data: Vec<u8>, face_index: u32, weight: u16) -> Option<Face> {
     let data = FontData::from(data).with_face_index(face_index);
-    let type_ = GlyphIDType::face(NonZeroU16::new(type_)?);
-    let shaper = Shaper::at_weight(type_, data, f32::from(weight));
-    shaper.valid().then_some(Face { shaper, type_ })
+    let font = GlyphFont::face(NonZeroU16::new(font)?);
+    let shaper = Shaper::at_weight(font, data, f32::from(weight));
+    shaper.valid().then_some(Face { shaper, font })
 }
 
 /// A font file `openFace` opened.
 #[wasm_bindgen]
 pub struct Face {
     shaper: Shaper,
-    type_: GlyphIDType,
+    font: GlyphFont,
 }
 
 #[wasm_bindgen]
@@ -76,7 +76,7 @@ impl Face {
     /// (0 or 1), and the bitmap's width and height, the bitmap a
     /// `Uint8Array`.
     pub fn rasterize(&self, code: u16) -> js_sys::Array {
-        let glyph = self.shaper.rasterize_glyph(GlyphID::with_type(code, self.type_));
+        let glyph = self.shaper.rasterize_glyph(GlyphID::with_type(code, self.font));
         let m = &glyph.metrics;
         let size = glyph.bitmap.size;
         let metrics = [

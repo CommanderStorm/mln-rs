@@ -39,15 +39,15 @@ fn round_trip(layer: &Layer) -> Value {
     serialized
 }
 
-fn layer(type_: &str, kind: &str, properties: &str) -> Layer {
+fn layer(kind: &str, section: &str, properties: &str) -> Layer {
     convert(&parse_json(&format!(
-        r#"{{"id": "l", "type": "{type_}", "source": "s", "source-layer": "sl", "{kind}": {properties}}}"#
+        r#"{{"id": "l", "type": "{kind}", "source": "s", "source-layer": "sl", "{section}": {properties}}}"#
     )))
 }
 
-fn property(serialized: &Value, kind: &str, name: &str) -> serde_json::Value {
+fn property(serialized: &Value, section: &str, name: &str) -> serde_json::Value {
     let Value::Object(layer) = serialized else { panic!("not an object") };
-    let Some(Value::Object(properties)) = layer.get(kind) else { panic!("no {kind}") };
+    let Some(Value::Object(properties)) = layer.get(section) else { panic!("no {section}") };
     value_to_json(properties.get(name).unwrap_or_else(|| panic!("no {name}")))
 }
 
@@ -55,7 +55,7 @@ fn property(serialized: &Value, kind: &str, name: &str) -> serde_json::Value {
 /// convert to.
 #[test]
 fn edge_cases_serialize_to_what_they_convert_to() {
-    for (type_, kind, properties, name, expected) in [
+    for (kind, section, properties, name, expected) in [
         (
             "line",
             "paint",
@@ -93,8 +93,8 @@ fn edge_cases_serialize_to_what_they_convert_to() {
         // JSON has no NaN.
         ("symbol", "layout", r#"{"text-size": ["sqrt", -1]}"#, "text-size", "null"),
     ] {
-        let serialized = round_trip(&layer(type_, kind, properties));
-        assert_eq!(parse_json(expected), property(&serialized, kind, name), "{properties}");
+        let serialized = round_trip(&layer(kind, section, properties));
+        assert_eq!(parse_json(expected), property(&serialized, section, name), "{properties}");
     }
 }
 

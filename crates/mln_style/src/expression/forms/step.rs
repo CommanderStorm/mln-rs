@@ -10,7 +10,7 @@ use crate::range::Range;
 /// `["step", input, output, label, output, ...]`.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
 pub struct Step {
-    type_: Type,
+    ty: Type,
     input: Expr,
     stops: Stops,
 }
@@ -18,13 +18,13 @@ pub struct Step {
 impl Step {
     /// A step over `input`, which is a number.
     #[must_use]
-    pub fn new_expr(type_: Type, input: Expr, stops: Stops) -> Expr {
-        assert_eq!(input.type_(), Type::Number);
-        Expr::new(Node::Step(Box::new(Step { type_, input, stops })))
+    pub fn new_expr(ty: Type, input: Expr, stops: Stops) -> Expr {
+        assert_eq!(input.ty(), Type::Number);
+        Expr::new(Node::Step(Box::new(Step { ty, input, stops })))
     }
 
-    pub(crate) fn type_(&self) -> &Type {
-        &self.type_
+    pub(crate) fn ty(&self) -> &Type {
+        &self.ty
     }
 
     #[must_use]
@@ -74,7 +74,7 @@ impl Step {
         // input value, before proceeding into the "stops" loop below.
         let first_output = ctx.parse(&value.array_member(2), 2, output_type.clone(), None)?;
         if output_type.is_none() {
-            output_type = Some(first_output.type_());
+            output_type = Some(first_output.ty());
         }
         stops.emplace(f64::NEG_INFINITY, first_output);
 
@@ -101,7 +101,7 @@ impl Step {
 
             let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
             if output_type.is_none() {
-                output_type = Some(output.type_());
+                output_type = Some(output.ty());
             }
 
             stops.emplace(label, output);

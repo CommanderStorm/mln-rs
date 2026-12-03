@@ -10,7 +10,7 @@ use std::num::NonZeroU16;
 
 use approx::assert_abs_diff_eq;
 
-use crate::text::glyph::{Glyph, GlyphIDType};
+use crate::text::glyph::{Glyph, GlyphFont};
 use crate::text::weight::{REGULAR_WEIGHT, at_weight};
 use crate::text::{GlyphAdjust, ShapedText, Shaper};
 
@@ -21,7 +21,7 @@ const KHMER: &[u8] = include_bytes!("../../../tests/fixtures/khmer.ttf");
 
 /// The positions and glyphs of "中A", shaped and rasterized.
 fn shape(font: &[u8]) -> (Vec<GlyphAdjust>, Vec<Glyph>) {
-    let shaper = Shaper::new(GlyphIDType::face(NonZeroU16::MIN), font.to_vec());
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.to_vec());
     assert!(shaper.valid());
     let mut shaped = ShapedText::default();
     shaper.shape(&['中', 'A'], false, &mut shaped);
@@ -64,7 +64,7 @@ fn only_a_font_off_regular_weight_gets_a_location() {
 
 /// The glyph of "中" that `font` draws, loaded at `weight`.
 fn drawn_at(font: &[u8], weight: u16) -> Glyph {
-    let shaper = Shaper::at_weight(GlyphIDType::face(NonZeroU16::MIN), font.to_vec(), f32::from(weight));
+    let shaper = Shaper::at_weight(GlyphFont::face(NonZeroU16::MIN), font.to_vec(), f32::from(weight));
     shaper.rasterize_glyph(shaper.glyph_of('中').expect("a glyph for 中"))
 }
 

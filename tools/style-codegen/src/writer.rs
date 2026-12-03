@@ -98,8 +98,8 @@ impl Default for Writer {
 
 /// The file name stem of a layer type (`fill-extrusion` -> `fill_extrusion`).
 #[must_use]
-pub(crate) fn layer_file_name(type_: &str) -> String {
-    type_.replace('-', "_")
+pub(crate) fn layer_file_name(kind: &str) -> String {
+    kind.replace('-', "_")
 }
 
 /// The `use` paths of the value types the properties mention.

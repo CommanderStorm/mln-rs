@@ -8,17 +8,17 @@ use crate::expression::{EvalResult, EvaluationContext, EvaluationResult, Expr, N
 /// `["coalesce", ...]`: the first operand that is not null.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
 pub(crate) struct Coalesce {
-    type_: Type,
+    ty: Type,
     args: Box<[Expr]>,
 }
 
 impl Coalesce {
-    pub(crate) fn new_expr(type_: Type, args: Vec<Expr>) -> Expr {
-        Expr::new(Node::Coalesce(Box::new(Coalesce { type_, args: args.into() })))
+    pub(crate) fn new_expr(ty: Type, args: Vec<Expr>) -> Expr {
+        Expr::new(Node::Coalesce(Box::new(Coalesce { ty, args: args.into() })))
     }
 
-    pub(crate) fn type_(&self) -> &Type {
-        &self.type_
+    pub(crate) fn ty(&self) -> &Type {
+        &self.ty
     }
 
     pub(crate) fn args(&self) -> &[Expr] {
@@ -45,7 +45,7 @@ impl Coalesce {
         for i in 1..length {
             let parsed = ctx.parse(&value.array_member(i), i, output_type.clone(), Some(TypeAnnotationOption::Omit))?;
             if output_type.is_none() {
-                output_type = Some(parsed.type_());
+                output_type = Some(parsed.ty());
             }
             args.push(parsed);
         }
@@ -61,7 +61,7 @@ impl Coalesce {
         // enclosing coalesce expression with it instead.
         let needs_annotation = expected_type
             .as_ref()
-            .is_some_and(|expected| args.iter().any(|arg| check_subtype(expected, &arg.type_()).is_some()));
+            .is_some_and(|expected| args.iter().any(|arg| check_subtype(expected, &arg.ty()).is_some()));
 
         Some(Coalesce::new_expr(if needs_annotation { Type::Value } else { output_type }, args))
     }
@@ -76,7 +76,7 @@ impl Coalesce {
             // We need to keep track of the first requested image in a
             // coalesce statement. If coalesce can't find a valid image, we
             // return the first requested image.
-            if self.type_ == Type::Image
+            if self.ty == Type::Image
                 && let Ok(r) = &result
                 && let Some(image) = from_expression_value::<Image>(r)
                 && !image.is_available()
@@ -97,18 +97,14 @@ impl Coalesce {
         result
     }
 
-    /// The typed evaluation, for a coalesce of type `type_`. An operand of
+    /// The typed evaluation, for a coalesce of type `ty`. An operand of
     /// that type is never null, so the first one decides; an operand that
     /// the parser left a value (it omits annotations here) is skipped while
     /// it is null.
-    pub(crate) fn eval_typed<'e, T: Output<'e>>(
-        &'e self,
-        params: &EvaluationContext<'_>,
-        type_: &Type,
-    ) -> EvalResult<T> {
-        debug_assert_eq!(&self.type_, type_);
+    pub(crate) fn eval_typed<'e, T: Output<'e>>(&'e self, params: &EvaluationContext<'_>, ty: &Type) -> EvalResult<T> {
+        debug_assert_eq!(&self.ty, ty);
         for arg in &self.args {
-            if arg.type_() == *type_ {
+            if arg.ty() == *ty {
                 return T::eval(arg, params);
             }
             match arg.evaluate(params)? {

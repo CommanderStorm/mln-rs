@@ -38,12 +38,12 @@ pub fn literal(value: Value) -> Expr {
 }
 
 #[must_use]
-pub fn assertion(type_: Type, value: Expr, def: Option<Expr>) -> Expr {
+pub fn assertion(ty: Type, value: Expr, def: Option<Expr>) -> Expr {
     let mut v = vec![value];
     if let Some(def) = def {
         v.push(def);
     }
-    Assertion::new_expr(type_, v)
+    Assertion::new_expr(ty, v)
 }
 
 #[must_use]
@@ -61,12 +61,12 @@ pub fn boolean(value: Expr, def: Option<Expr>) -> Expr {
     assertion(Type::Boolean, value, def)
 }
 
-fn coercion(type_: Type, value: Expr, def: Option<Expr>) -> Expr {
+fn coercion(ty: Type, value: Expr, def: Option<Expr>) -> Expr {
     let mut v = vec![value];
     if let Some(def) = def {
         v.push(def);
     }
-    Coercion::new_expr(type_, v)
+    Coercion::new_expr(ty, v)
 }
 
 #[must_use]
@@ -131,11 +131,11 @@ pub fn gt(lhs: Expr, rhs: Expr) -> Expr {
 
 #[must_use]
 pub fn step(input: Expr, output0: Expr, input1: f64, output1: Expr) -> Expr {
-    let type_ = output0.type_();
+    let ty = output0.ty();
     let mut stops = Stops::new();
     stops.insert_or_assign(f64::NEG_INFINITY, output0);
     stops.insert_or_assign(input1, output1);
-    Step::new_expr(type_, input, stops)
+    Step::new_expr(ty, input, stops)
 }
 
 #[must_use]
@@ -148,16 +148,16 @@ pub fn linear() -> Interpolator {
 /// interpolated.
 #[must_use]
 pub fn interpolate(interpolator: Interpolator, input: Expr, stops_in: Vec<(f64, Expr)>) -> Option<Expr> {
-    if input.type_() != Type::Number {
+    if input.ty() != Type::Number {
         return None;
     }
-    let type_ = stops_in.first()?.1.type_();
+    let ty = stops_in.first()?.1.ty();
     let mut stops = Stops::new();
     for (k, v) in stops_in {
         stops.insert_or_assign(k, v);
     }
     let mut ctx = ParsingContext::without_functions();
-    create_interpolate(type_, interpolator, ColorSpace::Rgb, input, stops, &mut ctx)
+    create_interpolate(ty, interpolator, ColorSpace::Rgb, input, stops, &mut ctx)
 }
 
 #[must_use]

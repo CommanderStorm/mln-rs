@@ -33,7 +33,7 @@ pub trait FontChooser: Send + Sync {
     /// font of its first character alone. `None` when no font draws that.
     ///
     /// The face is one [`FontFace::device`] made: it holds its font file, and
-    /// the same font at the same weight always has the same `type_`.
+    /// the same font at the same weight always has the same `GlyphFont`.
     fn choose(&self, font_stack: &FontStack, cluster: &[char]) -> Option<FontFace>;
 }
 

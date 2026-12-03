@@ -90,7 +90,7 @@ impl NumberFormat {
             return None;
         };
 
-        let t = number_result.type_();
+        let t = number_result.ty();
         if t != Type::Number {
             ctx.error(format!("Expected argument of type number, but found {} instead.", type_::to_string(&t)));
             return None;

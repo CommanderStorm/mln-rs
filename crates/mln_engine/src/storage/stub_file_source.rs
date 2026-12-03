@@ -54,7 +54,7 @@ struct State {
 /// A file source for tests, which answers requests with the answers the
 /// test sets, at once, at polls or when the test says.
 pub struct StubFileSource {
-    type_: ResponseType,
+    kind: ResponseType,
     state: Mutex<State>,
 }
 
@@ -65,15 +65,15 @@ fn unexpected(resource: &Resource) -> Option<Response> {
 
 impl StubFileSource {
     #[must_use]
-    pub fn new(type_: ResponseType) -> Self {
-        StubFileSource { type_, state: Mutex::default() }
+    pub fn new(kind: ResponseType) -> Self {
+        StubFileSource { kind, state: Mutex::default() }
     }
 
     /// A stub whose asynchronous requests wait for polls that run in the
     /// turns of `queue`.
     #[must_use]
-    pub fn on_queue<S: 'static>(queue: &Queue<S>, type_: ResponseType) -> Arc<Self> {
-        let stub = Arc::new(Self::new(type_));
+    pub fn on_queue<S: 'static>(queue: &Queue<S>, kind: ResponseType) -> Arc<Self> {
+        let stub = Arc::new(Self::new(kind));
         let (weak, queue) = (Arc::downgrade(&stub), queue.downgrade());
         stub.set_waker(Some(Arc::new(move || {
             let weak = Weak::clone(&weak);
@@ -119,7 +119,7 @@ impl StubFileSource {
 
     /// Answers the requests pending now. Only for `ResponseType::Manual`.
     pub fn respond_to_all(&self) {
-        assert_eq!(self.type_, ResponseType::Manual, "this method can only be called with ResponseType::Manual");
+        assert_eq!(self.kind, ResponseType::Manual, "this method can only be called with ResponseType::Manual");
         let ids: Vec<u64> = self.state.lock().pending.keys().copied().collect();
         for id in ids {
             // A callback can cancel or start requests, so take each one out
@@ -203,7 +203,7 @@ impl FileSource for StubFileSource {
             state.next_id += 1;
             (state.next_id, state.response.clone())
         };
-        match self.type_ {
+        match self.kind {
             ResponseType::Synchronous => {
                 if let Some(res) = self.answer(answer.as_ref(), resource) {
                     responder.send(res);
@@ -211,7 +211,7 @@ impl FileSource for StubFileSource {
             }
             ResponseType::Asynchronous | ResponseType::Manual => {
                 self.state.lock().pending.insert(id, Pending { resource: resource.clone(), answer, responder });
-                if self.type_ == ResponseType::Asynchronous {
+                if self.kind == ResponseType::Asynchronous {
                     self.ask_for_poll();
                 }
             }

@@ -517,7 +517,7 @@ fn shader_bindings(shader: &ShaderProgram) -> Vec<ShaderBinding> {
             continue;
         }
         for info in shader.binding_infos(group) {
-            let binding = match info.type_ {
+            let binding = match info.kind {
                 BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
                     ShaderBinding::Buffer { id: info.binding, min_size: info.min_size }
                 }
@@ -852,7 +852,7 @@ impl Gpu for WebGpu {
                         info.group
                     ))
                 };
-                let resource = match info.type_ {
+                let resource = match info.kind {
                     BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
                         let (buffer, offset, size) = desc.buffer(info.binding).ok_or_else(missing)?;
                         let buffer = self.buffers.require(buffer)?;
@@ -866,7 +866,7 @@ impl Gpu for WebGpu {
                     | BindingType::NonFilteringSampler
                     | BindingType::Texture
                     | BindingType::UnfilterableTexture => {
-                        let sampler = matches!(info.type_, BindingType::Sampler | BindingType::NonFilteringSampler);
+                        let sampler = matches!(info.kind, BindingType::Sampler | BindingType::NonFilteringSampler);
                         let texture_slot = declaration::texture_slot(info.binding) as u32;
                         let (texture, texture_sampler) = desc.texture(texture_slot).ok_or_else(missing)?;
                         if sampler {

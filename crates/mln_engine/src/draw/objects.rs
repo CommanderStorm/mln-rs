@@ -620,7 +620,7 @@ impl DrawObjects {
             if range.index_count == 0 {
                 continue;
             }
-            let variant = PipelineVariant { primitive: mode.type_, depth, stencil, targets };
+            let variant = PipelineVariant { primitive: mode.kind, depth, stencil, targets };
             let pipeline = if let Some(&(_, id)) = self.pipelines.iter().find(|(cached, _)| *cached == variant) {
                 id
             } else {

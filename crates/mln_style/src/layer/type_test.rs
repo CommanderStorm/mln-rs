@@ -21,9 +21,9 @@ const HIDDEN: (&str, &str) = ("visibility", r#""none""#);
 
 #[test]
 fn geometry_types_relayout_on_the_filter_and_visibility() {
-    for type_ in ["circle", "fill", "fill-extrusion", "heatmap", "line", "symbol"] {
-        assert!(relayouts(new_layer(type_, "l", "s"), &[FILTER]), "{type_}");
-        assert!(relayouts(new_layer(type_, "l", "s"), &[HIDDEN]), "{type_}");
+    for kind in ["circle", "fill", "fill-extrusion", "heatmap", "line", "symbol"] {
+        assert!(relayouts(new_layer(kind, "l", "s"), &[FILTER]), "{kind}");
+        assert!(relayouts(new_layer(kind, "l", "s"), &[HIDDEN]), "{kind}");
     }
 }
 
@@ -35,8 +35,8 @@ fn types_without_geometry_never_relayout() {
         ("hillshade", ("hillshade-exaggeration", "0.1")),
         ("raster", ("raster-opacity", "0.5")),
     ];
-    for (type_, change) in layers {
-        assert!(!relayouts(new_layer(type_, "l", "s"), &[HIDDEN, change]), "{type_}");
+    for (kind, change) in layers {
+        assert!(!relayouts(new_layer(kind, "l", "s"), &[HIDDEN, change]), "{kind}");
     }
 }
 
@@ -49,8 +49,8 @@ fn layout_properties_relayout() {
         ("line", ("line-cap", r#""round""#)),
         ("symbol", ("text-size", "20")),
     ];
-    for (type_, change) in changes {
-        assert!(relayouts(new_layer(type_, "l", "s"), &[change]), "{type_}");
+    for (kind, change) in changes {
+        assert!(relayouts(new_layer(kind, "l", "s"), &[change]), "{kind}");
     }
 }
 
@@ -64,11 +64,11 @@ fn data_driven_paint_values_relayout_and_constants_dont() {
         ("line", "line-color"),
         ("symbol", "text-color"),
     ];
-    for (type_, name) in changes {
+    for (kind, name) in changes {
         let constant = if name.ends_with("-color") { r##""#ff0000""## } else { "2" };
-        assert!(!relayouts(new_layer(type_, "l", "s"), &[(name, constant)]), "{type_} {name}");
+        assert!(!relayouts(new_layer(kind, "l", "s"), &[(name, constant)]), "{kind} {name}");
         let data_driven = if name.ends_with("-color") { r#"["get", "color"]"# } else { r#"["get", "weight"]"# };
-        assert!(relayouts(new_layer(type_, "l", "s"), &[(name, data_driven)]), "{type_} {name}");
+        assert!(relayouts(new_layer(kind, "l", "s"), &[(name, data_driven)]), "{kind} {name}");
     }
 }
 
@@ -83,16 +83,16 @@ const CROSS_FADED: [(&str, &str, &str, &str); 4] = [
 
 #[test]
 fn cross_faded_properties_relayout_on_a_constant_or_an_expression() {
-    for (type_, name, constant, expression) in CROSS_FADED {
-        assert!(relayouts(new_layer(type_, "l", "s"), &[(name, constant)]), "{name} {constant}");
-        assert!(relayouts(new_layer(type_, "l", "s"), &[(name, expression)]), "{name} {expression}");
+    for (kind, name, constant, expression) in CROSS_FADED {
+        assert!(relayouts(new_layer(kind, "l", "s"), &[(name, constant)]), "{name} {constant}");
+        assert!(relayouts(new_layer(kind, "l", "s"), &[(name, expression)]), "{name} {expression}");
     }
 }
 
 #[test]
 fn a_change_between_two_constant_patterns_relayouts() {
-    for (type_, name, constant, _) in CROSS_FADED {
-        let mut layer = new_layer(type_, "l", "s");
+    for (kind, name, constant, _) in CROSS_FADED {
+        let mut layer = new_layer(kind, "l", "s");
         let value = parse_json(constant);
         assert!(layer.set_property(name, &Convertible::from(&value), None).is_none());
         let other = if name == "line-dasharray" { "[3, 1]" } else { r#""stripes""# };

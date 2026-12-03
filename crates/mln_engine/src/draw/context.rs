@@ -135,13 +135,13 @@ impl Context {
     }
 
     /// The channel type of a render target's color texture, which draws
-    /// draw into and then sample, for one asked for of `type_`: unsigned
+    /// draw into and then sample, for one asked for of `kind`: unsigned
     /// bytes for half floats where the `Gpu` can't draw into them.
-    pub(crate) fn render_target_type(&self, type_: TextureChannelDataType) -> TextureChannelDataType {
-        if type_ == TextureChannelDataType::HalfFloat && !self.caps.half_float_render_targets {
+    pub(crate) fn render_target_type(&self, kind: TextureChannelDataType) -> TextureChannelDataType {
+        if kind == TextureChannelDataType::HalfFloat && !self.caps.half_float_render_targets {
             TextureChannelDataType::UnsignedByte
         } else {
-            type_
+            kind
         }
     }
 

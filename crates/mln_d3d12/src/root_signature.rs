@@ -70,9 +70,9 @@ pub(crate) enum View {
 #[must_use]
 pub(crate) fn buffer_parameter(set: u32, binding: u32) -> Option<(u32, View)> {
     let mut parameter = ROOT_CONSTANTS + 1;
-    for type_ in BUFFER_SETS {
-        let shape = type_.buffer_shape();
-        if type_.set_index() == set {
+    for kind in BUFFER_SETS {
+        let shape = kind.buffer_shape();
+        if kind.set_index() == set {
             let binding = binding as usize;
             return match binding {
                 _ if binding >= shape.len() => None,
@@ -107,15 +107,15 @@ pub(crate) fn create(device: &ID3D12Device) -> Result<ID3D12RootSignature, GpuEr
         },
         ShaderVisibility: visibility,
     };
-    for type_ in BUFFER_SETS {
-        let shape = type_.buffer_shape();
+    for set in BUFFER_SETS {
+        let shape = set.buffer_shape();
         for binding in 0..shape.len() as u32 {
             let kind = if shape.is_storage(binding as usize) {
                 D3D12_ROOT_PARAMETER_TYPE_SRV
             } else {
                 D3D12_ROOT_PARAMETER_TYPE_CBV
             };
-            parameters.push(descriptor(kind, binding, type_.set_index(), all));
+            parameters.push(descriptor(kind, binding, set.set_index(), all));
         }
     }
     let image_space = DescriptorSetType::DrawableImage.set_index();

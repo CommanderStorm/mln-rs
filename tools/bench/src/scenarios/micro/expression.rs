@@ -162,7 +162,7 @@ fn decoded(data: &TileData, source_layer: &str) -> Vec<Decoded> {
         .map(|index| {
             let feature = layer.feature(index).expect("a feature that decodes");
             Decoded {
-                type_: feature.feature_type(),
+                kind: feature.feature_type(),
                 properties: feature.properties().into_owned(),
                 id: feature.id(),
                 geometry: feature.geometry().expect("a geometry that decodes"),
@@ -173,7 +173,7 @@ fn decoded(data: &TileData, source_layer: &str) -> Vec<Decoded> {
 
 /// A tile's feature, decoded.
 struct Decoded {
-    type_: FeatureType,
+    kind: FeatureType,
     properties: PropertyMap,
     id: Identifier,
     geometry: GeometryCollection,
@@ -181,7 +181,7 @@ struct Decoded {
 
 impl GeometryTileFeature for Decoded {
     fn feature_type(&self) -> FeatureType {
-        self.type_
+        self.kind
     }
 
     fn value(&self, key: &str) -> Option<Value> {

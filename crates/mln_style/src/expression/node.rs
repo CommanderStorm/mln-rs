@@ -217,28 +217,28 @@ impl Expr {
 
     /// The node's static type.
     #[must_use]
-    pub fn type_(&self) -> Type {
+    pub fn ty(&self) -> Type {
         match &self.node {
-            Node::Literal(l) => l.type_().clone(),
+            Node::Literal(l) => l.ty().clone(),
             Node::Compound(c) => c.overload().result.clone(),
-            Node::Assertion(a) => a.type_().clone(),
-            Node::Coercion(c) => c.type_().clone(),
+            Node::Assertion(a) => a.ty().clone(),
+            Node::Coercion(c) => c.ty().clone(),
             Node::Comparison(_) | Node::All(_) | Node::Any(_) | Node::In(_) | Node::Within(_) => Type::Boolean,
-            Node::At(a) => a.type_(),
+            Node::At(a) => a.ty(),
             Node::IndexOf(_) | Node::Length(_) | Node::Distance(_) => Type::Number,
-            Node::Slice(s) => s.type_(),
-            Node::Case(c) => c.type_().clone(),
-            Node::Coalesce(c) => c.type_().clone(),
-            Node::Match(m) => m.type_().clone(),
-            Node::Step(s) => s.type_().clone(),
-            Node::Interpolate(i) => i.type_().clone(),
-            Node::Let(l) => l.result().type_(),
-            Node::Var(v) => v.bound_expression().type_(),
+            Node::Slice(s) => s.ty(),
+            Node::Case(c) => c.ty().clone(),
+            Node::Coalesce(c) => c.ty().clone(),
+            Node::Match(m) => m.ty().clone(),
+            Node::Step(s) => s.ty().clone(),
+            Node::Interpolate(i) => i.ty().clone(),
+            Node::Let(l) => l.result().ty(),
+            Node::Var(v) => v.bound_expression().ty(),
             Node::Collator(_) => Type::Collator,
             Node::Format(_) => Type::Formatted,
             Node::Image(_) => Type::Image,
             Node::NumberFormat(_) => Type::String,
-            Node::Semiliteral(s) => s.type_(),
+            Node::Semiliteral(s) => s.ty(),
             Node::FormatSectionOverride(_) => Type::Color,
         }
     }
@@ -392,7 +392,7 @@ impl Expr {
             Node::Literal(l) => hash_value(l.value(), state),
             Node::Compound(c) => c.overload().name().hash(&mut state),
             Node::Comparison(c) => c.operator().hash(&mut state),
-            Node::Assertion(_) | Node::Coercion(_) => self.type_().hash(&mut state),
+            Node::Assertion(_) | Node::Coercion(_) => self.ty().hash(&mut state),
             Node::Var(v) => v.name().hash(&mut state),
             _ => {}
         }
@@ -480,7 +480,7 @@ impl Expr {
     /// for the other types. Wherever `evaluate` gives a value of the type,
     /// this gives the same value.
     pub fn evaluate_typed(&self, cx: &EvaluationContext<'_>) -> EvaluationResult {
-        match self.type_() {
+        match self.ty() {
             Type::Number => self.eval_num(cx).map(Value::Number),
             Type::Boolean => self.eval_bool(cx).map(Value::Bool),
             Type::String => self.eval_str(cx).map(|s| Value::String(s.into_owned())),

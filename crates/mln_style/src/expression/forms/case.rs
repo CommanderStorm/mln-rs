@@ -6,20 +6,20 @@ use crate::expression::{EvalResult, EvaluationContext, Expr, Node, Output};
 /// `["case", test, output, ..., otherwise]`.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
 pub struct Case {
-    type_: Type,
+    ty: Type,
     branches: Box<[(Expr, Expr)]>,
     otherwise: Expr,
 }
 
 impl Case {
-    /// A `case` of `type_`, with `(test, output)` branches.
+    /// A `case` of `ty`, with `(test, output)` branches.
     #[must_use]
-    pub fn new_expr(type_: Type, branches: Vec<(Expr, Expr)>, otherwise: Expr) -> Expr {
-        Expr::new(Node::Case(Box::new(Case { type_, branches: branches.into(), otherwise })))
+    pub fn new_expr(ty: Type, branches: Vec<(Expr, Expr)>, otherwise: Expr) -> Expr {
+        Expr::new(Node::Case(Box::new(Case { ty, branches: branches.into(), otherwise })))
     }
 
-    pub(crate) fn type_(&self) -> &Type {
-        &self.type_
+    pub(crate) fn ty(&self) -> &Type {
+        &self.ty
     }
 
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
@@ -50,7 +50,7 @@ impl Case {
             let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
 
             if output_type.is_none() {
-                output_type = Some(output.type_());
+                output_type = Some(output.ty());
             }
 
             branches.push((test, output));
@@ -58,7 +58,7 @@ impl Case {
         }
 
         let otherwise = ctx.parse(&value.array_member(length - 1), length - 1, output_type.clone(), None)?;
-        let output_type = output_type.unwrap_or_else(|| otherwise.type_());
+        let output_type = output_type.unwrap_or_else(|| otherwise.ty());
 
         Some(Case::new_expr(output_type, branches, otherwise))
     }

@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use crate::text::ShapedText;
-use crate::text::glyph::{FontData, Glyph, GlyphID, GlyphIDType};
+use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
 
 /// A font file loaded for shaping: what `Shaper` does for `GlyphStore`.
 pub trait FontFaceShaper {
@@ -38,7 +38,7 @@ pub trait FontFaceEngine: Send + Sync {
     /// `prepare` reported the engine ready: `None` when `data` isn't a font
     /// the engine can read. The shaper may keep `data` (the response's
     /// bytes) instead of copying it.
-    fn load(&self, type_: GlyphIDType, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>>;
+    fn load(&self, font: GlyphFont, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>>;
 }
 
 /// The engine of a renderer that wasn't given one
@@ -64,7 +64,7 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
                 .to_owned()));
         }
 
-        fn load(&self, _type: GlyphIDType, _data: FontData, _weight: u16) -> Option<Box<dyn FontFaceShaper>> {
+        fn load(&self, _type: GlyphFont, _data: FontData, _weight: u16) -> Option<Box<dyn FontFaceShaper>> {
             None
         }
     }
@@ -74,7 +74,7 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
 #[cfg(feature = "font-face-shaper")]
 mod in_process {
     use super::{FontFaceEngine, FontFaceShaper};
-    use crate::text::glyph::{FontData, Glyph, GlyphID, GlyphIDType};
+    use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
     use crate::text::{ShapedText, Shaper};
 
     /// `Shaper` in this thread.
@@ -85,8 +85,8 @@ mod in_process {
             ready(Ok(()));
         }
 
-        fn load(&self, type_: GlyphIDType, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>> {
-            let shaper = Shaper::at_weight(type_, data, f32::from(weight));
+        fn load(&self, font: GlyphFont, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>> {
+            let shaper = Shaper::at_weight(font, data, f32::from(weight));
             shaper.valid().then(|| -> Box<dyn FontFaceShaper> { Box::new(shaper) })
         }
     }

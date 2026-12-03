@@ -193,8 +193,8 @@ impl Converter for NumberArray {
 impl Converter for ProjectionDefinition {
     fn convert(value: &Convertible<'_>, error: &mut Error) -> Option<ProjectionDefinition> {
         if let Some(name) = value.to_string() {
-            if let Some(type_) = projection_type_from_name(&name) {
-                return Some(ProjectionDefinition::new(type_));
+            if let Some(kind) = projection_type_from_name(&name) {
+                return Some(ProjectionDefinition::new(kind));
             }
             error.message = "projection type must be mercator, vertical-perspective, globe, identity or a registered \
                              name with a colon"

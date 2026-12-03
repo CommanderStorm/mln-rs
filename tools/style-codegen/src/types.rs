@@ -87,7 +87,7 @@ impl EvaluatedType {
 /// `value` with the array's name and no other fields.
 struct TypeQuery<'a> {
     name: &'a str,
-    type_: &'a str,
+    kind: &'a str,
     value: Option<&'a str>,
     length: Option<usize>,
     period: Option<&'a Value>,
@@ -120,7 +120,7 @@ fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
     if name.contains("position") {
         return EvaluatedType::Position;
     }
-    match q.type_ {
+    match q.kind {
         "boolean" => EvaluatedType::Bool,
         "number" => {
             // TODO: Check if 'Rotation' should be used for other properties,
@@ -142,7 +142,7 @@ fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
         "array" => {
             let element = evaluated_type_of(&TypeQuery {
                 name: q.name,
-                type_: q.value.unwrap_or_else(|| panic!("{name}: array without a value type")),
+                kind: q.value.unwrap_or_else(|| panic!("{name}: array without a value type")),
                 value: None,
                 length: None,
                 period: None,
@@ -162,7 +162,7 @@ fn evaluated_type_of(q: &TypeQuery<'_>) -> EvaluatedType {
 pub(crate) fn evaluated_type(property: &Property) -> EvaluatedType {
     evaluated_type_of(&TypeQuery {
         name: &property.name,
-        type_: property.type_(),
+        kind: property.kind(),
         value: property.value(),
         length: property.length(),
         period: property.period(),

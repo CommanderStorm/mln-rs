@@ -1211,10 +1211,10 @@ pub(crate) fn primitive_type(mode: DrawModeType) -> Option<MTLPrimitiveType> {
     }
 }
 
-pub(crate) fn vertex_format(type_: AttributeDataType) -> MTLVertexFormat {
+pub(crate) fn vertex_format(kind: AttributeDataType) -> MTLVertexFormat {
     use AttributeDataType as A;
     use MTLVertexFormat as F;
-    match type_ {
+    match kind {
         A::Byte => F::Char,
         A::Byte2 => F::Char2,
         A::Byte3 => F::Char3,

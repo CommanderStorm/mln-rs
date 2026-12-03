@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::constants::ONE_EM;
-use mln_engine::text::glyph::{GlyphIDType, GlyphPositions, Shaping};
+use mln_engine::text::glyph::{GlyphFont, GlyphPositions, Shaping};
 use mln_engine::text::shaping::{PositionedIcon, ShapingOptions, anchor_justification, shape_text};
 use mln_engine::text::tagged_string::SectionIndex;
 use mln_engine::text::{ShapeResults, ShapedText, TaggedString, starts_right_to_left};
@@ -183,12 +183,12 @@ impl SymbolLayout {
                     let section = &sections[section_index as usize];
                     if let Some(image_id) = &section.image_id {
                         shaped_string.add_image_section(image_id, section.vertical_align);
-                    } else if section.type_ == GlyphIDType::FontPBF {
+                    } else if section.font == GlyphFont::FontPBF {
                         shaped_string.add_text_section(sub_string, section.clone());
                     } else {
                         let shaped = results
                             .get(&section.font_stack)
-                            .and_then(|types| types.get(&section.type_))
+                            .and_then(|types| types.get(&section.font))
                             .and_then(|strings| strings.get(sub_string))
                             .unwrap_or(&unshaped);
 

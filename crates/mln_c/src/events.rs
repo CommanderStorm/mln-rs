@@ -6,7 +6,7 @@ use ::mln_engine::{RenderMode, TileOperation};
 use ::mln_runtime::{EventSource, MapId, RuntimeEvent, RuntimeEventKind};
 use mln_engine::storage::offline::{OfflineRegionDownloadState, OfflineRegionStatus};
 use mln_engine::storage::response::Reason;
-use mln_engine::text::glyph::{GlyphIDType, GlyphRange};
+use mln_engine::text::glyph::{GlyphFont, GlyphRange};
 use mln_style::StyleLoadError;
 use mln_style::sprite::Sprite;
 
@@ -284,7 +284,7 @@ fn glyphs(font_stack: &[String], range: GlyphRange, builder: &mut Builder) -> ml
         font_count,
         first: u32::from(range.first),
         last: u32::from(range.second),
-        font_face: range.type_ != GlyphIDType::FontPBF,
+        font_face: range.font != GlyphFont::FontPBF,
     }
 }
 
@@ -370,7 +370,7 @@ mod tests {
                 EventSource::Map { id: MapId(3), generation: 9 },
                 RuntimeEventKind::Map(MapEvent::GlyphsError {
                     font_stack: vec!["Open Sans".into(), "Noto".into()],
-                    range: GlyphRange::new(256, 511, GlyphIDType::FontPBF),
+                    range: GlyphRange::new(256, 511, GlyphFont::FontPBF),
                     error: mln_style::error::Error::failed("no glyphs"),
                 }),
             ),

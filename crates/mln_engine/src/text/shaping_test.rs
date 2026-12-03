@@ -10,8 +10,8 @@ use crate::text::atlas::{ImagePosition, ImagePositions, RectU16};
 use crate::text::constants::ONE_EM;
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
-    Bounds, GlyphID, GlyphIDType, GlyphMetrics, GlyphPosition, GlyphPositions, PositionedGlyph, PositionedLine,
-    Shaping, face_type,
+    Bounds, GlyphFont, GlyphID, GlyphMetrics, GlyphPosition, GlyphPositions, PositionedGlyph, PositionedLine, Shaping,
+    face_type,
 };
 use crate::text::shaper::{GlyphAdjust, ShapedText};
 use crate::text::shaping::{PositionedIcon, ShapingOptions, shape_text};
@@ -26,7 +26,7 @@ fn font_stack() -> FontStack {
 }
 
 fn pbf_section(scale: f32) -> SectionOptions {
-    SectionOptions::new(scale, font_stack(), GlyphIDType::FontPBF, None)
+    SectionOptions::new(scale, font_stack(), GlyphFont::FontPBF, None)
 }
 
 /// Glyphs that advance 12 for every character of `string`, its vertical
@@ -43,9 +43,7 @@ fn stub_glyphs(string: &TaggedString) -> GlyphPositions {
         let glyphs: Vec<GlyphID> = match &section.shaped {
             Some(shaped) => shaped.glyphs.clone(),
             None => std::iter::once(string.text()[i])
-                .chain(
-                    i18n::verticalize_punctuation(string.text()[i]).filter(|_| section.type_ == GlyphIDType::FontPBF),
-                )
+                .chain(i18n::verticalize_punctuation(string.text()[i]).filter(|_| section.font == GlyphFont::FontPBF))
                 .map(|c| GlyphID::from_char(c).unwrap())
                 .collect(),
         };

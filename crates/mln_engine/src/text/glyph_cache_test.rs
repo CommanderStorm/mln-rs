@@ -4,7 +4,7 @@ use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
 
 use super::{GlyphCache, GlyphCacheRange, MIN_SWEEP};
-use crate::text::glyph::{Glyph, GlyphID, GlyphIDType, GlyphMetrics, GlyphRange};
+use crate::text::glyph::{Glyph, GlyphFont, GlyphID, GlyphMetrics, GlyphRange};
 use crate::text::glyph_pbf::parse_glyph_pbf;
 
 fn glyph(id: char, value: u8) -> Glyph {
@@ -76,7 +76,7 @@ fn a_range_parsed_on_two_threads_interns_the_same_glyphs() {
     let cache = GlyphCache::new();
     let data = crate::tests::testdata("test/fixtures/resources/glyphs.pbf");
     let intern = || -> Vec<Arc<Glyph>> {
-        let parsed = parse_glyph_pbf(GlyphRange::new(0, 255, GlyphIDType::FontPBF), &data).unwrap();
+        let parsed = parse_glyph_pbf(GlyphRange::new(0, 255, GlyphFont::FontPBF), &data).unwrap();
         parsed.into_iter().map(|glyph| cache.intern_glyph(glyph)).collect()
     };
 

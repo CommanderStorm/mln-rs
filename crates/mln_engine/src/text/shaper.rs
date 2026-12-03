@@ -21,7 +21,7 @@ use parking_lot::Mutex;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
-use crate::text::glyph::{FontData, Glyph, GlyphID, GlyphIDType};
+use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
 
 /// Where a shaped glyph goes, in pixels at 24 px: its offset from the pen,
 /// and how far it moves the pen.
@@ -67,7 +67,7 @@ type ShapePlans = HashMap<([u8; 4], bool), Arc<ShapePlan>>;
 
 /// A font file that shapes text with HarfRust and draws its glyphs.
 pub struct Shaper {
-    type_: GlyphIDType,
+    font: GlyphFont,
     face: Face,
     /// Shape plans, cached per segment properties (script and direction).
     plans: Mutex<ShapePlans>,
@@ -92,16 +92,16 @@ impl FontFuncs for NoGlyphExtents {
 }
 
 impl Shaper {
-    /// A shaper for the font in `data`, whose glyphs have type `type_`. It
+    /// A shaper for the font in `data`, whose glyphs are of `font`. It
     /// keeps `data` instead of copying it.
-    pub fn new(type_: GlyphIDType, data: impl Into<FontData>) -> Self {
-        Shaper::at_weight(type_, data, crate::text::weight::REGULAR_WEIGHT)
+    pub fn new(font: GlyphFont, data: impl Into<FontData>) -> Self {
+        Shaper::at_weight(font, data, crate::text::weight::REGULAR_WEIGHT)
     }
 
     /// [`Shaper::new`], with a variable font at the OpenType `weight` within
     /// its `wght` axis rather than at regular weight.
-    pub fn at_weight(type_: GlyphIDType, data: impl Into<FontData>, weight: f32) -> Self {
-        Shaper { type_, face: Face::new(data, weight), plans: Mutex::new(HashMap::default()) }
+    pub fn at_weight(font: GlyphFont, data: impl Into<FontData>, weight: f32) -> Self {
+        Shaper { font, face: Face::new(data, weight), plans: Mutex::new(HashMap::default()) }
     }
 
     /// Whether the data is a font the shaper reads.
@@ -115,7 +115,7 @@ impl Shaper {
     /// it reads.
     #[must_use]
     pub fn glyph_of(&self, c: char) -> Option<GlyphID> {
-        Some(GlyphID::with_type(self.face.glyph_of(c)?, self.type_))
+        Some(GlyphID::with_type(self.face.glyph_of(c)?, self.font))
     }
 
     /// The glyph's coverage at 24 px, before the signed distance field.
@@ -208,7 +208,7 @@ impl Shaper {
             shaped.glyphs.reserve(glyph_info.len());
             shaped.adjusts.reserve(glyph_info.len());
             for (info, pos) in glyph_info.iter().zip(glyph_pos) {
-                shaped.glyphs.push(GlyphID::with_type(info.glyph_id as u16, self.type_));
+                shaped.glyphs.push(GlyphID::with_type(info.glyph_id as u16, self.font));
                 shaped.adjusts.push(GlyphAdjust {
                     x_offset: pos.x_offset as f32 / 64.0,
                     y_offset: pos.y_offset.wrapping_neg() as f32 / 64.0,

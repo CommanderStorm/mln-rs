@@ -196,7 +196,7 @@ struct Curve {
 }
 
 impl Curve {
-    fn new(function: &Convertible<'_>, type_: &Type, error: &mut Error) -> Option<Curve> {
+    fn new(function: &Convertible<'_>, ty: &Type, error: &mut Error) -> Option<Curve> {
         let base = match function.object_member("base") {
             None => 1.0,
             Some(base) => match base.to_double() {
@@ -205,7 +205,7 @@ impl Curve {
             },
         };
         let color_space = function.object_member("colorSpace").and_then(|c| c.to_string());
-        let is_color = matches!(type_, Type::Color | Type::ColorArray);
+        let is_color = matches!(ty, Type::Color | Type::ColorArray);
         let operator = match color_space.as_deref() {
             Some("lab") if is_color => "interpolate-lab",
             Some("hcl") if is_color => "interpolate-hcl",
@@ -275,15 +275,15 @@ fn categorical(
     Some(Value::Array(expression))
 }
 
-/// The feature's `property`, as `type_`.
-fn identity(type_: &Type, property: &str, default: Option<Value>) -> Value {
+/// The feature's `property`, as `ty`.
+fn identity(ty: &Type, property: &str, default: Option<Value>) -> Value {
     let get = get(property);
     let Some(default) = default else {
         // The parser asserts or coerces a value to the property's type, but
         // it coerces to a string, which a function asserts.
-        return if *type_ == Type::String { op("string", [get]) } else { get };
+        return if *ty == Type::String { op("string", [get]) } else { get };
     };
-    match type_ {
+    match ty {
         Type::Number => op("number", [get, default]),
         Type::String => op("string", [get, default]),
         Type::Boolean => op("boolean", [get, default]),
@@ -304,35 +304,30 @@ fn identity(type_: &Type, property: &str, default: Option<Value>) -> Value {
 }
 
 /// `function`, a legacy function, as the expression it stands for, whose
-/// output is `type_`. `interpolated` is whether the property's stops may
+/// output is `ty`. `interpolated` is whether the property's stops may
 /// interpolate. With `convert_tokens`, the `{token}`s of a zoom function's
 /// string outputs read the feature's properties. The expression parses against
 /// `functions`.
 pub fn parse_function(
     function: &Convertible<'_>,
-    type_: &Type,
+    ty: &Type,
     interpolated: bool,
     convert_tokens: bool,
     functions: &Arc<Functions>,
     error: &mut Error,
 ) -> Option<Expr> {
-    parse_converted(
-        &function_expression(function, type_, interpolated, convert_tokens, error)?,
-        type_,
-        functions,
-        error,
-    )
+    parse_converted(&function_expression(function, ty, interpolated, convert_tokens, error)?, ty, functions, error)
 }
 
 /// Parses `expression`, which a conversion wrote, as a property's
-/// expression whose output is `type_`, against `functions`.
+/// expression whose output is `ty`, against `functions`.
 pub(crate) fn parse_converted(
     expression: &Value,
-    type_: &Type,
+    ty: &Type,
     functions: &Arc<Functions>,
     error: &mut Error,
 ) -> Option<Expr> {
-    let mut ctx = ParsingContext::with_expected(functions, type_.clone());
+    let mut ctx = ParsingContext::with_expected(functions, ty.clone());
     let parsed = ctx.parse_layer_property_expression(&Convertible::from(expression));
     if parsed.is_none() {
         error.message = conversion_errors(&ctx);
@@ -342,7 +337,7 @@ pub(crate) fn parse_converted(
 
 fn function_expression(
     function: &Convertible<'_>,
-    type_: &Type,
+    ty: &Type,
     interpolated: bool,
     convert_tokens: bool,
     error: &mut Error,
@@ -372,7 +367,7 @@ fn function_expression(
         let zoom = op("zoom", []);
         return match kind {
             Some(Kind::Interval) => Some(step(zoom, stops)),
-            Some(Kind::Exponential) => Some(Curve::new(function, type_, error)?.interpolate(zoom, stops)),
+            Some(Kind::Exponential) => Some(Curve::new(function, ty, error)?.interpolate(zoom, stops)),
             Some(Kind::Categorical) | None => fail(error, "unsupported function type"),
         };
     };
@@ -381,11 +376,11 @@ fn function_expression(
     };
 
     let Some(kind) = kind else {
-        return Some(identity(type_, &property, default));
+        return Some(identity(ty, &property, default));
     };
 
     let stops = stops(function, error, &literal)?;
-    let curve = Curve::new(function, type_, error)?;
+    let curve = Curve::new(function, ty, error)?;
     let input = op("number", [get(&property)]);
     // The expression of a property function, over `stops`.
     let by_property = |stops: Vec<(Value, Value)>, error: &mut Error| match kind {

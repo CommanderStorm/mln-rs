@@ -96,7 +96,7 @@ pub(crate) fn merge_lines(features: &mut [SymbolFeature]) {
 
 #[cfg(test)]
 mod tests {
-    use mln_engine::text::glyph::GlyphIDType;
+    use mln_engine::text::glyph::GlyphFont;
     use mln_engine::text::{SectionOptions, TaggedString};
     use mln_style::feature::GeometryCollection;
     use mln_style::geometry::FeatureType;
@@ -106,7 +106,7 @@ mod tests {
 
     fn labeled(geometry: GeometryCollection, text: &str) -> SymbolFeature {
         let mut feature = SymbolFeature::new(&TestFeature::new(FeatureType::LineString, &geometry), geometry);
-        let options = SectionOptions::new(1.0, Vec::new(), GlyphIDType::FontPBF, None);
+        let options = SectionOptions::new(1.0, Vec::new(), GlyphFont::FontPBF, None);
         feature.formatted_text = Some(TaggedString::new(text.chars().collect(), options));
         feature
     }

@@ -13,7 +13,7 @@ use std::num::NonZeroU16;
 
 use mln_engine::text::atlas::ImagePositions;
 use mln_engine::text::constants::ONE_EM;
-use mln_engine::text::glyph::{GlyphID, GlyphIDType, GlyphPosition, GlyphPositions, GlyphRange, glyph_range};
+use mln_engine::text::glyph::{GlyphFont, GlyphID, GlyphPosition, GlyphPositions, GlyphRange, glyph_range};
 use mln_engine::text::glyph_pbf::parse_glyph_pbf;
 use mln_engine::text::tagged_string::font_stack_hash;
 use mln_engine::text::tiny_sdf::transform_raster_to_sdf;
@@ -187,7 +187,7 @@ fn glyph_sdf_dense(bench: &mut Bench) {
 
 fn glyph_sdf(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let fixtures = Fixtures::open(bench);
-    let face = GlyphIDType::face(NonZeroU16::MIN);
+    let face = GlyphFont::face(NonZeroU16::MIN);
     let shaper = Shaper::new(face, fixtures.read("fonts/NotoSansJP-Regular.otf"));
     assert!(shaper.valid(), "Noto Sans JP opens");
     let mut glyphs = BTreeSet::new();
@@ -235,7 +235,7 @@ fn shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
             font_positions.insert(glyph.id, Some(GlyphPosition { metrics: glyph.metrics, ..GlyphPosition::default() }));
         }
     }
-    let section = SectionOptions::new(1.0, font_stack, GlyphIDType::FontPBF, None);
+    let section = SectionOptions::new(1.0, font_stack, GlyphFont::FontPBF, None);
     let texts: Vec<TaggedString> =
         labels.iter().map(|label| TaggedString::new(label.text.clone(), section.clone())).collect();
     let images = ImagePositions::default();

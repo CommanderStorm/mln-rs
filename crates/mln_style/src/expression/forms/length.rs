@@ -17,7 +17,7 @@ pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseR
 
     let input = ctx.parse(&value.array_member(1), 1, None, None)?;
 
-    let t = &input.type_();
+    let t = &input.ty();
     if !t.is_array() && *t != Type::String && *t != Type::Value {
         ctx.error(format!("Expected argument of type string or array, but found {} instead.", type_::to_string(t)));
         return None;

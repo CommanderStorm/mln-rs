@@ -18,8 +18,8 @@ fn with_id(id: Identifier) -> StubGeometryTileFeature {
     StubGeometryTileFeature::with_id_type(id, FeatureType::Point, property_map(&[]))
 }
 
-fn of_type(type_: FeatureType) -> StubGeometryTileFeature {
-    StubGeometryTileFeature::with_id_type(Identifier::Null, type_, property_map(&[]))
+fn of_type(kind: FeatureType) -> StubGeometryTileFeature {
+    StubGeometryTileFeature::with_id_type(Identifier::Null, kind, property_map(&[]))
 }
 
 fn s(value: &str) -> Value {

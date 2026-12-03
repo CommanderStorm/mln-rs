@@ -338,12 +338,12 @@ fn to_draw_mode(ty: mln_plugin_draw_mode_type, size: f32) -> Result<DrawMode, Er
     let size = if size > 0.0 { size } else { 1.0 };
     match ty {
         MLN_PLUGIN_DRAW_MODE_TRIANGLES => Ok(DrawMode::Triangles()),
-        MLN_PLUGIN_DRAW_MODE_TRIANGLE_STRIP => Ok(DrawMode { type_: DrawModeType::TriangleStrip, size: 0.0 }),
-        MLN_PLUGIN_DRAW_MODE_TRIANGLE_FAN => Ok(DrawMode { type_: DrawModeType::TriangleFan, size: 0.0 }),
-        MLN_PLUGIN_DRAW_MODE_LINES => Ok(DrawMode { type_: DrawModeType::Lines, size }),
-        MLN_PLUGIN_DRAW_MODE_LINE_LOOP => Ok(DrawMode { type_: DrawModeType::LineLoop, size }),
-        MLN_PLUGIN_DRAW_MODE_LINE_STRIP => Ok(DrawMode { type_: DrawModeType::LineStrip, size }),
-        MLN_PLUGIN_DRAW_MODE_POINTS => Ok(DrawMode { type_: DrawModeType::Points, size }),
+        MLN_PLUGIN_DRAW_MODE_TRIANGLE_STRIP => Ok(DrawMode { kind: DrawModeType::TriangleStrip, size: 0.0 }),
+        MLN_PLUGIN_DRAW_MODE_TRIANGLE_FAN => Ok(DrawMode { kind: DrawModeType::TriangleFan, size: 0.0 }),
+        MLN_PLUGIN_DRAW_MODE_LINES => Ok(DrawMode { kind: DrawModeType::Lines, size }),
+        MLN_PLUGIN_DRAW_MODE_LINE_LOOP => Ok(DrawMode { kind: DrawModeType::LineLoop, size }),
+        MLN_PLUGIN_DRAW_MODE_LINE_STRIP => Ok(DrawMode { kind: DrawModeType::LineStrip, size }),
+        MLN_PLUGIN_DRAW_MODE_POINTS => Ok(DrawMode { kind: DrawModeType::Points, size }),
         other => Err(Error::invalid_argument(format!("unknown mln_plugin_draw_mode_type {other}"))),
     }
 }

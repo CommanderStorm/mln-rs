@@ -11,36 +11,36 @@ use crate::text::font_stack::FontStack;
 use crate::text::tagged_string::FontStackHash;
 
 /// Where a glyph comes from: glyph PBFs, or a font file that shapes text,
-/// with a type numbered at runtime (`face_type`).
+/// numbered at runtime (`face_type`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, mln_wire::Wire)]
-pub enum GlyphIDType {
+pub enum GlyphFont {
     #[default]
     FontPBF,
     Face(NonZeroU16),
 }
 
-impl GlyphIDType {
+impl GlyphFont {
     /// Text whose fonts the device chooses per character
     /// ([`FontFace::system`]): the glyph store has the renderer's
     /// [`FontChooser`](crate::text::local_fonts::FontChooser) choose a face for
-    /// each piece, and its glyphs take those faces' types. No glyph has this
-    /// type, and no face its number. A constant rather than a variant, so
-    /// that a type stays a `u16`.
-    pub const SYSTEM: GlyphIDType = GlyphIDType::Face(NonZeroU16::MAX);
+    /// each piece, and its glyphs take those faces' fonts. No glyph has this
+    /// font, and no face its number. A constant rather than a variant, so
+    /// that a font stays a `u16`.
+    pub const SYSTEM: GlyphFont = GlyphFont::Face(NonZeroU16::MAX);
 
-    /// The type of the font face numbered `id`.
+    /// The font file numbered `id`.
     #[must_use]
     pub const fn face(id: NonZeroU16) -> Self {
-        GlyphIDType::Face(id)
+        GlyphFont::Face(id)
     }
 
-    /// The type's number as stored in a glyph ID's upper half: 0 for
+    /// The font's number as stored in a glyph ID's upper half: 0 for
     /// `FontPBF`.
     #[must_use]
     pub const fn id(self) -> u16 {
         match self {
-            GlyphIDType::FontPBF => 0,
-            GlyphIDType::Face(id) => id.get(),
+            GlyphFont::FontPBF => 0,
+            GlyphFont::Face(id) => id.get(),
         }
     }
 }
@@ -58,14 +58,14 @@ pub(crate) const NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK: u32 = 97;
 pub struct GlyphRange {
     pub first: u16,
     pub second: u16,
-    pub type_: GlyphIDType,
+    pub font: GlyphFont,
 }
 
 impl GlyphRange {
-    /// The range `first..=second` of `type_`.
+    /// The range `first..=second` of `font`.
     #[must_use]
-    pub fn new(first: u16, second: u16, type_: GlyphIDType) -> Self {
-        GlyphRange { first, second, type_ }
+    pub fn new(first: u16, second: u16, font: GlyphFont) -> Self {
+        GlyphRange { first, second, font }
     }
 }
 
@@ -78,7 +78,7 @@ impl PartialOrd for GlyphRange {
 impl Ord for GlyphRange {
     /// Orders by first, then second, then type.
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (self.first, self.second, self.type_).cmp(&(other.first, other.second, other.type_))
+        (self.first, self.second, self.font).cmp(&(other.first, other.second, other.font))
     }
 }
 
@@ -87,14 +87,14 @@ impl Ord for GlyphRange {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, mln_wire::Wire)]
 pub struct GlyphID {
     pub code: u16,
-    pub(crate) type_: GlyphIDType,
+    pub(crate) font: GlyphFont,
 }
 
 impl GlyphID {
     /// The glyph PBF glyph with `code`, a BMP code point.
     #[must_use]
     pub const fn new(code: u16) -> Self {
-        GlyphID { code, type_: GlyphIDType::FontPBF }
+        GlyphID { code, font: GlyphFont::FontPBF }
     }
 
     /// The glyph PBF glyph of `c`. Glyph PBFs only cover the BMP, so a
@@ -112,14 +112,14 @@ impl GlyphID {
     }
 
     #[must_use]
-    pub fn with_type(index: u16, type_: GlyphIDType) -> Self {
-        GlyphID { code: index, type_ }
+    pub fn with_type(index: u16, font: GlyphFont) -> Self {
+        GlyphID { code: index, font }
     }
 
     /// The type in the high 16 bits and the code in the low ones.
     #[must_use]
     pub(crate) fn hash(self) -> u32 {
-        (u32::from(self.type_.id()) << 16) | u32::from(self.code)
+        (u32::from(self.font.id()) << 16) | u32::from(self.code)
     }
 }
 
@@ -154,7 +154,7 @@ pub(crate) type GlyphIDs = BTreeSet<GlyphID>;
 #[must_use]
 pub fn glyph_range(glyph: GlyphID) -> GlyphRange {
     let start = glyph.code & 0xff00;
-    GlyphRange::new(start, start | 0xff, glyph.type_)
+    GlyphRange::new(start, start | 0xff, glyph.font)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, mln_wire::Wire)]
@@ -345,7 +345,7 @@ impl PartialEq for FontData {
 #[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
 pub struct FontFace {
     /// The type of the face's glyphs.
-    pub type_: GlyphIDType,
+    pub font: GlyphFont,
     /// The `text-font` name it draws, or "" for a fallback.
     pub name: String,
     pub(crate) url: String,
@@ -371,7 +371,7 @@ impl FontFace {
     #[must_use]
     pub fn new(name: &str, url: &str, ranges: Vec<FontFaceRange>) -> Self {
         FontFace {
-            type_: GlyphIDType::FontPBF,
+            font: GlyphFont::FontPBF,
             name: name.to_owned(),
             url: url.to_owned(),
             ranges,
@@ -388,7 +388,7 @@ impl FontFace {
     /// the face that draws it.
     #[must_use]
     pub fn system(ranges: Vec<FontFaceRange>) -> Self {
-        FontFace { type_: GlyphIDType::SYSTEM, ..FontFace::new("", "", ranges) }
+        FontFace { font: GlyphFont::SYSTEM, ..FontFace::new("", "", ranges) }
     }
 
     /// One of the device's fonts, which a
@@ -401,7 +401,7 @@ impl FontFace {
     #[must_use]
     pub fn device(url: &str, weight: u16, data: FontData) -> Self {
         FontFace {
-            type_: face_type(&format!("{url}@{weight}"), "", &[]),
+            font: face_type(&format!("{url}@{weight}"), "", &[]),
             weight,
             ..FontFace::new("", url, Vec::new()).with_data(data)
         }
@@ -420,7 +420,7 @@ impl FontFace {
 impl From<&mln_style::font_face::FontFace> for FontFace {
     fn from(face: &mln_style::font_face::FontFace) -> Self {
         FontFace {
-            type_: face_type(&face.url, &face.name, &face.ranges),
+            font: face_type(&face.url, &face.name, &face.ranges),
             ..FontFace::new(&face.name, &face.url, face.ranges.clone())
         }
     }
@@ -451,11 +451,11 @@ pub(crate) fn style_font_faces(
 }
 
 /// The texts that each font face of each font stack shapes.
-pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<GlyphIDType, BTreeSet<Vec<char>>>>;
+pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<GlyphFont, BTreeSet<Vec<char>>>>;
 
 /// Each font-face text of each font stack, shaped by its face: what
 /// `ShapeRequests` resolve to.
-pub type ShapeResults = VecMap<FontStack, VecMap<GlyphIDType, BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
+pub type ShapeResults = VecMap<FontStack, VecMap<GlyphFont, BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
 
 /// The glyphs and the shapings of text that a layout asks for: the
 /// glyphs of each font stack, by id, and the texts each font face of each
@@ -493,17 +493,17 @@ static FACE_TYPES: Mutex<FaceTypes> = Mutex::new(FaceTypes { last: 0, types: Vec
 /// The glyph type of the face of the font file at `url` that draws `font`'s
 /// `ranges`: the same for the same three for the life of the process, and
 /// a new one otherwise, which after `u16::MAX - 1` types repeats the first.
-pub(crate) fn face_type(url: &str, font: &str, ranges: &[FontFaceRange]) -> GlyphIDType {
+pub(crate) fn face_type(url: &str, font: &str, ranges: &[FontFaceRange]) -> GlyphFont {
     let mut types = FACE_TYPES.lock();
     let found = types.types.iter().find(|((u, f, r), _)| u == url && f == font && r == ranges);
     if let Some(&(_, id)) = found {
-        return GlyphIDType::Face(id);
+        return GlyphFont::Face(id);
     }
     // Neither 0 (`FontPBF`) nor `u16::MAX` (`SYSTEM`).
     types.last = if types.last >= u16::MAX - 1 { 1 } else { types.last + 1 };
     let id = NonZeroU16::new(types.last).unwrap_or(NonZeroU16::MIN);
     types.types.push(((url.to_owned(), font.to_owned(), ranges.to_vec()), id));
-    GlyphIDType::Face(id)
+    GlyphFont::Face(id)
 }
 
 #[cfg(test)]
@@ -512,8 +512,8 @@ mod tests {
 
     #[test]
     fn glyph_id_order_is_the_union_hash() {
-        let a = GlyphID::with_type(0xFFFF, GlyphIDType::FontPBF);
-        let b = GlyphID::with_type(0, GlyphIDType::face(NonZeroU16::MIN));
+        let a = GlyphID::with_type(0xFFFF, GlyphFont::FontPBF);
+        let b = GlyphID::with_type(0, GlyphFont::face(NonZeroU16::MIN));
         assert!(a < b);
         assert_eq!(b.hash(), 0x10000);
         assert_eq!(GlyphID::from_char('\u{FFFF}'), Some(GlyphID::new(0xFFFF)));
@@ -531,7 +531,7 @@ mod tests {
     // Layouts compare and hash glyph IDs by the million.
     #[test]
     fn a_glyph_id_is_two_u16s() {
-        assert_eq!(size_of::<GlyphIDType>(), 2);
+        assert_eq!(size_of::<GlyphFont>(), 2);
         assert_eq!(size_of::<GlyphID>(), 4);
     }
 
@@ -553,7 +553,7 @@ mod tests {
         let c = face_type("local://b.ttf", fs, &[(0x1780, 0x17FF)]);
         assert_eq!(a, b);
         assert_ne!(a, c);
-        assert_ne!(a, GlyphIDType::FontPBF);
+        assert_ne!(a, GlyphFont::FontPBF);
     }
 
     #[test]
@@ -572,7 +572,7 @@ mod tests {
         let faces = style_font_faces(Some(&vec![style_face.clone()]), Some(&fallback)).unwrap();
         assert_eq!(faces.len(), 2);
         assert_eq!(faces[0].name, style_face.name);
-        assert_eq!(faces[0].type_, face_type(&style_face.url, &style_face.name, &style_face.ranges));
+        assert_eq!(faces[0].font, face_type(&style_face.url, &style_face.name, &style_face.ranges));
         assert_eq!(faces[1], fallback[0]);
     }
 }

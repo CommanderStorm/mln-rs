@@ -1,14 +1,14 @@
 use std::range::RangeInclusive;
 use std::sync::Arc;
 
-use mln_engine::text::glyph::{FontFace, FontFaces, GlyphIDType};
+use mln_engine::text::glyph::{FontFace, FontFaces, GlyphFont};
 use mln_style::i18n;
 
 /// A run of code points that one font face draws.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct GlyphTypeSpan {
     range: RangeInclusive<u32>,
-    type_: GlyphIDType,
+    font: GlyphFont,
     /// Whether a fallback face draws it, only where PBFs can't.
     fallback: bool,
 }
@@ -33,7 +33,7 @@ pub(super) struct GlyphTypeTable {
     /// Whether the style has glyph PBFs.
     glyph_pbfs: bool,
     /// What draws the characters that no face does.
-    rest: GlyphIDType,
+    rest: GlyphFont,
 }
 
 impl GlyphTypeTable {
@@ -63,20 +63,20 @@ impl GlyphTypeTable {
             };
             let fallback = face.name.is_empty();
             match spans.last_mut() {
-                Some(span) if span.type_ == face.type_ && span.range.last + 1 == first => {
+                Some(span) if span.font == face.font && span.range.last + 1 == first => {
                     span.range = (span.range.start..=last).into();
                 }
-                _ => spans.push(GlyphTypeSpan { range: (first..=last).into(), type_: face.type_, fallback }),
+                _ => spans.push(GlyphTypeSpan { range: (first..=last).into(), font: face.font, fallback }),
             }
         }
-        let system = faces.iter().any(|face| face.type_ == GlyphIDType::SYSTEM);
-        let rest = if system && !glyph_pbfs { GlyphIDType::SYSTEM } else { GlyphIDType::FontPBF };
+        let system = faces.iter().any(|face| face.font == GlyphFont::SYSTEM);
+        let rest = if system && !glyph_pbfs { GlyphFont::SYSTEM } else { GlyphFont::FontPBF };
         GlyphTypeTable { spans, glyph_pbfs, rest }
     }
 
     /// The glyph type of `c`, after a character of type `previous`.
-    pub(super) fn get(&self, c: char, previous: GlyphIDType) -> GlyphIDType {
-        if i18n::is_variation_selector(c) || (previous != GlyphIDType::FontPBF && i18n::extends_previous(c)) {
+    pub(super) fn get(&self, c: char, previous: GlyphFont) -> GlyphFont {
+        if i18n::is_variation_selector(c) || (previous != GlyphFont::FontPBF && i18n::extends_previous(c)) {
             return previous;
         }
         if self.spans.is_empty() {
@@ -89,19 +89,15 @@ impl GlyphTypeTable {
                 if span.range.start <= code_point
                     && !(span.fallback && self.glyph_pbfs && i18n::char_in_supported_script(c)) =>
             {
-                span.type_
+                span.font
             }
             _ => self.rest_for(c),
         }
     }
 
     /// The type of `c` where no face draws it.
-    fn rest_for(&self, c: char) -> GlyphIDType {
-        if self.rest == GlyphIDType::SYSTEM && i18n::breaks_or_stands_upright(c) {
-            GlyphIDType::FontPBF
-        } else {
-            self.rest
-        }
+    fn rest_for(&self, c: char) -> GlyphFont {
+        if self.rest == GlyphFont::SYSTEM && i18n::breaks_or_stands_upright(c) { GlyphFont::FontPBF } else { self.rest }
     }
 }
 
@@ -121,7 +117,7 @@ impl GlyphTypeTables {
     pub(super) fn get(&mut self, stack: &[String]) -> &GlyphTypeTable {
         let Some(faces) = &self.faces else {
             static EMPTY: GlyphTypeTable =
-                GlyphTypeTable { spans: Vec::new(), glyph_pbfs: true, rest: GlyphIDType::FontPBF };
+                GlyphTypeTable { spans: Vec::new(), glyph_pbfs: true, rest: GlyphFont::FontPBF };
             return &EMPTY;
         };
         let glyph_pbfs = self.glyph_pbfs;
@@ -137,15 +133,15 @@ impl GlyphTypeTables {
 mod tests {
     use std::num::NonZeroU16;
 
-    use mln_engine::text::glyph::{FontFace, FontFaces, GlyphIDType};
+    use mln_engine::text::glyph::{FontFace, FontFaces, GlyphFont};
     use mln_style::i18n::char_in_supported_script;
 
     use super::GlyphTypeTable;
 
     /// The faces' rule, read off them for each character.
-    fn scan(c: char, stack: &[String], faces: &FontFaces, glyph_pbfs: bool, previous: GlyphIDType) -> GlyphIDType {
+    fn scan(c: char, stack: &[String], faces: &FontFaces, glyph_pbfs: bool, previous: GlyphFont) -> GlyphFont {
         if mln_style::i18n::is_variation_selector(c)
-            || (previous != GlyphIDType::FontPBF && mln_style::i18n::extends_previous(c))
+            || (previous != GlyphFont::FontPBF && mln_style::i18n::extends_previous(c))
         {
             return previous;
         }
@@ -155,18 +151,18 @@ mod tests {
         // PBFs draw the text they can, before a fallback face.
         let fallbacks =
             faces.iter().filter(|face| face.name.is_empty() && !(glyph_pbfs && char_in_supported_script(c)));
-        let system = !glyph_pbfs && faces.iter().any(|face| face.type_ == GlyphIDType::SYSTEM);
+        let system = !glyph_pbfs && faces.iter().any(|face| face.font == GlyphFont::SYSTEM);
         let rest = if system && !mln_style::i18n::breaks_or_stands_upright(c) {
-            GlyphIDType::SYSTEM
+            GlyphFont::SYSTEM
         } else {
-            GlyphIDType::FontPBF
+            GlyphFont::FontPBF
         };
-        named.chain(fallbacks).find(|face| covers(face)).map_or(rest, |face| face.type_)
+        named.chain(fallbacks).find(|face| covers(face)).map_or(rest, |face| face.font)
     }
 
-    fn face(name: &str, type_: u16, ranges: &[(u32, u32)]) -> FontFace {
+    fn face(name: &str, font: u16, ranges: &[(u32, u32)]) -> FontFace {
         let mut face = FontFace::new(name, "font.ttf", ranges.to_vec());
-        face.type_ = GlyphIDType::face(NonZeroU16::new(type_).unwrap());
+        face.font = GlyphFont::face(NonZeroU16::new(font).unwrap());
         face
     }
 
@@ -194,7 +190,7 @@ mod tests {
                     .into_iter()
                     .flat_map(|bound: u32| bound.saturating_sub(1)..=bound + 1);
                 for c in (0..=0xFFFF).chain(beyond).filter_map(char::from_u32) {
-                    for previous in [GlyphIDType::FontPBF, GlyphIDType::face(NonZeroU16::new(7).unwrap())] {
+                    for previous in [GlyphFont::FontPBF, GlyphFont::face(NonZeroU16::new(7).unwrap())] {
                         let expected = scan(c, &stack, faces, glyph_pbfs, previous);
                         assert_eq!(table.get(c, previous), expected, "{c:?} in {stack:?}, PBFs {glyph_pbfs}");
                     }
@@ -210,10 +206,10 @@ mod tests {
     fn fallback_faces_draw_only_what_pbfs_cannot() {
         let faces: FontFaces = vec![face("", 1, &[(0x0000, 0xFFFF)])];
         let table = GlyphTypeTable::new(&["Open Sans".to_owned()], &faces, true);
-        let devanagari = GlyphIDType::face(NonZeroU16::new(1).unwrap());
-        assert_eq!(table.get('a', GlyphIDType::FontPBF), GlyphIDType::FontPBF);
-        assert_eq!(table.get('\u{4E2D}', GlyphIDType::FontPBF), GlyphIDType::FontPBF);
-        assert_eq!(table.get('\u{0915}', GlyphIDType::FontPBF), devanagari);
+        let devanagari = GlyphFont::face(NonZeroU16::new(1).unwrap());
+        assert_eq!(table.get('a', GlyphFont::FontPBF), GlyphFont::FontPBF);
+        assert_eq!(table.get('\u{4E2D}', GlyphFont::FontPBF), GlyphFont::FontPBF);
+        assert_eq!(table.get('\u{0915}', GlyphFont::FontPBF), devanagari);
     }
 
     #[test]
@@ -221,28 +217,28 @@ mod tests {
         let faces: FontFaces = vec![FontFace::system(vec![(0x0900, 0x097F)])];
         let stack = ["Open Sans".to_owned()];
         let with_pbfs = GlyphTypeTable::new(&stack, &faces, true);
-        assert_eq!(with_pbfs.get('a', GlyphIDType::FontPBF), GlyphIDType::FontPBF);
-        assert_eq!(with_pbfs.get('\u{0915}', GlyphIDType::FontPBF), GlyphIDType::SYSTEM);
+        assert_eq!(with_pbfs.get('a', GlyphFont::FontPBF), GlyphFont::FontPBF);
+        assert_eq!(with_pbfs.get('\u{0915}', GlyphFont::FontPBF), GlyphFont::SYSTEM);
         // A script the device has no font for stays with the PBFs.
-        assert_eq!(with_pbfs.get('\u{1780}', GlyphIDType::FontPBF), GlyphIDType::FontPBF);
+        assert_eq!(with_pbfs.get('\u{1780}', GlyphFont::FontPBF), GlyphFont::FontPBF);
         let without_pbfs = GlyphTypeTable::new(&stack, &faces, false);
         for c in ['a', '\u{0915}', '\u{1780}', '\u{0627}'] {
-            assert_eq!(without_pbfs.get(c, GlyphIDType::FontPBF), GlyphIDType::SYSTEM, "{c:?}");
+            assert_eq!(without_pbfs.get(c, GlyphFont::FontPBF), GlyphFont::SYSTEM, "{c:?}");
         }
         // Line breaking and vertical writing place these on their own.
         for c in [' ', '\n', '-', '\u{4E2D}', '\u{AC00}'] {
-            assert_eq!(without_pbfs.get(c, GlyphIDType::SYSTEM), GlyphIDType::FontPBF, "{c:?}");
+            assert_eq!(without_pbfs.get(c, GlyphFont::SYSTEM), GlyphFont::FontPBF, "{c:?}");
         }
         // A joiner stays with the shaped text before it.
-        assert_eq!(with_pbfs.get('\u{200D}', GlyphIDType::SYSTEM), GlyphIDType::SYSTEM);
-        assert_eq!(with_pbfs.get('\u{200D}', GlyphIDType::FontPBF), GlyphIDType::FontPBF);
+        assert_eq!(with_pbfs.get('\u{200D}', GlyphFont::SYSTEM), GlyphFont::SYSTEM);
+        assert_eq!(with_pbfs.get('\u{200D}', GlyphFont::FontPBF), GlyphFont::FontPBF);
     }
 
     #[test]
     fn variation_selectors_stay_with_their_base() {
         let faces: FontFaces = vec![face("Noto Sans", 2, &[(0x4E00, 0x9FFF)])];
         let table = GlyphTypeTable::new(&["Noto Sans".to_owned()], &faces, true);
-        let han = GlyphIDType::face(NonZeroU16::new(2).unwrap());
+        let han = GlyphFont::face(NonZeroU16::new(2).unwrap());
         for selector in ['\u{FE00}', '\u{FE0F}', '\u{E0100}'] {
             assert_eq!(table.get(selector, han), han, "{selector:?}");
         }
@@ -253,6 +249,6 @@ mod tests {
         let faces: FontFaces = vec![face("Noto Sans", 2, &[(0x0600, 0x06FF)])];
         let table = GlyphTypeTable::new(&["Open Sans".to_owned()], &faces, true);
         assert_eq!(table.spans, Vec::new());
-        assert_eq!(table.get('\u{0620}', GlyphIDType::FontPBF), GlyphIDType::FontPBF);
+        assert_eq!(table.get('\u{0620}', GlyphFont::FontPBF), GlyphFont::FontPBF);
     }
 }

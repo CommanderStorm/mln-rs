@@ -245,7 +245,7 @@ mod tests {
                 &crate::registry(),
                 &style,
                 "s",
-                |type_| type_ == "symbol",
+                |kind| kind == "symbol",
                 (0, 0, 0),
                 zoom,
                 &data,

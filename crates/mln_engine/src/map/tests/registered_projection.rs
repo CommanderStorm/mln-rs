@@ -194,16 +194,16 @@ fn a_view_whose_center_the_projection_has_no_place_for_is_refused() {
     assert_eq!(Some(ErrorKind::InvalidArgument), error);
 }
 
-/// A feature of tile `z/x/y` of type `type_`, whose rings are `rings` in
+/// A feature of tile `z/x/y` of type `kind`, whose rings are `rings` in
 /// tile coordinates.
 struct TileFeature {
-    type_: mln_style::feature::FeatureType,
+    kind: mln_style::feature::FeatureType,
     rings: mln_style::feature::GeometryCollection,
 }
 
 impl mln_style::feature::GeometryTileFeature for TileFeature {
     fn feature_type(&self) -> mln_style::feature::FeatureType {
-        self.type_
+        self.kind
     }
 
     fn value(&self, _key: &str) -> Option<mln_style::feature::Value> {
@@ -217,10 +217,10 @@ impl mln_style::feature::GeometryTileFeature for TileFeature {
     }
 }
 
-fn tile_feature(type_: mln_style::feature::FeatureType, rings: &[&[(i16, i16)]]) -> TileFeature {
+fn tile_feature(kind: mln_style::feature::FeatureType, rings: &[&[(i16, i16)]]) -> TileFeature {
     let rings =
         rings.iter().map(|ring| ring.iter().map(|&(x, y)| mln_style::geometry::Point::new(x, y)).collect::<Vec<_>>());
-    TileFeature { type_, rings: mln_style::feature::GeometryCollection::from(rings.collect::<Vec<_>>()) }
+    TileFeature { kind, rings: mln_style::feature::GeometryCollection::from(rings.collect::<Vec<_>>()) }
 }
 
 /// A queried feature is located through the projection: the top left of

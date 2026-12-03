@@ -88,27 +88,27 @@ fn the_projection_loads_and_changes() {
     let mut style = stub_style();
 
     style.load_json(r#"{"projection": {"type": "globe"}}"#);
-    assert_eq!(ProjectionDefinition::from_name("globe"), *style.projection().type_().as_constant().unwrap());
+    assert_eq!(ProjectionDefinition::from_name("globe"), *style.projection().kind().as_constant().unwrap());
 
     style.load_json(r"{}");
-    assert!(style.projection().type_().is_undefined());
+    assert!(style.projection().kind().is_undefined());
 
     let mut projection = Projection::new();
     projection.set_type(PropertyValue::Constant(ProjectionDefinition::from_name("vertical-perspective")));
     edit(&mut style, Edit::SetProjection(projection));
     assert_eq!(
         ProjectionDefinition::from_name("vertical-perspective"),
-        *style.projection().type_().as_constant().unwrap()
+        *style.projection().kind().as_constant().unwrap()
     );
 
     style.load_json(r#"{"projection": {"type": "EPSG:3413"}}"#);
     assert_eq!(Some("EPSG:3413"), style.projection().registered_name());
-    assert!(style.projection().type_().is_undefined());
+    assert!(style.projection().kind().is_undefined());
 
     // A name that is neither built in nor a registered projection's keeps the
     // default, with a warning.
     style.load_json(r#"{"projection": {"type": "orthographic"}}"#);
-    assert!(style.projection().type_().is_undefined());
+    assert!(style.projection().kind().is_undefined());
     assert_eq!(None, style.projection().registered_name());
 }
 

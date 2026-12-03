@@ -54,23 +54,17 @@ impl<'a> Bytes<'a> {
     }
 
     /// `glTexSubImage2D` of level 0 of the 2D texture bound to the active
-    /// unit: `bytes` are the texels of `format` and `type_` of the `width` x
+    /// unit: `bytes` are the texels of `format` and `kind` of the `width` x
     /// `height` region at `x`, `y`.
     ///
     /// # Safety
     ///
     /// The context is current, and `bytes` holds the region's texels, which
     /// are inside the texture.
-    pub(crate) unsafe fn tex_sub_image_2d(
-        self,
-        [x, y, width, height]: [i32; 4],
-        format: u32,
-        type_: u32,
-        bytes: &[u8],
-    ) {
+    pub(crate) unsafe fn tex_sub_image_2d(self, [x, y, width, height]: [i32; 4], format: u32, kind: u32, bytes: &[u8]) {
         let texels = glow::PixelUnpackData::Slice(Some(bytes));
         // SAFETY: the caller's.
-        unsafe { self.gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, x, y, width, height, format, type_, texels) };
+        unsafe { self.gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, x, y, width, height, format, kind, texels) };
     }
 
     /// `glReadPixels` of the `width` x `height` region at `x`, `y` of the
@@ -112,7 +106,7 @@ impl<'a> Bytes<'a> {
     }
 
     /// `texSubImage2D` of level 0 of the 2D texture bound to the active
-    /// unit: `bytes` are the texels of `format` and `type_` of the `width` x
+    /// unit: `bytes` are the texels of `format` and `kind` of the `width` x
     /// `height` region at `x`, `y`. WebGL reads texels of a type wider than
     /// a byte from a typed array of that type, which is made over a copy of
     /// the bytes: one over the instance's memory would need them aligned.
@@ -120,20 +114,14 @@ impl<'a> Bytes<'a> {
     /// # Safety
     ///
     /// None in the browser: the signature is the native one.
-    pub(crate) unsafe fn tex_sub_image_2d(
-        self,
-        [x, y, width, height]: [i32; 4],
-        format: u32,
-        type_: u32,
-        bytes: &[u8],
-    ) {
+    pub(crate) unsafe fn tex_sub_image_2d(self, [x, y, width, height]: [i32; 4], format: u32, kind: u32, bytes: &[u8]) {
         use web_sys::WebGl2RenderingContext as Gl;
         let copy = || {
             let copy = js_sys::Uint8Array::new_with_length(bytes.len() as u32);
             copy.copy_from(bytes);
             copy.buffer()
         };
-        let texels: Option<js_sys::Object> = match type_ {
+        let texels: Option<js_sys::Object> = match kind {
             Gl::UNSIGNED_SHORT
             | Gl::UNSIGNED_SHORT_5_6_5
             | Gl::UNSIGNED_SHORT_5_5_5_1
@@ -157,7 +145,7 @@ impl<'a> Bytes<'a> {
                 width,
                 height,
                 format,
-                type_,
+                kind,
                 Some(texels),
             ),
             None => gl.tex_sub_image_2d_with_i32_and_i32_and_u32_and_type_and_opt_u8_array(
@@ -168,7 +156,7 @@ impl<'a> Bytes<'a> {
                 width,
                 height,
                 format,
-                type_,
+                kind,
                 Some(bytes),
             ),
         };

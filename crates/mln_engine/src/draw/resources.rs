@@ -49,13 +49,13 @@ impl<'a> Resources<'a> {
         Mesh::of(self.context, desc)
     }
 
-    /// A target of `size`, whose texture's channels are of `type_`, or of
+    /// A target of `size`, whose texture's channels are of `kind`, or of
     /// the type the backend draws into for it, and which clears to `clear`
     /// before its draws. Its texture is sampled linearly and clamped to its
     /// edges.
     #[must_use]
-    pub fn target(&mut self, size: Size, type_: TextureChannelDataType, clear: Rgba) -> Target {
-        Target::new(self.context, size, type_, clear)
+    pub fn target(&mut self, size: Size, kind: TextureChannelDataType, clear: Rgba) -> Target {
+        Target::new(self.context, size, kind, clear)
     }
 
     /// A buffer of a copy of `vertices`, which the first draw that reads it

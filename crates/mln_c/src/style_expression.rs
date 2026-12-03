@@ -129,7 +129,7 @@ fn parse(json: &str, expected: Option<Type>) -> Result<Expr, Error> {
     };
     // No value of another type holds a collator, so checking the result's
     // type keeps every result serializable.
-    if parsed.type_() == Type::Collator {
+    if parsed.ty() == Type::Collator {
         return Err(Error::invalid_argument("expression: a collator result has no JSON form"));
     }
     Ok(parsed)

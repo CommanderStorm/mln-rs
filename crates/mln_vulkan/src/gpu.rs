@@ -508,8 +508,8 @@ impl VulkanGpu {
             binds_vertex_buffers: limits.max_per_stage_descriptor_storage_buffers as usize
                 >= VERTEX_STAGE_STORAGE_BUFFERS,
         };
-        let pool = |type_: DescriptorSetType, textures: usize| {
-            let shape = buffer_shape(type_, caps.binds_vertex_buffers);
+        let pool = |kind: DescriptorSetType, textures: usize| {
+            let shape = buffer_shape(kind, caps.binds_vertex_buffers);
             DescriptorPoolGrowable::new(
                 DESCRIPTOR_POOL_SIZE,
                 (shape.storage + shape.vertex) as u32,
@@ -584,9 +584,9 @@ impl VulkanGpu {
         // SAFETY: the queue family is the device's.
         gpu.command_pool =
             unsafe { raw.create_command_pool(&create_info, None) }.map_err(vk_error("the command pool"))?;
-        for type_ in DescriptorSetType::ALL {
-            gpu.set_layouts[type_ as usize] =
-                build_descriptor_set_layout(device, type_, gpu.caps.binds_vertex_buffers).map_err(GpuError::Invalid)?;
+        for kind in DescriptorSetType::ALL {
+            gpu.set_layouts[kind as usize] =
+                build_descriptor_set_layout(device, kind, gpu.caps.binds_vertex_buffers).map_err(GpuError::Invalid)?;
         }
         gpu.pipeline_layout =
             build_pipeline_layout(device, &gpu.set_layouts, UBO_INDEX_PUSH_CONSTANT_SIZE, "Gpu_PipelineLayout")
@@ -950,8 +950,8 @@ impl VulkanGpu {
                 Garbage::Sampler(sampler) => device.destroy_sampler(sampler, None),
                 Garbage::Pipeline(pipeline) => device.destroy_pipeline(pipeline, None),
                 Garbage::Framebuffer(framebuffer) => device.destroy_framebuffer(framebuffer, None),
-                Garbage::DescriptorSet(type_, pool, set) => {
-                    self.descriptor_pools[type_ as usize].give_back(pool, set);
+                Garbage::DescriptorSet(kind, pool, set) => {
+                    self.descriptor_pools[kind as usize].give_back(pool, set);
                 }
                 Garbage::Task(destroy) => destroy(device),
             }
@@ -984,8 +984,8 @@ impl VulkanGpu {
                 .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))
                 .and_then(|compiled| {
                     for &ResourceUse { set, binding, size } in &compiled.resources {
-                        let (type_, resource) = layout::resource_for(key.program(), set, binding)?;
-                        let set_bindings = &mut bindings[type_ as usize];
+                        let (kind, resource) = layout::resource_for(key.program(), set, binding)?;
+                        let set_bindings = &mut bindings[kind as usize];
                         if !set_bindings.contains(&(binding, resource)) {
                             set_bindings.push((binding, resource));
                         }
@@ -1275,7 +1275,7 @@ impl VulkanGpu {
             set.users += 1;
             return Ok(());
         }
-        let type_ = key.set;
+        let kind = key.set;
         let resource = |binding: u32| key.resources.iter().find(|(b, _)| *b == binding).map(|&(_, resource)| resource);
 
         let mut buffer_infos = Vec::new();
@@ -1285,7 +1285,7 @@ impl VulkanGpu {
         // The descriptors in binding order: (binding, type, index into the
         // infos).
         let mut descriptors = Vec::new();
-        if type_ == DescriptorSetType::DrawableImage {
+        if kind == DescriptorSetType::DrawableImage {
             for index in 0..IMAGE_TEXTURE_COUNT {
                 for (binding, descriptor_type) in [
                     (image_texture_binding(index), vk::DescriptorType::SAMPLED_IMAGE),
@@ -1314,7 +1314,7 @@ impl VulkanGpu {
                 }
             }
         } else {
-            let shape = buffer_shape(type_, self.caps.binds_vertex_buffers);
+            let shape = buffer_shape(kind, self.caps.binds_vertex_buffers);
             for binding in 0..shape.len() as u32 {
                 let storage = shape.is_storage(binding as usize);
                 let info = if let Some(Resource::Buffer(id, offset, size)) = resource(binding) {
@@ -1351,10 +1351,10 @@ impl VulkanGpu {
         let mut sets = Vec::with_capacity(windows);
         for window in 0..windows {
             let Some((set, pool)) =
-                self.descriptor_pools[type_ as usize].allocate(device, self.set_layouts[type_ as usize])
+                self.descriptor_pools[kind as usize].allocate(device, self.set_layouts[kind as usize])
             else {
                 for &(set, pool) in &sets {
-                    self.descriptor_pools[type_ as usize].give_back(pool, set);
+                    self.descriptor_pools[kind as usize].give_back(pool, set);
                 }
                 return Err(GpuError::Invalid("Vulkan couldn't allocate a descriptor set".to_owned()));
             };
@@ -1370,7 +1370,7 @@ impl VulkanGpu {
                         .dst_set(set)
                         .dst_binding(binding)
                         .descriptor_type(descriptor_type);
-                    if type_ == DescriptorSetType::DrawableImage {
+                    if kind == DescriptorSetType::DrawableImage {
                         write.image_info(std::slice::from_ref(&image_infos[index]))
                     } else {
                         write.buffer_info(std::slice::from_ref(&window_infos[index]))
@@ -1391,14 +1391,14 @@ impl VulkanGpu {
     /// may use it have finished.
     fn release_sets(&mut self, keys: impl IntoIterator<Item = SetKey>) {
         for key in keys {
-            let type_ = key.set;
+            let kind = key.set;
             let Entry::Occupied(mut set) = self.descriptor_sets.entry(key) else { continue };
             set.get_mut().users -= 1;
             if set.get().users > 0 {
                 continue;
             }
             for (handle, pool) in set.remove().sets {
-                self.discard(Garbage::DescriptorSet(type_, pool, handle));
+                self.discard(Garbage::DescriptorSet(kind, pool, handle));
             }
         }
     }
@@ -1728,9 +1728,9 @@ impl VulkanGpu {
         desc: &BindingsDesc<'_>,
         sets: &mut [Option<SetKey>; DescriptorSetType::COUNT],
     ) -> Result<(), GpuError> {
-        for type_ in DescriptorSetType::ALL {
+        for kind in DescriptorSetType::ALL {
             let shader = self.shaders.require(desc.shader)?;
-            let bindings = &shader.bindings[type_ as usize];
+            let bindings = &shader.bindings[kind as usize];
             if bindings.is_empty() {
                 continue;
             }
@@ -1752,9 +1752,9 @@ impl VulkanGpu {
                 })?;
                 resources.push((binding, resource));
             }
-            let key = SetKey { set: type_, resources };
+            let key = SetKey { set: kind, resources };
             self.descriptor_set(&key)?;
-            sets[type_ as usize] = Some(key);
+            sets[kind as usize] = Some(key);
         }
         Ok(())
     }
@@ -2424,20 +2424,20 @@ impl Gpu for VulkanGpu {
             unsafe { device.cmd_bind_pipeline(command_buffer, vk::PipelineBindPoint::GRAPHICS, pipeline.pipeline) };
         }
         let handles = &bindings.handles[self.windows.current_window()];
-        for type_ in DescriptorSetType::ALL {
-            let set = handles[type_ as usize];
-            if set != vk::DescriptorSet::null() && open.sets[type_ as usize] != set {
+        for kind in DescriptorSetType::ALL {
+            let set = handles[kind as usize];
+            if set != vk::DescriptorSet::null() && open.sets[kind as usize] != set {
                 unsafe {
                     device.cmd_bind_descriptor_sets(
                         command_buffer,
                         vk::PipelineBindPoint::GRAPHICS,
                         self.pipeline_layout,
-                        type_.set_index(),
+                        kind.set_index(),
                         &[set],
                         &[],
                     );
                 }
-                open.sets[type_ as usize] = set;
+                open.sets[kind as usize] = set;
             }
         }
         if open.state.set_global_index(draw.global_index) {

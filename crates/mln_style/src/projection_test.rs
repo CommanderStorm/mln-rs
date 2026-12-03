@@ -119,7 +119,7 @@ fn an_invalid_projection_is_refused_with_a_reason() {
 fn a_registered_projection_is_its_name() {
     let mut projection = convert(r#"{"type": "EPSG:3413"}"#).unwrap();
     assert_eq!(Some("EPSG:3413"), projection.registered_name());
-    assert!(projection.type_().is_undefined());
+    assert!(projection.kind().is_undefined());
     assert_eq!((Kind::Constant, Value::String("EPSG:3413".to_owned())), {
         let property = projection.property("type");
         (property.kind(), property.value().clone())
@@ -148,6 +148,6 @@ fn set_property_takes_only_the_type() {
     let mut projection = Projection::new();
     let globe = serde_json::json!("globe");
     assert!(projection.set_property("type", &Convertible::from(&globe), &Functions::with_builtins()).is_none());
-    assert_eq!(Some(&definition("globe")), projection.type_().as_constant());
+    assert_eq!(Some(&definition("globe")), projection.kind().as_constant());
     assert!(projection.set_property("bogus", &Convertible::from(&globe), &Functions::with_builtins()).is_some());
 }

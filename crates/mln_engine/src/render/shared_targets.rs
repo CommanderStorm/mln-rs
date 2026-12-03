@@ -65,11 +65,11 @@ pub struct Routes {
 
 impl Routes {
     /// Declares the shared target `name`, whose texture's channels are of
-    /// `type_`, or of the type the backend draws into for it. A second
+    /// `kind`, or of the type the backend draws into for it. A second
     /// declaration of a name changes nothing.
-    pub fn target(&mut self, name: &str, type_: TextureChannelDataType) {
+    pub fn target(&mut self, name: &str, kind: TextureChannelDataType) {
         if !self.targets.iter().any(|(declared, _)| **declared == *name) {
-            self.targets.push((Arc::from(name), type_));
+            self.targets.push((Arc::from(name), kind));
         }
     }
 
@@ -273,15 +273,15 @@ impl SharedTargets {
                 .targets
                 .iter()
                 .zip(&routing.targets)
-                .all(|((name, type_, _), declared)| (name, type_) == (&declared.0, &declared.1));
+                .all(|((name, kind, _), declared)| (name, kind) == (&declared.0, &declared.1));
         if !same {
             let mut kept = std::mem::take(&mut self.targets);
-            for (name, type_) in &routing.targets {
-                let target = match kept.iter().position(|(held, held_type, _)| (held, held_type) == (name, type_)) {
+            for (name, kind) in &routing.targets {
+                let target = match kept.iter().position(|(held, held_type, _)| (held, held_type) == (name, kind)) {
                     Some(index) => kept.swap_remove(index).2,
-                    None => res.target(size, *type_, Rgba::TRANSPARENT),
+                    None => res.target(size, *kind, Rgba::TRANSPARENT),
                 };
-                self.targets.push((Arc::clone(name), *type_, target));
+                self.targets.push((Arc::clone(name), *kind, target));
             }
             if self.targets.is_empty() {
                 self.depth_stencil = None;
@@ -487,10 +487,10 @@ mod tests {
 
     /// Shared targets of `names`, as a frame begins them.
     fn targets(context: &mut Context, names: &[&str]) -> SharedTargets {
-        let type_ = TextureChannelDataType::UnsignedByte;
+        let kind = TextureChannelDataType::UnsignedByte;
         let targets = names
             .iter()
-            .map(|&name| (Arc::from(name), type_, Target::new(context, Size::new(4, 4), type_, Rgba::TRANSPARENT)))
+            .map(|&name| (Arc::from(name), kind, Target::new(context, Size::new(4, 4), kind, Rgba::TRANSPARENT)))
             .collect();
         SharedTargets { targets, active: true, ..SharedTargets::default() }
     }

@@ -13,7 +13,7 @@ use crate::feature::Value as FeatureValue;
 /// value has the type, or an error.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
 pub(crate) struct Assertion {
-    type_: Type,
+    ty: Type,
     inputs: Box<[Expr]>,
     /// Whether each input has the asserted type, so its typed evaluation
     /// needs no check.
@@ -31,14 +31,14 @@ fn assertion_type(name: &str) -> Option<Type> {
 }
 
 impl Assertion {
-    pub(crate) fn new_expr(type_: Type, inputs: Vec<Expr>) -> Expr {
+    pub(crate) fn new_expr(ty: Type, inputs: Vec<Expr>) -> Expr {
         assert!(!inputs.is_empty(), "Assertion without inputs");
-        let typed = inputs.iter().map(|input| input.type_() == type_).collect();
-        Expr::new(Node::Assertion(Box::new(Assertion { type_, inputs: inputs.into(), typed })))
+        let typed = inputs.iter().map(|input| input.ty() == ty).collect();
+        Expr::new(Node::Assertion(Box::new(Assertion { ty, inputs: inputs.into(), typed })))
     }
 
-    pub(crate) fn type_(&self) -> &Type {
-        &self.type_
+    pub(crate) fn ty(&self) -> &Type {
+        &self.ty
     }
 
     pub(crate) fn inputs(&self) -> &[Expr] {
@@ -59,7 +59,7 @@ impl Assertion {
             ctx.error("Expected the assertion name to be a string.".to_owned());
             return None;
         };
-        let type_ = if name == "array" {
+        let ty = if name == "array" {
             let item_type;
             if length > 2 {
                 let item_type_name = value.array_member(1).to_string();
@@ -95,11 +95,11 @@ impl Assertion {
 
             type_::Array::with_n(item_type, n).into()
         } else {
-            let Some(type_) = assertion_type(&name) else {
+            let Some(ty) = assertion_type(&name) else {
                 ctx.error(format!("Unknown assertion type {name}."));
                 return None;
             };
-            type_
+            ty
         };
 
         let mut parsed = Vec::with_capacity(length - 1);
@@ -109,7 +109,7 @@ impl Assertion {
             i += 1;
         }
 
-        Some(Assertion::new_expr(type_, parsed))
+        Some(Assertion::new_expr(ty, parsed))
     }
 
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
@@ -117,7 +117,7 @@ impl Assertion {
         let mut mismatch = Value::Null;
         for input in &self.inputs {
             let value = input.evaluate(params)?;
-            if check_subtype(&self.type_, &type_of(&value)).is_none() {
+            if check_subtype(&self.ty, &type_of(&value)).is_none() {
                 return Ok(value);
             }
             mismatch = value;
@@ -126,7 +126,7 @@ impl Assertion {
     }
 
     fn mismatch(&self, value: &Value) -> EvaluationError {
-        EvaluationError::type_mismatch(&self.type_, value)
+        EvaluationError::type_mismatch(&self.ty, value)
     }
 
     /// The typed evaluations: an input of the asserted type evaluates typed,
@@ -153,7 +153,7 @@ impl Assertion {
                 continue;
             }
             let value = input.evaluate(params)?;
-            if check_subtype(&self.type_, &type_of(&value)).is_none() {
+            if check_subtype(&self.ty, &type_of(&value)).is_none() {
                 return T::from_value(value);
             }
             mismatch = value;
@@ -187,7 +187,7 @@ impl Assertion {
     pub(crate) fn serialize(&self) -> FeatureValue {
         let mut serialized = vec![FeatureValue::String(self.operator().to_owned())];
 
-        if let Type::Array(array) = &self.type_
+        if let Type::Array(array) = &self.ty
             && matches!(array.item_type, Type::String | Type::Number | Type::Boolean)
         {
             serialized.push(FeatureValue::String(type_::to_string(&array.item_type)));
@@ -206,14 +206,14 @@ impl Assertion {
     }
 
     pub(crate) fn operator(&self) -> &'static str {
-        match self.type_ {
+        match self.ty {
             Type::Array(_) => "array",
             Type::String => "string",
             Type::Number => "number",
             Type::Boolean => "boolean",
             Type::Object => "object",
             _ => {
-                debug_assert!(false, "assertion to {}", self.type_);
+                debug_assert!(false, "assertion to {}", self.ty);
                 ""
             }
         }

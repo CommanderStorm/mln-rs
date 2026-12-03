@@ -427,8 +427,8 @@ mod tests {
         mln_buffer_view { data: text.as_ptr().cast(), size: text.len() }
     }
 
-    fn query_geometry(type_: u32, data: mln_rendered_query_geometry_data) -> mln_rendered_query_geometry {
-        mln_rendered_query_geometry { size: size_of::<mln_rendered_query_geometry>() as u32, type_, data }
+    fn query_geometry(kind: u32, data: mln_rendered_query_geometry_data) -> mln_rendered_query_geometry {
+        mln_rendered_query_geometry { size: size_of::<mln_rendered_query_geometry>() as u32, type_: kind, data }
     }
 
     fn message(result: Result<impl Sized, Error>) -> String {

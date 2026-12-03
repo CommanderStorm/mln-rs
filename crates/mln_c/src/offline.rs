@@ -75,7 +75,7 @@ impl LentRegion {
 
     /// The region's C view, valid while `self` is.
     fn info(&self) -> mln_offline_region_info {
-        let (type_, data) = match &self.shape {
+        let (kind, data) = match &self.shape {
             Shape::TilePyramid(bounds) => (
                 MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
                 mln_offline_region_definition_data {
@@ -107,7 +107,7 @@ impl LentRegion {
             id: self.id,
             definition: mln_offline_region_definition {
                 size: size_of::<mln_offline_region_definition>() as u32,
-                type_,
+                type_: kind,
                 data,
             },
             metadata: if self.metadata.is_empty() { core::ptr::null() } else { self.metadata.as_ptr() },

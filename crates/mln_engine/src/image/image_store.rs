@@ -207,9 +207,9 @@ impl ImageStore {
         }
 
         let mut resolved = ResolvedImages { icons: ImageMap::new(), patterns: ImageMap::new() };
-        for (id, type_) in wants {
+        for (id, kind) in wants {
             if let Some(image) = self.images.get(id) {
-                let images = match type_ {
+                let images = match kind {
                     ImageType::Icon => &mut resolved.icons,
                     ImageType::Pattern => &mut resolved.patterns,
                 };

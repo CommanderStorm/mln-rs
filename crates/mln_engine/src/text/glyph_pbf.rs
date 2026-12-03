@@ -134,7 +134,7 @@ fn parse_glyph(glyph_range: GlyphRange, data: &[u8]) -> Result<Option<Glyph>, De
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::glyph::GlyphIDType;
+    use crate::text::glyph::GlyphFont;
 
     fn fixture(path: &str) -> Vec<u8> {
         let path = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("testdata").join(path);
@@ -145,7 +145,7 @@ mod tests {
     fn parsing_skips_invalid_glyphs() {
         // The fixture holds one valid glyph among invalid ones.
         let sdfs = parse_glyph_pbf(
-            GlyphRange::new(0, 255, GlyphIDType::FontPBF),
+            GlyphRange::new(0, 255, GlyphFont::FontPBF),
             &fixture("test/fixtures/resources/fake_glyphs-0-255.pbf"),
         )
         .unwrap();

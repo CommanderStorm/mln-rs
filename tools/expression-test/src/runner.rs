@@ -103,7 +103,7 @@ fn typed_agrees(expression: &Expr, value: &EvaluationResult, typed: &EvaluationR
             v == t
                 || matches!((v, t), (ExpressionValue::Number(a), ExpressionValue::Number(b)) if a.is_nan() && b.is_nan())
         }
-        (Ok(v), Err(_)) => type_of(v) != expression.type_(),
+        (Ok(v), Err(_)) => type_of(v) != expression.ty(),
         (Err(a), Err(b)) => a == b,
         _ => false,
     }

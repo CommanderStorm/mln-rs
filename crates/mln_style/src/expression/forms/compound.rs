@@ -132,7 +132,7 @@ fn expected_types_error(overloads: &[Arc<Overload>], args: &[Expr]) -> String {
 
     let signatures = if matching.is_empty() { available.join(" | ") } else { matching.join(" | ") };
 
-    let actual_types = args.iter().map(|arg| type_::to_string(&arg.type_())).collect::<Vec<_>>().join(", ");
+    let actual_types = args.iter().map(|arg| type_::to_string(&arg.ty())).collect::<Vec<_>>().join(", ");
 
     format!("Expected arguments of type {signatures}, but found ({actual_types}) instead.")
 }
@@ -159,14 +159,14 @@ fn create_compound_expression_from(
                 }
 
                 for (i, arg) in args.iter().enumerate() {
-                    if let Some(err) = check_subtype(&params[i], &arg.type_()) {
+                    if let Some(err) = check_subtype(&params[i], &arg.ty()) {
                         signature_context.error_at(err, i + 1);
                     }
                 }
             }
             Params::Varargs(param_type) => {
                 for (i, arg) in args.iter().enumerate() {
-                    if let Some(err) = check_subtype(param_type, &arg.type_()) {
+                    if let Some(err) = check_subtype(param_type, &arg.ty()) {
                         signature_context.error_at(err, i + 1);
                     }
                 }

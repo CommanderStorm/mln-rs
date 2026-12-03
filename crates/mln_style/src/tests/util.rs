@@ -157,7 +157,7 @@ pub(crate) fn parse_json(json: &str) -> serde_json::Value {
 pub(crate) struct StubGeometryTileFeature {
     pub(crate) properties: crate::feature::PropertyMap,
     pub(crate) id: crate::feature::Identifier,
-    pub(crate) type_: crate::geometry::FeatureType,
+    pub(crate) kind: crate::geometry::FeatureType,
     pub(crate) geometry: crate::feature::GeometryCollection,
 }
 
@@ -166,7 +166,7 @@ impl StubGeometryTileFeature {
         StubGeometryTileFeature {
             properties,
             id: crate::feature::Identifier::Null,
-            type_: crate::geometry::FeatureType::Point,
+            kind: crate::geometry::FeatureType::Point,
             geometry: crate::feature::GeometryCollection::default(),
         }
     }
@@ -174,16 +174,16 @@ impl StubGeometryTileFeature {
     /// A feature with an id, a type and properties, and no geometry.
     pub(crate) fn with_id_type(
         id: crate::feature::Identifier,
-        type_: crate::geometry::FeatureType,
+        kind: crate::geometry::FeatureType,
         properties: crate::feature::PropertyMap,
     ) -> Self {
-        StubGeometryTileFeature { properties, id, type_, geometry: crate::feature::GeometryCollection::default() }
+        StubGeometryTileFeature { properties, id, kind, geometry: crate::feature::GeometryCollection::default() }
     }
 }
 
 impl crate::feature::GeometryTileFeature for StubGeometryTileFeature {
     fn feature_type(&self) -> crate::geometry::FeatureType {
-        self.type_
+        self.kind
     }
 
     fn value(&self, key: &str) -> Option<crate::feature::Value> {
@@ -207,9 +207,9 @@ pub(crate) fn property_map(entries: &[(&str, crate::feature::Value)]) -> crate::
     entries.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()
 }
 
-/// A layer of the built-in type `type_`.
-pub(crate) fn new_layer(type_: &str, id: &str, source: &str) -> crate::layer::Layer {
-    crate::layer::Layer::new(&crate::StyleRegistry::with_builtins(), type_, id, source).unwrap()
+/// A layer of the built-in type `kind`.
+pub(crate) fn new_layer(kind: &str, id: &str, source: &str) -> crate::layer::Layer {
+    crate::layer::Layer::new(&crate::StyleRegistry::with_builtins(), kind, id, source).unwrap()
 }
 
 /// The style data of `layer`, a `T` layer.

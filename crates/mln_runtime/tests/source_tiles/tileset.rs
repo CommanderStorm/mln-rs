@@ -316,10 +316,10 @@ fn a_tile_request_names_the_format_its_source_decodes() {
     }
 }
 
-/// Sets the style's projection to the one of type `type_`, which the next
+/// Sets the style's projection to the one of type `kind`, which the next
 /// frame shows.
-fn set_projection(host: &Host, type_: &str) {
-    host.command(host.map.set_style_root_property("projection", format!(r#"{{"type":"{type_}"}}"#)));
+fn set_projection(host: &Host, kind: &str) {
+    host.command(host.map.set_style_root_property("projection", format!(r#"{{"type":"{kind}"}}"#)));
 }
 
 /// A tile's `{bbox}` is its box in the grid of the map's projection, and a

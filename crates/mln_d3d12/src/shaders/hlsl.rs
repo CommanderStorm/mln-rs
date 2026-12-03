@@ -49,9 +49,9 @@ fn target(space: u8, register: u32) -> hlsl::BindTarget {
 /// The options every program is written with.
 fn options() -> hlsl::Options {
     let mut binding_map = hlsl::BindingMap::new();
-    for type_ in DescriptorSetType::ALL {
-        let set = type_.set_index();
-        let shape = type_.buffer_shape();
+    for kind in DescriptorSetType::ALL {
+        let set = kind.set_index();
+        let shape = kind.buffer_shape();
         for binding in 0..shape.len() as u32 {
             binding_map.insert(ResourceBinding { group: set, binding }, target(set as u8, binding));
         }

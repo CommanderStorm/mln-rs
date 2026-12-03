@@ -59,9 +59,9 @@ fn still(style: &str) -> StillMap {
     map
 }
 
-/// Sets the style's projection to the one of type `type_`.
-fn set_projection(map: &StillMap, type_: &str) {
-    wait(map.map.set_style_root_property("projection", format!(r#"{{"type": "{type_}"}}"#)));
+/// Sets the style's projection to the one of type `kind`.
+fn set_projection(map: &StillMap, kind: &str) {
+    wait(map.map.set_style_root_property("projection", format!(r#"{{"type": "{kind}"}}"#)));
 }
 
 /// Sets the data of the GeoJSON source `id` to `geojson`, which the runtime

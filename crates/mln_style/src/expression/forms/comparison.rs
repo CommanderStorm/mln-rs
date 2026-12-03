@@ -94,7 +94,7 @@ pub(crate) struct Comparison {
 
 impl Comparison {
     pub(crate) fn new_expr(op: CmpOp, lhs: Expr, rhs: Expr, collator: Option<Expr>) -> Expr {
-        let (lhs_type, rhs_type) = (lhs.type_(), rhs.type_());
+        let (lhs_type, rhs_type) = (lhs.ty(), rhs.ty());
         debug_assert!(is_comparable_type(op, &lhs_type) && is_comparable_type(op, &rhs_type));
         let operands = match (&lhs_type, &rhs_type) {
             _ if collator.is_some() => Operands::Collated,
@@ -216,7 +216,7 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
     };
 
     let mut lhs = ctx.parse(&value.array_member(1), 1, Some(Type::Value), None)?;
-    let lhs_type = lhs.type_();
+    let lhs_type = lhs.ty();
     if !is_comparable_type(op, &lhs_type) {
         ctx.error_at(
             format!(r#""{}" comparisons are not supported for type '{}'."#, op.as_str(), type_::to_string(&lhs_type)),
@@ -226,7 +226,7 @@ pub(crate) fn parse_comparison(value: &Convertible<'_>, ctx: &mut ParsingContext
     }
 
     let mut rhs = ctx.parse(&value.array_member(2), 2, Some(Type::Value), None)?;
-    let rhs_type = rhs.type_();
+    let rhs_type = rhs.ty();
     if !is_comparable_type(op, &rhs_type) {
         ctx.error_at(
             format!(r#""{}" comparisons are not supported for type '{}'."#, op.as_str(), type_::to_string(&rhs_type)),

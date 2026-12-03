@@ -1011,13 +1011,13 @@ mod tests {
     };
 
     struct Feature {
-        type_: FeatureType,
+        kind: FeatureType,
         geometry: GeometryCollection,
     }
 
     impl GeometryTileFeature for Feature {
         fn feature_type(&self) -> FeatureType {
-            self.type_
+            self.kind
         }
 
         fn value(&self, _key: &str) -> Option<FeatureValue> {
@@ -1049,10 +1049,10 @@ mod tests {
         ctx.errors().into_iter().map(|e| e.message).collect()
     }
 
-    fn tile_feature(type_: FeatureType, rings: Vec<Vec<(i16, i16)>>) -> Feature {
+    fn tile_feature(kind: FeatureType, rings: Vec<Vec<(i16, i16)>>) -> Feature {
         let rings: Vec<Vec<GeometryCoordinate>> =
             rings.into_iter().map(|ring| ring.into_iter().map(|(x, y)| Point::new(x, y)).collect()).collect();
-        Feature { type_, geometry: GeometryCollection::from(rings) }
+        Feature { kind, geometry: GeometryCollection::from(rings) }
     }
 
     /// Malformed GeoJSON fails to parse with an error, never a panic.
@@ -1305,7 +1305,7 @@ mod tests {
     fn evaluates_large_geometries_from_tiles() {
         let line: Vec<Point<f64>> = points(300, 7, 24.90);
         let feature = Feature {
-            type_: FeatureType::LineString,
+            kind: FeatureType::LineString,
             geometry: convert_geometry_to_tile(
                 &geo_types::Geometry::LineString(line.into_iter().map(geo_types::Coord::from).collect()),
                 &CANONICAL,
@@ -1383,12 +1383,12 @@ mod tests {
             let features =
                 crate::feature::geojson::features(geojson(feature).parse().expect("GeoJSON")).expect("geometry");
             let geometry = features[0].geometry.as_ref().expect("a geometry");
-            let type_ = match geometry {
+            let kind = match geometry {
                 geo_types::Geometry::Point(_) | geo_types::Geometry::MultiPoint(_) => FeatureType::Point,
                 geo_types::Geometry::LineString(_) | geo_types::Geometry::MultiLineString(_) => FeatureType::LineString,
                 _ => FeatureType::Polygon,
             };
-            let feature_tile = Feature { type_, geometry: convert_geometry_to_tile(geometry, &CANONICAL) };
+            let feature_tile = Feature { kind, geometry: convert_geometry_to_tile(geometry, &CANONICAL) };
             let expression = format!(r#"["distance", {}]"#, geojson(argument));
             let Ok(Value::Number(distance)) = evaluate(&expression, &feature_tile) else {
                 panic!("{argument} to {feature}: no distance");

@@ -193,29 +193,29 @@ impl StyleRegistry {
         }
     }
 
-    /// A layer of the type `type_` from its style JSON `value`, without its
+    /// A layer of the type `kind` from its style JSON `value`, without its
     /// properties.
     pub(crate) fn create_layer(
         &self,
-        type_: &str,
+        kind: &str,
         id: &str,
         value: &Convertible<'_>,
         error: &mut Error,
     ) -> Option<Layer> {
-        let Some(layer_type) = self.layer_type(type_) else {
-            error.message = format!("Unsupported layer type! Null factory for type: {type_}");
+        let Some(layer_type) = self.layer_type(kind) else {
+            error.message = format!("Unsupported layer type! Null factory for type: {kind}");
             return None;
         };
         let info = layer_type.info();
         if !info.from_json {
-            error.message = format!("layer type '{type_}' can't be created from style JSON");
+            error.message = format!("layer type '{kind}' can't be created from style JSON");
             return None;
         }
         let source = if info.source == SourceKind::None {
             String::new()
         } else {
             let Some(source) = value.object_member("source").and_then(|source| source.to_string()) else {
-                error.message = format!("Error parsing layer {id} of type: {type_}");
+                error.message = format!("Error parsing layer {id} of type: {kind}");
                 return None;
             };
             source

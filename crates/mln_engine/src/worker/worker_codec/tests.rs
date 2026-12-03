@@ -21,7 +21,7 @@ use crate::image::image_store::{ImageMap, ImageType};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
 use crate::layer::tile_layout::{Dependencies, LayoutParams, Resolved};
 use crate::map::MapMode;
-use crate::text::glyph::{GlyphIDType, GlyphMap, GlyphRange};
+use crate::text::glyph::{GlyphFont, GlyphMap, GlyphRange};
 use crate::text::glyph_pbf::parse_glyph_pbf;
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
@@ -120,7 +120,7 @@ fn full(data: &TileData) -> DataInput {
 /// range, for any font stack, and the images of the emerald sprite, packed
 /// into a fresh atlas.
 fn answer(dependencies: &Dependencies) -> Resolved {
-    let range = GlyphRange::new(0, 255, GlyphIDType::FontPBF);
+    let range = GlyphRange::new(0, 255, GlyphFont::FontPBF);
     let glyphs = parse_glyph_pbf(range, &fixture("test/fixtures/resources/glyphs.pbf")).unwrap();
     let mut glyph_map = GlyphMap::new();
     for (font_stack, ids) in &dependencies.glyphs.glyphs {
@@ -330,13 +330,13 @@ fn every_geometry_layer_type_crosses() {
         ("heatmap", vec![HEATMAP]),
         ("fill-extrusion", vec![EXTRUSION]),
     ];
-    for type_ in types {
-        let layer = convert(&format!(r#"{{"id": "l", "type": "{type_}", "source": "s", "source-layer": "sl"}}"#));
+    for kind in types {
+        let layer = convert(&format!(r#"{{"id": "l", "type": "{kind}", "source": "s", "source-layer": "sl"}}"#));
         let takes_geometry_tiles = layer.info().source == mln_style::layer::SourceKind::Geometry;
         assert_eq!(
             takes_geometry_tiles,
-            layers_of_type.iter().any(|(t, _)| *t == type_),
-            "{type_} layers need a test layer here, and their buckets a wire form"
+            layers_of_type.iter().any(|(t, _)| *t == kind),
+            "{kind} layers need a test layer here, and their buckets a wire form"
         );
     }
 

@@ -108,7 +108,7 @@ fn symbol_dense(bench: &mut Bench) {
 
 fn lay_out(bench: &mut Bench, layer_type: &str, tile: StreetTile) {
     let fixtures = Fixtures::open(bench);
-    let layout = StreetLayout::new(&fixtures, &loaded_liberty(&fixtures), |type_| type_ == layer_type, tile.id);
+    let layout = StreetLayout::new(&fixtures, &loaded_liberty(&fixtures), |kind| kind == layer_type, tile.id);
     for _ in 0..tile.repeats {
         let laid_out = bench.measure(|| layout.job.run(layout.data()));
         let laid_out = laid_out.unwrap_or_else(|error| panic!("{error}"));

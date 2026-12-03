@@ -199,13 +199,13 @@ mod tests {
     use mln_style::types::VerticalAlign;
 
     use super::*;
-    use crate::text::glyph::GlyphIDType;
+    use crate::text::glyph::GlyphFont;
     use crate::text::tagged_string::SectionOptions;
 
     fn indices(text: &str) -> Vec<usize> {
         let text = TaggedString::new(
             text.chars().collect(),
-            SectionOptions::new(1.0, vec!["font".to_owned()], GlyphIDType::FontPBF, None),
+            SectionOptions::new(1.0, vec!["font".to_owned()], GlyphFont::FontPBF, None),
         );
         opportunities(&text, &line_text(&text)).map(|opportunity| opportunity.index).collect()
     }
@@ -238,7 +238,7 @@ mod tests {
         // Not before one.
         assert_eq!(indices("中\u{200B}中\u{200B}"), [2]);
         let text =
-            TaggedString::new("a\nb".chars().collect(), SectionOptions::new(1.0, vec![], GlyphIDType::FontPBF, None));
+            TaggedString::new("a\nb".chars().collect(), SectionOptions::new(1.0, vec![], GlyphFont::FontPBF, None));
         assert!(opportunities(&text, &line_text(&text)).eq([Opportunity { index: 2, mandatory: true }]));
     }
 
@@ -246,7 +246,7 @@ mod tests {
     fn breaks_after_images() {
         let mut text = TaggedString::default();
         text.add_image_section("icon", VerticalAlign::Bottom);
-        text.add_text_section(&['a', 'b'], SectionOptions::new(1.0, vec![], GlyphIDType::FontPBF, None));
+        text.add_text_section(&['a', 'b'], SectionOptions::new(1.0, vec![], GlyphFont::FontPBF, None));
         assert!(opportunities(&text, &line_text(&text)).eq([Opportunity { index: 1, mandatory: false }]));
     }
 }

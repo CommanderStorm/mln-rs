@@ -6,7 +6,7 @@
 
 use std::num::NonZeroU16;
 
-use crate::text::glyph::GlyphIDType;
+use crate::text::glyph::GlyphFont;
 use crate::text::{ShapedText, Shaper};
 
 const MAC_ROMAN: &[u8] = include_bytes!("../../../tests/fixtures/mac-roman.ttf");
@@ -15,7 +15,7 @@ const BARE_CFF: &[u8] = include_bytes!("../../../tests/fixtures/bare.cff");
 /// The number of glyphs of `text` that `font` maps and draws with ink, or
 /// `None` when it isn't a font the shaper reads.
 fn inked_glyphs(font: &[u8], text: &str) -> Option<usize> {
-    let shaper = Shaper::new(GlyphIDType::face(NonZeroU16::MIN), font.to_vec());
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.to_vec());
     if !shaper.valid() {
         return None;
     }

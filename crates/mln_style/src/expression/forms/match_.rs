@@ -78,7 +78,7 @@ pub enum Labels {
 /// `["match", input, label, output, ..., otherwise]`.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
 pub struct Match {
-    type_: Type,
+    ty: Type,
     input: Expr,
     labels: Labels,
     outputs: Box<[Expr]>,
@@ -88,29 +88,29 @@ pub struct Match {
 impl Match {
     /// A match of `input` with one output per label.
     #[must_use]
-    pub fn new_expr<T: MatchLabel>(type_: Type, input: Expr, branches: VecMap<T, Expr>, otherwise: Expr) -> Expr {
+    pub fn new_expr<T: MatchLabel>(ty: Type, input: Expr, branches: VecMap<T, Expr>, otherwise: Expr) -> Expr {
         let mut labels = VecMap::new();
         let mut outputs = Vec::with_capacity(branches.len());
         for (label, output) in branches {
             labels.insert(label, outputs.len());
             outputs.push(output);
         }
-        Match::with_labels(type_, input, T::wrap(labels), outputs, otherwise)
+        Match::with_labels(ty, input, T::wrap(labels), outputs, otherwise)
     }
 
-    fn with_labels(type_: Type, input: Expr, labels: Labels, outputs: Vec<Expr>, otherwise: Expr) -> Expr {
-        Expr::new(Node::Match(Box::new(Match { type_, input, labels, outputs: outputs.into(), otherwise })))
+    fn with_labels(ty: Type, input: Expr, labels: Labels, outputs: Vec<Expr>, otherwise: Expr) -> Expr {
+        Expr::new(Node::Match(Box::new(Match { ty, input, labels, outputs: outputs.into(), otherwise })))
     }
 
-    pub(crate) fn type_(&self) -> &Type {
-        &self.type_
+    pub(crate) fn ty(&self) -> &Type {
+        &self.ty
     }
 
     /// The output that the input selects.
     fn select(&self, params: &EvaluationContext<'_>) -> EvalResult<&Expr> {
         let index = match &self.labels {
             Labels::Int(labels) => {
-                let key = if self.input.type_() == Type::Number {
+                let key = if self.input.ty() == Type::Number {
                     int_label(self.input.eval_num(params)?)
                 } else {
                     match &*self.input.evaluate_ref(params)? {
@@ -121,7 +121,7 @@ impl Match {
                 key.and_then(|key| labels.get(&key))
             }
             Labels::String(labels) => {
-                let key: Option<Cow<'_, str>> = if self.input.type_() == Type::String {
+                let key: Option<Cow<'_, str>> = if self.input.ty() == Type::String {
                     Some(self.input.eval_str(params)?)
                 } else {
                     match self.input.evaluate(params)? {
@@ -199,14 +199,14 @@ fn parse_input_value(
     input_type: &mut Option<Type>,
 ) -> Option<InputType> {
     let mut result: Option<InputType> = None;
-    let mut type_: Option<Type> = None;
+    let mut ty: Option<Type> = None;
 
     let not_safe = || format!("Branch labels must be integers no larger than {}.", Value::max_safe_integer());
 
     match input.to_value() {
         Some(FeatureValue::Uint(n)) => {
             if Value::is_safe_integer_u64(n) {
-                type_ = Some(Type::Number);
+                ty = Some(Type::Number);
                 result = Some(InputType::Int(n as i64));
             } else {
                 parent_context.error_at(not_safe(), index);
@@ -214,7 +214,7 @@ fn parse_input_value(
         }
         Some(FeatureValue::Int(n)) => {
             if Value::is_safe_integer_i64(n) {
-                type_ = Some(Type::Number);
+                ty = Some(Type::Number);
                 result = Some(InputType::Int(n));
             } else {
                 parent_context.error_at(not_safe(), index);
@@ -226,12 +226,12 @@ fn parse_input_value(
             } else if n != n.floor() {
                 parent_context.error_at("Numeric branch labels must be integer values.".to_owned(), index);
             } else {
-                type_ = Some(Type::Number);
+                ty = Some(Type::Number);
                 result = Some(InputType::Int(n as i64));
             }
         }
         Some(FeatureValue::String(s)) => {
-            type_ = Some(Type::String);
+            ty = Some(Type::String);
             result = Some(InputType::String(s));
         }
         Some(_) | None => {
@@ -239,17 +239,17 @@ fn parse_input_value(
         }
     }
 
-    let Some(type_) = type_ else {
+    let Some(ty) = ty else {
         return result;
     };
 
     if let Some(it) = input_type {
-        if let Some(err) = check_subtype(it, &type_) {
+        if let Some(err) = check_subtype(it, &ty) {
             parent_context.error_at(err, index);
             return None;
         }
     } else {
-        *input_type = Some(type_);
+        *input_type = Some(ty);
     }
 
     result
@@ -338,7 +338,7 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
 
         if output_type.is_none() {
-            output_type = Some(output.type_());
+            output_type = Some(output.ty());
         }
 
         branches.push((labels, output));
@@ -353,9 +353,9 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
         ctx.error(format!("Expected at least 4 arguments, but found only {}.", length - 1));
         return None;
     };
-    let output_type = output_type.unwrap_or_else(|| otherwise.type_());
+    let output_type = output_type.unwrap_or_else(|| otherwise.ty());
 
-    let actual_input_type = input.type_();
+    let actual_input_type = input.ty();
     if actual_input_type != Type::Value
         && let Some(err) = check_subtype(&input_type, &actual_input_type)
     {

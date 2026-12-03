@@ -97,13 +97,13 @@ impl Dependencies {
         });
         let shapes = self.glyphs.shapes.iter().all(|(font_stack, types)| {
             let shaped = resolved.shaping.get(font_stack);
-            types.iter().all(|(type_, texts)| {
-                let shaped = shaped.and_then(|shaped| shaped.get(type_));
+            types.iter().all(|(font, texts)| {
+                let shaped = shaped.and_then(|shaped| shaped.get(font));
                 texts.iter().all(|text| shaped.is_some_and(|shaped| shaped.contains_key(text)))
             })
         });
-        let images = self.images.iter().all(|(id, type_)| {
-            let positions = match type_ {
+        let images = self.images.iter().all(|(id, kind)| {
+            let positions = match kind {
                 ImageType::Icon => &resolved.icons,
                 ImageType::Pattern => &resolved.patterns,
             };

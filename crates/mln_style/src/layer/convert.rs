@@ -91,12 +91,12 @@ pub(crate) fn convert_layer_with(
         return None;
     };
 
-    let Some(type_) = type_value.to_string() else {
+    let Some(kind) = type_value.to_string() else {
         error.message = "layer type must be a string".to_owned();
         return None;
     };
 
-    let mut layer = registry.create_layer(&type_, &id, value, error)?;
+    let mut layer = registry.create_layer(&kind, &id, value, error)?;
 
     if !set_object_member(&mut layer, value, "minzoom", error) {
         return None;

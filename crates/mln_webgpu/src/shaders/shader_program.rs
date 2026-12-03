@@ -36,7 +36,7 @@ pub(crate) enum BindingType {
 pub(crate) struct BindingInfo {
     pub(crate) group: u32,
     pub(crate) binding: u32,
-    pub(crate) type_: BindingType,
+    pub(crate) kind: BindingType,
     pub(crate) visibility: wgpu::ShaderStages,
     /// The bytes of a buffer that the shaders read: of one that ends in an
     /// array of any length, up to its first element. 0 for a texture or a
@@ -167,12 +167,12 @@ fn to_stencil_op(op: StencilOpType) -> wgpu::StencilOperation {
     }
 }
 
-/// The vertex format that a shader input of `type_` reads, if WebGPU has
+/// The vertex format that a shader input of `kind` reads, if WebGPU has
 /// one.
-pub(crate) fn vertex_format(type_: AttributeDataType) -> Option<wgpu::VertexFormat> {
+pub(crate) fn vertex_format(kind: AttributeDataType) -> Option<wgpu::VertexFormat> {
     use AttributeDataType as A;
     use wgpu::VertexFormat as F;
-    Some(match type_ {
+    Some(match kind {
         A::Byte => F::Sint8,
         A::Byte2 => F::Sint8x2,
         A::Byte4 => F::Sint8x4,
@@ -308,7 +308,7 @@ impl ShaderProgram {
     #[cfg(test)]
     pub(crate) fn vertex_storage_buffers(&self) -> u32 {
         let storage = |info: &&BindingInfo| {
-            info.type_ == BindingType::ReadOnlyStorageBuffer && info.visibility.contains(wgpu::ShaderStages::VERTEX)
+            info.kind == BindingType::ReadOnlyStorageBuffer && info.visibility.contains(wgpu::ShaderStages::VERTEX)
         };
         self.bindings_per_group.iter().flatten().filter(storage).count() as u32
     }
@@ -533,7 +533,7 @@ impl BindGroups {
                     .map(|info| wgpu::BindGroupLayoutEntry {
                         binding: info.binding,
                         visibility: info.visibility,
-                        ty: info.type_.layout_type(),
+                        ty: info.kind.layout_type(),
                         count: None,
                     })
                     .collect();

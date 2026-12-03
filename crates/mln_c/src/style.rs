@@ -412,7 +412,7 @@ fn source_type(name: &str) -> mln_style_source_type {
         (ImageSourceType::INFO, MLN_STYLE_SOURCE_TYPE_IMAGE),
     ]
     .into_iter()
-    .find_map(|(info, type_)| (info.name == name).then_some(type_))
+    .find_map(|(info, kind)| (info.name == name).then_some(kind))
     .unwrap_or(MLN_STYLE_SOURCE_TYPE_UNKNOWN)
 }
 
@@ -447,7 +447,7 @@ fn from_geojson_options(
 /// A source and the text its `mln_style_source_info` lends.
 struct LentSource {
     info: SourceInfo,
-    type_: mln_style_source_type,
+    kind: mln_style_source_type,
     id: LentText,
     attribution: LentText,
     url: LentText,
@@ -458,7 +458,7 @@ struct LentSource {
 impl LentSource {
     fn new(info: SourceInfo) -> Self {
         Self {
-            type_: source_type(info.source_type),
+            kind: source_type(info.source_type),
             id: LentText::new(&info.id),
             attribution: LentText::new(info.attribution.as_deref().unwrap_or_default()),
             url: LentText::new(info.url.as_deref().unwrap_or_default()),
@@ -533,7 +533,7 @@ impl LentSource {
         };
         mln_style_source_info {
             id: self.id.view(),
-            type_: self.type_,
+            type_: self.kind,
             fields,
             is_volatile: info.is_volatile,
             attribution: self.attribution.view(),

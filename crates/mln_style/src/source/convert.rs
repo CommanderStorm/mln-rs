@@ -21,11 +21,11 @@ pub fn convert_source(
         return None;
     };
 
-    let Some(type_) = type_value.to_string() else {
+    let Some(kind) = type_value.to_string() else {
         error.message = "source type must be a string".to_owned();
         return None;
     };
-    if let Some(source_type) = registry.source_type(&type_).filter(|source_type| source_type.info().from_json) {
+    if let Some(source_type) = registry.source_type(&kind).filter(|source_type| source_type.info().from_json) {
         source_type.create_from_json(id, value, registry.functions(), error)
     } else {
         error.message = "invalid source type".to_owned();

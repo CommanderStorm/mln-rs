@@ -407,7 +407,7 @@ impl RefreshCx<'_> {
 /// [`SegmentGroup::less`].
 struct SegmentGroup {
     sort_key: f32,
-    type_: SymbolType,
+    kind: SymbolType,
     /// Of the triangles of the icons that turn with the map.
     map_aligned: bool,
     /// The tile's index among the layer's tiles of the frame.
@@ -430,11 +430,11 @@ impl SegmentGroup {
         // (text over icons), and for segments of the same type with the same
         // sort key, sort by a tile id.
         if lhs.sort_key == rhs.sort_key {
-            if lhs.type_ != SymbolType::Text && rhs.type_ == SymbolType::Text {
+            if lhs.kind != SymbolType::Text && rhs.kind == SymbolType::Text {
                 return true;
             }
 
-            if lhs.type_ == rhs.type_ {
+            if lhs.kind == rhs.kind {
                 return lhs.tile_id < rhs.tile_id;
             }
         }
@@ -778,10 +778,10 @@ impl Layer for RenderSymbolLayer {
             // previous sort-key expression until it is rebuilt.
             let sort_segments =
                 sort_features_by_key || (constant_sort_key && !bucket.layout.symbol_sort_key.is_constant());
-            let mut add_renderables = |buffer: &Buffer, type_: SymbolType| {
+            let mut add_renderables = |buffer: &Buffer, kind: SymbolType| {
                 let group = |map_aligned, sort_key, segment| SegmentGroup {
                     sort_key,
-                    type_,
+                    kind,
                     map_aligned,
                     tile_index,
                     tile_id: tile.render_tile().id(),
@@ -854,8 +854,8 @@ impl Layer for RenderSymbolLayer {
         };
 
         for group in &renderable_segments {
-            let is_text = group.type_ == SymbolType::Text;
-            let sdf_icons = group.type_ == SymbolType::IconSDF;
+            let is_text = group.kind == SymbolType::Text;
+            let sdf_icons = group.kind == SymbolType::IconSDF;
 
             let Some(tile) = render_tiles.get(group.tile_index) else {
                 continue;
@@ -982,7 +982,7 @@ impl Layer for RenderSymbolLayer {
                     data: SymbolDrawData {
                         is_halo,
                         bucket_variable_placement: state.has_variable_placement,
-                        symbol_type: group.type_,
+                        symbol_type: group.kind,
                         pitch_alignment: values.pitch_alignment,
                         rotation_alignment: values.rotation_alignment,
                         along_line: values.along_line,

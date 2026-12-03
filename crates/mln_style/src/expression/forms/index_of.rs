@@ -62,7 +62,7 @@ impl IndexOf {
             return None;
         };
 
-        let keyword_type = keyword.type_();
+        let keyword_type = keyword.ty();
         if ![Type::Boolean, Type::String, Type::Number, Type::Null, Type::Value].contains(&keyword_type) {
             ctx.error(format!(
                 "Expected first argument to be of type boolean, string, number or null, but found {} instead",

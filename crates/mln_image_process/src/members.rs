@@ -93,8 +93,8 @@ pub(crate) struct TargetRouter;
 
 impl Router for TargetRouter {
     fn route(&self, style: &Style, routes: &mut Routes) {
-        for (name, type_) in style.members().get(&TARGETS).map_or(&[][..], |targets| &targets.0) {
-            routes.target(name, *type_);
+        for (name, kind) in style.members().get(&TARGETS).map_or(&[][..], |targets| &targets.0) {
+            routes.target(name, *kind);
         }
         for layer in style.layers() {
             if let Some(TargetName(to)) = layer.members().get(&DESTINATION) {
@@ -143,13 +143,13 @@ fn parse_targets(value: &Convertible<'_>, _: &Arc<Functions>) -> Result<Targets,
             return Err(Error::new(format!("a second target \"{name}\"")));
         }
         names.push(Arc::clone(&name));
-        let type_ = match target.object_member("precision").map(|precision| precision.to_string()) {
+        let kind = match target.object_member("precision").map(|precision| precision.to_string()) {
             None => TextureChannelDataType::UnsignedByte,
             Some(Some(precision)) if precision == "standard" => TextureChannelDataType::UnsignedByte,
             Some(Some(precision)) if precision == "high" => TextureChannelDataType::HalfFloat,
             Some(_) => return Err(Error::new("expected a precision of \"standard\" or \"high\"")),
         };
-        Ok((name, type_))
+        Ok((name, kind))
     })?;
     Ok(Targets(targets))
 }

@@ -290,13 +290,13 @@ impl Answer {
             let Some(shaped) = resolved.shaping.get(font_stack) else {
                 continue;
             };
-            for (type_, texts) in types {
-                let Some(shaped) = shaped.get(type_) else {
+            for (font, texts) in types {
+                let Some(shaped) = shaped.get(font) else {
                     continue;
                 };
                 for text in texts {
                     if let Some(result) = shaped.get(text) {
-                        let kept = shaping.entry(font_stack.clone()).or_default().entry(*type_).or_default();
+                        let kept = shaping.entry(font_stack.clone()).or_default().entry(*font).or_default();
                         kept.insert(text.clone(), Arc::clone(result));
                     }
                 }
@@ -321,10 +321,10 @@ impl Answer {
             let kept = glyphs.entry(*font_stack).or_default();
             kept.extend(ids.iter().filter_map(|id| Some((*id, *positions.get(id)?))));
         }
-        let images_of = |positions: &ImagePositions, type_: ImageType| -> ImagePositions {
+        let images_of = |positions: &ImagePositions, kind: ImageType| -> ImagePositions {
             positions
                 .iter()
-                .filter(|(id, _)| deps.images.get(*id) == Some(&type_))
+                .filter(|(id, _)| deps.images.get(*id) == Some(&kind))
                 .map(|(id, position)| (id.clone(), position.clone()))
                 .collect()
         };

@@ -143,7 +143,7 @@ impl SymbolLayerPaintPropertyOverrides {
                     }
 
                     if let Some(literal) = e.literal_value()
-                        && e.type_() == Type::Formatted
+                        && e.ty() == Type::Formatted
                     {
                         let formatted_value = from_expression_value::<Formatted>(literal);
                         if let Some(formatted_value) = formatted_value

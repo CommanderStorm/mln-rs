@@ -20,7 +20,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::map::MapMode;
 use crate::tests::layer;
 use crate::text::atlas::{ImagePosition, RectU16};
-use crate::text::glyph::{GlyphDependencies, GlyphID, GlyphIDType};
+use crate::text::glyph::{GlyphDependencies, GlyphFont, GlyphID};
 use crate::text::tagged_string::font_stack_hash;
 use crate::tile::{OverscaledTileID, TileData};
 use crate::worker::job::{DataInput, DataKey, Job, JobId, JobResult, LayoutJob, Run, SourceKey, TileKey};
@@ -92,7 +92,7 @@ fn discover_records_what_the_layouts_need() {
         [GlyphID::from(u16::from(b'a')), GlyphID::from(u16::from(b'b'))]
     );
     let mut images: Vec<(&str, ImageType)> =
-        discovered.dependencies.images.iter().map(|(id, type_)| (id.as_str(), *type_)).collect();
+        discovered.dependencies.images.iter().map(|(id, kind)| (id.as_str(), *kind)).collect();
     images.sort_by_key(|(id, _)| *id);
     assert_eq!(images, [("marker", ImageType::Icon), ("missing", ImageType::Icon), ("stripes", ImageType::Pattern)]);
 }
@@ -178,7 +178,7 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     let dependencies = Dependencies {
         glyphs: GlyphDependencies {
             glyphs: VecMap::from([(stack.clone(), [a].into_iter().collect())]),
-            shapes: VecMap::from([(stack.clone(), VecMap::from([(GlyphIDType::SYSTEM, [text.clone()].into())]))]),
+            shapes: VecMap::from([(stack.clone(), VecMap::from([(GlyphFont::SYSTEM, [text.clone()].into())]))]),
         },
         images: [("icon".to_owned(), ImageType::Icon), ("pattern".to_owned(), ImageType::Pattern)]
             .into_iter()
@@ -202,7 +202,7 @@ fn dependencies_are_satisfied_once_each_is_answered() {
         glyphs: VecMap::from([(font_stack_hash(&stack), BTreeMap::from([(a, None)]))]),
         shaping: VecMap::from([(
             stack.clone(),
-            VecMap::from([(GlyphIDType::SYSTEM, BTreeMap::from([(text.clone(), Arc::default())]))]),
+            VecMap::from([(GlyphFont::SYSTEM, BTreeMap::from([(text.clone(), Arc::default())]))]),
         )]),
         icons: [("icon".to_owned(), position.clone())].into_iter().collect(),
         patterns: [("pattern".to_owned(), position.clone())].into_iter().collect(),

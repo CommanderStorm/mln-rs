@@ -665,7 +665,7 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
 
 fn event(event: GestureEvent) -> mln_gesture_event {
     let tap = |id: u32, position: ScreenCoordinate| mln_gesture_tap { id, position: geo::from_screen_point(position) };
-    let (type_, data) = match event {
+    let (kind, data) = match event {
         GestureEvent::Tap { id, position } => {
             (MLN_GESTURE_EVENT_TAP, mln_gesture_event_data { tap: tap(id, position) })
         }
@@ -690,7 +690,7 @@ fn event(event: GestureEvent) -> mln_gesture_event {
             (MLN_GESTURE_EVENT_NOTCH, mln_gesture_event_data { notch: mln_gesture_notch_event { axis, kind, value } })
         }
     };
-    mln_gesture_event { type_, data }
+    mln_gesture_event { type_: kind, data }
 }
 
 impl Recognizer {

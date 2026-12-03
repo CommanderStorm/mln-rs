@@ -9,7 +9,7 @@ use crate::feature::Value as FeatureValue;
 /// parsed as.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
 pub(crate) struct Literal {
-    type_: Type,
+    ty: Type,
     value: Value,
 }
 
@@ -54,12 +54,12 @@ pub(crate) fn parse_value(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
 impl Literal {
     #[must_use]
     pub(crate) fn new(value: Value) -> Self {
-        Literal { type_: type_of(&value), value }
+        Literal { ty: type_of(&value), value }
     }
 
     #[must_use]
-    pub(crate) fn type_(&self) -> &Type {
-        &self.type_
+    pub(crate) fn ty(&self) -> &Type {
+        &self.ty
     }
 
     #[must_use]
@@ -67,9 +67,9 @@ impl Literal {
         &self.value
     }
 
-    /// An array literal typed as `type_`.
-    pub(crate) fn array(type_: type_::Array, items: Vec<Value>) -> Expr {
-        Expr::new(Node::Literal(Box::new(Literal { type_: type_.into(), value: Value::Array(items) })))
+    /// An array literal typed as `ty`.
+    pub(crate) fn array(ty: type_::Array, items: Vec<Value>) -> Expr {
+        Expr::new(Node::Literal(Box::new(Literal { ty: ty.into(), value: Value::Array(items) })))
     }
 
     pub(crate) fn parse(value: &Convertible<'_>, ctx: &mut ParsingContext) -> ParseResult {
@@ -105,9 +105,9 @@ impl Literal {
         if let Value::Image(image) = &self.value {
             return FeatureValue::String(image.id().to_owned());
         }
-        if self.type_.is_array()
+        if self.ty.is_array()
             || matches!(
-                self.type_,
+                self.ty,
                 Type::Object | Type::VariableAnchorOffsetCollection | Type::NumberArray | Type::ColorArray
             )
         {

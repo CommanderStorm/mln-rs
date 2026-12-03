@@ -102,7 +102,7 @@ fn to_projection_definition(value: &Value) -> EvaluationResult {
     match value {
         Value::ProjectionDefinition(projection) => Ok(Value::ProjectionDefinition(*projection)),
         Value::String(name) => match projection_type_from_name(name) {
-            Some(type_) => Ok(Value::ProjectionDefinition(ProjectionDefinition::new(type_))),
+            Some(ty) => Ok(Value::ProjectionDefinition(ProjectionDefinition::new(ty))),
             None => error(),
         },
         Value::Array(components) => {
@@ -279,20 +279,20 @@ fn coerce_function(t: &Type) -> CoerceFunction {
 /// the parser: the first input that converts, or the last one's error.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
 pub(crate) struct Coercion {
-    type_: Type,
+    ty: Type,
     inputs: Box<[Expr]>,
 }
 
 impl Coercion {
-    pub(crate) fn new_expr(type_: Type, inputs: Vec<Expr>) -> Expr {
+    pub(crate) fn new_expr(ty: Type, inputs: Vec<Expr>) -> Expr {
         assert!(!inputs.is_empty(), "Coercion without inputs");
         // A coercion to an image adds no image dependency: only an `image`
         // expression reads the available images.
-        Expr::new(Node::Coercion(Box::new(Coercion { type_, inputs: inputs.into() })))
+        Expr::new(Node::Coercion(Box::new(Coercion { ty, inputs: inputs.into() })))
     }
 
-    pub(crate) fn type_(&self) -> &Type {
-        &self.type_
+    pub(crate) fn ty(&self) -> &Type {
+        &self.ty
     }
 
     pub(crate) fn inputs(&self) -> &[Expr] {
@@ -308,7 +308,7 @@ impl Coercion {
         }
 
         let op = value.array_member(0).to_string();
-        let type_ = match op.as_deref() {
+        let ty = match op.as_deref() {
             Some("to-boolean") => Type::Boolean,
             Some("to-color") => Type::Color,
             Some("to-padding") => Type::Padding,
@@ -320,9 +320,7 @@ impl Coercion {
             }
         };
 
-        if (type_ == Type::Boolean || type_ == Type::String || type_ == Type::Formatted || type_ == Type::Image)
-            && length != 2
-        {
+        if (ty == Type::Boolean || ty == Type::String || ty == Type::Formatted || ty == Type::Image) && length != 2 {
             ctx.error("Expected one argument.".to_owned());
             return None;
         }
@@ -337,7 +335,7 @@ impl Coercion {
             parsed.push(input);
         }
 
-        Some(Coercion::new_expr(type_, parsed))
+        Some(Coercion::new_expr(ty, parsed))
     }
 
     /// Converts each input's value with `coerce` until one converts.
@@ -356,37 +354,37 @@ impl Coercion {
     }
 
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
-        self.coerce(params, coerce_function(&self.type_))
+        self.coerce(params, coerce_function(&self.ty))
     }
 
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
-        debug_assert_eq!(self.type_, Type::Number);
+        debug_assert_eq!(self.ty, Type::Number);
         self.coerce(params, to_number)
     }
 
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
-        debug_assert_eq!(self.type_, Type::Boolean);
+        debug_assert_eq!(self.ty, Type::Boolean);
         self.coerce(params, |v| Ok(to_boolean(v)))
     }
 
     pub(crate) fn eval_str<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
-        debug_assert_eq!(self.type_, Type::String);
+        debug_assert_eq!(self.ty, Type::String);
         // The input of a string coercion that is already a string is
         // borrowed, not converted.
         let input = &self.inputs[0];
-        if input.type_() == Type::String {
+        if input.ty() == Type::String {
             return input.eval_str(params);
         }
         self.coerce(params, |v| Ok(Cow::Owned(to_string(v))))
     }
 
     pub(crate) fn eval_color(&self, params: &EvaluationContext<'_>) -> EvalResult<Color> {
-        debug_assert_eq!(self.type_, Type::Color);
+        debug_assert_eq!(self.ty, Type::Color);
         self.coerce(params, to_color)
     }
 
     pub(crate) fn serialize(&self) -> FeatureValue {
-        match &self.type_ {
+        match &self.ty {
             Type::Formatted => {
                 // Since there's no explicit "to-formatted" coercion, the only
                 // coercions should be created by string expressions that get
@@ -426,7 +424,7 @@ impl Coercion {
     }
 
     pub(crate) fn operator(&self) -> &'static str {
-        match &self.type_ {
+        match &self.ty {
             Type::Boolean => "to-boolean",
             Type::Color => "to-color",
             Type::NumberArray => "to-number-array",

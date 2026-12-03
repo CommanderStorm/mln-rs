@@ -7,7 +7,7 @@ use mln_style::types::VerticalAlign;
 
 use crate::log_target;
 use crate::text::font_stack::FontStack;
-use crate::text::glyph::GlyphIDType;
+use crate::text::glyph::GlyphFont;
 use crate::text::shaper::ShapedText;
 
 /// The index of a section of a [`TaggedString`]. A label in the device's
@@ -45,7 +45,7 @@ pub struct SectionOptions {
     pub(crate) scale: f32,
     pub font_stack: FontStack,
     pub(crate) font_stack_hash: FontStackHash,
-    pub type_: GlyphIDType,
+    pub font: GlyphFont,
     /// The glyphs of a section that a font face shaped. The section's text
     /// holds a [`SHAPED_GLYPH`] for each.
     pub(crate) shaped: Option<Arc<ShapedText>>,
@@ -66,12 +66,12 @@ impl SectionOptions {
     /// The options of a key section of text, aligned to the bottom of its
     /// line.
     #[must_use]
-    pub fn new(scale: f32, font_stack: FontStack, type_: GlyphIDType, text_color: Option<Color>) -> Self {
+    pub fn new(scale: f32, font_stack: FontStack, font: GlyphFont, text_color: Option<Color>) -> Self {
         SectionOptions {
             scale,
             font_stack_hash: font_stack_hash(&font_stack),
             font_stack,
-            type_,
+            font,
             shaped: None,
             key_section: true,
             rtl: false,
@@ -88,7 +88,7 @@ impl SectionOptions {
             image_id: Some(image_id),
             vertical_align,
             font_stack_hash: 0,
-            ..SectionOptions::new(1.0, FontStack::new(), GlyphIDType::FontPBF, None)
+            ..SectionOptions::new(1.0, FontStack::new(), GlyphFont::FontPBF, None)
         }
     }
 }
@@ -197,7 +197,7 @@ impl TaggedString {
         let vertical = i18n::verticalize_punctuation_str(&self.styled_text.text);
         let StyledText { text, styles } = &mut self.styled_text;
         for ((c, vertical), &style) in text.iter_mut().zip(vertical).zip(styles.iter()) {
-            if self.sections[usize::from(style)].type_ == GlyphIDType::FontPBF {
+            if self.sections[usize::from(style)].font == GlyphFont::FontPBF {
                 *c = vertical;
             }
         }
@@ -208,7 +208,7 @@ impl TaggedString {
     #[must_use]
     pub fn allows_vertical_writing_mode(&self) -> bool {
         self.styled_text.text.iter().zip(&self.styled_text.styles).any(|(&c, &style)| {
-            self.sections[usize::from(style)].type_ == GlyphIDType::FontPBF && i18n::has_upright_vertical_orientation(c)
+            self.sections[usize::from(style)].font == GlyphFont::FontPBF && i18n::has_upright_vertical_orientation(c)
         })
     }
 
@@ -235,7 +235,7 @@ impl TaggedString {
     /// than glyph PBFs.
     #[must_use]
     pub fn has_font_sections(&self) -> bool {
-        self.sections.iter().any(|section| section.type_ != GlyphIDType::FontPBF)
+        self.sections.iter().any(|section| section.font != GlyphFont::FontPBF)
     }
 
     fn next_image_char(&mut self) -> Option<char> {
@@ -274,18 +274,18 @@ mod tests {
         let face = crate::text::glyph::face_type("tagged-string-sections", "font", &[(0, 0xFFFF)]);
         let mut text = TaggedString::default();
         for i in 0..300 {
-            let type_ = if i % 2 == 0 { GlyphIDType::FontPBF } else { face };
-            text.add_text_section(&['a'], SectionOptions::new(1.0, vec![], type_, None));
+            let font = if i % 2 == 0 { GlyphFont::FontPBF } else { face };
+            text.add_text_section(&['a'], SectionOptions::new(1.0, vec![], font, None));
         }
         assert_eq!(text.section_index(299), 299);
-        assert_eq!(text.section_of(299).type_, face);
+        assert_eq!(text.section_of(299).font, face);
     }
 
     #[test]
     fn verticalizes_only_glyph_pbf_punctuation() {
         let face = crate::text::glyph::face_type("tagged-string-test", "font", &[(0, 0xFFFF)]);
         let mut string = TaggedString::default();
-        string.add_text_section(&['-'], SectionOptions::new(1.0, vec![], GlyphIDType::FontPBF, None));
+        string.add_text_section(&['-'], SectionOptions::new(1.0, vec![], GlyphFont::FontPBF, None));
         string.add_text_section(&['-'], SectionOptions::new(1.0, vec![], face, None));
         string.verticalize_punctuation();
         assert_eq!(string.text(), ['\u{FE32}', '-']);

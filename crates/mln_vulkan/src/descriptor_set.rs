@@ -19,11 +19,11 @@ const _: () = assert!(
         && DRAWABLE_UNIFORM_COUNT + DRAWABLE_VERTEX_COUNT <= MAX_BUFFER_BINDINGS
 );
 
-/// The buffers of the sets of `type_`: with `vertex_buffers`, the storage
+/// The buffers of the sets of `kind`: with `vertex_buffers`, the storage
 /// buffers that bind vertex buffers too (`Caps::binds_vertex_buffers`).
 #[must_use]
-pub(crate) const fn buffer_shape(type_: DescriptorSetType, vertex_buffers: bool) -> BufferSetShape {
-    let shape = type_.buffer_shape();
+pub(crate) const fn buffer_shape(kind: DescriptorSetType, vertex_buffers: bool) -> BufferSetShape {
+    let shape = kind.buffer_shape();
     if vertex_buffers { shape } else { BufferSetShape { vertex: 0, ..shape } }
 }
 
@@ -33,15 +33,15 @@ pub(crate) const fn buffer_shape(type_: DescriptorSetType, vertex_buffers: bool)
 /// its fragment-only one, and the vertex buffers.
 pub(crate) const VERTEX_STAGE_STORAGE_BUFFERS: usize = LAYER_STORAGE_COUNT - 1 + DRAWABLE_VERTEX_COUNT;
 
-/// The stages that read the buffer at `binding` of a set of `type_`: all
+/// The stages that read the buffer at `binding` of a set of `kind`: all
 /// but the fragment stage for a layer's vertex-only buffer and for a vertex
 /// buffer, and all but the vertex stage for a layer's fragment-only buffer.
-fn buffer_stages(type_: DescriptorSetType, binding: u32) -> vk::ShaderStageFlags {
+fn buffer_stages(kind: DescriptorSetType, binding: u32) -> vk::ShaderStageFlags {
     let mut stages = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT;
-    let shape = type_.buffer_shape();
+    let shape = kind.buffer_shape();
     if binding as usize >= shape.storage + shape.uniform {
         stages = vk::ShaderStageFlags::VERTEX;
-    } else if type_ == DescriptorSetType::Layer {
+    } else if kind == DescriptorSetType::Layer {
         if layer_storage_binding(VERTEX_DRAW_ID) == Some(binding) {
             stages = vk::ShaderStageFlags::VERTEX;
         } else if layer_storage_binding(FRAGMENT_DRAW_ID) == Some(binding) {
@@ -92,14 +92,14 @@ impl DescriptorPoolGrowable {
     fn create_descriptor_pool(&mut self, device: &ash::Device) -> Option<usize> {
         let max_sets = (self.max_sets as f32 * GROW_FACTOR.powi(self.pools.len() as i32)) as u32;
         let mut sizes = Vec::new();
-        for (count, type_) in [
+        for (count, kind) in [
             (self.descriptor_storage_per_set, vk::DescriptorType::STORAGE_BUFFER),
             (self.descriptor_uniforms_per_set, vk::DescriptorType::UNIFORM_BUFFER),
             (self.descriptor_textures_per_set, vk::DescriptorType::SAMPLED_IMAGE),
             (self.descriptor_textures_per_set, vk::DescriptorType::SAMPLER),
         ] {
             if count > 0 {
-                sizes.push(vk::DescriptorPoolSize { ty: type_, descriptor_count: max_sets * count });
+                sizes.push(vk::DescriptorPoolSize { ty: kind, descriptor_count: max_sets * count });
             }
         }
         let create_info = vk::DescriptorPoolCreateInfo::default().pool_sizes(&sizes).max_sets(max_sets);
@@ -151,15 +151,15 @@ impl DescriptorPoolGrowable {
     }
 }
 
-/// The layout of the sets of `type_`, with the bindings of vertex buffers
+/// The layout of the sets of `kind`, with the bindings of vertex buffers
 /// if `vertex_buffers`.
 pub(crate) fn build_descriptor_set_layout(
     device: &Device,
-    type_: DescriptorSetType,
+    kind: DescriptorSetType,
     vertex_buffers: bool,
 ) -> Result<vk::DescriptorSetLayout, String> {
     let mut bindings = Vec::new();
-    if type_ == DescriptorSetType::DrawableImage {
+    if kind == DescriptorSetType::DrawableImage {
         // A vertex stage fetches texels, without a sampler.
         let texture_stages = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT;
         for index in 0..IMAGE_TEXTURE_COUNT {
@@ -177,7 +177,7 @@ pub(crate) fn build_descriptor_set_layout(
             }
         }
     } else {
-        let shape = buffer_shape(type_, vertex_buffers);
+        let shape = buffer_shape(kind, vertex_buffers);
         for binding in 0..shape.len() as u32 {
             let descriptor_type = if shape.is_storage(binding as usize) {
                 vk::DescriptorType::STORAGE_BUFFER
@@ -187,7 +187,7 @@ pub(crate) fn build_descriptor_set_layout(
             bindings.push(
                 vk::DescriptorSetLayoutBinding::default()
                     .binding(binding)
-                    .stage_flags(buffer_stages(type_, binding))
+                    .stage_flags(buffer_stages(kind, binding))
                     .descriptor_type(descriptor_type)
                     .descriptor_count(1),
             );
@@ -197,7 +197,7 @@ pub(crate) fn build_descriptor_set_layout(
     // SAFETY: the create info is valid for the device.
     let layout = unsafe { device.shared.device().create_descriptor_set_layout(&create_info, None) }
         .map_err(|e| format!("Failed to create a descriptor set layout: {e}"))?;
-    device.set_debug_name(layout, &format!("{type_:?}DescriptorSetLayout"));
+    device.set_debug_name(layout, &format!("{kind:?}DescriptorSetLayout"));
     Ok(layout)
 }
 

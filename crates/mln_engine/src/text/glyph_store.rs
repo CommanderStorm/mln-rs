@@ -33,7 +33,7 @@
 // soon as the style has font faces; a font file that arrives before it is
 // ready waits, parsed in the update after the engine reports back.
 //
-// The device's fonts: text that they shape (`GlyphIDType::SYSTEM`) is
+// The device's fonts: text that they shape (`GlyphFont::SYSTEM`) is
 // shaped a piece at a time, each piece the clusters (`clusters`) that one
 // face was chosen for, and a local glyph comes from the face chosen for its
 // character. The chooser can block on the platform's font matcher and font
@@ -61,7 +61,7 @@ use crate::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
 use crate::text::font_stack::FontStack;
 pub(crate) use crate::text::glyph::ShapeResults;
 use crate::text::glyph::{
-    FontData, FontFace, FontFaces, Glyph, GlyphDependencies, GlyphID, GlyphIDType, GlyphMap, GlyphRange, ShapeRequests,
+    FontData, FontFace, FontFaces, Glyph, GlyphDependencies, GlyphFont, GlyphID, GlyphMap, GlyphRange, ShapeRequests,
     glyph_range,
 };
 use crate::text::glyph_cache::{GlyphCache, GlyphCacheRange};
@@ -129,7 +129,7 @@ enum DeviceFont {
     /// Asked of the chooser, not answered yet.
     Asked,
     /// The chosen face's type, or `None` where no device font draws it.
-    Chosen(Option<GlyphIDType>),
+    Chosen(Option<GlyphFont>),
 }
 
 impl Entry {
@@ -137,7 +137,7 @@ impl Entry {
         if let Some(glyph) = self.glyphs.get(&glyph_id) {
             return Some(Arc::clone(glyph));
         }
-        if glyph_id.type_ != GlyphIDType::FontPBF {
+        if glyph_id.font != GlyphFont::FontPBF {
             return None;
         }
         match self.ranges.get(&glyph_range(glyph_id))? {
@@ -148,7 +148,7 @@ impl Entry {
 }
 
 /// The loaded shapers of each font stack, by font face type.
-type Shapers = VecMap<FontStack, VecMap<GlyphIDType, Rc<dyn FontFaceShaper>>>;
+type Shapers = VecMap<FontStack, VecMap<GlyphFont, Rc<dyn FontFaceShaper>>>;
 
 /// What the font-face engine's `prepare` reported, and whether a font file
 /// waits for it, so that the report asks for an update; shared with its
@@ -301,10 +301,10 @@ impl GlyphStore {
         let mut changed = false;
         for (cluster, face) in faces {
             let Some(state @ DeviceFont::Asked) = entry.device.get_mut(&cluster) else { continue };
-            *state = DeviceFont::Chosen(face.as_ref().map(|face| face.type_));
+            *state = DeviceFont::Chosen(face.as_ref().map(|face| face.font));
             changed = true;
             if let Some(face) = face
-                && !self.device_faces.iter().any(|known| known.type_ == face.type_)
+                && !self.device_faces.iter().any(|known| known.font == face.font)
             {
                 self.device_faces.push(face);
             }
@@ -366,7 +366,7 @@ impl GlyphStore {
             let mut needed: Vec<(&FontStack, GlyphRange)> = Vec::new();
             for (font_stack, glyph_ids) in &dependencies.glyphs {
                 for glyph_id in glyph_ids {
-                    let source = if glyph_id.type_ == GlyphIDType::FontPBF {
+                    let source = if glyph_id.font == GlyphFont::FontPBF {
                         self.pbf_glyph(font_stack, *glyph_id, since)
                     } else {
                         Source::Needs(glyph_range(*glyph_id))
@@ -382,12 +382,12 @@ impl GlyphStore {
             }
             for (font_stack, types) in &dependencies.shapes {
                 // The clusters that `shape_with_system_fonts` shapes.
-                for run in types.get(&GlyphIDType::SYSTEM).into_iter().flatten().flat_map(|text| visual_runs(text)) {
+                for run in types.get(&GlyphFont::SYSTEM).into_iter().flatten().flat_map(|text| visual_runs(text)) {
                     for cluster in clusters(&run.text) {
                         match self.device_font(font_stack, cluster) {
                             DeviceFont::Asked => waits = true,
-                            DeviceFont::Chosen(Some(type_)) => {
-                                needed.push((font_stack, glyph_range(GlyphID::with_type(0, type_))));
+                            DeviceFont::Chosen(Some(font)) => {
+                                needed.push((font_stack, glyph_range(GlyphID::with_type(0, font))));
                             }
                             DeviceFont::Chosen(None) => {}
                         }
@@ -419,7 +419,7 @@ impl GlyphStore {
             // A font file that a face holds loads at once, and the glyphs
             // that waited for it look again.
             for (font_stack, range) in to_request {
-                if let Some(data) = self.face(range.type_).and_then(|face| face.data.clone()) {
+                if let Some(data) = self.face(range.font).and_then(|face| face.data.clone()) {
                     self.load_held(&font_stack, range, data);
                 } else if let Some(file_source) = file_source {
                     self.request_range(&font_stack, range, file_source, inbox);
@@ -519,18 +519,18 @@ impl GlyphStore {
             }
         }
         let code = u32::from(glyph_id.code);
-        let faces: Vec<GlyphIDType> = (self.font_faces.iter().flat_map(|faces| faces.iter()))
+        let faces: Vec<GlyphFont> = (self.font_faces.iter().flat_map(|faces| faces.iter()))
             .filter(|face| {
                 face.name.is_empty()
-                    && face.type_ != GlyphIDType::SYSTEM
+                    && face.font != GlyphFont::SYSTEM
                     && face.ranges.iter().any(|&(first, last)| (first..=last).contains(&code))
             })
-            .map(|face| face.type_)
+            .map(|face| face.font)
             .collect();
         let mut failed = Vec::new();
         let mut glyph = None;
-        for type_ in faces {
-            match self.face_source(font_stack, type_, glyph_id, since, &mut failed) {
+        for font in faces {
+            match self.face_source(font_stack, font, glyph_id, since, &mut failed) {
                 Ok(None) => {}
                 Ok(found) => {
                     glyph = found;
@@ -544,8 +544,8 @@ impl GlyphStore {
         {
             match self.device_font(font_stack, &[c]) {
                 DeviceFont::Asked => return Source::Waits,
-                DeviceFont::Chosen(Some(type_)) => {
-                    match self.face_source(font_stack, type_, glyph_id, since, &mut failed) {
+                DeviceFont::Chosen(Some(font)) => {
+                    match self.face_source(font_stack, font, glyph_id, since, &mut failed) {
                         Ok(found) => glyph = found,
                         Err(range) => return Source::Needs(range),
                     }
@@ -575,7 +575,7 @@ impl GlyphStore {
         }
     }
 
-    /// The PBF glyph `glyph_id` from `font_stack`'s font face of `type_`:
+    /// The PBF glyph `glyph_id` from `font_stack`'s font face of `font`:
     /// `Ok(None)` when the loaded face lacks it, or when the face's file
     /// failed to load during the wait that began at failure `since`, which
     /// adds the face's range to `failed`; `Err` with the face's range while
@@ -583,14 +583,14 @@ impl GlyphStore {
     fn face_source(
         &self,
         font_stack: &FontStack,
-        type_: GlyphIDType,
+        font: GlyphFont,
         glyph_id: GlyphID,
         since: u64,
         failed: &mut Vec<GlyphRange>,
     ) -> Result<Option<Glyph>, GlyphRange> {
-        let range = glyph_range(GlyphID::with_type(0, type_));
+        let range = glyph_range(GlyphID::with_type(0, font));
         match self.entries.get(font_stack).and_then(|entry| entry.ranges.get(&range)) {
-            Some(RangeState::Loaded(_)) => Ok(self.face_glyph(font_stack, type_, glyph_id)),
+            Some(RangeState::Loaded(_)) => Ok(self.face_glyph(font_stack, font, glyph_id)),
             Some(RangeState::Failed { at }) if *at > since => {
                 failed.push(range);
                 Ok(None)
@@ -599,10 +599,10 @@ impl GlyphStore {
         }
     }
 
-    /// The glyph that the loaded font face of `type_` maps the character of
+    /// The glyph that the loaded font face of `font` maps the character of
     /// the PBF glyph `glyph_id` to, unshaped, as a PBF draws it.
-    fn face_glyph(&self, font_stack: &FontStack, type_: GlyphIDType, glyph_id: GlyphID) -> Option<Glyph> {
-        let shaper = self.shaper(font_stack, type_)?;
+    fn face_glyph(&self, font_stack: &FontStack, font: GlyphFont, glyph_id: GlyphID) -> Option<Glyph> {
+        let shaper = self.shaper(font_stack, font)?;
         let mut glyph = shaper.rasterize(shaper.glyph_of(glyph_id.char()?)?);
         glyph.bitmap = transform_raster_to_sdf(&glyph.bitmap, 8.0, 0.25);
         Some(glyph)
@@ -614,13 +614,13 @@ impl GlyphStore {
         let mut results = ShapeResults::new();
         for (font_stack, font_types) in requests {
             let font_stack_hash = font_stack_hash(font_stack);
-            for (type_, strs) in font_types {
-                let shaper = self.shaper(font_stack, *type_);
+            for (font, strs) in font_types {
+                let shaper = self.shaper(font_stack, *font);
                 for str_ in strs {
                     let mut shaped = ShapedText::default();
                     // Shapes each run in its own direction, in visual order.
                     for run in visual_runs(str_) {
-                        if *type_ == GlyphIDType::SYSTEM {
+                        if *font == GlyphFont::SYSTEM {
                             self.shape_with_system_fonts(font_stack, &run, &mut shaped);
                         } else if let Some(shaper) = &shaper {
                             shaper.shape(&run.text, run.rtl, &mut shaped);
@@ -639,7 +639,7 @@ impl GlyphStore {
                     results
                         .entry(font_stack.clone())
                         .or_default()
-                        .entry(*type_)
+                        .entry(*font)
                         .or_default()
                         .insert(str_.clone(), Arc::new(shaped));
                 }
@@ -653,14 +653,14 @@ impl GlyphStore {
     /// draws, or whose face doesn't load, is left out.
     fn shape_with_system_fonts(&self, font_stack: &FontStack, run: &BiDiRun, shaped: &mut ShapedText) {
         let device = self.entries.get(font_stack).map(|entry| &entry.device);
-        let mut pieces: Vec<(GlyphIDType, Vec<char>)> = Vec::new();
+        let mut pieces: Vec<(GlyphFont, Vec<char>)> = Vec::new();
         for cluster in clusters(&run.text) {
-            let Some(DeviceFont::Chosen(Some(type_))) = device.and_then(|device| device.get(cluster)).copied() else {
+            let Some(DeviceFont::Chosen(Some(font))) = device.and_then(|device| device.get(cluster)).copied() else {
                 continue;
             };
             match pieces.last_mut() {
-                Some((last, piece)) if *last == type_ => piece.extend_from_slice(cluster),
-                _ => pieces.push((type_, cluster.to_vec())),
+                Some((last, piece)) if *last == font => piece.extend_from_slice(cluster),
+                _ => pieces.push((font, cluster.to_vec())),
             }
         }
         // A right-to-left run's later pieces lie to the left of its earlier
@@ -668,8 +668,8 @@ impl GlyphStore {
         if run.rtl {
             pieces.reverse();
         }
-        for (type_, piece) in pieces {
-            if let Some(shaper) = self.shaper(font_stack, type_) {
+        for (font, piece) in pieces {
+            if let Some(shaper) = self.shaper(font_stack, font) {
                 shaper.shape(&piece, run.rtl, shaped);
             }
         }
@@ -729,13 +729,13 @@ impl GlyphStore {
     ) {
         self.requests += 1;
         let id = self.requests;
-        let resource = if range.type_ == GlyphIDType::FontPBF {
+        let resource = if range.font == GlyphFont::FontPBF {
             Resource::glyphs(&self.glyph_url, font_stack, (range.first, range.second))
         } else {
-            let url = self.face(range.type_).map(|face| face.url.as_str()).unwrap_or_default();
+            let url = self.face(range.font).map(|face| face.url.as_str()).unwrap_or_default();
             if url.is_empty() {
                 // The request of an empty URL fails, as the glyphs do.
-                tracing::error!(target: log_target::STYLE, font_face = range.type_.id(), "A font face has no URL");
+                tracing::error!(target: log_target::STYLE, font_face = range.font.id(), "A font face has no URL");
             }
             Resource::font_face(url)
         };
@@ -744,7 +744,7 @@ impl GlyphStore {
 
         let inbox = inbox.clone();
         let callback_font_stack = font_stack.clone();
-        let pool = (range.type_ == GlyphIDType::FontPBF).then(|| self.pool.clone());
+        let pool = (range.font == GlyphFont::FontPBF).then(|| self.pool.clone());
         // Only the first answer applies: the range is no longer loading once
         // it has one. A revalidation's not-modified isn't an answer.
         let mut answered = false;
@@ -803,8 +803,8 @@ impl GlyphStore {
                 if self.defer_until_engine_ready(&data, font_stack, range, id) {
                     return;
                 }
-                if self.load_shaper(font_stack, range.type_, data) {
-                    let id = GlyphID::with_type(0, range.type_);
+                if self.load_shaper(font_stack, range.font, data) {
+                    let id = GlyphID::with_type(0, range.font);
                     let entry = self.entries.entry(font_stack.clone()).or_default();
                     entry.glyphs.insert(id, Arc::new(Glyph { id, ..Glyph::default() }));
                 }
@@ -816,10 +816,10 @@ impl GlyphStore {
         if let Some(error) = error {
             self.failures += 1;
             self.set_range(font_stack, range, RangeState::Failed { at: self.failures });
-            let range_name = if range.type_ == GlyphIDType::FontPBF {
+            let range_name = if range.font == GlyphFont::FontPBF {
                 format!("{}-{}", range.first, range.second)
             } else {
-                format!("{} (font file)", range.type_.id())
+                format!("{} (font file)", range.font.id())
             };
             tracing::error!(
                 target: log_target::STYLE,
@@ -863,8 +863,8 @@ impl GlyphStore {
             return glyph;
         }
 
-        if glyph_id.type_ != GlyphIDType::FontPBF
-            && let Some(shaper) = self.shaper(font_stack, glyph_id.type_)
+        if glyph_id.font != GlyphFont::FontPBF
+            && let Some(shaper) = self.shaper(font_stack, glyph_id.font)
         {
             let mut glyph = shaper.rasterize(glyph_id);
             glyph.bitmap = transform_raster_to_sdf(&glyph.bitmap, 8.0, 0.25);
@@ -926,32 +926,32 @@ impl GlyphStore {
         true
     }
 
-    /// The loaded shaper of `font_stack`'s face of `type_`.
-    fn shaper(&self, font_stack: &FontStack, type_: GlyphIDType) -> Option<Rc<dyn FontFaceShaper>> {
-        self.shapers.get(font_stack)?.get(&type_).cloned()
+    /// The loaded shaper of `font_stack`'s face of `font`.
+    fn shaper(&self, font_stack: &FontStack, font: GlyphFont) -> Option<Rc<dyn FontFaceShaper>> {
+        self.shapers.get(font_stack)?.get(&font).cloned()
     }
 
     /// Loads the font face `data` for `font_stack`; false, as for an invalid
     /// font, when the engine failed to get ready.
-    fn load_shaper(&mut self, font_stack: &FontStack, type_: GlyphIDType, data: FontData) -> bool {
+    fn load_shaper(&mut self, font_stack: &FontStack, font: GlyphFont, data: FontData) -> bool {
         if !matches!(self.engine_readiness.lock().result, Some(Ok(()))) {
             return false;
         }
-        let weight = self.face(type_).map_or(REGULAR_WEIGHT as u16, |face| face.weight);
-        let Some(shaper) = self.engine.load(type_, data, weight) else {
+        let weight = self.face(font).map_or(REGULAR_WEIGHT as u16, |face| face.weight);
+        let Some(shaper) = self.engine.load(font, data, weight) else {
             return false;
         };
-        self.shapers.entry(font_stack.clone()).or_default().insert(type_, Rc::from(shaper));
+        self.shapers.entry(font_stack.clone()).or_default().insert(font, Rc::from(shaper));
         true
     }
 
-    /// The style's or app's face of `type_`, else the device's.
-    fn face(&self, type_: GlyphIDType) -> Option<&FontFace> {
-        if type_ == GlyphIDType::FontPBF {
+    /// The style's or app's face of `font`, else the device's.
+    fn face(&self, font: GlyphFont) -> Option<&FontFace> {
+        if font == GlyphFont::FontPBF {
             return None;
         }
         let faces = self.font_faces.iter().flat_map(|faces| faces.iter());
-        faces.chain(&self.device_faces).find(|face| face.type_ == type_)
+        faces.chain(&self.device_faces).find(|face| face.font == font)
     }
 }
 
@@ -979,7 +979,7 @@ fn parse_glyphs(range: GlyphRange, data: &FontData) -> GlyphResult {
 /// Whether `glyph_id` is a glyph a layout draws: a font face's glyph 0 only
 /// marks its font file as a dependency.
 fn drawn(glyph_id: GlyphID) -> bool {
-    glyph_id.code != 0 || glyph_id.type_ == GlyphIDType::FontPBF
+    glyph_id.code != 0 || glyph_id.font == GlyphFont::FontPBF
 }
 
 /// A local glyph's coverage as a signed distance field.

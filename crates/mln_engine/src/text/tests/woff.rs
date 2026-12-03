@@ -8,7 +8,7 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use crate::text::face::Face;
-use crate::text::glyph::{FontData, GlyphID, GlyphIDType};
+use crate::text::glyph::{FontData, GlyphFont, GlyphID};
 use crate::text::woff::{self, WoffError};
 use crate::text::{GlyphAdjust, ShapedText, Shaper};
 
@@ -21,8 +21,7 @@ const WOFF2: &[u8] = include_bytes!("../../../tests/fixtures/khmer.woff2");
 const KHMER: &str = "ខ្មែរ";
 
 fn shape(font: &[u8]) -> (Vec<GlyphID>, Vec<GlyphAdjust>, Vec<crate::text::glyph::Glyph>) {
-    let type_ = GlyphIDType::face(NonZeroU16::MIN);
-    let shaper = Shaper::new(type_, font.to_vec());
+    let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.to_vec());
     assert!(shaper.valid());
     let text: Vec<char> = KHMER.chars().collect();
     let mut shaped = ShapedText::default();

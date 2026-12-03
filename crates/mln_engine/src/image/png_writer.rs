@@ -31,16 +31,16 @@ fn network_byte_u32(value: u32) -> [u8; 4] {
     value.to_be_bytes()
 }
 
-fn add_chunk(png: &mut Vec<u8>, type_: [u8; 4], data: &[u8]) {
+fn add_chunk(png: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
     // Checksum encompasses type + data
     let mut checksum = flate2::Crc::new();
-    checksum.update(&type_);
+    checksum.update(&kind);
     checksum.update(data);
 
     let size = data.len() as u32;
     png.reserve(4 /* length */ + 4 /* type */ + data.len() + 4 /* CRC */);
     png.extend_from_slice(&network_byte_u32(size));
-    png.extend_from_slice(&type_);
+    png.extend_from_slice(&kind);
     png.extend_from_slice(data);
     png.extend_from_slice(&network_byte_u32(checksum.sum()));
 }

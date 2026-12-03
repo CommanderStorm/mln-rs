@@ -143,11 +143,11 @@ fn packed(values: &[u64]) -> Vec<u8> {
 }
 
 /// A feature: id, packed tags, type, packed geometry commands.
-fn feature(id: u64, tags: &[u64], type_: u64, geometry: &[u64]) -> Vec<u8> {
+fn feature(id: u64, tags: &[u64], kind: u64, geometry: &[u64]) -> Vec<u8> {
     let mut out = Vec::new();
     varint_field(&mut out, 1, id);
     bytes_field(&mut out, 2, &packed(tags));
-    varint_field(&mut out, 3, type_);
+    varint_field(&mut out, 3, kind);
     bytes_field(&mut out, 4, &packed(geometry));
     out
 }

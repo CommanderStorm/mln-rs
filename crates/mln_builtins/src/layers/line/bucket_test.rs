@@ -16,9 +16,9 @@ fn line_bucket(features: &[(FeatureType, &[(i16, i16)])]) -> LineBucket {
     let tile = OverscaledTileID::new(10, 0, CanonicalTileID::new(10, 0, 0));
     let layout = LineLayoutProperties::PossiblyEvaluated::default();
     let mut bucket = LineBucket::new(layout, LayerBinders::default(), tile, SubdivisionGranularitySetting::none());
-    for &(type_, line) in features {
+    for &(kind, line) in features {
         let geometry = collection(&[line]);
-        let feature = TestFeature::new(type_, &geometry);
+        let feature = TestFeature::new(kind, &geometry);
         let canonical = CanonicalTileID::new(0, 0, 0);
         bucket.add_geometry(&geometry[0], &feature, &canonical, &WorldMapping::default(), &mut Tessellator::default());
     }
@@ -27,12 +27,12 @@ fn line_bucket(features: &[(FeatureType, &[(i16, i16)])]) -> LineBucket {
 
 #[test]
 fn a_line_bucket_skips_lines_too_short_to_draw() {
-    for (type_, line) in [
+    for (kind, line) in [
         (FeatureType::Point, &[(0, 0)][..]),
         (FeatureType::LineString, &[(0, 0)]),
         (FeatureType::Polygon, &[(0, 0), (1, 1)]),
     ] {
-        assert!(!line_bucket(&[(type_, line)]).has_data(), "{type_:?} {line:?}");
+        assert!(!line_bucket(&[(kind, line)]).has_data(), "{kind:?} {line:?}");
     }
     assert!(line_bucket(&[(FeatureType::LineString, &[(0, 0), (1, 1)])]).has_data());
 }

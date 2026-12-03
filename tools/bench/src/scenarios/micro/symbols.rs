@@ -132,7 +132,7 @@ fn place(bench: &mut Bench, tile: StreetTile) {
 
 /// `tile` laid out by `style`'s symbol layers, shown at `zoom`.
 fn lay_out(fixtures: &Fixtures, style: &Style, tile: StreetTile, zoom: u8) -> LaidOut {
-    StreetLayout::shown_at(fixtures, style, |type_| type_ == "symbol", tile.id, zoom).run()
+    StreetLayout::shown_at(fixtures, style, |kind| kind == "symbol", tile.id, zoom).run()
 }
 
 /// The view of `symbols`, at `zoom`, centered on `tile`.

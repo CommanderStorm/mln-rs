@@ -52,9 +52,9 @@ pub(crate) struct TargetObjects {
 
 impl Target {
     /// See [`Resources::target`]: of the type the backend draws into for
-    /// `type_` ([`Context::render_target_type`]).
-    pub(crate) fn new(context: &mut Context, size: Size, type_: TextureChannelDataType, clear: Rgba) -> Target {
-        let format = texture_format(TexturePixelType::Rgba, context.render_target_type(type_));
+    /// `kind` ([`Context::render_target_type`]).
+    pub(crate) fn new(context: &mut Context, size: Size, kind: TextureChannelDataType, clear: Rgba) -> Target {
+        let format = texture_format(TexturePixelType::Rgba, context.render_target_type(kind));
         let texture = context.add_texture_with(|texture| {
             texture.set_size(size);
             texture.set_format(format);

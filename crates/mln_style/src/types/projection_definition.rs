@@ -17,8 +17,8 @@ const VERTICAL_PERSPECTIVE_NAME: &str = "vertical-perspective";
 const GLOBE_NAME: &str = "globe";
 
 #[must_use]
-pub(crate) fn projection_type_name(type_: ProjectionType) -> &'static str {
-    match type_ {
+pub(crate) fn projection_type_name(kind: ProjectionType) -> &'static str {
+    match kind {
         ProjectionType::Mercator => MERCATOR_NAME,
         ProjectionType::VerticalPerspective => VERTICAL_PERSPECTIVE_NAME,
         ProjectionType::Globe => GLOBE_NAME,
@@ -36,9 +36,9 @@ pub fn projection_type_from_name(name: &str) -> Option<ProjectionType> {
 }
 
 fn type_from_name_or_mercator(name: &str) -> ProjectionType {
-    let type_ = projection_type_from_name(name);
-    debug_assert!(type_.is_some(), "unknown projection name {name}");
-    type_.unwrap_or(ProjectionType::Mercator)
+    let kind = projection_type_from_name(name);
+    debug_assert!(kind.is_some(), "unknown projection name {name}");
+    kind.unwrap_or(ProjectionType::Mercator)
 }
 
 /// The value of the style's `projection.type`: a single projection, or a
@@ -58,8 +58,8 @@ impl Default for ProjectionDefinition {
 
 impl ProjectionDefinition {
     #[must_use]
-    pub fn new(type_: ProjectionType) -> Self {
-        ProjectionDefinition { from: type_, to: type_, transition: 1.0 }
+    pub fn new(kind: ProjectionType) -> Self {
+        ProjectionDefinition { from: kind, to: kind, transition: 1.0 }
     }
 
     #[must_use]
@@ -117,7 +117,7 @@ impl ProjectionDefinition {
     /// globe.
     #[must_use]
     pub fn transition_state(&self) -> f64 {
-        let is_globe = |type_: ProjectionType| type_ != ProjectionType::Mercator;
+        let is_globe = |kind: ProjectionType| kind != ProjectionType::Mercator;
         if self.from == self.to {
             return if is_globe(self.from) { 1.0 } else { 0.0 };
         }

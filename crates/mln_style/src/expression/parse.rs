@@ -411,16 +411,16 @@ impl ParsingContext {
             return None;
         };
 
-        let annotate = |expression: Expr, type_: Type, type_annotation: TypeAnnotationOption| -> Expr {
+        let annotate = |expression: Expr, ty: Type, type_annotation: TypeAnnotationOption| -> Expr {
             match type_annotation {
-                TypeAnnotationOption::Assert => Assertion::new_expr(type_, vec![expression]),
-                TypeAnnotationOption::Coerce => Coercion::new_expr(type_, vec![expression]),
+                TypeAnnotationOption::Assert => Assertion::new_expr(ty, vec![expression]),
+                TypeAnnotationOption::Coerce => Coercion::new_expr(ty, vec![expression]),
                 TypeAnnotationOption::Omit => expression,
             }
         };
 
         if let Some(expected) = self.expected.clone() {
-            let actual = expr.type_();
+            let actual = expr.ty();
             if (expected == Type::String
                 || expected == Type::Number
                 || expected == Type::Boolean
@@ -442,7 +442,7 @@ impl ParsingContext {
             {
                 expr = annotate(expr, expected, type_annotation_option.unwrap_or(TypeAnnotationOption::Coerce));
             } else {
-                let t = expr.type_();
+                let t = expr.ty();
                 self.check_type(&t);
                 if !self.errors.is_empty() {
                     return None;
@@ -454,7 +454,7 @@ impl ParsingContext {
         // immediately and replace it with a literal value in the
         // parsed/compiled result. Expressions that expect an image should not
         // be resolved here so we can later get the available images.
-        if expr.literal_value().is_none() && expr.type_() != Type::Image && is_constant(&expr) {
+        if expr.literal_value().is_none() && expr.ty() != Type::Image && is_constant(&expr) {
             let params = EvaluationContext::from_feature(None);
             let evaluated = expr.evaluate(&params);
             let evaluated = match evaluated {
@@ -467,7 +467,7 @@ impl ParsingContext {
 
             // Keep the original expression's array type, even if the
             // evaluated type is more specific.
-            return Some(match (expr.type_(), evaluated) {
+            return Some(match (expr.ty(), evaluated) {
                 (Type::Array(array), Value::Array(items)) => Literal::array(*array, items),
                 (_, evaluated) => Expr::literal(evaluated),
             });

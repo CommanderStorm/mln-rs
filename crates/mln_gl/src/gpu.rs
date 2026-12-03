@@ -1020,7 +1020,7 @@ impl GlGpu {
                 gl.vertex_attrib_pointer_f32(
                     pointer.location,
                     pointer.format.components,
-                    pointer.format.type_,
+                    pointer.format.kind,
                     pointer.format.normalized,
                     pointer.stride,
                     pointer.offset,
@@ -1309,7 +1309,7 @@ impl Gpu for GlGpu {
     }
 
     fn create_texture(&mut self, desc: &TextureDesc<'_>) -> Result<TextureId, GpuError> {
-        let (internal_format, format, type_) = texture_format(desc.format, self.desktop)
+        let (internal_format, format, kind) = texture_format(desc.format, self.desktop)
             .ok_or_else(|| GpuError::Unsupported(format!("{:?} textures on OpenGL ES 3.0", desc.format)))?;
         let max = self.caps.max_texture_size;
         if desc.size.width == 0 || desc.size.height == 0 || desc.size.width > max || desc.size.height > max {
@@ -1332,7 +1332,7 @@ impl Gpu for GlGpu {
                         (desc.size.height >> level).max(1) as i32,
                         0,
                         format,
-                        type_,
+                        kind,
                         glow::PixelUnpackData::Slice(None),
                     );
                 }
@@ -1359,7 +1359,7 @@ impl Gpu for GlGpu {
         region.write_bytes_per_row(entry.size, entry.format, data)?;
         let object = entry.object.name().ok_or_else(|| GpuError::Invalid("a write to a framebuffer".to_owned()))?;
         let format = entry.format;
-        let (_, gl_format, type_) = texture_format(format, self.desktop).ok_or(GpuError::UnknownId("texture"))?;
+        let (_, gl_format, kind) = texture_format(format, self.desktop).ok_or(GpuError::UnknownId("texture"))?;
         self.current(|gpu| {
             let (gl, state, uploads) = gpu.context.parts_with_bytes();
             state.set_pixel_store_unpack_alignment(gl, 1);
@@ -1367,7 +1367,7 @@ impl Gpu for GlGpu {
             let rect = [region.x as i32, region.y as i32, region.size.width as i32, region.size.height as i32];
             // SAFETY: the texture is alive, and `data` holds the region's
             // texels, which are inside it.
-            unsafe { uploads.tex_sub_image_2d(rect, gl_format, type_, data) };
+            unsafe { uploads.tex_sub_image_2d(rect, gl_format, kind, data) };
         });
         Ok(())
     }

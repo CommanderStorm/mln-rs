@@ -66,7 +66,7 @@ fn interpolate_double(a: f64, b: f64, t: f64) -> f64 {
 /// space variants.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
 pub struct Interpolate {
-    type_: Type,
+    ty: Type,
     interpolator: Interpolator,
     color_space: ColorSpace,
     input: Expr,
@@ -81,8 +81,8 @@ enum Located<'a> {
 }
 
 impl Interpolate {
-    pub(crate) fn type_(&self) -> &Type {
-        &self.type_
+    pub(crate) fn ty(&self) -> &Type {
+        &self.ty
     }
 
     #[must_use]
@@ -409,7 +409,7 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
 
         let output = ctx.parse(&value.array_member(i + 1), i + 1, output_type.clone(), None)?;
         if output_type.is_none() {
-            output_type = Some(output.type_());
+            output_type = Some(output.ty());
         }
 
         stops.emplace(label, output);
@@ -425,15 +425,15 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
 }
 
 pub(crate) fn create_interpolate(
-    type_: Type,
+    ty: Type,
     interpolator: Interpolator,
     color_space: ColorSpace,
     input: Expr,
     stops: Stops,
     ctx: &mut ParsingContext,
 ) -> ParseResult {
-    debug_assert!(color_space == ColorSpace::Rgb || matches!(type_, Type::Color | Type::ColorArray));
-    let output = match &type_ {
+    debug_assert!(color_space == ColorSpace::Rgb || matches!(ty, Type::Color | Type::ColorArray));
+    let output = match &ty {
         Type::Number => InterpolateOutput::Number,
         Type::Color => InterpolateOutput::Color,
         Type::NumberArray => InterpolateOutput::NumberArray,
@@ -443,16 +443,16 @@ pub(crate) fn create_interpolate(
         Type::VariableAnchorOffsetCollection => InterpolateOutput::VariableAnchorOffsetCollection,
         Type::Array(array_type) => {
             if array_type.item_type != Type::Number || array_type.n.is_none() {
-                ctx.error(format!("Type {} is not interpolatable.", type_::to_string(&type_)));
+                ctx.error(format!("Type {} is not interpolatable.", type_::to_string(&ty)));
                 return None;
             }
             InterpolateOutput::Array
         }
         _ => {
-            ctx.error(format!("Type {} is not interpolatable.", type_::to_string(&type_)));
+            ctx.error(format!("Type {} is not interpolatable.", type_::to_string(&ty)));
             return None;
         }
     };
-    assert_eq!(input.type_(), Type::Number);
-    Some(Expr::new(Node::Interpolate(Box::new(Interpolate { type_, interpolator, color_space, input, stops, output }))))
+    assert_eq!(input.ty(), Type::Number);
+    Some(Expr::new(Node::Interpolate(Box::new(Interpolate { ty, interpolator, color_space, input, stops, output }))))
 }

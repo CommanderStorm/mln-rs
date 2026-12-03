@@ -36,7 +36,7 @@ pub(crate) struct TestResult {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PropertySpec {
-    pub(crate) type_: String,
+    pub(crate) ty: String,
     pub(crate) value: String,
     pub(crate) length: usize,
     pub(crate) is_data_driven: bool,
@@ -103,7 +103,7 @@ fn string_to_type(t: &str) -> Type {
 }
 
 fn to_expression_type(spec: &PropertySpec) -> Option<Type> {
-    if spec.type_ == "array" {
+    if spec.ty == "array" {
         let item_type = if spec.value.is_empty() { Type::Value } else { string_to_type(&spec.value) };
         if spec.length != 0 {
             return Some(Type::array_n(item_type, spec.length));
@@ -111,11 +111,11 @@ fn to_expression_type(spec: &PropertySpec) -> Option<Type> {
         return Some(Type::array(item_type));
     }
 
-    if spec.type_ == "enum" {
+    if spec.ty == "enum" {
         return Some(Type::String);
     }
 
-    if spec.type_.is_empty() { None } else { Some(string_to_type(&spec.type_)) }
+    if spec.ty.is_empty() { None } else { Some(string_to_type(&spec.ty)) }
 }
 
 fn as_str(v: &serde_json::Value) -> String {
@@ -185,7 +185,7 @@ fn parse_property_spec(property_spec: &serde_json::Value, data: &mut TestData) {
     let mut spec = PropertySpec::default();
 
     if let Some(v) = property_spec.get("type") {
-        spec.type_ = as_str(v);
+        spec.ty = as_str(v);
     }
 
     if let Some(v) = property_spec.get("value") {
@@ -478,7 +478,7 @@ pub(crate) fn parse_expression(
     };
     let convertible = Convertible::from(value);
     let parsed;
-    if spec.is_some_and(|spec| spec.type_ == "filter") {
+    if spec.is_some_and(|spec| spec.ty == "filter") {
         // A layer filter: an expression that may use zoom outside a curve.
         parsed = ctx.parse_expression(&convertible, None);
         collect_errors(&ctx, result);
@@ -506,7 +506,7 @@ pub(crate) fn parse_expression(
     if let Some(p) = &parsed {
         result.compiled.is_feature_constant = !p.has(Dependency::FEATURE);
         result.compiled.is_zoom_constant = !p.has(Dependency::ZOOM);
-        result.compiled.serialized_type = type_::to_string(&p.type_());
+        result.compiled.serialized_type = type_::to_string(&p.ty());
         result.serialized = Some(p.serialize());
     }
     parsed

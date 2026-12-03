@@ -46,7 +46,7 @@ pub use bidi::{BiDiRun, starts_right_to_left, visual_runs};
 #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
 pub(crate) use face::FontFile;
 pub use glyph::{
-    Bounds, Glyph, GlyphID, GlyphIDType, GlyphMap, GlyphMetrics, GlyphPosition, GlyphPositions, GlyphRange,
+    Bounds, Glyph, GlyphFont, GlyphID, GlyphMap, GlyphMetrics, GlyphPosition, GlyphPositions, GlyphRange,
     PositionedGlyph, PositionedLine, ShapeResults, Shaping,
 };
 pub use glyph_cache::GlyphCache;

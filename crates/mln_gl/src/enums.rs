@@ -114,14 +114,14 @@ pub(crate) fn texture_wrap(value: TextureWrapType) -> i32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AttributeFormat {
     pub(crate) components: i32,
-    pub(crate) type_: u32,
+    pub(crate) kind: u32,
     pub(crate) normalized: bool,
 }
 
 #[must_use]
 pub(crate) fn attribute_format(value: AttributeDataType) -> AttributeFormat {
     use AttributeDataType as A;
-    let (components, type_, normalized) = match value {
+    let (components, kind, normalized) = match value {
         A::Byte => (1, glow::BYTE, false),
         A::Byte2 => (2, glow::BYTE, false),
         A::Byte3 => (3, glow::BYTE, false),
@@ -152,5 +152,5 @@ pub(crate) fn attribute_format(value: AttributeDataType) -> AttributeFormat {
         A::Float3 => (3, glow::FLOAT, false),
         A::Float4 => (4, glow::FLOAT, false),
     };
-    AttributeFormat { components, type_, normalized }
+    AttributeFormat { components, kind, normalized }
 }

@@ -28,7 +28,7 @@ use crate::storage::{FileSource, Kind, Resource, Response};
 use crate::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
 use crate::text::font_stack::FontStack;
 use crate::text::glyph::{
-    FontData, FontFace, Glyph, GlyphDependencies, GlyphID, GlyphIDType, GlyphIDs, GlyphMetrics, GlyphRange,
+    FontData, FontFace, Glyph, GlyphDependencies, GlyphFont, GlyphID, GlyphIDs, GlyphMetrics, GlyphRange,
     ShapeRequests, glyph_range,
 };
 use crate::text::glyph_cache::GlyphCache;
@@ -367,7 +367,7 @@ fn dependencies(chars: &[char]) -> GlyphDependencies {
 /// The dependencies of `text`, shaped with the device's fonts.
 fn system_text(text: &str) -> GlyphDependencies {
     let text: Vec<char> = text.chars().collect();
-    let shapes = VecMap::from([(test_stack(), VecMap::from([(GlyphIDType::SYSTEM, [text].into())]))]);
+    let shapes = VecMap::from([(test_stack(), VecMap::from([(GlyphFont::SYSTEM, [text].into())]))]);
     GlyphDependencies { glyphs: VecMap::new(), shapes }
 }
 
@@ -381,14 +381,14 @@ fn glyph(answer: &ResolvedGlyphs, c: char) -> Option<Arc<Glyph>> {
     glyph_of(answer, gid(c))
 }
 
-/// The glyphs `text` was shaped as with fonts of `type_` in `answer`.
-fn shaped(answer: &ResolvedGlyphs, type_: GlyphIDType, text: &[char]) -> Vec<GlyphID> {
-    answer.shaping[&test_stack()][&type_][&text.to_vec()].glyphs.clone()
+/// The glyphs `text` was shaped as with fonts of `font` in `answer`.
+fn shaped(answer: &ResolvedGlyphs, font: GlyphFont, text: &[char]) -> Vec<GlyphID> {
+    answer.shaping[&test_stack()][&font][&text.to_vec()].glyphs.clone()
 }
 
 /// The range of the fixtures' 0–255 glyph PBFs.
 fn pbf_range() -> GlyphRange {
-    GlyphRange::new(0, 255, GlyphIDType::FontPBF)
+    GlyphRange::new(0, 255, GlyphFont::FontPBF)
 }
 
 fn data(bytes: Arc<Vec<u8>>) -> Response {
@@ -682,14 +682,14 @@ impl FontFaceEngine for DeferredEngine {
         self.ready.lock().push(ready);
     }
 
-    fn load(&self, type_: GlyphIDType, data: FontData, _weight: u16) -> Option<Box<dyn FontFaceShaper>> {
+    fn load(&self, font: GlyphFont, data: FontData, _weight: u16) -> Option<Box<dyn FontFaceShaper>> {
         self.loads.fetch_add(1, Ordering::SeqCst);
         (data.as_bytes() == b"font")
-            .then(|| -> Box<dyn FontFaceShaper> { Box::new(LetterShaper { type_, splits: false }) })
+            .then(|| -> Box<dyn FontFaceShaper> { Box::new(LetterShaper { font, splits: false }) })
     }
 }
 
-const FONT_FACE: GlyphIDType = GlyphIDType::face(NonZeroU16::new(7).unwrap());
+const FONT_FACE: GlyphFont = GlyphFont::face(NonZeroU16::new(7).unwrap());
 
 /// The text the font-face tests shape.
 const FACE_TEXT: [char; 2] = ['\u{5}', '\u{6}'];
@@ -708,7 +708,7 @@ fn font_face_fixture(engine: &Arc<DeferredEngine>) -> Fixture {
         assert_eq!(resource.url, "test://face.ttf");
         Some(data(Arc::clone(&font)))
     });
-    let face = FontFace { type_: FONT_FACE, ..FontFace::new("Test Stack", "test://face.ttf", vec![]) };
+    let face = FontFace { font: FONT_FACE, ..FontFace::new("Test Stack", "test://face.ttf", vec![]) };
     fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
     fixture
 }
@@ -794,7 +794,7 @@ fn a_font_face_with_its_data_needs_no_request() {
     let engine = Arc::new(DeferredEngine::default());
     let fixture = font_face_fixture(&engine);
     fixture.respond(|resource| panic!("requested {}", resource.url));
-    let face = FontFace { type_: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0, 0xFFFF)]) }
+    let face = FontFace { font: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0, 0xFFFF)]) }
         .with_data(FontData::new(Arc::new(b"font".to_vec())));
     fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
     engine.report(&Ok(()));
@@ -866,7 +866,7 @@ fn a_fallback_face_draws_local_glyphs_before_the_device() {
         Arc::<DeferredEngine>::clone(&engine),
     );
     fixture.respond(|resource| panic!("requested {}", resource.url));
-    let face = FontFace { type_: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) }
+    let face = FontFace { font: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) }
         .with_data(FontData::new(Arc::new(b"font".to_vec())));
     fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
     engine.report(&Ok(()));
@@ -899,7 +899,7 @@ fn script_fonts(c: char) -> Option<&'static str> {
 #[derive(Default)]
 struct LetterEngine {
     /// The type and weight of each font loaded.
-    loads: Mutex<Vec<(GlyphIDType, u16)>>,
+    loads: Mutex<Vec<(GlyphFont, u16)>>,
     /// Whether its fonts fail to load, as files that aren't fonts do.
     invalid: bool,
     /// Whether shaping splits each character into its glyph and glyph 1, as
@@ -912,14 +912,14 @@ impl FontFaceEngine for LetterEngine {
         ready(Ok(()));
     }
 
-    fn load(&self, type_: GlyphIDType, _data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>> {
-        self.loads.lock().push((type_, weight));
-        (!self.invalid).then(|| -> Box<dyn FontFaceShaper> { Box::new(LetterShaper { type_, splits: self.splits }) })
+    fn load(&self, font: GlyphFont, _data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>> {
+        self.loads.lock().push((font, weight));
+        (!self.invalid).then(|| -> Box<dyn FontFaceShaper> { Box::new(LetterShaper { font, splits: self.splits }) })
     }
 }
 
 struct LetterShaper {
-    type_: GlyphIDType,
+    font: GlyphFont,
     splits: bool,
 }
 
@@ -927,9 +927,9 @@ impl FontFaceShaper for LetterShaper {
     fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText) {
         let mut glyphs: Vec<GlyphID> = Vec::new();
         for &c in text {
-            glyphs.push(GlyphID::with_type(c as u16, self.type_));
+            glyphs.push(GlyphID::with_type(c as u16, self.font));
             if self.splits {
-                glyphs.push(GlyphID::with_type(1, self.type_));
+                glyphs.push(GlyphID::with_type(1, self.font));
             }
         }
         if rtl {
@@ -940,7 +940,7 @@ impl FontFaceShaper for LetterShaper {
     }
 
     fn glyph_of(&self, c: char) -> Option<GlyphID> {
-        Some(GlyphID::with_type(c as u16, self.type_))
+        Some(GlyphID::with_type(c as u16, self.font))
     }
 
     fn rasterize(&self, glyph: GlyphID) -> Glyph {
@@ -962,18 +962,18 @@ fn letter_fixture(fonts: &Arc<DeviceFonts>, engine: LetterEngine) -> (Fixture, A
 }
 
 /// The glyph type of the device's `font` at regular weight.
-fn device_type(font: &str) -> GlyphIDType {
-    FontFace::device(font, 400, FontData::default()).type_
+fn device_type(font: &str) -> GlyphFont {
+    FontFace::device(font, 400, FontData::default()).font
 }
 
 /// The glyphs that the device's `fonts` shape `text` as, by character and
 /// font.
-fn shape_with_device_fonts(fonts: &Arc<DeviceFonts>, text: &str) -> Vec<(char, GlyphIDType)> {
+fn shape_with_device_fonts(fonts: &Arc<DeviceFonts>, text: &str) -> Vec<(char, GlyphFont)> {
     let (fixture, _) = letter_fixture(fonts, LetterEngine::default());
     let answer = fixture.answered(system_text(text));
     let text: Vec<char> = text.chars().collect();
-    let shaped = shaped(&answer, GlyphIDType::SYSTEM, &text);
-    shaped.iter().map(|glyph| (char::from_u32(u32::from(glyph.code)).unwrap(), glyph.type_)).collect()
+    let shaped = shaped(&answer, GlyphFont::SYSTEM, &text);
+    shaped.iter().map(|glyph| (char::from_u32(u32::from(glyph.code)).unwrap(), glyph.font)).collect()
 }
 
 #[test]
@@ -988,7 +988,7 @@ fn the_devices_fonts_shape_each_piece_with_its_font() {
     assert_eq!(type_of('\u{0301}'), type_of('c'));
     assert_ne!(type_of('\u{05D0}'), type_of('a'));
     assert_ne!(type_of('\u{062C}'), type_of('\u{05D0}'));
-    assert!(glyphs.iter().all(|(_, type_)| ![GlyphIDType::FontPBF, GlyphIDType::SYSTEM].contains(type_)));
+    assert!(glyphs.iter().all(|(_, font)| ![GlyphFont::FontPBF, GlyphFont::SYSTEM].contains(font)));
 }
 
 /// A mark that its character's font lacks takes the cluster to a font that
@@ -1032,7 +1032,7 @@ fn the_devices_fonts_wait_for_the_engine() {
     engine.report(&Ok(()));
     let answer = fixture.next_answer();
     assert_eq!(engine.loads(), 1);
-    let codes: Vec<u16> = shaped(&answer, GlyphIDType::SYSTEM, &FACE_TEXT).iter().map(|glyph| glyph.code).collect();
+    let codes: Vec<u16> = shaped(&answer, GlyphFont::SYSTEM, &FACE_TEXT).iter().map(|glyph| glyph.code).collect();
     assert_eq!(codes, [5, 6]);
 }
 
@@ -1072,13 +1072,13 @@ fn a_device_face_loads_at_its_weight() {
     let bold =
         Arc::new(DeviceFonts { fonts: |_| Some("bold"), clusters: |_| None, weight: 700, asked: Mutex::default() });
     let (fixture, engine) = letter_fixture(&bold, LetterEngine::default());
-    let face = FontFace { type_: FONT_FACE, ..FontFace::new("Test Stack", "app://face.ttf", vec![(0, 0xFFFF)]) }
+    let face = FontFace { font: FONT_FACE, ..FontFace::new("Test Stack", "app://face.ttf", vec![(0, 0xFFFF)]) }
         .with_data(FontData::from(b"font".to_vec()));
     fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
     let mut dependencies = system_text("a");
     dependencies.glyphs = VecMap::from([(test_stack(), [GlyphID::with_type(0, FONT_FACE)].into_iter().collect())]);
     fixture.answered(dependencies);
-    let device = FontFace::device("bold", 700, FontData::default()).type_;
+    let device = FontFace::device("bold", 700, FontData::default()).font;
     let mut loads = engine.loads.lock().clone();
     loads.sort();
     let mut expected = vec![(FONT_FACE, 400), (device, 700)];
@@ -1094,7 +1094,7 @@ fn without_a_file_source_only_faces_that_hold_their_files_load() {
     let katakana = DeviceFonts::new(|c| (c == 'テ').then_some("font"));
     let (fixture, engine) = letter_fixture(&katakana, LetterEngine::default());
     *fixture.store.file_source.borrow_mut() = None;
-    let face = FontFace { type_: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) }
+    let face = FontFace { font: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) }
         .with_data(FontData::from(b"font".to_vec()));
     fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
     fixture.glyphs().set_url(GLYPHS);
@@ -1118,7 +1118,7 @@ fn a_fallback_face_that_failed_to_load_is_requested_again() {
         let fixture =
             Fixture::with_all(local, ResponseType::Synchronous, Arc::default(), Arc::new(LetterEngine::default()));
         fixture.respond(fails_first_then(b"font".to_vec()));
-        let face = FontFace { type_: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) };
+        let face = FontFace { font: FONT_FACE, ..FontFace::new("", "app://face.ttf", vec![(0x4E2D, 0x4E2D)]) };
         fixture.glyphs().set_font_faces(Some(Arc::new(vec![face])));
         fixture.glyphs().set_url("");
         let range = (test_stack(), glyph_range(GlyphID::with_type(0, FONT_FACE)));
@@ -1185,7 +1185,7 @@ fn a_device_face_that_fails_to_load_draws_nothing() {
 
     let answer = fixture.answered(dependencies);
     assert!(glyph(&answer, 'a').is_none());
-    assert_eq!(shaped(&answer, GlyphIDType::SYSTEM, &['b']), []);
+    assert_eq!(shaped(&answer, GlyphFont::SYSTEM, &['b']), []);
     assert_eq!(fixture.ranges("loaded"), [(test_stack(), glyph_range(GlyphID::with_type(0, device_type("font"))))]);
 }
 

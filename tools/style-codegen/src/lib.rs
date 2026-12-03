@@ -26,7 +26,7 @@ pub fn generate(spec_text: &str) -> Result<Vec<GeneratedFile>, String> {
     let spec = spec::load(spec_text)?;
     let mut files = Vec::new();
     for layer in spec::layers(&spec)? {
-        let name = writer::layer_file_name(&layer.type_);
+        let name = writer::layer_file_name(&layer.kind);
         files.push(GeneratedFile {
             path: format!("layers/{name}_layer_properties.rs"),
             content: emit_properties::emit(&layer),

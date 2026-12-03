@@ -239,13 +239,13 @@ fn comparison(name: &str, filter: &Convertible<'_>, error: &mut Error) -> Option
         "!=" => Some(op("!", [equals(&property, value)])),
         _ if property == "$type" => fail(error, "a geometry type can only be compared for equality"),
         _ => {
-            let type_ = match value {
+            let ty = match value {
                 Value::String(_) => "string",
                 _ if number(&value).is_some() => "number",
                 _ => return Some(false.into()),
             };
             let operand = operand(&property);
-            let is_type = op("==", [op("typeof", [operand.clone()]), type_.into()]);
+            let is_type = op("==", [op("typeof", [operand.clone()]), ty.into()]);
             Some(op("case", [is_type, op(name, [operand, value]), false.into()]))
         }
     }

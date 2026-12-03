@@ -24,8 +24,8 @@ fn zeroed<T>() -> T {
     unsafe { core::mem::zeroed() }
 }
 
-fn input(type_: u32, data: mln_gesture_input_data) -> mln_gesture_input {
-    mln_gesture_input { size: size_of::<mln_gesture_input>() as u32, type_, data }
+fn input(kind: u32, data: mln_gesture_input_data) -> mln_gesture_input {
+    mln_gesture_input { size: size_of::<mln_gesture_input>() as u32, type_: kind, data }
 }
 
 fn down(id: u32, x: f64, y: f64, drag_action: u32, flags: u32) -> mln_gesture_input {
@@ -33,14 +33,14 @@ fn down(id: u32, x: f64, y: f64, drag_action: u32, flags: u32) -> mln_gesture_in
     input(MLN_GESTURE_INPUT_POINTER_DOWN, mln_gesture_input_data { pointer_down: down })
 }
 
-fn pointer(type_: u32, id: u32, x: f64, y: f64) -> mln_gesture_input {
+fn pointer(kind: u32, id: u32, x: f64, y: f64) -> mln_gesture_input {
     let pointer = mln_gesture_pointer { id, position: point(x, y) };
-    let data = match type_ {
+    let data = match kind {
         MLN_GESTURE_INPUT_POINTER_MOVE => mln_gesture_input_data { pointer_move: pointer },
         MLN_GESTURE_INPUT_POINTER_UP => mln_gesture_input_data { pointer_up: pointer },
         _ => mln_gesture_input_data { pointer_cancel: pointer },
     };
-    input(type_, data)
+    input(kind, data)
 }
 
 fn empty_result() -> mln_gesture_result {

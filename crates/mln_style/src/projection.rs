@@ -30,8 +30,8 @@ pub(crate) fn is_registered_projection_name(name: &str) -> bool {
 /// projection draws flat, as Mercator does.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Projection {
-    type_: PropertyValue<ProjectionDefinition>,
-    /// The registered projection that `type` names, with `type_` undefined.
+    kind: PropertyValue<ProjectionDefinition>,
+    /// The registered projection that `type` names, with `kind` undefined.
     registered_name: Option<String>,
 }
 
@@ -65,7 +65,7 @@ impl Projection {
         }
         match &self.registered_name {
             Some(registered_name) => StyleProperty::new(Value::String(registered_name.clone()), Kind::Constant),
-            None => make_style_property(&self.type_),
+            None => make_style_property(&self.kind),
         }
     }
 
@@ -78,14 +78,14 @@ impl Projection {
     /// expression between built-in projections; undefined when it names a
     /// registered projection ([`registered_name`](Self::registered_name)).
     #[must_use]
-    pub fn type_(&self) -> PropertyValue<ProjectionDefinition> {
-        self.type_.clone()
+    pub fn kind(&self) -> PropertyValue<ProjectionDefinition> {
+        self.kind.clone()
     }
 
     /// Sets `type` to a built-in projection, or a transition or expression
     /// between built-in projections.
-    pub fn set_type(&mut self, type_: PropertyValue<ProjectionDefinition>) {
-        self.type_ = type_;
+    pub fn set_type(&mut self, kind: PropertyValue<ProjectionDefinition>) {
+        self.kind = kind;
         self.registered_name = None;
     }
 
@@ -106,7 +106,7 @@ impl Projection {
                 "\"{name}\" doesn't name a registered projection: that is identity or a name with a colon"
             )));
         }
-        self.type_ = PropertyValue::Undefined;
+        self.kind = PropertyValue::Undefined;
         self.registered_name = Some(name.to_owned());
         Ok(())
     }
@@ -115,7 +115,7 @@ impl Projection {
     /// global state property when `name` is `None`.
     #[must_use]
     pub(crate) fn reads_global_state(&self, name: Option<&str>) -> bool {
-        let refs = self.type_.as_expression().and_then(|expression| expression.global_state_refs());
+        let refs = self.kind.as_expression().and_then(|expression| expression.global_state_refs());
         match (refs, name) {
             (None, _) => false,
             (Some(_), None) => true,
@@ -126,7 +126,7 @@ impl Projection {
     /// Makes [`evaluate`](Self::evaluate) read `global-state` from
     /// `global_state`.
     pub(crate) fn capture_global_state(&mut self, global_state: &Arc<GlobalStateMap>) {
-        if let Some(expression) = self.type_.as_expression_mut() {
+        if let Some(expression) = self.kind.as_expression_mut() {
             expression.capture_global_state(Some(Arc::clone(global_state)));
         }
     }
@@ -137,8 +137,8 @@ impl Projection {
     /// same tiles.
     #[must_use]
     pub fn subdivision_granularity(&self) -> SubdivisionGranularitySetting {
-        if self.type_.is_undefined()
-            || self.type_.as_constant().is_some_and(|t| *t == ProjectionDefinition::new(ProjectionType::Mercator))
+        if self.kind.is_undefined()
+            || self.kind.as_constant().is_some_and(|t| *t == ProjectionDefinition::new(ProjectionType::Mercator))
         {
             return SubdivisionGranularitySetting::none();
         }
@@ -150,7 +150,7 @@ impl Projection {
     /// a registered projection.
     #[must_use]
     pub fn evaluate(&self, zoom: f64) -> ProjectionDefinition {
-        let definition = match &self.type_ {
+        let definition = match &self.kind {
             PropertyValue::Undefined => Projection::default_type(),
             PropertyValue::Constant(definition) => *definition,
             PropertyValue::Expression(expression) => {
@@ -168,16 +168,16 @@ impl Projection {
             && projection_type_from_name(&name).is_none()
             && is_registered_projection_name(&name)
         {
-            self.type_ = PropertyValue::Undefined;
+            self.kind = PropertyValue::Undefined;
             self.registered_name = Some(name);
             return Some(());
         }
-        let type_ = convert_property_value::<ProjectionDefinition>(value, error, false, false, true, functions)?;
-        if let Err(elevation) = check_elevation(type_.dependencies(), false) {
+        let kind = convert_property_value::<ProjectionDefinition>(value, error, false, false, true, functions)?;
+        if let Err(elevation) = check_elevation(kind.dependencies(), false) {
             *error = elevation;
             return None;
         }
-        self.set_type(type_);
+        self.set_type(kind);
         Some(())
     }
 }
@@ -196,8 +196,8 @@ pub fn convert_projection(
 
     let mut projection = Projection::new();
 
-    if let Some(type_) = value.object_member("type") {
-        projection.set_type_json(&type_, functions, error)?;
+    if let Some(kind) = value.object_member("type") {
+        projection.set_type_json(&kind, functions, error)?;
     }
 
     Some(projection)

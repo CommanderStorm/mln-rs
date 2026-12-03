@@ -28,13 +28,13 @@ impl At {
         let (Some(index), Some(input)) = (index, input) else {
             return None;
         };
-        debug_assert!(input.type_().is_array());
+        debug_assert!(input.ty().is_array());
         Some(Expr::new(Node::At(Box::new(At { index, input }))))
     }
 
     /// The array's item type.
-    pub(crate) fn type_(&self) -> Type {
-        self.input.type_().as_array().map_or(Type::Value, |array| array.item_type.clone())
+    pub(crate) fn ty(&self) -> Type {
+        self.input.ty().as_array().map_or(Type::Value, |array| array.item_type.clone())
     }
 
     pub(crate) fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
@@ -48,7 +48,7 @@ impl At {
         let i = evaluated_index?;
         let evaluated_input = evaluated_input?;
         let Value::Array(input_array) = &*evaluated_input else {
-            return Err(EvaluationError::type_mismatch(&self.input.type_(), &evaluated_input));
+            return Err(EvaluationError::type_mismatch(&self.input.ty(), &evaluated_input));
         };
 
         if i < 0.0 {

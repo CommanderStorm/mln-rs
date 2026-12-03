@@ -24,8 +24,8 @@ pub(crate) struct Slice {
 
 impl Slice {
     /// The input's type.
-    pub(crate) fn type_(&self) -> Type {
-        self.input.type_()
+    pub(crate) fn ty(&self) -> Type {
+        self.input.ty()
     }
 
     fn evaluate_for_array_input(array: &[Value], from: f64, to: Option<f64>) -> Value {
@@ -62,7 +62,7 @@ impl Slice {
             return None;
         };
 
-        let input_type = input.type_();
+        let input_type = input.ty();
         if !(input_type.is_array() || input_type == Type::String || input_type == Type::Value) {
             ctx.error(format!(
                 "Expected first argument to be of type array or string, but found {} instead",

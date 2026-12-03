@@ -42,14 +42,14 @@ fn rect_without_extra_padding(rect: RectU16) -> RectU16 {
 
 /// `image` placed in a bin of `bin`'s size. A pattern also gets a pixel of
 /// its opposite edge on each side, so that it tiles without seams.
-fn padded_image(image: &PremultipliedImage, bin: RectU16, type_: ImageType) -> PremultipliedImage {
+fn padded_image(image: &PremultipliedImage, bin: RectU16, kind: ImageType) -> PremultipliedImage {
     let mut padded = PremultipliedImage::new(Size::new(u32::from(bin.w), u32::from(bin.h)));
     padded.fill(0);
     let x = u32::from(PADDING);
     let y = u32::from(PADDING);
     let _ = PremultipliedImage::copy(image, &mut padded, Point::new(0, 0), Point::new(x, y), image.size);
 
-    if type_ == ImageType::Pattern {
+    if kind == ImageType::Pattern {
         let w = image.size.width;
         let h = image.size.height;
         let _ =
@@ -134,7 +134,7 @@ struct ImageAllocationKey {
     /// The revision's address (an identity; the allocation keeps the image
     /// alive).
     image: usize,
-    type_: ImageType,
+    kind: ImageType,
 }
 
 struct ImageAllocation {
@@ -340,8 +340,8 @@ impl DynamicTextureAtlas {
             .chain(patterns.values().map(|pattern| (pattern, ImageType::Pattern)))
             .collect();
         let (index, mut texture_handles) = self.place(TexturePixelType::Rgba, |atlas, page, handles| {
-            for (image, type_) in &images {
-                let Some(handle) = atlas.reserve_image(page, image, *type_) else {
+            for (image, kind) in &images {
+                let Some(handle) = atlas.reserve_image(page, image, *kind) else {
                     return false;
                 };
                 handles.push(handle);
@@ -350,12 +350,12 @@ impl DynamicTextureAtlas {
         });
 
         let texture = &mut self.pages[index].texture;
-        for (tex_handle, (image, type_)) in texture_handles.iter_mut().zip(&images) {
+        for (tex_handle, (image, kind)) in texture_handles.iter_mut().zip(&images) {
             let rect = *tex_handle.rectangle();
             if tex_handle.is_upload_needed() {
-                texture.upload_image(padded_image(&image.image, rect, *type_).data, tex_handle);
+                texture.upload_image(padded_image(&image.image, rect, *kind).data, tex_handle);
             }
-            let positions = match type_ {
+            let positions = match kind {
                 ImageType::Icon => &mut positions.0,
                 ImageType::Pattern => &mut positions.1,
             };
@@ -363,7 +363,7 @@ impl DynamicTextureAtlas {
                 .entry(image.id.clone())
                 .or_insert_with(|| ImagePosition::new(rect_without_extra_padding(rect), image));
         }
-        let uses = images.iter().map(|(image, type_)| BinUse::Image(image.id.clone(), *type_)).collect();
+        let uses = images.iter().map(|(image, kind)| BinUse::Image(image.id.clone(), *kind)).collect();
         let lease = self.lease(&self.pages[index], texture_handles, uses);
         ImagePage { icons: positions.0, patterns: positions.1, lease }
     }
@@ -402,13 +402,13 @@ impl DynamicTextureAtlas {
         }
     }
 
-    fn reserve_image(&mut self, index: usize, image: &Arc<StyleImage>, type_: ImageType) -> Option<TextureHandle> {
+    fn reserve_image(&mut self, index: usize, image: &Arc<StyleImage>, kind: ImageType) -> Option<TextureHandle> {
         let page = &mut self.pages[index];
         let size = Size::new(
             image.image.size.width + 2 * u32::from(PADDING),
             image.image.size.height + 2 * u32::from(PADDING),
         );
-        let key = ImageAllocationKey { page: page.id, image: Arc::as_ptr(image) as usize, type_ };
+        let key = ImageAllocationKey { page: page.id, image: Arc::as_ptr(image) as usize, kind };
 
         // Reuse the bin of this exact revision; otherwise let the shelf pack
         // assign a fresh id.
@@ -493,7 +493,7 @@ impl DynamicTextureAtlas {
                 continue;
             };
             if let Some(bin) = page.texture.bin(allocation.bin_id) {
-                page.texture.queue_upload(allocation.bin_id, bin, padded_image(&image.image, bin, key.type_).data);
+                page.texture.queue_upload(allocation.bin_id, bin, padded_image(&image.image, bin, key.kind).data);
             }
         }
     }

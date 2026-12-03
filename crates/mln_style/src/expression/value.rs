@@ -493,7 +493,7 @@ impl ValueConverter for f64 {
         Type::Number
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.type_() != Type::Number {
+        if expression.ty() != Type::Number {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_num(context).ok().filter(|n| !n.is_nan())
@@ -519,20 +519,20 @@ fn evaluate_string(expression: &Expr, context: &EvaluationContext<'_>) -> Option
 }
 
 macro_rules! simple_value_converter {
-    ($t:ty, $variant:ident, $type_:expr) => {
-        simple_value_converter!($t, $variant, $type_, false, evaluate_as_value);
+    ($t:ty, $variant:ident, $ty:expr) => {
+        simple_value_converter!($t, $variant, $ty, false, evaluate_as_value);
     };
-    ($t:ty, $variant:ident, $type_:expr, interpolated) => {
-        simple_value_converter!($t, $variant, $type_, true, evaluate_as_value);
+    ($t:ty, $variant:ident, $ty:expr, interpolated) => {
+        simple_value_converter!($t, $variant, $ty, true, evaluate_as_value);
     };
-    ($t:ty, $variant:ident, $type_:expr, $interpolated:expr, $evaluate:path) => {
+    ($t:ty, $variant:ident, $ty:expr, $interpolated:expr, $evaluate:path) => {
         impl ValueConverter for $t {
             const INTERPOLATED: bool = $interpolated;
             fn expression_type() -> Type {
-                $type_
+                $ty
             }
             fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-                if expression.type_() != $type_ {
+                if expression.ty() != $ty {
                     return Self::from_expression_value(&expression.evaluate(context).ok()?);
                 }
                 $evaluate(expression, context)
@@ -558,7 +558,7 @@ impl ValueConverter for Color {
         Type::Color
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.type_() != Type::Color {
+        if expression.ty() != Type::Color {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_color(context).ok()

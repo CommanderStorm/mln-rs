@@ -56,7 +56,7 @@ fn emit_set(w: &mut Writer, layer_type: &str, class: &str, scope: &str, properti
 }
 
 pub(crate) fn emit(layer: &LayerSpec) -> String {
-    let t = camelize(&layer.type_);
+    let t = camelize(&layer.kind);
     let has_layout = !layer.layout_properties.is_empty();
     let mut w = Writer::new();
 
@@ -77,9 +77,9 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
     w.blank();
 
     if has_layout {
-        emit_set(&mut w, &layer.type_, &format!("{t}LayoutProperties"), "layout", &layer.layout_properties);
+        emit_set(&mut w, &layer.kind, &format!("{t}LayoutProperties"), "layout", &layer.layout_properties);
     }
-    emit_set(&mut w, &layer.type_, &format!("{t}PaintProperties"), "paint", &layer.paint_properties);
+    emit_set(&mut w, &layer.kind, &format!("{t}PaintProperties"), "paint", &layer.paint_properties);
 
     let entries = crate::emit_table::layer_entries(&layer.paint_properties, &layer.layout_properties);
     crate::emit_table::emit(&mut w, &format!("LayerStyle<{t}>"), &entries, &Visit::Function);
