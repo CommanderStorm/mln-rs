@@ -12,6 +12,7 @@ use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
 use mln_style::error::Error;
 use mln_style::size::Size;
 
+use crate::image::image::expand_to_rgba;
 use crate::image::premultiply::premultiply;
 
 pub fn decode_png(data: &[u8]) -> Result<PremultipliedImage, Error> {
@@ -31,46 +32,70 @@ pub fn decode_png(data: &[u8]) -> Result<PremultipliedImage, Error> {
         (info.width, info.height)
     };
 
-    let buffer_size =
-        reader.output_buffer_size().ok_or_else(|| Error::invalid_argument("invalid PNG: image too large"))?;
-    let mut buffer = vec![0u8; buffer_size];
-    let output = reader.next_frame(&mut buffer).map_err(invalid)?;
+    // Each pixel decodes to at most four bytes, so the frame fits at the
+    // front of the RGBA image, which then widens its pixels in place.
+    let bytes = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| Error::invalid_argument("invalid PNG: image too large"))?;
+    let mut data = vec![0u8; bytes];
+    let output = reader.next_frame(&mut data).map_err(invalid)?;
     debug_assert_eq!(output.bit_depth, png::BitDepth::Eight);
+    debug_assert_eq!(output.line_size, width as usize * output.color_type.samples());
 
-    let mut image = UnassociatedImage::new(Size::new(width, height));
-    let pixels = width as usize * height as usize;
-    let rows = buffer.chunks(output.line_size).take(height as usize);
-    let dst_rows = image.data.chunks_exact_mut(width as usize * 4);
-    for (src, dst) in rows.zip(dst_rows) {
-        match output.color_type {
-            // png_set_gray_to_rgb + png_set_add_alpha(0xff)
-            png::ColorType::Grayscale => {
-                for (s, d) in src.iter().zip(dst.as_chunks_mut::<4>().0) {
-                    *d = [*s, *s, *s, 0xff];
-                }
-            }
-            // png_set_gray_to_rgb
-            png::ColorType::GrayscaleAlpha => {
-                for (s, d) in src.as_chunks::<2>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
-                    *d = [s[0], s[0], s[0], s[1]];
-                }
-            }
-            // png_set_add_alpha(0xff)
-            png::ColorType::Rgb => {
-                for (s, d) in src.as_chunks::<3>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
-                    *d = [s[0], s[1], s[2], 0xff];
-                }
-            }
-            png::ColorType::Rgba => {
-                dst.copy_from_slice(&src[..dst.len()]);
-            }
-            png::ColorType::Indexed => {
-                // EXPAND always turns palette images into RGB(A).
-                return Err(Error::invalid_argument("invalid PNG: unexpanded palette"));
-            }
+    match output.color_type {
+        // png_set_gray_to_rgb + png_set_add_alpha(0xff)
+        png::ColorType::Grayscale => expand_to_rgba(&mut data, |[g]| [g, g, g, 0xff]),
+        // png_set_gray_to_rgb
+        png::ColorType::GrayscaleAlpha => expand_to_rgba(&mut data, |[g, a]| [g, g, g, a]),
+        // png_set_add_alpha(0xff)
+        png::ColorType::Rgb => expand_to_rgba(&mut data, |[r, g, b]| [r, g, b, 0xff]),
+        png::ColorType::Rgba => {}
+        png::ColorType::Indexed => {
+            // EXPAND always turns palette images into RGB(A).
+            return Err(Error::invalid_argument("invalid PNG: unexpanded palette"));
         }
     }
-    debug_assert_eq!(image.data.len(), pixels * 4);
 
-    Ok(premultiply(image))
+    Ok(premultiply(UnassociatedImage::from_vec(Size::new(width, height), data)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 2x1 PNG of `pixels`; a palette image's palette is two colors, the
+    /// second transparent.
+    fn encode(color: png::ColorType, depth: png::BitDepth, pixels: &[u8]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, 2, 1);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        if color == png::ColorType::Indexed {
+            encoder.set_palette(&[9, 8, 7, 6, 5, 4][..]);
+            encoder.set_trns(&[255, 0][..]);
+        }
+        encoder.write_header().unwrap().write_image_data(pixels).unwrap();
+        data
+    }
+
+    #[test]
+    fn every_color_type_decodes_to_premultiplied_rgba() {
+        use png::BitDepth::{Eight, Sixteen};
+        use png::ColorType::{Grayscale, GrayscaleAlpha, Indexed, Rgb, Rgba};
+        // (color type, depth, pixels, decoded pixels)
+        let cases: [(_, _, &[u8], [u8; 8]); 6] = [
+            (Grayscale, Eight, &[10, 200], [10, 10, 10, 255, 200, 200, 200, 255]),
+            (GrayscaleAlpha, Eight, &[10, 255, 200, 128], [10, 10, 10, 255, 100, 100, 100, 128]),
+            (Rgb, Eight, &[1, 2, 3, 4, 5, 6], [1, 2, 3, 255, 4, 5, 6, 255]),
+            (Rgb, Sixteen, &[1, 9, 2, 9, 3, 9, 4, 9, 5, 9, 6, 9], [1, 2, 3, 255, 4, 5, 6, 255]),
+            (Rgba, Eight, &[1, 2, 3, 255, 200, 0, 0, 128], [1, 2, 3, 255, 100, 0, 0, 128]),
+            (Indexed, Eight, &[0, 1], [9, 8, 7, 255, 0, 0, 0, 0]),
+        ];
+        for (color, depth, pixels, expected) in cases {
+            let image = decode_png(&encode(color, depth, pixels)).unwrap();
+            assert_eq!(image.size, Size::new(2, 1), "{color:?} {depth:?}");
+            assert_eq!(image.data, expected, "{color:?} {depth:?}");
+        }
+    }
 }

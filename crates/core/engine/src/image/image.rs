@@ -66,6 +66,18 @@ pub fn decode_image(data: &[u8]) -> Result<PremultipliedImage, Error> {
     }
 }
 
+/// Widens the pixels of `N` bytes packed at the front of `data` to the
+/// four-byte pixels that fill it, each by `to_rgba`, in place.
+pub(crate) fn expand_to_rgba<const N: usize>(data: &mut [u8], to_rgba: impl Fn([u8; N]) -> [u8; 4]) {
+    // Back to front: a pixel's wider copy lands at or past where it was, so
+    // it overwrites only pixels already widened.
+    for i in (0..data.len() / 4).rev() {
+        let mut pixel = [0; N];
+        pixel.copy_from_slice(&data[i * N..i * N + N]);
+        data[i * 4..i * 4 + 4].copy_from_slice(&to_rgba(pixel));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use mln_style::size::Size;
