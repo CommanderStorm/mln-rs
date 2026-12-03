@@ -9,10 +9,10 @@ use mln_gfx::gpu::validation::{
     no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw, DynamicState,
-    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, TextureDesc, TextureFormat, TextureId, TextureRegion,
-    TextureUsage,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw,
+    DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
+    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, TextureDesc, TextureFormat, TextureId,
+    TextureRegion, TextureUsage,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -94,9 +94,17 @@ struct Pipeline {
 /// A shader's bind groups, by the pipeline layout's slot, and the slot of
 /// its group of `globalIndex`.
 struct Bindings {
-    groups: Vec<(u32, wgpu::BindGroup)>,
+    groups: Vec<BindGroup>,
     index_slot: Option<u32>,
     tags: BindingsTags,
+}
+
+/// A bind group, the slot it binds at, and the entries it binds, which
+/// tell it apart from another bindings' group of the same shader.
+struct BindGroup {
+    slot: u32,
+    group: wgpu::BindGroup,
+    entries: Vec<BindGroupEntry>,
 }
 
 /// The vertex buffers and the index buffer of a draw, each with the range
@@ -142,6 +150,9 @@ struct OpenPass {
     /// share vertex buffers.
     vertex_buffers: Vec<(BufferId, u64)>,
     index_buffer: Option<(BufferId, u64)>,
+    /// The bindings whose group each slot holds, by slot: consecutive
+    /// draws' bindings often bind a group of the same resources.
+    groups: Vec<Option<BindingsId>>,
 }
 
 impl OpenPass {
@@ -150,6 +161,7 @@ impl OpenPass {
         self.state.forget();
         self.vertex_buffers.clear();
         self.index_buffer = None;
+        self.groups.clear();
     }
 }
 
@@ -843,6 +855,7 @@ impl Gpu for WebGpu {
             }
             let layout = program.bind_group_layout(group).ok_or(GpuError::UnknownId("bind group layout"))?;
             let mut entries = Vec::new();
+            let mut bound = Vec::new();
             for info in program.binding_infos(group) {
                 let missing = || {
                     GpuError::Invalid(format!(
@@ -855,6 +868,7 @@ impl Gpu for WebGpu {
                 let resource = match info.kind {
                     BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
                         let (buffer, offset, size) = desc.buffer(info.binding).ok_or_else(missing)?;
+                        bound.push(BindGroupEntry::Buffer { id: info.binding, buffer, offset, size });
                         let buffer = self.buffers.require(buffer)?;
                         wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                             buffer: &buffer.buffer,
@@ -869,6 +883,7 @@ impl Gpu for WebGpu {
                         let sampler = matches!(info.kind, BindingType::Sampler | BindingType::NonFilteringSampler);
                         let texture_slot = declaration::texture_slot(info.binding) as u32;
                         let (texture, texture_sampler) = desc.texture(texture_slot).ok_or_else(missing)?;
+                        bound.push(BindGroupEntry::Texture { slot: texture_slot, texture, sampler: texture_sampler });
                         if sampler {
                             wgpu::BindingResource::Sampler(self.samplers.require(texture_sampler)?)
                         } else {
@@ -885,7 +900,7 @@ impl Gpu for WebGpu {
                     entries: &entries,
                 })
             })?;
-            groups.push((group, bind_group));
+            groups.push(BindGroup { slot: group, group: bind_group, entries: bound });
         }
         let tags = BindingsTags { shader: desc.shader, elements };
         Ok(self.dependents.insert_bindings(&mut self.bindings, desc, Bindings { groups, index_slot, tags }))
@@ -965,6 +980,7 @@ impl Gpu for WebGpu {
             depth_stencil_format,
             vertex_buffers: Vec::new(),
             index_buffer: None,
+            groups: Vec::new(),
         });
         Ok(())
     }
@@ -981,8 +997,21 @@ impl Gpu for WebGpu {
         }
         let bindings_changed = open.state.set_bindings(draw.bindings);
         if bindings_changed {
-            for (slot, group) in &bindings.groups {
-                pass.set_bind_group(*slot, group, &[]);
+            for group in &bindings.groups {
+                let slot = group.slot as usize;
+                if open.groups.len() <= slot {
+                    open.groups.resize(slot + 1, None);
+                }
+                let held = open.groups[slot].replace(draw.bindings).and_then(|id| self.bindings.get(id));
+                // A group of the same shader and entries binds the same
+                // resources with the same layout, so the slot keeps it.
+                let holds = held.is_some_and(|held| {
+                    held.tags.shader == bindings.tags.shader
+                        && held.groups.iter().any(|held| held.slot == group.slot && held.entries == group.entries)
+                });
+                if !holds {
+                    pass.set_bind_group(group.slot, &group.group, &[]);
+                }
             }
         }
         if let Some(slot) = bindings.index_slot
@@ -995,6 +1024,9 @@ impl Gpu for WebGpu {
                 .ok_or_else(|| GpuError::Invalid(format!("global index {}", draw.global_index)))?;
             pass.set_bind_group(slot, group, &[offset]);
             open.state.global_index = Some(draw.global_index);
+            if let Some(held) = open.groups.get_mut(slot as usize) {
+                *held = None;
+            }
         }
         if open.state.set_geometry(draw.geometry) {
             for (slot, ((buffer, range), id)) in geometry.vertex_buffers.iter().zip(&geometry.vertex_ids).enumerate() {
