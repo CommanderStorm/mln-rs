@@ -68,6 +68,8 @@ its sizes are the ones it uses.
 | `micro/decode/mvt/dense`                | What does decoding a dense MVT tile cost, its features selected by a style's filters?                                                                   |
 | `micro/decode/mlt/sparse`               | What does decoding a sparse MLT tile cost, its features selected by a style's filters?                                                                  |
 | `micro/decode/mlt/dense`                | What does decoding a dense MLT tile cost, its features selected by a style's filters?                                                                   |
+| `micro/decode/webp/terrain`             | What does decoding a DEM tile's WebP image cost?                                                                                                        |
+| `micro/decode/png/sprite`               | What does decoding a style's sprite sheet, a PNG image, cost?                                                                                           |
 | `micro/geojson/parse/small`             | What does parsing GeoJSON text of 1.5 MB cost?                                                                                                          |
 | `micro/geojson/parse/large`             | What does parsing GeoJSON text of 13 MB cost?                                                                                                           |
 | `micro/geojson/cut/small`               | What does cutting the world's tiles of zooms 0 to 4 from 33 countries' borders cost?                                                                    |
