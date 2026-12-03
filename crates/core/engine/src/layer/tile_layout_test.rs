@@ -16,6 +16,7 @@ use serde_json::json;
 
 use super::{Dependencies, LayoutInput, LayoutParams, Resolved, build, discover};
 use crate::image::image_store::ImageType;
+use crate::layer::group_by_layout::LayerGroup;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::map::MapMode;
 use crate::tests::layer;
@@ -51,15 +52,11 @@ fn params() -> LayoutParams {
 /// Web Mercator's world, which the tests' tiles divide.
 static MERCATOR: std::sync::LazyLock<WorldMapping> = std::sync::LazyLock::new(WorldMapping::default);
 
-fn input<'a>(
-    data: &'a TileData,
-    layers: &'a [Arc<dyn ErasedEvaluatedLayer>],
-    available: &'a VecSet<String>,
-) -> LayoutInput<'a> {
+fn input<'a>(data: &'a TileData, groups: &'a [LayerGroup], available: &'a VecSet<String>) -> LayoutInput<'a> {
     LayoutInput {
         id: OverscaledTileID::from_zxy(0, 0, 0),
         data: Some(data),
-        layers,
+        groups,
         global_state: None,
         font_faces: None,
         glyph_pbfs: true,
@@ -83,7 +80,8 @@ fn discover_records_what_the_layouts_need() {
     ];
     let data = data();
     let available = VecSet::from_iter(["marker".to_owned()]);
-    let discovered = discover(&input(&data, &layers, &available)).unwrap();
+    let style = crate::tests::style(&layers);
+    let discovered = discover(&input(&data, style.layer_groups(), &available)).unwrap();
 
     let glyphs = &discovered.dependencies.glyphs.glyphs;
     assert_eq!(glyphs.keys().collect::<Vec<_>>(), [&vec!["Test".to_owned()]]);
@@ -105,7 +103,8 @@ fn build_indexes_the_layouts_that_waited_last() {
     ];
     let data = data();
     let available = VecSet::new();
-    let input = input(&data, &layers, &available);
+    let style = crate::tests::style(&layers);
+    let input = input(&data, style.layer_groups(), &available);
     let discovered = discover(&input).unwrap();
     let built = build(discovered, &input, &Resolved::default()).unwrap();
 

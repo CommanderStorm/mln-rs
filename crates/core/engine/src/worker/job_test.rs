@@ -41,7 +41,7 @@ fn memoized(style: &Arc<SourceStyle>, images: &Arc<VecSet<String>>) -> Memoized 
     let input = LayoutInput {
         id: OverscaledTileID::from_zxy(0, 0, 0),
         data: None,
-        layers: &style.layers,
+        groups: style.layer_groups(),
         global_state: None,
         font_faces: None,
         glyph_pbfs: true,

@@ -16,8 +16,8 @@ use mln_wire::sorted;
 use crate::image::image_store::{ImageDependencies, ImageType};
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::filter_groups::FilterGroups;
-use crate::layer::group_by_layout::group_layers;
-use crate::layer::layer_type::{ErasedEvaluatedLayer, ErasedLayout};
+use crate::layer::group_by_layout::LayerGroup;
+use crate::layer::layer_type::ErasedLayout;
 use crate::layer::layout::LayoutParameters;
 use crate::map::MapMode;
 use crate::query::feature_index::FeatureIndexBuilder;
@@ -43,8 +43,9 @@ pub(crate) struct LayoutInput<'a> {
     pub(crate) id: OverscaledTileID,
     /// `None` when the tile has no data.
     pub(crate) data: Option<&'a TileData>,
-    /// The source's layers, in style order.
-    pub(crate) layers: &'a [Arc<dyn ErasedEvaluatedLayer>],
+    /// The groups of the source's layers in group order, for every zoom: a
+    /// layout lays out those of its tile's zoom.
+    pub(crate) groups: &'a [LayerGroup],
     pub(crate) global_state: Option<&'a Arc<GlobalStateMap>>,
     pub(crate) font_faces: Option<&'a Arc<FontFaces>>,
     /// Whether the style has a `glyphs` URL.
@@ -161,7 +162,7 @@ pub(crate) struct Discovered {
 }
 
 struct DiscoveredGroup {
-    layers: Vec<Arc<dyn ErasedEvaluatedLayer>>,
+    layers: LayerGroup,
     /// The layout of a group that can need glyphs or images, with its
     /// features selected and evaluated; `None` for a group that `build`
     /// lays out.
@@ -175,7 +176,7 @@ pub struct Built {
     pub(crate) feature_index: FeatureIndexBuilder,
 }
 
-/// Groups the layers, builds the layouts of the groups that can need glyphs
+/// Builds the layouts of the groups that can need glyphs
 /// or images ([`Layout::needs_resources`](crate::layer::layout::Layout::needs_resources)),
 /// and records what they need. It builds no bucket.
 pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
@@ -191,15 +192,17 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
     let bucket_parameters = input.bucket_parameters();
     let tile_layers = TileLayers::new(data);
 
-    for (_, layers) in group_layers(input.layers) {
-        let source_layer = &layers[0].style().base().source_layer;
-        if !data.has_layer(source_layer)? {
+    let zoom = f64::from(input.id.overscaled_z);
+    for layers in input.groups {
+        let base = layers[0].style().base();
+        let in_zoom = zoom >= base.min_zoom.floor() && zoom < base.max_zoom.ceil();
+        if !in_zoom || !data.has_layer(&base.source_layer)? {
             continue;
         }
         let layer_type = layers[0].entry();
-        let layout = if layer_type.needs_resources(&layers) {
+        let layout = if layer_type.needs_resources(layers) {
             let layout = layer_type.create_layout(
-                &layers,
+                layers,
                 LayoutParameters {
                     bucket_parameters: &bucket_parameters,
                     tile_layers: &tile_layers,
@@ -218,7 +221,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
         } else {
             None
         };
-        discovered.groups.push(DiscoveredGroup { layers, layout });
+        discovered.groups.push(DiscoveredGroup { layers: Arc::clone(layers), layout });
     }
 
     for id in unavailable_images.into_inner() {

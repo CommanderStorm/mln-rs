@@ -128,6 +128,7 @@ impl TileLayout {
                 font_faces: style_font_faces(style.font_faces().map(|faces| &**faces), None),
                 glyph_pbfs: !style.glyph_url().is_empty(),
                 world: style.world(),
+                layer_groups: std::sync::OnceLock::new(),
             }),
             available_images: Arc::new(style.images().iter().map(|image| image.id.clone()).collect()),
             params: LayoutParams {

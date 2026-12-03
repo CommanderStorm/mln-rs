@@ -107,6 +107,9 @@ fn create_group_key(style: &Arc<dyn ErasedLayerStyle>) -> LayoutGroupKey {
     }
 }
 
+/// A group's layers, which share a bucket.
+pub(crate) type LayerGroup = Arc<[Arc<dyn ErasedEvaluatedLayer>]>;
+
 /// The groups with their keys, in first-appearance order.
 pub(crate) type GroupMap = Vec<(LayoutGroupKey, Vec<Arc<dyn ErasedEvaluatedLayer>>)>;
 

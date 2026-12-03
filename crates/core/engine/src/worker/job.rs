@@ -10,8 +10,8 @@
 //! its image.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use mln_style::bitmap::PremultipliedImage;
@@ -28,6 +28,7 @@ use mln_wire::shared;
 use parking_lot::Mutex;
 
 use crate::image::decoder;
+use crate::layer::group_by_layout::{LayerGroup, group_layers};
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::tile_layout::{Dependencies, Discovered, LayoutInput, LayoutParams, Resolved, build, discover};
 use crate::text::glyph::FontFaces;
@@ -131,8 +132,7 @@ pub(crate) struct DataKey {
 /// What a source's layouts read of the style, at one version.
 pub(crate) struct SourceStyle {
     pub(crate) version: u64,
-    /// The source's visible layers in style order, for every zoom: a job
-    /// lays out those of its tile's zoom.
+    /// The source's visible layers in style order, for every zoom.
     pub(crate) layers: Vec<Arc<dyn ErasedEvaluatedLayer>>,
     pub(crate) global_state: Option<Arc<GlobalStateMap>>,
     pub(crate) font_faces: Option<Arc<FontFaces>>,
@@ -142,9 +142,18 @@ pub(crate) struct SourceStyle {
     /// divide and `within` and `distance` take their features to lng/lat
     /// through.
     pub(crate) world: WorldMapping,
+    /// The groups of `layers`, made on first use.
+    pub(crate) layer_groups: OnceLock<Vec<LayerGroup>>,
 }
 
 impl SourceStyle {
+    /// `layers` grouped by their layouts, in group order. A group's layers
+    /// share their zoom range.
+    pub(crate) fn layer_groups(&self) -> &[LayerGroup] {
+        self.layer_groups
+            .get_or_init(|| group_layers(&self.layers).into_iter().map(|(_, layers)| layers.into()).collect())
+    }
+
     /// Whether this style has these exact values.
     pub(crate) fn is(
         &self,
@@ -279,17 +288,10 @@ fn layout(
     };
 
     let tile_id = id.tile.id;
-    let zoom = f64::from(tile_id.overscaled_z);
-    let layers: Vec<Arc<dyn ErasedEvaluatedLayer>> = style
-        .layers
-        .iter()
-        .filter(|layer| zoom >= layer.style().base().min_zoom.floor() && zoom < layer.style().base().max_zoom.ceil())
-        .cloned()
-        .collect();
     let input = LayoutInput {
         id: tile_id,
         data: data.as_ref(),
-        layers: &layers,
+        groups: style.layer_groups(),
         global_state: style.global_state.as_ref(),
         font_faces: style.font_faces.as_ref(),
         glyph_pbfs: style.glyph_pbfs,

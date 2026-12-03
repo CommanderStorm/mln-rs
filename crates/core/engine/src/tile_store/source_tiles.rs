@@ -1742,6 +1742,7 @@ impl SourceTiles {
                     font_faces: font_faces.cloned(),
                     glyph_pbfs: parameters.glyph_pbfs,
                     world: world.clone(),
+                    layer_groups: std::sync::OnceLock::new(),
                 });
                 self.style = Some(Arc::clone(&style));
                 style
