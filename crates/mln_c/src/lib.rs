@@ -102,12 +102,23 @@ impl ExtractedRegistry {
 /// Resolves an `mln_registry` handle to its underlying engine [`mln_engine::Registry`],
 /// retaining plugin source callbacks for as long as the returned guard lives.
 ///
-/// Exposed for in-repo validation suites (`crates/mln_plugin`) that construct a
-/// registry through the C plugin ABI and feed it to `tools/render-test`.
+/// Exposed for in-repo validation suites (`crates/mln_plugin_c`) that construct
+/// a registry through the C plugin ABI and feed it to `tools/render-test`.
 #[doc(hidden)]
 #[must_use]
 pub fn extract_registry(handle: u64) -> Option<ExtractedRegistry> {
     registry::resolve(handle).ok().map(ExtractedRegistry)
+}
+
+/// Registers only the MapLibre Style Spec built-ins (`mln_builtins`) on an
+/// `mln_registry_builder` handle, omitting `libmaplibre_native_c`'s bundled
+/// layer plugins (`org.maplibre.location-puck`).
+///
+/// Exposed for in-repo validation suites (`crates/mln_plugin_c`) that test
+/// registering a bundled plugin through the C Plugin ABI (`plugin_layer.h`).
+#[doc(hidden)]
+pub fn register_style_spec_builtins(builder: u64) -> Result<(), String> {
+    registry::register_style_spec_builtins(builder).map_err(|err| err.to_string())
 }
 
 /// The `tracing` targets of this crate's events. Each names the event that

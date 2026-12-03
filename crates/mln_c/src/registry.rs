@@ -5,6 +5,7 @@ use std::any::Any;
 use std::sync::{Arc, LazyLock};
 
 use mln_builtins::register_builtins;
+use mln_engine::layer::dynamic::DynamicLayerType;
 use mln_engine::{Registry, RegistryBuilder};
 use mln_style::error::ErrorKind;
 use mln_style::expression::functions::RegisterError;
@@ -34,7 +35,7 @@ static BUILDERS: HandleTable<Mutex<BuilderState>> = HandleTable::new(HandleKind:
 static REGISTRIES: HandleTable<RegistryEntry> = HandleTable::new(HandleKind::Registry);
 
 /// Built-in style-spec layer type names registered by `mln_builtins`.
-const BUILTIN_LAYER_NAMES: [&str; 10] = [
+const STYLE_SPEC_LAYER_NAMES: [&str; 10] = [
     "fill",
     "line",
     "circle",
@@ -47,8 +48,32 @@ const BUILTIN_LAYER_NAMES: [&str; 10] = [
     "symbol",
 ];
 
+/// Layer plugin type names bundled as built-ins in `libmaplibre_native_c`.
+const BUNDLED_PLUGIN_LAYER_NAMES: [&str; 1] = [mln_location_puck::LAYER_TYPE];
+
 /// Built-in style-spec source type names registered by `mln_builtins`.
 const BUILTIN_SOURCE_NAMES: [&str; 5] = ["vector", "raster", "raster-dem", "geojson", "image"];
+
+/// Lazily initialized, reusable layer type for the bundled
+/// `org.maplibre.location-puck` plugin.
+fn location_puck_layer_type() -> Result<&'static DynamicLayerType, Error> {
+    static LAYER_TYPE: LazyLock<Result<&'static DynamicLayerType, String>> = LazyLock::new(|| {
+        mln_engine::plugin::build_layer_type(mln_location_puck::LocationPuckPlugin::new())
+            .map_err(|err| err.to_string())
+    });
+    match &*LAYER_TYPE {
+        Ok(layer_type) => Ok(*layer_type),
+        Err(msg) => Err(Error::failed(msg.clone())),
+    }
+}
+
+/// Registers the style-spec built-ins plus `libmaplibre_native_c`'s bundled
+/// layer plugins (`org.maplibre.location-puck`).
+fn register_c_builtins(builder: &mut RegistryBuilder) -> Result<(), Error> {
+    register_builtins(builder).map_err(map_register_error)?;
+    builder.add_dynamic_layer_type(location_puck_layer_type()?).map_err(map_register_error)?;
+    Ok(())
+}
 
 /// Empty keep-alive list shared by the default registry.
 pub(crate) fn empty_keep_alive() -> KeepAlive {
@@ -57,13 +82,14 @@ pub(crate) fn empty_keep_alive() -> KeepAlive {
 }
 
 /// The default registry used when `mln_runtime_options.registry` is
-/// `MLN_HANDLE_NULL`: the MapLibre Style Spec built-ins.
+/// `MLN_HANDLE_NULL`: the MapLibre Style Spec built-ins plus bundled layer
+/// plugins (`org.maplibre.location-puck`).
 pub(crate) fn registry() -> Arc<Registry> {
     static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
         let mut builder = RegistryBuilder::new();
         // Into an empty builder, the built-ins register cleanly.
-        let registered = register_builtins(&mut builder);
-        debug_assert_eq!(registered, Ok(()));
+        let registered = register_c_builtins(&mut builder);
+        debug_assert!(registered.is_ok(), "built-in registration failed: {registered:?}");
         builder.build()
     });
     Arc::clone(&REGISTRY)
@@ -138,6 +164,52 @@ pub(crate) fn release_builder(builder: mln_registry_builder) -> Result<(), Error
     Ok(())
 }
 
+fn register_builtins_on_builder(builder: mln_registry_builder, include_bundled_plugins: bool) -> Result<(), Error> {
+    let entry = BUILDERS.get(builder)?;
+    let mut state = entry.lock();
+    if state.builder.is_none() {
+        return Err(Error::invalid_state("mln_registry_builder has already been built"));
+    }
+    if state.builtins_registered {
+        return Err(Error::new(ErrorKind::AlreadyExists, "built-ins have already been registered on this builder"));
+    }
+    let Some(inner) = state.builder.as_mut() else {
+        return Err(Error::invalid_state("mln_registry_builder has already been built"));
+    };
+    // Pre-check all names so a collision leaves the builder unchanged.
+    for name in STYLE_SPEC_LAYER_NAMES {
+        if inner.has_layer_type(name) {
+            return Err(Error::new(ErrorKind::AlreadyExists, format!("layer type '{name}' is already registered")));
+        }
+    }
+    if include_bundled_plugins {
+        for name in BUNDLED_PLUGIN_LAYER_NAMES {
+            if inner.has_layer_type(name) {
+                return Err(Error::new(ErrorKind::AlreadyExists, format!("layer type '{name}' is already registered")));
+            }
+        }
+    }
+    for name in BUILTIN_SOURCE_NAMES {
+        if inner.has_source_type(name) {
+            return Err(Error::new(ErrorKind::AlreadyExists, format!("source type '{name}' is already registered")));
+        }
+    }
+    if include_bundled_plugins {
+        register_c_builtins(inner)?;
+    } else {
+        register_builtins(inner).map_err(map_register_error)?;
+    }
+    state.builtins_registered = true;
+    Ok(())
+}
+
+/// Registers only the MapLibre Style Spec built-ins (`mln_builtins`), without
+/// `libmaplibre_native_c`'s bundled layer plugins. Used by in-repo C plugin ABI
+/// tests that register a bundled plugin through `plugin_layer.h` instead.
+pub(crate) fn register_style_spec_builtins(builder: mln_registry_builder) -> Result<(), Error> {
+    register_builtins_on_builder(builder, false)
+}
+
 /// `mln_registry_builder_register_builtins()`.
 ///
 /// # Safety
@@ -148,36 +220,7 @@ pub(crate) unsafe extern "C" fn mln_registry_builder_register_builtins(
     builder: mln_registry_builder,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        let entry = BUILDERS.get(builder)?;
-        let mut state = entry.lock();
-        if state.builder.is_none() {
-            return Err(Error::invalid_state("mln_registry_builder has already been built"));
-        }
-        if state.builtins_registered {
-            return Err(Error::new(ErrorKind::AlreadyExists, "built-ins have already been registered on this builder"));
-        }
-        let Some(inner) = state.builder.as_mut() else {
-            return Err(Error::invalid_state("mln_registry_builder has already been built"));
-        };
-        // Pre-check all names so a collision leaves the builder unchanged.
-        for name in BUILTIN_LAYER_NAMES {
-            if inner.has_layer_type(name) {
-                return Err(Error::new(ErrorKind::AlreadyExists, format!("layer type '{name}' is already registered")));
-            }
-        }
-        for name in BUILTIN_SOURCE_NAMES {
-            if inner.has_source_type(name) {
-                return Err(Error::new(
-                    ErrorKind::AlreadyExists,
-                    format!("source type '{name}' is already registered"),
-                ));
-            }
-        }
-        register_builtins(inner).map_err(map_register_error)?;
-        state.builtins_registered = true;
-        Ok(())
-    })
+    export!(out_diagnostic, { register_builtins_on_builder(builder, true) })
 }
 
 /// `mln_registry_builder_build()`.
@@ -253,9 +296,10 @@ mod tests {
         // SAFETY: live builder handle.
         assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
 
-        // Built-ins include the style-spec layer and source types.
+        // Built-ins include the style-spec layer and source types and bundled plugins.
         with_builder(builder, |inner| {
             assert!(inner.has_layer_type("fill"));
+            assert!(inner.has_layer_type(mln_location_puck::LAYER_TYPE));
             assert!(inner.has_source_type("vector"));
             Ok(())
         })
@@ -330,13 +374,45 @@ mod tests {
             MLN_STATUS_OK
         );
 
-        // register_builtins must reject with ALREADY_EXISTS without adding "fill" or "geojson".
+        // register_builtins must reject with ALREADY_EXISTS without adding "fill", "org.maplibre.location-puck", or "geojson".
         // SAFETY: live builder handle.
         assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
         with_builder(builder, |inner| {
             assert!(inner.has_source_type("vector"));
             assert!(!inner.has_layer_type("fill"));
+            assert!(!inner.has_layer_type(mln_location_puck::LAYER_TYPE));
             assert!(!inner.has_source_type("geojson"));
+            Ok(())
+        })
+        .unwrap();
+
+        // SAFETY: live builder handle.
+        unsafe { mln_registry_builder_release(builder) };
+    }
+
+    #[test]
+    fn default_registry_includes_location_puck() {
+        let default_reg = registry();
+        assert!(default_reg.style().layer_type(mln_location_puck::LAYER_TYPE).is_some());
+    }
+
+    #[test]
+    fn register_builtins_rejects_colliding_location_puck_atomically() {
+        let mut builder = handles::NULL;
+        // SAFETY: valid out-handle initialized to MLN_HANDLE_NULL.
+        assert_eq!(unsafe { mln_registry_builder_create(&raw mut builder, NO_DIAG) }, MLN_STATUS_OK);
+
+        with_builder(builder, |inner| {
+            inner.add_dynamic_layer_type(location_puck_layer_type()?).map_err(map_register_error)
+        })
+        .unwrap();
+
+        // SAFETY: live builder handle.
+        assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
+        with_builder(builder, |inner| {
+            assert!(inner.has_layer_type(mln_location_puck::LAYER_TYPE));
+            assert!(!inner.has_layer_type("fill"));
+            assert!(!inner.has_source_type("vector"));
             Ok(())
         })
         .unwrap();

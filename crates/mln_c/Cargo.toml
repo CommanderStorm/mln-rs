@@ -37,8 +37,9 @@ glam.workspace = true
 tracing.workspace = true
 tracing-log.workspace = true
 mln_gfx.workspace = true
-# The built-in registrations.
+# The built-in registrations and bundled layer plugins.
 mln_builtins.workspace = true
+mln_location_puck.workspace = true
 # The custom layer type, and the custom source types' engine halves.
 mln_engine.workspace = true
 # The custom geometry sources' tiles, cut as a GeoJSON source's.

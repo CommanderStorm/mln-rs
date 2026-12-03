@@ -453,7 +453,8 @@ pub struct mln_runtime_options {
     pub cache_path: mln_buffer_view,
     /** An optional registry of layer types, source types, and expression
  functions. Pass MLN_HANDLE_NULL to use the library's default registry
- (the MapLibre Style Spec built-ins).*/
+ (the MapLibre Style Spec built-ins plus bundled layer plugins such as
+ `org.maplibre.location-puck`).*/
     pub registry: mln_registry,
 }
 /// Statistics about the frames that a map renders.

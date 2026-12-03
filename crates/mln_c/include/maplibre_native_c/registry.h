@@ -38,7 +38,8 @@ MLN_API void mln_registry_builder_release(
 
 /**
  * Registers the MapLibre Style Spec built-in layer types, source types,
- * expression functions, and projections.
+ * expression functions, and projections, plus bundled layer plugins
+ * (`org.maplibre.location-puck`).
  *
  * Returns:
  * - MLN_STATUS_INVALID_STATE if the builder has already been built.

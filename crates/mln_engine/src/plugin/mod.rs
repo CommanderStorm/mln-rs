@@ -8,7 +8,7 @@
 mod layer;
 mod program;
 
-pub(crate) use layer::build_layer_type;
+pub use layer::build_layer_type;
 
 /// Borrows an engine [`View`](crate::camera::View) as an [`mln_plugin::View`]
 /// for the duration of `f` (useful in plugin unit tests).

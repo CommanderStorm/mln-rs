@@ -2411,7 +2411,13 @@ fn leak_str(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-pub(crate) fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static DynamicLayerType> {
+/// Validates and initializes a [`LayerPlugin`] into a reusable
+/// `&'static DynamicLayerType`.
+///
+/// Hosts that register the same plugin into multiple [`crate::RegistryBuilder`]s
+/// can build it once (e.g. in a [`std::sync::LazyLock`]) and pass the returned
+/// type to [`crate::RegistryBuilder::add_dynamic_layer_type`].
+pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static DynamicLayerType> {
     let desc = plugin.desc();
     if desc.name.is_empty() {
         return Err(PluginError::invalid_argument("layer.name must not be empty"));

@@ -421,7 +421,8 @@ typedef struct mln_runtime_options {
   /**
    * An optional registry of layer types, source types, and expression
    * functions. Pass MLN_HANDLE_NULL to use the library's default registry
-   * (the MapLibre Style Spec built-ins).
+   * (the MapLibre Style Spec built-ins plus bundled layer plugins such as
+   * `org.maplibre.location-puck`).
    */
   mln_registry registry;
 } mln_runtime_options;
