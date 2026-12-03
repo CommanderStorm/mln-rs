@@ -1,6 +1,5 @@
 //! What a frame's update hands its encode.
 
-use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::time::Instant;
 
@@ -8,13 +7,6 @@ use crate::camera::View;
 use crate::render::light::EvaluatedLight;
 use crate::render::paint_parameters::TransformParameters;
 use crate::render::sky::EvaluatedSky;
-
-/// A layer the frame draws.
-#[derive(Clone)]
-pub(crate) struct FrameLayer {
-    /// The id of the layer's render source, `None` for a layer without one.
-    pub(crate) source: Option<String>,
-}
 
 /// A frame, as its update leaves it for its encode: the camera, the values
 /// that the whole frame draws with, and the layers it draws.
@@ -43,8 +35,8 @@ pub(crate) struct Frame {
     /// Whether every source, image and tile the frame needs had loaded.
     pub(crate) loaded: bool,
     pub(crate) placement_changed: bool,
-    /// The layers the frame draws, by their index in the drawing order.
-    pub(crate) layers: VecMap<u32, FrameLayer>,
+    /// The indexes of the layers the frame draws, in the drawing order.
+    pub(crate) layers: Vec<u32>,
     /// When the frame's update started.
     pub(crate) started: Instant,
     /// When the frame's update started placing symbols.
@@ -68,7 +60,7 @@ impl Frame {
             repaint_at: None,
             loaded: false,
             placement_changed: false,
-            layers: VecMap::new(),
+            layers: Vec::new(),
             started,
             symbols_started: started,
         }

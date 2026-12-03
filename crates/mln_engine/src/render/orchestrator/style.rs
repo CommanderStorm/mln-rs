@@ -17,11 +17,11 @@ use mln_style::{
 };
 use smallvec::SmallVec;
 
-use super::{RenderOrchestrator, SourceContents};
+use super::{RenderOrchestrator, SourceContents, layer_source_id};
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, RenderLayer};
 use crate::map::MapMode;
-use crate::render::frame::{Frame, FrameLayer};
+use crate::render::frame::Frame;
 use crate::render::update_parameters::UpdateParameters;
 use crate::source::render_source::{self, RenderSource, RenderTileParameters, TileOrder};
 use crate::tile_store::tile_parameters::TileParameters;
@@ -100,9 +100,10 @@ impl RenderOrchestrator {
     /// of the frame draws in [`TileOrder::ByY`] sorts its tiles so.
     pub(super) fn update_render_tiles(&mut self, frame: &Frame, changed_buckets: &mut ChangedBuckets) {
         let mut sorted_by_y: SmallVec<[&str; 4]> = SmallVec::new();
-        for (&index, frame_layer) in &frame.layers {
-            if let Some(source) = frame_layer.source.as_deref()
-                && self.layers[index as usize].tile_order() == TileOrder::ByY
+        for &index in &frame.layers {
+            let layer = &*self.layers[index as usize];
+            if let Some(source) = layer_source_id(layer)
+                && layer.tile_order() == TileOrder::ByY
                 && !sorted_by_y.contains(&source)
             {
                 sorted_by_y.push(source);
@@ -133,10 +134,10 @@ impl RenderOrchestrator {
         let mut contents = SourceContents::default();
         self.found_tiles.clear();
         self.placements.begin_frame();
-        for (&index, frame_layer) in &frame.layers {
+        for &index in &frame.layers {
             let index = index as usize;
+            let source = layer_source_id(&*self.layers[index]).and_then(|id| self.render_sources.get_key_value(id));
             let render_layer = &mut self.layers[index];
-            let source = frame_layer.source.as_ref().and_then(|id| self.render_sources.get_key_value(id));
             let source = source.map(|(id, source)| (id.as_str(), &**source));
             let source_contents = contents.of(source, &self.tile_store);
             let source = source.map(|(_, source)| source);
@@ -385,9 +386,8 @@ impl RenderOrchestrator {
         let zoom = self.zoom_history.last_zoom;
         let mut constants_mask_changed: VecSet<String> = VecSet::new();
         for layer in &mut self.layers {
-            let id = layer.id().to_owned();
-            let layer_added_or_changed =
-                render_layers_remade || layer_changes.get(&id).is_some_and(|change| change != LayerChange::Removed);
+            let layer_added_or_changed = render_layers_remade
+                || layer_changes.get(layer.id()).is_some_and(|change| change != LayerChange::Removed);
             clock.evaluation.layer_changed = layer_added_or_changed;
             clock.evaluation.has_crossfade = layer.has_crossfade();
 
@@ -426,7 +426,7 @@ impl RenderOrchestrator {
                 let previous_mask = layer.base().evaluated_properties.constants_mask();
                 layer.evaluate(&clock.evaluation);
                 if previous_mask != layer.base().evaluated_properties.constants_mask() {
-                    constants_mask_changed.insert(id);
+                    constants_mask_changed.insert(layer.id().to_owned());
                 }
             }
         }
@@ -532,12 +532,9 @@ impl RenderOrchestrator {
                 if layer_info.source != SourceKind::None {
                     // Every source's pass sees every layer, so the cheap
                     // source check goes before anything else is read.
-                    if let Some(style_source) = &style_source
-                        && render_source_id == Some(style.base().source.as_str())
-                    {
+                    if render_source_id == Some(style.base().source.as_str()) {
                         let layer_is_visible = style.base().visibility != mln_style::types::VisibilityType::None;
                         let zoom_fits_layer = layer.supports_zoom(self.zoom_history.last_zoom);
-                        let layer_id = layer.id().to_owned();
                         // A global state change requires a relayout of
                         // this layer's source if one of the changed state
                         // properties is referenced by anything that is
@@ -562,18 +559,13 @@ impl RenderOrchestrator {
                             }
                         };
                         source_needs_relayout = source_needs_relayout
-                            || constants_mask_changed.contains(&layer_id)
-                            || layer_changes.get(&layer_id).is_some_and(LayerChange::relayouts)
+                            || constants_mask_changed.contains(layer.id())
+                            || layer_changes.get(layer.id()).is_some_and(LayerChange::relayouts)
                             || global_state_requires_relayout;
                         if layer_is_visible {
                             self.filtered_layers_for_source.push(Arc::clone(&layer.base().evaluated_properties));
                             if zoom_fits_layer {
                                 source_needs_rendering = true;
-                                let source_id = style_source.id().to_owned();
-                                frame
-                                    .layers
-                                    .entry(index as u32)
-                                    .or_insert_with(|| FrameLayer { source: Some(source_id) });
                                 will_render[index] = true;
                             }
                         }
@@ -605,7 +597,6 @@ impl RenderOrchestrator {
                         continue; // This layer is shown with background color,
                         // and it shall not be added to render items.
                     }
-                    frame.layers.entry(index as u32).or_insert_with(|| FrameLayer { source: None });
                     will_render[index] = true;
                 }
             }
@@ -625,6 +616,7 @@ impl RenderOrchestrator {
                 self.filtered_layers_for_source.clear();
             }
         }
+        frame.layers = (0..).zip(&will_render).filter_map(|(index, &draws)| draws.then_some(index)).collect();
         will_render
     }
 

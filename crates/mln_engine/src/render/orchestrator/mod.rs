@@ -12,6 +12,7 @@ use mln_style::collections::VecSet;
 use mln_style::diff::{StyleDiff, sources_by_id};
 use mln_style::expression::GlobalStateMap;
 use mln_style::hash::HashMap;
+use mln_style::layer::SourceKind;
 use mln_style::property::evaluation::ZoomHistory;
 use mln_style::time::Instant;
 use mln_style::{Source, Style};
@@ -25,7 +26,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{FrameSourceTiles, RenderLayer};
 use crate::placement::Placements;
 use crate::render::events::RendererEvent;
-use crate::render::frame::{Frame, FrameLayer};
+use crate::render::frame::Frame;
 use crate::render::globe::depth_pass::GlobeDepthPass;
 use crate::render::shared_targets::{Routing, SharedTargets};
 use crate::render::terrain::{DrapeStacks, RenderTerrain};
@@ -579,18 +580,24 @@ impl<'a> SourceContents<'a> {
     }
 }
 
-/// What `frame_layer`, a layer of the frame, draws from its source among
+/// The id of `layer`'s source, `None` for a layer type without one.
+fn layer_source_id(layer: &dyn RenderLayer) -> Option<&str> {
+    let style = &layer.base().style;
+    (style.info().source != SourceKind::None).then(|| style.base().source.as_str())
+}
+
+/// What `layer`, a layer of the frame, draws from its source among
 /// `render_sources`: the source's render tiles with what `contents` finds
 /// they show in `tile_store`, among which it draws those of `found` its
 /// update found.
 fn layer_source<'a, 'c>(
-    frame_layer: &'a FrameLayer,
+    layer: &dyn RenderLayer,
     render_sources: &'a HashMap<String, Box<dyn RenderSource>>,
     tile_store: &'a TileStore,
     found: &'a [FoundTile],
     contents: &'c mut SourceContents<'a>,
 ) -> Option<FrameSourceTiles<'c>> {
-    let source = frame_layer.source.as_ref().and_then(|id| render_sources.get_key_value(id));
+    let source = layer_source_id(layer).and_then(|id| render_sources.get_key_value(id));
     let (id, source) = source.map(|(id, source)| (id.as_str(), &**source))?;
     Some(FrameSourceTiles::new(source.render_tiles(), contents.of(Some((id, source)), tile_store), found))
 }

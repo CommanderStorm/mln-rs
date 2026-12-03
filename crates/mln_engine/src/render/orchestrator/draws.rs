@@ -185,7 +185,7 @@ impl RenderOrchestrator {
         self.shared.begin_frame(&mut Resources::new(gpu, paint_parameters.context), &self.routing, size);
         let routes = self.shared.is_active();
         if routes {
-            for &index in frame.layers.keys() {
+            for &index in &frame.layers {
                 let layer = &mut *self.layers[index as usize];
                 let route = self.shared.route(&self.routing, index as usize, layer);
                 layer.set_route(route);
@@ -193,7 +193,7 @@ impl RenderOrchestrator {
         }
         // A layer stands on the ground in its shared target as on the map,
         // since a target is of the frame's size and projection.
-        let layers = || frame.layers.keys().map(|&index| &*self.layers[index as usize]);
+        let layers = || frame.layers.iter().map(|&index| &*self.layers[index as usize]);
         let stands = frame.terrain && layers().any(|layer| layer.terrain().stands());
         let hides = layers().any(|layer| layer.terrain().hides_behind_ground());
         paint_parameters.ground = self.terrain.update_ground(paint_parameters, stands, hides);
@@ -202,10 +202,15 @@ impl RenderOrchestrator {
         let mut needs_depth = false;
         let mut surface = false;
         let mut contents = SourceContents::default();
-        for (&index, frame_layer) in &frame.layers {
+        for &index in &frame.layers {
+            let layer_source = layer_source(
+                &*self.layers[index as usize],
+                &self.render_sources,
+                &self.tile_store,
+                &self.found_tiles,
+                &mut contents,
+            );
             let render_layer = &mut self.layers[index as usize];
-            let layer_source =
-                layer_source(frame_layer, &self.render_sources, &self.tile_store, &self.found_tiles, &mut contents);
             // Over terrain, a layer that drapes draws nothing onto the frame,
             // and its tile values draw in the drapes.
             let drapes = frame.terrain && render_layer.terrain().drapes();
@@ -250,7 +255,7 @@ impl RenderOrchestrator {
                 });
                 Some((index, draped))
             };
-            DrapeStacks::of(frame.layers.keys().filter_map(draped))
+            DrapeStacks::of(frame.layers.iter().filter_map(draped))
         } else {
             DrapeStacks::default()
         };
@@ -260,7 +265,7 @@ impl RenderOrchestrator {
             for stack in 0..self.stacks.len() {
                 for index in self.stacks.layers(stack) {
                     let layer_source = layer_source(
-                        &frame.layers[index],
+                        &*self.layers[*index as usize],
                         &self.render_sources,
                         &self.tile_store,
                         &self.found_tiles,
@@ -280,7 +285,7 @@ impl RenderOrchestrator {
             for stack in 0..self.stacks.len() {
                 for index in self.stacks.layers(stack) {
                     let layer_source = layer_source(
-                        &frame.layers[index],
+                        &*self.layers[*index as usize],
                         &self.render_sources,
                         &self.tile_store,
                         &self.found_tiles,
