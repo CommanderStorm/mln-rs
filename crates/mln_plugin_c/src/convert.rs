@@ -7,12 +7,12 @@ use mln_plugin::{
     Alignment, AttributeFormat, BlockMemberType, BufferKind, CanonicalTileId, Color, ColorMode, Composite,
     CullFaceMode, CullFaceSide, CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode, DrawMode, DrawOptions, DrawRange,
     Error, FeatureType, FrameInfo, GeometrySourceOptions, GlslPrecision, GpuEnd, LatLng, LatLngBounds, LayerBlend,
-    LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, MapMode, MetalEncoder, MetalPass, OpenGlPass,
-    PointI16, ProjectedPoint, ProjectionMode, ProjectionUbo, ProjectionVariant, PropertyScope, RasterDemSourceOptions,
-    RasterEncoding, RenderBackend, Result, SamplerState, ScreenPoint, ShaderStages, SourceKindOptions,
-    SourceTypeOptions, Status, TerrainMode, TextureChannelType, TextureFilter, TextureFormat, TextureRead, TextureWrap,
-    TileId, TileNecessity, TileOrder, TileResponse, TileScheme, TileTimes, TileTransform, Variants, Vec2, ViewInfo,
-    VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
+    LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, MapMode, MetalEncoder, MetalPass, OpenGlEncoder,
+    OpenGlPass, PointI16, ProjectedPoint, ProjectionMode, ProjectionUbo, ProjectionVariant, PropertyScope,
+    RasterDemSourceOptions, RasterEncoding, RenderBackend, Result, SamplerState, ScreenPoint, ShaderStages,
+    SourceKindOptions, SourceTypeOptions, Status, TerrainMode, TextureChannelType, TextureFilter, TextureFormat,
+    TextureRead, TextureWrap, TileId, TileNecessity, TileOrder, TileResponse, TileScheme, TileTimes, TileTransform,
+    Variants, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
 };
 
 use crate::sys;
@@ -853,7 +853,10 @@ pub(crate) fn lend_stage_from_raw(raw: &sys::mln_plugin_lend_parameters) -> Resu
                         command_buffer: v.command_buffer,
                     })
                 }
-                RenderBackend::OpenGl => LendEncoder::OpenGl,
+                RenderBackend::OpenGl => {
+                    let g = unsafe { bp.encoder.open_gl };
+                    LendEncoder::OpenGl(OpenGlEncoder { web_context: g.web_context })
+                }
                 RenderBackend::WebGpu => {
                     let w = unsafe { bp.encoder.web_gpu };
                     LendEncoder::WebGpu(WebGpuEncoder { device: w.device, encoder: w.encoder })
@@ -897,7 +900,11 @@ pub(crate) fn lend_stage_from_raw(raw: &sys::mln_plugin_lend_parameters) -> Resu
                 }
                 RenderBackend::OpenGl => {
                     let g = unsafe { lp.pass.open_gl };
-                    LendPass::OpenGl(OpenGlPass { framebuffer: g.framebuffer })
+                    LendPass::OpenGl(OpenGlPass {
+                        framebuffer: g.framebuffer,
+                        web_context: g.web_context,
+                        web_framebuffer: g.web_framebuffer,
+                    })
                 }
                 RenderBackend::WebGpu => {
                     let w = unsafe { lp.pass.web_gpu };

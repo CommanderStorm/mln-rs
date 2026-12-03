@@ -4747,10 +4747,24 @@ pub struct mln_plugin_d3d12_encoder {
     /// The frame's `ID3D12GraphicsCommandList`, outside a render pass.
     pub command_list: *mut ::core::ffi::c_void,
 }
+/** The session's OpenGL or WebGL2 context, outside the map's framebuffer.
+
+ On native platforms the session's context is current and `web_context` is 0.
+ On the web, `web_context` is the session's `WebGL2RenderingContext`, valid
+ until the callback returns (don't release it).*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_open_gl_encoder {
+    /// On the web, the session's `WebGL2RenderingContext`; 0 on native platforms.
+    pub web_context: mln_web_object,
+}
 /** The frame's WebGPU command encoder, outside the map's render pass.
 
  End each pass that you begin on `encoder` before the callback returns, and
- don't finish the encoder.*/
+ don't finish the encoder.
+
+ Not emitted yet: the library's WebGPU backend does not expose raw JS WebGPU
+ handles yet (maplibre/mln-rs#263).*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_web_gpu_encoder {
@@ -4760,15 +4774,13 @@ pub struct mln_plugin_web_gpu_encoder {
     pub encoder: mln_web_object,
 }
 /** The GPU commands of a frame outside the map's render pass, by the backend
- that the session renders with.
-
- An OpenGL session has no variant: its context is current, and it draws
- through no object that the callback needs.*/
+ that the session renders with.*/
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub union mln_plugin_lend_encoder_data {
     pub metal: mln_plugin_metal_encoder,
     pub vulkan: mln_plugin_vulkan_encoder,
+    pub open_gl: mln_plugin_open_gl_encoder,
     pub web_gpu: mln_plugin_web_gpu_encoder,
     pub d3d12: mln_plugin_d3d12_encoder,
 }
@@ -4854,22 +4866,34 @@ pub struct mln_plugin_d3d12_pass {
  `DXGI_FORMAT_UNKNOWN` when it has none.*/
     pub depth_stencil_format: u32,
 }
-/** The map's OpenGL framebuffer, at the layer's place in the style.
+/** The map's OpenGL or WebGL2 framebuffer, at the layer's place in the style.
 
- The session's context is current, with `framebuffer` bound and the
- viewport covering it. Don't clear or invalidate the framebuffer's
- attachments.*/
+ On native platforms the session's context is current, with `framebuffer`
+ bound and the viewport covering it. On the web, `web_context` is the
+ session's `WebGL2RenderingContext` and `web_framebuffer` is the bound
+ `WebGLFramebuffer` (or 0 for the default framebuffer); both stay valid until
+ the callback returns (don't release them). Don't clear or invalidate the
+ framebuffer's attachments.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_open_gl_pass {
-    /// The framebuffer that the map draws into, or 0 for the default one.
+    /** On native platforms, the framebuffer name that the map draws into, or 0
+ for the default one. Always 0 on the web (use `web_framebuffer`).*/
     pub framebuffer: u32,
+    /// On the web, the session's `WebGL2RenderingContext`; 0 on native platforms.
+    pub web_context: mln_web_object,
+    /** On the web, the `WebGLFramebuffer` that the map draws into, or 0 for the
+ default framebuffer; 0 on native platforms.*/
+    pub web_framebuffer: mln_web_object,
 }
 /** The map's WebGPU render pass, at the layer's place in the style.
 
  Set your own pipeline, bind groups, vertex and index buffers, viewport,
  scissor rectangle, and stencil reference on `encoder`. After the callback
- returns, the map sets again what its own draws need. Don't end `encoder`.*/
+ returns, the map sets again what its own draws need. Don't end `encoder`.
+
+ Not emitted yet: the library's WebGPU backend does not expose raw JS WebGPU
+ handles yet (maplibre/mln-rs#263).*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_web_gpu_pass {

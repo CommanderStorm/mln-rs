@@ -42,6 +42,26 @@ bindings (C, C++, Rust, Zig, Swift) bind them, while managed language bindings
 skip them. Synchronous engine callbacks in these headers also carry
 `synchronous=true` (`MLN_BINDING("native_only=true;synchronous=true")`).
 
+### WebAssembly plugins
+
+In the browser (`wasm32-unknown-unknown`), compiled Rust/C/Zig plugins link
+statically into the app's `.wasm` module (or register directly via `mln_plugin`
+against `mln_engine::RegistryBuilder`), sharing one linear memory and function
+table with the renderer.
+
+For the prebuilt `c-web` `.wasm` package:
+
+- `registry.h` and `plugin_source.h` are bindable by managed web hosts (JS/TS,
+  Kotlin/JS, Kotlin/WasmJs) via `mlnWebUpcallPointer` and
+  `mlnWebSetUpcallDispatcher`; plugin sources run on the map thread and need no
+  custom tile worker setup.
+- `plugin_layer.h` callback trampolines are kept in `trampolines.rs`, and
+  `mlnWebServeTileWorker(port, registry)` accepts a custom `mln_registry`
+  handle, so JavaScript hosts or external two-memory JS bridges can register
+  custom layers (including `GEOMETRY_TILES` in custom tile workers and WebGL2
+  `Draws::lend`) against the prebuilt `.wasm`. WebGPU `Draws::lend` is not
+  emitted yet (`maplibre/mln-rs#263`).
+
 ### Naming
 
 - Name a function `mln_<owner>_<verb>[_<noun>]`, where the owner is the type of

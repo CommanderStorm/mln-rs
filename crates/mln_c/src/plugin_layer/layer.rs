@@ -90,9 +90,11 @@ unsafe impl Send for CLayerHandler {}
 unsafe impl Sync for CLayerHandler {}
 
 struct CLayerInstance {
+    name: &'static str,
     vtable: mln_plugin_layer_vtable,
     type_user_data: *mut c_void,
     instance: *mut c_void,
+    warned_unsupported_lend: bool,
 }
 
 impl Drop for CLayerInstance {
@@ -133,7 +135,13 @@ impl DynamicLayerHandler for CLayerHandler {
             );
             return Box::new(DisabledLayerInstance);
         }
-        Box::new(CLayerInstance { vtable: self.vtable, type_user_data: self.user_data, instance })
+        Box::new(CLayerInstance {
+            name: self.name,
+            vtable: self.vtable,
+            type_user_data: self.user_data,
+            instance,
+            warned_unsupported_lend: false,
+        })
     }
 
     fn tile_fade(&self, layer: &DynamicEvaluatedLayer) -> Duration {
@@ -310,9 +318,11 @@ impl DynamicLayerInstance for CLayerInstance {
             return;
         };
         let Lent { raw, frame, projection: frame_projection, layer_depth, after_gpu } = lent;
+        let mut web_objects = native::WebObjectGuard::default();
         let (c_at, data) = match at {
             LendAt::BeforePasses => {
-                let Some((backend, encoder)) = native::encoder(raw) else {
+                let Some((backend, encoder)) = native::encoder(raw, &mut web_objects) else {
+                    self.warn_unsupported_lend();
                     return;
                 };
                 (
@@ -323,7 +333,8 @@ impl DynamicLayerInstance for CLayerInstance {
                 )
             }
             LendAt::Pass => {
-                let Some((backend, pass)) = native::pass(raw) else {
+                let Some((backend, pass)) = native::pass(raw, &mut web_objects) else {
+                    self.warn_unsupported_lend();
                     return;
                 };
                 (
@@ -353,7 +364,7 @@ impl DynamicLayerInstance for CLayerInstance {
             data,
             after_gpu: (&raw const c_after_gpu).cast::<mln_plugin_after_gpu>(),
         };
-        // SAFETY: `parameters` and `c_after_gpu` stay valid until `lend_fn` returns.
+        // SAFETY: `parameters`, `c_after_gpu`, and `web_objects` stay valid until `lend_fn` returns.
         unsafe { lend_fn(self.type_user_data, self.instance, &raw const parameters) };
     }
 
@@ -393,14 +404,56 @@ impl DynamicLayerInstance for CLayerInstance {
     }
 }
 
+impl CLayerInstance {
+    fn warn_unsupported_lend(&mut self) {
+        if !self.warned_unsupported_lend {
+            self.warned_unsupported_lend = true;
+            tracing::warn!(
+                target: log_target::GENERAL,
+                layer_type = self.name,
+                "Draws::lend is not supported on the active render backend; WebGPU raw handle lending awaits maplibre/mln-rs#263"
+            );
+        }
+    }
+}
+
 /// The header's variants of the backends' lent raw GPU commands. A backend
-/// without one, such as WebGPU outside a browser, gives the plugin nothing to
-/// draw with.
+/// without one, such as WebGPU (maplibre/mln-rs#263), gives the plugin nothing
+/// to draw with.
 mod native {
     #[cfg(backend_vulkan)]
     use core::ffi::c_void;
 
     use super::{Any, mln_plugin_lend_encoder_data, mln_plugin_lend_pass_data, mln_render_backend};
+
+    /// Releases temporary `mln_web_object` handles lent to a `lend` callback
+    /// once the callback returns.
+    #[derive(Default)]
+    pub(super) struct WebObjectGuard {
+        #[cfg(all(target_family = "wasm", feature = "gl"))]
+        handles: [crate::generated::types::mln_web_object; 2],
+        #[cfg(all(target_family = "wasm", feature = "gl"))]
+        len: usize,
+    }
+
+    impl WebObjectGuard {
+        #[cfg(all(target_family = "wasm", feature = "gl"))]
+        fn insert(&mut self, value: wasm_bindgen::JsValue) -> crate::generated::types::mln_web_object {
+            let handle = crate::web::insert(value);
+            self.handles[self.len] = handle;
+            self.len += 1;
+            handle
+        }
+    }
+
+    #[cfg(all(target_family = "wasm", feature = "gl"))]
+    impl Drop for WebObjectGuard {
+        fn drop(&mut self) {
+            for &handle in &self.handles[..self.len] {
+                crate::web::release(handle);
+            }
+        }
+    }
 
     #[cfg_attr(
         not(any(
@@ -410,13 +463,19 @@ mod native {
             backend_gl,
             all(target_family = "wasm", feature = "gl")
         )),
-        expect(unused_variables, reason = "the build has no backend with lent commands")
+        expect(unused_variables, unused_mut, reason = "the build has no backend with lent commands")
     )]
     #[cfg_attr(
-        not(any(backend_vulkan, backend_d3d12, backend_metal)),
-        expect(unused_mut, reason = "only Vulkan, D3D12 and Metal fill in the data")
+        all(
+            not(all(target_family = "wasm", feature = "gl")),
+            any(backend_vulkan, backend_d3d12, backend_metal, backend_gl)
+        ),
+        expect(unused_variables, reason = "`web_objects` is only populated on WebGL2")
     )]
-    pub(super) fn encoder(encoder: &mut dyn Any) -> Option<(mln_render_backend, mln_plugin_lend_encoder_data)> {
+    pub(super) fn encoder(
+        encoder: &mut dyn Any,
+        web_objects: &mut WebObjectGuard,
+    ) -> Option<(mln_render_backend, mln_plugin_lend_encoder_data)> {
         // SAFETY: zeros are a valid union of pointers and integers.
         let mut data: mln_plugin_lend_encoder_data = unsafe { core::mem::zeroed() };
         #[cfg(backend_vulkan)]
@@ -445,7 +504,15 @@ mod native {
             return Some((crate::generated::types::MLN_RENDER_BACKEND_METAL, data));
         }
         #[cfg(any(backend_gl, all(target_family = "wasm", feature = "gl")))]
-        if encoder.is::<mln_gl::CustomLayerEncoder>() {
+        if let Some(encoder) = encoder.downcast_ref::<mln_gl::CustomLayerEncoder>() {
+            #[cfg(all(target_family = "wasm", feature = "gl"))]
+            let web_context = web_objects.insert(encoder.webgl2().clone().into());
+            #[cfg(not(all(target_family = "wasm", feature = "gl")))]
+            let web_context = {
+                let _ = encoder;
+                0
+            };
+            data.open_gl = crate::generated::types::mln_plugin_open_gl_encoder { web_context };
             return Some((crate::generated::types::MLN_RENDER_BACKEND_OPEN_GL, data));
         }
         None
@@ -461,7 +528,17 @@ mod native {
         )),
         expect(unused_variables, unused_mut, reason = "the build has no backend with lent commands")
     )]
-    pub(super) fn pass(pass: &mut dyn Any) -> Option<(mln_render_backend, mln_plugin_lend_pass_data)> {
+    #[cfg_attr(
+        all(
+            not(all(target_family = "wasm", feature = "gl")),
+            any(backend_vulkan, backend_d3d12, backend_metal, backend_gl)
+        ),
+        expect(unused_variables, reason = "`web_objects` is only populated on WebGL2")
+    )]
+    pub(super) fn pass(
+        pass: &mut dyn Any,
+        web_objects: &mut WebObjectGuard,
+    ) -> Option<(mln_render_backend, mln_plugin_lend_pass_data)> {
         // SAFETY: zeros are a valid union of pointers and integers.
         let mut data: mln_plugin_lend_pass_data = unsafe { core::mem::zeroed() };
         #[cfg(backend_vulkan)]
@@ -507,17 +584,18 @@ mod native {
             return Some((crate::generated::types::MLN_RENDER_BACKEND_METAL, data));
         }
         #[cfg(any(backend_gl, all(target_family = "wasm", feature = "gl")))]
-        #[cfg_attr(
-            target_family = "wasm",
-            expect(unused_variables, reason = "a browser session draws into its canvas: the default framebuffer")
-        )]
         if let Some(pass) = pass.downcast_ref::<mln_gl::CustomLayerPass>() {
-            data.open_gl = crate::generated::types::mln_plugin_open_gl_pass {
-                #[cfg(not(target_family = "wasm"))]
-                framebuffer: pass.framebuffer.map_or(0, |framebuffer| framebuffer.0.get()),
-                #[cfg(target_family = "wasm")]
-                framebuffer: 0,
-            };
+            #[cfg(not(target_family = "wasm"))]
+            let (framebuffer, web_context, web_framebuffer) =
+                (pass.framebuffer.map_or(0, |framebuffer| framebuffer.0.get()), 0, 0);
+            #[cfg(all(target_family = "wasm", feature = "gl"))]
+            let (framebuffer, web_context, web_framebuffer) = (
+                0,
+                web_objects.insert(pass.webgl2().clone().into()),
+                pass.web_framebuffer().map_or(0, |fb| web_objects.insert(fb.clone().into())),
+            );
+            data.open_gl =
+                crate::generated::types::mln_plugin_open_gl_pass { framebuffer, web_context, web_framebuffer };
             return Some((crate::generated::types::MLN_RENDER_BACKEND_OPEN_GL, data));
         }
         None

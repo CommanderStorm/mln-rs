@@ -9,3 +9,8 @@ A plugin crate written against `mln_plugin` has zero dependencies on
 - directly in-process into `mln_engine::RegistryBuilder` (`add_layer_plugin` /
   `add_source_plugin`) on native and Wasm targets, or
 - over the MapLibre Native C Plugin ABI via `mln_plugin_c::RegistryBuilder`.
+
+On Wasm (`wasm32-unknown-unknown`), compiled Rust plugins link into the app's
+`.wasm` module through `mln_engine::RegistryBuilder` (or static-linked
+`mln_plugin_c`); separately compiled `.wasm` plugin modules require an external
+JS bridge across linear memories.

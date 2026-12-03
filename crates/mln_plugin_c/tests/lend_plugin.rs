@@ -147,7 +147,7 @@ impl LayerInstance for LendTestInstance {
                         !v.command_buffer.is_null() && !v.context.device.is_null()
                     }
                     (RenderBackend::D3d12, LendEncoder::D3d12(d)) => !d.device.is_null() && !d.command_list.is_null(),
-                    (RenderBackend::OpenGl, LendEncoder::OpenGl) => true,
+                    (RenderBackend::OpenGl, LendEncoder::OpenGl(_)) => true,
                     (RenderBackend::WebGpu, LendEncoder::WebGpu(w)) => w.device != 0 && w.encoder != 0,
                     _ => false,
                 };

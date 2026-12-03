@@ -1721,7 +1721,11 @@ impl Gpu for GlGpu {
     fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
         let Some(open) = &self.pass else {
             return self.current(|gpu| {
-                let mut encoder = CustomLayerEncoder { gl: Arc::clone(gpu.context.gl_shared()) };
+                let mut encoder = CustomLayerEncoder {
+                    gl: Arc::clone(gpu.context.gl_shared()),
+                    #[cfg(target_arch = "wasm32")]
+                    webgl2: gpu.context.webgl2().clone(),
+                };
                 let (gl, state) = gpu.context.parts();
                 lend_context(gl, state, || f(&mut encoder));
                 Ok(())
@@ -1731,7 +1735,22 @@ impl Gpu for GlGpu {
         let mut current = self.enter();
         let gpu = &mut *current;
         gpu.bind_pass();
-        let mut lent = CustomLayerPass { gl: Arc::clone(gpu.context.gl_shared()), framebuffer, size };
+        #[cfg(target_arch = "wasm32")]
+        let web_framebuffer = framebuffer.and_then(|_| {
+            use wasm_bindgen::JsCast as _;
+            let value =
+                gpu.context.webgl2().get_parameter(web_sys::WebGl2RenderingContext::FRAMEBUFFER_BINDING).ok()?;
+            value.dyn_into::<web_sys::WebGlFramebuffer>().ok()
+        });
+        let mut lent = CustomLayerPass {
+            gl: Arc::clone(gpu.context.gl_shared()),
+            #[cfg(target_arch = "wasm32")]
+            webgl2: gpu.context.webgl2().clone(),
+            framebuffer,
+            #[cfg(target_arch = "wasm32")]
+            web_framebuffer,
+            size,
+        };
         let (gl, state) = gpu.context.parts();
         state.set_scissor(gl, None);
         lend_context(gl, state, || f(&mut lent));

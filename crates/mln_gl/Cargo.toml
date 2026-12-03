@@ -55,6 +55,7 @@ web-sys = { workspace = true, features = [
   "HtmlCanvasElement",
   "WebGl2RenderingContext",
   "WebGlContextAttributes",
+  "WebGlFramebuffer",
   "WebGlTexture",
 ] }
 

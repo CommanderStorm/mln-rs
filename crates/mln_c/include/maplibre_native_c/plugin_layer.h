@@ -927,10 +927,27 @@ typedef struct mln_plugin_d3d12_encoder {
 } mln_plugin_d3d12_encoder MLN_BINDING("native_only=true");
 
 /**
+ * The session's OpenGL or WebGL2 context, outside the map's framebuffer.
+ *
+ * On native platforms the session's context is current and `web_context` is 0.
+ * On the web, `web_context` is the session's `WebGL2RenderingContext`, valid
+ * until the callback returns (don't release it).
+ */
+typedef struct mln_plugin_open_gl_encoder {
+  /**
+   * On the web, the session's `WebGL2RenderingContext`; 0 on native platforms.
+   */
+  mln_web_object web_context;
+} mln_plugin_open_gl_encoder MLN_BINDING("native_only=true");
+
+/**
  * The frame's WebGPU command encoder, outside the map's render pass.
  *
  * End each pass that you begin on `encoder` before the callback returns, and
  * don't finish the encoder.
+ *
+ * Not emitted yet: the library's WebGPU backend does not expose raw JS WebGPU
+ * handles yet (maplibre/mln-rs#263).
  */
 typedef struct mln_plugin_web_gpu_encoder {
   /** The `GPUDevice` that the session renders on. */
@@ -942,9 +959,6 @@ typedef struct mln_plugin_web_gpu_encoder {
 /**
  * The GPU commands of a frame outside the map's render pass, by the backend
  * that the session renders with.
- *
- * An OpenGL session has no variant: its context is current, and it draws
- * through no object that the callback needs.
  */
 typedef union mln_plugin_lend_encoder_data {
   mln_plugin_metal_encoder metal MLN_BINDING(
@@ -954,6 +968,8 @@ typedef union mln_plugin_lend_encoder_data {
     "variant=MLN_RENDER_BACKEND_VULKAN;"
     "platforms=android,freebsd,linux,macos,ohos,windows"
   );
+  mln_plugin_open_gl_encoder open_gl
+    MLN_BINDING("variant=MLN_RENDER_BACKEND_OPEN_GL");
   mln_plugin_web_gpu_encoder web_gpu
     MLN_BINDING("variant=MLN_RENDER_BACKEND_WEB_GPU;platforms=web");
   mln_plugin_d3d12_encoder d3d12
@@ -1060,15 +1076,30 @@ typedef struct mln_plugin_d3d12_pass {
 } mln_plugin_d3d12_pass MLN_BINDING("native_only=true");
 
 /**
- * The map's OpenGL framebuffer, at the layer's place in the style.
+ * The map's OpenGL or WebGL2 framebuffer, at the layer's place in the style.
  *
- * The session's context is current, with `framebuffer` bound and the
- * viewport covering it. Don't clear or invalidate the framebuffer's
- * attachments.
+ * On native platforms the session's context is current, with `framebuffer`
+ * bound and the viewport covering it. On the web, `web_context` is the
+ * session's `WebGL2RenderingContext` and `web_framebuffer` is the bound
+ * `WebGLFramebuffer` (or 0 for the default framebuffer); both stay valid until
+ * the callback returns (don't release them). Don't clear or invalidate the
+ * framebuffer's attachments.
  */
 typedef struct mln_plugin_open_gl_pass {
-  /** The framebuffer that the map draws into, or 0 for the default one. */
+  /**
+   * On native platforms, the framebuffer name that the map draws into, or 0
+   * for the default one. Always 0 on the web (use `web_framebuffer`).
+   */
   uint32_t framebuffer;
+  /**
+   * On the web, the session's `WebGL2RenderingContext`; 0 on native platforms.
+   */
+  mln_web_object web_context;
+  /**
+   * On the web, the `WebGLFramebuffer` that the map draws into, or 0 for the
+   * default framebuffer; 0 on native platforms.
+   */
+  mln_web_object web_framebuffer;
 } mln_plugin_open_gl_pass MLN_BINDING("native_only=true");
 
 /**
@@ -1077,6 +1108,9 @@ typedef struct mln_plugin_open_gl_pass {
  * Set your own pipeline, bind groups, vertex and index buffers, viewport,
  * scissor rectangle, and stencil reference on `encoder`. After the callback
  * returns, the map sets again what its own draws need. Don't end `encoder`.
+ *
+ * Not emitted yet: the library's WebGPU backend does not expose raw JS WebGPU
+ * handles yet (maplibre/mln-rs#263).
  */
 typedef struct mln_plugin_web_gpu_pass {
   /** The `GPUDevice` that the session renders on. */
@@ -1117,8 +1151,7 @@ typedef union mln_plugin_lend_pass_data {
 /** Parameters for MLN_PLUGIN_LEND_AT_BEFORE_PASSES. */
 typedef struct mln_plugin_lend_before_passes {
   mln_render_backend backend;
-  mln_plugin_lend_encoder_data encoder
-    MLN_BINDING("tag=backend;empty_variant=MLN_RENDER_BACKEND_OPEN_GL");
+  mln_plugin_lend_encoder_data encoder MLN_BINDING("tag=backend");
 } mln_plugin_lend_before_passes MLN_BINDING("native_only=true");
 
 /** Parameters for MLN_PLUGIN_LEND_AT_PASS. */

@@ -815,6 +815,12 @@ pub struct mln_plugin_d3d12_encoder {
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_open_gl_encoder {
+    pub web_context: mln_web_object,
+}
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_web_gpu_encoder {
     pub device: mln_web_object,
     pub encoder: mln_web_object,
@@ -825,6 +831,7 @@ pub struct mln_plugin_web_gpu_encoder {
 pub union mln_plugin_lend_encoder_data {
     pub metal: mln_plugin_metal_encoder,
     pub vulkan: mln_plugin_vulkan_encoder,
+    pub open_gl: mln_plugin_open_gl_encoder,
     pub web_gpu: mln_plugin_web_gpu_encoder,
     pub d3d12: mln_plugin_d3d12_encoder,
 }
@@ -867,6 +874,8 @@ pub struct mln_plugin_d3d12_pass {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_plugin_open_gl_pass {
     pub framebuffer: u32,
+    pub web_context: mln_web_object,
+    pub web_framebuffer: mln_web_object,
 }
 
 #[repr(C)]

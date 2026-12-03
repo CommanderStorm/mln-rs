@@ -631,6 +631,13 @@ pub struct VulkanEncoder {
     pub command_buffer: *mut c_void,
 }
 
+/// OpenGL or WebGL2 context lent before passes begin.
+#[derive(Clone, Copy, Debug)]
+pub struct OpenGlEncoder {
+    /// On the web, the session's `WebGL2RenderingContext` object ID; `0` on native platforms.
+    pub web_context: u32,
+}
+
 /// WebGPU device and command encoder object IDs lent before passes begin.
 #[derive(Clone, Copy, Debug)]
 pub struct WebGpuEncoder {
@@ -668,10 +675,15 @@ pub struct VulkanPass {
     pub depth_stencil_format: u32,
 }
 
-/// OpenGL framebuffer lent at a layer's place.
+/// OpenGL or WebGL2 framebuffer lent at a layer's place.
 #[derive(Clone, Copy, Debug)]
 pub struct OpenGlPass {
+    /// On native platforms, the framebuffer name (`0` for the default framebuffer); always `0` on the web.
     pub framebuffer: u32,
+    /// On the web, the session's `WebGL2RenderingContext` object ID; `0` on native platforms.
+    pub web_context: u32,
+    /// On the web, the bound `WebGLFramebuffer` object ID (`0` for the default framebuffer); `0` on native platforms.
+    pub web_framebuffer: u32,
 }
 
 /// Direct3D 12 render pass lent at a layer's place.
@@ -690,7 +702,7 @@ pub struct D3d12Pass {
 pub enum LendEncoder {
     Metal(MetalEncoder),
     Vulkan(VulkanEncoder),
-    OpenGl,
+    OpenGl(OpenGlEncoder),
     WebGpu(WebGpuEncoder),
     D3d12(D3d12Encoder),
 }

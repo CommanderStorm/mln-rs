@@ -1333,16 +1333,707 @@ async function showPluginSourceAndLayer() {
     throw new Error("plugin source release_user_data did not run on teardown");
 }
 
+/**
+ * Registers a `FRAME` plugin layer using `Draws::lend` (`BEFORE_PASSES` +
+ * `PASS`) on WebGL2 and verifies it on both a canvas target (`web_framebuffer
+ * === 0`) and a borrowed WebGL2 texture ring (`web_framebuffer !== 0` matching
+ * `FRAMEBUFFER_BINDING`), checking that temporary `mln_web_object` handles are
+ * released automatically once `lend` returns.
+ */
+async function showWebGlLend() {
+  const strView = (s) => {
+    const bytes = new TextEncoder().encode(s);
+    const data = alloc(bytes.length, 4);
+    new Uint8Array(wasm.memory.buffer, data, bytes.length).set(bytes);
+    return { data, size: bytes.length };
+  };
+
+  // Lazy-compiled WebGL2 fullscreen cyan triangle per context.
+  const programs = new WeakMap();
+  const drawCyan = (gl) => {
+    let prog = programs.get(gl);
+    if (!prog) {
+      const compile = (type, src) => {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, src);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
+          throw new Error(`lend shader: ${gl.getShaderInfoLog(shader)}`);
+        return shader;
+      };
+      const vs = compile(
+        gl.VERTEX_SHADER,
+        "#version 300 es\n" +
+          "const vec2 P[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));\n" +
+          "void main() { gl_Position = vec4(P[gl_VertexID], 0.0, 1.0); }\n",
+      );
+      const fs = compile(
+        gl.FRAGMENT_SHADER,
+        "#version 300 es\n" +
+          "precision mediump float;\n" +
+          "out vec4 outColor;\n" +
+          "void main() { outColor = vec4(0.0, 1.0, 1.0, 1.0); }\n",
+      );
+      prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS))
+        throw new Error(`lend link: ${gl.getProgramInfoLog(prog)}`);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      programs.set(gl, prog);
+    }
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.STENCIL_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    gl.useProgram(prog);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+
+  let expectOffscreenFb = false;
+  let expectedContext = null;
+  let beforeCount = 0;
+  let passCount = 0;
+  let lastHandles = [];
+
+  const layerKey = callback((name, ...args) => {
+    if (name === "mln_plugin_layer_create_instance_fn") {
+      const [_evaluated, outInstance] = args;
+      view().setUint32(outInstance, 1, true);
+      return 0;
+    } else if (name === "mln_plugin_layer_evaluate_fn") {
+      const [_instance, _cx, outEval] = args;
+      view().setUint32(outEval + 4, 2, true); // MLN_PLUGIN_RENDER_PASS_TRANSLUCENT
+    } else if (name === "mln_plugin_layer_prepare_fn") {
+      const [_instance, _cx, outDraws] = args;
+      check(
+        wasm.mln_plugin_draws_lend(outDraws, 1),
+        "webgl lend: BEFORE_PASSES",
+      );
+      check(wasm.mln_plugin_draws_lend(outDraws, 2), "webgl lend: PASS");
+    } else if (name === "mln_plugin_layer_lend_fn") {
+      const [_instance, paramsPtr] = args;
+      const at = view().getUint32(paramsPtr + 4, true);
+      const backend = view().getUint32(paramsPtr + 392, true);
+      if (backend !== 3)
+        throw new Error(`webgl lend: expected OPEN_GL (3), got ${backend}`);
+      if (at === 1) {
+        const ctxHandle = view().getUint32(paramsPtr + 396, true);
+        if (ctxHandle === 0)
+          throw new Error("webgl lend BEFORE_PASSES: web_context is 0");
+        const gl = glue.mlnWebObjectGet(ctxHandle);
+        if (!(gl instanceof WebGL2RenderingContext))
+          throw new Error(
+            "webgl lend BEFORE_PASSES: web_context is not a WebGL2RenderingContext",
+          );
+        if (expectedContext && gl !== expectedContext)
+          throw new Error("webgl lend BEFORE_PASSES: web_context mismatch");
+        lastHandles.push(ctxHandle);
+        beforeCount++;
+      } else if (at === 2) {
+        const fbName = view().getUint32(paramsPtr + 400, true);
+        const ctxHandle = view().getUint32(paramsPtr + 404, true);
+        const fbHandle = view().getUint32(paramsPtr + 408, true);
+        if (fbName !== 0)
+          throw new Error(
+            `webgl lend PASS: expected framebuffer 0, got ${fbName}`,
+          );
+        if (ctxHandle === 0)
+          throw new Error("webgl lend PASS: web_context is 0");
+        const gl = glue.mlnWebObjectGet(ctxHandle);
+        if (!(gl instanceof WebGL2RenderingContext))
+          throw new Error(
+            "webgl lend PASS: web_context is not a WebGL2RenderingContext",
+          );
+        if (expectedContext && gl !== expectedContext)
+          throw new Error("webgl lend PASS: web_context mismatch");
+        if (expectOffscreenFb) {
+          if (fbHandle === 0)
+            throw new Error(
+              "webgl lend PASS (borrowed): expected non-zero web_framebuffer",
+            );
+          const fb = glue.mlnWebObjectGet(fbHandle);
+          if (!(fb instanceof WebGLFramebuffer))
+            throw new Error(
+              "webgl lend PASS (borrowed): web_framebuffer is not a WebGLFramebuffer",
+            );
+          if (gl.getParameter(gl.FRAMEBUFFER_BINDING) !== fb)
+            throw new Error(
+              "webgl lend PASS (borrowed): web_framebuffer does not match FRAMEBUFFER_BINDING",
+            );
+          lastHandles.push(ctxHandle, fbHandle);
+        } else {
+          if (fbHandle !== 0)
+            throw new Error(
+              `webgl lend PASS (canvas): expected web_framebuffer 0, got ${fbHandle}`,
+            );
+          if (gl.getParameter(gl.FRAMEBUFFER_BINDING) !== null)
+            throw new Error(
+              "webgl lend PASS (canvas): expected default framebuffer bound",
+            );
+          lastHandles.push(ctxHandle);
+        }
+        drawCyan(gl);
+        passCount++;
+      }
+    }
+    return 0;
+  });
+
+  const vtable = alloc(56, 4);
+  view().setUint32(vtable + 0, 56, true);
+  view().setUint32(
+    vtable + 4,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_create_instance_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 8,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_destroy_instance_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 12,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_evaluate_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 32,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_prepare_fn"),
+    true,
+  );
+  view().setUint32(
+    vtable + 52,
+    glue.mlnWebUpcallPointer("mln_plugin_layer_lend_fn"),
+    true,
+  );
+
+  const layerName = strView("test.web-gl-lend");
+  const layerDesc = alloc(44, 4);
+  view().setUint32(layerDesc + 0, 44, true);
+  view().setUint32(layerDesc + 4, layerName.data, true);
+  view().setUint32(layerDesc + 8, layerName.size, true);
+  view().setUint32(layerDesc + 12, 0, true); // MLN_PLUGIN_LAYER_INPUT_FRAME
+  view().setUint32(layerDesc + 16, 0, true);
+  view().setUint32(layerDesc + 20, 0, true);
+  view().setUint8(layerDesc + 24, 0);
+  view().setUint32(layerDesc + 36, vtable, true);
+  view().setUint32(layerDesc + 40, layerKey, true);
+
+  const outHandle = alloc(8, 8);
+  check(
+    wasm.mln_registry_builder_create(outHandle, prepare()),
+    "webgl lend: registry_builder_create",
+  );
+  const builder = view().getBigUint64(outHandle, true);
+  check(
+    wasm.mln_registry_builder_register_builtins(builder, prepare()),
+    "webgl lend: register_builtins",
+  );
+  check(
+    wasm.mln_registry_builder_register_layer_type(
+      builder,
+      layerDesc,
+      prepare(),
+    ),
+    "webgl lend: register_layer_type",
+  );
+  view().setBigUint64(outHandle, 0n, true);
+  check(
+    wasm.mln_registry_builder_build(builder, outHandle, prepare()),
+    "webgl lend: registry_builder_build",
+  );
+  const registry = view().getBigUint64(outHandle, true);
+  wasm.mln_registry_builder_release(builder);
+
+  const runtimeOpts = alloc(32, 8);
+  view().setUint32(runtimeOpts + 0, 32, true);
+  view().setBigUint64(runtimeOpts + 24, registry, true);
+  view().setBigUint64(outHandle, 0n, true);
+  check(
+    wasm.mln_runtime_create(runtimeOpts, outHandle, prepare()),
+    "webgl lend: runtime_create",
+  );
+  const lendRuntime = view().getBigUint64(outHandle, true);
+  wasm.mln_registry_release(registry);
+
+  const mapCreated = completion();
+  view().setBigUint64(outHandle, 0n, true);
+  check(
+    wasm.mln_runtime_create_map(
+      lendRuntime,
+      options,
+      outHandle,
+      mapCreated.pointer,
+      prepare(),
+    ),
+    "webgl lend: create_map",
+  );
+  const lendMap = view().getBigUint64(outHandle, true);
+  check(await mapCreated.done, "webgl lend: the map");
+
+  const lendStyle = {
+    version: 8,
+    sources: {},
+    layers: [
+      {
+        id: "bg",
+        type: "background",
+        paint: { "background-color": "#ff0000" },
+      },
+      { id: "lend", type: "test.web-gl-lend" },
+    ],
+  };
+  const lendStyled = completion();
+  check(
+    wasm.mln_map_set_style_json(
+      lendMap,
+      text(JSON.stringify(lendStyle)),
+      lendStyled.pointer,
+      prepare(),
+    ),
+    "webgl lend: set_style_json",
+  );
+  check(await lendStyled.done, "webgl lend: the style");
+
+  // 1) Canvas target (`web_framebuffer === 0`).
+  {
+    expectOffscreenFb = false;
+    expectedContext = null;
+    beforeCount = 0;
+    passCount = 0;
+    lastHandles = [];
+
+    const canvas = new OffscreenCanvas(SIZE, SIZE);
+    const handle = glue.mlnWebObjectInsert(canvas);
+    const target = alloc(64);
+    view().setUint32(target, 64, true);
+    view().setUint32(target + 4, 17, true); // MLN_RENDER_TARGET_KIND_WEB_CANVAS
+    view().setUint32(target + 8, SIZE, true);
+    view().setUint32(target + 12, SIZE, true);
+    view().setUint32(target + 16, handle, true);
+
+    let session = 0n;
+    let done = false;
+    let released = false;
+    let seen = "no canvas lend frame";
+    const outcome = new Promise(
+      (resolve, reject) => (settled = { resolve, reject }),
+    );
+    const timer = setTimeout(
+      () => settled.reject(new Error(`webgl lend canvas: after 60 s, ${seen}`)),
+      60000,
+    );
+    outcome.finally(() => clearTimeout(timer)).catch(() => {});
+
+    const demandFrame = () => {
+      if (!done)
+        check(
+          wasm.mln_render_session_demand_frame(session, demand, prepare()),
+          "webgl lend canvas: demand",
+        );
+    };
+    const attach = alloc(96);
+    view().setUint32(attach, 96, true);
+    view().setUint32(attach + 4, driver === "caller" ? 2 : 1, true);
+    view().setUint32(attach + 16, wake, true);
+    view().setUint32(
+      attach + 20,
+      callback(() => {
+        if (done) return;
+        view().setBigUint64(batch, 0n, true);
+        view().setUint32(results, 16, true);
+        check(
+          wasm.mln_render_session_drain_frame_results(
+            session,
+            batch,
+            results,
+            prepare(),
+          ),
+          "webgl lend canvas: drain",
+        );
+        const count = view().getUint32(results + 12, true);
+        const stride = view().getUint32(results + 4, true);
+        const first = view().getUint32(results + 8, true);
+        let rendered = false;
+        let failed = false;
+        for (let i = 0; i < count; i++) {
+          const disposition = view().getUint32(first + i * stride + 4, true);
+          rendered ||= disposition === 0;
+          failed ||= disposition === 4;
+        }
+        wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+        if (failed)
+          settled.reject(
+            new Error(`webgl lend canvas failed: ${failureOf(session)}`),
+          );
+        if (!rendered) return;
+        frames++;
+        // Verify temporary handles lent to `lend` were released on return.
+        for (const h of lastHandles) {
+          if (glue.mlnWebObjectGet(h) !== undefined)
+            throw new Error(`webgl lend canvas: handle ${h} leaked`);
+        }
+        scratch.clearRect(0, 0, SIZE, SIZE);
+        scratch.drawImage(canvas, 0, 0);
+        const [r, g, b] = scratch.getImageData(SIZE / 2, SIZE / 2, 1, 1).data;
+        seen = `canvas lend center ${[r, g, b]}, before=${beforeCount}, pass=${passCount}`;
+        if (r < 50 && g > 200 && b > 200 && beforeCount > 0 && passCount > 0)
+          settled.resolve();
+      }),
+      true,
+    );
+    view().setUint32(attach + 40, wake, true);
+    view().setUint32(attach + 44, callback(demandFrame), true);
+    if (driver === "caller") {
+      let queued = false;
+      view().setUint32(attach + 64, wake, true);
+      view().setUint32(
+        attach + 68,
+        callback(() => {
+          if (queued) return;
+          queued = true;
+          queueMicrotask(() => {
+            queued = false;
+            if (!released)
+              check(
+                wasm.mln_render_session_service_driver_work(session, prepare()),
+                "webgl lend canvas: service",
+              );
+          });
+        }),
+        true,
+      );
+    }
+
+    const attached = completion();
+    view().setBigUint64(outHandle, 0n, true);
+    check(
+      wasm.mln_map_attach(
+        lendMap,
+        target,
+        0n,
+        attach,
+        outHandle,
+        attached.pointer,
+        prepare(),
+      ),
+      "webgl lend canvas: attach",
+    );
+    session = view().getBigUint64(outHandle, true);
+    check(await attached.done, "webgl lend canvas: the attach");
+    demandFrame();
+    await outcome;
+    done = true;
+    log("webgl lend canvas rendered", seen);
+
+    const detached = completion();
+    check(
+      wasm.mln_render_session_detach(session, detached.pointer, prepare()),
+      "webgl lend canvas: detach",
+    );
+    check(await detached.done, "webgl lend canvas: the detach");
+    const rel = completion();
+    check(
+      wasm.mln_render_session_release(session, rel.pointer, prepare()),
+      "webgl lend canvas: release",
+    );
+    check(await rel.done, "webgl lend canvas: the release");
+    released = true;
+    wasm.mln_web_object_release(handle);
+  }
+
+  // 2) Borrowed WebGL2 texture ring (`web_framebuffer !== 0`).
+  {
+    const canvas = new OffscreenCanvas(SIZE, SIZE);
+    const gl = canvas.getContext("webgl2", {
+      alpha: true,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: true,
+    });
+    if (!gl) throw new Error("webgl lend borrowed: no webgl2 context");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, SIZE, SIZE);
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    expectOffscreenFb = true;
+    expectedContext = gl;
+    beforeCount = 0;
+    passCount = 0;
+    lastHandles = [];
+
+    const colors = [];
+    for (let i = 0; i < 2; i++) {
+      const color = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, color);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, SIZE, SIZE);
+      colors.push(color);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    const readFbo = gl.createFramebuffer();
+
+    const contextHandle = glue.mlnWebObjectInsert(gl);
+    const contextDesc = alloc(24);
+    view().setUint32(contextDesc, 3, true); // MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL
+    view().setUint32(contextDesc + 4, contextHandle, true);
+    view().setBigUint64(outHandle, 0n, true);
+    check(
+      wasm.mln_gpu_device_wrap_open_gl(contextDesc, outHandle, prepare()),
+      "webgl lend borrowed: wrap",
+    );
+    const device = view().getBigUint64(outHandle, true);
+    wasm.mln_web_object_release(contextHandle);
+
+    const colorHandles = colors.map((t) => glue.mlnWebObjectInsert(t));
+    const colorArray = alloc(colorHandles.length * 4, 4);
+    colorHandles.forEach((h, i) =>
+      view().setUint32(colorArray + i * 4, h, true),
+    );
+    const target = alloc(64);
+    view().setUint32(target, 64, true);
+    view().setUint32(target + 4, 20, true); // MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES
+    view().setUint32(target + 8, SIZE, true);
+    view().setUint32(target + 12, SIZE, true);
+    view().setUint32(target + 16, SIZE, true);
+    view().setUint32(target + 20, SIZE, true);
+    view().setUint32(target + 24, colorArray, true);
+    view().setUint32(target + 28, colorHandles.length, true);
+
+    let session = 0n;
+    let done = false;
+    let released = false;
+    let seen = "no borrowed lend frame";
+    const outcome = new Promise(
+      (resolve, reject) => (settled = { resolve, reject }),
+    );
+    const timer = setTimeout(
+      () =>
+        settled.reject(new Error(`webgl lend borrowed: after 60 s, ${seen}`)),
+      60000,
+    );
+    outcome.finally(() => clearTimeout(timer)).catch(() => {});
+
+    const syncBuf = alloc(24);
+    const frameInfo = alloc(40);
+    const acquiredOut = alloc(8);
+    const pixel = new Uint8Array(4);
+    const hostPixel = new Uint8Array(4);
+
+    const demandFrame = () => {
+      if (!done)
+        check(
+          wasm.mln_render_session_demand_frame(session, demand, prepare()),
+          "webgl lend borrowed: demand",
+        );
+    };
+    const attach = alloc(96);
+    view().setUint32(attach, 96, true);
+    view().setUint32(attach + 4, driver === "caller" ? 2 : 1, true);
+    view().setUint32(attach + 8, 1 << 0, true); // CpuComplete
+    view().setUint32(attach + 16, wake, true);
+    view().setUint32(
+      attach + 20,
+      callback(() => {
+        if (done) return;
+        view().setBigUint64(batch, 0n, true);
+        view().setUint32(results, 16, true);
+        check(
+          wasm.mln_render_session_drain_frame_results(
+            session,
+            batch,
+            results,
+            prepare(),
+          ),
+          "webgl lend borrowed: drain",
+        );
+        const count = view().getUint32(results + 12, true);
+        const stride = view().getUint32(results + 4, true);
+        const first = view().getUint32(results + 8, true);
+        let rendered = false;
+        let failed = false;
+        for (let i = 0; i < count; i++) {
+          const disposition = view().getUint32(first + i * stride + 4, true);
+          rendered ||= disposition === 0;
+          failed ||= disposition === 4;
+        }
+        wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
+        if (failed)
+          settled.reject(
+            new Error(`webgl lend borrowed failed: ${failureOf(session)}`),
+          );
+        if (!rendered) return;
+        for (const h of lastHandles) {
+          if (glue.mlnWebObjectGet(h) !== undefined)
+            throw new Error(`webgl lend borrowed: handle ${h} leaked`);
+        }
+
+        view().setBigUint64(acquiredOut, 0n, true);
+        check(
+          wasm.mln_render_session_acquire_frame(
+            session,
+            acquiredOut,
+            prepare(),
+          ),
+          "webgl lend borrowed: acquire",
+        );
+        const frame = view().getBigUint64(acquiredOut, true);
+        if (frame === 0n) return;
+
+        view().setUint32(frameInfo, 40, true);
+        check(
+          wasm.mln_acquired_frame_get_web_gl_texture(
+            frame,
+            frameInfo,
+            prepare(),
+          ),
+          "webgl lend borrowed: get texture",
+        );
+        const colorTexture = glue.mlnWebObjectGet(
+          view().getUint32(frameInfo + 28, true),
+        );
+        gl.bindFramebuffer(gl.FRAMEBUFFER, readFbo);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          colorTexture,
+          0,
+        );
+        gl.readPixels(
+          SIZE / 2,
+          SIZE / 2,
+          1,
+          1,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          pixel,
+        );
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          null,
+          0,
+        );
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, hostPixel);
+        if (hostPixel[0] !== 0 || hostPixel[1] !== 255 || hostPixel[2] !== 0)
+          throw new Error(
+            `webgl lend borrowed clobbered FBO 0: [${hostPixel}]`,
+          );
+
+        view().setUint32(syncBuf, 24, true);
+        view().setUint32(syncBuf + 4, 0, true); // CpuComplete
+        view().setBigUint64(syncBuf + 8, 0n, true);
+        view().setBigUint64(syncBuf + 16, 0n, true);
+        check(
+          wasm.mln_acquired_frame_release(frame, syncBuf, prepare()),
+          "webgl lend borrowed: release frame",
+        );
+
+        frames++;
+        seen = `borrowed lend center ${[pixel[0], pixel[1], pixel[2]]}, before=${beforeCount}, pass=${passCount}`;
+        if (
+          pixel[0] < 50 &&
+          pixel[1] > 200 &&
+          pixel[2] > 200 &&
+          beforeCount > 0 &&
+          passCount > 0
+        )
+          settled.resolve();
+      }),
+      true,
+    );
+    view().setUint32(attach + 40, wake, true);
+    view().setUint32(attach + 44, callback(demandFrame), true);
+    if (driver === "caller") {
+      let queued = false;
+      view().setUint32(attach + 64, wake, true);
+      view().setUint32(
+        attach + 68,
+        callback(() => {
+          if (queued) return;
+          queued = true;
+          queueMicrotask(() => {
+            queued = false;
+            if (!released)
+              check(
+                wasm.mln_render_session_service_driver_work(session, prepare()),
+                "webgl lend borrowed: service",
+              );
+          });
+        }),
+        true,
+      );
+    }
+
+    const attached = completion();
+    view().setBigUint64(outHandle, 0n, true);
+    check(
+      wasm.mln_map_attach(
+        lendMap,
+        target,
+        device,
+        attach,
+        outHandle,
+        attached.pointer,
+        prepare(),
+      ),
+      "webgl lend borrowed: attach",
+    );
+    colorHandles.forEach((h) => wasm.mln_web_object_release(h));
+    session = view().getBigUint64(outHandle, true);
+    check(await attached.done, "webgl lend borrowed: the attach");
+    demandFrame();
+    await outcome;
+    done = true;
+    log("webgl lend borrowed rendered", seen);
+
+    const detached = completion();
+    check(
+      wasm.mln_render_session_detach(session, detached.pointer, prepare()),
+      "webgl lend borrowed: detach",
+    );
+    check(await detached.done, "webgl lend borrowed: the detach");
+    const rel = completion();
+    check(
+      wasm.mln_render_session_release(session, rel.pointer, prepare()),
+      "webgl lend borrowed: release",
+    );
+    check(await rel.done, "webgl lend borrowed: the release");
+    released = true;
+    wasm.mln_gpu_device_release(device);
+  }
+
+  const mapRel = completion();
+  check(
+    wasm.mln_map_release(lendMap, mapRel.pointer, prepare()),
+    "webgl lend: map release",
+  );
+  check(await mapRel.done, "webgl lend: the map release");
+
+  const rtRel = completion();
+  check(
+    wasm.mln_runtime_release(lendRuntime, rtRel.pointer, prepare()),
+    "webgl lend: runtime release",
+  );
+  check(await rtRel.done, "webgl lend: the runtime release");
+}
+
 try {
   await show("the first session", "detach");
   await show("the second session", "abandon");
   await show("the third session", "detach");
   if (params.get("backend") === "gl") await showBorrowedWebGl();
   await showPluginSourceAndLayer();
+  if (params.get("backend") === "gl") await showWebGlLend();
   postMessage({
     ok: true,
     backend: params.get("backend"),
-    sessions: params.get("backend") === "gl" ? 5 : 4,
+    sessions: params.get("backend") === "gl" ? 7 : 4,
     frames,
     spawned,
   });
