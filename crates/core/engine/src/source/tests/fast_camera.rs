@@ -448,12 +448,13 @@ fn panning_and_zooming_back_and_forth_fetches_each_tile_once() {
 /// them again.
 #[test]
 fn pan_to_a_new_world_copy_draws_it_at_once() {
-    let mut scene = Scene::new(Size::new(512, 512));
+    // Half the world wide, so that the view starts inside one world copy.
+    let mut scene = Scene::new(Size::new(256, 256));
     scene.frames_until_complete(0.0, (0.0, 0.0));
     let raster_wraps =
         |scene: &Scene| -> BTreeSet<i16> { scene.pyramids()[1].rendered().map(|rendered| rendered.id.wrap).collect() };
 
-    for (longitude, wraps) in [(90.0, [0, 1]), (-90.0, [-1, 0])] {
+    for (longitude, wraps) in [(100.0, [0, 1]), (-100.0, [-1, 0])] {
         scene.frame(0.0, (0.0, longitude));
         assert_eq!(BTreeSet::from(wraps), scene.vector_wraps(), "the vector tiles' world copies at {longitude}");
         assert_eq!(BTreeSet::from(wraps), raster_wraps(&scene), "the raster tiles' world copies at {longitude}");
@@ -507,9 +508,9 @@ fn a_failed_tile_that_leaves_the_view_is_requested_again_on_its_return() {
     let view = z14_point(8418.5, 5384.5);
     fly_into_failing_view(&mut scene, view);
 
-    // Two and a half tiles east: the column the view leaves last is next to
-    // the new view, the others further.
-    let east = z14_point(8421.0, 5384.5);
+    // Two and three quarter tiles east: the column the view leaves last is a
+    // quarter of a tile from the new view, the others further.
+    let east = z14_point(8421.25, 5384.5);
     for _ in 0..30 {
         scene.frame(14.0, east);
     }

@@ -472,6 +472,41 @@ fn a_mercator_view_covers_the_tiles_it_shows() {
     }
 }
 
+/// A view's cover holds the tiles that only touch its edges, whose content
+/// can reach into it, unless the content stays inside its tiles.
+#[test]
+fn a_cover_holds_the_tiles_that_touch_the_view_when_their_content_overflows() {
+    // Row 1's middle at zoom 2.
+    let row_1 = f64::atan(f64::sinh(std::f64::consts::FRAC_PI_4)).to_degrees();
+    let cases: [(&str, u32, CameraOptions, u8, Vec<OverscaledTileID>); 2] = [
+        (
+            "a view as wide as the world",
+            514,
+            at(0.0, 0.0, 0.0),
+            0,
+            vec![osw(0, -1, 0, 0, 0), osw(0, 0, 0, 0, 0), osw(0, 1, 0, 0, 0)],
+        ),
+        (
+            "a view on one tile",
+            512,
+            at(row_1, -45.0, 2.0),
+            2,
+            (0..3).flat_map(|x| (0..3).map(move |y| os(2, x, y))).collect(),
+        ),
+    ];
+    for (what, size, camera, z, touching) in cases {
+        let mut transform = transform(size, size);
+        transform.jump_to(&camera);
+        let mut parameters = params(&transform);
+        let mut cover = tile_cover(&parameters, z, ZOOM_RANGE, None);
+        cover.sort();
+        assert_eq!(touching, cover, "{what}");
+        parameters.content_overflows = false;
+        let inside = tile_cover(&parameters, z, ZOOM_RANGE, None);
+        assert_eq!(vec![touching[touching.len() / 2]], inside, "{what}, content inside its tiles");
+    }
+}
+
 /// A wide view pitched away from the center lists the tiles nearest the
 /// center first, on both sides of it.
 #[test]

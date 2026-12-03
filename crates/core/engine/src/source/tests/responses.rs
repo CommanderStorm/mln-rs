@@ -59,7 +59,9 @@ fn a_tile_answer_becomes_a_change_or_the_tiles_error() {
         (Tiled::Vector, corrupt(), Reported::Error(Some("protobuf decode error: invalid wire type: 7"))),
     ];
     for (kind, response, reported) in cases {
-        let test = SourceTest::new();
+        let mut test = SourceTest::new();
+        // Inside one world copy, whose one tile answers.
+        test.look_at(LatLng::default(), 0.25);
         let file_source = StubFileSource::on_queue(&test.run_loop, ResponseType::Asynchronous);
         file_source.set_response(Kind::Tile, move |_| Some(response.clone()));
         let source = kind.source(tiles_tileset());

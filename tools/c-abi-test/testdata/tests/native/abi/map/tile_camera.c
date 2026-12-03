@@ -1,6 +1,9 @@
 // mln_camera_for_tile(), the camera that shows one tile on a tile map.
 
 #include <math.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <string.h>
 
 #include "support/map.h"
 #include "support/resources.h"
@@ -153,12 +156,31 @@ static mln_canonical_tile_id source_tile_for(const tile_case* item) {
 static char tile_url[64];
 static mln_test_provided_resource tile_resource[1];
 
-// A static map loads every tile of a source that its view covers, where a
-// tile map keeps the first and logs a warning. So the one request that a
-// static map makes shows that a tile map renders exactly that tile. The
-// source's minimum zoom is the tile's, so the map asks for no parent tile while
-// the tile loads.
+// Set from the thread that logs it, so it lives in static storage that
+// outlives any registration a failing case leaves behind.
+static atomic_bool several_tiles_logged;
+
+static void record_several_tiles_warning(
+  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  mln_buffer_view message_view
+) {
+  const char* message = message_view.data;
+  (void)user_data;
+  (void)code;
+  if (
+    severity == MLN_LOG_SEVERITY_WARNING && event == MLN_LOG_EVENT_GENERAL &&
+    message != NULL && strstr(message, "several tiles") != NULL
+  ) {
+    atomic_store(&several_tiles_logged, true);
+  }
+}
+
+// A tile map whose view covers several tiles of a source renders the first and
+// logs a warning. So a tile map that logs none and asks for the one tile
+// renders exactly that tile. The source's minimum zoom is the tile's, so the
+// map asks for no parent tile while the tile loads.
 static void render_the_tile_and_expect_one_request(const tile_case* item) {
+  atomic_store(&several_tiles_logged, false);
   const mln_canonical_tile_id source_tile = source_tile_for(item);
   (void)snprintf(
     tile_url, sizeof(tile_url), "custom://tiles/%u/%u/%u.pbf", source_tile.z,
@@ -186,7 +208,7 @@ static void render_the_tile_and_expect_one_request(const tile_case* item) {
     .height = item->side,
     .scale_factor = item->scale_factor,
   };
-  options.map_mode = MLN_MAP_MODE_STATIC;
+  options.map_mode = MLN_MAP_MODE_TILE;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
@@ -224,6 +246,7 @@ static void render_the_tile_and_expect_one_request(const tile_case* item) {
   );
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
 
+  TEST_ASSERT_FALSE_MESSAGE(atomic_load(&several_tiles_logged), tile_url);
   TEST_ASSERT_EQUAL_INT_MESSAGE(
     1, atomic_load(&provider->request_count), tile_url
   );
@@ -237,14 +260,27 @@ static void render_the_tile_and_expect_one_request(const tile_case* item) {
   mln_test_provider_destroy(provider);
 }
 
-static void a_map_at_the_tile_camera_loads_only_that_tile(void) {
-  for (size_t index = 0; index < TILE_CASE_COUNT; index += 1) {
-    render_the_tile_and_expect_one_request(&tile_cases[index]);
+// The log callback belongs to the process, so the case clears it even when an
+// assertion fails, and Unity still reports the failure. Warnings reach the
+// callback on the thread that logs them, before the still image completes.
+static void a_tile_map_at_the_tile_camera_renders_only_that_tile(void) {
+  const mln_log_handler handler = {
+    .size = sizeof(mln_log_handler),
+    .callback = record_several_tiles_warning,
+  };
+  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
+  if (TEST_PROTECT()) {
+    for (size_t index = 0; index < TILE_CASE_COUNT; index += 1) {
+      render_the_tile_and_expect_one_request(&tile_cases[index]);
+    }
   }
+  (void)mln_log_clear_callback(NULL);
+  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 MLN_TEST_GROUP {
   RUN_TEST(the_camera_centers_the_tile_at_the_zoom_that_fits_it);
   RUN_TEST(the_camera_rejects_a_tile_the_map_cannot_fill);
-  RUN_TEST(a_map_at_the_tile_camera_loads_only_that_tile);
+  RUN_TEST(a_tile_map_at_the_tile_camera_renders_only_that_tile);
 }

@@ -82,6 +82,7 @@ impl GlobeDepthPass {
                 requested_zoom: None,
                 round_zoom: false,
                 max_content_elevation: 0.0,
+                content_overflows: false,
             },
             zoom,
             Range::new(0u8, zoom),

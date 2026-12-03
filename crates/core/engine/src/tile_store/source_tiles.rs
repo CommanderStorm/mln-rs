@@ -853,6 +853,9 @@ impl SourceTiles {
             requested_zoom: Some(zoom + (constants::TILE_SIZE_D / f64::from(tile_size)).log2()),
             round_zoom: info.round_zoom,
             max_content_elevation: f64::from(self.update_max_content_elevation(update.layers)),
+            // A raster tile's pixels stay inside it, and in tile mode the one
+            // tile draws its neighbors' features from its buffer.
+            content_overflows: self.info.kind == SourceKind::Geometry && parameters.mode != MapMode::Tile,
         };
 
         // While terrain draws, every source covers the view as the terrain
