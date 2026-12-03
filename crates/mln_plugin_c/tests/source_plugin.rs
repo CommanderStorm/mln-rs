@@ -6,6 +6,7 @@ mod common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, ThreadId};
 
 use common::{CDeliveryQueue, CMapHost};
@@ -71,12 +72,21 @@ fn fill_style(source_type: &str, extra_source_fields: &str) -> String {
     )
 }
 
-struct DropFlag(Arc<AtomicBool>);
+/// Signals its receiver when the plugin that owns it drops. The library
+/// releases a plugin once its last owner lets go, on whichever thread that
+/// is, so the release can land after the host's own release calls return: a
+/// test waits on the receiver rather than reading a flag.
+struct DropSignal(Sender<()>);
 
-impl Drop for DropFlag {
+impl Drop for DropSignal {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        let _ = self.0.send(());
     }
+}
+
+fn watch_drop() -> (DropSignal, Receiver<()>) {
+    let (sender, receiver) = mpsc::channel();
+    (DropSignal(sender), receiver)
 }
 
 // ---------------------------------------------------------------------------
@@ -86,7 +96,7 @@ impl Drop for DropFlag {
 struct DirectGeoJsonSource {
     fetches: Arc<AtomicUsize>,
     saw_custom_option: Arc<AtomicBool>,
-    _drop_flag: DropFlag,
+    _drop_signal: DropSignal,
 }
 
 impl SourcePlugin for DirectGeoJsonSource {
@@ -113,7 +123,7 @@ impl SourcePlugin for DirectGeoJsonSource {
 fn direct_geojson_source_renders_queries_and_drops_cleanly() {
     let fetches = Arc::new(AtomicUsize::new(0));
     let saw_custom_option = Arc::new(AtomicBool::new(false));
-    let dropped = Arc::new(AtomicBool::new(false));
+    let (drop_signal, dropped) = watch_drop();
 
     let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
     builder.register_builtins().expect("register_builtins");
@@ -121,21 +131,21 @@ fn direct_geojson_source_renders_queries_and_drops_cleanly() {
         .register_source(DirectGeoJsonSource {
             fetches: Arc::clone(&fetches),
             saw_custom_option: Arc::clone(&saw_custom_option),
-            _drop_flag: DropFlag(Arc::clone(&dropped)),
+            _drop_signal: drop_signal,
         })
         .expect("register_source");
 
     // Duplicate registration must fail with AlreadyExists and drop the rejected plugin immediately.
-    let dup_dropped = Arc::new(AtomicBool::new(false));
+    let (dup_drop_signal, dup_dropped) = watch_drop();
     let dup_err = builder
         .register_source(DirectGeoJsonSource {
             fetches: Arc::new(AtomicUsize::new(0)),
             saw_custom_option: Arc::new(AtomicBool::new(false)),
-            _drop_flag: DropFlag(Arc::clone(&dup_dropped)),
+            _drop_signal: dup_drop_signal,
         })
         .expect_err("duplicate registration should fail");
     assert_eq!(dup_err.status, Status::AlreadyExists);
-    assert!(dup_dropped.load(Ordering::Acquire), "rejected plugin must be dropped immediately");
+    assert_eq!(dup_dropped.try_recv(), Ok(()), "rejected plugin must be dropped immediately");
 
     let registry = builder.build().expect("build registry");
     let host = CMapHost::new(&registry, 128, 128);
@@ -155,10 +165,10 @@ fn direct_geojson_source_renders_queries_and_drops_cleanly() {
         "expected dyn-fill feature with tag 'direct-v1', got {hits:?}"
     );
 
-    assert!(!dropped.load(Ordering::Acquire), "plugin must stay alive while registry and host exist");
+    assert_eq!(dropped.try_recv(), Err(TryRecvError::Empty), "plugin must stay alive while registry and host exist");
     drop(host);
     drop(registry);
-    assert!(dropped.load(Ordering::Acquire), "release_user_data must drop plugin once all owners release");
+    dropped.recv().expect("release_user_data must drop plugin once all owners release");
 }
 
 // ---------------------------------------------------------------------------
@@ -168,7 +178,7 @@ fn direct_geojson_source_renders_queries_and_drops_cleanly() {
 struct AsyncVersionedSource {
     version: Arc<AtomicUsize>,
     fetches: Arc<AtomicUsize>,
-    _drop_flag: DropFlag,
+    _drop_signal: DropSignal,
 }
 
 impl SourcePlugin for AsyncVersionedSource {
@@ -203,7 +213,7 @@ impl SourcePlugin for AsyncVersionedSource {
 fn async_worker_thread_source_delivers_and_invalidates() {
     let version = Arc::new(AtomicUsize::new(1));
     let fetches = Arc::new(AtomicUsize::new(0));
-    let dropped = Arc::new(AtomicBool::new(false));
+    let (drop_signal, dropped) = watch_drop();
 
     let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
     builder.register_builtins().expect("register_builtins");
@@ -211,7 +221,7 @@ fn async_worker_thread_source_delivers_and_invalidates() {
         .register_source(AsyncVersionedSource {
             version: Arc::clone(&version),
             fetches: Arc::clone(&fetches),
-            _drop_flag: DropFlag(Arc::clone(&dropped)),
+            _drop_signal: drop_signal,
         })
         .expect("register_source");
     let registry = builder.build().expect("build registry");
@@ -257,9 +267,11 @@ fn async_worker_thread_source_delivers_and_invalidates() {
         "v4 expected gray background after empty tile, got [{r}, {g}, {b}]"
     );
 
+    // A delivering worker thread can still hold the source when the render
+    // that its answer finished returns, and then drops the plugin last.
     drop(host);
     drop(registry);
-    assert!(dropped.load(Ordering::Acquire), "async plugin must drop cleanly once owners release");
+    dropped.recv().expect("async plugin must drop cleanly once owners release");
 }
 
 // ---------------------------------------------------------------------------
@@ -351,7 +363,7 @@ fn delivery_queue_source_runs_callbacks_and_release_on_queue_thread() {
 #[test]
 fn invalid_style_option_override_rejects_source() {
     let fetches = Arc::new(AtomicUsize::new(0));
-    let dropped = Arc::new(AtomicBool::new(false));
+    let (drop_signal, dropped) = watch_drop();
 
     let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
     builder.register_builtins().expect("register_builtins");
@@ -359,7 +371,7 @@ fn invalid_style_option_override_rejects_source() {
         .register_source(DirectGeoJsonSource {
             fetches: Arc::clone(&fetches),
             saw_custom_option: Arc::new(AtomicBool::new(false)),
-            _drop_flag: DropFlag(Arc::clone(&dropped)),
+            _drop_signal: drop_signal,
         })
         .expect("register_source");
     let registry = builder.build().expect("build registry");
@@ -378,7 +390,7 @@ fn invalid_style_option_override_rejects_source() {
 
     drop(host);
     drop(registry);
-    assert!(dropped.load(Ordering::Acquire));
+    dropped.recv().expect("rejected source's plugin must drop once owners release");
 }
 
 // ---------------------------------------------------------------------------
