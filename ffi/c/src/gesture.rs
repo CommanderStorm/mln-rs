@@ -728,6 +728,7 @@ impl Recognizer {
             result.box_zoom_active = true;
             result.box_zoom = mln_screen_box { min: geo::from_screen_point(a), max: geo::from_screen_point(b) };
         }
+        result.pointer_gesture_active = self.gestures.pointer_gesture_active();
         let count = self.events.len().min(MLN_GESTURE_RESULT_EVENT_CAPACITY as usize);
         for (slot, taken) in result.events.iter_mut().zip(self.events.drain(..count)) {
             *slot = event(taken);

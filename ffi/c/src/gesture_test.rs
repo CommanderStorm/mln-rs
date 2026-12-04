@@ -390,9 +390,13 @@ fn deferred_drag_waits_for_host_decision() {
     let recognizer = create_recognizer(map, None).unwrap();
 
     // Deferred drag emits DRAG_PENDING with origin and position, then pans on decision.
-    assert_eq!(handle(recognizer, &down(1, 10.0, 16.0, MLN_GESTURE_DRAG_DEFER, 0), 0.0).0, MLN_STATUS_OK);
+    let (status, pressed) = handle(recognizer, &down(1, 10.0, 16.0, MLN_GESTURE_DRAG_DEFER, 0), 0.0);
+    assert_eq!((status, pressed.pointer_gesture_active), (MLN_STATUS_OK, false));
     let (status, pending) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 30.0, 16.0), 16.0);
-    assert_eq!((status, pending.handled, pending.event_count), (MLN_STATUS_OK, true, 1));
+    assert_eq!(
+        (status, pending.handled, pending.pointer_gesture_active, pending.event_count),
+        (MLN_STATUS_OK, true, false, 1)
+    );
     assert_eq!(pending.events[0].type_, MLN_GESTURE_EVENT_DRAG_PENDING);
     // SAFETY: a drag pending event carries its `drag_pending` member.
     let event = unsafe { pending.events[0].data.drag_pending };
@@ -401,8 +405,9 @@ fn deferred_drag_waits_for_host_decision() {
         (1, 10.0, 16.0, 30.0, 16.0)
     );
     let (status, decided) = handle(recognizer, &drag_decision(1, MLN_GESTURE_DRAG_PAN), 24.0);
-    assert_eq!((status, decided.handled), (MLN_STATUS_OK, true));
-    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 30.0, 16.0), 1000.0);
+    assert_eq!((status, decided.handled, decided.pointer_gesture_active), (MLN_STATUS_OK, true, true));
+    let (_, lifted) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 30.0, 16.0), 1000.0);
+    assert!(!lifted.pointer_gesture_active);
     let camera = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera;
     assert!(camera.center.longitude() < 0.0, "{:?}", camera.center);
 
@@ -410,11 +415,58 @@ fn deferred_drag_waits_for_host_decision() {
     let before = camera.center;
     handle(recognizer, &down(2, 10.0, 16.0, MLN_GESTURE_DRAG_DEFER, 0), 1100.0);
     handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 40.0, 16.0), 1116.0);
-    assert!(handle(recognizer, &drag_decision(2, MLN_GESTURE_DRAG_NONE), 1124.0).1.handled);
-    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 70.0, 16.0), 1140.0);
+    let (_, declined) = handle(recognizer, &drag_decision(2, MLN_GESTURE_DRAG_NONE), 1124.0);
+    assert_eq!((declined.handled, declined.pointer_gesture_active), (true, false));
+    let (_, ignored_move) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 70.0, 16.0), 1140.0);
+    assert_eq!((ignored_move.handled, ignored_move.pointer_gesture_active), (false, false));
     handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 70.0, 16.0), 2000.0);
     let after = map::resolve(map).unwrap().map.camera().and_then(Completion::wait).unwrap().camera.center;
     assert_abs_diff_eq!(after.longitude(), before.longitude(), epsilon = 1e-9);
+
+    mln_gesture_recognizer_release(recognizer);
+    release_map(map);
+    release(runtime);
+}
+
+#[test]
+fn pinch_waits_for_touch_slop_and_reports_pointer_gesture_active() {
+    let runtime = create();
+    let map = create_map(runtime, &map_options(1.0));
+    let mut opts = options();
+    opts.metrics.fields = MLN_GESTURE_METRIC_TOUCH_SLOP;
+    opts.metrics.touch_slop = 18.0;
+    let recognizer = create_recognizer(map, Some(&opts)).unwrap();
+
+    let touch_down = |id: u32, x: f64, y: f64| {
+        let down = mln_gesture_pointer_down {
+            id,
+            kind: MLN_POINTER_KIND_TOUCH,
+            position: point(x, y),
+            drag_action: MLN_GESTURE_DRAG_PAN,
+            flags: MLN_GESTURE_POINTER_ALLOW_PINCH | MLN_GESTURE_POINTER_ALLOW_TAP_DRAG,
+        };
+        input(MLN_GESTURE_INPUT_POINTER_DOWN, mln_gesture_input_data { pointer_down: down })
+    };
+
+    assert!(!handle(recognizer, &touch_down(1, 90.0, 150.0), 0.0).1.pointer_gesture_active);
+    assert!(!handle(recognizer, &touch_down(2, 210.0, 150.0), 0.0).1.pointer_gesture_active);
+
+    // 10 px spread exceeds pinch_zoom_threshold (0.1 levels) but stays below touch_slop (18 px).
+    assert!(
+        !handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 80.0, 150.0), 16.0).1.pointer_gesture_active
+    );
+    assert!(
+        !handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 220.0, 150.0), 16.0).1.pointer_gesture_active
+    );
+
+    // Crossing touch_slop claims the pinch.
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 60.0, 150.0), 32.0);
+    let (status, active) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 240.0, 150.0), 32.0);
+    assert_eq!((status, active.handled, active.pointer_gesture_active), (MLN_STATUS_OK, true, true));
+
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_CANCEL, 1, 60.0, 150.0), 48.0);
+    let (_, ended) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_CANCEL, 2, 240.0, 150.0), 48.0);
+    assert!(!ended.pointer_gesture_active);
 
     mln_gesture_recognizer_release(recognizer);
     release_map(map);

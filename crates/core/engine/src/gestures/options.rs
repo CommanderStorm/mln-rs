@@ -270,10 +270,10 @@ impl Default for GestureBehavior {
 /// recognition thresholds. Distances are in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GestureMetrics {
-    /// How far a touch press may move and still be a tap; drags start past it.
+    /// How far a touch or pen gesture may move before it starts; drags,
+    /// tap-drags, and two-finger transforms start past it.
     pub touch_slop: f64,
-    /// How far a mouse or pen press may move and still be a tap; drags start
-    /// past it.
+    /// How far a mouse press may move and still be a tap; drags start past it.
     pub pointer_slop: f64,
     /// Maximum distance between the two taps of a double tap, and maximum
     /// travel of a two-finger tap's fingers.

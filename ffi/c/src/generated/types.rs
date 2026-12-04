@@ -2545,9 +2545,10 @@ pub type mln_gesture_metric_fields = u32;
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_metrics {
     pub fields: mln_gesture_metric_fields,
-    /// How far a touch press may move before a drag starts. Not negative.
+    /** How far a touch or pen gesture may move before a drag, tap-drag, or
+ two-finger transform starts. Not negative.*/
     pub touch_slop: f64,
-    /// How far a mouse or pen press may move before a drag starts. Not negative.
+    /// How far a mouse press may move before a drag starts. Not negative.
     pub pointer_slop: f64,
     /** Maximum distance between taps of a double tap or travel of a two-finger
  tap.*/
@@ -2901,6 +2902,12 @@ pub struct mln_gesture_result {
     /// The events that this input or tick reported, in order.
     pub event_count: usize,
     pub events: [mln_gesture_event; 4usize],
+    /** Whether a pointer gesture has crossed its thresholds and is actively
+ driving the camera or a box zoom. False while pointers remain within slop,
+ wait on MLN_GESTURE_INPUT_DRAG_DECISION, or have no enabled gesture, so
+ hosts can wait until the map claims the gesture before consuming pointer
+ moves or taking focus.*/
+    pub pointer_gesture_active: bool,
 }
 /** A handle to a JavaScript object in this module instance's object table.
 

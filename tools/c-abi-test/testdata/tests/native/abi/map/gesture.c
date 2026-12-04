@@ -216,10 +216,11 @@ static void deferred_drag_waits_for_a_decision(void) {
 
   mln_gesture_input down = pointer_down(1, 20, 20);
   down.data.pointer_down.drag_action = MLN_GESTURE_DRAG_DEFER;
-  handle(recognizer, down, 0);
+  TEST_ASSERT_FALSE(handle(recognizer, down, 0).pointer_gesture_active);
   mln_gesture_result pending = handle(
     recognizer, pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 60, 20), 16
   );
+  TEST_ASSERT_FALSE(pending.pointer_gesture_active);
   TEST_ASSERT_EQUAL_size_t(1, pending.event_count);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_GESTURE_EVENT_DRAG_PENDING, pending.events[0].type
@@ -251,13 +252,19 @@ static void deferred_drag_waits_for_a_decision(void) {
     .id = 1,
     .drag_action = MLN_GESTURE_DRAG_PAN,
   };
-  TEST_ASSERT_TRUE(handle(recognizer, decide, 24).handled);
+  mln_gesture_result decided = handle(recognizer, decide, 24);
+  TEST_ASSERT_TRUE(decided.handled);
+  TEST_ASSERT_TRUE(decided.pointer_gesture_active);
   mln_runtime_event change = {0};
   TEST_ASSERT_TRUE(mln_test_await_event_matching(
     runtime, is_gesture_change, &change, mln_test_deadline_default()
   ));
   TEST_ASSERT_EQUAL_UINT32(
     MLN_CAMERA_CHANGE_PART_PAN, change.payload.camera_change.parts
+  );
+  TEST_ASSERT_FALSE(
+    handle(recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 60, 20), 40)
+      .pointer_gesture_active
   );
 
   mln_gesture_recognizer_release(recognizer);
