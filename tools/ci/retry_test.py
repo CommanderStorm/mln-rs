@@ -76,7 +76,7 @@ class RetryTest(unittest.TestCase):
             {"name": "ci-passed", "conclusion": "failure"},
             {"name": "web-preview", "conclusion": "skipped"},
         ]
-        target = "target (android)"
+        target = "target (android, vulkan)"
         for failed in (
             ["Set up job"],
             ["Run ./.github/actions/setup-ci-deps"],
@@ -106,7 +106,7 @@ class RetryTest(unittest.TestCase):
         self.assertTrue(
             retryable(
                 [
-                    make_job("target (android)", "Boot Android emulator"),
+                    make_job("target (android, vulkan)", "Boot Android emulator"),
                     make_job("backend (linux-x64, vulkan)", "Install lavapipe"),
                     *aggregates,
                 ]
@@ -124,11 +124,11 @@ class RetryTest(unittest.TestCase):
     def test_non_terminal_or_missing_aggregate_do_not_retry(self):
         aggregates = [{"name": "ci-passed", "conclusion": "failure"}]
         self.assertFalse(retryable(aggregates))
-        self.assertFalse(retryable([make_job("target (ios)", "Boot iOS simulator")]))
+        self.assertFalse(retryable([make_job("target (ios, metal)", "Boot iOS simulator")]))
         self.assertFalse(
             retryable(
                 [
-                    make_job("target (ios)", "Boot iOS simulator"),
+                    make_job("target (ios, metal)", "Boot iOS simulator"),
                     *aggregates,
                     {"name": "other", "conclusion": "cancelled"},
                 ]

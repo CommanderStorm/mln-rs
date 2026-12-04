@@ -3,8 +3,11 @@
 #USAGE flag "--clippy-targets <targets>" default="" help="Comma-separated Rust target triples to lint with clippy"
 #USAGE flag "--test-target <target>" default="" help="Rust target triple to test with cargo nextest"
 #USAGE flag "--backend <backend>" default="" help="The backend, as MLN_RENDER_BACKEND names it, if any"
+#USAGE flag "--backend-only" help="Only the tests that depend on the backend (tools/ci/backend-filter.sh), as the host backend jobs run"
 # Lints and tests the packages that tools/ci/target-packages.sh lists, with
-# nextest's target profile (.config/nextest.toml).
+# nextest's target profile (.config/nextest.toml). With --backend-only, it
+# tests only those of them that depend on --backend: a target's job for a
+# backend other than its main one.
 set -euo pipefail
 source tools/dev-shell.sh
 
@@ -24,6 +27,10 @@ fi
 
 if [[ -n ${usage_test_target:-} ]]; then
     rustup target add "$usage_test_target"
+    filter=()
+    if [[ ${usage_backend_only:-false} == true ]]; then
+        filter=(-E "$(tools/ci/backend-filter.sh "${usage_backend:-}")")
+    fi
     if [[ -n ${usage_backend:-} ]]; then
         export MLN_RENDER_BACKEND="$usage_backend"
         export MLN_VULKAN_VALIDATION=0 MTL_DEBUG_LAYER=0 MTL_DEBUG_LAYER_ERROR_MODE=assert
@@ -31,5 +38,5 @@ if [[ -n ${usage_test_target:-} ]]; then
         [[ $usage_backend == vulkan && $usage_test_target != *-android* ]] && MLN_VULKAN_VALIDATION=abort
         [[ $usage_backend == metal ]] && MTL_DEBUG_LAYER=1
     fi
-    dev_shell cargo nextest run --profile target --target "$usage_test_target" "${packages[@]}"
+    dev_shell cargo nextest run --profile target --target "$usage_test_target" "${packages[@]}" ${filter[@]+"${filter[@]}"}
 fi

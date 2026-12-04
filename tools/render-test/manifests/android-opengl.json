@@ -1,0 +1,16 @@
+{
+  "suites": ["../testdata/mln-rs", "../testdata/style-spec"],
+  "assets": ["../testdata/assets", "../testdata/style-spec/assets"],
+  "expectations": "../expectations",
+  "allowed": [
+    "../allowed.json",
+    "../allowed-opengl.json",
+    "../allowed-swiftshader.json"
+  ],
+  "ignores": [
+    "../ignores/all.json",
+    "../ignores/non-apple.json",
+    "../ignores/opengl.json",
+    "../ignores/android-swiftshader.json"
+  ]
+}

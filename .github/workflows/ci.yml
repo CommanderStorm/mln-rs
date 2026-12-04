@@ -335,15 +335,20 @@ jobs:
           codecov-token: ${{ secrets.CODECOV_TOKEN }}
 
   # Cross-compiled targets linted with clippy and tested on their simulator,
-  # emulator, or virtual machine through devices-cli (`mise run ci:target`).
-  # iOS also checks that the C library imports only public symbols
-  # (`mise run check:ios-symbols`).
+  # emulator, or virtual machine through devices-cli (`mise run ci:target`),
+  # on each target's main backend. As the backend jobs do for the hosts, a
+  # target's other backends each run only the tests that depend on the backend
+  # (`--backend-only`), without clippy: OpenGL ES on Android's emulator
+  # (SwiftShader through ANGLE) and FreeBSD's virtual machine (Mesa's
+  # llvmpipe). OpenHarmony's emulator has a Vulkan loader but no Vulkan
+  # device, so it tests OpenGL ES only. iOS also checks that the C library
+  # imports only public symbols (`mise run check:ios-symbols`).
   target:
     needs: plan
     if:
       ${{ github.event.pull_request.state != 'closed' &&
       contains(fromJSON(needs.plan.outputs.jobs), 'target') }}
-    name: target (${{ matrix.target }})
+    name: target (${{ matrix.target }}, ${{ matrix.backend }})
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.target) }}
@@ -371,9 +376,12 @@ jobs:
           CLIPPY_TARGETS: ${{ matrix.clippy_targets }}
           TEST_TARGET: ${{ matrix.test_target }}
           BACKEND: ${{ matrix.backend }}
-        run: >-
-          mise run ci:target --clippy-targets "$CLIPPY_TARGETS" --test-target
-          "$TEST_TARGET" --backend "$BACKEND"
+          BACKEND_ONLY: ${{ matrix.backend_only }}
+        run: |
+          backend_only=()
+          [[ "$BACKEND_ONLY" == true ]] && backend_only=(--backend-only)
+          mise run ci:target --clippy-targets "$CLIPPY_TARGETS" --test-target \
+            "$TEST_TARGET" --backend "$BACKEND" ${backend_only[@]+"${backend_only[@]}"}
 
       - name: Check the iOS library's imports
         if: ${{ matrix.target == 'ios' }}
@@ -383,7 +391,9 @@ jobs:
         if: ${{ failure() && matrix.device != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: device-logs-${{ matrix.target }}-${{ github.run_attempt }}
+          name:
+            device-logs-${{ matrix.target }}-${{ matrix.backend }}-${{
+            github.run_attempt }}
           path: ~/.local/state/devices-cli/logs
           if-no-files-found: ignore
 
@@ -409,7 +419,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: render-tests-${{ matrix.target }}
+          name: render-tests-${{ matrix.target }}-${{ matrix.backend }}
           path: target/*/tmp/render_tests*
           if-no-files-found: ignore
 
@@ -419,7 +429,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-report-render-${{ matrix.target }}
+          name: ci-report-render-${{ matrix.target }}-${{ matrix.backend }}
           path: target/*/tmp/render_tests*/*.json
           retention-days: 1
           if-no-files-found: ignore

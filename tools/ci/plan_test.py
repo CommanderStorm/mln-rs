@@ -198,7 +198,18 @@ class PlanTest(unittest.TestCase):
                     ),
                     "test_target": "x86_64-linux-android",
                     "backend": "vulkan",
-                }
+                },
+                {
+                    "target": "android",
+                    "runner": "blacksmith-4vcpu-ubuntu-2604",
+                    "mise_env": "target-android",
+                    "device": "Android emulator",
+                    "device_command": "bash tools/ci/boot-android.sh",
+                    "clippy_targets": "",
+                    "test_target": "x86_64-linux-android",
+                    "backend": "gl",
+                    "backend_only": "true",
+                },
             ],
         )
 
@@ -247,7 +258,18 @@ class PlanTest(unittest.TestCase):
                     "clippy_targets": "x86_64-unknown-freebsd",
                     "test_target": "x86_64-unknown-freebsd",
                     "backend": "vulkan",
-                }
+                },
+                {
+                    "target": "freebsd",
+                    "runner": "blacksmith-4vcpu-ubuntu-2604",
+                    "mise_env": "target-freebsd",
+                    "device": "FreeBSD virtual machine",
+                    "device_command": "bash tools/ci/boot-freebsd.sh",
+                    "clippy_targets": "",
+                    "test_target": "x86_64-unknown-freebsd",
+                    "backend": "gl",
+                    "backend_only": "true",
+                },
             ],
         )
 

@@ -43,8 +43,10 @@ threads-required = "num-test-threads"
 # The tests that depend on the backend: the packages whose tests render with the one that
 # MLN_RENDER_BACKEND names, or make devices of each backend under its validation. CI's backend
 # jobs (`mise run ci:test --backend-only <backend>`) narrow this further to the selected
-# backend's crate plus `mln-rs-runtime` and `mln-rs-render-test`, so each backend job does not
-# re-run unrelated GPU backend crates or `mln-rs-c`'s backend-independent unit tests. The
+# backend's crate plus `mln-rs-runtime` and `mln-rs-render-test` (tools/ci/backend-filter.sh),
+# so each backend job does not re-run unrelated GPU backend crates or `mln-rs-c`'s
+# backend-independent unit tests; a target's backend jobs (`mise run ci:target --backend-only`)
+# apply the same filter to the target profile. The
 # render suite through the worker codec doesn't depend on the backend.
 [profile.backend]
 default-filter = """

@@ -147,6 +147,20 @@
   },
   {
     "job": "target",
+    "variant": "android-gl",
+    "unit": "android",
+    "target": "android",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-android",
+    "device": "Android emulator",
+    "device_command": "bash tools/ci/boot-android.sh",
+    "clippy_targets": "",
+    "test_target": "x86_64-linux-android",
+    "backend": "gl",
+    "backend_only": "true"
+  },
+  {
+    "job": "target",
     "variant": "ios",
     "unit": "ios",
     "target": "ios",
@@ -170,6 +184,20 @@
     "clippy_targets": "x86_64-unknown-freebsd",
     "test_target": "x86_64-unknown-freebsd",
     "backend": "vulkan"
+  },
+  {
+    "job": "target",
+    "variant": "freebsd-gl",
+    "unit": "freebsd",
+    "target": "freebsd",
+    "runner": "blacksmith-4vcpu-ubuntu-2604",
+    "mise_env": "target-freebsd",
+    "device": "FreeBSD virtual machine",
+    "device_command": "bash tools/ci/boot-freebsd.sh",
+    "clippy_targets": "",
+    "test_target": "x86_64-unknown-freebsd",
+    "backend": "gl",
+    "backend_only": "true"
   },
   {
     "job": "target",

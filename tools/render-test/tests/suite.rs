@@ -8,7 +8,9 @@
 // Windows, a few more (ignores/d3d12.json). OpenGL's manifests allow a few
 // tests more pixels than the others (allowed-opengl.json). Android's Vulkan
 // manifest adds what Mali GPUs draw differently (ignores/mali.json), as the
-// Pixel 9 that CI tests on has, OpenHarmony's what the emulator's Mesa
+// Pixel 9 that CI tests on has, and its OpenGL manifest what the emulator's
+// SwiftShader draws differently (ignores/android-swiftshader.json,
+// allowed-swiftshader.json), OpenHarmony's what the emulator's Mesa
 // llvmpipe draws differently (ignores/ohos-llvmpipe.json), and iOS's Metal
 // manifest what the iOS simulator can't draw (ignores/ios.json).
 //
@@ -28,6 +30,7 @@ pub(crate) fn manifest() -> PathBuf {
         Ok("metal") if cfg!(target_os = "ios") => "ios-metal",
         Ok("metal") => "macos-metal",
         Ok("gl" | "gl-desktop") if cfg!(target_env = "ohos") => "ohos-opengl",
+        Ok("gl" | "gl-desktop") if cfg!(target_os = "android") => "android-opengl",
         Ok("gl" | "gl-desktop") => "linux-opengl",
         _ if cfg!(target_vendor = "apple") => "macos-wgpu",
         Ok("vulkan") if cfg!(target_os = "android") => "android-vulkan",
