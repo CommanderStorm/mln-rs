@@ -31,7 +31,7 @@ exclude = ["patches/*"]
 # Every package is published at this version. The release pull request
 # bumps it here and in the in-repo [workspace.dependencies] below
 # (RELEASING.md).
-version = "0.0.22"
+version = "0.0.23"
 edition = "2024"
 # The oldest Rust the packages build with (mlt-core 0.24 needs 1.98). CI's
 # msrv job builds the workspace with it.
@@ -50,36 +50,36 @@ categories = ["graphics", "science::geo"]
 
 [workspace.dependencies]
 # In-repo libraries. The exact version keeps a release's packages together.
-mln_builtins = { package = "mln-rs-builtins", path = "crates/core/builtins", version = "=0.0.22" }
-mln_camera_scale = { package = "mln-rs-camera-scale", path = "crates/plugins/camera-scale", version = "=0.0.22" }
-mln_color_expressions = { package = "mln-rs-color-expressions", path = "crates/plugins/color-expressions", version = "=0.0.22" }
-mln_d3d12 = { package = "mln-rs-d3d12", path = "crates/backends/d3d12", version = "=0.0.22" }
-mln_debug_overlays = { package = "mln-rs-debug-overlays", path = "crates/plugins/debug-overlays", version = "=0.0.22" }
+mln_builtins = { package = "mln-rs-builtins", path = "crates/core/builtins", version = "=0.0.23" }
+mln_camera_scale = { package = "mln-rs-camera-scale", path = "crates/plugins/camera-scale", version = "=0.0.23" }
+mln_color_expressions = { package = "mln-rs-color-expressions", path = "crates/plugins/color-expressions", version = "=0.0.23" }
+mln_d3d12 = { package = "mln-rs-d3d12", path = "crates/backends/d3d12", version = "=0.0.23" }
+mln_debug_overlays = { package = "mln-rs-debug-overlays", path = "crates/plugins/debug-overlays", version = "=0.0.23" }
 mln_bench_workload = { package = "mln-rs-bench-workload", path = "tools/bench/workload" }
 # Without its default features, the in-process font-face shaper and SQLite:
 # the packages that render turn the shaper on, and those that cache or keep
 # offline regions SQLite, so that examples/web leaves both out
 # (crates/core/engine/Cargo.toml).
-mln_engine = { package = "mln-rs-engine", path = "crates/core/engine", version = "=0.0.22", default-features = false }
-mln_gfx = { package = "mln-rs-gfx", path = "crates/core/gfx", version = "=0.0.22" }
-mln_gl = { package = "mln-rs-gl", path = "crates/backends/gl", version = "=0.0.22" }
-mln_glsl = { package = "mln-rs-glsl", path = "crates/backends/glsl", version = "=0.0.22" }
-mln_image_process = { package = "mln-rs-image-process", path = "crates/plugins/image-process", version = "=0.0.22" }
-mln_location_puck = { package = "mln-rs-location-puck", path = "crates/plugins/location-puck", version = "=0.0.22" }
-mln_mtl = { package = "mln-rs-mtl", path = "crates/backends/metal", version = "=0.0.22" }
-mln_ngon = { package = "mln-rs-ngon", path = "crates/plugins/ngon", version = "=0.0.22" }
-mln_opening_hours = { package = "mln-rs-opening-hours", path = "crates/plugins/opening-hours", version = "=0.0.22" }
-mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = "=0.0.22" }
+mln_engine = { package = "mln-rs-engine", path = "crates/core/engine", version = "=0.0.23", default-features = false }
+mln_gfx = { package = "mln-rs-gfx", path = "crates/core/gfx", version = "=0.0.23" }
+mln_gl = { package = "mln-rs-gl", path = "crates/backends/gl", version = "=0.0.23" }
+mln_glsl = { package = "mln-rs-glsl", path = "crates/backends/glsl", version = "=0.0.23" }
+mln_image_process = { package = "mln-rs-image-process", path = "crates/plugins/image-process", version = "=0.0.23" }
+mln_location_puck = { package = "mln-rs-location-puck", path = "crates/plugins/location-puck", version = "=0.0.23" }
+mln_mtl = { package = "mln-rs-mtl", path = "crates/backends/metal", version = "=0.0.23" }
+mln_ngon = { package = "mln-rs-ngon", path = "crates/plugins/ngon", version = "=0.0.23" }
+mln_opening_hours = { package = "mln-rs-opening-hours", path = "crates/plugins/opening-hours", version = "=0.0.23" }
+mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = "=0.0.23" }
 mln_plugin_c = { package = "mln-rs-plugin-c", path = "ffi/plugin-c" }
-mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.22" }
+mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.23" }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one.
-mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", version = "=0.0.22", default-features = false }
-mln_style = { package = "mln-rs-style", path = "crates/core/style", version = "=0.0.22" }
-mln_vulkan = { package = "mln-rs-vulkan", path = "crates/backends/vulkan", version = "=0.0.22" }
-mln_wire = { package = "mln-rs-wire", path = "crates/core/wire", version = "=0.0.22" }
-mln_wire_derive = { package = "mln-rs-wire-derive", path = "crates/core/wire-derive", version = "=0.0.22" }
-mln_webgpu = { package = "mln-rs-webgpu", path = "crates/backends/webgpu", version = "=0.0.22" }
+mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", version = "=0.0.23", default-features = false }
+mln_style = { package = "mln-rs-style", path = "crates/core/style", version = "=0.0.23" }
+mln_vulkan = { package = "mln-rs-vulkan", path = "crates/backends/vulkan", version = "=0.0.23" }
+mln_wire = { package = "mln-rs-wire", path = "crates/core/wire", version = "=0.0.23" }
+mln_wire_derive = { package = "mln-rs-wire-derive", path = "crates/core/wire-derive", version = "=0.0.23" }
+mln_webgpu = { package = "mln-rs-webgpu", path = "crates/backends/webgpu", version = "=0.0.23" }
 # The image comparison of the tests. Not published.
 image_diff = { package = "mln-rs-image-diff", path = "tools/image-diff" }
 # The render and query test runner, for the render tests of the plugin

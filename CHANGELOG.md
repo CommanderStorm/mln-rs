@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.0.23](https://github.com/maplibre/mln-rs/compare/v0.0.22...v0.0.23) - 2026-12-04
+
+- feat(examples): preview every style live in the web demo's style picker ([#843](https://github.com/maplibre/mln-rs/pull/843))
+- feat(plugins): add color, regex, opening-hours, camera-scale, and tile-debug expression plugins ([#1383](https://github.com/maplibre/mln-rs/pull/1383))
+- feat(style): add built-in pitch and bearing expressions ([#1382](https://github.com/maplibre/mln-rs/pull/1382))
+- feat(plugin-sdk): add ExpressionPlugin SDK and engine adapter ([#1379](https://github.com/maplibre/mln-rs/pull/1379))
+- feat(c-abi): add custom expression function C ABI and plugin-c adapter ([#1380](https://github.com/maplibre/mln-rs/pull/1380))
+- feat(style): add dynamic expression evaluators and camera/host/tile dependencies ([#1377](https://github.com/maplibre/mln-rs/pull/1377))
+- feat(engine): track camera and host expression invalidation ([#1378](https://github.com/maplibre/mln-rs/pull/1378))
+- refactor(runtime): inline the no-database message into `no_database()` ([#1386](https://github.com/maplibre/mln-rs/pull/1386))
+- feat: an `sqlite` feature, on by default, that apps without a cache database can turn off ([#1385](https://github.com/maplibre/mln-rs/pull/1385))
+
 ## [0.0.22](https://github.com/maplibre/mln-rs/compare/v0.0.21...v0.0.22) - 2026-12-03
 
 - feat(plugins): add collision boxes and tile boundaries debug overlays ([#1369](https://github.com/maplibre/mln-rs/pull/1369))
