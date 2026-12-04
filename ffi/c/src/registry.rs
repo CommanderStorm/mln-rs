@@ -446,6 +446,7 @@ mod tests {
             asset_path: mln_buffer_view { data: core::ptr::null(), size: 0 },
             cache_path: mln_buffer_view { data: core::ptr::null(), size: 0 },
             registry: reg,
+            user_agent: mln_buffer_view { data: core::ptr::null(), size: 0 },
         };
         let mut runtime: mln_runtime = handles::NULL;
         // SAFETY: valid options and out-handle.

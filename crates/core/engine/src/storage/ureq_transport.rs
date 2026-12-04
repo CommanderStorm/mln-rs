@@ -44,7 +44,7 @@ use ureq::unversioned::transport::{
 
 use crate::storage::chrono::rfc1123;
 use crate::storage::http_file_source::{
-    HttpTransport, Transfer, TransferRequest, USER_AGENT, accept_header, range_header, same_origin,
+    HttpTransport, Transfer, TransferRequest, accept_header, range_header, same_origin,
 };
 use crate::storage::redirect::redirect_url;
 use crate::storage::resource::Resource;
@@ -339,12 +339,12 @@ impl Transport {
     /// Starts as many workers as the online file source's default
     /// maximum of concurrent requests. Their client is made with the first
     /// transfer.
-    pub(crate) fn new() -> Self {
-        Self::with_client(Client::new)
+    pub(crate) fn new(user_agent: &Arc<str>) -> Self {
+        Self::with_client(user_agent, Client::new)
     }
 
     /// `new`, with the workers' client from `make` (tests).
-    fn with_client(make: fn() -> Client) -> Self {
+    fn with_client(user_agent: &Arc<str>, make: fn(&str) -> Client) -> Self {
         let client = Arc::new(OnceLock::new());
         let stopping = Arc::new(AtomicBool::new(false));
         let (requests, receiver) = mpsc::channel::<TransferRequest>();
@@ -354,6 +354,7 @@ impl Transport {
             .filter_map(|i| {
                 let worker = Worker {
                     client: Arc::clone(&client),
+                    user_agent: Arc::clone(user_agent),
                     make,
                     requests: Arc::clone(&receiver),
                     stopping: Arc::clone(&stopping),
@@ -394,7 +395,8 @@ impl HttpTransport for Transport {
 /// A worker thread of a [`Transport`].
 struct Worker {
     client: Arc<OnceLock<Client>>,
-    make: fn() -> Client,
+    user_agent: Arc<str>,
+    make: fn(&str) -> Client,
     requests: Arc<Mutex<mpsc::Receiver<TransferRequest>>>,
     stopping: Arc<AtomicBool>,
     /// Tells the transport that the worker returned, when it drops.
@@ -411,7 +413,7 @@ impl Worker {
             if request.is_cancelled() {
                 continue;
             }
-            let client = self.client.get_or_init(self.make);
+            let client = self.client.get_or_init(|| (self.make)(&self.user_agent));
             if self.stopping.load(Ordering::SeqCst) {
                 return;
             }
@@ -465,19 +467,19 @@ fn tls_config() -> TlsConfig {
 }
 
 impl Client {
-    fn new() -> Self {
-        Self::with_parts(TcpConnector::default(), DefaultResolver::default())
+    fn new(user_agent: &str) -> Self {
+        Self::with_parts(user_agent, TcpConnector::default(), DefaultResolver::default())
     }
 
     /// `new` with another per-address connector and resolver (tests).
-    fn with_parts(per_address: impl Connector, resolver: impl Resolver) -> Self {
+    fn with_parts(user_agent: &str, per_address: impl Connector, resolver: impl Resolver) -> Self {
         // As many idle connections as workers, so that a burst of requests
         // finds the connections the last one opened.
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_idle_connections(WORKERS)
             .max_idle_connections_per_host(WORKERS)
-            .user_agent(USER_AGENT)
+            .user_agent(user_agent)
             .tls_config(tls_config())
             .build();
         // ureq's DefaultConnector with HappyEyeballsConnector for its
@@ -586,6 +588,7 @@ mod tests {
     use ureq::unversioned::resolver::ResolvedSocketAddrs;
 
     use super::*;
+    use crate::storage::http_file_source::USER_AGENT;
 
     /// Resolves every host to `addrs`, in order.
     #[derive(Debug)]
@@ -661,6 +664,7 @@ mod tests {
         let dropped: Vec<SocketAddr> = vec!["[2001:db8::1]:80".parse().unwrap(), "[2001:db8::2]:80".parse().unwrap()];
         let attempts = Arc::new(Mutex::new(Vec::new()));
         let client = Client::with_parts(
+            USER_AGENT,
             DroppingConnector { dropped: dropped.clone(), attempts: Arc::clone(&attempts) },
             FixedResolver(vec![dropped[0], dropped[1], server]),
         );
@@ -706,13 +710,27 @@ mod tests {
             }
         });
 
-        let transfer = Client::new()
+        let transfer = Client::new(USER_AGENT)
             .transfer(&Resource::style(&format!("http://{addr}/style.json")), &[("Accept".into(), "*/*".into())])
             .unwrap();
         assert_eq!(200, transfer.status);
         let expected = Some(USER_AGENT.to_ascii_lowercase());
         assert_eq!(expected, received.recv().unwrap());
         assert_eq!(expected, received.recv().unwrap());
+    }
+
+    #[test]
+    fn a_hosts_user_agent_replaces_the_default_without_duplicating_it() {
+        let (addr, server) = serve_one();
+        Client::new("RuntimeApp/1.0")
+            .transfer(
+                &Resource::style(&format!("http://{addr}/style.json")),
+                &[("User-Agent".into(), "OverrideApp/2.0".into())],
+            )
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.contains("\r\nuser-agent: overrideapp/2.0\r\n"), "{request}");
+        assert_eq!(request.matches("user-agent:").count(), 1, "{request}");
     }
 
     /// Takes one connection on a loopback port and never answers it.
@@ -733,7 +751,7 @@ mod tests {
     #[test]
     fn dropping_the_transport_ends_a_transfer_that_waits_for_its_response() {
         let (addr, accepted) = never_answer();
-        let transport = Transport::new();
+        let transport = Transport::new(&Arc::from(USER_AGENT));
         let client = Arc::downgrade(&transport.client);
         let (transfer, _request) = TransferRequest::unanswered(Resource::style(&format!("http://{addr}/style.json")));
         transport.start(transfer);
@@ -751,8 +769,9 @@ mod tests {
         const HANGING: SocketAddr =
             SocketAddr::new(std::net::IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), 80);
         static ATTEMPTS: std::sync::LazyLock<Arc<Mutex<Vec<SocketAddr>>>> = std::sync::LazyLock::new(Arc::default);
-        let transport = Transport::with_client(|| {
+        let transport = Transport::with_client(&Arc::from(USER_AGENT), |user_agent| {
             Client::with_parts(
+                user_agent,
                 DroppingConnector { dropped: vec![HANGING], attempts: Arc::clone(&ATTEMPTS) },
                 FixedResolver(vec![HANGING]),
             )
@@ -815,7 +834,7 @@ mod tests {
             closed.send(()).unwrap();
         });
 
-        let transport = Transport::new();
+        let transport = Transport::new(&Arc::from(USER_AGENT));
         let (transfer, request) = TransferRequest::unanswered(Resource::style(&format!("http://{addr}/style.json")));
         transport.start(transfer);
         was_sent.recv().unwrap();
@@ -849,7 +868,7 @@ mod tests {
             }
         });
 
-        let transport = Transport::new();
+        let transport = Transport::new(&Arc::from(USER_AGENT));
         for _ in 0..2 {
             let (answered, answers) = mpsc::channel();
             let requests: Vec<_> = (0..WORKERS)
@@ -876,7 +895,7 @@ mod tests {
         let (addr, server) = serve_one();
         let mut resource = Resource::source(&format!("http://{addr}/archive.pmtiles"));
         resource.data_range = Some((0, 126));
-        Client::new().transfer(&resource, &[]).unwrap();
+        Client::new(USER_AGENT).transfer(&resource, &[]).unwrap();
         let request = server.join().unwrap();
         assert!(request.contains("\r\nrange: bytes=0-126\r\n"), "{request}");
         assert!(request.contains("\r\naccept-encoding: identity\r\n"), "{request}");
@@ -884,7 +903,7 @@ mod tests {
 
         // A whole resource may come compressed.
         let (addr, server) = serve_one();
-        Client::new().transfer(&Resource::style(&format!("http://{addr}/style.json")), &[]).unwrap();
+        Client::new(USER_AGENT).transfer(&Resource::style(&format!("http://{addr}/style.json")), &[]).unwrap();
         let request = server.join().unwrap();
         assert!(request.contains("\r\naccept-encoding: gzip\r\n"), "{request}");
     }

@@ -266,6 +266,51 @@ fn a_hosts_accept_replaces_a_tiles() {
 }
 
 #[test]
+fn user_agent_defaults_follow_redirects_and_transforms_stay_same_origin() {
+    let other = MockServer::start();
+    let elsewhere = other.mock(|when, then| {
+        when.method("GET").path("/elsewhere.json").header("User-Agent", "RuntimeApp/1.0");
+        then.status(200).body("elsewhere");
+    });
+    let server = MockServer::start();
+    let direct = server.mock(|when, then| {
+        when.method("GET").path("/default.json").header("User-Agent", "RuntimeApp/1.0");
+        then.status(200).body("default");
+    });
+    server.mock(|when, then| {
+        when.method("GET").path("/same-origin.json").header("User-Agent", "OverrideApp/2.0");
+        then.status(302).header("Location", "/redirected.json");
+    });
+    let redirected = server.mock(|when, then| {
+        when.method("GET").path("/redirected.json").header("User-Agent", "OverrideApp/2.0");
+        then.status(200).body("redirected");
+    });
+    server.mock(|when, then| {
+        when.method("GET").path("/cross-origin.json").header("User-Agent", "OverrideApp/2.0");
+        then.status(302).header("Location", other.url("/elsewhere.json"));
+    });
+
+    let mut fs = HTTPFileSource::with_user_agent(Arc::from("RuntimeApp/1.0"));
+    let res = load_once(&fs, Kind::Style, server.url("/default.json"));
+    assert_eq!(None, res.error);
+    assert_eq!(b"default", data(&res));
+    direct.assert_calls(1);
+
+    fs.set_http_header_transform(HttpHeaderTransform::new(Some(Arc::new(|_: Kind, _: &str| {
+        vec![("User-Agent".to_owned(), "OverrideApp/2.0".to_owned())]
+    }))));
+    let res = load_once(&fs, Kind::Style, server.url("/same-origin.json"));
+    assert_eq!(None, res.error);
+    assert_eq!(b"redirected", data(&res));
+    redirected.assert_calls(1);
+
+    let res = load_once(&fs, Kind::Style, server.url("/cross-origin.json"));
+    assert_eq!(None, res.error);
+    assert_eq!(b"elsewhere", data(&res));
+    elsewhere.assert_calls(1);
+}
+
+#[test]
 fn origins_compare_scheme_host_and_effective_port() {
     assert!(same_origin("https://EXAMPLE.test/a", "https://example.test:443/b"));
     assert!(same_origin("http://example.test?a", "http://user@example.test:80#b"));

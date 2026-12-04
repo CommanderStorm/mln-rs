@@ -47,6 +47,10 @@ pub struct RuntimeOptions {
     /// The network status that the runtime's network requests follow. `None`
     /// gives the runtime one of its own, which stays online.
     pub network_status: Option<Arc<NetworkStatus>>,
+    /// The `User-Agent` header of the runtime's HTTP requests outside the
+    /// browser, when a header transform doesn't set its own. `None` uses the
+    /// library's default.
+    pub user_agent: Option<String>,
     /// In the browser, where the browser's fetch looks for a response that
     /// the host fetched ahead before it fetches a whole resource:
     /// `take(url)` returns a promise of the `Response` fetched for exactly
@@ -454,6 +458,8 @@ impl Drop for RuntimeCore {
 /// What the library's own network loading of a runtime follows.
 struct NetworkOptions {
     status: Arc<NetworkStatus>,
+    #[cfg(not(target_family = "wasm"))]
+    user_agent: Option<String>,
     /// [`RuntimeOptions::fetch_preloads`].
     #[cfg(target_family = "wasm")]
     fetch_preloads: Option<js_sys::Function>,
@@ -552,7 +558,14 @@ impl RuntimeCore {
     fn online(&self) -> &Arc<OnlineFileSource> {
         self.online.get_or_init(|| {
             #[cfg(not(target_family = "wasm"))]
-            let online = OnlineFileSource::new(Arc::clone(&self.network_options.status));
+            let online = match &self.network_options.user_agent {
+                Some(user_agent) => {
+                    // Validated in `Runtime::with_parts`.
+                    OnlineFileSource::with_user_agent(Arc::clone(&self.network_options.status), user_agent)
+                        .unwrap_or_else(|_| OnlineFileSource::new(Arc::clone(&self.network_options.status)))
+                }
+                None => OnlineFileSource::new(Arc::clone(&self.network_options.status)),
+            };
             #[cfg(target_family = "wasm")]
             let online = crate::web::online(
                 Arc::clone(&self.network_options.status),
@@ -662,7 +675,8 @@ impl Runtime {
     /// (`web::pump`), never inside the call that sends them.
     ///
     /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) when the
-    /// cache database file can't be opened or created, and in the browser
+    /// cache database file can't be opened or created, or `user_agent` isn't a
+    /// valid HTTP `User-Agent` header value, and in the browser
     /// with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for a cache path.
     pub fn new(options: &RuntimeOptions) -> Result<Runtime, Error> {
         Self::with_registry(options, mln_builtins::registry())
@@ -688,8 +702,13 @@ impl Runtime {
         loader: Option<Arc<dyn FileSource>>,
     ) -> Result<Runtime, Error> {
         let resource_options = resource_options(options)?;
+        if let Some(user_agent) = &options.user_agent {
+            OnlineFileSource::validate_user_agent(user_agent)?;
+        }
         let network_options = NetworkOptions {
             status: options.network_status.clone().unwrap_or_default(),
+            #[cfg(not(target_family = "wasm"))]
+            user_agent: options.user_agent.clone(),
             #[cfg(target_family = "wasm")]
             fetch_preloads: options.fetch_preloads.clone(),
         };
@@ -934,10 +953,10 @@ impl Runtime {
     /// Adds the headers that `transform` returns to the runtime's HTTP
     /// requests: it gets the resource's kind and the URL after any resource
     /// transform, and runs for each attempt of a request, which waits for
-    /// it. Names that the library manages, such as `Range` or `User-Agent`,
-    /// are dropped, and a later value of a name replaces an earlier one. An
-    /// `Accept` replaces the one the library sends for tiles and images. It
-    /// replaces the transform before.
+    /// it. Names that the library manages, such as `Range` or `Host`, are
+    /// dropped, and a later value of a name replaces an earlier one. `Accept`
+    /// and `User-Agent` replace the defaults the library sends. It replaces
+    /// the transform before.
     ///
     /// In the browser, cross-origin requests with added headers require the
     /// server's CORS preflight, and requests with added headers do not follow

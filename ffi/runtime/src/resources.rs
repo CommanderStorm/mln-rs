@@ -398,7 +398,7 @@ impl std::fmt::Debug for ResourceRequest {
 
 /// The headers that the library or the platform manages, which a header
 /// transform can't set.
-const MANAGED_HEADERS: [&str; 15] = [
+const MANAGED_HEADERS: [&str; 14] = [
     "accept-encoding",
     "connection",
     "content-length",
@@ -413,7 +413,6 @@ const MANAGED_HEADERS: [&str; 15] = [
     "trailer",
     "transfer-encoding",
     "upgrade",
-    "user-agent",
 ];
 
 /// Whether the library or the platform manages the HTTP header `name`, in
@@ -476,8 +475,12 @@ mod tests {
             ("X-Token".to_owned(), "a".to_owned()),
             ("Range".to_owned(), "bytes=0-1".to_owned()),
             ("x-token".to_owned(), "b".to_owned()),
-            ("User-Agent".to_owned(), "me".to_owned()),
+            ("Host".to_owned(), "example.invalid".to_owned()),
+            ("User-Agent".to_owned(), "MyApp/1.0".to_owned()),
         ];
-        assert_eq!(vec![("X-Token".to_owned(), "b".to_owned())], sanitize_headers(headers));
+        assert_eq!(
+            vec![("X-Token".to_owned(), "b".to_owned()), ("User-Agent".to_owned(), "MyApp/1.0".to_owned())],
+            sanitize_headers(headers)
+        );
     }
 }

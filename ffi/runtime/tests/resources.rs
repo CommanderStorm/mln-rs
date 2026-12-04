@@ -244,13 +244,17 @@ fn a_resource_transform_rewrites_or_fails_requests() {
 fn a_header_transform_adds_headers() {
     let server = MockServer::start();
     let style = server.mock(|when, then| {
-        when.method("GET").path("/style.json").header("x-token", "secret");
+        when.method("GET").path("/style.json").header("x-token", "secret").header("user-agent", "CustomApp/1.0");
         then.status(200).body(EMPTY_STYLE);
     });
     let runtime = runtime();
     wait(runtime.set_http_header_transform(|kind, _url| {
         assert_eq!(Kind::Style, kind);
-        vec![("X-Token".to_owned(), "secret".to_owned()), ("User-Agent".to_owned(), "spoofed".to_owned())]
+        vec![
+            ("X-Token".to_owned(), "secret".to_owned()),
+            ("User-Agent".to_owned(), "CustomApp/1.0".to_owned()),
+            ("Range".to_owned(), "bytes=0-1".to_owned()),
+        ]
     }));
     let map = map(&runtime);
     wait(map.set_style_url(server.url("/style.json")));
@@ -258,6 +262,36 @@ fn a_header_transform_adds_headers() {
 
     wait(runtime.clear_http_header_transform());
     assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url(server.url("/style.json?2"))).kind);
+}
+
+#[test]
+fn runtime_user_agent_is_validated_and_sent() {
+    for bad in ["", "   ", "bad\r\nagent", "café/1.0"] {
+        let error = Runtime::new(&RuntimeOptions { user_agent: Some(bad.to_owned()), ..RuntimeOptions::default() })
+            .unwrap_err();
+        assert_eq!(ErrorKind::InvalidArgument, error.kind, "{bad:?}");
+    }
+
+    let server = MockServer::start();
+    let default_req = server.mock(|when, then| {
+        when.method("GET").path("/default.json").header("user-agent", "io.openbeta");
+        then.status(200).body(EMPTY_STYLE);
+    });
+    let override_req = server.mock(|when, then| {
+        when.method("GET").path("/override.json").header("user-agent", "PerHost/2.0");
+        then.status(200).body(EMPTY_STYLE);
+    });
+    let runtime = crate::support::TestRuntime(
+        Runtime::new(&RuntimeOptions { user_agent: Some("io.openbeta".to_owned()), ..RuntimeOptions::default() })
+            .unwrap(),
+    );
+    let map = map(&runtime);
+    wait(map.set_style_url(server.url("/default.json")));
+    assert_eq!(1, default_req.calls());
+
+    wait(runtime.set_http_header_transform(|_, _| vec![("User-Agent".to_owned(), "PerHost/2.0".to_owned())]));
+    wait(map.set_style_url(server.url("/override.json")));
+    assert_eq!(1, override_req.calls());
 }
 
 #[test]

@@ -455,11 +455,11 @@ mod tests {
         };
         assert_eq!(set(&mut response, "X-Token", "a"), MLN_STATUS_OK);
         assert_eq!(set(&mut response, "x-token", "b"), MLN_STATUS_OK);
-        assert_eq!(set(&mut response, "X-Other", "c"), MLN_STATUS_OK);
+        assert_eq!(set(&mut response, "User-Agent", "MyApp/1.0"), MLN_STATUS_OK);
         assert_eq!(set(&mut response, "Range", "bytes=0-1"), MLN_STATUS_INVALID_ARGUMENT);
         assert_eq!(
             collection.finish(),
-            vec![("x-token".to_owned(), "b".to_owned()), ("X-Other".to_owned(), "c".to_owned())]
+            vec![("x-token".to_owned(), "b".to_owned()), ("User-Agent".to_owned(), "MyApp/1.0".to_owned())]
         );
         // A finished collection, and one that never started, take nothing.
         assert_eq!(set(&mut response, "X-Token", "a"), MLN_STATUS_INVALID_STATE);

@@ -66,6 +66,7 @@ mod c_abi {
         pub asset_path: mln_buffer_view,
         pub cache_path: mln_buffer_view,
         pub registry: mln_registry,
+        pub user_agent: mln_buffer_view,
     }
 
     #[repr(C)]
@@ -493,6 +494,7 @@ impl CMapHost {
             asset_path: mln_buffer_view::from_str(asset_path),
             cache_path: mln_buffer_view::empty(),
             registry: registry.raw(),
+            user_agent: mln_buffer_view::empty(),
         };
         let mut runtime = MLN_HANDLE_NULL;
         let st = unsafe { c_abi::mln_runtime_create(&raw const rt_opts, &raw mut runtime, &raw mut diag) };

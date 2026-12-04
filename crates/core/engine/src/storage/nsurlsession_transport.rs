@@ -12,9 +12,10 @@
 //! `NSError`'s localized description as the message.
 //!
 //! The host's headers (`TransferRequest::headers`) go with the request too.
-//! The session's delegate drops them from a redirect that leaves the origin.
-//! It keeps the request's `Accept`, which may be the host's in place of the
-//! transport's, as one of its own.
+//! The session's delegate drops them from a redirect that leaves the origin,
+//! restoring the transport's default `User-Agent`. It keeps the request's
+//! `Accept`, which may be the host's in place of the transport's, as one of
+//! its own.
 
 #![expect(unsafe_code, reason = "Foundation through objc2 is the FFI here")]
 
@@ -23,7 +24,7 @@ use std::sync::Arc;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{AnyThread, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_foundation::{
     NSData, NSError, NSHTTPURLResponse, NSInteger, NSMutableURLRequest, NSString, NSURL, NSURLErrorBadServerResponse,
     NSURLErrorCallIsActive, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed,
@@ -36,7 +37,7 @@ use parking_lot::Mutex;
 
 use crate::storage::chrono::rfc1123;
 use crate::storage::http_file_source::{
-    HttpTransport, Transfer, TransferRequest, USER_AGENT, accept_header, range_header, same_origin,
+    HttpTransport, Transfer, TransferRequest, accept_header, range_header, same_origin, user_agent_header,
 };
 use crate::storage::response::{Reason, ResourceError};
 
@@ -52,15 +53,16 @@ const MAXIMUM_CONNECTIONS_PER_HOST: NSInteger = 8;
 const RESPONSE_HEADERS: [&str; 8] =
     ["Last-Modified", "ETag", "Cache-Control", "Expires", "Date", "Age", "Retry-After", "X-Rate-Limit-Reset"];
 
-/// The request headers this transport sets itself. Every other header of a
-/// request is one of the host's.
-const OWN_HEADERS: [&str; 6] =
-    ["Range", "Accept-Encoding", "If-None-Match", "If-Modified-Since", "Accept", "User-Agent"];
+/// The request headers this transport copies across a cross-origin redirect.
+/// `User-Agent` is restored separately to the transport's default so a host's
+/// per-request `User-Agent` does not cross origins.
+const OWN_HEADERS: [&str; 5] = ["Range", "Accept-Encoding", "If-None-Match", "If-Modified-Since", "Accept"];
 
 define_class!(
     /// The session's delegate: drops the host's headers from a redirect to
-    /// another origin.
+    /// another origin and restores the transport's default `User-Agent`.
     #[unsafe(super(NSObject))]
+    #[ivars = Arc<str>]
     struct RedirectDelegate;
 
     unsafe impl NSObjectProtocol for RedirectDelegate {}
@@ -95,6 +97,10 @@ define_class!(
                             redirect.setValue_forHTTPHeaderField(Some(&value), &name);
                         }
                     }
+                    redirect.setValue_forHTTPHeaderField(
+                        Some(&NSString::from_str(self.ivars())),
+                        &NSString::from_str("User-Agent"),
+                    );
                     completion_handler.call((Retained::as_ptr(&redirect).cast::<NSURLRequest>().cast_mut(),));
                 }
                 // Nil: the task finishes with the redirect itself.
@@ -105,8 +111,8 @@ define_class!(
 );
 
 impl RedirectDelegate {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(());
+    fn new(user_agent: Arc<str>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(user_agent);
         // SAFETY: NSObject's designated initializer.
         unsafe { msg_send![super(this), init] }
     }
@@ -117,17 +123,18 @@ impl RedirectDelegate {
 /// flight finish, then releases the session.
 pub(crate) struct NSURLSessionTransport {
     session: Retained<NSURLSession>,
+    user_agent: Arc<str>,
 }
 
 impl NSURLSessionTransport {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(user_agent: Arc<str>) -> Self {
         autoreleasepool(|_| {
             let configuration = NSURLSessionConfiguration::defaultSessionConfiguration();
             configuration.setURLCache(None);
             configuration.setRequestCachePolicy(NSURLRequestCachePolicy::ReloadIgnoringLocalCacheData);
             configuration.setTimeoutIntervalForRequest(IDLE_TIMEOUT_SECONDS);
             configuration.setHTTPMaximumConnectionsPerHost(MAXIMUM_CONNECTIONS_PER_HOST);
-            let delegate = RedirectDelegate::new();
+            let delegate = RedirectDelegate::new(Arc::clone(&user_agent));
             // SAFETY: the session makes its own serial delegate queue, on
             // which the delegate and the completion handlers run.
             let session = unsafe {
@@ -137,7 +144,7 @@ impl NSURLSessionTransport {
                     None,
                 )
             };
-            NSURLSessionTransport { session }
+            NSURLSessionTransport { session, user_agent }
         })
     }
 }
@@ -155,7 +162,7 @@ impl HttpTransport for NSURLSessionTransport {
             return;
         }
         autoreleasepool(|_| {
-            let Some(url_request) = url_request(&request) else {
+            let Some(url_request) = url_request(&request, &self.user_agent) else {
                 request.finish(Err(Box::new(ResourceError::new(Reason::Other, "Invalid URL"))));
                 return;
             };
@@ -214,7 +221,7 @@ struct TaskSlot {
 
 /// The request for `request`'s resource, with the headers it sends. `None`
 /// when NSURL can't parse the URL.
-fn url_request(request: &TransferRequest) -> Option<Retained<NSMutableURLRequest>> {
+fn url_request(request: &TransferRequest, user_agent: &str) -> Option<Retained<NSMutableURLRequest>> {
     let resource = request.resource();
     let url = NSURL::URLWithString(&NSString::from_str(&resource.url))?;
     let url_request = NSMutableURLRequest::requestWithURL(&url);
@@ -236,7 +243,9 @@ fn url_request(request: &TransferRequest) -> Option<Retained<NSMutableURLRequest
     if let Some(accept) = accept_header(resource, request.headers()) {
         set_header("Accept", accept);
     }
-    set_header("User-Agent", USER_AGENT);
+    if let Some(user_agent) = user_agent_header(user_agent, request.headers()) {
+        set_header("User-Agent", user_agent);
+    }
     for (name, value) in request.headers() {
         set_header(name, value);
     }

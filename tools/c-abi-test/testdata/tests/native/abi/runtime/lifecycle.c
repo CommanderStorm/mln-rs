@@ -12,10 +12,29 @@ static void runtime_options_with_small_size(void* descriptor) {
   ((mln_runtime_options*)descriptor)->size = sizeof(mln_runtime_options) - 1;
 }
 
+static void runtime_options_with_user_agent(void* descriptor) {
+  ((mln_runtime_options*)descriptor)->user_agent =
+    MLN_BUFFER_LITERAL("MyApp/1.0");
+}
+
+static void runtime_options_with_line_break_user_agent(void* descriptor) {
+  ((mln_runtime_options*)descriptor)->user_agent =
+    MLN_BUFFER_LITERAL("MyApp/1.0\r\nX-Injected: 1");
+}
+
+static void runtime_options_with_whitespace_user_agent(void* descriptor) {
+  ((mln_runtime_options*)descriptor)->user_agent = MLN_BUFFER_LITERAL("   ");
+}
+
 static const mln_test_validation_case runtime_option_cases[] = {
   {"defaults", NULL, MLN_STATUS_OK, NULL},
+  {"valid user_agent", runtime_options_with_user_agent, MLN_STATUS_OK, NULL},
   {"undersized", runtime_options_with_small_size, MLN_STATUS_INVALID_ARGUMENT,
    "size"},
+  {"user_agent with line break", runtime_options_with_line_break_user_agent,
+   MLN_STATUS_INVALID_ARGUMENT, "User-Agent"},
+  {"whitespace user_agent", runtime_options_with_whitespace_user_agent,
+   MLN_STATUS_INVALID_ARGUMENT, "User-Agent"},
 };
 
 // A rejected creation leaves the output null; an accepted one is released at

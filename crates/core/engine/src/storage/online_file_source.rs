@@ -43,7 +43,7 @@ use crate::log_target;
 use crate::storage::chrono::{Timestamp, now};
 use crate::storage::constants::{ASSET_PROTOCOL, DEFAULT_MAXIMUM_CONCURRENT_REQUESTS, FILE_PROTOCOL};
 use crate::storage::file_source::FileSource;
-use crate::storage::http_file_source::HTTPFileSource;
+use crate::storage::http_file_source::{self, HTTPFileSource};
 use crate::storage::http_header_transform::HttpHeaderTransform;
 use crate::storage::http_timeout::{error_retry_timeout, until};
 use crate::storage::network_status::{NetworkStatus, Status, Subscription};
@@ -580,12 +580,39 @@ impl OnlineCore {
 }
 
 impl OnlineFileSource {
+    /// Checks that `value` is a non-empty HTTP `User-Agent` header value made
+    /// of printable ASCII or horizontal tabs.
+    pub fn validate_user_agent(value: &str) -> Result<(), mln_style::error::Error> {
+        http_file_source::validate_user_agent(value)
+    }
+
     /// A source whose requests run on a thread of its own and follow
     /// `network`.
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub fn new(network: Arc<NetworkStatus>) -> Self {
-        let (mut source, core) = Self::with_core(network);
+        Self::spawn(network, HTTPFileSource::new)
+    }
+
+    /// A source like [`new`](Self::new) whose requests send `user_agent` by
+    /// default unless an [`HttpHeaderTransform`] overrides it.
+    ///
+    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind)
+    /// when `user_agent` isn't a valid HTTP `User-Agent` header value.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn with_user_agent(
+        network: Arc<NetworkStatus>,
+        user_agent: impl Into<String>,
+    ) -> Result<Self, mln_style::error::Error> {
+        let user_agent = user_agent.into();
+        Self::validate_user_agent(&user_agent)?;
+        let user_agent: Arc<str> = Arc::from(user_agent);
+        Ok(Self::spawn(network, move || HTTPFileSource::with_user_agent(user_agent)))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn spawn(network: Arc<NetworkStatus>, make_http: impl FnOnce() -> HTTPFileSource + Send + 'static) -> Self {
+        let (mut source, core) = Self::with_core_http(network, make_http);
         let queue = source.queue.clone();
         // The core, and its HTTP client, are made on the thread.
         let thread = crate::exec::thread::spawn("OnlineFileSource", move || {
@@ -622,7 +649,16 @@ impl OnlineFileSource {
     }
 
     /// The source, and what makes its core.
+    #[cfg(any(target_family = "wasm", test, feature = "bench"))]
     fn with_core(network: Arc<NetworkStatus>) -> (Self, impl FnOnce() -> OnlineCore + Send + 'static) {
+        Self::with_core_http(network, HTTPFileSource::new)
+    }
+
+    /// The source, and what makes its core with `make_http`.
+    fn with_core_http(
+        network: Arc<NetworkStatus>,
+        make_http: impl FnOnce() -> HTTPFileSource + Send + 'static,
+    ) -> (Self, impl FnOnce() -> OnlineCore + Send + 'static) {
         let queue = OnlineQueue::new();
         let reachable = Arc::new(AtomicBool::new(false));
         let reachability = {
@@ -645,7 +681,7 @@ impl OnlineFileSource {
             generation: 0,
             online: true,
             maximum_concurrent_requests: DEFAULT_MAXIMUM_CONCURRENT_REQUESTS,
-            http_file_source: HTTPFileSource::new(),
+            http_file_source: make_http(),
             resource_transform: None,
             network,
             reachable,
@@ -672,7 +708,7 @@ impl OnlineFileSource {
     #[cfg(all(any(test, feature = "bench"), not(target_family = "wasm")))]
     pub(crate) fn driven(
         network: Arc<NetworkStatus>,
-        transport: Arc<dyn crate::storage::http_file_source::HttpTransport>,
+        transport: Arc<dyn http_file_source::HttpTransport>,
         clock: crate::storage::simulated_network::Clock,
     ) -> (Self, OnlineQueue, OnlineCore) {
         let (mut source, core) = Self::with_core(network);

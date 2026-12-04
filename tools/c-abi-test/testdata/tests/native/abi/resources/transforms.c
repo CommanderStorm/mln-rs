@@ -975,6 +975,84 @@ static void a_redirect_keeps_headers_only_within_the_origin(void) {
   mln_test_http_server_stop(other);
 }
 
+static bool request_carried_user_agent(
+  mln_test_http_server* server, const char* path, const char* expected
+) {
+  char value[128];
+  return mln_test_http_server_request_header(
+           server, path, 0, "User-Agent", value, sizeof(value)
+         ) &&
+         strcmp(value, expected) == 0;
+}
+
+static void user_agent_defaults_and_header_transform_overrides_work(void) {
+  static const char runtime_ua[] = "RuntimeApp/1.0";
+  static const char override_ua[] = "OverrideApp/2.0";
+  static const mln_test_http_route other_routes[] = {
+    {.path = "/elsewhere.json",
+     .body = empty_style_json,
+     .body_size = sizeof(empty_style_json) - 1},
+  };
+  mln_test_http_server* other = mln_test_http_server_start(other_routes, 1);
+  static char cross_origin_location[256];
+  char elsewhere[200];
+  mln_test_http_server_url(
+    other, "/elsewhere.json", elsewhere, sizeof(elsewhere)
+  );
+  (void)snprintf(
+    cross_origin_location, sizeof(cross_origin_location), "Location: %s\r\n",
+    elsewhere
+  );
+  const mln_test_http_route routes[] = {
+    {.path = "/default.json",
+     .body = empty_style_json,
+     .body_size = sizeof(empty_style_json) - 1},
+    {.path = "/override.json",
+     .status = 302,
+     .headers = cross_origin_location},
+  };
+  mln_test_http_server* server = mln_test_http_server_start(routes, 2);
+  mln_runtime runtime =
+    mln_test_create_runtime_with_options((mln_runtime_options){
+      .size = sizeof(mln_runtime_options),
+      .user_agent = MLN_BUFFER_LITERAL("RuntimeApp/1.0"),
+    });
+
+  load_from_server(runtime, server, "/default.json", true);
+  TEST_ASSERT_TRUE(
+    request_carried_user_agent(server, "/default.json", runtime_ua)
+  );
+
+  const mln_http_header header = {
+    .name = MLN_BUFFER_LITERAL("User-Agent"),
+    .value = MLN_BUFFER_LITERAL("OverrideApp/2.0"),
+  };
+  const mln_http_header_rule rule = {
+    .size = sizeof(mln_http_header_rule),
+    .flags = MLN_URL_MATCH_GLOB,
+    .url = MLN_BUFFER_LITERAL("**"),
+    .headers = &header,
+    .header_count = 1,
+  };
+  const mln_http_header_transform transform = {
+    .size = sizeof(mln_http_header_transform),
+    .rules = &rule,
+    .rule_count = 1,
+  };
+  MLN_TEST_OK(mln_test_set_http_header_transform(runtime, &transform));
+
+  load_from_server(runtime, server, "/override.json", true);
+  TEST_ASSERT_TRUE(
+    request_carried_user_agent(server, "/override.json", override_ua)
+  );
+  TEST_ASSERT_TRUE(
+    request_carried_user_agent(other, "/elsewhere.json", runtime_ua)
+  );
+  mln_test_destroy_runtime(runtime);
+  mln_test_http_server_stop(server);
+  mln_test_http_server_stop(other);
+}
+
 #endif
 
 MLN_TEST_GROUP {
@@ -994,5 +1072,6 @@ MLN_TEST_GROUP {
   RUN_TEST(a_header_transform_skips_requests_that_are_not_http);
   RUN_TEST(a_redirect_keeps_headers_only_within_the_origin);
   RUN_TEST(header_rules_see_the_rewritten_url);
+  RUN_TEST(user_agent_defaults_and_header_transform_overrides_work);
 #endif
 }

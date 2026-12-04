@@ -290,8 +290,7 @@ fn runtime(bench: &mut Bench) {
         bench.gpu = Some(frontend.gpu());
         frontend.device()
     };
-    let options =
-        RuntimeOptions { asset_path: Some(fixtures.dir().to_owned()), cache_path: None, network_status: None };
+    let options = RuntimeOptions { asset_path: Some(fixtures.dir().to_owned()), ..RuntimeOptions::default() };
     let map_options = MapOptions {
         map: mln_engine::map::MapOptions {
             size: VIEW,

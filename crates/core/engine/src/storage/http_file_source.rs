@@ -6,12 +6,13 @@
 //
 // Request headers: `Range` for data ranges, `If-None-Match` from
 // the prior etag, else `If-Modified-Since` from the prior modification date,
-// user agent `USER_AGENT`, redirects followed. A tile or image
-// request also sends an `Accept` naming what it decodes as (`accept_header`),
-// so that a server that serves a tileset as either MVT or MLT, such as
-// Martin, sends the format the source's `encoding` names. Then the host's
-// headers from the `HttpHeaderTransform`, which a redirect to another origin
-// drops; a host's `Accept` replaces the file source's. Response headers are
+// default user agent (`USER_AGENT` unless configured otherwise), redirects
+// followed. A tile or image request also sends an `Accept` naming what it
+// decodes as (`accept_header`), so that a server that serves a tileset as
+// either MVT or MLT, such as Martin, sends the format the source's `encoding`
+// names. Then the host's headers from the `HttpHeaderTransform`, which a
+// redirect to another origin drops; a host's `Accept` or `User-Agent`
+// replaces the file source's default. Response headers are
 // read with case-insensitive names: `Last-Modified`, `ETag`, `Retry-After`,
 // `X-Rate-Limit-Reset`, and the caching headers, which give the response's
 // caching rules together (`CachingHeaders::freshness`) whatever their order:
@@ -43,9 +44,32 @@ use crate::storage::request::Responder;
 use crate::storage::resource::{Kind, Resource, TileFormat};
 use crate::storage::response::{Caching, Reason, ResourceError, Response};
 
-/// The `User-Agent` of every network request
+/// The default `User-Agent` of network requests outside the browser.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) const USER_AGENT: &str = concat!("mln-rs/", env!("CARGO_PKG_VERSION"));
+
+/// Checks that `value` is a non-empty HTTP `User-Agent` header value made of
+/// printable ASCII or horizontal tabs (RFC 9110 §5.5, and accepted without
+/// error by every platform transport).
+pub(crate) fn validate_user_agent(value: &str) -> Result<(), mln_style::error::Error> {
+    if value.trim().is_empty() {
+        return Err(mln_style::error::Error::invalid_argument("HTTP User-Agent must not be empty"));
+    }
+    if !value.bytes().all(|byte| byte == b'\t' || (0x20..=0x7E).contains(&byte)) {
+        return Err(mln_style::error::Error::invalid_argument(
+            "HTTP User-Agent must contain only printable ASCII characters",
+        ));
+    }
+    Ok(())
+}
+
+/// The default `User-Agent` header for a request that sends the host's
+/// `headers`, or `None` when the host's headers set their own `User-Agent`.
+#[cfg(any(target_vendor = "apple", target_os = "android", test))]
+#[must_use]
+pub(crate) fn user_agent_header<'a>(default: &'a str, headers: &[(String, String)]) -> Option<&'a str> {
+    (!headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("user-agent"))).then_some(default)
+}
 
 /// The value of `line` if it is the header `name`, matched as an
 /// ASCII-case-insensitive prefix.
@@ -148,18 +172,18 @@ pub(crate) trait HttpTransport: Send + Sync {
 }
 
 #[cfg(target_vendor = "apple")]
-fn default_transport() -> Arc<dyn HttpTransport> {
-    Arc::new(crate::storage::nsurlsession_transport::NSURLSessionTransport::new())
+fn default_transport(user_agent: &Arc<str>) -> Arc<dyn HttpTransport> {
+    Arc::new(crate::storage::nsurlsession_transport::NSURLSessionTransport::new(Arc::clone(user_agent)))
 }
 
 #[cfg(target_os = "android")]
-fn default_transport() -> Arc<dyn HttpTransport> {
-    Arc::new(crate::storage::http_url_connection_transport::Transport::new())
+fn default_transport(user_agent: &Arc<str>) -> Arc<dyn HttpTransport> {
+    Arc::new(crate::storage::http_url_connection_transport::Transport::new(user_agent))
 }
 
 #[cfg(not(any(target_family = "wasm", target_vendor = "apple", target_os = "android")))]
-fn default_transport() -> Arc<dyn HttpTransport> {
-    Arc::new(crate::storage::ureq_transport::Transport::new())
+fn default_transport(user_agent: &Arc<str>) -> Arc<dyn HttpTransport> {
+    Arc::new(crate::storage::ureq_transport::Transport::new(user_agent))
 }
 
 /// The response to `resource` from a finished transfer: its status, headers
@@ -425,6 +449,9 @@ pub(crate) struct HTTPFileSource {
     /// provider or the cache can serve everything.
     #[cfg(not(target_family = "wasm"))]
     transport: std::sync::OnceLock<Arc<dyn HttpTransport>>,
+    /// The default `User-Agent` header of transfers on the platform transport.
+    #[cfg(not(target_family = "wasm"))]
+    user_agent: Arc<str>,
     /// The browser's fetch, which is the transport.
     #[cfg(target_family = "wasm")]
     fetch: crate::storage::fetch_transport::FetchTransport,
@@ -437,7 +464,19 @@ impl HTTPFileSource {
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub(crate) fn new() -> Self {
-        HTTPFileSource { transport: std::sync::OnceLock::new(), header_transform: HttpHeaderTransform::default() }
+        Self::with_user_agent(Arc::from(USER_AGENT))
+    }
+
+    /// An HTTP file source whose default `User-Agent` is `user_agent` (already
+    /// validated with [`validate_user_agent`]).
+    #[cfg(not(target_family = "wasm"))]
+    #[must_use]
+    pub(crate) fn with_user_agent(user_agent: Arc<str>) -> Self {
+        HTTPFileSource {
+            transport: std::sync::OnceLock::new(),
+            user_agent,
+            header_transform: HttpHeaderTransform::default(),
+        }
     }
 
     /// An HTTP file source over `transport` (`crate::storage::simulated_network`).
@@ -446,6 +485,7 @@ impl HTTPFileSource {
     pub(crate) fn with_transport(transport: Arc<dyn HttpTransport>) -> Self {
         HTTPFileSource {
             transport: std::sync::OnceLock::from(transport),
+            user_agent: Arc::from(USER_AGENT),
             header_transform: HttpHeaderTransform::default(),
         }
     }
@@ -477,7 +517,7 @@ impl HTTPFileSource {
         let headers = self.header_transform.headers(resource.kind, &resource.url);
         let request = TransferRequest { resource: resource.clone(), headers, responder };
         #[cfg(not(target_family = "wasm"))]
-        self.transport.get_or_init(default_transport).start(request);
+        self.transport.get_or_init(|| default_transport(&self.user_agent)).start(request);
         #[cfg(target_family = "wasm")]
         self.fetch.start(request);
     }
@@ -568,6 +608,25 @@ mod tests {
         assert_eq!(None, accept_header(&tile_of(TileFormat::Mlt), &headers));
         let other = [("X-Token".to_owned(), "a".to_owned())];
         assert_eq!(Some("application/vnd.maplibre-tile, */*;q=0.1"), accept_header(&tile_of(TileFormat::Mlt), &other));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_hosts_user_agent_replaces_the_default() {
+        let headers = [("user-agent".to_owned(), "Custom/1.0".to_owned())];
+        assert_eq!(None, user_agent_header("App/1.0", &headers));
+        let other = [("X-Token".to_owned(), "a".to_owned())];
+        assert_eq!(Some("App/1.0"), user_agent_header("App/1.0", &other));
+    }
+
+    #[test]
+    fn user_agent_validation_accepts_printable_ascii_only() {
+        for valid in ["MyApp/1.0", "io.openbeta", "MyApp/1.0 (Android 15)\tmln-rs"] {
+            assert!(validate_user_agent(valid).is_ok(), "{valid:?}");
+        }
+        for invalid in ["", "   \t ", "bad\r\nvalue", "bad\0value", "bad\x7fvalue", "café/1.0"] {
+            assert!(validate_user_agent(invalid).is_err(), "{invalid:?}");
+        }
     }
 
     /// A browser preflights a cross-origin request whose `Accept` isn't

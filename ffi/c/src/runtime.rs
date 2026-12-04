@@ -44,6 +44,17 @@ pub(crate) fn resolve(runtime: mln_runtime) -> Result<Arc<RuntimeObject>, Error>
     RUNTIMES.get(runtime)
 }
 
+/// The text that `view` holds, or `None` for an empty one.
+///
+/// # Safety
+///
+/// As for [`buffer::text`].
+unsafe fn optional_text(view: crate::generated::types::mln_buffer_view, name: &str) -> Result<Option<String>, Error> {
+    // SAFETY: the caller's contract.
+    let text = unsafe { buffer::text(view, name) }?;
+    Ok((!text.is_empty()).then(|| text.to_owned()))
+}
+
 /// The path that `view` names, or `None` for an empty one.
 ///
 /// # Safety
@@ -51,8 +62,7 @@ pub(crate) fn resolve(runtime: mln_runtime) -> Result<Arc<RuntimeObject>, Error>
 /// As for [`buffer::text`].
 unsafe fn path(view: crate::generated::types::mln_buffer_view, name: &str) -> Result<Option<PathBuf>, Error> {
     // SAFETY: the caller's contract.
-    let text = unsafe { buffer::text(view, name) }?;
-    Ok((!text.is_empty()).then(|| PathBuf::from(text)))
+    unsafe { optional_text(view, name) }.map(|text| text.map(PathBuf::from))
 }
 
 /// `mln_runtime_create()`.
@@ -81,6 +91,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
                     asset_path: path(options.asset_path, "mln_runtime_options.asset_path")?,
                     cache_path: path(options.cache_path, "mln_runtime_options.cache_path")?,
                     network_status: Some(Arc::clone(&NETWORK_STATUS)),
+                    user_agent: optional_text(options.user_agent, "mln_runtime_options.user_agent")?,
                     #[cfg(target_family = "wasm")]
                     fetch_preloads: None,
                 }

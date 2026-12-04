@@ -460,6 +460,10 @@ pub struct mln_runtime_options {
  (the MapLibre Style Spec built-ins plus bundled layer plugins such as
  `org.maplibre.location-puck`).*/
     pub registry: mln_registry,
+    /** The `User-Agent` header of the runtime's HTTP requests outside the
+ browser, when a header transform doesn't set its own. Empty uses the
+ library's default.*/
+    pub user_agent: mln_buffer_view,
 }
 /// Statistics about the frames that a map renders.
 #[repr(C)]

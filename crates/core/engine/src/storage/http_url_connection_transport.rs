@@ -34,7 +34,7 @@ use parking_lot::Mutex;
 
 use crate::storage::chrono::rfc1123;
 use crate::storage::http_file_source::{
-    HttpTransport, Transfer, TransferRequest, USER_AGENT, accept_header, range_header, same_origin,
+    HttpTransport, Transfer, TransferRequest, accept_header, range_header, same_origin, user_agent_header,
 };
 use crate::storage::redirect::{has_http_scheme, redirect_url};
 use crate::storage::response::{Reason, ResourceError};
@@ -73,7 +73,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 impl Transport {
     /// Starts as many workers as the online file source's default maximum
     /// of concurrent requests.
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(user_agent: &Arc<str>) -> Self {
         let (requests, receiver) = mpsc::channel::<TransferRequest>();
         let (running, ended) = mpsc::channel::<()>();
         let receiver = Arc::new(Mutex::new(receiver));
@@ -81,10 +81,11 @@ impl Transport {
             .filter_map(|i| {
                 let receiver = Arc::clone(&receiver);
                 let running = running.clone();
+                let user_agent = Arc::clone(user_agent);
                 crate::exec::thread::spawn(format!("HTTPFileSource {i}"), move || {
                     // Tells the transport that the worker returned, when it drops.
                     let _running = running;
-                    worker(&receiver);
+                    worker(&receiver, &user_agent);
                 })
                 .ok()
             })
@@ -112,7 +113,7 @@ impl HttpTransport for Transport {
     }
 }
 
-fn worker(requests: &Mutex<mpsc::Receiver<TransferRequest>>) {
+fn worker(requests: &Mutex<mpsc::Receiver<TransferRequest>>, user_agent: &str) {
     loop {
         let request = requests.lock().recv();
         let Ok(request) = request else {
@@ -122,7 +123,7 @@ fn worker(requests: &Mutex<mpsc::Receiver<TransferRequest>>) {
             continue;
         }
         let transfer = match mln_style::android::java_vm() {
-            Some(vm) => transfer(&vm, &request),
+            Some(vm) => transfer(&vm, &request, user_agent),
             None => Err(Box::new(ResourceError::new(Reason::Other, "HTTP requests need Android initialization"))),
         };
         request.finish(transfer);
@@ -136,13 +137,13 @@ enum Exchange {
 }
 
 /// Fetches `request`'s resource, following its redirects.
-fn transfer(vm: &JavaVM, request: &TransferRequest) -> Result<Transfer, Box<ResourceError>> {
+fn transfer(vm: &JavaVM, request: &TransferRequest, user_agent: &str) -> Result<Transfer, Box<ResourceError>> {
     let mut url = request.resource().url.clone();
     let mut headers = request.headers();
     for _ in 0..=MAXIMUM_REDIRECTS {
         // A frame of local references for each request of the chain.
         let exchange = vm
-            .attach_current_thread(|env| Ok::<_, JniError>(exchange(env, request, &url, headers)))
+            .attach_current_thread(|env| Ok::<_, JniError>(exchange(env, request, &url, user_agent, headers)))
             .map_err(|error| Box::new(ResourceError::new(Reason::Other, format!("JNI failed: {error}"))))??;
         match exchange {
             Exchange::Done(transfer) => return Ok(transfer),
@@ -163,12 +164,13 @@ fn exchange(
     env: &mut Env<'_>,
     request: &TransferRequest,
     url: &str,
+    user_agent: &str,
     headers: &[(String, String)],
 ) -> Result<Exchange, Box<ResourceError>> {
     if !has_http_scheme(url) {
         return Err(Box::new(ResourceError::new(Reason::Other, format!("Unsupported URL {url}"))));
     }
-    let connection = open(env, request, url, headers).map_err(|error| Box::new(failure(env, &error)))?;
+    let connection = open(env, request, url, user_agent, headers).map_err(|error| Box::new(failure(env, &error)))?;
     let global = env.new_global_ref(&connection).map_err(|error| Box::new(failure(env, &error)))?;
     request.set_cancel_handler(move || disconnect(&global));
     // A connection that hasn't connected yet ignores `disconnect`.
@@ -183,6 +185,7 @@ fn open<'local>(
     env: &mut Env<'local>,
     request: &TransferRequest,
     url: &str,
+    user_agent: &str,
     headers: &[(String, String)],
 ) -> Result<JObject<'local>, JniError> {
     let url = env.new_string(url)?;
@@ -223,7 +226,9 @@ fn open<'local>(
     if let Some(accept) = accept_header(resource, headers) {
         set_header("Accept", accept)?;
     }
-    set_header("User-Agent", USER_AGENT)?;
+    if let Some(user_agent) = user_agent_header(user_agent, headers) {
+        set_header("User-Agent", user_agent)?;
+    }
     for (name, value) in headers {
         set_header(name, value)?;
     }
