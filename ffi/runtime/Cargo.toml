@@ -30,16 +30,19 @@ path = "tests/main.rs"
 # wgpu device or surfaces. A browser build turns on one of `webgpu` and
 # `gl`, so that it carries one backend and its shaders.
 [features]
-default = ["metal", "vulkan", "d3d12", "gl", "sqlite"]
+default = ["metal", "vulkan", "d3d12", "gl", "sqlite-cache"]
 webgpu = ["dep:mln_webgpu", "dep:wgpu"]
 metal = ["dep:mln_mtl"]
 vulkan = ["dep:mln_vulkan"]
 d3d12 = ["dep:mln_d3d12"]
 gl = ["dep:mln_gl"]
-# The ambient cache, offline regions and mbtiles:// sources, in SQLite.
-# Without it, a native runtime keeps the ambient cache in memory. The browser
-# build has none of them, whatever this feature says.
-sqlite = ["mln_engine/sqlite"]
+# The ambient cache, offline regions and mbtiles:// sources, in SQLite. The
+# browser build has none of them, whatever this feature says.
+sqlite-cache = ["mln_engine/sqlite-cache"]
+# The ambient cache in memory, for a native runtime without `sqlite-cache`, whose
+# cache database takes its place when both are on. The browser build has no
+# ambient cache, whatever this feature says.
+memory-cache = ["mln_engine/memory-cache"]
 # `bench`, the entry points to internal stages that the benchmarks
 # (tools/bench) measure. Not API: hidden from the documentation.
 bench = [

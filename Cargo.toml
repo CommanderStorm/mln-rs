@@ -559,7 +559,7 @@ categories = ["graphics", "rendering::engine", "science::geo"]
 # The backends that sessions render with (ffi/runtime/Cargo.toml),
 # each with its crate re-exported: by default the native ones.
 [features]
-default = ["metal", "vulkan", "d3d12", "gl", "sqlite"]
+default = ["metal", "vulkan", "d3d12", "gl", "sqlite-cache"]
 webgpu = ["mln_runtime/webgpu", "dep:mln_webgpu"]
 metal = ["mln_runtime/metal", "dep:mln_mtl"]
 vulkan = ["mln_runtime/vulkan", "dep:mln_vulkan"]
@@ -567,10 +567,14 @@ d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
 gl = ["mln_runtime/gl", "dep:mln_gl"]
 # The ambient cache, offline regions and mbtiles:// sources, in SQLite. An app
 # links one sqlite3, so its own rusqlite must agree with mln-rs's on a version.
-# Without this feature mln-rs links no SQLite and keeps the ambient cache in
-# memory, and `RuntimeOptions::cache_path` and offline regions fail with
-# `ErrorKind::Unsupported`.
-sqlite = ["mln_runtime/sqlite", "mln_engine/sqlite"]
+# Without this feature mln-rs links no SQLite, and `RuntimeOptions::cache_path`
+# and offline regions fail with `ErrorKind::Unsupported`, as does the ambient
+# cache unless `memory-cache` is on.
+sqlite-cache = ["mln_runtime/sqlite-cache", "mln_engine/sqlite-cache"]
+# The ambient cache in memory, for an app that leaves `sqlite-cache` off. With
+# `sqlite-cache` on too, the cache database is the ambient cache, and this feature
+# changes nothing. The browser build has no ambient cache.
+memory-cache = ["mln_runtime/memory-cache", "mln_engine/memory-cache"]
 
 [dependencies]
 geo-types.workspace = true

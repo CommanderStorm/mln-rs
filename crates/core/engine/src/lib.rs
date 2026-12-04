@@ -18,7 +18,7 @@ pub mod image;
 pub mod layer;
 pub mod map;
 mod map_mode;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 pub mod offline;
 pub mod placement;
 pub mod plugin;
@@ -58,7 +58,7 @@ pub mod __private {
 /// `mln_c` reports it under (`mln_c::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_engine::general";
-    #[cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "only the database logs"))]
+    #[cfg_attr(not(feature = "sqlite-cache"), expect(dead_code, reason = "only the database logs"))]
     pub(crate) const DATABASE: &str = "mln_engine::database";
     pub(crate) const HTTP_REQUEST: &str = "mln_engine::http_request";
     pub(crate) const PARSE_TILE: &str = "mln_engine::parse_tile";

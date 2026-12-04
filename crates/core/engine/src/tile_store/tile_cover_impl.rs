@@ -358,7 +358,7 @@ impl ScanCover {
 
     /// The cover at zoom `z` of `geom` in the world square, which spans 0 to
     /// 1 on both axes.
-    #[cfg(feature = "sqlite")]
+    #[cfg(feature = "sqlite-cache")]
     pub(crate) fn new_in_world_square(z: i32, geom: &Geometry<f64>) -> ScanCover {
         let scale = 2f64.powi(z);
         let Ok(this) = Self::build(z, geom, |p: Point<f64>| Ok::<_, Infallible>(Point::new(p.x * scale, p.y * scale)));

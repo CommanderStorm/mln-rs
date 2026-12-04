@@ -55,9 +55,9 @@ pub(crate) trait ErasedSourceType: Send + Sync + 'static {
     fn metadata_changed(&self, previous: &Source, source: &Source) -> bool;
     fn attribution(&self, source: &Source) -> Option<String>;
     fn summary(&self, source: &Source) -> SourceSummary;
-    #[cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "only offline downloads ask"))]
+    #[cfg_attr(not(feature = "sqlite-cache"), expect(dead_code, reason = "only offline downloads ask"))]
     fn offline(&self, source: &Source) -> OfflineResources;
-    #[cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "only offline downloads ask"))]
+    #[cfg_attr(not(feature = "sqlite-cache"), expect(dead_code, reason = "only offline downloads ask"))]
     fn offline_tileset(&self, source: &Source, tilejson: &[u8]) -> Result<Tileset, String>;
     fn query_feature_extension(
         &self,

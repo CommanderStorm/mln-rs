@@ -1,4 +1,4 @@
-// The database work runs on a thread pool. Needs the `sqlite` feature.
+// The database work runs on a thread pool. Needs the `sqlite-cache` feature.
 //
 // A database that doesn't open or query and data that doesn't decompress
 // answer the request with an `Other` error carrying the message.

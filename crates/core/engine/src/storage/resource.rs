@@ -126,7 +126,7 @@ pub enum TileFormat {
 pub struct LoadingMethod(pub u8);
 
 impl LoadingMethod {
-    #[cfg(test)]
+    #[cfg(all(test, any(feature = "sqlite-cache", all(feature = "memory-cache", not(target_family = "wasm")))))]
     pub(crate) const NONE: LoadingMethod = LoadingMethod(0b00);
     /// From the cache only.
     pub const CACHE: LoadingMethod = LoadingMethod(0b01);
@@ -290,12 +290,12 @@ impl Resource {
         response
     }
 
-    #[cfg(any(test, feature = "sqlite", not(target_family = "wasm")))]
+    #[cfg(any(test, feature = "sqlite-cache", all(feature = "memory-cache", not(target_family = "wasm"))))]
     pub(crate) fn set_priority(&mut self, p: Priority) {
         self.priority = p;
     }
 
-    #[cfg(feature = "sqlite")]
+    #[cfg(feature = "sqlite-cache")]
     pub(crate) fn set_usage(&mut self, u: Usage) {
         self.usage = u;
     }

@@ -1,28 +1,28 @@
 // The file sources' tests, and the helpers they and the offline tests share.
 
-#![cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "some helpers serve only the SQLite tests"))]
+#![cfg_attr(not(feature = "sqlite-cache"), expect(dead_code, reason = "some helpers serve only the SQLite tests"))]
 
 mod asset_file_source;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod database_file_source;
 mod http_file_source;
 /// The loader over the cache database.
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod loader_database {
     type CacheUnderTest = crate::storage::DatabaseFileSource;
     include!("loader.rs");
 }
 /// The loader over the in-memory ambient cache.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "memory-cache", not(target_family = "wasm")))]
 mod loader_memory {
     type CacheUnderTest = crate::storage::MemoryCache;
     include!("loader.rs");
 }
 mod local_file_source;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod mbtiles_file_source;
 mod network;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod offline_database;
 mod online_file_source;
 mod pmtiles_file_source;
@@ -196,6 +196,7 @@ pub(crate) fn watch(watch: impl Fn(&str) + Send + 'static) -> impl Drop {
 }
 
 /// A cache that the loader tests (`loader.rs`) run over.
+#[cfg(any(feature = "sqlite-cache", all(feature = "memory-cache", not(target_family = "wasm"))))]
 pub(crate) trait TestCache: crate::storage::file_source::Cache + 'static {
     /// The message of the `NotFound` error of a cache-only request it has no copy for.
     const NOT_FOUND: &'static str;
@@ -207,7 +208,7 @@ pub(crate) trait TestCache: crate::storage::file_source::Cache + 'static {
     fn settle(&self);
 }
 
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 impl TestCache for crate::storage::DatabaseFileSource {
     const NOT_FOUND: &'static str = "Not found in offline database";
 
@@ -220,7 +221,7 @@ impl TestCache for crate::storage::DatabaseFileSource {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "memory-cache", not(target_family = "wasm")))]
 impl TestCache for crate::storage::MemoryCache {
     const NOT_FOUND: &'static str = "Not found in the ambient cache";
 

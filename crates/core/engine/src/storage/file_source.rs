@@ -23,8 +23,8 @@ pub trait FileSource: Send + Sync {
 
 /// A cache that a [`Loader`](crate::storage::Loader) reads before the network, and
 /// stores the network's responses in: the cache database's ambient cache, or,
-/// natively without SQLite, a [`MemoryCache`](crate::storage::MemoryCache).
-#[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
+/// with the `memory-cache` feature and without SQLite, a `MemoryCache`.
+#[cfg(any(feature = "sqlite-cache", all(feature = "memory-cache", not(target_family = "wasm"))))]
 pub trait Cache: FileSource {
     /// Stores a response to `resource`, unless the resource is volatile.
     fn put(&self, resource: &Resource, response: &Response);
