@@ -9,6 +9,6 @@
 
 pub use mln_builtins::register_builtins;
 pub use mln_engine::{Registry, RegistryBuilder};
-pub use mln_style::crs::{Crs, CrsConverter, TileMatrixSet};
+pub use mln_style::crs::{Crs, CrsBounds, CrsConverter, CrsLatLng, CrsPoint, DistanceMetric, TileMatrixSet};
 pub use mln_style::expression::Functions;
 pub use mln_style::expression::functions::RegisterError;

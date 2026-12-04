@@ -55,7 +55,8 @@ pub type mln_map = u64;
 pub type mln_delivery_queue = u64;
 /// A builder that collects style and rendering registrations for a registry.
 pub type mln_registry_builder = u64;
-/// An immutable registry of layer types, source types, and expression functions.
+/** An immutable registry of layer types, source types, expression functions,
+ and projections.*/
 pub type mln_registry = u64;
 /// A tile fetch request that a plugin source answers.
 pub type mln_tile_request = u64;
@@ -1918,6 +1919,110 @@ pub struct mln_plugin_hit_info {
     pub screen_geometry_count: usize,
     pub feature_ring_count: usize,
 }
+/// A 2D point in a coordinate reference system's planar coordinates.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_crs_point {
+    pub x: f64,
+    pub y: f64,
+}
+/** An axis-aligned rectangle in CRS coordinates (`min.x < max.x`,
+ `min.y < max.y`, with `y` growing north/up).*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_crs_bounds {
+    pub min: mln_crs_point,
+    pub max: mln_crs_point,
+}
+/** Square power-of-two quadtree tile grid over a CRS plane: tile `0/0/0` has
+ top-left corner `origin` (`min_x`, `max_y`) and side `extent_at_zoom0`.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_tile_matrix_set {
+    pub origin: mln_crs_point,
+    pub extent_at_zoom0: f64,
+}
+/// Great-circle distance on a sphere of radius `radius_m` (meters).
+pub const MLN_PLUGIN_DISTANCE_METRIC_SPHERICAL: mln_plugin_distance_metric_kind = 0;
+/// Flat Euclidean distance in CRS coordinates scaled by `meters_per_unit`.
+pub const MLN_PLUGIN_DISTANCE_METRIC_PLANAR: mln_plugin_distance_metric_kind = 1;
+/// How ground distances (such as meters per pixel) are measured in a CRS.
+pub type mln_plugin_distance_metric_kind = u32;
+/// Ground distance metric configuration for a custom projection.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_distance_metric {
+    pub kind: mln_plugin_distance_metric_kind,
+    /** Sphere radius in meters when `kind` is
+ MLN_PLUGIN_DISTANCE_METRIC_SPHERICAL (default Earth mean radius
+ 6371008.8 m). Ignored for MLN_PLUGIN_DISTANCE_METRIC_PLANAR.*/
+    pub radius_m: f64,
+}
+pub const MLN_PLUGIN_PROJECTION_OPTION_VALID_BOUNDS: mln_plugin_projection_option_field = 1;
+pub const MLN_PLUGIN_PROJECTION_OPTION_METERS_PER_UNIT: mln_plugin_projection_option_field = 2;
+pub const MLN_PLUGIN_PROJECTION_OPTION_WRAPS: mln_plugin_projection_option_field = 4;
+pub const MLN_PLUGIN_PROJECTION_OPTION_DISTANCE_METRIC: mln_plugin_projection_option_field = 8;
+/// Optional fields set in mln_plugin_projection_desc.
+pub type mln_plugin_projection_option_field = u32;
+/// A set of mln_plugin_projection_option_field bits.
+pub type mln_plugin_projection_option_fields = u32;
+pub type mln_plugin_projection_forward_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        coords: *const mln_lat_lng,
+        out_points: *mut mln_crs_point,
+        count: usize,
+    ),
+>;
+pub type mln_plugin_projection_inverse_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        points: *const mln_crs_point,
+        out_coords: *mut mln_lat_lng,
+        count: usize,
+    ),
+>;
+/// Descriptor for registering a custom planar CRS projection on a builder.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_projection_desc {
+    pub size: u32,
+    /// Bitmask of optional settings populated below (0 selects all defaults).
+    pub fields: mln_plugin_projection_option_fields,
+    /** Namespaced name as written in style JSON `projection.type` (must be
+ non-empty UTF-8 containing `:` or `.`, such as `"EPSG:3413"` or
+ `"org.maplibre.planar"`).*/
+    pub name: mln_buffer_view,
+    /// Quadtree tile grid over this CRS (required).
+    pub tile_matrix_set: mln_plugin_tile_matrix_set,
+    /** Southernmost latitude in degrees (`-90 <= south_latitude < north_latitude`)
+ used when reprojecting GeoJSON lines and polygons.*/
+    pub south_latitude: f64,
+    /** Northernmost latitude in degrees (`south_latitude < north_latitude <= 90`)
+ used when reprojecting GeoJSON lines and polygons.*/
+    pub north_latitude: f64,
+    /** Valid rectangle inside tile `0/0/0` in CRS coordinates (default: full
+ zoom-0 square). When `wraps` is true, must span the full horizontal width
+ of `tile_matrix_set`.*/
+    pub valid_bounds: mln_crs_bounds,
+    /// Meters per CRS unit (default `1.0`; must be positive and finite).
+    pub meters_per_unit: f64,
+    /** Whether the world repeats horizontally across world copies and wraps
+ longitudes across ±180° (default `false`).*/
+    pub wraps: bool,
+    /// Ground distance metric (default: Earth spherical, radius 6371008.8 m).
+    pub distance_metric: mln_plugin_distance_metric,
+    /// Synchronous batch forward conversion callback (required).
+    pub forward: mln_plugin_projection_forward_fn,
+    /// Synchronous batch inverse conversion callback (required).
+    pub inverse: mln_plugin_projection_inverse_fn,
+    /// Opaque pointer passed to `forward`, `inverse`, and `release_user_data`.
+    pub user_data: *mut ::core::ffi::c_void,
+    /** Optional destructor invoked once after the registry builder, built
+ registry, runtimes, maps, and views referencing this projection have all
+ been released.*/
+    pub release_user_data: mln_user_data_release,
+}
 pub const MLN_PLUGIN_SOURCE_KIND_GEOMETRY: mln_plugin_source_kind = 1;
 pub const MLN_PLUGIN_SOURCE_KIND_RASTER: mln_plugin_source_kind = 2;
 pub const MLN_PLUGIN_SOURCE_KIND_RASTER_DEM: mln_plugin_source_kind = 3;
@@ -2054,6 +2159,10 @@ pub struct mln_plugin_tile_fetch_info {
     pub tile_id: mln_canonical_tile_id,
     /// How urgently the map needs the tile.
     pub necessity: mln_plugin_tile_necessity,
+    /// Active map projection name (`"mercator"` or a registered CRS name).
+    pub projection_name: mln_buffer_view,
+    /// Tile bounding box in the active projection's CRS coordinates.
+    pub tile_bounds: mln_crs_bounds,
 }
 /// Details of a tile fetch cancelled by the map.
 #[repr(C)]
@@ -3297,6 +3406,26 @@ unsafe extern "C" {
         cx: *mut mln_plugin_frame_query_cx,
         position: mln_lat_lng,
     ) -> mln_status;
+    /** Registers a custom planar CRS projection on `builder`.
+
+ Returns:
+ - MLN_STATUS_INVALID_STATE if `builder` has already been built.
+ - MLN_STATUS_ALREADY_EXISTS if a projection with `desc->name` is already
+   registered on `builder`.
+ - MLN_STATUS_INVALID_ARGUMENT if `desc` is invalid, `desc->name` is not a
+   valid namespaced projection name, callbacks are null, or any grid, bounds,
+   latitude range, unit scale, wrapping, or distance metric field is invalid.
+
+ Lifetimes:
+ On MLN_STATUS_OK, the library takes ownership of `desc->user_data` and calls
+ `desc->release_user_data` once after every owner drops. On any error, the
+ caller retains ownership of `desc->user_data` and `desc->release_user_data`
+ is not called.*/
+    pub fn mln_registry_builder_register_projection(
+        builder: mln_registry_builder,
+        desc: *const mln_plugin_projection_desc,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
     /** Registers an asynchronous plugin source type on `builder`.
 
  Validation and duplicate-name checks run before any process-lifetime state
@@ -3325,8 +3454,9 @@ unsafe extern "C" {
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `response` is null or malformed, when its
    payload kind does not match the source's `kind` (for example,
- GeoJSON/MVT/MLT for a raster source or encoded image bytes for a geometry
- source), when GeoJSON fails to parse, or when encoded image bytes are empty.
+   GeoJSON/MVT/MLT for a raster source or encoded image bytes for a geometry
+   source), when GeoJSON fails to parse, or when encoded image bytes are
+   empty.
 
  Lifetimes:
  The call ends `request` whatever it returns.*/

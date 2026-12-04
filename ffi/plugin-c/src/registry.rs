@@ -1,10 +1,11 @@
 //! Safe RAII wrappers for `mln_registry_builder` and `mln_registry` (`registry.h`).
 
-use mln_plugin::{ExpressionPlugin, LayerPlugin, Result, SourcePlugin};
+use mln_plugin::{ExpressionPlugin, LayerPlugin, ProjectionPlugin, Result, SourcePlugin};
 
 use crate::convert::{check_diagnostic, new_diagnostic};
 use crate::expression::register_expression_function;
 use crate::layer::register_layer_type;
+use crate::projection::register_projection;
 use crate::source::{register_source_type, register_source_type_with_queue};
 use crate::sys;
 
@@ -59,6 +60,12 @@ impl RegistryBuilder {
     /// Registers a custom [`ExpressionPlugin`] on this builder.
     pub fn register_expression<P: ExpressionPlugin>(&mut self, plugin: P) -> Result<&mut Self> {
         register_expression_function(self.raw, plugin)?;
+        Ok(self)
+    }
+
+    /// Registers a custom [`ProjectionPlugin`] on this builder.
+    pub fn register_projection<P: ProjectionPlugin>(&mut self, plugin: P) -> Result<&mut Self> {
+        register_projection(self.raw, plugin)?;
         Ok(self)
     }
 

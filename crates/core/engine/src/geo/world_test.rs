@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
 use mln_style::constants::{LATITUDE_MAX, TILE_SIZE_D};
-use mln_style::crs::{Crs, CrsConverter, WorldMapping};
+use mln_style::crs::{CrsBounds, CrsConverter, CrsLatLng, CrsPoint, DistanceMetric, WorldMapping};
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::geometry::Point;
 
@@ -109,7 +109,7 @@ fn mercator_measures_the_ground_in_closed_form() {
     for latitude in [0.0, 45.0, -60.0, LATITUDE_MAX, 89.0] {
         let expected = Projection::meters_per_pixel_at_latitude(latitude, 0.0) * TILE_SIZE_D;
         for step in [[1e-3, 0.0], [0.0, 1e-3], [0.5, 0.5]] {
-            let measured = mercator.ground_meters_per_world_unit([10.0, latitude], step);
+            let measured = mercator.ground_meters_per_world_unit(CrsLatLng::new(latitude, 10.0), step);
             assert_relative_eq!(expected, measured, max_relative = 1e-15);
         }
     }
@@ -124,12 +124,12 @@ fn the_identity_measures_the_ground_across_a_step() {
     let world = identity();
     let half_meridian = std::f64::consts::PI * 6_371_008.8;
     let step = 1e-4;
-    let along_x = |latitude| world.ground_meters_per_world_unit([0.0, latitude], [step, 0.0]);
+    let along_x = |latitude| world.ground_meters_per_world_unit(CrsLatLng::new(latitude, 0.0), [step, 0.0]);
     assert_relative_eq!(half_meridian, along_x(0.0), max_relative = 1e-6);
     assert_relative_eq!(half_meridian / 2.0, along_x(60.0), max_relative = 1e-6);
     assert_relative_eq!(
         half_meridian,
-        world.ground_meters_per_world_unit([0.0, 60.0], [0.0, step]),
+        world.ground_meters_per_world_unit(CrsLatLng::new(60.0, 0.0), [0.0, step]),
         max_relative = 1e-6
     );
 }
@@ -174,25 +174,28 @@ struct CountingForward {
 }
 
 impl CrsConverter for CountingForward {
-    fn forward(&self, lng_lats: &[[f64; 2]], positions: &mut [[f64; 2]]) {
+    fn forward(&self, coords: &[CrsLatLng], positions: &mut [CrsPoint]) {
         self.forward_calls.fetch_add(1, Ordering::SeqCst);
-        self.converter.forward(lng_lats, positions);
+        self.converter.forward(coords, positions);
     }
 
-    fn inverse(&self, positions: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
-        self.converter.inverse(positions, lng_lats);
+    fn inverse(&self, positions: &[CrsPoint], coords: &mut [CrsLatLng]) {
+        self.converter.inverse(positions, coords);
     }
 }
 
 #[test]
 fn a_hole_in_a_batch_stays_while_its_neighbors_convert() {
-    let Crs { converter, tile_matrix_set, .. } = crs::disc("test:batch");
+    let mut disc = crs::disc("test:batch");
     let forward_calls = Arc::new(AtomicUsize::new(0));
-    let converter = Box::new(CountingForward { converter, forward_calls: Arc::clone(&forward_calls) });
-    let world = mapping(Crs { name: "test:batch".to_owned(), converter, tile_matrix_set });
+    disc.converter = Box::new(CountingForward { converter: disc.converter, forward_calls: Arc::clone(&forward_calls) });
+    let world = mapping(disc);
 
     let mut places = [[0.0; 2]; 3];
-    world.world_from_lng_lats(&[[-45.0, 45.0], [f64::NAN, f64::NAN], [45.0, -45.0]], &mut places);
+    world.world_from_lat_lngs(
+        &[CrsLatLng::new(45.0, -45.0), CrsLatLng::INVALID, CrsLatLng::new(-45.0, 45.0)],
+        &mut places,
+    );
     assert_eq!(1, forward_calls.load(Ordering::SeqCst));
     assert_eq!([0.25, 0.25], places[0]);
     assert!(places[1][0].is_nan() && places[1][1].is_nan());
@@ -200,12 +203,12 @@ fn a_hole_in_a_batch_stays_while_its_neighbors_convert() {
 
     // The corner between them has no answer of its own and falls back to the
     // edge of the disc, while they keep theirs.
-    let mut answers = [[0.0; 2]; 3];
-    world.lng_lats_from_world(&[[0.25, 0.25], [1.0, 1.0], [0.75, 0.75]], &mut answers);
-    assert_eq!([-45.0, 45.0], answers[0]);
-    assert_abs_diff_eq!(90.0, answers[1][0].hypot(answers[1][1]), epsilon = 1e-6);
-    assert_abs_diff_eq!(-answers[1][1], answers[1][0], epsilon = 1e-9);
-    assert_eq!([45.0, -45.0], answers[2]);
+    let mut answers = [CrsLatLng::INVALID; 3];
+    world.lat_lngs_from_world(&[[0.25, 0.25], [1.0, 1.0], [0.75, 0.75]], &mut answers);
+    assert_eq!(CrsLatLng::new(45.0, -45.0), answers[0]);
+    assert_abs_diff_eq!(90.0, answers[1].longitude.hypot(answers[1].latitude), epsilon = 1e-6);
+    assert_abs_diff_eq!(-answers[1].latitude, answers[1].longitude, epsilon = 1e-9);
+    assert_eq!(CrsLatLng::new(-45.0, 45.0), answers[2]);
 }
 
 #[test]
@@ -243,9 +246,9 @@ fn a_converter_that_never_leads_back_keeps_its_own_answer() {
 fn a_position_has_no_location_where_the_inverse_never_answers() {
     let world = mapping(crs("test:never", |position| position, |_| [f64::NAN; 2], [-90.0, 90.0], 180.0));
     assert!(world.lat_lng_from_world(&Point::new(0.5, 0.5)).is_err());
-    let mut lng_lats = [[0.0; 2]];
-    world.lng_lats_from_world(&[[0.5, 0.5]], &mut lng_lats);
-    assert!(lng_lats[0][0].is_nan() && lng_lats[0][1].is_nan());
+    let mut coords = [CrsLatLng::INVALID];
+    world.lat_lngs_from_world(&[[0.5, 0.5]], &mut coords);
+    assert!(!coords[0].is_finite());
 }
 
 // A rotated CRS round trips lng/lat, measures world coordinates from the
@@ -295,38 +298,42 @@ fn mercator_written_as_a_crs_maps_as_mercator() {
 }
 
 #[test]
-fn a_north_polar_projection_stops_its_latitude_range_short_of_the_south_pole() {
-    // The opposite pole projects to infinity: the range ends where the
-    // meridian stretches ten times as much as at the north pole.
-    let world = mapping(crs::north_polar_stereographic("test:polar"));
-    assert_eq!([-53.0, 90.0], world.latitude_range());
-    let world = mapping(crs::polar_stereographic("test:polar"));
-    assert_eq!([-53.0, 90.0], world.latitude_range());
-}
+fn declared_latitude_range_units_wraps_and_distance_metric() {
+    // Polar projection reports its declared latitude range directly.
+    let polar = mapping(crs::polar_stereographic("test:polar"));
+    assert_eq!([-53.0, 90.0], polar.latitude_range());
 
-// A south polar CRS's latitude range runs from the near pole to where the
-// meridian stretches ten times as much as at the center.
-#[test]
-fn a_south_polar_projection_stops_its_latitude_range_short_of_the_north_pole() {
-    let Crs { converter: north, .. } = crs::polar_stereographic("test:north");
-    let north = Arc::new(north);
-    let forward = Arc::clone(&north);
-    let world = mapping(crs(
-        "test:south-polar",
-        move |[lng, lat]| {
-            let mut position = [[0.0; 2]];
-            forward.forward(&[[lng, -lat]], &mut position);
-            position[0]
-        },
-        move |position| {
-            let mut lng_lat = [[0.0; 2]];
-            north.inverse(&[position], &mut lng_lat);
-            [lng_lat[0][0], -lng_lat[0][1]]
-        },
-        [-4_194_304.0, 4_194_304.0],
-        8_388_608.0,
-    ));
-    assert_eq!([-90.0, 53.0], world.latitude_range());
+    // Planar metric with feet (0.3048 m/unit) scales height and ground identically.
+    let mut floor = crs("test:floor-feet", |p| p, |p| p, [0.0, 200.0], 200.0);
+    floor.meters_per_unit = 0.3048;
+    floor.distance_metric = DistanceMetric::Planar;
+    floor.valid_bounds = CrsBounds::new(CrsPoint::new(0.0, 120.0), CrsPoint::new(200.0, 200.0));
+    let floor = mapping(floor);
+    assert_relative_eq!(200.0 * 0.3048, floor.height_meters_per_world_unit(&ll(0.0, 0.0)));
+    assert_relative_eq!(
+        200.0 * 0.3048,
+        floor.ground_meters_per_world_unit(CrsLatLng::new(10.0, 10.0), [1e-4, 0.0]),
+        max_relative = 1e-12
+    );
+    assert_eq!(Point::new(0.0, 0.0), floor.valid_world_box().min);
+    assert_eq!(Point::new(1.0, 0.4), floor.valid_world_box().max);
+
+    // Wrapping cylindrical projection (EPSG:4326-like) wraps longitudes across world copies.
+    let mut eq = crs("test:equirect", |p| p, |p| p, [-180.0, 90.0], 360.0);
+    eq.valid_bounds = CrsBounds::new(CrsPoint::new(-180.0, -90.0), CrsPoint::new(180.0, 90.0));
+    eq.wraps = true;
+    let eq = mapping(eq);
+    assert!(eq.wraps());
+    assert!(!eq.is_mercator());
+    assert_eq!(Point::new(0.0, 0.0), eq.valid_world_box().min);
+    assert_eq!(Point::new(1.0, 0.5), eq.valid_world_box().max);
+    // 270° E is -90° + 1 world copy -> world.x = 0.25 + 1.0 = 1.25.
+    assert_abs_diff_eq!(1.25, eq.world_from_lat_lng(&ll(0.0, 270.0)).x, epsilon = 1e-12);
+    let back = eq.lat_lng_from_world(&Point::new(1.25, 0.25)).unwrap();
+    assert_abs_diff_eq!(270.0, back.longitude(), epsilon = 1e-12);
+    assert_abs_diff_eq!(0.0, back.latitude(), epsilon = 1e-12);
+    // Hillshade lat_range stays [0, 0] for non-Mercator even when wraps == true.
+    assert_eq!([0.0, 0.0], crate::geo::lat_range(&crate::tile::UnwrappedTileID::new(2, 0, 0), &eq));
 }
 
 #[test]
@@ -519,10 +526,10 @@ fn mercator_converts_points_as_the_closed_forms_do() {
                 let actual = mercator.unproject(&point, scale, WrapMode::Unwrapped).unwrap();
                 assert_abs_diff_eq!(latitude, actual.latitude(), epsilon = 1e-9);
                 assert_abs_diff_eq!(longitude, actual.longitude(), epsilon = 1e-9);
-                let mut lng_lat = [[0.0; 2]];
-                mercator.lng_lats_from_world(&[place], &mut lng_lat);
-                assert_abs_diff_eq!(latitude, lng_lat[0][1], epsilon = 1e-9);
-                assert_abs_diff_eq!(longitude, lng_lat[0][0], epsilon = 1e-9);
+                let mut coord = [CrsLatLng::INVALID];
+                mercator.lat_lngs_from_world(&[place], &mut coord);
+                assert_abs_diff_eq!(latitude, coord[0].latitude, epsilon = 1e-9);
+                assert_abs_diff_eq!(longitude, coord[0].longitude, epsilon = 1e-9);
             }
         }
     }
@@ -603,4 +610,41 @@ fn a_tile_of_the_bottom_row_spans_to_the_worlds_south_edge() {
     let south = crate::geo::lat_range(&crate::tile::UnwrappedTileID::new(1, 1, 1), &world);
     assert_abs_diff_eq!(south[0], 0.0, epsilon = 1e-4);
     assert_abs_diff_eq!(south[1], -max, epsilon = 1e-4);
+}
+
+#[test]
+fn spherical_ground_scale_handles_narrow_invertible_band_and_isolated_points() {
+    // Invertible only in y ∈ [0.0, 0.18] (world y ∈ [0.499, 0.500], 0.001 tall).
+    let narrow_band = mapping(crs(
+        "test:narrow-band",
+        |[lng, lat]| [lng, lat],
+        |[x, y]| if (0.0..=0.18).contains(&y) { [x, y] } else { [f64::NAN, f64::NAN] },
+        [-90.0, 90.0],
+        180.0,
+    ));
+    let DistanceMetric::Spherical { radius_m } = DistanceMetric::EARTH else { unreachable!() };
+    let expected = 180.0 * (std::f64::consts::PI / 180.0) * radius_m;
+    // A 0.195 world-unit step from y = 0 (world y = 0.5) overshoots the 0.001
+    // band for the first 8 halvings, so probing must continue until in-domain.
+    let actual = narrow_band.ground_meters_per_world_unit(CrsLatLng::new(0.0, 0.0), [0.0, -0.195]);
+    assert_relative_eq!(expected, actual, max_relative = 1e-9);
+
+    // An isolated invertible point with no invertible neighbor returns NaN.
+    let isolated = mapping(crs(
+        "test:isolated-point",
+        |[lng, lat]| [lng, lat],
+        |[x, y]| if x == 0.0 && y == 0.0 { [0.0, 0.0] } else { [f64::NAN, f64::NAN] },
+        [-90.0, 90.0],
+        180.0,
+    ));
+    assert!(isolated.ground_meters_per_world_unit(CrsLatLng::new(0.0, 0.0), [0.0, -0.1]).is_nan());
+
+    // Wrapping projection stepped across the x = 0 seam measures in a common world copy.
+    let mut wrap_crs = crs("test:wrap-seam", |[lng, lat]| [lng, lat], |[x, y]| [x, y], [-180.0, 90.0], 360.0);
+    wrap_crs.valid_bounds = CrsBounds::new(CrsPoint::new(-180.0, -90.0), CrsPoint::new(180.0, 90.0));
+    wrap_crs.wraps = true;
+    let wrap_world = mapping(wrap_crs);
+    let wrap_expected = 360.0 * (std::f64::consts::PI / 180.0) * radius_m;
+    let wrap_actual = wrap_world.ground_meters_per_world_unit(CrsLatLng::new(0.0, -180.0), [-1e-4, 0.0]);
+    assert_relative_eq!(wrap_expected, wrap_actual, max_relative = 1e-6);
 }

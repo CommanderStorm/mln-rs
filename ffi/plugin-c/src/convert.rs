@@ -4,15 +4,15 @@ use core::ffi::CStr;
 use core::slice;
 
 use mln_plugin::{
-    Alignment, AttributeFormat, BlockMemberType, BufferKind, CanonicalTileId, Color, ColorMode, Composite,
-    CullFaceMode, CullFaceSide, CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode, DrawMode, DrawOptions, DrawRange,
-    Error, FeatureType, FrameInfo, GeometrySourceOptions, GlslPrecision, GpuEnd, LatLng, LatLngBounds, LayerBlend,
-    LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, MapMode, MetalEncoder, MetalPass, OpenGlEncoder,
-    OpenGlPass, PointI16, ProjectedPoint, ProjectionMode, ProjectionUbo, ProjectionVariant, PropertyScope,
-    RasterDemSourceOptions, RasterEncoding, RenderBackend, Result, SamplerState, ScreenPoint, ShaderStages,
-    SourceKindOptions, SourceTypeOptions, Status, TerrainMode, TextureChannelType, TextureFilter, TextureFormat,
-    TextureRead, TextureWrap, TileId, TileNecessity, TileOrder, TileResponse, TileScheme, TileTimes, TileTransform,
-    Variants, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
+    Alignment, AttributeFormat, BlockMemberType, BufferKind, CanonicalTileId, Color, ColorMode, Composite, CrsBounds,
+    CrsPoint, CullFaceMode, CullFaceSide, CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode, DrawMode, DrawOptions,
+    DrawRange, Error, FeatureType, FrameInfo, GeometrySourceOptions, GlslPrecision, GpuEnd, LatLng, LatLngBounds,
+    LayerBlend, LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, MapMode, MetalEncoder, MetalPass,
+    OpenGlEncoder, OpenGlPass, PointI16, ProjectedPoint, ProjectionMode, ProjectionUbo, ProjectionVariant,
+    PropertyScope, RasterDemSourceOptions, RasterEncoding, RenderBackend, Result, SamplerState, ScreenPoint,
+    ShaderStages, SourceKindOptions, SourceTypeOptions, Status, TerrainMode, TextureChannelType, TextureFilter,
+    TextureFormat, TextureRead, TextureWrap, TileId, TileNecessity, TileOrder, TileResponse, TileScheme, TileTimes,
+    TileTransform, Variants, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
 };
 
 use crate::sys;
@@ -98,6 +98,22 @@ pub(crate) const fn lat_lng_to_raw(ll: LatLng) -> sys::mln_lat_lng {
 
 pub(crate) const fn lat_lng_from_raw(ll: sys::mln_lat_lng) -> LatLng {
     LatLng { latitude: ll.latitude, longitude: ll.longitude }
+}
+
+pub(crate) const fn crs_point_to_raw(p: CrsPoint) -> sys::mln_crs_point {
+    sys::mln_crs_point { x: p.x, y: p.y }
+}
+
+pub(crate) const fn crs_point_from_raw(p: sys::mln_crs_point) -> CrsPoint {
+    CrsPoint { x: p.x, y: p.y }
+}
+
+pub(crate) const fn crs_bounds_to_raw(b: CrsBounds) -> sys::mln_crs_bounds {
+    sys::mln_crs_bounds { min: crs_point_to_raw(b.min), max: crs_point_to_raw(b.max) }
+}
+
+pub(crate) const fn crs_bounds_from_raw(b: sys::mln_crs_bounds) -> CrsBounds {
+    CrsBounds { min: crs_point_from_raw(b.min), max: crs_point_from_raw(b.max) }
 }
 
 pub(crate) const fn bounds_to_raw(b: LatLngBounds) -> sys::mln_lat_lng_bounds {

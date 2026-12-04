@@ -9,7 +9,7 @@ use geo_types::{Geometry, Point};
 use geojson::GeoJson;
 use mln_engine::source::SourceType;
 use mln_style::Style;
-use mln_style::crs::{Crs, CrsConverter, TileMatrixSet, WorldMapping};
+use mln_style::crs::{Crs, CrsConverter, CrsLatLng, CrsPoint, TileMatrixSet, WorldMapping};
 use mln_style::feature::{Feature, Value};
 use mln_style::source::SourceData;
 use mln_style::sources::geojson::{GeoJSONOptions, GeoJsonSourceType};
@@ -55,26 +55,27 @@ fn root_points(data: &Arc<dyn GeoJSONData>) -> Vec<Point<i16>> {
 struct TimesTen;
 
 impl CrsConverter for TimesTen {
-    fn forward(&self, lng_lats: &[[f64; 2]], positions: &mut [[f64; 2]]) {
-        for (position, [lng, lat]) in positions.iter_mut().zip(lng_lats) {
-            *position = [lng * 10.0, lat * 10.0];
+    fn forward(&self, coords: &[CrsLatLng], positions: &mut [CrsPoint]) {
+        for (position, coord) in positions.iter_mut().zip(coords) {
+            *position = CrsPoint::new(coord.longitude * 10.0, coord.latitude * 10.0);
         }
     }
 
-    fn inverse(&self, positions: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
-        for (lng_lat, [x, y]) in lng_lats.iter_mut().zip(positions) {
-            *lng_lat = [x / 10.0, y / 10.0];
+    fn inverse(&self, positions: &[CrsPoint], coords: &mut [CrsLatLng]) {
+        for (coord, position) in coords.iter_mut().zip(positions) {
+            *coord = CrsLatLng::new(position.y / 10.0, position.x / 10.0);
         }
     }
 }
 
 #[test]
 fn geojson_data_is_tiled_where_its_projection_puts_it() {
-    let times_ten = Crs {
-        name: "test:times-ten".to_owned(),
-        converter: Box::new(TimesTen),
-        tile_matrix_set: TileMatrixSet { origin: [-1000.0, 1000.0], extent_at_zoom0: 2000.0 },
-    };
+    let times_ten = Crs::new(
+        "test:times-ten",
+        Box::new(TimesTen),
+        TileMatrixSet::new(CrsPoint::new(-1000.0, 1000.0), 2000.0),
+        [-90.0, 90.0],
+    );
     for (name, world, at_45) in [
         ("identity", identity(), IDENTITY_45),
         ("mercator", WorldMapping::default(), MERCATOR_45),

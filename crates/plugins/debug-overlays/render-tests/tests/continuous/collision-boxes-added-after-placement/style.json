@@ -2,6 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
+      "description": "The slightly off-zero center keeps the centered box outlines off pixel centers so y-up OpenGL and y-down backends rasterize the same rows.",
       "width": 256,
       "height": 256,
       "mapMode": "continuous",
@@ -18,7 +19,7 @@
       ]
     }
   },
-  "center": [0, 0],
+  "center": [0.002, 0.001],
   "zoom": 7,
   "sources": {
     "points": {

@@ -11,7 +11,7 @@ use approx::assert_abs_diff_eq;
 use mln_engine::camera::CameraOptions;
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::storage::Response;
-use mln_runtime::registry::{Crs, Registry, RegistryBuilder, TileMatrixSet, register_builtins};
+use mln_runtime::registry::{Crs, CrsPoint, Registry, RegistryBuilder, TileMatrixSet, register_builtins};
 use mln_runtime::{RenderedQueryGeometry, RenderedQueryOptions};
 use mln_style::constants::EXTENT;
 use mln_style::geo::LatLng;
@@ -37,8 +37,8 @@ fn place() -> LatLng {
 /// The identity's coordinates over a square twice as wide as the world.
 fn wide_identity(name: &str) -> Crs {
     let Crs { converter, .. } = Crs::identity();
-    let tile_matrix_set = TileMatrixSet { origin: [-360.0, 360.0], extent_at_zoom0: 720.0 };
-    Crs { name: name.to_owned(), converter, tile_matrix_set }
+    let tile_matrix_set = TileMatrixSet::new(CrsPoint::new(-360.0, 360.0), 720.0);
+    Crs::new(name, converter, tile_matrix_set, [-90.0, 90.0])
 }
 
 /// The built-ins and the wide identity, as `test:wide-identity`.

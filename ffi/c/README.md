@@ -40,11 +40,11 @@ function runs. maplibre-native-ffi's generator uses them to write safe wrappers
 in each binding.
 
 Declarations that expose low-level renderer or plugin internals (such as
-`plugin_layer.h` and the registration/evaluation API of `plugin_expression.h`)
-carry `MLN_BINDING("native_only=true")`: native language bindings (C, C++, Rust,
-Zig, Swift) bind them, while managed language bindings skip them. Synchronous
-engine callbacks in these headers also carry `synchronous=true`
-(`MLN_BINDING("native_only=true;synchronous=true")`).
+`plugin_layer.h`, `plugin_projection.h`, and the registration/evaluation API of
+`plugin_expression.h`) carry `MLN_BINDING("native_only=true")`: native language
+bindings (C, C++, Rust, Zig, Swift) bind them, while managed language bindings
+skip them. Synchronous engine callbacks in these headers also carry
+`synchronous=true` (`MLN_BINDING("native_only=true;synchronous=true")`).
 
 ### WebAssembly plugins
 

@@ -71,6 +71,7 @@ mln_ngon = { package = "mln-rs-ngon", path = "crates/plugins/ngon", version = "=
 mln_opening_hours = { package = "mln-rs-opening-hours", path = "crates/plugins/opening-hours", version = "=0.0.23" }
 mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = "=0.0.23" }
 mln_plugin_c = { package = "mln-rs-plugin-c", path = "ffi/plugin-c" }
+mln_projections = { package = "mln-rs-projections", path = "crates/plugins/projections", version = "=0.0.23" }
 mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.23" }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one.

@@ -519,7 +519,7 @@ impl SourceTiles {
     /// projection by the rectangle the bounds make in its world square,
     /// which the source keeps while the mapping and the bounds stay.
     fn tile_range(&mut self, world: &WorldMapping, bounds: &LatLngBounds, min_zoom: u8, max_zoom: u8) -> TileRange {
-        if world.wraps() {
+        if world.is_mercator() {
             return TileRange::from_lat_lng_bounds_range(bounds, min_zoom, max_zoom);
         }
         let world_box = match &self.bounds_world_box {
@@ -530,7 +530,7 @@ impl SourceTiles {
                 world_box
             }
         };
-        TileRange::from_world_box(&world_box, min_zoom, max_zoom)
+        TileRange::from_world_box_for(world, &world_box, min_zoom, max_zoom)
     }
 
     pub(crate) fn tile(&self, id: &OverscaledTileID) -> Option<&Tile> {

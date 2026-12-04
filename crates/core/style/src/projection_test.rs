@@ -25,7 +25,7 @@ fn a_projection_evaluates_by_zoom() {
         ("{}", 3.0, definition("mercator")),
         // A registered projection draws flat, as Mercator does.
         (r#"{"type": "EPSG:3413"}"#, 3.0, definition("mercator")),
-        (r#"{"type": "identity"}"#, 3.0, definition("mercator")),
+        (r#"{"type": "org.maplibre.planar"}"#, 3.0, definition("mercator")),
         // The globe is the vertical perspective until zoom 11, Mercator from
         // zoom 12, and blends in between.
         (r#"{"type": "globe"}"#, 11.0, definition("vertical-perspective")),
@@ -76,7 +76,7 @@ fn only_a_flat_projection_skips_subdivision() {
     for (json, expected) in [
         ("{}", SubdivisionGranularitySetting::none()),
         (r#"{"type": "mercator"}"#, SubdivisionGranularitySetting::none()),
-        (r#"{"type": "identity"}"#, SubdivisionGranularitySetting::none()),
+        (r#"{"type": "org.maplibre.planar"}"#, SubdivisionGranularitySetting::none()),
         (r#"{"type": "globe"}"#, SubdivisionGranularitySetting::globe()),
         (r#"{"type": "vertical-perspective"}"#, SubdivisionGranularitySetting::globe()),
         (r#"{"type": ["mercator", "vertical-perspective", 0]}"#, SubdivisionGranularitySetting::globe()),
@@ -94,10 +94,11 @@ fn an_invalid_projection_is_refused_with_a_reason() {
     for (json, error) in [
         ("3", "projection must be an object"),
         (r#"{"type": 3}"#, "value must be a string or an array of [from, to, transition]"),
-        // Names without a colon are kept for built-in projections.
+        // Bare names without a colon or dot (other than built-in `identity`)
+        // are kept for built-in projections.
         (
             r#"{"type": "equal-earth"}"#,
-            "projection type must be mercator, vertical-perspective, globe, identity or a registered name with a colon",
+            "projection type must be mercator, vertical-perspective, globe, identity or a registered name with a colon or dot",
         ),
         (
             r#"{"type": ["mercator", "EPSG:3413", 0.5]}"#,
@@ -125,22 +126,25 @@ fn a_registered_projection_is_its_name() {
         (property.kind(), property.value().clone())
     });
 
-    // A built-in projection's name, or another name without a colon, names
-    // no registered projection, and changes nothing.
-    for name in ["globe", "orthographic"] {
+    // A built-in projection's name, or another bare name without a colon or
+    // dot, names no registered projection, and changes nothing.
+    for name in ["globe", "orthographic", ""] {
         let kind = projection.set_registered_name(name).err().map(|error| error.kind);
         assert_eq!(Some(ErrorKind::InvalidArgument), kind, "{name}");
     }
     assert_eq!(Some("EPSG:3413"), projection.registered_name());
     projection.set_registered_name("identity").unwrap();
     assert_eq!(Some("identity"), projection.registered_name());
+    projection.set_registered_name("org.maplibre.planar").unwrap();
+    assert_eq!(Some("org.maplibre.planar"), projection.registered_name());
 
     projection.set_type(PropertyValue::Constant(definition("globe")));
     assert_eq!(None, projection.registered_name());
     assert_eq!(Value::String("globe".to_owned()), *projection.property("type").value());
 
-    // The built-in registered projection converts from its name.
+    // Built-in `identity` and dot-namespaced registered projections convert from their name.
     assert_eq!(Some("identity"), convert(r#"{"type": "identity"}"#).unwrap().registered_name());
+    assert_eq!(Some("org.maplibre.planar"), convert(r#"{"type": "org.maplibre.planar"}"#).unwrap().registered_name());
 }
 
 #[test]

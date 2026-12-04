@@ -366,6 +366,40 @@ unsafe extern "C" fn mln_plugin_layer_lend_fn(
         ],
     );
 }
+/// `mln_plugin_projection_forward_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_projection_forward_fn(
+    user_data: *mut ::core::ffi::c_void,
+    coords: *const mln_lat_lng,
+    out_points: *mut mln_crs_point,
+    count: usize,
+) {
+    let _ = dispatch(
+        "mln_plugin_projection_forward_fn",
+        &[
+            JsValue::from(user_data as usize),
+            JsValue::from(coords as usize),
+            JsValue::from(out_points as usize),
+            JsValue::from(count),
+        ],
+    );
+}
+/// `mln_plugin_projection_inverse_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_projection_inverse_fn(
+    user_data: *mut ::core::ffi::c_void,
+    points: *const mln_crs_point,
+    out_coords: *mut mln_lat_lng,
+    count: usize,
+) {
+    let _ = dispatch(
+        "mln_plugin_projection_inverse_fn",
+        &[
+            JsValue::from(user_data as usize),
+            JsValue::from(points as usize),
+            JsValue::from(out_coords as usize),
+            JsValue::from(count),
+        ],
+    );
+}
 /// `mln_plugin_source_fetch_tile_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_source_fetch_tile_callback(
     user_data: *mut ::core::ffi::c_void,
@@ -458,6 +492,12 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_plugin_layer_lend_fn" => {
             Some(mln_plugin_layer_lend_fn as *const () as usize)
+        }
+        "mln_plugin_projection_forward_fn" => {
+            Some(mln_plugin_projection_forward_fn as *const () as usize)
+        }
+        "mln_plugin_projection_inverse_fn" => {
+            Some(mln_plugin_projection_inverse_fn as *const () as usize)
         }
         "mln_plugin_source_fetch_tile_callback" => {
             Some(mln_plugin_source_fetch_tile_callback as *const () as usize)

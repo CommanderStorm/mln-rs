@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::crs::WorldBox;
+use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::feature::GeometryCoordinates;
 use mln_style::geo::LatLngBounds;
 use mln_style::geometry::Point;
@@ -164,16 +164,41 @@ fn to_vertex_coordinate(value: f64) -> i16 {
     mln_style::math::clamp_f64(value.round(), f64::from(i16::MIN), f64::from(i16::MAX)) as i16
 }
 
-/// The tiles at `zoom` that the rectangle from `min` to `max` in the world
-/// square reaches into ([`TileRange::from_world_box`]), row by row from its
-/// top left: none for a rectangle outside the square.
-fn world_square_cover(min: TileCoordinatePoint, max: TileCoordinatePoint, zoom: u8) -> Vec<UnwrappedTileID> {
-    let tiles = TileRange::from_world_box(&WorldBox { min, max }, zoom, zoom);
+/// The tiles at `zoom` that the rectangle from `min` to `max` in `world`
+/// reaches into, row by row from its top left: none for a rectangle outside
+/// `world.valid_world_box()`. When `world.wraps()` is true, horizontal columns
+/// keep their world-copy offset (`UnwrappedTileID::wrap`) across world copies
+/// rather than clipping to `[0, 1]`.
+fn world_square_cover(
+    world: &WorldMapping,
+    min: TileCoordinatePoint,
+    max: TileCoordinatePoint,
+    zoom: u8,
+) -> Vec<UnwrappedTileID> {
+    let tiles = TileRange::from_world_box_for(world, &WorldBox { min, max }, zoom, zoom);
     if tiles.zoom_range.min > tiles.zoom_range.max {
         return Vec::new();
     }
-    let (columns, rows) = (tiles.range.min.x..=tiles.range.max.x, tiles.range.min.y..=tiles.range.max.y);
-    rows.flat_map(|y| columns.clone().map(move |x| UnwrappedTileID::new(zoom, i64::from(x), i64::from(y)))).collect()
+    let rows = tiles.range.min.y..=tiles.range.max.y;
+    if !world.wraps() {
+        let columns = tiles.range.min.x..=tiles.range.max.x;
+        return rows
+            .flat_map(|y| columns.clone().map(move |x| UnwrappedTileID::new(zoom, i64::from(x), i64::from(y))))
+            .collect();
+    }
+    let scale = 2.0f64.powi(i32::from(zoom));
+    let first_x = (min.x * scale).floor();
+    let last_x = if min.x < max.x { ((max.x * scale).ceil() - 1.0).max(first_x) } else { first_x };
+    let first_wrap = (first_x / scale).floor();
+    let last_wrap = (last_x / scale).floor();
+    if !(first_x.is_finite() && last_x.is_finite())
+        || first_wrap < f64::from(i16::MIN)
+        || last_wrap > f64::from(i16::MAX)
+    {
+        return Vec::new();
+    }
+    let (first_x, last_x) = (first_x as i64, last_x as i64);
+    rows.flat_map(|y| (first_x..=last_x).map(move |x| UnwrappedTileID::new(zoom, x, i64::from(y)))).collect()
 }
 
 // The unit square as a grid of `cells` x `cells`, textured edge to edge,
@@ -448,7 +473,7 @@ impl RenderSource for RenderImageSource {
             return;
         }
 
-        let tile_cover_ids = if world.wraps() {
+        let tile_cover_ids = if world.is_mercator() {
             let mut image_bounds = LatLngBounds::hull(coords[0], coords[1]);
             image_bounds.extend(&coords[2]);
             image_bounds.extend(&coords[3]);
@@ -456,7 +481,7 @@ impl RenderSource for RenderImageSource {
         } else {
             // In a registered projection, the lng/lat box of the corners can
             // lie far from the image.
-            world_square_cover(sw_point, ne_point, zoom)
+            world_square_cover(world, sw_point, ne_point, zoom)
         };
         self.tile_ids.clear();
         // The cover is empty, for example, when the image lies wholly outside
@@ -643,6 +668,9 @@ impl RenderSource for RenderImageSource {
 
 #[cfg(test)]
 mod tests {
+    use mln_style::crs::{Crs, CrsBounds, CrsPoint};
+    use mln_style::tile_id::CanonicalTileID;
+
     use super::*;
 
     // In a registered projection, an image's tiles are those that the
@@ -650,8 +678,44 @@ mod tests {
     // edge takes no tile past it.
     #[test]
     fn a_far_edge_on_a_tile_edge_takes_no_tile_past_it() {
-        let cover = world_square_cover(Point::new(0.25, 0.4), Point::new(0.5, 0.6), 2);
+        let non_wrapping = WorldMapping::new(Arc::new(Crs::identity()));
+        let cover = world_square_cover(&non_wrapping, Point::new(0.25, 0.4), Point::new(0.5, 0.6), 2);
         assert_eq!(vec![UnwrappedTileID::new(2, 1, 1), UnwrappedTileID::new(2, 1, 2)], cover);
-        assert_eq!(Vec::<UnwrappedTileID>::new(), world_square_cover(Point::new(1.1, 0.4), Point::new(1.2, 0.6), 2));
+        assert_eq!(
+            Vec::<UnwrappedTileID>::new(),
+            world_square_cover(&non_wrapping, Point::new(1.1, 0.4), Point::new(1.2, 0.6), 2)
+        );
+    }
+
+    #[test]
+    fn wrapping_projection_preserves_world_copy_offsets_and_valid_rows() {
+        let mut crs = Crs::identity();
+        crs.name = "test:wrap-half".to_owned();
+        crs.wraps = true;
+        // Top half of identity's `[-90, -90]..[90, 90]` square -> world y in `[0.0, 0.5]`.
+        crs.valid_bounds = CrsBounds::new(CrsPoint::new(-90.0, 0.0), CrsPoint::new(90.0, 90.0));
+        assert!(crs.validate().is_ok());
+        let wrapping = WorldMapping::new(Arc::new(crs));
+
+        // Entirely past x = 1 stays in wrap = 1 rather than being dropped.
+        assert_eq!(
+            vec![UnwrappedTileID::with_wrap(1, CanonicalTileID::new(2, 0, 1))],
+            world_square_cover(&wrapping, Point::new(1.05, 0.3), Point::new(1.15, 0.4), 2)
+        );
+
+        // Crossing the antimeridian preserves both world-copy offsets.
+        assert_eq!(
+            vec![
+                UnwrappedTileID::with_wrap(0, CanonicalTileID::new(2, 3, 0)),
+                UnwrappedTileID::with_wrap(1, CanonicalTileID::new(2, 0, 0)),
+            ],
+            world_square_cover(&wrapping, Point::new(0.9, 0.1), Point::new(1.1, 0.2), 2)
+        );
+
+        // Rows outside valid_bounds are still excluded.
+        assert_eq!(
+            Vec::<UnwrappedTileID>::new(),
+            world_square_cover(&wrapping, Point::new(1.05, 0.6), Point::new(1.15, 0.7), 2)
+        );
     }
 }

@@ -191,23 +191,27 @@ impl Clusters {
             .map(|f| Feature { geometry: f.geometry, properties: Arc::new(f.properties), id: f.id })
             .collect();
 
-        let lng_lats = features
+        let coords = features
             .iter()
             .enumerate()
             .map(|(i, f)| match f.geometry {
-                Some(Geometry::Point(p)) => Ok([p.x(), p.y()]),
+                Some(Geometry::Point(p)) => Ok(mln_style::crs::CrsLatLng::new(p.y(), p.x())),
                 _ => Err(Error::NotAPoint(i)),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut places = vec![[0.0; 2]; lng_lats.len()];
-        world.world_from_lng_lats(&lng_lats, &mut places);
+        let mut places = vec![[0.0; 2]; coords.len()];
+        world.world_from_lat_lngs(&coords, &mut places);
+        let valid = world.valid_world_box();
         let points = places
             .into_iter()
             .zip(&features)
             .enumerate()
             .filter_map(|(i, ([x, y], f))| {
                 let pos = Coord { x, y };
-                let placed = pos.x.is_finite() && pos.y.is_finite() && (world.wraps() || in_world(pos));
+                let placed = pos.x.is_finite()
+                    && pos.y.is_finite()
+                    && (world.wraps() || (valid.min.x..=valid.max.x).contains(&pos.x))
+                    && (valid.min.y..=valid.max.y).contains(&pos.y);
                 placed.then(|| {
                     let properties = aggregate.map(|a| Arc::new(a.map(&f.properties)));
                     Node { pos, kind: Kind::Point(i as u32), parent: None, properties }
@@ -366,9 +370,9 @@ impl Clusters {
 
     /// The lng/lat of a place in the world square.
     fn lng_lat(&self, pos: Coord) -> Coord {
-        let mut lng_lat = [[0.0; 2]];
-        self.world.lng_lats_from_world(&[[pos.x, pos.y]], &mut lng_lat);
-        Coord { x: lng_lat[0][0], y: lng_lat[0][1] }
+        let mut coords = [mln_style::crs::CrsLatLng::INVALID];
+        self.world.lat_lngs_from_world(&[[pos.x, pos.y]], &mut coords);
+        Coord { x: coords[0].longitude, y: coords[0].latitude }
     }
 
     /// A node as a GeoJSON feature: a point's input feature, or a cluster's
@@ -437,11 +441,6 @@ fn cluster(above: &mut Level, zoom: u8, r: f64, min_points: usize, aggregate: Op
         });
     }
     Level::new(nodes)
-}
-
-/// Whether `pos` is in the world square, its edges included.
-fn in_world(pos: Coord) -> bool {
-    (0.0..=1.0).contains(&pos.x) && (0.0..=1.0).contains(&pos.y)
 }
 
 /// A cluster's properties: `cluster`, `cluster_id`, `point_count` and

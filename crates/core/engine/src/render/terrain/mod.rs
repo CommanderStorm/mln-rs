@@ -85,13 +85,12 @@ use crate::tile::dem::DemUnpack;
 use crate::tile_store::source_tiles::SourceTiles;
 
 /// How far the skirts of terrain tiles reach down at `zoom` in `world`, in
-/// meters, or `None` for no skirts. `Auto` is a fifth of a tile's width,
-/// of a tile of the world's tile matrix set, its units taken as meters,
-/// which for Mercator is the tile's width at the equator.
+/// meters, or `None` for no skirts. `Auto` is a fifth of a tile's width in
+/// meters ([`WorldMapping::world_extent_meters`]), which for Mercator is the
+/// tile's width at the equator.
 fn skirt_length(length: TerrainSkirtLength, zoom: f64, world: &WorldMapping) -> Option<f64> {
-    let world_width = world.tile_matrix_set().extent_at_zoom0;
     match length {
-        TerrainSkirtLength::Auto => Some(world_width / zoom.max(0.0).exp2() / 5.0),
+        TerrainSkirtLength::Auto => Some(world.world_extent_meters() / zoom.max(0.0).exp2() / 5.0),
         TerrainSkirtLength::None => None,
     }
 }
@@ -508,5 +507,24 @@ impl RenderTerrain {
         self.dem_textures = DemTextures::default();
         self.dems = None;
         self.ground_depth.clear();
+    }
+}
+
+#[cfg(test)]
+mod skirt_tests {
+    use approx::assert_relative_eq;
+    use mln_style::crs::{CrsPoint, TileMatrixSet};
+
+    use super::*;
+
+    #[test]
+    fn auto_skirt_length_scales_by_meters_per_unit() {
+        let mut crs = mln_style::crs::Crs::identity();
+        crs.tile_matrix_set = TileMatrixSet::new(CrsPoint::new(0.0, 200.0), 200.0);
+        crs.valid_bounds = crs.tile_matrix_set.full_bounds();
+        crs.meters_per_unit = 0.3048;
+        let world = WorldMapping::new(Arc::new(crs));
+        let len = skirt_length(TerrainSkirtLength::Auto, 0.0, &world).unwrap();
+        assert_relative_eq!(len, 200.0 * 0.3048 / 5.0, epsilon = 1e-12);
     }
 }

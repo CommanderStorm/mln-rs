@@ -2,6 +2,7 @@
 
 use crate::backend::TileRequestBackend;
 use crate::error::Result;
+use crate::projection::CrsBounds;
 use crate::types::{CanonicalTileId, LatLngBounds, RasterEncoding, TileNecessity, TileScheme, TileTimes};
 
 // ---------------------------------------------------------------------------
@@ -230,6 +231,10 @@ pub struct TileFetchInfo<'a> {
     pub options_json: &'a str,
     pub tile_id: CanonicalTileId,
     pub necessity: TileNecessity,
+    /// Name of the active map projection (`"mercator"` or a registered CRS name).
+    pub projection_name: &'a str,
+    /// Tile bounding box in the active projection's CRS coordinates.
+    pub tile_bounds: CrsBounds,
 }
 
 /// Borrowed metadata passed to [`SourcePlugin::cancel_tile`].

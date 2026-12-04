@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use mln_style::collections::VecMap;
-use mln_style::crs::{Crs, TileMatrixSet};
+use mln_style::crs::Crs;
 use mln_style::expression::Functions;
 use mln_style::expression::functions::RegisterError;
 use mln_style::layer::{ErasedStyleLayerType, StyleLayerType};
@@ -145,6 +145,12 @@ impl RegistryBuilder {
         crate::plugin::register_expression_plugin(&mut self.functions, plugin)
     }
 
+    /// Registers an [`mln_plugin::ProjectionPlugin`] directly in-process (for
+    /// native and Wasm builds without crossing the C Plugin ABI).
+    pub fn add_projection_plugin<P: mln_plugin::ProjectionPlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
+        crate::plugin::register_projection_plugin(self, plugin)
+    }
+
     /// Adds a runtime-defined source type under its style half's name. Fails
     /// for a name that an earlier type took.
     pub fn add_dynamic_source_type(&mut self, source_type: &'static DynamicSourceType) -> Result<(), RegisterError> {
@@ -199,26 +205,18 @@ impl RegistryBuilder {
     }
 
     /// Adds the projection `crs`, which a style's `projection.type` names.
-    /// Fails for a name without a colon, which built-in projections keep, a
-    /// name that an earlier projection took, and a tile matrix set whose
-    /// origin isn't finite or whose extent isn't positive and finite.
+    /// Fails for an invalid name (must contain a colon or dot and be at most
+    /// 127 bytes), a name that an earlier projection took, or invalid CRS
+    /// parameters (tile matrix set, `valid_bounds`, `latitude_range`,
+    /// `meters_per_unit`, `wraps`, or `distance_metric`).
     pub fn add_projection(&mut self, crs: Crs) -> Result<(), RegisterError> {
-        if !crs.name.contains(':') {
-            return Err(RegisterError::ProjectionName(crs.name));
-        }
+        crs.validate()?;
         self.insert_projection(crs)
     }
 
-    /// Adds `crs`, of any name. Fails as [`add_projection`](Self::add_projection)
-    /// does for a taken name or a tile matrix set.
     fn insert_projection(&mut self, crs: Crs) -> Result<(), RegisterError> {
         if self.projections.contains_key(crs.name.as_str()) {
             return Err(RegisterError::Duplicate(crs.name));
-        }
-        let TileMatrixSet { origin, extent_at_zoom0: extent } = crs.tile_matrix_set;
-        let valid = origin.iter().all(|value| value.is_finite()) && extent.is_finite() && extent > 0.0;
-        if !valid {
-            return Err(RegisterError::TileMatrixSet(crs.name));
         }
         self.projections.insert(crs.name.clone(), Arc::new(crs));
         Ok(())
@@ -339,6 +337,8 @@ impl mln_wire::Context for &Registry {
 
 #[cfg(test)]
 mod tests {
+    use mln_style::crs::{CrsBounds, CrsLatLng, CrsPoint, DistanceMetric, TileMatrixSet};
+
     use super::*;
 
     #[test]
@@ -349,62 +349,77 @@ mod tests {
         assert_eq!(builder.add_layer_type::<Circles>(), Err(RegisterError::Duplicate("circle".to_owned())));
     }
 
-    /// The identity CRS under the name `name`.
-    fn identity_named(name: &str) -> Crs {
-        let Crs { converter, tile_matrix_set, .. } = Crs::identity();
-        Crs { name: name.to_owned(), converter, tile_matrix_set }
+    fn named_crs(name: &str) -> Crs {
+        Crs { name: name.to_owned(), ..Crs::identity() }
     }
 
     #[test]
     fn a_projection_registers_under_its_name() {
         let mut builder = RegistryBuilder::new();
-        builder.add_projection(identity_named("test:crs")).unwrap();
+        builder.add_projection(named_crs("test:crs")).unwrap();
+        builder.add_projection(named_crs("org.maplibre.planar")).unwrap();
         let registry = builder.build();
-        let mapping = registry.style().projection("test:crs").expect("registered");
-        assert_eq!(mapping.name(), "test:crs");
+        assert_eq!(registry.style().projection("test:crs").expect("registered").name(), "test:crs");
+        assert_eq!(
+            registry.style().projection("org.maplibre.planar").expect("registered").name(),
+            "org.maplibre.planar"
+        );
         assert!(registry.style().projection("test:other").is_none());
     }
 
     #[test]
     fn a_projection_name_registers_once() {
         let mut builder = RegistryBuilder::new();
-        builder.add_projection(identity_named("test:crs")).unwrap();
-        assert_eq!(
-            builder.add_projection(identity_named("test:crs")),
-            Err(RegisterError::Duplicate("test:crs".to_owned()))
-        );
+        builder.add_projection(named_crs("test:crs")).unwrap();
+        assert_eq!(builder.add_projection(named_crs("test:crs")), Err(RegisterError::Duplicate("test:crs".to_owned())));
     }
 
     #[test]
-    fn a_projection_name_needs_a_colon() {
+    fn a_projection_name_needs_a_colon_or_dot() {
         let mut builder = RegistryBuilder::new();
-        let names = ["mercator", "globe", "vertical-perspective", "identity", "equal-earth"];
+        let names = ["", "mercator", "globe", "vertical-perspective", "identity", "equal-earth"];
         for name in names {
-            assert_eq!(
-                builder.add_projection(identity_named(name)),
-                Err(RegisterError::ProjectionName(name.to_owned()))
-            );
+            assert_eq!(builder.add_projection(named_crs(name)), Err(RegisterError::ProjectionName(name.to_owned())));
         }
         let registry = builder.build();
         for name in names {
-            assert!(registry.style().projection(name).is_none(), "{name}");
+            assert!(registry.style().projection(name).is_none(), "{name:?}");
         }
     }
 
     #[test]
-    fn a_tile_matrix_set_needs_a_finite_origin_and_a_positive_extent() {
-        let mut builder = RegistryBuilder::new();
-        let tile_matrix_sets = [
-            TileMatrixSet { origin: [0.0, 0.0], extent_at_zoom0: 0.0 },
-            TileMatrixSet { origin: [0.0, 0.0], extent_at_zoom0: -1.0 },
-            TileMatrixSet { origin: [0.0, 0.0], extent_at_zoom0: f64::NAN },
-            TileMatrixSet { origin: [0.0, 0.0], extent_at_zoom0: f64::INFINITY },
-            TileMatrixSet { origin: [f64::NAN, 0.0], extent_at_zoom0: 1.0 },
-            TileMatrixSet { origin: [0.0, f64::NEG_INFINITY], extent_at_zoom0: 1.0 },
+    fn a_projection_validates_grid_bounds_units_and_metric() {
+        type MutateCrs = fn(&mut Crs);
+        let cases: [(&str, MutateCrs); 18] = [
+            ("zero extent", |c| c.tile_matrix_set = TileMatrixSet::new(CrsPoint::new(0.0, 0.0), 0.0)),
+            ("negative extent", |c| c.tile_matrix_set = TileMatrixSet::new(CrsPoint::new(0.0, 0.0), -1.0)),
+            ("nan extent", |c| c.tile_matrix_set = TileMatrixSet::new(CrsPoint::new(0.0, 0.0), f64::NAN)),
+            ("inf extent", |c| c.tile_matrix_set = TileMatrixSet::new(CrsPoint::new(0.0, 0.0), f64::INFINITY)),
+            ("nan origin x", |c| c.tile_matrix_set = TileMatrixSet::new(CrsPoint::new(f64::NAN, 0.0), 1.0)),
+            ("inf origin y", |c| c.tile_matrix_set = TileMatrixSet::new(CrsPoint::new(0.0, f64::NEG_INFINITY), 1.0)),
+            ("empty lat range", |c| c.latitude_range = [10.0, 10.0]),
+            ("inverted lat range", |c| c.latitude_range = [20.0, -10.0]),
+            ("south below -90", |c| c.latitude_range = [-95.0, 90.0]),
+            ("north above 90", |c| c.latitude_range = [-90.0, 91.0]),
+            ("nan lat range", |c| c.latitude_range = [f64::NAN, 90.0]),
+            ("zero meters_per_unit", |c| c.meters_per_unit = 0.0),
+            ("negative meters_per_unit", |c| c.meters_per_unit = -1.0),
+            ("nan meters_per_unit", |c| c.meters_per_unit = f64::NAN),
+            ("inf meters_per_unit", |c| c.meters_per_unit = f64::INFINITY),
+            ("zero spherical radius", |c| c.distance_metric = DistanceMetric::Spherical { radius_m: 0.0 }),
+            ("valid_bounds outside grid", |c| {
+                c.valid_bounds = CrsBounds::new(CrsPoint::new(-100.0, -90.0), CrsPoint::new(90.0, 90.0));
+            }),
+            ("wrapping valid_bounds narrower than grid", |c| {
+                c.wraps = true;
+                c.valid_bounds = CrsBounds::new(CrsPoint::new(-45.0, -90.0), CrsPoint::new(45.0, 90.0));
+            }),
         ];
-        for tile_matrix_set in tile_matrix_sets {
-            let crs = Crs { tile_matrix_set, ..identity_named("test:crs") };
-            assert_eq!(builder.add_projection(crs), Err(RegisterError::TileMatrixSet("test:crs".to_owned())));
+        let mut builder = RegistryBuilder::new();
+        for (label, mutate) in cases {
+            let mut crs = named_crs("test:crs");
+            mutate(&mut crs);
+            assert!(matches!(builder.add_projection(crs), Err(RegisterError::InvalidProjection(..))), "{label}");
         }
         assert!(builder.build().style().projection("test:crs").is_none());
     }
@@ -416,15 +431,15 @@ mod tests {
         assert_eq!(register_builtin_projections(&mut builder), Err(RegisterError::Duplicate("identity".to_owned())));
         let registry = builder.build();
         let identity = registry.style().projection("identity").expect("identity");
-        assert_eq!(identity.tile_matrix_set(), TileMatrixSet { origin: [-90.0, 90.0], extent_at_zoom0: 180.0 });
+        assert_eq!(identity.tile_matrix_set(), TileMatrixSet::new(CrsPoint::new(-90.0, 90.0), 180.0));
         // Its coordinates are lng/lat unchanged, from -90 to 90 across the
         // world square and from 90 to -90 down it.
         let mut world = [[0.0; 2]; 2];
-        identity.world_from_lng_lats(&[[45.0, 45.0], [-90.0, -90.0]], &mut world);
+        identity.world_from_lat_lngs(&[CrsLatLng::new(45.0, 45.0), CrsLatLng::new(-90.0, -90.0)], &mut world);
         assert_eq!(world, [[0.75, 0.25], [0.0, 1.0]]);
-        let mut lng_lats = [[0.0; 2]; 1];
-        identity.lng_lats_from_world(&[[0.75, 0.25]], &mut lng_lats);
-        assert_eq!(lng_lats, [[45.0, 45.0]]);
+        let mut coords = [CrsLatLng::INVALID; 1];
+        identity.lat_lngs_from_world(&[[0.75, 0.25]], &mut coords);
+        assert_eq!(coords, [CrsLatLng::new(45.0, 45.0)]);
         assert!(RegistryBuilder::new().build().style().projection("identity").is_none());
     }
 }

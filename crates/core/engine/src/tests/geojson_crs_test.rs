@@ -192,10 +192,11 @@ fn fills_an_edge_along_the_southern_limit_so_a_polygon_of_the_whole_globe_covers
 #[test]
 fn keeps_a_polygon_that_covers_a_small_grid_over_all_of_it() {
     let mut grid = polar_stereographic("test:grid");
-    let mut center = [[0.0; 2]];
-    grid.converter.forward(&[[-5.0, 70.0]], &mut center);
-    let [[x, y]] = center;
-    grid.tile_matrix_set = TileMatrixSet { origin: [x - 500.0, y + 500.0], extent_at_zoom0: 1000.0 };
+    let mut center = [mln_style::crs::CrsPoint::INVALID];
+    grid.converter.forward(&[mln_style::crs::CrsLatLng::new(70.0, -5.0)], &mut center);
+    let [pt] = center;
+    grid.tile_matrix_set = TileMatrixSet::new(mln_style::crs::CrsPoint::new(pt.x - 500.0, pt.y + 500.0), 1000.0);
+    grid.valid_bounds = grid.tile_matrix_set.full_bounds();
     let rectangle = polygon(&[(-20.0, 60.0), (10.0, 60.0), (10.0, 80.0), (-20.0, 80.0), (-20.0, 60.0)]);
 
     let ring = ring_of(geometry_to_world(rectangle, &mapping(grid)));

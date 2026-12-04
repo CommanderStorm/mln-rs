@@ -98,11 +98,11 @@ impl std::ops::Add for EdgeInsets {
 
 /// The latitudes of the north and the south edges of `id`, in degrees, by
 /// which the hillshade shader undoes Mercator's stretch of slopes: `[0, 0]`,
-/// no correction, in a registered projection's `world`, which doesn't wrap
-/// and draws in its own units.
+/// no correction, in a registered projection's `world`, which draws in its own
+/// units.
 #[must_use]
 pub fn lat_range(id: &crate::tile::UnwrappedTileID, world: &mln_style::crs::WorldMapping) -> [f32; 2] {
-    if !world.wraps() {
+    if !world.is_mercator() {
         return [0.0, 0.0];
     }
     let canonical = id.canonical;

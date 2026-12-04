@@ -68,18 +68,18 @@ fn transforms_the_guides_helmert_example() {
 fn the_registered_projection_converts_the_helmert_example_at_sea_level() {
     let centimeter = 1e-2;
     let crs = national_grid("EPSG:27700");
-    let lng_lat = [[-degrees(1.0, 39.0, 51.9920), degrees(53.0, 36.0, 43.1653)]];
-    let mut position = [[0.0; 2]];
-    crs.converter.forward(&lng_lat, &mut position);
-    assert_abs_diff_eq!(422_297.792, position[0][0], epsilon = centimeter);
-    assert_abs_diff_eq!(412_878.741, position[0][1], epsilon = centimeter);
+    let coord = [CrsLatLng::new(degrees(53.0, 36.0, 43.1653), -degrees(1.0, 39.0, 51.9920))];
+    let mut position = [CrsPoint::default()];
+    crs.converter.forward(&coord, &mut position);
+    assert_abs_diff_eq!(422_297.792, position[0].x, epsilon = centimeter);
+    assert_abs_diff_eq!(412_878.741, position[0].y, epsilon = centimeter);
 
-    let mut back = [[0.0; 2]];
+    let mut back = [CrsLatLng::default()];
     crs.converter.inverse(&position, &mut back);
-    let mut again = [[0.0; 2]];
+    let mut again = [CrsPoint::default()];
     crs.converter.forward(&back, &mut again);
-    assert_abs_diff_eq!(position[0][0], again[0][0], epsilon = centimeter);
-    assert_abs_diff_eq!(position[0][1], again[0][1], epsilon = centimeter);
+    assert_abs_diff_eq!(position[0].x, again[0].x, epsilon = centimeter);
+    assert_abs_diff_eq!(position[0].y, again[0].y, epsilon = centimeter);
 }
 
 // A camera move takes its anchor to lat/lng and back on every step, so any
@@ -94,24 +94,22 @@ fn the_registered_projections_inverse_undoes_its_forward() {
     let mut positions = Vec::new();
     for column in (0..).take_while(|column| f64::from(*column) * step <= max_easting) {
         for row in (0..).take_while(|row| f64::from(*row) * step <= max_northing) {
-            positions.push([f64::from(column) * step, f64::from(row) * step]);
+            positions.push(CrsPoint::new(f64::from(column) * step, f64::from(row) * step));
         }
     }
-    let mut lng_lats = vec![[0.0; 2]; positions.len()];
-    let mut again = vec![[0.0; 2]; positions.len()];
-    let mut lng_lats_again = vec![[0.0; 2]; positions.len()];
-    crs.converter.inverse(&positions, &mut lng_lats);
-    crs.converter.forward(&lng_lats, &mut again);
-    crs.converter.inverse(&again, &mut lng_lats_again);
+    let mut coords = vec![CrsLatLng::default(); positions.len()];
+    let mut again = vec![CrsPoint::default(); positions.len()];
+    let mut coords_again = vec![CrsLatLng::default(); positions.len()];
+    crs.converter.inverse(&positions, &mut coords);
+    crs.converter.forward(&coords, &mut again);
+    crs.converter.inverse(&again, &mut coords_again);
 
-    for (((position, lng_lat), again), lng_lat_again) in
-        positions.iter().zip(&lng_lats).zip(&again).zip(&lng_lats_again)
-    {
-        let at = format!("{} E {} N", position[0], position[1]);
-        assert!((again[0] - position[0]).hypot(again[1] - position[1]) < micrometer, "{at}");
-        let latitude = lng_lat[1] * RADIANS_PER_DEGREE;
-        let east = (lng_lat_again[0] - lng_lat[0]) * latitude.cos();
-        let north = lng_lat_again[1] - lng_lat[1];
+    for (((position, coord), again), coord_again) in positions.iter().zip(&coords).zip(&again).zip(&coords_again) {
+        let at = format!("{} E {} N", position.x, position.y);
+        assert!((again.x - position.x).hypot(again.y - position.y) < micrometer, "{at}");
+        let latitude = coord.latitude * RADIANS_PER_DEGREE;
+        let east = (coord_again.longitude - coord.longitude) * latitude.cos();
+        let north = coord_again.latitude - coord.latitude;
         assert!(east.hypot(north) * meters_per_degree < micrometer, "{at}");
     }
 }

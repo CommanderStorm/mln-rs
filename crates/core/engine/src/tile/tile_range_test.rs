@@ -149,6 +149,15 @@ fn a_range_of_a_world_box_holds_the_tiles_it_covers_part_of() {
     assert_ne!(rotated_tile.x, mercator_tile.x, "the CRS moves the place to another column");
     let square = hull((-10.0, -10.0), (10.0, 10.0));
     let corners = [(-10.0, -10.0), (-10.0, 10.0), (10.0, 10.0), (10.0, -10.0)];
+    let wrapping_half = {
+        let mut crs = crate::tests::crs::crs("test:wrap4326", |p| p, |p| p, [-180.0, 90.0], 360.0);
+        crs.valid_bounds = mln_style::crs::CrsBounds::new(
+            mln_style::crs::CrsPoint::new(-180.0, -90.0),
+            mln_style::crs::CrsPoint::new(180.0, 90.0),
+        );
+        crs.wraps = true;
+        crate::tests::crs::mapping(crs)
+    };
     // (what, range, tiles inside, tiles outside)
     let cases = [
         // Longitudes 0 to 90 and latitudes 45 to 90 of the identity.
@@ -163,6 +172,24 @@ fn a_range_of_a_world_box_holds_the_tiles_it_covers_part_of() {
             TileRange::from_world_box(&world_box(1.5, 0.0, 2.0, 1.0), 0, 2),
             vec![],
             vec![c(0, 0, 0), c(2, 3, 0)],
+        ),
+        (
+            "a wrapping box crossing the antimeridian at zoom 1 covers both columns in the valid half",
+            TileRange::from_world_box_for(&wrapping_half, &world_box(350.0 / 360.0, 0.0, 370.0 / 360.0, 1.0), 1, 1),
+            vec![c(1, 0, 0), c(1, 1, 0)],
+            vec![c(1, 0, 1), c(1, 1, 1)],
+        ),
+        (
+            "a wrapping box crossing the antimeridian at zoom 2 wraps columns 3 and 0",
+            TileRange::from_world_box_for(&wrapping_half, &world_box(350.0 / 360.0, 0.0, 370.0 / 360.0, 0.25), 2, 2),
+            vec![c(2, 3, 0), c(2, 0, 0)],
+            vec![c(2, 1, 0), c(2, 2, 0), c(2, 3, 1)],
+        ),
+        (
+            "a degenerate point on the south edge of valid_bounds lands in the last valid row",
+            TileRange::from_world_box_for(&wrapping_half, &world_box(0.52, 0.5, 0.52, 0.5), 1, 1),
+            vec![c(1, 1, 0)],
+            vec![c(1, 0, 0), c(1, 1, 1)],
         ),
         // On the edge between columns 1 and 2, it lies in column 2.
         (
@@ -197,4 +224,17 @@ fn a_range_of_a_world_box_holds_the_tiles_it_covers_part_of() {
     for (what, range, inside, outside) in &cases {
         check(what, range, inside, outside);
     }
+
+    // Wrapping range iteration and count match across zooms (including zoom 32
+    // and coarser zooms where wrapped columns merge into a full row).
+    let wide_wrap = TileRange::from_world_box_for(&wrapping_half, &world_box(0.8, 0.0, 1.55, 0.25), 1, 3);
+    for z in 1..=3 {
+        let mut tiles = Vec::new();
+        wide_wrap.for_each_at_zoom(z, |id| tiles.push(id));
+        assert_eq!(tiles.len() as u64, wide_wrap.count_at_zoom(z), "zoom {z}");
+        let unique: std::collections::BTreeSet<_> = tiles.iter().copied().collect();
+        assert_eq!(unique.len(), tiles.len(), "no duplicates at zoom {z}");
+    }
+    let z32 = TileRange::from_world_box_for(&wrapping_half, &world_box(0.0, 0.0, 1.0, 0.5), 32, 32);
+    assert_eq!(z32.count_at_zoom(32), (1u64 << 32) * (1u64 << 31));
 }
