@@ -39,9 +39,8 @@ gl = ["dep:mln_gl"]
 # The ambient cache, offline regions and mbtiles:// sources, in SQLite. The
 # browser build has none of them, whatever this feature says.
 sqlite-cache = ["mln_engine/sqlite-cache"]
-# The ambient cache in memory, for a native runtime without `sqlite-cache`, whose
-# cache database takes its place when both are on. The browser build has no
-# ambient cache, whatever this feature says.
+# An in-memory ambient cache for native builds. Unused when `sqlite-cache` is
+# on too; does nothing in the browser.
 memory-cache = ["mln_engine/memory-cache"]
 # `bench`, the entry points to internal stages that the benchmarks
 # (tools/bench) measure. Not API: hidden from the documentation.

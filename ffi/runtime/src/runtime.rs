@@ -405,7 +405,7 @@ pub(crate) struct RuntimeCore {
     loader: OnceCell<Arc<dyn FileSource>>,
     #[cfg(has_cache_database)]
     database: OnceCell<Arc<RegionDatabase>>,
-    /// The ambient cache of a native runtime without the cache database.
+    /// The in-memory ambient cache, used instead of the cache database.
     #[cfg(has_memory_cache)]
     memory_cache: OnceCell<Arc<mln_engine::storage::MemoryCache>>,
     /// The library's own network loading, behind the host's provider.
@@ -584,8 +584,8 @@ impl RuntimeCore {
         }
     }
 
-    /// The ambient cache in memory, which a native runtime has with the
-    /// `memory-cache` feature and without `sqlite-cache`.
+    /// The in-memory ambient cache (`memory-cache` without `sqlite-cache`),
+    /// created on first use.
     #[cfg(has_memory_cache)]
     pub(crate) fn memory_cache(&self) -> &Arc<mln_engine::storage::MemoryCache> {
         self.memory_cache.get_or_init(|| Arc::new(mln_engine::storage::MemoryCache::new(&self.pool)))
@@ -966,8 +966,8 @@ impl Runtime {
     /// Runs a maintenance action on the cache database.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
-    /// without an ambient cache: in the browser, or natively without the
-    /// `sqlite-cache` and `memory-cache` features.
+    /// when there is no ambient cache: in the browser, or natively with
+    /// neither `sqlite-cache` nor `memory-cache`.
     #[cfg(not(any(has_cache_database, has_memory_cache)))]
     #[expect(clippy::unused_self, reason = "the call of a runtime with a cache")]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
@@ -975,11 +975,10 @@ impl Runtime {
         Err(no_database())
     }
 
-    /// Runs a maintenance action on the ambient cache, which a native
-    /// runtime keeps in memory with the `memory-cache` feature and without
-    /// `sqlite-cache`: `Clear` and
-    /// `Reset` empty it, `Invalidate` makes its copies stale, and `Pack` has
-    /// nothing to do.
+    /// Runs a maintenance action on the in-memory ambient cache.
+    ///
+    /// `Clear` and `Reset` empty it, `Invalidate` marks every entry stale,
+    /// and `Pack` does nothing.
     #[cfg(has_memory_cache)]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
         self.apply(move |core| {
@@ -1011,8 +1010,8 @@ impl Runtime {
     /// Limits the ambient cache to `size` bytes.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
-    /// without an ambient cache: in the browser, or natively without the
-    /// `sqlite-cache` and `memory-cache` features.
+    /// when there is no ambient cache: in the browser, or natively with
+    /// neither `sqlite-cache` nor `memory-cache`.
     #[cfg(not(any(has_cache_database, has_memory_cache)))]
     #[expect(clippy::unused_self, reason = "the call of a runtime with a cache")]
     pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
@@ -1020,9 +1019,8 @@ impl Runtime {
         Err(no_database())
     }
 
-    /// Limits the ambient cache, which a native runtime keeps in memory with
-    /// the `memory-cache` feature and without `sqlite-cache`, to `size` bytes of the data it holds; 0
-    /// disables it.
+    /// Limits the in-memory ambient cache to `size` bytes, counted
+    /// uncompressed, evicting entries to fit. 0 disables it.
     #[cfg(has_memory_cache)]
     pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
         self.apply(move |core| {

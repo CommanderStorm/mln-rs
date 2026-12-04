@@ -1,6 +1,6 @@
-// The ambient cache of a native build without SQLite: the copies the network
-// answers, in memory, under the same rules as the cache database's ambient
-// cache (`offline_database::resources`), without its offline regions.
+// An in-memory ambient cache for native builds without SQLite. It follows the
+// rules of the SQLite ambient cache (`offline_database::resources`), but has
+// no offline regions.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -16,13 +16,11 @@ use crate::storage::request::Responder;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, StoragePolicy};
 use crate::storage::response::{Caching, Data, Reason, ResourceError, Response};
 
-/// The bytes a copy costs beyond its data and key: its caching rules,
-/// validators and bookkeeping.
+/// Bytes counted per entry on top of its data, key and etag.
 const ENTRY_OVERHEAD: u64 = 128;
 
-/// Where a copy is kept: a tile by its tileset and coordinates, another
-/// resource by its URL and the byte range it asks for, as the cache database
-/// keys them.
+/// Cache key, matching the SQLite cache: tiles by tileset and coordinates,
+/// other resources by URL plus byte range.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
     Tile { url_template: String, pixel_ratio: u8, x: i32, y: i32, z: i8 },
@@ -57,8 +55,7 @@ impl Key {
     }
 }
 
-/// A stored copy: what a response to its resource said, and when it was
-/// last used.
+/// A cached response, and when it was last used.
 struct Entry {
     data: Option<Data>,
     no_content: bool,
@@ -81,12 +78,12 @@ impl Entry {
     }
 }
 
-/// The copies, and their order of use for eviction.
+/// The entries, plus their order of use for LRU eviction.
 struct Store {
     entries: HashMap<Key, Entry>,
-    /// The keys by when they were last used, least recently first.
+    /// Keys by last use, oldest first.
     by_use: BTreeMap<u64, Key>,
-    /// Counts uses, so each has its own place in `by_use`.
+    /// Incremented on every use, so `by_use` keys are unique.
     clock: u64,
     size: u64,
     maximum_size: u64,
@@ -114,8 +111,7 @@ impl Store {
         }
     }
 
-    /// Evicts the least recently used copies until the store holds at most
-    /// `size` bytes.
+    /// Evicts least recently used entries until at most `size` bytes remain.
     fn evict_to(&mut self, size: u64) {
         while self.size > size {
             let Some((_, key)) = self.by_use.pop_first() else { break };
@@ -126,8 +122,8 @@ impl Store {
     }
 
     fn put(&mut self, key: Key, response: &Response) {
-        // A copy the cache has, as for a 304, only renews its caching rules,
-        // and never adds one.
+        // A 304 only refreshes the caching rules of an existing entry; it
+        // never adds one.
         if response.not_modified || response.prior {
             let used = self.tick();
             if let Some(entry) = self.entries.get_mut(&key) {
@@ -164,19 +160,20 @@ impl Store {
     }
 }
 
-/// The ambient cache in memory, for a native build without SQLite: it keeps
-/// what the network answers, up to a size in bytes of the data it holds,
-/// uncompressed, and evicts the least recently used copies to make room. It
-/// answers requests in order on a pool, as the cache database does on its
-/// thread. Unlike the database, it has no file and no offline regions.
+/// In-memory ambient cache for native builds without SQLite.
+///
+/// Stores network responses up to a byte limit, counted uncompressed, and
+/// evicts the least recently used entries when full. Lookups run in order on
+/// a serial task group of the pool. Unlike the SQLite cache, it has no file
+/// and no offline regions.
 pub struct MemoryCache {
     store: Arc<Mutex<Store>>,
     answers: TaskGroup,
 }
 
 impl MemoryCache {
-    /// An empty cache of up to [`DEFAULT_MAX_CACHE_SIZE`] bytes, which
-    /// answers requests on `pool`.
+    /// An empty cache limited to [`DEFAULT_MAX_CACHE_SIZE`] bytes, answering
+    /// lookups on `pool`.
     #[must_use]
     pub fn new(pool: &Pool) -> Self {
         let store = Store {
@@ -189,16 +186,14 @@ impl MemoryCache {
         MemoryCache { store: Arc::new(Mutex::new(store)), answers: TaskGroup::serial(pool) }
     }
 
-    /// Limits the cache to `size` bytes, evicting copies to fit; 0 disables
-    /// it.
+    /// Sets the byte limit and evicts down to it. 0 disables the cache.
     pub fn set_maximum_ambient_cache_size(&self, size: u64) {
         let mut store = self.store.lock();
         store.maximum_size = size;
         store.evict_to(size);
     }
 
-    /// Makes the copies stale, so maps revalidate them when they next use
-    /// them.
+    /// Marks every entry stale, so it is revalidated on next use.
     pub fn invalidate_ambient_cache(&self) {
         let now = now();
         for entry in self.store.lock().entries.values_mut() {
@@ -206,18 +201,12 @@ impl MemoryCache {
         }
     }
 
-    /// Erases the copies.
+    /// Removes every entry.
     pub fn clear_ambient_cache(&self) {
         let mut store = self.store.lock();
         store.entries.clear();
         store.by_use.clear();
         store.size = 0;
-    }
-
-    /// Returns once the requests sent before have been answered.
-    #[cfg(test)]
-    pub(crate) fn wait(&self) {
-        self.answers.wait();
     }
 }
 
@@ -238,9 +227,8 @@ impl Cache for MemoryCache {
 }
 
 impl FileSource for MemoryCache {
-    /// Answers with the stored copy, whatever its freshness: its caching
-    /// rules say how it may be used. Without one, the answer has no content
-    /// and a `NotFound` error.
+    /// Answers with the cached response, fresh or stale; the loader decides
+    /// from its caching rules. A miss answers `NotFound` with no content.
     fn load(&self, resource: &Resource, responder: Responder) {
         let (store, resource) = (Arc::clone(&self.store), resource.clone());
         self.answers.spawn(move || {
@@ -253,8 +241,8 @@ impl FileSource for MemoryCache {
                 let mut store = store.lock();
                 if store.maximum_size == 0 { None } else { store.get(&Key::of(&resource)) }
             };
-            // Sent without the store's lock, as the requester may store the
-            // network's answer from its callback.
+            // Send without holding the lock: the callback may `put` into
+            // this cache.
             responder.send(copy.unwrap_or_else(|| {
                 let mut response = Response::new();
                 response.no_content = true;
@@ -277,174 +265,268 @@ mod tests {
     use crate::storage::resource::{TileData, TileFormat};
     use crate::storage::tests::{answer, pool};
 
-    fn resource(url: &str) -> Resource {
+    fn cache_only_request(url: &str) -> Resource {
         Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CACHE)
     }
 
-    fn ok(data: &str) -> Response {
+    fn response_with_data(data: &str) -> Response {
         let mut response = Response::new();
         response.data = Some(Arc::new(data.as_bytes().to_vec()));
         response
     }
 
-    /// The stored copy's data, or `None` without one.
-    fn stored(cache: &MemoryCache, resource: &Resource) -> Option<String> {
-        let response = answer(cache, resource);
-        response
-            .error
-            .is_none()
-            .then(|| String::from_utf8(response.data.as_deref().cloned().unwrap_or_default()).unwrap())
+    fn tile_request(url: &str) -> Resource {
+        let tile = TileData {
+            url_template: "http://a/{z}/{x}/{y}".to_owned(),
+            pixel_ratio: 1,
+            x: 1,
+            y: 2,
+            z: 3,
+            format: TileFormat::Mvt,
+        };
+        Resource::with_tile_data(Kind::Tile, url, Some(tile), LoadingMethod::CACHE)
+    }
+
+    fn range_request(url: &str, first: u64, last: u64) -> Resource {
+        let mut resource = cache_only_request(url);
+        resource.data_range = Some((first, last));
+        resource
     }
 
     #[test]
-    fn a_stored_copy_answers_with_its_validators_and_caching() {
+    fn a_cached_response_comes_back_with_its_data_validators_and_caching() {
         let cache = MemoryCache::new(&pool());
-        let mut response = ok("tile");
+        let mut response = response_with_data("tile");
         response.etag = Some("v1".to_owned());
         response.modified = Some(Timestamp::from_secs(1_000));
         response.caching = Caching { expires: Some(Timestamp::from_secs(2_000)), must_revalidate: true };
-        cache.put(&resource("http://a/1"), &response);
 
-        let copy = answer(&cache, &resource("http://a/1"));
-        assert_eq!(Some(b"tile".to_vec()), copy.data.as_deref().cloned());
-        assert_eq!((Some("v1"), Some(Timestamp::from_secs(1_000))), (copy.etag.as_deref(), copy.modified));
-        assert_eq!(response.caching, copy.caching);
-        assert_eq!(None, stored(&cache, &resource("http://a/2")));
+        cache.put(&cache_only_request("http://a/1"), &response);
+        let cached = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(None, cached.error);
+        assert_eq!(Some(b"tile".to_vec()), cached.data.as_deref().cloned());
+        assert_eq!(Some("v1"), cached.etag.as_deref());
+        assert_eq!(Some(Timestamp::from_secs(1_000)), cached.modified);
+        assert_eq!(response.caching, cached.caching);
     }
 
     #[test]
-    fn a_copy_without_content_reads_back_without_content() {
+    fn a_miss_answers_not_found_without_data() {
         let cache = MemoryCache::new(&pool());
-        let mut response = Response::new();
-        response.no_content = true;
-        cache.put(&resource("http://a/empty"), &response);
-        let copy = answer(&cache, &resource("http://a/empty"));
-        assert!(copy.error.is_none() && copy.no_content && copy.data.is_none());
+
+        let missed = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), missed.error.as_ref().map(|error| error.reason));
+        assert!(missed.no_content);
+        assert!(missed.data.is_none());
     }
 
     #[test]
-    fn what_must_not_be_kept_is_not_stored() {
+    fn a_response_without_content_is_cached_without_content() {
         let cache = MemoryCache::new(&pool());
-        let mut volatile = resource("http://a/volatile");
+        let mut empty = Response::new();
+        empty.no_content = true;
+
+        cache.put(&cache_only_request("http://a/empty"), &empty);
+        let cached = answer(&cache, &cache_only_request("http://a/empty"));
+
+        assert_eq!(None, cached.error);
+        assert!(cached.no_content);
+        assert!(cached.data.is_none());
+    }
+
+    #[test]
+    fn a_volatile_resource_is_not_cached() {
+        let cache = MemoryCache::new(&pool());
+        let mut volatile = cache_only_request("http://a/1");
         volatile.storage_policy = StoragePolicy::Volatile;
-        cache.put(&volatile, &ok("x"));
-        let mut no_store = ok("x");
-        no_store.no_store = true;
-        cache.put(&resource("http://a/no-store"), &no_store);
-        let mut not_found = ok("");
-        not_found.tile_not_found = true;
-        cache.put(&resource("http://a/not-found"), &not_found);
-        let mut error = ok("x");
-        error.error = Some(Box::new(ResourceError::new(Reason::Server, "500")));
-        cache.put(&resource("http://a/error"), &error);
 
-        let mut permanent = volatile;
-        permanent.storage_policy = StoragePolicy::Permanent;
-        for resource in
-            [permanent, resource("http://a/no-store"), resource("http://a/not-found"), resource("http://a/error")]
-        {
-            assert_eq!(None, stored(&cache, &resource), "{}", resource.url);
-        }
+        cache.put(&volatile, &response_with_data("tile"));
+        let later = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), later.error.as_ref().map(|error| error.reason));
     }
 
-    /// A 304, or the copy that one delivered, renews the stored copy's
-    /// caching rules, and adds no copy of its own.
     #[test]
-    fn a_revalidation_renews_only_a_copy_the_cache_has() {
+    fn a_no_store_response_is_not_cached() {
         let cache = MemoryCache::new(&pool());
-        cache.put(&resource("http://a/1"), &ok("tile"));
+        let mut no_store = response_with_data("tile");
+        no_store.no_store = true;
+
+        cache.put(&cache_only_request("http://a/1"), &no_store);
+        let later = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), later.error.as_ref().map(|error| error.reason));
+    }
+
+    #[test]
+    fn a_tile_not_found_response_is_not_cached() {
+        let cache = MemoryCache::new(&pool());
+        let mut not_found = Response::new();
+        not_found.tile_not_found = true;
+
+        cache.put(&cache_only_request("http://a/1"), &not_found);
+        let later = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), later.error.as_ref().map(|error| error.reason));
+    }
+
+    #[test]
+    fn an_error_response_is_not_cached() {
+        let cache = MemoryCache::new(&pool());
+        let mut failed = response_with_data("oops");
+        failed.error = Some(Box::new(ResourceError::new(Reason::Server, "500")));
+
+        cache.put(&cache_only_request("http://a/1"), &failed);
+        let later = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), later.error.as_ref().map(|error| error.reason));
+    }
+
+    #[test]
+    fn a_304_refreshes_the_caching_of_a_cached_response_and_keeps_its_data() {
+        let cache = MemoryCache::new(&pool());
+        cache.put(&cache_only_request("http://a/1"), &response_with_data("tile"));
         let mut not_modified = Response::new();
         not_modified.not_modified = true;
         not_modified.caching.expires = Some(Timestamp::from_secs(5_000));
-        cache.put(&resource("http://a/1"), &not_modified);
-        cache.put(&resource("http://a/2"), &not_modified);
 
-        let copy = answer(&cache, &resource("http://a/1"));
+        cache.put(&cache_only_request("http://a/1"), &not_modified);
+        let cached = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(b"tile".to_vec()), cached.data.as_deref().cloned());
+        assert_eq!(Some(Timestamp::from_secs(5_000)), cached.caching.expires);
+    }
+
+    #[test]
+    fn a_304_for_an_uncached_resource_adds_nothing() {
+        let cache = MemoryCache::new(&pool());
+        let mut not_modified = Response::new();
+        not_modified.not_modified = true;
+
+        cache.put(&cache_only_request("http://a/1"), &not_modified);
+        let later = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), later.error.as_ref().map(|error| error.reason));
+    }
+
+    #[test]
+    fn a_tile_is_found_by_its_coordinates_whatever_its_url() {
+        let cache = MemoryCache::new(&pool());
+
+        cache.put(&tile_request("http://a/3/1/2?token=1"), &response_with_data("tile"));
+        let cached = answer(&cache, &tile_request("http://a/3/1/2?token=2"));
+
+        assert_eq!(Some(b"tile".to_vec()), cached.data.as_deref().cloned());
+    }
+
+    #[test]
+    fn each_byte_range_of_a_resource_is_cached_on_its_own() {
+        let cache = MemoryCache::new(&pool());
+
+        cache.put(&range_request("http://a/archive.pmtiles", 0, 9), &response_with_data("header"));
+        let same_range = answer(&cache, &range_request("http://a/archive.pmtiles", 0, 9));
+        let other_range = answer(&cache, &range_request("http://a/archive.pmtiles", 10, 19));
+        let whole_file = answer(&cache, &cache_only_request("http://a/archive.pmtiles"));
+
+        assert_eq!(Some(b"header".to_vec()), same_range.data.as_deref().cloned());
+        assert_eq!(Some(Reason::NotFound), other_range.error.as_ref().map(|error| error.reason));
+        assert_eq!(Some(Reason::NotFound), whole_file.error.as_ref().map(|error| error.reason));
+    }
+
+    #[test]
+    fn a_full_cache_evicts_the_least_recently_used_response() {
+        let cache = MemoryCache::new(&pool());
+        // Room for exactly two 100-byte responses under URLs of this length.
+        let one_entry = 100 + "http://a/1".len() as u64 + ENTRY_OVERHEAD;
+        cache.set_maximum_ambient_cache_size(2 * one_entry);
+        cache.put(&cache_only_request("http://a/1"), &response_with_data(&"x".repeat(100)));
+        cache.put(&cache_only_request("http://a/2"), &response_with_data(&"x".repeat(100)));
+        // Reading 1 leaves 2 as the least recently used.
+        answer(&cache, &cache_only_request("http://a/1"));
+
+        cache.put(&cache_only_request("http://a/3"), &response_with_data(&"x".repeat(100)));
+
+        assert_eq!(None, answer(&cache, &cache_only_request("http://a/1")).error);
         assert_eq!(
-            (Some(b"tile".to_vec()), Some(Timestamp::from_secs(5_000))),
-            (copy.data.as_deref().cloned(), copy.caching.expires)
+            Some(Reason::NotFound),
+            answer(&cache, &cache_only_request("http://a/2")).error.as_ref().map(|error| error.reason)
         );
-        assert_eq!(None, stored(&cache, &resource("http://a/2")));
-    }
-
-    /// A tile is kept by its tileset and coordinates, whatever its URL, and
-    /// a byte range of a resource apart from the others.
-    #[test]
-    fn tiles_and_ranges_are_kept_as_the_database_keeps_them() {
-        let cache = MemoryCache::new(&pool());
-        let tile = |url: &str| {
-            let data = TileData {
-                url_template: "http://a/{z}/{x}/{y}".to_owned(),
-                pixel_ratio: 1,
-                x: 1,
-                y: 2,
-                z: 3,
-                format: TileFormat::Mvt,
-            };
-            Resource::with_tile_data(Kind::Tile, url, Some(data), LoadingMethod::CACHE)
-        };
-        cache.put(&tile("http://a/3/1/2?token=1"), &ok("tile"));
-        assert_eq!(Some("tile".to_owned()), stored(&cache, &tile("http://a/3/1/2?token=2")));
-
-        let range = |first, last| {
-            let mut resource = resource("http://a/archive.pmtiles");
-            resource.data_range = Some((first, last));
-            resource
-        };
-        cache.put(&range(0, 9), &ok("header"));
-        assert_eq!(Some("header".to_owned()), stored(&cache, &range(0, 9)));
-        assert_eq!(None, stored(&cache, &range(10, 19)));
-        assert_eq!(None, stored(&cache, &resource("http://a/archive.pmtiles")));
+        assert_eq!(None, answer(&cache, &cache_only_request("http://a/3")).error);
     }
 
     #[test]
-    fn the_least_recently_used_copies_make_room() {
+    fn a_response_larger_than_the_cache_is_not_cached_and_evicts_nothing() {
         let cache = MemoryCache::new(&pool());
-        let size = |url: &str| 100 + url.len() as u64 + ENTRY_OVERHEAD;
-        cache.set_maximum_ambient_cache_size(2 * size("http://a/1"));
-        let hundred = "x".repeat(100);
-        cache.put(&resource("http://a/1"), &ok(&hundred));
-        cache.put(&resource("http://a/2"), &ok(&hundred));
-        // A read makes 1 the more recently used.
-        assert!(stored(&cache, &resource("http://a/1")).is_some());
-        cache.put(&resource("http://a/3"), &ok(&hundred));
+        cache.set_maximum_ambient_cache_size(1_000);
+        cache.put(&cache_only_request("http://a/small"), &response_with_data("tile"));
 
-        assert!(stored(&cache, &resource("http://a/1")).is_some());
-        assert_eq!(None, stored(&cache, &resource("http://a/2")));
-        assert!(stored(&cache, &resource("http://a/3")).is_some());
+        cache.put(&cache_only_request("http://a/big"), &response_with_data(&"x".repeat(2_000)));
 
-        // A copy bigger than the whole cache isn't kept, and evicts nothing.
-        cache.put(&resource("http://a/big"), &ok(&"x".repeat(1000)));
-        assert_eq!(None, stored(&cache, &resource("http://a/big")));
-        assert!(stored(&cache, &resource("http://a/3")).is_some());
+        assert_eq!(
+            Some(Reason::NotFound),
+            answer(&cache, &cache_only_request("http://a/big")).error.as_ref().map(|error| error.reason)
+        );
+        assert_eq!(None, answer(&cache, &cache_only_request("http://a/small")).error);
     }
 
     #[test]
-    fn a_size_of_zero_disables_the_cache_and_a_smaller_size_evicts() {
+    fn setting_the_size_to_zero_empties_the_cache() {
         let cache = MemoryCache::new(&pool());
-        cache.put(&resource("http://a/1"), &ok("tile"));
+        cache.put(&cache_only_request("http://a/1"), &response_with_data("tile"));
+
         cache.set_maximum_ambient_cache_size(0);
-        assert_eq!(None, stored(&cache, &resource("http://a/1")));
-        cache.put(&resource("http://a/1"), &ok("tile"));
-        cache.set_maximum_ambient_cache_size(DEFAULT_MAX_CACHE_SIZE);
-        assert_eq!(None, stored(&cache, &resource("http://a/1")));
+        let later = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), later.error.as_ref().map(|error| error.reason));
     }
 
     #[test]
-    fn invalidating_makes_the_copies_stale_and_clearing_erases_them() {
+    fn nothing_is_cached_while_the_size_is_zero() {
         let cache = MemoryCache::new(&pool());
-        let mut fresh = ok("tile");
+        cache.set_maximum_ambient_cache_size(0);
+
+        cache.put(&cache_only_request("http://a/1"), &response_with_data("tile"));
+        cache.set_maximum_ambient_cache_size(DEFAULT_MAX_CACHE_SIZE);
+        let later = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), later.error.as_ref().map(|error| error.reason));
+    }
+
+    #[test]
+    fn invalidating_makes_a_fresh_response_stale() {
+        let cache = MemoryCache::new(&pool());
+        let mut fresh = response_with_data("tile");
         fresh.caching.expires = Some(Timestamp::from_secs(now().secs_since_epoch() + 3600));
-        cache.put(&resource("http://a/fresh"), &fresh);
-        cache.put(&resource("http://a/forever"), &ok("tile"));
+        cache.put(&cache_only_request("http://a/1"), &fresh);
+
         cache.invalidate_ambient_cache();
-        for url in ["http://a/fresh", "http://a/forever"] {
-            let copy = answer(&cache, &resource(url));
-            assert!(copy.caching.expires.is_some_and(|expires| expires <= now()), "{url}");
-        }
+        let cached = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert!(cached.caching.expires.is_some_and(|expires| expires <= now()));
+    }
+
+    #[test]
+    fn invalidating_makes_a_response_without_expiry_stale() {
+        let cache = MemoryCache::new(&pool());
+        cache.put(&cache_only_request("http://a/1"), &response_with_data("tile"));
+
+        cache.invalidate_ambient_cache();
+        let cached = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert!(cached.caching.expires.is_some_and(|expires| expires <= now()));
+    }
+
+    #[test]
+    fn clearing_removes_every_response() {
+        let cache = MemoryCache::new(&pool());
+        cache.put(&cache_only_request("http://a/1"), &response_with_data("tile"));
 
         cache.clear_ambient_cache();
-        assert_eq!(None, stored(&cache, &resource("http://a/fresh")));
+        let later = answer(&cache, &cache_only_request("http://a/1"));
+
+        assert_eq!(Some(Reason::NotFound), later.error.as_ref().map(|error| error.reason));
         assert_eq!(0, cache.store.lock().size);
     }
 }

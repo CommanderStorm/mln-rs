@@ -126,7 +126,7 @@ pub enum TileFormat {
 pub struct LoadingMethod(pub u8);
 
 impl LoadingMethod {
-    #[cfg(all(test, any(feature = "sqlite-cache", all(feature = "memory-cache", not(target_family = "wasm")))))]
+    #[cfg(all(test, feature = "sqlite-cache"))]
     pub(crate) const NONE: LoadingMethod = LoadingMethod(0b00);
     /// From the cache only.
     pub const CACHE: LoadingMethod = LoadingMethod(0b01);

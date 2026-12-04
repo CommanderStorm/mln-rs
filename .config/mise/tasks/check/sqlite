@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-#MISE description="Lint mln-rs without its sqlite-cache feature, with and without memory-cache, check it then links no SQLite, and test the ambient cache in memory"
-# An app that links its own rusqlite turns mln-rs's `sqlite-cache` feature off, so
-# that the two needn't agree on a version of the sqlite3 they link. The check
-# fails if anything turns SQLite back on in that build. Such an app can keep
-# the ambient cache in memory instead (`memory-cache`), which the workspace's
-# tests leave off: its tests run here.
+#MISE description="Lint and test mln-rs without SQLite, with and without memory-cache, and check that it links no SQLite"
+# Apps that bring their own rusqlite turn `sqlite-cache` off so the two don't
+# have to agree on a sqlite3 version. This fails if anything pulls SQLite back
+# in. Those apps can use `memory-cache` instead; the workspace's tests leave it
+# off, so its tests run here.
 set -euo pipefail
 source tools/dev-shell.sh
 

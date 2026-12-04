@@ -9,9 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use super::answer;
 use super::network::{Network, Reply};
-use super::{TestCache, answer};
 use crate::storage::chrono::{Timestamp, now, rfc1123};
+use crate::storage::database_file_source::DatabaseFileSource;
 use crate::storage::file_source::{Cache, FileSource};
 use crate::storage::loader::Loader;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, StoragePolicy};
@@ -83,7 +84,7 @@ fn routes() -> impl Fn(&Resource) -> Reply + Send + Sync + 'static {
 /// A loader over an in-memory database and a simulated network.
 struct Sources {
     loader: Loader,
-    database: Arc<CacheUnderTest>,
+    database: Arc<DatabaseFileSource>,
     network: Network,
 }
 
@@ -95,9 +96,11 @@ impl Sources {
 
     fn serving(network: Network) -> Self {
         let online: Arc<dyn FileSource> = Arc::<crate::storage::OnlineFileSource>::clone(&network.source);
-        let database = Arc::new(CacheUnderTest::for_test(Arc::clone(&online)));
-        let loader =
-            Loader::builder(&super::pool()).network(online).database(Arc::<CacheUnderTest>::clone(&database)).build();
+        let database = Arc::new(DatabaseFileSource::new(":memory:", Some(Arc::clone(&online))));
+        let loader = Loader::builder(&super::pool())
+            .network(online)
+            .database(Arc::<DatabaseFileSource>::clone(&database))
+            .build();
         Sources { loader, database, network }
     }
 
@@ -246,7 +249,7 @@ fn a_cache_only_request_returns_the_copy_fresh_or_stale() {
     let resource = Resource::with_tile_data(Kind::Unknown, url("/test"), None, LoadingMethod::CACHE);
     let res = answer(&sources.loader, &resource);
     let error = res.error.as_ref().expect("an error");
-    assert_eq!((Reason::NotFound, CacheUnderTest::NOT_FOUND), (error.reason, error.message.as_str()));
+    assert_eq!((Reason::NotFound, "Not found in offline database"), (error.reason, error.message.as_str()));
     assert!(res.data.is_none());
 }
 
@@ -361,7 +364,7 @@ fn revalidating_a_cached_copy_waits_behind_new_resources() {
     let requests: Vec<_> = order.iter().map(|&n| sources.network.request_from(&sources.loader, &resource(n))).collect();
     // Every request reaches the network before it runs: the loader sends a
     // request to the network once the database has answered it.
-    sources.database.settle();
+    drop(sources.database.pause());
     for (n, (_, answers)) in order.iter().zip(&requests) {
         sources.network.run_until(answers, if [3, 4].contains(n) { 2 } else { 1 });
     }

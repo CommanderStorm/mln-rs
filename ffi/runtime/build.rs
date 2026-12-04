@@ -15,8 +15,8 @@
 //! - `has_gl_exported`: OpenGL exported rings (non-Apple Unix).
 //! - `has_cache_database`: the SQLite cache database, with the ambient cache
 //!   and offline regions (the `sqlite-cache` feature, outside wasm).
-//! - `has_memory_cache`: the ambient cache in memory, without the cache
-//!   database (the `memory-cache` feature without `sqlite-cache`, outside wasm).
+//! - `has_memory_cache`: the in-memory ambient cache (`memory-cache` without
+//!   `sqlite-cache`, outside wasm).
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");

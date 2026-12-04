@@ -312,8 +312,8 @@ fn cache_operations_change_what_the_ambient_cache_serves() {
     wait(runtime.release());
 }
 
-/// With the `memory-cache` feature and without `sqlite-cache`, a native runtime
-/// keeps its ambient cache in memory, which the same operations change.
+/// With `memory-cache` and without `sqlite-cache`, the same operations act on
+/// the in-memory cache.
 #[cfg(has_memory_cache)]
 #[test]
 fn cache_operations_change_what_the_memory_cache_serves() {

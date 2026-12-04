@@ -572,9 +572,8 @@ gl = ["mln_runtime/gl", "dep:mln_gl"]
 # and offline regions fail with `ErrorKind::Unsupported`, as does the ambient
 # cache unless `memory-cache` is on.
 sqlite-cache = ["mln_runtime/sqlite-cache", "mln_engine/sqlite-cache"]
-# The ambient cache in memory, for an app that leaves `sqlite-cache` off. With
-# `sqlite-cache` on too, the cache database is the ambient cache, and this feature
-# changes nothing. The browser build has no ambient cache.
+# An in-memory ambient cache, for apps that turn `sqlite-cache` off. Unused
+# when `sqlite-cache` is on too; does nothing in the browser.
 memory-cache = ["mln_runtime/memory-cache", "mln_engine/memory-cache"]
 
 [dependencies]

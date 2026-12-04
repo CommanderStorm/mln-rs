@@ -3,10 +3,10 @@
 //! PMTiles, the cache database and the network), `OfflineDatabase` and the
 //! offline region definitions. `OfflineDownload` is in `offline`.
 //!
-//! The crate's `sqlite-cache` feature (on by default) holds everything that needs SQLite:
+//! `sqlite-cache` (on by default) holds everything that needs SQLite:
 //! `OfflineDatabase`, the database file source and the MBTiles file source.
-//! Without it a `Loader` has no cache (examples/web relies on the browser's
-//! HTTP cache instead).
+//! Without it, a `Loader` caches only with `memory-cache`, natively (the web
+//! build relies on the browser's HTTP cache).
 
 #[cfg(target_os = "android")]
 pub mod android;
