@@ -295,6 +295,23 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_release(
     })
 }
 
+/// Gives up `frame` without a consumer sync, as
+/// `mln_acquired_frame_discard()` does.
+pub(crate) fn discard(frame: mln_acquired_frame) -> Result<(), Error> {
+    let object = FRAMES.get(frame)?;
+    let mut held = object.frame.lock();
+    let acquired = held.take().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
+    let _ = FRAMES.remove(frame);
+    // A view keeps the frame's sync objects in place until it ends.
+    if object.views.load(Ordering::Acquire) != 0 {
+        held.discarded = Some(acquired);
+        return Ok(());
+    }
+    drop(held);
+    acquired.discard();
+    Ok(())
+}
+
 /// `mln_acquired_frame_discard()`.
 ///
 /// # Safety
@@ -305,20 +322,7 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_discard(
     frame: mln_acquired_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, {
-        let object = FRAMES.get(frame)?;
-        let mut held = object.frame.lock();
-        let acquired = held.take().ok_or_else(|| Error::invalid_state("acquired frame was already released"))?;
-        let _ = FRAMES.remove(frame);
-        // A view keeps the frame's sync objects in place until it ends.
-        if object.views.load(Ordering::Acquire) != 0 {
-            held.discarded = Some(acquired);
-            return Ok(());
-        }
-        drop(held);
-        acquired.discard();
-        Ok(())
-    })
+    export!(out_diagnostic, { discard(frame) })
 }
 
 /// A view's scope: the frame it holds in place, and the session's count of
