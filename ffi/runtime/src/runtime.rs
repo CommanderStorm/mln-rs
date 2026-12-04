@@ -256,17 +256,15 @@ impl Drop for RuntimeShared {
     }
 }
 
+/// The error of a call that needs the cache database, on a runtime without one.
 #[cfg(not(has_cache_database))]
-fn no_database() -> Error {
-    Error::unsupported(NO_DATABASE)
+pub(crate) fn no_database() -> Error {
+    Error::unsupported(if cfg!(target_family = "wasm") {
+        "the browser build has no cache database: the browser caches the requests"
+    } else {
+        "mln-rs was built without its `sqlite` feature, so it has no cache database"
+    })
 }
-
-/// Why a runtime has no cache database.
-#[cfg(target_family = "wasm")]
-pub(crate) const NO_DATABASE: &str = "the browser build has no cache database: the browser caches the requests";
-/// Why a runtime has no cache database.
-#[cfg(not(target_family = "wasm"))]
-pub(crate) const NO_DATABASE: &str = "mln-rs was built without its `sqlite` feature, so it has no cache database";
 
 #[cfg(not(target_family = "wasm"))]
 fn font_face_engine() -> Arc<dyn FontFaceEngine> {
@@ -619,8 +617,9 @@ fn resource_options(options: &RuntimeOptions) -> Result<ResourceOptions, Error> 
     if options.asset_path.is_none() {
         resource_options.asset_path = mln_engine::storage::android::APP_ASSETS.to_owned();
     }
-    if options.cache_path.is_some() && cfg!(not(has_cache_database)) {
-        return Err(Error::unsupported(NO_DATABASE));
+    #[cfg(not(has_cache_database))]
+    if options.cache_path.is_some() {
+        return Err(no_database());
     }
     if let Some(cache_path) = &options.cache_path {
         let path = utf8(cache_path, "cache path")?;

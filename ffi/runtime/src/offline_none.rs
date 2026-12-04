@@ -21,7 +21,7 @@ pub struct Offline<'a> {
 
 fn no_database<T>(runtime: &Runtime) -> Result<T, Error> {
     let _ = runtime;
-    Err(Error::unsupported(format!("{}, so no offline regions", crate::runtime::NO_DATABASE)))
+    Err(crate::runtime::no_database())
 }
 
 impl<'a> Offline<'a> {
