@@ -11,7 +11,7 @@ use mln_runtime::{
 };
 use mln_style::size::Size;
 
-#[cfg(any(feature = "webgpu", has_vulkan, has_d3d12))]
+#[cfg(any(feature = "webgpu", has_vulkan, has_d3d12, all(has_metal, target_arch = "aarch64")))]
 use crate::support::device_of;
 use crate::support::{Session, device_with, drawn_center, eventually, runtime, solid_map, wait};
 
