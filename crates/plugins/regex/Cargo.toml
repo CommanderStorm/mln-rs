@@ -1,0 +1,29 @@
+# The `org.maplibre.regex-match` and `org.maplibre.regex-replace` expression
+# plugins, written solely on `mln_plugin`.
+[package]
+name = "mln-rs-regex"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Regular expression style expression plugins for mln-rs: org.maplibre.regex-match and org.maplibre.regex-replace"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_regex"
+
+[dependencies]
+mln_plugin.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+mln_engine.workspace = true
+mln_style.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

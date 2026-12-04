@@ -9,6 +9,10 @@ overlays over a map:
 - `org.maplibre.tile-boundaries`, a layer of a source of any type, draws the
   edges of the tiles the source renders, and each tile's `z/x/y` at its top-left
   corner.
+- `org.maplibre.tile-debug-color`, a `TILE`-dependent expression function
+  (`["org.maplibre.tile-debug-color"]` or
+  `["org.maplibre.tile-debug-color", alpha]`), hashes each tile's canonical
+  `(z, x, y)` into a deterministic color.
 
 An app adds them to the registry it starts its runtime with
 (`mln_rs::Runtime::with_registry`):
@@ -18,6 +22,7 @@ let mut builder = mln_rs::mln_engine::RegistryBuilder::new();
 mln_rs::mln_builtins::register_builtins(&mut builder)?;
 builder.add_layer_plugin(mln_debug_overlays::CollisionBoxesPlugin::new())?;
 builder.add_layer_plugin(mln_debug_overlays::TileBoundariesPlugin::new())?;
+builder.add_expression_plugin(mln_debug_overlays::TileDebugColorPlugin::new())?;
 let registry = builder.build();
 ```
 

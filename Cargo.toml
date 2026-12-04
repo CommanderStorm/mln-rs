@@ -51,6 +51,8 @@ categories = ["graphics", "science::geo"]
 [workspace.dependencies]
 # In-repo libraries. The exact version keeps a release's packages together.
 mln_builtins = { package = "mln-rs-builtins", path = "crates/core/builtins", version = "=0.0.22" }
+mln_camera_scale = { package = "mln-rs-camera-scale", path = "crates/plugins/camera-scale", version = "=0.0.22" }
+mln_color_expressions = { package = "mln-rs-color-expressions", path = "crates/plugins/color-expressions", version = "=0.0.22" }
 mln_d3d12 = { package = "mln-rs-d3d12", path = "crates/backends/d3d12", version = "=0.0.22" }
 mln_debug_overlays = { package = "mln-rs-debug-overlays", path = "crates/plugins/debug-overlays", version = "=0.0.22" }
 mln_bench_workload = { package = "mln-rs-bench-workload", path = "tools/bench/workload" }
@@ -66,8 +68,10 @@ mln_image_process = { package = "mln-rs-image-process", path = "crates/plugins/i
 mln_location_puck = { package = "mln-rs-location-puck", path = "crates/plugins/location-puck", version = "=0.0.22" }
 mln_mtl = { package = "mln-rs-mtl", path = "crates/backends/metal", version = "=0.0.22" }
 mln_ngon = { package = "mln-rs-ngon", path = "crates/plugins/ngon", version = "=0.0.22" }
+mln_opening_hours = { package = "mln-rs-opening-hours", path = "crates/plugins/opening-hours", version = "=0.0.22" }
 mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = "=0.0.22" }
 mln_plugin_c = { package = "mln-rs-plugin-c", path = "ffi/plugin-c" }
+mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.22" }
 # Without its backends (its default features) unless a package asks for
 # them, so that a browser build of mln_c carries one.
 mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", version = "=0.0.22", default-features = false }
@@ -173,6 +177,10 @@ foldhash = { version = "0.2.0" }
 parking_lot = { version = "0.12.5" }
 png = { version = "0.18.1" }
 pollster = { version = "1.0.1" }
+# OSM `opening_hours` evaluation for `org.maplibre.is-open-now`
+# (crates/plugins/opening-hours).
+chrono = { version = "0.4", default-features = false }
+opening-hours = { version = "2.1.6", default-features = false }
 # The tests' float assertions: absolute, relative and ULP tolerances, also of
 # glam's vectors (its `approx-05` feature). geo-types already depends on it.
 approx = { version = "0.5.1" }

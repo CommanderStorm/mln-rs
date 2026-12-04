@@ -1,0 +1,30 @@
+# The `org.maplibre.is-open-now` expression plugin, written solely on
+# `mln_plugin`.
+[package]
+name = "mln-rs-opening-hours"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "OpenStreetMap opening_hours style expression plugin for mln-rs (org.maplibre.is-open-now)"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_opening_hours"
+
+[dependencies]
+chrono.workspace = true
+mln_plugin.workspace = true
+opening-hours.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+mln_engine.workspace = true
+mln_style.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

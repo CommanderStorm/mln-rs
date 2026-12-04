@@ -1,0 +1,27 @@
+# The `org.maplibre.camera-scale` expression plugin, written solely on
+# `mln_plugin`.
+[package]
+name = "mln-rs-camera-scale"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Camera ground-resolution expression plugin for mln-rs (org.maplibre.camera-scale)"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_camera_scale"
+
+[dependencies]
+mln_plugin.workspace = true
+
+[dev-dependencies]
+mln_engine.workspace = true
+mln_style.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

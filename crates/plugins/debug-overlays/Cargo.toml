@@ -21,7 +21,10 @@ bytemuck.workspace = true
 mln_plugin.workspace = true
 
 [dev-dependencies]
+mln_engine.workspace = true
+mln_style.workspace = true
 render_test.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
