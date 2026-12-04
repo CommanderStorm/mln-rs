@@ -1193,6 +1193,14 @@ fn delete_vertex_arrays(gl: &Gl, state: &mut State, geometry: &Geometry) {
     }
 }
 
+/// Takes the errors GL recorded, which waits for GL to run every call so far.
+/// GL keeps one flag per kind of error, so there are only a few; a lost
+/// context can report one on every call, so this stops after a handful.
+fn take_errors(gl: &Gl) -> impl Iterator<Item = u32> + '_ {
+    // SAFETY: no preconditions.
+    core::iter::from_fn(|| Some(unsafe { gl.get_error() }).filter(|&error| error != glow::NO_ERROR)).take(8)
+}
+
 /// Reads `region` of the bound framebuffer, `height` pixels tall, as RGBA
 /// texels in rows from the top: GL's rows start at the bottom.
 pub(crate) fn read_pixels(
@@ -1836,7 +1844,17 @@ impl Gpu for GlGpu {
             unsafe {
                 gl.finish();
             }
+            // GL records an error instead of failing a call, and a failed
+            // read leaves the zeros `read_pixels` starts with, which look like
+            // a blank frame. Errors recorded before the read belong to other
+            // calls: they're logged, so that what follows is the read's.
+            for error in take_errors(gl) {
+                tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %format_args!("{error:#x}"), "OpenGL error before a readback");
+            }
             let rgba = read_pixels((gl, state, bytes), height, region);
+            if let Some(error) = take_errors(gl).next() {
+                return Err(GpuError::Invalid(format!("reading the texture back failed (GL error {error:#x})")));
+            }
             // Reading the pixels waited for the passes before it.
             #[cfg(feature = "bench")]
             if let Some(timer) = &mut gpu.timer {
