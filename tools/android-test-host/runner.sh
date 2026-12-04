@@ -35,7 +35,10 @@ else
     host=$out/$abi-$key
     if [[ ! -e $host/launcher.sh ]]; then
         build=$(mktemp -d "$out/build.XXXXXX")
-        "$here/build.sh" "$abi" "$build"
+        # Standard output is the test program's: nextest reads its test list
+        # there, so the build's tools, such as the JVM's warnings, write to
+        # standard error.
+        "$here/build.sh" "$abi" "$build" >&2
         if [[ -e $host/launcher.sh ]]; then
             rm -rf "$build"
         else

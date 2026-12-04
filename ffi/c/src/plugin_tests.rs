@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
 use crate::generated::types::{
@@ -190,6 +190,42 @@ fn tile_response_error(message: &str, retrying: bool) -> mln_plugin_tile_respons
         size: size_of::<mln_plugin_tile_response>() as u32,
         kind: MLN_PLUGIN_TILE_RESPONSE_ERROR,
         data: mln_plugin_tile_response_data { error: mln_plugin_tile_error { message: bv(message), retrying } },
+    }
+}
+
+/// Renders the map's updates until the first pixel of the session's
+/// `size`-pixel-wide texture is `color`, however many frames that takes: while
+/// a style's transitions run, each frame is an update of its own, whether or
+/// not a tile's answer has arrived.
+fn render_until_pixel(session: mln_render_session, token: &mut u64, size: u32, color: [u8; 4]) {
+    while read_pixel(session) != (MLN_STATUS_OK, Some((size, size, color))) {
+        *token += 1;
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, *token), MLN_STATUS_OK);
+        let _ = wait_for_result(session);
+    }
+}
+
+/// Counts a source type's `release_user_data` calls. Without a delivery
+/// queue, a library thread makes the call once the last work of the type's
+/// sources ends, which can be after the call that released the type's last
+/// owner returns, so a test waits for it.
+#[derive(Default)]
+struct Releases {
+    count: Mutex<usize>,
+    changed: Condvar,
+}
+
+impl Releases {
+    fn add(&self) {
+        *self.count.lock() += 1;
+        self.changed.notify_all();
+    }
+
+    /// Waits for the first release and returns how many there were.
+    fn wait(&self) -> usize {
+        let mut count = self.count.lock();
+        self.changed.wait_while(&mut count, |count| *count == 0);
+        *count
     }
 }
 
@@ -1894,7 +1930,7 @@ unsafe extern "C" fn geom_hit(
 struct TestSourceState {
     fetches: AtomicUsize,
     cancels: AtomicUsize,
-    releases: AtomicUsize,
+    releases: Releases,
     saw_color_tag: AtomicBool,
 }
 
@@ -1935,7 +1971,7 @@ unsafe extern "C" fn test_source_cancel(ud: *mut c_void, _info: *const mln_plugi
 unsafe extern "C" fn test_source_release(ud: *mut c_void) {
     // SAFETY: `ud` is `&TestSourceState`.
     unsafe {
-        (*ud.cast::<TestSourceState>()).releases.fetch_add(1, Ordering::SeqCst);
+        (*ud.cast::<TestSourceState>()).releases.add();
     }
 }
 
@@ -1954,7 +1990,7 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     let source_state: &'static TestSourceState = Box::leak(Box::new(TestSourceState {
         fetches: AtomicUsize::new(0),
         cancels: AtomicUsize::new(0),
-        releases: AtomicUsize::new(0),
+        releases: Releases::default(),
         saw_color_tag: AtomicBool::new(false),
     }));
 
@@ -2124,16 +2160,7 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
-    let mut pixel = read_pixel(session);
-    while pixel != (MLN_STATUS_OK, Some((16, 16, [0, 0, 255, 255]))) {
-        token += 1;
-        assert!(token < 32, "async plugin source tile never rendered blue; last pixel={pixel:?}");
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, token), MLN_STATUS_OK);
-        let res = wait_for_result(session);
-        if res.disposition == MLN_RENDER_RESULT_RENDERED {
-            pixel = read_pixel(session);
-        }
-    }
+    render_until_pixel(session, &mut token, 16, [0, 0, 255, 255]);
 
     assert!(layer_type_state.built_tile_geometries.load(Ordering::SeqCst) >= 1);
     assert!(
@@ -2164,7 +2191,7 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
         "every created layer tile state must be destroyed"
     );
     assert!(layer_type_state.destroyed_instances.load(Ordering::SeqCst) >= 1);
-    assert_eq!(source_state.releases.load(Ordering::SeqCst), 1, "source handler user_data must be released once");
+    assert_eq!(source_state.releases.wait(), 1, "source handler user_data must be released once");
 }
 
 #[test]
@@ -2693,15 +2720,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     // SAFETY: live request handle and static MVT bytes.
     assert_eq!(unsafe { deliver_response(req3, tile_response_mvt(MVT_POINT_TILE, times)) }, MLN_STATUS_OK);
 
-    let mut pixel = read_pixel(session);
-    while pixel != (MLN_STATUS_OK, Some((32, 32, [0, 255, 0, 255]))) {
-        token += 1;
-        assert!(token < 32, "MVT circle never rendered green; last pixel={pixel:?}");
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, token), MLN_STATUS_OK);
-        if wait_for_result(session).disposition == MLN_RENDER_RESULT_RENDERED {
-            pixel = read_pixel(session);
-        }
-    }
+    render_until_pixel(session, &mut token, 32, [0, 255, 0, 255]);
 
     // 4. Clear source tiles -> refetches again; exercise MLT delivery with empty bytes.
     let cleared = Waiter::new();
@@ -2758,7 +2777,7 @@ const GREEN_PNG_1X1: &[u8] = &[
 
 struct RasterSourceState {
     fetches: AtomicUsize,
-    releases: AtomicUsize,
+    releases: Releases,
 }
 
 unsafe extern "C" fn raster_source_fetch(
@@ -2776,14 +2795,14 @@ unsafe extern "C" fn raster_source_fetch(
 unsafe extern "C" fn raster_source_release(ud: *mut c_void) {
     // SAFETY: `ud` is `&RasterSourceState`.
     unsafe {
-        (*ud.cast::<RasterSourceState>()).releases.fetch_add(1, Ordering::SeqCst);
+        (*ud.cast::<RasterSourceState>()).releases.add();
     }
 }
 
 #[test]
 fn plugin_source_raster_delivers_encoded_image() {
     let state: &'static RasterSourceState =
-        Box::leak(Box::new(RasterSourceState { fetches: AtomicUsize::new(0), releases: AtomicUsize::new(0) }));
+        Box::leak(Box::new(RasterSourceState { fetches: AtomicUsize::new(0), releases: Releases::default() }));
 
     let (mut builder, mut reg) = (handles::NULL, handles::NULL);
     // SAFETY: local handles and descriptors.
@@ -2834,15 +2853,7 @@ fn plugin_source_raster_delivers_encoded_image() {
     assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
-    let mut pixel = read_pixel(session);
-    while pixel != (MLN_STATUS_OK, Some((16, 16, [0, 255, 0, 255]))) {
-        token += 1;
-        assert!(token < 32, "raster plugin source never rendered green; last pixel={pixel:?}");
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, token), MLN_STATUS_OK);
-        if wait_for_result(session).disposition == MLN_RENDER_RESULT_RENDERED {
-            pixel = read_pixel(session);
-        }
-    }
+    render_until_pixel(session, &mut token, 16, [0, 255, 0, 255]);
     assert!(state.fetches.load(Ordering::SeqCst) >= 1);
 
     release_session(session);
@@ -2850,7 +2861,7 @@ fn plugin_source_raster_delivers_encoded_image() {
     release_runtime(runtime);
     // SAFETY: live handle.
     unsafe { mln_registry_release(reg) };
-    assert_eq!(state.releases.load(Ordering::SeqCst), 1);
+    assert_eq!(state.releases.wait(), 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -2941,15 +2952,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
     let mut token = 1u64;
     assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
-    let mut pixel = read_pixel(session);
-    while pixel != (MLN_STATUS_OK, Some((16, 16, [0, 0, 255, 255]))) {
-        token += 1;
-        assert!(token < 32, "initial blue tile never rendered; last pixel={pixel:?}");
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, token), MLN_STATUS_OK);
-        if wait_for_result(session).disposition == MLN_RENDER_RESULT_RENDERED {
-            pixel = read_pixel(session);
-        }
-    }
+    render_until_pixel(session, &mut token, 16, [0, 0, 255, 255]);
 
     // Restyle with the exact same source ID and standard options, changing ONLY
     // the custom JSON field `"color_tag"`.
@@ -2962,15 +2965,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
     token += 1;
     assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
-    pixel = read_pixel(session);
-    while pixel != (MLN_STATUS_OK, Some((16, 16, [0, 255, 0, 255]))) {
-        token += 1;
-        assert!(token < 64, "restyled green tile never rendered; last pixel={pixel:?}");
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, token), MLN_STATUS_OK);
-        if wait_for_result(session).disposition == MLN_RENDER_RESULT_RENDERED {
-            pixel = read_pixel(session);
-        }
-    }
+    render_until_pixel(session, &mut token, 16, [0, 255, 0, 255]);
 
     release_session(session);
     release_map(map);

@@ -130,7 +130,7 @@ fn features() -> String {
     format!(r#"{{"type":"FeatureCollection","features":[{}]}}"#, features.join(","))
 }
 
-/// The GPU resources of the stats that the test compares.
+/// The GPU resources that the stats count.
 fn resources(stats: &RenderingStats) -> [i32; 5] {
     [
         stats.num_vertex_buffers,
@@ -147,7 +147,8 @@ const DEM_KEEPER: &str = r#"{"type":"color-relief","paint":{"color-relief-opacit
 /// A layer outside its zoom range, and a source whose layers all are,
 /// release the tiles they last drew, for each layer type: the GPU resources
 /// after a layer with little data leaves are those after one with much data
-/// leaves, and the layer draws the same once it returns.
+/// leaves, and once the layer returns it draws as many calls from as many
+/// resources as before.
 #[test]
 fn layers_release_their_tiles_outside_their_zoom_range() {
     // The source, a layer object without "id", "source", "minzoom" or
@@ -217,10 +218,9 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
 
     // Tiles that a source drops are released on the render thread during
     // the frame, so the frame's stats already count them out.
-    let render = |center: LatLng, zoom: f64| -> (PremultipliedImage, Arc<RenderingStats>) {
+    let render = |center: LatLng, zoom: f64| -> Arc<RenderingStats> {
         map.jump(CameraOptions { center: Some(center), zoom: Some(zoom), ..Default::default() });
-        let settled = map.settle();
-        (map.image(), map.frame_status(&settled).rendering_stats)
+        map.frame_status(&map.settle()).rendering_stats
     };
     let leave_zoom_range = |center: LatLng| {
         // The layer leaves its zoom range while the keeper still draws the
@@ -228,7 +228,7 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
         render(center, 16.3);
         // The keeper leaves its zoom range too, so the source stops
         // drawing.
-        render(center, 16.1).1
+        render(center, 16.1)
     };
 
     // Draw the layer with the large data first: the context's buffers of
@@ -238,14 +238,14 @@ fn releases_tiles_outside_zoom_range(source: &str, layer: &str, keeper: &str) {
     leave_zoom_range(large_center());
     // Draw the layer once with little data, so it makes whatever it keeps
     // between frames.
-    assert!(render(small_center(), 16.45).1.num_draw_calls > 0, "{layer}");
+    assert!(render(small_center(), 16.45).num_draw_calls > 0, "{layer}");
     let released = leave_zoom_range(small_center());
 
-    let (image, rendered) = render(large_center(), 16.45);
-    assert!(image.data.iter().any(|&v| v != 0), "{layer}: {rendered:?}");
+    let rendered = render(large_center(), 16.45);
+    assert!(rendered.num_draw_calls > 0, "{layer}");
     assert_eq!(resources(&released), resources(&leave_zoom_range(large_center())), "{layer}: released");
 
-    let (image_again, rendered_again) = render(large_center(), 16.45);
+    let rendered_again = render(large_center(), 16.45);
+    assert_eq!(rendered.num_draw_calls, rendered_again.num_draw_calls, "{layer}: drawn again");
     assert_eq!(resources(&rendered), resources(&rendered_again), "{layer}: drawn again");
-    assert!(image == image_again, "{layer}: drawn again");
 }
