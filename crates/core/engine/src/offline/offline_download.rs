@@ -64,70 +64,55 @@ fn covering_zoom_range(
     Range::new(min_z as u8, max_z as u8)
 }
 
-/// Where a region lies in the world square of a world that doesn't wrap.
-enum InWorld {
+/// Where a region lies in the world square of a registered projection.
+struct InWorld {
+    world: WorldMapping,
+    shape: InWorldShape,
+}
+
+enum InWorldShape {
     /// A tile pyramid's bounds, as the rectangle around them.
     Box(WorldBox),
-    /// A geometry's, if any of it has a place there.
+    /// A geometry's projected shape, if any of it has a place there.
     Geometry(Option<Geometry<f64>>),
 }
 
 impl InWorld {
-    /// Where the region lies in the world square of `world`, if the world
-    /// doesn't wrap; `None` in one that does, which covers it in lng/lat,
-    /// across the antimeridian and in its world copies.
+    /// Where the region lies in the world square of `world`, for registered
+    /// projections; `None` on Mercator, which covers it in lng/lat.
     fn new(definition: &OfflineRegionDefinition, world: &WorldMapping) -> Option<Self> {
-        if world.wraps() {
+        if world.is_mercator() {
             return None;
         }
-        Some(match definition {
-            OfflineRegionDefinition::TilePyramid(reg) => InWorld::Box(world.lng_lat_box_to_world_box(&reg.bounds)),
+        let shape = match definition {
+            OfflineRegionDefinition::TilePyramid(reg) => InWorldShape::Box(world.lng_lat_box_to_world_box(&reg.bounds)),
             OfflineRegionDefinition::Geometry(reg) => {
                 let features = features_to_world(vec![Feature::new(reg.geometry.clone())], world);
-                InWorld::Geometry(features.into_iter().next().and_then(|feature| feature.geometry))
+                InWorldShape::Geometry(features.into_iter().next().and_then(|feature| feature.geometry))
             }
-        })
+        };
+        Some(Self { world: world.clone(), shape })
     }
 
     /// Calls `f` with each tile of the square that the region covers at
     /// zoom `z`.
     fn cover(&self, z: u8, f: &mut impl FnMut(CanonicalTileID)) {
-        match self {
-            InWorld::Box(world_box) => {
-                let range = TileRange::from_world_box(world_box, z, z);
-                if range.zoom_range.min > range.zoom_range.max {
-                    return;
-                }
-                for x in range.range.min.x..=range.range.max.x {
-                    for y in range.range.min.y..=range.range.max.y {
-                        f(CanonicalTileID::new(z, x, y));
-                    }
-                }
+        match &self.shape {
+            InWorldShape::Box(world_box) => {
+                TileRange::from_world_box_for(&self.world, world_box, z, z).for_each_at_zoom(z, f);
             }
-            InWorld::Geometry(Some(geometry)) => {
-                for tile in TileCover::new_from_world_geometry(geometry, z) {
-                    if tile.wrap == 0 {
-                        f(tile.canonical);
-                    }
-                }
+            InWorldShape::Geometry(Some(geometry)) => {
+                TileCover::cover_world_geometry(geometry, &self.world, z, f);
             }
-            InWorld::Geometry(None) => {}
+            InWorldShape::Geometry(None) => {}
         }
     }
 
     /// How many tiles of the square the region covers at zoom `z`; a box's
     /// are counted, not walked, and as many as a `u64` holds at most.
     fn count(&self, z: u8) -> u64 {
-        if let InWorld::Box(world_box) = self {
-            let range = TileRange::from_world_box(world_box, z, z);
-            if range.zoom_range.min > range.zoom_range.max {
-                return 0;
-            }
-            // From zoom 32 a row of the square has 2^32 tiles, one more than
-            // a u32 holds.
-            let tiles = |min: u32, max: u32| u64::from(max) - u64::from(min) + 1;
-            let (min, max) = (range.range.min, range.range.max);
-            return tiles(min.x, max.x).saturating_mul(tiles(min.y, max.y));
+        if let InWorldShape::Box(world_box) = &self.shape {
+            return TileRange::from_world_box_for(&self.world, world_box, z, z).count_at_zoom(z);
         }
         let mut count = 0;
         self.cover(z, &mut |_| count += 1);
@@ -181,11 +166,12 @@ fn tile_count(
 
     let mut result: u64 = 0;
     for z in clamped_zoom_range.min..=clamped_zoom_range.max {
-        result += match (&in_world, definition) {
+        let count = match (&in_world, definition) {
             (Some(in_world), _) => in_world.count(z),
             (None, OfflineRegionDefinition::TilePyramid(reg)) => tile_count_bounds(&reg.bounds, z),
             (None, OfflineRegionDefinition::Geometry(reg)) => tile_count_geometry(&reg.geometry, z).unwrap_or(0),
         };
+        result = result.saturating_add(count);
     }
 
     result
@@ -440,13 +426,13 @@ impl OfflineDownload {
             let (tileset, tile_size, round_zoom) = match source_type.offline(&record) {
                 OfflineResources::None => continue,
                 OfflineResources::Source { .. } | OfflineResources::Image { .. } => {
-                    result.required_resource_count += 1;
+                    result.required_resource_count = result.required_resource_count.saturating_add(1);
                     continue;
                 }
                 // A source without tile URLs has no tiles to download.
                 OfflineResources::Tiles { tileset, tile_size, round_zoom } => (Some(tileset), tile_size, round_zoom),
                 OfflineResources::TileJson { url, tile_size, round_zoom } => {
-                    result.required_resource_count += 1;
+                    result.required_resource_count = result.required_resource_count.saturating_add(1);
                     let source_response = db.get(&Resource::source(&url));
                     let tileset = source_response
                         .and_then(|response| response.data)
@@ -462,8 +448,8 @@ impl OfflineDownload {
             };
             if let Some(tileset) = tileset.filter(|tileset| !tileset.tiles.is_empty()) {
                 let count = tile_count(&self.definition, &world, round_zoom, tile_size, tileset.zoom_range);
-                result.required_tile_count += count;
-                result.required_resource_count += count;
+                result.required_tile_count = result.required_tile_count.saturating_add(count);
+                result.required_resource_count = result.required_resource_count.saturating_add(count);
             }
         }
 
@@ -474,11 +460,13 @@ impl OfflineDownload {
             } else {
                 u64::from(NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK) + ttf_count
             };
-            result.required_resource_count += parser.font_stacks().len() as u64 * per_font_stack;
+            result.required_resource_count =
+                result.required_resource_count.saturating_add(parser.font_stacks().len() as u64 * per_font_stack);
         }
 
         if !parser.sprites.is_empty() {
-            result.required_resource_count += 4 * parser.sprites.len() as u64;
+            result.required_resource_count =
+                result.required_resource_count.saturating_add(4 * parser.sprites.len() as u64);
         }
 
         result
@@ -887,5 +875,137 @@ impl OfflineDownload {
     fn report_unparsable(&self, resource: &Resource, error: &str) {
         let message = format!("Can't parse {}: {error}", resource.url);
         self.observer.response_error(ResourceError::new(Reason::Other, message));
+    }
+}
+
+#[cfg(test)]
+mod in_world_tests {
+    use mln_style::crs::{Crs, CrsBounds, CrsPoint};
+    use mln_style::geo::{LatLng, LatLngBounds};
+
+    use super::*;
+    use crate::storage::offline::{OfflineGeometryRegionDefinition, OfflineTilePyramidRegionDefinition};
+    use crate::tests::crs::{crs, mapping};
+
+    fn box_def(south: f64, west: f64, north: f64, east: f64, min_zoom: u8, max_zoom: u8) -> OfflineRegionDefinition {
+        OfflineRegionDefinition::TilePyramid(OfflineTilePyramidRegionDefinition {
+            style_url: String::new(),
+            bounds: LatLngBounds::hull(LatLng::new(south, west).unwrap(), LatLng::new(north, east).unwrap()),
+            min_zoom: f64::from(min_zoom),
+            max_zoom: f64::from(max_zoom),
+            pixel_ratio: 1.0,
+            include_ideographs: false,
+        })
+    }
+
+    fn geom_def(geometry: Geometry<f64>, z: u8) -> OfflineRegionDefinition {
+        OfflineRegionDefinition::Geometry(OfflineGeometryRegionDefinition {
+            style_url: String::new(),
+            geometry,
+            min_zoom: f64::from(z),
+            max_zoom: f64::from(z),
+            pixel_ratio: 1.0,
+            include_ideographs: false,
+        })
+    }
+
+    fn cover_of(def: &OfflineRegionDefinition, world: &WorldMapping, z: u8) -> Vec<CanonicalTileID> {
+        let in_world = InWorld::new(def, world).unwrap();
+        let mut tiles = Vec::new();
+        in_world.cover(z, &mut |id| tiles.push(id));
+        tiles.sort();
+        assert_eq!(in_world.count(z), tiles.len() as u64);
+        tiles
+    }
+
+    #[test]
+    fn offline_world_cover_respects_wrapping_valid_bounds_and_zoom_limits() {
+        let mut epsg4326 = crs("test:4326", |p| p, |p| p, [-180.0, 90.0], 360.0);
+        epsg4326.valid_bounds = CrsBounds::new(CrsPoint::new(-180.0, -90.0), CrsPoint::new(180.0, 90.0));
+        epsg4326.wraps = true;
+        let epsg4326 = mapping(epsg4326);
+
+        let mut partial = crs("test:partial", |p| p, |p| p, [0.0, 1.0], 1.0);
+        partial.valid_bounds = CrsBounds::new(CrsPoint::new(0.0, 0.5), CrsPoint::new(0.625, 1.0));
+        let partial = mapping(partial);
+
+        let tile = CanonicalTileID::new;
+        let cases = [
+            (
+                "antimeridian box in wrapping rectangular CRS",
+                &epsg4326,
+                box_def(-90.0, 170.0, 90.0, 190.0, 1, 1),
+                1,
+                vec![tile(1, 0, 0), tile(1, 1, 0)],
+            ),
+            (
+                "antimeridian line deduplicates wrapped columns",
+                &epsg4326,
+                geom_def(Geometry::LineString(geo_types::LineString::from(vec![(170.0, 10.0), (190.0, 10.0)])), 1),
+                1,
+                vec![tile(1, 0, 0), tile(1, 1, 0)],
+            ),
+            (
+                "point on south valid edge lands in adjacent in-bounds row",
+                &epsg4326,
+                geom_def(Geometry::Point(geo_types::Point::new(10.0, -90.0)), 1),
+                1,
+                vec![tile(1, 1, 0)],
+            ),
+            (
+                "point on exact column seam wraps cleanly to column 0",
+                &epsg4326,
+                geom_def(Geometry::Point(geo_types::Point::new(180.0, 10.0)), 1),
+                1,
+                vec![tile(1, 0, 0)],
+            ),
+            (
+                "far world copy canonicalizes without i16 wrap overflow",
+                &epsg4326,
+                geom_def(Geometry::Point(geo_types::Point::new(32768.0 * 360.0 + 10.0, 10.0)), 2),
+                2,
+                vec![tile(2, 2, 0)],
+            ),
+            (
+                "point outside valid_bounds on straddling tile is clipped out",
+                &partial,
+                geom_def(Geometry::Point(geo_types::Point::new(0.7, 0.7)), 2),
+                2,
+                vec![],
+            ),
+        ];
+        for (label, world, def, z, expected) in cases {
+            assert_eq!(cover_of(&def, world, z), expected, "{label}");
+        }
+
+        // Clipping a concave U-shaped polygon into disconnected pieces must not
+        // bridge the intervening columns along the clip boundary.
+        let u_shape = geo_types::Polygon::new(
+            geo_types::LineString::from(vec![
+                (0.05, 0.95),
+                (0.10, 0.95),
+                (0.10, 0.40),
+                (0.50, 0.40),
+                (0.50, 0.95),
+                (0.55, 0.95),
+                (0.55, 0.30),
+                (0.05, 0.30),
+                (0.05, 0.95),
+            ]),
+            vec![],
+        );
+        let u_tiles = cover_of(&geom_def(Geometry::Polygon(u_shape), 3), &partial, 3);
+        assert!(u_tiles.iter().all(|id| id.x == 0 || id.x == 4), "unexpected bridge tiles: {u_tiles:?}");
+        assert!(u_tiles.contains(&tile(3, 0, 0)) && u_tiles.contains(&tile(3, 4, 0)));
+
+        // Zoom 32 scans an in-bounds point without shift overflow or saturation.
+        let z32 = cover_of(&geom_def(Geometry::Point(geo_types::Point::new(10.0, 10.0)), 32), &epsg4326, 32);
+        assert_eq!(z32.len(), 1);
+        assert!(z32[0].x > (1u32 << 31) && z32[0].y < (1u32 << 31));
+
+        // Multi-zoom tile totals saturate rather than overflowing across zooms 31..=32.
+        let identity = WorldMapping::new(Arc::new(Crs::identity()));
+        let full = box_def(-90.0, -90.0, 90.0, 90.0, 31, 32);
+        assert_eq!(tile_count(&full, &identity, false, 512, Range::new(31, 32)), u64::MAX);
     }
 }

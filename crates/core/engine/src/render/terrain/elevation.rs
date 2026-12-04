@@ -246,10 +246,13 @@ impl TerrainElevation {
     /// copies, and no ground outside its square.
     fn tile_at_location(&self, location: LatLng) -> Option<(&DrawnTile, [f32; 2])> {
         let world = self.world.world_from_lat_lng(&location);
-        if !self.world.wraps() && (!(0.0..1.0).contains(&world.x) || !(0.0..=1.0).contains(&world.y)) {
+        let valid = self.world.valid_world_box();
+        if (!self.world.wraps() && !(valid.min.x..valid.max.x).contains(&world.x))
+            || !(valid.min.y..=valid.max.y).contains(&world.y)
+        {
             return None;
         }
-        let world = DVec2::new(world.x, world.y.clamp(0.0, 1.0));
+        let world = DVec2::new(world.x, world.y.clamp(valid.min.y, valid.max.y));
         self.drawn_tile_at(world, false).or_else(|| {
             let center = self.tiles.last().filter(|tile| !tile.drawn)?;
             let [u, v] = place_in(center.id.canonical, [world.x, world.y])?;
@@ -478,7 +481,9 @@ impl Elevation for TerrainElevation {
 
     fn ground_at(&self, location: LatLng) -> Option<f64> {
         let world = self.world.world_from_lat_lng(&location);
-        let inside = (self.world.wraps() || (0.0..1.0).contains(&world.x)) && (0.0..=1.0).contains(&world.y);
+        let valid = self.world.valid_world_box();
+        let inside = (self.world.wraps() || (valid.min.x..valid.max.x).contains(&world.x))
+            && (valid.min.y..=valid.max.y).contains(&world.y);
         inside.then(|| self.finest_height(DVec2::new(world.x, world.y))).flatten().or_else(|| self.at(location))
     }
 
@@ -488,7 +493,8 @@ impl Elevation for TerrainElevation {
     }
 
     fn surface_at(&self, world: DVec2) -> Option<f64> {
-        if !(0.0..=1.0).contains(&world.y) {
+        let valid = self.world.valid_world_box();
+        if !(valid.min.y..=valid.max.y).contains(&world.y) {
             return None;
         }
         let (tile, uv) = self.drawn_tile_at(world, true)?;
@@ -496,9 +502,10 @@ impl Elevation for TerrainElevation {
     }
 
     fn clearance_at(&self, world: DVec2) -> Option<f64> {
-        // A world that doesn't wrap has no copies, and no ground outside
-        // its square.
-        if !(0.0..=1.0).contains(&world.y) || (!self.world.wraps() && !(0.0..1.0).contains(&world.x)) {
+        let valid = self.world.valid_world_box();
+        if !(valid.min.y..=valid.max.y).contains(&world.y)
+            || (!self.world.wraps() && !(valid.min.x..valid.max.x).contains(&world.x))
+        {
             return None;
         }
         // The drawn tile's DEM, where the clearance's tiles have none.

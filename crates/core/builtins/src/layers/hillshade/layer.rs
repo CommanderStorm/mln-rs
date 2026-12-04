@@ -169,11 +169,9 @@ fn method_to_int(method: HillshadeMethodType) -> i32 {
 }
 
 /// The log2 of the width in meters of `world` at zoom 0, from which the
-/// prepare shader gets the meters a DEM pixel spans: the zoom 0 extent of
-/// its tile matrix set, its units taken as meters, which for Mercator is the
-/// equator's length.
+/// prepare shader gets the meters a DEM pixel spans: [`WorldMapping::world_extent_meters`].
 fn log2_world_width(world: &WorldMapping) -> f32 {
-    world.tile_matrix_set().extent_at_zoom0.log2() as f32
+    world.world_extent_meters().log2() as f32
 }
 
 /// The mesh of a hillshade (or prepare) draw with `shader` in `color_mode`
@@ -502,15 +500,20 @@ mod tests {
     use super::*;
 
     // The slopes are scaled by the width of the map's world: the equator's
-    // length on a Mercator map, and the zoom 0 extent of another CRS.
+    // length on a Mercator map, and `extent_at_zoom0 * meters_per_unit` of
+    // another CRS.
     #[test]
     fn the_slopes_are_prepared_for_the_width_of_the_maps_world() {
         // Mercator's world is the equator's length, 40,075,016.69 m.
         let mercator = log2_world_width(&WorldMapping::default());
         assert_abs_diff_eq!(mercator, 25.2562, epsilon = 2e-6);
-        // The identity's world is 180 units wide, its units taken as meters.
+        // The identity's world is 180 units wide, with meters_per_unit = 1.0 -> log2(180) ≈ 7.491853.
         let identity = WorldMapping::new(Arc::new(Crs::identity()));
-        let identity_width = log2_world_width(&identity);
-        assert_abs_diff_eq!(identity_width, 7.491_853, epsilon = 1e-6);
+        assert_abs_diff_eq!(log2_world_width(&identity), 7.491_853, epsilon = 1e-6);
+        // Doubling meters_per_unit adds 1.0 to log2_world_width.
+        let mut crs = Crs::identity();
+        crs.meters_per_unit = 2.0;
+        let scaled = WorldMapping::new(Arc::new(crs));
+        assert_abs_diff_eq!(log2_world_width(&scaled), 8.491_853, epsilon = 1e-6);
     }
 }

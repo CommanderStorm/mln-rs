@@ -108,12 +108,12 @@ pub fn convert_geometry(
     let mut geometry = convert_geometry_to_world(feature_type, geometries, tile_id)?;
     let mut places = Vec::new();
     for_each_coord_mut(&mut geometry, &mut |coord| places.push([coord.x, coord.y]));
-    let mut lng_lats = vec![[0.0; 2]; places.len()];
-    world.lng_lats_from_world(&places, &mut lng_lats);
-    let mut lng_lats = lng_lats.into_iter();
+    let mut coords = vec![crate::crs::CrsLatLng::INVALID; places.len()];
+    world.lat_lngs_from_world(&places, &mut coords);
+    let mut coords = coords.into_iter();
     for_each_coord_mut(&mut geometry, &mut |coord| {
-        if let Some([lng, lat]) = lng_lats.next() {
-            *coord = Coord { x: lng, y: lat };
+        if let Some(ll) = coords.next() {
+            *coord = Coord { x: ll.longitude, y: ll.latitude };
         }
     });
     Ok(geometry)

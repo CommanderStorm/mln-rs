@@ -11,7 +11,7 @@ use mln_plugin::{
 
 use crate::convert::{
     bounds_to_raw, buffer_view_to_str, canonical_tile_id_from_raw, canonical_tile_id_to_raw, check_diagnostic,
-    new_diagnostic, source_type_options_to_raw, tile_necessity_from_raw, tile_response_to_raw,
+    crs_bounds_from_raw, new_diagnostic, source_type_options_to_raw, tile_necessity_from_raw, tile_response_to_raw,
 };
 use crate::sys;
 
@@ -106,6 +106,8 @@ unsafe extern "C" fn trampoline_fetch_tile<P: SourcePlugin>(
             options_json: buffer_view_to_str(raw_info.options_json),
             tile_id: canonical_tile_id_from_raw(raw_info.tile_id),
             necessity: tile_necessity_from_raw(raw_info.necessity),
+            projection_name: buffer_view_to_str(raw_info.projection_name),
+            tile_bounds: crs_bounds_from_raw(raw_info.tile_bounds),
         };
         plugin.fetch_tile(fetch_info, TileRequest::from_backend(Box::new(CTileRequest::new(request))));
     }));

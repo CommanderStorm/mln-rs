@@ -18,7 +18,7 @@ pub(crate) fn lat_lng_bounds_for_transform(transform: &Transform, unwrapped: boo
     if transform.state().view().is_globe() {
         return globe_bounds(transform);
     }
-    if !transform.view().world().wraps() {
+    if !transform.view().world().is_mercator() {
         return corner_bounds(transform);
     }
     let (width, height) = (f64::from(size.width), f64::from(size.height));

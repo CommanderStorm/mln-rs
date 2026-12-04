@@ -1,10 +1,11 @@
-//! How lng/lat maps to and from the world square of a registered projection.
+//! How geographic coordinates map to and from the world square of a
+//! registered projection.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use smallvec::{SmallVec, smallvec};
 
-use super::{Crs, NO_ANSWER, TileMatrixSet, is_answer};
+use super::{Crs, CrsLatLng, CrsPoint, TileMatrixSet};
 use crate::geo::LatLngBounds;
 use crate::geometry::Point;
 
@@ -15,15 +16,10 @@ use crate::geometry::Point;
 /// world.
 const ROUND_TRIP_TOLERANCE: f64 = 1e-3;
 
-/// How many times the line to the center of the world square is halved in the
-/// search for the last position with an answer: enough to place it within a
-/// billionth of the line.
+/// How many times the line to the center of the valid world box is halved in
+/// the search for the last position with an answer: enough to place it within
+/// a billionth of the line.
 const EDGE_SEARCH_STEPS: usize = 30;
-
-/// How many times as much as at the center of its tile matrix set a
-/// projection may stretch distances along the meridian within its latitude
-/// range.
-const MAX_MERIDIAN_STRETCH: f64 = 10.0;
 
 /// How many parts a lng/lat box is cut into along each axis when it is
 /// sampled.
@@ -34,13 +30,39 @@ const BOX_SAMPLE_SIDE: usize = BOX_SAMPLE_STEPS + 1;
 
 /// Positions for one call of a converter, inline for a single one, so that
 /// converting one position allocates nothing.
-type Positions = SmallVec<[[f64; 2]; 1]>;
+type CrsPoints = SmallVec<[CrsPoint; 1]>;
+type Coords = SmallVec<[CrsLatLng; 1]>;
+type Copies = SmallVec<[f64; 1]>;
 
 /// A rectangle in the world square, its sides along the axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldBox {
     pub min: Point<f64>,
     pub max: Point<f64>,
+}
+
+impl WorldBox {
+    /// The full `[0, 1] × [0, 1]` world square.
+    pub const FULL: Self = Self { min: Point::new(0.0, 0.0), max: Point::new(1.0, 1.0) };
+
+    /// The center point of this box.
+    #[must_use]
+    pub fn center(self) -> [f64; 2] {
+        [f64::midpoint(self.min.x, self.max.x), f64::midpoint(self.min.y, self.max.y)]
+    }
+
+    /// Whether canonical tile `(zoom, x, y)` overlaps the interior of this box
+    /// (tiles that only touch an edge do not count). Overflow-free up to
+    /// `zoom == 32`.
+    #[must_use]
+    pub fn overlaps_tile(self, zoom: u8, x: u32, y: u32) -> bool {
+        let tiles = 2.0f64.powi(i32::from(zoom));
+        let min_x = f64::from(x) / tiles;
+        let max_x = (f64::from(x) + 1.0) / tiles;
+        let min_y = f64::from(y) / tiles;
+        let max_y = (f64::from(y) + 1.0) / tiles;
+        max_x > self.min.x && min_x < self.max.x && max_y > self.min.y && min_y < self.max.y
+    }
 }
 
 /// A lng/lat box as places in the world square
@@ -58,11 +80,11 @@ impl BoxSamples {
     /// The samples of `bounds`, as
     /// [`WorldMapping::lng_lat_box_samples`](super::WorldMapping::lng_lat_box_samples)
     /// takes them, at the places in the world square that
-    /// `world_from_lng_lats` finds for a batch of lng/lats.
+    /// `world_from_lat_lngs` finds for a batch of coordinates.
     #[must_use]
     pub(crate) fn new(
         bounds: &LatLngBounds,
-        world_from_lng_lats: impl FnOnce(&[[f64; 2]], &mut [[f64; 2]]),
+        world_from_lat_lngs: impl FnOnce(&[CrsLatLng], &mut [[f64; 2]]),
     ) -> BoxSamples {
         let longitude_at = |step: usize| {
             if step == BOX_SAMPLE_STEPS {
@@ -81,22 +103,22 @@ impl BoxSamples {
         // The grid, row by row from the north-west, then the halfway points
         // along its edges: north, south, west and east for each step, all in
         // one batch.
-        let mut lng_lats = Vec::with_capacity(BOX_SAMPLE_SIDE * BOX_SAMPLE_SIDE + 4 * BOX_SAMPLE_STEPS);
+        let mut coords = Vec::with_capacity(BOX_SAMPLE_SIDE * BOX_SAMPLE_SIDE + 4 * BOX_SAMPLE_STEPS);
         for row in 0..BOX_SAMPLE_SIDE {
-            lng_lats.extend((0..BOX_SAMPLE_SIDE).map(|column| [longitude_at(column), latitude_at(row)]));
+            coords.extend((0..BOX_SAMPLE_SIDE).map(|column| CrsLatLng::new(latitude_at(row), longitude_at(column))));
         }
         for step in 0..BOX_SAMPLE_STEPS {
             let longitude_halfway = f64::midpoint(longitude_at(step), longitude_at(step + 1));
             let latitude_halfway = f64::midpoint(latitude_at(step), latitude_at(step + 1));
-            lng_lats.extend([
-                [longitude_halfway, bounds.north()],
-                [longitude_halfway, bounds.south()],
-                [bounds.west(), latitude_halfway],
-                [bounds.east(), latitude_halfway],
+            coords.extend([
+                CrsLatLng::new(bounds.north(), longitude_halfway),
+                CrsLatLng::new(bounds.south(), longitude_halfway),
+                CrsLatLng::new(latitude_halfway, bounds.west()),
+                CrsLatLng::new(latitude_halfway, bounds.east()),
             ]);
         }
-        let mut world = vec![[0.0; 2]; lng_lats.len()];
-        world_from_lng_lats(&lng_lats, &mut world);
+        let mut world = vec![[0.0; 2]; coords.len()];
+        world_from_lat_lngs(&coords, &mut world);
         let (grid, halfway) = world.split_at(BOX_SAMPLE_SIDE * BOX_SAMPLE_SIDE);
         let at = |row: usize, column: usize| grid[row * BOX_SAMPLE_SIDE + column];
 
@@ -137,27 +159,26 @@ impl BoxSamples {
     }
 }
 
-/// How lng/lat maps to and from the world square of a registered projection,
-/// where tile 0/0/0 spans 0 to 1 on both axes: world x and y are the CRS's
-/// coordinates from its tile matrix set's origin, over the extent at zoom 0,
-/// with y growing down. The world is a bounded plane, with no world copies,
-/// no wrapping and no latitude limit.
+/// How geographic coordinates map to and from the world square of a registered
+/// projection, where tile 0/0/0 spans 0 to 1 on both axes: world x and y are
+/// the CRS's coordinates from its tile matrix set's origin, over the extent at
+/// zoom 0, with y growing down.
 ///
 /// A place without an answer of its own falls back to the nearest place
-/// inside the square, then the edge of the answers on the line to its center,
-/// then the converter's own finite answer.
+/// inside `valid_world_box`, then the edge of the answers on the line to its
+/// center, then the converter's own finite answer.
 #[derive(Debug)]
 pub(crate) struct CrsMapping {
     crs: Arc<Crs>,
-    /// The latitude range, found on its first use.
-    latitude_range: OnceLock<[f64; 2]>,
+    valid_world_box: WorldBox,
 }
 
 impl CrsMapping {
     /// The mapping of `crs`.
     #[must_use]
     pub(crate) fn new(crs: Arc<Crs>) -> CrsMapping {
-        CrsMapping { crs, latitude_range: OnceLock::new() }
+        let valid_world_box = crs.tile_matrix_set.world_box_from_crs_bounds(crs.valid_bounds);
+        CrsMapping { crs, valid_world_box }
     }
 
     /// The projection's coordinate reference system.
@@ -166,132 +187,189 @@ impl CrsMapping {
         &self.crs
     }
 
-    /// Each lng/lat in degrees of `lng_lats` to its place in the world
+    /// The normalized `[0, 1]` world rectangle covered by `crs.valid_bounds`.
+    #[must_use]
+    pub(crate) fn valid_world_box(&self) -> WorldBox {
+        self.valid_world_box
+    }
+
+    /// Each geographic coordinate in `coords` to its place in the world
     /// square, into `world`, which is as long: NaN where the projection has
     /// none.
-    pub(crate) fn world_from_lng_lats(&self, lng_lats: &[[f64; 2]], world: &mut [[f64; 2]]) {
-        if lng_lats.is_empty() {
+    pub(crate) fn world_from_lat_lngs(&self, coords: &[CrsLatLng], world: &mut [[f64; 2]]) {
+        if coords.is_empty() {
             return;
         }
-        self.crs.converter.forward(lng_lats, world);
-        let TileMatrixSet { origin: [origin_x, origin_y], extent_at_zoom0: extent } = self.crs.tile_matrix_set;
-        for position in world {
-            *position = [(position[0] - origin_x) / extent, (origin_y - position[1]) / extent];
+        let mut points: CrsPoints = smallvec![CrsPoint::INVALID; coords.len()];
+        let TileMatrixSet { origin, extent_at_zoom0: extent } = self.crs.tile_matrix_set;
+        if self.crs.wraps {
+            let mut wrapped: Coords = SmallVec::with_capacity(coords.len());
+            let mut copies: Copies = SmallVec::with_capacity(coords.len());
+            for &coord in coords {
+                if coord.is_finite() && (coord.longitude < -180.0 || coord.longitude > 180.0) {
+                    let copy = (coord.longitude + 180.0).div_euclid(360.0);
+                    wrapped.push(CrsLatLng::new(coord.latitude, coord.longitude - copy * 360.0));
+                    copies.push(copy);
+                } else {
+                    wrapped.push(coord);
+                    copies.push(0.0);
+                }
+            }
+            self.crs.converter.forward(&wrapped, &mut points);
+            for ((out, point), copy) in world.iter_mut().zip(&points).zip(&copies) {
+                *out = [(point.x - origin.x) / extent + *copy, (origin.y - point.y) / extent];
+            }
+        } else {
+            self.crs.converter.forward(coords, &mut points);
+            for (out, point) in world.iter_mut().zip(&points) {
+                *out = [(point.x - origin.x) / extent, (origin.y - point.y) / extent];
+            }
         }
     }
 
-    /// Each place in the world square of `world` to lng/lat in degrees, into
-    /// `lng_lats`, which is as long, with the latitude within 90 degrees of
-    /// the equator. A place that has no answer of its own takes the nearest
-    /// one inside the world square, or else the last one with an answer on
-    /// the line to the square's center, or else the converter's own finite
-    /// answer there; NaN where there is none of these.
-    pub(crate) fn lng_lats_from_world(&self, world: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
-        self.own_answers(world, lng_lats);
-        // The positions still without an answer, by index, and their nearest
-        // places inside the world square.
+    /// Each place in the world square of `world` to geographic coordinates in
+    /// `coords`, which is as long, with latitude clamped to `[-90, 90]`. A
+    /// place that has no answer of its own takes the nearest one inside
+    /// `valid_world_box`, or else the last one with an answer on the line to
+    /// its center, or else the converter's own finite answer there; NaN where
+    /// there is none of these.
+    pub(crate) fn lat_lngs_from_world(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
+        self.own_answers(world, coords);
         let mut rest: Vec<usize> = Vec::new();
         let mut inside: Vec<[f64; 2]> = Vec::new();
-        for (index, (point, lng_lat)) in world.iter().zip(lng_lats.iter()).enumerate() {
-            if !is_answer(lng_lat) {
+        let WorldBox { min, max } = self.valid_world_box;
+        for (index, (point, coord)) in world.iter().zip(coords.iter()).enumerate() {
+            if !coord.is_finite() {
                 rest.push(index);
-                inside.push([point[0].clamp(0.0, 1.0), point[1].clamp(0.0, 1.0)]);
+                let x = if self.crs.wraps { point[0] } else { point[0].clamp(min.x, max.x) };
+                let y = point[1].clamp(min.y, max.y);
+                inside.push([x, y]);
             }
         }
-        fall_back(&mut rest, &mut inside, lng_lats, |inside, found| self.own_answers(inside, found));
-        fall_back(&mut rest, &mut inside, lng_lats, |inside, found| self.answers_toward_center(inside, found));
-        fall_back(&mut rest, &mut inside, lng_lats, |inside, found| {
-            let positions: Vec<[f64; 2]> = inside.iter().map(|point| self.crs_position(*point)).collect();
-            self.finite_inverses(&positions, found);
+        fall_back(&mut rest, &mut inside, coords, |inside, found| self.own_answers(inside, found));
+        fall_back(&mut rest, &mut inside, coords, |inside, found| self.answers_toward_center(inside, found));
+        fall_back(&mut rest, &mut inside, coords, |inside, found| {
+            self.raw_inverses(inside, found);
         });
-        for lng_lat in lng_lats {
-            lng_lat[1] = lng_lat[1].clamp(-90.0, 90.0);
+        for coord in coords {
+            coord.latitude = coord.latitude.clamp(-90.0, 90.0);
         }
     }
 
     /// Whether the place `world` in the world square has a location of its
     /// own, rather than the nearest one that
-    /// [`lng_lats_from_world`](Self::lng_lats_from_world) falls back on.
+    /// [`lat_lngs_from_world`](Self::lat_lngs_from_world) falls back on.
     #[must_use]
     pub(crate) fn has_lat_lng(&self, world: [f64; 2]) -> bool {
-        let mut lng_lat = [[0.0; 2]];
-        self.own_answers(&[world], &mut lng_lat);
-        is_answer(&lng_lat[0]) && lng_lat[0][1].abs() <= 90.0
+        let mut coord = [CrsLatLng::INVALID];
+        self.own_answers(&[world], &mut coord);
+        coord[0].is_finite() && coord[0].latitude.abs() <= 90.0
     }
 
-    /// The latitudes, south and north, from the center of the tile matrix
-    /// set toward each pole, up to which the projection stretches distances
-    /// along the meridian less than ten times as much as at the center: the
-    /// poles for a projection that stretches neither that much, as transverse
-    /// Mercator does, and short of the pole that a polar projection puts at
-    /// infinity. It is found once, when first asked for.
+    /// The declared `[south, north]` latitude range in degrees.
     #[must_use]
     pub(crate) fn latitude_range(&self) -> [f64; 2] {
-        *self.latitude_range.get_or_init(|| {
-            let mut center = [[0.0; 2]];
-            self.lng_lats_from_world(&[[0.5, 0.5]], &mut center);
-            [self.latitude_limit(center[0], -90.0), self.latitude_limit(center[0], 90.0)]
-        })
+        self.crs.latitude_range
     }
 
-    /// The CRS position of a place in the world square.
-    fn crs_position(&self, world: [f64; 2]) -> [f64; 2] {
-        let TileMatrixSet { origin: [origin_x, origin_y], extent_at_zoom0: extent } = self.crs.tile_matrix_set;
-        [origin_x + world[0] * extent, origin_y - world[1] * extent]
+    /// The CRS position of a place in the world square (for `local_x`, `y`).
+    fn crs_position(&self, world: [f64; 2]) -> CrsPoint {
+        let TileMatrixSet { origin, extent_at_zoom0: extent } = self.crs.tile_matrix_set;
+        CrsPoint::new(origin.x + world[0] * extent, origin.y - world[1] * extent)
     }
 
-    /// The converter's inverse of each CRS position, NaN where it isn't
+    /// Splits a world x coordinate into `(world_copy, local_x)` when the
+    /// projection wraps; otherwise `(0.0, x)`.
+    fn split_copy(&self, x: f64) -> (f64, f64) {
+        if self.crs.wraps && x.is_finite() && !(0.0..=1.0).contains(&x) {
+            let copy = x.floor();
+            (copy, x - copy)
+        } else {
+            (0.0, x)
+        }
+    }
+
+    /// The converter's inverse of each CRS position, `INVALID` where it isn't
     /// finite.
-    fn finite_inverses(&self, positions: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
-        self.crs.converter.inverse(positions, lng_lats);
-        for lng_lat in lng_lats {
-            if !is_answer(lng_lat) {
-                *lng_lat = NO_ANSWER;
+    fn finite_inverses(&self, positions: &[CrsPoint], coords: &mut [CrsLatLng]) {
+        self.crs.converter.inverse(positions, coords);
+        for coord in coords {
+            if !coord.is_finite() {
+                *coord = CrsLatLng::INVALID;
+            }
+        }
+    }
+
+    /// Raw finite inverses of world points (applying world-copy shift when
+    /// wrapping), without round-trip verification.
+    fn raw_inverses(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
+        let mut positions: CrsPoints = SmallVec::with_capacity(world.len());
+        let mut copies: Copies = SmallVec::with_capacity(world.len());
+        for &point in world {
+            let (copy, local_x) = self.split_copy(point[0]);
+            positions.push(self.crs_position([local_x, point[1]]));
+            copies.push(copy);
+        }
+        self.finite_inverses(&positions, coords);
+        if self.crs.wraps {
+            for (coord, copy) in coords.iter_mut().zip(&copies) {
+                if coord.is_finite() {
+                    coord.longitude += copy * 360.0;
+                }
             }
         }
     }
 
     /// The answer of each place in the world square of its own: the
     /// converter's inverse, where `forward` takes it back to the place's
-    /// position within the tolerance; NaN elsewhere.
-    fn own_answers(&self, world: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
+    /// position within the tolerance; `INVALID` elsewhere.
+    pub(crate) fn own_answers(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
         if world.is_empty() {
             return;
         }
-        let mut positions: Positions = world.iter().map(|point| self.crs_position(*point)).collect();
-        self.finite_inverses(&positions, lng_lats);
-        let Some(first) = lng_lats.iter().copied().find(is_answer) else {
+        let mut positions: CrsPoints = SmallVec::with_capacity(world.len());
+        let mut copies: Copies = SmallVec::with_capacity(world.len());
+        for &point in world {
+            let (copy, local_x) = self.split_copy(point[0]);
+            positions.push(self.crs_position([local_x, point[1]]));
+            copies.push(copy);
+        }
+        self.finite_inverses(&positions, coords);
+        let Some(first) = coords.iter().copied().find(|coord| coord.is_finite()) else {
             return;
         };
         // A position without an answer sends the first answer in its place,
         // so the converter sees only answers, and its own position becomes
-        // NaN, so that the comparison fails.
-        for (lng_lat, position) in lng_lats.iter_mut().zip(positions.iter_mut()) {
-            if !is_answer(lng_lat) {
-                *lng_lat = first;
-                *position = NO_ANSWER;
+        // INVALID, so that the comparison fails.
+        for (coord, position) in coords.iter_mut().zip(positions.iter_mut()) {
+            if !coord.is_finite() {
+                *coord = first;
+                *position = CrsPoint::INVALID;
             }
         }
-        let mut back: Positions = smallvec![[0.0; 2]; world.len()];
-        self.crs.converter.forward(lng_lats, &mut back);
+        let mut back: CrsPoints = smallvec![CrsPoint::INVALID; world.len()];
+        self.crs.converter.forward(coords, &mut back);
         let tolerance = ROUND_TRIP_TOLERANCE * self.crs.tile_matrix_set.extent_at_zoom0;
-        for ((lng_lat, forward), position) in lng_lats.iter_mut().zip(&back).zip(&positions) {
-            let distance = (forward[0] - position[0]).hypot(forward[1] - position[1]);
+        for (((coord, forward), position), copy) in coords.iter_mut().zip(&back).zip(&positions).zip(&copies) {
+            let distance = (forward.x - position.x).hypot(forward.y - position.y);
             if distance.is_nan() || distance > tolerance {
-                *lng_lat = NO_ANSWER;
+                *coord = CrsLatLng::INVALID;
+            } else if self.crs.wraps {
+                coord.longitude += copy * 360.0;
             }
         }
     }
 
     /// Each place's answer at the edge of the answers on the line from it to
-    /// the center of the world square, found by halving the line: it assumes
-    /// the answers form one stretch from the center outwards. NaN where the
-    /// center has no answer either.
-    fn answers_toward_center(&self, world: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
-        let along_at =
-            |point: &[f64; 2], fraction: f64| [0.5 + (point[0] - 0.5) * fraction, 0.5 + (point[1] - 0.5) * fraction];
-        // For each place, the fraction of the way from the center that last
-        // had an answer, and the one that last had none.
+    /// the center of `valid_world_box`, found by halving the line: it assumes
+    /// the answers form one stretch from the center outwards. `INVALID` where
+    /// the center has no answer either.
+    fn answers_toward_center(&self, world: &[[f64; 2]], coords: &mut [CrsLatLng]) {
+        let [cx, cy] = self.valid_world_box.center();
+        let along_at = |point: &[f64; 2], fraction: f64| {
+            let (copy, local_x) = self.split_copy(point[0]);
+            [copy + cx + (local_x - cx) * fraction, cy + (point[1] - cy) * fraction]
+        };
         let mut answered = vec![0.0; world.len()];
         let mut unanswered = vec![1.0; world.len()];
         let mut along = vec![[0.0; 2]; world.len()];
@@ -300,10 +378,10 @@ impl CrsMapping {
             {
                 *along = along_at(point, f64::midpoint(*answered, *unanswered));
             }
-            self.own_answers(&along, lng_lats);
-            for ((lng_lat, answered), unanswered) in lng_lats.iter().zip(&mut answered).zip(&mut unanswered) {
+            self.own_answers(&along, coords);
+            for ((coord, answered), unanswered) in coords.iter().zip(&mut answered).zip(&mut unanswered) {
                 let fraction = f64::midpoint(*answered, *unanswered);
-                if is_answer(lng_lat) {
+                if coord.is_finite() {
                     *answered = fraction;
                 } else {
                     *unanswered = fraction;
@@ -313,69 +391,28 @@ impl CrsMapping {
         for ((along, point), answered) in along.iter_mut().zip(world).zip(&answered) {
             *along = along_at(point, *answered);
         }
-        self.own_answers(&along, lng_lats);
-    }
-
-    /// The last latitude, from the center's toward `pole`, a whole degree at
-    /// a time, before the projection stretches distances along the center's
-    /// meridian more than [`MAX_MERIDIAN_STRETCH`] times as much as at the
-    /// center; `pole` when it never does.
-    fn latitude_limit(&self, center: [f64; 2], pole: f64) -> f64 {
-        let [center_longitude, center_latitude] = center;
-        let step = if pole > center_latitude { 1.0 } else { -1.0 };
-        // Whole degrees from the center toward the pole, up to a degree short
-        // of it.
-        let steps = ((pole - center_latitude).abs() - 1.0).ceil().max(0.0) as usize;
-        // How far a hundredth of a degree toward the equator moves a position
-        // on the center's meridian: at the center, then a degree further
-        // toward the pole from each whole degree, all in one batch.
-        let toward_equator = |latitude: f64| if latitude >= 0.0 { latitude - 0.01 } else { latitude + 0.01 };
-        let mut lng_lats = Vec::with_capacity(2 * (steps + 1));
-        for latitude in
-            std::iter::once(center_latitude).chain((0..steps).map(|index| center_latitude + index as f64 * step + step))
-        {
-            lng_lats.extend([[center_longitude, latitude], [center_longitude, toward_equator(latitude)]]);
-        }
-        let mut positions = vec![[0.0; 2]; lng_lats.len()];
-        self.crs.converter.forward(&lng_lats, &mut positions);
-        let stretches: Vec<f64> = positions
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|[at, toward_equator]| (toward_equator[0] - at[0]).hypot(toward_equator[1] - at[1]))
-            .collect();
-        let Some((&at_center, beyond)) = stretches.split_first() else {
-            return pole;
-        };
-        let max_stretch = MAX_MERIDIAN_STRETCH * at_center;
-        if max_stretch.is_nan() || max_stretch <= 0.0 {
-            return pole;
-        }
-        match beyond.iter().position(|stretch| stretch.is_nan() || *stretch > max_stretch) {
-            Some(index) => center_latitude + index as f64 * step,
-            None => pole,
-        }
+        self.own_answers(&along, coords);
     }
 }
 
-/// Answers the positions of `lng_lats` that `rest` names, by index, with
-/// `answer` of their places `inside` the world square, in one batch, and
+/// Answers the positions of `coords` that `rest` names, by index, with
+/// `answer` of their places `inside` the valid world box, in one batch, and
 /// leaves in `rest` and `inside` those still without an answer.
 fn fall_back(
     rest: &mut Vec<usize>,
     inside: &mut Vec<[f64; 2]>,
-    lng_lats: &mut [[f64; 2]],
-    answer: impl FnOnce(&[[f64; 2]], &mut [[f64; 2]]),
+    coords: &mut [CrsLatLng],
+    answer: impl FnOnce(&[[f64; 2]], &mut [CrsLatLng]),
 ) {
     if rest.is_empty() {
         return;
     }
-    let mut found = vec![NO_ANSWER; rest.len()];
+    let mut found = vec![CrsLatLng::INVALID; rest.len()];
     answer(inside, &mut found);
     let (mut still, mut still_inside) = (Vec::new(), Vec::new());
     for ((&index, &point), &found) in rest.iter().zip(inside.iter()).zip(&found) {
-        if is_answer(&found) {
-            lng_lats[index] = found;
+        if found.is_finite() {
+            coords[index] = found;
         } else {
             still.push(index);
             still_inside.push(point);

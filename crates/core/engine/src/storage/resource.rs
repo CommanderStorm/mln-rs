@@ -179,7 +179,8 @@ fn quad_key(x: i32, y: i32, z: i8) -> String {
 fn tile_bbox_in(tile_matrix_set: &TileMatrixSet, x: i32, y: i32, z: i8) -> String {
     let tiles = 2f64.powi(i32::from(z));
     let tile_extent = tile_matrix_set.extent_at_zoom0 / tiles;
-    let [grid_min_x, grid_max_y] = tile_matrix_set.origin;
+    let grid_min_x = tile_matrix_set.origin.x;
+    let grid_max_y = tile_matrix_set.origin.y;
     let grid_min_y = grid_max_y - tile_matrix_set.extent_at_zoom0;
     let row_from_bottom = tiles - f64::from(y) - 1.0;
     [
@@ -485,7 +486,7 @@ mod tests {
     /// The URL of tile `x`, `y` at zoom `z` of `url` in the identity
     /// projection's tile matrix set, whose root tile spans -90 to 90.
     fn identity_tile_url(url: &str, x: i32, y: i32, z: i8, scheme: Scheme) -> String {
-        let tile_matrix_set = TileMatrixSet { origin: [-90.0, 90.0], extent_at_zoom0: 180.0 };
+        let tile_matrix_set = TileMatrixSet::new(mln_style::crs::CrsPoint::new(-90.0, 90.0), 180.0);
         let addressing = TileAddressing { scheme, tile_matrix_set };
         Resource::tile(url, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::ALL).url
     }
@@ -542,13 +543,13 @@ mod tests {
 
         // NZTM2000Quad's corners are not whole meters.
         let nztm2000_quad =
-            TileMatrixSet { origin: [-3_260_586.728_4, 10_438_190.165_2], extent_at_zoom0: 10_018_754.171_4 };
+            TileMatrixSet::new(mln_style::crs::CrsPoint::new(-3_260_586.728_4, 10_438_190.165_2), 10_018_754.171_4);
         let box_ = [1_122_618.221_587_5, 4_176_468.808_075_001, 1_748_790.357_299_999_8, 4_802_640.943_787_501];
         expect_bbox(nztm2000_quad, (7, 9, 4), xyz, "4/7/9", box_);
         expect_bbox(nztm2000_quad, (7, 9, 4), tms, "4/7/6", box_);
 
         // Every number here is exact in binary, and so are the strings.
-        let identity = TileMatrixSet { origin: [-90.0, 90.0], extent_at_zoom0: 180.0 };
+        let identity = TileMatrixSet::new(mln_style::crs::CrsPoint::new(-90.0, 90.0), 180.0);
         let url = |tile_matrix_set, (x, y, z), scheme| {
             let addressing = TileAddressing { scheme, tile_matrix_set };
             let template = "http://example.com/{z}/{x}/{y}?bbox={bbox}";
@@ -556,7 +557,7 @@ mod tests {
         };
         assert_eq!("http://example.com/1/1/0?bbox=0,0,90,90", url(identity, (1, 0, 1), xyz));
         assert_eq!("http://example.com/1/1/1?bbox=0,0,90,90", url(identity, (1, 0, 1), tms));
-        let epsg3413 = TileMatrixSet { origin: [-4_194_304.0, 4_194_304.0], extent_at_zoom0: 8_388_608.0 };
+        let epsg3413 = TileMatrixSet::new(mln_style::crs::CrsPoint::new(-4_194_304.0, 4_194_304.0), 8_388_608.0);
         assert_eq!("http://example.com/4/7/6?bbox=-524288,-1048576,0,-524288", url(epsg3413, (7, 9, 4), tms));
     }
 

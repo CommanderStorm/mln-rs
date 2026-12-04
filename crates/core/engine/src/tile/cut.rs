@@ -109,7 +109,7 @@ fn clip_on_axis(rings: Vec<Vec<P>>, kind: FeatureType, start: f64, end: f64, axi
 
 /// The parts of `line` within `start..=end` on `axis`; for a `polygon`'s
 /// ring, the one ring that runs along the bounds where it left them.
-fn clip_line(line: &[P], start: f64, end: f64, axis: usize, polygon: bool) -> Vec<Vec<P>> {
+pub(crate) fn clip_line(line: &[P], start: f64, end: f64, axis: usize, polygon: bool) -> Vec<Vec<P>> {
     let Some(&last) = line.last() else { return Vec::new() };
     let mut slice: Vec<P> = Vec::new();
     let mut parts = Vec::new();

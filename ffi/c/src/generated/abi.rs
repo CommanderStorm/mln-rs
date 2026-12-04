@@ -290,6 +290,10 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_program_desc, size) == 0)
 unsafe impl crate::abi::Versioned for mln_plugin_program_desc {
     const NAME: &'static str = "mln_plugin_program_desc";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_projection_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_projection_desc {
+    const NAME: &'static str = "mln_plugin_projection_desc";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_property_desc, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_property_desc {
     const NAME: &'static str = "mln_plugin_property_desc";
@@ -578,6 +582,9 @@ pub const KNOWN_PLUGIN_EXPR_CAPABILITY_FLAGS: mln_plugin_expr_capability_flags =
 pub const KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS: mln_plugin_geometry_source_option_fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER
     | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE
     | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP;
+pub const KNOWN_PLUGIN_PROJECTION_OPTION_FIELDS: mln_plugin_projection_option_fields = MLN_PLUGIN_PROJECTION_OPTION_VALID_BOUNDS
+    | MLN_PLUGIN_PROJECTION_OPTION_METERS_PER_UNIT | MLN_PLUGIN_PROJECTION_OPTION_WRAPS
+    | MLN_PLUGIN_PROJECTION_OPTION_DISTANCE_METRIC;
 pub const KNOWN_PLUGIN_PROPERTY_FLAGS: mln_plugin_property_flags = MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN
     | MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT;
 pub const KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS: mln_plugin_raster_dem_source_option_fields = MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;

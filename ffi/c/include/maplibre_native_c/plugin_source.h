@@ -18,6 +18,7 @@
 #include "completion.h"  // IWYU pragma: export
 #include "delivery.h"    // IWYU pragma: export
 #include "map.h"         // IWYU pragma: export
+#include "projection.h"  // IWYU pragma: export
 #include "registry.h"    // IWYU pragma: export
 #include "style.h"       // IWYU pragma: export
 
@@ -222,6 +223,10 @@ typedef struct mln_plugin_tile_fetch_info {
   mln_canonical_tile_id tile_id;
   /** How urgently the map needs the tile. */
   mln_plugin_tile_necessity necessity;
+  /** Active map projection name (`"mercator"` or a registered CRS name). */
+  mln_buffer_view projection_name;
+  /** Tile bounding box in the active projection's CRS coordinates. */
+  mln_crs_bounds tile_bounds;
 } mln_plugin_tile_fetch_info;
 
 /** Details of a tile fetch cancelled by the map. */

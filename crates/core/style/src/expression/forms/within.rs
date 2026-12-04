@@ -96,7 +96,7 @@ fn tile_polygons(
 
 /// The polygons of `polygon_geo_set`, in lng/lat, in the coordinates of the
 /// tiles at `canonical`'s zoom of the world square of `world`: at their
-/// places on its plane ([`WorldMapping::places_from_lng_lats`]), past
+/// places on its plane ([`WorldMapping::places_from_lat_lngs`]), past
 /// Mercator's latitude limit too, where tile buffers reach. Where the
 /// projection has no finite place for one of their positions, they go where
 /// a GeoJSON source of a map drawn in it places them ([`features_to_world`]).
@@ -116,9 +116,10 @@ fn tile_polygons_in_world(
     let rings = |polygon: &Polygon<f64>| {
         std::iter::once(polygon.exterior().clone()).chain(polygon.interiors().iter().cloned()).collect::<Vec<_>>()
     };
-    let lng_lats: Vec<[f64; 2]> = polygons.iter().flat_map(rings).flat_map(|ring| ring.0).map(|c| [c.x, c.y]).collect();
-    let mut places = vec![[0.0; 2]; lng_lats.len()];
-    world.places_from_lng_lats(&lng_lats, &mut places);
+    let coords: Vec<crate::crs::CrsLatLng> =
+        polygons.iter().flat_map(rings).flat_map(|ring| ring.0).map(|c| crate::crs::CrsLatLng::new(c.y, c.x)).collect();
+    let mut places = vec![[0.0; 2]; coords.len()];
+    world.places_from_lat_lngs(&coords, &mut places);
     if places.iter().all(|[x, y]| x.is_finite() && y.is_finite()) {
         let mut places = places.into_iter().map(|[x, y]| Coord { x, y });
         let mut place_ring = |ring: LineString<f64>| LineString(ring.0.iter().filter_map(|_| places.next()).collect());

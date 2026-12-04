@@ -94,7 +94,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let plugin_items = bindgen_items(
         &include_dir,
         &headers,
-        r"maplibre_native_c[/\\](registry|plugin_layer|plugin_source|plugin_expression)\.h",
+        r"maplibre_native_c[/\\](registry|plugin_layer|plugin_source|plugin_expression|plugin_projection)\.h",
     )?;
     write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     println!(

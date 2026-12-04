@@ -7,7 +7,7 @@
 //! constants, B for Cartesian coordinates, C for the transverse Mercator
 //! projection, section 6.6 for the Helmert transformation.
 
-use mln_style::crs::{Crs, CrsConverter, TileMatrixSet};
+use mln_style::crs::{Crs, CrsConverter, CrsLatLng, CrsPoint, TileMatrixSet};
 
 const RADIANS_PER_DEGREE: f64 = std::f64::consts::PI / 180.0;
 const RADIANS_PER_ARC_SECOND: f64 = RADIANS_PER_DEGREE / 3600.0;
@@ -271,16 +271,17 @@ const LEVEL_0_ZOOM: i32 = 3;
 struct NationalGrid;
 
 impl CrsConverter for NationalGrid {
-    fn forward(&self, lng_lats: &[[f64; 2]], positions: &mut [[f64; 2]]) {
-        for (position, [longitude, latitude]) in positions.iter_mut().zip(lng_lats) {
-            *position = easting_northing_from_wgs84(*latitude, *longitude);
+    fn forward(&self, coords: &[CrsLatLng], positions: &mut [CrsPoint]) {
+        for (position, coord) in positions.iter_mut().zip(coords) {
+            let [easting, northing] = easting_northing_from_wgs84(coord.latitude, coord.longitude);
+            *position = CrsPoint::new(easting, northing);
         }
     }
 
-    fn inverse(&self, positions: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
-        for (lng_lat, [easting, northing]) in lng_lats.iter_mut().zip(positions) {
-            let [latitude, longitude] = wgs84_from_easting_northing(*easting, *northing);
-            *lng_lat = [longitude, latitude];
+    fn inverse(&self, positions: &[CrsPoint], coords: &mut [CrsLatLng]) {
+        for (coord, position) in coords.iter_mut().zip(positions) {
+            let [latitude, longitude] = wgs84_from_easting_northing(position.x, position.y);
+            *coord = CrsLatLng::new(latitude, longitude);
         }
     }
 }
@@ -289,14 +290,12 @@ impl CrsConverter for NationalGrid {
 /// Helmert transformation, on Ordnance Survey's tile grid, where a tile's
 /// zoom is its OS level plus 3.
 pub(crate) fn national_grid(name: &str) -> Crs {
-    Crs {
-        name: name.to_owned(),
-        converter: Box::new(NationalGrid),
-        tile_matrix_set: TileMatrixSet {
-            origin: [-238_375.0, 1_376_256.0],
-            extent_at_zoom0: LEVEL_0_TILE_SIZE * f64::from(1 << LEVEL_0_ZOOM),
-        },
-    }
+    Crs::new(
+        name.to_owned(),
+        Box::new(NationalGrid),
+        TileMatrixSet::new(CrsPoint::new(-238_375.0, 1_376_256.0), LEVEL_0_TILE_SIZE * f64::from(1 << LEVEL_0_ZOOM)),
+        [40.0, 70.0],
+    )
 }
 
 #[cfg(test)]

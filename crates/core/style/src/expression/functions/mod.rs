@@ -175,12 +175,12 @@ pub enum RegisterError {
     #[error("\"{0}\" claims a role that another function has")]
     RoleTaken(String),
     #[error(
-        "the projection name \"{0}\" needs a colon, like \"EPSG:2193\": names without one are kept for built-in \
-         projections"
+        "the projection name \"{0}\" must be non-empty, at most 127 bytes, free of NUL bytes, and contain a colon or \
+         dot (such as \"EPSG:2193\" or \"org.maplibre.planar\")"
     )]
     ProjectionName(String),
-    #[error("the projection \"{0}\" needs a tile matrix set with a finite origin and a positive, finite extent")]
-    TileMatrixSet(String),
+    #[error("the projection \"{0}\" is invalid: {1}")]
+    InvalidProjection(String, String),
     #[error("expression function name must not be empty")]
     EmptyFunctionName,
     #[error("an overload of \"{0}\" declares unsupported dependencies ({1})")]

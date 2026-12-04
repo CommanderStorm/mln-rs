@@ -63,6 +63,7 @@ mod offline;
 mod parse_thread;
 mod plugin_expression;
 mod plugin_layer;
+mod plugin_projection;
 mod plugin_source;
 #[cfg(test)]
 mod plugin_tests;

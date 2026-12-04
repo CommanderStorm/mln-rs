@@ -20,19 +20,17 @@ use crate::camera::view::{
 use crate::geo::projection::Projection;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 
-/// The whole world square.
-const WORLD_SQUARE: WorldBox = WorldBox { min: Point::new(0.0, 0.0), max: Point::new(1.0, 1.0) };
-
-/// Where a world that doesn't wrap keeps the center: `bounds` as a box in
-/// its world square, or the whole square without bounds, or for bounds that
-/// the projection has no place for.
+/// Where a non-Mercator world keeps the center: `bounds` as a box in its world
+/// square, or the projection's valid world box without bounds (or for bounds
+/// that the projection has no place for).
 fn center_world_box(world: &WorldMapping, bounds: &LatLngBounds) -> WorldBox {
-    if world.wraps() || *bounds == LatLngBounds::default() {
-        return WORLD_SQUARE;
+    let valid = world.valid_world_box();
+    if world.is_mercator() || *bounds == LatLngBounds::default() {
+        return valid;
     }
     let world_box = world.lng_lat_box_to_world_box(bounds);
     let WorldBox { min, max } = world_box;
-    if [min.x, min.y, max.x, max.y].iter().all(|edge| edge.is_finite()) { world_box } else { WORLD_SQUARE }
+    if [min.x, min.y, max.x, max.y].iter().all(|edge| edge.is_finite()) { world_box } else { valid }
 }
 
 /// A map's camera with the limits that constrain it: the [`View`] it shows
@@ -60,7 +58,7 @@ impl TransformState {
         TransformState {
             view: View::new(ViewParams::new(constrain_mode)),
             limits: CameraLimits::default(),
-            center_world_box: WORLD_SQUARE,
+            center_world_box: WorldBox::FULL,
         }
     }
 
@@ -441,17 +439,30 @@ impl TransformState {
             return (scale, x, y);
         }
 
-        // A world that doesn't wrap keeps the center inside its square, or
-        // inside the bounds there, and leaves the zoom to the minimum zoom:
-        // the square is the grid that the tile matrix set picked, which can be
-        // much larger than the area of interest or narrower than the view.
-        if !self.view.world().wraps() {
+        // A registered projection keeps the center inside its valid world box
+        // (and any user bounds there) and leaves zoom to the minimum zoom: the
+        // tile matrix set's square can be much larger than the area of interest
+        // or narrower than the view. When the projection wraps horizontally,
+        // x stays free to pan across world copies unless user bounds restrict it.
+        if !self.view.world().is_mercator() {
+            let world = self.view.world();
             let world_size = Projection::world_size(scale);
+            let valid = world.valid_world_box();
             let WorldBox { min, max } = self.center_world_box;
-            let x =
-                mln_style::math::clamp_f64(x, (0.5 - max.x.min(1.0)) * world_size, (0.5 - min.x.max(0.0)) * world_size);
-            let y =
-                mln_style::math::clamp_f64(y, (0.5 - max.y.min(1.0)) * world_size, (0.5 - min.y.max(0.0)) * world_size);
+            let x = if world.wraps() && self.limits.bounds == LatLngBounds::default() {
+                x
+            } else {
+                mln_style::math::clamp_f64(
+                    x,
+                    (0.5 - max.x.min(valid.max.x)) * world_size,
+                    (0.5 - min.x.max(valid.min.x)) * world_size,
+                )
+            };
+            let y = mln_style::math::clamp_f64(
+                y,
+                (0.5 - max.y.min(valid.max.y)) * world_size,
+                (0.5 - min.y.max(valid.min.y)) * world_size,
+            );
             return (scale, x, y);
         }
 
@@ -632,19 +643,20 @@ impl TransformState {
     }
 
     /// The bounds' north-east and south-west corners in pixels at `scale`. A
-    /// world that doesn't wrap takes the corners of their box in its square,
-    /// within the square: corners alone miss most of a box whose edges curve.
+    /// registered projection takes the corners of their box in its valid world
+    /// rectangle: corners alone miss most of a box whose edges curve.
     fn bounds_corners(&self, scale: f64) -> (Point<f64>, Point<f64>) {
         let world = self.view.world();
-        if world.wraps() {
+        if world.is_mercator() {
             let bounds = &self.limits.bounds;
             return (world.project(&bounds.northeast(), scale), world.project(&bounds.southwest(), scale));
         }
         let world_size = Projection::world_size(scale);
+        let valid = world.valid_world_box();
         let WorldBox { min, max } = self.center_world_box;
         (
-            Point::new(max.x.min(1.0) * world_size, min.y.max(0.0) * world_size),
-            Point::new(min.x.max(0.0) * world_size, max.y.min(1.0) * world_size),
+            Point::new(max.x.min(valid.max.x) * world_size, min.y.max(valid.min.y) * world_size),
+            Point::new(min.x.max(valid.min.x) * world_size, max.y.min(valid.max.y) * world_size),
         )
     }
 
@@ -757,11 +769,17 @@ impl TransformState {
             return;
         }
         let globe = self.view.is_globe();
-        if !self.view.world().wraps() {
-            // `constrain` keeps the center in the world square, or in the
-            // bounds there.
+        if !self.view.world().is_mercator() {
+            // `constrain` keeps the center inside the valid world box (and any
+            // user bounds there); wrapping projections keep x unwrapped when
+            // unbounded.
             let scale = mln_style::math::clamp_f64(zoom_scale(zoom), self.constrained_min_scale(), self.max_scale());
-            let Some((x, y)) = center_offset(self.view.world(), lat_lng, scale) else {
+            let target = if self.view.world().wraps() && self.limits.bounds != LatLngBounds::default() {
+                self.limits.bounds.constrain(lat_lng)
+            } else {
+                *lat_lng
+            };
+            let Some((x, y)) = center_offset(self.view.world(), &target, scale) else {
                 return;
             };
             let (scale, x, y) = self.constrain(scale, x, y);

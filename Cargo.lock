@@ -2888,6 +2888,7 @@ name = "mln-rs-example-common"
 version = "0.0.23"
 dependencies = [
  "mln-rs-engine",
+ "mln-rs-projections",
  "mln-rs-runtime",
  "mln-rs-style",
  "serde_json",
@@ -3048,16 +3049,29 @@ version = "0.0.23"
 name = "mln-rs-plugin-c"
 version = "0.0.23"
 dependencies = [
+ "approx",
  "bytemuck",
  "mln-rs-c",
  "mln-rs-debug-overlays",
  "mln-rs-location-puck",
  "mln-rs-ngon",
  "mln-rs-plugin",
+ "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
+ "parking_lot",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "mln-rs-projections"
+version = "0.0.23"
+dependencies = [
+ "approx",
+ "mln-rs-engine",
+ "mln-rs-plugin",
+ "mln-rs-style",
 ]
 
 [[package]]

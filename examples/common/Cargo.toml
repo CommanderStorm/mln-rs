@@ -17,6 +17,7 @@ name = "mln_example_common"
 
 [dependencies]
 mln_engine.workspace = true
+mln_projections.workspace = true
 mln_runtime.workspace = true
 mln_style.workspace = true
 serde_json.workspace = true

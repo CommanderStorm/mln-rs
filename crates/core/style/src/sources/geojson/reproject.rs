@@ -3,7 +3,7 @@
 
 use geo_types::{Coord, Geometry, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon};
 
-use crate::crs::WorldMapping;
+use crate::crs::{CrsLatLng, WorldMapping};
 use crate::feature::Feature;
 
 /// Features in lng/lat, or in a world square.
@@ -35,8 +35,8 @@ pub fn features_to_world(mut features: Features, world: &WorldMapping) -> Featur
         feature.geometry = feature.geometry.take().and_then(|geometry| map_geometry(geometry, &range));
     }
     let mut finite = true;
-    convert(&mut features, |lng_lats, places| {
-        world.world_from_lng_lats(lng_lats, places);
+    convert(&mut features, |coords, places| {
+        world.world_from_lat_lngs(coords, places);
         finite = places.iter().all(|place| place[0].is_finite() && place[1].is_finite());
     });
     if !finite {
@@ -48,14 +48,14 @@ pub fn features_to_world(mut features: Features, world: &WorldMapping) -> Featur
 }
 
 /// Converts every position of `features` in one call of `convert`, which
-/// writes what each position of its first argument becomes into its second.
-fn convert(features: &mut Features, convert: impl FnOnce(&[[f64; 2]], &mut [[f64; 2]])) {
-    let mut positions = Vec::new();
+/// writes what each coordinate of its first argument becomes into its second.
+fn convert(features: &mut Features, convert: impl FnOnce(&[CrsLatLng], &mut [[f64; 2]])) {
+    let mut coords = Vec::new();
     for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
-        for_each_position(geometry, &mut |position| positions.push([position.x, position.y]));
+        for_each_position(geometry, &mut |position| coords.push(CrsLatLng::new(position.y, position.x)));
     }
-    let mut converted = vec![[0.0; 2]; positions.len()];
-    convert(&positions, &mut converted);
+    let mut converted = vec![[0.0; 2]; coords.len()];
+    convert(&coords, &mut converted);
     let mut converted = converted.into_iter();
     for geometry in features.iter_mut().filter_map(|feature| feature.geometry.as_mut()) {
         for_each_position(geometry, &mut |position| {

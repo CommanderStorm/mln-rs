@@ -199,13 +199,44 @@ impl TileCover {
         Ok(TileCover { scan: ScanCover::new_projected(i32::from(z), geom)? })
     }
 
-    /// The cover at zoom `z` of `geom` in the world square, which spans 0 to
-    /// 1 on both axes. Its tiles past the square's sides are in other world
-    /// copies.
+    /// Calls `f` with each canonical tile of `world` at zoom `z` covered by
+    /// `geom` (in world-square coordinates), respecting `world.valid_world_box()`
+    /// and horizontal wrapping (`world.wraps()`, deduplicating wrapped columns).
     #[cfg(feature = "sqlite")]
-    #[must_use]
-    pub(crate) fn new_from_world_geometry(geom: &Geometry<f64>, z: u8) -> TileCover {
-        TileCover { scan: ScanCover::new_in_world_square(i32::from(z), geom) }
+    pub(crate) fn cover_world_geometry(
+        geom: &Geometry<f64>,
+        world: &mln_style::crs::WorldMapping,
+        z: u8,
+        mut f: impl FnMut(CanonicalTileID),
+    ) {
+        let valid = world.valid_world_box();
+        let wraps = world.wraps();
+        let grid = 1i64 << u32::from(z.min(32));
+        let mut seen_row: Option<u32> = None;
+        let mut seen_x: mln_style::hash::HashSet<u32> = mln_style::hash::HashSet::default();
+        let mut scan = ScanCover::new_in_world_square(i32::from(z), geom, world);
+        while let Some((raw_x, y)) = scan.next_tile() {
+            let x = if wraps {
+                raw_x.rem_euclid(grid) as u32
+            } else if (0..grid).contains(&raw_x) {
+                raw_x as u32
+            } else {
+                continue;
+            };
+            if !valid.overlaps_tile(z, x, y) {
+                continue;
+            }
+            if wraps {
+                if seen_row != Some(y) {
+                    seen_row = Some(y);
+                    seen_x.clear();
+                }
+                if !seen_x.insert(x) {
+                    continue;
+                }
+            }
+            f(CanonicalTileID::new(z, x, y));
+        }
     }
 
     #[must_use]
@@ -943,7 +974,12 @@ pub fn tile_cover(
 
     stack.push(new_root_tile(0));
 
+    let valid = transform.world().valid_world_box();
+
     while let Some(mut node) = stack.pop() {
+        if !valid.overlaps_tile(node.zoom, node.x, node.y) {
+            continue;
+        }
         // Use cached visibility information of ancestor nodes
         if !node.fully_visible {
             let intersection = frustum.intersects(&culling_box(&node.aabb));
@@ -1080,7 +1116,7 @@ pub(crate) fn terrain_tile_cover(
     let whole_zoom = |zoom: f64| if state.round_zoom { zoom.round() } else { zoom.floor() };
 
     let (min_zoom, max_zoom) = (zoom_range.min, zoom_range.max);
-    let num_tiles = f64::from(1u32 << z);
+    let num_tiles = 2.0f64.powi(i32::from(z));
     let center_point = center_coord * num_tiles;
 
     let mut stack: Vec<Node> = Vec::with_capacity(64);
@@ -1094,11 +1130,16 @@ pub(crate) fn terrain_tile_cover(
     }
     stack.push(root(0));
 
+    let valid = transform.world().valid_world_box();
+
     while let Some(mut node) = stack.pop() {
+        if !valid.overlaps_tile(node.zoom, node.x, node.y) {
+            continue;
+        }
         let tile = CanonicalTileID::new(node.zoom, node.x, node.y);
         let (min_elevation, max_elevation) =
             ranges.range(tile).unwrap_or((f64::min(0.0, culling_elevation), f64::max(0.0, culling_elevation)));
-        let tiles_at_zoom = f64::from(1u32 << node.zoom);
+        let tiles_at_zoom = 2.0f64.powi(i32::from(node.zoom));
         let aabb = Aabb::new(
             DVec3::new(
                 f64::from(node.wrap) + f64::from(node.x) / tiles_at_zoom,
@@ -1106,8 +1147,8 @@ pub(crate) fn terrain_tile_cover(
                 min_elevation,
             ),
             DVec3::new(
-                f64::from(node.wrap) + f64::from(node.x + 1) / tiles_at_zoom,
-                f64::from(node.y + 1) / tiles_at_zoom,
+                f64::from(node.wrap) + (f64::from(node.x) + 1.0) / tiles_at_zoom,
+                (f64::from(node.y) + 1.0) / tiles_at_zoom,
                 max_elevation,
             ),
         );

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use approx::{assert_abs_diff_eq, assert_relative_eq};
-use mln_style::crs::{Crs, CrsConverter, TileMatrixSet, WorldMapping};
+use mln_style::crs::{Crs, CrsConverter, CrsLatLng, CrsPoint, TileMatrixSet, WorldMapping};
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::range::Range;
 use mln_style::size::Size;
@@ -130,25 +130,30 @@ struct CountingIdentity {
 }
 
 impl CrsConverter for CountingIdentity {
-    fn forward(&self, lng_lats: &[[f64; 2]], positions: &mut [[f64; 2]]) {
+    fn forward(&self, coords: &[CrsLatLng], positions: &mut [CrsPoint]) {
         *self.batches.lock() += 1;
-        positions.copy_from_slice(lng_lats);
+        for (pos, coord) in positions.iter_mut().zip(coords) {
+            *pos = CrsPoint::new(coord.longitude, coord.latitude);
+        }
     }
 
-    fn inverse(&self, positions: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
+    fn inverse(&self, positions: &[CrsPoint], coords: &mut [CrsLatLng]) {
         *self.batches.lock() += 1;
-        lng_lats.copy_from_slice(positions);
+        for (coord, pos) in coords.iter_mut().zip(positions) {
+            *coord = CrsLatLng::new(pos.y, pos.x);
+        }
     }
 }
 
 #[test]
 fn a_converter_that_isnt_unwind_safe_places_the_center() {
     let batches = Arc::new(Mutex::new(0));
-    let counting = Crs {
-        name: "test:counting".to_owned(),
-        converter: Box::new(CountingIdentity { batches: Arc::clone(&batches) }),
-        tile_matrix_set: TileMatrixSet { origin: [-90.0, 90.0], extent_at_zoom0: 180.0 },
-    };
+    let counting = Crs::new(
+        "test:counting",
+        Box::new(CountingIdentity { batches: Arc::clone(&batches) }),
+        TileMatrixSet::new(CrsPoint::new(-90.0, 90.0), 180.0),
+        [-90.0, 90.0],
+    );
     let mut transform = transform_in(mapping(counting), 512, 512);
     transform.jump_to(&camera(45.0, 45.0, 1.0));
 
@@ -340,4 +345,20 @@ fn the_identity_puts_an_unpitched_free_camera_above_the_center() {
     let (under, _) = location_at(&transform, transform.view().free_camera_options().position.unwrap());
     assert_abs_diff_eq!(20.0, under.latitude(), epsilon = 1e-9);
     assert_abs_diff_eq!(10.0, under.longitude(), epsilon = 1e-9);
+}
+
+#[test]
+fn unwrapped_visible_bounds_keep_world_copies_on_wrapping_registered_projection() {
+    use mln_style::crs::{CrsBounds, CrsPoint};
+
+    let mut crs = crs::crs("test:4326-bounds", |p| p, |p| p, [-180.0, 90.0], 360.0);
+    crs.valid_bounds = CrsBounds::new(CrsPoint::new(-180.0, -90.0), CrsPoint::new(180.0, 90.0));
+    crs.wraps = true;
+
+    // 768px wide at zoom 0 is 1.5 worlds wide, spanning -270°..+270° around 0°.
+    let mut transform = transform_in(mapping(crs), 768, 256);
+    transform.jump_to(&camera(0.0, 0.0, 0.0));
+    let bounds = crate::camera::fit::lat_lng_bounds_for_transform(&transform, true).unwrap();
+    assert_abs_diff_eq!(bounds.west(), -270.0, epsilon = 1e-4);
+    assert_abs_diff_eq!(bounds.east(), 270.0, epsilon = 1e-4);
 }

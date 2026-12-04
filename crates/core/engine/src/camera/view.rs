@@ -357,11 +357,12 @@ impl View {
     /// a lng/lat in degrees.
     fn ground_meters_per_world_unit_at_lng_lat(&self, lng_lat: [f64; 2]) -> f64 {
         let world = self.params.projection.world();
+        let coord = mln_style::crs::CrsLatLng::new(lng_lat[1], lng_lat[0]);
         let mut place = [[0.0; 2]];
-        world.world_from_lng_lats(&[lng_lat], &mut place);
+        world.world_from_lat_lngs(&[coord], &mut place);
         let [dx, dy] = self.screen_x_axis_at(&Point::new(place[0][0], place[0][1]));
         let span = SCALE_SPAN_PX / Projection::world_size(self.params.scale);
-        world.ground_meters_per_world_unit(lng_lat, [dx * span, dy * span])
+        world.ground_meters_per_world_unit(coord, [dx * span, dy * span])
     }
 
     /// How many meters a pixel spans at `lat_lng`, at the zoom within the

@@ -197,7 +197,7 @@ impl Converter for ProjectionDefinition {
                 return Some(ProjectionDefinition::new(kind));
             }
             error.message = "projection type must be mercator, vertical-perspective, globe, identity or a registered \
-                             name with a colon"
+                             name with a colon or dot"
                 .to_owned();
             return None;
         }

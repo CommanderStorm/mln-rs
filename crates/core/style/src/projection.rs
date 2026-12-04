@@ -10,16 +10,25 @@ use crate::property::value::{PropertyValue, StyleValue as _};
 use crate::subdivision_granularity::SubdivisionGranularitySetting;
 use crate::types::{ProjectionDefinition, ProjectionType, projection_type_from_name};
 
-/// The name of the built-in registered projection, whose coordinates are
-/// lng/lat degrees unchanged.
+/// The name of the built-in identity projection, which passes longitude and
+/// latitude straight through as CRS coordinates.
 pub(crate) const IDENTITY_PROJECTION_NAME: &str = "identity";
 
+/// Whether `name` is a valid custom namespaced projection name: non-empty and
+/// containing a colon (such as `EPSG:3413`) or a dot (such as
+/// `org.maplibre.planar`).
+#[must_use]
+pub(crate) fn is_namespaced_projection_name(name: &str) -> bool {
+    !name.is_empty() && (name.contains(':') || name.contains('.'))
+}
+
 /// Whether `name`, as a plain `projection.type`, names a registered
-/// projection: `identity`, or a name with a colon, which is how an app names
-/// the projections it registers.
+/// projection: either built-in [`IDENTITY_PROJECTION_NAME`] or a custom
+/// namespaced name ([`is_namespaced_projection_name`]). Bare names other than
+/// `identity` are reserved for style-spec built-in projections.
 #[must_use]
 pub(crate) fn is_registered_projection_name(name: &str) -> bool {
-    name == IDENTITY_PROJECTION_NAME || name.contains(':')
+    name == IDENTITY_PROJECTION_NAME || is_namespaced_projection_name(name)
 }
 
 /// The style's root `projection` object.
@@ -98,12 +107,11 @@ impl Projection {
     /// Sets `type` to the plain name of a registered projection, which the
     /// map looks up in its registry, as a style's `projection` names one.
     /// Fails with [`ErrorKind::InvalidArgument`](crate::error::ErrorKind) for
-    /// a name that can't name one: one that isn't `identity` and has no
-    /// colon, as a built-in projection's.
+    /// a name that isn't a registered projection name.
     pub fn set_registered_name(&mut self, name: &str) -> Result<(), crate::error::Error> {
         if !is_registered_projection_name(name) {
             return Err(crate::error::Error::invalid_argument(format!(
-                "\"{name}\" doesn't name a registered projection: that is identity or a name with a colon"
+                "\"{name}\" doesn't name a registered projection: use a namespaced name with a colon or dot"
             )));
         }
         self.kind = PropertyValue::Undefined;

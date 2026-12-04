@@ -1381,6 +1381,11 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
 const _: unsafe extern "C" fn(
     mln_registry_builder,
+    *const mln_plugin_projection_desc,
+    *mut mln_diagnostic,
+) -> mln_status = crate::plugin_projection::mln_registry_builder_register_projection;
+const _: unsafe extern "C" fn(
+    mln_registry_builder,
     *const mln_plugin_source_type_options,
     *const mln_plugin_source_handler,
     *mut mln_diagnostic,

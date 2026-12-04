@@ -66,9 +66,18 @@ pub struct LatLng {
 }
 
 impl LatLng {
+    /// Sentinel representing an unconvertible or missing coordinate.
+    pub const INVALID: Self = Self { latitude: f64::NAN, longitude: f64::NAN };
+
     #[must_use]
     pub const fn new(latitude: f64, longitude: f64) -> Self {
         Self { latitude, longitude }
+    }
+
+    /// Returns `true` when both `latitude` and `longitude` are finite.
+    #[must_use]
+    pub const fn is_finite(self) -> bool {
+        self.latitude.is_finite() && self.longitude.is_finite()
     }
 
     /// Wraps longitude into `[-180, 180]`, matching `mln_style::geo::LatLng::wrapped`.

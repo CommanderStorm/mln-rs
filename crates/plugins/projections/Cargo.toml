@@ -1,0 +1,26 @@
+# Custom planar CRS projection plugins written solely on `mln_plugin`.
+[package]
+name = "mln-rs-projections"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Custom planar CRS projection plugins for mln-rs: EPSG:3413, EPSG:4326, and planar"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_projections"
+
+[dependencies]
+mln_plugin.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+mln_engine.workspace = true
+mln_style.workspace = true
+
+[lints]
+workspace = true

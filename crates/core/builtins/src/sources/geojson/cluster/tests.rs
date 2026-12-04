@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
 use geo_types::{Geometry, Point};
-use mln_style::crs::{Crs, CrsConverter, TileMatrixSet, WorldMapping};
+use mln_style::crs::{Crs, CrsConverter, CrsLatLng, CrsPoint, TileMatrixSet, WorldMapping};
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
 use serde_json::Value as Json;
 
@@ -242,22 +242,24 @@ fn a_cluster_that_takes_nothing_stays_as_it_is() {
 struct UnitSquare;
 
 impl CrsConverter for UnitSquare {
-    fn forward(&self, lng_lats: &[[f64; 2]], positions: &mut [[f64; 2]]) {
-        for (position, [lng, lat]) in positions.iter_mut().zip(lng_lats) {
-            *position = [*lng, -*lat];
+    fn forward(&self, coords: &[CrsLatLng], positions: &mut [CrsPoint]) {
+        for (position, coord) in positions.iter_mut().zip(coords) {
+            *position = CrsPoint::new(coord.longitude, -coord.latitude);
         }
     }
 
-    fn inverse(&self, positions: &[[f64; 2]], lng_lats: &mut [[f64; 2]]) {
-        self.forward(positions, lng_lats);
+    fn inverse(&self, positions: &[CrsPoint], coords: &mut [CrsLatLng]) {
+        for (coord, position) in coords.iter_mut().zip(positions) {
+            *coord = CrsLatLng::new(-position.y, position.x);
+        }
     }
 }
 
 /// Points at `positions`, clustered where [`UnitSquare`] puts them.
 fn in_unit_square(positions: &[(f64, f64)]) -> Clusters {
     let points = positions.iter().map(|&(x, y)| Feature::new(Point::new(x, y))).collect();
-    let tile_matrix_set = TileMatrixSet { origin: [0.0, 0.0], extent_at_zoom0: 1.0 };
-    let crs = Crs { name: "test:unit-square".to_owned(), converter: Box::new(UnitSquare), tile_matrix_set };
+    let tile_matrix_set = TileMatrixSet::new(CrsPoint::new(0.0, 0.0), 1.0);
+    let crs = Crs::new("test:unit-square", Box::new(UnitSquare), tile_matrix_set, [-90.0, 90.0]);
     Clusters::new(points, &WorldMapping::new(Arc::new(crs)), DEFAULT, None).unwrap()
 }
 
@@ -291,4 +293,17 @@ fn unit_square_clusters_come_back_in_the_square() {
     let Some(Geometry::Point(position)) = inner.geometry else { panic!("{inner:?}") };
     assert_abs_diff_eq!(position.x(), 0.50005, epsilon = 1e-12);
     assert_eq!(position.y(), 0.5);
+}
+
+#[test]
+fn mercator_clusters_retain_points_at_and_beyond_latitude_limits() {
+    let features: Vec<Feature> = [85.051_128_779_806_59, -85.051_128_779_806_59, 90.0, -90.0]
+        .into_iter()
+        .map(|lat| Feature::new(Geometry::Point(Point::new(0.0, lat))))
+        .collect();
+    let clusters = mercator(features, DEFAULT, None);
+    let tile = clusters.tile(0, 0, 0);
+    let total: u64 =
+        tile.iter().map(|f| if is_cluster(&f.properties) { uint(&f.properties, "point_count") } else { 1 }).sum();
+    assert_eq!(total, 4);
 }

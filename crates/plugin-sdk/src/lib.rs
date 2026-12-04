@@ -15,6 +15,7 @@ pub mod error;
 pub mod expression;
 pub mod layer;
 pub mod program;
+pub mod projection;
 pub mod shaders;
 pub mod source;
 pub mod types;
@@ -35,6 +36,9 @@ pub use program::{
     AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind,
     GlslEsAttributePrecision, GlslEsMemberPrecision, GlslEsSource, GlslPrecision, GlslSource, MslSource, Program,
     ProgramDesc, ProjectionMode, ShaderStages, TextureDesc, TextureRead, Variants, WgslSource,
+};
+pub use projection::{
+    CrsBounds, CrsPoint, DistanceMetric, MEAN_EARTH_RADIUS_M, ProjectionDesc, ProjectionPlugin, TileMatrixSet,
 };
 pub use source::{
     GeometrySourceOptions, RasterDemSourceOptions, SourceKindOptions, SourcePlugin, SourceTypeOptions, TileCancelInfo,
