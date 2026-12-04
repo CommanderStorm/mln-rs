@@ -56,9 +56,12 @@ objc_storeWeak
 EOF
 
 # Each import as its C name (an Objective-C class as the class's name), the
-# symbol and the library it comes from.
+# symbol and the library it comes from. A libc variant such as
+# `_realpath$DARWIN_EXTSN` is the name that the header's `__asm` label (here
+# `__DARWIN_EXTSN(realpath)`) gives the function it declares, so it counts as
+# its name before the `$`.
 nm -um "$dylib" | sed -nE 's/^ *\(undefined\) (weak )?external ([^ ]+) \(from ([^)]+)\)$/\2 \3/p' |
-    awk '{ name = $1; sub(/^_/, "", name); sub(/^OBJC_(META)?CLASS_\$_/, "", name); print name, $1, $2 }' > "$work/imports"
+    awk '{ name = $1; sub(/^_/, "", name); sub(/^OBJC_(META)?CLASS_\$_/, "", name); sub(/\$.*/, "", name); print name, $1, $2 }' > "$work/imports"
 [[ -s $work/imports ]] || { echo "Found no imports in $dylib" >&2; exit 1; }
 
 undeclared=$(awk 'NR == FNR { declared[$1]; next } !($1 in declared) { print "  " $2 " from " $3 }' \
