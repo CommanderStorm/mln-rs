@@ -139,6 +139,12 @@ impl RegistryBuilder {
         Ok(())
     }
 
+    /// Registers an [`mln_plugin::ExpressionPlugin`] directly in-process (for
+    /// native and Wasm builds without crossing the C Plugin ABI).
+    pub fn add_expression_plugin<P: mln_plugin::ExpressionPlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
+        crate::plugin::register_expression_plugin(&mut self.functions, plugin)
+    }
+
     /// Adds a runtime-defined source type under its style half's name. Fails
     /// for a name that an earlier type took.
     pub fn add_dynamic_source_type(&mut self, source_type: &'static DynamicSourceType) -> Result<(), RegisterError> {

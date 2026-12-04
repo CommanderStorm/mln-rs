@@ -1,13 +1,15 @@
-//! Direct in-process host adapter for [`mln_plugin`] layer plugins.
+//! Direct in-process host adapter for [`mln_plugin`] plugins.
 //!
-//! Registers any [`mln_plugin::LayerPlugin`] directly on
-//! [`crate::RegistryBuilder::add_layer_plugin`] without crossing the C Plugin
-//! ABI, enabling the same plugin crate to run natively, on Wasm, and over the
-//! C ABI (`mln_plugin_c`).
+//! Registers [`mln_plugin::LayerPlugin`] and [`mln_plugin::ExpressionPlugin`]
+//! directly on [`crate::RegistryBuilder`] without crossing the C Plugin ABI,
+//! enabling the same plugin crate to run natively, on Wasm, and over the C ABI
+//! (`mln_plugin_c`).
 
+mod expression;
 mod layer;
 mod program;
 
+pub(crate) use expression::register_expression_plugin;
 pub use layer::build_layer_type;
 
 /// Borrows an engine [`View`](crate::camera::View) as an [`mln_plugin::View`]

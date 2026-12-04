@@ -12,6 +12,7 @@
 #[doc(hidden)]
 pub mod backend;
 pub mod error;
+pub mod expression;
 pub mod layer;
 pub mod program;
 pub mod shaders;
@@ -19,6 +20,10 @@ pub mod source;
 pub mod types;
 
 pub use error::{Error, Result, Status};
+pub use expression::{
+    ExprArg, ExprCamera, ExprCapabilities, ExprEvalCx, ExprOverloadDesc, ExprParams, ExprType, ExprValue,
+    ExpressionPlugin,
+};
 pub use layer::{
     AfterGpu, AfterGpuRef, Composite, DrawGroup, Draws, EvaluateCx, EvaluatedLayer, Evaluation, Frame, FrameQueryCx,
     GroundHeights, Hit, HitCx, HitInfo, Host, IndexBuffer, LayerBlend, LayerDesc, LayerInstance, LayerPlugin,
