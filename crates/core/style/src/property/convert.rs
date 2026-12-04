@@ -115,6 +115,25 @@ pub(crate) fn check_elevation(dependencies: Dependency, allow: bool) -> Result<(
     Ok(())
 }
 
+/// Fails for a value of `dependencies` that reads camera state in a property
+/// that doesn't `allow` it (layout properties, cross-faded properties, or
+/// feature-dependent expressions).
+pub(crate) fn check_camera(dependencies: Dependency, allow: bool) -> Result<(), Error> {
+    if !allow && dependencies.intersects(Dependency::CAMERA) {
+        return Err(Error::new("camera expressions are only supported in non-data-driven paint properties"));
+    }
+    Ok(())
+}
+
+/// Fails for a value of `dependencies` that reads tile state in a property
+/// that doesn't evaluate per tile.
+pub(crate) fn check_tile(dependencies: Dependency, allow: bool) -> Result<(), Error> {
+    if !allow && dependencies.intersects(Dependency::TILE) {
+        return Err(Error::new("tile expressions not supported"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "convert_test.rs"]
 mod tests;

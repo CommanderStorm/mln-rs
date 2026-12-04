@@ -492,7 +492,7 @@ impl DynamicPropertyValue {
         functions: &Arc<Functions>,
     ) -> Result<Self, ConversionError> {
         let info = desc.property_info();
-        match &desc.default {
+        let converted = match &desc.default {
             DynamicDefault::Float(_) => PropertyValue::<f32>::convert(value, &info, functions).map(Self::Float),
             DynamicDefault::Bool(_) => PropertyValue::<bool>::convert(value, &info, functions).map(Self::Bool),
             DynamicDefault::Color(_) => PropertyValue::<Color>::convert(value, &info, functions).map(Self::Color),
@@ -511,7 +511,13 @@ impl DynamicPropertyValue {
                 }
                 Ok(Self::Enum(converted))
             }
+        }?;
+        if desc.paint_lays_out && converted.dependencies().intersects(Dependency::CAMERA) {
+            return Err(ConversionError::new(
+                "camera expressions are only supported in non-data-driven paint properties",
+            ));
         }
+        Ok(converted)
     }
 
     #[must_use]
@@ -542,6 +548,11 @@ impl DynamicPropertyValue {
     #[must_use]
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
         each_kind!(self, v => v.global_state_refs())
+    }
+
+    #[must_use]
+    pub fn host_function_refs(&self) -> Option<&VecSet<String>> {
+        each_kind!(self, v => v.host_function_refs())
     }
 }
 
@@ -602,6 +613,11 @@ impl DynamicTransitionable {
     #[must_use]
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
         each_kind!(self, v => v.value.global_state_refs())
+    }
+
+    #[must_use]
+    pub fn host_function_refs(&self) -> Option<&VecSet<String>> {
+        each_kind!(self, v => v.value.host_function_refs())
     }
 
     #[must_use]
@@ -730,6 +746,11 @@ impl DynamicEvaluated {
     #[must_use]
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
         each_kind!(self, v => v.global_state_refs())
+    }
+
+    #[must_use]
+    pub fn host_function_refs(&self) -> Option<&VecSet<String>> {
+        each_kind!(self, v => v.host_function_refs())
     }
 
     #[must_use]
@@ -988,6 +1009,14 @@ impl DynamicEvaluatedPaint {
             }
         }
     }
+
+    pub fn collect_host_function_refs(&self, refs: &mut VecSet<String>) {
+        for value in &self.values {
+            if let Some(prop_refs) = value.host_function_refs() {
+                refs.extend(prop_refs.iter().cloned());
+            }
+        }
+    }
 }
 
 /// The style data of a layer whose type is a [`DynamicStyleLayerType`].
@@ -1134,6 +1163,22 @@ impl ErasedLayerStyle for DynamicLayerStyle {
         for (desc, value) in self.layer_type.paint_properties.iter().zip(&self.paint) {
             if desc.paint_lays_out
                 && let Some(prop_refs) = value.global_state_refs()
+            {
+                refs.extend(prop_refs.iter().cloned());
+            }
+        }
+    }
+
+    fn collect_layout_host_function_refs(&self, refs: &mut VecSet<String>) {
+        self.base.collect_filter_host_function_refs(refs);
+        for value in &self.layout {
+            if let Some(prop_refs) = value.host_function_refs() {
+                refs.extend(prop_refs.iter().cloned());
+            }
+        }
+        for (desc, value) in self.layer_type.paint_properties.iter().zip(&self.paint) {
+            if desc.paint_lays_out
+                && let Some(prop_refs) = value.host_function_refs()
             {
                 refs.extend(prop_refs.iter().cloned());
             }

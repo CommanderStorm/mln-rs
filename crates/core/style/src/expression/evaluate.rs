@@ -12,7 +12,51 @@ use crate::expression::value::{Value, type_of};
 use crate::feature::geojson_feature::GeoJSONFeature;
 use crate::feature::{Feature, FeatureState, GeometryTileFeature, Value as FeatureValue, ValueObject};
 use crate::font_face::FontCoverage;
+use crate::geo::LatLng;
 use crate::tile_id::CanonicalTileID;
+
+/// Camera and viewport state supplied to expressions that declare
+/// [`Dependency::CAMERA`](crate::expression::Dependency::CAMERA).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraContext {
+    pub zoom: f64,
+    /// Rotation clockwise from north, in degrees.
+    pub bearing: f64,
+    /// Tilt from straight down, in degrees.
+    pub pitch: f64,
+    /// Roll clockwise around the view axis, in degrees.
+    pub roll: f64,
+    /// Vertical field of view, in degrees.
+    pub field_of_view: f64,
+    pub center: LatLng,
+    /// Center elevation above sea level, in meters.
+    pub center_altitude: f64,
+    /// Viewport width, in logical pixels.
+    pub viewport_width: f64,
+    /// Viewport height, in logical pixels.
+    pub viewport_height: f64,
+    /// Ground meters per logical pixel at `center`.
+    pub meters_per_pixel: f64,
+    pub is_globe: bool,
+}
+
+impl Default for CameraContext {
+    fn default() -> Self {
+        CameraContext {
+            zoom: 0.0,
+            bearing: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            field_of_view: 0.0,
+            center: LatLng::default(),
+            center_altitude: 0.0,
+            viewport_width: 0.0,
+            viewport_height: 0.0,
+            meters_per_pixel: 0.0,
+            is_globe: false,
+        }
+    }
+}
 
 pub type GlobalStateMap = ValueObject;
 
@@ -28,7 +72,7 @@ struct ErrorMessage {
 }
 
 impl EvaluationError {
-    pub(crate) fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<String>) -> Self {
         EvaluationError(Box::new(ErrorMessage { message: message.into() }))
     }
 
@@ -84,6 +128,8 @@ pub struct EvaluationContext<'a> {
     /// The fonts the map draws text with, which let "is-supported-script"
     /// accept the scripts that they cover.
     pub font_faces: Option<&'a dyn FontCoverage>,
+    /// Camera and viewport state, for expressions with `Dependency::CAMERA`.
+    pub camera: Option<CameraContext>,
 }
 
 impl<'a> EvaluationContext<'a> {
@@ -186,6 +232,12 @@ impl<'a> EvaluationContext<'a> {
     #[must_use]
     pub fn with_font_faces(mut self, font_faces: Option<&'a impl FontCoverage>) -> Self {
         self.font_faces = font_faces.map(|faces| -> &dyn FontCoverage { faces });
+        self
+    }
+
+    #[must_use]
+    pub fn with_camera(mut self, camera: Option<CameraContext>) -> Self {
+        self.camera = camera;
         self
     }
 }

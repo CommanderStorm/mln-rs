@@ -61,6 +61,8 @@ pub trait LayoutSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send
     fn dependencies(&self) -> Dependency;
 
     fn collect_global_state_refs(&self, refs: &mut VecSet<String>);
+
+    fn collect_host_function_refs(&self, _refs: &mut VecSet<String>) {}
 }
 
 /// A set of paint properties as the style sets them, or [`NoProperties`].
@@ -104,6 +106,10 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
     /// Adds the global-state keys that the values in `evaluated` still read
     /// to `refs`.
     fn collect_evaluated_global_state_refs(evaluated: &Self::Evaluated, refs: &mut VecSet<String>);
+
+    /// Adds the host-dependent expression function names that the values in
+    /// `evaluated` still call to `refs`.
+    fn collect_evaluated_host_function_refs(_evaluated: &Self::Evaluated, _refs: &mut VecSet<String>) {}
 }
 
 /// The property set of a layer type that has no properties of a scope.
@@ -208,6 +214,13 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
         None
     }
 
+    /// The host-dependent function names of the paint properties that the
+    /// type's buckets are laid out with, as [`paint_lays_out`](Self::paint_lays_out)
+    /// counts them: invalidating one of them lays the layer out again.
+    fn paint_layout_host_function_refs(_style: &LayerStyle<Self>) -> Option<&VecSet<String>> {
+        None
+    }
+
     /// The layout property that raises the layer's content above the
     /// ground, if the type has one.
     fn content_elevation(_style: &LayerStyle<Self>) -> Option<&PropertyValue<f32>> {
@@ -275,6 +288,12 @@ impl LayerBase {
     pub(crate) fn collect_filter_global_state_refs(&self, refs: &mut VecSet<String>) {
         if let Some(expression) = &self.filter.expression {
             crate::expression::collect_global_state_refs(expression.as_ref(), refs);
+        }
+    }
+
+    pub(crate) fn collect_filter_host_function_refs(&self, refs: &mut VecSet<String>) {
+        if let Some(expression) = &self.filter.expression {
+            crate::expression::collect_host_function_refs(expression.as_ref(), refs);
         }
     }
 }
@@ -384,6 +403,11 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
     /// to `refs`.
     fn collect_layout_global_state_refs(&self, refs: &mut VecSet<String>);
 
+    /// Adds the host-dependent expression function names called by what
+    /// affects tile layout, as [`layout_dependencies`](Self::layout_dependencies)
+    /// counts it, to `refs`.
+    fn collect_layout_host_function_refs(&self, _refs: &mut VecSet<String>) {}
+
     fn populate_font_stack(&self, out: &mut VecSet<FontStack>);
 
     fn content_elevation(&self) -> Option<&PropertyValue<f32>>;
@@ -419,8 +443,13 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
     }
 
     fn layout_dependencies(&self) -> Dependency {
-        let paint =
-            if T::paint_layout_global_state_refs(self).is_some() { Dependency::GLOBAL_STATE } else { Dependency::NONE };
+        let mut paint = Dependency::NONE;
+        if T::paint_layout_global_state_refs(self).is_some() {
+            paint |= Dependency::GLOBAL_STATE;
+        }
+        if T::paint_layout_host_function_refs(self).is_some() {
+            paint |= Dependency::HOST;
+        }
         self.layout.dependencies() | self.base.filter_dependencies() | paint
     }
 
@@ -428,6 +457,14 @@ impl<T: StyleLayerType> ErasedLayerStyle for LayerStyle<T> {
         self.layout.collect_global_state_refs(refs);
         self.base.collect_filter_global_state_refs(refs);
         if let Some(paint) = T::paint_layout_global_state_refs(self) {
+            refs.extend(paint.iter().cloned());
+        }
+    }
+
+    fn collect_layout_host_function_refs(&self, refs: &mut VecSet<String>) {
+        self.layout.collect_host_function_refs(refs);
+        self.base.collect_filter_host_function_refs(refs);
+        if let Some(paint) = T::paint_layout_host_function_refs(self) {
             refs.extend(paint.iter().cloned());
         }
     }

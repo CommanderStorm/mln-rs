@@ -267,19 +267,26 @@ fn a_cache_file_that_cant_be_created_fails_the_runtime() {
 #[test]
 fn maps_parse_against_the_runtime_registry() {
     use mln_runtime::registry::{RegistryBuilder, register_builtins};
-    use mln_style::expression::Type;
-    use mln_style::expression::functions::{Eval, OverloadSpec, Params, Role};
+    use mln_style::expression::functions::{DynamicEvaluator, DynamicOverload, Params};
+    use mln_style::expression::{Dependency, EvaluationContext, EvaluationResult, Expr, Type, Value};
+
+    #[derive(Debug)]
+    struct Seven;
+    impl DynamicEvaluator for Seven {
+        fn evaluate(&self, _args: &[Expr], _cx: &EvaluationContext<'_>) -> EvaluationResult {
+            Ok(Value::Number(7.0))
+        }
+    }
 
     let mut builder = RegistryBuilder::new();
     register_builtins(&mut builder).unwrap();
-    let seven = OverloadSpec {
+    let seven = DynamicOverload {
         result: Type::Number,
         params: Params::Fixed(Vec::new()),
-        dependencies: mln_style::expression::Dependency::NONE,
-        role: Role::Plain,
-        eval: Eval::Number(|_, _| Ok(7.0)),
+        dependencies: Dependency::NONE,
+        eval: Arc::new(Seven),
     };
-    builder.functions_mut().add("seven", vec![seven]).unwrap();
+    builder.functions_mut().add_dynamic("seven", vec![seven]).unwrap();
     let registry = builder.build();
     let custom =
         crate::support::TestRuntime(Runtime::with_registry(&RuntimeOptions::default(), Arc::clone(&registry)).unwrap());

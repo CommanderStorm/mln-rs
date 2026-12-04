@@ -123,7 +123,10 @@ const EVALUATION_INPUTS: Dependency = Dependency(
         | Dependency::ZOOM.0
         | Dependency::ELEVATION.0
         | Dependency::GLOBAL_STATE.0
-        | Dependency::PROPERTY_INPUT.0,
+        | Dependency::PROPERTY_INPUT.0
+        | Dependency::CAMERA.0
+        | Dependency::HOST.0
+        | Dependency::TILE.0,
 );
 
 fn is_constant(expression: &Expr) -> bool {

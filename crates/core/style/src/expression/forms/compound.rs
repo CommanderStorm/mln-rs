@@ -10,8 +10,8 @@ use crate::conversion::Convertible;
 use crate::expression::functions::{Eval, FunctionDef, Overload, Params, Role, decoding_overload};
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::check_subtype;
-use crate::expression::value::Value;
-use crate::expression::{EvalResult, EvaluationContext, EvaluationResult, Expr, Node, Output, type_};
+use crate::expression::value::{Value, type_of};
+use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node, Output, type_};
 use crate::feature::Value as FeatureValue;
 
 /// A call of a function with typed arguments.
@@ -72,40 +72,47 @@ impl CompoundExpression {
     }
 
     pub(crate) fn eval_num(&self, cx: &EvaluationContext<'_>) -> EvalResult<f64> {
-        match self.overload.eval {
+        match &self.overload.eval {
             Eval::Number(f) => f(&self.args, cx),
             _ => f64::from_value(self.evaluate(cx)?),
         }
     }
 
     pub(crate) fn eval_bool(&self, cx: &EvaluationContext<'_>) -> EvalResult<bool> {
-        match self.overload.eval {
+        match &self.overload.eval {
             Eval::Boolean(f) => f(&self.args, cx),
             _ => bool::from_value(self.evaluate(cx)?),
         }
     }
 
     pub(crate) fn eval_str<'e>(&'e self, cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
-        match self.overload.eval {
+        match &self.overload.eval {
             Eval::String(f) => f(&self.args, cx),
             _ => Cow::from_value(self.evaluate(cx)?),
         }
     }
 
     pub(crate) fn eval_color(&self, cx: &EvaluationContext<'_>) -> EvalResult<Color> {
-        match self.overload.eval {
+        match &self.overload.eval {
             Eval::Color(f) => f(&self.args, cx),
             _ => Color::from_value(self.evaluate(cx)?),
         }
     }
 
     pub(crate) fn evaluate(&self, cx: &EvaluationContext<'_>) -> EvaluationResult {
-        match self.overload.eval {
+        match &self.overload.eval {
             Eval::Number(f) => f(&self.args, cx).map(Value::Number),
             Eval::Boolean(f) => f(&self.args, cx).map(Value::Bool),
             Eval::String(f) => f(&self.args, cx).map(|s| Value::String(s.into_owned())),
             Eval::Color(f) => f(&self.args, cx).map(Value::Color),
             Eval::Value(f) => f(&self.args, cx),
+            Eval::Dynamic(evaluator) => {
+                let value = evaluator.evaluate(&self.args, cx)?;
+                if check_subtype(&self.overload.result, &type_of(&value)).is_some() {
+                    return Err(EvaluationError::type_mismatch(&self.overload.result, &value));
+                }
+                Ok(value)
+            }
         }
     }
 }

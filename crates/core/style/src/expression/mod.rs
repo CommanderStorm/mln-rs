@@ -25,12 +25,15 @@ pub mod type_;
 pub mod value;
 mod zoom_curve;
 
-pub use dependency::{Dependency, collect_global_state_refs, feature_property_keys, global_state_refs_intersect};
+pub use dependency::{
+    Dependency, collect_global_state_refs, collect_host_function_refs, feature_property_keys,
+    global_state_refs_intersect, host_function_refs_intersect,
+};
 #[cfg(test)]
 pub(crate) use evaluate::evaluate_feature;
 pub use evaluate::{
-    EvalResult, EvaluationContext, EvaluationError, EvaluationResult, GlobalStateMap, evaluate_accumulated,
-    evaluate_feature_with_context, with_geojson_feature,
+    CameraContext, EvalResult, EvaluationContext, EvaluationError, EvaluationResult, GlobalStateMap,
+    evaluate_accumulated, evaluate_feature_with_context, with_geojson_feature,
 };
 pub use formatted::{Formatted, FormattedSection};
 pub use forms::case::Case;
@@ -41,7 +44,7 @@ pub use forms::image::{ImageExpression, UnavailableImages};
 pub use forms::interpolate::Interpolate;
 pub use forms::match_::{InputType, Labels, Match, MatchLabel};
 pub use forms::step::Step;
-pub use functions::Functions;
+pub use functions::{DynamicEvaluator, DynamicOverload, Functions};
 pub use image::Image;
 pub use interpolator::Interpolator;
 // For the test runners, whose expectations assume a default locale.

@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::collections::VecSet;
-use crate::expression::GlobalStateMap;
+use crate::expression::{CameraContext, GlobalStateMap};
+use crate::tile_id::CanonicalTileID;
 use crate::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, mln_wire::Wire)]
@@ -30,7 +31,19 @@ pub struct PropertyEvaluationParameters {
     /// None means the changed keys are unknown (treat all as changed).
     pub changed_global_state_keys: Option<Arc<VecSet<String>>>,
 
+    /// Camera and viewport state for expressions with `Dependency::CAMERA`.
+    pub camera: Option<CameraContext>,
+
+    /// Canonical tile ID when evaluating tile-scoped layout properties.
+    pub canonical: Option<CanonicalTileID>,
+
+    /// Host-dependent expression function names invalidated since the last
+    /// evaluation; `None` means all host functions were invalidated.
+    pub invalidated_host_functions: Option<Arc<VecSet<String>>>,
+
     pub zoom_changed: bool,
+    pub camera_changed: bool,
+    pub host_changed: bool,
     pub layer_changed: bool,
     pub has_crossfade: bool,
     pub global_state_changed: bool,
@@ -46,7 +59,12 @@ impl PropertyEvaluationParameters {
             default_fade_duration: Duration::ZERO,
             global_state: None,
             changed_global_state_keys: None,
+            camera: None,
+            canonical: None,
+            invalidated_host_functions: None,
             zoom_changed: true,
+            camera_changed: true,
+            host_changed: false,
             layer_changed: false,
             has_crossfade: true,
             global_state_changed: false,

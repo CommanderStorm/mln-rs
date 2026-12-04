@@ -5,7 +5,8 @@ use crate::collections::VecSet;
 use crate::conversion::to_value::{ValueFactory, make_style_property};
 use crate::conversion::{Converter, Convertible, Error};
 use crate::expression::{Dependency, Functions, Type, ValueConverter, global_state_refs_intersect};
-use crate::property::convert::{check_elevation, convert_property_value};
+use crate::layer::PropertyScope;
+use crate::property::convert::{check_camera, check_elevation, check_tile, convert_property_value};
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::expression::PropertyExpression;
@@ -120,6 +121,10 @@ pub trait StyleValue: Clone + Default + Debug + PartialEq + 'static {
 
     fn global_state_refs(&self) -> Option<&VecSet<String>>;
 
+    fn host_function_refs(&self) -> Option<&VecSet<String>> {
+        None
+    }
+
     /// Whether the values differ and either may differ by feature.
     fn has_data_driven_property_difference(&self, other: &Self) -> bool {
         (self.is_data_driven() || other.is_data_driven()) && self != other
@@ -152,7 +157,14 @@ where
         let value =
             convert_property_value::<T>(value, &mut error, info.data_driven, info.tokens, info.interpolated, functions)
                 .ok_or(error)?;
-        check_elevation(value.dependencies(), info.elevation)?;
+        let deps = value.dependencies();
+        check_elevation(deps, info.elevation)?;
+        let defers_to_tile =
+            deps.intersects(Dependency::FEATURE | Dependency::IMAGE | Dependency::ELEVATION | Dependency::TILE);
+        let allow_camera = info.scope == PropertyScope::Paint && !info.cross_faded && !defers_to_tile;
+        check_camera(deps, allow_camera)?;
+        let allow_tile = info.scope == PropertyScope::Layout || info.data_driven;
+        check_tile(deps, allow_tile)?;
         Ok(value)
     }
 
@@ -177,7 +189,7 @@ where
         match self {
             PropertyValue::Undefined | PropertyValue::Constant(_) => false,
             PropertyValue::Expression(fn_) => {
-                !fn_.is_feature_constant() || fn_.dependencies().intersects(Dependency::ELEVATION)
+                !fn_.is_feature_constant() || fn_.dependencies().intersects(Dependency::ELEVATION | Dependency::TILE)
             }
         }
     }
@@ -193,6 +205,13 @@ where
         match self {
             PropertyValue::Undefined | PropertyValue::Constant(_) => None,
             PropertyValue::Expression(ex) => ex.global_state_refs(),
+        }
+    }
+
+    fn host_function_refs(&self) -> Option<&VecSet<String>> {
+        match self {
+            PropertyValue::Undefined | PropertyValue::Constant(_) => None,
+            PropertyValue::Expression(ex) => ex.host_function_refs(),
         }
     }
 

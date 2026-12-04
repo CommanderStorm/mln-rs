@@ -6,7 +6,7 @@ use crate::collections::VecSet;
 use crate::expression::value::from_expression_values;
 use crate::expression::{
     Dependency, EvaluationContext, Expr, GlobalStateMap, Value, ValueConverter, ZoomCurve, collect_global_state_refs,
-    find_zoom_curve_checked,
+    collect_host_function_refs, find_zoom_curve_checked,
 };
 use crate::range::Range;
 use crate::wire::SharedExpression;
@@ -20,6 +20,15 @@ fn collect_global_state_refs_shared(expression: &Expr) -> Option<Arc<VecSet<Stri
     Some(Arc::new(refs))
 }
 
+fn collect_host_function_refs_shared(expression: &Expr) -> Option<Arc<VecSet<String>>> {
+    if !expression.has(Dependency::HOST) {
+        return None;
+    }
+    let mut refs = VecSet::new();
+    collect_host_function_refs(expression, &mut refs);
+    Some(Arc::new(refs))
+}
+
 /// A shared expression plus its precomputed constness flags. The zoom curve
 /// isn't cached, since it would borrow from the expression:
 /// `zoom_curve` finds it each time.
@@ -28,6 +37,7 @@ pub struct PropertyExpressionBase {
     expression: Arc<Expr>,
     captured_global_state: Option<Arc<GlobalStateMap>>,
     global_state_refs: Option<Arc<VecSet<String>>>,
+    host_function_refs: Option<Arc<VecSet<String>>>,
     use_integer_zoom: bool,
     global_state_pinned: bool,
     is_zoom_constant: bool,
@@ -38,13 +48,17 @@ pub struct PropertyExpressionBase {
 impl PropertyExpressionBase {
     pub(crate) fn new(expression: Arc<Expr>) -> Self {
         let global_state_refs = collect_global_state_refs_shared(expression.as_ref());
+        let host_function_refs = collect_host_function_refs_shared(expression.as_ref());
         let is_zoom_constant = !expression.has(Dependency::ZOOM);
         let is_feature_constant = !expression.has(Dependency::FEATURE);
-        let is_runtime_constant = !expression.has(Dependency::IMAGE | Dependency::GLOBAL_STATE);
+        let is_runtime_constant = !expression.has(
+            Dependency::IMAGE | Dependency::GLOBAL_STATE | Dependency::CAMERA | Dependency::HOST | Dependency::TILE,
+        );
         PropertyExpressionBase {
             expression,
             captured_global_state: None,
             global_state_refs,
+            host_function_refs,
             use_integer_zoom: false,
             global_state_pinned: false,
             is_zoom_constant,
@@ -156,6 +170,12 @@ impl PropertyExpressionBase {
     #[must_use]
     pub(crate) fn global_state_refs(&self) -> Option<&VecSet<String>> {
         self.global_state_refs.as_deref()
+    }
+
+    /// None if the expression does not call any host-dependent function.
+    #[must_use]
+    pub(crate) fn host_function_refs(&self) -> Option<&VecSet<String>> {
+        self.host_function_refs.as_deref()
     }
 
     #[must_use]

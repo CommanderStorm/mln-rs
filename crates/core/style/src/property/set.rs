@@ -10,7 +10,7 @@ use std::fmt::Debug;
 use std::time::Duration;
 
 use crate::constants::DEFAULT_STYLE_TRANSITION_EASE;
-use crate::expression::{Dependency, global_state_refs_intersect};
+use crate::expression::{Dependency, global_state_refs_intersect, host_function_refs_intersect};
 use crate::interpolate::Interpolate;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
@@ -161,6 +161,13 @@ impl<V: StyleValue> Transitioning<V> {
             || parameters.has_crossfade
             || self.has_transition()
             || (parameters.zoom_changed && dependencies.intersects(Dependency::ZOOM))
+            || (parameters.camera_changed && dependencies.intersects(Dependency::CAMERA))
+            || (parameters.host_changed
+                && dependencies.intersects(Dependency::HOST)
+                && host_function_refs_intersect(
+                    self.value.host_function_refs(),
+                    parameters.invalidated_host_functions.as_deref(),
+                ))
             || (parameters.global_state_changed
                 && dependencies.intersects(Dependency::GLOBAL_STATE)
                 && global_state_refs_intersect(
@@ -408,6 +415,13 @@ macro_rules! properties {
                 ) {
                     evaluated.collect_global_state_refs(refs);
                 }
+
+                fn collect_evaluated_host_function_refs(
+                    evaluated: &PossiblyEvaluated,
+                    refs: &mut $crate::collections::VecSet<String>,
+                ) {
+                    evaluated.collect_host_function_refs(refs);
+                }
             }
 
             impl Unevaluated {
@@ -469,6 +483,15 @@ macro_rules! properties {
                         refs.extend(property_refs.iter().cloned());
                     })+
                     $($(if let Some(property_refs) = self.$dfield.value().global_state_refs() {
+                        refs.extend(property_refs.iter().cloned());
+                    })+)?
+                }
+
+                pub fn collect_host_function_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
+                    $(if let Some(property_refs) = self.$field.value().host_function_refs() {
+                        refs.extend(property_refs.iter().cloned());
+                    })+
+                    $($(if let Some(property_refs) = self.$dfield.value().host_function_refs() {
                         refs.extend(property_refs.iter().cloned());
                     })+)?
                 }
@@ -563,6 +586,12 @@ macro_rules! properties {
                         refs.extend(property_refs.iter().cloned());
                     })+
                 }
+
+                pub fn collect_host_function_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
+                    $(if let Some(property_refs) = self.$field.host_function_refs() {
+                        refs.extend(property_refs.iter().cloned());
+                    })+
+                }
             }
 
             impl $crate::layer::LayoutSet for Unevaluated {
@@ -572,6 +601,10 @@ macro_rules! properties {
 
                 fn collect_global_state_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
                     Unevaluated::collect_global_state_refs(self, refs);
+                }
+
+                fn collect_host_function_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
+                    Unevaluated::collect_host_function_refs(self, refs);
                 }
             }
 
@@ -759,6 +792,12 @@ macro_rules! __possibly_evaluated_methods {
 
             pub fn collect_global_state_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
                 $(if let Some(property_refs) = self.$field.global_state_refs() {
+                    refs.extend(property_refs.iter().cloned());
+                })+
+            }
+
+            pub fn collect_host_function_refs(&self, refs: &mut $crate::collections::VecSet<String>) {
+                $(if let Some(property_refs) = self.$field.host_function_refs() {
                     refs.extend(property_refs.iter().cloned());
                 })+
             }

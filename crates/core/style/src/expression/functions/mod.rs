@@ -46,7 +46,7 @@ impl Params {
 /// for all but six built-ins. Only one function may claim `Zoom` and only
 /// one `GlobalState` ([`Functions::add`] rejects a second).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
+pub(crate) enum Role {
     Plain,
     /// Reads the feature property whose key is the literal first argument
     /// (`get`, `has`).
@@ -63,16 +63,28 @@ pub enum Role {
     GlobalState,
 }
 
+/// Stateful evaluator for a dynamically registered expression function
+/// overload.
+///
+/// Implementations are called synchronously from any thread (including parse
+/// threads during constant folding, render threads, and tile worker threads)
+/// and must be thread-safe.
+pub trait DynamicEvaluator: Send + Sync + std::fmt::Debug {
+    fn evaluate(&self, args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult;
+}
+
 /// An overload's evaluator, typed by its result so that a number, boolean,
-/// string or color evaluates without a [`Value`](crate::expression::Value) in between.
-/// `Value` is for every other result type.
-#[derive(Clone, Copy, Debug)]
+/// string or color evaluates without a [`Value`](crate::expression::Value) in
+/// between. `Value` is for every other built-in result type, and `Dynamic` is
+/// for stateful external functions.
+#[derive(Clone, Debug)]
 pub enum Eval {
     Number(fn(&[Expr], &EvaluationContext<'_>) -> EvalResult<f64>),
     Boolean(fn(&[Expr], &EvaluationContext<'_>) -> EvalResult<bool>),
     String(for<'e> fn(&'e [Expr], &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>>),
     Color(fn(&[Expr], &EvaluationContext<'_>) -> EvalResult<Color>),
     Value(fn(&[Expr], &EvaluationContext<'_>) -> EvaluationResult),
+    Dynamic(Arc<dyn DynamicEvaluator>),
 }
 
 impl Eval {
@@ -83,19 +95,28 @@ impl Eval {
             Eval::String(_) => *result == Type::String,
             Eval::Color(_) => *result == Type::Color,
             Eval::Value(_) => !matches!(result, Type::Number | Type::Boolean | Type::String | Type::Color),
+            Eval::Dynamic(_) => !matches!(result, Type::Collator | Type::Error),
         }
     }
 }
 
-/// An overload as [`Functions::add`] takes it.
-#[doc(hidden)]
+/// An overload as internal built-in registration takes it.
 #[derive(Clone, Debug)]
-pub struct OverloadSpec {
+pub(crate) struct OverloadSpec {
+    pub(crate) result: Type,
+    pub(crate) params: Params,
+    pub(crate) dependencies: Dependency,
+    pub(crate) role: Role,
+    pub(crate) eval: Eval,
+}
+
+/// One overload of a dynamically registered expression function.
+#[derive(Clone, Debug)]
+pub struct DynamicOverload {
     pub result: Type,
     pub params: Params,
     pub dependencies: Dependency,
-    pub role: Role,
-    pub eval: Eval,
+    pub eval: Arc<dyn DynamicEvaluator>,
 }
 
 #[derive(Debug)]
@@ -106,7 +127,7 @@ pub struct Overload {
     pub result: Type,
     pub params: Params,
     pub dependencies: Dependency,
-    pub role: Role,
+    pub(crate) role: Role,
     pub eval: Eval,
 }
 
@@ -136,7 +157,7 @@ impl FunctionDef {
     }
 }
 
-/// Why a registration was refused: a function by [`Functions::add`], or a
+/// Why a registration was refused: a function by [`Functions::add_dynamic`], or a
 /// layer type, a source type, an extension member or a projection by the
 /// runtime's registry.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -160,6 +181,10 @@ pub enum RegisterError {
     ProjectionName(String),
     #[error("the projection \"{0}\" needs a tile matrix set with a finite origin and a positive, finite extent")]
     TileMatrixSet(String),
+    #[error("expression function name must not be empty")]
+    EmptyFunctionName,
+    #[error("an overload of \"{0}\" declares unsupported dependencies ({1})")]
+    InvalidDependencies(String, Dependency),
 }
 
 /// The expression functions that parsing resolves names against.
@@ -191,13 +216,44 @@ impl Functions {
         Arc::clone(&BUILTINS)
     }
 
+    /// Adds a dynamically registered function `name` with its overloads, in
+    /// the order parsing tries them.
+    ///
+    /// Fails for an empty name, a name that is taken or is an expression form,
+    /// an invalid overload count (not in 1..=256), overlapping arities, an
+    /// unsupported result type (`Collator` or `Error`), or dependencies outside
+    /// [`Dependency::DYNAMIC_CAPABILITIES`].
+    pub fn add_dynamic(&mut self, name: &str, overloads: Vec<DynamicOverload>) -> Result<(), RegisterError> {
+        if name.is_empty() {
+            return Err(RegisterError::EmptyFunctionName);
+        }
+        for overload in &overloads {
+            if !overload.dependencies.is_subset_of(Dependency::DYNAMIC_CAPABILITIES) {
+                return Err(RegisterError::InvalidDependencies(name.to_owned(), overload.dependencies));
+            }
+        }
+        let specs = overloads
+            .into_iter()
+            .map(|o| OverloadSpec {
+                result: o.result,
+                params: o.params,
+                dependencies: o.dependencies,
+                role: Role::Plain,
+                eval: Eval::Dynamic(o.eval),
+            })
+            .collect();
+        self.add(name, specs)
+    }
+
     /// Adds the function `name` with its overloads, in the order parsing
     /// tries them. Fails for a name that is taken or is an expression form,
     /// two overloads that take the same number of arguments, an evaluator of
     /// another type than its overload's result, or a role that only one
     /// function may have and another has.
-    #[doc(hidden)]
-    pub fn add(&mut self, name: &str, overloads: Vec<OverloadSpec>) -> Result<(), RegisterError> {
+    pub(crate) fn add(&mut self, name: &str, overloads: Vec<OverloadSpec>) -> Result<(), RegisterError> {
+        if name.is_empty() {
+            return Err(RegisterError::EmptyFunctionName);
+        }
         if is_special_form(name) {
             return Err(RegisterError::SpecialForm(name.to_owned()));
         }
@@ -248,8 +304,14 @@ impl Functions {
         self.by_name.get(name).map(|&index| &self.defs[index])
     }
 
-    pub(crate) fn contains(&self, name: &str) -> bool {
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
         self.by_name.contains_key(name)
+    }
+
+    /// Names of all registered functions, in registration order.
+    pub fn names(&self) -> impl Iterator<Item = &str> + '_ {
+        self.defs.iter().map(|def| def.name.as_ref())
     }
 }
 

@@ -3,7 +3,8 @@ use std::sync::{Arc, OnceLock};
 
 use crate::conversion::{Convertible, Error};
 use crate::expression::{
-    EvaluationContext, Expr, Functions, ParsingContext, Type, Value as ExpressionValue, feature_property_keys,
+    Dependency, EvaluationContext, Expr, Functions, ParsingContext, Type, Value as ExpressionValue,
+    feature_property_keys,
 };
 use crate::feature::Value;
 use crate::property::function::{conversion_errors, get, literal, matchable, number, op, owned};
@@ -135,6 +136,10 @@ pub fn convert_filter(value: &Convertible<'_>, functions: &Arc<Functions>, error
             if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.combined_errors() };
         return None;
     };
+    if parsed.has(Dependency::CAMERA) {
+        error.message = "camera expressions not supported in filters".to_owned();
+        return None;
+    }
     let legacy_filter = legacy.is_some().then(|| owned(value)).filter(|_| !value.is_undefined());
     Some(Filter::new(Some(Arc::new(parsed)), legacy_filter))
 }

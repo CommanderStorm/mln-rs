@@ -35,11 +35,29 @@ impl Dependency {
     /// Inputs that only some properties provide while they evaluate:
     /// "heatmap-density", "line-progress" and "accumulated".
     pub const PROPERTY_INPUT: Dependency = Dependency(1 << 10);
+    /// Camera and viewport state (pitch, bearing, center, scale, etc.).
+    pub const CAMERA: Dependency = Dependency(1 << 11);
+    /// Host-owned external state (e.g. platform font scale) invalidated via
+    /// the map API.
+    pub const HOST: Dependency = Dependency(1 << 12);
+    /// Tile context (canonical tile ID).
+    pub const TILE: Dependency = Dependency(1 << 13);
+
+    /// Dependencies an external dynamic expression function is allowed to
+    /// declare.
+    pub const DYNAMIC_CAPABILITIES: Dependency =
+        Dependency(Self::CAMERA.0 | Self::HOST.0 | Self::TILE.0 | Self::FEATURE.0);
 
     /// Whether the two sets share an input.
     #[must_use]
     pub fn intersects(self, other: Dependency) -> bool {
         (self.0 & other.0) != 0
+    }
+
+    /// Whether every bit in `self` is in `allowed`.
+    #[must_use]
+    pub const fn is_subset_of(self, allowed: Dependency) -> bool {
+        (self.0 & !allowed.0) == 0
     }
 }
 
@@ -73,6 +91,9 @@ impl fmt::Display for Dependency {
             (Dependency::GLOBAL_STATE, "GlobalState"),
             (Dependency::FEATURE_STATE, "FeatureState"),
             (Dependency::PROPERTY_INPUT, "PropertyInput"),
+            (Dependency::CAMERA, "Camera"),
+            (Dependency::HOST, "Host"),
+            (Dependency::TILE, "Tile"),
         ] {
             if self.intersects(dep) {
                 if any {
@@ -118,6 +139,31 @@ pub fn collect_global_state_refs(expression: &Expr, refs: &mut VecSet<String>) {
 pub fn global_state_refs_intersect(refs: Option<&VecSet<String>>, changed_keys: Option<&VecSet<String>>) -> bool {
     match (refs, changed_keys) {
         (Some(refs), Some(changed_keys)) => refs.iter().any(|key| changed_keys.contains(key)),
+        _ => true,
+    }
+}
+
+/// Collect the names of the host-dependent expression functions referenced by
+/// the given expression tree.
+pub fn collect_host_function_refs(expression: &Expr, refs: &mut VecSet<String>) {
+    if !expression.has(Dependency::HOST) {
+        return;
+    }
+    if let Some(compound) = expression.as_compound()
+        && compound.overload().dependencies.intersects(Dependency::HOST)
+    {
+        refs.insert(compound.overload().name().to_owned());
+    }
+    expression.each_child(&mut |child| collect_host_function_refs(child, refs));
+}
+
+/// Whether any of the host-dependent function names referenced by an expression
+/// is among the invalidated names. `None` on either side means "all/unknown"
+/// and conservatively matches.
+#[must_use]
+pub fn host_function_refs_intersect(refs: Option<&VecSet<String>>, invalidated_names: Option<&VecSet<String>>) -> bool {
+    match (refs, invalidated_names) {
+        (Some(refs), Some(invalidated_names)) => refs.iter().any(|name| invalidated_names.contains(name)),
         _ => true,
     }
 }

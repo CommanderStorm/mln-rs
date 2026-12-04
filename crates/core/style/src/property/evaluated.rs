@@ -68,11 +68,16 @@ impl<T: Clone + Default + ValueConverter> Evaluated<T> {
             PropertyValue::Constant(constant) => return Evaluated::Constant(constant.clone()),
             PropertyValue::Expression(expression) => expression,
         };
-        if expression.dependencies().intersects(Dependency::FEATURE | Dependency::IMAGE | Dependency::ELEVATION) {
+        let deps = expression.dependencies();
+        let needs_tile = deps.intersects(Dependency::TILE) && parameters.canonical.is_none();
+        if deps.intersects(Dependency::FEATURE | Dependency::IMAGE | Dependency::ELEVATION) || needs_tile {
             return Self::per_feature(expression, parameters, integer_zoom, default);
         }
         let z = if integer_zoom { parameters.z.floor() } else { parameters.z };
-        let context = EvaluationContext::new(z).with_global_state(parameters.global_state.as_deref());
+        let context = EvaluationContext::new(z)
+            .with_global_state(parameters.global_state.as_deref())
+            .with_camera(parameters.camera)
+            .with_canonical_tile_id(parameters.canonical.as_ref());
         Evaluated::Constant(expression.evaluate(&context, default))
     }
 
@@ -88,7 +93,17 @@ impl<T: Clone + Default + ValueConverter> Evaluated<T> {
             PropertyValue::Expression(expression) => expression,
         };
         let global_state = parameters.global_state.as_deref();
-        let at = |z: f64| expression.evaluate(&EvaluationContext::new(z).with_global_state(global_state), T::default());
+        let camera = parameters.camera;
+        let canonical = parameters.canonical.as_ref();
+        let at = |z: f64| {
+            expression.evaluate(
+                &EvaluationContext::new(z)
+                    .with_global_state(global_state)
+                    .with_camera(camera)
+                    .with_canonical_tile_id(canonical),
+                T::default(),
+            )
+        };
         let z = parameters.z;
         Self::cross_fade(parameters, at(z - 1.0), at(z), at(z + 1.0))
     }
@@ -108,7 +123,12 @@ impl<T: Clone + Default + ValueConverter> Evaluated<T> {
                 if !expression.is_feature_constant() || !expression.is_runtime_constant() {
                     return Self::per_feature(expression, parameters, false, default);
                 }
-                expression.evaluate(&EvaluationContext::new(parameters.z.floor()), T::default())
+                expression.evaluate(
+                    &EvaluationContext::new(parameters.z.floor())
+                        .with_camera(parameters.camera)
+                        .with_canonical_tile_id(parameters.canonical.as_ref()),
+                    T::default(),
+                )
             }
         };
         Self::cross_fade(parameters, value.clone(), value.clone(), value)
@@ -122,7 +142,8 @@ impl<T: Clone + Default + ValueConverter> Evaluated<T> {
         default: T,
     ) -> Self {
         if let PropertyValue::Expression(expression) = value
-            && !expression.is_feature_constant()
+            && (!expression.is_feature_constant()
+                || (expression.dependencies().intersects(Dependency::TILE) && parameters.canonical.is_none()))
         {
             return Self::per_feature(expression, parameters, false, default);
         }
@@ -219,6 +240,12 @@ impl<T> Evaluated<T> {
     pub fn global_state_refs(&self) -> Option<&VecSet<String>> {
         let expression = self.expression()?;
         expression.global_state_refs()
+    }
+
+    #[must_use]
+    pub fn host_function_refs(&self) -> Option<&VecSet<String>> {
+        let expression = self.expression()?;
+        expression.host_function_refs()
     }
 }
 

@@ -6,10 +6,10 @@ use crate::conversion::to_value::make_color_ramp_style_property;
 use crate::conversion::{Convertible, Error};
 use crate::expression::value::from_expression_value;
 use crate::expression::{
-    Dependency, EvaluationContext, Expr, Functions, GlobalStateMap, ParsingContext, Type, collect_global_state_refs,
-    is_expression,
+    CameraContext, Dependency, EvaluationContext, Expr, Functions, GlobalStateMap, ParsingContext, Type,
+    collect_global_state_refs, collect_host_function_refs, is_expression,
 };
-use crate::property::convert::check_elevation;
+use crate::property::convert::{check_elevation, check_tile};
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::table::{PropertyInfo, StyleProperty};
@@ -31,6 +31,7 @@ use crate::wire::optional_expression;
 pub struct ColorRampPropertyValue {
     value: Option<Arc<Expr>>,
     global_state_refs: Option<Arc<VecSet<String>>>,
+    host_function_refs: Option<Arc<VecSet<String>>>,
 }
 
 impl PartialEq for ColorRampPropertyValue {
@@ -64,19 +65,40 @@ impl ColorRampPropertyValue {
             }
             _ => None,
         };
-        ColorRampPropertyValue { value, global_state_refs }
+        let host_function_refs = match &value {
+            Some(expression) if expression.has(Dependency::HOST) => {
+                let mut refs = VecSet::new();
+                collect_host_function_refs(expression.as_ref(), &mut refs);
+                Some(Arc::new(refs))
+            }
+            _ => None,
+        };
+        ColorRampPropertyValue { value, global_state_refs, host_function_refs }
     }
 
     /// The ramp's color at `ramp_evaluation_parameter`, or the default color
     /// when the value is undefined or doesn't evaluate to a color.
     #[must_use]
     pub fn evaluate_ramp(&self, ramp_evaluation_parameter: f64, global_state: Option<&GlobalStateMap>) -> Color {
+        self.evaluate_ramp_with_camera(ramp_evaluation_parameter, global_state, None)
+    }
+
+    /// Like [`evaluate_ramp`](Self::evaluate_ramp), supplying optional camera
+    /// state for expressions with `Dependency::CAMERA`.
+    #[must_use]
+    pub fn evaluate_ramp_with_camera(
+        &self,
+        ramp_evaluation_parameter: f64,
+        global_state: Option<&GlobalStateMap>,
+        camera: Option<CameraContext>,
+    ) -> Color {
         let Some(value) = &self.value else {
             return Color::default();
         };
         let result = value.evaluate(
             &EvaluationContext::with_color_ramp(None, None, Some(ramp_evaluation_parameter))
-                .with_global_state(global_state),
+                .with_global_state(global_state)
+                .with_camera(camera),
         );
         let Ok(result) = result else {
             return Color::default();
@@ -100,6 +122,7 @@ impl StyleValue for ColorRampPropertyValue {
         let mut error = Error::default();
         let value = convert_color_ramp_property_value(value, &mut error, functions).ok_or(error)?;
         check_elevation(value.dependencies(), info.elevation)?;
+        check_tile(value.dependencies(), false)?;
         Ok(value)
     }
 
@@ -129,6 +152,10 @@ impl StyleValue for ColorRampPropertyValue {
 
     fn global_state_refs(&self) -> Option<&VecSet<String>> {
         self.global_state_refs.as_deref()
+    }
+
+    fn host_function_refs(&self) -> Option<&VecSet<String>> {
+        self.host_function_refs.as_deref()
     }
 }
 
