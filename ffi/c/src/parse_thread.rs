@@ -8,6 +8,8 @@
 //! the caller's thread, its only one.
 
 #[cfg(not(target_family = "wasm"))]
+use std::cell::Cell;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc;
 
 #[cfg(not(target_family = "wasm"))]
@@ -17,6 +19,14 @@ use crate::error::Error;
 
 #[cfg(not(target_family = "wasm"))]
 type Job = Box<dyn FnOnce() + Send>;
+
+#[cfg(not(target_family = "wasm"))]
+thread_local! {
+    /// True while running on `mln-parse`, so nested calls (such as a custom
+    /// expression plugin callback invoking standalone expression evaluation)
+    /// execute inline instead of deadlocking on the single-threaded queue.
+    static ON_PARSE_THREAD: Cell<bool> = const { Cell::new(false) };
+}
 
 /// The thread's queue, once it has started.
 #[cfg(not(target_family = "wasm"))]
@@ -31,6 +41,7 @@ fn jobs() -> Result<mpsc::Sender<Job>, Error> {
     let (sender, receiver) = mpsc::channel::<Job>();
     mln_engine::exec::thread::builder("mln-parse")
         .spawn(move || {
+            ON_PARSE_THREAD.with(|flag| flag.set(true));
             for job in receiver {
                 job();
             }
@@ -51,6 +62,9 @@ pub(crate) fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) 
 /// Runs `work` on the parse thread and waits for its result.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn run<R: Send + 'static>(work: impl FnOnce() -> R + Send + 'static) -> Result<R, Error> {
+    if ON_PARSE_THREAD.with(Cell::get) {
+        return mln_engine::exec::panic::catch(work).map_err(|message| crate::export::panicked(&message));
+    }
     let (reply, result) = mpsc::sync_channel(1);
     let job: Job = Box::new(move || {
         // The caller waits for the reply, so it is there to receive it.
@@ -93,5 +107,11 @@ mod tests {
         let json = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
         let parsed = run(move || serde_json::from_str::<serde_json::Value>(&json).is_ok()).unwrap();
         assert!(parsed);
+    }
+
+    #[test]
+    fn nested_run_on_parse_thread_executes_inline_without_deadlocking() {
+        let value = run(|| run(|| 42).unwrap()).unwrap();
+        assert_eq!(value, 42);
     }
 }

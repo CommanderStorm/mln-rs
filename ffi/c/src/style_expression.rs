@@ -9,7 +9,7 @@ use std::sync::Arc;
 use mln_style::collections::VecSet;
 use mln_style::conversion::Convertible;
 use mln_style::expression::{
-    Dependency, EvaluationContext, Expr, Functions, ParsingContext, Type, TypeAnnotationOption,
+    CameraContext, Dependency, EvaluationContext, Expr, Functions, ParsingContext, Type, TypeAnnotationOption,
 };
 use mln_style::feature::{Feature, Value as JsonValue, ValueObject};
 use mln_style::tile_id::CanonicalTileID;
@@ -18,17 +18,18 @@ use crate::abi::{self, Fields};
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_STYLE_EXPRESSION_INPUT_FIELDS, KNOWN_STYLE_EXPRESSION_OPTION_FIELDS};
 use crate::generated::types::{
-    MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID, MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER,
-    MLN_STYLE_EXPRESSION_INPUT_ZOOM, MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, MLN_STYLE_EXPRESSION_TYPE_ARRAY,
+    MLN_STYLE_EXPRESSION_INPUT_CAMERA, MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID,
+    MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER, MLN_STYLE_EXPRESSION_INPUT_ZOOM,
+    MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, MLN_STYLE_EXPRESSION_OPTION_REGISTRY, MLN_STYLE_EXPRESSION_TYPE_ARRAY,
     MLN_STYLE_EXPRESSION_TYPE_BOOLEAN, MLN_STYLE_EXPRESSION_TYPE_COLOR, MLN_STYLE_EXPRESSION_TYPE_FORMATTED,
     MLN_STYLE_EXPRESSION_TYPE_IMAGE, MLN_STYLE_EXPRESSION_TYPE_NUMBER, MLN_STYLE_EXPRESSION_TYPE_OBJECT,
     MLN_STYLE_EXPRESSION_TYPE_PADDING, MLN_STYLE_EXPRESSION_TYPE_STRING, MLN_STYLE_EXPRESSION_TYPE_VALUE,
     MLN_STYLE_EXPRESSION_TYPE_VARIABLE_ANCHOR_OFFSET_COLLECTION, mln_buffer_view, mln_diagnostic, mln_status,
-    mln_style_expression, mln_style_expression_info, mln_style_expression_inputs, mln_style_expression_options,
-    mln_style_expression_type, mln_style_expression_type_kind,
+    mln_style_expression, mln_style_expression_camera, mln_style_expression_info, mln_style_expression_inputs,
+    mln_style_expression_options, mln_style_expression_type, mln_style_expression_type_kind,
 };
 use crate::handles::{self, HandleKind, HandleTable};
-use crate::{buffer, geo, parse_thread};
+use crate::{buffer, geo, parse_thread, registry};
 
 /// Parsed expressions, which only evaluation reads, so any number of threads
 /// may evaluate one at once.
@@ -96,33 +97,45 @@ fn expected_type(expected: mln_style_expression_type) -> Result<Type, Error> {
     })
 }
 
-/// The type that a caller's options require of the result, if any.
+/// The type and function registry that a caller's options name, if any.
 ///
 /// # Safety
 ///
 /// `options` is null or valid for [`abi::read_sized`].
-unsafe fn read_expected_type(options: *const mln_style_expression_options) -> Result<Option<Type>, Error> {
+unsafe fn read_options(options: *const mln_style_expression_options) -> Result<(Option<Type>, Arc<Functions>), Error> {
     if options.is_null() {
-        return Ok(None);
+        return Ok((None, Functions::with_builtins()));
     }
-    // SAFETY: non-null, and the caller's contract.
-    let options = unsafe { abi::read_sized(options) }?;
-    let fields =
-        Fields::new(options.fields, KNOWN_STYLE_EXPRESSION_OPTION_FIELDS, "mln_style_expression_options.fields")?;
-    fields.get(MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, options.expected_type).map(expected_type).transpose()
+    // SAFETY: non-null, and the caller's contract. Keep uninitialized optional
+    // members unread until their mask bits are verified.
+    let raw = unsafe { abi::read_sized_uninit(options) }?;
+    let ptr = raw.as_ptr();
+    // SAFETY: `fields` is always initialized (or zero-padded by `read_sized_uninit`).
+    let fields_bits = unsafe { core::ptr::addr_of!((*ptr).fields).read() };
+    let fields = Fields::new(fields_bits, KNOWN_STYLE_EXPRESSION_OPTION_FIELDS, "mln_style_expression_options.fields")?;
+    let expected = fields
+        .has(MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE)
+        .then(|| unsafe { core::ptr::addr_of!((*ptr).expected_type).read() })
+        .map(expected_type)
+        .transpose()?;
+    let functions = match fields
+        .has(MLN_STYLE_EXPRESSION_OPTION_REGISTRY)
+        .then(|| unsafe { core::ptr::addr_of!((*ptr).registry).read() })
+    {
+        Some(handle) if handle != handles::NULL => Arc::clone(registry::resolve(handle)?.registry.functions()),
+        _ => Functions::with_builtins(),
+    };
+    Ok((expected, functions))
 }
 
-fn parse(json: &str, expected: Option<Type>) -> Result<Expr, Error> {
+fn parse(json: &str, expected: Option<Type>, functions: &Arc<Functions>) -> Result<Expr, Error> {
     let document = parse_json(json, "expression")?;
     // A result that must be a string is coerced rather than asserted, as a
     // string layer property's is.
     let annotation = (expected == Some(Type::String)).then_some(TypeAnnotationOption::Coerce);
-    // Standalone expressions belong to no map, so to no runtime's
-    // registrations.
-    let functions = Functions::with_builtins();
     let mut context = match expected {
-        Some(expected) => ParsingContext::with_expected(&functions, expected),
-        None => ParsingContext::new(&functions),
+        Some(expected) => ParsingContext::with_expected(functions, expected),
+        None => ParsingContext::new(functions),
     };
     let Some(parsed) = context.parse_expression(&Convertible::from(&document), annotation) else {
         return Err(Error::invalid_argument(format!("expression: {}", context.combined_errors())));
@@ -151,10 +164,10 @@ pub(crate) unsafe extern "C" fn mln_style_expression_create(
         // SAFETY: the caller's contract.
         let out_expression = unsafe { handles::out_handle(out_expression, "out_expression") }?;
         // SAFETY: the caller's contract.
-        let expected = unsafe { read_expected_type(options) }?;
+        let (expected, functions) = unsafe { read_options(options) }?;
         // SAFETY: the caller's contract.
         let json = unsafe { owned_text(expression, "expression") }?;
-        let parsed = parse_thread::run(move || parse(&json, expected))??;
+        let parsed = parse_thread::run(move || parse(&json, expected, &functions))??;
         *out_expression = EXPRESSIONS.insert(Arc::new(parsed))?;
         Ok(())
     })
@@ -206,6 +219,7 @@ struct Inputs {
     global_state: Option<String>,
     canonical_tile_id: Option<CanonicalTileID>,
     available_images: VecSet<String>,
+    camera: Option<CameraContext>,
 }
 
 fn finite(value: Option<f64>, name: &str) -> Result<Option<f64>, Error> {
@@ -213,6 +227,29 @@ fn finite(value: Option<f64>, name: &str) -> Result<Option<f64>, Error> {
         Some(value) if !value.is_finite() => Err(Error::invalid_argument(format!("{name} must be finite"))),
         value => Ok(value),
     }
+}
+
+fn finite_required(value: f64, name: &str) -> Result<f64, Error> {
+    if !value.is_finite() {
+        return Err(Error::invalid_argument(format!("{name} must be finite")));
+    }
+    Ok(value)
+}
+
+fn read_camera(camera: mln_style_expression_camera) -> Result<CameraContext, Error> {
+    Ok(CameraContext {
+        zoom: finite_required(camera.zoom, "camera.zoom")?,
+        bearing: finite_required(camera.bearing, "camera.bearing")?,
+        pitch: finite_required(camera.pitch, "camera.pitch")?,
+        roll: finite_required(camera.roll, "camera.roll")?,
+        field_of_view: finite_required(camera.field_of_view, "camera.field_of_view")?,
+        center: geo::lat_lng(camera.center)?,
+        center_altitude: finite_required(camera.center_altitude, "camera.center_altitude")?,
+        viewport_width: finite_required(camera.viewport_width, "camera.viewport_width")?,
+        viewport_height: finite_required(camera.viewport_height, "camera.viewport_height")?,
+        meters_per_pixel: finite_required(camera.meters_per_pixel, "camera.meters_per_pixel")?,
+        is_globe: camera.is_globe,
+    })
 }
 
 /// Checks and copies a caller's inputs.
@@ -225,38 +262,66 @@ unsafe fn read_inputs(inputs: *const mln_style_expression_inputs) -> Result<Inpu
     if inputs.is_null() {
         return Ok(Inputs::default());
     }
-    // SAFETY: non-null, and the caller's contract.
-    let inputs = unsafe { abi::read_sized(inputs) }?;
-    let fields = Fields::new(inputs.fields, KNOWN_STYLE_EXPRESSION_INPUT_FIELDS, "mln_style_expression_inputs.fields")?;
-    let zoom = finite(fields.get(MLN_STYLE_EXPRESSION_INPUT_ZOOM, inputs.zoom), "zoom")?;
+    // SAFETY: non-null, and the caller's contract. Keep uninitialized optional
+    // members (such as `camera` with its `bool is_globe`) unread until their
+    // mask bits are verified.
+    let raw = unsafe { abi::read_sized_uninit(inputs) }?;
+    let ptr = raw.as_ptr();
+    // SAFETY: `fields`, buffer views, and `available_images`/`available_image_count`
+    // are always initialized (or zero-padded by `read_sized_uninit`).
+    let fields_bits = unsafe { core::ptr::addr_of!((*ptr).fields).read() };
+    let fields = Fields::new(fields_bits, KNOWN_STYLE_EXPRESSION_INPUT_FIELDS, "mln_style_expression_inputs.fields")?;
+    let zoom = finite(
+        fields.has(MLN_STYLE_EXPRESSION_INPUT_ZOOM).then(|| unsafe { core::ptr::addr_of!((*ptr).zoom).read() }),
+        "zoom",
+    )?;
     let color_ramp_parameter = finite(
-        fields.get(MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER, inputs.color_ramp_parameter),
+        fields
+            .has(MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER)
+            .then(|| unsafe { core::ptr::addr_of!((*ptr).color_ramp_parameter).read() }),
         "color_ramp_parameter",
     )?;
     // SAFETY: the caller's contract, for each view.
     let (feature, feature_state, global_state) = unsafe {
         (
-            optional_text(inputs.feature, "feature")?,
-            optional_text(inputs.feature_state, "feature_state")?,
-            optional_text(inputs.global_state, "global_state")?,
+            optional_text(core::ptr::addr_of!((*ptr).feature).read(), "feature")?,
+            optional_text(core::ptr::addr_of!((*ptr).feature_state).read(), "feature_state")?,
+            optional_text(core::ptr::addr_of!((*ptr).global_state).read(), "global_state")?,
         )
     };
     let canonical_tile_id = fields
-        .get(MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID, inputs.canonical_tile_id)
+        .has(MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID)
+        .then(|| unsafe { core::ptr::addr_of!((*ptr).canonical_tile_id).read() })
         .map(|tile| geo::canonical_tile_id(tile, "canonical_tile_id"))
         .transpose()?;
-    let available_images = if inputs.available_image_count == 0 {
+    let available_image_count = unsafe { core::ptr::addr_of!((*ptr).available_image_count).read() };
+    let available_images_ptr = unsafe { core::ptr::addr_of!((*ptr).available_images).read() };
+    let available_images = if available_image_count == 0 {
         VecSet::new()
-    } else if inputs.available_images.is_null() {
+    } else if available_images_ptr.is_null() {
         return Err(Error::invalid_argument("available_images must not be null when available_image_count is nonzero"));
     } else {
         // SAFETY: non-null, and the caller's contract: the array has
         // `available_image_count` views.
-        let views = unsafe { core::slice::from_raw_parts(inputs.available_images, inputs.available_image_count) };
+        let views = unsafe { core::slice::from_raw_parts(available_images_ptr, available_image_count) };
         // SAFETY: the caller's contract, for each view.
         views.iter().map(|view| unsafe { owned_text(*view, "available image ID") }).collect::<Result<_, _>>()?
     };
-    Ok(Inputs { zoom, color_ramp_parameter, feature, feature_state, global_state, canonical_tile_id, available_images })
+    let camera = fields
+        .has(MLN_STYLE_EXPRESSION_INPUT_CAMERA)
+        .then(|| unsafe { core::ptr::addr_of!((*ptr).camera).read() })
+        .map(read_camera)
+        .transpose()?;
+    Ok(Inputs {
+        zoom,
+        color_ramp_parameter,
+        feature,
+        feature_state,
+        global_state,
+        canonical_tile_id,
+        available_images,
+        camera,
+    })
 }
 
 fn parse_feature(text: &str) -> Result<Feature<f64>, Error> {
@@ -291,6 +356,7 @@ fn evaluate(expression: &Expr, inputs: &Inputs) -> Result<String, Error> {
         global_state: global_state.as_ref(),
         canonical: inputs.canonical_tile_id.as_ref(),
         available_images: Some(&inputs.available_images),
+        camera: inputs.camera,
         ..EvaluationContext::default()
     };
     let result = match &feature {
@@ -369,5 +435,36 @@ mod tests {
         let result =
             std::thread::Builder::new().stack_size(128 << 10).spawn(move || evaluate(&json)).unwrap().join().unwrap();
         assert_eq!(result, format!("{}.0", depth + 1));
+    }
+
+    #[test]
+    fn unset_camera_input_is_never_materialized() {
+        let mut raw = core::mem::MaybeUninit::<mln_style_expression_inputs>::zeroed();
+        let ptr = raw.as_mut_ptr();
+        // SAFETY: initialize required fields while filling the omitted `camera`
+        // bytes with `0xFF` (invalid `bool` representation for `is_globe`).
+        unsafe {
+            core::ptr::addr_of_mut!((*ptr).size).write(size_of::<mln_style_expression_inputs>() as u32);
+            core::ptr::addr_of_mut!((*ptr).fields).write(MLN_STYLE_EXPRESSION_INPUT_ZOOM);
+            core::ptr::addr_of_mut!((*ptr).zoom).write(5.0);
+            core::ptr::write_bytes(core::ptr::addr_of_mut!((*ptr).camera), 0xFF, 1);
+        }
+        let inputs = unsafe { read_inputs(raw.as_ptr()) }.unwrap();
+        assert_eq!(inputs.zoom, Some(5.0));
+        assert!(inputs.camera.is_none());
+    }
+
+    #[test]
+    fn unset_options_are_never_materialized() {
+        let mut raw = core::mem::MaybeUninit::<mln_style_expression_options>::uninit();
+        let ptr = raw.as_mut_ptr();
+        // SAFETY: initialize only `size` and `fields = 0`, leaving omitted
+        // optional members uninitialized so an eager read triggers UB under Miri.
+        unsafe {
+            core::ptr::addr_of_mut!((*ptr).size).write(size_of::<mln_style_expression_options>() as u32);
+            core::ptr::addr_of_mut!((*ptr).fields).write(0);
+        }
+        let (expected, _functions) = unsafe { read_options(raw.as_ptr()) }.unwrap();
+        assert!(expected.is_none());
     }
 }

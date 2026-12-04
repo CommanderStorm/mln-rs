@@ -1,5 +1,5 @@
 # C Plugin ABI host adapter for `mln_plugin` (`registry.h`, `plugin_layer.h`,
-# `plugin_source.h`).
+# `plugin_source.h`, `plugin_expression.h`).
 #
 # Normal dependencies intentionally exclude `mln_engine`, `mln_style`,
 # `mln_gfx`, and `mln_c`: plugins compiled against `mln_plugin` + `mln_plugin_c`
@@ -27,6 +27,7 @@ maplibre_native_c = { package = "mln-rs-c", path = "../c" }
 mln_debug_overlays.workspace = true
 mln_location_puck.workspace = true
 mln_ngon.workspace = true
+mln_style.workspace = true
 render_test.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

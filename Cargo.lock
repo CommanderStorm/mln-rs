@@ -2964,6 +2964,7 @@ dependencies = [
  "mln-rs-ngon",
  "mln-rs-plugin",
  "mln-rs-render-test",
+ "mln-rs-style",
  "serde_json",
  "tempfile",
 ]

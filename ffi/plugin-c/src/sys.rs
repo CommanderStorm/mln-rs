@@ -1,6 +1,6 @@
-//! Raw C ABI declarations for `registry.h`, `plugin_layer.h`, and
-//! `plugin_source.h`, and the types they use, generated from
-//! `ffi/c/include/maplibre_native_c/` by tools/c-abi-gen
+//! Raw C ABI declarations for `registry.h`, `plugin_layer.h`,
+//! `plugin_source.h`, and `plugin_expression.h`, and the types they use,
+//! generated from `ffi/c/include/maplibre_native_c/` by tools/c-abi-gen
 //! (`mise run generate:c-abi`).
 
 mod generated {

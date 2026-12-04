@@ -230,6 +230,22 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_evaluation_result, size) 
 unsafe impl crate::abi::Versioned for mln_plugin_evaluation_result {
     const NAME: &'static str = "mln_plugin_evaluation_result";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_expr_camera, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_expr_camera {
+    const NAME: &'static str = "mln_plugin_expr_camera";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_expr_eval_cx, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_expr_eval_cx {
+    const NAME: &'static str = "mln_plugin_expr_eval_cx";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_expr_function_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_expr_function_desc {
+    const NAME: &'static str = "mln_plugin_expr_function_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_expr_overload_desc, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_expr_overload_desc {
+    const NAME: &'static str = "mln_plugin_expr_overload_desc";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_frame_info, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_frame_info {
     const NAME: &'static str = "mln_plugin_frame_info";
@@ -556,6 +572,9 @@ pub const KNOWN_OFFLINE_REGION_EXPIRY_FIELDS: mln_offline_region_expiry_fields =
     | MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL;
 pub const KNOWN_OPEN_GL_CONTEXT_PROVIDER_FLAGS: mln_open_gl_context_provider_flags = MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
     | MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL | MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL;
+pub const KNOWN_PLUGIN_EXPR_CAPABILITY_FLAGS: mln_plugin_expr_capability_flags = MLN_PLUGIN_EXPR_CAPABILITY_CAMERA
+    | MLN_PLUGIN_EXPR_CAPABILITY_HOST | MLN_PLUGIN_EXPR_CAPABILITY_TILE
+    | MLN_PLUGIN_EXPR_CAPABILITY_FEATURE;
 pub const KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS: mln_plugin_geometry_source_option_fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER
     | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE
     | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP;
@@ -635,8 +654,9 @@ pub const KNOWN_RUNTIME_EVENT_FLAGS: mln_runtime_event_flags = MLN_RUNTIME_EVENT
 pub const KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS: mln_source_feature_query_option_fields = MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
 pub const KNOWN_STYLE_EXPRESSION_INPUT_FIELDS: mln_style_expression_input_fields = MLN_STYLE_EXPRESSION_INPUT_ZOOM
     | MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER
-    | MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID;
-pub const KNOWN_STYLE_EXPRESSION_OPTION_FIELDS: mln_style_expression_option_fields = MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE;
+    | MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID | MLN_STYLE_EXPRESSION_INPUT_CAMERA;
+pub const KNOWN_STYLE_EXPRESSION_OPTION_FIELDS: mln_style_expression_option_fields = MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE
+    | MLN_STYLE_EXPRESSION_OPTION_REGISTRY;
 pub const KNOWN_STYLE_IMAGE_INFO_FIELDS: mln_style_image_info_fields = MLN_STYLE_IMAGE_INFO_CONTENT
     | MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH | MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT;
 pub const KNOWN_STYLE_IMAGE_OPTION_FIELDS: mln_style_image_option_fields = MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO

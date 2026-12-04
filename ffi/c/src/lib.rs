@@ -61,6 +61,7 @@ mod logging;
 mod map;
 mod offline;
 mod parse_thread;
+mod plugin_expression;
 mod plugin_layer;
 mod plugin_source;
 #[cfg(test)]

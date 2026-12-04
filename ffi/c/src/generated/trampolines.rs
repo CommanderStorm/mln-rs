@@ -127,6 +127,27 @@ unsafe extern "C" fn mln_log_callback(
         ],
     );
 }
+/// `mln_plugin_expr_eval_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_expr_eval_fn(
+    user_data: *mut ::core::ffi::c_void,
+    overload_index: usize,
+    args: *const mln_plugin_expr_value,
+    arg_count: usize,
+    cx: *const mln_plugin_expr_eval_cx,
+    out_result: *mut mln_plugin_expr_result,
+) {
+    let _ = dispatch(
+        "mln_plugin_expr_eval_fn",
+        &[
+            JsValue::from(user_data as usize),
+            JsValue::from(overload_index),
+            JsValue::from(args as usize),
+            JsValue::from(arg_count),
+            JsValue::from(cx as usize),
+            JsValue::from(out_result as usize),
+        ],
+    );
+}
 /// `mln_plugin_layer_create_instance_fn`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_layer_create_instance_fn(
     type_user_data: *mut ::core::ffi::c_void,
@@ -397,6 +418,7 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         "mln_wake_callback" => Some(mln_wake_callback as *const () as usize),
         "mln_queue_lock_callback" => Some(mln_queue_lock_callback as *const () as usize),
         "mln_log_callback" => Some(mln_log_callback as *const () as usize),
+        "mln_plugin_expr_eval_fn" => Some(mln_plugin_expr_eval_fn as *const () as usize),
         "mln_plugin_layer_create_instance_fn" => {
             Some(mln_plugin_layer_create_instance_fn as *const () as usize)
         }

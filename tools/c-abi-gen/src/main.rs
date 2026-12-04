@@ -91,8 +91,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         "use super::types::*;\nuse wasm_bindgen::JsValue;\n\nuse crate::web::dispatch;\n\n",
         trampolines,
     )?;
-    let plugin_items =
-        bindgen_items(&include_dir, &headers, r"maplibre_native_c[/\\](registry|plugin_layer|plugin_source)\.h")?;
+    let plugin_items = bindgen_items(
+        &include_dir,
+        &headers,
+        r"maplibre_native_c[/\\](registry|plugin_layer|plugin_source|plugin_expression)\.h",
+    )?;
     write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     println!(
         "{function_count} functions from {} headers: {} defined, {stub_count} stubs",

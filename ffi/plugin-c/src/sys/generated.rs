@@ -417,6 +417,182 @@ pub struct mln_vulkan_context_descriptor {
     /// Your `vkGetDeviceProcAddr`, or null to look it up from the instance.
     pub get_device_proc_addr: *mut ::core::ffi::c_void,
 }
+/// Reads the live camera context (`cx->camera`).
+pub const MLN_PLUGIN_EXPR_CAPABILITY_CAMERA: mln_plugin_expr_capability_flag = 1;
+/** Reads mutable host or platform state invalidated via
+ mln_map_invalidate_expression_functions().*/
+pub const MLN_PLUGIN_EXPR_CAPABILITY_HOST: mln_plugin_expr_capability_flag = 2;
+/// Reads the canonical tile ID (`cx->canonical_tile_id`).
+pub const MLN_PLUGIN_EXPR_CAPABILITY_TILE: mln_plugin_expr_capability_flag = 4;
+/** Depends on the evaluated feature (disables constant folding and
+ feature-group sharing).*/
+pub const MLN_PLUGIN_EXPR_CAPABILITY_FEATURE: mln_plugin_expr_capability_flag = 8;
+/** Capability flags declaring which runtime inputs an expression overload reads
+ beyond its explicit arguments.*/
+pub type mln_plugin_expr_capability_flag = u32;
+/// A set of mln_plugin_expr_capability_flag bits.
+pub type mln_plugin_expr_capability_flags = u32;
+/// Straight (non-premultiplied) extended-sRGB RGBA color.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_expr_color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+/// Any expression value.
+pub const MLN_PLUGIN_EXPR_TYPE_VALUE: mln_plugin_expr_type_kind = 0;
+/// Any expression value.
+pub const MLN_PLUGIN_EXPR_TYPE_NULL: mln_plugin_expr_type_kind = 1;
+/// Any expression value.
+pub const MLN_PLUGIN_EXPR_TYPE_BOOLEAN: mln_plugin_expr_type_kind = 2;
+/// Any expression value.
+pub const MLN_PLUGIN_EXPR_TYPE_NUMBER: mln_plugin_expr_type_kind = 3;
+/// Any expression value.
+pub const MLN_PLUGIN_EXPR_TYPE_STRING: mln_plugin_expr_type_kind = 4;
+/// Any expression value.
+pub const MLN_PLUGIN_EXPR_TYPE_COLOR: mln_plugin_expr_type_kind = 5;
+/// Any expression value.
+pub const MLN_PLUGIN_EXPR_TYPE_OBJECT: mln_plugin_expr_type_kind = 6;
+/// Any expression value.
+pub const MLN_PLUGIN_EXPR_TYPE_ARRAY: mln_plugin_expr_type_kind = 7;
+/// Static type kind for an expression overload parameter or return value.
+pub type mln_plugin_expr_type_kind = u32;
+/// Static type of an expression overload parameter or return value.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_expr_type {
+    pub kind: mln_plugin_expr_type_kind,
+    /** Element type when `kind` is MLN_PLUGIN_EXPR_TYPE_ARRAY. Must not itself be
+ MLN_PLUGIN_EXPR_TYPE_ARRAY.*/
+    pub item_kind: mln_plugin_expr_type_kind,
+    /** Fixed array length when `kind` is MLN_PLUGIN_EXPR_TYPE_ARRAY, or 0 for any
+ length.*/
+    pub item_count: u32,
+}
+/// Signature and declared capabilities of one expression overload.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_expr_overload_desc {
+    pub size: u32,
+    /** Parameter types. When `varargs` is false, `params` lists the `param_count`
+ fixed parameter types (`params` may be NULL when `param_count == 0`). When
+ `varargs` is true, `param_count` must be 1 and `params[0]` is the element
+ type accepted for any number of arguments.*/
+    pub params: *const mln_plugin_expr_type,
+    pub param_count: usize,
+    /// True when this overload accepts zero or more arguments of `params[0]`.
+    pub varargs: bool,
+    /// Static return type of this overload.
+    pub result: mln_plugin_expr_type,
+    /// Runtime capabilities read by this overload (0 for a pure function).
+    pub capabilities: mln_plugin_expr_capability_flags,
+}
+pub const MLN_PLUGIN_EXPR_VALUE_NULL: mln_plugin_expr_value_kind = 0;
+pub const MLN_PLUGIN_EXPR_VALUE_BOOLEAN: mln_plugin_expr_value_kind = 1;
+pub const MLN_PLUGIN_EXPR_VALUE_NUMBER: mln_plugin_expr_value_kind = 2;
+pub const MLN_PLUGIN_EXPR_VALUE_STRING: mln_plugin_expr_value_kind = 3;
+pub const MLN_PLUGIN_EXPR_VALUE_COLOR: mln_plugin_expr_value_kind = 4;
+pub const MLN_PLUGIN_EXPR_VALUE_ARRAY_JSON: mln_plugin_expr_value_kind = 5;
+pub const MLN_PLUGIN_EXPR_VALUE_OBJECT_JSON: mln_plugin_expr_value_kind = 6;
+/// Runtime kind of an evaluated expression argument.
+pub type mln_plugin_expr_value_kind = u32;
+/// Payload of an evaluated expression argument, tagged by `kind`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_expr_value_data {
+    pub boolean_value: bool,
+    pub number_value: f64,
+    pub string_value: mln_buffer_view,
+    pub color_value: mln_plugin_expr_color,
+    pub array_json: mln_buffer_view,
+    pub object_json: mln_buffer_view,
+}
+/// An evaluated argument passed to mln_plugin_expr_eval_fn.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_expr_value {
+    pub kind: mln_plugin_expr_value_kind,
+    pub data: mln_plugin_expr_value_data,
+}
+/** Read-only camera state supplied to MLN_PLUGIN_EXPR_CAPABILITY_CAMERA
+ overloads.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_expr_camera {
+    pub size: u32,
+    pub zoom: f64,
+    /// Bearing in degrees clockwise from north.
+    pub bearing: f64,
+    /// Pitch in degrees from nadir.
+    pub pitch: f64,
+    /// Roll in degrees.
+    pub roll: f64,
+    /// Vertical field of view in degrees.
+    pub field_of_view: f64,
+    /// Camera center in WGS84 degrees.
+    pub center: mln_lat_lng,
+    /// Center altitude in meters above sea level.
+    pub center_altitude: f64,
+    /// Viewport width in logical pixels.
+    pub viewport_width: f64,
+    /// Viewport height in logical pixels.
+    pub viewport_height: f64,
+    /// Ground resolution at the camera center in meters per logical pixel.
+    pub meters_per_pixel: f64,
+    /// True when the map is rendering in globe projection.
+    pub is_globe: bool,
+}
+/// Read-only context borrowed for one mln_plugin_expr_eval_fn call.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_expr_eval_cx {
+    pub size: u32,
+    /// Live camera state, or NULL when no camera context is available.
+    pub camera: *const mln_plugin_expr_camera,
+    /// Canonical tile ID, or NULL outside tiled evaluation.
+    pub canonical_tile_id: *const mln_canonical_tile_id,
+}
+/** Opaque output writer borrowed for one mln_plugin_expr_eval_fn call.
+
+ Call one of the `mln_plugin_expr_result_set_*()` functions before returning.
+ If none is called, the result defaults to null.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_expr_result {
+    _unused: [u8; 0],
+}
+pub type mln_plugin_expr_eval_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        overload_index: usize,
+        args: *const mln_plugin_expr_value,
+        arg_count: usize,
+        cx: *const mln_plugin_expr_eval_cx,
+        out_result: *mut mln_plugin_expr_result,
+    ),
+>;
+/// Descriptor for registering a custom expression function on a builder.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_expr_function_desc {
+    pub size: u32,
+    /// Operator name as written in style JSON (must be non-empty UTF-8).
+    pub name: mln_buffer_view,
+    /** One to 256 overload descriptors, in the order parsing tries them.
+ Overloads must not accept overlapping arities.*/
+    pub overloads: *const mln_plugin_expr_overload_desc,
+    pub overload_count: usize,
+    /// Synchronous evaluation callback (required).
+    pub evaluate: mln_plugin_expr_eval_fn,
+    /// Opaque pointer passed to `evaluate` and `release_user_data`.
+    pub user_data: *mut ::core::ffi::c_void,
+    /** Optional destructor invoked once after the registry builder, built
+ registry, runtimes, maps, and parsed expressions referencing this function
+ have all been released. Not called if registration fails.*/
+    pub release_user_data: mln_user_data_release,
+}
 /** A validated, process-lifetime shader program for plugin layers.
 
  Lifetimes:
@@ -2037,6 +2213,76 @@ unsafe extern "C" {
  Runtimes created with the registry keep their own reference to it and keep
  running after this call.*/
     pub fn mln_registry_release(registry: mln_registry);
+    /// Sets the expression result to null.
+    pub fn mln_plugin_expr_result_set_null(
+        result: *mut mln_plugin_expr_result,
+    ) -> mln_status;
+    /// Sets the expression result to a boolean.
+    pub fn mln_plugin_expr_result_set_bool(
+        result: *mut mln_plugin_expr_result,
+        value: bool,
+    ) -> mln_status;
+    /// Sets the expression result to a number.
+    pub fn mln_plugin_expr_result_set_number(
+        result: *mut mln_plugin_expr_result,
+        value: f64,
+    ) -> mln_status;
+    /// Sets the expression result to a UTF-8 string. The bytes are copied.
+    pub fn mln_plugin_expr_result_set_string(
+        result: *mut mln_plugin_expr_result,
+        value: mln_buffer_view,
+    ) -> mln_status;
+    /// Sets the expression result to a straight extended-sRGB RGBA color.
+    pub fn mln_plugin_expr_result_set_color(
+        result: *mut mln_plugin_expr_result,
+        value: mln_plugin_expr_color,
+    ) -> mln_status;
+    /** Sets the expression result by parsing a UTF-8 JSON value (commonly an array
+ or object). The bytes are parsed before this call returns.*/
+    pub fn mln_plugin_expr_result_set_json(
+        result: *mut mln_plugin_expr_result,
+        json: mln_buffer_view,
+    ) -> mln_status;
+    /// Reports an evaluation error message. The bytes are copied.
+    pub fn mln_plugin_expr_result_set_error(
+        result: *mut mln_plugin_expr_result,
+        message: mln_buffer_view,
+    ) -> mln_status;
+    /** Registers a custom style expression function on `builder`.
+
+ Returns:
+ - MLN_STATUS_INVALID_STATE if `builder` has already been built.
+ - MLN_STATUS_ALREADY_EXISTS if a function with `desc->name` is already
+   registered on `builder`.
+ - MLN_STATUS_INVALID_ARGUMENT if `desc` is invalid, `desc->name` is empty or
+   names an expression special form, `desc->overload_count` is 0 or exceeds
+   256, overloads have overlapping arities, or any type/capability is invalid.
+
+ Lifetimes:
+ On MLN_STATUS_OK, the library takes ownership of `desc->user_data` and calls
+ `desc->release_user_data` once after every owner drops. On any error, the
+ caller retains ownership of `desc->user_data` and `desc->release_user_data`
+ is not called.*/
+    pub fn mln_registry_builder_register_expression_function(
+        builder: mln_registry_builder,
+        desc: *const mln_plugin_expr_function_desc,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
+    /** Invalidates host-dependent (`MLN_PLUGIN_EXPR_CAPABILITY_HOST`) expression
+ functions on `map` so affected style properties, color ramps, and tiled
+ layouts re-evaluate on the next frame.
+
+ Pass `function_count == 0` (`function_names` may be NULL) to invalidate all
+ host-dependent expression functions on `map`. Otherwise, only properties,
+ color ramps, and tiled sources referencing at least one named function are
+ invalidated.*/
+    pub fn mln_map_invalidate_expression_functions(
+        map: mln_map,
+        function_names: *const mln_buffer_view,
+        function_count: usize,
+        completion: *const mln_completion,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
     /** Validates `desc` and creates a shader program handle.
 
  Validation runs completely before any process-lifetime state is allocated,

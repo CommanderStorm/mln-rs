@@ -413,6 +413,13 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::map::mln_map_get_style_url;
 const _: unsafe extern "C" fn(
     mln_map,
+    *const mln_buffer_view,
+    usize,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::plugin_expression::mln_map_invalidate_expression_functions;
+const _: unsafe extern "C" fn(
+    mln_map,
     mln_buffer_view,
     mln_lat_lng_bounds,
     *const mln_completion,
@@ -826,6 +833,25 @@ const _: unsafe extern "C" fn(
     u32,
     *mut mln_plugin_vec2,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_evaluated_layer_paint_vec2;
+const _: unsafe extern "C" fn(*mut mln_plugin_expr_result, bool) -> mln_status = crate::plugin_expression::mln_plugin_expr_result_set_bool;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_expr_result,
+    mln_plugin_expr_color,
+) -> mln_status = crate::plugin_expression::mln_plugin_expr_result_set_color;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_expr_result,
+    mln_buffer_view,
+) -> mln_status = crate::plugin_expression::mln_plugin_expr_result_set_error;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_expr_result,
+    mln_buffer_view,
+) -> mln_status = crate::plugin_expression::mln_plugin_expr_result_set_json;
+const _: unsafe extern "C" fn(*mut mln_plugin_expr_result) -> mln_status = crate::plugin_expression::mln_plugin_expr_result_set_null;
+const _: unsafe extern "C" fn(*mut mln_plugin_expr_result, f64) -> mln_status = crate::plugin_expression::mln_plugin_expr_result_set_number;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_expr_result,
+    mln_buffer_view,
+) -> mln_status = crate::plugin_expression::mln_plugin_expr_result_set_string;
 const _: unsafe extern "C" fn(
     *const mln_plugin_frame,
     usize,
@@ -1343,6 +1369,11 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::registry::mln_registry_builder_create;
 const _: unsafe extern "C" fn(mln_registry_builder, *mut mln_diagnostic) -> mln_status = crate::registry::mln_registry_builder_register_builtins;
+const _: unsafe extern "C" fn(
+    mln_registry_builder,
+    *const mln_plugin_expr_function_desc,
+    *mut mln_diagnostic,
+) -> mln_status = crate::plugin_expression::mln_registry_builder_register_expression_function;
 const _: unsafe extern "C" fn(
     mln_registry_builder,
     *const mln_plugin_layer_type_desc,

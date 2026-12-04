@@ -194,6 +194,14 @@ fn register_builtins_on_builder(builder: mln_registry_builder, include_bundled_p
             return Err(Error::new(ErrorKind::AlreadyExists, format!("source type '{name}' is already registered")));
         }
     }
+    for name in mln_style::expression::Functions::with_builtins().names() {
+        if inner.has_function(name) {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                format!("expression function '{name}' is already registered"),
+            ));
+        }
+    }
     if include_bundled_plugins {
         register_c_builtins(inner)?;
     } else {
