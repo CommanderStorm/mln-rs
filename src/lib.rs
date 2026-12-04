@@ -37,6 +37,22 @@
 //! (`mln_gl`) and `webgpu` (`mln_webgpu`). All but `webgpu` are on by
 //! default; natively, wgpu renders through the same APIs as the others, so
 //! turn it on to share a wgpu device or surface with the map.
+//!
+//! The `sqlite` feature, on by default, gives a native runtime its cache
+//! database: the ambient cache, offline regions and `mbtiles://` sources.
+//! An app links one `sqlite3`, so with this feature the app's own `rusqlite`,
+//! if it has one, must accept a version that mln-rs accepts too. An app that
+//! doesn't need the cache database can turn the feature off and keep the
+//! backends it uses:
+//!
+//! ```sh
+//! cargo add mln-rs --no-default-features --features metal,vulkan,d3d12,gl
+//! ```
+//!
+//! Without it, [`RuntimeOptions::cache_path`],
+//! [`Runtime::run_cache_database_operation`],
+//! [`Runtime::set_maximum_ambient_cache_size`] and [`Runtime::offline`]'s
+//! calls fail with `ErrorKind::Unsupported`, as they do in the browser build.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]

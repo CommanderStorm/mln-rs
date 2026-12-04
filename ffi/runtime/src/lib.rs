@@ -43,10 +43,10 @@ mod feature_state;
 pub mod frame_pacer;
 mod gestures;
 mod map;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(has_cache_database)]
 mod offline;
-#[cfg(target_family = "wasm")]
-#[path = "offline_web.rs"]
+#[cfg(not(has_cache_database))]
+#[path = "offline_none.rs"]
 mod offline;
 pub mod registry;
 mod render;

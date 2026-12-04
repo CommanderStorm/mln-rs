@@ -30,12 +30,15 @@ path = "tests/main.rs"
 # wgpu device or surfaces. A browser build turns on one of `webgpu` and
 # `gl`, so that it carries one backend and its shaders.
 [features]
-default = ["metal", "vulkan", "d3d12", "gl"]
+default = ["metal", "vulkan", "d3d12", "gl", "sqlite"]
 webgpu = ["dep:mln_webgpu", "dep:wgpu"]
 metal = ["dep:mln_mtl"]
 vulkan = ["dep:mln_vulkan"]
 d3d12 = ["dep:mln_d3d12"]
 gl = ["dep:mln_gl"]
+# The ambient cache, offline regions and mbtiles:// sources, in SQLite. The
+# browser build has none of them, whatever this feature says.
+sqlite = ["mln_engine/sqlite"]
 # `bench`, the entry points to internal stages that the benchmarks
 # (tools/bench) measure. Not API: hidden from the documentation.
 bench = [
@@ -65,12 +68,10 @@ serde_json.workspace = true
 # The host's WebGPU devices and surfaces.
 wgpu = { workspace = true, optional = true }
 
-# The cache database and offline regions (SQLite), which the browser build
-# leaves out: the browser's HTTP cache caches its requests. Font faces, the
-# device's fonts among them, shaped in-process: natively there is no second
-# module to load a shaper from.
+# Font faces, the device's fonts among them, shaped in-process: natively there
+# is no second module to load a shaper from.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-mln_engine = { workspace = true, features = ["font-face-shaper", "sqlite"] }
+mln_engine = { workspace = true, features = ["font-face-shaper"] }
 
 # The browser build's instance: its pump, tile workers in Web Workers, the
 # shaper module and canvases.

@@ -165,12 +165,13 @@ description = "Run unit tests for CI scripts in tools/ci/"
 run = "python3 -m unittest discover -s tools/ci -p '*_test.py'"
 
 [tasks."ci:lint"]
-description = "Run what CI's lint job runs: `check`, CI script tests, the docs, the browser and 32-bit builds, the minimum Rust and the generated C declarations"
+description = "Run what CI's lint job runs: `check`, CI script tests, the docs, the browser, SQLite-free and 32-bit builds, the minimum Rust and the generated C declarations"
 run = [
   "mise run check",
   "mise run ci:test-scripts",
   "mise run docs",
   "mise run check:wasm",
+  "mise run check:sqlite",
   "mise run check:32bit",
   "mise run test:msrv",
   "mise run generate:c-abi",

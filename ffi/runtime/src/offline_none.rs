@@ -1,7 +1,7 @@
-//! The offline regions of the browser build, which has none: it has no cache
-//! database, and the browser caches the runtime's requests. Each call fails
-//! with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind), as offline.rs's
-//! would on a runtime without a database.
+//! The offline regions of a runtime without a cache database, which has none:
+//! the browser build, where the browser caches the runtime's requests, and a
+//! build without the `sqlite` feature. Each call fails with
+//! [`ErrorKind::Unsupported`](mln_style::error::ErrorKind).
 
 use mln_engine::storage::offline::{
     OfflineRegion, OfflineRegionDefinition, OfflineRegionDownloadState, OfflineRegionExpiry, OfflineRegionMetadata,
@@ -14,14 +14,14 @@ use crate::event::EventMask;
 use crate::runtime::Runtime;
 
 /// The offline regions in a runtime's cache database, from
-/// [`Runtime::offline`]: none in the browser.
+/// [`Runtime::offline`]: none without a cache database.
 pub struct Offline<'a> {
     runtime: &'a Runtime,
 }
 
 fn no_database<T>(runtime: &Runtime) -> Result<T, Error> {
     let _ = runtime;
-    Err(Error::unsupported("the browser build has no cache database, so no offline regions"))
+    Err(Error::unsupported(format!("{}, so no offline regions", crate::runtime::NO_DATABASE)))
 }
 
 impl<'a> Offline<'a> {

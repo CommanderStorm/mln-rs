@@ -12,7 +12,7 @@ use mln_engine::Registry;
 use mln_engine::exec::pool::Pool;
 use mln_engine::exec::queue::{Queue, TimedTask};
 use mln_engine::exec::thread::Joined;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(has_cache_database)]
 use mln_engine::offline::RegionDatabase;
 use mln_engine::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
 use mln_engine::storage::network_status::NetworkStatus;
@@ -256,10 +256,17 @@ impl Drop for RuntimeShared {
     }
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(not(has_cache_database))]
 fn no_database() -> Error {
-    Error::unsupported("the browser build has no cache database: the browser caches the requests")
+    Error::unsupported(NO_DATABASE)
 }
+
+/// Why a runtime has no cache database.
+#[cfg(target_family = "wasm")]
+pub(crate) const NO_DATABASE: &str = "the browser build has no cache database: the browser caches the requests";
+/// Why a runtime has no cache database.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const NO_DATABASE: &str = "mln-rs was built without its `sqlite` feature, so it has no cache database";
 
 #[cfg(not(target_family = "wasm"))]
 fn font_face_engine() -> Arc<dyn FontFaceEngine> {
@@ -398,7 +405,7 @@ pub(crate) struct RuntimeCore {
     /// ones. A runtime that never loads a resource starts none of their
     /// threads.
     loader: OnceCell<Arc<dyn FileSource>>,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(has_cache_database)]
     database: OnceCell<Arc<RegionDatabase>>,
     /// The library's own network loading, behind the host's provider.
     online: OnceCell<Arc<OnlineFileSource>>,
@@ -433,7 +440,7 @@ impl Drop for RuntimeCore {
     /// source's own thread.
     fn drop(&mut self) {
         self.maps.clear();
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(has_cache_database)]
         if let Some(database) = self.database.get() {
             database.shut_down();
         }
@@ -467,7 +474,7 @@ impl RuntimeCore {
             hooks: Arc::new(ResourceHooks::default()),
             resource_options,
             loader: loader.map_or_else(OnceCell::new, OnceCell::from),
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(has_cache_database)]
             database: OnceCell::new(),
             online: OnceCell::new(),
             network_options,
@@ -530,7 +537,7 @@ impl RuntimeCore {
             let builder = Loader::builder(&self.pool)
                 .asset_path(&self.resource_options.asset_path)
                 .network(Arc::clone(self.network()));
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(has_cache_database)]
             let builder = builder.database(Arc::<RegionDatabase>::clone(self.database()));
             Arc::new(builder.build())
         })
@@ -572,8 +579,9 @@ impl RuntimeCore {
         }
     }
 
-    /// The cache database, which every runtime but the browser build's has.
-    #[cfg(not(target_family = "wasm"))]
+    /// The cache database, which a runtime has with the `sqlite` feature,
+    /// outside the browser.
+    #[cfg(has_cache_database)]
     pub(crate) fn database(&self) -> &Arc<RegionDatabase> {
         self.database.get_or_init(|| {
             Arc::new(mln_engine::offline::region_database(
@@ -589,7 +597,7 @@ impl RuntimeCore {
 /// place among the runtime's other results and events. It needs no runtime
 /// state, so a result that arrives while the runtime shuts down, which waits
 /// for the database's work, still resolves rather than being cancelled.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(has_cache_database)]
 pub(crate) fn reply_on<T: Send + 'static, E: Into<Error>>(
     queue: CoreQueue,
     resolver: Resolver<T>,
@@ -611,8 +619,8 @@ fn resource_options(options: &RuntimeOptions) -> Result<ResourceOptions, Error> 
     if options.asset_path.is_none() {
         resource_options.asset_path = mln_engine::storage::android::APP_ASSETS.to_owned();
     }
-    if options.cache_path.is_some() && cfg!(target_family = "wasm") {
-        return Err(Error::unsupported("the browser build has no cache database: the browser caches the requests"));
+    if options.cache_path.is_some() && cfg!(not(has_cache_database)) {
+        return Err(Error::unsupported(NO_DATABASE));
     }
     if let Some(cache_path) = &options.cache_path {
         let path = utf8(cache_path, "cache path")?;
@@ -944,17 +952,18 @@ impl Runtime {
 
     /// Runs a maintenance action on the cache database.
     ///
-    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) in the
-    /// browser, which has no cache database.
-    #[cfg(target_family = "wasm")]
-    #[expect(clippy::unused_self, reason = "the native build's call, which the browser's can't run")]
+    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
+    /// without a cache database: in the browser, or without the `sqlite`
+    /// feature.
+    #[cfg(not(has_cache_database))]
+    #[expect(clippy::unused_self, reason = "the call of a runtime with a cache database")]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
         let _ = operation;
         Err(no_database())
     }
 
     /// Runs a maintenance action on the cache database.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(has_cache_database)]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
         self.command(move |core, _, resolver| {
             let database = core.database();
@@ -971,10 +980,11 @@ impl Runtime {
     /// Limits the ambient cache to `size` bytes. Offline regions don't count
     /// toward it.
     ///
-    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) in the
-    /// browser, which has no cache database.
-    #[cfg(target_family = "wasm")]
-    #[expect(clippy::unused_self, reason = "the native build's call, which the browser's can't run")]
+    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
+    /// without a cache database: in the browser, or without the `sqlite`
+    /// feature.
+    #[cfg(not(has_cache_database))]
+    #[expect(clippy::unused_self, reason = "the call of a runtime with a cache database")]
     pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
         let _ = size;
         Err(no_database())
@@ -982,7 +992,7 @@ impl Runtime {
 
     /// Limits the ambient cache to `size` bytes. Offline regions don't count
     /// toward it.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(has_cache_database)]
     pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
         self.command(move |core, _, resolver| {
             core.database().set_maximum_ambient_cache_size(size, reply_on(core.queue.clone(), resolver));
@@ -1043,7 +1053,7 @@ impl Runtime {
     }
 
     /// Sends a command for the offline API.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(has_cache_database)]
     pub(crate) fn offline_command<T: Send + 'static>(
         &self,
         command: impl FnOnce(&RegionDatabase, &RuntimeCore, Resolver<T>) + Send + 'static,

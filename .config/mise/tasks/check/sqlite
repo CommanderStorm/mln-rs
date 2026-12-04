@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Lint mln-rs without its sqlite feature, and check it then links no SQLite"
+# An app that links its own rusqlite turns mln-rs's `sqlite` feature off, so
+# that the two needn't agree on a version of the sqlite3 they link. The check
+# fails if anything turns SQLite back on in that build.
+set -euo pipefail
+
+cargo clippy -p mln-rs --no-default-features --features gl --all-targets
+if cargo tree -p mln-rs --no-default-features --features gl --edges normal --prefix none | grep -Eq '^(rusqlite|libsqlite3-sys) '; then
+    echo "error: mln-rs without its sqlite feature still depends on SQLite" >&2
+    exit 1
+fi

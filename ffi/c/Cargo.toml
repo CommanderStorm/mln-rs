@@ -79,10 +79,13 @@ mln_d3d12 = { workspace = true, optional = true }
 
 # A style's font faces, shaped in-process. The browser build leaves the
 # shaper to a module of its own (crates/core/engine/Cargo.toml). The C
-# runtime: its atexit, which marks the start of process exit.
+# runtime: its atexit, which marks the start of process exit. The cache
+# database that the C API's offline regions and cache operations use, which
+# the browser build has none of.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc.workspace = true
 mln_engine = { workspace = true, features = ["font-face-shaper"] }
+mln_runtime = { workspace = true, features = ["sqlite"] }
 
 # The X11 windows of the window target test.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
