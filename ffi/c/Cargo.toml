@@ -83,7 +83,7 @@ mln_d3d12 = { workspace = true, optional = true }
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc.workspace = true
 mln_engine = { workspace = true, features = ["font-face-shaper"] }
-mln_runtime = { workspace = true, features = ["sqlite"] }
+mln_runtime = { workspace = true, features = ["sqlite-cache"] }
 
 # The X11 windows of the window target test.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

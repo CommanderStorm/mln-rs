@@ -2,8 +2,8 @@ use std::sync::{Arc, mpsc};
 
 use super::{answer, temp_path, watch};
 use crate::storage::chrono::now;
-use crate::storage::database_file_source::{Cache, DatabaseFileSource};
-use crate::storage::file_source::FileSource;
+use crate::storage::database_file_source::DatabaseFileSource;
+use crate::storage::file_source::{Cache, FileSource};
 use crate::storage::offline_database::{DatabaseError, OfflineDatabase};
 use crate::storage::resource::{Kind, LoadingMethod, Resource, StoragePolicy};
 use crate::storage::response::{Reason, Response};

@@ -38,7 +38,7 @@
 //! default; natively, wgpu renders through the same APIs as the others, so
 //! turn it on to share a wgpu device or surface with the map.
 //!
-//! The `sqlite` feature, on by default, gives a native runtime its cache
+//! The `sqlite-cache` feature, on by default, gives a native runtime its cache
 //! database: the ambient cache, offline regions and `mbtiles://` sources.
 //! An app links one `sqlite3`, so with this feature the app's own `rusqlite`,
 //! if it has one, must accept a version that mln-rs accepts too. An app that
@@ -49,10 +49,18 @@
 //! cargo add mln-rs --no-default-features --features metal,vulkan,d3d12,gl
 //! ```
 //!
-//! Without it, [`RuntimeOptions::cache_path`],
-//! [`Runtime::run_cache_database_operation`],
-//! [`Runtime::set_maximum_ambient_cache_size`] and [`Runtime::offline`]'s
-//! calls fail with `ErrorKind::Unsupported`, as they do in the browser build.
+//! Without it, [`RuntimeOptions::cache_path`] and [`Runtime::offline`] fail
+//! with `ErrorKind::Unsupported`, as in the browser build, which leaves
+//! caching to the browser. Add the `memory-cache` feature to keep an ambient
+//! cache in memory instead: [`Runtime::set_maximum_ambient_cache_size`] and
+//! [`Runtime::run_cache_database_operation`] then work on it. Without either
+//! feature they fail with `ErrorKind::Unsupported` too. With both features,
+//! SQLite is used and `memory-cache` has no effect.
+//!
+//! ```sh
+//! cargo add mln-rs --no-default-features \
+//!     --features metal,vulkan,d3d12,gl,memory-cache
+//! ```
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]

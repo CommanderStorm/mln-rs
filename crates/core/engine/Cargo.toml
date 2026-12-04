@@ -20,7 +20,7 @@ name = "mln_engine"
 doctest = false
 
 [features]
-default = ["font-face-shaper", "sqlite", "system-fonts"]
+default = ["font-face-shaper", "sqlite-cache", "system-fonts"]
 # The style's font faces shaped in-process with `text::Shaper`
 # (HarfRust), the default FontFaceEngine (src/text/font_face_engine.rs). The
 # workspace's packages depend on this crate without its default features,
@@ -32,10 +32,12 @@ font-face-shaper = []
 # SQLite: OfflineDatabase, the Database file source (the ambient cache and
 # offline regions, under ResourceOptions::cache_path), the MBTiles file
 # source and offline downloads (`offline`). examples/web leaves it out and
-# relies on the browser's HTTP cache. Without it, the
-# ResourceLoader has neither file source, so it serves no cache-only
-# requests and no mbtiles:// URLs.
-sqlite = ["dep:rusqlite"]
+# relies on the browser's HTTP cache. Without it there are no mbtiles://
+# URLs, and no cache unless `memory-cache` is on.
+sqlite-cache = ["dep:rusqlite"]
+# MemoryCache, an in-memory ambient cache for native builds. Unused when
+# `sqlite-cache` is on too; does nothing in the browser.
+memory-cache = []
 # `bench`, the entry points to internal stages that the benchmarks
 # (tools/bench) measure, and `storage::simulated_network`, the online file
 # source over a transport and a clock of the caller's. The crate's own tests

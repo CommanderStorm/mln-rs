@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-#MISE description="Lint mln-rs without its sqlite feature, and check it then links no SQLite"
-# An app that links its own rusqlite turns mln-rs's `sqlite` feature off, so
-# that the two needn't agree on a version of the sqlite3 they link. The check
-# fails if anything turns SQLite back on in that build.
+#MISE description="Lint and test mln-rs without SQLite, with and without memory-cache, and check that it links no SQLite"
+# Apps that bring their own rusqlite turn `sqlite-cache` off so the two don't
+# have to agree on a sqlite3 version. This fails if anything pulls SQLite back
+# in. Those apps can use `memory-cache` instead; the workspace's tests leave it
+# off, so its tests run here.
 set -euo pipefail
+source tools/dev-shell.sh
 
 cargo clippy -p mln-rs --no-default-features --features gl --all-targets
+cargo clippy -p mln-rs --no-default-features --features gl,memory-cache --all-targets
 if cargo tree -p mln-rs --no-default-features --features gl --edges normal --prefix none | grep -Eq '^(rusqlite|libsqlite3-sys) '; then
-    echo "error: mln-rs without its sqlite feature still depends on SQLite" >&2
+    echo "error: mln-rs without its sqlite-cache feature still depends on SQLite" >&2
     exit 1
 fi
+dev_shell cargo test -p mln-rs-engine --no-default-features --features memory-cache --lib -- storage::
+dev_shell cargo test -p mln-rs-runtime --no-default-features --features gl,memory-cache --test integration -- \
+    resources::cache_operations_change_what_the_memory_cache_serves --exact

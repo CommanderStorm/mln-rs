@@ -3,10 +3,10 @@
 //! PMTiles, the cache database and the network), `OfflineDatabase` and the
 //! offline region definitions. `OfflineDownload` is in `offline`.
 //!
-//! The crate's `sqlite` feature (on by default) holds everything that needs SQLite:
+//! `sqlite-cache` (on by default) holds everything that needs SQLite:
 //! `OfflineDatabase`, the database file source and the MBTiles file source.
-//! Without it a `Loader` has no cache (examples/web relies on the browser's
-//! HTTP cache instead).
+//! Without it, a `Loader` caches only with `memory-cache`, natively (the web
+//! build relies on the browser's HTTP cache).
 
 #[cfg(target_os = "android")]
 pub mod android;
@@ -15,7 +15,7 @@ mod asset_file_source;
 pub mod chrono;
 pub mod compression;
 pub mod constants;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 pub(crate) mod database_file_source;
 #[cfg(target_family = "wasm")]
 mod fetch_transport;
@@ -29,17 +29,19 @@ mod http_url_connection_transport;
 mod loader;
 mod local_file_request;
 mod local_file_source;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod mbtiles_file_source;
-#[cfg(feature = "sqlite")]
+#[cfg(all(feature = "memory-cache", not(target_family = "wasm")))]
+mod memory_cache;
+#[cfg(feature = "sqlite-cache")]
 mod merge_sideloaded;
 pub mod network_status;
 #[cfg(target_vendor = "apple")]
 mod nsurlsession_transport;
 pub mod offline;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 pub(crate) mod offline_database;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod offline_schema;
 pub(crate) mod online_file_source;
 mod pmtiles_file_source;
@@ -59,10 +61,14 @@ pub(crate) mod token;
 #[cfg(not(any(target_family = "wasm", target_vendor = "apple", target_os = "android")))]
 mod ureq_transport;
 
-#[cfg(feature = "sqlite")]
-pub use database_file_source::{Cache, DatabaseFileSource};
+#[cfg(feature = "sqlite-cache")]
+pub use database_file_source::DatabaseFileSource;
+#[cfg(any(feature = "sqlite-cache", all(feature = "memory-cache", not(target_family = "wasm"))))]
+pub use file_source::Cache;
 pub use file_source::{FileSource, FileSourceExt};
 pub use loader::{Loader, LoaderBuilder};
+#[cfg(all(feature = "memory-cache", not(target_family = "wasm")))]
+pub use memory_cache::MemoryCache;
 pub use online_file_source::OnlineFileSource;
 pub use request::{Callback, Request, Responder};
 pub use resource::{Kind, LoadingMethod, RequestOrder, Resource, StoragePolicy, TileAddressing, TileFormat};

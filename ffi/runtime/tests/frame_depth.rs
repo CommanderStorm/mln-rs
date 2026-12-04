@@ -17,7 +17,9 @@ use mln_runtime::{
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 
-use crate::support::{Session, device_of, runtime, serve_level_dem, wait};
+#[cfg(any(has_vulkan, has_native_webgpu))]
+use crate::support::device_of;
+use crate::support::{Session, runtime, serve_level_dem, wait};
 
 const SIZE: Size = Size { width: 64, height: 48 };
 /// The size of the host\'s textures, which the backends take as gfx\'s.

@@ -5,8 +5,8 @@
 # Web Worker, each with its own memory) needs the target, which
 # rust-toolchain.toml installs. Clippy, so that examples/web and mln_runtime's
 # `web` module, which only build there, are linted too. Three runs, since one
-# would unify their features: the libraries as published (mln_engine's `sqlite`
-# feature on, its SQLite built through sqlite-wasm-rs, which needs a C compiler
+# would unify their features: the libraries as published (mln_engine's
+# `sqlite-cache` feature on, its SQLite built through sqlite-wasm-rs, which needs a C compiler
 # that targets wasm32, and the in-process font-face shaper), the browser build's
 # two modules as `mise run web:build` builds them, which leave both out, and the
 # map's module with its `webgl` feature in place of its default `webgpu`. The

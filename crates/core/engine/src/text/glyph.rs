@@ -47,11 +47,11 @@ impl GlyphFont {
 
 /// The glyphs in a glyph PBF range, and the ranges of a font stack: all of
 /// them, and those that aren't entirely ideographs, which are drawn locally.
-#[cfg(any(test, feature = "sqlite"))]
+#[cfg(any(test, feature = "sqlite-cache"))]
 pub(crate) const GLYPHS_PER_GLYPH_RANGE: u32 = 256;
-#[cfg(any(test, feature = "sqlite"))]
+#[cfg(any(test, feature = "sqlite-cache"))]
 pub(crate) const GLYPH_RANGES_PER_FONT_STACK: u32 = 256;
-#[cfg(any(test, feature = "sqlite"))]
+#[cfg(any(test, feature = "sqlite-cache"))]
 pub(crate) const NON_IDEOGRAPH_GLYPH_RANGES_PER_FONT_STACK: u32 = 97;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

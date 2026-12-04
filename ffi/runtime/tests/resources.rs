@@ -312,6 +312,56 @@ fn cache_operations_change_what_the_ambient_cache_serves() {
     wait(runtime.release());
 }
 
+/// With `memory-cache` and without `sqlite-cache`, the same operations act on
+/// the in-memory cache.
+#[cfg(has_memory_cache)]
+#[test]
+fn cache_operations_change_what_the_memory_cache_serves() {
+    let server = MockServer::start();
+    let fresh = server.mock(|when, then| {
+        when.method("GET").path("/style.json").header_missing("if-none-match");
+        then.status(200).header("Cache-Control", "max-age=3600").header("ETag", "\"v1\"").body(EMPTY_STYLE);
+    });
+    let revalidated = server.mock(|when, then| {
+        when.method("GET").path("/style.json").header("if-none-match", "\"v1\"");
+        then.status(304).header("Cache-Control", "max-age=3600").header("ETag", "\"v1\"");
+    });
+    let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+    let map = map(&runtime);
+    let load = || wait(map.set_style_url(server.url("/style.json")));
+    let calls = || (fresh.calls(), revalidated.calls());
+
+    load();
+    assert_eq!((1, 0), calls());
+    // The cache serves a fresh style without the network.
+    load();
+    assert_eq!((1, 0), calls());
+    // An invalidated style shows at once, and revalidates.
+    wait(runtime.run_cache_database_operation(CacheDatabaseOperation::Invalidate));
+    load();
+    eventually(|| calls() == (1, 1));
+    // A cleared cache loads it again.
+    wait(runtime.run_cache_database_operation(CacheDatabaseOperation::Clear));
+    load();
+    assert_eq!((2, 1), calls());
+    // Packing has nothing to do.
+    wait(runtime.run_cache_database_operation(CacheDatabaseOperation::Pack));
+    load();
+    assert_eq!((2, 1), calls());
+    // Resetting empties it too.
+    wait(runtime.run_cache_database_operation(CacheDatabaseOperation::Reset));
+    load();
+    assert_eq!((3, 1), calls());
+    // A cache of no size keeps nothing.
+    wait(runtime.set_maximum_ambient_cache_size(0));
+    load();
+    load();
+    assert_eq!((5, 1), calls());
+
+    wait(map.release());
+    wait(runtime.release());
+}
+
 #[test]
 fn cache_settings_sent_before_the_first_map_reach_its_requests() {
     let server = MockServer::start();

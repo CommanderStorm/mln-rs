@@ -1,6 +1,6 @@
 //! The offline regions of a runtime without a cache database, which has none:
 //! the browser build, where the browser caches the runtime's requests, and a
-//! build without the `sqlite` feature. Each call fails with
+//! build without the `sqlite-cache` feature. Each call fails with
 //! [`ErrorKind::Unsupported`](mln_style::error::ErrorKind).
 
 use mln_engine::storage::offline::{

@@ -328,7 +328,7 @@ impl<E, P: Fn(Point<f64>) -> Result<Point<f64>, E>> BuildBoundsMap<P> {
 /// of clipped concave polygons via `i_overlay`. When `wraps` is true, each
 /// point or connected component is also shifted by an integer world copy so
 /// its start lies in `[0, 1)`.
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 fn clip_world_geometry(geom: &Geometry<f64>, valid: mln_style::crs::WorldBox, wraps: bool) -> Option<Geometry<f64>> {
     use geo_types::{LineString, MultiLineString, MultiPoint, MultiPolygon};
     use i_overlay::core::fill_rule::FillRule;
@@ -516,7 +516,7 @@ pub(crate) struct ScanCover {
 
 impl ScanCover {
     /// An empty cover at zoom `z`.
-    #[cfg(feature = "sqlite")]
+    #[cfg(feature = "sqlite-cache")]
     fn empty(z: i32) -> ScanCover {
         ScanCover {
             zoom: z,
@@ -542,7 +542,7 @@ impl ScanCover {
     /// `world.valid_world_box()` are nudged into the adjacent in-bounds tile so
     /// boundary geometries match
     /// [`TileRange::from_world_box_for`](crate::tile::tile_range::TileRange::from_world_box_for).
-    #[cfg(feature = "sqlite")]
+    #[cfg(feature = "sqlite-cache")]
     pub(crate) fn new_in_world_square(z: i32, geom: &Geometry<f64>, world: &mln_style::crs::WorldMapping) -> ScanCover {
         let valid = world.valid_world_box();
         let wraps = world.wraps();

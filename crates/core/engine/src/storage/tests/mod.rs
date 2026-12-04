@@ -1,18 +1,20 @@
 // The file sources' tests, and the helpers they and the offline tests share.
 
-#![cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "some helpers serve only the SQLite tests"))]
+#![cfg_attr(not(feature = "sqlite-cache"), expect(dead_code, reason = "some helpers serve only the SQLite tests"))]
 
 mod asset_file_source;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod database_file_source;
 mod http_file_source;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod loader;
+#[cfg(all(feature = "memory-cache", not(target_family = "wasm")))]
+mod loader_memory_cache;
 mod local_file_source;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod mbtiles_file_source;
 mod network;
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 mod offline_database;
 mod online_file_source;
 mod pmtiles_file_source;

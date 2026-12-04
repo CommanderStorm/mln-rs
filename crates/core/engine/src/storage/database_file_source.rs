@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use crate::exec::queue::Queue;
 use crate::log_target;
 use crate::storage::constants::{ASSET_PROTOCOL, FILE_PROTOCOL};
-use crate::storage::file_source::FileSource;
+use crate::storage::file_source::{Cache, FileSource};
 use crate::storage::offline_database::{DatabaseError, OfflineDatabase};
 use crate::storage::request::Responder;
 use crate::storage::resource::{LoadingMethod, Resource, StoragePolicy};
@@ -97,13 +97,6 @@ impl<E: 'static> DatabaseWorker<E> {
     ) {
         callback(operation(&mut self.db));
     }
-}
-
-/// A cache that a [`Loader`](crate::storage::Loader) reads before the network, and
-/// stores the network's responses in.
-pub trait Cache: FileSource {
-    /// Stores a response to `resource`, unless the resource is volatile.
-    fn put(&self, resource: &Resource, response: &Response);
 }
 
 /// The `Database` file source: the ambient cache and the offline regions,

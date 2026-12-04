@@ -3,10 +3,10 @@
 
 use geo_types::Geometry;
 use mln_style::error::Error;
-#[cfg(any(test, feature = "sqlite"))]
+#[cfg(any(test, feature = "sqlite-cache"))]
 use mln_style::geo::LatLng;
 use mln_style::geo::LatLngBounds;
-#[cfg(any(test, feature = "sqlite"))]
+#[cfg(any(test, feature = "sqlite-cache"))]
 use serde_json::{Map, Value as Json};
 
 use crate::storage::chrono::Timestamp;
@@ -174,7 +174,7 @@ impl OfflineRegionDefinition {
 /// Decodes a region definition from JSON. A definition that isn't one fails
 /// with [`ErrorKind::Failed`](mln_style::error::ErrorKind), and one
 /// with invalid values with the constructors' error.
-#[cfg(any(test, feature = "sqlite"))]
+#[cfg(any(test, feature = "sqlite-cache"))]
 pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineRegionDefinition, Error> {
     let malformed = || Error::failed("Malformed offline region definition");
 
@@ -223,7 +223,7 @@ pub(crate) fn decode_offline_region_definition(region: &[u8]) -> Result<OfflineR
     }
 }
 
-#[cfg(any(test, feature = "sqlite"))]
+#[cfg(any(test, feature = "sqlite-cache"))]
 #[must_use]
 pub(crate) fn encode_offline_region_definition(region: &OfflineRegionDefinition) -> String {
     let mut json = Map::new();
@@ -354,7 +354,7 @@ pub struct OfflineRegion {
     pub metadata: OfflineRegionMetadata,
 }
 
-#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite-cache")]
 pub(crate) type OfflineRegions = Vec<OfflineRegion>;
 
 #[cfg(test)]

@@ -11,7 +11,9 @@ use mln_runtime::{
 };
 use mln_style::size::Size;
 
-use crate::support::{Session, device_of, device_with, drawn_center, eventually, runtime, solid_map, wait};
+#[cfg(any(feature = "webgpu", has_vulkan, has_d3d12, all(has_metal, target_arch = "aarch64")))]
+use crate::support::device_of;
+use crate::support::{Session, device_with, drawn_center, eventually, runtime, solid_map, wait};
 
 const SIZE: Size = Size { width: 64, height: 64 };
 /// The size of the host's textures, which the backends take as gfx's.
