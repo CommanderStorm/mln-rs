@@ -3454,8 +3454,9 @@ unsafe extern "C" {
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `response` is null or malformed, when its
    payload kind does not match the source's `kind` (for example,
- GeoJSON/MVT/MLT for a raster source or encoded image bytes for a geometry
- source), when GeoJSON fails to parse, or when encoded image bytes are empty.
+   GeoJSON/MVT/MLT for a raster source or encoded image bytes for a geometry
+   source), when GeoJSON fails to parse, or when encoded image bytes are
+   empty.
 
  Lifetimes:
  The call ends `request` whatever it returns.*/
