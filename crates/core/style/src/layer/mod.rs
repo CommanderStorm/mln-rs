@@ -50,6 +50,16 @@ pub fn font_stacks<L: AsRef<dyn ErasedLayerStyle>>(layers: impl IntoIterator<Ite
     result
 }
 
+/// The URLs of the files that the resource properties of `layers` name in
+/// the style alone ([`ErasedLayerStyle::populate_resource_urls`]).
+pub fn resource_urls<L: AsRef<dyn ErasedLayerStyle>>(layers: impl IntoIterator<Item = L>) -> VecSet<String> {
+    let mut result = VecSet::new();
+    for layer in layers {
+        layer.as_ref().populate_resource_urls(&mut result);
+    }
+    result
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PropertyScope {
     Paint,

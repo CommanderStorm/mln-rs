@@ -16,6 +16,10 @@ use crate::image::image::expand_to_rgba;
 use crate::image::premultiply::premultiply;
 
 pub fn decode_png(data: &[u8]) -> Result<PremultipliedImage, Error> {
+    decode_png_straight(data).map(premultiply)
+}
+
+pub(crate) fn decode_png_straight(data: &[u8]) -> Result<UnassociatedImage, Error> {
     const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
     if !data.starts_with(&SIGNATURE) {
         return Err(Error::invalid_argument("invalid PNG: no PNG signature"));
@@ -57,7 +61,7 @@ pub fn decode_png(data: &[u8]) -> Result<PremultipliedImage, Error> {
         }
     }
 
-    Ok(premultiply(UnassociatedImage::from_vec(Size::new(width, height), data)))
+    Ok(UnassociatedImage::from_vec(Size::new(width, height), data))
 }
 
 #[cfg(test)]

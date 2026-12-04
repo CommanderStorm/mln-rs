@@ -366,6 +366,23 @@ unsafe extern "C" fn mln_plugin_layer_lend_fn(
         ],
     );
 }
+/// `mln_plugin_layer_decode_resource_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_layer_decode_resource_fn(
+    type_user_data: *mut ::core::ffi::c_void,
+    cx: *const mln_plugin_resource_decode_cx,
+    out: *mut mln_plugin_resource_builder,
+) -> mln_status {
+    dispatch(
+            "mln_plugin_layer_decode_resource_fn",
+            &[
+                JsValue::from(type_user_data as usize),
+                JsValue::from(cx as usize),
+                JsValue::from(out as usize),
+            ],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as mln_status
+}
 /// `mln_plugin_projection_forward_fn`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_projection_forward_fn(
     user_data: *mut ::core::ffi::c_void,
@@ -492,6 +509,9 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_plugin_layer_lend_fn" => {
             Some(mln_plugin_layer_lend_fn as *const () as usize)
+        }
+        "mln_plugin_layer_decode_resource_fn" => {
+            Some(mln_plugin_layer_decode_resource_fn as *const () as usize)
         }
         "mln_plugin_projection_forward_fn" => {
             Some(mln_plugin_projection_forward_fn as *const () as usize)

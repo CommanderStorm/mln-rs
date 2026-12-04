@@ -168,6 +168,32 @@ typedef struct mln_plugin_paint_attributes mln_plugin_paint_attributes
  */
 typedef struct mln_plugin_ground_heights mln_plugin_ground_heights
   MLN_BINDING("native_only=true");
+/** Worker context for a layer type's decode_resource callback, borrowed. */
+typedef struct mln_plugin_resource_decode_cx mln_plugin_resource_decode_cx
+  MLN_BINDING("native_only=true");
+/** Builder filled by a layer type's decode_resource callback, borrowed. */
+typedef struct mln_plugin_resource_builder mln_plugin_resource_builder
+  MLN_BINDING("native_only=true");
+/**
+ * Owned handle to a worker-decoded resource.
+ *
+ * Lifetimes:
+ * Safe to read and release (via mln_plugin_loaded_resource_release()) from any
+ * thread. Views returned from its accessors stay valid until this handle is
+ * released.
+ */
+typedef struct mln_plugin_loaded_resource mln_plugin_loaded_resource
+  MLN_BINDING("native_only=true");
+/**
+ * Owned non-owning handle to a worker-decoded resource
+ * (mln_plugin_loaded_resource_downgrade()).
+ *
+ * Lifetimes:
+ * Safe to query, clone, and release (via mln_plugin_weak_resource_release())
+ * from any thread.
+ */
+typedef struct mln_plugin_weak_resource mln_plugin_weak_resource
+  MLN_BINDING("native_only=true");
 
 /* -------------------------------------------------------------------------
  * Shared value types and enums
@@ -631,7 +657,47 @@ typedef enum MLN_BINDING(
   MLN_PLUGIN_PROPERTY_TYPE_ROTATION = 5,
   MLN_PLUGIN_PROPERTY_TYPE_STRING = 6,
   MLN_PLUGIN_PROPERTY_TYPE_ENUM = 7,
+  /**
+   * The URL of a file the layer loads, which the layer type's decode_resource
+   * callback decodes on a worker. An empty URL names no file.
+   *
+   * - In layout scope (MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, data-driven):
+   *   names a file per feature.
+   * - In paint scope (any input, not data-driven,
+   * MLN_PLUGIN_RESOURCE_USE_DRAW): names one file for the layer, switching URLs
+   * without a transition.
+   */
+  MLN_PLUGIN_PROPERTY_TYPE_RESOURCE = 8,
 } mln_plugin_property_type;
+
+/** Which stages of a layer read the file that a resource property names. */
+typedef enum MLN_BINDING(
+  "native_only=true;kind=bitmask"
+) mln_plugin_resource_use_flag : uint32_t {
+  /**
+   * Drawing reads the file. A tile lays out without waiting for it:
+   * mln_plugin_tile_build_cx_eval_draw_resource() adds it to the tile, and
+   * mln_plugin_tile_get_resource() reads it once it has loaded.
+   */
+  MLN_PLUGIN_RESOURCE_USE_DRAW = 1U << 0U,
+  /**
+   * The tile's layout reads the file, so the tile waits for it before running
+   * build_tile_geometry(). mln_plugin_tile_build_cx_eval_layout_resource()
+   * reads its compact layout bytes.
+   */
+  MLN_PLUGIN_RESOURCE_USE_LAYOUT = 1U << 1U,
+} mln_plugin_resource_use_flag;
+
+/** A set of mln_plugin_resource_use_flag bits. */
+typedef uint32_t mln_plugin_resource_use_flags MLN_BINDING("native_only=true");
+
+/** Alpha representation for host-decoded resource images. */
+typedef enum MLN_BINDING("native_only=true") mln_plugin_image_alpha : uint32_t {
+  /** RGB channels premultiplied by alpha. */
+  MLN_PLUGIN_IMAGE_ALPHA_PREMULTIPLIED = 0,
+  /** Unpremultiplied straight RGBA8. */
+  MLN_PLUGIN_IMAGE_ALPHA_STRAIGHT = 1,
+} mln_plugin_image_alpha;
 
 /** Flags for a dynamic layer style property. */
 typedef enum MLN_BINDING(
@@ -651,6 +717,13 @@ typedef struct mln_plugin_enum_default {
   uint32_t default_index;
 } mln_plugin_enum_default MLN_BINDING("native_only=true");
 
+/** Default URL, usage flags, and format kind of a resource style property. */
+typedef struct mln_plugin_resource_default {
+  mln_buffer_view default_url;
+  mln_plugin_resource_use_flags use;
+  uint32_t kind;
+} mln_plugin_resource_default MLN_BINDING("native_only=true");
+
 /** Default value for a dynamic property, tagged by `type`. */
 typedef union mln_plugin_property_default {
   float float_value MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_FLOAT");
@@ -667,6 +740,8 @@ typedef union mln_plugin_property_default {
     MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_STRING");
   mln_plugin_enum_default enum_value
     MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_ENUM");
+  mln_plugin_resource_default resource_value
+    MLN_BINDING("variant=MLN_PLUGIN_PROPERTY_TYPE_RESOURCE");
 } mln_plugin_property_default MLN_BINDING("native_only=true");
 
 /** Description of one style property on a plugin layer type. */
@@ -1217,6 +1292,28 @@ typedef void (*mln_plugin_layer_lend_fn)(
   const mln_plugin_lend_parameters* parameters
 );
 
+/**
+ * Decodes one fetched resource file into wire-native layout bytes, binary
+ * buffers, and host-decoded images.
+ *
+ * The library fetches each URL once and decodes it once per layer type, format
+ * `kind`, and URL. Every tile that names the file shares the decoded resource.
+ * An error fails the file for every tile, which then draws without it.
+ *
+ * Threads:
+ * Runs on a library worker thread, concurrently with the layer type's other
+ * callbacks. Only mln_plugin_resource_decode_cx_*() and
+ * mln_plugin_resource_builder_*() calls are valid inside this callback.
+ *
+ * Lifetimes:
+ * `cx` and `out` stay valid until the callback returns.
+ */
+MLN_BINDING("native_only=true;synchronous=true")
+typedef mln_status (*mln_plugin_layer_decode_resource_fn)(
+  void* type_user_data, const mln_plugin_resource_decode_cx* cx,
+  mln_plugin_resource_builder* out
+);
+
 /** Callback table for a plugin layer type. */
 typedef struct mln_plugin_layer_vtable {
   uint32_t size;
@@ -1236,6 +1333,9 @@ typedef struct mln_plugin_layer_vtable {
   mln_plugin_layer_hit_fn hit MLN_BINDING("nullable=true");
   mln_plugin_layer_hit_frame_fn hit_frame MLN_BINDING("nullable=true");
   mln_plugin_layer_lend_fn lend MLN_BINDING("nullable=true");
+  /** Required when the layer type declares a resource property. */
+  mln_plugin_layer_decode_resource_fn decode_resource
+    MLN_BINDING("nullable=true");
 } mln_plugin_layer_vtable MLN_BINDING("native_only=true");
 
 /**
@@ -1457,6 +1557,16 @@ MLN_API const mln_plugin_tile* mln_plugin_tile_cx_tile(
   const mln_plugin_tile_cx* cx
 ) MLN_NOEXCEPT;
 
+/**
+ * Returns an owned handle to the loaded paint resource at `paint_slot` inside
+ * create_tile_resources(), or null if it has not loaded, failed, or the URL
+ * is empty. Release with mln_plugin_loaded_resource_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_loaded_resource* mln_plugin_tile_cx_get_paint_resource(
+  const mln_plugin_tile_cx* cx, uint32_t paint_slot
+) MLN_NOEXCEPT;
+
 /** Returns the evaluated layer values inside prepare(). */
 MLN_BINDING("native_only=true")
 MLN_API const mln_plugin_evaluated_layer* mln_plugin_prepare_cx_evaluated(
@@ -1496,6 +1606,16 @@ MLN_API const mln_plugin_tile* mln_plugin_prepare_cx_tile(
 MLN_BINDING("native_only=true")
 MLN_API void* mln_plugin_prepare_cx_tile_resources(
   const mln_plugin_prepare_cx* cx, mln_tile_id tile_id
+) MLN_NOEXCEPT;
+
+/**
+ * Returns an owned handle to the loaded paint resource at `paint_slot` inside
+ * prepare(), or null if it has not loaded, failed, or the URL is empty.
+ * Release with mln_plugin_loaded_resource_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_loaded_resource* mln_plugin_prepare_cx_get_paint_resource(
+  const mln_plugin_prepare_cx* cx, uint32_t paint_slot
 ) MLN_NOEXCEPT;
 
 /** Takes and clears pending tile change flags for `tile_id`. */
@@ -1626,6 +1746,158 @@ MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_tile_raster_info(
   const mln_plugin_tile* tile,
   mln_plugin_raster_tile_info* out_info MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Host-decoded RGBA8 image borrowed from a loaded resource. */
+typedef struct mln_plugin_decoded_image {
+  uint32_t size;
+  uint32_t width;
+  uint32_t height;
+  mln_plugin_image_alpha alpha;
+  /** RGBA8 pixel bytes, borrowed while the loaded resource handle stays alive.
+   */
+  mln_buffer_view pixels;
+} mln_plugin_decoded_image MLN_BINDING("native_only=true");
+
+/**
+ * Obtains `tile`'s draw resource at `index` among those its layout added
+ * (mln_plugin_tile_build_cx_eval_draw_resource()), once its file has loaded
+ * and decoded.
+ *
+ * When the file arrives, the library calls create_tile_resources for the tile
+ * again.
+ *
+ * Returns null while the file loads, after it failed, or for an index the
+ * layout didn't add. When non-null, release with
+ * mln_plugin_loaded_resource_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_loaded_resource* mln_plugin_tile_get_resource(
+  const mln_plugin_tile* tile, size_t index
+) MLN_NOEXCEPT;
+
+/**
+ * Returns the load id of `resource`. Every tile that draws with the file sees
+ * the same id, so it keys what a layer makes of the file once; a file loaded
+ * again after a failure gets a new one.
+ */
+MLN_BINDING("native_only=true")
+MLN_API uint64_t mln_plugin_loaded_resource_id(
+  const mln_plugin_loaded_resource* resource
+) MLN_NOEXCEPT;
+
+/**
+ * Returns the number of binary draw buffers in `resource`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API size_t mln_plugin_loaded_resource_buffer_count(
+  const mln_plugin_loaded_resource* resource
+) MLN_NOEXCEPT;
+
+/**
+ * Reads binary draw buffer `index` of `resource` into `out_bytes`.
+ *
+ * Returns:
+ * - MLN_STATUS_NOT_FOUND if `index` is out of range.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_loaded_resource_buffer(
+  const mln_plugin_loaded_resource* resource, size_t index,
+  mln_buffer_view* out_bytes MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Returns the number of host-decoded images in `resource`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API size_t mln_plugin_loaded_resource_image_count(
+  const mln_plugin_loaded_resource* resource
+) MLN_NOEXCEPT;
+
+/**
+ * Reads host-decoded image `index` of `resource` into `out_image`.
+ *
+ * Returns:
+ * - MLN_STATUS_NOT_FOUND if `index` is out of range.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_loaded_resource_image(
+  const mln_plugin_loaded_resource* resource, size_t index,
+  mln_plugin_decoded_image* out_image MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Downgrades `resource` to a non-owning weak handle that reports when no tile
+ * or layer still holds the resource. Release with
+ * mln_plugin_weak_resource_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_weak_resource* mln_plugin_loaded_resource_downgrade(
+  const mln_plugin_loaded_resource* resource
+) MLN_NOEXCEPT;
+
+/** Releases an owned loaded resource handle. Safe with null. */
+MLN_BINDING("native_only=true")
+MLN_API void mln_plugin_loaded_resource_release(
+  mln_plugin_loaded_resource* resource
+) MLN_NOEXCEPT;
+
+/** Returns whether any tile or layer still holds `resource`. */
+MLN_BINDING("native_only=true")
+MLN_API bool mln_plugin_weak_resource_is_alive(
+  const mln_plugin_weak_resource* resource
+) MLN_NOEXCEPT;
+
+/** Releases an owned weak resource handle. Safe with null. */
+MLN_BINDING("native_only=true")
+MLN_API void mln_plugin_weak_resource_release(
+  mln_plugin_weak_resource* resource
+) MLN_NOEXCEPT;
+
+/* -------------------------------------------------------------------------
+ * Worker resource decode context & builder
+ * ------------------------------------------------------------------------- */
+
+/** Returns the plugin-defined format `kind` tag of the resource being decoded.
+ */
+MLN_BINDING("native_only=true")
+MLN_API uint32_t mln_plugin_resource_decode_cx_kind(
+  const mln_plugin_resource_decode_cx* cx
+) MLN_NOEXCEPT;
+
+/** Returns the resolved URL of the resource being decoded. */
+MLN_BINDING("native_only=true")
+MLN_API mln_buffer_view mln_plugin_resource_decode_cx_url(
+  const mln_plugin_resource_decode_cx* cx
+) MLN_NOEXCEPT;
+
+/** Returns the fetched bytes of the resource being decoded. */
+MLN_BINDING("native_only=true")
+MLN_API mln_buffer_view mln_plugin_resource_decode_cx_bytes(
+  const mln_plugin_resource_decode_cx* cx
+) MLN_NOEXCEPT;
+
+/** Sets the small layout-only bytes for tile workers. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_resource_builder_set_layout(
+  mln_plugin_resource_builder* builder, mln_buffer_view bytes
+) MLN_NOEXCEPT;
+
+/** Appends a binary draw buffer and writes its 0-based index to `out_index`. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_resource_builder_add_buffer(
+  mln_plugin_resource_builder* builder, mln_buffer_view bytes,
+  size_t* out_index MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Queues an encoded PNG, JPEG, or WebP image for host decoding and writes its
+ * 0-based index to `out_index`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_resource_builder_add_encoded_image(
+  mln_plugin_resource_builder* builder, mln_buffer_view bytes,
+  mln_plugin_image_alpha alpha, size_t* out_index MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
 /** Converts logical `pixels` to tile units for `tile_id` at `zoom`. */
@@ -1826,6 +2098,54 @@ MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_enum(
   const mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
   bool for_current_feature, uint32_t* out_index MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates draw resource property `layout_slot` of layer `layer_index`
+ * (MLN_PLUGIN_RESOURCE_USE_DRAW) and adds the file it names to the tile, for
+ * mln_plugin_tile_get_resource() once the file has loaded.
+ *
+ * Writes the file's index among the tile's draw resources, the same for every
+ * feature that names the same URL, to `out_index`, and sets `out_has_resource`
+ * to false for an empty URL, which names no file.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT if `layout_slot` isn't a draw resource
+ *   property.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_draw_resource(
+  mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature, bool* out_has_resource MLN_BINDING("direction=out"),
+  uint32_t* out_index MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Compact layout data of a resolved layout resource, borrowed for the
+ * callback. */
+typedef struct mln_plugin_layout_resource {
+  uint32_t size;
+  /** Load id of the decoded resource. */
+  uint64_t id;
+  /** Layout bytes written by mln_plugin_resource_builder_set_layout(). */
+  mln_buffer_view bytes;
+} mln_plugin_layout_resource MLN_BINDING("native_only=true");
+
+/**
+ * Evaluates layout resource property `layout_slot` of layer `layer_index`
+ * (MLN_PLUGIN_RESOURCE_USE_LAYOUT) and reads its resolved layout bytes into
+ * `out_resource`.
+ *
+ * Returns:
+ * - MLN_STATUS_NOT_FOUND for an empty URL or a file that failed to load or
+ *   decode.
+ * - MLN_STATUS_INVALID_ARGUMENT if `layout_slot` isn't a layout resource
+ *   property.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_eval_layout_resource(
+  mln_plugin_tile_build_cx* cx, size_t layer_index, uint32_t layout_slot,
+  bool for_current_feature,
+  mln_plugin_layout_resource* out_resource MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
 /** Returns the number of filter-selected features in the source layer. */

@@ -4,7 +4,7 @@
 use std::any::Any;
 use std::borrow::Cow;
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 
 use geojson::GeoJson;
@@ -25,26 +25,28 @@ use mln_gfx::types::{
 use mln_gfx::{Rgba, Size};
 use mln_plugin::backend::{
     DrawGroupBackend, DrawsBackend, EvaluateCxBackend, EvaluatedLayerBackend, FrameBackend, FrameQueryCxMutBackend,
-    FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend, IndexBufferHandle, MeshHandle,
-    PaintAttributesHandle, PrepareCxMutBackend, PrepareCxReadBackend, ResourcesBackend, TargetHandle, TextureHandle,
-    TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend, UpdateCxMutBackend,
-    UpdateCxReadBackend, VertexBufferHandle, ViewBackend,
+    FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend, IndexBufferHandle, LoadedResourceHandle,
+    MeshHandle, PaintAttributesHandle, PaintResourcesBackend, PrepareCxMutBackend, PrepareCxReadBackend,
+    ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend, TargetHandle, TextureHandle, TileBackend,
+    TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend, UpdateCxMutBackend, UpdateCxReadBackend,
+    VertexBufferHandle, ViewBackend, WeakResourceHandle,
 };
 use mln_plugin::{
     Alignment, CollisionShape, CollisionShapeKind, Color as PluginColor, ColorMode, Composite as PluginComposite,
-    CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode, DrawGroup, DrawMode, DrawOptions,
-    DrawRange as PluginDrawRange, Draws as PluginDraws, Error as PluginError, EvaluateCx, EvaluatedLayer,
+    CullFaceMode, CullFaceSide, CullFaceWinding, DecodedImage as PluginDecodedImage, DepthMode, DrawGroup, DrawMode,
+    DrawOptions, DrawRange as PluginDrawRange, Draws as PluginDraws, Error as PluginError, EvaluateCx, EvaluatedLayer,
     Evaluation as PluginEvaluation, FeatureType as PluginFeatureType, Frame as PluginFrame, FrameInfo, FrameQueryCx,
-    GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx, HitInfo, Host, IndexBuffer as PluginIndexBuffer,
-    LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance, LayerPlugin, LendAt as PluginLendAt,
-    LoadedFeatureInfo, MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc,
-    PaintAttributes as PluginPaintAttributes, PointI16, PrepareCx, ProjectedPoint, ProjectionUbo, ProjectionVariant,
-    PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses, Resources as PluginResources, Result as PluginResult,
-    SamplerState, ScreenPoint, Status, Target as PluginTarget, TerrainMode, Texture as PluginTexture,
-    TextureChannelType, TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx,
-    TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform,
-    UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer,
-    View as PluginView, ViewInfo,
+    GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx, HitInfo, Host, ImageAlpha,
+    IndexBuffer as PluginIndexBuffer, LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance, LayerPlugin,
+    LayoutResource as PluginLayoutResource, LendAt as PluginLendAt, LoadedFeatureInfo, LoadedResource,
+    MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc, PaintAttributes as PluginPaintAttributes,
+    PointI16, PrepareCx, ProjectedPoint, ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope,
+    RasterTileInfo, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, Resources as PluginResources,
+    Result as PluginResult, SamplerState, ScreenPoint, Status, Target as PluginTarget, TerrainMode,
+    Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx,
+    TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder,
+    TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding,
+    VertexBuffer as PluginVertexBuffer, View as PluginView, ViewInfo, WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -57,7 +59,8 @@ use mln_style::geometry::{FeatureType, Point};
 use mln_style::hash::HashSet;
 use mln_style::layer::dynamic::{
     DynamicDefault, DynamicEvaluated, DynamicLayerDesc, DynamicPropertyDesc, DynamicPropertyValue,
-    DynamicStyleLayerType, MAX_DYNAMIC_DATA_DRIVEN_PAINT, MAX_DYNAMIC_PROPERTIES,
+    DynamicStyleLayerType, MAX_DYNAMIC_DATA_DRIVEN_PAINT, MAX_DYNAMIC_PROPERTIES, ResourceSpec,
+    ResourceUse as StyleResourceUse,
 };
 use mln_style::layer::{LayerTypeInfo, PropertyScope as StylePropertyScope, SourceKind};
 use mln_style::property::evaluated::Evaluated;
@@ -83,6 +86,7 @@ use crate::layer::dynamic::{
     DynamicPrepareCx, DynamicTileCx, DynamicTileData, DynamicUpdateCx,
 };
 use crate::layer::layer_drawing::TileMap;
+use crate::layer::layer_resource::{DecodedResource, PaintResources, ResourceDecodeBuilder};
 use crate::layer::render_layer::{Evaluation, OnTerrain};
 use crate::map::MapMode;
 use crate::placement::{Shape, TestedShape};
@@ -557,6 +561,98 @@ impl std::fmt::Debug for EngineGroundHeights {
 impl GroundHeightsHandle for EngineGroundHeights {
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+}
+
+#[derive(Debug)]
+struct EngineWeakResource {
+    weak: Weak<DecodedResource>,
+}
+
+impl WeakResourceHandle for EngineWeakResource {
+    fn is_alive(&self) -> bool {
+        self.weak.strong_count() > 0
+    }
+}
+
+#[derive(Debug)]
+struct EngineLoadedResource {
+    id: ResourceId,
+    inner: Arc<DecodedResource>,
+}
+
+impl LoadedResourceHandle for EngineLoadedResource {
+    fn id(&self) -> ResourceId {
+        self.id
+    }
+
+    fn buffer_count(&self) -> usize {
+        self.inner.buffers.len()
+    }
+
+    fn buffer(&self, index: usize) -> Option<&[u8]> {
+        self.inner.buffers.get(index).map(|b| b.bytes.as_slice())
+    }
+
+    fn image_count(&self) -> usize {
+        self.inner.images.len()
+    }
+
+    fn image(&self, index: usize) -> Option<PluginDecodedImage<'_>> {
+        let img = self.inner.images.get(index)?;
+        Some(PluginDecodedImage {
+            width: img.width,
+            height: img.height,
+            alpha: if img.premultiplied { ImageAlpha::Premultiplied } else { ImageAlpha::Straight },
+            pixels: &img.pixels,
+        })
+    }
+
+    fn downgrade(&self) -> WeakResource {
+        WeakResource::from_handle(self.id, Arc::new(EngineWeakResource { weak: Arc::downgrade(&self.inner) }))
+    }
+}
+
+struct EngineResourceDecodeCx<'a> {
+    kind: u32,
+    url: &'a str,
+    bytes: &'a [u8],
+}
+
+impl ResourceDecodeCxBackend for EngineResourceDecodeCx<'_> {
+    fn kind(&self) -> u32 {
+        self.kind
+    }
+
+    fn url(&self) -> &str {
+        self.url
+    }
+
+    fn bytes(&self) -> &[u8] {
+        self.bytes
+    }
+}
+
+struct EngineResourceBuilder<'a> {
+    out: &'a mut ResourceDecodeBuilder,
+}
+
+impl ResourceBuilderBackend for EngineResourceBuilder<'_> {
+    fn set_layout(&mut self, bytes: &[u8]) -> PluginResult<()> {
+        self.out.set_layout(bytes);
+        Ok(())
+    }
+
+    fn add_buffer(&mut self, bytes: &[u8]) -> PluginResult<usize> {
+        Ok(self.out.add_buffer(bytes))
+    }
+
+    fn add_encoded_image(&mut self, bytes: &[u8], alpha: ImageAlpha) -> PluginResult<usize> {
+        let premultiplied = match alpha {
+            ImageAlpha::Premultiplied => true,
+            ImageAlpha::Straight => false,
+        };
+        Ok(self.out.add_encoded_image(bytes, premultiplied))
     }
 }
 
@@ -1188,6 +1284,14 @@ impl TileBackend for EngineTile<'_> {
         };
         Some(RasterTileInfo { image_id, width: img.size.width, height: img.size.height, pixels: &img.data })
     }
+
+    fn resource(&self, index: usize) -> Option<LoadedResource> {
+        let DynamicTileData::Geometry { bucket, .. } = self.inner.data() else {
+            return None;
+        };
+        let (id, inner) = bucket.held.get(index)?.loaded()?;
+        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource { id: ResourceId(id), inner })))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1462,9 +1566,25 @@ impl ResourcesBackend for EngineResources<'_, '_> {
     }
 }
 
+struct EnginePaintResources<'a>(&'a PaintResources);
+
+impl PaintResourcesBackend for EnginePaintResources<'_> {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        let (id, inner) = self.0.get(paint_slot)?.loaded()?;
+        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource { id: ResourceId(id), inner })))
+    }
+}
+
 struct EnginePrepareCxRo<'a, 't> {
     tiles: Vec<EngineTile<'t>>,
     picked: &'a [OverscaledTileID],
+    paint_resources: &'a PaintResources,
+}
+
+impl PaintResourcesBackend for EnginePrepareCxRo<'_, '_> {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        EnginePaintResources(self.paint_resources).paint_resource(paint_slot)
+    }
 }
 
 impl PrepareCxReadBackend for EnginePrepareCxRo<'_, '_> {
@@ -1645,6 +1765,8 @@ struct EngineTileBuildCx<'r, 'a> {
     cx: &'r mut DynamicBuildCx<'a>,
     current: Option<LoadedFeature<'r>>,
     layout_text: String,
+    /// The files the features draw with, for the bucket.
+    draw_resources: DynamicBucket,
 }
 
 impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
@@ -1674,6 +1796,7 @@ impl<'r, 'a> EngineTileBuildCx<'r, 'a> {
             cx,
             current: None,
             layout_text: String::new(),
+            draw_resources: DynamicBucket::default(),
         }
     }
 
@@ -1836,6 +1959,88 @@ impl TileBuildCxBackend for EngineTileBuildCx<'_, '_> {
             })?;
         self.layout_text = val;
         Ok(self.layout_text.as_str())
+    }
+
+    fn eval_draw_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> PluginResult<Option<u32>> {
+        let layer = self
+            .layers
+            .get(layer_index)
+            .ok_or_else(|| PluginError::not_found(format!("layer_index {layer_index} out of range")))?;
+        let slot = layout_slot as usize;
+        let style = &layer.inner.style;
+        let desc = style.dynamic_type().layout_property(slot);
+        let (Some(prop), Some(desc)) = (style.layout.get(slot), desc) else {
+            return Err(PluginError::invalid_argument(format!("layout slot {layout_slot} is not a resource property")));
+        };
+        let Some(spec) = desc.resource else {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a draw resource property"
+            )));
+        };
+        if !spec.usage.draws() {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a draw resource property"
+            )));
+        }
+        let from_tile_data = prop.url_from_tile_data();
+        let kind = spec.kind;
+        let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?;
+        if url.is_empty() {
+            return Ok(None);
+        }
+        let url = url.to_owned();
+        let index = self.draw_resources.add_draw_resource(kind, &url, from_tile_data);
+        u32::try_from(index).map(Some).map_err(|_| PluginError::invalid_state("too many draw resources"))
+    }
+
+    fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> PluginResult<Option<PluginLayoutResource<'_>>> {
+        let layer = self
+            .layers
+            .get(layer_index)
+            .ok_or_else(|| PluginError::not_found(format!("layer_index {layer_index} out of range")))?;
+        let slot = layout_slot as usize;
+        let style = &layer.inner.style;
+        let desc = style.dynamic_type().layout_property(slot);
+        let (Some(prop), Some(desc)) = (style.layout.get(slot), desc) else {
+            return Err(PluginError::invalid_argument(format!("layout slot {layout_slot} is not a resource property")));
+        };
+        let Some(spec) = desc.resource else {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a layout resource property"
+            )));
+        };
+        if !spec.usage.lays_out() {
+            return Err(PluginError::invalid_argument(format!(
+                "layout slot {layout_slot} is not a layout resource property"
+            )));
+        }
+        if !for_current_feature
+            && matches!(prop, DynamicPropertyValue::String(PropertyValue::Expression(expr)) if !expr.is_feature_constant())
+        {
+            return Err(PluginError::invalid_state(
+                "feature-dependent layout resource requires for_current_feature = true",
+            ));
+        }
+        let kind = spec.kind;
+        let from_tile_data = prop.url_from_tile_data();
+        let url = self.eval_layout_str(layer_index, layout_slot, for_current_feature)?.to_owned();
+        if url.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .cx
+            .layer_resource(kind, &url, from_tile_data)
+            .map(|r| PluginLayoutResource { id: ResourceId(r.id), bytes: &r.bytes }))
     }
 
     fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> PluginResult<u32> {
@@ -2258,7 +2463,7 @@ struct PluginLayerHandler<P: LayerPlugin> {
     plugin: P,
 }
 
-struct PluginLayerInstance<I: LayerInstance> {
+struct PluginLayerInstance<I> {
     instance: I,
 }
 
@@ -2293,15 +2498,32 @@ impl<P: LayerPlugin> DynamicLayerHandler for PluginLayerHandler<P> {
             let mut api_builder = TileGeometryBuilder::from_backend(&mut builder);
             self.plugin.build_tile_geometry(&mut api_cx, &mut api_builder)
         };
+        builder.bucket.draw_resources = std::mem::take(&mut build_cx.draw_resources.draw_resources);
         drop(build_cx);
         if let Err(err) = res {
             return Err(StyleError::failed(format!("plugin layer '{}' build_tile_geometry failed: {err}", self.name)));
         }
-        if builder.bucket.vertices.is_empty() {
+        if builder.bucket.is_empty() {
             return Ok(None);
         }
         builder.bucket.binders = cx.take_binders();
         Ok(Some(builder.bucket))
+    }
+
+    fn decode_resource(
+        &self,
+        kind: u32,
+        url: &str,
+        bytes: &[u8],
+        out: &mut ResourceDecodeBuilder,
+    ) -> Result<(), StyleError> {
+        let cx_backend = EngineResourceDecodeCx { kind, url, bytes };
+        let mut out_backend = EngineResourceBuilder { out };
+        let cx = ResourceDecodeCx::from_backend(&cx_backend);
+        let mut builder = ResourceBuilder::from_backend(&mut out_backend);
+        self.plugin
+            .decode_resource(&cx, &mut builder)
+            .map_err(|err| StyleError::failed(format!("plugin layer '{}' decode_resource failed: {err}", self.name)))
     }
 
     fn query_radius(&self, bucket: &DynamicBucket, layer: &DynamicEvaluatedLayer) -> f32 {
@@ -2340,6 +2562,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         let frame = EngineFrame::new(cx.frame);
         let tile_backend = EngineTile::new(*tile);
         let projection_variant = from_projection_variant(cx.projection_variant());
+        let paint_resources = EnginePaintResources(cx.paint_resources);
         let mut res = EngineResources { inner: &mut cx.res };
         let mut api_cx = TileCx::new(
             EvaluatedLayer::from_backend(&evaluated),
@@ -2347,6 +2570,7 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
             PluginFrame::from_backend(&frame),
             Tile::from_backend(&tile_backend),
             &mut res,
+            &paint_resources,
         );
         let mut prev = previous.and_then(|b| b.downcast::<I::TileResources>().ok());
         match self.instance.create_tile_resources(&mut api_cx, prev.as_deref_mut()) {
@@ -2368,7 +2592,11 @@ impl<I: LayerInstance> DynamicLayerInstance for PluginLayerInstance<I> {
         let frame = EngineFrame::new(cx.frame);
         let projection_variant = from_projection_variant(cx.projection_variant());
         let layer_id = cx.base.style.base().id.as_str();
-        let ro = EnginePrepareCxRo { tiles: tiles.iter().copied().map(EngineTile::new).collect(), picked: cx.picked };
+        let ro = EnginePrepareCxRo {
+            tiles: tiles.iter().copied().map(EngineTile::new).collect(),
+            picked: cx.picked,
+            paint_resources: cx.paint_resources,
+        };
         let mut rw = EnginePrepareCxRw {
             layer_id,
             tiles: cx.tiles,
@@ -2439,6 +2667,7 @@ struct ValidatedProperty {
     paint_lays_out: bool,
     attribute: Option<String>,
     default: ValidatedDefault,
+    resource: Option<ResourceSpec>,
 }
 
 fn leak_str(s: String) -> &'static str {
@@ -2514,7 +2743,25 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
             }
         }
 
+        let mut resource = None;
         let default = match p.default {
+            PropertyDefault::Resource { default_url, usage, kind } => {
+                let style_usage = StyleResourceUse::from_bits(usage.bits()).ok_or_else(|| {
+                    PluginError::invalid_argument(format!(
+                        "property '{}': unknown resource usage bits {:#x}",
+                        p.name,
+                        usage.bits()
+                    ))
+                })?;
+                if style_usage.is_empty() {
+                    return Err(PluginError::invalid_argument(format!(
+                        "property '{}': resource usage must not be empty",
+                        p.name
+                    )));
+                }
+                resource = Some(ResourceSpec { usage: style_usage, kind });
+                ValidatedDefault::String(default_url.to_owned())
+            }
             PropertyDefault::Float(v) => {
                 if !v.is_finite() {
                     return Err(PluginError::invalid_argument(format!(
@@ -2613,6 +2860,7 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
             paint_lays_out: p.paint_lays_out,
             attribute,
             default,
+            resource,
         });
     }
 
@@ -2664,6 +2912,7 @@ pub fn build_layer_type<P: LayerPlugin>(mut plugin: P) -> PluginResult<&'static 
                 default,
                 attribute: p.attribute.map(leak_str),
                 paint_lays_out: p.paint_lays_out,
+                resource: p.resource,
             }
         })
         .collect();

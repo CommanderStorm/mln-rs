@@ -20,7 +20,7 @@ use crate::tile::{OverscaledTileID, TileData};
 
 /// Job `generation` of tile 2/`x`/0.
 fn id(x: u32, generation: u64) -> JobId {
-    JobId { tile: TileKey { source: SourceKey(1), id: OverscaledTileID::from_zxy(2, x, 0) }, generation }
+    JobId::Tile { tile: TileKey { source: SourceKey(1), id: OverscaledTileID::from_zxy(2, x, 0) }, generation }
 }
 
 fn params() -> LayoutParams {
@@ -76,7 +76,8 @@ fn run(
     images: &Arc<VecSet<String>>,
     resolved: Resolved,
 ) -> JobResult {
-    let key = DataKey { source: id.tile.source, tile: CanonicalTileID::new(2, id.tile.id.canonical.x, 0), load: 1 };
+    let tile = id.tile().expect("tile job");
+    let key = DataKey { source: tile.source, tile: CanonicalTileID::new(2, tile.id.canonical.x, 0), load: 1 };
     let job = LayoutJob {
         style: Arc::clone(style),
         available_images: Arc::clone(images),

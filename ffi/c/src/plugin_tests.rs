@@ -20,9 +20,10 @@ use crate::generated::types::{
     MLN_PLUGIN_PROJECTION_MODE_NONE, MLN_PLUGIN_PROJECTION_MODE_PER_DRAW, MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR,
     MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN, MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT, MLN_PLUGIN_PROPERTY_SCOPE_PAINT,
     MLN_PLUGIN_PROPERTY_TYPE_BOOL, MLN_PLUGIN_PROPERTY_TYPE_COLOR, MLN_PLUGIN_PROPERTY_TYPE_ENUM,
-    MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG, MLN_PLUGIN_PROPERTY_TYPE_ROTATION,
-    MLN_PLUGIN_PROPERTY_TYPE_STRING, MLN_PLUGIN_PROPERTY_TYPE_VEC2, MLN_PLUGIN_RENDER_PASS_OPAQUE,
-    MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_SHADER_STAGES_BOTH, MLN_PLUGIN_SHADER_STAGES_FRAGMENT,
+    MLN_PLUGIN_PROPERTY_TYPE_FLOAT, MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG, MLN_PLUGIN_PROPERTY_TYPE_RESOURCE,
+    MLN_PLUGIN_PROPERTY_TYPE_ROTATION, MLN_PLUGIN_PROPERTY_TYPE_STRING, MLN_PLUGIN_PROPERTY_TYPE_VEC2,
+    MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_RESOURCE_USE_DRAW,
+    MLN_PLUGIN_RESOURCE_USE_LAYOUT, MLN_PLUGIN_SHADER_STAGES_BOTH, MLN_PLUGIN_SHADER_STAGES_FRAGMENT,
     MLN_PLUGIN_SHADER_STAGES_VERTEX, MLN_PLUGIN_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_SOURCE_KIND_RASTER,
     MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
     MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
@@ -43,7 +44,8 @@ use crate::generated::types::{
     mln_plugin_hit_cx, mln_plugin_hit_info, mln_plugin_index_buffer, mln_plugin_layer_type_desc,
     mln_plugin_layer_vtable, mln_plugin_lend_parameters, mln_plugin_mesh, mln_plugin_mesh_desc, mln_plugin_msl_source,
     mln_plugin_paint_attributes, mln_plugin_prepare_cx, mln_plugin_program, mln_plugin_program_desc,
-    mln_plugin_projection_ubo, mln_plugin_property_default, mln_plugin_property_desc, mln_plugin_source_handler,
+    mln_plugin_projection_ubo, mln_plugin_property_default, mln_plugin_property_desc, mln_plugin_resource_builder,
+    mln_plugin_resource_decode_cx, mln_plugin_resource_default, mln_plugin_source_handler,
     mln_plugin_source_kind_options, mln_plugin_source_type_options, mln_plugin_target, mln_plugin_texture_desc,
     mln_plugin_tile_build_cx, mln_plugin_tile_bytes, mln_plugin_tile_cancel_info, mln_plugin_tile_cx,
     mln_plugin_tile_error, mln_plugin_tile_fetch_info, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
@@ -601,6 +603,14 @@ unsafe extern "C" fn dummy_prepare(
 ) {
 }
 
+unsafe extern "C" fn dummy_decode_resource(
+    _ud: *mut c_void,
+    _cx: *const mln_plugin_resource_decode_cx,
+    _out: *mut mln_plugin_resource_builder,
+) -> mln_status {
+    MLN_STATUS_OK
+}
+
 unsafe extern "C" fn dummy_source_fetch(
     _ud: *mut c_void,
     _info: *const mln_plugin_tile_fetch_info,
@@ -742,6 +752,97 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
         };
         assert_eq!(
             mln_registry_builder_register_layer_type(builder, &raw const colliding_layer, NO_DIAG),
+            MLN_STATUS_INVALID_ARGUMENT
+        );
+
+        // A resource property needs a geometry layer, a non-empty known use,
+        // and the decode_resource callback.
+        let resource_prop = |use_| mln_plugin_property_desc {
+            size: size_of::<mln_plugin_property_desc>() as u32,
+            name: bv("model"),
+            scope: MLN_PLUGIN_PROPERTY_SCOPE_LAYOUT,
+            type_: MLN_PLUGIN_PROPERTY_TYPE_RESOURCE,
+            flags: MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN,
+            attribute_name: bv(""),
+            default_value: mln_plugin_property_default {
+                resource_value: mln_plugin_resource_default { default_url: bv(""), use_, kind: 0 },
+            },
+        };
+        let draw_resource = resource_prop(MLN_PLUGIN_RESOURCE_USE_DRAW);
+        let empty_use = resource_prop(0);
+        let unknown_use = resource_prop(99);
+        let resource_vtable = mln_plugin_layer_vtable { decode_resource: Some(dummy_decode_resource), ..valid_vtable };
+        let resource_layer = mln_plugin_layer_type_desc {
+            name: bv("test.resource-layer"),
+            input: MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES,
+            properties: &raw const draw_resource,
+            property_count: 1,
+            vtable: &raw const resource_vtable,
+            ..valid_layer
+        };
+        let rejected = [
+            (
+                "without decode_resource",
+                mln_plugin_layer_type_desc { vtable: &raw const valid_vtable, ..resource_layer },
+            ),
+            ("of an empty use", mln_plugin_layer_type_desc { properties: &raw const empty_use, ..resource_layer }),
+            ("of an unknown use", mln_plugin_layer_type_desc { properties: &raw const unknown_use, ..resource_layer }),
+            (
+                "on a layer without geometry",
+                mln_plugin_layer_type_desc { input: MLN_PLUGIN_LAYER_INPUT_FRAME, ..resource_layer },
+            ),
+        ];
+        for (case, desc) in rejected {
+            assert_eq!(
+                mln_registry_builder_register_layer_type(builder, &raw const desc, NO_DIAG),
+                MLN_STATUS_INVALID_ARGUMENT,
+                "a resource property {case}"
+            );
+        }
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const resource_layer, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        let layout_resource = resource_prop(MLN_PLUGIN_RESOURCE_USE_LAYOUT);
+        let layout_resource_layer = mln_plugin_layer_type_desc {
+            name: bv("test.layout-resource-layer"),
+            properties: &raw const layout_resource,
+            ..resource_layer
+        };
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const layout_resource_layer, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        let both_resource = resource_prop(MLN_PLUGIN_RESOURCE_USE_DRAW | MLN_PLUGIN_RESOURCE_USE_LAYOUT);
+        let both_resource_layer = mln_plugin_layer_type_desc {
+            name: bv("test.both-resource-layer"),
+            properties: &raw const both_resource,
+            ..resource_layer
+        };
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const both_resource_layer, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        let paint_resource =
+            mln_plugin_property_desc { scope: MLN_PLUGIN_PROPERTY_SCOPE_PAINT, flags: 0, ..draw_resource };
+        let paint_resource_layer = mln_plugin_layer_type_desc {
+            name: bv("test.paint-resource-layer"),
+            input: MLN_PLUGIN_LAYER_INPUT_FRAME,
+            properties: &raw const paint_resource,
+            ..resource_layer
+        };
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const paint_resource_layer, NO_DIAG),
+            MLN_STATUS_OK
+        );
+        let bad_dd_paint = mln_plugin_property_desc { flags: MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN, ..paint_resource };
+        let bad_dd_paint_layer = mln_plugin_layer_type_desc {
+            name: bv("test.bad-dd-paint-resource"),
+            properties: &raw const bad_dd_paint,
+            ..paint_resource_layer
+        };
+        assert_eq!(
+            mln_registry_builder_register_layer_type(builder, &raw const bad_dd_paint_layer, NO_DIAG),
             MLN_STATUS_INVALID_ARGUMENT
         );
 

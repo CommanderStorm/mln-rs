@@ -24,6 +24,7 @@ use crate::image::image_store::{ImageDependencies, ImageType};
 use crate::layer::bucket::Bucket;
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::filter_groups::FilterGroups;
+use crate::layer::layer_resource::LayoutResourceKey;
 use crate::layer::layer_type::EvaluatedLayer;
 use crate::layer::paint_property_binder::{LayerBinders, PaintBinders, PatternLayerMap};
 use crate::layer::tile_layout::Resolved;
@@ -75,6 +76,7 @@ pub struct LayoutParameters<'a> {
     pub(crate) glyph_pbfs: bool,
     pub(crate) glyph_dependencies: &'a mut GlyphDependencies,
     pub(crate) image_dependencies: &'a mut ImageDependencies,
+    pub(crate) layer_resource_dependencies: &'a mut VecSet<LayoutResourceKey>,
     pub(crate) available_images: &'a VecSet<String>,
     /// Where `image` expressions record the images not in `available_images`.
     pub(crate) unavailable_images: &'a UnavailableImages,

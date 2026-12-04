@@ -124,13 +124,23 @@ impl TestRenderer {
 
     /// Draws a frame of `parameters`, and returns what the renderer reported.
     pub(super) fn frame(&mut self, parameters: &Arc<UpdateParameters>) -> Vec<RendererEvent> {
+        let (rendered, events) = self.try_frame(parameters);
+        assert!(rendered, "a continuous map's frame");
+        events
+    }
+
+    /// Updates and, if ready, draws a frame of `parameters`. Returns whether a
+    /// frame was rendered alongside the events the renderer reported.
+    pub(super) fn try_frame(&mut self, parameters: &Arc<UpdateParameters>) -> (bool, Vec<RendererEvent>) {
         let gpu = &mut self.gpu;
-        let frame = self.renderer.update(gpu, parameters).expect("a continuous map's frame");
+        let Some(frame) = self.renderer.update(gpu, parameters) else {
+            return (false, self.events.take());
+        };
         let image = self.target.begin_frame(gpu).expect("the frame's image");
         let drawn = self.renderer.render(gpu, &image, frame);
         let handoff = self.target.end_frame(gpu);
         self.renderer.finish_frame(gpu, drawn, handoff);
-        self.events.take()
+        (true, self.events.take())
     }
 }
 

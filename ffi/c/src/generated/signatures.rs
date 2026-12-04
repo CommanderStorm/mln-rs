@@ -990,6 +990,23 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::plugin_layer::query::mln_plugin_hit_cx_viewport_point;
 const _: unsafe extern "C" fn(*mut mln_plugin_index_buffer) = crate::plugin_layer::resources::mln_plugin_index_buffer_release;
 const _: unsafe extern "C" fn(
+    *const mln_plugin_loaded_resource,
+    usize,
+    *mut mln_buffer_view,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_loaded_resource_buffer;
+const _: unsafe extern "C" fn(*const mln_plugin_loaded_resource) -> usize = crate::plugin_layer::context::mln_plugin_loaded_resource_buffer_count;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_loaded_resource,
+) -> *mut mln_plugin_weak_resource = crate::plugin_layer::context::mln_plugin_loaded_resource_downgrade;
+const _: unsafe extern "C" fn(*const mln_plugin_loaded_resource) -> u64 = crate::plugin_layer::context::mln_plugin_loaded_resource_id;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_loaded_resource,
+    usize,
+    *mut mln_plugin_decoded_image,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_loaded_resource_image;
+const _: unsafe extern "C" fn(*const mln_plugin_loaded_resource) -> usize = crate::plugin_layer::context::mln_plugin_loaded_resource_image_count;
+const _: unsafe extern "C" fn(*mut mln_plugin_loaded_resource) = crate::plugin_layer::context::mln_plugin_loaded_resource_release;
+const _: unsafe extern "C" fn(
     *const mln_plugin_mesh,
     *mut mln_plugin_resources,
     *const mln_plugin_vertex_binding,
@@ -1018,6 +1035,10 @@ const _: unsafe extern "C" fn(
     *const mln_plugin_prepare_cx,
 ) -> *const mln_plugin_evaluated_layer = crate::plugin_layer::context::mln_plugin_prepare_cx_evaluated;
 const _: unsafe extern "C" fn(*const mln_plugin_prepare_cx) -> *const mln_plugin_frame = crate::plugin_layer::context::mln_plugin_prepare_cx_frame;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_prepare_cx,
+    u32,
+) -> *mut mln_plugin_loaded_resource = crate::plugin_layer::context::mln_plugin_prepare_cx_get_paint_resource;
 const _: unsafe extern "C" fn(
     *const mln_plugin_prepare_cx,
     usize,
@@ -1061,6 +1082,24 @@ const _: unsafe extern "C" fn(
     mln_buffer_view,
     *mut u32,
 ) -> mln_status = crate::plugin_layer::program::mln_plugin_program_texture_slot;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_resource_builder,
+    mln_buffer_view,
+    *mut usize,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_resource_builder_add_buffer;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_resource_builder,
+    mln_buffer_view,
+    mln_plugin_image_alpha,
+    *mut usize,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_resource_builder_add_encoded_image;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_resource_builder,
+    mln_buffer_view,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_resource_builder_set_layout;
+const _: unsafe extern "C" fn(*const mln_plugin_resource_decode_cx) -> mln_buffer_view = crate::plugin_layer::context::mln_plugin_resource_decode_cx_bytes;
+const _: unsafe extern "C" fn(*const mln_plugin_resource_decode_cx) -> u32 = crate::plugin_layer::context::mln_plugin_resource_decode_cx_kind;
+const _: unsafe extern "C" fn(*const mln_plugin_resource_decode_cx) -> mln_buffer_view = crate::plugin_layer::context::mln_plugin_resource_decode_cx_url;
 const _: unsafe extern "C" fn(
     *mut mln_plugin_resources,
     mln_buffer_view,
@@ -1120,6 +1159,14 @@ const _: unsafe extern "C" fn(*mut mln_plugin_target) = crate::plugin_layer::res
 const _: unsafe extern "C" fn(*const mln_plugin_target) -> *mut mln_plugin_texture = crate::plugin_layer::resources::mln_plugin_target_texture;
 const _: unsafe extern "C" fn(*mut mln_plugin_texture) = crate::plugin_layer::resources::mln_plugin_texture_release;
 const _: unsafe extern "C" fn(
+    *mut mln_plugin_tile_build_cx,
+    usize,
+    u32,
+    bool,
+    *mut bool,
+    *mut u32,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_eval_draw_resource;
+const _: unsafe extern "C" fn(
     *const mln_plugin_tile_build_cx,
     usize,
     u32,
@@ -1154,6 +1201,13 @@ const _: unsafe extern "C" fn(
     bool,
     *mut mln_lat_lng,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_eval_layout_lat_lng;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_tile_build_cx,
+    usize,
+    u32,
+    bool,
+    *mut mln_plugin_layout_resource,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_tile_build_cx_eval_layout_resource;
 const _: unsafe extern "C" fn(
     *const mln_plugin_tile_build_cx,
     usize,
@@ -1208,6 +1262,10 @@ const _: unsafe extern "C" fn(
     *const mln_plugin_tile_cx,
 ) -> *const mln_plugin_evaluated_layer = crate::plugin_layer::context::mln_plugin_tile_cx_evaluated;
 const _: unsafe extern "C" fn(*const mln_plugin_tile_cx) -> *const mln_plugin_frame = crate::plugin_layer::context::mln_plugin_tile_cx_frame;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_tile_cx,
+    u32,
+) -> *mut mln_plugin_loaded_resource = crate::plugin_layer::context::mln_plugin_tile_cx_get_paint_resource;
 const _: unsafe extern "C" fn(
     *const mln_plugin_tile_cx,
 ) -> mln_plugin_projection_variant = crate::plugin_layer::context::mln_plugin_tile_cx_projection_variant;
@@ -1278,6 +1336,10 @@ const _: unsafe extern "C" fn(
     *const mln_plugin_tile,
     usize,
 ) -> *mut mln_plugin_vertex_buffer = crate::plugin_layer::context::mln_plugin_tile_geometry_vertices;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_tile,
+    usize,
+) -> *mut mln_plugin_loaded_resource = crate::plugin_layer::context::mln_plugin_tile_get_resource;
 const _: unsafe extern "C" fn(
     *const mln_plugin_tile,
     mln_plugin_render_pass_flag,
@@ -1354,6 +1416,8 @@ const _: unsafe extern "C" fn(
     *mut f64,
     *mut f64,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_view_world_from_lat_lng;
+const _: unsafe extern "C" fn(*const mln_plugin_weak_resource) -> bool = crate::plugin_layer::context::mln_plugin_weak_resource_is_alive;
+const _: unsafe extern "C" fn(*mut mln_plugin_weak_resource) = crate::plugin_layer::context::mln_plugin_weak_resource_release;
 const _: unsafe extern "C" fn(
     mln_lat_lng,
     *mut mln_projected_meters,

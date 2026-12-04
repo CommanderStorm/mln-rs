@@ -61,7 +61,12 @@ impl Manual {
 
     pub(super) fn reply(&self, Reply { id, result }: Reply) {
         let inbox = self.0.borrow().inbox.clone().expect("a job submitted");
-        inbox.send(TileEvent::Reply { lane: Lane(0), id, body: ReplyBody::Result(result), times: JobTimes::default() });
+        inbox.send(TileEvent::Reply {
+            lane: Lane(0),
+            id,
+            body: ReplyBody::Result(Box::new(result)),
+            times: JobTimes::default(),
+        });
     }
 
     /// Runs the oldest job in flight; returns its id.
@@ -340,7 +345,7 @@ fn a_relayout_for_an_image_never_starts_with_the_outdated_answer() {
 
     let resolved = |run: &Run| match &run.job {
         Job::Layout(job) => Arc::clone(&job.resolved),
-        Job::Raster { .. } | Job::Dem { .. } => panic!("not a layout job"),
+        Job::Raster { .. } | Job::Dem { .. } | Job::Resource { .. } => panic!("not a layout job"),
     };
     test.tile.store.images_mut().update_image(image("a"));
     test.tile.store.images_changed(&HashSet::from_iter(["a".to_owned()]));
@@ -559,14 +564,15 @@ fn a_panicking_native_job_fails() {
     }));
     let circles = layer(json!({"id": "dots", "type": "circle"}));
     let mistyped: Arc<dyn ErasedEvaluatedLayer> = Arc::new(Mistyped(circles.shared_style()));
-    let id = JobId {
+    let id = JobId::Tile {
         tile: crate::worker::job::TileKey {
             source: crate::worker::job::SourceKey(1),
             id: OverscaledTileID::from_zxy(0, 0, 0),
         },
         generation: 1,
     };
-    let key = crate::worker::job::DataKey { source: id.tile.source, tile: id.tile.id.canonical, load: 1 };
+    let tile = id.tile().expect("tile job");
+    let key = crate::worker::job::DataKey { source: tile.source, tile: tile.id.canonical, load: 1 };
     let job = LayoutJob {
         style: style(&[mistyped]),
         available_images: Arc::default(),
@@ -582,7 +588,10 @@ fn a_panicking_native_job_fails() {
     workers.submit(Lane(0), Run { id, job: Job::Layout(job), superseded: Arc::default() }, inbox.sender());
     woken.recv().unwrap();
     let event = inbox.next().expect("a reply");
-    let TileEvent::Reply { id: replied, body: ReplyBody::Result(JobResult::Failed(error)), .. } = event else {
+    let TileEvent::Reply { id: replied, body: ReplyBody::Result(result), .. } = event else {
+        panic!("expected a failure");
+    };
+    let JobResult::Failed(error) = *result else {
         panic!("expected a failure");
     };
     assert_eq!(replied, id);

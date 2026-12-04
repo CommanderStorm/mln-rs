@@ -11,19 +11,21 @@ use std::sync::Arc;
 use mln_plugin::backend::{
     AfterGpuHandle, AfterGpuRefBackend, DrawGroupBackend, DrawsBackend, EvaluateCxBackend, EvaluatedLayerBackend,
     FrameBackend, FrameQueryCxMutBackend, FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend,
-    IndexBufferHandle, MeshHandle, PaintAttributesHandle, PrepareCxMutBackend, PrepareCxReadBackend, ResourcesBackend,
+    IndexBufferHandle, LoadedResourceHandle, MeshHandle, PaintAttributesHandle, PaintResourcesBackend,
+    PrepareCxMutBackend, PrepareCxReadBackend, ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend,
     TargetHandle, TextureHandle, TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend,
-    UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend,
+    UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend, WeakResourceHandle,
 };
 use mln_plugin::{
-    AfterGpu, AfterGpuRef, Alignment, CollisionShape, CollisionShapeKind, Color, Composite, DrawGroup, DrawOptions,
-    DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, Frame, FrameInfo, FrameQueryCx, GpuEnd,
-    GroundHeights, Hit, HitCx, HitInfo, Host, IndexBuffer, LatLng, LayerInstance, LayerPlugin, LendAt, LendParameters,
-    LoadedFeatureInfo, MapMode, Mesh, MeshDesc, PaintAttributes, PointI16, PrepareCx, Program, ProgramDesc,
-    ProjectedPoint, ProjectionUbo, PropertyDefault, RasterTileInfo, RenderPasses, Resources, Result, SamplerState,
+    AfterGpu, AfterGpuRef, Alignment, CollisionShape, CollisionShapeKind, Color, Composite, DecodedImage, DrawGroup,
+    DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, Frame, FrameInfo, FrameQueryCx,
+    GpuEnd, GroundHeights, Hit, HitCx, HitInfo, Host, ImageAlpha, IndexBuffer, LatLng, LayerInstance, LayerPlugin,
+    LayoutResource, LendAt, LendParameters, LoadedFeatureInfo, LoadedResource, MapMode, Mesh, MeshDesc,
+    PaintAttributes, PointI16, PrepareCx, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, PropertyDefault,
+    RasterTileInfo, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, Resources, Result, SamplerState,
     ScreenPoint, Target, Texture, TextureChannelType, TextureFormat, Tile, TileBuildCx, TileChanges, TileCx,
     TileGeometry, TileGeometryBuilder, TileId, TileTransform, UpdateCx, Vec2, VertexBinding, VertexBuffer, View,
-    ViewInfo,
+    ViewInfo, WeakResource,
 };
 
 use crate::convert::{
@@ -38,6 +40,180 @@ use crate::convert::{
 };
 use crate::program::{CProgram, create_program};
 use crate::sys;
+
+fn buffer_view_to_bytes<'a>(view: sys::mln_buffer_view) -> &'a [u8] {
+    if view.data.is_null() || view.size == 0 {
+        &[]
+    } else {
+        // SAFETY: Host guarantees `view` points to `view.size` valid bytes for `'a`.
+        unsafe { slice::from_raw_parts(view.data.cast::<u8>(), view.size) }
+    }
+}
+
+#[derive(Debug)]
+struct CWeakResource {
+    raw: *mut sys::mln_plugin_weak_resource,
+}
+
+// SAFETY: The C ABI specifies `mln_plugin_weak_resource` is thread-safe.
+unsafe impl Send for CWeakResource {}
+// SAFETY: As above.
+unsafe impl Sync for CWeakResource {}
+
+impl Drop for CWeakResource {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            // SAFETY: Exclusively owned handle returned by host.
+            unsafe { sys::mln_plugin_weak_resource_release(self.raw) };
+        }
+    }
+}
+
+impl WeakResourceHandle for CWeakResource {
+    fn is_alive(&self) -> bool {
+        // SAFETY: `self.raw` is valid while `self` is alive.
+        unsafe { sys::mln_plugin_weak_resource_is_alive(self.raw) }
+    }
+}
+
+#[derive(Debug)]
+struct CLoadedResource {
+    raw: *mut sys::mln_plugin_loaded_resource,
+}
+
+// SAFETY: The C ABI specifies `mln_plugin_loaded_resource` is thread-safe.
+unsafe impl Send for CLoadedResource {}
+// SAFETY: As above.
+unsafe impl Sync for CLoadedResource {}
+
+impl Drop for CLoadedResource {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            // SAFETY: Exclusively owned handle returned by host.
+            unsafe { sys::mln_plugin_loaded_resource_release(self.raw) };
+        }
+    }
+}
+
+impl LoadedResourceHandle for CLoadedResource {
+    fn id(&self) -> ResourceId {
+        // SAFETY: `self.raw` is valid while `self` is alive.
+        ResourceId(unsafe { sys::mln_plugin_loaded_resource_id(self.raw) })
+    }
+
+    fn buffer_count(&self) -> usize {
+        // SAFETY: `self.raw` is valid while `self` is alive.
+        unsafe { sys::mln_plugin_loaded_resource_buffer_count(self.raw) }
+    }
+
+    fn buffer(&self, index: usize) -> Option<&[u8]> {
+        let mut view = sys::mln_buffer_view::empty();
+        // SAFETY: `self.raw` is valid while `self` is alive.
+        let status = unsafe { sys::mln_plugin_loaded_resource_buffer(self.raw, index, &raw mut view) };
+        if status != sys::MLN_STATUS_OK {
+            return None;
+        }
+        Some(buffer_view_to_bytes(view))
+    }
+
+    fn image_count(&self) -> usize {
+        // SAFETY: `self.raw` is valid while `self` is alive.
+        unsafe { sys::mln_plugin_loaded_resource_image_count(self.raw) }
+    }
+
+    fn image(&self, index: usize) -> Option<DecodedImage<'_>> {
+        let mut raw = sys::mln_plugin_decoded_image {
+            size: size_of::<sys::mln_plugin_decoded_image>() as u32,
+            width: 0,
+            height: 0,
+            alpha: sys::MLN_PLUGIN_IMAGE_ALPHA_PREMULTIPLIED,
+            pixels: sys::mln_buffer_view::empty(),
+        };
+        // SAFETY: `self.raw` is valid while `self` is alive.
+        let status = unsafe { sys::mln_plugin_loaded_resource_image(self.raw, index, &raw mut raw) };
+        if status != sys::MLN_STATUS_OK {
+            return None;
+        }
+        let alpha = if raw.alpha == sys::MLN_PLUGIN_IMAGE_ALPHA_STRAIGHT {
+            ImageAlpha::Straight
+        } else {
+            ImageAlpha::Premultiplied
+        };
+        Some(DecodedImage { width: raw.width, height: raw.height, alpha, pixels: buffer_view_to_bytes(raw.pixels) })
+    }
+
+    fn downgrade(&self) -> WeakResource {
+        let id = self.id();
+        // SAFETY: `self.raw` is valid while `self` is alive.
+        let weak = unsafe { sys::mln_plugin_loaded_resource_downgrade(self.raw) };
+        WeakResource::from_handle(id, Arc::new(CWeakResource { raw: weak }))
+    }
+}
+
+struct CResourceDecodeCx {
+    ptr: *const sys::mln_plugin_resource_decode_cx,
+}
+
+impl ResourceDecodeCxBackend for CResourceDecodeCx {
+    fn kind(&self) -> u32 {
+        // SAFETY: `self.ptr` is valid for the decode callback.
+        unsafe { sys::mln_plugin_resource_decode_cx_kind(self.ptr) }
+    }
+
+    fn url(&self) -> &str {
+        // SAFETY: `self.ptr` is valid for the decode callback.
+        buffer_view_to_str(unsafe { sys::mln_plugin_resource_decode_cx_url(self.ptr) })
+    }
+
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: `self.ptr` is valid for the decode callback.
+        buffer_view_to_bytes(unsafe { sys::mln_plugin_resource_decode_cx_bytes(self.ptr) })
+    }
+}
+
+struct CResourceBuilder {
+    ptr: *mut sys::mln_plugin_resource_builder,
+}
+
+impl ResourceBuilderBackend for CResourceBuilder {
+    fn set_layout(&mut self, bytes: &[u8]) -> Result<()> {
+        // SAFETY: `self.ptr` is valid for the decode callback.
+        check_status(unsafe {
+            sys::mln_plugin_resource_builder_set_layout(self.ptr, sys::mln_buffer_view::from_bytes(bytes))
+        })
+    }
+
+    fn add_buffer(&mut self, bytes: &[u8]) -> Result<usize> {
+        let mut index = 0usize;
+        // SAFETY: `self.ptr` is valid for the decode callback.
+        check_status(unsafe {
+            sys::mln_plugin_resource_builder_add_buffer(
+                self.ptr,
+                sys::mln_buffer_view::from_bytes(bytes),
+                &raw mut index,
+            )
+        })?;
+        Ok(index)
+    }
+
+    fn add_encoded_image(&mut self, bytes: &[u8], alpha: ImageAlpha) -> Result<usize> {
+        let mut index = 0usize;
+        let raw_alpha = match alpha {
+            ImageAlpha::Premultiplied => sys::MLN_PLUGIN_IMAGE_ALPHA_PREMULTIPLIED,
+            ImageAlpha::Straight => sys::MLN_PLUGIN_IMAGE_ALPHA_STRAIGHT,
+        };
+        // SAFETY: `self.ptr` is valid for the decode callback.
+        check_status(unsafe {
+            sys::mln_plugin_resource_builder_add_encoded_image(
+                self.ptr,
+                sys::mln_buffer_view::from_bytes(bytes),
+                raw_alpha,
+                &raw mut index,
+            )
+        })?;
+        Ok(index)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Host backend & RAII handle wrappers
@@ -930,6 +1106,15 @@ impl TileBackend for CTile {
         };
         Some(RasterTileInfo { image_id: raw.image_id, width: raw.width, height: raw.height, pixels })
     }
+
+    fn resource(&self, index: usize) -> Option<LoadedResource> {
+        // SAFETY: `self.ptr` is valid.
+        let raw = unsafe { sys::mln_plugin_tile_get_resource(self.ptr, index) };
+        if raw.is_null() {
+            return None;
+        }
+        Some(LoadedResource::from_handle(Box::new(CLoadedResource { raw })))
+    }
 }
 
 struct CUpdateCxRo {
@@ -1379,9 +1564,35 @@ impl DrawsBackend for CDraws {
     }
 }
 
+struct CTilePaintResources {
+    ptr: *const sys::mln_plugin_tile_cx,
+}
+
+impl PaintResourcesBackend for CTilePaintResources {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        // SAFETY: `self.ptr` is valid for `create_tile_resources`.
+        let raw = unsafe { sys::mln_plugin_tile_cx_get_paint_resource(self.ptr, paint_slot) };
+        if raw.is_null() {
+            return None;
+        }
+        Some(LoadedResource::from_handle(Box::new(CLoadedResource { raw })))
+    }
+}
+
 struct CPrepareCxRo {
     ptr: *const sys::mln_plugin_prepare_cx,
     tiles: Vec<CTile>,
+}
+
+impl PaintResourcesBackend for CPrepareCxRo {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        // SAFETY: `self.ptr` is valid for `prepare`.
+        let raw = unsafe { sys::mln_plugin_prepare_cx_get_paint_resource(self.ptr, paint_slot) };
+        if raw.is_null() {
+            return None;
+        }
+        Some(LoadedResource::from_handle(Box::new(CLoadedResource { raw })))
+    }
 }
 
 impl CPrepareCxRo {
@@ -1639,6 +1850,55 @@ impl TileBuildCxBackend for CTileBuildCx {
         // SAFETY: Host guarantees valid UTF-8 until next `eval_layout_str` call.
         let bytes = unsafe { slice::from_raw_parts(view.data.cast::<u8>(), view.size) };
         core::str::from_utf8(bytes).map_err(|_| Error::native("non-UTF-8 layout string"))
+    }
+
+    fn eval_draw_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<u32>> {
+        let (mut has_resource, mut index) = (false, 0u32);
+        // SAFETY: `self.ptr` is valid.
+        check_status(unsafe {
+            sys::mln_plugin_tile_build_cx_eval_draw_resource(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut has_resource,
+                &raw mut index,
+            )
+        })?;
+        Ok(has_resource.then_some(index))
+    }
+
+    fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<LayoutResource<'_>>> {
+        let mut raw = sys::mln_plugin_layout_resource {
+            size: size_of::<sys::mln_plugin_layout_resource>() as u32,
+            id: 0,
+            bytes: sys::mln_buffer_view::empty(),
+        };
+        // SAFETY: `self.ptr` is valid.
+        let status = unsafe {
+            sys::mln_plugin_tile_build_cx_eval_layout_resource(
+                self.ptr,
+                layer_index,
+                layout_slot,
+                for_current_feature,
+                &raw mut raw,
+            )
+        };
+        if status == sys::MLN_STATUS_NOT_FOUND {
+            return Ok(None);
+        }
+        check_status(status)?;
+        Ok(Some(LayoutResource { id: ResourceId(raw.id), bytes: buffer_view_to_bytes(raw.bytes) }))
     }
 
     fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<u32> {
@@ -2132,6 +2392,16 @@ pub(crate) fn register_layer_type<P: LayerPlugin>(builder: sys::mln_registry_bui
                 sys::MLN_PLUGIN_PROPERTY_TYPE_STRING,
                 sys::mln_plugin_property_default { string_value: sys::mln_buffer_view::from_str(v) },
             ),
+            PropertyDefault::Resource { default_url, usage, kind } => (
+                sys::MLN_PLUGIN_PROPERTY_TYPE_RESOURCE,
+                sys::mln_plugin_property_default {
+                    resource_value: sys::mln_plugin_resource_default {
+                        default_url: sys::mln_buffer_view::from_str(default_url),
+                        use_: usage.bits(),
+                        kind,
+                    },
+                },
+            ),
             PropertyDefault::Enum { default_index, .. } => {
                 let slice = &enum_views[enum_idx];
                 enum_idx += 1;
@@ -2173,6 +2443,7 @@ pub(crate) fn register_layer_type<P: LayerPlugin>(builder: sys::mln_registry_bui
         hit_frame: Some(trampoline_hit_frame::<P>),
         tile_fade_ns: Some(trampoline_tile_fade_ns::<P>),
         lend: Some(trampoline_lend::<P>),
+        decode_resource: Some(trampoline_decode_resource::<P>),
     };
 
     let raw_name = sys::mln_buffer_view::from_str(desc.name);
@@ -2318,12 +2589,14 @@ unsafe extern "C" fn trampoline_create_tile_resources<P: LayerPlugin>(
         let frame = unsafe { CFrame::new(sys::mln_plugin_tile_cx_frame(cx)) };
         let tile = unsafe { CTile::new(sys::mln_plugin_tile_cx_tile(cx)) };
         let mut res = CResources { ptr: unsafe { sys::mln_plugin_tile_cx_resources(cx) } };
+        let paint_resources = CTilePaintResources { ptr: cx };
         let mut tile_cx = TileCx::new(
             EvaluatedLayer::from_backend(&eval),
             variant,
             Frame::from_backend(&frame),
             Tile::from_backend(&tile),
             &mut res,
+            &paint_resources,
         );
         let prev = if previous_tile_resources.is_null() {
             None
@@ -2406,6 +2679,30 @@ unsafe extern "C" fn trampoline_build_tile_geometry<P: LayerPlugin>(
         let mut build_cx = TileBuildCx::from_backend(&mut cx_backend);
         let mut builder = TileGeometryBuilder::from_backend(&mut out_backend);
         plugin.build_tile_geometry(&mut build_cx, &mut builder)
+    }));
+    match result {
+        Ok(Ok(())) => sys::MLN_STATUS_OK,
+        Ok(Err(err)) => status_to_raw(err.status),
+        Err(_) => sys::MLN_STATUS_NATIVE_ERROR,
+    }
+}
+
+unsafe extern "C" fn trampoline_decode_resource<P: LayerPlugin>(
+    user_data: *mut c_void,
+    cx: *const sys::mln_plugin_resource_decode_cx,
+    out: *mut sys::mln_plugin_resource_builder,
+) -> sys::mln_status {
+    if user_data.is_null() || cx.is_null() || out.is_null() {
+        return sys::MLN_STATUS_INVALID_ARGUMENT;
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `user_data` points to `P` (Sync); `cx` and `out` are valid for this call.
+        let plugin = unsafe { &*user_data.cast::<P>() };
+        let cx_backend = CResourceDecodeCx { ptr: cx };
+        let mut out_backend = CResourceBuilder { ptr: out };
+        let api_cx = ResourceDecodeCx::from_backend(&cx_backend);
+        let mut api_out = ResourceBuilder::from_backend(&mut out_backend);
+        plugin.decode_resource(&api_cx, &mut api_out)
     }));
     match result {
         Ok(Ok(())) => sys::MLN_STATUS_OK,

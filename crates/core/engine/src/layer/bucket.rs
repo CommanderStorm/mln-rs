@@ -15,6 +15,7 @@ use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::resources::Resources;
 use crate::layer::bucket_geometry::{BucketGeometry, GeometryUpload, GeometryVec};
+use crate::layer::dynamic::DynamicBucket;
 use crate::layer::paint_property_binder::{LayerBinders, PaintBinders};
 use crate::tile::TileLayer;
 
@@ -153,6 +154,18 @@ impl<B> Stored<B> {
     pub(crate) fn new(bucket: B) -> Self {
         Stored { bucket, id: SimpleIdentity::new(), uploaded: false }
     }
+}
+
+/// The dynamic layer bucket that `bucket` is, if it is one.
+pub(crate) fn dynamic_bucket(bucket: &dyn ErasedBucket) -> Option<&DynamicBucket> {
+    let bucket: &dyn Any = bucket;
+    bucket.downcast_ref::<Stored<DynamicBucket>>().map(|stored| &stored.bucket)
+}
+
+/// The dynamic layer bucket that `bucket` is, if it is one.
+pub(crate) fn dynamic_bucket_mut(bucket: &mut dyn ErasedBucket) -> Option<&mut DynamicBucket> {
+    let bucket: &mut dyn Any = bucket;
+    bucket.downcast_mut::<Stored<DynamicBucket>>().map(|stored| &mut stored.bucket)
 }
 
 /// What the engine does with a bucket, whatever its type.

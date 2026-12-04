@@ -22,7 +22,7 @@ use crate::source::erased::ErasedOrigin;
 use crate::storage::Data;
 use crate::text::glyph_store::GlyphRanges;
 use crate::tile::TileData;
-use crate::tile_store::contents::{Contents, GeometryContents, LayoutResult, release};
+use crate::tile_store::contents::{Answer, Contents, GeometryContents, LayoutResult, release};
 use crate::tile_store::dem::DemContents;
 use crate::tile_store::loading::TileTimes;
 use crate::tile_store::pipeline::{
@@ -275,27 +275,88 @@ impl<'a> TileMut<'a> {
 
     /// Lays the tile out again if it lacked glyphs of a range that failed.
     pub(crate) fn retry_failed_glyphs(&mut self) {
-        self.relayout_if_lacked(|failed| !failed.is_empty());
+        self.relayout_if_lacked(|answer| !answer.failed_glyphs.is_empty());
     }
 
     /// Lays the tile out again if it lacked glyphs of a range in
     /// `recovered`, ranges that loaded after failing.
     pub(crate) fn glyphs_recovered(&mut self, recovered: &GlyphRanges) {
-        self.relayout_if_lacked(|failed| failed.iter().any(|range| recovered.contains(range)));
+        self.relayout_if_lacked(|answer| answer.failed_glyphs.iter().any(|range| recovered.contains(range)));
     }
 
-    /// Lays the tile out again if `lacked` holds for the failed glyph
-    /// ranges of the answer it shows or its work has.
-    fn relayout_if_lacked(&mut self, lacked: impl Fn(&GlyphRanges) -> bool) {
-        let running = self.tile.pipeline.layout().is_some_and(|layout| match &layout.work {
-            LayoutWork::Running(Running { answer, .. }) | LayoutWork::Ready(Resume { answer, .. }) => {
-                lacked(&answer.failed_glyphs)
+    /// Retries failed layout resources for this tile: in place when the tile is
+    /// waiting on dependencies, or by relaying out when a built/shown answer
+    /// lacked one. Re-reports cached permanent failures for the active still
+    /// request.
+    pub(crate) fn retry_failed_layer_resources(&mut self) {
+        if let Pipeline::Layout(layout) = &mut self.tile.pipeline
+            && let LayoutWork::Waiting(waiting) = &mut layout.work
+        {
+            self.store.report_permanent_layer_resource_failures(waiting.wait.layer_resources.held.values());
+            waiting.wait.layer_resources.retry();
+            waiting.wait.revisions = None;
+            return;
+        }
+        match self.tile.pipeline.layout().map(|layout| &layout.work) {
+            Some(LayoutWork::Running(Running { answer, .. }) | LayoutWork::Ready(Resume { answer, .. })) => {
+                self.store.report_permanent_layer_resource_failures(answer.held_layer_resources.values());
             }
-            LayoutWork::Current | LayoutWork::Outdated | LayoutWork::Waiting(_) => false,
+            Some(LayoutWork::Current) | None => {
+                if let Some(geometry) = self.tile.contents().and_then(Contents::geometry) {
+                    self.store.report_permanent_layer_resource_failures(geometry.answer.held_layer_resources.values());
+                }
+            }
+            Some(LayoutWork::Outdated | LayoutWork::Waiting(_)) => {}
+        }
+        self.relayout_if_lacked(|answer| {
+            answer.failed_layer_resources.iter().any(|key| {
+                answer.held_layer_resources.get(key).is_none_or(|resource| {
+                    matches!(resource.state(), crate::layer::layer_resource::ResourceState::Failed { retry: true, .. })
+                })
+            })
         });
-        let shown = (self.tile.contents().and_then(Contents::geometry))
-            .is_some_and(|contents| lacked(&contents.answer.failed_glyphs));
-        if running || shown {
+    }
+
+    /// Restarts transiently failed draw resources held by the tile's shown
+    /// buckets, when the tile isn't already replacing its layout.
+    pub(crate) fn retry_failed_draw_resources(&mut self) {
+        if !self.tile.pipeline.layout().is_some_and(|layout| matches!(layout.work, LayoutWork::Current)) {
+            return;
+        }
+        if let Some(geometry) = self.tile.contents().and_then(Contents::geometry) {
+            self.store.retry_contents_resources(geometry);
+        }
+    }
+
+    /// Lays the tile out again if its layout lacked a file in `recovered`,
+    /// files that loaded after failing.
+    pub(crate) fn layer_resources_recovered(&mut self, recovered: &VecSet<(String, u32, String)>) {
+        self.relayout_if_lacked(|answer| {
+            answer.failed_layer_resources.iter().any(|key| {
+                recovered.iter().any(|(lt, kind, url)| key.layer_type == *lt && key.kind == *kind && key.url == *url)
+            })
+        });
+    }
+
+    /// Lays the tile out again if `lacked` holds for the tile's active answer:
+    /// its in-flight/ready replacement when one exists, or its shown contents
+    /// when `Current`. Always marks a matching shown answer outdated so an
+    /// `Outdated` layout queued for data/style changes won't reuse its cached
+    /// failure, while letting a `Waiting` layout consume recovery in place.
+    fn relayout_if_lacked(&mut self, lacked: impl Fn(&Answer) -> bool) {
+        let shown_lacked =
+            self.tile.contents().and_then(Contents::geometry).is_some_and(|contents| lacked(&contents.answer));
+        if shown_lacked && let Some(shown) = &mut self.tile.shown {
+            shown.answer_outdated = true;
+        }
+        let should_relayout = match self.tile.pipeline.layout().map(|layout| &layout.work) {
+            Some(LayoutWork::Running(Running { answer, .. }) | LayoutWork::Ready(Resume { answer, .. })) => {
+                lacked(answer)
+            }
+            Some(LayoutWork::Current) | None => shown_lacked,
+            Some(LayoutWork::Outdated | LayoutWork::Waiting(_)) => false,
+        };
+        if should_relayout {
             self.relayout();
         }
     }
@@ -316,7 +377,10 @@ impl<'a> TileMut<'a> {
     }
 
     pub(crate) fn apply_reply(&mut self, lane: Lane, id: JobId, body: ReplyBody) {
-        if id.generation != self.tile.pipeline.generation() {
+        let JobId::Tile { generation, .. } = id else {
+            return;
+        };
+        if generation != self.tile.pipeline.generation() {
             // The work goes on with the current generation.
             match &mut self.tile.pipeline {
                 Pipeline::Layout(layout) => layout.work = LayoutWork::Outdated,
@@ -364,6 +428,7 @@ impl<'a> TileMut<'a> {
     /// Shows `contents`, with the source's feature state applied.
     fn install(&mut self, contents: Option<Contents>) {
         let shown = contents.map(|mut contents| {
+            self.store.hold_contents_resources(&mut contents);
             let mut version = 0;
             if let Some(geometry) = contents.geometry_mut() {
                 // New buckets, which no draws copied yet.
@@ -478,7 +543,7 @@ impl<'a> TileMut<'a> {
                     params: LayoutParams { first_load: shown.is_none_or(|shown| shown.world_copy), ..layout.params },
                     resolved: Arc::clone(&answer.resolved),
                 });
-                let id = JobId { tile, generation: layout.generation };
+                let id = JobId::Tile { tile, generation: layout.generation };
                 layout.work = LayoutWork::Running(Running { job: in_flight(id, lane), known, answer, images });
                 (lane, id, job)
             }
@@ -493,7 +558,7 @@ impl<'a> TileMut<'a> {
                     Some(encoding) => Job::Dem { data, encoding },
                     None => Job::Raster { data },
                 };
-                let id = JobId { tile, generation: decode.generation };
+                let id = JobId::Tile { tile, generation: decode.generation };
                 decode.work = DecodeWork::Running { job: in_flight(id, lane), image: Some(image) };
                 (lane, id, job)
             }
@@ -503,7 +568,10 @@ impl<'a> TileMut<'a> {
 
     /// Applies `result`, the reply to job `id` of the current generation.
     fn apply_result(&mut self, id: JobId, result: JobResult) {
-        debug_assert_eq!(id.generation, self.tile.pipeline.generation(), "a reply of the current generation");
+        let JobId::Tile { generation, .. } = id else {
+            return;
+        };
+        debug_assert_eq!(generation, self.tile.pipeline.generation(), "a reply of the current generation");
         let layout = match &mut self.tile.pipeline {
             Pipeline::Layout(layout) => layout,
             Pipeline::Decode(decode) => {
@@ -516,7 +584,7 @@ impl<'a> TileMut<'a> {
                         self.install(Some(Contents::Dem(DemContents::new(dem))));
                     }
                     JobResult::Failed(error) => self.fail_work(error),
-                    JobResult::Laid(_) | JobResult::NeedsDeps(_) | JobResult::NeedsData => {
+                    JobResult::Laid(_) | JobResult::NeedsDeps(_) | JobResult::NeedsData | JobResult::Resource(_) => {
                         self.fail_work(Error::failed("a raster tile's decode answered as a layout"));
                     }
                 };
@@ -556,7 +624,7 @@ impl<'a> TileMut<'a> {
                 if let Some(feature_index) = Arc::get_mut(&mut result.feature_index) {
                     feature_index.set_data(data);
                 }
-                self.install(Some(Contents::Geometry(GeometryContents::new(result, missing, answer, deps))));
+                self.install(Some(Contents::Geometry(Box::new(GeometryContents::new(result, missing, answer, deps)))));
             }
             JobResult::NeedsDeps(needs) if known.is_none() => {
                 let wait = DependencyWait::default();
@@ -577,7 +645,7 @@ impl<'a> TileMut<'a> {
                 layout.work = LayoutWork::Current;
                 tracing::error!(
                     target: log_target::GENERAL,
-                    tile = %job.id.tile.id,
+                    tile = %self.tile.id,
                     "A tile asked again for the dependencies it was given"
                 );
                 self.fail_work(Error::failed("a layout asked again for the dependencies it was given"));
@@ -586,7 +654,7 @@ impl<'a> TileMut<'a> {
                 layout.work = LayoutWork::Current;
                 self.fail_work(error);
             }
-            JobResult::Raster(_) | JobResult::Dem(_) => {
+            JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
                 layout.work = LayoutWork::Current;
                 self.fail_work(Error::failed("a geometry tile's layout answered as a decode"));
             }
@@ -624,14 +692,14 @@ impl<'a> CopyStart<'a> {
         let contents = match &shown.contents {
             Contents::Geometry(contents) => {
                 let layer_render_data = contents.result.layer_render_data.copy_where(|layer| !layer.entry().places());
-                Contents::Geometry(GeometryContents {
+                Contents::Geometry(Box::new(GeometryContents {
                     result: LayoutResult::new(layer_render_data, Arc::clone(&contents.result.feature_index)),
                     missing: contents.missing,
                     answer: contents.answer.clone(),
                     deps: Rc::clone(&contents.deps),
                     textures: contents.textures.clone(),
                     bucket_geometry: contents.bucket_geometry.clone(),
-                })
+                }))
             }
             Contents::Raster(raster) => Contents::Raster(RasterContents::with_shared_image(Arc::clone(&raster.image))),
             Contents::Dem(dem) => Contents::Dem(DemContents::new(dem.dem().clone())),

@@ -55,6 +55,9 @@ pub enum Kind {
     SpriteImage,
     SpriteJSON,
     Image,
+    /// A file that a plugin layer type loads, named by one of its resource
+    /// properties.
+    Plugin,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -319,6 +322,12 @@ impl Resource {
     #[must_use]
     pub fn image(url: &str) -> Resource {
         Resource::new(Kind::Image, url)
+    }
+
+    /// A file that a plugin layer type loads.
+    #[must_use]
+    pub fn plugin(url: &str) -> Resource {
+        Resource::new(Kind::Plugin, url)
     }
 
     #[must_use]

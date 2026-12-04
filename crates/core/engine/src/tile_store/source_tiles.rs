@@ -681,7 +681,7 @@ impl SourceTiles {
 
     #[must_use]
     pub(crate) fn is_loaded(&self) -> bool {
-        self.cover().all(Tile::is_complete)
+        self.cover().all(|tile| tile.is_complete() && tile.resources_settled())
     }
 
     /// Changes each tile whose slot `filter` picks through `f`, as `update`.

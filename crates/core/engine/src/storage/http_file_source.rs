@@ -305,7 +305,7 @@ pub(crate) fn accept_header(resource: &Resource, headers: &[(String, String)]) -
     let format = match resource.kind {
         Kind::Tile => resource.tile_data.as_ref()?.format,
         Kind::Image | Kind::SpriteImage => TileFormat::Image,
-        Kind::Unknown | Kind::Style | Kind::Source | Kind::Glyphs | Kind::SpriteJSON => return None,
+        Kind::Unknown | Kind::Style | Kind::Source | Kind::Glyphs | Kind::SpriteJSON | Kind::Plugin => return None,
     };
     Some(match format {
         TileFormat::Mvt => "application/vnd.mapbox-vector-tile, application/x-protobuf, */*;q=0.1",

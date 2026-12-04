@@ -184,6 +184,82 @@ impl DynamicDefault {
     }
 }
 
+/// Which stages of a dynamic layer read the file a resource property's URL
+/// names ([`DynamicPropertyDesc::resource`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ResourceUse(u32);
+
+impl ResourceUse {
+    pub const NONE: Self = Self(0);
+    /// Drawing reads the file: a tile lays out without waiting for it, and
+    /// its features draw once it has loaded.
+    pub const DRAW: Self = Self(1 << 0);
+    /// The tile's layout reads the file, so the tile waits for it, as for
+    /// its glyphs and images.
+    pub const LAYOUT: Self = Self(1 << 1);
+    pub const ALL: Self = Self(Self::DRAW.0 | Self::LAYOUT.0);
+
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !Self::ALL.0 == 0 { Some(Self(bits)) } else { None }
+    }
+
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether drawing reads the file.
+    #[must_use]
+    pub const fn draws(self) -> bool {
+        self.contains(Self::DRAW)
+    }
+
+    /// Whether the tile's layout reads the file.
+    #[must_use]
+    pub const fn lays_out(self) -> bool {
+        self.contains(Self::LAYOUT)
+    }
+}
+
+impl core::ops::BitOr for ResourceUse {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
+}
+
+impl core::ops::BitOrAssign for ResourceUse {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+/// How a dynamic layer uses the file named by a resource property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ResourceSpec {
+    pub usage: ResourceUse,
+    /// Plugin-defined format tag passed to `decode_resource` and included in
+    /// the resource cache key.
+    pub kind: u32,
+}
+
 /// Description of one property on a [`DynamicStyleLayerType`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicPropertyDesc {
@@ -198,6 +274,10 @@ pub struct DynamicPropertyDesc {
     pub attribute: Option<&'static str>,
     /// Whether any change to this paint property requires tile relayout.
     pub paint_lays_out: bool,
+    /// Set when the property's value is the URL of a file the layer loads: a
+    /// `String` layout property of a geometry layer whose empty value names
+    /// no file.
+    pub resource: Option<ResourceSpec>,
 }
 
 impl DynamicPropertyDesc {
@@ -245,6 +325,8 @@ pub enum DynamicLayerError {
     InvalidAttribute { property: String, reason: &'static str },
     #[error("duplicate paint attribute name '{0}'")]
     DuplicateAttributeName(String),
+    #[error("invalid resource property '{property}': {reason}")]
+    InvalidResource { property: String, reason: &'static str },
 }
 
 /// Validates `desc` without allocating leaked state.
@@ -295,6 +377,9 @@ pub fn validate_dynamic_layer_desc(desc: &DynamicLayerDesc) -> Result<(), Dynami
                 }
             }
         }
+        if prop.resource.is_some() {
+            validate_resource(desc, prop)?;
+        }
         if let Some(attr) = prop.attribute {
             if attr.is_empty() {
                 return Err(DynamicLayerError::InvalidAttribute {
@@ -343,6 +428,29 @@ pub fn validate_dynamic_layer_desc(desc: &DynamicLayerDesc) -> Result<(), Dynami
     Ok(())
 }
 
+fn validate_resource(desc: &DynamicLayerDesc, prop: &DynamicPropertyDesc) -> Result<(), DynamicLayerError> {
+    let Some(spec) = prop.resource else {
+        return Ok(());
+    };
+    let paint = prop.scope == PropertyScope::Paint;
+    let reason = if spec.usage.is_empty() {
+        "resource properties must name at least one stage"
+    } else if !matches!(prop.default, DynamicDefault::String(_)) {
+        "resource properties hold a URL string"
+    } else if paint && spec.usage != ResourceUse::DRAW {
+        "only drawing reads a paint resource property"
+    } else if paint && prop.data_driven {
+        "paint resource properties name one file for the layer"
+    } else if !paint && desc.info.source != SourceKind::Geometry {
+        "layout resource properties need a geometry layer"
+    } else if prop.attribute.is_some() || prop.paint_lays_out {
+        "resource properties take no attribute and don't lay out paint"
+    } else {
+        return Ok(());
+    };
+    Err(DynamicLayerError::InvalidResource { property: prop.name.to_owned(), reason })
+}
+
 /// A validated, process-lifetime dynamic style layer type.
 #[derive(Debug)]
 pub struct DynamicStyleLayerType {
@@ -355,6 +463,13 @@ pub struct DynamicStyleLayerType {
 }
 
 impl DynamicStyleLayerType {
+    /// Whether the layout of the type's tiles reads files
+    /// ([`ResourceUse::lays_out`]).
+    #[must_use]
+    pub fn lays_out_resources(&self) -> bool {
+        self.layout_properties.iter().any(|prop| prop.resource.is_some_and(|spec| spec.usage.lays_out()))
+    }
+
     /// Validates `desc` and leaks a process-lifetime [`DynamicStyleLayerType`].
     /// Validation runs before allocation/leaking so errors never leak.
     pub fn leak(desc: DynamicLayerDesc) -> Result<&'static Self, DynamicLayerError> {
@@ -517,7 +632,28 @@ impl DynamicPropertyValue {
                 "camera expressions are only supported in non-data-driven paint properties",
             ));
         }
+        if desc.resource.is_some() && converted.dependencies().intersects(Dependency::CAMERA) {
+            // A URL that followed the camera would load files as it moves.
+            return Err(ConversionError::new("a resource property's URL can't depend on the camera"));
+        }
         Ok(converted)
+    }
+
+    /// Whether a string resource property's evaluated URL can originate from
+    /// untrusted tile feature data rather than style-authored literals.
+    ///
+    /// A style expression that branches on feature properties (such as `match`
+    /// or `case`) is still style-trusted when every possible output is a
+    /// style-authored literal.
+    #[must_use]
+    pub fn url_from_tile_data(&self) -> bool {
+        let Self::String(PropertyValue::Expression(expression)) = self else {
+            return false;
+        };
+        if expression.is_feature_constant() {
+            return false;
+        }
+        expression.possible_outputs().iter().any(Option::is_none)
     }
 
     #[must_use]
@@ -1084,9 +1220,11 @@ impl DynamicLayerStyle {
         let values = self
             .paint
             .iter()
-            .map(|prop| match prior_iter.next() {
-                Some(p) => prop.transitioned(parameters, p),
-                None => prop.untransitioned(),
+            .zip(self.dynamic_type().paint_properties())
+            .map(|(prop, desc)| match prior_iter.next() {
+                // A file doesn't fade into another: a URL switches at once.
+                Some(p) if desc.resource.is_none() => prop.transitioned(parameters, p),
+                Some(_) | None => prop.untransitioned(),
             })
             .collect();
         DynamicUnevaluatedPaint { values }
@@ -1186,6 +1324,35 @@ impl ErasedLayerStyle for DynamicLayerStyle {
     }
 
     fn populate_font_stack(&self, _out: &mut VecSet<FontStack>) {}
+
+    fn populate_resource_urls(&self, out: &mut VecSet<String>) {
+        let layer_type = self.dynamic_type();
+        let paint = layer_type.paint_properties().iter().zip(&self.paint).map(|(desc, value)| match value {
+            DynamicTransitionable::String(value) => (desc, Some(&value.value)),
+            _ => (desc, None),
+        });
+        let layout = layer_type.layout_properties().iter().zip(&self.layout).map(|(desc, value)| match value {
+            DynamicPropertyValue::String(value) => (desc, Some(value)),
+            _ => (desc, None),
+        });
+        for (desc, value) in paint.chain(layout) {
+            let (Some(_), Some(value), DynamicDefault::String(default)) = (desc.resource, value, &desc.default) else {
+                continue;
+            };
+            let urls = match value {
+                PropertyValue::Undefined => vec![Some((*default).to_owned())],
+                PropertyValue::Constant(url) => vec![Some(url.clone())],
+                PropertyValue::Expression(expression) => {
+                    let mut outputs = expression.possible_outputs();
+                    if !default.is_empty() {
+                        outputs.push(Some((*default).to_owned()));
+                    }
+                    outputs
+                }
+            };
+            out.extend(urls.into_iter().flatten().filter(|url| !url.is_empty()));
+        }
+    }
 
     fn content_elevation(&self) -> Option<&PropertyValue<f32>> {
         None
@@ -1379,7 +1546,15 @@ mod tests {
     use crate::time::Instant;
 
     fn prop(name: &'static str, scope: PropertyScope, default: DynamicDefault) -> DynamicPropertyDesc {
-        DynamicPropertyDesc { name, scope, data_driven: false, default, attribute: None, paint_lays_out: false }
+        DynamicPropertyDesc {
+            name,
+            scope,
+            data_driven: false,
+            default,
+            attribute: None,
+            paint_lays_out: false,
+            resource: None,
+        }
     }
 
     fn base_desc(properties: Vec<DynamicPropertyDesc>) -> DynamicLayerDesc {
@@ -1404,10 +1579,17 @@ mod tests {
                 default: DynamicDefault::Float(0.0),
                 attribute: None,
                 paint_lays_out: false,
+                resource: None,
             })
             .collect();
+        let resource = |scope, default| DynamicPropertyDesc {
+            data_driven: true,
+            resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 0 }),
+            ..prop("model", scope, default)
+        };
+        let invalid_resource = |reason| DynamicLayerError::InvalidResource { property: "model".to_owned(), reason };
 
-        let cases: [(&str, DynamicLayerDesc, DynamicLayerError); 13] = [
+        let cases: [(&str, DynamicLayerDesc, DynamicLayerError); 19] = [
             (
                 "empty layer name",
                 DynamicLayerDesc {
@@ -1520,6 +1702,49 @@ mod tests {
                     },
                 ]),
                 DynamicLayerError::DuplicateAttributeName("a_val".to_owned()),
+            ),
+            (
+                "resource with empty usage",
+                base_desc(vec![DynamicPropertyDesc {
+                    resource: Some(ResourceSpec { usage: ResourceUse::NONE, kind: 0 }),
+                    ..resource(PropertyScope::Layout, DynamicDefault::String(""))
+                }]),
+                invalid_resource("resource properties must name at least one stage"),
+            ),
+            (
+                "resource that isn't a string",
+                base_desc(vec![resource(PropertyScope::Layout, DynamicDefault::Float(0.0))]),
+                invalid_resource("resource properties hold a URL string"),
+            ),
+            (
+                "data-driven resource in paint",
+                base_desc(vec![resource(PropertyScope::Paint, DynamicDefault::String(""))]),
+                invalid_resource("paint resource properties name one file for the layer"),
+            ),
+            (
+                "resource in paint that layout reads",
+                base_desc(vec![DynamicPropertyDesc {
+                    data_driven: false,
+                    resource: Some(ResourceSpec { usage: ResourceUse::LAYOUT.union(ResourceUse::DRAW), kind: 0 }),
+                    ..resource(PropertyScope::Paint, DynamicDefault::String(""))
+                }]),
+                invalid_resource("only drawing reads a paint resource property"),
+            ),
+            (
+                "resource on a layer without geometry",
+                DynamicLayerDesc {
+                    info: LayerTypeInfo { name: "test:dynamic", source: SourceKind::Raster, from_json: true },
+                    properties: vec![resource(PropertyScope::Layout, DynamicDefault::String(""))],
+                },
+                invalid_resource("layout resource properties need a geometry layer"),
+            ),
+            (
+                "resource with an attribute",
+                base_desc(vec![DynamicPropertyDesc {
+                    attribute: Some("a_model"),
+                    ..resource(PropertyScope::Layout, DynamicDefault::String(""))
+                }]),
+                invalid_resource("resource properties take no attribute and don't lay out paint"),
             ),
         ];
 
@@ -1672,6 +1897,50 @@ mod tests {
 
     fn eval_params(now: Instant) -> PropertyEvaluationParameters {
         PropertyEvaluationParameters { now: Some(now), ..PropertyEvaluationParameters::new(0.0) }
+    }
+
+    #[test]
+    fn a_paint_resource_switches_urls_at_once_and_cant_follow_the_camera() {
+        let layer_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
+            info: LayerTypeInfo { name: "test:paint-resource", source: SourceKind::None, from_json: true },
+            properties: vec![DynamicPropertyDesc {
+                resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 3 }),
+                ..prop("model", PropertyScope::Paint, DynamicDefault::String(""))
+            }],
+        })
+        .unwrap();
+        let registry = registry_with(layer_type);
+        let style_of = |model: &str| {
+            let json = format!(
+                r#"{{"version": 8, "sources": {{}}, "transition": {{"duration": 1000}},
+                    "layers": [{{"id": "l", "type": "test:paint-resource", "paint": {{"model": {model}}}}}]}}"#
+            );
+            DynamicLayerStyle::recover(Style::from_json(&registry, &json).unwrap().layer("l").unwrap().style()).unwrap()
+        };
+
+        let t0 = Instant::now();
+        let parameters = TransitionParameters {
+            now: Some(t0),
+            transition: TransitionOptions::with_duration(Duration::from_millis(1000)),
+            global_state_change: None,
+        };
+        let car = style_of(r#""car.glb""#);
+        let truck = style_of(r#"["step", ["zoom"], "truck.glb", 10, "car.glb"]"#);
+        let mut transitioned = truck.transitioned_paint(&parameters, car.untransitioned_paint());
+        assert!(!transitioned.has_transition(), "the URL switches at once");
+        let evaluated = transitioned.evaluate_with_previous(
+            layer_type,
+            &eval_params(t0 + Duration::from_millis(1)),
+            &layer_type.default_evaluated_paint(),
+        );
+        assert_eq!(evaluated.get(0).and_then(DynamicEvaluated::uniform_str), Some("truck.glb"));
+
+        let pitched = style_of(r#"["case", [">", ["pitch"], 30], "car.glb", "truck.glb"]"#);
+        assert_eq!(
+            pitched.paint[0],
+            DynamicTransitionable::String(Transitionable::default()),
+            "camera URLs are refused"
+        );
     }
 
     #[test]

@@ -127,6 +127,7 @@ pub(crate) fn waking_store(
         workers,
         glyphs,
         crate::image::image_store::ImageStore::default(),
+        registry(),
         pool.clone(),
         wake,
     )

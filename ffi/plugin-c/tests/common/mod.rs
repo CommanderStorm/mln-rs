@@ -434,10 +434,15 @@ pub struct CMapHost {
 
 impl CMapHost {
     pub fn new(registry: &Registry, width: u32, height: u32) -> Self {
+        Self::with_asset_path(registry, width, height, "")
+    }
+
+    /// A host whose `asset://` URLs name the files under `asset_path`.
+    pub fn with_asset_path(registry: &Registry, width: u32, height: u32, asset_path: &str) -> Self {
         let mut diag = new_diag();
         let rt_opts = c_abi::mln_runtime_options {
             size: size_of::<c_abi::mln_runtime_options>() as u32,
-            asset_path: mln_buffer_view::empty(),
+            asset_path: mln_buffer_view::from_str(asset_path),
             cache_path: mln_buffer_view::empty(),
             registry: registry.raw(),
         };

@@ -1,4 +1,6 @@
 use mln_style::bitmap::PremultipliedImage;
+#[cfg(not(target_family = "wasm"))]
+use mln_style::bitmap::UnassociatedImage;
 use mln_style::error::Error;
 
 /// The image formats `decode_image` recognizes, by their magic bytes.
@@ -62,6 +64,17 @@ pub fn decode_image(data: &[u8]) -> Result<PremultipliedImage, Error> {
         // The browser build decodes JPEG with the browser (`decoder::decode`).
         #[cfg(target_family = "wasm")]
         Some(ImageType::Jpeg) => Err(Error::unsupported("JPEG Reader: JPEG is decoded by the browser")),
+        None => Err(Error::unsupported(UNSUPPORTED)),
+    }
+}
+
+/// Decodes `data` into straight (unpremultiplied) RGBA8 pixels.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn decode_image_straight(data: &[u8]) -> Result<UnassociatedImage, Error> {
+    match image_type(data) {
+        Some(ImageType::Webp) => crate::image::webp_reader::decode_webp_straight(data),
+        Some(ImageType::Png) => crate::image::png_reader::decode_png_straight(data),
+        Some(ImageType::Jpeg) => crate::image::jpeg_reader::decode_jpeg_straight(data),
         None => Err(Error::unsupported(UNSUPPORTED)),
     }
 }

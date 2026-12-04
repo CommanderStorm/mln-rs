@@ -4,6 +4,7 @@
 pub(crate) mod contents;
 pub(crate) mod dem;
 pub(crate) mod inbox;
+pub(crate) mod layer_resources;
 pub(crate) mod loading;
 pub(crate) mod pipeline;
 pub(crate) mod raster;

@@ -15,6 +15,7 @@ use crate::storage::Data;
 use crate::text::glyph_store::GlyphWait;
 use crate::tile::TileData;
 use crate::tile_store::contents::Answer;
+use crate::tile_store::layer_resources::LayerResourceWait;
 use crate::worker::job::{DataKey, JobId, JobResult, SourceStyle};
 use crate::worker::tile_workers::Lane;
 
@@ -72,8 +73,9 @@ pub(crate) struct Running {
 pub(crate) struct DependencyWait {
     pub(crate) glyphs: GlyphWait,
     pub(crate) images: ImageWait,
+    pub(crate) layer_resources: LayerResourceWait,
     /// The stores' revisions at the last try: only new ones can change it.
-    pub(crate) revisions: Option<(u64, u64)>,
+    pub(crate) revisions: Option<(u64, u64, u64)>,
 }
 
 /// A first try that answered `NeedsDeps`.
@@ -118,7 +120,11 @@ pub(crate) fn outdated_by(result: &JobResult, then: &VecSet<String>, now: &VecSe
     let deps = match result {
         JobResult::Laid(output) => &output.deps,
         JobResult::NeedsDeps(needs) => needs,
-        JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Failed(_) => return false,
+        JobResult::NeedsData
+        | JobResult::Raster(_)
+        | JobResult::Dem(_)
+        | JobResult::Failed(_)
+        | JobResult::Resource(_) => return false,
     };
     deps.unavailable_images.iter().any(|id| now.contains(id))
         || deps.images.keys().any(|id| then.contains(id) && !now.contains(id))

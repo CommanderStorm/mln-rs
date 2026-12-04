@@ -9,7 +9,7 @@
 // The decoder runs in strict mode, so that truncated data and stray bytes or
 // markers fail rather than decode to a partial image.
 
-use mln_style::bitmap::PremultipliedImage;
+use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
 use mln_style::error::Error;
 use mln_style::size::Size;
 use zune_jpeg::JpegDecoder;
@@ -19,6 +19,11 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
 pub(crate) fn decode_jpeg(data: &[u8]) -> Result<PremultipliedImage, Error> {
+    // JPEG pixels are always opaque (alpha = 255), so straight and premultiplied match.
+    decode_jpeg_straight(data).map(|image| PremultipliedImage::from_vec(image.size, image.data))
+}
+
+pub(crate) fn decode_jpeg_straight(data: &[u8]) -> Result<UnassociatedImage, Error> {
     let invalid = |e: DecodeErrors| Error::invalid_argument(format!("invalid JPEG: {e}"));
     let options = DecoderOptions::default().set_strict_mode(true).jpeg_set_out_colorspace(ColorSpace::RGB);
 
@@ -35,7 +40,7 @@ pub(crate) fn decode_jpeg(data: &[u8]) -> Result<PremultipliedImage, Error> {
     };
 
     // zune-jpeg caps both dimensions far below u32::MAX.
-    let mut image = PremultipliedImage::new(Size::new(width as u32, height as u32));
+    let mut image = UnassociatedImage::new(Size::new(width as u32, height as u32));
     for (src, dst) in pixels.as_chunks::<3>().0.iter().zip(image.data.as_chunks_mut::<4>().0) {
         *dst = [src[0], src[1], src[2], 0xff];
     }

@@ -27,8 +27,12 @@ use mln_wire::payload::shared_bytes;
 use mln_wire::shared;
 use parking_lot::Mutex;
 
+use crate::Registry;
+use crate::exec::panic;
 use crate::image::decoder;
+use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::group_by_layout::{LayerGroup, group_layers};
+use crate::layer::layer_resource::{DecodedImage, DecodedResource, ResourceDecodeBuilder};
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::tile_layout::{Dependencies, Discovered, LayoutInput, LayoutParams, Resolved, build, discover};
 use crate::text::glyph::FontFaces;
@@ -48,14 +52,21 @@ pub(crate) struct TileKey {
     pub(crate) id: OverscaledTileID,
 }
 
-/// One generation of a tile's inputs. Generations come from one counter per
-/// source, never per tile, so a tile dropped and made again can't take a
-/// reply addressed to its earlier self. A tile has at most one job in
-/// flight, so `JobId` also names the job.
+/// Identifies one job on a worker: either a tile job (one generation of a
+/// tile's inputs, never reused within a source) or a plugin resource decode job.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct JobId {
-    pub(crate) tile: TileKey,
-    pub(crate) generation: u64,
+pub(crate) enum JobId {
+    Tile { tile: TileKey, generation: u64 },
+    Resource(u64),
+}
+
+impl JobId {
+    pub(crate) fn tile(self) -> Option<TileKey> {
+        match self {
+            JobId::Tile { tile, .. } => Some(tile),
+            JobId::Resource(_) => None,
+        }
+    }
 }
 
 /// Map → worker: the only message.
@@ -74,6 +85,29 @@ pub(crate) struct Reply {
     pub(crate) result: JobResult,
 }
 
+mod resource_layer_type {
+    use mln_wire::{Reader, Writer};
+
+    use super::{DynamicLayerType, Registry};
+
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "mln_wire::Wire derive passes &field")]
+    pub(crate) fn write(layer_type: &&'static DynamicLayerType, w: &mut Writer<'_>) {
+        mln_wire::write_str(w, layer_type.style_type().info().name);
+    }
+
+    pub(crate) fn read(r: &mut Reader<'_>) -> Option<&'static DynamicLayerType> {
+        let name = mln_wire::read_str(r)?;
+        let Some(registry) = r.context::<Registry>() else {
+            return r.fail("a resource job without a registry to resolve its layer type against");
+        };
+        let Some(layer_type) = registry.layer_type(name).and_then(crate::layer::layer_type::ErasedLayerType::dynamic)
+        else {
+            return r.fail("unknown dynamic layer type");
+        };
+        Some(layer_type)
+    }
+}
+
 #[derive(mln_wire::Wire)]
 pub(crate) enum Job {
     Layout(LayoutJob),
@@ -87,6 +121,16 @@ pub(crate) enum Job {
         #[wire(with = "shared_bytes")]
         data: Arc<Vec<u8>>,
         encoding: RasterEncoding,
+    },
+    /// Decodes a plugin layer resource on a worker, producing wire-native
+    /// layout and draw data.
+    Resource {
+        #[wire(with = "resource_layer_type")]
+        layer_type: &'static DynamicLayerType,
+        kind: u32,
+        url: String,
+        #[wire(with = "shared_bytes")]
+        bytes: Arc<Vec<u8>>,
     },
 }
 
@@ -190,6 +234,8 @@ pub(crate) enum JobResult {
     Raster(PremultipliedImage),
     /// A raster-dem tile's DEM, with its border filled from its own edges.
     Dem(DEMData),
+    /// A decoded plugin layer resource.
+    Resource(DecodedResource),
     Failed(Error),
 }
 
@@ -238,6 +284,85 @@ pub(crate) fn run_job(
             let dem = image.and_then(|image| DEMData::new(&image, encoding).map_err(Error::failed));
             guard.finish(dem.map_or_else(JobResult::Failed, JobResult::Dem), JobTimes::default());
         }),
+        Job::Resource { layer_type, kind, url, bytes } => {
+            decode_resource_job(layer_type, kind, &url, &bytes, guard);
+        }
+    }
+}
+
+fn decode_resource_job<F: FnOnce(Reply, JobTimes) + 'static>(
+    layer_type: &'static DynamicLayerType,
+    kind: u32,
+    url: &str,
+    bytes: &[u8],
+    guard: ReplyGuard<F>,
+) {
+    struct PendingImagesState<F: FnOnce(Reply, JobTimes)> {
+        remaining: usize,
+        decoded: Option<DecodedResource>,
+        images: Vec<Option<DecodedImage>>,
+        error: Option<Error>,
+        guard: Option<ReplyGuard<F>>,
+    }
+
+    let mut out = ResourceDecodeBuilder::default();
+    let decoded = panic::catch(|| layer_type.handler().decode_resource(kind, url, bytes, &mut out))
+        .unwrap_or_else(|message| Err(Error::failed(format!("decode_resource panicked: {message}"))));
+    if let Err(error) = decoded {
+        guard.finish(JobResult::Failed(error), JobTimes::default());
+        return;
+    }
+    let (decoded, pending_images) = out.into_parts();
+    if pending_images.is_empty() {
+        guard.finish(JobResult::Resource(decoded), JobTimes::default());
+        return;
+    }
+
+    let count = pending_images.len();
+    let state = Arc::new(Mutex::new(PendingImagesState {
+        remaining: count,
+        decoded: Some(decoded),
+        images: vec![None; count],
+        error: None,
+        guard: Some(guard),
+    }));
+
+    for (index, pending) in pending_images.into_iter().enumerate() {
+        let state = Arc::clone(&state);
+        let premultiplied = pending.premultiplied;
+        decoder::decode_rgba(&pending.bytes, premultiplied, move |result| {
+            let finished = {
+                let mut state = state.lock();
+                match result {
+                    Ok((size, pixels)) => {
+                        state.images[index] =
+                            Some(DecodedImage { width: size.width, height: size.height, premultiplied, pixels });
+                    }
+                    Err(error) => {
+                        if state.error.is_none() {
+                            state.error = Some(error);
+                        }
+                    }
+                }
+                state.remaining -= 1;
+                if state.remaining == 0 {
+                    let guard = state.guard.take();
+                    let outcome = if let Some(error) = state.error.take() {
+                        JobResult::Failed(error)
+                    } else {
+                        let mut decoded = state.decoded.take().unwrap_or_default();
+                        decoded.images = state.images.iter_mut().filter_map(Option::take).collect();
+                        JobResult::Resource(decoded)
+                    };
+                    guard.map(|guard| (guard, outcome))
+                } else {
+                    None
+                }
+            };
+            if let Some((guard, outcome)) = finished {
+                guard.finish(outcome, JobTimes::default());
+            }
+        });
     }
 }
 
@@ -287,7 +412,10 @@ fn layout(
         },
     };
 
-    let tile_id = id.tile.id;
+    let Some(tile_key) = id.tile() else {
+        return (JobResult::Failed(Error::failed("layout job without a tile id")), times);
+    };
+    let tile_id = tile_key.id;
     let input = LayoutInput {
         id: tile_id,
         data: data.as_ref(),
@@ -372,7 +500,7 @@ impl DiscoveryMemo {
     ) -> Option<(Discovered, Dependencies)> {
         let (kept, memoized) = {
             let mut entries = self.entries.lock();
-            let index = entries.iter().position(|(kept, _)| kept.tile == id.tile)?;
+            let index = entries.iter().position(|(kept, _)| kept.tile() == id.tile())?;
             entries.remove(index)?
         };
         let same = kept == *id

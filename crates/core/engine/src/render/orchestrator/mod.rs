@@ -142,8 +142,14 @@ impl RenderOrchestrator {
             threads => JOBS_PER_THREAD * threads,
         };
         let pool_workers = PoolWorkers::new(thread_pool.clone(), jobs);
-        let tile_store =
-            TileStore::new(Box::new(pool_workers), glyph_store, ImageStore::default(), thread_pool.clone(), waker);
+        let tile_store = TileStore::new(
+            Box::new(pool_workers),
+            glyph_store,
+            ImageStore::default(),
+            Arc::clone(&registry),
+            thread_pool.clone(),
+            waker,
+        );
         let placements = Placements::new(&registry);
         RenderOrchestrator {
             registry,
@@ -266,10 +272,11 @@ impl RenderOrchestrator {
         // A still image fails at the first resource error, and nothing
         // requests a failed resource again on its own: each new still image
         // retries them instead of waiting on them or rendering without them.
-        if !clock.continuous
+        let new_still = !clock.continuous
             && update_parameters.still_image_request
-            && update_parameters.still_image_request_id != self.still_image_request_id
-        {
+            && update_parameters.still_image_request_id != self.still_image_request_id;
+        self.tile_store.set_still_mode(!clock.continuous && update_parameters.still_image_request, new_still);
+        if new_still {
             self.still_image_request_id = update_parameters.still_image_request_id;
             // A tile laid out without the glyphs of a failed range lays out
             // again, which requests the range again.
@@ -297,6 +304,9 @@ impl RenderOrchestrator {
             &clock,
             &mut frame,
         );
+        if new_still {
+            self.tile_store.retry_active_layer_resources();
+        }
         let (store, render_sources) = (&self.tile_store, &self.render_sources);
         let dem = |id: &str| store.source(render_sources.get(id)?.tiles()?);
         let grounded = self.terrain.bind(dem, update_parameters, &mut self.events);
@@ -321,6 +331,8 @@ impl RenderOrchestrator {
         if wrap_delta != 0 {
             self.terrain.handle_wrap_jump();
         }
+        let tile_store = &mut self.tile_store;
+        let mut paint_resources_settled = true;
         for (layer, will_render) in self.layers.iter_mut().zip(will_render) {
             if wrap_delta != 0 {
                 layer.handle_wrap_jump(wrap_delta);
@@ -328,12 +340,17 @@ impl RenderOrchestrator {
             if layer.is_renderable() != will_render {
                 layer.set_renderable(will_render);
             }
+            paint_resources_settled &= layer.update_paint_resources(will_render, new_still, &mut |layer_type, refs| {
+                tile_store.hold_resources(layer_type, refs)
+            });
         }
+        self.forward_store_events();
 
         // A frame whose camera would move on the terrain's current ground
         // isn't complete: the map answers the new ground with an update, and
         // a still image draws only the frame of an update that stands on it.
-        frame.loaded = update_parameters.style_loaded && !answered && grounded && self.is_loaded();
+        frame.loaded =
+            update_parameters.style_loaded && !answered && grounded && paint_resources_settled && self.is_loaded();
         if !clock.continuous && !frame.loaded {
             return None;
         }

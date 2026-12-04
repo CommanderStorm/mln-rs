@@ -9,9 +9,10 @@ use std::sync::Arc;
 use crate::backend::{
     AfterGpuHandle, AfterGpuRefBackend, DrawGroupBackend, DrawsBackend, EvaluateCxBackend, EvaluatedLayerBackend,
     FrameBackend, FrameQueryCxMutBackend, FrameQueryCxReadBackend, GroundHeightsHandle, HitCxBackend, HostBackend,
-    IndexBufferHandle, MeshHandle, PaintAttributesHandle, PrepareCxMutBackend, PrepareCxReadBackend, ResourcesBackend,
+    IndexBufferHandle, LoadedResourceHandle, MeshHandle, PaintAttributesHandle, PaintResourcesBackend,
+    PrepareCxMutBackend, PrepareCxReadBackend, ResourceBuilderBackend, ResourceDecodeCxBackend, ResourcesBackend,
     TargetHandle, TextureHandle, TileBackend, TileBuildCxBackend, TileGeometryBackend, TileGeometryBuilderBackend,
-    UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend,
+    UpdateCxMutBackend, UpdateCxReadBackend, VertexBufferHandle, ViewBackend, WeakResourceHandle,
 };
 use crate::error::Result;
 use crate::program::{AttributeFormat, Program, ProgramDesc};
@@ -62,6 +63,73 @@ pub enum PropertyScope {
     Layout,
 }
 
+/// Bitflags declaring which stages of a layer read the file a resource property
+/// names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ResourceUse(u32);
+
+impl ResourceUse {
+    pub const NONE: Self = Self(0);
+    /// Drawing reads the file. A tile lays out without waiting for it:
+    /// [`TileBuildCx::eval_draw_resource`] adds it to the tile, and
+    /// [`Tile::resource`] / [`TileCx::resource`] reads it once it has loaded.
+    pub const DRAW: Self = Self(1 << 0);
+    /// The tile's layout reads the file, so the tile waits for it before
+    /// running [`LayerPlugin::build_tile_geometry`].
+    /// [`TileBuildCx::eval_layout_resource`] reads its compact layout bytes.
+    pub const LAYOUT: Self = Self(1 << 1);
+    pub const ALL: Self = Self(Self::DRAW.0 | Self::LAYOUT.0);
+
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !Self::ALL.0 == 0 { Some(Self(bits)) } else { None }
+    }
+
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[must_use]
+    pub const fn draws(self) -> bool {
+        self.contains(Self::DRAW)
+    }
+
+    #[must_use]
+    pub const fn lays_out(self) -> bool {
+        self.contains(Self::LAYOUT)
+    }
+}
+
+impl core::ops::BitOr for ResourceUse {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
+}
+
+impl core::ops::BitOrAssign for ResourceUse {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
 /// Typed default value for a custom style property.
 #[derive(Clone, Copy, Debug)]
 pub enum PropertyDefault<'a> {
@@ -72,7 +140,17 @@ pub enum PropertyDefault<'a> {
     LatLng(LatLng),
     RotationDegrees(f32),
     String(&'a str),
-    Enum { variants: &'a [&'a str], default_index: u32 },
+    Enum {
+        variants: &'a [&'a str],
+        default_index: u32,
+    },
+    /// The URL of a file the layer loads, which [`LayerPlugin::decode_resource`]
+    /// decodes on a worker. An empty URL names no file.
+    Resource {
+        default_url: &'a str,
+        usage: ResourceUse,
+        kind: u32,
+    },
 }
 
 /// Descriptor for one custom paint or layout property.
@@ -104,6 +182,50 @@ impl<'a> PropertyDesc<'a> {
     #[must_use]
     pub const fn paint_data_driven(name: &'a str, attribute_name: &'a str, default: PropertyDefault<'a>) -> Self {
         Self { name, scope: PropertyScope::Paint, data_driven: true, paint_lays_out: false, attribute_name, default }
+    }
+
+    /// Resource property: a data-driven layout property whose value is the
+    /// URL of a file the layer loads, for a [`LayerInput::GeometryTiles`]
+    /// layer, with resource format `kind` = 0.
+    #[must_use]
+    pub const fn resource(name: &'a str, default_url: &'a str, usage: ResourceUse) -> Self {
+        Self::resource_kind(name, default_url, usage, 0)
+    }
+
+    /// Resource property with an explicit plugin-defined format `kind` tag
+    /// passed to [`LayerPlugin::decode_resource`].
+    #[must_use]
+    pub const fn resource_kind(name: &'a str, default_url: &'a str, usage: ResourceUse, kind: u32) -> Self {
+        Self {
+            name,
+            scope: PropertyScope::Layout,
+            data_driven: true,
+            paint_lays_out: false,
+            attribute_name: "",
+            default: PropertyDefault::Resource { default_url, usage, kind },
+        }
+    }
+
+    /// Paint resource property: a non-data-driven paint property whose value is
+    /// the URL of one file the layer draws with, for a layer of any
+    /// [`LayerInput`], with resource format `kind` = 0.
+    #[must_use]
+    pub const fn paint_resource(name: &'a str, default_url: &'a str) -> Self {
+        Self::paint_resource_kind(name, default_url, 0)
+    }
+
+    /// Paint resource property with an explicit plugin-defined format `kind`
+    /// tag passed to [`LayerPlugin::decode_resource`].
+    #[must_use]
+    pub const fn paint_resource_kind(name: &'a str, default_url: &'a str, kind: u32) -> Self {
+        Self {
+            name,
+            scope: PropertyScope::Paint,
+            data_driven: false,
+            paint_lays_out: false,
+            attribute_name: "",
+            default: PropertyDefault::Resource { default_url, usage: ResourceUse::DRAW, kind },
+        }
     }
 
     /// Layout property.
@@ -590,6 +712,178 @@ impl<'a> UpdateCx<'a> {
     }
 }
 
+/// Alpha representation for host-decoded images in [`ResourceBuilder::add_encoded_image`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageAlpha {
+    /// RGB channels premultiplied by alpha (standard for alpha-blended color textures).
+    Premultiplied,
+    /// Unpremultiplied straight RGBA8 (for non-color data maps such as normals or PBR channels).
+    Straight,
+}
+
+/// Borrowed RGBA8 image decoded by the host's image decoder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecodedImage<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub alpha: ImageAlpha,
+    pub pixels: &'a [u8],
+}
+
+/// Names one load of a resource's file. Every tile that draws with the file
+/// sees the same id, so it keys what a layer makes of the file once, such as
+/// its meshes; a file loaded again after a failure gets a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ResourceId(pub u64);
+
+/// Compact layout data produced by [`LayerPlugin::decode_resource`] via
+/// [`ResourceBuilder::set_layout`], borrowed on tile workers during
+/// [`LayerPlugin::build_tile_geometry`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutResource<'a> {
+    pub id: ResourceId,
+    pub bytes: &'a [u8],
+}
+
+/// A loaded, worker-decoded resource ([`LayerPlugin::decode_resource`]).
+#[derive(Debug)]
+pub struct LoadedResource {
+    inner: Box<dyn LoadedResourceHandle>,
+}
+
+impl LoadedResource {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_handle(inner: Box<dyn LoadedResourceHandle>) -> Self {
+        Self { inner }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> ResourceId {
+        self.inner.id()
+    }
+
+    /// Number of binary draw buffers written by [`ResourceBuilder::add_buffer`].
+    #[must_use]
+    pub fn buffer_count(&self) -> usize {
+        self.inner.buffer_count()
+    }
+
+    /// Binary draw buffer at `index`.
+    #[must_use]
+    pub fn buffer(&self, index: usize) -> Option<&[u8]> {
+        self.inner.buffer(index)
+    }
+
+    /// Number of host-decoded images queued by [`ResourceBuilder::add_encoded_image`].
+    #[must_use]
+    pub fn image_count(&self) -> usize {
+        self.inner.image_count()
+    }
+
+    /// Host-decoded RGBA8 image at `index`.
+    #[must_use]
+    pub fn image(&self, index: usize) -> Option<DecodedImage<'_>> {
+        self.inner.image(index)
+    }
+
+    /// A handle that doesn't keep the resource alive, which tells a layer when
+    /// no tile or layer holds the file anymore, so that it can drop what it
+    /// cached for it (such as GPU meshes or textures).
+    #[must_use]
+    pub fn downgrade(&self) -> WeakResource {
+        self.inner.downgrade()
+    }
+}
+
+/// A handle to a resource that doesn't keep it alive
+/// ([`LoadedResource::downgrade`]).
+#[derive(Clone, Debug)]
+pub struct WeakResource {
+    id: ResourceId,
+    inner: Arc<dyn WeakResourceHandle>,
+}
+
+impl WeakResource {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_handle(id: ResourceId, inner: Arc<dyn WeakResourceHandle>) -> Self {
+        Self { id, inner }
+    }
+
+    #[must_use]
+    pub fn id(&self) -> ResourceId {
+        self.id
+    }
+
+    /// Whether any tile or layer still holds the resource.
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        self.inner.is_alive()
+    }
+}
+
+/// Worker context passed to [`LayerPlugin::decode_resource`].
+pub struct ResourceDecodeCx<'a> {
+    backend: &'a dyn ResourceDecodeCxBackend,
+}
+
+impl<'a> ResourceDecodeCx<'a> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_backend(backend: &'a dyn ResourceDecodeCxBackend) -> Self {
+        Self { backend }
+    }
+
+    /// Plugin-defined format `kind` tag declared on the resource property.
+    #[must_use]
+    pub fn kind(&self) -> u32 {
+        self.backend.kind()
+    }
+
+    /// URL of the resource file being decoded.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        self.backend.url()
+    }
+
+    /// Raw bytes of the resource file.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        self.backend.bytes()
+    }
+}
+
+/// Output builder passed to [`LayerPlugin::decode_resource`].
+pub struct ResourceBuilder<'a> {
+    backend: &'a mut dyn ResourceBuilderBackend,
+}
+
+impl<'a> ResourceBuilder<'a> {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_backend(backend: &'a mut dyn ResourceBuilderBackend) -> Self {
+        Self { backend }
+    }
+
+    /// Writes small layout-only bytes delivered to tile layout workers.
+    pub fn set_layout(&mut self, bytes: &[u8]) -> Result<()> {
+        self.backend.set_layout(bytes)
+    }
+
+    /// Appends a transferable binary draw buffer and returns its 0-based index.
+    pub fn add_buffer(&mut self, bytes: &[u8]) -> Result<usize> {
+        self.backend.add_buffer(bytes)
+    }
+
+    /// Queues an encoded PNG, JPEG, or WebP image for host decoding (using
+    /// `createImageBitmap` on Web Workers in the browser) and returns its
+    /// 0-based image index in [`LoadedResource::image`].
+    pub fn add_encoded_image(&mut self, bytes: &[u8], alpha: ImageAlpha) -> Result<usize> {
+        self.backend.add_encoded_image(bytes, alpha)
+    }
+}
+
 /// Borrowed context for [`LayerInstance::create_tile_resources`].
 pub struct TileCx<'a> {
     evaluated: EvaluatedLayer<'a>,
@@ -597,6 +891,7 @@ pub struct TileCx<'a> {
     frame: Frame<'a>,
     tile: Tile<'a>,
     resources: &'a mut dyn ResourcesBackend,
+    paint_resources: &'a dyn PaintResourcesBackend,
 }
 
 impl<'a> TileCx<'a> {
@@ -608,8 +903,27 @@ impl<'a> TileCx<'a> {
         frame: Frame<'a>,
         tile: Tile<'a>,
         resources: &'a mut dyn ResourcesBackend,
+        paint_resources: &'a dyn PaintResourcesBackend,
     ) -> Self {
-        Self { evaluated, projection_variant, frame, tile, resources }
+        Self { evaluated, projection_variant, frame, tile, resources, paint_resources }
+    }
+
+    /// The draw resource at `index` among those the tile's layout added
+    /// ([`TileBuildCx::eval_draw_resource`]), once its file has loaded and
+    /// decoded. `None` while it loads, after it failed, or for an index the
+    /// layout didn't add. When the file arrives, the engine asks for the
+    /// tile's resources again, handing back the previous ones.
+    #[must_use]
+    pub fn resource(&self, index: u32) -> Option<LoadedResource> {
+        self.tile.resource(index)
+    }
+
+    /// The resource named by the paint resource property at `paint_slot`, once
+    /// its file has loaded and decoded. `None` while it loads, after it failed,
+    /// or when the property's URL is empty.
+    #[must_use]
+    pub fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        self.paint_resources.paint_resource(paint_slot)
     }
 
     #[must_use]
@@ -674,6 +988,14 @@ impl<'a, T: 'static> PrepareCx<'a, T> {
     #[must_use]
     pub fn projection_variant(&self) -> ProjectionVariant {
         self.projection_variant
+    }
+
+    /// The resource named by the paint resource property at `paint_slot`, once
+    /// its file has loaded and decoded. `None` while it loads, after it failed,
+    /// or when the property's URL is empty.
+    #[must_use]
+    pub fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
+        self.ro.paint_resource(paint_slot)
     }
 
     #[must_use]
@@ -788,6 +1110,14 @@ impl<'a> Tile<'a> {
     #[must_use]
     pub fn raster_info(&self) -> Option<RasterTileInfo<'a>> {
         self.backend.raster_info()
+    }
+
+    /// The draw resource at `index` among those this tile's layout added
+    /// ([`TileBuildCx::eval_draw_resource`]), once its file has loaded and
+    /// decoded.
+    #[must_use]
+    pub fn resource(&self, index: u32) -> Option<LoadedResource> {
+        self.backend.resource(index as usize)
     }
 }
 
@@ -947,6 +1277,33 @@ impl<'a> TileBuildCx<'a> {
 
     pub fn eval_layout_str(&mut self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<&str> {
         self.backend.eval_layout_str(layer_index, layout_slot, for_current_feature)
+    }
+
+    /// Evaluates the draw resource property at `layout_slot`
+    /// ([`ResourceUse::DRAW`]) and adds the file it names to the tile, for
+    /// [`Tile::resource`] / [`TileCx::resource`] once the file has loaded.
+    /// Returns the file's index among the tile's draw resources, the same for
+    /// every feature that names the same `(kind, url)`, or `None` for an empty
+    /// URL.
+    pub fn eval_draw_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<u32>> {
+        self.backend.eval_draw_resource(layer_index, layout_slot, for_current_feature)
+    }
+
+    /// Evaluates the layout resource property at `layout_slot`
+    /// ([`ResourceUse::LAYOUT`]) and returns its resolved compact layout bytes,
+    /// or `None` for an empty URL or a file that failed to load or decode.
+    pub fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<LayoutResource<'_>>> {
+        self.backend.eval_layout_resource(layer_index, layout_slot, for_current_feature)
     }
 
     pub fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<u32> {
@@ -1555,6 +1912,14 @@ pub trait LayerPlugin: Send + Sync + 'static {
     /// Optional tile-worker geometry layout hook (required for `LayerInput::GeometryTiles` layers).
     fn build_tile_geometry(&self, _cx: &mut TileBuildCx<'_>, _out: &mut TileGeometryBuilder<'_>) -> Result<()> {
         Ok(())
+    }
+
+    /// Decodes a fetched file into wire-native layout and draw data (`out`).
+    /// Runs once per `(kind, url)` on a worker (worker thread natively, Web
+    /// Worker in the browser). May queue host-decoded images via
+    /// [`ResourceBuilder::add_encoded_image`].
+    fn decode_resource(&self, _cx: &ResourceDecodeCx<'_>, _out: &mut ResourceBuilder<'_>) -> Result<()> {
+        Err(crate::Error::unsupported("the layer type decodes no resources"))
     }
 
     /// Optional query padding radius in pixels for worker-built tile geometry.

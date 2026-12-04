@@ -11,6 +11,10 @@ use crate::image::image::expand_to_rgba;
 use crate::image::premultiply::premultiply;
 
 pub(crate) fn decode_webp(data: &[u8]) -> Result<PremultipliedImage, Error> {
+    decode_webp_straight(data).map(premultiply)
+}
+
+pub(crate) fn decode_webp_straight(data: &[u8]) -> Result<UnassociatedImage, Error> {
     let invalid = |e: image_webp::DecodingError| Error::invalid_argument(format!("invalid WebP: {e}"));
     let mut decoder = image_webp::WebPDecoder::new(Cursor::new(data)).map_err(invalid)?;
 
@@ -26,5 +30,5 @@ pub(crate) fn decode_webp(data: &[u8]) -> Result<PremultipliedImage, Error> {
         expand_to_rgba(&mut rgba, |[r, g, b]| [r, g, b, 255]);
     }
 
-    Ok(premultiply(UnassociatedImage::from_vec(Size::new(width, height), rgba)))
+    Ok(UnassociatedImage::from_vec(Size::new(width, height), rgba))
 }

@@ -17,12 +17,15 @@ use mln_style::layer::SourceKind;
 use mln_style::sort;
 use mln_style::tileset::RasterEncoding;
 
+use crate::Registry;
 use crate::draw::context::Context;
 use crate::draw::dynamic_texture_atlas::DynamicTextureAtlas;
 use crate::draw::identity::SimpleIdentity;
 use crate::exec::pool::TaskGroup;
 use crate::image::image_store::ImageStore;
 use crate::layer::bucket::ErasedBucket;
+use crate::layer::dynamic::DynamicLayerType;
+use crate::layer::layer_resource::{DrawResourceRef, HeldResources};
 use crate::layer::tile_layout::{LayoutParams, Resolved};
 use crate::placement::{BucketKey, LaidBuckets};
 use crate::render::events::RendererEvent;
@@ -34,13 +37,14 @@ use crate::source::source_state::SourceFeatureState;
 use crate::storage::FileSource;
 use crate::text::glyph_store::GlyphStore;
 use crate::tile::OverscaledTileID;
-use crate::tile_store::contents::{Answer, TileAtlases};
+use crate::tile_store::contents::{Answer, Contents, TileAtlases};
 use crate::tile_store::inbox::{Inbox, InboxSender, TileEvent, Waker};
+use crate::tile_store::layer_resources::{LayerResourceStore, LoadCx};
 use crate::tile_store::loading::Load;
 use crate::tile_store::pipeline::{Pipeline, Resume, Waiting};
 use crate::tile_store::source_tiles::{Slot, SourceTiles};
 use crate::tile_store::tile::{Tile, TileLoadOrder, TileOperation};
-use crate::worker::job::{SourceKey, TileKey};
+use crate::worker::job::{JobId, SourceKey, TileKey};
 use crate::worker::tile_workers::{Jobs, TileWorkers};
 
 #[derive(Debug)]
@@ -66,12 +70,16 @@ pub(crate) struct StoreContext {
     pub(crate) glyphs: GlyphStore,
     pub(crate) images: ImageStore,
     pub(crate) atlas: DynamicTextureAtlas,
+    pub(crate) layer_resources: LayerResourceStore,
+    /// The layer types that layout resource names resolve against.
+    registry: Arc<Registry>,
     /// The renderer's workers, which free what tiles let go of.
     pub(crate) pool: TaskGroup,
-    /// Where glyphs load from.
+    /// Where glyphs and layer resources load from.
     pub(crate) file_source: Option<Arc<dyn FileSource>>,
     events: Vec<StoreEvent>,
-    /// What the glyph and image stores reported, in the order they did.
+    /// What the glyph, image and layer resource stores reported, in the
+    /// order they did.
     resource_events: Vec<RendererEvent>,
 }
 
@@ -88,18 +96,63 @@ impl StoreContext {
         self.events.push(StoreEvent::Action { op, tile, source: source.to_owned() });
     }
 
-    /// Takes what the glyph and image stores reported, after a call to one
-    /// of them, so that their events keep the order they happened in.
+    /// Takes what the glyph, image and layer resource stores reported,
+    /// after a call to one of them, so that their events keep the order they
+    /// happened in.
     fn collect_resource_events(&mut self) {
         self.resource_events.extend(self.glyphs.take_events());
         self.resource_events.extend(self.images.take_events());
+        self.resource_events.extend(self.layer_resources.take_events());
+    }
+
+    /// The resources of `refs`, files of `layer_type`, at the same indexes.
+    pub(crate) fn hold_resources(
+        &mut self,
+        layer_type: &'static DynamicLayerType,
+        refs: &[DrawResourceRef],
+    ) -> HeldResources {
+        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
+        let held = self.layer_resources.hold(layer_type, refs, &cx);
+        self.collect_resource_events();
+        held
+    }
+
+    /// The resources of the draw resources of the dynamic buckets in
+    /// `contents`, which a tile is about to show.
+    pub(crate) fn hold_contents_resources(&mut self, contents: &mut Contents) {
+        let Some(geometry) = contents.geometry_mut() else { return };
+        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
+        geometry
+            .result
+            .layer_render_data
+            .hold_resources(|layer_type, urls| self.layer_resources.hold(layer_type, urls, &cx));
+        self.collect_resource_events();
+    }
+
+    /// Restarts transiently failed draw resources held by `geometry`'s dynamic
+    /// buckets, and re-reports cached permanent failures for the active still
+    /// request.
+    pub(crate) fn retry_contents_resources(&mut self, geometry: &crate::tile_store::contents::GeometryContents) {
+        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
+        geometry.result.layer_render_data.retry_resources(|held| self.layer_resources.retry_held(held, &cx));
+        self.collect_resource_events();
+    }
+
+    /// Re-reports cached permanent layout-resource failures for the active
+    /// still request.
+    pub(crate) fn report_permanent_layer_resource_failures<'a>(
+        &mut self,
+        resources: impl IntoIterator<Item = &'a Arc<crate::layer::layer_resource::LayerResource>>,
+    ) {
+        self.layer_resources.report_permanent_failures(resources);
+        self.collect_resource_events();
     }
 
     /// The resume of `waiting`'s job, once the stores have all it needs or
     /// know them missing: packed into the atlas.
     pub(crate) fn resolve(&mut self, waiting: &mut Waiting) -> Option<Resume> {
         let Waiting { lane, needs, wait, images: seen } = waiting;
-        let revisions = (self.glyphs.revision(), self.images.revision());
+        let revisions = (self.glyphs.revision(), self.images.revision(), self.layer_resources.revision());
         if wait.revisions == Some(revisions) {
             return None;
         }
@@ -107,8 +160,12 @@ impl StoreContext {
         self.collect_resource_events();
         let images = self.images.resolve(&needs.images, &mut wait.images);
         self.collect_resource_events();
-        let (Some(glyphs), Some(images)) = (glyphs, images) else {
-            wait.revisions = Some((self.glyphs.revision(), self.images.revision()));
+        let cx = LoadCx { file_source: self.file_source.as_ref(), inbox: &self.inbox };
+        let layer_resources =
+            self.layer_resources.resolve(&needs.layer_resources, &mut wait.layer_resources, &self.registry, &cx);
+        self.collect_resource_events();
+        let (Some(glyphs), Some(images), Some(layer_resources)) = (glyphs, images, layer_resources) else {
+            wait.revisions = Some((self.glyphs.revision(), self.images.revision(), self.layer_resources.revision()));
             return None;
         };
 
@@ -131,9 +188,15 @@ impl StoreContext {
             icons: image_page.icons,
             patterns: image_page.patterns,
             missing_images,
+            layer_resources: layer_resources.resources,
         };
-        let answer =
-            Answer { resolved: Arc::new(resolved), atlases: Some(Rc::new(atlases)), failed_glyphs: glyphs.failed };
+        let answer = Answer {
+            resolved: Arc::new(resolved),
+            atlases: Some(Rc::new(atlases)),
+            failed_glyphs: glyphs.failed,
+            failed_layer_resources: layer_resources.failed,
+            held_layer_resources: std::mem::take(&mut wait.layer_resources.held),
+        };
         Some(Resume { lane: Some(*lane), known: std::mem::take(needs), answer, images: Arc::clone(seen) })
     }
 }
@@ -230,6 +293,7 @@ impl TileStore {
         workers: Box<dyn TileWorkers>,
         glyphs: GlyphStore,
         images: ImageStore,
+        registry: Arc<Registry>,
         pool: TaskGroup,
         wake: Waker,
     ) -> Self {
@@ -240,6 +304,8 @@ impl TileStore {
             glyphs,
             images,
             atlas: DynamicTextureAtlas::new(),
+            layer_resources: LayerResourceStore::default(),
+            registry,
             pool,
             file_source: None,
             events: Vec::new(),
@@ -260,6 +326,16 @@ impl TileStore {
         &mut self.ctx.images
     }
 
+    /// The resources of `refs`, files held by a layer of `layer_type`, at the
+    /// same indexes.
+    pub(crate) fn hold_resources(
+        &mut self,
+        layer_type: &'static DynamicLayerType,
+        refs: &[DrawResourceRef],
+    ) -> HeldResources {
+        self.ctx.hold_resources(layer_type, refs)
+    }
+
     pub(crate) fn atlas(&mut self) -> &mut DynamicTextureAtlas {
         &mut self.ctx.atlas
     }
@@ -276,6 +352,7 @@ impl TileStore {
     /// Runs the tiles' jobs in `workers`, where those in flight run again.
     pub(crate) fn set_workers(&mut self, workers: Box<dyn TileWorkers>) {
         self.ctx.jobs.set_workers(workers, &self.ctx.inbox);
+        self.ctx.layer_resources.workers_replaced();
         for source in self.sources.values_mut() {
             source.update_each(
                 &mut self.ctx,
@@ -357,7 +434,9 @@ impl TileStore {
         while let Some(event) = self.inbox.next() {
             self.take(event);
         }
+        self.ctx.layer_resources.sweep();
         self.glyphs_recovered();
+        self.layer_resources_recovered();
     }
 
     /// Lays out again the tiles that lacked glyphs of a range that has
@@ -370,6 +449,20 @@ impl TileStore {
         for key in &self.order {
             if let Some(source) = self.sources.get_mut(key) {
                 source.update_each(&mut self.ctx, |_| true, |tile| tile.glyphs_recovered(&recovered));
+            }
+        }
+    }
+
+    /// Lays out again the tiles that laid out without a file that has loaded
+    /// since it failed.
+    fn layer_resources_recovered(&mut self) {
+        let recovered = self.ctx.layer_resources.take_recovered();
+        if recovered.is_empty() {
+            return;
+        }
+        for key in &self.order {
+            if let Some(source) = self.sources.get_mut(key) {
+                source.update_each(&mut self.ctx, |_| true, |tile| tile.layer_resources_recovered(&recovered));
             }
         }
     }
@@ -387,16 +480,31 @@ impl TileStore {
                     drop_on_workers(&self.ctx.pool, body);
                     return;
                 }
-                let running = |tile: &Tile| tile.pipeline.in_flight().is_some_and(|job| job.id == id);
-                match find(&mut self.sources, id.tile, running) {
-                    Some((source, tile)) => {
-                        source.update(&tile, &mut self.ctx, |tile| tile.apply_reply(lane, id, body));
+                match id {
+                    JobId::Tile { tile, .. } => {
+                        let running = |tile: &Tile| tile.pipeline.in_flight().is_some_and(|job| job.id == id);
+                        match find(&mut self.sources, tile, running) {
+                            Some((source, tile)) => {
+                                source.update(&tile, &mut self.ctx, |tile| tile.apply_reply(lane, id, body));
+                            }
+                            None => drop_on_workers(&self.ctx.pool, body),
+                        }
                     }
-                    None => drop_on_workers(&self.ctx.pool, body),
+                    JobId::Resource(job_id) => {
+                        let Some(result) = self.ctx.jobs.decode(lane, body) else {
+                            return;
+                        };
+                        let settled = self.ctx.layer_resources.take_decoded(job_id, result);
+                        self.ctx.collect_resource_events();
+                        if settled {
+                            self.ctx.changed();
+                        }
+                    }
                 }
             }
             TileEvent::LaneLost(lane) => {
                 self.ctx.jobs.lost(lane);
+                self.ctx.layer_resources.lane_lost(lane);
                 for source in self.sources.values_mut() {
                     let holds = |slot: &Slot| slot.tile.pipeline.lane() == Some(lane);
                     source.update_each(&mut self.ctx, holds, |tile| tile.lane_lost(lane));
@@ -415,12 +523,21 @@ impl TileStore {
                 self.ctx.glyphs.take_device_fonts(&font_stack, faces);
                 self.ctx.collect_resource_events();
             }
+            TileEvent::LayerResource { url, id, result } => {
+                let settled = self.ctx.layer_resources.take_response(&url, id, result);
+                self.ctx.collect_resource_events();
+                if settled {
+                    self.ctx.changed();
+                }
+            }
         }
     }
 
     /// Moves the tiles' work on, the view's first. Returns whether a tile of
     /// a synchronous source laid out.
     pub(crate) fn drive(&mut self) -> bool {
+        let StoreContext { layer_resources, jobs, inbox, .. } = &mut self.ctx;
+        layer_resources.drive(jobs, inbox);
         let mut tiles: Vec<(TileLoadOrder, usize, OverscaledTileID)> = Vec::new();
         for (index, key) in self.order.iter().enumerate() {
             if let Some(source) = self.sources.get(key) {
@@ -476,6 +593,30 @@ impl TileStore {
                     |slot| !slot.place().is_cached(),
                     |tile| {
                         tile.retry_failed_load();
+                    },
+                );
+            }
+        }
+    }
+
+    /// Updates whether the store is serving a still-image request so cached
+    /// permanent layer-resource failures are re-reported on each new still
+    /// request.
+    pub(crate) fn set_still_mode(&mut self, still: bool, new_request: bool) {
+        self.ctx.layer_resources.set_still_mode(still, new_request);
+    }
+
+    /// Retries failed layout and draw resources of tiles in the active cover,
+    /// after `update_sources` has reconciled which tiles are active vs cached.
+    pub(crate) fn retry_active_layer_resources(&mut self) {
+        for key in &self.order {
+            if let Some(source) = self.sources.get_mut(key) {
+                source.update_each(
+                    &mut self.ctx,
+                    |slot| !slot.place().is_cached(),
+                    |tile| {
+                        tile.retry_failed_layer_resources();
+                        tile.retry_failed_draw_resources();
                     },
                 );
             }

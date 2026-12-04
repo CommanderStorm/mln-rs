@@ -22,9 +22,11 @@ use crate::draw::identity::SimpleIdentity;
 use crate::draw::tile_render_data::TileAtlasTextures;
 use crate::exec::pool::TaskGroup;
 use crate::image::image_store::ImageType;
-use crate::layer::bucket::{ErasedBucket, LayerFeatureStates};
+use crate::layer::bucket::{ErasedBucket, LayerFeatureStates, dynamic_bucket, dynamic_bucket_mut};
 use crate::layer::bucket_geometry::BucketGeometry;
+use crate::layer::dynamic::{DynamicEvaluatedLayer, DynamicLayerType};
 use crate::layer::layer_drawing::{BucketChanges, ChangedBuckets};
+use crate::layer::layer_resource::{DrawResourceRef, HeldResources, LayerResource, LayoutResourceKey};
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::ErasedLayerBucket;
 use crate::layer::tile_layout::{Dependencies, Resolved};
@@ -89,6 +91,39 @@ impl LayoutBuckets {
         if used {
             self.buckets.push(bucket);
         }
+    }
+
+    /// Gives each dynamic bucket the resources of its draw resources, which
+    /// `hold` makes for the bucket's layer type.
+    pub(crate) fn hold_resources(
+        &mut self,
+        mut hold: impl FnMut(&'static DynamicLayerType, &[DrawResourceRef]) -> HeldResources,
+    ) {
+        for laid in &self.laid {
+            let Some(bucket) = dynamic_bucket_mut(&mut *self.buckets[laid.bucket]) else { continue };
+            if bucket.draw_resources.is_empty() || !bucket.held.is_empty() {
+                continue;
+            }
+            let Some(layer) = DynamicEvaluatedLayer::recover_ref(&*laid.layer) else { continue };
+            bucket.held = hold(layer.dynamic_type(), &bucket.draw_resources);
+        }
+    }
+
+    /// Calls `retry` for each dynamic bucket's held draw resources.
+    pub(crate) fn retry_resources(&self, mut retry: impl FnMut(&HeldResources)) {
+        for bucket in &self.buckets {
+            if let Some(bucket) = dynamic_bucket(&**bucket)
+                && !bucket.held.is_empty()
+            {
+                retry(&bucket.held);
+            }
+        }
+    }
+
+    /// Whether every file that the dynamic buckets draw with has loaded or
+    /// failed.
+    pub(crate) fn resources_settled(&self) -> bool {
+        self.buckets.iter().filter_map(|bucket| dynamic_bucket(&**bucket)).all(|bucket| bucket.held.are_settled())
     }
 
     /// Frees the room for the values of layers that weren't laid out.
@@ -275,6 +310,12 @@ pub(crate) struct Answer {
     pub(crate) atlases: Option<Rc<TileAtlases>>,
     /// The glyph ranges it lacked glyphs of because they failed to load.
     pub(crate) failed_glyphs: GlyphRanges,
+    /// The layout resources it lacked because they failed to load or decode.
+    pub(crate) failed_layer_resources: VecSet<LayoutResourceKey>,
+    /// Keeps resolved layout resources alive while the tile's layout runs and
+    /// while the installed tile is shown, so sibling tiles share the cached
+    /// decode without re-fetching.
+    pub(crate) held_layer_resources: VecMap<LayoutResourceKey, Arc<LayerResource>>,
 }
 
 impl Answer {
@@ -332,6 +373,20 @@ impl Answer {
         let patterns = images_of(&resolved.patterns, ImageType::Pattern);
         let missing_images: VecSet<_> =
             resolved.missing_images.iter().filter(|id| deps.images.contains_key(*id)).cloned().collect();
+        let layer_resources: VecMap<_, _> = resolved
+            .layer_resources
+            .iter()
+            .filter(|(key, _)| deps.layer_resources.contains(*key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let failed_layer_resources: VecSet<_> =
+            self.failed_layer_resources.iter().filter(|key| deps.layer_resources.contains(*key)).cloned().collect();
+        let held_layer_resources: VecMap<_, _> = self
+            .held_layer_resources
+            .iter()
+            .filter(|(key, _)| deps.layer_resources.contains(*key))
+            .map(|(key, value)| (key.clone(), Arc::clone(value)))
+            .collect();
 
         let glyph_count = |positions: &GlyphPositions| positions.values().map(BTreeMap::len).sum::<usize>();
         let shaping_count = |shaping: &ShapeResults| {
@@ -342,6 +397,7 @@ impl Answer {
             && icons.len() == resolved.icons.len()
             && patterns.len() == resolved.patterns.len()
             && missing_images.len() == resolved.missing_images.len()
+            && layer_resources.len() == resolved.layer_resources.len()
         {
             return None;
         }
@@ -357,12 +413,14 @@ impl Answer {
             BinUse::Glyph(..) => false,
             BinUse::Dummy => true,
         });
-        let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images };
+        let resolved = Resolved { glyphs, shaping, icons, patterns: patterns.clone(), missing_images, layer_resources };
         let atlases = TileAtlases { glyphs: glyph_lease, images: image_lease, pattern_positions: patterns };
         Some(Answer {
             resolved: Arc::new(resolved),
             atlases: Some(Rc::new(atlases)),
             failed_glyphs: self.failed_glyphs.clone(),
+            failed_layer_resources,
+            held_layer_resources,
         })
     }
 }
@@ -541,7 +599,7 @@ impl GeometryContents {
 
 /// What a tile draws.
 pub(crate) enum Contents {
-    Geometry(GeometryContents),
+    Geometry(Box<GeometryContents>),
     /// A raster tile's image.
     Raster(RasterContents),
     /// A raster-dem tile's DEM.
@@ -566,7 +624,9 @@ impl Contents {
     pub(crate) fn stamp(&self, place: ViewPlace) -> Option<(SimpleIdentity, [u64; 2])> {
         match (self, place) {
             (Contents::Geometry(contents), ViewPlace::Laid(index)) => {
-                Some((contents.result.layer_render_data.laid(index)?.bucket.id(), [0, 0]))
+                let bucket = contents.result.layer_render_data.laid(index)?.bucket;
+                let resources = dynamic_bucket(bucket).map_or(0, |bucket| bucket.held.revision());
+                Some((bucket.id(), [resources, 0]))
             }
             (Contents::Raster(raster), ViewPlace::Own) => Some(raster.stamp()),
             (Contents::Dem(dem), ViewPlace::Own) => Some(dem.stamp()),
@@ -654,12 +714,8 @@ impl Contents {
 /// tiles would otherwise spend frames freeing them; the atlas leases drop
 /// here, on the render thread.
 pub(crate) fn release(contents: Contents, pool: &TaskGroup) {
-    if let Contents::Geometry(GeometryContents {
-        result: LayoutResult { layer_render_data, feature_index },
-        answer,
-        ..
-    }) = contents
-    {
+    if let Contents::Geometry(geometry) = contents {
+        let GeometryContents { result: LayoutResult { layer_render_data, feature_index }, answer, .. } = *geometry;
         drop_on_workers(pool, (layer_render_data, feature_index));
         drop(answer);
     }

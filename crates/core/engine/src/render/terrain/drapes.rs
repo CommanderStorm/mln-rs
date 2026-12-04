@@ -229,6 +229,8 @@ struct LayerKey {
     passes: RenderPass,
     /// The number of the layer's tiles among the key's.
     tiles: usize,
+    /// The layer's paint and `update()`-requested resource revision.
+    resources: (u64, u64),
 }
 
 /// What a drape's layers draw it from, but for its side: their values,
@@ -289,11 +291,11 @@ impl DrapeKey {
             && self.bearing == drawn.bearing
             && same_paint
             && self.layers.len() == drawn.layers.len()
-            && self
-                .layers
-                .iter()
-                .zip(&drawn.layers)
-                .all(|(layer, drawn)| Arc::ptr_eq(&layer.evaluated, &drawn.evaluated) && layer.tiles == drawn.tiles)
+            && self.layers.iter().zip(&drawn.layers).all(|(layer, drawn)| {
+                Arc::ptr_eq(&layer.evaluated, &drawn.evaluated)
+                    && layer.tiles == drawn.tiles
+                    && layer.resources == drawn.resources
+            })
     }
 
     /// Whether `drawn` has the same stack structure (lighting mode, bearing,
@@ -318,11 +320,11 @@ impl DrapeKey {
             && self.same_global_state(drawn)
             && same_non_zoom_paint
             && self.layers.len() == drawn.layers.len()
-            && self
-                .layers
-                .iter()
-                .zip(&drawn.layers)
-                .all(|(layer, drawn)| Arc::ptr_eq(&layer.style, &drawn.style) && layer.passes == drawn.passes)
+            && self.layers.iter().zip(&drawn.layers).all(|(layer, drawn)| {
+                Arc::ptr_eq(&layer.style, &drawn.style)
+                    && layer.passes == drawn.passes
+                    && layer.resources == drawn.resources
+            })
     }
 
     /// Whether a drape drawn from `drawn` differs only by a zoom change within
@@ -568,6 +570,7 @@ impl Drapes {
                 evaluated: Arc::clone(&base.evaluated_properties),
                 passes: base.passes,
                 tiles: key.tiles.len() - start,
+                resources: layer.paint_resources_revision(),
             });
         }
     }

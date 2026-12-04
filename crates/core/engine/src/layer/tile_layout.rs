@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use mln_style::collections::VecSet;
+use mln_style::collections::{VecMap, VecSet};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{GlobalStateMap, UnavailableImages};
@@ -17,6 +17,7 @@ use crate::image::image_store::{ImageDependencies, ImageType};
 use crate::layer::bucket_parameters::BucketParameters;
 use crate::layer::filter_groups::FilterGroups;
 use crate::layer::group_by_layout::LayerGroup;
+use crate::layer::layer_resource::{LayoutResource, LayoutResourceKey};
 use crate::layer::layer_type::ErasedLayout;
 use crate::layer::layout::LayoutParameters;
 use crate::map::MapMode;
@@ -83,12 +84,16 @@ pub(crate) struct Dependencies {
     /// The images that `image` expressions found unavailable, which the
     /// layout branched on.
     pub(crate) unavailable_images: VecSet<String>,
+    /// The files the layout reads, each carrying whether its URL came from
+    /// tile data.
+    pub(crate) layer_resources: VecSet<LayoutResourceKey>,
 }
 
 impl Dependencies {
     /// Whether `resolved` answers every one of these: each glyph has a
-    /// position or is known missing, each text its shaping, and each image a
-    /// position of its type or is known missing.
+    /// position or is known missing, each text its shaping, each image a
+    /// position of its type or is known missing, and each layout resource has
+    /// settled.
     pub(crate) fn satisfied_by(&self, resolved: &Resolved) -> bool {
         let glyphs = self.glyphs.glyphs.iter().all(|(font_stack, ids)| {
             resolved
@@ -110,13 +115,14 @@ impl Dependencies {
             };
             positions.contains_key(id) || resolved.missing_images.contains(id)
         });
-        glyphs && shapes && images
+        let layer_resources = self.layer_resources.iter().all(|key| resolved.layer_resources.contains_key(key));
+        glyphs && shapes && images && layer_resources
     }
 }
 
 /// What a layout's dependencies resolved to: where its glyphs and images are
-/// in the atlas pages the render thread packed them into, and the shaping of
-/// the text that font faces draw. No bitmaps or pixels.
+/// in the atlas pages the render thread packed them into, the shaping of
+/// the text that font faces draw, and any decoded layout resource data.
 #[derive(Debug, Default, mln_wire::Wire)]
 pub struct Resolved {
     /// `None` for a glyph that no font has, or whose range failed.
@@ -129,6 +135,10 @@ pub struct Resolved {
     /// The requested images that are missing, which a layout lays out
     /// without.
     pub(crate) missing_images: VecSet<String>,
+    /// Compact layout data for the files the layout reads; `None` for one
+    /// that failed, which it lays out without.
+    #[wire(with = "crate::layer::layer_resource::resolved_wire")]
+    pub(crate) layer_resources: VecMap<LayoutResourceKey, Option<Arc<LayoutResource>>>,
 }
 
 impl Resolved {
@@ -210,6 +220,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
                     glyph_pbfs: input.glyph_pbfs,
                     glyph_dependencies: &mut discovered.dependencies.glyphs,
                     image_dependencies: &mut discovered.dependencies.images,
+                    layer_resource_dependencies: &mut discovered.dependencies.layer_resources,
                     available_images: input.available_images,
                     unavailable_images: &unavailable_images,
                     filter_groups: &mut discovered.filter_groups,
@@ -266,6 +277,7 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
                     glyph_pbfs: input.glyph_pbfs,
                     glyph_dependencies: &mut GlyphDependencies::default(),
                     image_dependencies: &mut ImageDependencies::default(),
+                    layer_resource_dependencies: &mut VecSet::new(),
                     available_images: input.available_images,
                     unavailable_images: &UnavailableImages::new(),
                     filter_groups: &mut filter_groups,

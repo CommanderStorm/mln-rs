@@ -32,35 +32,53 @@ impl From<Vec<u8>> for Encoded {
     }
 }
 
-/// The size of a `JobId` in a header.
-const JOB_ID_SIZE: usize = 8 + 1 + 2 + 1 + 4 + 4 + 8;
+/// The size of a tile `JobId` payload in a header.
+const TILE_JOB_ID_SIZE: usize = 8 + 1 + 2 + 1 + 4 + 4 + 8;
 
 /// Appends a job frame's header: `id`.
 pub(crate) fn write_job_header(bytes: &mut Vec<u8>, id: &JobId) {
-    let JobId { tile: TileKey { source: SourceKey(source), id: tile }, generation } = *id;
-    bytes.extend_from_slice(&source.to_le_bytes());
-    bytes.push(tile.overscaled_z);
-    bytes.extend_from_slice(&tile.wrap.to_le_bytes());
-    bytes.push(tile.canonical.z);
-    bytes.extend_from_slice(&tile.canonical.x.to_le_bytes());
-    bytes.extend_from_slice(&tile.canonical.y.to_le_bytes());
-    bytes.extend_from_slice(&generation.to_le_bytes());
+    match *id {
+        JobId::Tile { tile: TileKey { source: SourceKey(source), id: tile }, generation } => {
+            bytes.push(0);
+            bytes.extend_from_slice(&source.to_le_bytes());
+            bytes.push(tile.overscaled_z);
+            bytes.extend_from_slice(&tile.wrap.to_le_bytes());
+            bytes.push(tile.canonical.z);
+            bytes.extend_from_slice(&tile.canonical.x.to_le_bytes());
+            bytes.extend_from_slice(&tile.canonical.y.to_le_bytes());
+            bytes.extend_from_slice(&generation.to_le_bytes());
+        }
+        JobId::Resource(id) => {
+            bytes.push(1);
+            bytes.extend_from_slice(&id.to_le_bytes());
+        }
+    }
 }
 
 /// Reads a job frame's header: its id, and the bytes after it.
 pub(crate) fn read_job_id(bytes: &[u8]) -> Option<(JobId, &[u8])> {
-    let (header, rest) = bytes.split_at_checked(JOB_ID_SIZE)?;
-    let (source, header) = header.split_first_chunk::<8>()?;
-    let (&[overscaled_z], header) = header.split_first_chunk::<1>()?;
-    let (wrap, header) = header.split_first_chunk::<2>()?;
-    let (&[z], header) = header.split_first_chunk::<1>()?;
-    let (x, header) = header.split_first_chunk::<4>()?;
-    let (y, header) = header.split_first_chunk::<4>()?;
-    let (generation, _) = header.split_first_chunk::<8>()?;
-    let canonical = CanonicalTileID { z, x: u32::from_le_bytes(*x), y: u32::from_le_bytes(*y) };
-    let tile = OverscaledTileID { overscaled_z, wrap: i16::from_le_bytes(*wrap), canonical };
-    let tile = TileKey { source: SourceKey(u64::from_le_bytes(*source)), id: tile };
-    Some((JobId { tile, generation: u64::from_le_bytes(*generation) }, rest))
+    let (&[tag], rest) = bytes.split_first_chunk::<1>()?;
+    match tag {
+        0 => {
+            let (header, rest) = rest.split_at_checked(TILE_JOB_ID_SIZE)?;
+            let (source, header) = header.split_first_chunk::<8>()?;
+            let (&[overscaled_z], header) = header.split_first_chunk::<1>()?;
+            let (wrap, header) = header.split_first_chunk::<2>()?;
+            let (&[z], header) = header.split_first_chunk::<1>()?;
+            let (x, header) = header.split_first_chunk::<4>()?;
+            let (y, header) = header.split_first_chunk::<4>()?;
+            let (generation, _) = header.split_first_chunk::<8>()?;
+            let canonical = CanonicalTileID { z, x: u32::from_le_bytes(*x), y: u32::from_le_bytes(*y) };
+            let tile = OverscaledTileID { overscaled_z, wrap: i16::from_le_bytes(*wrap), canonical };
+            let tile = TileKey { source: SourceKey(u64::from_le_bytes(*source)), id: tile };
+            Some((JobId::Tile { tile, generation: u64::from_le_bytes(*generation) }, rest))
+        }
+        1 => {
+            let (id, rest) = rest.split_first_chunk::<8>()?;
+            Some((JobId::Resource(u64::from_le_bytes(*id)), rest))
+        }
+        _ => None,
+    }
 }
 
 /// Appends a reply's header: the job's id and how long its stages took.

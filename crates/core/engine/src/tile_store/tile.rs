@@ -168,6 +168,14 @@ impl Tile {
         self.settled && !self.is_pending()
     }
 
+    /// Whether every file that the tile's shown buckets draw with has loaded
+    /// or failed.
+    pub(crate) fn resources_settled(&self) -> bool {
+        self.contents()
+            .and_then(Contents::geometry)
+            .is_none_or(|geometry| geometry.result.layer_render_data.resources_settled())
+    }
+
     pub(crate) fn has_work(&self) -> bool {
         self.pipeline.has_work()
     }

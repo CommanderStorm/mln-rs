@@ -425,6 +425,13 @@ impl Parser {
     pub fn font_stacks(&self) -> VecSet<FontStack> {
         crate::layer::font_stacks(self.layers.iter().map(Layer::style))
     }
+
+    /// The URLs of the files that the layers' resource properties name in
+    /// the style alone.
+    #[must_use]
+    pub fn resource_urls(&self) -> VecSet<String> {
+        crate::layer::resource_urls(self.layers.iter().map(Layer::style))
+    }
 }
 
 struct LayerEntry<'a> {

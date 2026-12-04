@@ -27,8 +27,12 @@ extern "C" {
 
 pub(crate) struct BrowserDecoder;
 
-impl ImageDecoder for BrowserDecoder {
-    fn decode(&self, data: &[u8], kind: ImageType, done: DecodeDone) {
+impl BrowserDecoder {
+    pub(crate) fn decode_straight(
+        data: &[u8],
+        kind: ImageType,
+        done: Box<dyn FnOnce(Result<UnassociatedImage, Error>)>,
+    ) {
         // The blob copies the bytes now; the caller keeps its own.
         let blob = web_sys::Blob::new_with_u8_array_sequence(&js_sys::Array::of1(&Uint8Array::from(data)));
         wasm_bindgen_futures::spawn_local(async move {
@@ -36,19 +40,22 @@ impl ImageDecoder for BrowserDecoder {
                 Ok(blob) => decode_image(&blob).await,
                 Err(error) => Err(error),
             };
-            done(match image {
-                Ok(image) => Ok(premultiply(image)),
-                Err(error) => {
-                    let error = error.as_string().unwrap_or_else(|| format!("{error:?}"));
-                    let format = match kind {
-                        ImageType::Png => "PNG",
-                        ImageType::Webp => "WebP",
-                        ImageType::Jpeg => "JPEG",
-                    };
-                    Err(Error::invalid_argument(format!("invalid {format}: {error}")))
-                }
-            });
+            done(image.map_err(|error| {
+                let error = error.as_string().unwrap_or_else(|| format!("{error:?}"));
+                let format = match kind {
+                    ImageType::Png => "PNG",
+                    ImageType::Webp => "WebP",
+                    ImageType::Jpeg => "JPEG",
+                };
+                Error::invalid_argument(format!("invalid {format}: {error}"))
+            }));
         });
+    }
+}
+
+impl ImageDecoder for BrowserDecoder {
+    fn decode(&self, data: &[u8], kind: ImageType, done: DecodeDone) {
+        Self::decode_straight(data, kind, Box::new(move |result| done(result.map(premultiply))));
     }
 }
 

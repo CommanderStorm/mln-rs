@@ -42,6 +42,11 @@ impl Error {
     }
 
     #[must_use]
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self::new(Status::Unsupported, message)
+    }
+
+    #[must_use]
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(Status::NotFound, message)
     }

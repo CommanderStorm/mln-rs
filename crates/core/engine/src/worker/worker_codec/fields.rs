@@ -13,6 +13,7 @@ use mln_wire::{Context, Reader, Request, Wire, Writer};
 
 use crate::Registry;
 use crate::layer::bucket::ErasedBucket;
+use crate::layer::layer_resource::LayoutResource;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::query::feature_index::FeatureIndex;
 use crate::tile::cut::SharedAncestor;
@@ -99,6 +100,23 @@ impl shared::Kind for SharedAvailableImages {
     }
 }
 
+/// The `shared::Kind` of the compact layout data produced by `Job::Resource`,
+/// sent once per worker instance and shared across every tile layout that
+/// names the resource.
+pub(crate) struct SharedLayoutResource;
+
+impl shared::Kind for SharedLayoutResource {
+    type Value = LayoutResource;
+
+    fn write(resource: &LayoutResource, w: &mut Writer<'_>) {
+        resource.write(w);
+    }
+
+    fn read(r: &mut Reader<'_>) -> Option<Arc<LayoutResource>> {
+        LayoutResource::read(r).map(Arc::new)
+    }
+}
+
 /// One side's tables of the values that cross once per worker instance,
 /// one per kind. As a context, it gives out each table.
 pub(crate) struct Tables {
@@ -107,6 +125,7 @@ pub(crate) struct Tables {
     layers: Table<SharedLayer>,
     evaluated_layers: Table<SharedEvaluatedLayer>,
     expressions: Table<SharedExpression>,
+    layer_resources: Table<SharedLayoutResource>,
     ancestors: Table<SharedAncestor>,
 }
 
@@ -118,18 +137,20 @@ impl Tables {
             layers: Table::new(role),
             evaluated_layers: Table::new(role),
             expressions: Table::new(role),
+            layer_resources: Table::new(role),
             ancestors: Table::new(role),
         }
     }
 
     /// The tables, in the order the lists of keys to forget are in.
-    fn all(&mut self) -> [&mut dyn ErasedTable; 6] {
+    fn all(&mut self) -> [&mut dyn ErasedTable; 7] {
         [
             &mut self.source_styles,
             &mut self.available_images,
             &mut self.layers,
             &mut self.evaluated_layers,
             &mut self.expressions,
+            &mut self.layer_resources,
             &mut self.ancestors,
         ]
     }

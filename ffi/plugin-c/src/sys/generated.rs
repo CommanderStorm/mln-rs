@@ -779,6 +779,40 @@ pub struct mln_plugin_paint_attributes {
 pub struct mln_plugin_ground_heights {
     _unused: [u8; 0],
 }
+/// Worker context for a layer type's decode_resource callback, borrowed.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_resource_decode_cx {
+    _unused: [u8; 0],
+}
+/// Builder filled by a layer type's decode_resource callback, borrowed.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_resource_builder {
+    _unused: [u8; 0],
+}
+/** Owned handle to a worker-decoded resource.
+
+ Lifetimes:
+ Safe to read and release (via mln_plugin_loaded_resource_release()) from any
+ thread. Views returned from its accessors stay valid until this handle is
+ released.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_loaded_resource {
+    _unused: [u8; 0],
+}
+/** Owned non-owning handle to a worker-decoded resource
+ (mln_plugin_loaded_resource_downgrade()).
+
+ Lifetimes:
+ Safe to query, clone, and release (via mln_plugin_weak_resource_release())
+ from any thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_weak_resource {
+    _unused: [u8; 0],
+}
 /// Straight (non-premultiplied) extended-sRGB RGBA color.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1111,8 +1145,35 @@ pub const MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG: mln_plugin_property_type = 4;
 pub const MLN_PLUGIN_PROPERTY_TYPE_ROTATION: mln_plugin_property_type = 5;
 pub const MLN_PLUGIN_PROPERTY_TYPE_STRING: mln_plugin_property_type = 6;
 pub const MLN_PLUGIN_PROPERTY_TYPE_ENUM: mln_plugin_property_type = 7;
+/** The URL of a file the layer loads, which the layer type's decode_resource
+ callback decodes on a worker. An empty URL names no file.
+
+ - In layout scope (MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, data-driven):
+   names a file per feature.
+ - In paint scope (any input, not data-driven,
+ MLN_PLUGIN_RESOURCE_USE_DRAW): names one file for the layer, switching URLs
+ without a transition.*/
+pub const MLN_PLUGIN_PROPERTY_TYPE_RESOURCE: mln_plugin_property_type = 8;
 /// Runtime type of a dynamic layer style property.
 pub type mln_plugin_property_type = u32;
+/** Drawing reads the file. A tile lays out without waiting for it:
+ mln_plugin_tile_build_cx_eval_draw_resource() adds it to the tile, and
+ mln_plugin_tile_get_resource() reads it once it has loaded.*/
+pub const MLN_PLUGIN_RESOURCE_USE_DRAW: mln_plugin_resource_use_flag = 1;
+/** The tile's layout reads the file, so the tile waits for it before running
+ build_tile_geometry(). mln_plugin_tile_build_cx_eval_layout_resource()
+ reads its compact layout bytes.*/
+pub const MLN_PLUGIN_RESOURCE_USE_LAYOUT: mln_plugin_resource_use_flag = 2;
+/// Which stages of a layer read the file that a resource property names.
+pub type mln_plugin_resource_use_flag = u32;
+/// A set of mln_plugin_resource_use_flag bits.
+pub type mln_plugin_resource_use_flags = u32;
+/// RGB channels premultiplied by alpha.
+pub const MLN_PLUGIN_IMAGE_ALPHA_PREMULTIPLIED: mln_plugin_image_alpha = 0;
+/// Unpremultiplied straight RGBA8.
+pub const MLN_PLUGIN_IMAGE_ALPHA_STRAIGHT: mln_plugin_image_alpha = 1;
+/// Alpha representation for host-decoded resource images.
+pub type mln_plugin_image_alpha = u32;
 pub const MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN: mln_plugin_property_flag = 1;
 pub const MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT: mln_plugin_property_flag = 2;
 /// Flags for a dynamic layer style property.
@@ -1127,6 +1188,14 @@ pub struct mln_plugin_enum_default {
     pub variant_count: usize,
     pub default_index: u32,
 }
+/// Default URL, usage flags, and format kind of a resource style property.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_resource_default {
+    pub default_url: mln_buffer_view,
+    pub use_: mln_plugin_resource_use_flags,
+    pub kind: u32,
+}
 /// Default value for a dynamic property, tagged by `type`.
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -1139,6 +1208,7 @@ pub union mln_plugin_property_default {
     pub rotation_degrees: f32,
     pub string_value: mln_buffer_view,
     pub enum_value: mln_plugin_enum_default,
+    pub resource_value: mln_plugin_resource_default,
 }
 /// Description of one style property on a plugin layer type.
 #[repr(C)]
@@ -1572,6 +1642,13 @@ pub type mln_plugin_layer_lend_fn = ::core::option::Option<
         parameters: *const mln_plugin_lend_parameters,
     ),
 >;
+pub type mln_plugin_layer_decode_resource_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        cx: *const mln_plugin_resource_decode_cx,
+        out: *mut mln_plugin_resource_builder,
+    ) -> mln_status,
+>;
 /// Callback table for a plugin layer type.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1590,6 +1667,8 @@ pub struct mln_plugin_layer_vtable {
     pub hit: mln_plugin_layer_hit_fn,
     pub hit_frame: mln_plugin_layer_hit_frame_fn,
     pub lend: mln_plugin_layer_lend_fn,
+    /// Required when the layer type declares a resource property.
+    pub decode_resource: mln_plugin_layer_decode_resource_fn,
 }
 /** Descriptor for registering a plugin layer type on a registry builder.
 
@@ -1623,6 +1702,28 @@ pub struct mln_plugin_raster_tile_info {
     pub height: u32,
     /// Premultiplied RGBA8 pixel bytes, borrowed for the callback.
     pub pixels: mln_buffer_view,
+}
+/// Host-decoded RGBA8 image borrowed from a loaded resource.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_decoded_image {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub alpha: mln_plugin_image_alpha,
+    /// RGBA8 pixel bytes, borrowed while the loaded resource handle stays alive.
+    pub pixels: mln_buffer_view,
+}
+/** Compact layout data of a resolved layout resource, borrowed for the
+ callback.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_layout_resource {
+    pub size: u32,
+    /// Load id of the decoded resource.
+    pub id: u64,
+    /// Layout bytes written by mln_plugin_resource_builder_set_layout().
+    pub bytes: mln_buffer_view,
 }
 /** Snapshot of frame-level parameters.
 
@@ -2575,6 +2676,13 @@ unsafe extern "C" {
     pub fn mln_plugin_tile_cx_tile(
         cx: *const mln_plugin_tile_cx,
     ) -> *const mln_plugin_tile;
+    /** Returns an owned handle to the loaded paint resource at `paint_slot` inside
+ create_tile_resources(), or null if it has not loaded, failed, or the URL
+ is empty. Release with mln_plugin_loaded_resource_release().*/
+    pub fn mln_plugin_tile_cx_get_paint_resource(
+        cx: *const mln_plugin_tile_cx,
+        paint_slot: u32,
+    ) -> *mut mln_plugin_loaded_resource;
     /// Returns the evaluated layer values inside prepare().
     pub fn mln_plugin_prepare_cx_evaluated(
         cx: *const mln_plugin_prepare_cx,
@@ -2603,6 +2711,13 @@ unsafe extern "C" {
         cx: *const mln_plugin_prepare_cx,
         tile_id: mln_tile_id,
     ) -> *mut ::core::ffi::c_void;
+    /** Returns an owned handle to the loaded paint resource at `paint_slot` inside
+ prepare(), or null if it has not loaded, failed, or the URL is empty.
+ Release with mln_plugin_loaded_resource_release().*/
+    pub fn mln_plugin_prepare_cx_get_paint_resource(
+        cx: *const mln_plugin_prepare_cx,
+        paint_slot: u32,
+    ) -> *mut mln_plugin_loaded_resource;
     /// Takes and clears pending tile change flags for `tile_id`.
     pub fn mln_plugin_prepare_cx_take_tile_changes(
         cx: *mut mln_plugin_prepare_cx,
@@ -2688,6 +2803,97 @@ unsafe extern "C" {
     pub fn mln_plugin_tile_raster_info(
         tile: *const mln_plugin_tile,
         out_info: *mut mln_plugin_raster_tile_info,
+    ) -> mln_status;
+    /** Obtains `tile`'s draw resource at `index` among those its layout added
+ (mln_plugin_tile_build_cx_eval_draw_resource()), once its file has loaded
+ and decoded.
+
+ When the file arrives, the library calls create_tile_resources for the tile
+ again.
+
+ Returns null while the file loads, after it failed, or for an index the
+ layout didn't add. When non-null, release with
+ mln_plugin_loaded_resource_release().*/
+    pub fn mln_plugin_tile_get_resource(
+        tile: *const mln_plugin_tile,
+        index: usize,
+    ) -> *mut mln_plugin_loaded_resource;
+    /** Returns the load id of `resource`. Every tile that draws with the file sees
+ the same id, so it keys what a layer makes of the file once; a file loaded
+ again after a failure gets a new one.*/
+    pub fn mln_plugin_loaded_resource_id(
+        resource: *const mln_plugin_loaded_resource,
+    ) -> u64;
+    /// Returns the number of binary draw buffers in `resource`.
+    pub fn mln_plugin_loaded_resource_buffer_count(
+        resource: *const mln_plugin_loaded_resource,
+    ) -> usize;
+    /** Reads binary draw buffer `index` of `resource` into `out_bytes`.
+
+ Returns:
+ - MLN_STATUS_NOT_FOUND if `index` is out of range.*/
+    pub fn mln_plugin_loaded_resource_buffer(
+        resource: *const mln_plugin_loaded_resource,
+        index: usize,
+        out_bytes: *mut mln_buffer_view,
+    ) -> mln_status;
+    /// Returns the number of host-decoded images in `resource`.
+    pub fn mln_plugin_loaded_resource_image_count(
+        resource: *const mln_plugin_loaded_resource,
+    ) -> usize;
+    /** Reads host-decoded image `index` of `resource` into `out_image`.
+
+ Returns:
+ - MLN_STATUS_NOT_FOUND if `index` is out of range.*/
+    pub fn mln_plugin_loaded_resource_image(
+        resource: *const mln_plugin_loaded_resource,
+        index: usize,
+        out_image: *mut mln_plugin_decoded_image,
+    ) -> mln_status;
+    /** Downgrades `resource` to a non-owning weak handle that reports when no tile
+ or layer still holds the resource. Release with
+ mln_plugin_weak_resource_release().*/
+    pub fn mln_plugin_loaded_resource_downgrade(
+        resource: *const mln_plugin_loaded_resource,
+    ) -> *mut mln_plugin_weak_resource;
+    /// Releases an owned loaded resource handle. Safe with null.
+    pub fn mln_plugin_loaded_resource_release(resource: *mut mln_plugin_loaded_resource);
+    /// Returns whether any tile or layer still holds `resource`.
+    pub fn mln_plugin_weak_resource_is_alive(
+        resource: *const mln_plugin_weak_resource,
+    ) -> bool;
+    /// Releases an owned weak resource handle. Safe with null.
+    pub fn mln_plugin_weak_resource_release(resource: *mut mln_plugin_weak_resource);
+    /// Returns the plugin-defined format `kind` tag of the resource being decoded.
+    pub fn mln_plugin_resource_decode_cx_kind(
+        cx: *const mln_plugin_resource_decode_cx,
+    ) -> u32;
+    /// Returns the resolved URL of the resource being decoded.
+    pub fn mln_plugin_resource_decode_cx_url(
+        cx: *const mln_plugin_resource_decode_cx,
+    ) -> mln_buffer_view;
+    /// Returns the fetched bytes of the resource being decoded.
+    pub fn mln_plugin_resource_decode_cx_bytes(
+        cx: *const mln_plugin_resource_decode_cx,
+    ) -> mln_buffer_view;
+    /// Sets the small layout-only bytes for tile workers.
+    pub fn mln_plugin_resource_builder_set_layout(
+        builder: *mut mln_plugin_resource_builder,
+        bytes: mln_buffer_view,
+    ) -> mln_status;
+    /// Appends a binary draw buffer and writes its 0-based index to `out_index`.
+    pub fn mln_plugin_resource_builder_add_buffer(
+        builder: *mut mln_plugin_resource_builder,
+        bytes: mln_buffer_view,
+        out_index: *mut usize,
+    ) -> mln_status;
+    /** Queues an encoded PNG, JPEG, or WebP image for host decoding and writes its
+ 0-based index to `out_index`.*/
+    pub fn mln_plugin_resource_builder_add_encoded_image(
+        builder: *mut mln_plugin_resource_builder,
+        bytes: mln_buffer_view,
+        alpha: mln_plugin_image_alpha,
+        out_index: *mut usize,
     ) -> mln_status;
     /// Converts logical `pixels` to tile units for `tile_id` at `zoom`.
     pub fn mln_plugin_tile_pixels_to_tile_units(
@@ -2850,6 +3056,41 @@ unsafe extern "C" {
         layout_slot: u32,
         for_current_feature: bool,
         out_index: *mut u32,
+    ) -> mln_status;
+    /** Evaluates draw resource property `layout_slot` of layer `layer_index`
+ (MLN_PLUGIN_RESOURCE_USE_DRAW) and adds the file it names to the tile, for
+ mln_plugin_tile_get_resource() once the file has loaded.
+
+ Writes the file's index among the tile's draw resources, the same for every
+ feature that names the same URL, to `out_index`, and sets `out_has_resource`
+ to false for an empty URL, which names no file.
+
+ Returns:
+ - MLN_STATUS_INVALID_ARGUMENT if `layout_slot` isn't a draw resource
+   property.*/
+    pub fn mln_plugin_tile_build_cx_eval_draw_resource(
+        cx: *mut mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_has_resource: *mut bool,
+        out_index: *mut u32,
+    ) -> mln_status;
+    /** Evaluates layout resource property `layout_slot` of layer `layer_index`
+ (MLN_PLUGIN_RESOURCE_USE_LAYOUT) and reads its resolved layout bytes into
+ `out_resource`.
+
+ Returns:
+ - MLN_STATUS_NOT_FOUND for an empty URL or a file that failed to load or
+   decode.
+ - MLN_STATUS_INVALID_ARGUMENT if `layout_slot` isn't a layout resource
+   property.*/
+    pub fn mln_plugin_tile_build_cx_eval_layout_resource(
+        cx: *mut mln_plugin_tile_build_cx,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+        out_resource: *mut mln_plugin_layout_resource,
     ) -> mln_status;
     /// Returns the number of filter-selected features in the source layer.
     pub fn mln_plugin_tile_build_cx_feature_count(

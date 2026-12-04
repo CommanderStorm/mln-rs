@@ -107,8 +107,8 @@ async function setup(module) {
     return 0;
   });
 
-  const vtable = alloc(56, 4);
-  view().setUint32(vtable + 0, 56, true);
+  const vtable = alloc(60, 4);
+  view().setUint32(vtable + 0, 60, true);
   view().setUint32(
     vtable + 4,
     glue.mlnWebUpcallPointer("mln_plugin_layer_create_instance_fn"),

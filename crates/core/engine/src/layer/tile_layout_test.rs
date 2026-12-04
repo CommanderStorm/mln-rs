@@ -124,7 +124,7 @@ fn run(layers: &[Arc<dyn ErasedEvaluatedLayer>], available: &[&str], resolved: R
         params: params(),
         resolved: Arc::new(resolved),
     };
-    let run = Run { id: JobId { tile, generation: 1 }, job: Job::Layout(job), superseded: Arc::default() };
+    let run = Run { id: JobId::Tile { tile, generation: 1 }, job: Job::Layout(job), superseded: Arc::default() };
     InlineWorkers::run(run).result
 }
 
@@ -174,6 +174,12 @@ fn dependencies_are_satisfied_once_each_is_answered() {
     let stack = vec!["Test".to_owned()];
     let a = GlyphID::from(u16::from(b'a'));
     let text = vec!['a'];
+    let style_key = crate::layer::layer_resource::LayoutResourceKey::new("test:models", 0, "file:///a.bin", false);
+    // Remote URLs share one key regardless of `from_tile_data` so URL-only lookup works.
+    assert_eq!(
+        crate::layer::layer_resource::LayoutResourceKey::new("test:models", 0, "https://example.com/a.glb", false),
+        crate::layer::layer_resource::LayoutResourceKey::new("test:models", 0, "https://example.com/a.glb", true),
+    );
     let dependencies = Dependencies {
         glyphs: GlyphDependencies {
             glyphs: VecMap::from([(stack.clone(), [a].into_iter().collect())]),
@@ -183,6 +189,7 @@ fn dependencies_are_satisfied_once_each_is_answered() {
             .into_iter()
             .collect(),
         unavailable_images: VecSet::new(),
+        layer_resources: VecSet::from([style_key.clone()]),
     };
     let image = StyleImage::new(
         "image".to_owned(),
@@ -206,9 +213,10 @@ fn dependencies_are_satisfied_once_each_is_answered() {
         icons: [("icon".to_owned(), position.clone())].into_iter().collect(),
         patterns: [("pattern".to_owned(), position.clone())].into_iter().collect(),
         missing_images: VecSet::new(),
+        layer_resources: VecMap::from([(style_key.clone(), None)]),
     };
 
-    let cases: [(&str, Change, bool); 5] = [
+    let cases: [(&str, Change, bool); 6] = [
         ("everything answered", |_| {}, true),
         (
             "the pattern missing",
@@ -225,6 +233,16 @@ fn dependencies_are_satisfied_once_each_is_answered() {
             |resolved| {
                 let position = resolved.patterns.remove("pattern").unwrap();
                 resolved.icons.insert("pattern".to_owned(), position);
+            },
+            false,
+        ),
+        (
+            "layout resource answered with opposite trust",
+            |resolved| {
+                let mut key = resolved.layer_resources.keys().next().unwrap().clone();
+                resolved.layer_resources.clear();
+                key.refused = true;
+                resolved.layer_resources.insert(key, None);
             },
             false,
         ),

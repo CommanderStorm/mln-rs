@@ -100,6 +100,7 @@
 
 pub mod bucket;
 pub mod dynamic;
+pub mod layer_resource;
 
 /// The binders of a layer type's data-driven paint values: what a bucket
 /// keeps of each feature's values for its layers' draws, which feature

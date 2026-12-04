@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use crate::error::Result;
 use crate::layer::{
-    AfterGpu, Composite, DrawGroup, EvaluatedLayer, Frame, GroundHeights, HitInfo, IndexBuffer, LoadedFeatureInfo,
-    Mesh, MeshDesc, PaintAttributes, RasterTileInfo, Resources, Target, Texture, Tile, TileGeometry, VertexBinding,
-    VertexBuffer, View,
+    AfterGpu, Composite, DecodedImage, DrawGroup, EvaluatedLayer, Frame, GroundHeights, HitInfo, ImageAlpha,
+    IndexBuffer, LayoutResource, LoadedFeatureInfo, LoadedResource, Mesh, MeshDesc, PaintAttributes, RasterTileInfo,
+    ResourceId, Resources, Target, Texture, Tile, TileGeometry, VertexBinding, VertexBuffer, View, WeakResource,
 };
 use crate::program::{Program, ProgramDesc};
 use crate::source::TileResponse;
@@ -72,6 +72,31 @@ pub trait AfterGpuHandle: Send + Sync + Debug + Any {
     fn push(&self, callback: Box<dyn FnOnce(GpuEnd) + Send + 'static>) -> Result<()>;
     fn clone_handle(&self) -> Result<Arc<dyn AfterGpuHandle>>;
     fn as_any(&self) -> &dyn Any;
+}
+
+pub trait LoadedResourceHandle: Send + Sync + Debug + Any {
+    fn id(&self) -> ResourceId;
+    fn buffer_count(&self) -> usize;
+    fn buffer(&self, index: usize) -> Option<&[u8]>;
+    fn image_count(&self) -> usize;
+    fn image(&self, index: usize) -> Option<DecodedImage<'_>>;
+    fn downgrade(&self) -> WeakResource;
+}
+
+pub trait WeakResourceHandle: Send + Sync + Debug + Any {
+    fn is_alive(&self) -> bool;
+}
+
+pub trait ResourceDecodeCxBackend {
+    fn kind(&self) -> u32;
+    fn url(&self) -> &str;
+    fn bytes(&self) -> &[u8];
+}
+
+pub trait ResourceBuilderBackend {
+    fn set_layout(&mut self, bytes: &[u8]) -> Result<()>;
+    fn add_buffer(&mut self, bytes: &[u8]) -> Result<usize>;
+    fn add_encoded_image(&mut self, bytes: &[u8], alpha: ImageAlpha) -> Result<usize>;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,6 +177,8 @@ pub trait TileBackend {
     fn geometry_indexes(&self, stream_index: usize) -> Option<IndexBuffer>;
     fn paint_attributes(&self, res: &mut Resources<'_>, evaluated: EvaluatedLayer<'_>) -> Option<PaintAttributes>;
     fn raster_info(&self) -> Option<RasterTileInfo<'_>>;
+    /// The tile's draw resource at `index`, once it has loaded and decoded.
+    fn resource(&self, index: usize) -> Option<LoadedResource>;
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +196,13 @@ pub trait UpdateCxMutBackend {
     fn pick_tiles(&mut self, tiles: &[TileId]) -> Result<()>;
 }
 
-pub trait PrepareCxReadBackend {
+/// Paint resources held by a layer for its declarative paint resource
+/// properties (by paint slot).
+pub trait PaintResourcesBackend {
+    fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource>;
+}
+
+pub trait PrepareCxReadBackend: PaintResourcesBackend {
     fn tile_count(&self) -> usize;
     fn tile(&self, index: usize) -> Option<Tile<'_>>;
     fn picked_tiles(&self) -> Vec<TileId>;
@@ -204,6 +237,18 @@ pub trait TileBuildCxBackend {
     ) -> Result<f32>;
     fn eval_layout_str(&mut self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<&str>;
     fn eval_layout_enum(&self, layer_index: usize, layout_slot: u32, for_current_feature: bool) -> Result<u32>;
+    fn eval_draw_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<u32>>;
+    fn eval_layout_resource(
+        &mut self,
+        layer_index: usize,
+        layout_slot: u32,
+        for_current_feature: bool,
+    ) -> Result<Option<LayoutResource<'_>>>;
     fn feature_count(&self) -> usize;
     fn load_feature(&mut self, selected_index: usize) -> Result<LoadedFeatureInfo>;
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>>;

@@ -3,10 +3,12 @@
 // calling thread natively, and the browser's on wasm, which answers later
 // from the event loop, on the thread that asked.
 
-use mln_style::bitmap::PremultipliedImage;
+use mln_style::bitmap::{PremultipliedImage, UnassociatedImage};
 use mln_style::error::Error;
+use mln_style::size::Size;
 
 use crate::image::image::{ImageType, UNSUPPORTED, image_type};
+use crate::image::premultiply::premultiply;
 
 /// What `decode_image` returns.
 pub(crate) type DecodeResult = Result<PremultipliedImage, Error>;
@@ -36,6 +38,28 @@ pub(crate) fn decode(data: &[u8], done: impl FnOnce(DecodeResult) + 'static) {
     platform_decode(data, kind, done);
 }
 
+/// Decodes `data` into RGBA8 pixels, either premultiplied or straight alpha.
+pub(crate) fn decode_rgba(
+    data: &[u8],
+    premultiplied: bool,
+    done: impl FnOnce(Result<(Size, Vec<u8>), Error>) + 'static,
+) {
+    let Some(kind) = image_type(data) else {
+        done(Err(Error::unsupported(UNSUPPORTED)));
+        return;
+    };
+    platform_decode_straight(data, kind, move |result| {
+        done(result.map(|image| {
+            if premultiplied {
+                let image = premultiply(image);
+                (image.size, image.data)
+            } else {
+                (image.size, image.data)
+            }
+        }));
+    });
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn platform_decode(data: &[u8], _kind: ImageType, done: impl FnOnce(DecodeResult)) {
     done(crate::image::image::decode_image(data));
@@ -44,6 +68,20 @@ fn platform_decode(data: &[u8], _kind: ImageType, done: impl FnOnce(DecodeResult
 #[cfg(target_family = "wasm")]
 fn platform_decode(data: &[u8], kind: ImageType, done: impl FnOnce(DecodeResult) + 'static) {
     crate::image::browser_decoder::BrowserDecoder.decode(data, kind, Box::new(done));
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn platform_decode_straight(data: &[u8], _kind: ImageType, done: impl FnOnce(Result<UnassociatedImage, Error>)) {
+    done(crate::image::image::decode_image_straight(data));
+}
+
+#[cfg(target_family = "wasm")]
+fn platform_decode_straight(
+    data: &[u8],
+    kind: ImageType,
+    done: impl FnOnce(Result<UnassociatedImage, Error>) + 'static,
+) {
+    crate::image::browser_decoder::BrowserDecoder::decode_straight(data, kind, Box::new(done));
 }
 
 #[cfg(test)]
@@ -64,10 +102,7 @@ mod tests {
     #[test]
     fn native_decoder_answers_at_once() {
         assert_eq!(decode_now(b"GIF89a").unwrap_err().message, UNSUPPORTED);
-        let png = crate::image::encode_png(&PremultipliedImage::from_vec(
-            mln_style::size::Size::new(1, 1),
-            vec![64, 0, 0, 128],
-        ));
+        let png = crate::image::encode_png(&PremultipliedImage::from_vec(Size::new(1, 1), vec![64, 0, 0, 128]));
         let image = decode_now(&png).unwrap();
         assert_eq!(image.data, vec![64, 0, 0, 128]);
     }

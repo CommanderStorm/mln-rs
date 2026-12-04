@@ -183,7 +183,7 @@ fn data_reply(key: crate::worker::job::SourceKey, id: OverscaledTileID, load: u6
 fn job_style(run: &Run) -> &Arc<crate::worker::job::SourceStyle> {
     match &run.job {
         Job::Layout(job) => &job.style,
-        Job::Raster { .. } | Job::Dem { .. } => panic!("not a layout job"),
+        Job::Raster { .. } | Job::Dem { .. } | Job::Resource { .. } => panic!("not a layout job"),
     }
 }
 
@@ -310,8 +310,15 @@ fn a_revived_tile_drops_the_reply_meant_for_the_one_before() {
     tile.set_data(Some(features(&[2])));
     tile.update();
     let new = manual.take();
-    assert_eq!(old.id.tile, new.id.tile);
-    assert_ne!(old.id.generation, new.id.generation);
+    let (
+        crate::worker::job::JobId::Tile { tile: old_tile, generation: old_gen },
+        crate::worker::job::JobId::Tile { tile: new_tile, generation: new_gen },
+    ) = (old.id, new.id)
+    else {
+        panic!("expected tile jobs");
+    };
+    assert_eq!(old_tile, new_tile);
+    assert_ne!(old_gen, new_gen);
 
     manual.reply(InlineWorkers::run(old));
     tile.update();

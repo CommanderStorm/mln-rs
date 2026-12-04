@@ -398,6 +398,8 @@ pub const MLN_RESOURCE_KIND_GLYPHS: mln_resource_kind = 4;
 pub const MLN_RESOURCE_KIND_SPRITE_IMAGE: mln_resource_kind = 5;
 pub const MLN_RESOURCE_KIND_SPRITE_JSON: mln_resource_kind = 6;
 pub const MLN_RESOURCE_KIND_IMAGE: mln_resource_kind = 7;
+/// A file that a plugin layer type's resource property names.
+pub const MLN_RESOURCE_KIND_PLUGIN: mln_resource_kind = 8;
 /// The kind of a resource that the library loads.
 pub type mln_resource_kind = u32;
 /// The cache or the network.
@@ -644,7 +646,8 @@ pub const MLN_RESOURCE_KIND_FLAG_GLYPHS: mln_resource_kind_flag = 16;
 pub const MLN_RESOURCE_KIND_FLAG_SPRITE_IMAGE: mln_resource_kind_flag = 32;
 pub const MLN_RESOURCE_KIND_FLAG_SPRITE_JSON: mln_resource_kind_flag = 64;
 pub const MLN_RESOURCE_KIND_FLAG_IMAGE: mln_resource_kind_flag = 128;
-pub const MLN_RESOURCE_KIND_FLAG_ALL: mln_resource_kind_flag = 255;
+pub const MLN_RESOURCE_KIND_FLAG_PLUGIN: mln_resource_kind_flag = 256;
+pub const MLN_RESOURCE_KIND_FLAG_ALL: mln_resource_kind_flag = 511;
 /// A resource kind, as a bit in a set.
 pub type mln_resource_kind_flag = u32;
 /// A set of mln_resource_kind_flag bits.
@@ -4391,6 +4394,40 @@ pub struct mln_plugin_paint_attributes {
 pub struct mln_plugin_ground_heights {
     _unused: [u8; 0],
 }
+/// Worker context for a layer type's decode_resource callback, borrowed.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_resource_decode_cx {
+    _unused: [u8; 0],
+}
+/// Builder filled by a layer type's decode_resource callback, borrowed.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_resource_builder {
+    _unused: [u8; 0],
+}
+/** Owned handle to a worker-decoded resource.
+
+ Lifetimes:
+ Safe to read and release (via mln_plugin_loaded_resource_release()) from any
+ thread. Views returned from its accessors stay valid until this handle is
+ released.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_loaded_resource {
+    _unused: [u8; 0],
+}
+/** Owned non-owning handle to a worker-decoded resource
+ (mln_plugin_loaded_resource_downgrade()).
+
+ Lifetimes:
+ Safe to query, clone, and release (via mln_plugin_weak_resource_release())
+ from any thread.*/
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_weak_resource {
+    _unused: [u8; 0],
+}
 /// Straight (non-premultiplied) extended-sRGB RGBA color.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -4723,8 +4760,35 @@ pub const MLN_PLUGIN_PROPERTY_TYPE_LAT_LNG: mln_plugin_property_type = 4;
 pub const MLN_PLUGIN_PROPERTY_TYPE_ROTATION: mln_plugin_property_type = 5;
 pub const MLN_PLUGIN_PROPERTY_TYPE_STRING: mln_plugin_property_type = 6;
 pub const MLN_PLUGIN_PROPERTY_TYPE_ENUM: mln_plugin_property_type = 7;
+/** The URL of a file the layer loads, which the layer type's decode_resource
+ callback decodes on a worker. An empty URL names no file.
+
+ - In layout scope (MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, data-driven):
+   names a file per feature.
+ - In paint scope (any input, not data-driven,
+ MLN_PLUGIN_RESOURCE_USE_DRAW): names one file for the layer, switching URLs
+ without a transition.*/
+pub const MLN_PLUGIN_PROPERTY_TYPE_RESOURCE: mln_plugin_property_type = 8;
 /// Runtime type of a dynamic layer style property.
 pub type mln_plugin_property_type = u32;
+/** Drawing reads the file. A tile lays out without waiting for it:
+ mln_plugin_tile_build_cx_eval_draw_resource() adds it to the tile, and
+ mln_plugin_tile_get_resource() reads it once it has loaded.*/
+pub const MLN_PLUGIN_RESOURCE_USE_DRAW: mln_plugin_resource_use_flag = 1;
+/** The tile's layout reads the file, so the tile waits for it before running
+ build_tile_geometry(). mln_plugin_tile_build_cx_eval_layout_resource()
+ reads its compact layout bytes.*/
+pub const MLN_PLUGIN_RESOURCE_USE_LAYOUT: mln_plugin_resource_use_flag = 2;
+/// Which stages of a layer read the file that a resource property names.
+pub type mln_plugin_resource_use_flag = u32;
+/// A set of mln_plugin_resource_use_flag bits.
+pub type mln_plugin_resource_use_flags = u32;
+/// RGB channels premultiplied by alpha.
+pub const MLN_PLUGIN_IMAGE_ALPHA_PREMULTIPLIED: mln_plugin_image_alpha = 0;
+/// Unpremultiplied straight RGBA8.
+pub const MLN_PLUGIN_IMAGE_ALPHA_STRAIGHT: mln_plugin_image_alpha = 1;
+/// Alpha representation for host-decoded resource images.
+pub type mln_plugin_image_alpha = u32;
 pub const MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN: mln_plugin_property_flag = 1;
 pub const MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT: mln_plugin_property_flag = 2;
 /// Flags for a dynamic layer style property.
@@ -4739,6 +4803,14 @@ pub struct mln_plugin_enum_default {
     pub variant_count: usize,
     pub default_index: u32,
 }
+/// Default URL, usage flags, and format kind of a resource style property.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_resource_default {
+    pub default_url: mln_buffer_view,
+    pub use_: mln_plugin_resource_use_flags,
+    pub kind: u32,
+}
 /// Default value for a dynamic property, tagged by `type`.
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -4751,6 +4823,7 @@ pub union mln_plugin_property_default {
     pub rotation_degrees: f32,
     pub string_value: mln_buffer_view,
     pub enum_value: mln_plugin_enum_default,
+    pub resource_value: mln_plugin_resource_default,
 }
 /// Description of one style property on a plugin layer type.
 #[repr(C)]
@@ -5184,6 +5257,13 @@ pub type mln_plugin_layer_lend_fn = ::core::option::Option<
         parameters: *const mln_plugin_lend_parameters,
     ),
 >;
+pub type mln_plugin_layer_decode_resource_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        type_user_data: *mut ::core::ffi::c_void,
+        cx: *const mln_plugin_resource_decode_cx,
+        out: *mut mln_plugin_resource_builder,
+    ) -> mln_status,
+>;
 /// Callback table for a plugin layer type.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -5202,6 +5282,8 @@ pub struct mln_plugin_layer_vtable {
     pub hit: mln_plugin_layer_hit_fn,
     pub hit_frame: mln_plugin_layer_hit_frame_fn,
     pub lend: mln_plugin_layer_lend_fn,
+    /// Required when the layer type declares a resource property.
+    pub decode_resource: mln_plugin_layer_decode_resource_fn,
 }
 /** Descriptor for registering a plugin layer type on a registry builder.
 
@@ -5235,6 +5317,28 @@ pub struct mln_plugin_raster_tile_info {
     pub height: u32,
     /// Premultiplied RGBA8 pixel bytes, borrowed for the callback.
     pub pixels: mln_buffer_view,
+}
+/// Host-decoded RGBA8 image borrowed from a loaded resource.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_decoded_image {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub alpha: mln_plugin_image_alpha,
+    /// RGBA8 pixel bytes, borrowed while the loaded resource handle stays alive.
+    pub pixels: mln_buffer_view,
+}
+/** Compact layout data of a resolved layout resource, borrowed for the
+ callback.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_layout_resource {
+    pub size: u32,
+    /// Load id of the decoded resource.
+    pub id: u64,
+    /// Layout bytes written by mln_plugin_resource_builder_set_layout().
+    pub bytes: mln_buffer_view,
 }
 /** Snapshot of frame-level parameters.
 

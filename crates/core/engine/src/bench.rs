@@ -143,7 +143,7 @@ impl TileLayout {
             JobResult::NeedsDeps(dependencies) => layout.resolved = Arc::new(resolve(&dependencies, style, &load)?),
             JobResult::Laid(_) => {}
             JobResult::Failed(error) => return Err(error),
-            JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) => {
+            JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Resource(_) => {
                 return Err(Error::failed("a layout job answered as no layout does"));
             }
         }
@@ -156,9 +156,11 @@ impl TileLayout {
         match self.job(data) {
             JobResult::Laid(output) => Ok(LaidOut { id: self.id, result: output.result }),
             JobResult::Failed(error) => Err(error),
-            JobResult::NeedsDeps(_) | JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) => {
-                Err(Error::failed("the layout needs what it didn't need before"))
-            }
+            JobResult::NeedsDeps(_)
+            | JobResult::NeedsData
+            | JobResult::Raster(_)
+            | JobResult::Dem(_)
+            | JobResult::Resource(_) => Err(Error::failed("the layout needs what it didn't need before")),
         }
     }
 
@@ -186,7 +188,7 @@ impl TileLayout {
             params: self.params,
             resolved: Arc::clone(&self.resolved),
         };
-        Run { id: JobId { tile, generation }, job: Job::Layout(job), superseded: Arc::default() }
+        Run { id: JobId::Tile { tile, generation }, job: Job::Layout(job), superseded: Arc::default() }
     }
 }
 
@@ -402,11 +404,16 @@ impl Codec {
             read_reply_header(&encoded.bytes).ok_or_else(|| Error::failed("a reply frame without its header"))?;
         let body = Encoded { bytes: body.to_vec(), payloads: encoded.payloads };
         match self.map.decode_result(body) {
-            JobResult::Laid(output) => Ok(LaidOut { id: reply.0.id.tile.id, result: output.result }),
-            JobResult::Failed(error) => Err(error),
-            JobResult::NeedsDeps(_) | JobResult::NeedsData | JobResult::Raster(_) | JobResult::Dem(_) => {
-                Err(Error::failed("the reply isn't a layout"))
+            JobResult::Laid(output) => {
+                let tile = reply.0.id.tile().ok_or_else(|| Error::failed("the reply isn't a tile job"))?;
+                Ok(LaidOut { id: tile.id, result: output.result })
             }
+            JobResult::Failed(error) => Err(error),
+            JobResult::NeedsDeps(_)
+            | JobResult::NeedsData
+            | JobResult::Raster(_)
+            | JobResult::Dem(_)
+            | JobResult::Resource(_) => Err(Error::failed("the reply isn't a layout")),
         }
     }
 }
@@ -527,6 +534,7 @@ fn resolve(
         icons: image_page.icons,
         patterns: image_page.patterns,
         missing_images,
+        layer_resources: mln_style::collections::VecMap::default(),
     })
 }
 

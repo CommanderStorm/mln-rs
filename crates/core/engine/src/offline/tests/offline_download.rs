@@ -1272,3 +1272,108 @@ fn pausing_from_an_error_stops_the_refresh() {
     assert_eq!(completed.completed_resource_size, stored.completed_resource_size);
     assert_eq!(2, refreshed.tile_requests.load(Ordering::SeqCst));
 }
+
+/// A download fetches the files that plugin layers' resource properties name
+/// in the style alone: their constants and their expressions' literal
+/// outputs, other than local files, inline `data:` URIs, and URLs from tile
+/// data.
+#[test]
+fn a_download_fetches_the_files_plugin_layers_name_in_the_style() {
+    use mln_style::layer::dynamic::{
+        DynamicDefault, DynamicLayerDesc, DynamicPropertyDesc, DynamicStyleLayerType, ResourceSpec, ResourceUse,
+    };
+    use mln_style::layer::{LayerTypeInfo, PropertyScope, SourceKind};
+
+    use crate::layer::dynamic::{
+        DynamicLayerConfig, DynamicLayerHandler, DynamicLayerInstance, DynamicLayerType, DynamicLayerValues,
+    };
+
+    struct NoInstance;
+    impl DynamicLayerInstance for NoInstance {}
+    struct Models;
+    impl DynamicLayerHandler for Models {
+        fn create_instance(&self, _values: &DynamicLayerValues) -> Box<dyn DynamicLayerInstance> {
+            Box::new(NoInstance)
+        }
+    }
+
+    let resource = |name, scope, data_driven, default| DynamicPropertyDesc {
+        name,
+        scope,
+        data_driven,
+        default: DynamicDefault::String(default),
+        attribute: None,
+        paint_lays_out: false,
+        resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 0 }),
+    };
+    let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
+        info: LayerTypeInfo { name: "test:offline-models", source: SourceKind::Geometry, from_json: true },
+        properties: vec![
+            resource("model", PropertyScope::Layout, true, "https://example.com/fallback.glb"),
+            resource("icon", PropertyScope::Paint, false, ""),
+        ],
+    })
+    .unwrap();
+    let layer_type = DynamicLayerType::leak(DynamicLayerConfig::new(style_type), Arc::new(Models));
+    let mut builder = crate::tests::registry_builder();
+    builder.add_dynamic_layer_type(layer_type).unwrap();
+    let registry = builder.build();
+
+    let test = OfflineTest::new();
+    let region = test.create_region().expect("region");
+    let style = with_data(
+        r#"{"version": 8, "sources": {},
+            "layers": [
+                {"id": "kinds", "type": "test:offline-models", "source": "s", "source-layer": "cars",
+                 "layout": {"model": ["match", ["get", "kind"],
+                     "car", "https://example.com/car.glb",
+                     "truck", "asset://truck.glb",
+                     "local", "FILE:///tmp/local.glb",
+                     "inline", "data:application/octet-stream;base64,AA==",
+                     ""]},
+                 "paint": {"icon": "https://example.com/icon.glb"}},
+                {"id": "per-feature", "type": "test:offline-models", "source": "s", "source-layer": "cars",
+                 "layout": {"model": ["get", "model"]}},
+                {"id": "case-boolean", "type": "test:offline-models", "source": "s", "source-layer": "cars",
+                 "layout": {"model": ["case", ["boolean", ["get", "alternate"]],
+                     "https://example.com/alt.glb",
+                     "https://example.com/car.glb"]}}
+            ]}"#
+        .to_owned(),
+    );
+    test.respond(Kind::Style, move |_| style.clone());
+    let files = Arc::new(Mutex::new(Vec::new()));
+    let (fetched, size) = (Arc::clone(&files), Arc::clone(&test.size));
+    test.respond(Kind::Plugin, move |resource| {
+        assert_offline(resource);
+        fetched.lock().push(resource.url.clone());
+        fixture_response(&size, "radar.gif")
+    });
+    let definition =
+        OfflineTilePyramidRegionDefinition::new(STYLE_URL, LatLngBounds::world(), 0.0, 0.0, 1.0, false).unwrap();
+    let download = OfflineDownload::new(
+        region.id,
+        definition.into(),
+        Arc::<StubFileSource>::clone(&test.file_source),
+        Arc::clone(&test.post),
+        registry,
+    );
+    test.host.borrow_mut().downloads.insert(download);
+    let download = TestDownload { host: Rc::clone(&test.host), post: Arc::clone(&test.post), id: region.id };
+
+    let status = run_until_inactive(&test, &download, None);
+    let mut fetched = files.lock().clone();
+    fetched.sort();
+    assert_eq!(
+        fetched,
+        [
+            "https://example.com/alt.glb",
+            "https://example.com/car.glb",
+            "https://example.com/fallback.glb",
+            "https://example.com/icon.glb",
+        ]
+    );
+    assert!(status.complete() && status.required_resource_count_is_precise);
+    // The style and the four files (including the default URL for expression fallbacks).
+    assert_eq!(status.completed_resource_count, 5);
+}

@@ -26,7 +26,7 @@ pub(crate) struct Lane(pub(crate) usize);
 /// A reply's result, or its bytes, which only a reply its tile takes is
 /// decoded from.
 pub(crate) enum ReplyBody {
-    Result(JobResult),
+    Result(Box<JobResult>),
     /// The bytes of a reply of a lane's worker instance, the `instance`th
     /// that lane had.
     Encoded {
@@ -60,7 +60,7 @@ pub(crate) trait TileWorkers {
     /// was lost since, which can't be read any more.
     fn decode(&mut self, _lane: Lane, body: ReplyBody) -> Option<JobResult> {
         match body {
-            ReplyBody::Result(result) => Some(result),
+            ReplyBody::Result(result) => Some(*result),
             ReplyBody::Encoded { .. } => Some(JobResult::Failed(mln_style::error::Error::failed("an encoded reply"))),
         }
     }
@@ -103,7 +103,7 @@ impl TileWorkers for PoolWorkers {
         let inbox = inbox.clone();
         self.pool.spawn(move || {
             let done = move |Reply { id, result }, times| {
-                inbox.send(TileEvent::Reply { lane, id, body: ReplyBody::Result(result), times });
+                inbox.send(TileEvent::Reply { lane, id, body: ReplyBody::Result(Box::new(result)), times });
             };
             if run.superseded.load(Ordering::Relaxed) {
                 let result = JobResult::Failed(mln_style::error::Error::failed("superseded"));
@@ -147,7 +147,7 @@ impl TileWorkers for InlineWorkers {
     fn submit(&mut self, lane: Lane, run: Run, inbox: &InboxSender) {
         let inbox = inbox.clone();
         run_job(run, None, None, move |Reply { id, result }, times| {
-            inbox.send(TileEvent::Reply { lane, id, body: ReplyBody::Result(result), times });
+            inbox.send(TileEvent::Reply { lane, id, body: ReplyBody::Result(Box::new(result)), times });
         });
     }
 }
@@ -229,7 +229,11 @@ impl Jobs {
         match result {
             JobResult::NeedsDeps(_) => self.stats.needs_deps += 1,
             JobResult::NeedsData => self.stats.needs_data += 1,
-            JobResult::Laid(_) | JobResult::Raster(_) | JobResult::Dem(_) | JobResult::Failed(_) => {}
+            JobResult::Laid(_)
+            | JobResult::Raster(_)
+            | JobResult::Dem(_)
+            | JobResult::Resource(_)
+            | JobResult::Failed(_) => {}
         }
         Some(result)
     }

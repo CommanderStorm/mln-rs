@@ -218,7 +218,7 @@ impl TileWorkers for RemoteWorkers {
             }
             // As a worker reports a job it can't decode.
             Err(error) => {
-                let body = ReplyBody::Result(JobResult::Failed(mln_style::error::Error::failed(error)));
+                let body = ReplyBody::Result(Box::new(JobResult::Failed(mln_style::error::Error::failed(error))));
                 inbox.send(TileEvent::Reply { lane, id: run.id, body, times: JobTimes::default() });
             }
         }
@@ -240,7 +240,7 @@ impl TileWorkers for RemoteWorkers {
 
     fn decode(&mut self, lane: Lane, body: ReplyBody) -> Option<JobResult> {
         match body {
-            ReplyBody::Result(result) => Some(result),
+            ReplyBody::Result(result) => Some(*result),
             ReplyBody::Encoded { body, instance } => {
                 let remote = self.lanes.get_mut(lane.0).filter(|remote| remote.instance == instance)?;
                 Some(remote.codec.decode_result(body))

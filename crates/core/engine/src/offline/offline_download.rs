@@ -27,6 +27,7 @@ use mln_style::sources::geojson::features_to_world;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::{Tileset, VectorEncoding};
 
+use crate::layer::layer_resource::reads_local_files;
 use crate::registry::Registry;
 use crate::source::OfflineResources;
 use crate::storage::chrono::now;
@@ -469,6 +470,10 @@ impl OfflineDownload {
                 result.required_resource_count.saturating_add(4 * parser.sprites.len() as u64);
         }
 
+        result.required_resource_count = result
+            .required_resource_count
+            .saturating_add(parser.resource_urls().iter().filter(|url| downloads(url)).count() as u64);
+
         result
     }
 
@@ -576,6 +581,14 @@ impl OfflineDownload {
                 self.queue_resource(Resource::sprite_image(sprite_url, 2.0));
                 self.queue_resource(Resource::sprite_json(sprite_url, 1.0));
                 self.queue_resource(Resource::sprite_json(sprite_url, 2.0));
+            }
+        }
+
+        // The files plugin layers load that the style alone names; those
+        // that tile data names aren't known before the tiles are.
+        for url in parser.resource_urls() {
+            if downloads(&url) {
+                self.queue_resource(Resource::plugin(&url));
             }
         }
         Ok(())
@@ -876,6 +889,12 @@ impl OfflineDownload {
         let message = format!("Can't parse {}: {error}", resource.url);
         self.observer.response_error(ResourceError::new(Reason::Other, message));
     }
+}
+
+/// Whether a download fetches `url`: local files and inline `data:` URIs have
+/// nothing to download.
+fn downloads(url: &str) -> bool {
+    !reads_local_files(url) && !url.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
 }
 
 #[cfg(test)]
